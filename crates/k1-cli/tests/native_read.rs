@@ -76,6 +76,19 @@ fn the_names_of_the_compiler_are_free() {
     assert!(ok, "{text}");
 }
 
+/// Some hundred operations in a row can be read. Beyond what a proof may nest,
+/// the message names the function that is at fault and says what the limit is.
+#[test]
+fn long_functions_are_read() {
+    let mix = |n: usize| format!("fn f(x, y: u64) → u64 {{ {} }}", (0..n).map(|k| format!("(x * {k} + y)")).collect::<Vec<_>>().join(" ⊕ "));
+    let lets = |n: usize| format!("fn f(x: u64) → u64 {{\n    let a0 = x;\n{}    a{n}\n}}", (0..n).map(|k| format!("    let a{} = a{k} * {} + x;\n", k + 1, k + 3)).collect::<String>());
+    let read = |f: String| format!("{f}\n\nfn f_native → Native(f) {{ by read }}");
+    let [mixed, bound, deep] = &check("long", &[read(mix(500)), read(lets(500)), read(mix(600))])[..] else { unreachable!() };
+    assert!(mixed.0, "{}", mixed.1);
+    assert!(bound.0, "{}", bound.1);
+    assert!(!deep.0 && deep.1.contains(":6:1: error: the term that `f_native` was elaborated to nests more than 4000 levels deep"), "{}", deep.1);
+}
+
 #[test]
 fn what_has_no_code_is_refused_with_the_expression_at_fault() {
     // Each problem, with the start of its message and the reason in it.

@@ -277,10 +277,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             Key::Var(i) => self.t.var(self.t.level() - 1 - i),
             Key::Fun(v) => {
                 // Fields of a variable are written out, so that a field of one
-                // of them has one spelling, however it was reached.
+                // of them has one spelling, however it was reached. So is
+                // whatever is small, since each function that is applied to the
+                // context makes everything around it nest deeper. A function
+                // keeps its name: calls of the one being read are found by it.
                 let mut body = v.f;
                 for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return self.t.at(v) }; body = b; }
-                if !self.is_path(body) { return self.t.at(v) }
+                let plain = self.is_path(body) || self.t.is_small(body) && !matches!(self.t.el.a.get(body), N::Lam(..));
+                if !plain { return self.t.at(v) }
                 self.t.term(&Src { x: body, env: None, level: v.level, of: None })
             }
         }
@@ -656,7 +660,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 Step::Set { op, xs, value, reason, before } => {
                     let (at, vs): (Vec<_>, Vec<_>) = xs.into_iter().unzip();
                     let vs = vs.into_iter().map(|v| self.held(v)).collect::<Result<Vec<_>>>()?;
-                    let (env, x, places) = (self.t.at(before.env)?, self.t.at(value)?, self.t.places(before.ts, &at)?);
+                    let (env, x, places) = (self.t.at(before.env)?, self.held(Key::Fun(value))?, self.t.places(before.ts, &at)?);
                     let us: Vec<_> = at.iter().map(|x| x.1).collect();
                     let (given, has) = (self.t.tuple(&us, &vs)?, self.t.has_all(before.ts, env, &at, &vs)?);
                     let small = self.t.call("Small", &[before.ts, env])?;

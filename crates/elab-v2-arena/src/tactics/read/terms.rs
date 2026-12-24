@@ -16,7 +16,8 @@ const PLACES: &[(&str, &[&str])] = &[
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
     ("std::core::loop", &["Loop", "Loop::mk", "Loop::run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "Lower::mk"]),
     ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split",
-        "read_if", "read_loop", "read_call", "read_same", "step_same", "with_small", "never", "read_never", "with_items", "grown"]),
+        "read_if", "read_loop", "read_call", "read_same", "step_same", "with_small", "never", "read_never",
+        "whole_one", "whole_node", "whole_none", "whole_more", "filled", "alike_one", "alike_node", "alike_none", "alike_more", "valued"]),
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
@@ -71,12 +72,16 @@ impl Width {
     fn name(self) -> &'static str { ["Width::w8", "Width::w16", "Width::w32", "Width::w64"][self as usize] }
 }
 
+/// Types and values, with the proofs that no place is empty and that the values
+/// have these types.
 #[derive(Clone, Copy)]
-struct Tree { size: usize, ty: Local, value: Fun }
+struct Tree { size: usize, ty: Local, whole: Local, value: Fun, alike: Fun }
 
 /// What is in scope at a point of the code: the types as a closed term, and the
 /// values. Both hold their tables in full, as `lib/native/table.hthr` lays them
-/// out, so that the kernel finds an entry without adding them all again.
+/// out, so that the kernel finds an entry without adding them all again. No
+/// scope has the one before it in it, or the last one would nest as deep as the
+/// code is long. They share their trees.
 #[derive(Clone)]
 pub(super) struct Scope { pub size: usize, trees: Vec<Tree>, pub ts: Local, pub env: Fun }
 
@@ -92,6 +97,15 @@ pub(super) struct Terms<'e, 'a, 'b> {
     /// Functions without one of their parameters.
     dropped: HashMap<(Local, usize), Local>,
     shifts: HashMap<(Local, u32), Local>,
+    weights: HashMap<Local, u32>,
+    /// What `least`, `lower` and `term` found. An expression has a copy of each
+    /// `let` before it in it, so to go over all of it at every use would take
+    /// time with the square of the length of the code.
+    innermost: HashMap<(Local, u32), Option<u32>>,
+    lowered: HashMap<(Local, u32, u32), Local>,
+    terms: HashMap<(Local, *const Link, usize, usize, usize), Local>,
+    /// The environments that `terms` has addresses of.
+    kept: Vec<Rc<Link>>,
     globals: HashMap<&'static str, u32>,
     /// One list for each row of universes.
     lists: HashMap<Vec<u32>, u32>,
@@ -118,7 +132,8 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             }
         }
         if let Some(name) = missing { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
-        Ok(Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), dropped: HashMap::default(), globals, lists: HashMap::default() })
+        Ok(Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
+            innermost: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals, lists: HashMap::default() })
     }
 
     // Terms. Equal ones have equal ids.
@@ -277,6 +292,19 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         Ok(x)
     }
 
+    /// Whether the kernel can go over `x` again and again. Only what isn't
+    /// closed counts.
+    pub fn is_small(&mut self, x: Local) -> bool { self.weight(x) < 48 }
+
+    fn weight(&mut self, x: Local) -> u32 {
+        if self.el.a.is_closed(x) { return 0 }
+        if let Some(&n) = self.weights.get(&x) { return n }
+        let mut n = 1u32;
+        let _ = self.el.a.get(x).map(|y, _| { n = n.saturating_add(self.weight(y)); Ok(y) });
+        self.weights.insert(x, n);
+        n
+    }
+
     pub fn as_fun(&self, x: Local) -> Option<Fun> {
         let (mut f, mut args) = (x, vec![]);
         while let N::App(g, a) = self.el.a.get(f) { args.push(a); f = g; }
@@ -290,17 +318,17 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     /// context than it needs, so the same value gets the same one everywhere.
     pub fn name(&mut self, x: Local) -> Result<Fun> {
         if let Some(v) = self.as_fun(x) { return Ok(v) }
-        let least = self.least(x, 0, &mut HashMap::default()).map_or(self.ctx.len(), |i| i as usize);
+        let least = self.least(x, 0).map_or(self.ctx.len(), |i| i as usize);
         let level = self.ctx.len() - least;
-        let mut f = if least == 0 { x } else { self.lower(x, least as u32, 0, &mut HashMap::default())? };
+        let mut f = if least == 0 { x } else { self.lower(x, least as u32, 0)? };
         for i in (0..level).rev() { f = self.lam(self.ctx[i], f)?; }
         Ok(Fun { f, level })
     }
 
     /// The innermost variable of the context that `x` mentions.
-    fn least(&self, x: Local, under: u32, memo: &mut HashMap<(Local, u32), Option<u32>>) -> Option<u32> {
+    fn least(&mut self, x: Local, under: u32) -> Option<u32> {
         if self.el.a.is_closed(x) { return None }
-        if let Some(&i) = memo.get(&(x, under)) { return i }
+        if let Some(&i) = self.innermost.get(&(x, under)) { return i }
         let mut found: Option<u32> = None;
         match self.el.a.get(x) {
             N::Var(i) => found = i.checked_sub(under),
@@ -308,23 +336,23 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
                 let mut kids = vec![];
                 node.map(|y, binds| { kids.push((y, binds)); Ok(y) }).ok()?;
                 for (y, binds) in kids {
-                    if let Some(i) = self.least(y, under + binds, memo) { found = Some(found.map_or(i, |j| j.min(i))); }
+                    if let Some(i) = self.least(y, under + binds) { found = Some(found.map_or(i, |j| j.min(i))); }
                 }
             }
         }
-        memo.insert((x, under), found);
+        self.innermost.insert((x, under), found);
         found
     }
 
-    fn lower(&mut self, x: Local, by: u32, under: u32, memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
+    fn lower(&mut self, x: Local, by: u32, under: u32) -> Result<Local> {
         if self.el.a.is_closed(x) { return self.copy(x) }
-        if let Some(&y) = memo.get(&(x, under)) { return Ok(y) }
+        if let Some(&y) = self.lowered.get(&(x, by, under)) { return Ok(y) }
         let node = match self.el.a.get(x) {
             N::Var(i) if i >= under => N::Var(i - by),
-            node => node.map(|y, binds| self.lower(y, by, under + binds, memo))?,
+            node => node.map(|y, binds| self.lower(y, by, under + binds))?,
         };
         let y = self.put(node)?;
-        memo.insert((x, under), y);
+        self.lowered.insert((x, by, under), y);
         Ok(y)
     }
 
@@ -353,11 +381,19 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     }
 
     /// A source term as a term of the present context.
-    pub fn term(&mut self, s: &Src) -> Result<Local> { self.term_at(s, s.x, 0, &mut HashMap::default()) }
+    pub fn term(&mut self, s: &Src) -> Result<Local> {
+        if self.el.a.is_closed(s.x) || s.env.is_none() && s.level == self.ctx.len() { return self.copy(s.x) }
+        let env = s.env.as_ref().map_or(std::ptr::null(), Rc::as_ptr);
+        let count = self.terms.len();
+        let y = self.term_at(s, s.x, env, 0)?;
+        if self.terms.len() != count && let Some(env) = &s.env { self.kept.push(env.clone()); }
+        Ok(y)
+    }
 
-    fn term_at(&mut self, s: &Src, x: Local, under: usize, memo: &mut HashMap<(Local, usize), Local>) -> Result<Local> {
+    fn term_at(&mut self, s: &Src, x: Local, env: *const Link, under: usize) -> Result<Local> {
         if self.el.a.is_closed(x) { return self.copy(x) }
-        if let Some(&y) = memo.get(&(x, under)) { return Ok(y) }
+        let key = (x, env, s.level, self.ctx.len(), under);
+        if let Some(&y) = self.terms.get(&key) { return Ok(y) }
         self.el.a.tick(under)?;
         let y = match self.el.a.get(x) {
             N::Var(i) if (i as usize) < under => self.var(i as usize)?,
@@ -366,11 +402,11 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
                 self.shift(y, under)?
             }
             node => {
-                let node = node.map(|y, binds| self.term_at(s, y, under + binds as usize, memo))?;
+                let node = node.map(|y, binds| self.term_at(s, y, env, under + binds as usize))?;
                 self.put(node)?
             }
         };
-        memo.insert((x, under), y);
+        self.terms.insert(key, y);
         Ok(y)
     }
 
@@ -583,69 +619,46 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         Ok(Scope { size: 0, trees: vec![], ts, env: Fun { f: env, level: 0 } })
     }
 
-    fn items(&mut self, elem: Local, trees: &[(usize, Local)]) -> Result<Local> {
-        let mut out = self.call("Items::none", &[elem])?;
-        for &(size, tree) in trees.iter().rev() {
-            let size = self.number(size)?;
-            out = self.call("Items::more", &[elem, size, tree, out])?;
-        }
-        Ok(out)
-    }
-
     /// The scope with one more value.
     pub fn grow(&mut self, s: &Scope, t: Ty, v: Local) -> Result<Scope> {
         let (elem, value) = (self.global("Ty")?, self.global("Value")?);
         let ty = self.ty(t)?;
         let held = self.call("Value::mk", &[ty, v])?;
         let mut trees = s.trees.clone();
-        let new = if let [.., b, a] = trees[..] && a.size == b.size {
+        let new = if let [.., far, near] = trees[..] && near.size == far.size {
             trees.truncate(trees.len() - 2);
-            let (near, far) = (self.at(a.value)?, self.at(b.value)?);
-            let tree = self.call("Tree::node", &[value, held, near, far])?;
-            Tree { size: 2 * a.size + 1, ty: self.call("Tree::node", &[elem, ty, a.ty, b.ty])?, value: self.name(tree)? }
+            let size = 2 * near.size + 1;
+            let n = self.number(size)?;
+            let is = self.refl(Local::NAT, n)?;
+            let whole = self.call("whole_node", &[elem, ty, near.ty, far.ty, n, is, near.whole, far.whole])?;
+            let (l, r, p, q) = (self.at(near.value)?, self.at(far.value)?, self.at(near.alike)?, self.at(far.alike)?);
+            let tree = self.call("Tree::node", &[value, held, l, r])?;
+            let alike = self.call("alike_node", &[ty, v, near.ty, far.ty, l, r, p, q])?;
+            Tree { size, ty: self.call("Tree::node", &[elem, ty, near.ty, far.ty])?, whole, value: self.name(tree)?, alike: self.name(alike)? }
         } else {
             let tree = self.call("Tree::one", &[value, held])?;
-            Tree { size: 1, ty: self.call("Tree::one", &[elem, ty])?, value: self.name(tree)? }
+            let alike = self.call("alike_one", &[ty, v])?;
+            Tree { size: 1, ty: self.call("Tree::one", &[elem, ty])?, whole: self.call("whole_one", &[elem, ty])?, value: self.name(tree)?, alike: self.name(alike)? }
         };
         trees.push(new);
-        let size = self.number(s.size + 1)?;
-        let nat = self.put(N::Nat)?;
-        let sized = self.plainly(nat, size)?;
-        let row: Vec<_> = trees.iter().rev().map(|t| (t.size, t.ty)).collect();
-        let types = self.items(elem, &row)?;
-        let items = self.known_items(elem)?;
-        let full = self.plainly(items, types)?;
-        let ts = self.call("with_items", &[elem, s.ts, ty, size, types, sized, full])?;
-        let row = trees.iter().rev().map(|t| Ok((t.size, self.at(t.value)?))).collect::<Result<Vec<_>>>()?;
-        let values = self.items(value, &row)?;
-        let items = self.known_items(value)?;
-        let full = self.plainly(items, values)?;
-        let env = self.at(s.env)?;
-        let before = self.env_values(s.ts, env)?;
-        let vals = self.call("with_items", &[value, before, held, size, values, sized, full])?;
-        let table = self.table_of(elem)?;
-        let p = self.plainly(table, ts)?;
-        let table = self.table_of(value)?;
-        let q = self.plainly(table, vals)?;
-        let env = self.call("grown", &[s.ts, ty, env, v, ts, vals, p, q])?;
-        Ok(Scope { size: s.size + 1, trees, ts, env: self.name(env)? })
-    }
-
-    fn known_items(&mut self, elem: Local) -> Result<Local> {
-        let id = self.el.module.built_by(self.id("Items::none")).unwrap();
-        let items = self.global_id(id)?;
-        self.apply(items, &[elem])
-    }
-
-    fn table_of(&mut self, elem: Local) -> Result<Local> {
-        let id = self.id("Table::mk") - 1;
-        let table = self.global_id(id)?;
-        self.apply(table, &[elem])
-    }
-
-    fn env_values(&mut self, ts: Local, env: Local) -> Result<Local> {
-        let vals = self.id("Env") + 2;
-        let vals = self.global_id(vals)?;
-        self.apply(vals, &[ts, env])
+        // The oldest trees come last in the table.
+        let mut types = self.call("Items::none", &[elem])?;
+        let mut values = self.call("Items::none", &[value])?;
+        let mut whole = self.call("whole_none", &[elem])?;
+        let mut alike = self.global("alike_none")?;
+        let mut count = 0;
+        for t in &trees {
+            count += t.size;
+            let (size, n) = (self.number(t.size)?, self.number(count)?);
+            let (tree, p) = (self.at(t.value)?, self.at(t.alike)?);
+            whole = self.call("whole_more", &[elem, size, t.ty, types, n, t.whole, whole])?;
+            alike = self.call("alike_more", &[size, t.ty, types, tree, values, p, alike])?;
+            types = self.call("Items::more", &[elem, size, t.ty, types])?;
+            values = self.call("Items::more", &[value, size, tree, values])?;
+        }
+        let size = self.number(count)?;
+        let ts = self.call("filled", &[elem, size, types, whole])?;
+        let env = self.call("valued", &[ts, values, alike])?;
+        Ok(Scope { size: count, trees, ts, env: self.name(env)? })
     }
 }

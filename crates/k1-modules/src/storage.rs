@@ -289,10 +289,21 @@ fn helper_flags(rows: &[Row]) -> impl Iterator<Item = u16> {
     })
 }
 
-fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Result<Vec<u8>> {
+/// A declaration that the kernel accepts, and that is too deep to be stored.
+fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
+    let ast = unit.ast();
+    // Shared helpers belong to no declaration of the source.
+    let mut left = rows[..i].iter().filter(|row| !row.0.starts_with('#')).count();
+    let root = unit.widths.iter().position(|&width| { let here = left < width; left = left.saturating_sub(width); here });
+    let message = format!("the term that `{}` was elaborated to nests more than {} levels deep, and none that is deeper can be stored. Split it into shorter ones",
+        rows[i].0, k::nesting::limit());
+    root.map_or_else(|| invalid(&message), |r| refuse(ast[leaf(&ast, ast.roots[r]).1].span, message.as_str()))
+}
+
+fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row], unit: &Unit<'_>) -> Result<Vec<u8>> {
     if decls.len() != rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
-    for ((mut d, block), (_, tag, facts)) in decls.into_iter().zip(rows) {
+    for (i, ((mut d, block), (_, tag, facts))) in decls.into_iter().zip(rows).enumerate() {
         if *tag == MODULE_OPAQUE && let Decl::Def { reducible, .. } = &mut d {
             *reducible = false;
         }
@@ -301,20 +312,21 @@ fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Resul
             Decl::Axiom { ty, univ_params } => (ty, *univ_params, None),
             _ => return Err(invalid("unsupported declaration")),
         };
+        let stored = if value.is_some() {
+            wire::encode(std::slice::from_ref(&d)).map_err(|e| match e {
+                k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
+                e => invalid(e),
+            })?
+        } else { Vec::new() };
         let mut interface = Vec::with_capacity(128);
         interface.extend(facts);
         interface.extend(term_hash(ty, slots, arity)?);
-        let body = if let Some(body) = value {
-            interface.extend(term_hash(body, slots, arity)?);
-            wire::encode(std::slice::from_ref(&d)).map_err(invalid)?
-        } else {
-            Vec::new()
-        };
+        if let Some(body) = value { interface.extend(term_hash(body, slots, arity)?); }
         let sig = Decl::Axiom { ty: ty.clone(), univ_params: arity };
         let mut envelope = vec![sig];
         envelope.extend(block);
         interface.extend(wire::encode(&envelope).map_err(invalid)?);
-        parts.push((u16::from(*tag), interface, body));
+        parts.push((u16::from(*tag), interface, stored));
     }
     let mut entries = Vec::with_capacity(parts.len() + 1);
     entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: &[] });
@@ -640,7 +652,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
         }
     }
     header.extend(compiled.layout);
-    let bytes = encode(&header, compiled.output, &all, &schema)?;
+    let bytes = encode(&header, compiled.output, &all, &schema, unit)?;
     // Publish the dependency first. Validate our own inode even if another
     // builder immediately replaces this key with a different slot layout.
     write_delta(&delta_path(&path, registry_hash), &delta)?;
