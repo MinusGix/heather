@@ -32,3 +32,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/bv-decide-
 ## From merged issues
 
 - [[bv-decide-multiplication-split]]: Products of two different unknown words are out of reach for the solver itself: `x * y = y * x` on 8 bits was over a million hints. It passes today because the factors are put in order first.
+
+## Log
+
+- 2026-12-24: It does not know the shift by one place. `theorem t(x: BitVec(8)): BitVec::shift_left_one(x) = x + x { by bv_decide }` is true, and the answer is "the goal can be false, for example with x = 64", with each bit of the shifted word as a part of its own. `x << 1` works. Found with multiplication by x in lib/std/crypto/aes.hthr and gcm.hthr, where the proofs go by bits instead.

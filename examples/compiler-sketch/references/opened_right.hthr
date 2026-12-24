@@ -132,35 +132,35 @@ namespace Places {
         theorem near_moved(n, own: Nat, r: Row): near_of(moved_row(n, own, r)) == each(moved_near(n, own), near_of(r)) {
             match r {
                 gone(_) => Refl(),
-                here(_, _, _, _) => Refl()
+                here(_, _, _, _, _) => Refl()
             }
         }
 
         theorem from_moved(n, own: Nat, r: Row): from_of(moved_row(n, own, r)) == from_of(r) {
             match r {
                 gone(_) => Refl(),
-                here(_, _, _, _) => Refl()
+                here(_, _, _, _, _) => Refl()
             }
         }
 
         theorem usable_moved(n, own: Nat, r: Row): usable(moved_row(n, own, r)) == usable(r) {
             match r {
                 gone(_) => Refl(),
-                here(_, _, _, _) => Refl()
+                here(_, _, _, _, _) => Refl()
             }
         }
 
         theorem mine_moved(n, own: Nat, r: Row): is_mine(moved_row(n, own, r)) == is_mine(r) {
             match r {
                 gone(_) => Refl(),
-                here(_, _, _, _) => Refl()
+                here(_, _, _, _, _) => Refl()
             }
         }
 
         theorem there_moved(n, own: Nat, r: Row): there(moved_row(n, own, r)) == there(r) {
             match r {
                 gone(_) => Refl(),
-                here(_, _, _, _) => Refl()
+                here(_, _, _, _, _) => Refl()
             }
         }
 

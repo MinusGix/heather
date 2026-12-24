@@ -128,7 +128,7 @@ impl Elab<'_, '_> {
             let ty = self.a.put(Pi(E::NAT, item))?;
             (self.check(body, ty, d)?, t)
         } else {
-            let (f, ty) = self.infer(body, d)?;
+            let (f, ty) = self.terms(op, n, body, d)?;
             let ty = self.a.zonk(ty)?;
             let Pi(_, item) = self.a.get(ty) else { return Err("the term of a sum".into()) };
             // The type of the terms doesn't depend on `i`.
@@ -138,6 +138,74 @@ impl Elab<'_, '_> {
         let item = if self.is_nat(item, d)? { E::NAT } else { item };
         let g = self.symbol_at(self.ast[op.kind], item, d).map_err(|e| e.at(op.span))?;
         Ok((self.a.apply(g, &[n, f])?, item))
+    }
+
+    /// The terms of a sum up to `n`, as a function of `i`. A proof in one of
+    /// them can use `i < n`. The function is about all numbers, so this is only
+    /// possible if the proof isn't a part of the term, as in `A[i, j]` for a
+    /// matrix that has a value everywhere.
+    fn terms(&mut self, op: s::Name, n: E, body: Index, d: usize) -> Result<(E, E)> {
+        let (X::Lambda(ps, term), Some([.., lt])) = (&self.ast[body].kind, self.module.operations()) else { return self.infer(body, d) };
+        let (&term, [p]) = (term, ps.as_slice()) else { return self.infer(body, d) };
+        if !self.may_leave_out(term) { return self.infer(body, d) }
+        let (known, open) = (self.facts.len(), self.a.open_count());
+        let (mut used, mut closed, mut claim) = (false, true, String::new());
+        let found = self.tried(|el| {
+            let outer = std::mem::take(&mut el.unfilled);
+            let start = el.ctx.len();
+            el.ctx.push((Some(p.kind.name.kind), E::NAT));
+            let (lt, i, n) = (el.a.put(Global(lt, 0))?, el.a.put(Var(0))?, el.a.shift(n, 1)?);
+            let below = el.a.apply(lt, &[i, n])?;
+            claim = el.format_local(below, el.ctx.len());
+            let (nothing, mut ty) = (el.a.put(solve::Node::Triv(0))?, E::NAT);
+            let x = el.assuming(&[(nothing, below)], None, |el| {
+                let (x, t) = el.infer(term, d)?;
+                // What it leaves out can't be found later, without this fact.
+                for group in el.groups()? { el.fill(&group, false)?; }
+                el.resolve_known()?;
+                let (x, t) = (el.a.zonk(x)?, el.a.zonk(t)?);
+                closed = el.a.unsolved(x)? == 0 && el.a.unsolved(t)? == 0 && el.a.open_count() == open;
+                used = el.a.depends_on(x, 0, 0)? || el.a.depends_on(t, 0, 0)?;
+                ensure(closed && !used, "the terms of a sum")?;
+                ty = el.a.sub(t, nothing)?;
+                Ok(x)
+            })?;
+            el.unfilled = outer;
+            el.locals.retain(|&i| i < start);
+            el.ctx.truncate(start);
+            Ok((el.a.put(Lam(E::NAT, x))?, el.a.put(Pi(E::NAT, ty))?))
+        })?;
+        self.facts.truncate(known);
+        let e = match found { Ok(found) => return Ok(found), Err(e) => e };
+        // Without the fact, as a term where something is still open.
+        if !closed { return self.infer(body, d) }
+        let plain = self.tried(|el| {
+            let before = el.unfilled.len();
+            let found = el.infer(body, d)?;
+            ensure(!used || el.unfilled.len() == before, "the terms of a sum")?;
+            Ok(found)
+        })?;
+        plain.map_err(|_| if used {
+            let [op, i] = [op, p.kind.name].map(|x| self.ast[x.kind]);
+            let none = if op == "∏" { 1 } else { 0 };
+            tactics::err(format!("`{op}` needs a term for every number `{i}`, and this one is only there for `{claim}`. Write `if {claim} {{ … }} else {{ {none} }}`")).at(self.ast[term].span)
+        } else { e })
+    }
+
+    /// Whether something in this could need a proof that isn't written.
+    fn may_leave_out(&self, term: Index) -> bool {
+        if self.wants_facts(term) { return true }
+        let (mut todo, mut stmts) = (vec![term], vec![]);
+        while let Some(i) = todo.pop() {
+            if let X::Call(h, _) = &self.ast[i].kind && self.notated(i).is_none() {
+                match &self.ast[*h].kind {
+                    X::Path(p) if p.len() == 1 && self.local(p[0].kind).is_some() => {}
+                    _ => return true,
+                }
+            }
+            condition::parts(self.ast, i, &mut todo, &mut stmts);
+        }
+        false
     }
 
     /// The `x` of `|x|`.

@@ -122,14 +122,14 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 709: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 827: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
 /// tables, which are structures that hold finite maps. With 20 times the
 /// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
-/// heaps and union-find in `std/data` have 53 for the same reasons, of which the
-/// 7 for `BitTree` and `Eytzinger` finish with 20 times the steps, and
+/// heaps and union-find in `std/data` have 54 for the same reasons, of which 7
+/// of the 8 for `BitTree` and `Eytzinger` finished with 20 times the steps, and
 /// Fenwick trees and windows 12 more. Dijkstra's algorithm and `lower` in the
 /// priority queue have 11. The UTF-8 check has 28 and the edit
 /// distance 20. Of those 20, 16 don't finish with 20 times the steps either,
@@ -137,15 +137,19 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 47, and 4
 /// in `std/core/source`: texts, a `match` on error numbers, and equations of loops
 /// (issues/small-kernel-repeats-shared-terms.md). `std/data/lanes`, and SHA-2 by
-/// four, have 37 for the last reason: loops over buffers and what is proved of them.
+/// four, have 60 for the last reason: loops over buffers and what is proved of them.
+/// AES and GCM have 92: the examples of the standards, facts about all 256 bytes,
+/// words of 128 bits, and what is proved with them.
 /// The heap in `std/memory`
-/// has 134: it computes with words, and more steps help few of them. One more
+/// has 136: it computes with words, and more steps help few of them. One more
 /// case in the small kernel would leave 92 of those
-/// (issues/small-kernel-opens-numbers-under-succ.md).
+/// (issues/small-kernel-opens-numbers-under-succ.md). Two of them, `same::second_part` and
+/// `examples::three`, are here since `*` on `ℕ` computes
+/// (issues/small-kernel-compares-equal-spellings-by-unfolding.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 709)
+    check("std", &["std"], &done, 5_000_000, 827)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it

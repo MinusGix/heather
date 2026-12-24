@@ -44,9 +44,10 @@ On `master` are the optimizer, the reader that reads each loop once, object file
 interval trees, many values side by side with SHA-2 on vectors, UTF-8 and edit distance, the functions on real numbers with their digits, a cheaper `ring`, the ownership
 prototype with its check for whole programs, and the Lean proof that data types keep the logic consistent.
 `claude/next` holds what is being tested together before it goes there: one product on ℕ (`*` computes), the optimizer's facts about loops, a function's own variables in the ownership
-prototype, Dijkstra on any graph, a register allocator that spills only if needed, and a small `cat` that is proved for every run.
+prototype and its references that only read, Dijkstra on any graph, a register allocator that spills only if needed, a small `cat` that is proved for every run,
+`rw` along the ≈ of each part, builds that don't load the proofs of the optimizer's rules, and AES, GCM and loops over lanes.
 
-1. AES and GCM, matrices, a heap for large blocks, and system calls in the compiler's language, in whatever order they are tested. Each merges `master` first.
+1. System calls in the compiler's language, matrices, and a heap for large blocks, in whatever order they are tested. Each merges `master` first.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.

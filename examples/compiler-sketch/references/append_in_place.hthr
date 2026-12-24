@@ -34,7 +34,7 @@ namespace Places {
             }
         }
 
-        theorem list_lies({ k: Nat }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(k, t, at_, m), xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → Chain(m, xs)(at_(p)) {
+        theorem list_lies({ k: Nat }, { fixed: Nat → Bool }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(k, fixed, t, at_, m), xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → Chain(m, xs)(at_(p)) {
             match xs {
                 Nil => |p, h| l.number(p, 0, h),
                 Cons(x, xs) with (ih) => |p, h| {
@@ -149,7 +149,7 @@ namespace Places {
 
         theorem one_lent(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q)): spots(w, grow_())(0) == q { mapped(place_of, at_) }
 
-        theorem lent_one(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0)): Lent(1, spots(w, grow_()), w.tree) { Lent::mk(|j, low| along(|j: Nat| There(w.tree, spots(w, grow_())(j)), flip(only_zero(j, low)), along(There(w.tree), flip(one_lent(w, q, at_)), there_(w.tree, q, _, empty, ()))), |i, j, a, b, no| false_elim(no(chain(only_zero(i, a), flip(only_zero(j, b)))))) }
+        theorem lent_one(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0)): Lent(1, |_| false, spots(w, grow_()), w.tree) { Lent::mk(|j, low| along(|j: Nat| There(w.tree, spots(w, grow_())(j)), flip(only_zero(j, low)), along(There(w.tree), flip(one_lent(w, q, at_)), there_(w.tree, q, _, empty, ()))), |i, j, a, b, no| false_elim(no(chain(only_zero(i, a), flip(only_zero(j, b)))))) }
 
         theorem grows(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0), bare: Bare(w.tree)): Runs(Meaning(G(), 1), Code::call(grow_()))(w)(None)(grown(w)) {
             let ps = spots(w, grow_());
@@ -159,6 +159,13 @@ namespace Places {
             }, |_, a, h| Option::none_ne_some(a, h, _), |c, _| bare_covered(1, ps, _, bare(outer(ps)(c))));
             let plain: Plain((Places::enter(grow_(), w)).tree([0])) = along(|v: Cell| Plain(into(1, ps, v)), flip(chain(mapped(w.tree, one_lent(w, q, at_)), empty)), ());
             (Refl(), (fit, ⟨State::mk((Places::enter(grow_(), w)).regs, built(1)), ((plain, Refl()), Refl())⟩))
+        }
+
+        theorem graft_in({ n: Nat }, { ps: Nat → Path() }, { t: Tree() }, l: Lent(n, |_| false, ps, t), u: Tree(), c: Path(), h: In(n, c)): grafted(n, ps, t, u)(outer(ps)(c)) == outward(ps, u(c)) {
+            match Places::view(n, ps, t, u, |_| Adr::mk(0, 0), |_| Adr::mk(0, 0), outer(ps)(c)) {
+                mine(d, in_, is_, tree, _) => chain(tree, mapped(|c: Path()| outward(ps, u(c)), outer_loose(l, d, c, in_, h, Refl(), is_))),
+                theirs(no, _, _) => false_elim(no(h.j, h.low, outer_under(ps, h)))
+            }
         }
 
         theorem grown_tree(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0)): Grew(w.tree, (grown(w)).tree, q, 0) {
@@ -214,7 +221,7 @@ namespace Places {
             let three = State::mk(set(two.regs, 5, Cell::ref(Cons(0, q))), v.tree);
             let last = State::mk(three.regs, put(v.tree, Cons(0, q), Cell::num(x)));
             let D = Meaning(G(), 1);
-            Appended::mk(last, Inl(⟨one, ((Refl(), Does::lend(1, 0, false, s, list_there(s.tree, xs, [0], h))), Inl(⟨w, (run, Inl(⟨v, (grows(w, q, at_, empty, |c, p, e| bare(c, p, chain(mapped(|t: Tree()| t(c), flip(tree)), e))), Inl(⟨two, ((Refl(), Does::word(4, |_| 0, Nil, Nil, v, Refl())), Inl(⟨three, ((Refl(), Does::step(5, 1, 4, 0, 1, q, two, at_, g.node, Refl(), at_least_zero(1), Nil, ())), Inl(⟨last, ((Refl(), Does::store_word(5, 0, x, Cons(0, q), three, Refl(), x_, along(Plain, flip(g.first), ()))), (Refl(), Refl()))⟩))⟩))⟩))⟩))⟩))⟩), list_grew(s.tree, last.tree, x, xs, [0], h, along(|t: Tree()| Grew(t, last.tree, q, x), tree, filled(x, g))))
+            Appended::mk(last, Inl(⟨one, ((Refl(), Does::lend(1, 0, Way::write, s, list_there(s.tree, xs, [0], h))), Inl(⟨w, (run, Inl(⟨v, (grows(w, q, at_, empty, |c, p, e| bare(c, p, chain(mapped(|t: Tree()| t(c), flip(tree)), e))), Inl(⟨two, ((Refl(), Does::word(4, |_| 0, Nil, Nil, v, Refl())), Inl(⟨three, ((Refl(), Does::step(5, 1, 4, 0, 1, q, two, at_, g.node, Refl(), at_least_zero(1), Nil, ())), Inl(⟨last, ((Refl(), Does::store_word(5, 0, x, Cons(0, q), three, Refl(), x_, along(Plain, flip(g.first), ()))), (Refl(), Refl()))⟩))⟩))⟩))⟩))⟩))⟩), list_grew(s.tree, last.tree, x, xs, [0], h, along(|t: Tree()| Grew(t, last.tree, q, x), tree, filled(x, g))))
         }
 
         // `append` on the machine: it runs to its end, memory then holds the longer list, and what
@@ -223,7 +230,7 @@ namespace Places {
             end: Machine,
             run: Routine_acts(Machinery(G(), 1), G()(2))(m)(end),
             list: Chain(end.mem, append(xs, [x]))(m.roots(0)),
-            others: (a: Adr) → m.mem.used(a.block) == true → Foreign(s.tree, at_, a) → end.mem.at(a) == m.mem.at(a)
+            others: (a: Adr) → m.mem.used(a.block) == true → Foreign(|_| false, s.tree, at_, a) → end.mem.at(a) == m.mem.at(a)
         }
 
         // The same list, if the two agree on the trees of the first owner.
@@ -236,7 +243,7 @@ namespace Places {
 
         theorem at_first(): In(1, [0]) { In::mk(0, Nil, first_low(0), Refl()) }
 
-        theorem append_in_place(s: State, m: Machine, at_: Path() → Adr, w: World(1, s, what(1, plain(1, 1)), s, m, at_), x: Nat, xs: List<Nat>, x_: s.regs(0) == Cell::num(x), h: IsList(s.tree, xs)([0]), bare: Bare(s.tree), owned: Owned(1, s)): Machine_appends(s, m, at_, x, xs) {
+        theorem append_in_place(s: State, m: Machine, at_: Path() → Adr, w: World(1, Start::mk(s, |_| false), what(1, plain(1, 1)), s, m, at_), x: Nat, xs: List<Nat>, x_: s.regs(0) == Cell::num(x), h: IsList(s.tree, xs)([0]), bare: Bare(s.tree), owned: Owned(1, s)): Machine_appends(s, m, at_, x, xs) {
             // `append` has no variables of its own that need memory. So it starts with the trees as they are.
             let l = w.lies;
             let first = with_own(1, 0, s);

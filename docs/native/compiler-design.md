@@ -595,6 +595,9 @@ This is a theorem about values, in the user's own file. With `rule` in front, it
 same reader that reads programs. Nobody writes rules about the intermediate language. More examples are in [rules.hthr](../../lib/native/examples/rules.hthr), and
 [the library's own rules](../../lib/native/optimize/standard.hthr) are written in the same way.
 
+This declares four things: the theorem, `clear_bits::sides` with the two sides and the conditions as expressions, the theorem `clear_bits::right` about these, and `clear_bits::rules`, which is what the compiler uses. The proof is apart since a
+program that uses a rule should load the sides alone. When it was a part of the rule, each question to the compiler gave the proofs of all rules to the kernel again, and `heather run` took 5 seconds and not 3.
+
 | A rule can say | How | When it is used |
 | --- | --- | --- |
 | a condition | `h: x < 256` | the optimizer *knows* it at that point, from a range or a test on the way |
@@ -705,7 +708,20 @@ The theorem says that the new buffer agrees with the old one where someone looks
 - **Not across labels and loops:** a buffer that goes to a label or into a loop is needed in whole. So clearing a buffer in a loop and filling it in a second one keeps both.
 - **A store that clears a secret** is such a store, if the buffer is written again. One at the end stays, since the caller gets the buffer. See [the issue about erasing secrets](../../issues/native-secret-erasure.md).
 
-**It can't fail:** it is a function on any code, and its theorem has no condition. The walk is the same. No step of the optimizer tests its result and goes back to the old code, except one: writing an operation compares the
+**What only one arm uses goes into that arm** ([late.hthr](../../lib/native/optimize/late.hthr)). The walk does this for everything that it can compute anew. It can't for a load, since the order of loads and stores is the
+program's, nor for a value that comes out of a label or a loop. So a pass before the walk moves these. `width(xs[i], byte_at(i + 1), byte_at(i + 2))` loads the second byte only where the first one isn't a letter by itself:
+
+- **Going back** through the program, it finds for each place who wants it: one arm of the next test, or somebody at once. Two arms count as at once. A store does too, for everything that is computed before it, so no load moves over a store.
+- **Going forward**, it writes the program again. A value that one arm wants waits, and is written when the arm begins. A whole block can wait too, if it does nothing but compute its values: no store, no call, and no jump out of it.
+- *Why it is always right:* what waits is written before anything that uses it, whatever the first step said. So its theorem has no condition, and a bad answer of the first step only makes a value come too early.
+- Moving down never makes a condition harder to meet. The program met it before the test, and a test only adds to what is known.
+- **Limits:** a value that both arms want, or that one arm wants and the code behind it, stays before the test. So does a load with a store between it and the arm, even if the store is to another place. `load_before` in
+  [arms.hthr](../../lib/native/examples/arms.hthr) shows that.
+
+It costs about 1% of the steps of a small function's compilation, and changed the code of only two programs of the [race](../../bench/README.md), `utf8_valid` and `parse_decimal`. In `utf8_valid`, a letter had cost three loads and three tests
+too many. Together with the next section's change to labels, a byte takes 9 instructions and not 28.
+
+**It can't fail:** thinning is a function on any code, and its theorem has no condition. The walk is the same. No step of the optimizer tests its result and goes back to the old code, except one: writing an operation compares the
 numbers of places with the scope. It is proved that this test always passes where a run comes.
 
 ### Finding facts
@@ -784,7 +800,7 @@ Ours is built like Cranelift's: a value enters the graph when it is created, and
 **The library's [e-graph](../../lib/std/data/egraph.hthr) isn't used.** It has no statement that its equations are true, and its maps are far too slow in the kernel. What we took from it is the idea of
 the cheapest form.
 
-**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 1.4, 2.6, 5.3 and 10.6 million steps of the kernel for the whole optimizer, with all rules of the library. A load costs several times as much, since it looks for its value in the stores before it, but only in so many. For the graph alone it is 0.9, 1.7, 3.5 and 6.9 million. Without rules it is a quarter of that. The
+**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 1.4, 2.8, 5.5 and 11 million steps of the kernel for the whole optimizer, with all rules of the library. A load costs several times as much, since it looks for its value in the stores before it, but only in so many. For the graph alone it is 0.9, 1.7, 3.5 and 6.9 million. Without rules it is a quarter of that. The
 sketch, with its list, ran out of steps at 80 operations. Five things keep it straight:
 
 - Classes are found by number in a [table](../../lib/native/table.hthr), and expressions and rules by a number made from their operation. Nothing is hashed with a random seed.
@@ -796,7 +812,7 @@ sketch, with its list, ran out of steps at 80 operations. Five things keep it st
 *Tests inside each other* cost no more than others: rows of 4, 8, 16 and 32 tests on one value take 0.5, 1.0, 2.2 and 5.4 million steps. It was the square of their number before, and 58 million for the last one. All tests that
 are known to be false are in one class, the constant `false`, and two places went through all of them again for each new one. A fact is told now only to the ways to compute the class that it is about, and not to those of the constant that this
 turns out to be. And a class that is a constant already isn't looked at again, since a new fact says nothing more about it. [optimized.hthr](../../lib/native/examples/optimized.hthr) has a row of 24 tests that fails if this comes back.
-`utf8_valid` of the race, with 124 operations after the optimizer, takes 34 million steps, which is still much for its size.
+`utf8_valid` of the race, with 158 operations after the optimizer, takes 37 million steps, which is still much for its size.
 
 For small functions, the optimizer pays for itself or nearly so, because the stages after it have less to do: `memchr`, `memcmp`, `sort` and `lower_bound` compile in fewer steps than without it, and `sum` and `crc32` take up to a fifth more.
 
@@ -809,7 +825,8 @@ What tests are made of is in the graph, as with every value. [testing.hthr](../.
 
 In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
 brings a constant, the test behind the label is then known, and two tests with a bit in between become two branches. The [plan](../../lib/native/optimize/planner.hthr) decides how much is copied:
-up to 8 operations for each jump more than one if there is a test to win, and 2 otherwise. These are guesses, and need no proof.
+up to 8 operations in all for the jumps after the first if there is a test to win, 16 if every jump makes the part shorter, and 2 otherwise. These are guesses, and need no proof.
+To see how much is left of the part, the plan leaves out what a known value decides: in `a && b`, a known `a` costs nothing, and neither does what only `a` needed.
 
 Where the part is too large for that, single jumps can still go past the label. The plan looks at the code behind it once more for each jump that brings a known value, and if little of it is left, that jump
 gets this little as its own code. So in `while i < n && xs[i] < 10 { … }` each test that fails leaves the loop directly, however long the loop is. `leading_number` in the examples shows it.
@@ -822,20 +839,20 @@ Operations without the constants, which are mostly part of an instruction. The f
 
 | | before | after | bytes before | after |
 | --- | --- | --- | --- | --- |
-| `sum` | 1 + 4 | 1 + 4 | 48 | 42 |
-| `memchr` | 1 + 5 | 0 + 4 | 97 | 58 |
-| `memcmp` | 5 + 5 | 0 + 7 | 127 | 83 |
-| `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
-| `lower_bound` | 0 + 9 | 0 + 7 | 128 | 64 |
-| `sort` | 0 + 15 | 0 + 12 | 179 | 122 |
-| `crc32` | 2 + 9 | 1 + 10 | 80 | 73, both with the table |
-| `fill_sum`, with `a * b + 7` in its loop | 0 + 7 | 2 + 5 | 64 | 55 |
-| `table_sum`, with `y * w + x` in the inner loop | 0 + 8 | 0 + 9 | 99 | 99 |
-| `scaled`, which divides `a / b` in its loop | 0 + 7, with a division | 2 + 10, the division before the loop | 105 | 104 |
-| `four_products`, a loop of 4 rounds | 0 + 6 | 15 + 0 | 58 | 56 |
-| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 6, with a product | 0 + 5, no product | 62 | 46 |
-| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 10 | 0 + 8 | 108 | 79 |
-| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | 41 | 39 |
+| `sum` | 1 + 4 | 1 + 4 | 45 | 42 |
+| `memchr` | 1 + 5 | 0 + 4 | 92 | 65 |
+| `memcmp` | 5 + 5 | 0 + 7 | 124 | 90 |
+| `memcpy` | 0 + 4 | 0 + 4 | 46 | 41 |
+| `lower_bound` | 0 + 9 | 0 + 7 | 120 | 63 |
+| `sort` | 0 + 15 | 0 + 12 | 172 | 128 |
+| `crc32` | 2 + 9 | 1 + 10 | 74 | 70, both with the table |
+| `fill_sum`, with `a * b + 7` in its loop | 0 + 7 | 2 + 5 | 61 | 55 |
+| `table_sum`, with `y * w + x` in the inner loop | 0 + 8 | 0 + 9 | 96 | 102 |
+| `scaled`, which divides `a / b` in its loop | 0 + 7, with a division | 2 + 10, the division before the loop | 102 | 113 |
+| `four_products`, a loop of 4 rounds | 0 + 6 | 15 + 0 | 56 | 56 |
+| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 6, with a product | 0 + 5, no product | 59 | 47 |
+| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 10 | 0 + 8 | 99 | 83 |
+| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | 37 | 32 |
 
 What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
 A table of constants isn't counted here. Its place is computed once, before the loop.
@@ -1563,7 +1580,7 @@ processors in the tables, and the counts are what this stage makes of the operat
 | divide | a latency of 17 to 102 | takes `rax` and `rdx`, and one or two instructions before it. 8 and 16 bits take two more |
 | a value more than fit in registers | 2 for each use, times the rounds of the loop | |
 
-**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 places ([how a program gets them](vectors-in-the-source.md), a proposal). Nothing here
+**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 registers ([how a program gets them, and what changes here](vectors-in-the-source.md#the-second-row-of-registers), a proposal). Nothing here
 depends on there being only one row.
 
 ## 11. The machine underneath
@@ -1840,7 +1857,7 @@ arguments. Then the theorem says only that some number is enough. The header has
 
 A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. A long
 row of operations is dearer, at about a million steps for each, so [about 100 of them](../../issues/native-reader-long-functions.md) fit. The reader itself takes 500. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
-A build of all five takes 13 seconds. Most of it is [loading the optimizer's rules](../../issues/compiler-questions-load-the-rules-again.md) for each question,
+A build of five functions takes 7 seconds. Most of it is [loading what each question to the compiler needs](../../issues/compiler-questions-load-the-rules-again.md),
 and [`lib/native`](../../issues/many-imports-rescope-names.md).
 
 So there is one kind of file, and none whose bytes were only computed by a program that nobody checked. When the compiled compiler
@@ -1923,7 +1940,7 @@ For Minus. Each works in the recommended way today.
 25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
    2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
    place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
-26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 6 seconds (1.8 before the optimizer, and [it can come down again](../../issues/compiler-questions-load-the-rules-again.md)), and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
+26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 3 seconds ([it can come down further](../../issues/compiler-questions-load-the-rules-again.md)), and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
    the recommendation was no. Answer 23 speaks for it, and without C nothing else stands behind the answer on the screen. The other way is faster, and then the output has to say that nothing was checked.
 29. **What happens when a test at the entry fails?** *Example:* C calls `memcpy(to, 4, from, 4, 9)`. The program stops at a `ud2`, and the shell says "Illegal instruction". *Recommended:* leave it so. The C signature is the same as without
    tests, nobody can overlook it, and nothing was changed. The other way is one more way to return, which C has to look at and can forget. `memcpy` has no room for it: its result already takes both registers that C reads.
