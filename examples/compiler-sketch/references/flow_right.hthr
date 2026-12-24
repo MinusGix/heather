@@ -389,10 +389,12 @@ namespace Places {
             lent: (j, a: Nat) → arg(c.lent, j) == Some(a) → usable(reg_row(k, p, a)) == true,
             passed: (r, a: Nat) → arg(c.passed, r) == Some(a) → usable(reg_row(k, p, a)) == true,
             apart_: first_overlap(what(k, p), c.lent) == None,
+            ends: sent_ends(k, p, open_in(g), c) == None,
             many: count(c) == g.count,
             tells_: tells(g.count, names_in(g.count, g.start), what(g.count, g.start), lifted(k, what(k, p), c), from_itself(g.count, g.start)) == true,
             firm_: keeps_firm(k, what(k, p), c, firm_of(g), firm) == true,
-            along_: Bool::or(g.empty, goes_along(k, what(k, p), c)) == true
+            along_: Bool::or(g.empty, goes_along(k, what(k, p), c)) == true,
+            twice: first_twice(c.back) == None
         }
 
         theorem call_tests(k: Nat, firm: Nat → Bool, p: Known, g: Signature, c: Call, h: no_call(k, firm, p, g, c) == None): Call_tests(k, firm, p, g, c) {
@@ -405,7 +407,7 @@ namespace Places {
             let seven = none_first(_, _, six.snd);
             let good = none_both(_, c.lent, c.passed, one.fst);
             let gets_ = and_parts_(_, _, none_or(_, _, five.fst));
-            Call_tests::mk(|j, a, e| not_stale(k, p, a, none_at(_, _, good.fst, j, a, e)), |r, a, e| not_stale(k, p, a, none_at(_, _, good.snd, r, a, e)), two.fst, same_eq(_, _, gets_.fst), (and_parts_(_, _, gets_.snd)).snd, none_or(_, _, six.fst), none_or(_, _, seven.fst))
+            Call_tests::mk(|j, a, e| not_stale(k, p, a, none_at(_, _, good.fst, j, a, e)), |r, a, e| not_stale(k, p, a, none_at(_, _, good.snd, r, a, e)), two.fst, four.fst, same_eq(_, _, gets_.fst), (and_parts_(_, _, gets_.snd)).snd, none_or(_, _, six.fst), none_or(_, _, seven.fst), seven.snd)
         }
 
         // ## The rows of what comes back
@@ -443,6 +445,21 @@ namespace Places {
 
         theorem zero_plus(k: Nat): 0 + k == k { by omega }
 
+        theorem call_fits({ k: Nat }, { p: Known }, F: Fine(k, p), g: Signature, E: Fine(g.count, g.finish), firm: Nat → Bool, c: Call, h: no_call(k, firm, p, g, c) == None): Call_fits(k, p.rows, with_names(now(p), c, results(g, c.back)(unused(k, p))), g.finish.rows, unused(k, p)) {
+            let T = call_tests(k, firm, p, g, c, h);
+            let n = now(p);
+            let d = unused(k, p);
+            let end = g.finish.rows;
+            let e: g.count == count(with_names(n, c, results(g, c.back)(d))) = flip(chain(same_count(n, c, results(g, c.back)(d)), T.many));
+            Call_fits::mk(There_all::mk(|j, b, h| {
+                let ⟨a, is_, that⟩ = arg_named(n, c.lent)(j, b, h);
+                along(|b: Nat| Here(row_at(p.rows, up(k, b))), flip(that), used_here(_)(T.lent(j, a, is_)))
+            }, |j, b, h| {
+                let ⟨a, is_, that⟩ = arg_named(n, c.passed)(j, b, h);
+                along(|b: Nat| Here(row_at(p.rows, up(k, b))), flip(that), used_here(_)(T.passed(j, a, is_)))
+            }), along(|m: Nat| Good(m, end), e, E.good), along(|m: Nat| Alone(m, end), e, E.alone), lt_weak(_, _, big_(F)), fresh_back(g, _, e, c.back)(d), up_unused(F))
+        }
+
         theorem do_call_right({ k: Nat }, { p: Known }, F: Fine(k, p), g: Signature, E: Fine(g.count, g.finish), firm: Nat → Bool, c: Call, h: no_call(k, firm, p, g, c) == None): Stepped(k, p, do_call(k, p, g, c), returned(k, what(k, p), c, what(count(c), g.finish), firm_of(g))) {
             let T = call_tests(k, firm, p, g, c, h);
             let n = now(p);
@@ -451,14 +468,7 @@ namespace Places {
             let c2 = with_names(n, c, R);
             let end = g.finish.rows;
             let u = after_call(k, p.rows, c2, open_in(g), firm_of(g), end);
-            let e: g.count == count(c2) = flip(chain(same_count(n, c, R), T.many));
-            let fits: Call_fits(k, p.rows, c2, end, d) = Call_fits::mk(There_all::mk(|j, b, h| {
-                let ⟨a, is_, that⟩ = arg_named(n, c.lent)(j, b, h);
-                along(|b: Nat| Here(row_at(p.rows, up(k, b))), flip(that), used_here(_)(T.lent(j, a, is_)))
-            }, |j, b, h| {
-                let ⟨a, is_, that⟩ = arg_named(n, c.passed)(j, b, h);
-                along(|b: Nat| Here(row_at(p.rows, up(k, b))), flip(that), used_here(_)(T.passed(j, a, is_)))
-            }), along(|m: Nat| Good(m, end), e, E.good), along(|m: Nat| Alone(m, end), e, E.alone), lt_weak(_, _, big_(F)), fresh_back(g, _, e, c.back)(d), up_unused(F));
+            let fits = call_fits(F, g, E, firm, c, h);
             let C = call_right(k, p.rows, c2, open_in(g), firm_of(g), end, d, F.good, fits);
             let size: u.size == p.rows.size + len(R) = chain(give_size(k, p.rows, c2, end, R)(_, _), mapped(|m: Nat| m + len(R), (call_steps(k, p.rows, c2, open_in(g), firm_of(g), end, d, F.good, fits)).size));
             let after_ = at_or(names_back(g, c.back, p.now)(d), 0);
