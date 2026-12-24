@@ -23,6 +23,8 @@ Most are in `crates/k1-modules/tests/project.rs` (23), `crates/elab-v2-arena/tes
   a `¬` theorem in the library ([the audit](../docs/test-value-audit.md), §5).
 - When few are left, let `cargo clippy` or a small script refuse new ones.
 
+Cases that have no test at all today are in [[refusals-without-a-test]].
+
 Tests that only want "both kernels say the same" compare two results and are fine.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/refusal-tests-pin-their-reason.md`.

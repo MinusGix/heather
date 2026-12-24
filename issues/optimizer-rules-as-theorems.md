@@ -42,6 +42,9 @@ Until then the word should be refused, as [[partial-fn-means-fn]] asks.
 The example compiles to code without a subtraction, the same rule with a wrong right side is refused as a theorem, and the
 report names `clear_bits`.
 
+A rule that would lead back to itself is refused, alone or through others. The old tests for that and for wrong shapes:
+`git show legacy-final-2026-12:crates/elab/tests/csimp.rs`.
+
 ## Worth reusing
 
 `docs/native/optimizer-rules-design.md`, and the rules themselves in

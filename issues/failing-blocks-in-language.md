@@ -24,6 +24,10 @@ ignored, the file fails, and such a test has to be a string in Rust
 A false statement is better as a theorem, `theorem not_wrong: ¬ (1 = 2) { … }`. This is for the rest: a type
 error, a missing instance, a function that doesn't end, the words of a message.
 
+The old library had 1,428 of these comments in 375 files: 557 about tactics, 165 about ownership, 144 about native
+code, 142 about the core library, and the rest in between. What today's checker refuses without a test is
+listed in [[refusals-without-a-test]].
+
 ## To decide
 
 The comment, or a block in the language as in Idris 2:

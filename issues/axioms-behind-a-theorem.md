@@ -5,7 +5,7 @@ labels: [cli, trust, lost-in-cutover]
 area: infrastructure
 milestone: [none]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 ```heather
@@ -29,6 +29,10 @@ results depend on it.
 - "None" said clearly.
 - Proofs count, not only statements. The cache leaves proofs closed, so this has to open them.
   `Offer` in `crates/k1-modules/src/receipt.rs` already treats modules with axioms apart.
+
+The old tests to take over are `git show legacy-final-2026-12:crates/elab/tests/axiom_provenance.rs` (eight): a path through
+several theorems, the shortest path and always the same one, an axiom that only an instance found by the checker uses, one
+that a tactic brings in, and an axiom that is imported and not used.
 
 ## Done when
 

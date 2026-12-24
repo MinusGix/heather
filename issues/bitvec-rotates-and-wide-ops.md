@@ -46,9 +46,27 @@ numbers, hashes and division by a constant use these.
 **Reading words from bytes.** The old `be_join_32`, `be_join_64`, `swap_bytes_32` and
 `swap_bytes_64` said that reading big-endian and swapping agree.
 
+**Bounds of `&` and `|` at any width, and a difference without a borrow.** `omega` gives false counterexamples to all
+of these (tried 2026-12-24):
+
+```heather
+theorem e(n: Nat, x, y: BitVec(n)): (x & y).toNat() <= x.toNat() { by omega }
+theorem f(n: Nat, x, y: BitVec(n)): (x | y).toNat() <= x.toNat() + y.toNat() { by omega }
+theorem g(n: Nat, x, y: BitVec(n), h: y.toNat() <= x.toNat()): (x - y).toNat() + y.toNat() = x.toNat() { by omega }
+theorem i(x: u32): (x & 255).toNat() < 256 { by omega }
+```
+
+`bv_decide` proves `g` and `i` at a fixed width, so the need is a width `n` and goals that mix in other numbers. The old
+lemmas were `toNat_band_le_left`, `toNat_band_le_right`, `toNat_bor_le_add`, `toNat_band_ofNat_le` and `BitVec::toNat_sub`, which
+29 old files used. As `register omega` facts nobody would have to name them. `toNat_sub_mod` in
+`lib/std/data/bitvec/signed.hthr` has the general difference.
+
+Not needed again: `bxor_solve_*` at a fixed width (`bv_decide` proves them), and the `low_mask` laws, most of which are in
+`lib/std/data/bitvec/bits.hthr`. `(f ⊕ b) ⊕ b = f` at any width is not found by `simp`.
+
 ## Done when
 
-The two refused theorems above check, `mul_wide` is there with its theorem, and
+The refused theorems above check, `mul_wide` is there with its theorem, and
 a proof in `lib/std/crypto` or `lib/native` gets shorter by using them.
 
 Old statements: `git show legacy-final-2026-12:lib/std/bitvec/bitvec.hthr`, and

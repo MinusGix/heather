@@ -4,7 +4,7 @@ status: open
 labels: [tooling, metaprogramming, design, lost-in-cutover]
 area: language
 created: 2026-07-24
-updated: 2026-12-23
+updated: 2026-12-24
 milestone: [none]
 ---
 
@@ -55,6 +55,8 @@ Things that the old one taught:
 
 Reusable: `git show legacy-final-2026-12:crates/lsp/src/main.rs`,
 `git show legacy-final-2026-12:docs/elaborator/info-tree-design.md`.
+Its ten tests are worth taking over first (`git show legacy-final-2026-12:crates/lsp/tests/protocol.rs`): unsaved text of an
+imported file wins over the cache, and columns count UTF-16 units, as the protocol wants.
 Clients: [[vscode-lsp-client]]; `editors/zed` still tries to start `heather-lsp`.
 
 ## Done when

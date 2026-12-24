@@ -32,7 +32,8 @@ rows up to there.
 - `--timings` and `--profile` write what they have when the run is stopped.
 - Too little memory for the first thread is an error message, not a panic.
 - For each declaration the timings also say by how much the memory grew. The old table had that, and it's what finds the one that eats the machine.
-- `scripts/capped` can then go.
+- `scripts/capped` can then go. The file `.heather/config.toml`, where the old command found its limits, was deleted on
+  2026-12-23 because nothing read it. A setting could go into `heather.toml` instead.
 
 How it was done: a soft CPU limit two seconds under the hard one, so that SIGXCPU arrives first
 and a handler can speak (`git show legacy-final-2026-12:crates/cli/src/rails.rs`), and a message when an

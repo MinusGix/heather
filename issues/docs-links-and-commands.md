@@ -21,7 +21,13 @@ Someone follows a link in `docs/` and finds nothing. Counted on 2026-12-24, with
 - 237 of 431 documents outside the archive name a removed crate.
 
 `README.md`, `CLAUDE.md`, `docs/README.md`, the book and `examples/README.md` have nearly no broken links. A test looks at five of them
-(`crates/k1-cli/tests/front_door.rs`). The old tests read every `heather …` command in all documents.
+(`crates/k1-cli/tests/front_door.rs`).
+- `docs/kernel/k1-cutover-plan.md` says that the records of the move, `crates/k1-bench/SCALE_REPORT.md` and
+  `crates/k1-arena/SCALE_RESULTS.md`, are kept. Both were deleted on 2026-12-23, and so were
+  `docs/infrastructure/{benchmarking,cloud-benchmarks,frontend-benchmarking}.md`, which six documents outside the archive still cite. Either put the two
+  records into `docs/archive/` or point to `git show legacy-final-2026-12:crates/k1-bench/SCALE_REPORT.md`.
+
+The old tests read every `heather …` command in all documents.
 
 ## Wanted
 

@@ -17,7 +17,12 @@ commands for this, and they worked on GCC's object files too:
   branch prediction
 - `heather perf-fit` measured the processor and corrected the model's numbers
 
-All are gone. `scripts/perf` measures how long checking takes, and not how fast compiled code is.
+- `scripts/bench-native` ran the linked functions next to Rust's, counted their instructions and compared the numbers
+  with a stored record
+
+All are gone. `scripts/perf` measures how long checking takes, and not how fast compiled code is. The numbers for the new
+compiler were measured once by hand (`docs/native/compiler-design.md`, "What the optimizer should send"): `sum` takes 1.44
+ticks a byte and GCC's 0.63, a search in a table 800 a call and GCC's 144.
 
 ## What should happen
 
@@ -30,7 +35,11 @@ All are gone. `scripts/perf` measures how long checking takes, and not how fast 
 
 An exact simulator is worth it only if the first two are not enough.
 
-Worth reusing: `git show legacy-final-2026-12:crates/cli/src/perf_obj.rs`, `perf_sim.rs` and
+`docs/native/native-benchmarking.md`, `regex-benchmarks.md` and `git-packs.md` still tell the reader to run
+`scripts/bench-*`, which are gone.
+
+Worth reusing: `git show legacy-final-2026-12:crates/linked/benches/baseline.tsv` (the record),
+`legacy-final-2026-12:crates/cli/src/perf_obj.rs`, `perf_sim.rs` and
 `perf_fit.rs` beside it, `docs/native/performance-models-design.md`, and the tables in
 `profiles/llvm`, which are still on master.
 

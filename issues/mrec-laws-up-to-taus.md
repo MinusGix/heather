@@ -24,6 +24,8 @@ The statements carry over, the proofs don't. `Eutt` was a coinductive relation, 
 
 `Bisim::mrec_iter` was used by the proof that native calls run as their meaning says.
 
+Three old files used `rec_cong`, `mrec_cong` or `mrec_iter`.
+
 Old proofs: `git show legacy-final-2026-12:lib/std/itree/coitree_rec.hthr`, from `Eutt::mrec_cong` on, and `coitree_eutt.hthr` beside it.
 
 ## Done when

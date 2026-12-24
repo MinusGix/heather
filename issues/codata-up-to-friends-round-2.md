@@ -33,6 +33,8 @@ For a type with one shape, such as `Stream`, the rest is the elaborator's work. 
 - Self-calls under a function that keeps structure ("friends"): `add(nats(n), nats(n))`, `bind(t, h)`, or `trans(r1, r2)` in a proof. Without this, a proof that two runs agree has to guess a relation that its own steps land in.
 
 The library works around it. A `CoTree` (`lib/std/codata/coitree/core.hthr`) packs a type of states with a clock, so it lives one universe higher than its results. `Bisim` is agreement at every depth, and `Eutt` is agreement of traces in both directions. Neither is a coinductive relation.
+So a `CoTree` or a `Partial` value can't be an element of a `List` or an `Option`, and an answer in an event can't be one
+either. 34 old files used `CoTree`, which was an ordinary `Type` then.
 
 ## Facts to keep
 

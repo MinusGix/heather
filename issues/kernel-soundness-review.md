@@ -25,11 +25,25 @@ None of these came with a program that a user could write. Terms built by hand m
 ## For K1
 
 - **Say why each key is enough.** For every table and every comparison by address in `crates/k1-arena`: one sentence beside the code, "this key is enough because …", and the test that fails without it. Any two proofs of `Unit` or `Squash(A)` are equal, so a table of equal terms is only sound if its key also settles the type.
+  One to start with: `decided` in `crates/k1-arena/src/judge.rs` (`same_term`) keeps a verdict under the
+  spelling of the two terms, without their type. It seems to be enough because every variable has a number of its own
+  and so one type. The comment doesn't say so and no test tries it: compare a pair at `Unit` or `Squash(A)` first, then the same
+  pair at `Nat` in one declaration, and want `0 = 1` and `Empty` refused. Neither master nor the branch has it.
 - **Only a "yes" may be remembered** beyond the place where it was found.
 - **The table that looks like the old bug is sound.** `same_term` in `crates/k1-arena/src/judge.rs` remembers equal terms by how they are written, without their type. That is enough in K1: a variable has a number that is used once, and a λ, a pair and `Squash::mk` name their type, so one way of writing has one type. Checked on 2026-12-24 with the old counterexample (`x 0` against `x 1`, at `Unit` in one branch and at `Nat` in the other), 15 more terms made by hand and 2,300 at random, through both kernels. All verdicts agreed, and nothing false was accepted. The branch has a test for it, `equal_at_one_type_and_not_at_another` in `crates/k1-arena/tests/rules.rs`. It has to reach master, because the argument breaks as soon as a term is stored without its type.
 - **Fast operations** are checked against their equations when a function is declared. Try functions that satisfy the equations only on some values.
 - **Checks of the shortcuts while testing.** In a debug build the old kernel could do the work again that a shortcut had saved, always or once in 16 times, and compare (`git show legacy-final-2026-12:crates/kernel/src/checks.rs`). Today only separate tests compare the fast kernel with the small one.
 - The old suite had a fuzzer over whole programs and a comparison of the evaluator with one-step computation. See what of it still has no counterpart (`git show legacy-final-2026-12:crates/kernel/tests/conv_differential.rs`).
+
+What the old tests in `crates/kernel/tests` had, against the branch:
+
+| Old test | The branch |
+| --- | --- |
+| A verdict never flips when there are fewer steps (`fuel_never_flips_a_verdict`) | `limits.rs` sweeps the steps for calls. Not for the fast paths in `fast.rs` and `words.rs`. |
+| Deep terms on a small stack (`deep_terms.rs`) | Done for every form (`depth.rs`). |
+| Terms changed at random stay equal, and damaged ones differ (`conv_pair_properties.rs`) | Done (`agree.rs`). |
+| Laws of substitution (`subst_laws.rs`), and evaluation keeps the type (`conv_properties.rs`) | Missing. |
+| The four tests of `conv_memo_scopes.rs` | The scopes are done for types (`rules.rs`), not for comparisons. |
 
 ## Done when
 
