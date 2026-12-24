@@ -1,13 +1,14 @@
 # Vectors in the source
 
-Status: **proposed, 2026-12-24, please object.** Nothing in `lib/native` has changed. The example is a checked file,
-[`lanes.hthr`](../../examples/compiler-sketch/lanes.hthr). The times come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), since our compiler makes no vector code yet.
+Status: **the library is there, the compiler is proposed, 2026-12-24, please object.** Nothing in `lib/native` has changed.
+[`lib/std/data/lanes.hthr`](../../lib/std/data/lanes.hthr) has the loops, each beside the plain one, and
+[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. The times come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), since our compiler makes no vector code yet.
 
 ## In short
 
 - **A program stays a loop over single bytes.** The compiler does 32 of them at a time where it can. Its output has a line for each loop, and if one stays slow, the line says why.
 - **Underneath is an ordinary type.** `Lanes(32, u8)` is 32 bytes side by side, and an operation on them is the ordinary function on each. One can also write with it directly.
-- **One theorem joins the two, for every width.** It is proved.
+- **One theorem joins the two, for every width.** It is proved: for sums, for searches and for loops that write.
 - **The program means the same everywhere.** 32 bytes are two registers on every x86-64 processor and on ARM, and one with AVX2.
 - **The default processor gets most of the speed.** 4,096 bytes take 178 to 220 ticks with two registers, 148 to 217 with AVX2, and 4,842 one at a time.
 
@@ -21,37 +22,36 @@ fn sum(xs: List<u8>) → u8 {
 }
 ```
 
-This is all that the user writes. The library has the same loop with `n` totals side by side:
+This is all that the user writes. The library has the same loop with `n` totals side by side, and a theorem:
 
 ```heather
-fn fold_by<A>(n: Nat, some: 0 < n, op: A → A → A, unit: A, xs: List<A>) → A {
-    let mut totals = Lanes::all(n, unit);
-    let mut i = 0;
-    while i + n <= len(xs) decreases len(xs) - i {
-        totals := Lanes::both(op, totals, Lanes::load(xs, i, n, by omega));
-        i := i + n;
-    }
-    fold(op, fold(op, unit, totals.items), drop(xs, i))
-}
+fn Bytes::sum_by(n: Nat, xs: List<u8>) → u8 { 0 + Lanes::fold_list(n, BitVec::word_add(8), 0, λ x => x, xs) }
+
+theorem Bytes::sum_by_same(n: Nat, xs: List<u8>): Bytes::sum_by(n, xs) = Bytes::sum(xs)
 ```
 
-And this theorem lets the compiler take the second for the first:
+`Lanes::fold_list` works for any operation and any `f` that is applied to the items first. This is the theorem that lets the compiler take it for a loop:
 
 ```heather
-theorem each_by<A>(body: A → A → A, inst laws: CommMonoid<A>(λ t x => body(x, t)), n: Nat, some: 0 < n, xs: List<A>, start: A):
-    Loop::run(Loop::each(body), (xs, start)) = body(fold_by(n, some, λ t x => body(x, t), laws.laws.monoid.unit, xs), start)
+theorem Lanes::fold_list_same<A, B>(n: Nat, op: B → B → B, inst laws: CommMonoid<B>(op), f: A → B, xs: List<A>, start: B):
+    op(start, Lanes::fold_list(n, op, laws.laws.monoid.unit, f, xs)) = Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start))
 ```
 
-On the left is what `for x in xs` stands for, with any body. `CommMonoid` is the library's class of operations that may be grouped and ordered as one likes.
-For `total + x` Heather finds the instance from the body of the loop, so `sum` needs no word about it.
+On the right is what `for x in xs { total := op(total, f(x)); }` stands for. `CommMonoid` is the library's class of operations that may be grouped and ordered as one likes.
+Heather finds the instance for `+`, so `sum` needs no word about it.
 
-`memchr` works the same way. `first_by` tests `n` values, goes on if none passes, and then looks one by one. `first_by_is` says that it finds the same place, for every `n` and every test. It needs no law, only that the `n` values are there.
+`memchr` works the same way. `Lanes::first` tests `n` values, goes on if none passes, and then looks one by one. `Lanes::first_same` says that it finds the same place, for every `n` and every test. It needs no law, only that the `n` values are there.
+
+So does a loop that writes, `out[i] := xs[i] + ys[i]`, with `Lanes::write_same`. It may also look at what was in the place, as `out[i] := out[i] ⊕ key` does.
+
+**All three rest on one idea.** `value(i)` is what the plain loop has at place `i`, and `block(i)` holds the `n` values from there on. `Gives(n, m, value, block)` says that they agree.
+There is one rule for each operation, and they fit together like the program: `Gives::each(λ x => x == c, Gives::load(n, len(xs), xs))` is all of the proof about `xs[i] == c`. One, two or more lists make no difference.
 
 ## Three ways to get there
 
-**a. Lanes in the source.** The user writes `fold_by(32, by omega, λ t x => t + x, 0, xs)`, or a loop over `Lanes` of their own.
+**a. Lanes in the source.** The user writes `Bytes::sum_by(32, xs)`, or `Lanes::fold_list(32, …)` with another operation, or a loop over `Lanes` of their own.
 
-**b. The compiler finds them.** The user writes `sum` as above. The reader has equations like `each_by` already: one of them, `each_counts`, turns a loop over a list into one over its places. A loop either gets its lanes or a line in the output.
+**b. The compiler finds them.** The user writes `sum` as above. The reader has equations like `fold_list_same` already: one of them, `each_counts`, turns a loop over a list into one over its places. A loop either gets its lanes or a line in the output.
 
 **c. A routine from its bytes.** Somebody proves the bytes of one `memchr`, as I did in [`MemchrAvx.hthr`](../../lib/x86/Thread/Programs/MemchrAvx.hthr), and the compiler calls it in place of the ordinary function.
 
@@ -60,8 +60,8 @@ For `total + x` Heather finds the instance from the body of the loop, so `sum` n
 | Whoever reads `sum` sees | one line, or a loop with a second one behind it | the plain loop | the plain loop |
 | `sum` | done | done | needs its own routine |
 | `memchr` | done, and also "is it a space?" | done, if the loop has the known shape | done, for this one test only |
-| Proved once | each operation on lanes, for each processor. `fold_by_is` and `first_by_is`: 88 and 74 lines | the same | nothing |
-| Proved for each program | nothing with these two loops. For a loop of one's own, that it equals the plain one | nothing | the whole routine for each processor. `memchr` with AVX2 is 278 lines |
+| Proved once | each operation on lanes, for each processor. The three loops, for all: 315 lines, and 376 lines about lists below them | the same | nothing |
+| Proved for each program | one line with these loops, as above. For a loop of one's own, that it equals the plain one | nothing | the whole routine for each processor. `memchr` with AVX2 is 278 lines |
 | When the order counts | it is another function, and an error if one claims that it's the same | a line in the output | nobody notices: your own loop stays slow |
 
 So **a** and **b** are one mechanism with two entrances.
@@ -80,12 +80,12 @@ fn hash(xs: List<u64>) → u64 {
 
 Each round needs the one before, and `hash([1, 2])` isn't `hash([2, 1])`. That is a theorem in the example.
 
-- **a:** `fold_by(32, …)` with `mixed` gives another result than `hash`. Whoever claims that it's the same, with `fold_by_is(mixed, 32, by omega, xs)`, gets this today: ``error: there is no instance of `CommMonoid<u64>(mixed)` ``.
+- **a:** Whoever claims that lanes give the same as `hash`, with `Lanes::fold_list_same(32, mixed, λ x => x, xs, start)`, gets this today: ``error: there is no instance of `CommMonoid<u64>(mixed)` ``.
 - **b:** the loop is compiled one word at a time, and the output gives the same reason.
 - **c:** nobody says anything.
 
 *Adding floating point numbers is refused too.* `(1 + 2⁻²⁴) + 2⁻²⁴` is `1`, and `1 + (2⁻²⁴ + 2⁻²⁴)` is more. This is proved as `plus_in_order`. C compilers leave such a loop slow, or change the result with `-ffast-math`.
-Here one can choose the other order by writing `fold_by(32, …)`. Its result is the same on every processor.
+Here one can choose the other order by writing `Lanes::fold_list(32, …)`. Its result is the same on every processor.
 
 *So is reading past the end.* This is the usual mistake in a loop by hand. `n` is at most `len(xs)`:
 
@@ -101,7 +101,7 @@ Near the largest word, `i + 32` starts again at 0, and the test holds. In C it c
 
 - **A type of value,** `n` lanes of one width. It takes as many registers as it needs, as a buffer takes two today.
 - **One operation, "this on each lane",** for every operation that there is. `x + 0 = x` then holds on lanes because it holds on each.
-- **Five that aren't lane by lane:** read, write, the same value in all lanes, "does none pass?" and "put them together".
+- **Five that aren't lane by lane:** read, write, the same value in all lanes, "does none pass?" and "put them together". A sixth, "add up eight neighbours", is only for sums of bytes in 64 bits.
 
 **Everything compiles.** Some operations have no instruction, such as a division, or a product of bytes on x86. Then a short sequence does it, and in the last resort each lane is taken out, computed and put back.
 That is always possible and proved once, like the [code without a plan](compiler-design.md#every-test-that-can-still-say-no). It is slow, so it gets a line in the output as well.
@@ -158,7 +158,7 @@ The function in `lib/std` is the meaning, and whoever calls it writes nothing sp
 | | A user writes | Somebody writes once | Today |
 | --- | --- | --- | --- |
 | counting bits | `x.popcount()` | nothing: it is one operation of the compiler, with a sequence for each target | 12 instructions. With x86-64-v2 it would be one, and on ARM four |
-| SHA-256 | `Sha2::compress(…)` | in the library, the same function with its state in two `Lanes(4, u32)`, two rounds at a time, and the theorem that it is the same. In the compiler, that these two rounds are `sha256rnds2` | that the instruction is two rounds of `lib/std` [is proved](../../lib/x86/Thread/ShaRounds.hthr). It is worth [278 against 1,861 MB/s](../../issues/sha2-compress-native.md) in Rust |
+| SHA-256 | `Sha2::digest(…)` | in the compiler, that two rounds are `sha256rnds2` | the function with its state in two `Lanes(4, u32)`, two rounds at a time, [is in the library](../../lib/std/crypto/sha2_lanes.hthr), with the theorem that it is the same for every message. That its two rounds are the instruction [is proved too](../../lib/x86/Thread/ShaRounds.hthr). It is worth [278 against 1,861 MB/s](../../issues/sha2-compress-native.md) in Rust |
 | AES | a function that doesn't exist yet | first the function, from the standard. Then as for SHA-256 | the instructions are in the view |
 
 - **These belong to no level.** Not even x86-64-v4 includes SHA or AES. They are asked for by name, as in `--cpu x86-64-v3+sha+aes`. Without them the plain function is compiled, and the output says so.
@@ -169,10 +169,10 @@ The function in `lib/std` is the meaning, and whoever calls it writes nothing sp
 
 **Lanes as an ordinary type, and the compiler finds them in plain loops through the library's theorems.** No new kind of `fn`: this replaces the `simd fn` of the [vision](../compilation-vision.md). In this order:
 
-1. The type and its operations, for the default processor, with `sum` and `memchr` written as in **a**.
-2. The two equations in the reader, and the lines in the output.
-3. Loops that write: `out[i] := f(a[i], b[i])`. It is the easiest of the three theorems, and isn't in the example.
-4. Newer processors, then SHA-256.
+1. *Done:* the type, its operations and the three loops in the library, and SHA-256.
+2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**.
+3. The equations in the reader, for sums, searches and loops that write, and the lines in the output.
+4. Newer processors, then the instructions for SHA-256.
 
 A routine from its bytes (**c**) stays for what no loop over lanes says, such as `copy` with `rep movsb` ([question 170](../questions.md)). When all this comes is [question 171](../questions.md).
 
@@ -180,7 +180,7 @@ A routine from its bytes (**c**) stays for what no loop over lanes says, such as
 
 **Machine code.** A second row of 16 registers, which no call keeps, and 32 bytes for each value of lanes in the frame. The proofs about each instruction exist in the view. Two registers for one value leave room for eight values in a loop.
 
-**Reader.** `each_by` is an equation like yours, with one thing that yours don't have. Your conditions are widths, words that hold a number, buffers that fit, and tests. This one is an instance.
+**Reader.** `Lanes::fold_list_same` is an equation like yours, with one thing that yours don't have. Your conditions are widths, words that hold a number, buffers that fit, and tests. This one is an instance.
 *Can a rule ask for an instance? And if there is none, can you keep that sentence for the output and read the loop as it stands?*
 
 **Answer of the reader (2026-12-24): yes, both. I tried it, and two things about the equation have to change first.**
@@ -240,11 +240,12 @@ The induction below it (`repeat_ends`) takes any relation, so this would be a se
 
 *One thing for the design of lanes.* If "this on each lane" is an operation that contains an ordinary one, a `rule theorem` about words holds on lanes by one proof for all rules, as long as its conditions are about constants. Then nobody states `x + 0 = x` twice.
 
-**Minus.** Question 290: if a loop stays slow, is a line in the output enough, or should one be able to say in the source that this mustn't happen? *Recommended: the line is enough.* Whoever needs lanes writes `fold_by(32, …)`, which always has them. So the language gets no new word.
+**Minus.** Question 290: if a loop stays slow, is a line in the output enough, or should one be able to say in the source that this mustn't happen? *Recommended: the line is enough.* Whoever needs lanes writes `Lanes::fold_list(32, …)`, which always has them. So the language gets no new word.
 
 ## What I am least sure of
 
 1. **How many loops have these shapes.** Of the 23 programs of [the race](../../bench/README.md) I count four: `sum`, `dot`, `count_bits` and `find_byte`. `reverse` and `matmul` would gain as much or more, and need lanes in another order, or two loops swapped. If no equation has the shape of a loop, the output can only say that, and not what is missing.
-2. **Sums that are wider than what they add.** The race's `sum` adds 32-bit words to a 64-bit total, so four totals read 16 bytes in a round. With single bytes it would be four. x86 has an instruction that adds up eight neighbours, and it needs an equation of its own.
+2. **Finding `op` and `f` in a loop.** The library covers sums that are wider than what they add. The race's `sum` adds 32-bit words to a 64-bit total: `f` is `λ x => x.resize(64)`, and four totals read 16 bytes in a round.
+   With single bytes it would be four as well, or 16 with the instruction that adds up eight neighbours. That is `Lanes::fold_list_groups` in the library, and [the instruction does the same](../../lib/x86/Thread/ByteTotals.hthr). But the reader has to see that `total + x.resize(64)` is `+` and this `f`, and which of the two forms is faster.
 3. **Places as words.** The example counts in `Nat`, which no register holds. For `for` the reader has a theorem that puts a word there. A `while` as in `memchr` needs one like it.
 4. **Strings that end with a zero.** `strlen` in C reads 32 bytes past the end, and relies on where pages begin. Our theorem lets a routine read only what it was given. So this stays one byte at a time.

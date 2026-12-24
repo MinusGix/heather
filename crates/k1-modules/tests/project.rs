@@ -167,8 +167,8 @@ fn k1db_rows_and_wrong_source_recovery() {
     let bytes = fs::read(path).unwrap();
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
-    // The key, and that it uses no imports.
-    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32 + 36);
+    // The key, that it uses no imports, and that nobody learned anything.
+    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32 + 36 + 4);
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
@@ -683,9 +683,9 @@ fn tactic_cache_rejects_corrupt_counts() {
         let mut header = rows[0].interface.to_vec();
         match case {
             0 => {
-                // After the key, the imports in use and the first offset comes
-                // the producer width.
-                let width = 32 + 36 + 4;
+                // After the key, the imports in use, a count and the first offset
+                // comes the producer width.
+                let width = 32 + 36 + 4 + 4;
                 assert_eq!(header[width], 59);
                 header[width] -= 1;
                 rows[0].interface = &header;
@@ -1178,7 +1178,7 @@ fn inline_arithmetic_and_specialized_universes_replay() {
 }
 
 #[test]
-fn transferred_prefix_matches_replay_from_disk() {
+fn an_import_from_disk_gives_the_same_bytes() {
     let cache = Cache::new();
     let sources = [
         ("a", "axiom small(T: Sort, x: T): x == x;
@@ -1610,8 +1610,8 @@ fn bounds_before_implicit_values_import() {
 }
 
 // A function with a measure comes with its form, although two theorems about it
-// follow. One with a loop is elaborated from its source, and its caller doesn't
-// say that this needs the theorems about loops.
+// follow. One with a loop needs the theorems about loops, and its caller doesn't
+// say so.
 #[test]
 fn measures_and_loops_reach_importers_at_once() {
     let c = Cache::new();
@@ -1633,25 +1633,74 @@ fn measures_and_loops_reach_importers_at_once() {
     }
 }
 
-// A declaration with a default argument is elaborated from its source, so it
-// can't come late. One restart has to be enough for it, and none if the text
-// names its type.
+// Nobody names the last import, and only the tactics' own copy of the arena is
+// there when the measure is checked.
 #[test]
-fn late_defaults_restart_once() {
+fn the_last_import_comes_late() {
     let cache = Cache::new();
-    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n } fn some -> Key { ⟨3⟩ }";
+    let base = "struct Key { n: Nat } fn Key::half(k: Key) -> Nat { k.n }";
+    let app = "import base; fn count(k: Key, n: Nat) -> Nat decreases n { match n { Zero => k.half(), Succ(m) => count(k, m) } }";
     build(&cache.0, &[("base", base)]).unwrap();
-    for (get, restarts) in [("get -> Nat { some.plus() }", 1), ("get(k: Key) -> Nat { k.plus() }", 0)] {
-        let app = format!("import base; fn first -> Nat {{ 1 }} fn {get}");
-        let b = build(&cache.0, &[("base", base), ("app", &app)]).unwrap();
-        assert_eq!(b.modules["app"].restarts, restarts, "{get}");
-        b.verify_project_k1(FUEL).unwrap();
-    }
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
 }
 
-// Nobody asks by name for these, and a module without them is checked twice:
-// a fact about a field, which `omega` finds by its term, and what a loop needs
-// when it is elaborated again.
+// `omega` asks for the facts whose terms it can see. A field is a term too.
+#[test]
+fn facts_about_a_field_are_loaded() {
+    let cache = Cache::new();
+    let base = "theorem start(x: Nat): x == x = by omega;
+        struct None { n: Nat, zero: n == 0 }
+        theorem None::is_zero(x: None): x.n == 0 { x.zero }
+        register omega None::is_zero;";
+    let app = "import base; theorem added(x: None, y: Nat): y == y + x.n = by omega;";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// A default can mention what its importer doesn't see, or names otherwise.
+#[test]
+fn defaults_come_from_their_own_module() {
+    let cache = Cache::new();
+    let base = "priv fn start -> Nat { 0 }
+        struct Key { n: Nat }
+        fn Key::plus(k: Key, by: Nat := start) -> Nat { by }
+        class Size<A> { size: A -> Nat }
+        fn sized<A: Size>(x: A, n: Nat := A.size(x)) -> Nat { n }
+        theorem same(k: Key, n: Nat := k.n): n == n { Refl() }
+        struct Pair2 { a: Nat, b: Nat := a }";
+    let app = "import base; fn start -> Nat { 1 }
+        instance Size<Key> { size := |k: Key| k.n }
+        fn get(k: Key) -> Nat { k.plus() }
+        theorem zero(k: Key): get(k) == k.plus() = Refl();
+        theorem own(k: Key): sized(k) == k.n = Refl();
+        theorem field(k: Key): k.n == k.n { same(k) }
+        fn pair -> Pair2 { Pair2 { a: 2 } }
+        theorem second: pair.b == 2 = Refl();";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// After a function with a measure come its equations, which are called alike.
+#[test]
+fn measured_functions_keep_their_parameters() {
+    let cache = Cache::new();
+    let base = "fn count<A>(x: A, n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => count(x, k) } }";
+    let app = "import base; theorem none<A>(x: A): count(x, 0) == 0 = Refl();
+        theorem step<A>(x: A, k: Nat): count(x, Succ(k)) == count(x, k) = count_eq(x, Succ(k));";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// Nobody asks by name for these: a fact about a field, which `omega` finds by
+// its term, and what a function with a loop comes with.
 #[test]
 fn unnamed_needs_are_loaded() {
     let facts = "import std::num; import std::data::list::list;

@@ -836,7 +836,7 @@ impl<'a> Printer<'a> {
             };
             if kind.is_none_or(plain) && (kind.is_some() || m.operator(op).is_none()) { return Some((op, given)) }
         }
-        let (class, field) = self.projection(id)?;
+        let (class, field) = self.m.projection(id)?;
         let f = &m.families[&class];
         if !f.class { return None }
         let given = args.get(f.params.len() + 1..)?.to_vec();
@@ -930,7 +930,7 @@ impl<'a> Printer<'a> {
     /// `(x + x).toNat()` would add in `Byte`.
     fn renamed(&mut self, t: E) -> bool {
         let (Global(id, _), args) = self.a.head_args(t) else { return false };
-        if self.projection(id).is_none() { return false }
+        if self.m.projection(id).is_none() { return false }
         let Some((_, operands)) = self.operation(t) else { return false };
         let Some(&carrier) = args.first() else { return false };
         operands.into_iter().any(|x| self.type_name(x).is_some_and(|name| !matches!(self.a.head_of(carrier), Global(id, _) if id == name)))
@@ -954,7 +954,7 @@ impl<'a> Printer<'a> {
     fn counted(&mut self, t: E) -> Option<String> {
         let x = self.position(t)?;
         let Global(id, _) = self.a.head_of(t) else { return None };
-        if self.full || self.projection(id).is_some() || self.is_number(x) || self.renamed(x) { return None }
+        if self.full || self.m.projection(id).is_some() || self.is_number(x) || self.renamed(x) { return None }
         let name = self.name(id)?;
         let (owner, method) = name.rsplit_once("::")?;
         let signature = self.signature(id)?;
@@ -1056,16 +1056,9 @@ impl<'a> Printer<'a> {
 
     // Records
 
-    /// The record and the position of the field that a projection gives.
-    fn projection(&self, id: u32) -> Option<(u32, usize)> {
-        let &(family, _) = self.m.observations.get(&id)?;
-        // A record has its constructor before the projections.
-        Some((family, (id - family - if self.m.families[&family].co { 1 } else { 2 }) as usize))
-    }
-
     fn record(&mut self, id: u32, args: &[E]) -> Option<(u8, String)> {
         let m = self.m;
-        if let Some((family, field)) = self.projection(id) {
+        if let Some((family, field)) = self.m.projection(id) {
             let f = &m.families[&family];
             let at = f.params.len() + f.indices;
             let base = *args.get(at)?;
@@ -1090,7 +1083,7 @@ impl<'a> Printer<'a> {
     // A field of a parent is written as if it were the record's own.
     fn receiver(&mut self, mut x: E, field: &str) -> String {
         while let (Global(id, _), args) = self.a.head_args(x)
-            && let Some((family, at)) = self.projection(id)
+            && let Some((family, at)) = self.m.projection(id)
             && let f = &self.m.families[&family]
             && at < f.parents.len() && !f.projections.iter().any(|p| p == field)
             && args.len() == f.params.len() + 1
@@ -1150,7 +1143,7 @@ impl<'a> Printer<'a> {
     fn kept(&mut self, family: u32, params: &[E], i: usize, x: E) -> Option<E> {
         let (Global(id, _), args) = self.a.head_args(x) else { return None };
         let (&s, own) = args.split_last()?;
-        (self.projection(id)? == (family, i) && own.len() == params.len() && own.iter().zip(params).all(|(&x, &y)| self.same(x, y))).then_some(s)
+        (self.m.projection(id)? == (family, i) && own.len() == params.len() && own.iter().zip(params).all(|(&x, &y)| self.same(x, y))).then_some(s)
     }
 
     // Text and lists
@@ -1253,7 +1246,7 @@ impl<'a> Printer<'a> {
             }
         }
         // A record taken apart.
-        if let (Global(id, _), of) = self.a.head_args(args[0]) && let Some((family, 0)) = self.projection(id)
+        if let (Global(id, _), of) = self.a.head_args(args[0]) && let Some((family, 0)) = self.m.projection(id)
             && let f = &self.m.families[&family] && f.eta && args.len() == f.projections.len()
             && let Some((&base, params)) = of.split_last() && args.iter().enumerate().all(|(i, &x)| self.kept(family, params, i, x).is_some_and(|x| self.same(x, base)))
         {
@@ -1454,7 +1447,7 @@ impl<'a> Printer<'a> {
             // The place of an index, whatever says what it counts.
             (App(f, x), _) if let Var(i) = self.a.get(x) && let (Global(id, _), of) = self.a.head_args(f)
                 && let [_, of] = of[..] && let Var(_) = self.a.get(of)
-                && self.projection(id).is_some_and(|(class, _)| self.m.families[&class].owner == "Operator::Position") => {
+                && self.m.projection(id).is_some_and(|(class, _)| self.m.families[&class].owner == "Operator::Position") => {
                 let i = found.len() - 1 - i as usize;
                 found[i] = Some(t);
                 true

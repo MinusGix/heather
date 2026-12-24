@@ -37,6 +37,7 @@ import self::does;
 import self::ins;
 import self::words;
 import self::facts;
+import self::high;
 import self::divide;
 import self::dividing;
 import self::select;
@@ -159,12 +160,18 @@ namespace Native {
 
     theorem no_code({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, d: Desc, t: Ty, v: Val(t), s: Mach, h: Stays(under(A, who), n, t, v, d, s), old: NotOld(next, now, d)): ChosenRight(own, f, may, A, who, next, n, now, just(ok, d, n), t, v, s) { ChosenRight::mk(ran_nothing(A, who, next, n, s), h, old) }
 
-    theorem new_word({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, o: WordOp, w: Width, v: BitVec(bits(w)), s: Mach, mem: OpMem(f, o, s), h: low_part(w, op_value(o, s)) = v): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, o), Ty::word(w), v, s) { ChosenRight::mk(ran_def(A, who, next, n, o, s, mem), λ at' below => chain(map_eq(low_part(w), _, _, chain(below(n, by omega), put_same(s.at, n, _))), h), ()) }
+    theorem new_word({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, o: WordOp, w: Width, v: BitVec(bits(w)), s: Mach, mem: OpMem(f, o, s), h: low_part(w, op_value(o, s)) = v): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, o), Ty::word(w), v, s) {
+        ChosenRight::mk(ran_def(A, who, next, n, o, s, mem), λ at' below => {
+            let is_ := chain(below(n, by omega), put_same(s.at, n, _));
+            (chain(map_eq(low_part(w), _, _, is_), h), eq_subst_l(λ(x: Bits(64)) => Clear_from(high_after(o), x), is_, clear_after(o, s)))
+        }, ())
+    }
 
     // What an operand is worth.
     theorem word_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, w: Width, v: BitVec(bits(w)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(w), v, d, s), is_: is_word(d) = true): low_part(w, arg_value(s, word_arg(d))) = v {
         match d generalizing (h, is_) {
             word(a) => shown_now(under(A, who), n, Ty::word(w), v, Desc::word(a), s, h),
+            narrow(a, b) => (shown_now(under(A, who), n, Ty::word(w), v, Desc::narrow(a, b), s, h)).fst,
             _ => impossible_ft(is_)
         }
     }
@@ -363,29 +370,49 @@ namespace Native {
     theorem word_not_old(next: Nat, now: Versions(), d: Desc, h: is_word(d) = true): NotOld(next, now, d) {
         match d generalizing (h) {
             word(_) => (),
+            narrow(_, _) => (),
             _ => impossible_ft(h)
         }
     }
 
+    // How far it is clear.
+    theorem clear_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, n: Nat, w: Width, v: BitVec(bits(w)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(w), v, d, s), is_: is_word(d) = true): Clear_from(high_of(d), arg_value(s, word_arg(d))) {
+        match d generalizing (h, is_) {
+            word(_) => word_low64(_),
+            narrow(a, b) => (shown_now(under(A, who), n, Ty::word(w), v, Desc::narrow(a, b), s, h)).snd,
+            _ => impossible_ft(is_)
+        }
+    }
+
     // The same word with another width.
-    theorem cut({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), w: Width, a: Width, v: BitVec(bits(a)), d: Desc, u: BitVec(bits(w)), s: Mach, h: Stays(under(A, who), n, Ty::word(a), v, d, s), ok: is_word(d) = true, is_: (x: Bits(64)) → low_part(a, x) = v → low_part(w, x) = u): ChosenRight(own, f, may, A, who, next, n, now, just(is_word(d), d, n), Ty::word(w), u, s) {
-        no_code(A, who, next, n, now, is_word(d), d, Ty::word(w), u, s, match d generalizing (h, ok) {
-            word(x) => λ at' below => is_(_, h(at', below)),
+    theorem cut({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), w: Width, a: Width, v: BitVec(bits(a)), d: Desc, u: BitVec(bits(w)), s: Mach, h: Stays(under(A, who), n, Ty::word(a), v, d, s), ok: is_word(d) = true, is_: (x: Bits(64)) → Clear_from(high_of(d), x) → low_part(a, x) = v → low_part(w, x) = u): ChosenRight(own, f, may, A, who, next, n, now, just(is_word(d), d, n), Ty::word(w), u, s) {
+        no_code(A, who, next, n, now, is_word(d), d, Ty::word(w), u, s, match d generalizing (h, ok, is_) {
+            word(x) => λ at' below => is_(_, word_low64(_), h(at', below)),
+            narrow(x, b) => λ at' below => {
+                let g := h(at', below);
+                (is_(_, g.snd, g.fst), g.snd)
+            },
             _ => impossible_ft(ok)
         }, word_not_old(next, now, d, ok))
     }
 
-    theorem resized({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), a, w: Width, v: BitVec(bits(a)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(a), v, d, s), c: Bool, e: narrower(a, w) = c, ok: (way(c, word_is(is_word(d), n, WordOp::extend(Sign::unsigned, from_size(a), word_arg(d))), just(is_word(d), d, n))).ok = true): ChosenRight(own, f, may, A, who, next, n, now, way(c, word_is(is_word(d), n, WordOp::extend(Sign::unsigned, from_size(a), word_arg(d))), just(is_word(d), d, n)), Ty::word(w), BitVec::resize(v, bits(w)), s) {
+    theorem resized({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), a, w: Width, v: BitVec(bits(a)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(a), v, d, s), c: Bool, e: must_clear(a, w, d) = c, ok: (way(c, word_is(is_word(d), n, WordOp::extend(Sign::unsigned, from_size(a), word_arg(d))), just(is_word(d), d, n))).ok = true): ChosenRight(own, f, may, A, who, next, n, now, way(c, word_is(is_word(d), n, WordOp::extend(Sign::unsigned, from_size(a), word_arg(d))), just(is_word(d), d, n)), Ty::word(w), BitVec::resize(v, bits(w)), s) {
         match c generalizing (e, ok) {
-            true => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(wider_right(a, w, _, e), map_eq(λ(x: BitVec(bits(a))) => BitVec::resize(x, bits(w)), _, _, word_right(A, who, next, n, a, v, d, s, h, ok)))),
-            false => cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x p => chain(narrow_right(a, w, x, e), map_eq(λ(x: BitVec(bits(a))) => BitVec::resize(x, bits(w)), _, _, p)))
+            true => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(wider_right(a, w, _, (both_true(_, _, e)).fst), map_eq(λ(x: BitVec(bits(a))) => BitVec::resize(x, bits(w)), _, _, word_right(A, who, next, n, a, v, d, s, h, ok)))),
+            false => match bool_dec(narrower(a, w)) {
+                Inl(longer_) => {
+                    have small: narrower(a, high_of(d)) = false := chain(flip(map_eq(λ(b: Bool) => and_then(b, narrower(a, high_of(d))), _, _, longer_)), e);
+                    cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x c p => chain(longer_clear(a, w, _, x, c, longer_, small), map_eq(λ(x: BitVec(bits(a))) => BitVec::resize(x, bits(w)), _, _, p)))
+                },
+                Inr(no) => cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x _ p => chain(narrow_right(a, w, x, no), map_eq(λ(x: BitVec(bits(a))) => BitVec::resize(x, bits(w)), _, _, p)))
+            }
         }
     }
 
     theorem signed_resized({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), a, w: Width, v: BitVec(bits(a)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(a), v, d, s), c: Bool, e: narrower(a, w) = c, ok: (way(c, word_is(is_word(d), n, WordOp::extend(Sign::signed, from_size(a), word_arg(d))), just(is_word(d), d, n))).ok = true): ChosenRight(own, f, may, A, who, next, n, now, way(c, word_is(is_word(d), n, WordOp::extend(Sign::signed, from_size(a), word_arg(d))), just(is_word(d), d, n)), Ty::word(w), BitVec::sresize(v, bits(w)), s) {
         match c generalizing (e, ok) {
             true => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(signed_right_is(a, w, _, e), map_eq(λ(x: BitVec(bits(a))) => BitVec::sresize(x, bits(w)), _, _, word_right(A, who, next, n, a, v, d, s, h, ok)))),
-            false => cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x p => chain(signed_cut(a, w, x, e), map_eq(λ(x: BitVec(bits(a))) => BitVec::sresize(x, bits(w)), _, _, p)))
+            false => cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x _ p => chain(signed_cut(a, w, x, e), map_eq(λ(x: BitVec(bits(a))) => BitVec::sresize(x, bits(w)), _, _, p)))
         }
     }
 
@@ -394,9 +421,14 @@ namespace Native {
 
     fn CanDivideWords(k: Divide, wide: Bool, x, y: Bits(64)) → Sort { CanDivide(sign_of(k), Act::low(long(wide), x), Act::low(long(wide), y)) }
 
-    theorem ran_division({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, k: Divide, wide: Bool, x, y: Arg, s: Mach, can: CanDivideWords(k, wide, arg_value(s, x), arg_value(s, y))): Ran(own, f, may, A, who, next, n, [division(k, wide, n, x, y)], n + 1, Nil, s) { Ran::mk((can, ()), by omega, λ j low => put_other(s.at, n, j, _, above(j, n, low)), wrote_none(A, who, next, Nil, s.mem)) }
+    // One of the two results of an instruction that has two.
+    fn pair_value(k: Paired, second: Bool, x, y: Bits(64)) → Bits(64) { grown(is_wide(k), one_result(k, second, Act::low(long(is_wide(k)), x), Act::low(long(is_wide(k)), y))) }
 
-    theorem whole_division({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, k: Divide, wide: Bool, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach, can: CanDivideWords(k, wide, arg_value(s, x), arg_value(s, y)), is_: low_part(w, division_value(k, wide, arg_value(s, x), arg_value(s, y))) = v): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [division(k, wide, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil), Ty::word(w), v, s) { ChosenRight::mk(ran_division(A, who, next, n, k, wide, x, y, s, can), λ at' below => chain(map_eq(low_part(w), _, _, chain(below(n, by omega), put_same(s.at, n, _))), is_), ()) }
+    theorem pair_chosen({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, k: Paired, second: Bool, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach, can: Possible(k)(Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y))), is_: low_part(w, pair_value(k, second, arg_value(s, x), arg_value(s, y))) = v): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [WordIns::pair(k, second, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil), Ty::word(w), v, s) { ChosenRight::mk(Ran::mk((can, ()), by omega, λ j low => put_other(s.at, n, j, _, above(j, n, low)), wrote_none(A, who, next, Nil, s.mem)), λ at' below => chain(map_eq(low_part(w), _, _, chain(below(n, by omega), put_same(s.at, n, _))), is_), ()) }
+
+    theorem whole_division({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, k: Divide, wide: Bool, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach, can: CanDivideWords(k, wide, arg_value(s, x), arg_value(s, y)), is_: low_part(w, division_value(k, wide, arg_value(s, x), arg_value(s, y))) = v): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [division(k, wide, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil), Ty::word(w), v, s) { pair_chosen(A, who, next, n, now, ok, Paired::divide(sign_of(k), wide), takes_rest(k), w, x, y, v, s, can, is_) }
+
+    theorem product_value(x, y: Bits(64)): pair_value(Paired::product, true, x, y) = high_half(x, y) { Refl() }
 
     fn extended(sign: Sign, from: Size32Down, x: Bits(64)) → Bits(64) { Sign::extend(64, Act::low(Size32Down::size(from), x), sign) }
 

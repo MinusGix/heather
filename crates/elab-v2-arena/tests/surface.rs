@@ -308,7 +308,7 @@ fn bounds_leave_the_syntax_as_it_was() {
     let mut failed = vec![];
     for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate() {
         ast.roots.push(root);
-        if m.extend_in_place(&mut ast, false, drop).is_err() { failed.push(i); }
+        if m.extend_in_place(&mut ast, drop).is_err() { failed.push(i); }
         ast.roots.clear();
     }
     assert_eq!(failed, [2]);

@@ -35,7 +35,7 @@ Compiler:
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
 - [Instructions in the one-thread view](native/x86-instructions.md) lists what proofs about machine code can use, and how to add an instruction. [Vectors](native/x86-vectors.md) says how XMM and YMM registers look there.
-- [Vectors in the source](native/vectors-in-the-source.md): a proposal for how a loop over single bytes becomes one over 32 at a time, on x86-64 and on ARM. One page, with a checked example.
+- [Vectors in the source](native/vectors-in-the-source.md): how a loop over single bytes becomes one over 32 at a time, on x86-64 and on ARM. The library has the loops and their theorems, the compiler part is a proposal.
 - [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md).
 
 Language:
@@ -56,6 +56,7 @@ Proofs, library and tests:
 - [The proof guide](proof-guide.md): how to write proofs today, with the tactics (read before writing proofs).
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
 - [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`.
+- [Matrices](library/matrices-design.md): the function for proofs and the rows for programs, sizes in the type, and what the language lacks for them.
 - [What the surface is getting](library/surface-plan.md): the notation, tactics and names being brought back or improved, and where each stands.
 - [The spelling pass](library/spelling-pass.md): the plan for writing all of `lib/` in the agreed spelling at once, and how to show that nothing else changed.
 - [Testing generated terms](testing-generated-terms.md): the axes a test of generated terms varies.

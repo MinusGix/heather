@@ -21,4 +21,6 @@ The killed builds say nothing after "Checking the compiler", so a test looks bro
 
 ## Done when
 
+Those who work on object files own this. Where the checked modules of the library are kept is question 25 in [questions.md](../docs/questions.md): with one place for all projects, the check is done once.
+
 The first build holds a lock on the cache while it checks the compiler and the others wait for it. Until then, checking `lib/` first with the same `--cache` should avoid it (not tried by itself).

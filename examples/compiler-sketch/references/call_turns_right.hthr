@@ -265,7 +265,7 @@ namespace Places {
                     let rest = about(each(|i: Nat| Near::mk(i, says), js), n);
                     chain(B.both(of_name(Near::mk(j, says), n), rest), match eq_dec(j, n) {
                         Inl(q) => chain(mapped(|s: Says| Bool::or(p(s), p(rest)), of_same(Near::mk(j, says), n, q)), chain(mapped(Bool::or(p(says)), ih), chain(or_and(p(says), has(js, n)), mapped(|b: Bool| Bool::and(Bool::or(b, has(js, n)), p(says)), flip(same_yes(_, _, q))))))
-,
+                            ,
                         Inr(no) => chain(mapped(|s: Says| Bool::or(p(s), p(rest)), of_other(Near::mk(j, says), n, not_same(_, _, no))), chain(mapped(|b: Bool| Bool::or(b, p(rest)), B.none), chain(ih, mapped(|b: Bool| Bool::and(Bool::or(b, has(js, n)), p(says)), flip(not_same(_, _, no))))))
                     })
                 }
@@ -287,13 +287,6 @@ namespace Places {
                     let rest = about(of_lent(k, t, c, says)(j), n);
                     chain(mapped(|s: Says| Bool::not(p(s)), about_append(each(|i: Nat| Near::mk(i, says(j)), homes_of(k, t, c, j)), of_lent(k, t, c, says)(j), n)), chain(mapped(Bool::not, B.both(one, rest)), chain(flip(not_two(p(one), p(rest))), chain(and_swaps(_, _), chain(mapped(|b: Bool| Bool::and(b, Bool::not(p(one))), ih), mapped(Bool::and(every(j, |j| Bool::or(Bool::not(has(homes_of(k, t, c, j), n)), Bool::not(p(says(j)))))), chain(mapped(Bool::not, home_bit(B, says(j), n, homes_of(k, t, c, j))), not_both(_, _))))))))
                 }
-            }
-        }
-
-        theorem same_source_self(z: Source): same_source(z, z) == true {
-            match z {
-                own(j) => same_self(j),
-                name(x) => self_source(x)
             }
         }
 

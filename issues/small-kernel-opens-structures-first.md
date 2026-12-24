@@ -69,5 +69,18 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   ```
 
   `b <= a` and `a < 0xffffffff` give `b < 0xffffffff` without trouble, so it is the remainder by `2^32` in the sum of words that is likely counted in unary. A loop that reads and writes `r[j + 1]` with `j: u64` has the same trouble.
+- 2026-12-24: The balanced tree with summaries and the interval tree have 5 more, and 2 in `wbtree.hthr` are gone, so the limit is 525. With 100 million steps 4 of the 5 finish. The other is `clear_of_iff` in
+  [regalloc.hthr](../lib/std/sys/regalloc.hthr), an induction whose cases are lemmas about `SummaryMap`, a structure with proofs and three instances. A proof by `ground` over the opened definitions of a tree (`Tree::shrunk_remove`) didn't
+  finish either, until its cases were lemmas about sizes that `omega` proves.
+- 2026-12-24: What each of the two ways is worth, for two of the theorems about `Mod(n)`, `Invertible::mul` and `Invertible::cancel`. The small kernel finishes with this many steps, up to the next power of two:
 
+  | | `ring` at `Mod(n)`, as now | the same, proved for any ring and then applied |
+  | --- | --- | --- |
+  | both theorems | 67 million | 4.2 million |
+  | `a * b * c * d * e = a * (b * (c * (d * e)))` | 16.8 million | below 0.8 |
+  | with six factors | 67 million | 3.2 million |
+
+  The fast kernel takes 13 thousand steps for each of the two, and about 2400 more for each factor. So the cause is only in how the small kernel opens structures. A change in `ring` makes it 15 to 20 times
+  faster, but it still grows, since the statement alone is opened in the same way (eight factors: more than 13 million). Only the change in the kernel ends the growth.
+  Cheaper normal forms ([[ring-certificate-kernel-cost]]) don't help here: the same 522 proofs of the group `std` are unfinished with and without them.
 - 2026-12-24: The heap in `lib/std/memory/heap` has 134 more. There the reason is another one: [[small-kernel-opens-numbers-under-succ]].

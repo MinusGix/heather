@@ -99,11 +99,20 @@ namespace Native {
         }
 
         // ## Operations
+        // From here on the condition of the operation is known: a load says that its index is
+        // below the length.
+        namespace Graph {
+            fn made_allowed(p: Property, t: Tools(p), w: Worker(p), o: Op, ns: List<Nat>, G: Graph(p)) → Made(p) {
+                let m = w.make(o, ns, G);
+                Made::mk(allowed(p, t, w.again, o, ns, m.graph), m.n)
+            }
+        }
+
         // An operation is written here if it has to stand here and its result isn't at hand.
-        fn walk_set(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), rest: Walk(p, outs)) → Walk(p, outs) {
+        fn walk_made(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), rest: Walk(p, outs)) → Walk(p, outs) {
             |to, os, L, ts, G| {
                 let ns = args(takes(o), us, to)(xs);
-                let m = w.make(o, ns, G);
+                let m = Graph::made_allowed(p, t, w, o, ns, G);
                 let then = rest(Table::push(to, m.n), os, L);
                 match one_of(in_order(o), Bool::not(Graph::at_hand(p, m.graph, m.n, t.price(o))), false) {
                     false => then(ts, m.graph),
@@ -112,13 +121,19 @@ namespace Native {
             }
         }
 
-        theorem walk_set_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), rest: Walk(p, outs), then: Env(Table::push(us, gives(o))) → Left(outs) → Sort, ih: WalkEnds(p, D, outs, Table::push(us, gives(o)), then, rest)): WalkEnds(p, D, outs, us, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>, walk_set(p, t, w, outs, us, o, xs, rest)) {
+        theorem made_allowed_is(p: Property, t: Tools(p), w: Worker(p), vals: Table<Value>, works: Works(p, vals, w), o: Op, ns: List<Nat>, vs: Vals(takes(o)), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), held: HeldAll(g, takes(o))(ns, vs), fine: Fine(o)(vs)): MadeIs(p, g, vals, Value::mk(gives(o), compute(o)(vs)), Graph::made_allowed(p, t, w, o, ns, G)) {
+            let i = works.make(o, ns, vs, g, G, h, held, fine);
+            let l = allowed_keeps(p, t, vals, w.again, works.again, o, ns, vs, fine, i.later.now, _, i.later.holds, all_grows(g, _, i.later.more, takes(o))(ns, vs, held));
+            MadeIs::mk(Later::mk(l.now, grows_after(g, _, _, i.later.more, l.more), l.holds), l.more(_, _, i.here))
+        }
+
+        theorem walk_made_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), rest: Walk(p, outs), then: Env(Table::push(us, gives(o))) → Left(outs) → Sort, ih: WalkEnds(p, D, outs, Table::push(us, gives(o)), then, rest)): WalkEnds(p, D, outs, us, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>, walk_made(p, t, w, outs, us, o, xs, rest)) {
             |to, os, L, ts, e, G, g, d, x, Q, h, a, old, exits| {
                 let ns = args(takes(o), us, to)(xs);
                 let vs = read(takes(o), d)(xs);
                 let held = args_are(takes(o), us, to, g, d, a)(xs);
-                let m = w.make(o, ns, G);
-                let i = works(e.vals).make(o, ns, vs, g, G, h, held, old.fst);
+                let m = Graph::made_allowed(p, t, w, o, ns, G);
+                let i = made_allowed_is(p, t, w, e.vals, works(e.vals), o, ns, vs, g, G, h, held, old.fst);
                 let named = named_push(to, i.later.now, d.vals, named_now(to, g, _, d.vals, a, i.later.more), m.n, _, i.here);
                 let further = exits_later(p, D, os, g, i.later.now, i.later.more, Q, outs)(L, x, exits);
                 let go: (b: Bool) → Ends(D, os, ts, match b {
@@ -133,6 +148,43 @@ namespace Native {
                     })
                 };
                 go(_)
+            }
+        }
+
+        namespace Graph {
+            fn all_known_true(p: Property, G: Graph(p), ns: List<Nat>) → Bool {
+                match ns {
+                    Nil => true,
+                    Cons(n, _) with (ih) => Bool::and(is_true(known_bit(p, G, n)), ih)
+                }
+            }
+        }
+
+        // A fact that is news stays in the program. It is written before the graph learns it, since
+        // its test is only `true` from then on.
+        fn walk_set(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), rest: Walk(p, outs)) → Walk(p, outs) {
+            |to, os, L, ts, G| {
+                let ns = args(takes(o), us, to)(xs);
+                one_of(Bool::and(is_known(o), Bool::not(Graph::all_known_true(p, G, ns))), need_all(p, os, ns)(ts, G, |ts, G, ms| set_at(os, ts, o, ms, {
+                    let m = Graph::made_allowed(p, t, w, o, ns, G);
+                    rest(Table::push(to, m.n), os, L)(Table::push(ts, gives(o)), m.graph)
+                })), walk_made(p, t, w, outs, us, o, xs, rest)(to, os, L, ts, G))
+            }
+        }
+
+        theorem walk_set_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), rest: Walk(p, outs), then: Env(Table::push(us, gives(o))) → Left(outs) → Sort, ih: WalkEnds(p, D, outs, Table::push(us, gives(o)), then, rest)): WalkEnds(p, D, outs, us, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>, walk_set(p, t, w, outs, us, o, xs, rest)) {
+            |to, os, L, ts, e, G, g, d, x, Q, h, a, old, exits| {
+                let ns = args(takes(o), us, to)(xs);
+                let vs = read(takes(o), d)(xs);
+                let held = args_are(takes(o), us, to, g, d, a)(xs);
+                one_of_is(|c: Code(os, ts)| Ends(D, os, ts, c)(e, Q), _, _, _, need_all_ends(p, D, os, g, Q, takes(o), ns, vs, held, ts, e, G, _, h, |ts2, e2, G2, ms, _, h2, b| {
+                    let new = push(e2, compute(o)(vs));
+                    let m = Graph::made_allowed(p, t, w, o, ns, G2);
+                    let i = made_allowed_is(p, t, w, new.vals, works(new.vals), o, ns, vs, g, G2, holds_later(p, g, e2.vals, new.vals, grows_with(e2, gives(o), compute(o)(vs)), G2, h2), held, old.fst);
+                    let named = named_push(to, i.later.now, d.vals, named_now(to, g, _, d.vals, a, i.later.more), m.n, _, i.here);
+                    let further = exits_later(p, D, os, g, i.later.now, i.later.more, Q, outs)(L, x, exits);
+                    set_ends(D, os, ts2, o, ms, _, e2, Q, vs, b, old.fst, ih(Table::push(to, m.n), os, L, _, new, _, i.later.now, push(d, compute(o)(vs)), x, Q, i.later.holds, named, old.snd, further))
+                }), walk_made_ends(p, D, t, w, works, outs, us, o, xs, rest, then, ih)(to, os, L, ts, e, G, g, d, x, Q, h, a, old, exits))
             }
         }
 
