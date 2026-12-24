@@ -15,14 +15,7 @@ import std::core::condition;
 import std::core::fintype;
 import std::finite::sum;
 
-// A `<=` that can be tested.
-class DecideLe<A: Preorder> {
-    le_decide: ∀ x, y: A, Decide<x <= y>,
-}
-
-inst fn DecideLe::le_test<L: DecideLe>({ x, y: L }) → Decide<x <= y> { L.le_decide(x, y) }
-
-fn settle<L: DecideLe>(f: L → L, n: ℕ, x: L) → L {
+fn settle<L: Preorder + Decidable(<=)>(f: L → L, n: ℕ, x: L) → L {
     match n generalizing (x) {
         0 => x,
         _ + 1 with (more) => {
@@ -32,7 +25,7 @@ fn settle<L: DecideLe>(f: L → L, n: ℕ, x: L) → L {
     }
 }
 
-namespace settle<L: DecideLe> {
+namespace settle<L: Preorder + Decidable(<=)> {
     theorem keeps(f: L → L, P: L → Sort, step: ∀ x: L, P(x) → P(f(x)), n: ℕ, x: L): P(x) → P(settle(f, n, x)) {
         match n generalizing (x) {
             0 => λ h => h,
@@ -98,9 +91,9 @@ namespace settle<L: DecideLe> {
 
 // # A type with finitely many values
 // Going up from `x` leaves behind one of the values that aren't below `x`.
-fn Fintype::room<L: DecideLe>(d: Fintype<L>, x: L) → ℕ { d.elems.sum(λ z => if z <= x { 0 } else { 1 }) }
+fn Fintype::room<L: Preorder + Decidable(<=)>(d: Fintype<L>, x: L) → ℕ { d.elems.sum(λ z => if z <= x { 0 } else { 1 }) }
 
-theorem Fintype::room_lt<L: DecideLe>(d: Fintype<L>, { x, y: L }, h: x <= y, more: ¬(y <= x)): d.room(y) < d.room(x) {
+theorem Fintype::room_lt<L: Preorder + Decidable(<=)>(d: Fintype<L>, { x, y: L }, h: x <= y, more: ¬(y <= x)): d.room(y) < d.room(x) {
     let above: L → L → ℕ := λ x z => if z <= x { 0 } else { 1 };
     have here: above(y, y) < above(x, y) := {
         have low: above(y, y) = 0 := Condition::taken(L.le_refl(y));
@@ -123,7 +116,7 @@ theorem Fintype::room_lt<L: DecideLe>(d: Fintype<L>, { x, y: L }, h: x <= y, mor
     List::sum_lt(d.elems, above(y), above(x), y, here, each, d.complete(y))
 }
 
-theorem Fintype::settle_fixed<L: DecideLe>(d: Fintype<L>, { f: L → L }, mono: Monotone(f), { x: L }, rise: x <= f(x)): {
+theorem Fintype::settle_fixed<L: Preorder + Decidable(<=)>(d: Fintype<L>, { f: L → L }, mono: Monotone(f), { x: L }, rise: x <= f(x)): {
     let y := settle(f, d.room(x), x);
     f(y) <= y ∧ y <= f(y)
 } {

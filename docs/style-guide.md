@@ -159,6 +159,10 @@ Use `requires Convert<A, B>` for a separate constraint. Write
 two bounds supply the same field. In that case, use `d.convert(x)`.
 A bound such as `<A: Convert<B>>` inserts `A` as the first argument.
 
+If a function tests a relation, say which: `<A: Order + Decidable(<)>`, and `<A: Compare>` if it needs all tests of an order. A
+statement or definition that only speaks of `x < y` asks for `<A: Order>`, so that it is there for ℝ too. Declare a test as
+`inst fn T::test({ x, y: T }) → Decide<R(x, y)>`. Don't declare a `Decidable`, which follows from it.
+
 Prefer `instance` to `inst fn` for dictionary definitions. Put a separate
 `requires` clause after the instance target.
 

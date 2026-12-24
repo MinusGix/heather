@@ -207,6 +207,8 @@ pub enum Surface {
     /// `∀ i < n, P`, which is `∀ i: _, i < n → P`. If the flag isn't set, it is
     /// `∃ i < n, P`, which is `∃ i: _, i < n ∧ P`.
     Each(ExprId, bool),
+    /// `(<)`, which is `λ x y => x < y`.
+    Sign(ExprId),
     /// `a ∉ s`, which is the call `¬(a ∈ s)`.
     NotIn(ExprId),
     LoopMeasure(StmtId, ExprId),

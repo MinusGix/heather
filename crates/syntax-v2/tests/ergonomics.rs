@@ -88,3 +88,19 @@ fn a_symbol_stands_between_two_values() {
     assert!(text.contains("(↑n ^ k: ℤ) == ↑(n ^ k)"), "{text}");
     assert_eq!(printed(&text), text);
 }
+
+#[test]
+fn an_operator_in_parentheses_is_a_function() {
+    use heather_syntax_v2::{format_source, parse_file};
+    for src in ["fn f<A: Order + Decidable(<)>(x, y: A) → A { x }", "fn f<A: Decidable(=)>(x: A) → A { g((+), x) }",
+        "fn f(x: ℕ) → ℕ { any(<=, x, 3) }", "fn f(x: ℕ) → ℕ { any((|), x, 3) }", "theorem t(x, y: ℕ): (+)(x, y) = x + y { Refl() }", "fn f<A: CommRing + Decidable(≈)>(x: A) → A { x }"]
+    {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        let text = format_ast(&ast);
+        assert_eq!(format_ast(&parse_file(&text)), text, "{src}");
+        assert!(!text.contains("λ") && !text.contains("|x"), "{text}");
+        let source = format_source(src).unwrap();
+        assert_eq!(source.split_whitespace().collect::<String>(), src.split_whitespace().collect::<String>());
+    }
+}

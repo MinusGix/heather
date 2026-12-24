@@ -125,7 +125,7 @@ variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundA
     Depth(d, e), Unfolding(d, p), InferredDef(d), NamedTuple(e, ps), Character(e), DotHole(e), BorrowMut(e), ImplicitUnit(d), Record(d),
     Induction(e), PrefixCapture(e), DataRepr(d), WithinFor(e, n, t), Require(s, n),
     Invert(s, ns), Decreasing(e, n), Goal(e, n), Fills(e, fs), Codata(d),
-    Generate(d), Varies(d, n), Splice(e, b), Index(e), Range(e, n, c), Over(e, n), Each(e, b), NotIn(e), LoopMeasure(s, e),
+    Generate(d), Varies(d, n), Splice(e, b), Index(e), Range(e, n, c), Over(e, n), Each(e, b), NotIn(e), Sign(e), LoopMeasure(s, e),
     Modifier(d, n), Tactics(d), Class(d, fs), Instance(d), Section(d, ps), Definition(d),
     Designation(d, n), Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), Calculation(e),
     Within(e), Qualifier(n, p), Signature(n), Alias(x, y), Output(n), SpecField(n), Brackets(n));

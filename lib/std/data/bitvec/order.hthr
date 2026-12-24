@@ -8,8 +8,6 @@ namespace BitVec {
     fn word_le(n: Nat, x, y: BitVec(n)) → Sort { unsigned_le(x, y) }
 
     inst fn linear_order(implicit n: Nat) → Relation::LinearOrder<BitVec(n)>(word_le(n)) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(λ x => le_refl(toNat(x)), λ x y z h k => le_trans(toNat(x), toNat(y), toNat(z), h, k)), λ x y h k => toNat_inj(x, y, le_antisym(toNat(x), toNat(y), h, k))), λ x y => le_total(toNat(x), toNat(y))) }
-
-    inst fn decidable_order(implicit n: Nat) → DecidableRel<BitVec(n)>(word_le(n)) { DecidableRel::mk(λ x y => le_decb(toNat(x), toNat(y))) }
 }
 
 // Pull minimum back along the same embedding as the order.

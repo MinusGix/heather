@@ -434,12 +434,12 @@ impl Module {
         if derived { return domains.iter().map(|d| Parameter::unnamed(if d.tag == Tag::Sort { Mode::Implicit } else { Mode::Inst })).collect() }
         let excess = domains.len().saturating_sub(params.len());
         for (i, &domain) in domains.iter().enumerate().skip(generic).take(excess) {
-            let (mut head, mut first) = (domain, None);
+            let (mut head, mut first, mut count) = (domain, None, 0);
             while head.tag == Tag::App {
                 let [f, x] = pair(head).map(|x| db.view(x).unwrap());
-                (head, first) = (f, Some(x));
+                (head, first, count) = (f, Some(x), count + 1);
             }
-            if head.tag != Tag::Const || !self.families.get(&head.operands[0]).is_some_and(|f| f.class) { break }
+            if head.tag != Tag::Const || !self.families.get(&head.operands[0]).is_some_and(|f| f.class) && !self.is_for_all(head.operands[0], count) { break }
             let Some(slot) = first.filter(|x| x.tag == Tag::Var).and_then(|x| i.checked_sub(x.operands[0] as usize + 1)) else { break };
             if slot >= generic || params[slot].0 != Mode::Annotated || domains[slot].tag != Tag::Sort { break }
             modes.insert(i, Parameter::unnamed(Mode::Inst));
