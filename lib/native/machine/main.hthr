@@ -124,7 +124,7 @@ namespace Native {
     fn lent_from(o: World, ks: List<Lent>) → Vals(lent_types(ks)) {
         match ks {
             Nil => (),
-            Cons(k, _) with (rest) => (o.thing(Lent::about(k)), rest)
+            Cons(k, _) with (rest) => (Lent::at_first(k)(o.thing(Lent::about(k))), rest)
         }
     }
 
@@ -140,29 +140,66 @@ namespace Native {
     fn Are(ks: List<Lent>) → Vals(lent_types(ks)) → World → Sort {
         match ks {
             Nil => λ _ _ => Unit,
-            Cons(k, _) with (rest) => λ vs o => Pair<o.thing(Lent::about(k)) = vs.fst, rest(vs.snd, o)>
+            Cons(k, _) with (rest) => λ vs o => Pair<o.thing(Lent::about(k)) = Lent::thing(k)(vs.fst), rest(vs.snd, o)>
+        }
+    }
+
+    theorem first_thing(k: Lent, t: Thing): t = Lent::thing(k)(Lent::at_first(k)(t)) {
+        match k {
+            memory => Refl(),
+            _ => Refl()
         }
     }
 
     theorem are_lent(o: World, ks: List<Lent>): Are(ks)(lent_from(o, ks))(o) {
         match ks {
             Nil => (),
-            Cons(_, _) with (ih) => (Refl(), ih)
+            Cons(k, _) with (ih) => (first_thing(k, _), ih)
+        }
+    }
+
+    theorem Lent::lies_thing(at_: Nat → Range, k: Lent, v: Lent::Val(k), m: Memory, h: Lent::Lies(at_, k)(v)(m)): m.world.thing(Lent::about(k)) = Lent::thing(k)(v) {
+        match k generalizing (v, h) {
+            memory => h.thing,
+            _ => h
+        }
+    }
+
+    // At the start there are no words, and that needs nothing.
+    theorem Lent::lies_first(at_: Nat → Range, k: Lent, grows: k = Lent::memory → Grows(at_), m: Memory): Lent::Lies(at_, k)(Lent::at_first(k)(m.world.thing(Lent::about(k))))(m) {
+        match k generalizing (grows) {
+            memory => SpaceLies::mk(grows(Refl()), Refl(), le_of_leb(_, _, Refl()), Lies::mk(le_of_leb(_, _, Refl()), λ _ no => false_elim(below_zero(_, no)), λ _ no => false_elim(below_zero(_, no))), λ _ no => false_elim(below_zero(_, no))),
+            _ => Refl()
+        }
+    }
+
+    // The program can get memory if it is lent that.
+    fn Can_grow(ks: List<Lent>, at_: Nat → Range) → Sort {
+        match ks {
+            Nil => Unit,
+            Cons(k, _) with (Rest) => Pair<k = Lent::memory → Grows(at_), Rest>
         }
     }
 
     // A thing is no word and has no area, so a parameter of this kind says just that.
-    theorem lent_params(area: Nat → Range, ks: List<Lent>): (vs: Vals(lent_types(ks))) → (base: Nat) → (areas: List<Nat>) → (s: Mach) → Are(ks)(vs)(s.mem.world) → ParamsAt(area, lent_types(ks))(vs)(base)(areas)(s) {
+    theorem lent_params(area: Nat → Range, ks: List<Lent>, grows: Can_grow(ks, area)): (base: Nat) → (areas: List<Nat>) → (s: Mach) → ParamsAt(area, lent_types(ks))(lent_from(s.mem.world, ks))(base)(areas)(s) {
+        match ks generalizing (grows) {
+            Nil => λ _ _ _ => (),
+            Cons(k, _) with (ih) => λ base areas s => ((Refl(), Lent::lies_first(area, k, grows.fst, s.mem)), ih(grows.snd, base + 0, areas, s))
+        }
+    }
+
+    theorem can_grow(ks: List<Lent>, at_: Nat → Range, h: Grows(at_)): Can_grow(ks, at_) {
         match ks {
-            Nil => λ _ _ _ _ _ => (),
-            Cons(_, _) with (ih) => λ vs base areas s h => ((Refl(), h.fst), ih(vs.snd, base + 0, areas, s, h.snd))
+            Nil => (),
+            Cons(_, _) with (rest) => (λ _ => h, rest)
         }
     }
 
     theorem params_lent(area: Nat → Range, ks: List<Lent>): (vs: Vals(lent_types(ks))) → (base: Nat) → (areas: List<Nat>) → (s: Mach) → ParamsAt(area, lent_types(ks))(vs)(base)(areas)(s) → Are(ks)(vs)(s.mem.world) {
         match ks {
             Nil => λ _ _ _ _ _ => (),
-            Cons(_, _) with (ih) => λ vs base areas s h => (h.fst.snd, ih(vs.snd, base + 0, areas, s, h.snd))
+            Cons(k, _) with (ih) => λ vs base areas s h => (Lent::lies_thing(area, k, vs.fst, s.mem, h.fst.snd), ih(vs.snd, base + 0, areas, s, h.snd))
         }
     }
 
@@ -240,7 +277,8 @@ namespace Native {
         small: 8 * (below + Succ(o.slots(f))) < pow(2, 31),
         code: Rights::Holds(own, base, o.constants),
         text: Linux::Text(own, v.mem, base, o.constants),
-        few: len(o.constants) < pow(2, 64)
+        few: len(o.constants) < pow(2, 64),
+        before: Range::Apart(Range::mk(base, len(o.constants)), later_range)
     }
 
     fn main_frame({ own: Rights }, { o: Layout }, { base, la: Linear }, { f: Routine }, { status: Bool }, { below: Nat }, { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, f, status, below, by_, v)) → Frame(own) {
@@ -288,26 +326,37 @@ namespace Native {
     }
 
     // ## What the routine can touch
-    // Area 0 has the constants, and `first_own` is its memory. There is no other.
+    // Area 0 has the constants, and `first_own` is its memory. There is no other. Where memory
+    // from Linux will start is said with an empty area.
+    fn no_bytes(i: Nat) → Range { way(same(i, Lent::area(Lent::memory)), Range::mk(later_start, 0), nowhere) }
+
+    theorem not_no_bytes(i: Nat, a: Linear, h: Range::Has(no_bytes(i), a)): Empty {
+        have none: (b: Bool) → Range::Has(way(b, Range::mk(later_start, 0), nowhere), a) → Empty := λ b => match b {
+            true => λ h => below_zero(_, h),
+            false => λ h => below_zero(_, h)
+        };
+        none(_, h)
+    }
+
     fn main_area(all, buffer: Range) → Nat → Range {
         λ i => match i {
             Zero => all,
-            Succ(i) => way(same(Succ(i), first_own), buffer, nowhere)
+            Succ(i) => way(same(Succ(i), first_own), buffer, no_bytes(Succ(i)))
         }
     }
 
-    theorem buffer_or_none(P: Range → Sort, b: Range, t: Bool, some: P(b), none: P(nowhere)): P(way(t, b, nowhere)) {
+    theorem buffer_or_none(P: Range → Sort, b, e: Range, t: Bool, some: P(b), none: P(e)): P(way(t, b, e)) {
         match t {
             true => some,
             false => none
         }
     }
 
-    theorem only_one(b: Range, s, t: Bool, once: s = true → t = true → Empty): Range::Apart(way(s, b, nowhere), way(t, b, nowhere)) {
+    theorem only_one(b, d, e: Range, s, t: Bool, none_d: (a: Linear) → Range::Has(d, a) → Empty, none_e: (a: Linear) → Range::Has(e, a) → Empty, once: s = true → t = true → Empty): Range::Apart(way(s, b, d), way(t, b, e)) {
         match s generalizing (once) {
-            false => λ a in_ _ => not_nowhere(a, in_),
+            false => λ a in_ _ => none_d(a, in_),
             true => match t generalizing (once) {
-                false => λ a _ in_ => not_nowhere(a, in_),
+                false => λ a _ in_ => none_e(a, in_),
                 true => false_elim(once(Refl(), Refl()))
             }
         }
@@ -351,6 +400,9 @@ namespace Native {
         mine: Rights::Writes(own, Range::mk(room_start, r.bytes)),
         apart: Range::Apart(free_words(v, words), Range::mk(room_start, r.bytes)),
         small: r.bytes < pow(2, 64),
+        // Neither is where memory from Linux can come.
+        before: Range::Apart(Range::mk(room_start, r.bytes), later_range),
+        stack: Range::Apart(free_words(v, words), later_range),
         passed: Passed(r, v),
         places: first_places(r, conv) = true
     }
@@ -361,28 +413,31 @@ namespace Native {
         let buffer := Range::mk(room_start, r.bytes);
         have fixed: (a: Linear) → Range::Has(all, a) → own.writes(a) = true → Empty := code_fixed(own, h.sound, base, o.constants, h.code);
         have writes: CanWrite(fr, buffer) := (b.mine, b.apart);
-        have none_read: CanRead(fr, nowhere) := (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad));
-        have none_write: CanWrite(fr, nowhere) := (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad));
+        have none_read: (i: Nat) → CanRead(fr, no_bytes(i)) := λ i => (λ a bad => false_elim(not_no_bytes(i, a, bad)), λ a _ bad => not_no_bytes(i, a, bad));
+        have none_write: (i: Nat) → CanWrite(fr, no_bytes(i)) := λ i => (λ a bad => false_elim(not_no_bytes(i, a, bad)), λ a _ bad => not_no_bytes(i, a, bad));
         Areas::mk(main_area(all, buffer), λ i j other can => match i generalizing (other, can) {
             Zero => impossible_ft(chain(flip(no), can)),
             Succ(i) => match j generalizing (other) {
-                Zero => buffer_or_none(λ(r: Range) => Range::Apart(r, all), buffer, same(Succ(i), first_own), λ a in_ bad => fixed(a, bad, b.mine(a, in_)), λ a in_ _ => not_nowhere(a, in_)),
-                Succ(j) => only_one(buffer, same(Succ(i), first_own), same(Succ(j), first_own), both_first(Succ(i), Succ(j), other))
+                Zero => buffer_or_none(λ(r: Range) => Range::Apart(r, all), buffer, _, same(Succ(i), first_own), λ a in_ bad => fixed(a, bad, b.mine(a, in_)), λ a in_ _ => not_no_bytes(_, a, in_)),
+                Succ(j) => only_one(buffer, _, _, same(Succ(i), first_own), same(Succ(j), first_own), not_no_bytes(_), not_no_bytes(_), both_first(Succ(i), Succ(j), other))
             }
         }, λ i => match i {
             Zero => (Linux::text_reads(o.constants, base, h.text), λ a bad in_ => fixed(a, in_, h.stack(a, bad))),
-            Succ(i) => buffer_or_none(λ(r: Range) => CanRead(fr, r), buffer, same(Succ(i), first_own), (λ a in_ => Inr(b.mine(a, in_)), writes.snd), none_read)
+            Succ(i) => buffer_or_none(λ(r: Range) => CanRead(fr, r), buffer, _, same(Succ(i), first_own), (λ a in_ => Inr(b.mine(a, in_)), writes.snd), none_read(_))
         }, λ i can => match i generalizing (can) {
             Zero => impossible_ft(chain(flip(no), can)),
-            Succ(i) => buffer_or_none(λ(r: Range) => CanWrite(fr, r), buffer, same(Succ(i), first_own), writes, none_write)
-        }, o.constants, h.few, Refl(), fixed)
+            Succ(i) => buffer_or_none(λ(r: Range) => CanWrite(fr, r), buffer, _, same(Succ(i), first_own), writes, none_write(_))
+        }, o.constants, h.few, Refl(), fixed, λ _ => (λ i => match i {
+            Zero => h.before,
+            Succ(i) => buffer_or_none(λ(r: Range) => Range::Apart(r, later_range), buffer, _, same(Succ(i), first_own), b.before, λ a bad _ => not_no_bytes(_, a, bad))
+        }, b.stack))
     }
 
     // The routine finds its memory where it looks for it.
-    theorem main_finds({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), r: Room, ks: List<Lent>, n: Nat, conv: Convention, regs: Nat → Bits(64), m: Memory, there: A.at_(first_own) = Range::mk(room_start, r.bytes), rdi: r.count = 0 ∨ regs(4) = room_start, rsi: r.count = 0 ∨ regs(3) = BitVec::ofNat(r.count), places: first_places(r, conv) = true, small: r.bytes < pow(2, 64)): GivenInside(A, n, conv, main_params(r, ks), main_given(r, ks, items_at(r.width, m.bytes, room_start, r.count), m.world), entered(f, regs, m)) {
+    theorem main_finds({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), r: Room, ks: List<Lent>, grows: Can_grow(ks, A.at_), n: Nat, conv: Convention, regs: Nat → Bits(64), m: Memory, there: A.at_(first_own) = Range::mk(room_start, r.bytes), rdi: r.count = 0 ∨ regs(4) = room_start, rsi: r.count = 0 ∨ regs(3) = BitVec::ofNat(r.count), places: first_places(r, conv) = true, small: r.bytes < pow(2, 64)): GivenInside(A, n, conv, main_params(r, ks), main_given(r, ks, items_at(r.width, m.bytes, room_start, r.count), m.world), entered(f, regs, m)) {
         match r generalizing (there, rdi, rsi, places, small) {
             Room::mk(w, count) => match count generalizing (there, rdi, rsi, places, small) {
-                Zero => lent_params(A.at_, ks)(_, _, _, _, are_lent(m.world, ks)),
+                Zero => lent_params(A.at_, ks, grows)(_, _, _),
                 Succ(k) => {
                     let count := Succ(k);
                     let r := Room::mk(w, count);
@@ -394,7 +449,7 @@ namespace Native {
                     let size := chain(word(1, 3, same_sound(_, _, two.snd), le_of_leb(4, 15, Refl())), if_some(k, _, rsi));
                     let xs := items_at(w, m.bytes, room_start, count);
                     let lies := lies_items(w, m.bytes, room_start, count, small);
-                    (BufShows::mk(chain(size, map_eq(λ(n: Nat) => BitVec::ofNat(n), _, _, flip(items_count(w, m.bytes, room_start, count)))), eq_subst_l(λ(p: Bits(64)) => Lies(w, m.bytes, A.at_(first_own), p, xs), ptr, eq_subst_l(λ(a: Range) => Lies(w, m.bytes, a, room_start, xs), there, lies))), lent_params(A.at_, ks)(_, _, _, _, are_lent(m.world, ks)))
+                    (BufShows::mk(chain(size, map_eq(λ(n: Nat) => BitVec::ofNat(n), _, _, flip(items_count(w, m.bytes, room_start, count)))), eq_subst_l(λ(p: Bits(64)) => Lies(w, m.bytes, A.at_(first_own), p, xs), ptr, eq_subst_l(λ(a: Range) => Lies(w, m.bytes, a, room_start, xs), there, lies))), lent_params(A.at_, ks, grows)(_, _, _))
                 }
             }
         }
@@ -470,7 +525,7 @@ namespace Native {
         let words_ := with_row(reg_words(x.gpr), x);
         have low: ((l: Nat) → l < 15 → words_(l) = reg_words(x.gpr)(l)) := λ l small => below_row(reg_words(x.gpr), x, l, small);
         have arrived: Arrived(own, fr, n, may, A, to, back, words_, x) := Arrived::mk(Refl(), down, row_there(reg_words(x.gpr), x), λ l small => chain(reg_words_right(x.gpr, l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(low(l, small)))), Refl(), h.back, chain(map_eq(λ(a: Linear) => Bytewise::word(x.mem, 64, 8, a), _, _, down), Bytewise::word_kept(v.mem, View::down(v), back)), stocked, λ was => was);
-        have given: GivenInside(A, n, o.conv(f), f.params, main_given(r, ks, xs, world), entered(fr, words_, Memory::mk(x.mem, world))) := main_finds(fr, A, r, ks, n, o.conv(f), words_, Memory::mk(x.mem, world), Refl(), word_from(low(4, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).left), word_from(low(3, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).right), b.places, b.small);
+        have given: GivenInside(A, n, o.conv(f), f.params, main_given(r, ks, xs, world), entered(fr, words_, Memory::mk(x.mem, world))) := main_finds(fr, A, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, world), Refl(), word_from(low(4, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).left), word_from(low(3, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).right), b.places, b.small);
         have slots: fr.slots = all_slots(n, o.conv(f)) := chain((by omega: Succ(n) = Succ(n) + 0), map_eq(λ(k: Nat) => Succ(n) + k, _, _, flip(h.plain)));
         let walk := serves(xs, items_count(r.width, x.mem, room_start, r.count), fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, world, x, arrived, given);
         Proceeds::runs(world, v, λ w => x = w, call_steps(h.sound, λ w => x = w, v, la, by_, to, h.at_, h.call, h.goes, h.low, push, Refl()), λ w is_ => J(λ(w: View)(_: x = w) => Proceeds(own, λ _ _ => Empty, Stopped, world, w), {
@@ -483,7 +538,7 @@ namespace Native {
                     ⟨l, c⟩ => {
                         let r := way_lent(_, ks, status, after, _, l, _, c.results);
                         have rax: (status = true → t.at(nth_place(all_inside(o.slots(f), (o.conv(f)).results))(0)) = w.gpr.rax) := λ on => chain(map_eq(t.at, _, _, chain(nth_inside(o.slots(f), _, 0), map_eq(λ(p: Nat) => seen_inside(o.slots(f), p), _, 0, h.first(on)))), flip(some_same(_, _, c.home.regs(0, by omega))));
-                        (eq_subst_l(λ(p: World) => Ended(ks, may, things, world, p), flip(g.fst), Ended::mk(r.fst, c.mem.things, c.mem.others)), (c.home.rip, status_moved(status, _, _, is_, rax, r.snd)))
+                        (eq_subst_l(λ(p: World) => Ended(ks, may, things, world, p), flip(g.fst), Ended::mk(r.fst, λ k no => (c.mem.things(k, no)).thing, c.mem.others)), (c.home.rip, status_moved(status, _, _, is_, rax, r.snd)))
                     }
                 }
             };
@@ -694,6 +749,21 @@ namespace Native {
 
     theorem size_of_first(r: Room, status: Bool, start: Nat): List::length(bytes_of_lines(first_code(r, status, start))) = setup_size(r) + 5 { chain(size_bytes(_), size_append(lines_of(setup(r)), _)) }
 
+    theorem constants_inside(a, f, x, y, z, n, m: Nat, h: a + (f + n) <= m, parts: n = (x + y) + z): (a + f) + x <= m { by omega }
+
+    theorem no_more(h, x, m: Nat, a: h <= x, b: x < m, c: m <= h): Empty { by omega }
+
+    // ## Where memory from Linux can come
+    // Between 64 GiB and 32 TiB more. The program is before that, and the stack behind it.
+    theorem later_place(a: Linear, h: Range::Has(later_range, a)): Pair<pow(2, 36) <= Bits::toNat(a), Bits::toNat(a) < pow(2, 36) + 8 * Space::most> {
+        let two := Range::place(end := pow(2, 36) + 8 * Space::most, le_of_leb(_, _, Refl()), pow(2, 36), 8 * Space::most, le_refl(_), a, h);
+        (two.left, two.right)
+    }
+
+    theorem before_later(start, n: Nat, h: start + n <= pow(2, 36)): Range::Apart(Range::mk(BitVec::ofNat(start), n), later_range) { λ a in_ bad => no_more(_, _, _, (later_place(a, bad)).fst, (Range::place(end := pow(2, 36), le_of_leb(_, _, Refl()), start, n, h, a, in_)).right, le_refl(_)) }
+
+    theorem high_enough(x: Nat, h: pow(2, 46) <= x, g: x < pow(2, 36) + 8 * Space::most): Empty { no_more(_, _, _, h, g, le_of_leb(pow(2, 36) + 8 * Space::most, pow(2, 46), Refl())) }
+
     // How the thread gets to the call of the routine, and what is there.
     struct StartCode(own: Rights, o: Layout, base: Linear, f: Routine, status: Bool, below: Nat, r: Room, by_: Bits(64), v: View) {
         sound: Rights::Sound(own),
@@ -750,8 +820,10 @@ namespace Native {
             have mine: Rights::Writes(own, Range::mk(room_start, r.bytes)) := λ a in_ => program.image.writes(stack, program.features, a, _, room_there(part, r, main_start(r), ordered, a, in_));
             // Linux says that the stack isn't where a part of the file is.
             have apart: Range::Apart(free_words(w, main_words(c, below, f)), Range::mk(room_start, r.bytes)) := eq_subst_l(λ(a: Linear) => Range::Apart(Range::mk(a + Asm::back(words), words), Range::mk(room_start, r.bytes)), ready.sp, λ a on_stack in_ => none_some(chain(flip(begins.apart(a, stack.under(a, begins.below(words, le_refl(_), a, on_stack)))), room_there(part, r, main_start(r), ordered, a, in_))));
+            have stack_far: Range::Apart(free_words(w, main_words(c, below, f)), later_range) := eq_subst_l(λ(a: Linear) => Range::Apart(Range::mk(a + Asm::back(words), words), later_range), ready.sp, λ a on_stack in_ => high_enough(_, le_trans(_, _, _, begins.high, (begins.below(words, le_refl(_), a, on_stack)).left), (later_place(a, in_)).snd));
+            have constants_before: Range::Apart(Range::mk(after_bytes(la, front(r, status)), len(all)), later_range) := eq_subst_l(λ(a: Linear) => Range::Apart(Range::mk(a, len(all)), later_range), flip(BitVec::ofNat_add(64, main_start(r), front(r, status))), before_later(main_start(r) + front(r, status), len(all), le_trans(_, _, _, constants_inside(_, _, List::length(all), List::length(gap), List::length(after), _, _, ends_inside(_, _, _, _, _, _, _, size31, whole), chain(length_append(append(all, gap), after), map_eq(λ(n: Nat) => n + List::length(after), _, _, length_append(all, gap)))), le_of_leb(pow(2, 31), pow(2, 36), Refl()))));
             have text': Linux::Text(own, w.mem, after_bytes(la, front(r, status)), all) := eq_subst_l(λ(m: Bytewise) => Linux::Text(own, m, after_bytes(la, front(r, status)), all), ready.mem, text_first(all, gap)(_, text_first(in_front(all), after)(_, text)));
-            (Begun::mk(sound, offers, chain(ready.rip, past_size(la, lines_of(setup(r)))), lines.snd, chain(jump_there(la, size, 5, front(r, status) + to), flip(after_two(la, front(r, status), to))), low_at(_, _, after_two(la, front(r, status), to), low_after(main_start(r), front(r, status) + to, le_trans(_, _, _, fine.start, le_of_leb(room_at, pow(2, 31), Refl())))), low_at(_, _, after_two(la, size, 5), low_after(main_start(r), size + 5, call_inside(_, _, _, _, _, _, _, size31, whole))), x86::Thread::Program::Program(sound = sound, right = end_right(status), placed = Code::placed_in(own, _, end_code(status), append(pad, c.bytes), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(end, append(pad, c.bytes))), after_first, one.snd))), fine.first, fine.plain, stack_, fine.words, (held_parts(own, all, gap)(_, (held_parts(own, in_front(all), after)(_, there)).fst)).fst, text', few), RoomFor::mk(mine, apart, le_then(_, _, _, room_size(r, fine.count), le_of_leb(Succ(pow(2, 35)), pow(2, 64), Refl())), ready.passed, fine.places))
+            (Begun::mk(sound, offers, chain(ready.rip, past_size(la, lines_of(setup(r)))), lines.snd, chain(jump_there(la, size, 5, front(r, status) + to), flip(after_two(la, front(r, status), to))), low_at(_, _, after_two(la, front(r, status), to), low_after(main_start(r), front(r, status) + to, le_trans(_, _, _, fine.start, le_of_leb(room_at, pow(2, 31), Refl())))), low_at(_, _, after_two(la, size, 5), low_after(main_start(r), size + 5, call_inside(_, _, _, _, _, _, _, size31, whole))), x86::Thread::Program::Program(sound = sound, right = end_right(status), placed = Code::placed_in(own, _, end_code(status), append(pad, c.bytes), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(end, append(pad, c.bytes))), after_first, one.snd))), fine.first, fine.plain, stack_, fine.words, (held_parts(own, all, gap)(_, (held_parts(own, in_front(all), after)(_, there)).fst)).fst, text', few, constants_before), RoomFor::mk(mine, apart, le_then(_, _, _, room_size(r, fine.count), le_of_leb(Succ(pow(2, 35)), pow(2, 64), Refl())), before_later(room_at, r.bytes, le_trans(_, _, _, add_le_mono_l(room_at, _, _, room_size(r, fine.count)), le_of_leb(room_at + pow(2, 35), pow(2, 36), Refl()))), stack_far, ready.passed, fine.places))
         }))
     }
 
@@ -819,7 +891,7 @@ namespace Native {
     fn thing_after(ks: List<Lent>) → Vals(lent_types(ks)) → World → About → Thing {
         match ks {
             Nil => λ _ o i => o.thing(i),
-            Cons(k, _) with (rest) => λ vs o i => if About::same(i, Lent::about(k)) { vs.fst } else { rest(vs.snd, o, i) }
+            Cons(k, _) with (rest) => λ vs o i => if About::same(i, Lent::about(k)) { Lent::thing(k)(vs.fst) } else { rest(vs.snd, o, i) }
         }
     }
 

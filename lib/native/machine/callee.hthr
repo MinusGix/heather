@@ -82,9 +82,14 @@ namespace Native {
     theorem inner_down({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots, v: View, sp: v.gpr.rsp = f.sp): View::down(v) = slot_at(inner(f, n, k, room, few), n) { back_down(_, _, chain(next_slot(inner(f, n, k, room, few), n), chain(inner_top(f, n, k, room, few), flip(sp)))) }
 
     // ## The buffers
+    theorem zero_isnt_later(h: 0 = 0x10_0000_0000): Empty { by omega }
+
     fn nowhere → Range { Range::mk(BitVec::ofNat(0), 0) }
 
     theorem not_nowhere(a: Linear, h: Range::Has(nowhere, a)): Empty { below_zero(_, h) }
+
+    // No memory from Linux starts there.
+    theorem nowhere_grows(h: nowhere.start = later_start): Empty { zero_isnt_later(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, h)) }
 
     theorem nth_within(xs: List<Nat>): (j: Nat) → j < len(xs) → within(nth_place(xs)(j), xs) = true {
         match xs {
@@ -236,6 +241,11 @@ namespace Native {
         }
     }
 
+    theorem seven(n: Nat, all: first_own <= n): Lent::area(Lent::memory) < n { lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), all) }
+
+    // The memory from Linux is the same one for a routine that is called.
+    theorem common_there({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { names: Names() }, { next: Nat }, who: Nat → Nat, areas, wrote: List<Nat>, fit: CallFits(may, names, next, who, areas, wrote)): area_at(under(A, who), areas)(Lent::area(Lent::memory)) = A.at_(Lent::area(Lent::memory)) { chain(map_eq(λ(b: Bool) => way(b, A.at_(who(nth_place(areas)(Lent::area(Lent::memory)))), nowhere), _, _, leb_true(_, _, seven(_, fit.long))), map_eq(A.at_, _, _, fit.common(_, lent_area(Lent::memory)))) }
+
     // The caller's areas, as the callee numbers them. Those that it changes have nothing
     // in common with the others. The constants are the same.
     fn inner_areas({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { names: Names() }, { next: Nat }, who: Nat → Nat, g: Frame(own), inside: Range::Inside(frame_range(g), frame_range(f)), areas, wrote: List<Nat>, fit: CallFits(may, names, next, who, areas, wrote)) → Areas(own, g, changing(wrote)) {
@@ -248,7 +258,10 @@ namespace Native {
         }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))), λ i on => way_both(CanWrite(g), _, _, λ small => {
             let r := A.writes(who(nth_place(areas)(i)), fit.writes(i, on, le_of_leb(_, _, small)));
             (r.fst, λ a x y => r.snd(a, inside(a, x), y))
-        }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))), A.constants, A.few, chain(map_eq(λ(r: Range) => r.size, _, _, zero_), A.full), λ a has => A.fixed(a, eq_subst_r(λ(r: Range) => Range::Has(r, a), zero_, has)))
+        }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))), A.constants, A.few, chain(map_eq(λ(r: Range) => r.size, _, _, zero_), A.full), λ a has => A.fixed(a, eq_subst_r(λ(r: Range) => Range::Has(r, a), zero_, has)), λ grows => {
+            let far := A.clear(chain(map_eq(λ(r: Range) => r.start, _, _, flip(common_there(A, who, areas, wrote, fit))), grows));
+            (λ i => way_both(λ r => Range::Apart(r, later_range), _, _, λ _ => far.fst(_), λ a bad _ => not_nowhere(a, bad)), λ a x => far.snd(a, inside(a, x)))
+        })
     }
 
     // Its constants are where the caller's are.
@@ -269,9 +282,12 @@ namespace Native {
         }
     }
 
-    fn Same_things(m, m': Memory) → Sort { (k: Lent) → m.world.thing(Lent::about(k)) = m'.world.thing(Lent::about(k)) }
+    // What the program has of each thing with `m`, it has with `m'` as well.
+    fn Same_things(area, area': Nat → Range, m, m': Memory) → Sort { (k: Lent) → (v: Lent::Val(k)) → Lent::Lies(area, k)(v)(m) → Lent::Lies(area', k)(v)(m') }
 
-    theorem params_carried(area, area': Nat → Range, s, u: Mach, things: Same_things(u.mem, s.mem), us: List<Ty>): (vs: Vals(us)) → (a, b: Nat) → (as_, bs: List<Nat>) → SameFrom(a, b, after_params(us)(a), s, u) → AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), us)(as_, bs) → ParamsAt(area, us)(vs)(a)(as_)(s) → ParamsAt(area', us)(vs)(b)(bs)(u) {
+    theorem Same_things::of({ area, area': Nat → Range }, { m, m': Memory }, common: area'(Lent::area(Lent::memory)) = area(Lent::area(Lent::memory)), kept: (k: Lent) → Kept_thing(area, k, m, m')): Same_things(area, area', m, m') { λ k v g => Lent::lies_renamed(area, area', map_eq(λ(r: Range) => r.start, _, _, common), k, v, m', Lent::lies_later(area, k, v, m, m', g, kept(k))) }
+
+    theorem params_carried(area, area': Nat → Range, s, u: Mach, things: Same_things(area, area', s.mem, u.mem), us: List<Ty>): (vs: Vals(us)) → (a, b: Nat) → (as_, bs: List<Nat>) → SameFrom(a, b, after_params(us)(a), s, u) → AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), us)(as_, bs) → ParamsAt(area, us)(vs)(a)(as_)(s) → ParamsAt(area', us)(vs)(b)(bs)(u) {
         match us {
             Nil => λ _ _ _ _ _ _ _ _ => (),
             Cons(t, us) with (ih) => match t {
@@ -284,14 +300,14 @@ namespace Native {
                     },
                     bit => λ vs a b as_ bs h c g => ((), ih(vs.snd, a + 0, b + 0, as_, bs, same_after(a, b, _, 0, s, u, h), c, g.snd))
                 },
-                thing(k) => λ vs a b as_ bs h c g => ((Refl(), chain(things(k), g.fst.snd)), ih(vs.snd, a + 0, b + 0, as_, bs, same_after(a, b, _, 0, s, u, h), c, g.snd)),
+                thing(k) => λ vs a b as_ bs h c g => ((Refl(), things(k, vs.fst, g.fst.snd)), ih(vs.snd, a + 0, b + 0, as_, bs, same_after(a, b, _, 0, s, u, h), c, g.snd)),
                 owning(_) => λ vs a b as_ bs h c g => ((), ih(vs.snd, a + 1, b + 1, as_, bs, same_after(a, b, _, 1, s, u, h), c, g.snd)),
                 buffer(w) => λ vs a b as_ bs h c g => (BufShows::mk(chain(one_there(a, b, _, 2, 1, s, u, h, le_of_leb(2, 2, Refl()), after_least(us)(a + 2)), g.fst.size), c.fst(w, u.at(b), vs.fst, eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, area(first_area(as_)), p, vs.fst), first_there(a, b, _, 2, s, u, h, le_of_leb(1, 2, Refl()), after_least(us)(a + 2)), g.fst.lies))), ih(vs.snd, a + 2, b + 2, _, _, same_after(a, b, _, 2, s, u, h), c.snd, g.snd))
             }
         }
     }
 
-    theorem label_carried(area, area': Nat → Range, s, u: Mach, things: Same_things(u.mem, s.mem), a, b: Nat, outs: Ways()): (r: Left(outs)) → (k, k', l: Nat) → SameFrom(a, b, after_params(nth_way(outs)(l))(a), s, u) → AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), nth_way(outs)(l))(own_areas(nth_way(outs)(l))(k), own_areas(nth_way(outs)(l))(k')) → AtLabel(area, outs)(r)(λ _ => Way::mk(a, k, Nil))(l)(s) → AtLabel(area', outs)(r)(λ _ => Way::mk(b, k', Nil))(l)(u) {
+    theorem label_carried(area, area': Nat → Range, s, u: Mach, things: Same_things(area, area', s.mem, u.mem), a, b: Nat, outs: Ways()): (r: Left(outs)) → (k, k', l: Nat) → SameFrom(a, b, after_params(nth_way(outs)(l))(a), s, u) → AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), nth_way(outs)(l))(own_areas(nth_way(outs)(l))(k), own_areas(nth_way(outs)(l))(k')) → AtLabel(area, outs)(r)(λ _ => Way::mk(a, k, Nil))(l)(s) → AtLabel(area', outs)(r)(λ _ => Way::mk(b, k', Nil))(l)(u) {
         match outs {
             Nil => λ r _ _ _ _ _ bad => bad,
             Cons(us, _) with (ih) => λ r k k' l h c g => match l generalizing (h, c, g) {

@@ -98,12 +98,24 @@ namespace Native {
             }
         }
 
+        fn no_thing(k: Lent) → Lent::Val(k) {
+            let nothing = std::world::thing::Thing::mk(Nil, Nil);
+            match k {
+                memory => std::memory::space::Space::mk(Nil, nothing),
+                output => nothing,
+                input => nothing,
+                errors => nothing,
+                disk => nothing,
+                clock => nothing
+            }
+        }
+
         fn valued(t: Ty) → Nat → Val(t) {
             match t {
                 word(_) => |n| BitVec::ofNat(n),
                 bit => |n| Bool::not(same(n, 0)),
                 buffer(w) => |n| undigits(bits(w), n)(n),
-                thing(_) => |_| std::world::thing::Thing::mk(Nil, Nil),
+                thing(k) => |_| no_thing(k),
                 lanes(n, k) => |m| as_lanes(n, to_lane(k)(BitVec::zero()), map(undigits(lane_bits(k), m)(m), to_lane(k))),
                 owning(k) => |_| no_value(k)
             }

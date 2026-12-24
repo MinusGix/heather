@@ -86,6 +86,9 @@ namespace Linux {
         // lets it grow to 8 MiB unless it is told otherwise. execve(2), and getrlimit(2) with `RLIMIT_STACK`.
         apart: program.image.Apart(stack),
         ends: stack.end <= pow(2, 47),
+        // It is near the end of them. A process has 128 TiB of addresses, and the stack is below the last of them, a
+        // few GiB away at most (`arch_align_stack` and `STACK_TOP` in Linux).
+        high: pow(2, 46) <= stack.low,
         enough: program.room <= stack.below,
         // RSP is a multiple of 16. psABI, section 3.4.1.
         top: v.gpr.rsp = bv(stack.top, 64),

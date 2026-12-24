@@ -237,7 +237,7 @@ namespace Native {
                 let vs := read(us, e)(xs);
                 let same_ := rel_later(h, now, Nil, same_versions(now), m, more, s, λ _ _ => Refl(), wrote_none(A, who, k, Nil, s.mem));
                 let known := all_known(h, us)(xs);
-                let x := send_right(A, who, k, now, us)(vs, at_, n, m, s, known, args_shown(same_, us)(xs), b.fst);
+                let x := send_right(A, who, h.common.memory, k, now, us)(vs, at_, n, m, s, known, args_shown(same_, us)(xs), b.fst);
                 let j := handed(A, who, k, us, vs, n, m, more, areas, sent, s, x, sends_sorted(us, at_, n, m));
                 let is_ := append(sent.code, [WordIns::moves(sent.moves)]);
                 let t := run_all(is_)(s);

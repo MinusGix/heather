@@ -13,7 +13,7 @@
 // and any function that is lent it can make it longer. Code that works on a buffer can work on a
 // part of it (`on`).
 import std::word;
-import std::num;
+import std::num::nat;
 import std::data::list::window;
 import std::data::list::list;
 import std::data::list::words;

@@ -57,7 +57,7 @@ namespace Native {
             word(w) => BitVec(bits(w)),
             bit => Bool,
             buffer(w) => List<BitVec(bits(w))>,
-            thing(_) => Thing,
+            thing(k) => Lent::Val(k),
             owning(k) => Owning::Held(k),
             lanes(n, k) => Lanes<In_lane(k), n>
         }

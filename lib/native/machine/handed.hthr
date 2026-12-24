@@ -91,13 +91,13 @@ namespace Native {
     }
 
     // The arguments are the same when each buffer is exactly those bytes.
-    theorem given_exactly({ own: Rights }, { f: Frame(own) }, { may, may': Nat → Bool }, A: Areas(own, f, may), B: Areas(own, f, may'), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ((i, m: Nat) → m = k + i → B.at_(m) = span_ranges(words, spans(us)(n))(i)) → ParamsAt(A.at_, us)(vs)(a)(own_areas(us)(k))(s) → ParamsAt(B.at_, us)(vs)(a)(own_areas(us)(k))(s) {
+    theorem given_exactly({ own: Rights }, { f: Frame(own) }, { may, may': Nat → Bool }, A: Areas(own, f, may), B: Areas(own, f, may'), never: Grows(A.at_) → Empty, { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ((i, m: Nat) → m = k + i → B.at_(m) = span_ranges(words, spans(us)(n))(i)) → ParamsAt(A.at_, us)(vs)(a)(own_areas(us)(k))(s) → ParamsAt(B.at_, us)(vs)(a)(own_areas(us)(k))(s) {
         match us {
             Nil => λ _ _ _ _ _ _ _ => (),
             Cons(u, us) with (ih) => match u {
                 word(w) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
                 bit => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
-                thing(_) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 0, n + 0, k, one_further(a, c, n, 0, e), r, g.snd)),
+                thing(j) => λ vs a n k e r g => ((Refl(), Lent::lies_never(A.at_, B.at_, never, j, vs.fst, s.mem, g.fst.snd)), ih(vs.snd, a + 0, n + 0, k, one_further(a, c, n, 0, e), r, g.snd)),
                 owning(_) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
                 lanes(m, l) => {
                     let w := words_in(Ty::lanes(m, l));
@@ -127,6 +127,8 @@ namespace Native {
     // program starts at `home`, with the constants.
     struct HandedOver(own: Rights, f: Frame(own), o: Layout, g: Routine, home, at_: Linear, vs: Vals(g.params), to: Linear, regs: Nat → Bits(64), x: View) {
         areas: Areas(own, f, λ _ => false),
+        // Nobody gets memory from Linux on the way.
+        never: Grows(areas.at_) → Empty,
         has: HasConstants(own, f, λ _ => false, areas, o.constants, home),
         writes: (i: Nat) → changing((o.sums(g)).wrote)(i) = true → CanWrite(f, areas.at_(i)),
         arrived: Arrived(own, f, o.slots(g), λ _ => false, areas, at_, to, regs, x),
@@ -204,12 +206,12 @@ namespace Native {
                 by_number(Q, A.at_(0), ranges, zero, thing, λ j no on => apart(i, j, no, on))(j)
             };
             by_number(P, A.at_(0), ranges, zero, thing, each)(i)
-        }, by_number(λ _ r => CanRead(f, r), A.at_(0), ranges, A.reads(0), λ _ => (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad)), λ i => read_part(f, _, _, inside(i), A.reads(first_own + i))), by_number(λ i r => on(i) = true → CanWrite(f, r), A.at_(0), ranges, h.writes(0), λ _ _ => (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad)), λ i on => write_part(f, _, _, inside(i), h.writes(first_own + i, on))), A.constants, A.few, A.full, A.fixed)
+        }, by_number(λ _ r => CanRead(f, r), A.at_(0), ranges, A.reads(0), λ _ => (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad)), λ i => read_part(f, _, _, inside(i), A.reads(first_own + i))), by_number(λ i r => on(i) = true → CanWrite(f, r), A.at_(0), ranges, h.writes(0), λ _ _ => (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad)), λ i on => write_part(f, _, _, inside(i), h.writes(first_own + i, on))), A.constants, A.few, A.full, A.fixed, λ grows => false_elim(nowhere_grows(grows)))
     }
 
     theorem exact_has({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): HasConstants(own, f, changing((o.sums(g)).wrote), exact_areas(h, apart), o.constants, home) { HasConstants::mk(h.has.same_, h.has.home) }
 
-    theorem exact_given({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): GivenInside(exact_areas(h, apart), o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) { given_exactly(h.areas, exact_areas(h, apart), handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, flip(no_step(_)), λ i m is_ => map_eq((exact_areas(h, apart)).at_, _, _, is_), h.given) }
+    theorem exact_given({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): GivenInside(exact_areas(h, apart), o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) { given_exactly(h.areas, exact_areas(h, apart), h.never, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, flip(no_step(_)), λ i m is_ => map_eq((exact_areas(h, apart)).at_, _, _, is_), h.given) }
 
     theorem exact_arrived({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): Arrived(own, f, o.slots(g), changing((o.sums(g)).wrote), exact_areas(h, apart), at_, to, regs, x) {
         let a := h.arrived;

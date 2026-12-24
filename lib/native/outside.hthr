@@ -8,6 +8,8 @@
 import std::core;
 import std::data::bitvec::core;
 import std::num::nat;
+import std::memory::space;
+import std::world::thing;
 import self::table;
 
 namespace Native {
@@ -73,6 +75,30 @@ namespace Native {
                 clock => Refl(),
                 memory => Refl()
             }
+        }
+    }
+
+    // What a program has of it. Of the memory that is also what is in it.
+    fn Lent::Val(k: Lent) → Sort {
+        match k {
+            memory => Space,
+            _ => Thing
+        }
+    }
+
+    // The thing itself: what Linux will still answer, and what it was asked.
+    fn Lent::thing(k: Lent) → Lent::Val(k) → Thing {
+        match k {
+            memory => |v| v.linux,
+            _ => |v| v
+        }
+    }
+
+    // What a program has of it when it starts. It has no memory from Linux yet.
+    fn Lent::at_first(k: Lent) → Thing → Lent::Val(k) {
+        match k {
+            memory => |t| Space::mk(Nil, t),
+            _ => |t| t
         }
     }
 
