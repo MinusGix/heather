@@ -33,7 +33,7 @@ namespace Native {
 
     // `K` holds of the values that go in and come out, for all arguments. So with
     // `Returns` for `K` this says that the routine computes `f`.
-    fn Implements({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → A → (Vals(ps) → Left(ways) → Sort) → Sort {
+    fn Implements.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → A → (Vals(ps) → Left(ways) → Sort(u)) → Sort(u) {
         match how {
             takes(T, us, put, B, ps, ways, _) with (rest) => |f, K| (x: T) → small_all(us)(put(x)) → rest(x)(f(x), |v, r| K(joined(us, ps)(put(x), v), r)),
             knows(T, B, ps, ways, _) with (rest) => |f, K| (x: T) → rest(x)(f(x), K),
