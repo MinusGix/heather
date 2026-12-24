@@ -30,6 +30,6 @@ Today one shows the statement for all proofs, and then `rw` has nothing in the w
     any(p)
 ```
 
-[Trial 6](../docs/library/matrices/6-no-junk.hthr) has this once, as `term_same`, and uses it for entries whose column is written in two ways (`beside_assoc`, `below_single`, `find_inverse`).
+A trial (`6-no-junk.hthr` of 3142422f9) has this once, as `term_same`, and uses it for entries whose column is written in two ways (`beside_assoc`, `below_single`, `find_inverse`).
 
 Done when the theorem at the top checks. See also [[any-two-proofs-in-bars]].

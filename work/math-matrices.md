@@ -7,15 +7,20 @@ milestone: [math-finite, math-classes, ml-layers]
 You can multiply a matrix by a vector and prove that moving the matrix to the other side of a dot product transposes it. The same proof works for rectangular matrices and empty dimensions.
 
 ## Evidence
-[lib/std/linear](../lib/std/linear/README.md) has matrices of any size over a semiring: `(A * B) * C ≈ A * (B * C)`, `(A * B)ᵀ ≈ Bᵀ * Aᵀ` and `dot(A * x, y) ≈ dot(x, Aᵀ * y)`, without casts, and that the powers of a matrix count the ways through a graph. `solve` finds an `x` with `A * x ≈ b` or a `y` that shows that there is none, `A.inverse` does the same for the inverse, and a matrix with an inverse is a square. `matmul_32` in [bench/programs/matmul](../bench/programs/matmul/matmul.hthr) is a program on rows in one list, with the theorem that it computes the product, and [compiled.hthr](../bench/programs/matmul/compiled.hthr) says it of the machine code.
+[lib/std/linear](../lib/std/linear/README.md) has one `Matrix<K, m, n>`, kept row after row, for proofs and for programs, and `Vector<K, n>` as a type of its own. `(A * B) * C ≈ A * (B * C)`, `(A * B)ᵀ ≈ Bᵀ * Aᵀ` and `(A * x).dot(y) ≈ x.dot(Aᵀ * y)` need no casts. `solve(A, b)` finds an `x` with `A * x ≈ b` or a `y` that shows that there is none, `A.inverse` does the same for the inverse, and a matrix with an inverse is a square. The [determinant](../lib/std/linear/determinant.hthr) is multiplicative over any commutative ring and says over a field whether there is an inverse. `Matrix::mul_into` is the product as a program, for any size and any `K` with `0`, `+` and `*`. [`matmul_32`](../bench/programs/matmul/matmul.hthr) is one line on top of it, and [compiled.hthr](../bench/programs/matmul/compiled.hthr) says of its machine code that it computes the product.
 
-Tested: 814f25c19, which has claude/next 8f2e3dd66 in it. `scripts/test` gave 1194 passed, 4 failed, 17 ignored on 7fd5b753f. One was from here, in `race.rs`. 814f25c19 repairs it, and `race.rs` passes there. The other three fail on 8f2e3dd66 alone too: `core_in_order` and `real_modules_elaborate_alike` in `k1_in_k1.rs` (672 declarations where 669 are expected), and `what_has_no_code_is_refused_with_the_expression_at_fault` in `native_read.rs`.
+[The page of examples](../examples/mathematics/matrices.hthr) writes `[[1, 2], [3, 4]]`, `solve(A, b).finds([3, 4])` and `solve(line, heights).impossible_by([1, -2, 1, 0])`.
+
+Tested: with claude/next 3a713335c, `scripts/test` gave 1297 passed, 0 failed, 12 ignored. Only the lists of unfinished proofs in `crates/k1-cli/tests/unfinished`, which that run wrote, and documents changed after it.
 
 ## Remaining
-Spaces, bases and the dimension are a [trial](../docs/library/matrices/4-spaces.hthr), and go into the library when Minus has read it. Then blocks, and the backwards pass of a linear layer as a user. The [determinant](../docs/library/matrices/5-determinant.hthr) is a trial too: it is multiplicative over any commutative ring, `det(Aᵀ) ≈ det(A)`, and over a field it says whether there is an inverse. `find_det` computes it with elimination.
+- Spaces, bases and the dimension are a [trial](../docs/library/matrices/4-spaces.hthr), and go into the library when Minus has read it (question 236).
+- [[rw-computes-before-it-says-no]]: the main reason why proofs about places in a matrix cost more than they should ([table](../docs/library/matrices-design.md#what-it-costs)).
+- [[read-an-array-whose-size-is-a-word]], so that the program for any size compiles without writing down the size.
+- Blocks, and the backwards pass of a linear layer as a user.
 
 ## Resume
-[The design](../docs/library/matrices-design.md) says how spaces and the dimension are done, in "Spaces and the dimension".
+[The design](../docs/library/matrices-design.md) says what was decided, what it costs, and how spaces and the dimension are done.
 
 ## Handoff
-See [[finite-linear-algebra]]. The design lists what the language lacks. The most important for somebody who computes with matrices: [[heather-eval]], [[holes-at-int-and-rat-are-refused]], [[by-rw-along-a-setoid]] and [[match-computes-the-goal-too-far]]. Questions 234 to 236 are for Minus, and the files follow what they recommend.
+See [[finite-linear-algebra]]. The design lists what the language lacks. The most important for somebody who computes with matrices: [[heather-eval]], [[holes-at-int-and-rat-are-refused]], [[numbers-in-a-factor-of-another-type]] and [[goals-at-rat-print-the-names-inside]]. Questions 234 to 236 are for Minus, and the files follow what they recommend.

@@ -1,6 +1,6 @@
 ---
 title: `A[i, j]` asks `omega` although a hypothesis says it, and theorems then fit only sizes that are variables
-status: open
+status: closed
 labels: [elaboration,matrices]
 area: language
 milestone: [math-finite]
@@ -64,3 +64,10 @@ and `both_parts` in `tactics.rs` becomes `pub(super)`. I tried it in a scratch b
 ## Done when
 
 The example checks, and an entry outside of a matrix still says which of the two bounds is wrong.
+
+## Log
+
+- 2026-12-24: Built as above, with the tests at the end of [matrices.hthr](../crates/k1-cli/tests/matrices.hthr). Two more things belong to it:
+  - `A[i, j]` was stored as an entry at `(i, j).fst` and `(i, j).snd`, and each `rw` and each check computed the pair away again. Now `plain` does it once, where `A[i, j]` is written, and the term is
+    `Matrix::entry(A, i, j, row, column)`. No proof changed. `lib/std/linear/determinant.hthr` takes 27 million steps of the elaborator then, and 35 million without.
+  - Goals show that term as `A[i, j]`, whichever proofs in bars are in it.

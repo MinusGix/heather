@@ -23,7 +23,7 @@ theorem proof(n: ℕ, P: ∥n < 3∥ → Sort, p, q: ∥n < 3∥, h: P(p)): P(q)
 
 `Refl()` is fine since the kernel compares the two sides there. In the second theorem the elaborator never asks it.
 
-This is the main friction of a matrix that asks for proofs ([trial 6](../docs/library/matrices/6-no-junk.hthr)). Each lemma about an entry makes its own proof of the
+This is the main friction of a matrix that asks for proofs (a trial (`6-no-junk.hthr` of 3142422f9)). Each lemma about an entry makes its own proof of the
 same bound, and each of these places needs `K.trans(K.same_of_eq(Refl()), h)` in place of `h`. `ring` too takes `f(k, p)` and `f(k, q)` for two different numbers.
 
 ## What I tried
@@ -52,3 +52,14 @@ declaration). I didn't find the reason. Perhaps an open hole on one side was ski
 ## Done when
 
 The second theorem checks, `ring` treats both as one number, and trial 6 checks without `K.same_of_eq(Refl())`.
+
+## Log
+
+- 2026-12-24: A finished form of the rule, in a scratch build, and with it the whole of `lib/std/linear` on the new `Matrix` checks, the determinant too. It is in `compare_heads` of `solve.rs`, among the other pairs of equal shape, and concerns only two `MkSquash`:
+
+  - The two propositions are compared as before. Then the proofs may differ.
+  - They are still looked at, for at most 2¹⁴ steps, since what is in them can say what a hole is. If they don't fit as a whole, nothing of it is kept.
+  - If a universe is still open in one of them, it is settled only here. So then they are compared fully, and while the elaborator is only trying, the answer is "undecided" and not "equal". Without this, `lib/native/optimize/grow.hthr` ran out of steps: nothing had filled the universe, and everything after it was compared by computing. This may also be the reason for the term that the kernel refused in the first attempt.
+
+  Variables of type `∥P∥` and `ElimSquash` aren't needed for matrices, and are left out.
+- 2026-12-24: That form is built. Two proofs that are written as `∥…∥` count as the same, so entries of matrices and vectors don't need the detours any more. The example above, with two variables, is still refused.
