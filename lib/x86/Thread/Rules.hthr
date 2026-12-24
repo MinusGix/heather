@@ -25,8 +25,6 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 
 namespace Eventually {
-    theorem along({ own: Rights }, { Q: Views }, { v, w: View }, e: v == w, h: Eventually(own, Q, v)): Eventually(own, Q, w) { J(|w: View, q: v == w| Eventually(own, Q, w), h, e) }
-
     // Code that gets to `P`, then code that gets from there to `Q`.
     theorem then({ own: Rights }, { P, Q: Views }, { v: View }, first: Eventually(own, P, v), next: (w: View) → P(w) → Eventually(own, Q, w)): Eventually(own, Q, v) {
         match first {

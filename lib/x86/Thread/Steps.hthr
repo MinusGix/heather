@@ -32,3 +32,8 @@ inductive Eventually(own: Rights, Q: Views): View → Sort(1) {
     // processor may save new flags, a count or something stored before a page fault.
     step(v: View, I, K: Views, here: I(v), steps: (w: View) → I(w) → Steps(own, w, I, K), next: (w: View) → K(w) → Eventually(own, Q, w)): Eventually(own, Q, v)
 }
+
+namespace Eventually {
+    // The same view, said in another way.
+    theorem along({ own: Rights }, { Q: Views }, { v, w: View }, e: v == w, h: Eventually(own, Q, v)): Eventually(own, Q, w) { J(|w: View, q: v == w| Eventually(own, Q, w), h, e) }
+}
