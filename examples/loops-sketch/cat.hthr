@@ -129,9 +129,10 @@ theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: Li
     let fine := cat(&mut disk, names, &mut out, &mut errors);
     out.text = shows ++ (map(files, shown)).flatten ∧ errors.text = says ++ (map(files, complaint)).flatten ∧ fine = all_bit(files, well)
 } {
-    apply Loop::reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
+    rw(cat);
+    apply Loop::reads(cat::loop<R, D, O, E>, λ now => now.fst, reads<R, D>, λ files now => match now {
         (_, out_now, errors_now, fine) => out_now.text = out.text ++ (map(files, shown)).flatten ∧ errors_now.text = errors.text ++ (map(files, complaint)).flatten ∧ fine = all_bit(files, well)
-    }, names, (disk, (out, (errors, true))));
+    });
     ?start := ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩;
     ?round := λ files name now so_far => match now {
         (disk, out_now, errors_now, fine) => {
@@ -151,7 +152,7 @@ theorem cat_does_too<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names
     let fine := cat(&mut disk, names, &mut out, &mut errors);
     out.text = shows ++ (map(files, shown)).flatten ∧ errors.text = says ++ (map(files, complaint)).flatten ∧ fine = all_bit(files, well)
 } {
-    have ⟨_, all⟩ := Loop::each_keeping(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, names, (disk, (out, (errors, true))), ?moves,
+    have ⟨_, all⟩ := Loop::each_keeping(cat::loop<R, D, O, E>, λ now => now.fst, reads<R, D>, names, (disk, (out, (errors, true))), ?moves,
         Kept::and(Kept::adds(λ now => O.text(now.snd.fst), shown, ?out), Kept::and(Kept::adds(λ now => E.text(now.snd.snd.fst), complaint, ?errors), Kept::all(λ now => now.snd.snd.snd, well, Refl(), ?fine))));
     ?moves := λ name now => by ground(one_does(now.fst, name, now.snd.fst, now.snd.snd.fst), reads);
     ?out := λ name now => by ground(one_does(now.fst, name, now.snd.fst, now.snd.snd.fst), reads);

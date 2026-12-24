@@ -72,9 +72,10 @@ fn Found(xs: List<u32>, c: u32, n, found: ℕ) → Sort { found <= n ∧ (∀ i:
 
 theorem lower_bound_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)): Found(xs, c, n.toNat(), (lower_bound(xs, c, n, fits)).toNat()) {
     have all: Between(xs, c, n, 0, n) := Between { order: by omega, fits: le_refl(_), smaller: λ i less => match (by omega: Empty) {}, others: λ i above less => match (by omega: Empty) {} };
+    rw(lower_bound);
 
     // while lo < hi && hi <= n
-    apply Loop::keeps(lower_bound::loop(xs, c, n, fits), λ now => Between(xs, c, n, now.fst, now.snd), _, Q = λ end => Found(xs, c, n.toNat(), end.fst.toNat()));
+    apply Loop::keeps(lower_bound::loop(xs, c, n, fits), λ now => Between(xs, c, n, now.fst, now.snd));
     ?round := λ now more so_far => {
         let (lo, hi) := now;
         let m := lo + (hi - lo) / 2;

@@ -88,10 +88,10 @@ The step can't repair the second by itself, and I take a rule from it: **a proof
 **Built**, in [`lib/std/loop.hthr`](../../lib/std/loop.hthr). One theorem is for all loops:
 
 ```heather
-Loop::keeps(length::loop, λ done out => out = len(done), (xs, 0), Q = λ out => out = len(xs), round = …)
+apply Loop::keeps(length::loop, λ done out => out = len(done));
 ```
 
-It takes the loop, what a round keeps, the state before the first round, and what one wants of the result. The loop decides what the claim is about, and what there is to prove. For `for x in xs` that is
+It takes the loop and what a round keeps. The state before the first round and what one wants of the result come from the goal (piece 2). Without `apply` one writes them: `Loop::keeps(length::loop, λ done out => …, (xs, 0), Q = λ out => out = len(xs), round = …)`. The loop decides what the claim is about, and what there is to prove. For `for x in xs` that is
 
 ```heather
 start: Keeps([], s)
@@ -102,9 +102,9 @@ end:   ∀ now: S, Keeps(xs, now) → Q(now)
 where `done` is what the loop has been through. For `for i in n` the claim gets the number of the round in its place, also if `n` is a word. For `while` it only gets the state, `round` also gets the test, and `end` that the test fails.
 
 - **How one name can do for all.** `Loop::Kind` is a class of loops, and its instance for `Loop::each(body)` says what `Claim`, `Start`, `Round` and `End` are there. A new kind of loop gets one instance, and no new theorem for users to learn. Nobody writes `same = Refl()` or a name such as `whole` any more, since the instance has the parts of the loop.
-- **Why `end` goes on to `Q`,** and doesn't stop at `Keeps(xs, …)`. So the theorem always ends in `Q(Loop::run(l, s))`, for a `while` too, whose test must have failed. That is the form in which `apply` will find `Q` in the goal (piece 2). Until then one writes `Q = …`.
+- **Why `end` goes on to `Q`,** and doesn't stop at `Keeps(xs, …)`. So the theorem always ends in `Q(Loop::run(l, s))`, for a `while` too, whose test must have failed. That is the form in which `apply` finds `Q` in the goal.
 - **What is trivial needs no word.** `by ground` tries `start` and `end` if they are left out.
-- **What it costs.** A goal shows as `Pair<List<ℕ>, ℕ>.Round(λ done out => …)` until one writes its `λ`, because the checker doesn't open [a field of an instance that it knows](../../issues/goal-is-a-field-of-a-known-instance.md). `omega` stumbles over that as well. This is worth repairing before many proofs use the theorem.
+- **What it took.** A goal showed as `Pair<List<ℕ>, ℕ>.Round(λ done out => …)`, and `omega` stumbled over it. Now [a goal says what the instance says](../../issues/goal-is-a-field-of-a-known-instance.md) (piece 1b).
 
 ### If a round depends on the rounds before
 
@@ -121,7 +121,7 @@ let (files, after) := names.through(disk, reads);          // each file, read fr
 And the theorem speaks of what was *read*, and no longer of the names:
 
 ```heather
-theorem Loop::reads(l, same, world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs, s, Q,
+theorem Loop::reads(l, world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs, s, Q,
     start: Keeps([], s),
     round: ∀ read: List<B>, ∀ x: A, ∀ now: S, Keeps(read, now) → {
         let (b, after) := step(world(now), x);
@@ -136,8 +136,6 @@ theorem Loop::reads(l, same, world: S → D, step: D → A → Pair<B, D>, Keeps
 ```
 
 In words: *`world` is the disk among the variables. If each round reads one thing from it with `step`, then what is true of the things read so far is true at the end of all of them.* No lemma about `done ++ [name]` is left, only the laws of `map` and `++`.
-
-It still takes `same`, always `Refl()`. A class could find the round too, but [`ground` reads its goal before the instance is there](../../issues/instance-that-determines-an-argument-comes-late.md).
 
 For something that only grows, `Kept::adds` (section 7) has a round without `so_far`: `seen(then) = seen(now) ++ adds(b)`. For `cat` this is word for word what `one_does` says. `each_adds` in [`std::world::text`](../../lib/std/world/text.hthr) does this for what doesn't depend on the rounds before.
 
@@ -424,9 +422,9 @@ Each is useful without the ones after it.
 | | Piece | What it does | Touches |
 | --- | --- | --- | --- |
 | 1 | **The theorems.** Built | `Loop::keeps` for every loop, `Loop::reads` and `List::through`, in [`lib/std/loop.hthr`](../../lib/std/loop.hthr). New proofs go forwards | the library |
-| 1b | **A goal says what an instance says,** and not `….Round(…)`. [Issue](../../issues/goal-is-a-field-of-a-known-instance.md) | goals of `Loop::keeps`, and of every class that has a claim as a field | `goals.rs` |
-| 2 | **`apply` sees what the goal says about a value.** If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. Without it one writes the goal down once more. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `apply` |
-| 2b | **`apply` for a goal with an arrow.** Today it leaves no goals if what is to be proved is itself `A → B`. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `apply` |
+| 1b | **A goal says what an instance says,** and not `….Round(…)`. Built. [Issue](../../issues/goal-is-a-field-of-a-known-instance.md) | goals of `Loop::keeps`, and of every class that has a claim as a field. Those with a sign, such as `x ≈ y`, stay | `calls.rs`, `goals.rs` |
+| 2 | **`apply` sees what the goal says about a value.** Built. If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. The start of the loop comes from the goal too. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `goals.rs` |
+| 2b | **`apply` for a goal with an arrow.** Built. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `goals.rs` |
 | 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair | rounds with an `if` | `condition.rs`, which can find that test already |
 | 4 | **A function with a theorem in the list stays closed,** in `ground` | `by ground(one_does)` | `ground` |
 | 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out` | `loops.rs`, printing |

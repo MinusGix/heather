@@ -69,11 +69,14 @@ namespace Kept {
     }
 }
 
-theorem Loop::each_keeping<A, B, D, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), world: S → D, step: D → A → Pair<B, D>, xs: List<A>, s: S, moves: ∀ x: A, ∀ now: S, world(body(x, now)) = (step(world(now), x)).snd, kept: Kept(body, world, step, s)): {
+theorem Loop::each_keeping<A, B, D, S>(l: Loop<Pair<List<A>, S>, S>, { body: A → S → S }, inst each: Loop::Each(l, body), world: S → D, step: D → A → Pair<B, D>, xs: List<A>, s: S, moves: ∀ x: A, ∀ now: S, world(body(x, now)) = (step(world(now), x)).snd, kept: Kept(body, world, step, s)): {
     let (read, after) := xs.through(world(s), step);
     let end := Loop::run(l, (xs, s));
     world(end) = after ∧ kept.says(read, end)
 } {
     let whole := xs.through(world(s), step);
-    Loop::reads(l, same, world, step, kept.says, xs, s, Q = λ end => world(end) = whole.snd ∧ kept.says(whole.fst, end), start = kept.start, round = λ read x now h => ⟨moves(x, now), kept.round(read, x, now, h)⟩, end = λ end last says => ⟨last, says⟩)
+    apply Loop::reads(l, world, step, kept.says);
+    ?start := kept.start;
+    ?round := λ read x now so_far => ⟨moves(x, now), kept.round(read, x, now, so_far)⟩;
+    ?end := λ end last says => ⟨last, says⟩;
 }
