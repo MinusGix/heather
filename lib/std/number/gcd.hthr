@@ -21,7 +21,7 @@ theorem gcd_zero(a: ℕ): gcd(a, 0) = a { Refl() }
 
 theorem gcd_step(a, b: ℕ, h: 0 < b): gcd(a, b) = gcd(b, a % b) {
     have some: ¬(b = 0) := by omega;
-    chain(gcd_eq(a, b), Condition::skipped(some))
+    gcd_eq(a, b).trans(Condition::skipped(some))
 }
 
 // What holds for `(a, 0)`, and for `(a, b)` once it holds for `(b, a % b)`, holds
@@ -186,7 +186,7 @@ theorem bezout_computes: bezout(1071, 462) = (-3, 7) { Refl() }
 
 theorem bezout_step(a, b: ℕ, h: 0 < b): bezout(a, b) = (bezout(b, a % b).snd, bezout(b, a % b).fst - OfNat(a / b) * bezout(b, a % b).snd) {
     have some: ¬(b = 0) := by omega;
-    chain(bezout_eq(a, b), Condition::skipped(some))
+    bezout_eq(a, b).trans(Condition::skipped(some))
 }
 
 theorem bezout_identity(a, b: ℕ): OfNat(a) * bezout(a, b).fst + OfNat(b) * bezout(a, b).snd = OfNat(gcd(a, b)) {

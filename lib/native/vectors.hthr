@@ -38,7 +38,7 @@ namespace Native {
         inst r: Lanes::Round(c.count, BitVec::toNat(x), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < BitVec::toNat(x), Lanes::word_number(x, i, h), h)), s)):
         Loop::run(Loop::count_by(BitVec::op_count(), x, body), (BitVec::ofNat(0), s)) == r.body.run(c.some, word_small(w, x, BitVec::toNat(x), Refl()))
     {
-        chain(Loop::word_is_count(x, body, s), Loop::count_widened(c.some, word_small(w, x, BitVec::toNat(x), Refl()), r.body))
+        Loop::word_is_count(x, body, s).trans(Loop::count_widened(c.some, word_small(w, x, BitVec::toNat(x), Refl()), r.body))
     }
 
     register native word_in_lanes;
