@@ -1,0 +1,12 @@
+// How much work a program does: see `std/cost/README.md`.
+//
+// This is the mathematics, and what counts operations and rounds. The programs
+// that are measured with it, such as `std::cost::merge_sort`, have files of their own.
+export import self::cost::log2;
+export import self::cost::sums;
+export import self::cost::growth;
+export import self::cost::recurrence;
+export import self::cost::amortized;
+export import self::cost::operation;
+export import self::cost::run;
+export import self::cost::rounds;

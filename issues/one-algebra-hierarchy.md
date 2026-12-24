@@ -67,3 +67,7 @@ second ring, such as `xor` and `and` on `Bool`, is a named value.
 The classes form one line, so they don't need [[classes-share-parents]].
 
 Tracked in `docs/library/surface-plan.md`.
+
+## Log
+
+- 2026-12-24: `Archimedean` asks for an `OrderedField`, so ℤ can't have it: `Archimedean<Int>` is "no instance". Its law, `∀ x, ∃ n: Nat, x < A.of_nat(n)`, only needs an ordered ring. `not_big_o` in `lib/std/cost/growth.hthr` is about ordered rings and takes the law as an argument for that reason.

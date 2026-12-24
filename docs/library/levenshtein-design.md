@@ -120,7 +120,7 @@ import a collection just to reason about complement.
 - [x] **Fuse the lookup and update guards in `masks`.** A [registered loop pass](../native/optimizer-design.md#126-registered-loop-passes)
   proves that both comparisons pick the same arm, even with a short
   table. This cuts certified `masks` from 96 to 88 bytes and `distance`
-  from 603 to 595. [Setup is faster](../native/native-benchmarking.md#fusing-the-mask-table-guards).
+  from 603 to 595. [Setup is faster](../archive/native-benchmarking.md#fusing-the-mask-table-guards).
   Compiler work increased on a match. Try sharing the facts used for
   fusion with word replay, and tracking liveness per arm so the unused
   OR in the out-of-range arm also disappears.
@@ -136,24 +136,24 @@ import a collection just to reason about complement.
 - [x] **Version the builder.** A length test at entry lets the 256-word
   arm remove the table check inside the loop. The generic arm still
   supports other lengths. Both schemas share one replay of the builder.
-- [x] **Instruction selection.** The [scan](../native/native-benchmarking.md#reading-the-generated-assembly)
+- [x] **Instruction selection.** The [scan](../archive/native-benchmarking.md#reading-the-generated-assembly)
   now uses indexed word loads and NOT. Both arms of `masks` now use
-  [indexed OR](../native/native-benchmarking.md#checked-loop-versioning-and-indexed-or).
+  [indexed OR](../archive/native-benchmarking.md#checked-loop-versioning-and-indexed-or).
   The two changes together cut 64 × 64 time by 6% on the reference CPU.
 - [x] **Remove leftover setup instructions.** Local liveness and keeping
-  the loop-carried copy remove [two immediate moves](../native/native-benchmarking.md#eliminating-the-two-constant-moves)
+  the loop-carried copy remove [two immediate moves](../archive/native-benchmarking.md#eliminating-the-two-constant-moves)
   per pattern byte. This took the fast loop from ten instructions to eight.
-- [x] **Fold the byte address into MOVZX.** [Indexed byte loads](../native/native-benchmarking.md#indexed-byte-loads)
+- [x] **Fold the byte address into MOVZX.** [Indexed byte loads](../archive/native-benchmarking.md#indexed-byte-loads)
   remove one LEA per input byte in both builder arms and the scan.
   This took the fast builder loop to seven instructions over 23 bytes.
 - [x] **Rotate the loop.** [Verified lowering](../native/optimizer-design.md#loop-rotation)
   jumps to the test on entry and uses a backward conditional branch.
   The fast builder now repeats six instructions over 21 bytes. The
-  [timings](../native/native-benchmarking.md#loop-rotation) depend on alignment.
+  [timings](../archive/native-benchmarking.md#loop-rotation) depend on alignment.
 - [x] **Shorter recurrence.** Two [standard rules](../../lib/native/function_ir/function_ir_rules.hthr)
   bypass a masked XOR and recover incoming carries from an addition.
   Both apply to `scan` and to the loop in `distance`. The
-  [measurements](../native/native-benchmarking.md#shortening-the-levenshtein-recurrence)
+  [measurements](../archive/native-benchmarking.md#shortening-the-levenshtein-recurrence)
   separate the source change from each rewrite and track replay cost.
 - [x] **Choose a mask's polarity across uses.** The [word pass](../native/optimizer-design.md#choosing-a-mask-or-its-complement)
   recovers the fast loop from the direct equations. Both schemas share
@@ -165,7 +165,7 @@ import a collection just to reason about complement.
 
 ## How to judge a change
 
-Run [`scripts/bench-native --kernels`](../native/native-benchmarking.md#levenshtein-and-crc32)
+Run [`scripts/bench-native --kernels`](../archive/native-benchmarking.md#levenshtein-and-crc32)
 to compare the two optimizer settings, C Myers and the row algorithms.
 The empty cases measure setup. Compare the one-pattern runs with C's
 generic and fixed-length lookups to guide specialization work.

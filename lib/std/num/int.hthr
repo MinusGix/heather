@@ -121,15 +121,13 @@ fn irem(s: IntDivMod) → Int {
     }
 }
 
-fn positive_parts(s: DivMod) → IntDivMod { IntDivMod::mk(OfNat(quot(s)), OfNat(rem(s))) }
-
-fn divmod_nonneg(n, p: Nat) → IntDivMod { positive_parts(ldiv(n, Succ(p))) }
+fn divmod_nonneg(n, p: Nat) → IntDivMod { IntDivMod::mk(OfNat(div(n, Succ(p))), OfNat(mod(n, Succ(p)))) }
 
 // For n = q*d + r and d = p+1, -(n+1) = -(q+1)*d + (p-r).
 // This keeps the remainder nonnegative even at an exact multiple.
 fn negative_parts(s: DivMod, p: Nat) → IntDivMod { IntDivMod::mk(NegSucc(quot(s)), OfNat(sub(p, rem(s)))) }
 
-fn divmod_negative(n, p: Nat) → IntDivMod { negative_parts(ldiv(n, Succ(p)), p) }
+fn divmod_negative(n, p: Nat) → IntDivMod { negative_parts(DivMod::mk(div(n, Succ(p)), mod(n, Succ(p))), p) }
 
 fn divmod_positive(a: Int, p: Nat) → IntDivMod {
     match a {
@@ -1065,7 +1063,7 @@ theorem complement_sum(c, a, d, t, r: Nat, h: t + r == a, g: c + r == d): c + a 
 
 theorem complement_reconstruct(q, d, r, a: Nat, h: mul(q, d) + r == a, g: r <= d): sub(d, r) + a == mul(Succ(q), d) = complement_sum(sub(d, r), a, d, mul(q, d), r, h, sub_add_cancel(r, d, g));
 
-theorem divmod_nonneg_reconstruct(n, p: Nat): DivModEquation(OfNat(n), OfNat(Succ(p)), divmod_nonneg(n, p)) = cong_ofnat(mul(quot(ldiv(n, Succ(p))), Succ(p)) + rem(ldiv(n, Succ(p))), n, ldiv_parts(n, Succ(p)));
+theorem divmod_nonneg_reconstruct(n, p: Nat): DivModEquation(OfNat(n), OfNat(Succ(p)), divmod_nonneg(n, p)) = cong_ofnat(mul(div(n, Succ(p)), Succ(p)) + mod(n, Succ(p)), n, div_mul_add_mod(n, Succ(p)));
 
 theorem negate_complement(q, d, r, a: Nat, e: mul(q, d) + r == a, h: r <= d): iadd(imul(NegSucc(q), OfNat(d)), OfNat(sub(d, r))) == negOfNat(a) = int_chain(under(|v: Int| iadd(v, OfNat(sub(d, r))), mul_neg_l(OfNat(Succ(q)), OfNat(d))), neg_add_left_of_add_eq(OfNat(mul(Succ(q), d)), OfNat(sub(d, r)), OfNat(a), cong_ofnat(sub(d, r) + a, mul(Succ(q), d), complement_reconstruct(q, d, r, a, e, h))));
 
@@ -1073,7 +1071,7 @@ theorem succ_parts(t, r, n: Nat, e: t + r == n): t + Succ(r) == Succ(n) = by ome
 
 theorem negative_spec(n, p: Nat, s: DivMod, h: Spec(n, Succ(p), s)): DivModEquation(NegSucc(n), OfNat(Succ(p)), negative_parts(s, p)) = negate_complement(quot(s), Succ(p), Succ(rem(s)), Succ(n), succ_parts(mul(quot(s), Succ(p)), rem(s), n, h.left), spec_bound(n, Succ(p), s, h, nat_lift_le(0, p, nonneg(p))));
 
-theorem divmod_negative_reconstruct(n, p: Nat): DivModEquation(NegSucc(n), OfNat(Succ(p)), divmod_negative(n, p)) = negative_spec(n, p, ldiv(n, Succ(p)), ldiv_spec(n, Succ(p)));
+theorem divmod_negative_reconstruct(n, p: Nat): DivModEquation(NegSucc(n), OfNat(Succ(p)), divmod_negative(n, p)) = negative_spec(n, p, DivMod::mk(div(n, Succ(p)), mod(n, Succ(p))), divmod_spec(n, Succ(p)));
 
 theorem divmod_positive_reconstruct(a: Int, p: Nat): DivModEquation(a, OfNat(Succ(p)), divmod_positive(a, p)) {
     match a {
@@ -1106,9 +1104,9 @@ theorem divmod_reconstruct(a, b: Int): DivModEquation(a, b, idivmod(a, b)) = sig
 // projections to avoid normalizing a symbolic division under multiplication.
 theorem idiv_mul_add_mod(a, b, q, r: Int, h: idivmod(a, b) == IntDivMod::mk(q, r)): iadd(imul(q, b), r) == a = J(|s: IntDivMod, e: idivmod(a, b) == s| DivModEquation(a, b, s), divmod_reconstruct(a, b), h);
 
-theorem divmod_nonneg_bounds(n, p: Nat): DivModBounds(OfNat(Succ(p)), divmod_nonneg(n, p)) = ⟨nonneg(rem(ldiv(n, Succ(p)))), ldiv_rem_lt(n, Succ(p), nat_lift_le(0, p, nonneg(p)))⟩;
+theorem divmod_nonneg_bounds(n, p: Nat): DivModBounds(OfNat(Succ(p)), divmod_nonneg(n, p)) = ⟨nonneg(mod(n, Succ(p))), mod_lt(n, Succ(p), nat_lift_le(0, p, nonneg(p)))⟩;
 
-theorem divmod_negative_bounds(n, p: Nat): DivModBounds(OfNat(Succ(p)), divmod_negative(n, p)) = ⟨nonneg(sub(p, rem(ldiv(n, Succ(p))))), nat_lift_le(sub(p, rem(ldiv(n, Succ(p)))), p, sub_le(p, rem(ldiv(n, Succ(p)))))⟩;
+theorem divmod_negative_bounds(n, p: Nat): DivModBounds(OfNat(Succ(p)), divmod_negative(n, p)) = ⟨nonneg(sub(p, mod(n, Succ(p)))), nat_lift_le(sub(p, mod(n, Succ(p))), p, sub_le(p, mod(n, Succ(p))))⟩;
 
 theorem divmod_positive_bounds(a: Int, p: Nat): DivModBounds(OfNat(Succ(p)), divmod_positive(a, p)) {
     match a {
