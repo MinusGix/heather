@@ -511,15 +511,25 @@ impl Elab<'_, '_> {
             return Ok(None)
         };
         let (_, args) = self.a.head_args(x);
-        for &y in args.iter() { if let Some(found) = self.stays_old(any, from, y, seen)? { return Ok(Some(found)) } }
         let mut f = x;
         while let S::App(g, _) = self.a.get(f) { f = g; }
-        let Ok(mut own) = self.neutral_type(f, 0) else { return Ok(None) };
+        // A `have` in a statement: its proof goes to where it is used.
+        if let S::Lam(..) = self.a.get(f) { let x = self.a.beta(x)?; return self.stays_old(any, from, x, seen) }
+        let (mut own, mut takes) = (self.neutral_type(f, 0).ok(), vec![]);
         for &y in args.iter() {
-            own = self.a.whnf(self.module, own, 0)?;
-            let S::Pi(dom, rest) = self.a.get(own) else { return Ok(None) };
-            // [Self::carried] takes a proof in bars along.
-            if !self.a.one_value(self.module, dom) && self.a.has_part(any, dom)? {
+            let ty = match own { Some(ty) => Some(self.a.whnf(self.module, ty, 0)?), None => None };
+            let dom = ty.and_then(|ty| if let S::Pi(dom, rest) = self.a.get(ty) { Some((dom, rest)) } else { None });
+            own = match dom { Some((_, rest)) => Some(self.a.sub(rest, y)?), None => None };
+            takes.push(dom.map(|x| x.0));
+        }
+        // [Self::carried] takes a proof in bars along as a whole, whatever it is made of.
+        let barred = |el: &Self, dom: Option<Local>| dom.is_some_and(|dom| el.a.one_value(el.module, dom));
+        for (&y, &dom) in args.iter().zip(&takes) {
+            if !barred(self, dom) && let Some(found) = self.stays_old(any, from, y, seen)? { return Ok(Some(found)) }
+        }
+        for (&y, &dom) in args.iter().zip(&takes) {
+            let Some(dom) = dom else { return Ok(None) };
+            if !barred(self, Some(dom)) && self.a.has_part(any, dom)? {
                 let stays = match self.neutral_type(y, 0) {
                     Ok(t) => !self.same(t, dom)?,
                     Err(e) if e.is_resource_error() => return Err(e),
@@ -532,7 +542,6 @@ impl Elab<'_, '_> {
                     return Ok(Some(self.format_local(part, self.ctx.len())))
                 }
             }
-            own = self.a.sub(rest, y)?;
         }
         Ok(None)
     }
@@ -573,6 +582,7 @@ impl Elab<'_, '_> {
                 let args = self.a.head_args(x).1;
                 let mut f = x;
                 while let S::App(g, _) = self.a.get(f) { f = g; }
+                if let S::Lam(..) = self.a.get(f) { let x = self.a.beta(x)?; return self.carry(to, x, memo) }
                 let mut own = match self.neutral_type(f, 0) {
                     Ok(ty) => Some(ty),
                     Err(e) if e.is_resource_error() => return Err(e),
@@ -584,8 +594,9 @@ impl Elab<'_, '_> {
                     if let Some(ty) = own {
                         let ty = self.a.whnf(self.module, ty, 0)?;
                         own = if let S::Pi(dom, rest) = self.a.get(ty) {
-                            if self.a.one_value(self.module, dom) && self.a.has_part(any, dom)? && !self.is_new(any, y)? {
-                                z = self.carried_proof(to, any, dom, y)?;
+                            if self.a.one_value(self.module, dom) && !self.is_new(any, y)? {
+                                // One that is about something else stays as it is.
+                                z = if self.a.has_part(any, dom)? { self.carried_proof(to, any, dom, y)? } else { self.old_proof(to, any, y)? };
                             }
                             Some(self.a.sub(rest, z)?)
                         } else { None };
@@ -618,8 +629,7 @@ impl Elab<'_, '_> {
     fn carried_proof(&mut self, to: &Carry, any: Local, claim: Local, proof: Local) -> Result<Local> {
         let by = (self.ctx.len() - to.base) as u32;
         let (ty, from) = (self.a.shift(to.ty, by)?, self.a.shift(to.from, by)?);
-        let old = self.a.abstracted(proof, any)?;
-        let old = self.a.sub(old, from)?;
+        let old = self.old_proof(to, any, proof)?;
         let claim = self.a.abstracted(claim, any)?;
         let claim = self.a.shift(claim, 1)?;
         let (own, start, v) = (self.a.shift(ty, 1)?, self.a.shift(from, 1)?, self.a.put(S::Var(0))?);
@@ -629,6 +639,13 @@ impl Elab<'_, '_> {
         let S::Var(i) = self.a.get(any) else { unreachable!() };
         let way = self.a.put(S::Var(i - 1))?;
         self.a.put(S::J(motive, old, way))
+    }
+
+    /// The proof as it was, about the old value.
+    fn old_proof(&mut self, to: &Carry, any: Local, proof: Local) -> Result<Local> {
+        let from = self.a.shift(to.from, (self.ctx.len() - to.base) as u32)?;
+        let old = self.a.abstracted(proof, any)?;
+        self.a.sub(old, from)
     }
 
     /// Under a value `v` and a proof of `to = v`, one of `from = v`.
@@ -1103,7 +1120,11 @@ impl Elab<'_, '_> {
             let end = self.a.zonk(ty)?;
             let (relation, ..) = self.sides(end)?.ok_or("rw law")?;
             if let Some(same) = about { ensure(self.is_same(same, relation)?, "rw law")?; }
-            for (hole, dom) in later { self.new_proof(walk, new, hole, dom, d)?; }
+            for (hole, dom) in later {
+                // A later part can say what it is, as for the terms of a sum.
+                let now = self.a.whnf(self.module, hole, d)?;
+                if self.a.open_head(now) { self.new_proof(walk, new, hole, dom, d)?; }
+            }
             return Ok((self.a.zonk(new)?, self.a.zonk(f)?, None))
         }
         if let Some(p) = forward {

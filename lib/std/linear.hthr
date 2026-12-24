@@ -5,3 +5,4 @@ export import self::linear::paths;
 export import self::linear::solve;
 export import self::linear::unknowns;
 export import self::linear::inverse;
+export import self::linear::determinant;

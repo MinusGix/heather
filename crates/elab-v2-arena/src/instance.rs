@@ -290,6 +290,8 @@ impl Elab<'_, '_> {
                 alike.push(ids);
                 continue
             }
+            // The search can have dropped the part where they met.
+            let class = if self.a.holds(class) { class } else { ty };
             let shown = self.format_local(class, self.ctx.len());
             let [first, second] = ids.map(|id| self.instance_name(id));
             return Err(two_meanings(match terms {

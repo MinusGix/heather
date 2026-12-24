@@ -52,9 +52,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   and `positivity` never adds two facts. `register positivity name;` teaches it a theorem about
   your own function.
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
-  In the body of `∑ i < n`, `i < n` is known, so `x[i]` finds its proof if `x` has a value everywhere, as a
-  matrix does. For a list, say what there is outside: `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`.
-  A sum that is declared with terms `(i: ℕ) → i < n → K` gives each of them the proof, and `∑ i < len(xs), xs[i]` works. `Semiring::sum` isn't declared that way yet.
+  In the body of `∑ i < n` and `∏ i < n`, `i < n` is known, so `∑ i < len(xs), xs[i]` and `∑ k < n, A[i, k] * B[k, j]` find the proofs that they need. For that, the sum takes
+  its terms as `(i: ℕ) → i < n → K`, and `∑ i < n, f(i)` is `K.sum(n, λ i _ => f(i))`. In a theorem such as `K.sum_congr(n, λ i low => …)`, `low` proves `i < n`.
   `A * B` for two types, `Aᵀ` and `A[i, j]` are there for a library that declares them, as
   `fn Matrix::mul as *<…>(…)` (`crates/k1-cli/tests/matrices.hthr`).
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
@@ -238,8 +237,11 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `f(a = b)` gives the parameter `a` the value `b`. For the statement that they are equal, write `f((a = b))`. After more than a name it can only be an equation, as in `f(a + 1 = b)`.
 - `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, in `Some([1, 2])`, in an arm of a `match`,
   and beside another set, as in `s ∪ [1, 2]` and `[1] + m`. An
-  instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show the function that made it. Where nothing says which is meant, as in
+  instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show `[1, 2]`, or `([1, 2]: Set<ℕ>)` where nothing else says the type. Where nothing says which is meant, as in
   `[1, 2] ⊆ [1]`, write `([1, 2]: Set<ℕ>)`.
+- In the same way `[1, 2, 3]` is an array `[Int; 3]` or a `Vector<Int, 3>`, and `[[1, 2], [3, 4]]` a `Matrix<Int, 2, 2>`, where one is expected. The length has to fit: `[1, 2]` for an `[Int; 3]` is refused, with
+  both numbers. For `[0, ..xs]` or an unknown `n`, `omega` proves it from what is in scope. A type of your own says with `fits` in its instance of `Operator::FromList` what it asks of the list.
+  Beside a matrix, write the type: `A * ([5, 6]: Vector<Int, 2>)`.
 - `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
   U+2223, not the `|` of the keyboard. In an editor that uses `heather lsp`, type `\dvd`. It binds like `=` and `<`:
   `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and
@@ -432,8 +434,8 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - `Loop::reads` is for a list whose elements stand for something that changes on the way, as the names of files do. Its
   claim is about what was read. `Loop::each_same` says that a value that no round changes is the same at the end, and
   `Loop::each_rule` is about the rest of the list in place of the elements that are done.
-- For two loops that write a matrix, row after row, `Rows::fill_rule` in `std::linear::rows` takes the matrix, where an entry
-  belongs, and that each value is the entry.
+- For a loop that adds up `value(k)`, `Loop::sum_rule` in `std::linear::program` takes the terms of the sum. For two loops that write a matrix with
+  `out[i, j] := …`, `Matrix::fill_rule` there takes the matrix, and that each value is its entry.
 - A loop with `return` or `e?` in it gives `Stay(state)` or `Leave(result)`, and the function matches on that. With `break` alone it gives the state.
   In `f::loop_eq` the round stands in `Leaving::then(round, λ next => …)`, which computes once the round is known, so
   `if h: x = c { … } else { … }` or a `match` takes the step. The rules have `until` in their names, `Loop::repeat_until_rule`,

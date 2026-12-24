@@ -1,0 +1,26 @@
+// The same matrix, with its numbers written as short as possible. A program that adds many fractions needs it.
+export import self::matrix;
+export import std::algebra::short;
+import std::core;
+
+namespace Matrix<K: Semiring + Short>({ m, n: ℕ }) {
+    fn short(A: Matrix<K, m, n>) → Matrix<K, m, n> { Matrix::build(λ i j row column => K.short(A[i, j]).witness) }
+
+    theorem short_same({ A: Matrix<K, m, n> }): A.short() ≈ A {
+        λ i j row column => {
+            rw(Matrix::short, Matrix::build_at);
+            K.short(A[i, j]).proof
+        }
+    }
+}
+
+namespace Vector<K: Semiring + Short>({ n: ℕ }) {
+    fn short(x: Vector<K, n>) → Vector<K, n> { Vector::build(λ i inside => K.short(x[i]).witness) }
+
+    theorem short_same({ x: Vector<K, n> }): x.short() ≈ x {
+        λ i inside => {
+            rw(Vector::short, Vector::build_at);
+            K.short(x[i]).proof
+        }
+    }
+}
