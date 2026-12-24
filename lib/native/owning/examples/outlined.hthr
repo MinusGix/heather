@@ -334,6 +334,10 @@ namespace Native {
             // The place is still in the names of the routine.
             theorem no_out_of(): calls_longest(steps([after2(2, 8, 0, 1), let_(5), write(7, 10, 9)], Raw::jump(0, [11]))) == Verdict::not(Outline::Not::abroad(7)) { Refl() }
 
+            // Nor may it be stored like that. Here the owner 0 holds references. The proof that the outline is right
+            // found this one: the outline had looked at the place that is written to, and not at what goes there.
+            theorem stores_abroad(): calls_longest(steps([after2(2, 8, 0, 1), write_ref(0, 7, 9)], Raw::jump(0, [10]))) == Verdict::not(Outline::Not::abroad(7)) { Refl() }
+
             // What goes along has to be a parameter itself, and not a place in one.
             theorem along_whole(): says([next(), Written::mk(Native::Routine::mk(1, [P(), P(), O()], [[O()]]), [Places::Way::write, Places::Way::write], Nil, Nil, steps(append([let_(0), rest(1, 3, 2), write_ref(0, 4, 2)], lend2(5, 0, 4)), Raw::block([O()], Raw::block([P(), O()], Raw::call(next_is(), [7, 8, 6], [0, 1]), steps([after2(5, 10, 0, 4)], Raw::jump(1, [11]))), steps([after2(5, 9, 0, 4)], Raw::jump(0, [10])))))]) == Verdict::not(Outline::Not::no_owner(4)) { Refl() }
         }
