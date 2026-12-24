@@ -195,3 +195,6 @@ impl Checker<'_> {
 #[cfg(test)]
 #[path = "nominal_tests.rs"]
 mod nominal_tests;
+#[cfg(test)]
+#[path = "mentions_tests.rs"]
+mod mentions_tests;

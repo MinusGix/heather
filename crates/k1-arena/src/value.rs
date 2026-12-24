@@ -180,10 +180,15 @@ pub(super) struct Values {
     templates: HashMap<u32, Arc<[Option<E>]>>,
     vars: Vec<T>,
     pub ctx: Vec<Local>,
-    /// Types so far. Closed terms are under environment 0. An open one has the
-    /// same type wherever its environment is the same, and no number for an
-    /// environment is used twice.
+    /// Types so far, by the context up to the innermost variable that the term
+    /// mentions. No number for a context is used twice.
     pub inferred: HashMap<(E, N), T>,
+    /// Which variables an open term mentions, with a bit for each, from the innermost
+    /// on. If they need more than one word, this is where theirs start in `far`.
+    pub mentions: HashMap<E, u64>,
+    pub far: Vec<u64>,
+    /// With [Arena::doubts], the terms worked out in each context.
+    pub doubted: HashSet<(E, N)>,
     /// Closed functions, with the spelling of a type each was checked at.
     pub checked: HashSet<(E, u32)>,
     pub converted: HashSet<(V, V)>,
@@ -213,7 +218,7 @@ impl Values {
         Rows { vals: empty(self.vals), thunks: empty(self.thunks), envs: empty(self.envs) }
     }
     fn room(&self) -> Result<()> {
-        if self.vals.len() + self.thunks.len() + self.envs.len() + self.keys.len() + self.big_words > MAX_CELLS {
+        if self.vals.len() + self.thunks.len() + self.envs.len() + self.keys.len() + self.far.len() + self.big_words > MAX_CELLS {
             return Err(Error::Overflow);
         }
         Ok(())

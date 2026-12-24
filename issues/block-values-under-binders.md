@@ -1,13 +1,13 @@
 ---
 title: A match that changes a variable doubles the kernel's work each time
-status: open
+status: closed
 labels: [k1,performance,kernel,sharing]
 area: language
 created: 2026-12-24
 updated: 2026-12-24
 ---
 
-A `match` whose arm has a variable of its own doubles the kernel's work each time:
+A `match` whose arm has a variable of its own doubled the kernel's work each time:
 
 ```heather
 fn f(o: Option<u64>, y: u64) → u64 {
@@ -23,7 +23,7 @@ fn f(o: Option<u64>, y: u64) → u64 {
 error: the kernel ran out of steps before it could decide this declaration
 ```
 
-9 of them check in no time, 12 don't.
+9 of them checked in no time, and 12 didn't.
 
 ## Why
 
@@ -33,15 +33,14 @@ K1 has no `let`, so a value is written out at each use. The state after a `match
 match o { Some(v) => t + v, None => t }
 ```
 
-In the first arm there is a variable more. The kernel remembers the type of an open term by the environment it is in (`infer_value` in [judge.rs](../crates/k1-arena/src/judge.rs)), and these are two environments. The old `t` is such a `match` again, and so on: `2ⁿ`.
+In the first arm there is a variable more. The kernel remembered the type of an open term by the environment it is in (`infer_value` in [judge.rs](../crates/k1-arena/src/judge.rs)), and these are two environments. The old `t` is such a `match` again, and so on: `2ⁿ`.
 
-## What would help
+## What helped
 
-**In the kernel,** forget what a term doesn't mention: a key with the values of the variables that occur in the term, and not the whole environment. `t` doesn't mention `v`, so it would be known in both arms. This helps every term under a binder, and costs something at each lookup.
-It is right only if the key also fixes the types of these variables, and whatever those mention. In `k1-arena` it does: `fresh` gives each variable a number that is never used again, and `var_ty` belongs to the number. A key with positions would be wrong.
-The number of keys isn't constant, because a term has another spelling at each depth (`Var(1)` becomes `Var(2)`). That makes `n²` and not `2ⁿ`.
+**The kernel remembers a type up to the innermost variable that the term mentions.** `t` doesn't mention `v`, so it is known in both arms. The kernel never uses the number of a variable twice, and its type stays with the number. So the innermost variable fixes everything outside it, too: the other variables of the term, their types, and what those mention.
+A term has another spelling at each depth (`Var(1)` becomes `Var(2)`). That makes `n²` and not `2ⁿ`.
 
-It changes the trusted kernel, and Minus said yes on 2026-12-24 (question 100). Before it is used, a test lets the kernel work out every remembered type again and compares the two. It stays only if it is clearly faster. The growth test has the program as "matches that change it", and says when this is fixed.
+It changes the trusted kernel, and Minus said yes to that on 2026-12-24 (question 100). [How it works](../docs/kernel/k1-fast-kernel-design.md) stands in the kernel's design. A test works out every remembered type of the library again, wherever its term comes up in another context, and finds the same.
 
 **Not:** a variable for the old `t` around each `match`. Then `t` is there once, but the arms don't know its value anymore, and proofs in them that need it fail.
 
@@ -51,6 +50,7 @@ It changes the trusted kernel, and Minus said yes on 2026-12-24 (question 100). 
 
 ## Log
 
+- 2026-12-24: done. 40 `match`es take 49,000 kernel steps and 80 take 196,000, and 12 took 240,000. The small kernel still repeats shared terms, which is [its own issue](small-kernel-repeats-shared-terms.md).
 - 2026-12-24: The elaborator's own steps for this no longer double: `mentions` walked a shared value once for each use. The kernel's still do.
 - 2026-12-24: this issue was about blocks first. An `if` with a `let` in it, or one that changes two variables, doubled the work too. The result of a block was one level deeper than the values in it: `(λ _: u64. t * 2 + t)(t * 2)`. Now `closed_block` ([block.rs](../crates/elab-v2-arena/src/block.rs)) writes the result as one more argument,
   `(λ x: u64. λ _: Unit. x)(t * 2 + t)(lets)`, and 80 in a row check. The growth test has "lets in ifs" and "ifs that change two" for it. The previous toolchain had come to the same form ([its page about blocks](../docs/language/let-and-blocks-design.md), section 11).

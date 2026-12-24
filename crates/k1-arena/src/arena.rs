@@ -12,7 +12,7 @@ mod convert;
 mod replay;
 #[path = "wire.rs"]
 mod wire;
-pub use replay::{replay, replay_with_interning};
+pub use replay::{replay, replay_doubting, replay_with_interning};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -127,6 +127,8 @@ pub struct Arena {
     kinds: HashMap<u32, check::Kind>,
     /// Steps taken since the arena was made. They don't depend on the machine.
     pub steps: u64,
+    /// For tests: work out every remembered type again, and count them.
+    pub doubts: Option<u64>,
     // Definitions whose equations were checked. See `fast.rs`.
     fast: HashMap<u32, check::Op>,
     // Data types that are chains of bits. See `words.rs`.
@@ -175,6 +177,7 @@ impl Arena {
             undo: None,
             skip_hashes: self.skip_hashes,
             hashes: self.hashes.clone(),
+            doubts: self.doubts,
             levels: self.levels.clone(),
             offsets: self.offsets,
             args: self.args.clone(),
