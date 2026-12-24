@@ -240,6 +240,43 @@ fn two_instances_can_be_the_same_or_come_together() {
     ]);
 }
 
+/// `rw` takes the `≈` of the rule's own statement. Which type that is about is
+/// only known at the place that fits, and another file can have more instances.
+#[test]
+fn rw_takes_the_instance_of_its_rule() {
+    let tables = r#"import std::algebra::ring::classes;
+        struct Table<K, m: ℕ, n: ℕ> { at: ℕ → ℕ → K }
+        inst fn Table::setoid<K: Setoid, m: ℕ, n: ℕ> → Setoid<Table<K, m, n>> {
+            Setoid {
+                same: λ A B => ∀ i, j: ℕ, A.at(i, j) ≈ B.at(i, j),
+                refl: λ A i j => K.refl(A.at(i, j)),
+                symm: λ A B h i j => K.symm(h(i, j)),
+                trans: λ A B C h g i j => K.trans(h(i, j), g(i, j))
+            }
+        }
+        fn Table::twice<K, m: ℕ, n: ℕ>(A: Table<K, m, n>) → Table<K, m, n> { Table { at: λ i j => A.at(i, j) } }
+        theorem Table::twice_same<K: Setoid>({ m, n: ℕ }, A: Table<K, m, n>): A.twice() ≈ A { λ i j => K.refl(A.at(i, j)) }
+        theorem Table::same_twice<K: Setoid>({ m, n: ℕ }, A: Table<K, m, n>): A ≈ A.twice() { λ i j => K.refl(A.at(i, j)) }"#;
+    // A second way to a `≈`, for the square ones.
+    let square = r#"import self::a; import std::algebra::ring::classes;
+        class Square<A> extends Setoid<A> { size: ℕ }
+        inst fn Table::square<K: Setoid, n: ℕ> → Square<Table<K, n, n>> {
+            Square {
+                same: λ A B => ∀ i, j: ℕ, A.at(i, j) ≈ B.at(i, j),
+                refl: λ A i j => K.refl(A.at(i, j)),
+                symm: λ A B h i j => K.symm(h(i, j)),
+                trans: λ A B C h g i j => K.trans(h(i, j), g(i, j)),
+                size: n
+            }
+        }"#;
+    let uses = r#"import self::a; import self::b; import std::algebra::ring::classes;
+        theorem column<K: Setoid>({ n: ℕ }, A: Table<K, n, 1>): A.twice().twice() ≈ A { by rw(Table::twice_same, Table::twice_same) }
+        theorem back<K: Setoid>({ n: ℕ }, A: Table<K, n, 1>): A ≈ A.twice().twice() { by rw(-Table::same_twice, -Table::same_twice) }
+        theorem square<K: Setoid>({ n: ℕ }, A: Table<K, n, n>): A.twice().twice() ≈ A { by rw(Table::twice_same, Table::twice_same) }"#;
+    let (ok, text) = check_files("rw_instance", &[tables, square, uses].map(str::to_owned));
+    assert!(ok, "{text}");
+}
+
 /// `*` can be a function for two types. `n * b` with a number is about the type
 /// of `b` by a class, and about what is in `b` by such a function.
 #[test]
