@@ -93,7 +93,7 @@ struct Guard { tested: Vec<bool>, calls: Vec<usize> }
 /// What the compiler says about a function.
 #[derive(Default)]
 struct Answer {
-    /// The buffers that it changes. The first one has number 1.
+    /// The buffers that it changes. The first one has the number `FIRST_OWN`.
     wrote: Vec<u8>,
     /// The words of stack that the functions that it calls and the tests need, if that is
     /// always the same.
@@ -104,6 +104,9 @@ struct Answer {
 
 /// What the optimizer may use.
 const RULES: &str = "    // What the optimizer may use: every `rule theorem` in scope.\n    fn rules → Native::Optimize::Rules() { by rules }\n";
+
+/// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
+const FIRST_OWN: u8 = 6;
 
 /// Registered native code, by the number and the name of its constant, with what it calls.
 struct Called {
@@ -217,7 +220,7 @@ impl Questions {
         for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && f.name.split("::").all(valid) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
         let head = format!("import native::native::{{ Native }};\nimport native::guard::{{ Guard }};\n{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
         imports.splice(0..0, ["native::native".into(), "native::guard".into()]);
-        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false });
+        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
         Ok(Self { files, modules, unnamed, head })
     }
 
@@ -907,7 +910,7 @@ impl Compiled<'_> {
                     Type::Bit => { assumed.push(format!("{name} is 0 or 1")); args.push(format!("uint64_t {name}")) }
                     Type::Word(_) => args.push(format!("{} {name}", t.c())),
                     Type::Buffer(_) => {
-                        let writes = self.answer.wrote.contains(&(buffers.len() as u8 + 1));
+                        let writes = self.answer.wrote.contains(&(buffers.len() as u8 + FIRST_OWN));
                         let length = c_name(&format!("{name}_length"), i, &mut taken);
                         assumed.push(format!("{name} points to {length} items that can be read{}, or {length} is 0", if writes { " and written" } else { "" }));
                         args.push(format!("{}{}{name}", if writes { "" } else { "const " }, t.c()));

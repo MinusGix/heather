@@ -1,154 +1,11 @@
-// Trial 1: a matrix is a function of two numbers, and only the entries inside count.
-import std::algebra::ring::sums;
-import std::algebra::big_operator;
-import std::num::operators;
+// Trial 1: a matrix is a function of two numbers. Most of it is in lib/std/linear/matrix.hthr now. Here is what is left: sizes
+// that are equal and not written alike, blocks, and what a power costs.
+import std::linear::matrix;
+import std::algebra::ring;
+import std::core;
 import std::data::list::list;
 import std::num::int;
 import std::num::int::ring;
-import std::num;
-import std::core;
-import std::tactic::ground;
-
-struct Matrix<m: ℕ, n: ℕ, K> {
-    entry: ℕ → ℕ → K
-}
-
-inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
-    Setoid {
-        same: λ A B => ∀ i, j: ℕ, i < m → j < n → A.entry(i, j) ≈ B.entry(i, j),
-        refl: λ A i j _ _ => K.refl(_),
-        symm: λ A B h i j x y => K.symm(h(i, j, x, y)),
-        trans: λ A B C h g i j x y => K.trans(h(i, j, x, y), g(i, j, x, y)),
-    }
-}
-
-theorem Semiring::sum_single<K: Semiring>({ n: ℕ }, { f: ℕ → K }, { p: ℕ }, inside: p < n, others: ∀ k: ℕ, k < n → ¬(k = p) → f(k) ≈ 0): ∑ k < n, f(k) ≈ f(p) {
-    range_single(K.same, K.add, K.monoid.monoid, n, f, p, inside, others)
-}
-
-// A semiring where the order of the factors doesn't matter.
-class CommSemiring<A: Semiring> {
-    mul_comm: ∀ x, y: A, x * y ≈ y * x
-}
-
-instance<K: CommRing> CommSemiring<K> { mul_comm := K.mul_comm }
-
-// # The product
-fn Matrix::transpose<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<n, m, K> { Matrix { entry: λ i j => A.entry(j, i) } }
-
-fn Matrix::mul<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K> {
-    Matrix { entry: λ i j => ∑ k < n, A.entry(i, k) * B.entry(k, j) }
-}
-
-theorem Matrix::mul_congr<K: Semiring>({ m, n, p: ℕ }, { A, A': Matrix<m, n, K> }, { B, B': Matrix<n, p, K> }, h: A ≈ A', g: B ≈ B'): A.mul(B) ≈ A'.mul(B') {
-    λ i j x y => K.sum_congr(n, λ k z => K.mul_congr(h(i, k, x, z), g(k, j, z, y)))
-}
-
-theorem Matrix::mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>):
-    A.mul(B).mul(C) ≈ A.mul(B.mul(C))
-{
-    λ i j _ _ => calc {
-        ∑ l < p, (∑ k < n, A.entry(i, k) * B.entry(k, l)) * C.entry(l, j)
-            ≈ ∑ l < p, ∑ k < n, A.entry(i, k) * B.entry(k, l) * C.entry(l, j) := K.sum_congr(p, λ l _ => K.sum_mul(n, _, _)),
-        ≈ ∑ k < n, ∑ l < p, A.entry(i, k) * B.entry(k, l) * C.entry(l, j) := K.sum_swap(p, n, _),
-        ≈ ∑ k < n, ∑ l < p, A.entry(i, k) * (B.entry(k, l) * C.entry(l, j)) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc(_, _, _))),
-        ≈ ∑ k < n, A.entry(i, k) * ∑ l < p, B.entry(k, l) * C.entry(l, j) := K.sum_congr(n, λ k _ => K.symm(K.mul_sum(_, p, _))),
-    }
-}
-
-theorem Matrix::transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>):
-    A.mul(B).transpose ≈ B.transpose.mul(A.transpose)
-{
-    λ i j _ _ => K.sum_congr(n, λ k _ => K.mul_comm(_, _))
-}
-
-// # Vectors are matrices with one column
-fn Vector<n: ℕ, K> → Sort { Matrix<n, 1, K> }
-
-instance<n: ℕ, K> Operator::Index<Vector<n, K>, ℕ, K> {
-    within := λ x i => i < n,
-    get := λ x i h => x.entry(i, 0)
-}
-
-fn third<K>(x: Vector<3, K>) → K { x[2] }
-
-// The proof that `2 < 3` isn't in the term.
-theorem third_entry<K>(x: Vector<3, K>): third(x) = x.entry(2, 0) { Refl() }
-
-fn dot<K: Semiring>({ n: ℕ }, x, y: Vector<n, K>) → K { ∑ i < n, x.entry(i, 0) * y.entry(i, 0) }
-
-theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<m, n, K>, x: Vector<n, K>, y: Vector<m, K>): dot(A.mul(x), y) ≈ dot(x, A.transpose.mul(y)) {
-    calc {
-        dot(A.mul(x), y) ≈ (A.mul(x).transpose).mul(y).entry(0, 0) := K.refl(_),
-        ≈ (x.transpose.mul(A.transpose)).mul(y).entry(0, 0) := Matrix::mul_congr(Matrix::transpose_mul(A, x), (Matrix::setoid).refl(y), 0, 0, by omega, by omega),
-        ≈ x.transpose.mul(A.transpose.mul(y)).entry(0, 0) := Matrix::mul_assoc(x.transpose, A.transpose, y, 0, 0, by omega, by omega),
-        ≈ dot(x, A.transpose.mul(y)) := K.refl(_),
-    }
-}
-
-// # Square matrices are a semiring
-fn Matrix::identity<n: ℕ, K: Semiring> → Matrix<n, n, K> { Matrix { entry: λ i j => if i = j { 1 } else { 0 } } }
-
-namespace Matrix<K: Semiring>({ m, n: ℕ }) {
-    theorem identity_mul(A: Matrix<m, n, K>): (Matrix::identity<m, K>).mul(A) ≈ A {
-        λ i j x y => K.trans(K.sum_single(x, λ k _ other => {
-            have no: ¬(i = k) := λ e => other(by omega);
-            rw(Matrix::identity, Condition::skipped(no));
-            K.zero_mul(_)
-        }), {
-            rw(Matrix::identity, Condition::taken((Refl(): i = i)));
-            K.one_mul(_)
-        })
-    }
-
-    theorem mul_identity(A: Matrix<m, n, K>): A.mul(Matrix::identity<n, K>) ≈ A {
-        λ i j x y => K.trans(K.sum_single(y, λ k _ other => {
-            rw(Matrix::identity, Condition::skipped(other));
-            K.mul_zero(_)
-        }), {
-            rw(Matrix::identity, Condition::taken((Refl(): j = j)));
-            K.mul_one(_)
-        })
-    }
-}
-
-fn Matrix::add<K: AddCommMonoid>({ m, n: ℕ }, A, B: Matrix<m, n, K>) → Matrix<m, n, K> { Matrix { entry: λ i j => A.entry(i, j) + B.entry(i, j) } }
-
-inst fn Matrix::semiring<n: ℕ, K: Semiring> → Semiring<Matrix<n, n, K>> {
-    Semiring {
-        same: (Matrix::setoid<n, n, K>).same,
-        refl: (Matrix::setoid<n, n, K>).refl,
-        symm: (Matrix::setoid<n, n, K>).symm,
-        trans: (Matrix::setoid<n, n, K>).trans,
-        zero: Matrix { entry: λ _ _ => 0 },
-        one: Matrix::identity,
-        add: Matrix::add,
-        mul: Matrix::mul,
-        of_nat: λ c => Matrix { entry: λ i j => if i = j { K.of_nat(c) } else { 0 } },
-        of_nat_zero: λ i j _ _ => if same: i = j { K.of_nat_zero } else { K.refl(0) },
-        of_nat_succ: λ c i j _ _ => {
-            rw(Matrix::identity, Matrix::add);
-            if same: i = j { K.of_nat_succ(c) } else { K.symm(K.zero_add(0)) }
-        },
-        add_congr: λ A A' B B' h g i j x y => K.add_congr(h(i, j, x, y), g(i, j, x, y)),
-        add_assoc: λ A B C i j _ _ => K.add_assoc(_, _, _),
-        add_comm: λ A B i j _ _ => K.add_comm(_, _),
-        zero_add: λ A i j _ _ => K.zero_add(_),
-        mul_congr: λ A A' B B' h g => Matrix::mul_congr(h, g),
-        mul_assoc: λ A B C => Matrix::mul_assoc(A, B, C),
-        one_mul: λ A => Matrix::identity_mul(A),
-        mul_one: λ A => Matrix::mul_identity(A),
-        zero_mul: λ A i j _ _ => K.sum_zero(n, λ k _ => K.zero_mul(_)),
-        mul_zero: λ A i j _ _ => K.sum_zero(n, λ k _ => K.mul_zero(_)),
-        add_mul: λ A B C i j _ _ => K.trans(K.sum_congr(n, λ k _ => K.add_mul(_, _, _)), K.sum_add(n, _, _)),
-        mul_add: λ A B C i j _ _ => K.trans(K.sum_congr(n, λ k _ => K.mul_add(_, _, _)), K.sum_add(n, _, _)),
-    }
-}
-
-// The operator of the class is the same product.
-theorem one_product<n: ℕ, K: Semiring>(A, B: Matrix<n, n, K>): A * B = A.mul(B) { Refl() }
-
-theorem square<n: ℕ, K: Semiring>(A, B: Matrix<n, n, K>): (A + B) * A ≈ A * A + B * A { (Matrix::semiring<n, K>).add_mul(_, _, _) }
 
 // # Sizes that are equal and not written alike
 fn Matrix::resize<K>({ m, n: ℕ }, A: Matrix<m, n, K>, p, q: ℕ, h: m = p := by omega, g: n = q := by omega) → Matrix<p, q, K> { Matrix { entry: A.entry } }
@@ -165,7 +22,7 @@ theorem Matrix::beside_assoc<K: Setoid>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>,
     (A.beside(B)).beside(C).resize(m, n + (p + q)) ≈ A.beside(B.beside(C))
 {
     λ i j _ _ => {
-        rw(Matrix::resize, Matrix::beside);
+        rw(Matrix::at, Matrix::resize, Matrix::beside);
         if a: j < n {
             have b: j < n + p := by omega;
             rw(Condition::taken(b));
@@ -185,43 +42,13 @@ theorem Matrix::beside_assoc<K: Setoid>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>,
     }
 }
 
-// # Numbers
-fn full<K>(rows: List<List<K>>, n: ℕ) → Bool {
-    match rows {
-        Nil => true,
-        Cons(row, rest) => same(len(row), n) && full(rest, n),
-    }
-}
-
-fn width<K>(rows: List<List<K>>) → ℕ {
-    match rows {
-        Nil => 0,
-        Cons(row, _) => len(row),
-    }
-}
-
-// Both sizes come from the rows, which have to be equally long.
-fn Matrix::of<K: Semiring>(rows: List<List<K>>, each: full(rows, width(rows)) = true := by ground) → Matrix<len(rows), width(rows), K> {
-    Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) }
-}
-
-fn Matrix::lists<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → List<List<K>> { map(range(m), λ i => map(range(n), A.entry(i))) }
-
-fn A → Matrix<2, 3, Int> { Matrix::of([[1, 2, 3], [4, 5, 6]]) }
-
-fn B → Matrix<3, 2, Int> { Matrix::of([[1, 2], [3, 4], [5, 6]]) }
-
-theorem example: (A.mul(B)).lists = [[22, 28], [49, 64]] { Refl() }
-
-theorem example_transposed: (A.mul(B)).transpose ≈ B.transpose.mul(A.transpose) { Matrix::transpose_mul(A, B) }
-
 // The powers of a matrix, each one kept as rows. As functions alone, `power(12)` runs out of steps.
 fn power(n: ℕ) → List<List<Int>> {
     match n {
         0 => [[1, 0], [0, 1]],
         m + 1 => {
             let before: Matrix<2, 2, Int> := Matrix { entry: λ i j => or_pad(nth(or_pad(nth(power(m), i), Nil), j), 0) };
-            (before.mul(Matrix::of([[1, 1], [1, 0]]))).lists
+            (before.mul(Matrix::of([[1, 1], [1, 0]]))).rows
         },
     }
 }

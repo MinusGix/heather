@@ -3,9 +3,9 @@
 //! A module starts as soon as its imports are done. Among those that can
 //! start, the one with the most source text waiting behind it goes first, so
 //! a long chain of imports is not left for the end. The outcome does not
-//! depend on timing: of several failing modules, the first in the order of
-//! `Build::batches` is reported.
-use super::{trace, Build, Crew, Hash, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
+//! depend on timing: failing modules are reported in the order of
+//! `Build::batches`. Whoever wants only one gets the first of them.
+use super::{editor, failures::Failures, trace, Build, Crew, Hash, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
 use heather_k1::hash::HashMap;
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
     sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
@@ -43,9 +43,9 @@ impl Index<&str> for Done<'_> {
     fn index(&self, name: &str) -> &Segment { self.0[name].get().expect("imports are done first") }
 }
 
-/// What a worker returns: the module, its arena if it was checked, and its
-/// receipt, unless there is one already.
-type Outcome = Result<(Segment, bool, Option<Receipt>)>;
+/// What a worker returns: the module, whether it was checked, and its receipt,
+/// unless there is one already.
+type Checked = (Segment, bool, Option<Receipt>);
 
 /// The modules in an order that lists imports first, and how far each is.
 struct Graph<'p> {
@@ -145,8 +145,9 @@ impl<'p> Graph<'p> {
 
 /// Check every module of `build.batches`, which lists imports first, except
 /// those with a receipt that nothing changed needs, unless `all` are wanted.
+/// With `every`, go on after a module that failed, and find all errors in it.
 pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Folders,
-    receipts: HashMap<&'p str, (Hash, Option<Receipt>)>, all: bool) -> Result<()>
+    receipts: HashMap<&'p str, (Hash, Option<Receipt>)>, all: bool, every: bool) -> Result<()>
 {
     let mut graph = Graph::new(&build.batches, project, receipts);
     graph.consider((0..graph.order.len()).filter(|&i| graph.imports[i].is_empty()).collect());
@@ -154,15 +155,15 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
     let crew = Crew::new(width());
     let width = crew.width;
     let done = Done(graph.order.iter().map(|name| (*name, OnceLock::new())).collect());
-    let mut failed: Option<(usize, std::io::Error)> = None;
+    let mut failed: BTreeMap<usize, (std::io::Error, Option<editor::Mistakes>)> = BTreeMap::new();
     let (checked, times) = (&mut build.checked, &mut build.times);
     thread::scope(|scope| {
-        let (send, receive) = mpsc::channel::<(usize, Duration, Outcome)>();
+        let (send, receive) = mpsc::channel::<(usize, Duration, std::result::Result<Checked, (std::io::Error, Option<editor::Mistakes>)>)>();
         let mut running = 0;
         loop {
             while running < width && let Some((_, i)) = graph.ready.pop_first() {
                 // Only an earlier module could still change what is reported.
-                if failed.as_ref().is_some_and(|(first, _)| i > *first) { continue }
+                if !every && failed.keys().next().is_some_and(|first| i > *first) { continue }
                 let (name, send, done, busy) = (graph.order[i], send.clone(), &done, crew.at_work());
                 let crew = &crew;
                 let imports = graph.offers[i].is_none().then(|| graph.offered(i));
@@ -184,6 +185,12 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                     });
                     let outcome = panic::catch_unwind(work)
                         .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
+                    let outcome = outcome.map_err(|e| {
+                        let _phase = trace::phase("find every error");
+                        let found = || editor::every_error(name, project, done).ok().filter(|found| !found.errors.is_empty());
+                        let found = if every { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
+                        (e, found)
+                    });
                     drop((job, busy));
                     // The receiver outlives every worker.
                     let _ = send.send((i, start.elapsed(), outcome));
@@ -196,7 +203,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             let (segment, new, receipt) = match outcome {
                 Ok(result) => result,
                 Err(e) => {
-                    if failed.as_ref().is_none_or(|(first, _)| i < *first) { failed = Some((i, e)) }
+                    failed.insert(i, e);
                     continue
                 }
             };
@@ -206,7 +213,20 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             if new { checked.insert(graph.order[i].to_owned()); }
         }
     });
-    if let Some((i, e)) = failed { return Err(render(graph.order[i], e, project)) }
+    if !every && let Some((i, (e, _))) = failed.pop_first() { return Err(render(graph.order[i], e, project)) }
+    if !failed.is_empty() {
+        let mut all = Failures::default();
+        for (i, name) in graph.order.iter().enumerate() {
+            let file = &project.0[*name];
+            match failed.remove(&i) {
+                Some((_, Some(found))) => all.add(&file.label, file.source, &found),
+                Some((e, None)) => all.join(Failures::one(&file.label, render(name, e, project).to_string())),
+                None if graph.offers[i].is_none() => all.wait(&file.label),
+                None => {}
+            }
+        }
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, all))
+    }
     build.declared = graph.order.iter().zip(graph.receipts)
         .map(|(name, (_, receipt))| ((*name).to_owned(), receipt.expect("every module is settled").declared)).collect();
     build.modules = done.0.into_iter()

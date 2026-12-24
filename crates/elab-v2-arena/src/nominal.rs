@@ -2003,12 +2003,13 @@ impl Elab<'_, '_> {
     }
 
     fn split(
-        &mut self, (x, ty): (E, E), rows: Vec<Row>, goal: E, annotation: Option<Index>,
+        &mut self, (x, ty): (E, E), mut rows: Vec<Row>, goal: E, annotation: Option<Index>,
         matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<E> {
         self.a.tick(d)?;
         let below = std::mem::take(&mut matrix.below);
-        for row in &rows {
+        for row in &mut rows {
+            if let Some(Test::Path(pat)) = row.test && self.names_structure(pat, ty) { row.test = Some(Test::Tuple(pat, 0)); }
             match row.test {
                 Some(Test::Nat(_)) => ensure(self.a.get(ty) == Nat, "numeric pattern requires Nat")?,
                 Some(Test::Path(pat)) if let Pattern::Path(path, _) = &self.ast[pat].kind
@@ -2022,6 +2023,16 @@ impl Elab<'_, '_> {
                         let ty = self.format_local(ty, self.ctx.len());
                         return Err(tactics::err(format!("`{owner}::{}` isn't a constructor of `{ty}`", self.ast[name.kind])).at(self.ast[pat].span))
                     }
+                }
+                // With arguments it can't be a variable.
+                Some(Test::Path(pat)) if let Pattern::Path(path, Some(_)) = &self.ast[pat].kind && let [name] = path.as_slice()
+                    && let Global(id, _) = self.a.head_of(ty) && let Some(family) = self.module.families.get(&id)
+                    // The arms may be of any type that is defined together with this one.
+                    && !(family.first..family.first + family.members).any(|id| self.module.families[&id].named_constructor(self.ast[name.kind]).is_some()) => {
+                    let own: Vec<_> = family.ctors.iter().map(|c| if c.name == "mk" { format!("`{}::mk`", family.owner) } else { format!("`{}`", c.name) }).collect();
+                    let own = if own.is_empty() { String::new() } else { format!(". It has {}", own.join(", ")) };
+                    let ty = self.format_local(ty, self.ctx.len());
+                    return Err(tactics::err(format!("`{}` isn't a constructor of `{ty}`{own}", self.ast[name.kind])).at(self.ast[pat].span))
                 }
                 Some(Test::Tuple(pat, _)) => {
                     let single = matches!(self.a.get(ty), Sigma(..)) || matches!(self.a.head_of(ty), Global(id, _)
@@ -2655,11 +2666,28 @@ impl Elab<'_, '_> {
         Ok(value)
     }
 
+    /// Whether this is `P { a, .. }`, where `P` is a type with one constructor,
+    /// and the type of the value.
+    fn names_structure(&self, pat: s::PatId, ty: E) -> bool {
+        let Pattern::Path(path, Some(ps)) = &self.ast[pat].kind else { return false };
+        let Global(id, _) = self.a.head_of(ty) else { return false };
+        let Some(family) = self.module.families.get(&id) else { return false };
+        if family.ctors.len() != 1 || family.named_constructor(self.ast[path.last().unwrap().kind]).is_some() || !self.by_name(ps) { return false }
+        let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+        self.module.denotes(&name, id)
+    }
+
+    /// Whether fields are written as `field := pattern` or `..`.
+    pub(super) fn by_name(&self, ps: &[s::PatId]) -> bool {
+        ps.iter().any(|&p| matches!(self.ast[p].kind, Pattern::Field(..) | Pattern::Rest))
+    }
+
     /// The patterns of a constructor in the order of its fields, where some are
     /// written `field := pattern` or `..`.
-    fn in_order(&self, (ctor, labels): (&str, &[String]), fields: usize, ps: &[s::PatId]) -> Result<Vec<s::PatId>> {
+    pub(super) fn in_order(&self, (ctor, labels): (&str, &[String]), fields: usize, ps: &[s::PatId]) -> Result<Vec<s::PatId>> {
         let mut found = vec![None; fields];
         let (mut named, mut rest) = (false, None);
+        let ctor = if ctor == "mk" { "this structure".to_owned() } else { format!("`{ctor}`") };
         for (i, &p) in ps.iter().enumerate() {
             let refuse = |message: String| Err(tactics::err(message).at(self.ast[p].span));
             let (at, pat) = match self.ast[p].kind {
@@ -2670,15 +2698,15 @@ impl Elab<'_, '_> {
                     let name = self.ast[name.kind];
                     let Some(at) = labels.iter().position(|l| l == name) else {
                         let own: Vec<_> = labels.iter().filter(|l| *l != "_").map(|l| format!("`{l}`")).collect();
-                        return refuse(if own.is_empty() { format!("the fields of `{ctor}` have no names. Write their patterns in order") }
-                            else { format!("`{ctor}` has no field `{name}`. It has {}", own.join(", ")) })
+                        return refuse(if own.is_empty() { format!("the fields of {ctor} have no names. Write their patterns in order") }
+                            else { format!("{ctor} has no field `{name}`. It has {}", own.join(", ")) })
                     };
                     (at, pat)
                 }
                 _ if named => return refuse("a pattern without a name can't follow one with a name".into()),
                 _ => (i, p),
             };
-            let Some(place) = found.get_mut(at) else { return refuse(format!("`{ctor}` has no field left for this pattern")) };
+            let Some(place) = found.get_mut(at) else { return refuse(format!("{ctor} has no field left for this pattern")) };
             if place.replace(pat).is_some() { return refuse(format!("`{}` has a pattern already", labels[at])) }
         }
         let missing: Vec<_> = (0..fields).filter(|&i| rest.is_none() && found[i].is_none()).map(|i| format!("`{}`", labels[i])).collect();
@@ -2722,7 +2750,7 @@ impl Elab<'_, '_> {
             let mut rest = None;
             let ordered;
             let ps = match &self.ast[pat].kind {
-                Pattern::Path(_, Some(ps)) if ps.iter().any(|&p| matches!(self.ast[p].kind, Pattern::Field(..) | Pattern::Rest)) => {
+                Pattern::Path(_, Some(ps)) | Pattern::Tuple(ps) if self.by_name(ps) => {
                     ordered = self.in_order((name, labels), fields, ps).map_err(|e| e.at(self.ast[pat].span))?;
                     &ordered
                 }

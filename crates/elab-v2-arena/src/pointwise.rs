@@ -86,7 +86,7 @@ impl Elab<'_, '_> {
     pub(super) fn pointwise(&mut self, symbol: &'static str, sides: [Index; 2], expected: Option<E>, d: usize) -> Result<Option<(E, E)>> {
         let functions = sides.map(|i| self.is_function(i, d));
         if functions == [false, false] { return Ok(None) }
-        if symbol.starts_with('<') { return Ok(None) }
+        if operators::relates(symbol) { return Ok(None) }
         // A lambda without types learns them from the other side, or the goal.
         let open = sides.map(|i| self.awaits_type(i, d));
         let at = usize::from(!functions[0] || functions[1] && open[0] && !open[1]);

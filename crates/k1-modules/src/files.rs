@@ -16,6 +16,9 @@ pub struct Source {
     pub imports: Vec<String>,
     /// Whether it is part of the library, and not of what is checked.
     pub library: bool,
+    /// Imports that lead nowhere, and lines among them that can't be read. Only
+    /// [discover_every] returns a file that has any.
+    pub refused: Vec<(Span, String)>,
 }
 
 struct Frame {
@@ -213,11 +216,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
         ));
     }
     let ast = syntax::parse_imports(&text);
-    let label = label(&path);
-    if let Some(e) = ast.errors.first() {
-        let message = e.describe(&text);
-        return Err(diagnostic(&label, &text, e.span, &message));
-    }
+    let mut refused: Vec<_> = ast.errors.iter().map(|e| (e.span, e.describe(&text))).collect();
     let mut pending = Vec::new();
     for &id in &ast.roots {
         let Item::Import(parts) = &ast[id].kind.item else {
@@ -225,9 +224,10 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
         };
         let span = ast[id].span;
         let names: Vec<_> = parts.iter().map(|n| ast[n.kind]).collect();
-        let resolved = resolve_import(roots, &path, &names)
-            .map_err(|reason| diagnostic(&label, &text, span, &reason))?;
-        pending.push((resolved, span));
+        match resolve_import(roots, &path, &names) {
+            Ok(resolved) => pending.push((resolved, span)),
+            Err(reason) => refused.push((span, reason)),
+        }
     }
     let name = module_name(roots, &path);
     Ok(Frame {
@@ -237,6 +237,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
             text,
             name,
             imports: Vec::new(),
+            refused,
         },
         pending: pending.into_iter(),
     })
@@ -378,8 +379,14 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
 }
 
 /// Several entries as one list. Each file is read once.
-pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
-    let mut found = Search::new(roots.into())?;
+pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> { discover_entries(entries, Search::new(roots.into())?) }
+
+/// The same, also with files that have an import that leads nowhere.
+pub fn discover_every(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
+    discover_entries(entries, Search { every: true, ..Search::new(roots.into())? })
+}
+
+fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Vec<Source>, String> {
     let roots = &found.roots;
     let frames = super::schedule::map(entries, |entry| {
         let text = fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
@@ -406,6 +413,8 @@ pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<So
 
 struct Search {
     roots: Roots,
+    /// Go on after a file with imports that lead nowhere.
+    every: bool,
     /// Files that were read before their turn. An entry stays here until
     /// something imports it.
     read: HashMap<PathBuf, Frame>,
@@ -416,7 +425,7 @@ struct Search {
 
 impl Search {
     fn new(roots: Roots) -> Result<Self, String> {
-        Ok(Self { roots: roots.canonical()?, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
+        Ok(Self { roots: roots.canonical()?, every: false, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
     }
 
     fn visit(&mut self, entry: Frame) -> Result<(), String> {
@@ -444,7 +453,15 @@ impl Search {
         }
     }
 
+    fn accept(&self, file: &Source) -> Result<(), String> {
+        match file.refused.first() {
+            Some((span, message)) if !self.every => Err(diagnostic(&label(&file.path), &file.text, *span, message)),
+            _ => Ok(()),
+        }
+    }
+
     fn visit_inner(&mut self, entry: Frame, root_name: Option<&str>, overlays: &BTreeMap<PathBuf, String>) -> Result<(), String> {
+        self.accept(&entry.file)?;
         self.read_ahead(&entry, overlays);
         let base = usize::from(root_name.is_some());
         self.visited.insert(entry.file.path.clone(), Some(base));
@@ -494,6 +511,7 @@ impl Search {
                             frame(&self.roots, path.clone(), text)?
                         }
                     };
+                    self.accept(&child.file)?;
                     self.visited.insert(path, Some(base + stack.len()));
                     stack.push(child);
                 }

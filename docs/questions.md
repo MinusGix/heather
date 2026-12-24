@@ -24,7 +24,7 @@ A yes takes the recommendation. The link has the reasons.
 | **29** | C calls `memcpy(to, 4, from, 4, 9)`. The code tests `n <= len(to)` first. What happens when that fails? | The program stops there, with "Illegal instruction". Nothing was changed, and nobody can overlook it. An error result would have no room in `memcpy`, and C can forget to look | |
 | **30** | `parse.hthr` has an axiom that `digits` doesn't use. May `digits` be built? | Not for now: a file with an axiom, or one that imports it, is refused. Later the kernel could say which axioms a proof uses | |
 | **130** | Where does the editor keep checked modules of files in no project, such as those of `lib/`? Today they go away with the editor, so the first file of `lib/native` is slow each time | The same place as in 25 | |
-| **131** | May `heather check` go on after an error, as the editor does, and report every error? | Yes, next | |
+| **131** | May `heather check` go on after an error, as the editor does, and report every error? | Yes. It does since 2026-12-24, and it can go back | |
 | **132** | Zed has no panel for extensions. How does it show the goal? | When you hover, and a real panel in VS Code | |
 | **133** | What does completion write for a name that isn't imported yet: `import std::data::list;` or `import std::data::list::{List};`? | The first, as most of `lib/` does | |
 | **160** | Floating point sets flags in MXCSR, such as "the result was rounded". Do they stay out of what a proof can say about machine code? `a * b + c` on doubles is proved, and `fetestexcept(FE_INEXACT)` after it can't be | Yes. Every vector register would otherwise depend on the order of the instructions before it. A program that reads the flags can bring them back | |
@@ -55,6 +55,7 @@ A yes takes the recommendation. The link has the reasons.
 | **233** | An entry of a matrix: `A[i, j]`, or `A[i][j]`? [Design](library/matrices-design.md) | `A[i, j]`, as in a book. `x[i]` is the entry of a vector, and a row is `A.row(i)` | Step 2, for the spelling |
 | **234** | Is a vector a matrix with one column? | Yes. Then `(A * B) * x ≈ A * (B * x)` is the theorem about three matrices, and `A * X ≈ B` solves for many right sides at once | Step 2 |
 | **235** | A matrix with `m + n` rows where `n + m` are expected: may one write `↑A`? `omega` proves that the sizes are equal, and nothing about the entries changes | Yes. It is the same rule as for `↑n`: the step is always written, and its target is found | |
+| **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Matrices have begun, in a new folder that can go again. What comes after them waits |
 | **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
@@ -63,16 +64,15 @@ A yes takes the recommendation. The link has the reasons.
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
+| **305** | In a binary search the processor can't guess the `if`, and code without a jump would be four times as fast. In a merge it is four times as slow. The compiler can't see which it is. How does the programmer say it? | A mark that means nothing, and that only the optimizer reads: `if Native::unguessable(xs[m] < c) { … }`. Proofs stay as they are | |
 | **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
 | **282** | What does a generator make? A description of the type as data, with ordinary functions and theorems on it, or new declarations such as `red_is_not_blue`? | Descriptions first. The other way only for what needs a name or a fast program | |
 | **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
 | **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
-| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is [about 40 lines](https://github.com/MinusGix/heather/blob/claude/nice-einstein-bw01bs/docs/trust-base.md#the-one-shortcut-in-the-small-kernel), and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | Yes, as the only exception. Then about 200 more proofs no longer rest on the fast kernel alone | The last commit of the kernel review |
+| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **Wait** (changed on 24 December). A checker written in Lean, proved to follow the rules, now accepts 18,604 of the 19,378 declarations of `std`. A shortcut *there* costs no trust, since its proof covers it. So the small kernel may not need one. We are counting which proofs neither of the two finishes | The last commit of the kernel review |
 | **100** | May the fast kernel remember the type of a term by the variables that the term mentions, and not by all that are in scope? Then it would find the type again in more places. But this is trusted code | Yes, try it, and keep it only if it's clearly faster | Nothing is built before your answer |
 | **102** | May the fast kernel take over what another part of the same run has just checked? Each module has a kernel of its own, and it checks all imports again. [Taking them over](../issues/kernel-takes-over-what-it-checked.md) would save 6% of the time for all of `lib/x86`, and next to nothing when you edit one file. It is trusted code | Not now. The gain is small for something that has to be right, and the design stays in the issue | Nothing is built before your answer |
-| **96** | May there be an `&` to something that holds an `&mut`? Asking an iterator how many are left would then be `it: &Iter`. But the number behind the `&mut` could still change through a copy that was taken out before, so `&` would not mean the value there | No, for now. Such a function takes `&mut Iter`. A finer rule, like Rust's, can come later, and no program breaks | |
-| **97** | May one thing be lent for reading twice in one call, as in `same(&xs, &xs)`? It is proved in the prototype. Its price is a more careful rule about what the caller knows after such a call | Yes. Comparing a thing with itself is common, and otherwise one of the two would have to be a copy | |
 | **151** | Going through an input reads `for line in &mut input { … }`, as in Rust. Afterwards `input` is what is left. Is that the spelling? | Yes. `for line in input` stays for a list, which doesn't change | |
 | **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk` and `clock`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 
@@ -80,9 +80,9 @@ Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [160 and 161](native/x86-vectors.md#floating-point-and-mxcsr), [162 and 163](native/x86-instructions.md#string-instructions),
 [181 and 182](../issues/divides-and-congruence-notation.md),
 [120 and 121](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
-[96 and 97](language/ownership-k1-design.md#t-means-the-value), [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
+[240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
-[244](../issues/enabling-area-directions.md), [290](native/vectors-in-the-source.md#who-has-to-look-at-what), [300 to 304](native/compiler-design.md#19-open-questions), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
+[244](../issues/enabling-area-directions.md), [290](native/vectors-in-the-source.md#who-has-to-look-at-what), [300 to 305](native/compiler-design.md#19-open-questions), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
 [25, 26, 29 and 30](native/compiler-design.md#questions-about-object-files), [27 and 28](native/representations-design.md#questions-for-minus).
 
 ## Needs some thought
@@ -229,7 +229,7 @@ Files that show the style of new library code. The others will be written like t
 
 - [gcd.hthr](../lib/std/number/gcd.hthr) and [chinese.hthr](../lib/std/number/chinese.hthr): number theory, and
   [its README](../lib/std/number/README.md) with an example of each part
-- [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
+- [derivative.hthr](../lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
 - [exp.hthr](../lib/std/analysis/functions/exp.hthr) and [sin_cos.hthr](../lib/std/analysis/functions/sin_cos.hthr): functions on the reals, and
   [their README](../lib/std/analysis/functions/README.md) with an example of each part
 - [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
@@ -237,6 +237,9 @@ Files that show the style of new library code. The others will be written like t
 - [write.hthr](../lib/std/world/write.hthr): writing, buffers and failures, and
   [grep.hthr](../examples/world/grep.hthr), a program down to Linux
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
+- [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 233 to 235 are about how they are written
+- [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
+- [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 
 ## For later
 

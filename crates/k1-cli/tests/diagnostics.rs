@@ -54,7 +54,8 @@ fn errors_point_into_the_file_with_and_without_imports() {
     // The file at fault can be an imported one.
     dir.write("broken.hthr", "fn two -> Nat {\n    missing\n}\n");
     let text = dir.refused("import broken;\nfn f -> Nat { two }");
-    assert_eq!(text, "broken.hthr:2:5: error: unknown name `missing`\n    missing\n    ^^^^^^^\n");
+    assert_eq!(text, "broken.hthr:2:5: error: unknown name `missing`\n    missing\n    ^^^^^^^\n\
+        1 error in 1 file. 1 other file was not checked, since it imports one with errors\n");
     let text = dir.refused("import lib;\nimport absent;");
     assert!(text.starts_with("main.hthr:2:1: error: cannot import absent ("), "{text}");
     let text = dir.refused("import std::nun;");
@@ -814,4 +815,106 @@ fn watching_shows_the_work_for_one_declaration() {
     dir.write("second.hthr", "theorem t(): 1 == 1 = Refl();");
     let (ok, text) = dir.check(&["main.hthr", "second.hthr", "--profile", out, "--watch", "six"]);
     assert!(!ok && text.contains("--watch requires exactly one input file"), "{text}");
+}
+
+const ERRORS: &str = r#"import std::num;
+theorem a: 1 = 2 { Refl() }
+theorem b: 1 = 3 { Refl() }
+theorem c: missing = 3 { Refl() }
+fn f(n: ℕ) → ℕ { nothing(n) }
+fn g(n: ℕ) → ℕ { f(n) + 1 }
+theorem h(n: ℕ): g(n) = f(n) + 1 { Refl() }
+theorem by_a: 1 = 2 { a }
+fn local(f: ℕ) → ℕ { let g = f; g + absent }
+/// The library has a function of this name.
+fn len(n: ℕ) → ℕ { nowhere }
+fn length(n: ℕ) → ℕ { len(n) }
+struct Point { x: ℕ, y: ℕ }
+instance Add<Point> { add := λ p q => unheard }
+fn sum(p, q: Point) → Point { p + q }
+fn holes(p, q: ℕ, h: p = q) → p = q ∧ q = p { ⟨?one, ?two⟩ }
+"#;
+
+/// The first line of each error, the notes, and the line at the end.
+fn outline(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| l.contains(": error: ") || l.contains(": note: ") || l.contains(" in ") && l.contains(" file")).collect()
+}
+
+#[test]
+fn a_check_shows_every_error() {
+    let dir = Dir::new("every");
+    let cache = format!("{ROOT}/target/k1-cache");
+    let check = |files: &[&str]| {
+        let (ok, text) = dir.check(&[files, &["--cache", &cache]].concat());
+        assert!(!ok, "{text}");
+        text
+    };
+    dir.write("main.hthr", ERRORS);
+    let text = check(&["main.hthr"]);
+    let refl = "`Refl()` proves an equality only when both sides compute to the same value";
+    let own = [
+        &format!("main.hthr:2:20: error: {refl}"),
+        &format!("main.hthr:3:20: error: {refl}"),
+        "main.hthr:4:12: error: unknown name `missing`",
+        "main.hthr:5:18: error: unknown name `nothing`",
+        "main.hthr:9:37: error: unknown name `absent`",
+        "main.hthr:11:20: error: unknown name `nowhere`",
+        "main.hthr:14:10: error: unexpected primitive arguments",
+        "main.hthr:16:48: error: unsolved hole `?one`",
+        "main.hthr:16:54: error: unsolved hole `?two`",
+        // What only uses something with an error is no error. A theorem still says the same.
+        "main.hthr:5:1: note: `g` and `h` were not checked, since they use `f`",
+        "main.hthr:11:1: note: `length` was not checked, since it uses `len`",
+        "main.hthr:14:1: note: `sum` was not checked, since it uses `Add<Point>`",
+    ];
+    assert_eq!(outline(&text), [&own[..], &["9 errors in 1 file"]].concat(), "{text}");
+
+    // The other files go on, except those that import one with errors.
+    dir.write("user.hthr", "import self::main;\nfn user → Nat { also_wrong }");
+    dir.write("other.hthr", "import std::num;\nfn other → ℕ { wrong }");
+    dir.write("syntax.hthr", "import std::num;\nfn one → ℕ { 1 + }\ntheorem two(n: ℕ) = { }\nfn three → ℕ { unread }");
+    dir.write("imports.hthr", "import std::nuum;\nimport self::nowhere;\nfn one → ℕ { 1 }");
+    dir.write("names.hthr", "import std::num::{nonsense};\nfn one → ℕ { 1 }");
+    let text = check(&["user.hthr", "other.hthr", "syntax.hthr", "imports.hthr", "names.hthr"]);
+    let lines = outline(&text);
+    let of = |file: &str| lines.iter().filter(|l| l.starts_with(file)).copied().collect::<Vec<_>>();
+    assert_eq!(of("main.hthr"), own, "{text}");
+    assert_eq!(of("user.hthr"), [""; 0], "{text}");
+    assert_eq!(of("other.hthr"), ["other.hthr:2:16: error: unknown name `wrong`"], "{text}");
+    // Without all of its text or its imports, a file has no other errors to show.
+    assert_eq!(of("syntax.hthr"), ["syntax.hthr:2:18: error: expected expression, found `}`", "syntax.hthr:3:19: error: expected :, found `=`"], "{text}");
+    assert_eq!(of("imports.hthr").len(), 2, "{text}");
+    assert_eq!(of("names.hthr"), ["names.hthr:1:1: error: module `std::num` has no importable name `nonsense` (it is private or unknown)"], "{text}");
+    assert_eq!(lines.last(), Some(&"15 errors in 5 files. 1 other file was not checked, since it imports one with errors"), "{text}");
+    // The order is the same each time.
+    assert_eq!(check(&["user.hthr", "other.hthr", "syntax.hthr", "imports.hthr", "names.hthr"]), text);
+}
+
+#[test]
+fn a_hole_hides_no_error() {
+    let dir = Dir::new("hidden");
+    let (cache, root) = (format!("{ROOT}/target/k1-cache"), format!("{ROOT}/lib"));
+    dir.write("main.hthr", "import std::num;
+theorem before(n: ℕ): n = n { have wrong: 1 = 2 := Refl(); ?rest }
+theorem beside(a: ℕ): a = a ∧ 1 = 2 { ⟨?left, Refl()⟩ }
+theorem fine(n: ℕ): n = n { have right: 1 + 1 = 2 := Refl(); ?rest }
+");
+    let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", &cache]);
+    assert!(!ok);
+    let refl = "error: `Refl()` proves an equality only when both sides compute to the same value";
+    assert_eq!(outline(&text), [
+        &format!("main.hthr:2:52: {refl}"), "main.hthr:2:60: error: unsolved hole `?rest`",
+        "main.hthr:3:40: error: unsolved hole `?left`", &format!("main.hthr:3:47: {refl}"),
+        "main.hthr:4:62: error: unsolved hole `?rest`", "5 errors in 1 file",
+    ], "{text}");
+}
+
+#[test]
+fn many_errors_end_with_their_number() {
+    let dir = Dir::new("many");
+    dir.write("main.hthr", &(0..130).map(|i| format!("fn f{i} → Nat {{ missing }}\n")).collect::<String>());
+    let (ok, text) = dir.check(&["main.hthr", "--cache", "cache"]);
+    assert!(!ok);
+    assert_eq!(outline(&text).len(), 101, "{text}");
+    assert!(text.ends_with("130 errors in 1 file, of which these are the first 100\n"), "{text}");
 }

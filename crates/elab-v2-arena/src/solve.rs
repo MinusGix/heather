@@ -2,6 +2,8 @@ use heather_k1::hash::{HashMap, HashSet};
 use super::{Module, Result, ensure};
 use Node::*;
 
+pub(crate) const UNSOLVED: &str = "unsolved implicit";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExprId(u32);
 impl ExprId {
@@ -648,7 +650,7 @@ impl Arena {
             "blocked conversion",
         )?;
         if self.slots.len() != self.trail.len() {
-            let e = Box::<super::Error>::from("unsolved implicit");
+            let e = Box::<super::Error>::from(UNSOLVED);
             let site = self.slots.iter().find(|s| s.solution.is_none()).and_then(|s| s.site);
             return Err(if let Some(span) = site { e.at(span) } else { e });
         }

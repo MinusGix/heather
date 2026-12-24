@@ -140,7 +140,7 @@ theorem div_by_ten({ n: ℕ }, h: n < 2 ^ 32): n * 0xCCCCCCCD / 2 ^ 35 = n / 10 
 
 // A number that is a multiple of `d` needs no shift: with an inverse of `d` mod `r`, one
 // product mod `r` divides it. A power of two for `r` allows every odd `d`.
-theorem exact_division({ d, r, inverse, n: ℕ }, pos: 0 < d, h: (d * inverse) % r = 1 % r, g: Divides(d, n), small: n < r): (n * inverse) % r = n / d {
+theorem exact_division({ d, r, inverse, n: ℕ }, pos: 0 < d, h: (d * inverse) % r = 1 % r, g: d ∣ n, small: n < r): (n * inverse) % r = n / d {
     have ⟨k, hk⟩ := Divides::factor(g);
     have parts: n = d * k + 0 := by omega;
     have value: n / d = k := (Nat::div_mod_unique(parts, pos)).left;
@@ -156,7 +156,7 @@ theorem exact_division({ d, r, inverse, n: ℕ }, pos: 0 < d, h: (d * inverse) %
 }
 
 // `3 * 171 = 2 * 256 + 1`
-theorem exact_by_three({ n: ℕ }, g: Divides(3, n), small: n < 256): (n * 171) % 256 = n / 3 {
+theorem exact_by_three({ n: ℕ }, g: 3 ∣ n, small: n < 256): (n * 171) % 256 = n / 3 {
     have inverse: (3 * 171) % 256 = 1 % 256 := Refl();
     exact_division(by omega, inverse, g, small)
 }

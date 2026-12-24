@@ -114,7 +114,7 @@ namespace Native {
     // ## The machine's state, and the thread's
     struct Mach {
         at: Nat → Bits(64),
-        mem: Bytewise
+        mem: Memory
     }
 
     fn put(f: Nat → Bits(64), l: Nat, x: Bits(64)) → Nat → Bits(64) { λ k => way(same(l, k), x, f(k)) }
@@ -135,7 +135,9 @@ namespace Native {
         slots: Nat,
         writes: Rights::Writes(own, Range::mk(low, 8 * (under + slots))),
         small: 8 * (under + slots) < pow(2, 31),
-        kept: Kept
+        kept: Kept,
+        // Whether the program may ask the outside for something.
+        asks: Bool
     }
 
     fn slot_at({ own: Rights }, f: Frame(own), j: Nat) → Linear { BitVec::add(f.sp, BitVec::ofNat(8 * j)) }
@@ -147,11 +149,11 @@ namespace Native {
         sp: v.gpr.rsp = f.sp,
         slots: (j: Nat) → j < f.slots → Bytewise::word(v.mem, 64, 8, slot_at(f, j)) = s.at(15 + j),
         // This part of the stack isn't the program's own memory.
-        mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → v.mem(a) = s.mem(a),
+        mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → v.mem(a) = s.mem.bytes(a),
         kept: v.kept = f.kept
     }
 
-    fn frame_shown({ own: Rights }, f: Frame(own)) → Shown<Mach>(own) { Shown::mk(λ s v => Holds(own, f, s, v), λ s v la h => Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept)) }
+    fn frame_shown({ own: Rights }, f: Frame(own)) → Shown<Mach>(own) { Shown::mk(λ s v => Holds(own, f, s, v), λ s v la h => Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept), λ s => s.mem.world, f.asks) }
 
     // ## What happens to a view when a register or a slot changes
     theorem rsp_set(g: Gprs, n: Nat, x: Bits(64), h: n < 15): (Gprs::set(g, reg(n), x)).rsp = g.rsp { for_each(15, λ n => (Gprs::set(g, reg(n), x)).rsp = g.rsp, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h) }
@@ -218,7 +220,7 @@ namespace Native {
             true => λ p => eq_subst_r(λ(k: Nat) => Bytewise::word(Bytewise::write(v.mem, 8, slot_at(f, j), x), 64, 8, slot_at(f, k)) = x, same_sound(j, k, p), Bytewise::word_kept(v.mem, slot_at(f, j), x)),
             false => λ p => chain(Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, k), Bytewise::write_elsewhere(v.mem, 8, slot_at(f, j), x, _, slots_apart(f, j, k, below, g, ne_of_same(j, k, p)))), h.slots(k, g))
         };
-        have byte: ((a: Linear) → (Range::Has(frame_range(f), a) → Empty) → Bytewise::write(v.mem, 8, slot_at(f, j), x)(a) = s.mem(a)) := λ a out => chain(Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))), h.mem(a, out));
+        have byte: ((a: Linear) → (Range::Has(frame_range(f), a) → Empty) → Bytewise::write(v.mem, 8, slot_at(f, j), x)(a) = s.mem.bytes(a)) := λ a out => chain(Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))), h.mem(a, out));
         Holds::mk(λ l g => chain(h.regs(l, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, flip(p)))))), h.sp, λ k g => slot(k, g, same(j, k), Refl()), byte, h.kept)
     }
 
@@ -226,10 +228,10 @@ namespace Native {
     // These bytes are the program's: they aren't in the slots.
     fn Outside({ own: Rights }, f: Frame(own), r: Range) → Sort { Range::Apart(frame_range(f), r) }
 
-    theorem read_outside({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), w, n: Nat, la: Linear, out: Outside(f, Range::mk(la, n))): Bytewise::word(v.mem, w, n, la) = Bytewise::word(s.mem, w, n, la) { Bytewise::same_word(v.mem, s.mem, w, n, la, λ a in_ => h.mem(a, λ bad => out(a, bad, in_))) }
+    theorem read_outside({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), w, n: Nat, la: Linear, out: Outside(f, Range::mk(la, n))): Bytewise::word(v.mem, w, n, la) = Bytewise::word(s.mem.bytes, w, n, la) { Bytewise::same_word(v.mem, s.mem.bytes, w, n, la, λ a in_ => h.mem(a, λ bad => out(a, bad, in_))) }
 
-    theorem holds_store({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), { w: Nat }, n: Nat, la: Linear, x: Bits(w), out: Outside(f, Range::mk(la, n))): Holds(own, f, Mach::mk(s.at, Bytewise::write(s.mem, n, la, x)), v with { mem = Bytewise::write(v.mem, n, la, x) }) {
-        have byte: ((a: Linear) → (b: Bool) → v.mem(a) = s.mem(a) → (if b { Bits::lane(x, 8, Bits::toNat(BitVec::sub(a, la))) } else { v.mem(a) }) = (if b { Bits::lane(x, 8, Bits::toNat(BitVec::sub(a, la))) } else { s.mem(a) })) := λ a b p => match b {
+    theorem holds_store({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), { w: Nat }, n: Nat, la: Linear, x: Bits(w), out: Outside(f, Range::mk(la, n))): Holds(own, f, Mach::mk(s.at, Memory::write(s.mem, n, la, x)), v with { mem = Bytewise::write(v.mem, n, la, x) }) {
+        have byte: ((a: Linear) → (b: Bool) → v.mem(a) = s.mem.bytes(a) → (if b { Bits::lane(x, 8, Bits::toNat(BitVec::sub(a, la))) } else { v.mem(a) }) = (if b { Bits::lane(x, 8, Bits::toNat(BitVec::sub(a, la))) } else { s.mem.bytes(a) })) := λ a b p => match b {
             true => Refl(),
             false => p
         };

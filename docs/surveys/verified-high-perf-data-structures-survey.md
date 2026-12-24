@@ -303,18 +303,18 @@ then `r` and `q` forward. Both `snapshot_at(1).explain(1, 3)` and
 merge subject to the outer checkpoint. The [client tests](../../lib/_tests/std/data/backtrack_union_find_tests.hthr)
 also show how to label a congruence step and recover its premise.
 
-[`AnnotatedUnionFind<J, V>`](../../lib/std/data/annotated_union_find.hthr)
+[`ClassValues<R, V>`](../../lib/std/data/uf/class_values.hthr)
 adds a fourth trailed column for class values. A successful link writes
 one combined value at the winning root. A duplicate or policy failure
 preserves the full state. The [design and milestones](../library/annotated-union-find-design.md)
 follow an actual `EGraph` constructor clash through congruence closure
 and explanation, with Grind proof replay as the next integration target.
 
-[`DiseqUnionFind<J, D>`](../../lib/std/data/diseq_union_find.hthr)
+[`Constraints<R, D>`](../../lib/std/data/uf/constraints.hthr)
 stores incident disequalities at both endpoint classes. Before merging it
 scans one row, checking both orientations. A rejected equality leaves
 the state intact and returns the violated disequality plus an oriented
-proof path through the proposed edge. The [EGraph adapter](../../lib/std/data/egraph_diseq.hthr)
+proof path through the proposed edge. The [EGraph adapter](../../lib/std/data/egraph/diseq.hthr)
 checks a full merge log or a speculative suffix against these constraints.
 
 The optional [Kruskal path index](../../lib/std/algo/kruskal_paths.hthr)

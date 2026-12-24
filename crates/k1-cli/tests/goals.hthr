@@ -289,7 +289,7 @@ inst fn Row::setoid<n: ℕ, K: Setoid> → Setoid<Row<n, K>> {
     }
 }
 
-namespace Row<K: Setoid>({ m, n, p: ℕ }) {
+namespace Row<K: Setoid>({ m, n: ℕ }) {
     fn same(A: Row<n, K>) → Row<n, K> { Row { at: λ i => A.at(i) } }
 
     theorem same_same(A: Row<n, K>): A.same.same ≈ A { λ i _ => K.refl(_) }

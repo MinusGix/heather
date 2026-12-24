@@ -382,6 +382,15 @@ fn Spec(n, d: Nat, s: DivMod) → Sort { And::<mul(quot(s), d) + rem(s) == n, Or
 
 fn Divides(d, n: Nat) → Sort { mod(n, d) == 0 }
 
+// `d ∣ n` for each type where one value can divide another.
+class Divisibility<A> {
+    divides as ∣: A → A → Sort,
+}
+
+instance Divisibility<Nat> {
+    divides := Divides,
+}
+
 fn ModEq(m, a, b: Nat) → Sort { mod(a, m) == mod(b, m) }
 
 fn padding(n, a: Nat) → Nat { mod(sub(a, mod(n, a)), a) }
@@ -402,7 +411,7 @@ theorem mod_zero(n: Nat): mod(n, 0) == n {
     }
 }
 
-theorem dvd_zero(a: Nat): Divides(a, 0) = Refl();
+theorem dvd_zero(a: Nat): a ∣ 0 = Refl();
 
 theorem modeq_refl(m, a: Nat): ModEq(m, a, a) = Refl();
 
@@ -716,7 +725,7 @@ theorem round_up_lt(n, a: Nat, pos: 0 < a): round_up(n, a) < n + a = add_above(n
 
 theorem zero_tail(t, n, r: Nat, h: t + r == n, e: r == 0): t == n = by omega;
 
-theorem div_mul_of_dvd(n, a: Nat, h: Divides(a, n)): mul(div(n, a), a) == n = zero_tail(mul(div(n, a), a), n, mod(n, a), div_mul_add_mod(n, a), h);
+theorem div_mul_of_dvd(n, a: Nat, h: a ∣ n): mul(div(n, a), a) == n = zero_tail(mul(div(n, a), a), n, mod(n, a), div_mul_add_mod(n, a), h);
 
 theorem below_one(n: Nat, h: n < 1): n == 0 = by omega;
 
@@ -918,9 +927,9 @@ theorem mul_mod_self(k, d: Nat, p: 0 < d): mod(mul(k, d), d) == 0 = div_mod_uniq
 
 theorem mod_self(d: Nat, p: 0 < d): mod(d, d) == 0 = div_mod_unique(d, d, 1, 0, trans(mul(1, d) + 0, mul(1, d), d, plus_zero_right(mul(1, d)), mul_left_one(d)), p).right;
 
-theorem dvd_refl(a: Nat, p: 0 < a): Divides(a, a) = mod_self(a, p);
+theorem dvd_refl(a: Nat, p: 0 < a): a ∣ a = mod_self(a, p);
 
-theorem dvd_mul_left(a, k: Nat, p: 0 < a): Divides(a, mul(k, a)) = mul_mod_self(k, a, p);
+theorem dvd_mul_left(a, k: Nat, p: 0 < a): a ∣ mul(k, a) = mul_mod_self(k, a, p);
 
 theorem half_double(n: Nat): half(n + n) == n = div_mod_unique(n + n, 2, n, 0, trans(mul(n, 2) + 0, mul(n, 2), n + n, plus_zero_right(mul(n, 2)), mul_two(n)), self_succ(1)).left;
 
@@ -1201,20 +1210,20 @@ theorem modeq_pow(m, k, a, b: Nat, p: 0 < m, h: ModEq(m, a, b)): ModEq(m, pow(a,
 
 theorem pow_mod(a, d, k: Nat, p: 0 < d): mod(pow(mod(a, d), k), d) == mod(pow(a, k), d) = modeq_pow(d, k, mod(a, d), a, p, mod_mod(a, d, p));
 
-theorem dvd_add(a, n, m: Nat, p: 0 < a, h: Divides(a, n), g: Divides(a, m)): Divides(a, n + m) = nchain(add_mod(n, m, a, p), nunder(|x: Nat| mod(x, a), sum_eq(h, g)));
+theorem dvd_add(a, n, m: Nat, p: 0 < a, h: a ∣ n, g: a ∣ m): a ∣ n + m = nchain(add_mod(n, m, a, p), nunder(|x: Nat| mod(x, a), sum_eq(h, g)));
 
-theorem dvd_mul_right(a, n, k: Nat, p: 0 < a, h: Divides(a, n)): Divides(a, mul(n, k)) = nchain(nflip(mul_mod_left(n, k, a, p)), nunder(|x: Nat| mod(mul(x, k), a), h));
+theorem dvd_mul_right(a, n, k: Nat, p: 0 < a, h: a ∣ n): a ∣ mul(n, k) = nchain(nflip(mul_mod_left(n, k, a, p)), nunder(|x: Nat| mod(mul(x, k), a), h));
 
-theorem dvd_trans(a, b, c: Nat, p: 0 < a, h: Divides(a, b), g: Divides(b, c)): Divides(a, c) = nchain(nunder(|x: Nat| mod(x, a), nchain(nflip(div_mul_of_dvd(c, b, g)), mul_comm(div(c, b), b))), dvd_mul_right(a, b, div(c, b), p, h));
+theorem dvd_trans(a, b, c: Nat, p: 0 < a, h: a ∣ b, g: b ∣ c): a ∣ c = nchain(nunder(|x: Nat| mod(x, a), nchain(nflip(div_mul_of_dvd(c, b, g)), mul_comm(div(c, b), b))), dvd_mul_right(a, b, div(c, b), p, h));
 
-theorem pow_dvd_pow_add(b, n, k: Nat, p: 0 < b): Divides(pow(b, n), pow(b, k + n)) = nchain(nunder(|x: Nat| mod(x, pow(b, n)), pow_add(b, k, n)), mul_mod_self(pow(b, k), pow(b, n), pow_pos(b, n, p)));
+theorem pow_dvd_pow_add(b, n, k: Nat, p: 0 < b): pow(b, n) ∣ pow(b, k + n) = nchain(nunder(|x: Nat| mod(x, pow(b, n)), pow_add(b, k, n)), mul_mod_self(pow(b, k), pow(b, n), pow_pos(b, n, p)));
 
-theorem pow_dvd_pow_of_le(b, n, m: Nat, p: 0 < b, h: n <= m): Divides(pow(b, n), pow(b, m)) {
+theorem pow_dvd_pow_of_le(b, n, m: Nat, p: 0 < b, h: n <= m): pow(b, n) ∣ pow(b, m) {
     rw(-sub_add_cancel(n, m, h));
     pow_dvd_pow_add(b, n, sub(m, n), p)
 }
 
-theorem mod_mod_of_dvd(x, k, m: Nat, p: 0 < m, h: Divides(m, k)): mod(mod(x, k), m) == mod(x, m) = nchain(nflip(add_mul_mod(mod(x, k), m, mul(div(x, k), div(k, m)), p)), nunder(|v: Nat| mod(v, m), nchain(nunder(add(mod(x, k)), nchain(mul_assoc(div(x, k), div(k, m), m), nunder(mul(div(x, k)), div_mul_of_dvd(k, m, h)))), nchain(add_comm(mod(x, k), mul(div(x, k), k)), div_mul_add_mod(x, k)))));
+theorem mod_mod_of_dvd(x, k, m: Nat, p: 0 < m, h: m ∣ k): mod(mod(x, k), m) == mod(x, m) = nchain(nflip(add_mul_mod(mod(x, k), m, mul(div(x, k), div(k, m)), p)), nunder(|v: Nat| mod(v, m), nchain(nunder(add(mod(x, k)), nchain(mul_assoc(div(x, k), div(k, m), m), nunder(mul(div(x, k)), div_mul_of_dvd(k, m, h)))), nchain(add_comm(mod(x, k), mul(div(x, k), k)), div_mul_add_mod(x, k)))));
 
 theorem mod_pow_mod(x, b, n, k: Nat, p: 0 < b): mod(mod(x, pow(b, k + n)), pow(b, n)) == mod(x, pow(b, n)) = mod_mod_of_dvd(x, pow(b, k + n), pow(b, n), pow_pos(b, n, p), pow_dvd_pow_add(b, n, k, p));
 
@@ -1491,20 +1500,20 @@ struct AddWitness(n, m: Nat) {
 
 theorem le_iff_exists_add(n, m: Nat): Iff::<n <= m, AddWitness(n, m)> = ⟨λ(p: n <= m) => AddWitness::mk(sub(m, n), le_add(n, m, p)), λ(w: AddWitness(n, m)) => le_cast(n, n, n + w.offset, m, Refl(), w.eq, le_add_l(n, w.offset))⟩;
 
-theorem padding_of_dvd(n, a: Nat, p: 0 < a, h: Divides(a, n)): padding(n, a) == 0 = nchain(nunder(|x: Nat| mod(sub(a, x), a), h), mod_self(a, p));
+theorem padding_of_dvd(n, a: Nat, p: 0 < a, h: a ∣ n): padding(n, a) == 0 = nchain(nunder(|x: Nat| mod(sub(a, x), a), h), mod_self(a, p));
 
-theorem round_up_of_dvd(n, a: Nat, p: 0 < a, h: Divides(a, n)): round_up(n, a) == n = nchain(nunder(add(n), padding_of_dvd(n, a, p, h)), plus_zero_right(n));
+theorem round_up_of_dvd(n, a: Nat, p: 0 < a, h: a ∣ n): round_up(n, a) == n = nchain(nunder(add(n), padding_of_dvd(n, a, p, h)), plus_zero_right(n));
 
-theorem round_up_dvd(n, a: Nat, p: 0 < a): Divides(a, round_up(n, a)) = nchain(add_mod_mod(n, sub(a, mod(n, a)), a, p), nchain(nflip(mod_add_mod(n, sub(a, mod(n, a)), a, p)), nchain(nunder(|v: Nat| mod(v, a), le_add(mod(n, a), a, le_of_lt(mod(n, a), a, mod_lt(n, a, p)))), mod_self(a, p))));
+theorem round_up_dvd(n, a: Nat, p: 0 < a): a ∣ round_up(n, a) = nchain(add_mod_mod(n, sub(a, mod(n, a)), a, p), nchain(nflip(mod_add_mod(n, sub(a, mod(n, a)), a, p)), nchain(nunder(|v: Nat| mod(v, a), le_add(mod(n, a), a, le_of_lt(mod(n, a), a, mod_lt(n, a, p)))), mod_self(a, p))));
 
 theorem round_up_round_up(n, a: Nat, p: 0 < a): round_up(round_up(n, a), a) == round_up(n, a) = round_up_of_dvd(round_up(n, a), a, p, round_up_dvd(n, a, p));
 
 // Consecutive multiples enclose no other multiple.
 theorem multiples_near(a, q, r: Nat, near: mul(q, a) < mul(r, a) + a): mul(q, a) <= mul(r, a) = mul_le_mono_r(a, q, r, nat_lower_le(q, r, lt_of_mul_lt_mul_r(q, Succ(r), a, lt_cast(mul(q, a), mul(q, a), mul(r, a) + a, mul(Succ(r), a), Refl(), add_comm(mul(r, a), a), near))));
 
-theorem le_of_dvd_of_lt_add(n, m, a: Nat, p: 0 < a, hn: Divides(a, n), hm: Divides(a, m), near: n < m + a): n <= m = le_cast(mul(div(n, a), a), n, mul(div(m, a), a), m, div_mul_of_dvd(n, a, hn), div_mul_of_dvd(m, a, hm), multiples_near(a, div(n, a), div(m, a), lt_cast(n, mul(div(n, a), a), m + a, mul(div(m, a), a) + a, nflip(div_mul_of_dvd(n, a, hn)), nunder(|x: Nat| x + a, nflip(div_mul_of_dvd(m, a, hm))), near)));
+theorem le_of_dvd_of_lt_add(n, m, a: Nat, p: 0 < a, hn: a ∣ n, hm: a ∣ m, near: n < m + a): n <= m = le_cast(mul(div(n, a), a), n, mul(div(m, a), a), m, div_mul_of_dvd(n, a, hn), div_mul_of_dvd(m, a, hm), multiples_near(a, div(n, a), div(m, a), lt_cast(n, mul(div(n, a), a), m + a, mul(div(m, a), a) + a, nflip(div_mul_of_dvd(n, a, hn)), nunder(|x: Nat| x + a, nflip(div_mul_of_dvd(m, a, hm))), near)));
 
-theorem round_up_least(n, a, m: Nat, p: 0 < a, hm: Divides(a, m), h: n <= m): round_up(n, a) <= m = le_of_dvd_of_lt_add(round_up(n, a), m, a, p, round_up_dvd(n, a, p), hm, lt_of_lt_of_le(round_up(n, a), n + a, m + a, round_up_lt(n, a, p), add_le_mono_r(a, n, m, h)));
+theorem round_up_least(n, a, m: Nat, p: 0 < a, hm: a ∣ m, h: n <= m): round_up(n, a) <= m = le_of_dvd_of_lt_add(round_up(n, a), m, a, p, round_up_dvd(n, a, p), hm, lt_of_lt_of_le(round_up(n, a), n + a, m + a, round_up_lt(n, a, p), add_le_mono_r(a, n, m, h)));
 
 theorem round_up_mono(n, a, m: Nat, p: 0 < a, h: n <= m): round_up(n, a) <= round_up(m, a) = round_up_least(n, a, round_up(m, a), p, round_up_dvd(m, a, p), le_trans(n, m, round_up(m, a), h, le_round_up(m, a)));
 

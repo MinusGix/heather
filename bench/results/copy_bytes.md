@@ -1,18 +1,18 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One byte goes over in each round, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same. **This was written for older machine code.**
+Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
 | 16,384 | 0.67 (0.67) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
-| 524,288 | 0.68 (0.76) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) |
-| 16,777,216 | 0.78 (1.46) | 0.25 (0.28) | 0.25 (0.26) | 0.25 (0.25) |
+| 524,288 | 0.68 (0.69) | 0.07 (0.07) | 0.06 (0.07) | 0.07 (0.07) |
+| 16,777,216 | 0.85 (1.68) | 0.25 (0.25) | 0.25 (0.25) | 0.25 (0.25) |
 | instructions | 5.19 | 0.10 | 0.10 | 0.09 |
 | bytes of code | 228 | 17 | 17 | 12 |
 
@@ -123,7 +123,7 @@ L5:
        ·  jmp L7
 L6:
           mov eax,0x0
-          cmp rsi,0x0
+          cmp rcx,0x0
           sete al
           mov r15,QWORD PTR [rsp+0x8]
 L7:
@@ -143,4 +143,4 @@ L8:
           xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `9c8b6ae2aae76877` for this machine code.
+`instructions` in bench/programs.toml is 5.19 for this machine code.

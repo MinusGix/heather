@@ -195,8 +195,8 @@ fn dataBinders(ps: STerm) → STerm {
 
 fn dataMembers(ps: STerm) → STerm {
     match ps {
-        SGeneric(_, _) with (p) => p,
-        SPi(_, _, _) with (_, p) => p,
+        SGeneric(_, ps) => dataMembers(ps),
+        SPi(_, _, ps) => dataMembers(ps),
         _ => ps,
     }
 }
@@ -320,6 +320,14 @@ theorem fmtPrecedence(): parseExpr(lex(fmtExpr(SBinary(42, SBinary(43, SNum(1), 
 fn fmtGenericTree() → SDecl { SFn([102], SGeneric([65], SField([120], SName([65]), SEnd)), SName([65]), SCall(STypeArg(SName([78, 58, 58, 103]), SName([65])), SName([120]))) }
 
 theorem fmtGenericRoundtrip(): parse(fmtDecl(fmtGenericTree())) == Some(fmtGenericTree()) { Refl() }
+
+// struct P<A, B>(n: N) { x: A }
+fn fmtParametersTree() → SDecl { SStruct([80], SGeneric([65], SGeneric([66], SPi([110], SName([78]), SField([120], SName([65]), SEnd))))) }
+
+// The parameters stand in the head only, and not among the fields again.
+theorem fmtParametersOnce(): dataMembers(SGeneric([65], SGeneric([66], SPi([110], SName([78]), SField([120], SName([65]), SEnd))))) == SField([120], SName([65]), SEnd) { Refl() }
+
+theorem fmtParametersRoundtrip(): parse(fmtDecl(fmtParametersTree())) == Some(fmtParametersTree()) { Refl() }
 
 fn fmtLetsTree() → STerm { SLet([120], SEnd, SNum(1), SLet([121], SName([84]), SName([120]), SName([121]))) }
 

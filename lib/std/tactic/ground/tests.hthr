@@ -223,3 +223,10 @@ theorem is_one(m, n: ℕ, h: same(m + n, 1) = true): n <= 1 { by ground() }
 fn count(a, b, c, d: Bool) → Nat { (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 3 } else { 0 }) + (if d { 4 } else { 0 }) }
 
 theorem no_need_to_count(a, b, c, d, e: Bool, h: count(a, b, c, d) < 5, k: 5 <= count(a, b, c, d)): e == true { by ground(h, k, count) }
+
+// A fact may have a condition that is an `∧` or an `∨` of things that are known.
+theorem known_both({ x, y, z, p, q: ℕ }, e: y = z, h: x = x ∧ y = z → p = q): p = q { by ground(h, e) }
+
+theorem known_one({ x, y, p, q: ℕ }, h: x = 3 ∨ (x = x ∧ y = y) → p = q): p = q { by ground(h) }
+
+theorem known_other({ a, b: Bool }, { x, y: ℕ }, h: (a = true ↔ x = y ∨ (x = x ∧ b = true)), known: b = true): a = true { by ground(h, known) }
