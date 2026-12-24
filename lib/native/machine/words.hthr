@@ -182,14 +182,16 @@ namespace Native {
     fn word_step_runs({ own: Rights }, f: Frame(own), K: Calls, i: WordStep(), s: Mach) → (Mach → Sort) → Sort {
         match i {
             simple(i) => λ Q => Pair<WordFine(f, i, s), Q(word_after(i, s))>,
-            call(c) => word_call_runs(K, c, s)
+            call(c) => word_call_runs(K, c, s),
+            address(d, k) => λ Q => Q(Mach::set(s, d, constant_at(K.home, k)))
         }
     }
 
     theorem word_step_weaken({ own: Rights }, f: Frame(own), K: Calls, i: WordStep(), s: Mach, P, Q: Mach → Sort, h: (t: Mach) → P(t) → Q(t)): word_step_runs(f, K, i, s)(P) → word_step_runs(f, K, i, s)(Q) {
         match i {
             simple(i) => λ r => (r.fst, h(_, r.snd)),
-            call(c) => λ r => ⟨r.witness, (r.proof.fst, K.weaken(c.c, r.witness, s.mem, _, _, λ ys m g u back => h(u, g(u, back)), r.proof.snd))⟩
+            call(c) => λ r => ⟨r.witness, (r.proof.fst, K.weaken(c.c, r.witness, s.mem, _, _, λ ys m g u back => h(u, g(u, back)), r.proof.snd))⟩,
+            address(d, k) => h(_)
         }
     }
 
