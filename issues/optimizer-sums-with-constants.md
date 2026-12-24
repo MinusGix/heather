@@ -28,7 +28,7 @@ fn four(x: u64) → u64 { x + 1 + 2 + 3 + 4 }
 | `392 + 18 * (1 + (p >> 6)) + (x + 1)` after `p < 32` | over 184 | 0.6 |
 | `5 + (4 + (3 + (2 + (1 + (p >> 6)))))` after `p < 100000` | over 187 | 0.7 |
 | `take` of the heap, the whole compiler | over 180 | 71 |
-| `give` | over 180 | 55 |
+| `give` | over 180 | 44 |
 | `Pages::new` | over 180 | 35 |
 
 `optimizer_grows_in_line.rs` in `crates/k1-bench/tests` counts the steps for 20 kinds of rows, one of them with numbers that are known late.
