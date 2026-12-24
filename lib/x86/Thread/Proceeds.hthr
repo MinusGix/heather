@@ -105,6 +105,7 @@ namespace Numbers {
             read(x, _) => of(x),
             close(x) => of(x),
             open(_) => About::disk,
+            time(_) => About::clock,
             exit(_) => About::process,
             other(_, _, _) => About::process
         }
