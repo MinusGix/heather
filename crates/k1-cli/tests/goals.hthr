@@ -405,6 +405,35 @@ theorem count_steps(x: Nat, xs: List<Nat>, P: Nat → Sort, h: P(counted(xs, 1))
     h
 }
 
+// The value can be a function of the next argument, which steps too.
+fn minus(n: Nat) → Nat → Nat {
+    match n {
+        Zero => λ _ => 0,
+        Succ(n) => λ k => match k {
+            Zero => Succ(n),
+            Succ(k) => minus(n, k),
+        },
+    }
+}
+
+theorem minus_steps(n, k: Nat, ih: ∀ k: Nat, minus(n, k) = n - k): minus(Succ(n), Succ(k)) = n - k {
+    rw(minus, ih(k));
+    Refl()
+}
+
+// The rule is about what is shown, after the steps that are plain to see.
+theorem inside_a_match(n: Nat, few: n < 3): {
+    let a: Pair<Option<Nat>, Nat> := (Some(n), 3);
+    let b := match a.fst {
+        Some(n) => if n < a.snd { n } else { 3 },
+        None => 0,
+    };
+    b = n
+} {
+    rw(Condition::taken(few));
+    Refl()
+}
+
 // One with `decreases` changes by its own equation.
 fn down(n: Nat) → Nat decreases n { if h: n = 0 { 0 } else { Succ(down(n - 1)) } }
 

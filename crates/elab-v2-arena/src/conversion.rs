@@ -81,8 +81,17 @@ impl Arena {
             let Pair(_, a, b) = self.get(p) else { return Ok(None) };
             return Ok(Some(if matches!(self.get(x), Fst(_)) { a } else { b }))
         }
-        if !matches!(self.get(x), App(..)) { return Ok(None) }
+        if !matches!(self.get(x), App(..) | ElimNat(..)) { return Ok(None) }
         let (head, mut args) = self.head_args(x);
+        // Not for a number like 1000, which would take that many steps.
+        if let ElimNat(m, base, step, n) = head {
+            let arm = match self.get(n) {
+                Zero | Lit(0) => base,
+                Succ(n) => { let before = self.put(ElimNat(m, base, step, n))?; self.apply(step, &[n, before])? }
+                _ => return Ok(None),
+            };
+            return self.apply(arm, &args).map(Some)
+        }
         if let Lam(..) = head { return self.beta(x).map(Some) }
         let built = |a: &Self, x: E| matches!(a.head_args(x).0, Global(id, _) if module.built_by(id).is_some());
         let major = match head {

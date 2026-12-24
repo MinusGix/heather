@@ -226,7 +226,7 @@ impl Elab<'_, '_> {
     fn restated_now(&mut self, first: &Node<Arg>, start: Local, given: Option<Local>, d: usize) -> Result<(Local, Local, Local)> {
         self.resolve_known()?;
         let start = self.a.zonk(start)?;
-        let start = self.a.beta(start)?;
+        let mut start = self.a.beta(start)?;
         let mut goal = start;
         let (i, reverse) = match self.ast[first.kind.value].kind {
             X::Unary(s::Unary::Neg, i) => (i, true),
@@ -254,36 +254,40 @@ impl Elab<'_, '_> {
             },
             _ => Source::Written(i),
         };
-        let mut rule = self.rule_of(i, goal, reverse, d)?;
+        let mut found = self.rule_in(i, goal, reverse, d)?;
+        // A goal is shown after the steps that are plain to see.
+        if found.is_none() {
+            let shown = self.a.plain(self.module, goal, d)?;
+            if shown != goal { (start, goal) = (shown, shown); found = self.rule_in(i, goal, reverse, d)?; }
+        }
         // The name of a statement hides what it says: first as it is written,
         // then without the name.
         for _ in 0..8 {
-            if self.a.has_part(rule.from, goal)? { break }
+            if found.is_some() { break }
             let inside = self.a.unfold(self.module, goal)?;
-            if inside == goal { goal = start; break }
+            if inside == goal { break }
             goal = inside;
-            rule = self.rule_of(i, goal, reverse, d)?;
+            found = self.rule_in(i, goal, reverse, d)?;
         }
-        if !self.a.has_part(rule.from, goal)? && let Some((inside, found)) = self.inside_a_side(i, goal, reverse, d)? {
-            (goal, rule) = (inside, found);
+        if found.is_none() {
+            goal = start;
+            if let Some((inside, rule)) = self.inside_a_side(i, goal, reverse, d)? { (goal, found) = (inside, Some(rule)); }
         }
         // An operation of a class may be the function that the rule is about.
-        if !self.a.has_part(rule.from, goal)? {
+        if found.is_none() {
             let inside = self.opened(start, d)?;
-            if inside != start {
-                let found = self.rule_of(i, inside, reverse, d)?;
-                if self.a.has_part(found.from, inside)? { (goal, rule) = (inside, found); }
-            }
+            if inside != start { (goal, found) = (inside, self.rule_in(i, inside, reverse, d)?); }
         }
-        if !self.a.has_part(rule.from, goal)? {
-            let under = self.a.unsolved(rule.from)? != 0 && self.under_a_binder(rule.from, goal)?;
+        let Some(mut rule) = found else {
+            let rule = self.rule_of(i, start, reverse, d)?;
+            let under = self.a.unsolved(rule.from)? != 0 && self.under_a_binder(rule.from, start)?;
             let from = self.with_blanks(rule.from)?;
             let goal = self.format_local(start, self.ctx.len());
             let place = if given.is_some() { "this hypothesis" } else { "the goal" };
             let mut text = format!("rw found no `{from}` in {place}\n  {goal}");
             if under { text += "\nOne is there about the variable of a binder, as in `∑ i < n, f(i)`, and `rw` can't change that. Use the theorem about what binds it, as in `apply K.sum_congr;`"; }
             return Err(err(text).at(first.span))
-        }
+        };
         let mut old = None;
         if let Some(ty) = rule.equation && let Some(part) = self.about_old(ty, rule.from, goal)? {
             // A proof in it is about the old value. Along `≈` a new one can do.
@@ -499,8 +503,7 @@ impl Elab<'_, '_> {
                 let next = self.a.put(next)?;
                 if next == goal || fuel == 0 { break }
                 (goal, fuel) = (next, fuel - 1);
-                let rule = self.rule_of(i, goal, reverse, d)?;
-                if self.a.has_part(rule.from, goal)? { return Ok(Some((goal, rule))) }
+                if let Some(rule) = self.rule_in(i, goal, reverse, d)? { return Ok(Some((goal, rule))) }
             }
         }
         Ok(None)
@@ -540,6 +543,19 @@ impl Elab<'_, '_> {
             } else { out.push(c); }
         }
         Ok(out)
+    }
+
+    /// The rule, if it fits a place in the goal. If not, nothing is left of the
+    /// attempt, such as an argument that no place says.
+    fn rule_in(&mut self, i: Source, goal: Local, reverse: bool, d: usize) -> Result<Option<Rule>> {
+        let mut found = None;
+        let fits = self.undoing(|fits| !matches!(fits, Ok(true)), |el| {
+            let rule = el.rule_of(i, goal, reverse, d)?;
+            let fits = el.a.has_part(rule.from, goal)?;
+            found = Some(rule);
+            Ok(fits)
+        })??;
+        Ok(found.filter(|_| fits))
     }
 
     /// The rule, for the first place in the goal that it fits.
