@@ -1,0 +1,31 @@
+// A rule for `for i in n` where `n` is a word, as `Loop::count_rule` is for a number.
+import std::num::nat;
+import std::num::operators;
+import std::core::pair;
+import std::core::loop;
+import std::core::range;
+import self::core;
+import self::facts;
+import self::loop;
+
+// What holds before round `i` of `for i in n` holds for `n` at the end, where `n` is a word. Give `f::loop` and `Refl()`.
+theorem Loop::word_rule<S>({ w: ℕ }, { n: BitVec(w) }, { body: (i: BitVec(w)) → S → i < n → S }, l: Loop<Pair<BitVec(w), S>, S>, same: l = Loop::count_by(BitVec::op_count(n := w), n, body),
+    Holds: ℕ → S → Sort, keeps: ∀ i: BitVec(w), ∀ s: S, ∀ h: i < n, Holds(i.toNat(), s) → Holds(Succ(i.toNat()), body(i, s, h)), s: S, start: Holds(0, s)):
+    Holds(n.toNat(), Loop::run(l, (BitVec::ofNat(0), s)))
+{
+    apply Loop::repeat_rule(l, same, λ s => s.fst.toNat() <= n.toNat() ∧ Holds(s.fst.toNat(), s.snd), Holds(n.toNat()));
+    ?keeps := λ s more before => {
+        rw(BitVec::steps(w, s.fst, n, more), next_number(s.fst.toNat()));
+        ⟨more, keeps(s.fst, s.snd, more, before.right)⟩
+    };
+    ?done := λ s stop before => {
+        have past: ¬(s.fst.toNat() < n.toNat()) := stop;
+        have end: s.fst.toNat() = n.toNat() := by omega;
+        rw(end) in before;
+        before.right
+    };
+    ?start := {
+        rw(BitVec::starts(w));
+        ⟨by omega, start⟩
+    };
+}
