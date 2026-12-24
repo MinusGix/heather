@@ -1853,6 +1853,7 @@ impl<'a> Elab<'a, '_> {
         if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
         let (x, u) = self.with_rest(i, t, found, d)?;
+        if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
@@ -1888,6 +1889,7 @@ impl<'a> Elab<'a, '_> {
             }
             self.refuse_claim(i, goal)?;
             if let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
+            if let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
         }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)

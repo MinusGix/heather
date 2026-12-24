@@ -49,6 +49,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   first ends. Both work for `=`, `≈` and `↔`, `h.symm` for `≠`, and otherwise for the relations that a `calc` can
   turn or join: from `h: a < b` and `g: b <= c`, `h.trans(g)` proves `a < c`. For more than two steps write a `calc`.
   Like other theorems that take nothing more, `h.symm` has no `()`.
+- Where `b = a` is expected, `h: a = b` is enough, if both sides are known at that point. Only a whole equation
+  is turned, and not one inside of what is expected. `rw(h)` keeps its direction, and `rw(-h)` goes backwards.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use

@@ -131,6 +131,32 @@ impl Elab<'_, '_> {
         Ok(Some((all.proof, all.claim)))
     }
 
+    /// `x: a = b` as a proof of `b = a`, where the whole equation `b = a` is
+    /// expected. If one of its sides is open, the equation isn't turned: the
+    /// straight way could have filled that side with something else.
+    #[cold]
+    pub(in super::super) fn turned_to(&mut self, (x, from): (E, E), to: E, d: usize) -> Result<Option<E>> {
+        let to = self.a.zonk(to)?;
+        if !matches!(self.a.get(to), Id(..)) || self.a.unsolved(to)? != 0 { return Ok(None) }
+        let from = self.a.whnf(self.module, from, d)?;
+        let from = self.a.zonk(from)?;
+        if !matches!(self.a.get(from), Id(..)) { return Ok(None) }
+        let found = self.tried(|el| {
+            let step = el.a_step((x, from), d)?.ok_or("an equation")?;
+            let step = el.turned(&mut Laws::default(), &step, d)?.ok_or("an equation")?;
+            el.equate(step.claim, to)?;
+            Ok(step.proof)
+        })?;
+        Ok(found.ok())
+    }
+
+    /// Whether an equation is the other one turned round, as far as their text
+    /// tells. Comparing the two as they are can take long before it fails.
+    pub(in super::super) fn crossed(&mut self, from: E, to: E) -> Result<bool> {
+        let (Id(_, a, b), Id(_, x, y)) = (self.a.get(from), self.a.get(to)) else { return Ok(false) };
+        Ok(self.a.alike(a, y)? && self.a.alike(b, x)? && !self.a.equal_within(self.module, from, to))
+    }
+
     /// A proof as a step, unless what it proves is an implication.
     fn a_step(&mut self, (proof, ty): (E, E), d: usize) -> Result<Option<Step>> {
         let ty = self.a.zonk(ty)?;
