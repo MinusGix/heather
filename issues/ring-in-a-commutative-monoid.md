@@ -1,6 +1,6 @@
 ---
 title: "`ring` for a commutative `+` without `*`"
-status: open
+status: closed
 labels: [tactics,ring]
 area: tactics
 created: 2026-12-24
@@ -20,6 +20,13 @@ structure whose meaning is a multiset: see `Heap::items_merge` in `lib/std/finit
 
 The same normal form would serve `AddCommMonoid`, and unions of finite sets, where also `s | s = s`.
 
-## Done when
+## What was done
 
-`by ring` proves the theorem above for every `AddCommMonoid`, and `items_merge` uses it.
+`by abel` proves it, for every type with an `AddCommMonoid` instance, for `=` and for `≈` (2026-12-24, `crates/elab-v2-arena/src/tactics/sums.rs`). It has a name of its own, and `by ring` on such a type
+says to use it. `items_merge` uses it.
+
+Not done: unions, where also `s ∪ s = s`, and types with a `-` but no `*`, for which there is no class yet.
+
+## Log
+
+- 2026-12-24: The tactic that did this for the old classes, `abel` over `Algebra::AddCommMonoid`, was deleted on 2026-12-24 with those classes. The code is `git show 6657f5f9c:crates/elab-v2-arena/src/tactics/algebra.rs`, and the normal form it used is still in `crates/k1-tactics/src/abel.rs`.

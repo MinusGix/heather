@@ -53,7 +53,8 @@ namespace Native {
             struct Place_at(g: Values(), n: Nat, p: Place()) {
                 value: Value,
                 there: g(n) == Some(value),
-                is_: place_in(value) == p
+                is_: place_in(value) == p,
+                ref_: Exists<Bool>(|r| value.ty == ref_ty(r))
             }
 
             fn Places_at(g: Values(), ns: List<Nat>) → List<Place()> → Sort {
@@ -120,7 +121,7 @@ namespace Native {
             }
 
             // # More values
-            theorem more_place({ g, h: Values() }, m: More(g, h), n: Nat, p: Place(), a: Place_at(g, n, p)): Place_at(h, n, p) { Place_at::mk(a.value, m(n, a.value, a.there), a.is_) }
+            theorem more_place({ g, h: Values() }, m: More(g, h), n: Nat, p: Place(), a: Place_at(g, n, p)): Place_at(h, n, p) { Place_at::mk(a.value, m(n, a.value, a.there), a.is_, a.ref_) }
 
             theorem more_places({ g, h: Values() }, m: More(g, h), ns: List<Nat>): (ps: List<Place()>) → Places_at(g, ns)(ps) → Places_at(h, ns)(ps) {
                 match ns {

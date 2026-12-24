@@ -31,13 +31,12 @@ fn check() {
     let entry = root.join("std/algebra.hthr");
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
-    assert!(sources.iter().any(|f| f.name == "std::algebra::classes"));
+    assert!(sources.iter().any(|f| f.name == "std::algebra::ordered_ring"));
     let mut module = Module::with_interning(true);
     let mut env = Env::default();
     let mut scopes = scopes::Scopes::default();
     for f in &sources { replay(&mut module, &mut env, &mut scopes, &f.name, &f.text, &f.imports) }
-    // The examples use the classes over kernel equality.
-    let imports = ["std::algebra::classes", "std::num::rat::field"].map(str::to_owned);
+    let imports = ["std::algebra::ordered_ring", "std::num::int::ring", "std::num::rat::field"].map(str::to_owned);
     let start = Instant::now();
     replay(
         &mut module,
@@ -45,25 +44,18 @@ fn check() {
         &mut scopes,
         "algebra examples",
         r#"
-        theorem ld_monoid<A>(d: AddCommMonoid<A>, x, y: A): x + (y + 0) == y + x { by abel }
-        theorem ld_group<A>(d: AddCommGroup<A>, x, y: A): x + (y - x) == y = abel();
-        theorem ld_semi<A>(d: CommSemiring<A>, x, y: A): (x + 1) * y == y + y * x = ring();
-        theorem ld_ring<R>(inst: Algebra::CommRing<R>, x, y, z: R):
-            (x + y) * (x - y) == x * x - y * y { by ring }
-        theorem ld_order<R>(d: OrderedCommRing<R>, x, y, z: R, h: x <= y, k: y < z):
-            x < z { by linarith }
+        theorem ld_ring<R: CommRing>(x, y, z: R): (x + y) * (x - y) + z ≈ z + x * x - y * y { by ring }
+        theorem ld_order<R: OrderedRing>(x, y, z: R, h: x <= y, k: y < z): x < z { by linarith }
         theorem ld_nat(x, y: Nat): x + y == y + x { by abel }
-        theorem ld_int(x, y: Int): (x + y) - y == x { by abel }
+        theorem ld_int(x, y: Int): (x + y) - y == x { by ring }
         theorem ld_int_mul(x, y: Int): x * y == y * x { by ring }
         theorem ld_rat(x, y: Rat): rSame(radd(x, y), radd(y, x)) { by abel }
         theorem ld_rat_mul(x, y: Rat): rSame(rmul(x, y), rmul(y, x)) { by ring }
-        theorem ld_mod(x, y: Bool): (x + y) * (x - y) == x * x - y * y = ring();
         theorem ld_nat_order(x, y, z: Nat, h: x <= y, k: y < z): x < z { by linarith }
         theorem ld_int_order(x, y, z: Int, h: x <= y, k: y < z): x < z = linarith();
         theorem ld_rat_order(x, y, z: Rat, h: rLe(x, y), k: rLt(y, z)): rLt(x, z) { by linarith }
         theorem ld_rat_bound(x, y, z: Rat, p: rLe(x, y)): rLe(rsub(z, y), rsub(z, x)) { by linarith }
         theorem ld_int_bound(x, y, z: Int, p: x <= y): z - y <= z - x { by linarith }
-        theorem ld_cancel(x, y: Bool): x + y - x == y { by abel }
     "#,
         &imports,
     );
@@ -72,8 +64,7 @@ fn check() {
         start.elapsed()
     );
     for bad in [
-        "theorem ld_false(x, y: Bool): x * y == x + y { by ring }",
-        "theorem ld_false(x, y: Int): x + y == x { by abel }",
+        "theorem ld_false(x, y: Int): x * y == x + y { by ring }",
         "theorem ld_false(x, y: Rat): rSame(radd(x, y), x) { by abel }",
         "theorem ld_false(x, y: Int, h: x <= y): y < x { by linarith }",
     ] {

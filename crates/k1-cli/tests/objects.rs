@@ -928,8 +928,8 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     at.write("caller.c", CHOSEN_CALLER);
     let exports = ["pick", "first_of", "down", "or_small", "at", "odd"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "chosen.hthr", "--obj", "chosen.o", "--header", "chosen.h"], &exports[..]].concat());
-    // The table is there once. The zero after it tells it from `lea rax, [rip - 250]`, which has the same three bytes.
-    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(4).filter(|w| *w == [5, 6, 255, 0]).count();
+    // The table is there once, for all three functions. Zeros follow it, and not where an instruction has the same three bytes.
+    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(5).filter(|w| *w == [5, 6, 255, 0, 0]).count();
     assert_eq!(count, 1);
     // `odd` tests its precondition first, and its own code has another name.
     let names = at.symbols("chosen.o");

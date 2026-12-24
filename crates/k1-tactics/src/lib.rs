@@ -21,7 +21,7 @@ use k1::hash::HashMap;
 use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
 
 mod abel;
-pub use abel::{AlgebraLemmas, GroupLemmas, ProductLemmas};
+pub use abel::{AlgebraLemmas, GroupLemmas, ProductLemmas, RelationLemmas};
 mod calc;
 mod decide;
 mod grind;

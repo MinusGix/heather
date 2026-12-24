@@ -42,6 +42,11 @@ copy(&mut file, &mut out)
 
 It means nothing else than that the line stands before each `return`, each `?` that leaves, and the end. So a theorem about the function sees it, in the order in which it happens.
 
+**Agreed** (Minus, 2026-12-24): "Yeah we should be forced to close. This may need extension, unsure... In some sense this is like abstract tokens that have to be returned to the type but that'd be an overly intricate methodology lol."
+
+No token is needed for it: **the opened file is the token.** `disk.close(file)` takes it, so afterwards nobody has it, and the check only asks at each way out whether somebody still does. Nothing is written in the program for that, and nobody sees a second value. The extension comes with files inside other things: a list of opened files has to be
+closed as a whole, and a struct that holds one has to be given back too. That is one rule, "what holds something that must be given back must be given back", and it comes from the types.
+
 ## Why not as in Rust, where it closes by itself?
 
 - `Drop` is a call that isn't in the source. A theorem speaks of what a program does to `disk`, and closing changes `disk`, so it should be visible there.

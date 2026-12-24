@@ -75,3 +75,83 @@ fn a_measure_that_was_found_is_there_for_others() {
         assert!(ok, "{text}");
     }
 }
+
+#[test]
+fn neighbours_call_each_other() {
+    let (ok, text) = check("together", &[include_str!("together.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// What is made for a group isn't counted.
+#[test]
+fn a_group_counts_as_what_is_written() {
+    let group = "fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }";
+    let counts: Vec<usize> = check("together-count", &[LIBRARY.to_owned(), format!("{LIBRARY}{group}")]).into_iter().map(|(ok, text)| {
+        assert!(ok, "{text}");
+        text.split_once("checked ").unwrap().1.split_once(' ').unwrap().0.parse().unwrap()
+    }).collect();
+    assert_eq!(counts[1], counts[0] + 2);
+}
+
+const ROSES: &str = "mutual { inductive Rose { Node(label: ℕ, kids: Roses) } inductive Roses { RNil, RCons(head: Rose, tail: Roses) } } ";
+
+#[test]
+fn wrong_groups_are_refused() {
+    let roses = |text: &str| format!("{ROSES}{text}");
+    let [dotted, missing_arm, foreign_arm] = [
+        "fn Rose::total(r: Rose) → ℕ { match r { Node(l, k) => l + k.total() } } fn Roses::total(r: Roses) → ℕ { match r { RNil => 0, RCons(h, t) => h.total() } }",
+        "fn empty(r: Roses) → Bool { match r { RNil => true } }",
+        "fn empty(r: Roses) → Bool { match r { Node(a, b) => true, _ => false } }",
+    ].map(roses);
+    wrong_refusals("together-refused", LIBRARY, &[
+        ("fn f(n: ℕ) → ℕ { g(n) } fn g(n: ℕ) → ℕ { f(n) }",
+            ":2:4: error: nothing shows that the recursion of `f`, `g` ends, which are defined together. Write a number that gets smaller at each call \
+                after the type of each, as in `decreases n`. With `n` for `f`, `n` for `g` it fails `f` and `g` call each other, and the number stays the same all the way round\n"),
+        ("fn f(n: ℕ) → ℕ decreases n { g(n + 1) } fn g(n: ℕ) → ℕ decreases n { f(n) }",
+            "decreases proof failed for `g`: omega: counterexample to n + 1 < n"),
+        ("fn f(b: Bool) → ℕ { g(b) } fn g(b: Bool) → ℕ { f(b) }",
+            "`f` calls itself through the functions next to it, and no parameter of it is a number or has a size that could get smaller."),
+        ("fn f(n: ℕ) → ℕ { let h := g; 0 } fn g(n: ℕ) → ℕ { f(n) }",
+            "error: recursive reference to `g` must be directly called\n"),
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → Type { match n { Zero => ℕ, Succ(k) => { let x := f(k); ℕ } } }",
+            "error: `f` and `g` call each other, and what they give back is in different universes. That isn't supported yet\n"),
+        // The parameters are read twice, and told once.
+        ("fn f(n: Nope) → ℕ { g(n) } fn g(n: ℕ) → ℕ { f(n) }", ":2:9: error: unknown name `Nope`\n"),
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k, true) } } fn g(n, m: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "error: type mismatch\n"),
+        ("theorem f_eq: 1 = 1 { Refl() } fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "`f_eq`"),
+        // Only neighbours are defined together.
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } theorem between: 1 = 1 { Refl() } fn g(n: ℕ) → ℕ { f(n) }",
+            "error: unknown name `g`. It is declared further down, and only what is above can be used. Functions that call each other have to stand next to each other, and so do such theorems\n"),
+        (&dotted, "error: unknown field or method `total` on `Roses`. It is declared further down. If `Roses::total` stands next to this one and they call each other, write this call as `Roses::total(…)`\n"),
+        // A call is shown as it is written.
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => { have h: g(k) ≤ 3 := ?goal; 1 } } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "\ngoal: g(k) <= 3\n"),
+        (&missing_arm, "error: missing arm"),
+        (&foreign_arm, "error: `Node` isn't a constructor of `Roses`. It has `RNil`, `RCons`."),
+    ]);
+}
+
+/// The same from another module, which finds the names, the equations and what
+/// is private, also when the first one comes from the cache.
+#[test]
+fn others_use_functions_that_call_each_other() {
+    let sources = [
+        "import std::core; import std::num;
+            fn even<A>(a: A, n: ℕ) → Bool { match n { Zero => true, Succ(k) => odd(a, k) } }
+            priv fn odd<A>(a: A, n: ℕ) → Bool { match n { Zero => false, Succ(k) => even(a, k) } }
+            fn Go::there(n, sum: ℕ) → ℕ { match n { Zero => sum, Succ(k) => Go::back(k, sum + 1) } }
+            fn Go::back(n, sum: ℕ) → ℕ { match n { Zero => sum, Succ(k) => Go::there(k, sum + 1) } }".to_owned(),
+        "import std::core; import std::num; import a; theorem six: even(true, 6) = true { Refl() }
+            theorem step(n: ℕ): Go::there(Succ(n), 0) = Go::back(n, 1) { Go::there_eq(Succ(n), 0) }
+            theorem seven: Go::there(5, 2) = 7 { by simp }".to_owned(),
+    ];
+    for _ in 0..2 {
+        let (ok, text) = check_files("together-others", &sources);
+        assert!(ok, "{text}");
+    }
+    let hidden = [sources[0].clone(), "import std::core; import std::num; import a; theorem five: odd(true, 5) = true { Refl() }".to_owned()];
+    let (ok, text) = check_files("together-hidden", &hidden);
+    assert!(!ok && text.contains("name `odd` is private or not exported"), "{text}");
+}
