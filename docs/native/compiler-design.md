@@ -414,7 +414,7 @@ structs and choices of these, inside each other. They can be parameters, results
 - *Results:* if the result is a choice between constructors, such as `Option`, each constructor is a way for the routine to return.
 - *Control:* tests, matches on structs and on choices, arms that get a proof of how the test came out, arms that nothing reaches, the library's `Loop`, loops inside
   each other with exits from several at once, and `decreases`. The test that `if` and `while` make (`Decide`) is one of these.
-- *Calls:* a function without a loop of its own is read in place. One with `register native` is called.
+- *Calls:* a function is read in place. One with `register native` is called, and [`heather build` decides](#which-functions-are-routines) where nobody has.
 - *Operations:* the theorems in [forms.hthr](../../lib/native/forms.hthr). A `Nat` that a word holds can be compared and used as an index:
   `at(xs, BitVec::toNat(i), h)` is a load.
 
@@ -475,7 +475,7 @@ A product of two words, `i * width + j < n`, is refused with that reason. It wou
 | A match on a disjunction | it is a proof. Test a word or a `Bool` |
 | A call of a function that is a parameter | the code to call isn't known |
 | A recursion on a large constant, such as `repeat(1000000)` | the code would have more than 4,000 steps in a row |
-| A call of a function that calls itself | read it on its own first |
+| A call of a function that calls itself | read it on its own first, which `heather build` does |
 
 The first row was a real mistake in the reader, found by the test. Such a function was *accepted*, with a true theorem that
 said nothing about the missing part. "No wrong code" is only as good as what the theorem says, so the reader now checks
@@ -1036,6 +1036,25 @@ Cycles for a step of `interpreter` in the race, and for a byte of `json_scan`, w
 | `json_scan`, two tests for six and eight numbers | 6.5 | 5.0 | 4.6 | 2.9 |
 
 *Not done:* a large `else` between numbers that are far apart. It needs a label that the walk puts before the whole chain. The numbers 4, 6 and 4 were chosen from these two programs, and wait for the model of a processor.
+
+### Which functions are routines
+
+A function that another one calls is written into it. That is the fastest, and the graph then knows what the caller knows. Two kinds of functions need a routine of their own, and `heather build` finds them itself ([routines.rs](../../crates/k1-cli/src/build/native/routines.rs)):
+
+- **One that calls itself.** It can't be written into anything.
+- **One that is too much.** The kernel runs the compiler for the proof about each routine, and one proof may take 100 million steps. If all in one takes more, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
+
+What was chosen goes into a module, as if somebody had written it: `fn f::native → Native(f) { by read }` and `register native f::native` for each. So there is nothing new in any proof, and a bad choice makes slow code, or none. A file from `--proof` has these lines in it. `--report` names the routines with the reason:
+
+```
+sort is a routine of its own, since `kruskal_lists` with it would be too much for one proof
+```
+
+In the race seven programs had such lines, and none has them now. Three of them, `lz4`, `json_scan` and `heapsort`, are one routine each. In `quicksort` and `queens` the function that calls itself is one. `radix_sort` and `kruskal` have one because of their size.
+
+*What it costs:* a build that finds out that a function is too much has run the compiler up to the limit, some seconds for each choice, and does so again in each build.
+
+*Not done:* the report doesn't say what a call saves and fetches. A function of the library that calls itself has a routine if its module isn't one that the compiler is made of. For the others the lines are needed.
 
 ### Labels
 

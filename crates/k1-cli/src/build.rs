@@ -183,6 +183,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     if out.report != Reporting::Json { println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", ")) }
     let (reports, failed): (Vec<_>, Vec<_>) = made.reports.into_iter().partition(Result::is_ok);
     let reports: Vec<_> = reports.into_iter().flatten().collect();
+    for why in failed.into_iter().filter_map(Result::err) { eprintln!("{why}") }
     match out.report {
         Reporting::Nothing => {}
         Reporting::Short => print!("\n{}", report::short(&reports)),
@@ -192,7 +193,6 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         },
         Reporting::Json => print!("{}", report::json(&reports)),
     }
-    for why in failed.into_iter().filter_map(Result::err) { eprintln!("{why}") }
     Ok(())
 }
 
