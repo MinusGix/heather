@@ -43,6 +43,54 @@ convention in the meantime ([[let-else-sugar]]).
   ambiguity is diagnosed.
 - Preserve an explicit, stable route to oriented `j`/transport.
 
+## The count, 2026-12-24
+
+**How often is an equation turned round in `lib/std`, and where could one leave it out?** 2,234 times, in 282 files. Counted are `sym`, `flip` and their seven copies (`nflip`, `int_flip`,
+`path_sym`, `tree_flip`, `backwards`, `data_sym`, `eq_sym`), and only for `=`. A script read the text and looked at what each one stands in. About 90 were read by hand, and nothing was
+compiled. So take the numbers as rough.
+
+What the checker knows depends on when it looks at the goal. A call checks its arguments from left to right, and compares its result with the goal at the end. Only if the declaration
+fails, all of it is checked once more with the goal first (`retry_forward` in `crates/elab-v2-arena/src/lib.rs`).
+
+| What is known where the equation stands | | | With the proposal |
+|---|---|---|---|
+| Both sides, at once | 818 | 37 % | The turn can go |
+| Both sides, if the goal is read first | 361 | 16 % | It can go, and the declaration is checked twice |
+| One side, if the goal is read first | 442 | 20 % | It stays, or goes with a wider rule |
+| Both, but the direction means something: `J`, `rw`, `tree_subst`, `eq_subst_l` | 260 | 12 % | It stays |
+| Neither, or the text doesn't show it | 353 | 16 % | Mostly stays |
+
+**Both sides, at once.** The statement is written down, as in [table.hthr](../lib/std/memory/table.hthr#L114):
+
+```heather
+have first: place(homes, q.snd) = q := sym(_, _, placed(q, mem_head(q, t)));      // today
+have first: place(homes, q.snd) = q := placed(q, mem_head(q, t));                 // with the proposal
+```
+
+**Both sides, if the goal is read first.** The last step of a `trans(_, _, _, …)`, as in [whole.hthr](../lib/std/memory/heap/whole.hthr#L533). The step before says where it begins, and the goal
+says where it ends:
+
+```heather
+have place: 512 * p.toNat() = B := trans(_, _, _, cong(λ(q: Nat) => 512 * q, _, _, page), sym(_, _, start));      // today
+have place: 512 * p.toNat() = B := trans(_, _, _, cong(λ(q: Nat) => 512 * q, _, _, page), start);                 // with the proposal
+```
+
+**One side.** The first step of a `trans(_, _, _, …)`. In [add_left_comm](../lib/std/finite/multiset.hthr#L133) the goal is `m + (n + k) = n + (m + k)`, and the proof begins with
+`sym(_, _, add_assoc(m, n, k))`. The checker wants `m + (n + k) = ?` there, and doesn't know yet where the step goes.
+
+**The direction means something.** `by rw(sym(_, _, w))` replaces the right side of `w` by the left one ([bit_levels.hthr](../lib/std/data/tree/bit_levels.hthr#L199)), and is better written `by rw(-w)`.
+
+What follows from it:
+
+- The narrow rule, both sides known, takes out between a third and a half. It is also the safe one, since it is only tried where there is an error now.
+- The wider rule, one side known, brings up to 20 % more. But the straight way can fit by accident there, since the other side is open, and the error comes at a later step. Begin
+  with the narrow one.
+- In a `calc`, both sides of each step are written, so no step needs a turn, and nothing is checked twice. That is the better end for a long `trans`.
+- `h.symm` is needed in any case, for the other half.
+- The error has to name the equation as it was given, not the turned one.
+
+`≈` isn't in the count. It is turned about 530 times, with `same_sym(…)`, `K.symm(h)`, `C.hsym(…)` and others.
+
 ## Log
 
 - 2026-12-24: Closed: merged into [[special-forms-as-declarations]]. It gives `sym(h)` its short form, which is most of this
