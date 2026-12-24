@@ -216,7 +216,10 @@ theorem valid_ctrl_put_byte(c: List<CtrlWord>, g, l, b: Nat, vc: Pi(|i: Nat| i <
 
 fn SlotFull(c: List<CtrlWord>, g, l: Nat) → Sort { CtrlWord::byte_at(c, g, l) < 128 }
 
-theorem slot_full_of_eq(c, d: List<CtrlWord>, g, l: Nat, e: CtrlWord::byte_at(c, g, l) == CtrlWord::byte_at(d, g, l), h: SlotFull(c, g, l)): SlotFull(d, g, l) = by rw_then(-e, h);
+theorem slot_full_of_eq(c, d: List<CtrlWord>, g, l: Nat, e: CtrlWord::byte_at(c, g, l) == CtrlWord::byte_at(d, g, l), h: SlotFull(c, g, l)): SlotFull(d, g, l) {
+    rw(-e);
+    h
+}
 
 fn SlotEmpty(c: List<CtrlWord>, g, l: Nat) → Sort { CtrlWord::byte_at(c, g, l) == 128 }
 
@@ -782,7 +785,10 @@ struct ScanGroupSpec(s: List<SwissEntry>, g: Nat, w: CtrlWord, tag, k, cap, r: N
     on_miss: r == cap → Pi(|l: Nat| l < 8 → w.byte(l) == tag → lane_key(s, g, l) == k → False),
 }
 
-theorem equal_bits(a, b: Nat, e: a == b): same(a, b) == true = by rw_then(-e, same_self(a));
+theorem equal_bits(a, b: Nat, e: a == b): same(a, b) == true {
+    rw(-e);
+    same_self(a)
+}
 
 theorem mask_to_group(s: List<SwissEntry>, g: Nat, w: CtrlWord, tag, k, cap, r: Nat, u: ScanMaskSpec(s, g, k, cap, tag_mask(w, tag), r)): ScanGroupSpec(s, g, w, tag, k, cap, r) {
     ScanGroupSpec::mk(|h: r < cap| {
@@ -1437,7 +1443,10 @@ struct ProbeLaws(m: Nat, p: Probe(m)) {
     injective: (k, i, j: Nat) → i < group_count(m) → j < group_count(m) → p.group(k, i) == p.group(k, j) → i == j,
 }
 
-theorem carry<A>(q: A → Sort, implicit x: A, implicit y: A, eq: x == y, a: q(x)): q(y) = by rw_then(-eq, a);
+theorem carry<A>(q: A → Sort, implicit x: A, implicit y: A, eq: x == y, a: q(x)): q(y) {
+    rw(-eq);
+    a
+}
 
 theorem backward<A>(implicit x: A, implicit y: A, eq: x == y): y == x { sym(x, y, eq) }
 

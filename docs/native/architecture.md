@@ -8,7 +8,7 @@ Updated **2026-12-16**. See the [priority graph and parallel work](priorities.md
 A one-page map of Heather's **actual** native compilation pipelines today,
 replacing the need to piece together state across the 40 historical design
 notes and roadmaps in `docs/native/`. For high-level priorities and cross-area
-dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
+dependencies, see `docs/research-tree-map.md` (removed on 2026-12-23).
 
 ---
 

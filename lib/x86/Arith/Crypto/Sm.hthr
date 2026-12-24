@@ -26,16 +26,16 @@ namespace Sm3 {
         {
             let constant = if early { bv(0x79CC4519, 32) } else { bv(0x7A879D8A, 32) };
             {
-                let ff = if early { s.a ^ s.b ^ s.c } else { Words::majority(s.a, s.b, s.c) };
+                let ff = if early { s.a ⊕ s.b ⊕ s.c } else { Words::majority(s.a, s.b, s.c) };
                 {
-                    let gg = if early { s.e ^ s.f ^ s.g } else { Words::selectBits(s.e, s.f, s.g) };
+                    let gg = if early { s.e ⊕ s.f ⊕ s.g } else { Words::selectBits(s.e, s.f, s.g) };
                     {
                         let turned = Words::rotateLeft(12, s.a);
                         {
                             let ss1 = Words::rotateLeft(7, turned + s.e + Words::rotateLeft(j, constant));
                             {
-                                let ss2 = ss1 ^ turned;
-                                HashState(a = ff + s.d + ss2 + (word ^ later), b = s.a, c = Words::rotateLeft(9, s.b), d = s.c, e = p0(gg + s.h + ss1 + word), f = s.e, g = Words::rotateLeft(19, s.f), h = s.g)
+                                let ss2 = ss1 ⊕ turned;
+                                HashState(a = ff + s.d + ss2 + (word ⊕ later), b = s.a, c = Words::rotateLeft(9, s.b), d = s.c, e = p0(gg + s.h + ss1 + word), f = s.e, g = Words::rotateLeft(19, s.f), h = s.g)
                             }
                         }
                     }
@@ -63,10 +63,10 @@ namespace Sm3 {
     // The last new word depends on the first. `p1` is linear, so `msg2` can add that term later.
     fn schedule(old, left, right: Bits(128), u: ScheduleStep) → Bits(128) {
         match u {
-            msg1 => Lanes::mapLanes(32, p1, old ^ right ^ Lanes::mapLanes(32, Words::rotateLeft(15), Lanes::setLanes(left, [(3, bv(0, 32))]))),
+            msg1 => Lanes::mapLanes(32, p1, old ⊕ right ⊕ Lanes::mapLanes(32, Words::rotateLeft(15), Lanes::setLanes(left, [(3, bv(0, 32))]))),
             msg2 => {
-                let x = old ^ right ^ Lanes::mapLanes(32, Words::rotateLeft(7), left);
-                x ^ Lanes::setLanes(bv(0, 128), [(3, p1(Words::rotateLeft(15, Bits::lane(x, 32, 0))))])
+                let x = old ⊕ right ⊕ Lanes::mapLanes(32, Words::rotateLeft(7), left);
+                x ⊕ Lanes::setLanes(bv(0, 128), [(3, p1(Words::rotateLeft(15, Bits::lane(x, 32, 0))))])
             }
         }
     }
@@ -85,7 +85,7 @@ namespace Sm4 {
     // `x ^ 8 + x ^ 7 + x ^ 6 + x ^ 5 + x ^ 4 + x ^ 2 + 1`.
     fn modulus → Byte { bv(0xF5, 8) }
 
-    fn affine(x: Byte) → Byte { Words::xorLeftRotations([0, 1, 3, 6, 7], x) ^ bv(0xD3, 8) }
+    fn affine(x: Byte) → Byte { Words::xorLeftRotations([0, 1, 3, 6, 7], x) ⊕ bv(0xD3, 8) }
 
     // The standard's table in algebraic form. Liu et al., Analysis of the SMS4 Block Cipher, 2007.
     fn substitute(x: Byte) → Byte { affine(Polynomial::inverse(modulus, affine(x))) }
@@ -100,7 +100,7 @@ namespace Sm4Op {
     }
 
     fn round(op: Sm4Op, window: Bits(128), input: Bits(32)) → Bits(32) {
-        let mixed = Bits::lane(window, 32, 1) ^ Bits::lane(window, 32, 2) ^ Bits::lane(window, 32, 3) ^ input;
-        Bits::lane(window, 32, 0) ^ Words::xorLeftRotations(rotations(op), Lanes::mapLanes(8, Sm4::substitute, mixed))
+        let mixed = Bits::lane(window, 32, 1) ⊕ Bits::lane(window, 32, 2) ⊕ Bits::lane(window, 32, 3) ⊕ input;
+        Bits::lane(window, 32, 0) ⊕ Words::xorLeftRotations(rotations(op), Lanes::mapLanes(8, Sm4::substitute, mixed))
     }
 }

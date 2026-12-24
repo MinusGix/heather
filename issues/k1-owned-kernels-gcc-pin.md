@@ -21,3 +21,6 @@ depend on the compiler version.
 2026-12-23: GitHub's runner installs GCC 14.2.0 and failed all the same, `sum` included. Ubuntu builds GCC to mark
 each function with `endbr64` by default. The kernels are now compiled with `-fcf-protection=none`. Whether that is
 enough shows in the next run there. Machines with another GCC still fail.
+
+2026-12-23: Minus chose the visible skip. The seven tests that need GCC 14.2.0 are ignored, with that as the reason, and the
+kernels are deleted once the new compiler covers them ([[no-c-in-the-build]]).

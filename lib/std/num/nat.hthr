@@ -251,7 +251,7 @@ fn max(a, b: Nat) → Nat { select(leb(a, b), b, a) }
 
 fn min(a, b: Nat) → Nat { select(leb(a, b), a, b) }
 
-fn pow(a, n: Nat) → Nat {
+fn pow as ^(a, n: Nat) → Nat {
     match n {
         Zero => 1,
         Succ(k) with (ih) => mul(ih, a)
@@ -1043,7 +1043,10 @@ theorem pow_mul(a, b, c: Nat): pow(a, mul(b, c)) == pow(pow(a, b), c) {
 
 theorem pow_le_pow_add(a, i: Nat, h: 1 <= a, d: Nat): pow(a, i) <= pow(a, i + d) = le_cast(mul(1, pow(a, i)), pow(a, i), mul(pow(a, d), pow(a, i)), pow(a, i + d), mul_left_one(pow(a, i)), nchain(mul_comm(pow(a, d), pow(a, i)), nflip(pow_add(a, i, d))), mul_le_mono_r(pow(a, i), 1, pow(a, d), one_le_pow(a, d, h)));
 
-theorem pow_le_pow_r(a, i, k: Nat, h: 1 <= a, p: i <= k): pow(a, i) <= pow(a, k) = by rw_then(-nchain(add_comm(i, sub(k, i)), sub_add_cancel(i, k, p)), pow_le_pow_add(a, i, h, sub(k, i)));
+theorem pow_le_pow_r(a, i, k: Nat, h: 1 <= a, p: i <= k): pow(a, i) <= pow(a, k) {
+    rw(-nchain(add_comm(i, sub(k, i)), sub_add_cancel(i, k, p)));
+    pow_le_pow_add(a, i, h, sub(k, i))
+}
 
 theorem le_pow_self(a, n: Nat, h: 1 <= a, p: 1 <= n): a <= pow(a, n) = le_cast(pow(a, 1), a, pow(a, n), pow(a, n), pow_one(a), Refl(), pow_le_pow_r(a, 1, n, h, p));
 
@@ -1213,7 +1216,10 @@ theorem dvd_trans(a, b, c: Nat, p: 0 < a, h: Divides(a, b), g: Divides(b, c)): D
 
 theorem pow_dvd_pow_add(b, n, k: Nat, p: 0 < b): Divides(pow(b, n), pow(b, k + n)) = nchain(nunder(|x: Nat| mod(x, pow(b, n)), pow_add(b, k, n)), mul_mod_self(pow(b, k), pow(b, n), pow_pos(b, n, p)));
 
-theorem pow_dvd_pow_of_le(b, n, m: Nat, p: 0 < b, h: n <= m): Divides(pow(b, n), pow(b, m)) = by rw_then(-sub_add_cancel(n, m, h), pow_dvd_pow_add(b, n, sub(m, n), p));
+theorem pow_dvd_pow_of_le(b, n, m: Nat, p: 0 < b, h: n <= m): Divides(pow(b, n), pow(b, m)) {
+    rw(-sub_add_cancel(n, m, h));
+    pow_dvd_pow_add(b, n, sub(m, n), p)
+}
 
 theorem mod_mod_of_dvd(x, k, m: Nat, p: 0 < m, h: Divides(m, k)): mod(mod(x, k), m) == mod(x, m) = nchain(nflip(add_mul_mod(mod(x, k), m, mul(div(x, k), div(k, m)), p)), nunder(|v: Nat| mod(v, m), nchain(nunder(add(mod(x, k)), nchain(mul_assoc(div(x, k), div(k, m), m), nunder(mul(div(x, k)), div_mul_of_dvd(k, m, h)))), nchain(add_comm(mod(x, k), mul(div(x, k), k)), div_mul_add_mod(x, k)))));
 
@@ -1250,7 +1256,10 @@ theorem truth_bit(b: Bool): Truth(b) → b == true {
 
 theorem leb_sound(n, m: Nat, h: Truth(leb(n, m))): n <= m = le_of_leb(n, m, truth_bit(leb(n, m), h));
 
-theorem leb_complete(n, m: Nat, h: n <= m): Truth(leb(n, m)) = by rw_then(leb_true(n, m, h), Triv);
+theorem leb_complete(n, m: Nat, h: n <= m): Truth(leb(n, m)) {
+    rw(leb_true(n, m, h));
+    Triv
+}
 
 theorem leb_lt_le_absurd(n, m: Nat, a: Truth(leb(Succ(n), m)), b: Truth(leb(m, n))): Empty = excludes_le(n, m, leb_sound(Succ(n), m, a), leb_sound(m, n, b));
 
@@ -1545,7 +1554,10 @@ theorem leb_flip(n, m: Nat): leb(n, m) == complement(leb(Succ(m), n)) {
     }
 }
 
-theorem flipped_truth(b, c: Bool, e: b == complement(c), h: Truth(complement(c))): Truth(b) = by rw_then(e, h);
+theorem flipped_truth(b, c: Bool, e: b == complement(c), h: Truth(complement(c))): Truth(b) {
+    rw(e);
+    h
+}
 
 theorem leb_not_lt(n, m: Nat, h: Truth(complement(leb(Succ(n), m)))): Truth(leb(m, n)) = flipped_truth(leb(m, n), leb(Succ(n), m), leb_flip(m, n), h);
 

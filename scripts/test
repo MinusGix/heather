@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# scripts/test [--fast|--pr|--long] [cargo test arguments...]
+# scripts/test [cargo test arguments...]
 # scripts/test --isolate PACKAGE TARGET TEST
-# All unfiltered lanes now run the same K1 workspace and library checks.
-# They run several test binaries at once (scripts/run-test-binaries, which
+# Without arguments it checks the libraries and runs every test,
+# several test binaries at once (scripts/run-test-binaries, which
 # HEATHER_TEST_JOBS bounds). Focused runs go through cargo alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,7 +24,6 @@ case "${1:-}" in
     scope="isolated $2 $3::$4"
     set -- -p "$2" --test "$3" "$4" -- --exact
     ;;
-  --pr|--fast|--long) scope=${1#--}; if (( $# > 1 )); then scope="focused $scope"; fi; shift ;;
   ?*) scope=focused ;;
 esac
 report_checkout() {

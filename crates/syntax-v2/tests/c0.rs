@@ -42,15 +42,6 @@ fn implicit_lambda_and_else_if() {
 }
 
 #[test]
-fn rewrite_scopes_over_the_proof_suffix() {
-    let out = canonical("theorem t: T { rewrite dm.right, sym(eq); let x := p; f(x) }");
-    assert!(out.contains("rewrite(dm.right, sym(eq), {"));
-    assert!(out.contains("let x := p;"));
-    canonical("theorem t: T { rewrite(eq, sym(q), in := body) }");
-    assert!(parse_decl("theorem t: T { rewrite eq; }").is_err());
-}
-
-#[test]
 fn nested_constructors_use_the_pratt_stack() {
     let src = format!("axiom a: {}p{};", "⟨x, ".repeat(512), "⟩".repeat(512));
     assert_eq!(canonical(&src).matches("AnonCtor(").count(), 512);

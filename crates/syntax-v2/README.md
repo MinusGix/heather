@@ -62,7 +62,10 @@ back their annotations together with their arena nodes.
 | `codata C { Step(next: C) }` | `Inductive` with a `Codata` annotation and ordinary constructor parameters. |
 | `generate decidable(P);` and `datarepr` | An annotated `Axiom` carries the generator and target path. An annotated `Fn` carries a representation target and a call containing the representation, abstraction and constructor mappings. |
 | `$x`, `${e}`, `xs[i]`, `&mut T` | Annotated calls to `Splice`, `Index` and `RefMut`. Splices retain their brace choice. |
-| `∑ i < n, e`, `∏ i < n, e` | `MonoidRel::range` applied to the operation, bound and a lambda over a natural index. The body includes arithmetic through the next comparison. |
+| `∑ i < n, e`, `∏ i <= n, e` | A call of the path `∑` or `∏` on the bound and a lambda over a natural index. The annotation says whether the bound itself counts. The body includes arithmetic through the next comparison. |
+| `\|x\| <= e` | The comparison `<=`, with a call of the path `\|x\|` on its left. |
+| `fn pow as ^(x: K, n: Nat)`, `add as +: A → A → A` | The declaration or field, with an `Alias` annotation that ties its name to the symbol. |
+| `m + 2` as a pattern | The pattern `Succ(Succ(m))`, whose names have the span of the `+`. |
 | `induct`, `if let`, destructuring `let ⟨x, y⟩ <- action;` | `Match` nodes. Induction and monadic binding retain their respective annotations. |
 | `require`, `invert`, `let { x := y } := t;` | Annotated evaluation statements carry the operand. The annotation retains the local names. |
 | `class C<A> extends P<A> { op: A → A }` | `Struct` with method types as fields. `Surface::Class` retains parents and optional tags. |
@@ -125,7 +128,6 @@ atom      = path | "@" path | number | string | "_" | "?" name
           | "λ" (name | "_" | params)+ "=>" expr
           | params ("->" | "→") expr
           | params (params | name | "_")* "⊢" expr
-          | "apply" path ";" ("give" expr ";")* expr
           | "[" expr ";" expr "]" | "⟨" list(expr) "⟩"
           | "[" list(expr) "]" | "∥" expr "∥"
           | "if" expr capture? block "else" block
@@ -145,6 +147,11 @@ stmt      = ("let" | "const" | "var") name annotation? ("=" | ":=") expr ";"
           | "return" expr? ";" | expr ("=" expr)? ";"
           | "while" expr ("decreases" expr)? block
           | "for" (expr capture | name "in" expr) block
+          | "rw" "(" some(rule) ")" ("in" name)? ";"
+          | "apply" expr ";"
+          | fill
+rule      = "-"? expr
+fill      = "?" name annotation? ":=" expr ";"
 ```
 
 A parenthesized prefix of names and commas with a colon in the first
@@ -156,7 +163,10 @@ default. `Ast::defaults` pairs its type ID with the default value ID.
 The formatter preserves these values. Default insertion at call sites
 and interpretation of nondecimal literals are left to downstream tools.
 
-`apply f; give a; b` becomes `f(a, b)`. The target must be a path.
+`rw(h); p` is a call of `:rw` on the rules and the rest of the block, and `rw(h) in p;` a `let` of `p` with
+a call of `:rw_in`. `apply f(a); rest` is a call of `:apply` on `f(a)` and `rest`, or on named arguments, one
+for each fill after it. `f(?h); ?h := p;` puts `p` where `?h` was, as a `Group` whose own span is the
+name and whose inside is `p`. `Surface::Goal` and `Surface::Fills` keep how it was written.
 A path or generic followed by `{ name: value, ... }` becomes a named
 call, except where a declaration expects its member list. The generated
 calls for `[T; n]`, `⟨a, b⟩`, `x ++ y` and `x ≈ y` use the heads
@@ -186,8 +196,8 @@ reads as `a + Concat(b, c + d)`. A lambda body consumes a full expression. Use
 << >>
 + - ++ ⊓ ⊔
 * / % ∙
-^
 - !                  prefix
+^                    right associative
 postfix              left to right on an atom
 ```
 

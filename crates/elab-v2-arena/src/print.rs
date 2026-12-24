@@ -41,13 +41,16 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "<<" | ">>" => 9,
         "+" | "-" => 10,
         "*" | "/" | "%" => 11,
-        "^" | "≫" | "∘" => return (12, PREFIX, PREFIX),
+        // `-x ^ 2` is `-(x ^ 2)`.
+        "^" => return (12, PREFIX + 1, 12),
+        "⊕" => 7,
+        "≫" | "∘" => return (12, PREFIX, PREFIX),
         _ => return (COMPARE, COMPARE + 1, COMPARE + 1),
     };
     (own, own, own + 1)
 }
 
-const LINKED: [&str; 18] = ["+", "-", "*", "/", "%", "<", "<=", "==", "!", "&&", "||", "≫", "∘", "&", "|", "^", "<<", ">>"];
+const LINKED: [&str; 18] = ["+", "-", "*", "/", "%", "<", "<=", "==", "!", "&&", "||", "≫", "∘", "&", "|", "⊕", "<<", ">>"];
 
 impl Module {
     /// The operator that stands for a function on `Nat`.
@@ -89,6 +92,13 @@ impl Elab<'_, '_> {
     pub(super) fn format_local(&mut self, t: E, depth: usize) -> String {
         let names = self.context_names(depth);
         self.format_named(t, names, LENGTH)
+    }
+
+    /// A term whose type is plain, so that a numeral can stand for itself.
+    pub(super) fn format_number(&mut self, t: E) -> String {
+        let names = self.context_names(self.ctx.len());
+        let t = self.a.zonk(t).unwrap_or(t);
+        Printer::new(self.module, self.a, Some(self.ast), names).show_as(t, LENGTH, true)
     }
 
     /// The same, with these names for the context, innermost last.
@@ -191,13 +201,15 @@ impl<'a> Printer<'a> {
 
     /// The text of a term. If it is longer than `length`, leave out what is
     /// deepest inside it.
-    pub(super) fn show(&mut self, t: E, length: usize) -> String {
+    pub(super) fn show(&mut self, t: E, length: usize) -> String { self.show_as(t, length, false) }
+
+    fn show_as(&mut self, t: E, length: usize, known: bool) -> String {
         let outer = (self.a.levels.fuel, self.a.next_ask);
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
         let mut text = String::new();
         for max in [k::nesting::limit(), 16, 12, 9, 7, 5, 4, 3, 2, 1] {
             (self.left, self.deep, self.max) = (length, 0, max);
-            text = self.term(t, 0, false);
+            text = self.term(t, 0, known);
             if self.left > 0 { break }
         }
         (self.a.levels.fuel, self.a.next_ask) = outer;
@@ -470,9 +482,15 @@ impl<'a> Printer<'a> {
         if let Some(found) = self.joined(t) { return found }
         if let Some(found) = self.element(t) { return found }
         if let Some(text) = self.counted(t) { return (ATOM, text) }
-        if let Some((op, args)) = self.operation(t)
+        if known && let Some((declared::NUMERAL, args)) = self.operation(t)
+            && let Some(n) = self.a.words(self.a.get(args[0])) && !matches!(n[..], [] | [1]) {
+            return (ATOM, self.write(k1_arena::nat::decimal(&n)))
+        }
+        if let Some((op, args)) = self.operation(t).filter(|x| x.0 != declared::NUMERAL)
             && (known || !args.is_empty())
         {
+            // A sign doesn't hide what type a number has.
+            if known && let [x] = args[..] && op == "-" && self.is_number(x) { return (PREFIX, format!("-{}", self.term(x, PREFIX, true))) }
             return self.infix(op, &args);
         }
         let (head, args) = self.a.head_args(t);
@@ -508,6 +526,7 @@ impl<'a> Printer<'a> {
                     self.scope.pop();
                     return (0, format!("∃ {name}: {ty_text}, {body}"))
                 }
+                if !self.full && let Some(symbol) = self.m.symbol_of(id) && let Some(found) = self.notation(symbol, id, &args, known) { return found }
                 (ATOM, self.call(id, ls, &args, known))
             }
             Lam(..) => self.redex(t, &args, known),
@@ -519,6 +538,34 @@ impl<'a> Printer<'a> {
                 (ATOM, self.applied(head, &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()))
             }
         }
+    }
+
+    /// A call of a function that was declared with a symbol.
+    fn notation(&mut self, symbol: &str, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
+        // Everything but the two values has to follow from them.
+        let signature = self.signature(id)?;
+        if args.len() != signature.domains.len() { return None }
+        let &[.., x, y] = args else { return None };
+        Some(match symbol {
+            "^" => {
+                let (own, l, r) = powers("^");
+                let (x, y) = (self.term(x, l, known), self.term(y, r, true));
+                (own, format!("{x} ^ {y}"))
+            }
+            notation::WITHIN => {
+                let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
+                (COMPARE, format!("|{x}| <= {y}"))
+            }
+            _ => {
+                let Lam(_, body) = self.a.get(y) else { return None };
+                let bound = self.term(x, COMPARE + 1, true);
+                let used = self.mentions(body, 0);
+                let name = self.bind(self.hint(y), E::NAT, used);
+                let body = self.term(body, COMPARE + 1, false);
+                self.scope.pop();
+                (NOT, format!("{symbol} {name} < {bound}, {body}"))
+            }
+        })
     }
 
     fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
@@ -704,7 +751,7 @@ impl<'a> Printer<'a> {
         if let [x] = args[..] && self.is(id, "std::core::bool", "Bool::not") && m.operator("!").is_none() { return Some(("!", vec![x])) }
         // `x + y` of rationals computes to `radd(x, y)` where their field is known.
         if args.len() <= 2 && let Some(name) = self.name(id) && let Some((op, n)) = match &*name {
-            "radd" => Some(("+", 2)), "rmul" => Some(("*", 2)), "rsub" => Some(("-", 2)), "rneg" => Some(("-", 1)),
+            "Rat::of_nat" => Some((declared::NUMERAL, 1)), "radd" => Some(("+", 2)), "rmul" => Some(("*", 2)), "rsub" => Some(("-", 2)), "rneg" => Some(("-", 1)),
             "rLe" => Some(("<=", 2)), "rLt" => Some(("<", 2)), "rzero" => Some(("0", 0)), "rone" => Some(("1", 0)),
             _ => None,
         } && args.len() == n && m.is_taken("Rat::field") { return Some((op, args)) }
@@ -890,7 +937,12 @@ impl<'a> Printer<'a> {
 
     /// Whether this is only a number, so that its text doesn't tell its type.
     fn is_number(&mut self, x: E) -> bool {
-        matches!(self.a.get(x), Lit(_) | Big(_)) || self.word(x).is_some() || self.operation(x).is_some_and(|(_, args)| args.is_empty())
+        matches!(self.a.get(x), Lit(_) | Big(_)) || self.word(x).is_some() || match self.operation(x) {
+            Some((declared::NUMERAL, args)) => matches!(self.a.get(args[0]), Lit(2..) | Big(_)),
+            Some(("-", args)) if let [x] = args[..] => self.is_number(x),
+            Some((_, args)) => args.is_empty(),
+            None => false,
+        }
     }
 
     // The number of a word that could be written as one.
@@ -1091,7 +1143,11 @@ impl<'a> Printer<'a> {
         let mut head = t;
         while let App(f, _) = self.a.get(head) { head = f; }
         // A statement whose value nothing uses.
-        if let (Lam(_, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
+        if let (Lam(ty, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
+            // `(x: T)` is a `let` for its own value.
+            if let Ok(own) = self.a.shift(value, 1) && self.same(own, body) {
+                return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
+            }
             let value = self.term(value, 0, false);
             self.scope.push("_".into());
             let body = self.term(body, 0, known);

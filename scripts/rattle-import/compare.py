@@ -694,7 +694,7 @@ def step(lean, count):
 
 # Lean, Heather, and what comes out. `a` and `b` are words of n bits, and `k` is a number.
 WORDS = [("a + b", "a + b", "w"), ("a - b", "a - b", "w"), ("a * b", "a * b", "w"), ("a / b", "a / b", "w"), ("a % b", "a % b", "w"),
-         ("a &&& b", "a & b", "w"), ("a ||| b", "a | b", "w"), ("a ^^^ b", "a ^ b", "w"), ("~~~a", "BitVec::complement(a)", "w"),
+         ("a &&& b", "a & b", "w"), ("a ||| b", "a | b", "w"), ("a ^^^ b", "a ⊕ b", "w"), ("~~~a", "BitVec::complement(a)", "w"),
          ("-a", "BitVec::neg(a)", "w"), ("a <<< k", "a << k", "w"), ("a >>> k", "a >> k", "w"),
          ("a.sshiftRight k", "BitVec::sshiftRight(a, k)", "w"), ("a.signExtend k", "BitVec::signExtend(k, a)", "w"),
          ("a.setWidth k", "BitVec::setWidth(k, a)", "w"), ("a ++ b", "BitVec::append(a, b)", "w"),

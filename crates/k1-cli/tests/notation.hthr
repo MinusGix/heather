@@ -1,0 +1,125 @@
+// Numerals, powers, sums and bounds, written as `class-notation-design.md` says.
+// Checked by `mathematics_is_written_as_in_a_book` in `notation.rs`.
+import std::algebra::bound;
+import std::algebra::binomial;
+import std::word;
+import std::num::rat;
+import std::num::rat::field;
+import std::data::bitvec::ring;
+import std::tactic::arith::ring;
+
+// Numerals
+
+theorem double<K: CommRing>(x: K): x + x ≈ 2 * x { by ring }
+
+theorem large<K: CommRing>(x: K): (1000000 + x) * (1000000 - x) ≈ 1000000000000 - x ^ 2 { by ring }
+
+theorem positive<K: OrderedField>: (0: K) < 1000000 { by linarith }
+
+theorem positive_at_once<K: OrderedField>: (0: K) < 2 { K.of_nat_succ_pos(1) }
+
+theorem scale<K: OrderedField>(x: K, h: 2 * x <= 1): 4 * x <= 3 { by linarith }
+
+theorem less_than_double<K: OrderedField>(x: K, h: 0 < x): x < 2 * x { by linarith }
+
+// A theorem about every ordered field, used on rational numbers. The `2` there
+// is the same `2` that a statement about `Rat` has.
+theorem less_than_double_rat(x: Rat, h: 0 < x): x < 2 * x { less_than_double(x, h) }
+
+theorem rat_computes: (2: Rat) * 1000000 ≈ 2000000 { Refl() }
+
+theorem open_number<K: CommRing>(m, n: Nat): K.of_nat(m + n) * 2 ≈ 2 * K.of_nat(m) + 2 * K.of_nat(n) { by ring }
+
+// Powers
+
+theorem square<K: CommRing>(x, y: K): (x + y) ^ 2 ≈ x ^ 2 + 2 * x * y + y ^ 2 { by ring }
+
+theorem same_power<K: CommRing>(x: K, n: Nat): x ^ n ≈ K.pow(x, n) { K.refl(_) }
+
+theorem power_sum<K: CommRing>(x: K, m, n: Nat): x ^ (m + n + 1) ≈ x * x ^ n * x ^ m { by ring }
+
+theorem natural: 2 ^ 10 = 1024 { Refl() }
+
+theorem at_least_one<K: OrderedRing>(n: Nat): (1: K) <= 2 ^ n {
+    match n {
+        0 => by linarith,
+        m + 1 with (ih) => by linarith(ih),
+    }
+}
+
+// Sums and products
+
+theorem gauss<K: CommRing>(n: Nat): 2 * (∑ i <= n, K.of_nat(i)) ≈ K.of_nat(n) * (K.of_nat(n) + 1) {
+    match n {
+        0 => by ring,
+        m + 1 with (ih) => by ring(ih),
+    }
+}
+
+theorem three_terms<K: CommRing>(f: Nat → K): ∑ i < 3, f(i) ≈ f(0) + f(1) + f(2) { by ring }
+
+theorem same_sum<K: CommRing>(f: Nat → K, n: Nat): ∑ i < n, f(i) ≈ K.sum(n, f) { K.refl(_) }
+
+theorem constant_product<K: CommRing>(x: K, n: Nat): ∏ i < n, x ≈ x ^ n { K.refl(_) }
+
+theorem natural_sum: ∑ i < 5, i = 10 { Refl() }
+
+// Bounds
+
+theorem triangle<K: OrderedRing>(x, y, a, b: K, hx: |x| <= a, hy: |y| <= b): |x + y| <= a + b { by linarith }
+
+theorem both_sides<K: OrderedRing>(x: K): |x| <= 2 ↔ -2 <= x ∧ x <= 2 { ⟨λ h => h, λ h => h⟩ }
+
+theorem chained<K: OrderedRing>(x, a, b: K, h: |x| <= a, g: a <= b): |x| <= b { calc { |x| <= a := h, <= b := g } }
+
+theorem same_bound<K: OrderedRing>(x, e: K, h: Bound(x, e)): |x| <= e { h }
+
+fn size<K: OrderedRing + Max>(x: K) → K { K.max(x, -x) }
+
+theorem size_le<K: OrderedRing + Max>(x, e: K): |x| <= e ↔ size(x) <= e {
+    ⟨λ h => K.max_le(by linarith, by linarith), λ h => {
+        have up: x <= size(x) := K.le_max_left(x, -x);
+        have down: -x <= size(x) := K.le_max_right(x, -x);
+        by linarith
+    }⟩
+}
+
+// Words take their numbers from the same `as 2`.
+
+theorem of_a_word<K: CommRing>(x: K): x + x ≈ 2 * x { by ring }
+
+theorem in_a_word(x: BitVec(8)): x + x ≈ 2 * x { of_a_word(x) }
+
+theorem word_square(x: BitVec(8)): (x + 1) ^ 2 ≈ x ^ 2 + 2 * x + 1 { by ring }
+
+theorem exclusive_or(x, y: BitVec(8)): x ⊕ y = BitVec::bxor(x, y) { Refl() }
+
+theorem left_to_right(x, y, z: BitVec(8)): x ⊕ y ⊕ z = (x ⊕ y) ⊕ z { Refl() }
+
+// Natural numbers
+
+theorem same_type: ℕ = Nat { Refl() }
+
+fn add_three(n: ℕ) → ℕ { n + 3 }
+
+theorem still_natural: 0 < 2 { by omega }
+
+theorem two_steps(n: ℕ): 0 < match n { 0 => 1, 1 => 2, m + 2 => Succ(m) } {
+    match n {
+        0 => by omega,
+        1 => by omega,
+        _ + 2 => by omega,
+    }
+}
+
+theorem to_the_right(a, m, n: Nat): a ^ m ^ n = a ^ (m ^ n) { Refl() }
+
+// A symbol belongs to the function that declares it.
+
+inductive Colour { Red, Green }
+
+fn Colour::mix(a, b: Colour) → Colour { match a { Red => b, Green => Green } }
+
+fn Colour::power as ^(a: Colour, n: Nat) → Colour { match n { 0 => Red, _ + 1 with (ih) => Colour::mix(a, ih) } }
+
+theorem green_stays: Colour::Green ^ 5 = Green { Refl() }

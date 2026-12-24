@@ -16,8 +16,8 @@ saying they describe the toolchain before the cutover.
 - [ ] Rewrite each page against `crates/syntax-v2/README.md` and the tactics
   in `crates/elab-v2-arena/README.md`, then drop its banner.
 - [ ] Add each revised page to `printed_code_is_checked_code`.
-- [ ] Do the same for the legacy part of `docs/proof-guide.md`, or move it
-  to `docs/archive/`.
+- [x] The legacy part of `docs/proof-guide.md` was removed on 2026-12-23. The
+  guide is written anew in [[proof-guide-rewrite]].
 
 ## When
 

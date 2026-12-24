@@ -17,7 +17,7 @@ namespace Words {
 
     fn rotateRight({ n: Nat }, k: Nat, x: Bits(n)) → Bits(n) { ShiftOp::apply(x, k, ShiftOp::ror) }
 
-    fn xorAll({ n: Nat }, xs: List<Bits(n)>) → Bits(n) { List::foldl(|x, y| x ^ y, bv(0, n), xs) }
+    fn xorAll({ n: Nat }, xs: List<Bits(n)>) → Bits(n) { List::foldl(|x, y| x ⊕ y, bv(0, n), xs) }
 
     fn xorLeftRotations({ n: Nat }, ks: List<Nat>, x: Bits(n)) → Bits(n) { xorAll(List::map(|k| rotateLeft(k, x), ks)) }
 

@@ -4,7 +4,7 @@ status: closed
 labels: [surface-syntax,bitvec,design,ergonomics]
 area: language
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-23
 ---
 
 `+ - * << >> & |` are designated at `BitVec(n)`, and `<`/`≤` are the unsigned orders. Exclusive or, complement and the rotates have no symbol: `^` at `BitVec(n)` is `BitVec::pow`, as it is at every other carrier. `lib/native/crypto/sha256_round.hthr` is the cost in one place (2026-11-12): every line of the round is a chain of `.bxor(…)`, complement is `x.bxor(0xffffffff)`, and a rotate is a pair of shifts joined by `.bor`.
@@ -23,3 +23,4 @@ Done when: the round functions of SHA-256 read as FIPS 180-4 §4.1.2 writes them
 
 - 2026-11-12: Decided by Minus (2026-11-12): exclusive or is `⊕` and complement is prefix `~`. An ASCII spelling beside `⊕` (`^^` was suggested) was not decided and is left out until it is. Rotates stay methods.
 - 2026-11-12: Built by PR #585 (merged): `⊕` is exclusive or and prefix `~` complement at `BitVec(n)`, lexed as `KIND_OPLUS = 69` and `KIND_TILDE = 70` in all three numberings. Rotates stay methods. `lib/native/crypto/sha256_round.hthr` is respelled with them on PR #551.
+- 2026-12-23: The move to K1 had made `^` exclusive or on words again. It is `⊕` there too now, and `^` is a power on every type ([[k1-math-notation]]).

@@ -108,7 +108,7 @@ namespace VmxGuest {
         if (! Apic::legalVector(vector)) || blt(Bits::toNat(Vmcs::get(g.vmcs, Vmcs::lastPidPointer)), target) { Sem::pure(refused) } else {
             let entry <- Virt::loadPhysical(64, Bits::toNat(Vmcs::get(g.vmcs, Vmcs::pidPointerTable)) + (8 * target));
             <- Virt::misusedIf(Bits::bit(entry, 0) && bne(Bits::field(entry, 1, 5), 0));
-            if ! CpuModel::aligned((<- Sem::cpu), 6, entry ^ bv(1, 64)) { Sem::pure(refused) } else {
+            if ! CpuModel::aligned((<- Sem::cpu), 6, entry ⊕ bv(1, 64)) { Sem::pure(refused) } else {
                 <- Sem::when(waits, Access::fence(Fence::drain));
                 <- post(Bits::toNat(entry) - 1, Bits::toNat(vector));
                 Sem::pure(g)

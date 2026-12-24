@@ -12,7 +12,7 @@ pub const OPERATOR_PRELUDE: &str = "
 ";
 
 // The parser turns these into calls headed by the symbol.
-pub(super) const BIT_OPERATORS: [&str; 5] = ["&", "|", "^", "<<", ">>"];
+pub(super) const BIT_OPERATORS: [&str; 5] = ["&", "|", "⊕", "<<", ">>"];
 
 impl Module {
     pub(super) fn operator(&self, symbol: &str) -> Option<(u32, &str)> {
@@ -58,6 +58,7 @@ impl Module {
 
     pub(super) fn register_entry(&mut self, ast: &s::Ast<'_>, table: s::Name, path: &[s::Name]) -> Result<()> {
         let target = path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
+        if registry::LAWS.contains(&ast[table.kind]) { return self.register_law(ast[table.kind], &target) }
         let id = self.resolve_global(&target, "unknown register target")?;
         self.db.get_mut().decl_type(id).map_err(|_| "untyped register target")?;
         let head = self.global_name(id);

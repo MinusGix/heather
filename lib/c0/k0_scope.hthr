@@ -355,7 +355,10 @@ theorem down2(x, n: Nat, h: x <= 2 + n): pred(pred(x)) <= n { down1(pred(x), n, 
 
 theorem down3(x, n: Nat, h: x <= 3 + n): pred(pred(pred(x))) <= n { down2(pred(x), n, down1(x, 2 + n, h)) }
 
-theorem scoped(e, x: K0Expr, n: Nat, p: e == x, h: k0_loose_bvars(x) <= n): k0_loose_bvars(e) <= n = by rw_then(p, h);
+theorem scoped(e, x: K0Expr, n: Nat, p: e == x, h: k0_loose_bvars(x) <= n): k0_loose_bvars(e) <= n {
+    rw(p);
+    h
+}
 
 theorem scopeHTBase(env: K0Env, ctx: K0Ctx, e, t: K0Expr, step1: HasTypeBaseStep(env, K0Scope, ctx, e, t)): k0_loose_bvars(e) <= len(ctx) {
     let n = len(ctx);
