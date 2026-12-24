@@ -83,4 +83,11 @@ For `[7, 7]` the first counts `[2, 2]`, and the second `[2, 1]`.
 
 **Why not let it mean the current value?** I had recommended that first. It is what `generalizing` and a direct call do, and what `_ => t` looks like. But `free` and the two in `mono.hthr` would change their meaning without a word, and `free` would then miss copies that come earlier in the list. After the error has been there for a while, nobody relies on the old meaning any more, and the name could be allowed again with the new one.
 
-**What it takes:** the test belongs where the arms of a `match` are elaborated (`crates/elab-v2-arena/src/nominal.rs`). Three functions in `lib/` need the `let` first.
+**What it takes** (read in the code, not tried):
+
+- The place is `cases_of` in `crates/elab-v2-arena/src/nominal.rs`. There all is known: the matched value, the names after `generalizing`, and which arms have `with (…)` (`arm.kind.ih`). `self.proving` says whether this is a theorem.
+- The error is for a `match` on a plain variable, outside of theorems, without `generalizing`, with `with (…)` in at least one arm. *Every* arm counts then, also one without `with`: in the example it is `_ => t`.
+- An arm may give the name a new meaning, as in `one(t) with (ih) => t`. That is fine. So the test has to follow scopes, and a search for the word isn't enough.
+- `let all = xs;` before the match must stay allowed, so the test is about the name and not about the value.
+- A refusal test for the message, and one each for the two ways out, `generalizing`, a theorem, and an arm that binds the name again.
+- `free`, `mono_carrier` and `mono_dictionary` need the `let` first. The table above is from a search by text. The check itself will find what that missed.
