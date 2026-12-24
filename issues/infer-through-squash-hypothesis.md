@@ -23,3 +23,7 @@ scope. Then one writes `h := Squash::recover(…)` at each call. An erased proof
 Wanted: `omega`, `ground` and the search read `∥P∥` as `P` when `P` has a test. A goal `∥P∥` is proved by proving `P`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/infer-through-squash-hypothesis.md`.
+
+## Log
+
+- 2026-12-24: This is what matrices without entries outside need most ([trial 6](../docs/library/matrices/6-no-junk.hthr), question 404). Their entry takes `∥i < m∥`, and a sum hands `∥k < n∥` to its terms. `A[i, k]` asks `omega` for `i < m ∧ k < n`, which doesn't see the two facts, so a definition says `A.entry(i, row, k, low)`. The other direction is as frequent: `omega` for a goal `∥j - n < p∥` ("unsupported goal"), so one writes `squash_map(column, λ h => by omega)`. Tried in a scratch build, on no branch: `omega` takes a goal out of its bars, and gets the bare proof of each `∥a < b∥` in scope as a fact. The trial then says `A[i, k]` and `by omega` in all these places.

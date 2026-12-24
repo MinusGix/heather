@@ -1,4 +1,4 @@
-// Trial 3: row after row in one list, and the program with three loops. `mul(a, b)` stands for
+// Trial 3: row after row in one list, and the program with three loops. `a * b` stands for
 // `a * b`, which doesn't compute yet.
 import std::algebra::ring::sums;
 import std::num::operators;
@@ -10,31 +10,31 @@ import std::num;
 import std::core;
 import std::core::loop;
 
-struct Matrix<m: ℕ, n: ℕ, K> {
+struct Matrix<K, m: ℕ, n: ℕ> {
     entry: ℕ → ℕ → K
 }
 
-struct Rows<m: ℕ, n: ℕ, K> {
+struct Rows<K, m: ℕ, n: ℕ> {
     items: List<K>,
-    full: len(items) = mul(m, n)
+    full: len(items) = m * n
 }
 
-theorem Rows::place({ m, n, i, j: ℕ }, x: i < m, y: j < n): mul(i, n) + j < mul(m, n) {
-    have below: mul(i + 1, n) <= mul(m, n) := mul_le_mono_r(n, i + 1, m, by omega);
-    have next: mul(i + 1, n) = n + mul(i, n) := {
+theorem Rows::place({ m, n, i, j: ℕ }, x: i < m, y: j < n): i * n + j < m * n {
+    have below: (i + 1) * n <= m * n := mul_le_mono_r(n, i + 1, m, by omega);
+    have next: (i + 1) * n = n + i * n := {
         rw(add_comm(i, 1));
         Refl()
     };
     by omega
 }
 
-theorem Rows::place_inj({ n, i, j, k, l: ℕ }, y: j < n, z: l < n, same: mul(i, n) + j = mul(k, n) + l): i = k ∧ j = l {
+theorem Rows::place_inj({ n, i, j, k, l: ℕ }, y: j < n, z: l < n, same: i * n + j = k * n + l): i = k ∧ j = l {
     if a: i < k {
-        have low: mul(i, n) + j < mul(k, n) := Rows::place(a, y);
+        have low: i * n + j < k * n := Rows::place(a, y);
         false_elim(by omega)
     } else {
         if b: k < i {
-            have low: mul(k, n) + l < mul(i, n) := Rows::place(b, z);
+            have low: k * n + l < i * n := Rows::place(b, z);
             false_elim(by omega)
         } else {
             have rows: i = k := by omega;
@@ -44,20 +44,20 @@ theorem Rows::place_inj({ n, i, j, k, l: ℕ }, y: j < n, z: l < n, same: mul(i,
     }
 }
 
-namespace Rows<m: ℕ, n: ℕ, K> {
-    theorem inside(R: Rows<m, n, K>, { i, j: ℕ }, x: i < m, y: j < n): mul(i, n) + j < len(R.items) {
+namespace Rows<K, m: ℕ, n: ℕ> {
+    theorem inside(R: Rows<K, m, n>, { i, j: ℕ }, x: i < m, y: j < n): i * n + j < len(R.items) {
         rw(R.full);
         Rows::place(x, y)
     }
 
-    fn get(R: Rows<m, n, K>, i, j: ℕ, x: i < m := by omega, y: j < n := by omega) → K { at(R.items, mul(i, n) + j, inside(R, x, y)) }
+    fn get(R: Rows<K, m, n>, i, j: ℕ, x: i < m := by omega, y: j < n := by omega) → K { at(R.items, i * n + j, inside(R, x, y)) }
 
-    fn set(R: Rows<m, n, K>, i, j: ℕ, v: K, x: i < m := by omega, y: j < n := by omega) → Rows<m, n, K> {
-        Rows { items: put_at(R.items, mul(i, n) + j, v, inside(R, x, y)), full: trans(_, _, _, len_put_at(R.items, _, v, _), R.full) }
+    fn set(R: Rows<K, m, n>, i, j: ℕ, v: K, x: i < m := by omega, y: j < n := by omega) → Rows<K, m, n> {
+        Rows { items: put_at(R.items, i * n + j, v, inside(R, x, y)), full: trans(_, _, _, len_put_at(R.items, _, v, _), R.full) }
     }
 }
 
-fn Rows::mul_into<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(out: Rows<m, p, K>, R: Rows<m, n, K>, S: Rows<n, p, K>) → Rows<m, p, K> {
+fn Rows::mul_into<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(out: Rows<K, m, p>, R: Rows<K, m, n>, S: Rows<K, n, p>) → Rows<K, m, p> {
     let mut out := out;
     for i in m {
         for j in p {
@@ -71,7 +71,7 @@ fn Rows::mul_into<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(out: Rows<m, p, K>, R: Ro
     out
 }
 
-inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
+inst fn Matrix::setoid<K: Setoid, m: ℕ, n: ℕ> → Setoid<Matrix<K, m, n>> {
     Setoid {
         same: λ A B => ∀ i, j: ℕ, i < m → j < n → A.entry(i, j) ≈ B.entry(i, j),
         refl: λ A i j _ _ => K.refl(_),
@@ -80,34 +80,34 @@ inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
     }
 }
 
-fn Matrix::mul<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K> {
+fn Matrix::mul<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
     Matrix { entry: λ i j => ∑ k < n, A.entry(i, k) * B.entry(k, j) }
 }
 
-namespace Rows<m: ℕ, n: ℕ, K: Semiring> {
-    fn matrix(R: Rows<m, n, K>) → Matrix<m, n, K> { Matrix { entry: λ i j => or_pad(nth(R.items, mul(i, n) + j), 0) } }
+namespace Rows<K: Semiring, m: ℕ, n: ℕ> {
+    fn matrix(R: Rows<K, m, n>) → Matrix<K, m, n> { Matrix { entry: λ i j => or_pad(nth(R.items, i * n + j), 0) } }
 
-    theorem matrix_get(R: Rows<m, n, K>, i, j: ℕ, { x: i < m }, { y: j < n }): R.matrix.entry(i, j) = R.get(i, j) {
-        have found := read_index(R.items, mul(i, n) + j, inside(R, x, y)).found;
+    theorem matrix_get(R: Rows<K, m, n>, i, j: ℕ, { x: i < m }, { y: j < n }): R.matrix.entry(i, j) = R.get(i, j) {
+        have found := read_index(R.items, i * n + j, inside(R, x, y)).found;
         rw(Rows::matrix, found);
         Refl()
     }
 
-    theorem set_entry(R: Rows<m, n, K>, i, j: ℕ, v: K, x: i < m, y: j < n, k, l: ℕ, t: l < n):
+    theorem set_entry(R: Rows<K, m, n>, i, j: ℕ, v: K, x: i < m, y: j < n, k, l: ℕ, t: l < n):
         (R.set(i, j, v, x, y)).matrix.entry(k, l) = if k = i ∧ l = j { v } else { R.matrix.entry(k, l) }
     {
         rw(Rows::matrix, Rows::set);
         if same: k = i ∧ l = j {
-            rw(same.left, same.right, nth_put_at_same(R.items, mul(i, n) + j, v, inside(R, x, y)));
+            rw(same.left, same.right, nth_put_at_same(R.items, i * n + j, v, inside(R, x, y)));
             Refl()
         } else {
-            rw(nth_put_at_other(R.items, mul(i, n) + j, v, inside(R, x, y), mul(k, n) + l, λ e => same(Rows::place_inj(t, y, e))));
+            rw(nth_put_at_other(R.items, i * n + j, v, inside(R, x, y), k * n + l, λ e => same(Rows::place_inj(t, y, e))));
             Refl()
         }
     }
 }
 
-theorem Rows::mul_into_right<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(out: Rows<m, p, K>, R: Rows<m, n, K>, S: Rows<n, p, K>):
+theorem Rows::mul_into_right<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(out: Rows<K, m, p>, R: Rows<K, m, n>, S: Rows<K, n, p>):
     (Rows::mul_into(out, R, S)).matrix ≈ R.matrix.mul(S.matrix)
 {
     let want: ℕ → ℕ → K := (R.matrix.mul(S.matrix)).entry;
@@ -143,10 +143,10 @@ theorem Rows::mul_into_right<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(out: Rows<m, p
         }, out, λ a b none _ => false_elim(by omega))
 }
 
-fn left_side → Rows<2, 3, Int> { Rows { items: [1, 2, 3, 4, 5, 6], full: Refl() } }
+fn left_side → Rows<Int, 2, 3> { Rows { items: [1, 2, 3, 4, 5, 6], full: Refl() } }
 
-fn right_side → Rows<3, 2, Int> { Rows { items: [1, 2, 3, 4, 5, 6], full: Refl() } }
+fn right_side → Rows<Int, 3, 2> { Rows { items: [1, 2, 3, 4, 5, 6], full: Refl() } }
 
-fn room → Rows<2, 2, Int> { Rows { items: [0, 0, 0, 0], full: Refl() } }
+fn room → Rows<Int, 2, 2> { Rows { items: [0, 0, 0, 0], full: Refl() } }
 
 theorem example: (Rows::mul_into(room, left_side, right_side)).items = [22, 28, 49, 64] { Refl() }

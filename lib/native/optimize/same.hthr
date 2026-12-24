@@ -279,6 +279,26 @@ namespace Native {
                 fold_lanes(k, v) => match b {
                     fold_lanes(l, w) => same_with(LaneOp::fold_lanes, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
                     _ => None
+                },
+                compare_lanes(k, v) => match b {
+                    compare_lanes(l, w) => same_with(LaneOp::compare_lanes, same_lane_ty(compare_number, compare_back, compare_right, k, l), widths(v, w)),
+                    _ => None
+                },
+                logic_lanes(k) => match b {
+                    logic_lanes(l) => same_one(LaneOp::logic_lanes, same_lane_ty(logic_number, logic_back, logic_right, k, l)),
+                    _ => None
+                },
+                invert_lanes => match b {
+                    invert_lanes => Some(Refl()),
+                    _ => None
+                },
+                any_lane => match b {
+                    any_lane => Some(Refl()),
+                    _ => None
+                },
+                lane_bits(v) => match b {
+                    lane_bits(w) => same_one(LaneOp::lane_bits, widths(v, w)),
+                    _ => None
                 }
             }
         }
@@ -391,7 +411,12 @@ namespace Native {
                 each_lane(k, w) => mul(8, arith_number(k)) + width_number(w),
                 every_lane(w) => 80 + width_number(w),
                 load_lanes(w) => 90 + width_number(w),
-                fold_lanes(k, w) => 100 + mul(8, arith_number(k)) + width_number(w)
+                fold_lanes(k, w) => 100 + mul(8, arith_number(k)) + width_number(w),
+                compare_lanes(k, w) => 150 + mul(8, compare_number(k)) + width_number(w),
+                logic_lanes(k) => 60 + logic_number(k),
+                invert_lanes => 70,
+                any_lane => 71,
+                lane_bits(w) => 72 + width_number(w)
             }
         }
 
