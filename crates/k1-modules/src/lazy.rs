@@ -637,6 +637,9 @@ impl Elaborated<'_> {
     pub fn value(&mut self, i: usize, fuel: &mut k::Fuel) -> k::Result<Expr> {
         self.module.evaluate((self.imports.len() + i) as u32, fuel)
     }
+
+    /// The same for an imported declaration that the source uses.
+    pub fn imported_value(&mut self, id: u32, fuel: &mut k::Fuel) -> k::Result<Expr> { self.module.evaluate(id, fuel) }
 }
 
 #[cfg(test)]

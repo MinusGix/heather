@@ -1,0 +1,480 @@
+// What is known of the places at some point of the code, and what an instruction makes
+// of it. Each instruction of the word code is tested here with the places that a plan
+// gives it.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Thread::Act;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::table;
+import self::flow;
+import self::laid;
+import self::frame;
+import self::convention;
+import self::does;
+import self::divide;
+import native::machine::ins::{ Native::over };
+import self::ins;
+import self::words;
+
+namespace Native {
+    // What is known at some point: this place holds this word, or this constant. A
+    // place can hold several words that are the same.
+    fn Know → Sort { List<Pair<Nat, Arg>> }
+
+    fn Known(hs: Know(), w, s: Mach) → Sort {
+        match hs {
+            Nil => Unit,
+            Cons(h, _) with (rest) => Pair<s.at(h.fst) = arg_value(w, h.snd), rest>
+        }
+    }
+
+    // ## Looking it up
+    fn either(a, b: Bool) → Bool { way(a, true, b) }
+
+    fn has(hs: Know(), p: Nat, a: Arg) → Bool {
+        match hs {
+            Nil => false,
+            Cons(h, _) with (rest) => either(and_then(same(h.fst, p), same_arg(h.snd, a)), rest)
+        }
+    }
+
+    theorem either_true(a, b: Bool, h: either(a, b) = true): Or::<a = true, b = true> {
+        match a generalizing (h) {
+            true => Inl(Refl()),
+            false => Inr(h)
+        }
+    }
+
+    theorem has_right(hs: Know(), p: Nat, a: Arg, w, s: Mach, k: Known(hs, w, s), h: has(hs, p, a) = true): s.at(p) = arg_value(w, a) {
+        match hs generalizing (k, h) {
+            Nil => impossible_ft(h),
+            Cons(e, hs) => match either_true(_, _, h) {
+                Inl(g) => {
+                    let b := both_true(_, _, g);
+                    chain(map_eq(s.at, p, e.fst, flip(same_sound(e.fst, p, b.fst))), chain(k.fst, map_eq(λ(a: Arg) => arg_value(w, a), _, _, same_arg_right(e.snd, a, b.snd))))
+                },
+                Inr(g) => has_right(hs, p, a, w, s, k.snd, g)
+            }
+        }
+    }
+
+    fn all_in(want, hs: Know()) → Bool {
+        match want {
+            Nil => true,
+            Cons(h, _) with (rest) => and_then(has(hs, h.fst, h.snd), rest)
+        }
+    }
+
+    theorem all_known(want, hs: Know(), w, s: Mach, k: Known(hs, w, s), h: all_in(want, hs) = true): Known(want, w, s) {
+        match want generalizing (h) {
+            Nil => (),
+            Cons(e, want) => {
+                let b := both_true(_, _, h);
+                (has_right(hs, e.fst, e.snd, w, s, k, b.fst), all_known(want, hs, w, s, k, b.snd))
+            }
+        }
+    }
+
+    // ## Operands
+    fn stands_for(hs: Know(), x, y: Arg) → Bool {
+        match y {
+            at_(p) => has(hs, p, x),
+            imm(_) => same_arg(x, y)
+        }
+    }
+
+    fn agree(hs: Know(), xs: List<Arg>, at_: Nat → Arg) → Bool {
+        match xs generalizing (at_) {
+            Nil => true,
+            Cons(x, xs) => and_then(stands_for(hs, x, at_(0)), agree(hs, xs, λ j => at_(Succ(j))))
+        }
+    }
+
+    theorem stands_right(hs: Know(), x, y: Arg, w, s: Mach, k: Known(hs, w, s), h: stands_for(hs, x, y) = true): arg_value(s, y) = arg_value(w, x) {
+        match y generalizing (h) {
+            at_(p) => has_right(hs, p, x, w, s, k, h),
+            imm(c) => map_eq(λ(a: Arg) => arg_value(w, a), Arg::imm(c), x, flip(same_arg_right(x, Arg::imm(c), h)))
+        }
+    }
+
+    theorem agree_right(hs: Know(), xs: List<Arg>, at_: Nat → Arg, w, s: Mach, k: Known(hs, w, s), h: agree(hs, xs, at_) = true): Agree(xs, at_, w, s) {
+        match xs generalizing (at_, h) {
+            Nil => (),
+            Cons(x, xs) => {
+                let b := both_true(_, _, h);
+                (stands_right(hs, x, at_(0), w, s, k, b.fst), agree_right(hs, xs, λ j => at_(Succ(j)), w, s, k, b.snd))
+            }
+        }
+    }
+
+    // ## A word that gets a new value
+    // The place `p` now holds the word `d`, and nothing else does.
+    fn renewed(hs: Know(), d, p: Nat) → Know() {
+        match hs {
+            Nil => Nil,
+            Cons(h, _) with (rest) => way(either(same(p, h.fst), owns(h.snd, d)), rest, Cons(h, rest))
+        }
+    }
+
+    theorem either_false(a, b: Bool, h: either(a, b) = false): Pair<a = false, b = false> {
+        match a generalizing (h) {
+            true => impossible_tf(h),
+            false => (Refl(), h)
+        }
+    }
+
+    theorem owns_other(a: Arg, d: Nat, x: Bits(64), w: Mach, h: owns(a, d) = false): arg_value(Mach::set(w, d, x), a) = arg_value(w, a) {
+        match a generalizing (h) {
+            at_(l) => put_other(w.at, d, l, x, λ p => ne_of_same(l, d, h)(flip(p))),
+            imm(_) => Refl()
+        }
+    }
+
+    theorem way_known(b: Bool, h: Pair<Nat, Arg>, hs: Know(), w, s: Mach, k: Known(hs, w, s), here: b = false → s.at(h.fst) = arg_value(w, h.snd)): Known(way(b, hs, Cons(h, hs)), w, s) {
+        match b generalizing (here) {
+            true => k,
+            false => (here(Refl()), k)
+        }
+    }
+
+    theorem renewed_known(hs: Know(), d, p: Nat, x: Bits(64), w, s, t: Mach, k: Known(hs, w, s), g: Got(s, t, p, x)): Known(renewed(hs, d, p), Mach::set(w, d, x), t) {
+        match hs generalizing (k) {
+            Nil => (),
+            Cons(h, hs) => way_known(_, h, _, _, t, renewed_known(hs, d, p, x, w, s, t, k.snd, g), λ no => {
+                let b := either_false(_, _, no);
+                chain(g.others(h.fst, ne_of_same(p, h.fst, b.fst)), chain(k.fst, flip(owns_other(h.snd, d, x, w, b.snd))))
+            })
+        }
+    }
+
+    // An instruction may use up another place besides the one for its result. What was
+    // there is forgotten first.
+    fn dropped(hs: Know(), p: Nat) → Know() {
+        match hs {
+            Nil => Nil,
+            Cons(h, _) with (rest) => way(same(p, h.fst), rest, Cons(h, rest))
+        }
+    }
+
+    theorem dropped_known(hs: Know(), p: Nat, x: Bits(64), w, s: Mach, k: Known(hs, w, s)): Known(dropped(hs, p), w, Mach::set(s, p, x)) {
+        match hs generalizing (k) {
+            Nil => (),
+            Cons(h, hs) => way_known(same(p, h.fst), h, _, w, _, dropped_known(hs, p, x, w, s, k.snd), λ no => chain(put_other(s.at, p, h.fst, x, ne_of_same(p, h.fst, no)), k.fst))
+        }
+    }
+
+    // ## Copies
+    // `p` gets what `a` has.
+    fn copied(hs: Know(), p: Nat, a: Arg) → Know() {
+        match hs {
+            Nil => match a {
+                at_(_) => Nil,
+                imm(_) => [(p, a)]
+            },
+            Cons(h, _) with (rest) => {
+                let more := way(owns(a, h.fst), Cons((p, h.snd), rest), rest);
+                way(same(p, h.fst), more, Cons(h, more))
+            }
+        }
+    }
+
+    theorem copied_known(hs: Know(), p: Nat, a: Arg, w, s: Mach, k: Known(hs, w, s)): Known(copied(hs, p, a), w, Mach::set(s, p, arg_value(s, a))) {
+        match hs generalizing (k) {
+            Nil => match a {
+                at_(_) => (),
+                imm(c) => (put_same(s.at, p, c), ())
+            },
+            Cons(h, hs) => {
+                let t := Mach::set(s, p, arg_value(s, a));
+                have rest: Known(copied(hs, p, a), w, t) := copied_known(hs, p, a, w, s, k.snd);
+                have more: ((b: Bool) → owns(a, h.fst) = b → Known(way(b, Cons((p, h.snd), copied(hs, p, a)), copied(hs, p, a)), w, t)) := λ b => match b {
+                    true => λ q => (chain(put_same(s.at, p, arg_value(s, a)), chain(map_eq(λ(a: Arg) => arg_value(s, a), _, _, owns_right(a, h.fst, q)), k.fst)), rest),
+                    false => λ _ => rest
+                };
+                way_known(same(p, h.fst), h, _, w, t, more(_, Refl()), λ no => chain(put_other(s.at, p, h.fst, _, ne_of_same(p, h.fst, no)), k.fst))
+            }
+        }
+    }
+
+    // A slot can only get what is in a register.
+    fn copy_ins(p: Nat, a: Arg) → Ins { way(is_reg(p), Ins::copy(p, a), Ins::save(p, place_of(a))) }
+
+    fn copy_ok(p: Nat, a: Arg) → Bool { either(is_reg(p), is_at(a)) }
+
+    theorem copy_does_it(p: Nat, a: Arg, s: Mach, h: copy_ok(p, a) = true): ins_after(copy_ins(p, a), s) = Mach::set(s, p, arg_value(s, a)) {
+        have on: ((b: Bool) → either(b, is_at(a)) = true → ins_after(way(b, Ins::copy(p, a), Ins::save(p, place_of(a))), s) = Mach::set(s, p, arg_value(s, a))) := λ b => match b {
+            true => λ _ => Refl(),
+            false => λ h => map_eq(Mach::set(s, p), _, _, at_value(a, s, h))
+        };
+        on(is_reg(p), h)
+    }
+
+    theorem copy_mem({ own: Rights }, f: Frame(own), p: Nat, a: Arg, s: Mach): InsMem(f, copy_ins(p, a), s) {
+        have on: (b: Bool) → InsMem(f, way(b, Ins::copy(p, a), Ins::save(p, place_of(a))), s) := λ b => match b {
+            true => (),
+            false => ()
+        };
+        on(is_reg(p))
+    }
+
+    // Instructions that were tested, and what is known after them.
+    struct Made {
+        ok: Bool,
+        code: List<Ins>,
+        know: Know()
+    }
+
+    fn all_ok(n: Nat, is_: List<Ins>) → Bool {
+        match is_ {
+            Nil => true,
+            Cons(i, _) with (rest) => and_then(ins_ok(n, i), rest)
+        }
+    }
+
+    fn copies(cs: List<Pair<Nat, Arg>>) → Know() → Made {
+        match cs {
+            Nil => λ hs => Made::mk(true, Nil, hs),
+            Cons(c, _) with (rest) => λ hs => {
+                let m := rest(copied(hs, c.fst, c.snd));
+                Made::mk(and_then(copy_ok(c.fst, c.snd), m.ok), Cons(copy_ins(c.fst, c.snd), m.code), m.know)
+            }
+        }
+    }
+
+    // The same words are there after the code, and the program's memory is the same.
+    fn Follows_({ own: Rights }, f: Frame(own), m: Made, w, s: Mach) → Sort { Pair<AllMem(f, m.code)(s), Pair<Known(m.know, w, after_all(m.code)(s)), after_all(m.code)(s).mem = w.mem>> }
+
+    theorem copies_right({ own: Rights }, f: Frame(own), cs: List<Pair<Nat, Arg>>, w: Mach): (hs: Know()) → (s: Mach) → copies(cs)(hs).ok = true → Known(hs, w, s) → s.mem = w.mem → Follows_(f, copies(cs)(hs), w, s) {
+        match cs {
+            Nil => λ hs s ok k mem => ((), (k, mem)),
+            Cons(c, cs) with (ih) => λ hs s ok k mem => {
+                let b := both_true(_, _, ok);
+                let to := Mach::set(s, c.fst, arg_value(s, c.snd));
+                have more: Follows_(f, copies(cs)(copied(hs, c.fst, c.snd)), w, to) := ih(_, to, b.snd, copied_known(hs, c.fst, c.snd, w, s, k), mem);
+                have now: Follows_(f, copies(cs)(copied(hs, c.fst, c.snd)), w, ins_after(copy_ins(c.fst, c.snd), s)) := eq_subst_l(λ(t: Mach) => Follows_(f, copies(cs)(copied(hs, c.fst, c.snd)), w, t), copy_does_it(c.fst, c.snd, s, b.fst), more);
+                ((copy_mem(f, c.fst, c.snd, s), now.fst), now.snd)
+            }
+        }
+    }
+
+    // ## Words that move
+    // No instruction is needed when `d` gets the word `x`: a place that holds `x` holds
+    // both now. And what held an old word that has a new value holds it no more.
+    fn gets_arg(o: Option<Arg>, x: Arg) → Bool {
+        match o {
+            None => false,
+            Some(a) => same_arg(a, x)
+        }
+    }
+
+    fn unmoved(o: Option<Arg>) → Bool {
+        match o {
+            None => true,
+            Some(_) => false
+        }
+    }
+
+    fn stays(ms: List<Pair<Nat, Arg>>, x: Arg) → Bool {
+        match x {
+            imm(_) => true,
+            at_(l) => unmoved(move_for(ms, l))
+        }
+    }
+
+    // The new names for a place that holds `x`, and then `rest`.
+    fn names(all, ms: List<Pair<Nat, Arg>>, p: Nat, x: Arg, rest: Know()) → Know() {
+        match ms {
+            Nil => rest,
+            Cons(m, _) with (more) => way(gets_arg(move_for(all, m.fst), x), Cons((p, Arg::at_(m.fst)), more), more)
+        }
+    }
+
+    fn moved_know(ms: List<Pair<Nat, Arg>>, hs: Know()) → Know() {
+        match hs {
+            Nil => Nil,
+            Cons(h, _) with (rest) => names(ms, ms, h.fst, h.snd, way(stays(ms, h.snd), Cons(h, rest), rest))
+        }
+    }
+
+    theorem gets_right(o: Option<Arg>, x: Arg, w: Mach, d: Nat, h: gets_arg(o, x) = true): arg_or(o, w, d) = arg_value(w, x) {
+        match o generalizing (h) {
+            None => impossible_ft(h),
+            Some(a) => map_eq(λ(a: Arg) => arg_value(w, a), _, _, same_arg_right(a, x, h))
+        }
+    }
+
+    theorem stays_right(ms: List<Pair<Nat, Arg>>, x: Arg, w: Mach, h: stays(ms, x) = true): arg_value(word_after(WordIns::moves(ms), w), x) = arg_value(w, x) {
+        match x generalizing (h) {
+            imm(_) => Refl(),
+            at_(l) => {
+                have on: ((o: Option<Arg>) → unmoved(o) = true → arg_or(o, w, l) = w.at(l)) := λ o => match o {
+                    None => λ _ => Refl(),
+                    Some(_) => λ h => impossible_ft(h)
+                };
+                on(move_for(ms, l), h)
+            }
+        }
+    }
+
+    theorem names_known(all, ms: List<Pair<Nat, Arg>>, p: Nat, x: Arg, rest: Know(), w, s: Mach, here: s.at(p) = arg_value(w, x), k: Known(rest, word_after(WordIns::moves(all), w), s)): Known(names(all, ms, p, x, rest), word_after(WordIns::moves(all), w), s) {
+        match ms {
+            Nil => k,
+            Cons(m, ms) with (more) => {
+                have on: ((b: Bool) → gets_arg(move_for(all, m.fst), x) = b → Known(way(b, Cons((p, Arg::at_(m.fst)), names(all, ms, p, x, rest)), names(all, ms, p, x, rest)), word_after(WordIns::moves(all), w), s)) := λ b => match b {
+                    true => λ q => (chain(here, flip(gets_right(_, x, w, m.fst, q))), more),
+                    false => λ _ => more
+                };
+                on(_, Refl())
+            }
+        }
+    }
+
+    theorem moved_known(ms: List<Pair<Nat, Arg>>, hs: Know(), w, s: Mach, k: Known(hs, w, s)): Known(moved_know(ms, hs), word_after(WordIns::moves(ms), w), s) {
+        match hs generalizing (k) {
+            Nil => (),
+            Cons(h, hs) => {
+                have rest: Known(moved_know(ms, hs), word_after(WordIns::moves(ms), w), s) := moved_known(ms, hs, w, s, k.snd);
+                have on: ((b: Bool) → stays(ms, h.snd) = b → Known(way(b, Cons(h, moved_know(ms, hs)), moved_know(ms, hs)), word_after(WordIns::moves(ms), w), s)) := λ b => match b {
+                    true => λ q => (chain(k.fst, flip(stays_right(ms, h.snd, w, q))), rest),
+                    false => λ _ => rest
+                };
+                names_known(ms, ms, h.fst, h.snd, _, w, s, k.fst, on(_, Refl()))
+            }
+        }
+    }
+
+    // ## One instruction of the word code
+    fn nth_arg(xs: List<Arg>) → Nat → Arg {
+        match xs {
+            Nil => λ _ => Arg::imm(BitVec::ofNat(0)),
+            Cons(x, _) with (rest) => λ j => match j {
+                Zero => x,
+                Succ(j) => rest(j)
+            }
+        }
+    }
+
+    // With the operands at the places `xs`, and the result at the place `d`.
+    fn make(i: WordIns, xs: List<Arg>, d: Nat, hs: Know()) → Made {
+        match i {
+            def(k, o) => {
+                let o' := op_with(o, nth_arg(xs));
+                Made::mk(and_then(agree(hs, op_args(o), nth_arg(xs)), emit_ok(o', d)), emit(o', d), Cons((d, Arg::at_(k)), renewed(hs, k, d)))
+            },
+            moves(ms) => Made::mk(true, Nil, moved_know(ms, hs)),
+            store(size, r, x) => {
+                let r' := at_with(r, nth_arg(xs)(1), nth_arg(xs)(2));
+                Made::mk(and_then(agree(hs, Cons(x, at_args(r)), nth_arg(xs)), and_then(at_ok(r'), is_at(nth_arg(xs)(0)))), [Ins::store(size, ref_for(r'), place_of(nth_arg(xs)(0)))], hs)
+            },
+            divide(rest, sign, wide, k, x, y) => Made::mk(and_then(agree(hs, [x, y], nth_arg(xs)), and_then(same_arg(nth_arg(xs)(0), Arg::at_(0)), is_at(nth_arg(xs)(1)))), [Ins::divide(sign, wide, place_of(nth_arg(xs)(1)))], Cons((way(rest, 2, 0), Arg::at_(k)), renewed(dropped(hs, way(rest, 0, 2)), k, way(rest, 2, 0))))
+        }
+    }
+
+    theorem same_mem({ own: Rights }, f: Frame(own), o: WordOp, at_: Nat → Arg, w, s: Mach, h: Agree(op_args(o), at_, w, s), mem: OpMem(f, o, w)): OpMem(f, op_with(o, at_), s) {
+        match o generalizing (h, mem) {
+            load(size, r) => eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd), mem),
+            alu(_, _, _, _) => (),
+            times(_, _, _) => (),
+            flip_bits(_, _) => (),
+            negate(_, _) => (),
+            flag(_, _) => (),
+            choose(_, _, _) => (),
+            shift(_, _, _, _) => (),
+            shift_by(_, _, _, _) => (),
+            extend(_, _, _) => (),
+            sum(_, _) => ()
+        }
+    }
+
+    theorem known_mem(hs: Know(), w: Mach, m: Bytewise, s: Mach, k: Known(hs, w, s)): Known(hs, Mach::mk(w.at, m), s) {
+        match hs generalizing (k) {
+            Nil => (),
+            Cons(h, hs) => (chain(k.fst, match h.snd {
+                at_(_) => Refl(),
+                imm(_) => Refl()
+            }), known_mem(hs, w, m, s, k.snd))
+        }
+    }
+
+    theorem known_here(hs: Know(), w, s: Mach, m: Bytewise, k: Known(hs, w, s)): Known(hs, w, Mach::mk(s.at, m)) {
+        match hs generalizing (k) {
+            Nil => (),
+            Cons(h, hs) => (k.fst, known_here(hs, w, s, m, k.snd))
+        }
+    }
+
+    theorem merged_grown(wide: Bool, old: Bits(64), x: Bits(long_bits(wide))): Act::merged(long(wide), old, x) = grown(wide, x) {
+        match wide generalizing (x) {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    // Where the results are after a division: the one that is wanted in its register, the
+    // other register used up, and every other place as before.
+    theorem divided_got(rest, wide: Bool, a, q, r: Bits(long_bits(wide)), s: Mach): Got(Mach::set(s, way(rest, 0, 2), over(over(over(s, long(wide), 2, a), long(wide), 0, q), long(wide), 2, r).at(way(rest, 0, 2))), over(over(over(s, long(wide), 2, a), long(wide), 0, q), long(wide), 2, r), way(rest, 2, 0), grown(wide, way(rest, r, q))) {
+        let s1 := over(s, long(wide), 2, a);
+        let s2 := over(s1, long(wide), 0, q);
+        let s3 := over(s2, long(wide), 2, r);
+        have others: (k: Nat) → (0 = k → Empty) → (2 = k → Empty) → s3.at(k) = s.at(k) := λ k no two => chain(put_other(s2.at, 2, k, _, two), chain(put_other(s1.at, 0, k, _, no), put_other(s.at, 2, k, _, two)));
+        match rest {
+            true => Got::mk(merged_grown(wide, s2.at(2), r), λ k no => match eq_dec(0, k) {
+                Inl(e) => eq_subst_r(λ(k: Nat) => s3.at(k) = Mach::set(s, 0, s3.at(0)).at(k), e, Refl()),
+                Inr(e) => chain(others(k, e, no), flip(put_other(s.at, 0, k, _, e)))
+            }, Refl()),
+            false => Got::mk(merged_grown(wide, s1.at(0), q), λ k no => match eq_dec(2, k) {
+                Inl(e) => eq_subst_r(λ(k: Nat) => s3.at(k) = Mach::set(s, 2, s3.at(2)).at(k), e, Refl()),
+                Inr(e) => chain(others(k, no, e), flip(put_other(s.at, 2, k, _, e)))
+            }, Refl())
+        }
+    }
+
+    theorem make_right({ own: Rights }, f: Frame(own), i: WordIns, xs: List<Arg>, d: Nat, hs: Know(), w, s: Mach, ok: make(i, xs, d, hs).ok = true, fine: WordFine(f, i, w), k: Known(hs, w, s), mem: s.mem = w.mem): Follows_(f, make(i, xs, d, hs), word_after(i, w), s) {
+        match i generalizing (ok, fine) {
+            def(j, o) => {
+                let b := both_true(_, _, ok);
+                let at_ := nth_arg(xs);
+                have a: Agree(op_args(o), at_, w, s) := agree_right(hs, _, at_, w, s, k, b.fst);
+                let e := emit_right(f, op_with(o, at_), d, s, b.snd, same_mem(f, o, at_, w, s, a, fine));
+                have got: Got(s, after_all(emit(op_with(o, at_), d))(s), d, op_value(o, w)) := Got::mk(chain(e.snd.there, op_same(o, at_, w, s, mem, a)), e.snd.others, e.snd.mem);
+                (e.fst, ((chain(got.there, flip(put_same(w.at, j, op_value(o, w)))), renewed_known(hs, j, d, _, w, s, _, k, got)), chain(got.mem, mem)))
+            },
+            moves(ms) => ((), (moved_known(ms, hs, w, s, k), mem)),
+            store(size, r, x) => {
+                let b := both_true(_, _, ok);
+                let c := both_true(_, _, b.snd);
+                let at_ := nth_arg(xs);
+                have a: Agree(Cons(x, at_args(r)), at_, w, s) := agree_right(hs, _, at_, w, s, k, b.fst);
+                have to: ref_address(s, ref_for(at_with(r, at_(1), at_(2)))) = at_address(w, r) := chain(ref_same(at_with(r, at_(1), at_(2)), s, c.fst), same_at_address(r, at_(1), λ j => at_(Succ(Succ(j))), w, s, a.snd.fst, a.snd.snd));
+                have val: s.at(place_of(at_(0))) = arg_value(w, x) := chain(at_value(at_(0), s, c.snd), a.fst);
+                ((eq_subst_l(λ(a: Linear) => CanWrite(f, Range::mk(a, Size::bytes(size))), to, fine), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), chain(cong_args(λ(a: Linear)(v: Bits(64)) => Bytewise::write(s.mem, Size::bytes(size), a, Act::low(size, v)), to, val), map_eq(λ(m: Bytewise) => Bytewise::write(m, Size::bytes(size), at_address(w, r), Act::low(size, arg_value(w, x))), _, _, mem))))
+            },
+            divide(rest, sign, wide, j, x, y) => {
+                let b := both_true(_, _, ok);
+                let c := both_true(_, _, b.snd);
+                let at_ := nth_arg(xs);
+                let low := λ(a: Bits(64)) => Act::low(long(wide), a);
+                have a: Agree([x, y], at_, w, s) := agree_right(hs, _, at_, w, s, k, b.fst);
+                have p: low(s.at(0)) = low(arg_value(w, x)) := map_eq(low, _, _, chain(map_eq(λ(a: Arg) => arg_value(s, a), _, _, flip(same_arg_right(at_(0), Arg::at_(0), c.fst))), a.fst));
+                have q: low(s.at(place_of(at_(1)))) = low(arg_value(w, y)) := map_eq(low, _, _, chain(at_value(at_(1), s, c.snd), a.snd.fst));
+                let x' := low(s.at(0));
+                let y' := low(s.at(place_of(at_(1))));
+                let got := divided_got(rest, wide, upper(sign, wide, x'), quotient_of(sign, x', y'), remainder_of(sign, x', y'), s);
+                have value: grown(wide, part_of(rest, sign, x', y')) = grown(wide, part_of(rest, sign, low(arg_value(w, x)), low(arg_value(w, y)))) := cong_args(λ(a: Bits(long_bits(wide)))(b: Bits(long_bits(wide))) => grown(wide, part_of(rest, sign, a, b)), p, q);
+                have can: CanDivide(sign, x', y') := eq_subst_l(λ(a: Bits(long_bits(wide))) => CanDivide(sign, a, y'), p, eq_subst_l(λ(b: Bits(long_bits(wide))) => CanDivide(sign, low(arg_value(w, x)), b), q, fine));
+                ((can, ()), ((chain(got.there, chain(value, flip(put_same(w.at, j, _)))), renewed_known(dropped(hs, way(rest, 0, 2)), j, way(rest, 2, 0), _, w, _, _, dropped_known(hs, way(rest, 0, 2), _, w, s, k), Got::mk(chain(got.there, value), got.others, got.mem))), mem))
+            }
+        }
+    }
+}
