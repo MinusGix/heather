@@ -177,11 +177,11 @@ namespace TrieMap<K: Route, V: Type> {
         }
     }
 
-    theorem lookup_entries(m: TrieMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) { trans(_, _, _, Trie::lookup_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), a), Option::or_none(m.get(a))) }
+    theorem lookup_entries(m: TrieMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) { Trie::lookup_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), a).trans(Option::or_none(m.get(a))) }
 
-    theorem size_to_map(m: TrieMap<K, V>): m.to_map().size() = m.size() { trans(_, _, _, Trie::len_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), λ _ _ _ => Refl()), plus_zero_right(m.size())) }
+    theorem size_to_map(m: TrieMap<K, V>): m.to_map().size() = m.size() { Trie::len_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), λ _ _ _ => Refl()).trans(plus_zero_right(m.size())) }
 
-    theorem get_to_map(m: TrieMap<K, V>, a: K): m.to_map().get(a) = m.get(a) { trans(_, _, _, FinMap::get_of(m.entries(), a), lookup_entries(m, a)) }
+    theorem get_to_map(m: TrieMap<K, V>, a: K): m.to_map().get(a) = m.get(a) { FinMap::get_of(m.entries(), a).trans(lookup_entries(m, a)) }
 
     theorem to_map_empty: (empty<K, V>).to_map() = FinMap::empty { Refl() }
 
@@ -225,6 +225,6 @@ namespace TrieMap<K: Route, V: Type> {
 
     // A map in a trie is known by the finite map that it is.
     theorem eq_of_to_map({ m, n: TrieMap<K, V> }, h: m.to_map() = n.to_map()): m = n {
-        ext(λ a => trans(_, _, _, sym(_, _, get_to_map(m, a)), trans(_, _, _, by rw(h), get_to_map(n, a))))
+        ext(λ a => get_to_map(m, a).symm.trans(Eq::trans(by rw(h), get_to_map(n, a))))
     }
 }

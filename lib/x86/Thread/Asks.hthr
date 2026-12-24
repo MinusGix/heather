@@ -129,9 +129,9 @@ namespace Path {
 
     // The needs of `ns` come after those that were due before.
     theorem due_first(own: Rights, ns, due: List<Need>, P: Sort, h: Due(own, rev_acc(ns, due), P)): Due(own, due, Needing(own, ns, P)) {
-        have front: rev_acc(due, Nil) == rev(due) = chain(rev_acc_eq(due, Nil), append_nil(rev(due)));
-        have all: rev_acc(rev_acc(ns, due), Nil) == append(rev(due), ns) = chain(rev_acc_twice(ns, due, Nil), chain(map_eq(|xs: List<Need>| rev_acc(due, xs), _, _, append_nil(ns)), rev_acc_eq(due, ns)));
-        eq_subst_r(|xs: List<Need>| Needing(own, xs, Needing(own, ns, P)), flip(front), needing_append(own, rev(due), ns, P, eq_subst_r(|xs: List<Need>| Needing(own, xs, P), all, h)))
+        have front: rev_acc(due, Nil) == rev(due) = rev_acc_eq(due, Nil).trans(append_nil(rev(due)));
+        have all: rev_acc(rev_acc(ns, due), Nil) == append(rev(due), ns) = rev_acc_twice(ns, due, Nil).trans(map_eq(|xs: List<Need>| rev_acc(due, xs), _, _, append_nil(ns)).trans(rev_acc_eq(due, ns)));
+        eq_subst_r(|xs: List<Need>| Needing(own, xs, Needing(own, ns, P)), front, needing_append(own, rev(due), ns, P, eq_subst_r(|xs: List<Need>| Needing(own, xs, P), all, h)))
     }
 
     theorem written(due: List<Need>, More: List<Need> → Sort, h: Written(due, More)): More(due) {
@@ -200,7 +200,7 @@ namespace Path {
                     have more: (due: List<Need>, at: Nat, rest: Code, s: State) → M(due, at, rest, s) → Due(own, due, M'(at, rest, State::view(s))) = |due, at, rest, s, h| asks'(own, code, stops, base, Q, fuel, us', vs, |j, k, e| alike(Succ(j), k, map_eq(|x: Nat| Succ(x), _, _, e)), due, at, rest, s, h);
                     let n = AsmLine::size(l);
                     have step: Due(own, due, Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(vs(fuel), l.instr, n)(State::view(s)), at + n, rest, State::view(s))) = eq_subst_r(|o: Outcome<Unit>| Due(own, due, Step(own, code, stops, base, Q, M', Instr::flow(l.instr), o, at + n, rest, State::view(s))), (Mirrors::next(vs(fuel), l.instr, n)).at(s), ask_step(own, code, stops, base, Q, M, M', more, Instr::flow(l.instr), Eager::next(vs(fuel), l.instr, n)(s), due, at + n, rest, s, h));
-                    eq_subst_r(|u: Undefined| Due(own, due, Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(u, l.instr, n)(State::view(s)), at + n, rest, State::view(s))), flip(alike(0, fuel, Refl())), step)
+                    eq_subst_r(|u: Undefined| Due(own, due, Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(u, l.instr, n)(State::view(s)), at + n, rest, State::view(s))), alike(0, fuel, Refl()), step)
                 }
             }
         }

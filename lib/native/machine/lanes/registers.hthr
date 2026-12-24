@@ -56,7 +56,7 @@ namespace Native {
         theorem made_nothing({ own: Rights }, f: Frame(own), n: Nat, s: Mach): Made(own, f, n, Nil, n, s) { Made::mk((), le_refl(n), before_itself(n, s)) }
 
         theorem made_then({ own: Rights }, { f: Frame(own) }, { n, m, k: Nat }, { xs, ys: List<WordIns> }, { s: Mach }, h: Made(own, f, n, xs, m, s), g: Made(own, f, m, ys, k, run_all(xs)(s))): Made(own, f, n, append(xs, ys), k, s) {
-            Made::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(_, _, _, h.le, g.le), eq_subst_l(Before(n, s), run_append(xs, ys)(s), Before::mk(λ k less => chain(g.before.words(k, le_trans(_, _, _, less, h.le)), h.before.words(k, less)), chain(g.before.mem, h.before.mem))))
+            Made::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(_, _, _, h.le, g.le), eq_subst_l(Before(n, s), run_append(xs, ys)(s), Before::mk(λ k less => g.before.words(k, le_trans(_, _, _, less, h.le)).trans(h.before.words(k, less)), g.before.mem.trans(h.before.mem))))
         }
 
         // One new value of 128 bits.
@@ -85,14 +85,14 @@ namespace Native {
                     let x := vec_value(make(q), t);
                     let t' := put_both(t, d + 2 * q, x);
                     have still: Below(d + 2 * q, t.at, t'.at) := λ k less => Wide::below_both(t, d + 2 * q, d + 2 * q, k, x, by omega, less);
-                    let r := ih(Succ(q), by omega, t', Before::mk(λ k less => chain(still(k, by omega), h.words(k, less)), h.mem));
+                    let r := ih(Succ(q), by omega, t', Before::mk(λ k less => still(k, by omega).trans(h.words(k, less)), h.mem));
                     let u := run_all(for_each(make, d, count)(Succ(q)))(t');
-                    have here: both_at(u.at, d + 2 * q) = vec_value(make(q), s) := chain(eq_congr(cong_fn(TwoWords::joined, r.before.words(d + 2 * q, by omega)), r.before.words(Succ(d + 2 * q), by omega)), chain(Wide::both_there(t, d + 2 * q, x), looks(q, by omega, s, t, h)));
+                    have here: both_at(u.at, d + 2 * q) = vec_value(make(q), s) := eq_congr(cong_fn(TwoWords::joined, r.before.words(d + 2 * q, by omega)), r.before.words(Succ(d + 2 * q), by omega)).trans(Wide::both_there(t, d + 2 * q, x).trans(looks(q, by omega, s, t, h)));
                     let At := λ(k: Nat) => both_at(u.at, d + 2 * k) = vec_value(make(k), s);
                     Filled::mk(λ i less => match i generalizing (less) {
                         Zero => eq_subst_l(At, (by omega: q + 0 = q), here),
                         Succ(i) => eq_subst_l(At, (by omega: q + Succ(i) = Succ(q) + i), r.made(i, by omega))
-                    }, Before::mk(λ k less => chain(r.before.words(k, by omega), still(k, less)), r.before.mem))
+                    }, Before::mk(λ k less => r.before.words(k, by omega).trans(still(k, less)), r.before.mem))
                 }
             }
         }
@@ -107,7 +107,7 @@ namespace Native {
         theorem for_each_fine({ own: Rights }, f: Frame(own), make: Nat → VecOp, d, m: Nat, s: Mach, can: ∀ q: Nat, q < m → ∀ t: Mach, Before(d, s, t) → VecFine(f, VecIns::vec_def(d + 2 * q, make(q)), t), count: Nat): (q: Nat) → q + count <= m → (t: Mach) → Before(d, s, t) → AllFine(f, for_each(make, d, count)(q))(t) {
             match count {
                 Zero => λ _ _ _ _ => (),
-                Succ(count) with (ih) => λ q inside t h => (can(q, by omega, t, h), ih(Succ(q), by omega, _, Before::mk(λ k less => chain(Wide::below_both(t, d + 2 * q, d, k, vec_value(make(q), t), by omega, less), h.words(k, less)), h.mem)))
+                Succ(count) with (ih) => λ q inside t h => (can(q, by omega, t, h), ih(Succ(q), by omega, _, Before::mk(λ k less => Wide::below_both(t, d + 2 * q, d, k, vec_value(make(q), t), by omega, less).trans(h.words(k, less)), h.mem)))
             }
         }
 

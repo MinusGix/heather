@@ -45,8 +45,8 @@ namespace Native {
 
             theorem label_before({ g, h: Values() }, { size: Nat }, x: (n: Nat) → n < size → h(n) == g(n), s, s1: Places::State, kept: (n: Nat) → n < size → s1.regs(n) == s.regs(n), l: Label, m: Option<Met>, k: Nat, us: List<Ty>, vs: Vals(us), fit: Fits_label(l, size, k, us), e: Option<Nat>, t: Places::State): At_label(l, m, k, us, vs, h, s1, e, t) → At_label(l, m, k, us, vs, g, s, e, t) {
                 let into: (base: Nat) → base <= size → (m: Met) → Entered(base, us, vs, m, h, s1, t) → Entered(base, us, vs, m, g, s, t) = |base, le, m, E| {
-                    let more: More(entered(h, base, us, vs), entered(g, base, us, vs)) = |n, w, is_| chain(flip(same_entered(x, base, us, vs, le, n)), is_);
-                    Entered::mk(|n, low| chain(E.low(n, low), kept(n, le_trans(_, _, _, low, le))), |i, w, is_| more_right(more, _, w, _, E.values(i, w, is_)), more_owned(more, m.now, t.tree, E.owned))
+                    let more: More(entered(h, base, us, vs), entered(g, base, us, vs)) = |n, w, is_| same_entered(x, base, us, vs, le, n).symm.trans(is_);
+                    Entered::mk(|n, low| E.low(n, low).trans(kept(n, le_trans(_, _, _, low, le))), |i, w, is_| more_right(more, _, w, _, E.values(i, w, is_)), more_owned(more, m.now, t.tree, E.owned))
                 };
                 match l generalizing (fit) {
                     block(base, _) => |A| {
@@ -71,7 +71,7 @@ namespace Native {
                             Some(_) => |r| r,
                             None => match o generalizing (fit) {
                                 None => |r| r,
-                                Some(n) => |r| ⟨r.witness, (chain(flip(x(n, fit.snd.snd.snd.fst)), r.proof.fst), r.proof.snd)⟩
+                                Some(n) => |r| ⟨r.witness, (Eq::trans(x(n, fit.snd.snd.snd.fst), r.proof.fst), r.proof.snd)⟩
                             }
                         };
                         on(left_owners(us)(vs), A.snd.tree)
@@ -201,7 +201,7 @@ namespace Native {
                                 true => |e| {
                                     let two = Places::and_parts_(_, _, e);
                                     let one = Places::and_parts_(_, _, two.fst);
-                                    let w2: Owned(Now::away(refs, ways, was2, left), g, t) = Places::along(|n: Now| Owned(n, g, t), away_as(refs, refs2, ways, ways2, was2, left2, left, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), flip(same_sound(left, left2, two.snd))), w);
+                                    let w2: Owned(Now::away(refs, ways, was2, left), g, t) = Places::along(|n: Now| Owned(n, g, t), away_as(refs, refs2, ways, ways2, was2, left2, left, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(left, left2, two.snd)), w);
                                     ⟨w2.witness, ⟨w2.proof.witness, (w2.proof.proof.fst, (w2.proof.proof.snd.fst, |n, h| w2.proof.proof.snd.snd(n, (in_first_of(was, was2, n, h)).snd)))⟩⟩
                                 },
                                 false => |_| no_owned(g, t)
@@ -216,8 +216,8 @@ namespace Native {
                 Entered::mk(E.low, |i, v, e| {
                     let to = |k: Is| Right(k, v, entered(g, base, us, vs), t.regs(base + i));
                     match meet_is_at(m.is_)(m2.is_, i) {
-                        Inl(h) => Places::along(to, flip(h.fst), E.values(i, v, e)),
-                        Inr(h) => Places::along(to, flip(h), ())
+                        Inl(h) => Places::along(to, h.fst, E.values(i, v, e)),
+                        Inr(h) => Places::along(to, h.symm, ())
                     }
                 }, meet_now_first(m.now, m2.now, _, _, E.owned))
             }
@@ -226,8 +226,8 @@ namespace Native {
                 Entered::mk(E.low, |i, v, e| {
                     let to = |k: Is| Right(k, v, entered(g, base, us, vs), t.regs(base + i));
                     match meet_is_at(m.is_)(m2.is_, i) {
-                        Inl(h) => Places::along(to, flip(h.snd), E.values(i, v, e)),
-                        Inr(h) => Places::along(to, flip(h), ())
+                        Inl(h) => Places::along(to, h.snd, E.values(i, v, e)),
+                        Inr(h) => Places::along(to, h.symm, ())
                     }
                 }, meet_now_second(m.now, m2.now, _, _, E.owned))
             }
@@ -274,7 +274,7 @@ namespace Native {
                             Zero => match a {
                                 _ => Refl()
                             },
-                            Succ(k) => flip(meet_nothing(_))
+                            Succ(k) => meet_nothing(_)
                         },
                         Cons(b, bs) => match k {
                             Zero => Refl(),
@@ -290,7 +290,7 @@ namespace Native {
                     Nil => |_, _, h| h,
                     Cons(us, outs) with (ih) => |k, r| match r {
                         Inl(vs) => to(k, us, vs),
-                        Inr(r) => |h| Places::along(|n: Nat| Arrives(ls2, ends2, g, s, y, t, outs)(n)(r), one_on(d2, k), ih(Succ(k), r, Places::along(|n: Nat| Arrives(ls, ends, g, s, x, t, outs)(n)(r), flip(one_on(d, k)), h)))
+                        Inr(r) => |h| Places::along(|n: Nat| Arrives(ls2, ends2, g, s, y, t, outs)(n)(r), one_on(d2, k), ih(Succ(k), r, Places::along(|n: Nat| Arrives(ls, ends, g, s, x, t, outs)(n)(r), one_on(d, k), h)))
                     }
                 }
             }
@@ -302,7 +302,7 @@ namespace Native {
                 match l generalizing (fit) {
                     block(_, _) => |A| ⟨k, (A.fst, (Refl(), A.snd))⟩,
                     round(_, _, _) => |A| ⟨k, (A.fst, (Refl(), A.snd))⟩,
-                    way(w, _, _, _, _) => |A| ⟨k - w, (chain(A.fst, Places::mapped(Some::<Nat>, one_less_out(k, w, fit.snd.snd.snd.snd))), (Refl(), A.snd))⟩
+                    way(w, _, _, _, _) => |A| ⟨k - w, (A.fst.trans(Places::mapped(Some::<Nat>, one_less_out(k, w, fit.snd.snd.snd.snd))), (Refl(), A.snd))⟩
                 }
             }
 

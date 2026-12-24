@@ -160,7 +160,7 @@ namespace Native {
         let o := both_true(_, _, ok);
         let c := both_true(_, _, o.snd);
         have a: Agree([q.left, q.right], nth_arg(xs), w, s) := agree_right(hs, _, _, w, s, k, o.fst);
-        (c.snd, chain(test_same(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)), s, c.fst), chain(same_ask(q, _, _, w, s, a.fst, a.snd.fst), h)))
+        (c.snd, test_same(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)), s, c.fst).trans(same_ask(q, _, _, w, s, a.fst, a.snd.fst).trans(h)))
     }
 
     theorem not_ok<T>(h: not_done().ok = true): T { impossible_ft(h) }
@@ -195,7 +195,7 @@ namespace Native {
                     address(j, a) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
                         let b := both_true(_, _, ok);
                         let x := constant_at(K.home, a);
-                        (b.fst, rest(Q, Mach::set(w, j, x), h, p, ends, _, Mach::set(t, d, x), b.snd, (chain(put_same(t.at, d, x), flip(put_same(w.at, j, x))), renewed_known(_, j, d, x, w, t, _, k, got_set(t, d, x, x, Refl()))), mem))
+                        (b.fst, rest(Q, Mach::set(w, j, x), h, p, ends, _, Mach::set(t, d, x), b.snd, (put_same(t.at, d, x).trans(put_same(w.at, j, x).symm), renewed_known(_, j, d, x, w, t, _, k, got_set(t, d, x, x, Refl()))), mem))
                     }),
                     simple(i) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => made_right(f, conv, K, make(i, xs, d, copies(cs)(hs).know), _, _, word_after(i, w), t, ok, λ ok => make_right(f, i, xs, d, copies(cs)(hs).know, w, t, ok, h.fst, k, mem), λ ok t k mem => rest(Q, word_after(i, w), h.snd, p, ends, _, t, ok, k, mem)))
                 },

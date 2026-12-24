@@ -83,11 +83,11 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem insert_new_lt({ x, y: A }, h: x < y, t: List<A>): [y, ..t].insert_new(x) = [x, y, ..t] { chain(Condition::skipped(A.ne_of_lt(h)), Condition::taken(A.le_of_lt(h))) }
+    theorem insert_new_lt({ x, y: A }, h: x < y, t: List<A>): [y, ..t].insert_new(x) = [x, y, ..t] { Condition::skipped(A.ne_of_lt(h)).trans(Condition::taken(A.le_of_lt(h))) }
 
     theorem insert_new_eq({ x, y: A }, h: x = y, t: List<A>): [y, ..t].insert_new(x) = [y, ..t] { Condition::taken(h) }
 
-    theorem insert_new_gt({ x, y: A }, h: y < x, t: List<A>): [y, ..t].insert_new(x) = [y, ..t.insert_new(x)] { chain(Condition::skipped(λ e => A.ne_of_lt(h, flip(e))), Condition::skipped(A.not_le_of_lt(h))) }
+    theorem insert_new_gt({ x, y: A }, h: y < x, t: List<A>): [y, ..t].insert_new(x) = [y, ..t.insert_new(x)] { Condition::skipped(λ e => A.ne_of_lt(h, Eq::symm(e))).trans(Condition::skipped(A.not_le_of_lt(h))) }
 
     theorem has_distinct(xs: List<A>, a: A): xs.distinct().has(a) = xs.has(a) {
         match xs {

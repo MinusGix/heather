@@ -92,13 +92,13 @@ namespace Native {
                 others: Or<Exists<Places::Cell>(|c| regs == Places::set(s.regs, d, c)), regs == s.regs>
             }
 
-            theorem copied_word({ L: Places::Language(Places::State) }, S: Speaks(L), d, x, n: Nat, u: Ty, v: Val(u), s: Places::State, reg: s.regs(x) == Places::Cell::num(n), right: Kept(u)(v)(Places::Cell::num(n))): One_copied(L, [does(Places::Op::word(d, first_number, [x]))], d, u, v, s) { One_copied::mk(Places::set(s.regs, d, Places::Cell::num(n)), one_op(S, _, s, _, Places::Does::word(d, first_number, [x], [n], s, (reg, Refl()))), Places::along(Kept(u)(v), flip(set_here(s.regs, d, _)), right), Inl(⟨Places::Cell::num(n), Refl()⟩)) }
+            theorem copied_word({ L: Places::Language(Places::State) }, S: Speaks(L), d, x, n: Nat, u: Ty, v: Val(u), s: Places::State, reg: s.regs(x) == Places::Cell::num(n), right: Kept(u)(v)(Places::Cell::num(n))): One_copied(L, [does(Places::Op::word(d, first_number, [x]))], d, u, v, s) { One_copied::mk(Places::set(s.regs, d, Places::Cell::num(n)), one_op(S, _, s, _, Places::Does::word(d, first_number, [x], [n], s, (reg, Refl()))), Places::along(Kept(u)(v), set_here(s.regs, d, _).symm, right), Inl(⟨Places::Cell::num(n), Refl()⟩)) }
 
             theorem copied_place({ L: Places::Language(Places::State) }, S: Speaks(L), d, x: Nat, reads: Bool, p: Place(), u: Ty, v: Val(u), s: Places::State, reg: s.regs(x) == as_cell(p), right: Kept(u)(v)(as_cell(p))): One_copied(L, [does(Places::Op::same(d, x, reads))], d, u, v, s) {
                 One_copied::mk(Places::set(s.regs, d, as_cell(p)), one_op(S, _, s, _, match p generalizing (reg, right) {
                     None => Places::Does::same_none(d, x, reads, s, reg),
                     Some(c) => Places::Does::same(d, x, reads, Places::Cell::ref(c), s, reg, ())
-                }), Places::along(Kept(u)(v), flip(set_here(s.regs, d, _)), right), Inl(⟨as_cell(p), Refl()⟩))
+                }), Places::along(Kept(u)(v), set_here(s.regs, d, _).symm, right), Inl(⟨as_cell(p), Refl()⟩))
             }
 
             theorem copied({ L: Places::Language(Places::State) }, S: Speaks(L), u: Ty, d, x: Nat, v: Val(u), s: Places::State, h: Kept(u)(v)(s.regs(x))): One_copied(L, copy(u, d, x), d, u, v, s) {
@@ -174,14 +174,14 @@ namespace Native {
                             Copied::mk(rest.regs, through_both(L, copy(u, to, x), copies(us)(Succ(to), xs))(s, t, _, one.runs, rest.runs), |i, v, h| match i generalizing (h) {
                                 Zero => {
                                     rw(-Option::some_inj(_, _, h));
-                                    rw(chain(Places::mapped(rest.regs, at_first(to)), rest.low(to, one_less(to))));
+                                    rw(Places::mapped(rest.regs, at_first(to)).trans(rest.low(to, one_less(to))));
                                     one.kept
                                 },
                                 Succ(i) => {
                                     rw(Places::mapped(rest.regs, one_on(to, i)));
                                     rest.kept(i, v, h)
                                 }
-                            }, |n, low| chain(rest.low(n, still_less(n, to, low)), elsewhere(one.regs, s.regs, to, one.others, n, |e| not_here(n, to, low, e))), |n, high| chain(rest.high(n, less_after(n, to, len(us), high)), elsewhere(one.regs, s.regs, to, one.others, n, |e| not_first(n, to, len(us), high, e))))
+                            }, |n, low| rest.low(n, still_less(n, to, low)).trans(elsewhere(one.regs, s.regs, to, one.others, n, |e| not_here(n, to, low, e))), |n, high| rest.high(n, less_after(n, to, len(us), high)).trans(elsewhere(one.regs, s.regs, to, one.others, n, |e| not_first(n, to, len(us), high, e))))
                         }
                     }
                 }

@@ -51,7 +51,7 @@ namespace EditRow {
 
     theorem entry_get({ n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { h: j < n }): (Buffer::get(n, r, j, h)).toNat() = entry(r, j) {
         have found: nth(r.items, j) = Some(Buffer::get(n, r, j, h)) := (read_index(r.items, j, _)).found;
-        sym(_, _, cong(λ o => (or_pad(o, 0)).toNat(), _, _, found))
+        cong(λ o => (or_pad(o, 0)).toNat(), _, _, found).symm
     }
 
     theorem entry_here({ n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { v: u32 }, { h: j < n }): entry(Buffer::set(n, r, j, v, h), j) = v.toNat() { cong(λ o => (or_pad(o, 0)).toNat(), _, _, nth_put_at_same(r.items, j, v, _)) }

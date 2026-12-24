@@ -167,7 +167,7 @@ theorem next_number(i, i2, s: Nat, less: i < i2): i * s + s <= i2 * s {
 }
 
 // # Two places have nothing in common
-theorem Spot::same({ s, t: Spot }, size: s.size = t.size, number: s.number = t.number): s = t { trans(_, _, _, cong(λ(j: Nat) => Spot::mk(j, s.number), _, _, size), cong(Spot::mk(t.size), _, _, number)) }
+theorem Spot::same({ s, t: Spot }, size: s.size = t.size, number: s.number = t.number): s = t { cong(λ(j: Nat) => Spot::mk(j, s.number), _, _, size).trans(cong(Spot::mk(t.size), _, _, number)) }
 
 namespace Spot {
     theorem in_row(s: Spot, { n, last: Nat }, there: s.There(n, last)): s.page(n) + pages_in(s.size) <= row_of(n, s.size) + 2 * n {
@@ -204,14 +204,14 @@ namespace Spot {
                     Inl(less) => {
                         have next := next_number(s.number, t.number, pages_in(s.size), less);
                         have all: (row_of(n, s.size) + s.number * pages_in(s.size)) + pages_in(s.size) <= row_of(n, s.size) + t.number * pages_in(s.size) := by omega;
-                        Inl(eq_subst_r(λ(j: Nat) => s.page(n) + pages_in(s.size) <= row_of(n, j) + t.number * pages_in(j), sym(_, _, same), all))
+                        Inl(eq_subst_r(λ(j: Nat) => s.page(n) + pages_in(s.size) <= row_of(n, j) + t.number * pages_in(j), same, all))
                     },
                     Inr(more) => match eq_dec(t.number, s.number) {
-                        Inl(is) => false_elim(other(Spot::same(sym(_, _, same), sym(_, _, is)))),
+                        Inl(is) => false_elim(other(Spot::same(same, is))),
                         Inr(not) => {
                             have next := next_number(t.number, s.number, pages_in(s.size), by omega);
                             have all: (row_of(n, s.size) + t.number * pages_in(s.size)) + pages_in(s.size) <= row_of(n, s.size) + s.number * pages_in(s.size) := by omega;
-                            Inr(eq_subst_r(λ(j: Nat) => (row_of(n, j) + t.number * pages_in(j)) + pages_in(j) <= s.page(n), sym(_, _, same), all))
+                            Inr(eq_subst_r(λ(j: Nat) => (row_of(n, j) + t.number * pages_in(j)) + pages_in(j) <= s.page(n), same, all))
                         }
                     }
                 }
@@ -298,7 +298,7 @@ theorem pick_some<A>(f: Nat → Option<A>, a: A): ∀ n: Nat, pick(n, f) = Some(
                     have ⟨i, low, is⟩ := ih(found);
                     ⟨i, by omega, is⟩
                 },
-                Some(b) => λ is found => ⟨m, by omega, trans(_, _, _, is, found)⟩
+                Some(b) => λ is found => ⟨m, by omega, is.trans(found)⟩
             };
             at(_, Refl())
         }
@@ -314,7 +314,7 @@ theorem pick_is<A>(f: Nat → Option<A>, a: A, i: Nat, is: f(i) = Some(a)): ∀ 
                 Some(a) => Some(a)
             }) = Some(a)) := λ o => match o {
                 None => λ none => match eq_dec(i, m) {
-                    Inl(here) => none_or_some(trans(_, _, _, sym(_, _, none), trans(_, _, _, cong(f, _, _, sym(_, _, here)), is))),
+                    Inl(here) => none_or_some(Eq::trans(none, cong(f, _, _, here.symm).trans(is))),
                     Inr(not) => ih(by omega, λ k b under => only(k, b, by omega))
                 },
                 Some(b) => λ found => cong(λ(a: A) => Some(a), _, _, only(m, b, by omega, found))
@@ -337,8 +337,8 @@ theorem spot_if_here(n, x: Nat, s: Spot, is: x = s.word(n)): spot_if(n, x, s) = 
 
 theorem spot_if_some(n, x: Nat, s, t: Spot, found: spot_if(n, x, s) = Some(t)): s = t ∧ x = s.word(n) {
     match eq_dec(x, s.word(n)) {
-        Inl(is) => ⟨Option::some_inj(_, _, trans(_, _, _, sym(_, _, spot_if_here(n, x, s, is)), found)), is⟩,
-        Inr(not) => none_or_some(trans(_, _, _, sym(_, _, cong(λ(b: Bool) => if b { Some(s) } else { None }, _, _, not_true(_, λ e => not(same_sound(_, _, e))))), found))
+        Inl(is) => ⟨Option::some_inj(_, _, Eq::trans(spot_if_here(n, x, s, is), found)), is⟩,
+        Inr(not) => none_or_some(cong(λ(b: Bool) => if b { Some(s) } else { None }, _, _, not_true(_, λ e => not(same_sound(_, _, e)))).symm.trans(found))
     }
 }
 
@@ -356,13 +356,13 @@ theorem spot_at_is(s: Spot, { n, last: Nat }, there: s.There(n, last)): spot_at(
         have ⟨i, number, here⟩ := pick_some(λ i => spot_if(n, x, Spot::mk(j, i)), t, _, row);
         have ⟨is, word⟩ := spot_if_some(n, x, _, t, here);
         rw(-is);
-        sym(_, _, s.same_word(Spot::mk(j, i), there, ⟨by omega, number⟩, word))
+        s.same_word(Spot::mk(j, i), there, ⟨by omega, number⟩, word)
     };
     have ⟨size, number⟩ := there;
     have row: spot_in(n, x, s.size) = Some(s) := pick_is(λ i => spot_if(n, x, Spot::mk(s.size, i)), s, s.number, spot_if_here(n, x, s, Refl()), _, number, λ i t low here => {
         have ⟨is, word⟩ := spot_if_some(n, x, _, t, here);
         rw(-is);
-        sym(_, _, s.same_word(Spot::mk(s.size, i), there, ⟨size, low⟩, word))
+        s.same_word(Spot::mk(s.size, i), there, ⟨size, low⟩, word)
     });
     pick_is(λ j => spot_in(n, x, j), s, s.size, row, _, by omega, only)
 }

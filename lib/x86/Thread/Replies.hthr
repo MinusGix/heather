@@ -28,7 +28,7 @@ namespace Linux {
             Succ(size) with (rest) => {
                 have first: m(start) = m'(start) := eq_subst_r(λ(a: Linear) => m(a) = m'(a), Linear::plus_zero(start), same(0, by omega));
                 have more: bytes(m, start + bv(1, 64), size) = bytes(m', start + bv(1, 64), size) := rest(start + bv(1, 64), λ k small => eq_subst_l(λ(a: Linear) => m(a) = m'(a), Linear::plus_plus(start, 1, k), same(Succ(k), by omega)));
-                chain(map_eq(λ(b: Byte) => Cons(b, bytes(m, start + bv(1, 64), size)), _, _, first), map_eq(Cons(m'(start)), _, _, more))
+                map_eq(λ(b: Byte) => Cons(b, bytes(m, start + bv(1, 64), size)), _, _, first).trans(map_eq(Cons(m'(start)), _, _, more))
             }
         }
     }
@@ -122,8 +122,8 @@ namespace Linux {
         match size generalizing (start, k, small) {
             Zero => false_elim(by omega),
             Succ(size) with (rest) => match k generalizing (small) {
-                Zero => map_eq(mem, _, _, flip(Linear::plus_zero(start))),
-                Succ(k) => chain(rest(start + bv(1, 64), k, by omega), map_eq(mem, _, _, Linear::plus_plus(start, 1, k)))
+                Zero => map_eq(mem, _, _, Linear::plus_zero(start)),
+                Succ(k) => rest(start + bv(1, 64), k, by omega).trans(map_eq(mem, _, _, Linear::plus_plus(start, 1, k)))
             }
         }
     }
@@ -132,7 +132,7 @@ namespace Linux {
         have each: (b: Bool) → (Fills::within(start, size, la) = b) → (filled(la) = if b { List::getD(bytes(seen, start, size), Bits::toNat(la - start), bv(0, 8)) } else { mem(la) }) := λ b at => match b generalizing (at) {
             true => {
                 have here: List::getD(bytes(seen, start, size), Bits::toNat(la - start), bv(0, 8)) = seen(start + bv(Bits::toNat(la - start), 64)) := bytes_at(seen, start, size, _, le_of_leb(_, _, at), _);
-                flip(chain(here, chain(map_eq(seen, _, _, Linear::reach(start, la)), inside(la, at))))
+                here.trans(map_eq(seen, _, _, Linear::reach(start, la)).trans(inside(la, at)))
             },
             false => outside(la, at)
         };
@@ -239,7 +239,7 @@ namespace Linux {
     theorem same_reply({ own: Rights }, { v, w: View }, { asked, answer: Sight }, known: Known(own, v), sees: Sight::Of(own, v, asked), shows: Sight::Of(own, w, answer)): reply(Answered(asked = asked, answer = answer)) = between(known.call, v, w) {
         have number: Table::get(asked.gpr, Gpr::rax) = v.gpr.rax := sees.gpr(Gpr::rax, _, Refl(), Refl());
         have word: Table::get(answer.gpr, Gpr::rax) = w.gpr.rax := shows.gpr(Gpr::rax, _, Refl(), Refl());
-        have found: service(Table::get(asked.gpr, Gpr::rax)) = Some(known.call) := chain(map_eq(service, _, _, number), known.listed);
+        have found: service(Table::get(asked.gpr, Gpr::rax)) = Some(known.call) := map_eq(service, _, _, number).trans(known.listed);
         have bytes: Fills::given(known.call.fills, Table::get(asked.gpr), answer.mem) = Fills::given(known.call.fills, Fills::word(v.gpr), w.mem) := same_given(known.call.fills, named(_, _, known.listed), sees, answer.mem, w.mem, λ la at => shows.mem(la, Inr(known.room(la, at))));
         rw(reply, word, found);
         map_eq(λ(bytes: List<Byte>) => Reply { word: w.gpr.rax, bytes: bytes }, _, _, bytes)

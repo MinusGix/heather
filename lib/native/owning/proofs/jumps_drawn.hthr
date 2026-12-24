@@ -160,12 +160,12 @@ namespace Native {
                         Zeroed::mk(rest.regs, ⟨t, (let_does(S, from, 0, s), rest.runs)⟩, |n, a, b| match first_or_later(from, count, n, a, b) {
                             Inl(e) => {
                                 rw(e);
-                                chain(rest.others(from, Inl(one_less(from))), set_here(s.regs, from, _))
+                                rest.others(from, Inl(one_less(from))).trans(set_here(s.regs, from, _))
                             },
                             Inr(h) => rest.zero(n, h.fst, h.snd)
                         }, |n, h| {
                             let h = out_later(from, count, n, h);
-                            chain(rest.others(n, h.fst), set_other(s.regs, from, _, n, h.snd))
+                            rest.others(n, h.fst).trans(set_other(s.regs, from, _, n, h.snd))
                         })
                     }
                 }
@@ -194,7 +194,7 @@ namespace Native {
                         Nil => false_elim(args),
                         Cons(x, xs) => {
                             let on: (b: Bool) → is_owners(u) == b → Given_back(g, Places::on_side(b, Some(x), first_owners(us)(xs)), Places::on_side(b, Some(things_in(Value::mk(u, vs.fst))), left_owners(us)(vs.snd))) = |b| match b {
-                                true => |e| Given_back::one(x, _, chain(args.fst, Places::mapped(Some::<Value>, owners_value(u, vs.fst, e)))),
+                                true => |e| Given_back::one(x, _, args.fst.trans(Places::mapped(Some::<Value>, owners_value(u, vs.fst, e)))),
                                 false => |_| ih(xs, vs.snd, args.snd)
                             };
                             on(_, Refl())
@@ -252,7 +252,7 @@ namespace Native {
                 ⟨t, (through_then(L, _, Places::Code::leave(l))(s, t, t, Some(l), runs, (Refl(), Refl())), Out::mk(set_here(B.regs, 0, _), |i, v, e| {
                     rw(set_other(B.regs, 0, Places::Cell::num(w), base + i, |e| not_tag(base, i, one, e)));
                     B.kept(i, v, e)
-                }, |n, ge, lt, h| chain(set_other(B.regs, 0, _, n, |e| not_tag_(n, ge, e)), chain(match h {
+                }, |n, ge, lt, h| set_other(B.regs, 0, _, n, |e| not_tag_(n, ge, e)).trans(Eq::trans(match h {
                     Inl(h) => B.low(n, h),
                     Inr(h) => B.high(n, h)
                 }, Z.zero(n, from_zero(n), by omega))), leaves_right(sh, us, xs, vs, args, o, left)))⟩

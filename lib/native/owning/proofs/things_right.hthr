@@ -85,7 +85,7 @@ namespace Native {
                 Cons(i, c) with (ih) => |v, o, x| {
                     let on: (m: Option<Thing>) → find(c)(o) == m → Option::and_then(m, |t| go(t, i)) == Some(x) → find(Cons(i, c))(changed(o, i, v, m, put(c))) == Some(v) = |m| match m {
                         None => |_, h| Option::none_ne_some(x, h, _),
-                        Some(t) => |e, h| chain(Places::mapped(|m: Option<Thing>| Option::and_then(m, |t| go(t, i)), ih(change(t, i, v), o, t, e)), go_there(t, i, x, v)(h))
+                        Some(t) => |e, h| Places::mapped(|m: Option<Thing>| Option::and_then(m, |t| go(t, i)), ih(change(t, i, v), o, t, e)).trans(go_there(t, i, x, v)(h))
                     };
                     on(_, Refl())
                 }
@@ -101,7 +101,7 @@ namespace Native {
                         let on: (r: Option<Places::Path()>) → Places::Stripped(c, q, r) → find(q)(put(c)(change(t, i, v), o)) == find(q)(o) = |r, s| match s {
                             // `q` begins at the same node, and goes on another way.
                             within(rest, is_) => {
-                                let some = |n: rest == Nil| no.left(Places::along(|q: Places::Path()| Places::Under(Cons(i, c), q), chain(flip(Places::mapped(|r: Places::Path()| append(r, c), n)), is_), Places::under_child(c, c, i, Places::under_self(c))));
+                                let some = |n: rest == Nil| no.left(Places::along(|q: Places::Path()| Places::Under(Cons(i, c), q), Places::mapped(|r: Places::Path()| append(r, c), n).symm.trans(is_), Places::under_child(c, c, i, Places::under_self(c))));
                                 rw(-is_);
                                 rw(find_further(rest, c, _, _, read_same(c)(change(t, i, v), o, t, e)));
                                 rw(find_further(rest, c, _, _, e));
@@ -181,8 +181,8 @@ namespace Native {
             match rest {
                 Nil => map_nothing(_),
                 Cons(i, rest) with (ih) => match rest generalizing (ih) {
-                    Nil => chain(Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), map_nothing(_)), map_one_more(_, i, Nil)),
-                    Cons(k, rest) => chain(Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), ih), map_one_more(_, i, Cons(k, rest)))
+                    Nil => Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), map_nothing(_)).trans(map_one_more(_, i, Nil)),
+                    Cons(k, rest) => Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), ih).trans(map_one_more(_, i, Cons(k, rest)))
                 }
             }
         }
@@ -192,7 +192,7 @@ namespace Native {
             match ps {
                 Nil => |_, r, _, h| Option::none_ne_some(r, h, _),
                 Cons(p, ps) with (ih) => |j, r, here| {
-                    have after := ih(Succ(j), r, |i| chain(Places::mapped(nth(all), by omega), here(Succ(i))));
+                    have after := ih(Succ(j), r, |i| Eq::trans(Places::mapped(nth(all), by omega), here(Succ(i))));
                     let last: (at: Place()) → p.at == at → Option::and_then(at, |at| Option::map(Places::strip(at, c), |further| append(further, [j]))) == Some(r) → outward(all)(r) == Some(c) = |at| match at {
                         None => |_, h| Option::none_ne_some(r, h, _),
                         Some(at) => |a| {
@@ -211,7 +211,7 @@ namespace Native {
                     };
                     let either: (o: Place()) → inward_from(ps)(Succ(j), c) == o → or_place(o, Option::and_then(p.at, |at| Option::map(Places::strip(at, c), |further| append(further, [j])))) == Some(r) → outward(all)(r) == Some(c) = |o| match o {
                         None => |_, h| last(_, Refl(), h),
-                        Some(_) => |e, h| after(chain(e, h))
+                        Some(_) => |e, h| after(e.trans(h))
                     };
                     either(_, Refl())
                 }

@@ -44,7 +44,7 @@ theorem List::drop_nil<A>(n: Nat): drop(Nil<A>, n) = Nil {
 namespace List<A> {
     theorem nth_from(xs: List<A>): ∀ b, i: Nat, nth(drop(xs, b), i) = nth(xs, b + i) {
         match xs {
-            Nil => λ b i => trans(_, _, _, cong(λ(xs: List<A>) => nth(xs, i), _, _, List::drop_nil(b)), sym(_, _, List::nth_nil(b + i))),
+            Nil => λ b i => cong(λ(xs: List<A>) => nth(xs, i), _, _, List::drop_nil(b)).trans(List::nth_nil(b + i)),
             Cons(_, _) with (ih) => λ b i => match b {
                 Zero => Refl(),
                 Succ(b) => ih(b, i)
@@ -54,10 +54,10 @@ namespace List<A> {
 
     theorem same_start(n: Nat): ∀ xs, ys: List<A>, (∀ i: Nat, i < n → nth(ys, i) = nth(xs, i)) → take(ys, n) = take(xs, n) {
         match n {
-            Zero => λ xs ys _ => trans(_, _, _, take_zero(ys), sym(_, _, take_zero(xs))),
+            Zero => λ xs ys _ => Eq::trans(take_zero(ys), take_zero(xs)),
             Succ(n) with (ih) => λ xs ys same => match (xs, ys) {
                 (Nil, Nil) => Refl(),
-                (Nil, Cons(_, _)) => none_or_some(sym(_, _, same(0, by omega))),
+                (Nil, Cons(_, _)) => none_or_some(same(0, by omega).symm),
                 (Cons(_, _), Nil) => none_or_some(same(0, by omega)),
                 (Cons(x, xs), Cons(y, ys)) => cong_cons(y, x, _, _, Option::some_inj(_, _, same(0, by omega)), ih(xs, ys, λ i low => same(Succ(i), by omega)))
             }
@@ -72,7 +72,7 @@ namespace List<A> {
         len_take(drop(xs, b), n, by omega)
     }
 
-    theorem same_part(xs, ys: List<A>, b, n: Nat, same: ∀ i: Nat, b <= i → i < b + n → nth(ys, i) = nth(xs, i)): part(ys, b, n) = part(xs, b, n) { same_start(n, _, _, λ i low => trans(_, _, _, nth_from(ys, b, i), trans(_, _, _, same(b + i, by omega, by omega), sym(_, _, nth_from(xs, b, i))))) }
+    theorem same_part(xs, ys: List<A>, b, n: Nat, same: ∀ i: Nat, b <= i → i < b + n → nth(ys, i) = nth(xs, i)): part(ys, b, n) = part(xs, b, n) { same_start(n, _, _, λ i low => nth_from(ys, b, i).trans(same(b + i, by omega, by omega).trans(nth_from(xs, b, i).symm))) }
 
     theorem nth_start(xs: List<A>): ∀ n, i: Nat, i < n → nth(take(xs, n), i) = nth(xs, i) {
         match xs {
@@ -94,20 +94,20 @@ namespace List<A> {
         len_put_window(xs, b, ys, by omega)
     }
 
-    theorem written_here(xs, ys: List<A>, b: Nat, room: b + len(ys) <= len(xs)): part(put_window(xs, b, ys), b, len(ys)) = ys { trans(_, _, _, cong(take(drop(put_window(xs, b, ys), b)), _, _, sym(_, _, window_width(b, len(ys)))), window_put_window(xs, b, ys, by omega)) }
+    theorem written_here(xs, ys: List<A>, b: Nat, room: b + len(ys) <= len(xs)): part(put_window(xs, b, ys), b, len(ys)) = ys { Eq::trans(cong(take(drop(put_window(xs, b, ys), b)), _, _, window_width(b, len(ys))), window_put_window(xs, b, ys, by omega)) }
 
     theorem written_other(xs, ys: List<A>, b, i: Nat, room: b + len(ys) <= len(xs), out: i < b ∨ b + len(ys) <= i): nth(put_window(xs, b, ys), i) = nth(xs, i) {
         have front: len(take(xs, b)) = b := len_take(xs, b, by omega);
         let rest := drop(xs, b);
         let after := append(ys, drop(rest, len(ys)));
         match out {
-            Inl(before) => trans(_, _, _, nth_append_lt(take(xs, b), after, i, by omega), nth_start(xs, b, i, before)),
+            Inl(before) => nth_append_lt(take(xs, b), after, i, by omega).trans(nth_start(xs, b, i, before)),
             Inr(past) => {
                 let j := index_sub(i, len(take(xs, b)));
                 have here: b + j = i := offset_of(front, by omega);
                 have behind: len(ys) <= j := offset_far(here, past);
                 have there: len(ys) + index_sub(j, len(ys)) = j := offset_back(j, len(ys), behind);
-                trans(_, _, _, nth_append_ge(take(xs, b), after, i, by omega), trans(_, _, _, nth_append_ge(ys, drop(rest, len(ys)), j, behind), trans(_, _, _, nth_from(rest, len(ys), _), trans(_, _, _, cong(nth(rest), _, _, there), trans(_, _, _, nth_from(xs, b, j), cong(nth(xs), _, _, here))))))
+                nth_append_ge(take(xs, b), after, i, by omega).trans(nth_append_ge(ys, drop(rest, len(ys)), j, behind).trans(nth_from(rest, len(ys), _).trans(cong(nth(rest), _, _, there).trans(nth_from(xs, b, j).trans(cong(nth(xs), _, _, here))))))
             }
         }
     }
@@ -128,13 +128,13 @@ namespace Pages({ count: u64 }) {
 
     theorem kept_none(s: Pages(count), end: Nat): Kept(count, end, s, s) { Kept::mk(Refl(), λ _ _ => Refl()) }
 
-    theorem kept_both({ end: Nat }, { s, t, u: Pages(count) }, a: Kept(count, end, s, t), b: Kept(count, end, t, u)): Kept(count, end, s, u) { Kept::mk(trans(_, _, _, b.long, a.long), λ i far => trans(_, _, _, b.words(i, far), a.words(i, far))) }
+    theorem kept_both({ end: Nat }, { s, t, u: Pages(count) }, a: Kept(count, end, s, t), b: Kept(count, end, t, u)): Kept(count, end, s, u) { Kept::mk(b.long.trans(a.long), λ i far => b.words(i, far).trans(a.words(i, far))) }
 
     theorem kept_less({ end, to: Nat }, { s, t: Pages(count) }, a: Kept(count, end, s, t), more: end <= to): Kept(count, to, s, t) { Kept::mk(a.long, λ i far => a.words(i, le_trans(_, _, _, more, far))) }
 
-    theorem put_kept(s: Pages(count), i, b: u64, on: Bool, h: i.toNat() < 512 * count.toNat(), at, end: Nat, is: i.toNat() = at, low: at < end): Kept(count, end, s, Pages::put(s, i, b, on, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, trans(_, _, _, same, is)))) }
+    theorem put_kept(s: Pages(count), i, b: u64, on: Bool, h: i.toNat() < 512 * count.toNat(), at, end: Nat, is: i.toNat() = at, low: at < end): Kept(count, end, s, Pages::put(s, i, b, on, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is)))) }
 
-    theorem set_kept(s: Pages(count), i, x: u64, h: i.toNat() < 512 * count.toNat(), at, end: Nat, is: i.toNat() = at, low: at < end): Kept(count, end, s, Pages::set(s, i, x, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, trans(_, _, _, same, is)))) }
+    theorem set_kept(s: Pages(count), i, x: u64, h: i.toNat() < 512 * count.toNat(), at, end: Nat, is: i.toNat() = at, low: at < end): Kept(count, end, s, Pages::set(s, i, x, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is)))) }
 
     theorem put_row_kept(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count): KeptBehind(s, Pages::put_row(s, set, p, now, h, k)) {
         have row: KeptBehind(s, s.with_row(set, p, now, h, k)) := s.set_kept(_, now, _, _, _, s.page_row(set, p, h, k), set_in(count.toNat(), _, p.toNat(), set.toNat(), s.region.rows_is(), s.region.in_rows(p.toNat(), k), h));
@@ -171,11 +171,11 @@ namespace Pages({ count: u64 }) {
 theorem Right::stays({ count: u64 }, { s: Pages(count) }, { first: Nat }, { live: Blocks() }, r: Right(count, s, first, live), after: Pages(count), same: ∀ i, k: Nat, i < table_end(count.toNat()) → after.has(i, k) = s.has(i, k)): Right(count, after, first, live) {
     have sets: (∀ set, p: Nat, set < 18 → p < 64 * (rows(count)).toNat() → after.in_set(set, p) = s.in_set(set, p)) := λ set p small low => same(_, _, set_in(count.toNat(), _, p, set, s.region.rows_is(), low, small));
     Right {
-        used: λ x low => trans(_, _, _, same(_, _, used_in(count.toNat(), x, low)), r.used(x, low)),
-        free: λ p low => trans(_, _, _, sets(0, p, by omega, s.region.in_rows(p, low)), r.free(p, low)),
-        open: λ c p small low => trans(_, _, _, sets(c + 1, p, by omega, s.region.in_rows(p, low)), r.open(c, p, small, low)),
-        past: λ set p small high low => trans(_, _, _, sets(set, p, small, low), r.past(set, p, small, high, low)),
-        starts: λ c j low small => trans(_, _, _, same(_, _, starts_in(count.toNat(), c, j, low, small)), r.starts(c, j, low, small)),
+        used: λ x low => same(_, _, used_in(count.toNat(), x, low)).trans(r.used(x, low)),
+        free: λ p low => sets(0, p, by omega, s.region.in_rows(p, low)).trans(r.free(p, low)),
+        open: λ c p small low => sets(c + 1, p, by omega, s.region.in_rows(p, low)).trans(r.open(c, p, small, low)),
+        past: λ set p small high low => sets(set, p, small, low).trans(r.past(set, p, small, high, low)),
+        starts: λ c j low small => same(_, _, starts_in(count.toNat(), c, j, low, small)).trans(r.starts(c, j, low, small)),
         above: r.above.stays(sets, λ set q small low => same(_, _, top_set_in(count.toNat(), q, set, eq_subst_r(λ(n: Nat) => q < 64 * n, s.region.tops_is(), low), small))),
         lie: r.lie
     }

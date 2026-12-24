@@ -271,7 +271,7 @@ namespace Layout {
 
     theorem fits_apart_lt(whole: Layout, fields: List<Field>, fits: Fits(whole, fields), i, k: Nat, f, g: Field, a: nth(fields, i) == Some(f), b: nth(fields, k) == Some(g), h: i < k): Field::Apart(f, g) {
         let d := sub(k, Succ(i));
-        fits_apart_ordered(whole, fields, fits, i, d, f, g, a, J(|n: Nat, e: k == n| nth(fields, n) == Some(g), b, sym(Succ(i) + d, k, le_add(Succ(i), k, h))))
+        fits_apart_ordered(whole, fields, fits, i, d, f, g, a, J(|n: Nat, e: k == n| nth(fields, n) == Some(g), b, le_add(Succ(i), k, h).symm))
     }
 
     theorem fits_apart(whole: Layout, fields: List<Field>, fits: Fits(whole, fields), i, k: Nat, f, g: Field, a: nth(fields, i) == Some(f), b: nth(fields, k) == Some(g), distinct: ¬(i == k)): Field::Apart(f, g) {

@@ -149,7 +149,7 @@ theorem sign_agrees(n, m: Bool): NatReflects::<n == m>(Bool::not(Bool::xor(n, m)
             true => negative(clash)
         },
         true => match m {
-            false => negative(|p: true == false| clash(sym(true, false, p))),
+            false => negative(|p: true == false| clash(p)),
             true => positive(Refl(true))
         },
     }
@@ -158,7 +158,7 @@ theorem sign_agrees(n, m: Bool): NatReflects::<n == m>(Bool::not(Bool::xor(n, m)
 theorem sign_positive(n: Bool): NatReflects::<n == false>(Bool::not(n)) {
     match n {
         false => positive(Refl(false)),
-        true => negative(|p: true == false| clash(sym(true, false, p)))
+        true => negative(|p: true == false| clash(p))
     }
 }
 
@@ -176,7 +176,7 @@ theorem sign_order(n, m: Bool): NatReflects::<Or::<n == true, m == false>>(Bool:
             false => positive::<Or::<false == true, false == false>>(Inr(Refl(false))),
             true => negative(|p: Or::<false == true, true == false>| match p {
                 Inl(e) => clash(e),
-                Inr(g) => clash(sym(true, false, g))
+                Inr(g) => clash(g)
             }),
         },
     }
@@ -356,7 +356,7 @@ theorem tie_pos_parity(F: Format, a, b: Finite(F), p: NonNeg(fval(F, a)), q: Non
         let z = eft_mag(F, c);
         let h = eft_mag_rep(F, c);
         let w = fH(F, h.witness);
-        gap(h.witness, lt_of_H_lt(F, a, h.witness, lt_respects(x, u, z, w, int_flip(l), int_flip(h.proof), ac)), lt_of_H_lt(F, h.witness, b, lt_respects(z, w, y, v, int_flip(h.proof), int_flip(r), cb)))
+        gap(h.witness, lt_of_H_lt(F, a, h.witness, lt_respects(x, u, z, w, l.symm, h.proof.symm, ac)), lt_of_H_lt(F, h.witness, b, lt_respects(z, w, y, v, h.proof.symm, r.symm, cb)))
     };
     tie_parity(F, a, b, lt_respects(u, x, v, y, l, r, fH_lt_of_lt(F, a, b, lt)), mg)
 }
@@ -644,7 +644,7 @@ theorem negative_segment(F: Format, x, q, y: Rat, f: Finite(F), l: rLe(x, q), u:
     }
 }
 
-theorem feven_mag_order(F: Format, a, b: Finite(F), p: NonNeg(fval(F, a)), q: NonNeg(fval(F, b)), h: fLe(F, a, b), l: iLt(eft_mag(F, b), eft_mag(F, a))): Empty = fnot_lt_of_le(F, a, b, h, lt_of_H_lt(F, b, a, lt_respects(eft_mag(F, b), fH(F, b), eft_mag(F, a), fH(F, a), int_flip(tie_nn(F, b, q)), int_flip(tie_nn(F, a, p)), l)));
+theorem feven_mag_order(F: Format, a, b: Finite(F), p: NonNeg(fval(F, a)), q: NonNeg(fval(F, b)), h: fLe(F, a, b), l: iLt(eft_mag(F, b), eft_mag(F, a))): Empty = fnot_lt_of_le(F, a, b, h, lt_of_H_lt(F, b, a, lt_respects(eft_mag(F, b), fH(F, b), eft_mag(F, a), fH(F, a), tie_nn(F, b, q).symm, tie_nn(F, a, p).symm, l)));
 
 theorem feven_nn(F: Format, a, b: Finite(F), p: NonNeg(fval(F, a)), q: NonNeg(fval(F, b)), h: fLe(F, a, b), j: fLe(F, b, a), e: fEven(F, a)): fEven(F, b) {
     let u = feven_mag_order(F, a, b, p, q, h);
@@ -760,7 +760,7 @@ theorem rounds_segment(F: Format, m: Mode, x, q, y: Rat, l: rLe(x, q), u: rLe(q,
         Inf(n, h) => match s {
             NaN(_) => |e: Empty| false_elim(e),
             FFin(_) => |e: Empty| false_elim(e),
-            Inf(j, k) => |e: n == j, a: RoundsTo(F, m, x, Inf(n, h)), b: RoundsTo(F, m, y, Inf(j, k))| inf_segment(F, m, x, q, y, l, u, n, h, k, a, eq_subst_r(|v: Bool| RoundsTo(F, m, y, Inf(v, k)), sym(n, j, e), b)),
+            Inf(j, k) => |e: n == j, a: RoundsTo(F, m, x, Inf(n, h)), b: RoundsTo(F, m, y, Inf(j, k))| inf_segment(F, m, x, q, y, l, u, n, h, k, a, eq_subst_r(|v: Bool| RoundsTo(F, m, y, Inf(v, k)), e, b)),
         },
     }
 }
@@ -768,7 +768,7 @@ theorem rounds_segment(F: Format, m: Mode, x, q, y: Rat, l: rLe(x, q), u: rLe(q,
 theorem rounded_endpoints(F: Format, m: Mode, x: CReal, a, b: Dyadic, r: Float(F), pick: Dyadic → Float(F), l: cLe(ofRat(drat(a)), x), u: cLe(x, ofRat(drat(b))), result: r == pick(a), agree: float_Same(F, r, pick(b)), ok: Pi(|d: Dyadic| RoundsTo(F, m, drat(d), pick(d)))): RoundsToReal(F, m, x, r) {
     let v = drat(a);
     let w = drat(b);
-    let h = eq_subst_r(RoundsTo(F, m, v), sym(r, pick(a), result), ok(a));
+    let h = eq_subst_r(RoundsTo(F, m, v), result.symm, ok(a));
     Around::mk(v, w, l, u, |q: Rat, lo: rLe(v, q), hi: rLe(q, w)| rounds_segment(F, m, v, q, w, lo, hi, r, pick(b), agree, h, ok(b)))
 }
 
@@ -1123,7 +1123,7 @@ theorem cell_next_H(F: Format, k, b: Nat, ok: Truth(canonical(F, k, b)), g: Fini
     let e = units_split(F, g, b, ge);
     let p = lt_of_mul_lt_mul_r(mul(k, s), finite_units(F, g), 2, t);
     let q = lt_of_mul_lt_mul_r(k, j, s, lt_cast(mul(k, s), mul(k, s), finite_units(F, g), mul(j, s), Refl(), e, p));
-    le_respects(R, R, v, h, Refl(), int_flip(a), mul_le_mono_r(2, mul(Succ(k), s), finite_units(F, g), le_cast(mul(Succ(k), s), mul(Succ(k), s), mul(j, s), finite_units(F, g), Refl(), nflip(e), mul_le_mono_r(s, Succ(k), j, q))))
+    le_respects(R, R, v, h, Refl(), a.symm, mul_le_mono_r(2, mul(Succ(k), s), finite_units(F, g), le_cast(mul(Succ(k), s), mul(Succ(k), s), mul(j, s), finite_units(F, g), Refl(), nflip(e), mul_le_mono_r(s, Succ(k), j, q))))
 }
 
 theorem cell_H_lt(k, b: Nat): cell_H(k, b) < cell_H(Succ(k), b) = tie_scale_lt(mul(k, pow(2, b)), mul(Succ(k), pow(2, b)), 2, two_positive(), tie_scale_lt(k, Succ(k), pow(2, b), pow_two_pos(b), le_refl(Succ(k))));
@@ -1132,12 +1132,12 @@ theorem cell_adjacent(F: Format, k, b: Nat, ok: Truth(canonical(F, k, b)), u: Fi
     let d = Finite::mk::<F>(false, k, b, ok);
     let a = OfNat(cell_H(k, b));
     let c = OfNat(cell_H(Succ(k), b));
-    ⟨lt_of_H_lt(F, d, u, lt_respects(a, a, c, fH(F, u), Refl(), int_flip(e), cell_H_lt(k, b))), λ(g: Finite(F), l: fLt(F, d, g)) => le_of_H_le(F, u, g, le_respects(c, fH(F, u), fH(F, g), fH(F, g), int_flip(e), Refl(), cell_next_H(F, k, b, ok, g, fH_lt_of_lt(F, d, g, l))))⟩
+    ⟨lt_of_H_lt(F, d, u, lt_respects(a, a, c, fH(F, u), Refl(), e.symm, cell_H_lt(k, b))), λ(g: Finite(F), l: fLt(F, d, g)) => le_of_H_le(F, u, g, le_respects(c, fH(F, u), fH(F, g), fH(F, g), e.symm, Refl(), cell_next_H(F, k, b, ok, g, fH_lt_of_lt(F, d, g, l))))⟩
 }
 
 theorem cell_H_dbl(k, b: Nat): cell_H(k, b) == mul(k + k, pow(2, b)) = nchain(mul_two(mul(k, pow(2, b))), nflip(add_mul_distr(k, k, pow(2, b))));
 
-theorem cell_val(F: Format, k, b: Nat, f: Finite(F), e: fH(F, f) == OfNat(cell_H(k, b))): rSame(fval(F, f), cell_end(F, b, k + k)) = val_of_H(F, f, OfNat(mul(k + k, pow(2, b))), int_chain(e, cong_of(OfNat, cell_H(k, b), mul(k + k, pow(2, b)), cell_H_dbl(k, b))));
+theorem cell_val(F: Format, k, b: Nat, f: Finite(F), e: fH(F, f) == OfNat(cell_H(k, b))): rSame(fval(F, f), cell_end(F, b, k + k)) = val_of_H(F, f, OfNat(mul(k + k, pow(2, b))), e.trans(cong_of(OfNat, cell_H(k, b), mul(k + k, pow(2, b)), cell_H_dbl(k, b))));
 
 theorem cell_end_lt(F: Format, b, n: Nat): rLt(cell_end(F, b, n), cell_end(F, b, Succ(n))) = fgrid_lt(F, OfNat(mul(n, pow(2, b))), OfNat(mul(Succ(n), pow(2, b))), tie_scale_lt(n, Succ(n), pow(2, b), pow_two_pos(b), le_refl(Succ(n))));
 

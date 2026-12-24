@@ -48,7 +48,7 @@ namespace Holding {
         kept(h, change.entries, |la, owned| {
             let p = Frames::place(f, la);
             let start = |b: Byte, q: List<BufferEntry>| List::foldl(Address::byteAfter(p), b, List::map(BufferEntry::bytes, q));
-            trans(start(Table::get(m'.contents, p), Table::get(m'.buffer, Agent::processor(j))), start(Table::get(m.contents, p), Table::get(m'.buffer, Agent::processor(j))), start(Table::get(m.contents, p), Table::get(m.buffer, Agent::processor(j))), same_image(|b| start(b, Table::get(m'.buffer, Agent::processor(j))), change.bytes(la, owned)), same_image(start(Table::get(m.contents, p)), waiting))
+            same_image(|b| start(b, Table::get(m'.buffer, Agent::processor(j))), change.bytes(la, owned)).trans(same_image(start(Table::get(m.contents, p)), waiting))
         }, others, eq_subst_l(AllAvoid(Rights::fixed(own), f, t), waiting, h.pending), copies)
     }
 

@@ -34,27 +34,27 @@ import x86::Thread::VecRecipe;
 fn InLanes({ n, w: Nat }, x: Lanes<Bits(w), n>, from, p: Nat, a: Bits(128)) → Sort { ∀ j: Nat, j < p → nth(x.items, from + j) == Some(Bits::lane(a, w, j)) }
 
 namespace InLanes({ n, w, from, p: Nat }) {
-    theorem same({ x: Lanes<Bits(w), n> }, { a, b: Bits(128) }, e: b == a, h: InLanes(x, from, p, a)): InLanes(x, from, p, b) { eq_subst_r(λ a => InLanes(x, from, p, a), flip(e), h) }
+    theorem same({ x: Lanes<Bits(w), n> }, { a, b: Bits(128) }, e: b == a, h: InLanes(x, from, p, a)): InLanes(x, from, p, b) { eq_subst_r(λ a => InLanes(x, from, p, a), e.symm, h) }
 
     // One register needs no other, so a value is held register by register.
     theorem each(f: Bits(w) → Bits(w), { x: Lanes<Bits(w), n> }, { a: Bits(128) }, h: InLanes(x, from, p, a), room: p <= 128 / w): InLanes(Lanes::each(f, x), from, p, Lanes::mapLanes(w, f, a)) {
-        λ j less => chain(nth_map_some(x.items, f, from + j, _, h(j, less)), cong_fn(λ v => Some(v), flip(Lanes::map(w, f, a, j, by omega))))
+        λ j less => nth_map_some(x.items, f, from + j, _, h(j, less)).trans(cong_fn(λ v => Some(v), Lanes::map(w, f, a, j, by omega).symm))
     }
 
     theorem both(f: Bits(w) → Bits(w) → Bits(w), { x, y: Lanes<Bits(w), n> }, { a, b: Bits(128) }, h: InLanes(x, from, p, a), g: InLanes(y, from, p, b), room: p <= 128 / w): InLanes(Lanes::both(f, x, y), from, p, Lanes::zipLanes(w, f, a, b)) {
-        λ j less => chain(nth_pairwise(f, x.items, y.items, from + j, h(j, less), g(j, less)), cong_fn(λ v => Some(v), flip(Lanes::zip(w, f, a, b, j, by omega))))
+        λ j less => nth_pairwise(f, x.items, y.items, from + j, h(j, less), g(j, less)).trans(cong_fn(λ v => Some(v), Lanes::zip(w, f, a, b, j, by omega).symm))
     }
 
     // The same value everywhere.
     theorem all(v: Bits(w), inside: from + p <= n, room: p <= 128 / w): InLanes(Lanes::all(n, v), from, p, Shuffle::replicate(128, v)) {
-        λ j less => chain(nth_replicate(v, n, from + j, by omega), cong_fn(λ v => Some(v), flip(Lanes::copies(128, v, j, by omega))))
+        λ j less => nth_replicate(v, n, from + j, by omega).trans(cong_fn(λ v => Some(v), Lanes::copies(128, v, j, by omega).symm))
     }
 
     theorem as_it_is({ x: Lanes<Bits(w), n> }, { a: Bits(128) }, h: InLanes(x, from, p, a)): InLanes(Lanes::each(λ v => v, x), from, p, a) { λ j less => nth_map_some(x.items, λ v => v, from + j, _, h(j, less)) }
 
     // Zero everywhere.
     theorem zero(inside: from + p <= n): InLanes(std::data::lanes::core::Lanes::all(n, bv(0, w)), from, p, bv(0, 128)) {
-        λ j less => chain(nth_replicate(bv(0, w), n, from + j, by omega), cong_fn(λ v => Some(v), BitVec::ext_bit_at(w, _, _, λ b inside => chain(BitVec::bit_at_ofNat_zero(w, b), flip(chain(Lanes::lane_bit(bv(0, 128), w, j, b, inside), BitVec::bit_at_ofNat_zero(128, _)))))))
+        λ j less => Eq::trans(nth_replicate(bv(0, w), n, from + j, by omega), cong_fn(λ v => Some(v), BitVec::ext_bit_at(w, _, _, λ b inside => Eq::trans(BitVec::bit_at_ofNat_zero(w, b), Lanes::lane_bit(bv(0, 128), w, j, b, inside).trans(BitVec::bit_at_ofNat_zero(128, _))))))
     }
 
     // Fewer lanes of the same register.
@@ -62,15 +62,15 @@ namespace InLanes({ n, w, from, p: Nat }) {
 
     // The lanes from `k` on, once they were moved to the start of a register.
     theorem moved({ x: Lanes<Bits(w), n> }, { a, b: Bits(128) }, k, q: Nat, h: InLanes(x, from, p, a), inside: k + q <= p, down: ∀ j: Nat, j < q → Bits::lane(b, w, j) == Bits::lane(a, w, k + j)): InLanes(x, from + k, q, b) {
-        λ j less => chain(cong_fn(nth(x.items), by omega), chain(h(k + j, by omega), cong_fn(λ v => Some(v), flip(down(j, less)))))
+        λ j less => Eq::trans(cong_fn(nth(x.items), by omega), h(k + j, by omega).trans(cong_fn(λ v => Some(v), down(j, less).symm)))
     }
 }
 
 namespace InLanes({ n, w: Nat }) {
     // Adding up starts with the upper half on top of the lower one, whether they are in two registers or in one.
     theorem halved(f: Bits(w) → Bits(w) → Bits(w), { x: Lanes<Bits(w), n + n> }, { a, b: Bits(128) }, h: InLanes(x, 0, n, a), g: InLanes(x, n, n, b), room: n <= 128 / w): InLanes(Lanes::halved(f, x), 0, n, Lanes::zipLanes(w, f, a, b)) {
-        have low: InLanes(Lanes::lower(x), 0, n, a) := λ j less => chain(cong_fn(nth((Lanes::lower(x)).items), by omega), chain(Lanes::nth_lower(x, j, less), chain(cong_fn(nth(x.items), by omega), h(j, less))));
-        have high: InLanes(Lanes::upper(x), 0, n, b) := λ j less => chain(cong_fn(nth((Lanes::upper(x)).items), by omega), chain(Lanes::nth_upper(x, j), g(j, less)));
+        have low: InLanes(Lanes::lower(x), 0, n, a) := λ j less => Eq::trans(cong_fn(nth((Lanes::lower(x)).items), by omega), Lanes::nth_lower(x, j, less).trans(Eq::trans(cong_fn(nth(x.items), by omega), h(j, less))));
+        have high: InLanes(Lanes::upper(x), 0, n, b) := λ j less => Eq::trans(cong_fn(nth((Lanes::upper(x)).items), by omega), Lanes::nth_upper(x, j).trans(g(j, less)));
         both(f, low, high, room)
     }
 }
@@ -80,8 +80,8 @@ namespace Bits {
 
     // A shift by `k` lanes.
     theorem lane_down(x: Bits(128), w, c, k, j: Nat, e: c == w * k): lane(x >> c, w, j) == lane(x, w, k + j) {
-        have place: w * (k + j) == c + w * j := chain(mul_add_distr(w, k, j), cong_fn(λ c => c + w * j, flip(e)));
-        BitVec::ext_bit_at(w, _, _, λ b less => chain(Lanes::lane_bit(x >> c, w, j, b, less), chain(shr_bit(x, c, _), chain(cong_fn(bit(x), down_index(c, w * j, _, b, place)), flip(Lanes::lane_bit(x, w, k + j, b, less))))))
+        have place: w * (k + j) == c + w * j := mul_add_distr(w, k, j).trans(cong_fn(λ c => c + w * j, e.symm));
+        BitVec::ext_bit_at(w, _, _, λ b less => Eq::trans(Lanes::lane_bit(x >> c, w, j, b, less), Eq::trans(shr_bit(x, c, _), Eq::trans(cong_fn(bit(x), down_index(c, w * j, _, b, place)), Lanes::lane_bit(x, w, k + j, b, less)))))
     }
 }
 
@@ -97,13 +97,13 @@ namespace Bytewise {
     // Neighbours in memory are read at once.
     theorem loaded(m: Bytewise, k: Nat, la: Linear, count, i, n: Nat, there: i + n <= len(items(m, k, la, count)), from, p: Nat, inside: from + p <= n, room: mul(k, p) <= 16): InLanes(Lanes::load(items(m, k, la, count), i, n, there), from, p, word(m, 128, 16, la + bv(mul(k, i + from), 64))) {
         have whole: i + n <= count := {
-            rw(flip(len_items(m, k, la, count)));
+            rw(len_items(m, k, la, count).symm);
             there
         };
         λ j less => {
-            have place: la + bv(mul(k, i + from), 64) + bv(mul(k, j), 64) == la + bv(mul(k, i + (from + j)), 64) := chain(Linear::plus_plus(la, mul(k, i + from), mul(k, j)), cong_fn(λ a => la + bv(a, 64), chain(flip(mul_add_distr(k, i + from, j)), cong_fn(mul(k), by omega))));
+            have place: la + bv(mul(k, i + from), 64) + bv(mul(k, j), 64) == la + bv(mul(k, i + (from + j)), 64) := Eq::trans(Linear::plus_plus(la, mul(k, i + from), mul(k, j)), cong_fn(λ a => la + bv(a, 64), Eq::trans(mul_add_distr(k, i + from, j).symm, cong_fn(mul(k), by omega))));
             have small: Le(mul(k, Succ(j)), 16) := le_trans(_, _, _, mul_le_mono_l(k, Succ(j), p, less), room);
-            chain(Lanes::nth_load(items(m, k, la, count), i, n, there, from + j, by omega), chain(nth_items(m, k, la, count, i + (from + j), by omega), cong_fn(λ v => Some(v), chain(cong_fn(word(m, mul(8, k), k), flip(place)), flip(lane_there(m, 128, 16, la + bv(mul(k, i + from), 64), k, j, Refl(), small))))))
+            Lanes::nth_load(items(m, k, la, count), i, n, there, from + j, by omega).trans(nth_items(m, k, la, count, i + (from + j), by omega).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(word(m, mul(8, k), k), place), lane_there(m, 128, 16, la + bv(mul(k, i + from), 64), k, j, Refl(), small).symm))))
         }
     }
 }
@@ -122,11 +122,11 @@ namespace InLanes {
 
     theorem down_is(count: Nat, old, x: Bits(128)): down(count, old, x) == x >>(8 * Bits::toNat(bv(count, 8))) {
         let shifted: Bits(128) → Bits(128) = λ x => x >>(8 * Bits::toNat(bv(count, 8)));
-        chain(Operands::applied_is(dropped(count), old, old, x), chain(flip(Lanes::only(Lanes::mapLanes(128, shifted, x))), chain(Lanes::map(128, shifted, x, 0, le_of_leb(1, 1, Refl())), cong_fn(shifted, Lanes::only(x)))))
+        Operands::applied_is(dropped(count), old, old, x).trans(Lanes::only(Lanes::mapLanes(128, shifted, x)).symm.trans(Lanes::map(128, shifted, x, 0, le_of_leb(1, 1, Refl())).trans(cong_fn(shifted, Lanes::only(x)))))
     }
 
     // PXOR of a register with itself.
-    theorem cleared(x: Bits(128)): packed(64, PackedOp::pxor, x, x) == bv(0, 128) { chain(Quad::xored_is(x, x), BitVec::xor_self(128, x)) }
+    theorem cleared(x: Bits(128)): packed(64, PackedOp::pxor, x, x) == bv(0, 128) { Quad::xored_is(x, x).trans(BitVec::xor_self(128, x)) }
 
     // And once more within one register: a copy of it, moved down by half of the lanes, is added to it.
     theorem halved_down({ n: Nat }, w: Nat, op: PackedOp, count: Nat, { x: Lanes<Bits(w), n + n> }, { old, a: Bits(128) }, h: InLanes(x, 0, n + n, a), half: 8 * Bits::toNat(bv(count, 8)) == w * n, room: n <= 128 / w): InLanes(Lanes::halved(λ a b => PackedOp::apply(a, b, op), x), 0, n, packed(w, op, a, down(count, old, a))) {
@@ -135,7 +135,7 @@ namespace InLanes {
         have high: InLanes(x, 0 + n, n, a >> c) := moved(n, n, h, by omega, λ j _ => Bits::lane_down(a, w, c, n, j, half));
         have there: InLanes(x, n, n, a >> c) := eq_subst_r(λ q => InLanes(x, q, n, a >> c), (by omega: n = 0 + n), high);
         have low: InLanes(x, 0, n, a) := fewer(n, h, by omega);
-        have made: packed(w, op, a, down(count, old, a)) == Lanes::zipLanes(w, f, a, a >> c) := chain(packed_is(w, op, a, down(count, old, a)), cong_fn(Lanes::zipLanes(w, f, a), down_is(count, old, a)));
+        have made: packed(w, op, a, down(count, old, a)) == Lanes::zipLanes(w, f, a, a >> c) := packed_is(w, op, a, down(count, old, a)).trans(cong_fn(Lanes::zipLanes(w, f, a), down_is(count, old, a)));
         same(made, halved(f, low, there, room))
     }
 }

@@ -296,7 +296,7 @@ namespace BitVec {
         }
     }
 
-    theorem zero_width(x: BitVec(0)): x == BNil = sym(BNil, x, rebuild_eq(x));
+    theorem zero_width(x: BitVec(0)): x == BNil = rebuild_eq(x);
 
     theorem cons_head_tail({ n: Nat }, x: BitVec(Succ(n))): BCons(n, head_bit(x), tail_bits(x)) == x = rebuild_eq(x);
 
@@ -317,18 +317,18 @@ namespace BitVec {
     theorem concat_take_drop(n, m: Nat, x: BitVec(n + m)): concat(take_low(n, m, x), drop_low(n, m, x)) == x {
         match n generalizing (x) {
             Zero => Refl(),
-            Succ(k) with (ih) => trans(BCons(k + m, head_bit(x), concat(take_low(k, m, tail_bits(x)), drop_low(k, m, tail_bits(x)))), BCons(k + m, head_bit(x), tail_bits(x)), x, map_eq(BCons(k + m, head_bit(x)), concat(take_low(k, m, tail_bits(x)), drop_low(k, m, tail_bits(x))), tail_bits(x), ih(tail_bits(x))), cons_head_tail(x)),
+            Succ(k) with (ih) => map_eq(BCons(k + m, head_bit(x)), concat(take_low(k, m, tail_bits(x)), drop_low(k, m, tail_bits(x))), tail_bits(x), ih(tail_bits(x))).trans(cons_head_tail(x)),
         }
     }
 
     theorem bor_comm_rebuild({ n: Nat }, x, y: BitVec(n)): bor(x, y) == bor(rebuild(y), x) {
         match x generalizing (y) {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => cong_args(BCons(k), Bool::or_comm(b, head_bit(y)), trans(bor(t, tail_bits(y)), bor(rebuild(tail_bits(y)), t), bor(tail_bits(y), t), ih(tail_bits(y)), map_eq(|z: BitVec(k)| bor(z, t), rebuild(tail_bits(y)), tail_bits(y), rebuild_eq(tail_bits(y))))),
+            BCons(k, b, t) with (ih) => cong_args(BCons(k), Bool::or_comm(b, head_bit(y)), ih(tail_bits(y)).trans(map_eq(|z: BitVec(k)| bor(z, t), rebuild(tail_bits(y)), tail_bits(y), rebuild_eq(tail_bits(y))))),
         }
     }
 
-    theorem bor_comm({ n: Nat }, x, y: BitVec(n)): bor(x, y) == bor(y, x) = trans(bor(x, y), bor(rebuild(y), x), bor(y, x), bor_comm_rebuild(x, y), map_eq(|z: BitVec(n)| bor(z, x), rebuild(y), y, rebuild_eq(y)));
+    theorem bor_comm({ n: Nat }, x, y: BitVec(n)): bor(x, y) == bor(y, x) = bor_comm_rebuild(x, y).trans(map_eq(|z: BitVec(n)| bor(z, x), rebuild(y), y, rebuild_eq(y)));
 }
 
 namespace BitVec {
@@ -400,12 +400,12 @@ namespace BitVec {
         J(|v: Bool, e: true == v| (match v {
             true => b,
             false => old
-        }) == b, Refl(), sym(same(k, k), true, same_self(k)))
+        }) == b, Refl(), same_self(k).symm)
     }
 
     theorem get_set_same({ n: Nat }, x: BitVec(n), i: DataFin(n), b: Bool): get(set(x, i, b), i) == b {
         let k := fin_to_nat(n, i);
-        trans(get(set(x, i, b), i), set_digit(k, k, b, bit_at(x, k)), b, bit_at_tabulate(n, |j: Nat| set_digit(j, k, b, bit_at(x, j)), k, fin_to_nat_lt(n, i)), set_digit_self(k, b, bit_at(x, k)))
+        bit_at_tabulate(n, |j: Nat| set_digit(j, k, b, bit_at(x, j)), k, fin_to_nat_lt(n, i)).trans(set_digit_self(k, b, bit_at(x, k)))
     }
 
     fn init({ n: Nat }, x: BitVec(Succ(n))) → BitVec(n) {

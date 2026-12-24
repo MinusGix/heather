@@ -19,11 +19,11 @@ theorem sum_wraps(s, p, a, b, w: Nat, small: s < p, o: w == p, e: s + w == a + b
 theorem sum_known(s, p, a, b, w: Nat, c: Bool, small: s < p, e: s + w == a + b + 0): w == mul(p, of_bit(c)) → Or::<And::<a + b < p, s == a + b>, And::<p <= a + b, s + p == a + b>> {
     match c {
         false => λ weight => {
-            let z = trans(w, mul(p, 0), 0, weight, mul_zero(p));
+            let z = weight.trans(mul_zero(p));
             Inl(sum_fits(s, p, a, b, w, small, z, e))
         },
         true => λ weight => {
-            let o = trans(w, mul(p, 1), p, weight, nchain(mul_comm(p, 1), mul_left_one(p)));
+            let o = weight.trans(nchain(mul_comm(p, 1), mul_left_one(p)));
             Inr(sum_wraps(s, p, a, b, w, small, o, e))
         }
     }
@@ -36,11 +36,11 @@ theorem difference_wraps(s, p, a, b, w: Nat, small: s < p, o: w == p, e: s + b +
 theorem difference_known(s, p, a, b, w: Nat, c: Bool, small: s < p, e: s + b + 0 == a + w): w == mul(p, of_bit(c)) → Or::<And::<b <= a, s + b == a>, And::<a < b, s + b == a + p>> {
     match c {
         false => λ weight => {
-            let z = trans(w, mul(p, 0), 0, weight, mul_zero(p));
+            let z = weight.trans(mul_zero(p));
             Inl(difference_fits(s, a, b, w, z, e))
         },
         true => λ weight => {
-            let o = trans(w, mul(p, 1), p, weight, nchain(mul_comm(p, 1), mul_left_one(p)));
+            let o = weight.trans(nchain(mul_comm(p, 1), mul_left_one(p)));
             Inr(difference_wraps(s, p, a, b, w, small, o, e))
         }
     }

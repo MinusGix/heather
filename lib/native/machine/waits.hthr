@@ -32,13 +32,13 @@ namespace Native {
     // Each thing was asked in `o` what it was asked first in `p`.
     fn Earlier(o, p: World) → Sort { (i: About) → Begins((o.thing(i)).asked, (p.thing(i)).asked) }
 
-    theorem earlier_self(o: World): Earlier(o, o) { λ i => ⟨Nil, flip(append_nil(_))⟩ }
+    theorem earlier_self(o: World): Earlier(o, o) { λ i => ⟨Nil, append_nil(_).symm⟩ }
 
     theorem earlier_then(o, p, q: World, h: Earlier(o, p), g: Earlier(p, q)): Earlier(o, q) {
         λ i => {
             let a := h(i);
             let b := g(i);
-            ⟨a.witness ++ b.witness, chain(b.proof, chain(map_eq(λ(l: List<Linux::Request>) => l ++ b.witness, _, _, a.proof), append_assoc(_, _, _)))⟩
+            ⟨a.witness ++ b.witness, b.proof.trans(map_eq(λ(l: List<Linux::Request>) => l ++ b.witness, _, _, a.proof).trans(append_assoc(_, _, _)))⟩
         }
     }
 

@@ -104,7 +104,7 @@ theorem zero_means_all<R: Fetches, W: Attempts, X>(program: Program<Input<R>, Bu
         let ⟨read, wrote⟩ := ran(said);
         rw(read) in fine;
         rw(-Input::reads_all(input, fine));
-        chain(arrived, writer_text(wrote))
+        arrived.trans(writer_text(wrote))
     }
 }
 

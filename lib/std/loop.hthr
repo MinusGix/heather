@@ -45,7 +45,7 @@ theorem Loop::each_keeps<A, S>({ body: A → S → S }, Keeps: List<A> → S →
         λ rest now => ∃ done: List<A>, done ++ rest = xs ∧ Keeps(done, now),
         λ x rest now before => {
             let ⟨done, whole, so_far⟩ := before;
-            ⟨done ++ [x], trans(_, _, _, append_assoc(done, [x], rest), whole), round(done, x, now, so_far)⟩
+            ⟨done ++ [x], append_assoc(done, [x], rest).trans(whole), round(done, x, now, so_far)⟩
         }, xs, s, ⟨[], Refl(), start⟩);
     let ⟨done, whole, end⟩ := all;
     rw(append_nil(done)) in whole;

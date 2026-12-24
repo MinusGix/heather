@@ -21,7 +21,7 @@ namespace Trie<K: Route, V: Type> {
         λ p e found => Squash::recover_with(squash_map(h, λ i => i(p, e, found)), if same: K.path(e.fst) = p { Inl(same) } else { Inr(same) })
     }
 
-    theorem in_place_leaf: InPlace(leaf<Pair<K, V>>) { λ p e h => Option::none_ne_some(e, trans(_, _, _, sym(_, _, get_leaf(p)), h), _) }
+    theorem in_place_leaf: InPlace(leaf<Pair<K, V>>) { λ p e h => Option::none_ne_some(e, Eq::trans(get_leaf(p), h), _) }
 
     theorem value_at_put(t: Trie<Pair<K, V>>, k: K, o: Option<V>, a: K): value_at(put(t, k, o), a) = (if a = k { o } else { value_at(t, a) }) {
         if e: a = k {
@@ -51,18 +51,18 @@ namespace Trie<K: Route, V: Type> {
         have value: t.get(p).map(λ g => g.snd) = Some(e.snd) := {
             rw(-home) in h;
             rw(-home);
-            trans(_, _, _, sym(_, _, same(e.fst)), cong(λ o => Option::map(o, λ g => g.snd), _, _, h))
+            Eq::trans(same(e.fst), cong(λ o => Option::map(o, λ g => g.snd), _, _, h))
         };
-        have key: (∀ g: Pair<K, V>, t.get(p) = Some(g) → g.fst = e.fst) := λ g found => K.path_inj(g.fst, e.fst, trans(_, _, _, ht(p, g, found), sym(_, _, home)));
+        have key: (∀ g: Pair<K, V>, t.get(p) = Some(g) → g.fst = e.fst) := λ g found => K.path_inj(g.fst, e.fst, Eq::trans(ht(p, g, found), home));
         by ground(value, key)
     }
 
     theorem same_entries({ s, t: Trie<Pair<K, V>> }, hs: InPlace(s), ht: InPlace(t), same: ∀ a: K, value_at(s, a) = value_at(t, a), p: List<Bool>): s.get(p) = t.get(p) {
         match Option::cases(s.get(p)) {
-            Inr(⟨e, found⟩) => trans(_, _, _, found, sym(_, _, same_entry(hs, ht, same, found))),
+            Inr(⟨e, found⟩) => found.trans(same_entry(hs, ht, same, found).symm),
             Inl(no) => match Option::cases(t.get(p)) {
-                Inl(neither) => trans(_, _, _, no, sym(_, _, neither)),
-                Inr(⟨e, found⟩) => trans(_, _, _, same_entry(ht, hs, λ a => sym(_, _, same(a)), found), sym(_, _, found)),
+                Inl(neither) => no.trans(neither.symm),
+                Inr(⟨e, found⟩) => same_entry(ht, hs, λ a => same(a), found).trans(found.symm),
             },
         }
     }
@@ -138,7 +138,7 @@ namespace Trie<K: Route, V: Type> {
     }
 
     theorem get_join<W, X>(s: Trie<Pair<K, V>>, t: Trie<Pair<K, W>>, f: Option<V> → Option<W> → Option<X>, left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)), p: List<Bool>): (join(s, t, f, left, right)).get(p) = s.get(p).beside(t.get(p), f) {
-        get_combine(s, t, λ e g => e.beside(g, f), left.take, right.take, λ s p => trans(_, _, _, left.get_take(s, p), by ground(Option::with_key, Option::beside)), λ t p => right.get_take(t, p), p)
+        get_combine(s, t, λ e g => e.beside(g, f), left.take, right.take, λ s p => Eq::trans(left.get_take(s, p), by ground(Option::with_key, Option::beside)), λ t p => right.get_take(t, p), p)
     }
 
     theorem value_at_join<W, X>({ s: Trie<Pair<K, V>> }, { t: Trie<Pair<K, W>> }, f: Option<V> → Option<W> → Option<X>, none: f(None, None) = None, left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)), a: K):

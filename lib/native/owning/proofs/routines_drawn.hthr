@@ -69,8 +69,8 @@ namespace Native {
             theorem ref_value(u: Ty, v: Val(u), p: Place(), c: Places::Cell, r: is_ref(u) == true, is_: place_in(Value::mk(u, v)) == p, e: c == as_cell(p)): Kept(u)(v)(c) {
                 match u generalizing (v, r, is_) {
                     owning(k) => match k generalizing (v, r, is_) {
-                        place => chain(e, Places::mapped(as_cell, flip(is_))),
-                        look => chain(e, Places::mapped(as_cell, flip(is_))),
+                        place => Eq::trans(e, Places::mapped(as_cell, is_)),
+                        look => Eq::trans(e, Places::mapped(as_cell, is_)),
                         owners => impossible_ft(r)
                     },
                     _ => impossible_ft(r)
@@ -101,7 +101,7 @@ namespace Native {
                                 let way = Places::at_or(ways, Places::Way::write)(0);
                                 let t = Places::State::mk(Places::set(s.regs, n, Places::Cell::ref([j])), s.tree);
                                 let rest = ih(Places::Short::tail(ways), Succ(n), Succ(j), vs.snd, t, places.snd, words_kept(s.regs, n, _, us, vs.snd, words_later(s.regs, n, u, us, vs, words)));
-                                have reg: rest.regs(n) == Places::Cell::ref([j]) := chain(rest.low(n, one_less(n)), set_here(s.regs, n, _));
+                                have reg: rest.regs(n) == Places::Cell::ref([j]) := rest.low(n, one_less(n)).trans(set_here(s.regs, n, _));
                                 Enters_so::mk(rest.regs, ⟨t, ((Refl(), S.op(_, s, t, Places::Does::lend(n, j, way, s, places.fst.snd))), rest.runs)⟩, |i, v, e| match i generalizing (e) {
                                     Zero => {
                                         rw(-Option::some_inj(_, _, e));
@@ -112,7 +112,7 @@ namespace Native {
                                         rw(one_on(n, i));
                                         rest.right(i, v, e)
                                     }
-                                }, |m, low| chain(rest.low(m, still_less(m, n, low)), set_other(s.regs, n, _, m, |e| not_here(m, n, low, e))))
+                                }, |m, low| rest.low(m, still_less(m, n, low)).trans(set_other(s.regs, n, _, m, |e| not_here(m, n, low, e))))
                             },
                             false => |r, places, words| {
                                 let rest = ih(ways, Succ(n), j, vs.snd, s, places, words_later(s.regs, n, u, us, vs, words));
@@ -140,19 +140,19 @@ namespace Native {
 
             theorem minus_none(n: Nat): n - 0 == n { by omega }
 
-            theorem start_is(us: List<Ty>, vs: Vals(us), n: Nat): start_values(us, vs)(n) == value_nth(us)(vs)(n) { chain(held_pushed(us)(Table::empty(), Native::no_values(), vs, n), Places::mapped(|m: Nat| value_nth(us)(vs)(m), minus_none(n))) }
+            theorem start_is(us: List<Ty>, vs: Vals(us), n: Nat): start_values(us, vs)(n) == value_nth(us)(vs)(n) { held_pushed(us)(Table::empty(), Native::no_values(), vs, n).trans(Places::mapped(|m: Nat| value_nth(us)(vs)(m), minus_none(n))) }
 
             theorem args_from(g: Values(), us: List<Ty>): (n: Nat) → (vs: Vals(us)) → ((i: Nat) → g(n + i) == value_nth(us)(vs)(i)) → Args(g, us)(from_on(n, len(us)), vs) {
                 match us {
                     Nil => |_, _, _| Refl(),
-                    Cons(u, us) with (ih) => |n, vs, h| (chain(Places::mapped(g, flip(at_first(n))), h(0)), ih(Succ(n), vs.snd, |i| chain(Places::mapped(g, flip(one_on(n, i))), h(Succ(i)))))
+                    Cons(u, us) with (ih) => |n, vs, h| (Eq::trans(Places::mapped(g, at_first(n)), h(0)), ih(Succ(n), vs.snd, |i| Eq::trans(Places::mapped(g, one_on(n, i)), h(Succ(i)))))
                 }
             }
 
             theorem owners_at_start(g: Values(), t: Places::Tree(), m: Option<Nat>, l: Option<Thing>, b: Given_back(g, m, l), h: (o: Thing) → l == Some(o) → Same_tree(t, o)): Owned(Now::these(list_of(m)), g, t) {
                 match b generalizing (h) {
                     none => |_, no| impossible_ft(no),
-                    one(n, o, there_) => |k, in_| ⟨o, (chain(Places::mapped(g, flip(only_one(n, k, in_))), there_), h(o, Refl()))⟩
+                    one(n, o, there_) => |k, in_| ⟨o, (Eq::trans(Places::mapped(g, only_one(n, k, in_)), there_), h(o, Refl()))⟩
                 }
             }
 
@@ -190,12 +190,12 @@ namespace Native {
                     Nil => |_, _, _, _, h| false_elim(h),
                     Cons(us, outs) with (ih) => |w, base, ways, r| match r {
                         Inl(vs) => |h| {
-                            have here: ls(w) == Label::way(w, base, us, all, o) := chain(Places::mapped(ls, flip(at_first(w))), ways(0));
+                            have here: ls(w) == Label::way(w, base, us, all, o) := Eq::trans(Places::mapped(ls, at_first(w)), ways(0));
                             have at_: At_label(ls(w), ends(w), w, us, vs, g, s, x, t) := h;
                             rw(here) in at_;
-                            (chain(at_.fst, Places::mapped(Some::<Nat>, same_less(w))), at_.snd)
+                            (at_.fst.trans(Places::mapped(Some::<Nat>, same_less(w))), at_.snd)
                         },
-                        Inr(r) => ih(Succ(w), base + len(us), |i| chain(Places::mapped(ls, flip(one_on(w, i))), ways(Succ(i))), r)
+                        Inr(r) => ih(Succ(w), base + len(us), |i| Eq::trans(Places::mapped(ls, one_on(w, i)), ways(Succ(i))), r)
                     }
                 }
             }
@@ -210,8 +210,8 @@ namespace Native {
                 match outs {
                     Nil => |_, _, _, _, _| (),
                     Cons(us, outs) with (ih) => |w, base, ways, one, fits| {
-                        have here: ls(w) == Label::way(w, base, us, all, o) := chain(Places::mapped(ls, flip(at_first(w))), ways(0));
-                        (Places::along(|l: Label| Fits_label(l, size, w, us), flip(here), (Refl(), (one, (less_all(base, len(us), total(outs), all, fits), (low, le_refl(w)))))), ih(Succ(w), base + len(us), |i| chain(Places::mapped(ls, flip(one_on(w, i))), ways(Succ(i))), more_base(base, len(us), one), sum_moved(base, len(us), total(outs), all, fits)))
+                        have here: ls(w) == Label::way(w, base, us, all, o) := Eq::trans(Places::mapped(ls, at_first(w)), ways(0));
+                        (Places::along(|l: Label| Fits_label(l, size, w, us), here.symm, (Refl(), (one, (less_all(base, len(us), total(outs), all, fits), (low, le_refl(w)))))), ih(Succ(w), base + len(us), |i| Eq::trans(Places::mapped(ls, one_on(w, i)), ways(Succ(i))), more_base(base, len(us), one), sum_moved(base, len(us), total(outs), all, fits)))
                     }
                 }
             }

@@ -99,7 +99,7 @@ namespace Trie<V: Type> {
     theorem get_set(t: Trie<V>, p: List<Bool>, o: Option<V>): t.set(p, o).get(p) = o {
         match p generalizing (t) {
             Nil => here_branch(o, _, _),
-            Cons(b, s) with (ih) => trans(_, _, _, cong(λ x => Trie::get(x, s), _, _, down_with_down(t, b, _)), ih(t.down(b))),
+            Cons(b, s) with (ih) => cong(λ x => Trie::get(x, s), _, _, down_with_down(t, b, _)).trans(ih(t.down(b))),
         }
     }
 
@@ -113,7 +113,7 @@ namespace Trie<V: Type> {
                 Nil => here_branch(t.here(), _, _),
                 Cons(b, u) => if e: b = c {
                     rw(e);
-                    trans(_, _, _, cong(λ x => Trie::get(x, u), _, _, down_with_down(t, c, _)), ih(t.down(c), u, λ f => h(by rw(e, f))))
+                    cong(λ x => Trie::get(x, u), _, _, down_with_down(t, c, _)).trans(ih(t.down(c), u, λ f => h(by rw(e, f))))
                 } else { cong(λ x => Trie::get(x, u), _, _, down_with_other(t, _, e)) },
             },
         }
@@ -135,7 +135,7 @@ namespace Trie<V: Type> {
             leaf => by ground(Trie::get_leaf<V>(p), Trie::get_leaf<W>(p)),
             node(o, l, r) with (left, right) => match p {
                 Nil => Trie::here_branch(o.and_then(f), _, _),
-                Cons(b, q) => trans(_, _, _, cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, b)), match b {
+                Cons(b, q) => cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, b)).trans(match b {
                     false => left(q),
                     true => right(q)
                 }),
@@ -164,12 +164,12 @@ namespace Trie<V: Type> {
     ): (s.combine(t, at, left, right)).get(p) = at(s.get(p), t.get(p))
     {
         match s generalizing (t, p) {
-            leaf => trans(_, _, _, get_right(t, p), by rw(Trie::get_leaf<V>(p))),
+            leaf => Eq::trans(get_right(t, p), by rw(Trie::get_leaf<V>(p))),
             node(a, l, r) with (lefts, rights) => match t {
-                leaf => trans(_, _, _, get_left(Trie::node(a, l, r), p), by rw(Trie::get_leaf<W>(p))),
+                leaf => Eq::trans(get_left(Trie::node(a, l, r), p), by rw(Trie::get_leaf<W>(p))),
                 node(b, m, n) => match p {
                     Nil => Trie::here_branch(at(a, b), _, _),
-                    Cons(c, q) => trans(_, _, _, cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, c)), match c {
+                    Cons(c, q) => cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, c)).trans(match c {
                         false => lefts(m, q),
                         true => rights(n, q)
                     }),
@@ -230,9 +230,9 @@ namespace Trie<V: Type> {
     // Two pruned tries with the same values are equal.
     theorem ext({ s, t: Trie<V> }, hs: Pruned(s), ht: Pruned(t), same: ∀ p: List<Bool>, s.get(p) = t.get(p)): s = t {
         match s generalizing (t, hs, ht, same) {
-            leaf => sym(_, _, leaf_of_none(ht, λ p => trans(_, _, _, sym(_, _, same(p)), get_leaf(p)))),
+            leaf => leaf_of_none(ht, λ p => Eq::trans(same(p), get_leaf(p))),
             node(o, l, r) with (left, right) => match t generalizing (ht, same) {
-                leaf => leaf_of_none(hs, λ p => trans(_, _, _, same(p), get_leaf(p))),
+                leaf => leaf_of_none(hs, λ p => same(p).trans(get_leaf(p))),
                 node(b, m, n) => {
                     have here: o = b := same(Nil);
                     have lefts: l = m := left(m, hs.right.left, ht.right.left, λ p => same(Cons(false, p)));

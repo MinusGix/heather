@@ -71,7 +71,7 @@ fn TreeMap::of<K: Compare, V>(xs: List<Pair<K, V>>) → TreeMap<K, V> { SummaryM
 
 // What the operations do to the entries.
 namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
-    theorem lookup_entries(m: SummaryMap<K, V, M>, a: K): m.entries().lookup(a) = m.get(a) { sym(_, _, Tree::get_eq(m.tree, a, m.in_order())) }
+    theorem lookup_entries(m: SummaryMap<K, V, M>, a: K): m.entries().lookup(a) = m.get(a) { Tree::get_eq(m.tree, a, m.in_order()) }
 
     theorem entries_insert(m: SummaryMap<K, V, M>, k: K, v: V): m.insert(k, v).entries() = m.entries().put(k, v) { Tree::entries_insert(m.tree, k, v, m.in_order()) }
 
@@ -80,7 +80,7 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     theorem entries_of(xs: List<Pair<K, V>>): (of(xs)).entries() = xs.by_key() {
         match xs {
             Nil => Refl(),
-            Cons(e, t) with (ih) => trans(_, _, _, entries_insert(of(t), e.fst, e.snd), by rw(ih))
+            Cons(e, t) with (ih) => Eq::trans(entries_insert(of(t), e.fst, e.snd), by rw(ih))
         }
     }
 
@@ -137,11 +137,11 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
 namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     theorem get_insert_here(m: SummaryMap<K, V, M>, k: K, v: V): m.insert(k, v).get(k) = Some(v) { by ground(get_insert(m, k, v, k), K.eq_bit(k, k)) }
 
-    theorem get_insert_other(m: SummaryMap<K, V, M>, { k, a: K }, v: V, other: ¬(a = k)): m.insert(k, v).get(a) = m.get(a) { trans(_, _, _, get_insert(m, k, v, a), Condition::skipped(other)) }
+    theorem get_insert_other(m: SummaryMap<K, V, M>, { k, a: K }, v: V, other: ¬(a = k)): m.insert(k, v).get(a) = m.get(a) { get_insert(m, k, v, a).trans(Condition::skipped(other)) }
 
     theorem get_remove_here(m: SummaryMap<K, V, M>, k: K): m.remove(k).get(k) = None { by ground(get_remove(m, k, k), K.eq_bit(k, k)) }
 
-    theorem get_remove_other(m: SummaryMap<K, V, M>, { k, a: K }, other: ¬(a = k)): m.remove(k).get(a) = m.get(a) { trans(_, _, _, get_remove(m, k, a), Condition::skipped(other)) }
+    theorem get_remove_other(m: SummaryMap<K, V, M>, { k, a: K }, other: ¬(a = k)): m.remove(k).get(a) = m.get(a) { get_remove(m, k, a).trans(Condition::skipped(other)) }
 }
 
 // # The entry with the smallest key
@@ -179,7 +179,7 @@ theorem Tree::first_eq<K, V, M: Summary<K, V>>(t: Tree<K, V, M>): t.first() = t.
 theorem List::first_none<A>({ xs: List<A> }, none: xs.first() = None): xs = Nil {
     match xs generalizing (none) {
         Nil => Refl(),
-        Cons(x, _) => Option::none_ne_some(x, sym(_, _, none), _),
+        Cons(x, _) => Option::none_ne_some(x, none, _),
     }
 }
 

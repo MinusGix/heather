@@ -122,7 +122,7 @@ namespace Native {
         theorem none_waiting_size(n: Nat): (none_waiting(n)).size == n {
             match n {
                 Zero => Refl(),
-                Succ(k) with (ih) => chain(mapped(|m: Nat| m + 1, ih), one_more(k))
+                Succ(k) with (ih) => mapped(|m: Nat| m + 1, ih).trans(one_more(k))
             }
         }
 
@@ -133,7 +133,7 @@ namespace Native {
                     let t = none_waiting(n);
                     match lt_or_ge(k, t.size + 1) {
                         Inl(low) => match split(k, t.size, low) {
-                            before(low) => chain(flag_older(t, false, k, low), ih),
+                            before(low) => flag_older(t, false, k, low).trans(ih),
                             last(e) => flag_newest(t, false, k, e)
                         },
                         Inr(high) => mapped(flag_of, Table::get_above(Table::push(t, false), k, high))
@@ -145,7 +145,7 @@ namespace Native {
         fn first_state(n: Nat) → State { State::mk(count_up(n), none_waiting(n), Nil) }
 
         theorem first_held(D: Does(), us: Scope(), d: Env(us)): Held(D, first_state(us.size), d.vals, d.vals) {
-            Held::mk(chain(count_size(us.size), flip(env_size(d))), chain(none_waiting_size(us.size), flip(env_size(d))), (), |n, w, q| carry(|f: Bool| Somewhere(f, number_in(count_up(us.size), n), Nil, d.vals, n, w), false, _, flip(none_waiting_at(us.size, n)), chain(mapped(Table::get(d.vals), count_at(us.size, n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))), q)))
+            Held::mk(Eq::trans(count_size(us.size), env_size(d)), Eq::trans(none_waiting_size(us.size), env_size(d)), (), |n, w, q| carry(|f: Bool| Somewhere(f, number_in(count_up(us.size), n), Nil, d.vals, n, w), false, _, none_waiting_at(us.size, n), mapped(Table::get(d.vals), count_at(us.size, n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q)))
         }
 
         // ## Jumps and calls
@@ -190,7 +190,7 @@ namespace Native {
             }).make) = |a| match a {
                 Some(_) => |s, ts, e, d, x, a, was| {
                     let v = read(takes(o), d)(xs);
-                    ih(_, ts, e, push(d, compute(o)(v)), x, held_waits(D, s, waiting_op(us.size, o, ns), us, d, (compute(o)(v), ()), e.vals, a, flip(env_size(d)), waiting_op_is(D, us, d, o, ns, v, numbers_are(takes(o), us, d)(xs), was.fst)), was.snd)
+                    ih(_, ts, e, push(d, compute(o)(v)), x, held_waits(D, s, waiting_op(us.size, o, ns), us, d, (compute(o)(v), ()), e.vals, a, env_size(d), waiting_op_is(D, us, d, o, ns, v, numbers_are(takes(o), us, d)(xs), was.fst)), was.snd)
                 },
                 None => |s, ts, e, d, x, a, was| settle_goes(D, outs, _, s, ts, _, d.vals, e, x, a, |s, ts, e, a, i| {
                     let v = read(takes(o), d)(xs);
@@ -260,7 +260,7 @@ namespace Native {
                         };
                         let v = go(z, r.proof.snd);
                         let t = (study(true, [vs], us, c)).thin(first_lines(us))((None, ()));
-                        ⟨v.witness, (v.proof.fst, |before, size| waiting_block_is(D, us, d, vs, before, size, by_itself(us, vs, c), _, whole_is(D, [vs], us, _, (None, ()), t, (study_is(true, D, [vs], us, c)).thin(first_lines(us))((None, ()))), v.witness, (own_lines_right(us, d), carry(Goes(D, [vs], us, c)(d), r.witness, Inl(v.witness), flip(v.proof.snd), r.proof.fst))))⟩
+                        ⟨v.witness, (v.proof.fst, |before, size| waiting_block_is(D, us, d, vs, before, size, by_itself(us, vs, c), _, whole_is(D, [vs], us, _, (None, ()), t, (study_is(true, D, [vs], us, c)).thin(first_lines(us))((None, ()))), v.witness, (own_lines_right(us, d), carry(Goes(D, [vs], us, c)(d), r.witness, Inl(v.witness), v.proof.snd, r.proof.fst))))⟩
                     }, _, alone_follows(D, Cons(vs, outs), us, first)([vs], k)))
                 }
             }
@@ -284,7 +284,7 @@ namespace Native {
                     let r = wait(d, was.witness, was.proof.fst);
                     let v = r.witness;
                     let next: then(push_vals(vs)(us, d, v), x) = carry(|z: Or<Vals(vs), Left(outs)>| After(z, |v| then(push_vals(vs)(us, d, v), x), x), was.witness, Inl(v), r.proof.fst, was.proof.snd);
-                    ib(_, ts, e, push_vals(vs)(us, d, v), x, held_waits(D, s, waiting_block(us.size, vs, s.to, p.snd), us, d, v, e.vals, h, flip(env_size(d)), r.proof.snd(s.to, h.size)), next)
+                    ib(_, ts, e, push_vals(vs)(us, d, v), x, held_waits(D, s, waiting_block(us.size, vs, s.to, p.snd), us, d, v, e.vals, h, env_size(d), r.proof.snd(s.to, h.size)), next)
                 },
                 None => |_, s, ts, e, d, x, h, was| {
                     let one = ia(s, ts, e, d, was.witness, h, was.proof.fst);
@@ -313,7 +313,7 @@ namespace Native {
                     let e2 = push_vals(vs)(ts, e, t);
                     ih(_, _, e2, push_vals(vs)(us, d, t), z, held_come_in(D, e2.vals, vs)(ts.size, s, us, d, t, held_later(D, s, d.vals, e.vals, e2.vals, push_all_grows(vs)(ts, e, t), h), pushed_from(vs)(ts, e, t)), g)
                 }, v, x, was);
-                ends_goes(D, outs, ts, _, e, x, with_places_ends(D, outs, ts, vs, _, _, e, |r| r == x, v, moved_held(_, s.to, d.vals, e.vals, i, vs)(numbers(us, vs)(start), subset_left(_, _), _, numbers_are(vs, us, d)(start)), |_, q| ⟨x, (carry(|t: Vals(vs)| Rounds::<Vals(vs), Left(outs)>(round, t, x), v, _, flip(q), new), Refl())⟩))
+                ends_goes(D, outs, ts, _, e, x, with_places_ends(D, outs, ts, vs, _, _, e, |r| r == x, v, moved_held(_, s.to, d.vals, e.vals, i, vs)(numbers(us, vs)(start), subset_left(_, _), _, numbers_are(vs, us, d)(start)), |_, q| ⟨x, (carry(|t: Vals(vs)| Rounds::<Vals(vs), Left(outs)>(round, t, x), v, _, q, new), Refl())⟩))
             })
         }
 

@@ -72,9 +72,9 @@ namespace Native {
             }
 
             // ## Two ways on
-            theorem arrives_first(ls: List<Label>, m, m2: List<Option<Met>>, g: Values(), s: Places::State, x: Option<Nat>, t: Places::State, outs: Ways(), r: Left(outs), h: Arrives(label_at(ls), Places::at_or(m, None), g, s, x, t, outs)(0)(r)): Arrives(label_at(ls), Places::at_or(meet_ends(m)(m2), None), g, s, x, t, outs)(0)(r) { arrives_as(label_at(ls), label_at(ls), Places::at_or(m, None), Places::at_or(meet_ends(m)(m2), None), g, s, x, x, t, 0, 0, |k, us, vs, A| Places::along(|e: Option<Met>| At_label(label_at(ls)(k), e, k, us, vs, g, s, x, t), flip(ends_meet(m)(m2, k)), label_first(label_at(ls)(k), _, _, k, us, vs, g, s, x, t, A)), outs)(0, r, h) }
+            theorem arrives_first(ls: List<Label>, m, m2: List<Option<Met>>, g: Values(), s: Places::State, x: Option<Nat>, t: Places::State, outs: Ways(), r: Left(outs), h: Arrives(label_at(ls), Places::at_or(m, None), g, s, x, t, outs)(0)(r)): Arrives(label_at(ls), Places::at_or(meet_ends(m)(m2), None), g, s, x, t, outs)(0)(r) { arrives_as(label_at(ls), label_at(ls), Places::at_or(m, None), Places::at_or(meet_ends(m)(m2), None), g, s, x, x, t, 0, 0, |k, us, vs, A| Places::along(|e: Option<Met>| At_label(label_at(ls)(k), e, k, us, vs, g, s, x, t), ends_meet(m)(m2, k).symm, label_first(label_at(ls)(k), _, _, k, us, vs, g, s, x, t, A)), outs)(0, r, h) }
 
-            theorem arrives_second(ls: List<Label>, m, m2: List<Option<Met>>, g: Values(), s: Places::State, x: Option<Nat>, t: Places::State, outs: Ways(), r: Left(outs), h: Arrives(label_at(ls), Places::at_or(m2, None), g, s, x, t, outs)(0)(r)): Arrives(label_at(ls), Places::at_or(meet_ends(m)(m2), None), g, s, x, t, outs)(0)(r) { arrives_as(label_at(ls), label_at(ls), Places::at_or(m2, None), Places::at_or(meet_ends(m)(m2), None), g, s, x, x, t, 0, 0, |k, us, vs, A| Places::along(|e: Option<Met>| At_label(label_at(ls)(k), e, k, us, vs, g, s, x, t), flip(ends_meet(m)(m2, k)), label_second(label_at(ls)(k), _, _, k, us, vs, g, s, x, t, A)), outs)(0, r, h) }
+            theorem arrives_second(ls: List<Label>, m, m2: List<Option<Met>>, g: Values(), s: Places::State, x: Option<Nat>, t: Places::State, outs: Ways(), r: Left(outs), h: Arrives(label_at(ls), Places::at_or(m2, None), g, s, x, t, outs)(0)(r)): Arrives(label_at(ls), Places::at_or(meet_ends(m)(m2), None), g, s, x, t, outs)(0)(r) { arrives_as(label_at(ls), label_at(ls), Places::at_or(m2, None), Places::at_or(meet_ends(m)(m2), None), g, s, x, x, t, 0, 0, |k, us, vs, A| Places::along(|e: Option<Met>| At_label(label_at(ls)(k), e, k, us, vs, g, s, x, t), ends_meet(m)(m2, k).symm, label_second(label_at(ls)(k), _, _, k, us, vs, g, s, x, t, A)), outs)(0, r, h) }
 
             theorem branch_follows(Z: Setting, outs: Ways(), ts: Scope(), c: Native::Place(ts, Ty::bit), yes, no: Code(outs, ts), one: Follows_code(Z, outs, ts, yes), two: Follows_code(Z, outs, ts, no)): Follows_code(Z, outs, ts, Code::branch(outs, ts, c, yes, no)) {
                 |ls, a, code, ends, fit, d, e, s, r, sh, allowed, goes| {
@@ -83,7 +83,7 @@ namespace Native {
                     let B = and_then(_, _, _, _, A.then);
                     let same_ = same_code(B.then);
                     have reg: s.regs(c.n) == Places::Cell::num(number(Ty::bit)(Native::look(e, c))) := kept_value(sh, c.n, _, look_held(e, c), U.none);
-                    have both_ := Places::along(|c: Places::Code| Allowed(Z.language, Z.at_calls, c)(s), flip(same_.fst), allowed)(_, reg);
+                    have both_ := Places::along(|c: Places::Code| Allowed(Z.language, Z.at_calls, c)(s), same_.fst.symm, allowed)(_, reg);
                     reaches_as(B.then, {
                         let on: (b: Bool) → Pair<same(number(Ty::bit)(b), 0) == false → Allowed(Z.language, Z.at_calls, A.code)(s), same(number(Ty::bit)(b), 0) == true → Allowed(Z.language, Z.at_calls, B.code)(s)> → s.regs(c.n) == Places::Cell::num(number(Ty::bit)(b)) → Taken(b, Native::Goes(Z.does_, outs, ts, yes)(e, r), Native::Goes(Z.does_, outs, ts, no)(e, r)) → Reaches(Z.language, Places::Code::branch(c.n, A.code, B.code), ls, meet_ends(A.inner)(B.inner), held(e), s, outs, r) = |b| match b {
                             true => |fine, reg, goes| {
@@ -112,7 +112,7 @@ namespace Native {
                     Nil => |_, i, low| false_elim(no_low(i, low)),
                     Cons(_, us) with (ih) => |xs, i| match i {
                         Zero => |_| Refl(),
-                        Succ(i) => |low| chain(ih(Places::Short::tail(xs), i, less_one(i, len(us), low)), at_tail(xs, i))
+                        Succ(i) => |low| ih(Places::Short::tail(xs), i, less_one(i, len(us), low)).trans(at_tail(xs, i))
                     }
                 }
             }
@@ -160,43 +160,43 @@ namespace Native {
                 let xs = one_each(us, m.is_);
                 let is_ = |n: Nat| held_pushed(us)(ts, e, vs, n);
                 have size: (Table::push_all(us)(ts)).size == ts.size + len(us) := scope_size(us)(ts);
-                let from_entered: More(entered(held(e), ts.size, us, vs), g) = |n, w, h| chain(is_(n), h);
-                Shown::mk(chain(pushed_size(xs)(a.is_), chain(Places::mapped(|n: Nat| n + len(xs), sh.as_many), chain(Places::mapped(|n: Nat| ts.size + n, each_many(us)(m.is_)), flip(size)))), |n, high| {
-                    let up = far_up(ts.size, len(us), n, eq_subst_l(|m: Nat| m <= n, flip(size), high));
-                    chain(is_(n), chain(Places::side_false(leb(Succ(n), ts.size), _, _, leb_false(_, _, just_above(ts.size, n, up.fst))), none_there(us)(vs, n - ts.size, up.snd)))
+                let from_entered: More(entered(held(e), ts.size, us, vs), g) = |n, w, h| is_(n).trans(h);
+                Shown::mk(Eq::trans(pushed_size(xs)(a.is_), Eq::trans(Places::mapped(|n: Nat| n + len(xs), sh.as_many), Eq::trans(Places::mapped(|n: Nat| ts.size + n, each_many(us)(m.is_)), size))), |n, high| {
+                    let up = far_up(ts.size, len(us), n, eq_subst_l(|m: Nat| m <= n, size, high));
+                    is_(n).trans(Places::side_false(leb(Succ(n), ts.size), _, _, leb_false(_, _, just_above(ts.size, n, up.fst))).trans(none_there(us)(vs, n - ts.size, up.snd)))
                 }, |n, v, h| {
-                    have in_ := chain(flip(is_(n)), h);
+                    have in_ := is_(n).symm.trans(h);
                     have known: is_at(At::mk(m.now, push_is(a.is_, xs)), n) == is_in(a.is_, xs, n) := is_pushed(xs)(a.is_, n);
                     rw(known);
                     match below_or_ge(n, ts.size) {
                         Inl(low) => {
-                            have old: held(e)(n) == Some(v) := chain(flip(entered_low(held(e), ts.size, us, vs, n, low)), in_);
+                            have old: held(e)(n) == Some(v) := Eq::trans(entered_low(held(e), ts.size, us, vs, n, low), in_);
                             rw(is_low(a.is_, xs, n, eq_subst_l(|m: Nat| n < m, sh.as_many, low)));
                             rw(E.low(n, low));
-                            more_right(|k, w, h2| from_entered(k, w, chain(entered_low(held(e), ts.size, us, vs, k, below_size(sh, k, w, h2)), h2)), is_at(a, n), v, _, sh.values(n, v, old))
+                            more_right(|k, w, h2| from_entered(k, w, entered_low(held(e), ts.size, us, vs, k, below_size(sh, k, w, h2)).trans(h2)), is_at(a, n), v, _, sh.values(n, v, old))
                         },
                         Inr(high) => {
                             let i = n - ts.size;
                             have n_: n == ts.size + i := split_up(ts.size, n, high);
                             rw(n_) in in_;
-                            have here: value_nth(us)(vs)(i) == Some(v) := chain(flip(entered_at(held(e), ts.size, us, vs, i)), in_);
-                            have at_: is_in(a.is_, xs, n) == Places::at_or(m.is_, Is::other)(i) := chain(Places::mapped(is_in(a.is_, xs), chain(n_, Places::mapped(|k: Nat| k + i, flip(sh.as_many)))), chain(is_behind(a.is_, xs, i), each_is(us)(m.is_, i, value_low(us)(vs, i, v, here))));
+                            have here: value_nth(us)(vs)(i) == Some(v) := Eq::trans(entered_at(held(e), ts.size, us, vs, i), in_);
+                            have at_: is_in(a.is_, xs, n) == Places::at_or(m.is_, Is::other)(i) := Eq::trans(Places::mapped(is_in(a.is_, xs), Eq::trans(n_, Places::mapped(|k: Nat| k + i, sh.as_many))), is_behind(a.is_, xs, i).trans(each_is(us)(m.is_, i, value_low(us)(vs, i, v, here))));
                             rw(at_);
-                            Places::along(|k: Nat| Right(Places::at_or(m.is_, Is::other)(i), v, g, t.regs(k)), flip(n_), more_right(from_entered, _, v, _, E.values(i, v, here)))
+                            Places::along(|k: Nat| Right(Places::at_or(m.is_, Is::other)(i), v, g, t.regs(k)), n_, more_right(from_entered, _, v, _, E.values(i, v, here)))
                         }
                     }
                 }, more_owned(from_entered, m.now, t.tree, E.owned))
             }
 
             // The other way round: a label seen from before these values.
-            theorem before_values({ ts: Scope() }, e: Env(ts), us: List<Ty>, vs: Vals(us), n: Nat, low: n < ts.size): held(push_vals(us)(ts, e, vs))(n) == held(e)(n) { chain(held_pushed(us)(ts, e, vs, n), entered_low(held(e), ts.size, us, vs, n, low)) }
+            theorem before_values({ ts: Scope() }, e: Env(ts), us: List<Ty>, vs: Vals(us), n: Nat, low: n < ts.size): held(push_vals(us)(ts, e, vs))(n) == held(e)(n) { held_pushed(us)(ts, e, vs, n).trans(entered_low(held(e), ts.size, us, vs, n, low)) }
 
             // ## Blocks
             theorem out_run(L: Places::Language(Places::State), c: Places::Code, s, t: Places::State, x: Option<Nat>, y: Nat, e: x == Some(Succ(y)), run: Places::Runs(L, c)(s, x, t)): Places::Runs(L, Places::Code::block(c))(s, Some(y), t) { Inr(⟨y, (Refl(), Places::along(|x: Option<Nat>| Places::Runs(L, c)(s, x, t), e, run))⟩) }
 
             theorem in_run(L: Places::Language(Places::State), c: Places::Code, s, t: Places::State, x: Option<Nat>, e: x == Some(0), run: Places::Runs(L, c)(s, x, t)): Places::Runs(L, Places::Code::block(c))(s, None, t) { Inl((Refl(), Inr(Places::along(|x: Option<Nat>| Places::Runs(L, c)(s, x, t), e, run)))) }
 
-            theorem tail_arrives(ls: List<Label>, m: List<Option<Met>>, g: Values(), s: Places::State, y: Nat, t: Places::State, outs: Ways(), r: Left(outs), h: Arrives(label_at(ls), |i| Places::at_or(m, None)(Succ(i)), g, s, Some(y), t, outs)(0)(r)): Arrives(label_at(ls), Places::at_or(Places::Short::tail(m), None), g, s, Some(y), t, outs)(0)(r) { arrives_as(label_at(ls), label_at(ls), |i| Places::at_or(m, None)(Succ(i)), Places::at_or(Places::Short::tail(m), None), g, s, Some(y), Some(y), t, 0, 0, |k, us, vs, A| Places::along(|e: Option<Met>| At_label(label_at(ls)(k), e, k, us, vs, g, s, Some(y), t), flip(ends_tail(m, k)), A), outs)(0, r, h) }
+            theorem tail_arrives(ls: List<Label>, m: List<Option<Met>>, g: Values(), s: Places::State, y: Nat, t: Places::State, outs: Ways(), r: Left(outs), h: Arrives(label_at(ls), |i| Places::at_or(m, None)(Succ(i)), g, s, Some(y), t, outs)(0)(r)): Arrives(label_at(ls), Places::at_or(Places::Short::tail(m), None), g, s, Some(y), t, outs)(0)(r) { arrives_as(label_at(ls), label_at(ls), |i| Places::at_or(m, None)(Succ(i)), Places::at_or(Places::Short::tail(m), None), g, s, Some(y), Some(y), t, 0, 0, |k, us, vs, A| Places::along(|e: Option<Met>| At_label(label_at(ls)(k), e, k, us, vs, g, s, Some(y), t), ends_tail(m, k), A), outs)(0, r, h) }
 
             theorem block_follows(Z: Setting, outs: Ways(), ts: Scope(), us: List<Ty>, first: Code(Cons(us, outs), ts), then: Code(outs, Table::push_all(us)(ts)), one: Follows_code(Z, Cons(us, outs), ts, first), two: Follows_code(Z, outs, Table::push_all(us)(ts), then)): Follows_code(Z, outs, ts, Code::block(outs, ts, us, first, then)) {
                 |ls, a, code, ends, fit, d, e, s, r, sh, allowed, goes| {
@@ -216,10 +216,10 @@ namespace Native {
                         Some(m) => and_drawn(draw(Z.hows, outs, Table::push_all(us)(ts), then)(ls, At::mk(m.now, push_is(a.is_, one_each(us, m.is_)))), |y, more| Drawn::ok(Places::Code::seq(Places::Code::block(A.code), y), meet_ends(Places::Short::tail(A.inner))(more)))
                     }) == Drawn::ok(code, ends) → Reaches(L, code, ls, ends, held(e), s, outs, r) = |m| match m {
                         None => |none_, d| {
-                            let fine = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), flip((same_code(d)).fst), allowed);
+                            let fine = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), (same_code(d)).fst.symm, allowed);
                             have R := inner(fine);
                             reaches_as(d, match x generalizing (went, R) {
-                                Inl(vs) => Option::none_ne_some(_, chain(flip(none_), R.arrives.snd.proof.fst), _),
+                                Inl(vs) => Option::none_ne_some(_, Eq::trans(none_, R.arrives.snd.proof.fst), _),
                                 Inr(r2) => {
                                     let ⟨y, h⟩ = out(Inr(r2), R, r2, Refl());
                                     Places::along(|r: Left(outs)| Reaches(L, Places::Code::block(A.code), ls, Places::Short::tail(A.inner), held(e), s, outs, r), went.snd, Reaches::mk(Some(y), R.t, h.fst, h.snd))
@@ -228,13 +228,13 @@ namespace Native {
                         },
                         Some(m) => |some_, d| {
                             let B = and_then(_, _, _, _, d);
-                            let fine = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), flip((same_code(B.then)).fst), allowed);
+                            let fine = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), (same_code(B.then)).fst.symm, allowed);
                             have R := inner(fine.fst);
                             reaches_as(B.then, match x generalizing (went, R) {
                                 Inl(vs) => {
                                     let ⟨m2, M⟩ = R.arrives.snd;
-                                    have m_: m == m2 := Option::some_inj(_, _, chain(flip(some_), M.fst));
-                                    let E = Places::along(|m: Met| Entered(ts.size, us, vs, m, held(e), s, R.t), flip(m_), M.snd);
+                                    have m_: m == m2 := Option::some_inj(_, _, Eq::trans(some_, M.fst));
+                                    let E = Places::along(|m: Met| Entered(ts.size, us, vs, m, held(e), s, R.t), m_.symm, M.snd);
                                     let run = in_run(L, A.code, s, R.t, R.x, R.arrives.fst, R.runs);
                                     let R2 = two(ls, _, B.code, B.inner, labels_wider(label_at(ls), ts.size, (Table::push_all(us)(ts)).size, eq_subst_l(|m: Nat| ts.size <= m, scope_size(us)(ts), first_le(ts.size, len(us))), outs)(0, fit), B.first, push_vals(us)(ts, e, vs), R.t, r, shown_behind(sh, us, vs, m, R.t, E), fine.snd(R.t, run), went.snd);
                                     Reaches::mk(R2.x, R2.t, Inl(⟨R.t, (run, R2.runs)⟩), arrives_second(ls, Places::Short::tail(A.inner), B.inner, held(e), s, R2.x, R2.t, outs, r, arrives_before(|n, low| before_values(e, us, vs, n, low), s, R.t, E.low, label_at(ls), Places::at_or(B.inner, None), R2.x, R2.t, outs)(0, fit, r, R2.arrives)))
@@ -309,7 +309,7 @@ namespace Native {
                     Cons(x, xs) with (ih) => {
                         let on: (b: Bool) → same(x, n) == b → Bool::or(b, Places::has(xs, n)) == true → Places::has(Places::on_side(leb(Succ(x), size), Cons(x, below(size, xs)), below(size, xs)), n) == true = |b| match b {
                             true => |e, _| {
-                                rw(Places::side_true(leb(Succ(x), size), Cons(x, below(size, xs)), below(size, xs), leb_true(_, _, Places::along(|n: Nat| n < size, flip(same_sound(x, n, e)), low))));
+                                rw(Places::side_true(leb(Succ(x), size), Cons(x, below(size, xs)), below(size, xs), leb_true(_, _, Places::along(|n: Nat| n < size, same_sound(x, n, e), low))));
                                 Places::mapped(|b: Bool| Bool::or(b, Places::has(below(size, xs), n)), e)
                             },
                             false => |_, h| {
@@ -352,7 +352,7 @@ namespace Native {
                     let inner = Places::Short::tail(A.inner);
                     let S1 = values_over(Z.speaks, sh, us, size, size + len(us), first_le(size, len(us)), first_le(size, len(us)), xs, Native::read(us, e)(start_), read_args(e, us)(start_), (both_none(_, _, U.none)).snd, now, |n, h| now_sent(sh, us, xs, _, n, h));
                     let ⟨t0, first⟩ = S1;
-                    let fine: Allowed(L, Z.at_calls, Places::Code::repeat(b))(t0) = allowed_then(L, Z.at_calls, _, Places::Code::repeat(b))(s, t0, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), flip(same_.fst), allowed), first.fst);
+                    let fine: Allowed(L, Z.at_calls, Places::Code::repeat(b))(t0) = allowed_then(L, Z.at_calls, _, Places::Code::repeat(b))(s, t0, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), same_.fst, allowed), first.fst);
                     have wide: ts.size <= (Table::push_all(us)(ts)).size := eq_subst_l(|m: Nat| ts.size <= m, scope_size(us)(ts), first_le(ts.size, len(us)));
                     let fit0: Fit_labels(label_at(ls1), ts.size, Cons(us, outs))(0) = ((Refl(), le_refl(ts.size)), fits_in(label_at(ls1), ts.size, outs)(0, fit));
                     let round = |vs: Vals(us), x: Or<Vals(us), Left(outs)>| Native::Goes(Z.does_, Cons(us, outs), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, vs), x);

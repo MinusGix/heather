@@ -147,11 +147,11 @@ theorem zero_or_not(x: u64): x = 0 ∨ ¬(x = 0) { if h: x = 0 { Inl(h) } else {
 
 // What the program does with the slot that it found.
 theorem read_says(there, key, val, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)): (value_for(there, key, val, h, k) = Some(val) ∧ (h.toNat() - 1 = there.toNat() - 1 ∧ k = key)) ∨ (value_for(there, key, val, h, k) = None ∧ ¬(h.toNat() - 1 = there.toNat() - 1 ∧ k = key)) {
-    if both: there == h && key == k { Inl(⟨Refl(), by rw(both.left), sym(_, _, both.right)⟩) } else { Inr(⟨Refl(), λ same => both(⟨same_home(some, home, sym(_, _, same.left)), sym(_, _, same.right)⟩)⟩) }
+    if both: there == h && key == k { Inl(⟨Refl(), by rw(both.left), both.right⟩) } else { Inr(⟨Refl(), λ same => both(⟨same_home(some, home, same.left), same.right⟩)⟩) }
 }
 
 theorem not_home(key, val, h, k: u64, home: ¬(h = 0)): value_for(0, key, val, h, k) = None {
-    if both: 0 == h && key == k { false_elim(home(sym(_, _, both.left))) } else { Refl() }
+    if both: 0 == h && key == k { false_elim(home(both.left)) } else { Refl() }
 }
 
 // # Numbers for the search

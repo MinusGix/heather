@@ -66,8 +66,8 @@ theorem data_values({ own: Rights }, { f: Frames }, mem: Bytewise, bytes: Bytes,
             Cons(_, _) => false_elim(nil_cons(at))
         },
         Cons(x, rest) => match las generalizing (at, may) {
-            Nil => false_elim(nil_cons(flip(at))),
-            Cons(la, las) => same_cons(right(x.fst, x.snd, la, Member::here(rest, pair_parts(x)), may.fst, flip(cons_head(at))), data_values(mem, rest, las, cons_tail(at), may.snd, |a, b, la, held| right(a, b, la, Member::tail(x, rest, held))))
+            Nil => false_elim(nil_cons(at.symm)),
+            Cons(la, las) => same_cons(right(x.fst, x.snd, la, Member::here(rest, pair_parts(x)), may.fst, cons_head(at)), data_values(mem, rest, las, cons_tail(at), may.snd, |a, b, la, held| right(a, b, la, Member::tail(x, rest, held))))
         }
     }
 }
@@ -84,8 +84,8 @@ namespace Holding {
     theorem loaded({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), loc: Loc, v: Loc::Value(loc), las: List<Linear>, at: loc == List::map(Frames::place(f), las), may: Each(Rights::Readable(own), las), served: Contents::holds(Memory::view(m, Agent::processor(j)), Loc::place(loc, v)) == true): v == Bits::ofBytes(8 * List::length(loc), List::map(mem, las)) {
         let view = Table::get(Memory::view(m, Agent::processor(j)));
         have lanes: List::map(view, loc) == List::map(|k| Bits::lane(v, 8, k), List::range(List::length(loc))) = lanes_seen(v, view, loc, 0, served);
-        have mine: List::map(view, loc) == List::map(mem, las) = chain(same_image(List::map(view), at), seen_data(h, las, may));
-        chain(flip(value_of_bytes(List::length(loc), v)), same_image(|bs: List<Byte>| Bits::ofBytes(8 * List::length(loc), bs), chain(flip(lanes), mine)))
+        have mine: List::map(view, loc) == List::map(mem, las) = same_image(List::map(view), at).trans(seen_data(h, las, may));
+        Eq::trans(value_of_bytes(List::length(loc), v), same_image(|bs: List<Byte>| Bits::ofBytes(8 * List::length(loc), bs), lanes.symm.trans(mine)))
     }
 }
 
@@ -130,7 +130,7 @@ theorem of_filterSome<A>(p: A → Bool, o: Option<A>, y: A, h: Option::filter(p,
 theorem of_first<A>(xs: List<A>, y: A, h: List::get_opt(xs, 0) == Some(y)): Member<_>(y, xs) {
     match xs generalizing (h) {
         Nil => impossible_ft(eq_subst_r(|o: Option<A>| false == Option::isSome(o), h, Refl())),
-        Cons(x, rest) => Member::here(rest, flip(Holding::some_same(h)))
+        Cons(x, rest) => Member::here(rest, Holding::some_same(h))
     }
 }
 
@@ -151,8 +151,8 @@ namespace EarlyRight {
         };
         let w = of_mapSome(g, ReadAhead::oldest(x, false, loc), (v, e), answer);
         let y = oldest(x, false, loc, w.from, w.held);
-        have mine: w.from == List::map(mem, las) = chain(flip(y.values), data_values(mem, y.from.bytes, las, chain(y.at, at), may, |a, b, la, held| h.data(y.from, a, b, la, y.held, y.kind, held)));
-        chain(flip(same_image(|z: Pair<Bits(8 * List::length(loc)), MemEvent>| z.fst, w.is)), same_image(|bs: List<Byte>| Bits::ofBytes(8 * List::length(loc), bs), mine))
+        have mine: w.from == List::map(mem, las) = Eq::trans(y.values, data_values(mem, y.from.bytes, las, y.at.trans(at), may, |a, b, la, held| h.data(y.from, a, b, la, y.held, y.kind, held)));
+        same_image(|z: Pair<Bits(8 * List::length(loc)), MemEvent>| z.fst, w.is).symm.trans(same_image(|bs: List<Byte>| Bits::ofBytes(8 * List::length(loc), bs), mine))
     }
 
     // A fetch answered with bytes read ahead.
@@ -161,10 +161,10 @@ namespace EarlyRight {
         let w = of_mapSome(g, ReadAhead::oldest(x, true, List::reverse(loc)), (v, e), answer);
         let y = oldest(x, true, List::reverse(loc), w.from, w.held);
         let bytes = List::reverse(y.from.bytes);
-        have place: Bytes::loc(bytes) == Bytes::loc(Stored::at(Frames::place(f), s)) = chain(List::map_reverse(|z: Pair<PAddr, Byte>| z.fst, y.from.bytes), chain(same_image(|l: Loc| List::reverse(l), y.at), chain(List::reverse_twice(loc), at)));
+        have place: Bytes::loc(bytes) == Bytes::loc(Stored::at(Frames::place(f), s)) = List::map_reverse(|z: Pair<PAddr, Byte>| z.fst, y.from.bytes).trans(same_image(|l: Loc| List::reverse(l), y.at).trans(List::reverse_twice(loc).trans(at)));
         have right: RightCode(own, f, bytes) = |a, b, la, c, held| h.code(y.from, a, b, la, c, y.held, y.kind, List::member_reverse(y.from.bytes, held));
         have values: List::map(|z: Pair<PAddr, Byte>| z.snd, bytes) == List::map(|x| x.snd, s) = Bytes::code_values(bytes, s, place, code, right);
-        have mine: List::reverse(w.from) == List::map(|x| x.snd, s) = chain(same_image(|l: List<Byte>| List::reverse(l), flip(y.values)), chain(flip(List::map_reverse(|z: Pair<PAddr, Byte>| z.snd, y.from.bytes)), values));
-        chain(flip(same_image(|z: Pair<Option<List<Byte>>, MemEvent>| z.fst, w.is)), same_image(|l: List<Byte>| Some(l), mine))
+        have mine: List::reverse(w.from) == List::map(|x| x.snd, s) = Eq::trans(same_image(|l: List<Byte>| List::reverse(l), y.values), List::map_reverse(|z: Pair<PAddr, Byte>| z.snd, y.from.bytes).symm.trans(values));
+        same_image(|z: Pair<Option<List<Byte>>, MemEvent>| z.fst, w.is).symm.trans(same_image(|l: List<Byte>| Some(l), mine))
     }
 }

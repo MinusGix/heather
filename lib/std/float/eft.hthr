@@ -206,12 +206,12 @@ theorem rounds_mono_lt(F: Format, m: Mode, x, y: Rat, xy: rLt(x, y), r, s: Float
 theorem inf_sign_antisymm(n, k: Bool): Or::<n == true, k == false> → Or::<k == true, n == false> → n == k {
     match n {
         true => |a: Or::<true == true, k == false>, b: Or::<k == true, true == false>| match b {
-            Inl(h) => sym(k, true, h),
-            Inr(h) => false_elim(clash(sym(true, false, h))),
+            Inl(h) => h,
+            Inr(h) => false_elim(clash(h)),
         },
         false => |a: Or::<false == true, k == false>, b: Or::<k == true, false == false>| match a {
             Inl(h) => false_elim(clash(h)),
-            Inr(h) => sym(k, false, h),
+            Inr(h) => h,
         },
     }
 }
@@ -222,11 +222,11 @@ theorem float_le_antisymm(F: Format, r, s: Float(F)): float_Le(F, r, s) → floa
         FFin(f) => match s {
             NaN(_) => |a, b: Empty| a,
             FFin(g) => le_antisymm(fval(F, f), fval(F, g)),
-            Inf(n, _) => |a: n == false, b: n == true| clash(trans(false, n, true, sym(n, false, a), b)),
+            Inf(n, _) => |a: n == false, b: n == true| clash(Eq::trans(a, b)),
         },
         Inf(k, _) => match s {
             NaN(_) => |a, b: Empty| a,
-            FFin(g) => |a: k == true, b: k == false| clash(trans(false, k, true, sym(k, false, b), a)),
+            FFin(g) => |a: k == true, b: k == false| clash(Eq::trans(b, a)),
             Inf(n, _) => inf_sign_antisymm(k, n),
         },
     }
@@ -318,7 +318,7 @@ theorem grid_multiple(c: Nat, z: Int, h: OnGrid(c, z)): GridMultiple(c, z) {
     let n = h.witness;
     match h.proof {
         Inl(p) => ⟨OfNat(n), p⟩,
-        Inr(p) => ⟨negOfNat(n), int_chain(p, int_flip(mul_neg_l(OfNat(n), dpow(Succ(c)))))⟩,
+        Inr(p) => ⟨negOfNat(n), p.trans(mul_neg_l(OfNat(n), dpow(Succ(c))).symm)⟩,
     }
 }
 
@@ -338,7 +338,7 @@ theorem on_grid_neg(c: Nat, z: Int, m: OnGrid(c, z)): OnGrid(c, int_neg(z)) {
     let n = m.witness;
     match m.proof {
         Inl(p) => grid_witness(c, int_neg(z), n, Inr(under(int_neg, p))),
-        Inr(p) => grid_witness(c, int_neg(z), n, Inl(int_chain(under(int_neg, p), neg_negOfNat(mul(n, pow(2, Succ(c))))))),
+        Inr(p) => grid_witness(c, int_neg(z), n, Inl(under(int_neg, p).trans(neg_negOfNat(mul(n, pow(2, Succ(c))))))),
     }
 }
 
@@ -346,7 +346,7 @@ theorem on_grid_add(c: Nat, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): 
     let a = grid_multiple(c, z1, m1);
     let b = grid_multiple(c, z2, m2);
     let n = iadd(a.witness, b.witness);
-    grid_cast(c, dscale(n, Succ(c)), iadd(z1, z2), int_chain(iadd_mul_distr(a.witness, b.witness, dpow(Succ(c))), int_flip(add_respects(z1, dscale(a.witness, Succ(c)), z2, dscale(b.witness, Succ(c)), a.proof, b.proof))), scale_on_grid(c, n))
+    grid_cast(c, dscale(n, Succ(c)), iadd(z1, z2), iadd_mul_distr(a.witness, b.witness, dpow(Succ(c))).trans(add_respects(z1, dscale(a.witness, Succ(c)), z2, dscale(b.witness, Succ(c)), a.proof, b.proof).symm), scale_on_grid(c, n))
 }
 
 theorem on_grid_sub(c: Nat, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): OnGrid(c, isub(z1, z2)) = on_grid_add(c, z1, int_neg(z2), m1, on_grid_neg(c, z2, m2));
@@ -356,7 +356,7 @@ theorem on_grid_diff(c, n1, n2: Nat): OnGrid(c, isub(OfNat(mul(n1, pow(2, Succ(c
 theorem on_grid_nonneg(c: Nat, z: Int, m: OnGrid(c, z), nn: iLe(OfNat(0), z)): Exists<Nat>(λ n => z == OfNat(mul(n, pow(2, Succ(c))))) {
     match m.proof {
         Inl(p) => ⟨m.witness, p⟩,
-        Inr(p) => ⟨0, ile_antisym(z, OfNat(0), le_respects(negOfNat(mul(m.witness, pow(2, Succ(c)))), z, OfNat(0), OfNat(0), int_flip(p), Refl(), neg_ofNat_le_zero(mul(m.witness, pow(2, Succ(c))))), nn)⟩,
+        Inr(p) => ⟨0, ile_antisym(z, OfNat(0), le_respects(negOfNat(mul(m.witness, pow(2, Succ(c)))), z, OfNat(0), OfNat(0), p.symm, Refl(), neg_ofNat_le_zero(mul(m.witness, pow(2, Succ(c))))), nn)⟩,
     }
 }
 
@@ -409,8 +409,8 @@ theorem fH_on_grid(F: Format, f: Finite(F), c: Nat, le: c <= f.bexp): OnGrid(c, 
     let m = mul(finite_units(F, f), 2);
     let p = nchain(nunder(|v: Nat| mul(v, 2), units_split(F, f, c, le)), mul_assoc(n, pow(2, c), 2));
     match signed_value_cases(f.neg, m) {
-        Inl(h) => grid_witness(c, fH(F, f), n, Inl(int_chain(h, cong_of(OfNat, m, mul(n, pow(2, Succ(c))), p)))),
-        Inr(h) => grid_witness(c, fH(F, f), n, Inr(int_chain(h, cong_of(negOfNat, m, mul(n, pow(2, Succ(c))), p)))),
+        Inl(h) => grid_witness(c, fH(F, f), n, Inl(h.trans(cong_of(OfNat, m, mul(n, pow(2, Succ(c))), p)))),
+        Inr(h) => grid_witness(c, fH(F, f), n, Inr(h.trans(cong_of(negOfNat, m, mul(n, pow(2, Succ(c))), p)))),
     }
 }
 
@@ -451,7 +451,7 @@ fn HRep(F: Format, z: Int) → Sort { Exists<Finite(F)>(λ f => fH(F, f) == z) }
 
 theorem eft_at(F: Format, m, b: Nat, ok: Truth(canonical(F, m, b))): HRep(F, OfNat(mul(m, pow(2, Succ(b))))) { ⟨Finite::mk(false, m, b, ok), cong_of(OfNat, mul(mul(m, pow(2, b)), 2), mul(m, pow(2, Succ(b))), mul_assoc(m, pow(2, b), 2))⟩ }
 
-theorem eft_reindex(F: Format, a, b: Int, e: a == b, h: HRep(F, a)): HRep(F, b) { ⟨h.witness, int_chain(h.proof, e)⟩ }
+theorem eft_reindex(F: Format, a, b: Int, e: a == b, h: HRep(F, a)): HRep(F, b) { ⟨h.witness, h.proof.trans(e)⟩ }
 
 theorem eft_double_bound(m, h, t: Nat, lt: m < h, eq: t == h + h): Succ(m + m) <= t = by omega;
 
@@ -493,10 +493,10 @@ theorem rep_grid_nonneg(F: Format, g: Finite(F), z: Int, m: OnGrid(g.bexp, z), n
     let a = on_grid_nonneg(g.bexp, z, m, nn);
     let h = mul(a.witness, pow(2, Succ(g.bexp)));
     let u = mul(finite_units(F, g), 2);
-    eft_reindex(F, OfNat(h), z, int_flip(a.proof), rep_below(F, g, h, a.witness, Refl(), le_respects(z, OfNat(h), OfNat(u), OfNat(u), a.proof, Refl(), hi)))
+    eft_reindex(F, OfNat(h), z, a.proof, rep_below(F, g, h, a.witness, Refl(), le_respects(z, OfNat(h), OfNat(u), OfNat(u), a.proof, Refl(), hi)))
 }
 
-theorem neg_exists(F: Format, z: Int, h: HRep(F, z)): HRep(F, int_neg(z)) { ⟨fneg(F, h.witness), int_chain(fH_of_neg(F, h.witness), under(int_neg, h.proof))⟩ }
+theorem neg_exists(F: Format, z: Int, h: HRep(F, z)): HRep(F, int_neg(z)) { ⟨fneg(F, h.witness), fH_of_neg(F, h.witness).trans(under(int_neg, h.proof))⟩ }
 
 theorem rep_on_grid(F: Format, g: Finite(F), z: Int, m: OnGrid(g.bexp, z), hi: iLe(z, OfNat(mul(finite_units(F, g), 2))), lo: iLe(int_neg(z), OfNat(mul(finite_units(F, g), 2)))): HRep(F, z) {
     match ile_total(OfNat(0), z) {
@@ -509,7 +509,7 @@ theorem eft_diff_nn(a, b: Int, ge: iLe(b, a)): iLe(OfNat(0), isub(a, b)) = le_re
 
 theorem eft_diff_le(a, b: Int, hi: iLe(a, iadd(b, b))): iLe(isub(a, b), b) = le_respects(isub(a, b), isub(a, b), isub(iadd(b, b), b), b, Refl(), add_neg_cancel_r(b, b), iadd_le_mono_r(a, iadd(b, b), int_neg(b), hi));
 
-theorem eft_neg_diff(a, b: Int): int_neg(isub(b, a)) == isub(a, b) = int_chain(neg_add(b, int_neg(a)), int_chain(under(iadd(int_neg(b)), neg_neg(a)), iadd_comm(int_neg(b), a)));
+theorem eft_neg_diff(a, b: Int): int_neg(isub(b, a)) == isub(a, b) = neg_add(b, int_neg(a)).trans(under(iadd(int_neg(b)), neg_neg(a)).trans(iadd_comm(int_neg(b), a)));
 
 // With y <= x <= 2y the difference is nonnegative and fits in either
 // magnitude. Use the finer of the two grids so both inputs are multiples.
@@ -638,7 +638,7 @@ theorem near_exact_H(F: Format, s, f: Finite(F), X: Int, x: Rat, ex: rSame(x, fg
     let a = fH(F, f);
     let l = le_respects(a, X, a, a, fh, Refl(), ile_refl(a));
     let r = le_respects(a, a, a, X, Refl(), fh, ile_refl(a));
-    int_chain(ile_antisym(fH(F, s), a, near_le(F, s, f, X, x, ex, l, near), near_ge(F, s, f, X, x, ex, r, near)), fh)
+    ile_antisym(fH(F, s), a, near_le(F, s, f, X, x, ex, l, near), near_ge(F, s, f, X, x, ex, r, near)).trans(fh)
 }
 
 theorem near_exact_rep(F: Format, s: Finite(F), X: Int, x: Rat, ex: rSame(x, fgrid(F, X)), r: HRep(F, X), near: fNearest(F, x, s)): fH(F, s) == X = near_exact_H(F, s, r.witness, X, x, ex, r.proof, near);
@@ -685,19 +685,19 @@ theorem eft_near_grid(F: Format, g, s: Finite(F), X: Int, x: Rat, ex: rSame(x, f
             let hi: (iLe(X, u)) = match ile_total(X, u) {
                 Inl(p) => p,
                 Inr(p) => {
-                    let h = near_ge(F, s, d.witness, X, x, ex, le_respects(u, fH(F, d.witness), X, X, int_flip(d.proof), Refl(), p), near);
+                    let h = near_ge(F, s, d.witness, X, x, ex, le_respects(u, fH(F, d.witness), X, X, d.proof.symm, Refl(), p), near);
                     false_elim(not_lt_of_ge(u, v, ile_trans(u, S, v, le_respects(fH(F, d.witness), u, S, S, d.proof, Refl(), h), eft_mag_upper(F, s)), lt))
                 },
             };
             let lo: (iLe(int_neg(X), u)) = match ile_total(int_neg(u), X) {
                 Inl(p) => le_respects(int_neg(X), int_neg(X), int_neg(int_neg(u)), u, Refl(), neg_neg(u), le_neg(int_neg(u), X, p)),
                 Inr(p) => {
-                    let h = near_le(F, s, n.witness, X, x, ex, le_respects(X, X, int_neg(u), fH(F, n.witness), Refl(), int_flip(n.proof), p), near);
+                    let h = near_le(F, s, n.witness, X, x, ex, le_respects(X, X, int_neg(u), fH(F, n.witness), Refl(), n.proof.symm, p), near);
                     let k = le_neg(S, int_neg(u), le_respects(S, S, fH(F, n.witness), int_neg(u), Refl(), n.proof, h));
                     false_elim(not_lt_of_ge(u, v, ile_trans(u, int_neg(S), v, le_respects(int_neg(int_neg(u)), u, int_neg(S), int_neg(S), neg_neg(u), Refl(), k), eft_mag_lower(F, s)), lt))
                 },
             };
-            grid_cast(g.bexp, X, S, int_flip(near_exact_rep(F, s, X, x, ex, rep_on_grid(F, g, X, grid, hi, lo), near)), grid)
+            grid_cast(g.bexp, X, S, near_exact_rep(F, s, X, x, ex, rep_on_grid(F, g, X, grid, hi, lo), near), grid)
         },
     }
 }
@@ -848,7 +848,7 @@ theorem prod_grid(F: Format, a, b, g: Finite(F), h: iadd(fq(F, a), fq(F, b)) == 
     let y = drat(dmul(fdyadic(F, a), fdyadic(F, b)));
     let m = imul(fsigned(F, a), fsigned(F, b));
     let z = fgrid(F, dscale(m, Succ(g.bexp)));
-    let p = dalign_at(m, isub(qmin(F), OfNat(1)), Succ(g.bexp), iadd(fq(F, a), fq(F, b)), int_chain(grid_exponent(qmin(F), g.bexp), int_flip(h)));
+    let p = dalign_at(m, isub(qmin(F), OfNat(1)), Succ(g.bexp), iadd(fq(F, a), fq(F, b)), grid_exponent(qmin(F), g.bexp).trans(h.symm));
     same_sym(z, x, same_trans(z, y, x, p, drat_mul(fdyadic(F, a), fdyadic(F, b))))
 }
 
@@ -899,7 +899,7 @@ theorem eft_truncate(F: Format, q, c: Nat, fit: q < ftop(F), bound: iLe(OfNat(mu
     let y = OfNat(mul(q, pow(2, Succ(b))));
     let d = cong_ofnat(mul(mul(q, t), pow(2, Succ(c))), mul(q, pow(2, Succ(b))), e);
     let z = fH(F, max_finite(F));
-    eft_reindex(F, y, x, int_flip(d), eft_fit(F, q, b, fit, le_respects(x, y, z, z, d, Refl(), bound)))
+    eft_reindex(F, y, x, d, eft_fit(F, q, b, fit, le_respects(x, y, z, z, d, Refl(), bound)))
 }
 
 // Split the exact product into two floats *before* rounding. The high
@@ -960,9 +960,9 @@ theorem eft_split_signed(F: Format, x: Rat, m: Int, c: Nat, fit: div(natAbs(m), 
     let b = dscale(abs(m), Succ(c));
     let y = fval(F, max_finite(F));
     match abs_cases(m) {
-        Inl(p) => eft_split_pos(F, x, k, c, fit, same_trans(x, fgrid(F, a), fgrid(F, b), ex, val_grid_congr(F, a, b, under(|z: Int| dscale(z, Succ(c)), int_flip(p.right)))), rle_trans(x, rabs(x), y, rle_abs(x), range)),
+        Inl(p) => eft_split_pos(F, x, k, c, fit, same_trans(x, fgrid(F, a), fgrid(F, b), ex, val_grid_congr(F, a, b, under(|z: Int| dscale(z, Succ(c)), p.right))), rle_trans(x, rabs(x), y, rle_abs(x), range)),
         Inr(p) => {
-            let e = int_chain(under(|z: Int| dscale(z, Succ(c)), p.right), mul_neg_l(m, dpow(Succ(c))));
+            let e = under(|z: Int| dscale(z, Succ(c)), p.right).trans(mul_neg_l(m, dpow(Succ(c))));
             let t = same_trans(fgrid(F, b), fgrid(F, int_neg(a)), rneg(fgrid(F, a)), val_grid_congr(F, b, int_neg(a), e), drat_neg(Dyadic::mk(a, isub(qmin(F), OfNat(1)))));
             let z = same_trans(rneg(x), rneg(fgrid(F, a)), fgrid(F, b), rneg_respects(x, fgrid(F, a), ex), same_sym(fgrid(F, b), rneg(fgrid(F, a)), t));
             eft_split_neg(F, x, eft_split_pos(F, rneg(x), k, c, fit, z, rle_trans(rneg(x), rabs(x), y, rneg_le_abs(x), range)))
@@ -984,7 +984,7 @@ theorem eft_mul_split(F: Format, a, b: Finite(F), c: Nat, h: iadd(fq(F, a), fq(F
     let y = drat(dmul(fdyadic(F, a), fdyadic(F, b)));
     let m = imul(fsigned(F, a), fsigned(F, b));
     let z = fgrid(F, dscale(m, Succ(c)));
-    let p = dalign_at(m, isub(qmin(F), OfNat(1)), Succ(c), iadd(fq(F, a), fq(F, b)), int_chain(grid_exponent(qmin(F), c), int_flip(h)));
+    let p = dalign_at(m, isub(qmin(F), OfNat(1)), Succ(c), iadd(fq(F, a), fq(F, b)), grid_exponent(qmin(F), c).trans(h.symm));
     eft_split_signed(F, x, m, c, eft_mul_fit(F, a, b), same_sym(z, x, same_trans(z, y, x, p, drat_mul(fdyadic(F, a), fdyadic(F, b)))), range)
 }
 
@@ -1034,7 +1034,7 @@ theorem eft_bounds_of_near(F: Format, x: Int, y: Rat, s: Finite(F), e: rSame(y, 
     let z = fH(F, s);
     |d: Int, r: HRep(F, d)| {
         let u = fH(F, r.witness);
-        let p = int_flip(r.proof);
+        let p = r.proof.symm;
         And::mk(|a: iLe(d, x)| le_respects(u, d, z, z, r.proof, Refl(), near_ge(F, s, r.witness, x, y, e, le_respects(d, u, x, x, p, Refl(), a), h)), |a: iLe(x, d)| le_respects(z, z, u, d, Refl(), r.proof, near_le(F, s, r.witness, x, y, e, le_respects(x, x, d, u, Refl(), p, a), h)))
     }
 }
@@ -1064,8 +1064,8 @@ theorem eft_rep_grid(F: Format, x: Int, h: HRep(F, x)): OnGrid(0, x) = grid_cast
 theorem eft_ster(F: Format, a, b: Int, ra: HRep(F, a), rb: HRep(F, b), lo: iLe(b, iadd(a, a)), hi: iLe(a, iadd(b, b))): HRep(F, isub(a, b)) {
     let x = fH(F, ra.witness);
     let y = fH(F, rb.witness);
-    let p = int_flip(ra.proof);
-    let q = int_flip(rb.proof);
+    let p = ra.proof.symm;
+    let q = rb.proof.symm;
     let h = sterbenz_H(F, ra.witness, rb.witness, le_respects(b, y, iadd(a, a), iadd(x, x), q, add_respects(a, x, a, x, p, p), lo), le_respects(a, x, iadd(b, b), iadd(y, y), p, add_respects(b, y, b, y, q, q), hi));
     eft_reindex(F, isub(x, y), isub(a, b), add_respects(x, a, int_neg(y), int_neg(b), ra.proof, under(int_neg, rb.proof)), h)
 }
@@ -1075,12 +1075,12 @@ theorem eft_double_rep(F: Format, a: Int, r: HRep(F, a), nn: iLe(OfNat(0), a), b
     let b = f.bexp;
     let p = pow(2, Succ(b));
     let n = mul(finite_units(F, f), 2);
-    let e = int_chain(int_flip(r.proof), fH_of_nonneg(F, f, le_respects(OfNat(0), OfNat(0), a, fH(F, f), Refl(), int_flip(r.proof), nn)));
+    let e = r.proof.symm.trans(fH_of_nonneg(F, f, le_respects(OfNat(0), OfNat(0), a, fH(F, f), Refl(), r.proof.symm, nn)));
     let q = nchain(nflip(mul_two(n)), nchain(nunder(|z: Nat| mul(z, 2), mul_assoc(f.mag, pow(2, b), 2)), mul_assoc(f.mag, p, 2)));
     let u = mul(f.mag, pow(2, Succ(Succ(b))));
-    let t = int_chain(add_respects(a, OfNat(n), a, OfNat(n), e, e), cong_ofnat(n + n, u, q));
+    let t = add_respects(a, OfNat(n), a, OfNat(n), e, e).trans(cong_ofnat(n + n, u, q));
     let M = fH(F, max_finite(F));
-    eft_reindex(F, OfNat(u), iadd(a, a), int_flip(t), eft_fit(F, f.mag, Succ(b), canonical_elim(F, f.mag, b, f.ok).left, le_respects(iadd(a, a), OfNat(u), M, M, t, Refl(), bound)))
+    eft_reindex(F, OfNat(u), iadd(a, a), t, eft_fit(F, f.mag, Succ(b), canonical_elim(F, f.mag, b, f.ok).left, le_respects(iadd(a, a), OfNat(u), M, M, t, Refl(), bound)))
 }
 
 theorem eft_double_upper(F: Format, x, s, a: Int, h: eft_bounds(F, x, s), rs: HRep(F, s), ra: HRep(F, a), nn: iLe(OfNat(0), a), le: iLe(x, iadd(a, a))): iLe(s, iadd(a, a)) {
@@ -1091,9 +1091,9 @@ theorem eft_double_upper(F: Format, x, s, a: Int, h: eft_bounds(F, x, s), rs: HR
     }
 }
 
-theorem eft_twice(a: Int): imul(a, OfNat(2)) == iadd(a, a) = int_chain(mul_ofnat_succ(a, 1), under(|z: Int| iadd(z, a), mul_one(a)));
+theorem eft_twice(a: Int): imul(a, OfNat(2)) == iadd(a, a) = mul_ofnat_succ(a, 1).trans(under(|z: Int| iadd(z, a), mul_one(a)));
 
-theorem eft_half_le(a, b: Int, h: iLe(iadd(a, a), iadd(b, b))): iLe(a, b) = mul_le_cancel_pos_r(a, b, OfNat(2), two_positive(), le_respects(iadd(a, a), imul(a, OfNat(2)), iadd(b, b), imul(b, OfNat(2)), int_flip(eft_twice(a)), int_flip(eft_twice(b)), h));
+theorem eft_half_le(a, b: Int, h: iLe(iadd(a, a), iadd(b, b))): iLe(a, b) = mul_le_cancel_pos_r(a, b, OfNat(2), two_positive(), le_respects(iadd(a, a), imul(a, OfNat(2)), iadd(b, b), imul(b, OfNat(2)), eft_twice(a).symm, eft_twice(b).symm, h));
 
 theorem eft_dup(a, b: Int, h: iLe(a, b)): iLe(iadd(a, a), iadd(b, b)) = iadd_le_mono(a, b, a, b, h, h);
 
@@ -1107,7 +1107,7 @@ theorem eft_half_rep(F: Format, f: Finite(F), nn: iLe(OfNat(0), fH(F, f)), pos: 
     let n = finite_units(F, f);
     let e = nunder(mul(f.mag), nunder(pow(2), pred_recover(b, pos)));
     let p = nchain(nflip(mul_two(k)), nunder(|z: Nat| mul(z, 2), e));
-    let h = int_chain(cong_ofnat(k + k, mul(n, 2), p), int_flip(fH_of_nonneg(F, f, nn)));
+    let h = cong_ofnat(k + k, mul(n, 2), p).trans(fH_of_nonneg(F, f, nn).symm);
     let ok = canonical_elim(F, f.mag, b, f.ok);
     let low = le_cast(Succ(c), Succ(c), Succ(c), b, Refl(), pred_recover(b, pos), le_refl(Succ(c)));
     let fine = le_trans(Succ(c), b, F.span, low, ok.right.left);
@@ -1117,8 +1117,8 @@ theorem eft_half_rep(F: Format, f: Finite(F), nn: iLe(OfNat(0), fH(F, f)), pos: 
 theorem eft_half_normal(F: Format, x, s, a: Int, h: eft_bounds(F, x, s), grid: OnGrid(0, x), f: Finite(F), fe: fH(F, f) == a, p: iLe(OfNat(0), fH(F, f)), pos: 1 <= f.bexp, nn: iLe(OfNat(0), a), le: iLe(a, iadd(x, x))): iLe(a, iadd(s, s)) {
     let r = eft_half_rep(F, f, p, pos);
     let v = r.witness;
-    let e = int_chain(r.proof.right, fe);
-    let l = eft_half_le(v, x, le_respects(a, iadd(v, v), iadd(x, x), iadd(x, x), int_flip(e), Refl(), le));
+    let e = r.proof.right.trans(fe);
+    let l = eft_half_le(v, x, le_respects(a, iadd(v, v), iadd(x, x), iadd(x, x), e.symm, Refl(), le));
     le_respects(iadd(v, v), a, iadd(s, s), iadd(s, s), e, Refl(), eft_dup(v, s, h(v, r.proof.left).left(l)))
 }
 
@@ -1126,10 +1126,10 @@ theorem eft_half_low(F: Format, x, s, a: Int, h: eft_bounds(F, x, s), grid: OnGr
     let z = OfNat(0);
     let gx = J(λ b q => OnGrid(b, x), grid, le_antisym(0, f.bexp, fzero_le(f.bexp), low));
     let cap = eft_mag(F, f);
-    let e = int_chain(int_flip(fe), fH_of_nonneg(F, f, p));
+    let e = fe.symm.trans(fH_of_nonneg(F, f, p));
     let nx = eft_half_le(z, x, ile_trans(z, a, iadd(x, x), nn, le));
     let r = rep_grid_nonneg(F, f, x, gx, nx, le_respects(x, x, a, cap, Refl(), e, xa));
-    let q = int_flip(eft_bound_exact(F, x, s, r, h));
+    let q = eft_bound_exact(F, x, s, r, h).symm;
     le_respects(a, a, iadd(x, x), iadd(s, s), Refl(), add_respects(x, s, x, s, q, q), le)
 }
 
@@ -1137,7 +1137,7 @@ theorem eft_half_lower(F: Format, x, s, a: Int, h: eft_bounds(F, x, s), grid: On
     let f = ra.witness;
     let u = fH(F, f);
     let z = OfNat(0);
-    let p = le_respects(z, z, a, u, Refl(), int_flip(ra.proof), nn);
+    let p = le_respects(z, z, a, u, Refl(), ra.proof.symm, nn);
     match lt_or_ge(0, f.bexp) {
         Inl(pos) => { eft_half_normal(F, x, s, a, h, grid, f, ra.proof, p, pos, nn, le) },
         Inr(low) => match ile_total(a, x) {
@@ -1172,13 +1172,13 @@ fn eft_pair(F: Format, a, s, t: Int) → Sort { And::<HRep(F, isub(s, t)), HRep(
 fn eft_guard(F: Format, a, b, s: Int) → Sort { And::<HRep(F, isub(s, a)), Pi(|t: Int| HRep(F, t) → eft_bounds(F, isub(s, b), t) → eft_pair(F, a, s, t))> }
 
 theorem eft_guard_exact(F: Format, a, b, s: Int, ra: HRep(F, a), rb: HRep(F, b), e: s == iadd(a, b)): eft_guard(F, a, b, s) {
-    let p = int_chain(under(|x: Int| isub(x, a), int_chain(e, iadd_comm(a, b))), add_neg_cancel_r(b, a));
-    let d = eft_reindex(F, b, isub(s, a), int_flip(p), rb);
-    let q = int_chain(under(|x: Int| isub(x, b), e), add_neg_cancel_r(a, b));
+    let p = under(|x: Int| isub(x, a), e.trans(iadd_comm(a, b))).trans(add_neg_cancel_r(b, a));
+    let d = eft_reindex(F, b, isub(s, a), p, rb);
+    let q = under(|x: Int| isub(x, b), e).trans(add_neg_cancel_r(a, b));
     ⟨d, λ(t: Int, rt: HRep(F, t), ht: eft_bounds(F, isub(s, b), t)) => {
-        let h = int_flip(eft_bound_exact(F, a, t, ra, eft_bound_cast(F, isub(s, b), a, t, q, ht)));
+        let h = eft_bound_exact(F, a, t, ra, eft_bound_cast(F, isub(s, b), a, t, q, ht)).symm;
         let z = fzero(F, false);
-        let e0 = int_chain(int_flip(add_neg(a)), under(isub(a), h));
+        let e0 = add_neg(a).symm.trans(under(isub(a), h));
         ⟨eft_reindex(F, isub(s, a), isub(s, t), under(isub(s), h), d), z, e0⟩
     }⟩
 }
@@ -1228,7 +1228,7 @@ theorem eft_guard_pos(F: Format, a, b, s: Int, ra: HRep(F, a), rb: HRep(F, b), r
 
 theorem eft_unflip_diff(F: Format, a, b: Int, r: HRep(F, isub(int_neg(a), int_neg(b)))): HRep(F, isub(a, b)) {
     let d = isub(int_neg(a), int_neg(b));
-    let e = int_chain(neg_add(int_neg(a), int_neg(int_neg(b))), add_respects(int_neg(int_neg(a)), a, int_neg(int_neg(int_neg(b))), int_neg(b), neg_neg(a), neg_neg(int_neg(b))));
+    let e = neg_add(int_neg(a), int_neg(int_neg(b))).trans(add_respects(int_neg(int_neg(a)), a, int_neg(int_neg(int_neg(b))), int_neg(b), neg_neg(a), neg_neg(int_neg(b))));
     eft_reindex(F, int_neg(d), isub(a, b), e, neg_exists(F, d, r))
 }
 
@@ -1252,7 +1252,7 @@ theorem eft_guard_ge(F: Format, a, b, s: Int, ra: HRep(F, a), rb: HRep(F, b), rs
             let w = iadd(u, v);
             let e = neg_add(a, b);
             let nn = le_neg(a, OfNat(0), ile_of_lt(a, OfNat(0), p.left));
-            let l = le_respects(abs(b), abs(v), abs(a), u, int_flip(abs_neg(b)), p.right, ba);
+            let l = le_respects(abs(b), abs(v), abs(a), u, abs_neg(b).symm, p.right, ba);
             let q = le_respects(int_neg(x), w, m, m, e, Refl(), ile_trans(int_neg(x), abs(x), m, neg_le_abs(x), bound));
             let n = eft_bound_cast(F, int_neg(x), w, z, e, eft_flip_bounds(F, x, s, h));
             eft_unflip_guard(F, a, b, s, eft_guard_pos(F, u, v, z, neg_exists(F, a, ra), neg_exists(F, b, rb), neg_exists(F, s, rs), nn, l, q, n))
@@ -1268,11 +1268,11 @@ theorem eft_grid_range(F: Format, x: Rat, z: Int, ex: rSame(x, fgrid(F, z)), ran
     let v = fH(F, m);
     let p = eft_val_grid(F, m);
     match abs_cases(z) {
-        Inl(q) => le_respects(z, abs(z), v, v, int_flip(q.right), Refl(), le_of_grid_le(F, z, v, rle_respects(x, fgrid(F, z), u, fgrid(F, v), ex, p, rle_trans(x, rabs(x), u, rle_abs(x), range)))),
+        Inl(q) => le_respects(z, abs(z), v, v, q.right.symm, Refl(), le_of_grid_le(F, z, v, rle_respects(x, fgrid(F, z), u, fgrid(F, v), ex, p, rle_trans(x, rabs(x), u, rle_abs(x), range)))),
         Inr(q) => {
             let n = int_neg(z);
             let e = same_trans(rneg(x), rneg(fgrid(F, z)), fgrid(F, n), rneg_respects(x, fgrid(F, z), ex), same_sym(fgrid(F, n), rneg(fgrid(F, z)), drat_neg(Dyadic::mk(z, isub(qmin(F), OfNat(1))))));
-            le_respects(n, abs(z), v, v, int_flip(q.right), Refl(), le_of_grid_le(F, n, v, rle_respects(rneg(x), fgrid(F, n), u, fgrid(F, v), e, p, rle_trans(rneg(x), rabs(x), u, rneg_le_abs(x), range))))
+            le_respects(n, abs(z), v, v, q.right.symm, Refl(), le_of_grid_le(F, n, v, rle_respects(rneg(x), fgrid(F, n), u, fgrid(F, v), e, p, rle_trans(rneg(x), rabs(x), u, rneg_le_abs(x), range))))
         },
     }
 }
@@ -1379,7 +1379,7 @@ theorem fast_two_sum_H(F: Format, a, b, s: Int, ra: HRep(F, a), rb: HRep(F, b), 
             let z = int_neg(s);
             let x = iadd(a, b);
             let nn = le_neg(a, OfNat(0), ile_of_lt(a, OfNat(0), p.left));
-            let l = le_respects(abs(b), abs(v), abs(a), u, int_flip(abs_neg(b)), p.right, ba);
+            let l = le_respects(abs(b), abs(v), abs(a), u, abs_neg(b).symm, p.right, ba);
             let n = eft_bound_cast(F, int_neg(x), iadd(u, v), z, neg_add(a, b), eft_flip_bounds(F, x, s, h));
             eft_unflip_diff(F, s, a, eft_fast_pos(F, u, v, z, neg_exists(F, a, ra), neg_exists(F, b, rb), neg_exists(F, s, rs), nn, l, n))
         },
@@ -1391,7 +1391,7 @@ theorem eft_abs_grid(F: Format, a: Int): rSame(rabs(fgrid(F, a)), fgrid(F, abs(a
     let z = fgrid(F, OfNat(0));
     let y = fgrid(F, abs(a));
     match abs_cases(a) {
-        Inl(p) => same_trans(rabs(x), x, y, rabs_of_nonneg(x, le_of_same_of_le(rzero(), z, x, same_sym(z, rzero(), fgrid_zero(F)), fgrid_le(F, OfNat(0), a, p.left))), val_grid_congr(F, a, abs(a), int_flip(p.right))),
+        Inl(p) => same_trans(rabs(x), x, y, rabs_of_nonneg(x, le_of_same_of_le(rzero(), z, x, same_sym(z, rzero(), fgrid_zero(F)), fgrid_le(F, OfNat(0), a, p.left))), val_grid_congr(F, a, abs(a), p.right)),
         Inr(p) => {
             let m = int_neg(a);
             let nx = le_of_le_of_same(x, z, rzero(), fgrid_le(F, a, OfNat(0), ile_of_lt(a, OfNat(0), p.left)), fgrid_zero(F));

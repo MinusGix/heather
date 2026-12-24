@@ -44,7 +44,7 @@ namespace Native {
 
             theorem through_both(L: Places::Language(Places::State), xs, ys: List<Places::Code>): (s, t, u: Places::State) → Through(L, xs)(s, t) → Through(L, ys)(t, u) → Through(L, append(xs, ys))(s, u) {
                 match xs {
-                    Nil => |s, t, u, h, g| Places::along(|s: Places::State| Through(L, ys)(s, u), flip(h), g),
+                    Nil => |s, t, u, h, g| Places::along(|s: Places::State| Through(L, ys)(s, u), h, g),
                     Cons(_, _) with (ih) => |s, t, u, h, g| ⟨h.witness, (h.proof.fst, ih(h.witness, t, u, h.proof.snd, g))⟩
                 }
             }
@@ -52,7 +52,7 @@ namespace Native {
             // And then the last one, which may leave.
             theorem through_then(L: Places::Language(Places::State), xs: List<Places::Code>, c: Places::Code): (s, t, u: Places::State) → (x: Option<Nat>) → Through(L, xs)(s, t) → Places::Runs(L, c)(t, x, u) → Places::Runs(L, one_after(append(xs, [c])))(s, x, u) {
                 match xs {
-                    Nil => |s, t, u, x, h, g| Places::along(|s: Places::State| Places::Runs(L, c)(s, x, u), flip(h), g),
+                    Nil => |s, t, u, x, h, g| Places::along(|s: Places::State| Places::Runs(L, c)(s, x, u), h, g),
                     Cons(d, xs) with (ih) => |s, t, u, x, h, g| match xs generalizing (ih, h) {
                         Nil => Inl(⟨h.witness, (h.proof.fst, ih(h.witness, t, u, x, h.proof.snd, g))⟩),
                         Cons(_, _) => Inl(⟨h.witness, (h.proof.fst, ih(h.witness, t, u, x, h.proof.snd, g))⟩)
@@ -84,14 +84,14 @@ namespace Native {
             theorem both_none(a, b: Option<Not>, h: first_not(a, b) == None<Not>): Pair<a == None<Not>, b == None<Not>> {
                 match a generalizing (h) {
                     None => (Refl(), h),
-                    Some(w) => Option::none_ne_some(w, flip(h), _)
+                    Some(w) => Option::none_ne_some(w, h, _)
                 }
             }
 
             theorem is_yes(b: Bool, w: Not, h: or_not(b, w) == None<Not>): b == true {
                 match b generalizing (h) {
                     true => Refl(),
-                    false => Option::none_ne_some(w, flip(h), _)
+                    false => Option::none_ne_some(w, h, _)
                 }
             }
 
@@ -101,7 +101,7 @@ namespace Native {
                     own(_) => |_, r| r.fst,
                     _ => |e, _| {
                         rw(e) in ok;
-                        Option::none_ne_some(_, flip(ok), _)
+                        Option::none_ne_some(_, ok.symm, _)
                     }
                 };
                 on(_, Refl(), sh.values(n, v, is_))
@@ -142,7 +142,7 @@ namespace Native {
 
             theorem numbers_there({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>): All_numeric(us) → (ns: List<Nat>) → (vs: Vals(us)) → Args(g, us)(ns, vs) → no_values(a, us)(ns) == None<Not> → Places::Numbers(s.regs, ns, codes(us)(vs)) {
                 match us {
-                    Nil => |_, ns, _, e, _| Places::along(|ns: List<Nat>| Places::Numbers(s.regs, ns, Nil), flip(e), Refl()),
+                    Nil => |_, ns, _, e, _| Places::along(|ns: List<Nat>| Places::Numbers(s.regs, ns, Nil), Eq::symm(e), Refl()),
                     Cons(u, _) with (ih) => |h, ns, vs| match ns {
                         Nil => |x, _| false_elim(x),
                         Cons(n, ns) => |x, ok| {
@@ -173,13 +173,13 @@ namespace Native {
             theorem sets_one({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), v: Value, x: Next(g, h, size, v), o: Places::Op, c: Places::Cell, does_: Places::Does(o)(s)(Places::State::mk(Places::set(s.regs, size, c), s.tree)), right: Kept(v.ty)(v.val)(c)): Follows(L, a, size, h, s, plain_op(a, o)) {
                 let t = Places::State::mk(Places::set(s.regs, size, c), s.tree);
                 let kept = |n: Nat, low: n < size| set_above(s.regs, size, c, n, low);
-                Follows::mk(t, one_op(S, o, s, t, does_), shown_next(sh, v, x, a.now, Is::good, t, kept, Places::along(Kept(v.ty)(v.val), flip(set_here(s.regs, size, c)), right), more_owned(next_more(sh, x), a.now, s.tree, sh.owners)), kept)
+                Follows::mk(t, one_op(S, o, s, t, does_), shown_next(sh, v, x, a.now, Is::good, t, kept, Places::along(Kept(v.ty)(v.val), set_here(s.regs, size, c), right), more_owned(next_more(sh, x), a.now, s.tree, sh.owners)), kept)
             }
 
             // ## Words
             theorem word_step({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, plain: All_numeric(Native::takes(o)), gives_: Numeric(Native::gives(o)), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), ok: no_values(a, Native::takes(o))(ns) == None<Not>, x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs)))): Follows(L, a, size, h, s, plain_op(a, Places::Op::word(size, on_numbers(o), ns))) {
                 let c = Places::Cell::num(on_numbers(o)(codes(Native::takes(o))(vs)));
-                sets_one(S, sh, _, x, Places::Op::word(size, on_numbers(o), ns), c, Places::Does::word(size, on_numbers(o), ns, codes(Native::takes(o))(vs), s, numbers_there(sh, _)(plain, ns, vs, args, ok)), Places::along(|n: Nat| Kept(Native::gives(o))(Native::compute(o)(vs))(Places::Cell::num(n)), flip(same_numbers(o, plain, vs)), kept_number(_, gives_, _)))
+                sets_one(S, sh, _, x, Places::Op::word(size, on_numbers(o), ns), c, Places::Does::word(size, on_numbers(o), ns, codes(Native::takes(o))(vs), s, numbers_there(sh, _)(plain, ns, vs, args, ok)), Places::along(|n: Nat| Kept(Native::gives(o))(Native::compute(o)(vs))(Places::Cell::num(n)), same_numbers(o, plain, vs), kept_number(_, gives_, _)))
             }
 
             // ## Owners
@@ -207,7 +207,7 @@ namespace Native {
                     },
                     away(_, _, _, _) => |e, _| {
                         rw(e) in ok;
-                        Option::none_ne_some(_, flip(ok), _)
+                        Option::none_ne_some(_, ok.symm, _)
                     }
                 };
                 on(_, Refl(), sh.owners)
@@ -243,7 +243,7 @@ namespace Native {
             theorem lies_at(s: Places::State, o: Thing, n: Nat, p: Place(), P: Thing → Sort, h: Native::Owning::Is(o, p, P), reg: s.regs(n) == as_cell(p), tree: Same_tree(s.tree, o)): Lies_at(s, o, n, p, P) {
                 match p generalizing (h, reg) {
                     None => Option::none_ne_some(_, h.snd.proof.fst, _),
-                    Some(c) => Lies_at::mk(c, h.snd.witness, Refl(), h.fst, reg, h.snd.proof.fst, chain(tree(c), tree_at(o, _, c, h.fst, h.snd.proof.fst)), h.snd.proof.snd)
+                    Some(c) => Lies_at::mk(c, h.snd.witness, Refl(), h.fst, reg, h.snd.proof.fst, tree(c).trans(tree_at(o, _, c, h.fst, h.snd.proof.fst)), h.snd.proof.snd)
                 }
             }
 
@@ -251,10 +251,10 @@ namespace Native {
             theorem get_word({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, w: Width, p, o: Nat, vs: Vals(takes(Op::get(r, Cell::word(w)))), args: Args(g, takes(Op::get(r, Cell::word(w))))([p, o], vs), fine: Fine(Op::get(r, Cell::word(w)))(vs), ok: no_place(a, p) == None<Not>, now: new_owners(a, o) == None<Not>, x: Next(g, h, size, Value::mk(Ty::word(w), compute(Op::get(r, Cell::word(w)))(vs)))): Follows(L, a, size, h, s, plain_op(a, Places::Op::load_word(size, p))) {
                 let at_ = lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Holds(Cell::word(w)), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
                 let ⟨v, is_⟩ = at_.holds;
-                have cell: s.tree(at_.c) == Places::Cell::num(BitVec::toNat(v)) := chain(at_.cell, Places::mapped(cell_of, is_));
-                have found: there(vs.snd.fst, at_ref(r)(vs.fst)) == Thing::word(bits(w), v) := chain(Places::mapped(there(vs.snd.fst), at_.is_), chain(Places::mapped(or_gap, at_.there), is_));
-                have value: compute(Op::get(r, Cell::word(w)))(vs) == v := chain(Places::mapped(word_in(bits(w)), found), BitVec::resize_self(bits(w), v));
-                sets_one(S, sh, _, x, Places::Op::load_word(size, p), _, Places::Does::load_word(size, p, BitVec::toNat(v), at_.c, s, at_.reg, cell), Places::mapped(|v: BitVec(bits(w))| Places::Cell::num(BitVec::toNat(v)), flip(value)))
+                have cell: s.tree(at_.c) == Places::Cell::num(BitVec::toNat(v)) := at_.cell.trans(Places::mapped(cell_of, is_));
+                have found: there(vs.snd.fst, at_ref(r)(vs.fst)) == Thing::word(bits(w), v) := Places::mapped(there(vs.snd.fst), at_.is_).trans(Places::mapped(or_gap, at_.there).trans(is_));
+                have value: compute(Op::get(r, Cell::word(w)))(vs) == v := Places::mapped(word_in(bits(w)), found).trans(BitVec::resize_self(bits(w), v));
+                sets_one(S, sh, _, x, Places::Op::load_word(size, p), _, Places::Does::load_word(size, p, BitVec::toNat(v), at_.c, s, at_.reg, cell), Places::mapped(|v: BitVec(bits(w))| Places::Cell::num(BitVec::toNat(v)), value))
             }
 
             // ## Writing
@@ -271,15 +271,15 @@ namespace Native {
             theorem over(c: Cell, t: Thing, h: Takes(c, t)): Over(t) {
                 match h {
                     Inl(h) => match c generalizing (h) {
-                        word(w) => Places::along(Over, flip(h.proof), Over::mk(|_| Refl(), ())),
+                        word(w) => Places::along(Over, h.proof.symm, Over::mk(|_| Refl(), ())),
                         ref(r) => {
                             let ⟨p, e⟩ = h;
-                            Places::along(Over, flip(e), Over::mk(|_| Refl(), match p {
+                            Places::along(Over, e.symm, Over::mk(|_| Refl(), match p {
                                 _ => ()
                             }))
                         }
                     },
-                    Inr(e) => Places::along(Over, flip(e), Over::mk(|_| Refl(), ()))
+                    Inr(e) => Places::along(Over, e.symm, Over::mk(|_| Refl(), ()))
                 }
             }
 
@@ -299,8 +299,8 @@ namespace Native {
             // An operation that writes one leaf. Its result is the newest owners.
             theorem writes_one({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o, old, new: Thing, c: Places::Path(), x: Next(g, h, size, Value::mk(all(), put(c)(new, o))), tree: Same_tree(s.tree, o), some: Some(c) == Some(Nil) → Empty, there_: find(c)(o) == Some(old), was: Leaf(old), now: Leaf(new), p: Places::Op, does_: Places::Does(p)(s)(Places::State::mk(s.regs, Places::put(s.tree, c, cell_of(new))))): Follows(L, a, size, h, s, Step::mk([does(p)], Is::good, Now::these([size]))) {
                 let t = Places::State::mk(s.regs, Places::put(s.tree, c, cell_of(new)));
-                let same_ = |d: Places::Path()| chain(on_sides(Places::eq_path(d, c), tree(d)), flip(tree_put(o, old, new, c, some, there_, was, now, d)));
-                Follows::mk(t, one_op(S, p, s, t, does_), shown_next(sh, _, x, Now::these([size]), Is::good, t, |_, _| Refl(), (), |n, in_| ⟨put(c)(new, o), (chain(Places::mapped(h, flip(only_one(size, n, in_))), x.newest), same_)⟩), |_, _| Refl())
+                let same_ = |d: Places::Path()| on_sides(Places::eq_path(d, c), tree(d)).trans(tree_put(o, old, new, c, some, there_, was, now, d).symm);
+                Follows::mk(t, one_op(S, p, s, t, does_), shown_next(sh, _, x, Now::these([size]), Is::good, t, |_, _| Refl(), (), |n, in_| ⟨put(c)(new, o), (Eq::trans(Places::mapped(h, only_one(size, n, in_)), x.newest), same_)⟩), |_, _| Refl())
             }
 
             theorem put_word({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), w: Width, p, y, o: Nat, vs: Vals(takes(Op::put(Cell::word(w)))), args: Args(g, takes(Op::put(Cell::word(w))))([p, y, o], vs), fine: Fine(Op::put(Cell::word(w)))(vs), ok: no_place(a, p) == None<Not>, ok2: no_place(a, y) == None<Not>, now: new_owners(a, o) == None<Not>, x: Next(g, h, size, Value::mk(all(), compute(Op::put(Cell::word(w)))(vs)))): Follows(L, a, size, h, s, Step::mk([does(Places::Op::store_word(p, y))], Is::good, Now::these([size]))) {
@@ -309,7 +309,7 @@ namespace Native {
                 let o_ = over(Cell::word(w), _, at_.holds);
                 let new = Thing::word(bits(w), vs.snd.fst);
                 have result: compute(Op::put(Cell::word(w)))(vs) == put(at_.c)(new, vs.snd.snd.fst) := Places::mapped(|p: Place()| with_thing(vs.snd.snd.fst, p, new), at_.is_);
-                writes_one(S, sh, vs.snd.snd.fst, at_.thing, new, at_.c, Places::along(|o: Thing| Next(g, h, size, Value::mk(all(), o)), result, x), tree, at_.some, at_.there, o_.leaf, |_| Refl(), Places::Op::store_word(p, y), Places::Does::store_word(p, y, _, at_.c, s, at_.reg, kept_value(sh, y, _, args.snd.fst, ok2), Places::along(Places::Plain, flip(at_.cell), o_.plain)))
+                writes_one(S, sh, vs.snd.snd.fst, at_.thing, new, at_.c, Places::along(|o: Thing| Next(g, h, size, Value::mk(all(), o)), result, x), tree, at_.some, at_.there, o_.leaf, |_| Refl(), Places::Op::store_word(p, y), Places::Does::store_word(p, y, _, at_.c, s, at_.reg, kept_value(sh, y, _, args.snd.fst, ok2), Places::along(Places::Plain, at_.cell, o_.plain)))
             }
         }
     }

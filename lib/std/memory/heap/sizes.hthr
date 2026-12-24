@@ -55,7 +55,7 @@ theorem all_below_holds(n: Nat, test: Nat → Bool): all_below(n, test) = true �
         Succ(m) with (ih) => λ all i low => {
             have ⟨last, rest⟩ := Bool::and_true_split(test(m), all_below(m, test), all);
             match eq_dec(i, m) {
-                Inl(is) => trans(_, _, _, cong(test, _, _, is), last),
+                Inl(is) => cong(test, _, _, is).trans(last),
                 Inr(not) => ih(rest, i, by omega)
             }
         }
@@ -67,7 +67,7 @@ theorem size_enough(n: u64, small: n.toNat() <= 512): n.toNat() <= size((class_o
     let test := λ(n: Nat) => leb(n, size((class_of(BitVec::ofNat(n))).toNat()));
     have tried: all_below(513, test) = true := Refl();
     have here: leb(n.toNat(), size((class_of(BitVec::ofNat(n.toNat()))).toNat())) = true := all_below_holds(513, test, tried, n.toNat(), by omega);
-    le_of_leb(_, _, trans(_, _, _, cong(λ(m: u64) => leb(n.toNat(), size((class_of(m)).toNat())), _, _, sym(_, _, BitVec::ofNat_toNat(n))), here))
+    le_of_leb(_, _, Eq::trans(cong(λ(m: u64) => leb(n.toNat(), size((class_of(m)).toNat())), _, _, BitVec::ofNat_toNat(n)), here))
 }
 
 // Whether a block of class `c` can begin at word `j` of a page.
@@ -81,7 +81,7 @@ theorem per_page_is: map(range(17), per_page) = [512, 256, 170, 128, 85, 64, 42,
 theorem size_word_is(c: u64, h: c.toNat() < 17): (size_word(c)).toNat() = size(c.toNat()) {
     let test := λ(n: Nat) => same((size_word(BitVec::ofNat(n))).toNat(), size(n));
     have here: same((size_word(BitVec::ofNat(c.toNat()))).toNat(), size(c.toNat())) = true := all_below_holds(17, test, Refl(), c.toNat(), h);
-    trans(_, _, _, cong(λ(c: u64) => (size_word(c)).toNat(), _, _, sym(_, _, BitVec::ofNat_toNat(c))), same_sound(_, _, here))
+    Eq::trans(cong(λ(c: u64) => (size_word(c)).toNat(), _, _, BitVec::ofNat_toNat(c)), same_sound(_, _, here))
 }
 
 theorem size_low(c: Nat, h: c < 17): 1 <= size(c) ∧ size(c) <= 512 {

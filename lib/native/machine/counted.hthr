@@ -54,7 +54,7 @@ namespace Native {
             w8 => map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, h),
             w16 => map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, h),
             w32 => map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, h),
-            w64 => chain(flip(BitVec::ofNat_toNat(r)), map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, h))
+            w64 => Eq::trans(BitVec::ofNat_toNat(r), map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, h))
         }
     }
 
@@ -70,9 +70,9 @@ namespace Native {
     // A number of a word that zeros above it don't change is the same after making it longer.
     theorem same_longer(F: (n: Nat) → BitVec(n) → Nat, P: (n: Nat) → BitVec(n) → Sort, h: (n, m: Nat) → (x: BitVec(n)) → P(n)(x) → F(n + m)(BitVec::zero_extend(m, x)) = F(n)(x), w: Width, x: BitVec(bits(w)), p: P(bits(w))(x)): F(64)(BitVec::resize(x, 64)) = F(bits(w))(x) {
         match w generalizing (x, p) {
-            w8 => chain(map_eq(F(64), _, _, BitVec::resize_zero_extend(8, 56, x)), h(8, 56, x, p)),
-            w16 => chain(map_eq(F(64), _, _, BitVec::resize_zero_extend(16, 48, x)), h(16, 48, x, p)),
-            w32 => chain(map_eq(F(64), _, _, BitVec::resize_zero_extend(32, 32, x)), h(32, 32, x, p)),
+            w8 => map_eq(F(64), _, _, BitVec::resize_zero_extend(8, 56, x)).trans(h(8, 56, x, p)),
+            w16 => map_eq(F(64), _, _, BitVec::resize_zero_extend(16, 48, x)).trans(h(16, 48, x, p)),
+            w32 => map_eq(F(64), _, _, BitVec::resize_zero_extend(32, 32, x)).trans(h(32, 32, x, p)),
             w64 => map_eq(F(64), _, _, BitVec::resize_self(64, x))
         }
     }
@@ -89,7 +89,7 @@ namespace Native {
     // ## Ones
     theorem ones_outcome(m: Memory, x: Bits(64)): outcome_of(m, ones_code, x) = ones_of(x) { map_eq(λ(y: Bits(64)) => BitVec::shift_right(y, 56), product_low(Size::b64, ones_by_byte(x), each_byte), BitVec::mul(ones_by_byte(x), each_byte), product64(ones_by_byte(x), each_byte)) }
 
-    theorem ones_counted(m: Memory, w: Width, x: BitVec(bits(w))): low_part(w, outcome_of(m, ones_code, BitVec::resize(x, 64))) = BitVec::popcount(x) { as_number(w, _, _, chain(map_eq(λ(y: Bits(64)) => BitVec::toNat(y), _, _, ones_outcome(m, _)), chain(ones_right(_), same_longer(λ n x => BitVec::count_ones(x), λ _ _ => Unit, λ n m x _ => BitVec::count_ones_zero_extend(n, m, x), w, x, ())))) }
+    theorem ones_counted(m: Memory, w: Width, x: BitVec(bits(w))): low_part(w, outcome_of(m, ones_code, BitVec::resize(x, 64))) = BitVec::popcount(x) { as_number(w, _, _, map_eq(λ(y: Bits(64)) => BitVec::toNat(y), _, _, ones_outcome(m, _)).trans(ones_right(_).trans(same_longer(λ n x => BitVec::count_ones(x), λ _ _ => Unit, λ n m x _ => BitVec::count_ones_zero_extend(n, m, x), w, x, ())))) }
 
     // ## Zeros below the lowest one
     theorem some_half(t: Nat, h: 1 <= (t + t) + 0): 1 <= t { by omega }
@@ -109,20 +109,20 @@ namespace Native {
         match bool_dec(is_zero(y)) {
             Inl(e) => Inl((e, same_sound(_, _, e))),
             Inr(e) => Inr((e, match nat_cases(BitVec::toNat(y)) {
-                Inl(z) => impossible_tf(chain(flip(chain(map_eq(λ(k: Nat) => beq(k, 0), _, _, z), Refl())), e)),
+                Inl(z) => impossible_tf(Eq::trans(map_eq(λ(k: Nat) => beq(k, 0), _, _, z).trans(Refl()), e)),
                 Inr(k) => eq_subst_l(λ(k: Nat) => 1 <= k, k.proof, at_least_one(k.witness))
             }))
         }
     }
 
-    theorem zero_word({ n: Nat }, x: BitVec(n), h: BitVec::toNat(x) = 0): x = BitVec::zero() { BitVec::toNat_inj(_, _, chain(h, flip(BitVec::toNat_zero(n)))) }
+    theorem zero_word({ n: Nat }, x: BitVec(n), h: BitVec::toNat(x) = 0): x = BitVec::zero() { BitVec::toNat_inj(_, _, h.trans(BitVec::toNat_zero(n).symm)) }
 
     theorem low_counted(m: Memory, w: Width, x: BitVec(bits(w))): low_part(w, outcome_of(m, low_zeros_code(w), BitVec::resize(x, 64))) = BitVec::ctz(x) {
         let y := BitVec::resize(x, 64);
         have long: BitVec::toNat(y) = BitVec::toNat(x) := BitVec::resize_toNat(_, 64, fits_long(w), x);
         match zero_or_some(y) {
-            Inl(z) => chain(map_eq(λ(b: Bool) => low_part(w, way(b, BitVec::ofNat(bits(w)), BitVec::ofNat(Half::firstSet(y, Half::low)))), _, _, z.fst), chain(low_number(w, bits(w)), map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, flip(chain(map_eq(λ(x: BitVec(bits(w))) => BitVec::trailing_zeros(x), _, _, zero_word(x, chain(flip(long), z.snd))), BitVec::trailing_zeros_zero(bits(w))))))),
-            Inr(some) => chain(map_eq(λ(b: Bool) => low_part(w, way(b, BitVec::ofNat(bits(w)), BitVec::ofNat(Half::firstSet(y, Half::low)))), _, _, some.fst), chain(low_number(w, _), map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, chain(lowest_one(y), same_longer(λ n x => BitVec::trailing_zeros(x), λ n x => 1 <= BitVec::toNat(x), λ n m x p => trailing_longer(x, m, _, p), w, x, eq_subst_r(λ(k: Nat) => 1 <= k, long, some.snd))))))
+            Inl(z) => Eq::trans(map_eq(λ(b: Bool) => low_part(w, way(b, BitVec::ofNat(bits(w)), BitVec::ofNat(Half::firstSet(y, Half::low)))), _, _, z.fst), Eq::trans(low_number(w, bits(w)), map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, map_eq(λ(x: BitVec(bits(w))) => BitVec::trailing_zeros(x), _, _, zero_word(x, Eq::trans(long, z.snd))).trans(BitVec::trailing_zeros_zero(bits(w)))))),
+            Inr(some) => map_eq(λ(b: Bool) => low_part(w, way(b, BitVec::ofNat(bits(w)), BitVec::ofNat(Half::firstSet(y, Half::low)))), _, _, some.fst).trans(low_number(w, _).trans(map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, lowest_one(y).trans(same_longer(λ n x => BitVec::trailing_zeros(x), λ n x => 1 <= BitVec::toNat(x), λ n m x p => trailing_longer(x, m, _, p), w, x, eq_subst_r(λ(k: Nat) => 1 <= k, long, some.snd))))))
         }
     }
 
@@ -183,11 +183,11 @@ namespace Native {
         let r := Nat::log2(BitVec::toNat(y));
         have long: BitVec::toNat(y) = BitVec::toNat(x) := BitVec::resize_toNat(_, 64, fits_long(w), x);
         match zero_or_some(y) {
-            Inl(z) => chain(map_eq(λ(b: Bool) => low_part(w, BitVec::bxor(way(b, BitVec::ofNat(2 * bits(w) - 1), BitVec::ofNat(r)), BitVec::ofNat(bits(w) - 1))), _, _, z.fst), chain(none_turned(w), map_eq(λ(k: Nat) => BitVec::ofNat(bits(w) - k), _, _, flip(chain(map_eq(λ(x: BitVec(bits(w))) => BitVec::bit_length(x), _, _, zero_word(x, chain(flip(long), z.snd))), BitVec::bit_length_zero(bits(w))))))),
+            Inl(z) => map_eq(λ(b: Bool) => low_part(w, BitVec::bxor(way(b, BitVec::ofNat(2 * bits(w) - 1), BitVec::ofNat(r)), BitVec::ofNat(bits(w) - 1))), _, _, z.fst).trans(none_turned(w).trans(map_eq(λ(k: Nat) => BitVec::ofNat(bits(w) - k), _, _, map_eq(λ(x: BitVec(bits(w))) => BitVec::bit_length(x), _, _, zero_word(x, Eq::trans(long, z.snd))).trans(BitVec::bit_length_zero(bits(w))).symm))),
             Inr(some) => {
-                have length: BitVec::bit_length(x) = Succ(r) := chain(flip(same_longer(λ n x => BitVec::bit_length(x), λ _ _ => Unit, λ n m x _ => BitVec::bit_length_zero_extend(n, m, x), w, x, ())), highest_one(y, some.snd));
+                have length: BitVec::bit_length(x) = Succ(r) := Eq::trans(same_longer(λ n x => BitVec::bit_length(x), λ _ _ => Unit, λ n m x _ => BitVec::bit_length_zero_extend(n, m, x), w, x, ()), highest_one(y, some.snd));
                 have inside: r < bits(w) := eq_subst_r(λ(k: Nat) => k <= bits(w), length, BitVec::bit_length_le(_, x));
-                chain(map_eq(λ(b: Bool) => low_part(w, BitVec::bxor(way(b, BitVec::ofNat(2 * bits(w) - 1), BitVec::ofNat(r)), BitVec::ofNat(bits(w) - 1))), _, _, some.fst), chain(as_number(w, turned(w, r), bits(w) - Succ(r), same_sound(_, _, all_under_right(_, _, all_turned(w))(r, inside))), map_eq(λ(k: Nat) => BitVec::ofNat(bits(w) - k), _, _, flip(length))))
+                Eq::trans(map_eq(λ(b: Bool) => low_part(w, BitVec::bxor(way(b, BitVec::ofNat(2 * bits(w) - 1), BitVec::ofNat(r)), BitVec::ofNat(bits(w) - 1))), _, _, some.fst), Eq::trans(as_number(w, turned(w, r), bits(w) - Succ(r), same_sound(_, _, all_under_right(_, _, all_turned(w))(r, inside))), map_eq(λ(k: Nat) => BitVec::ofNat(bits(w) - k), _, _, length)))
             }
         }
     }
@@ -196,24 +196,24 @@ namespace Native {
     theorem only_zero(i: Nat, h: i <= 0): i = 0 { by omega }
 
     theorem sequence_chosen({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, x: Arg, y: Bits(64), os: List<WordOp>, w: Width, v: BitVec(bits(w)), s: Mach, h: (at': Nat → Bits(64)) → Below(n, s.at, at') → arg_value(Mach::mk(at', s.mem), x) = y, order: in_order(os)(0) = true, is_: low_part(w, outcome_of(s.mem, os, y)) = v): ChosenRight(own, f, may, A, who, next, n, now, by_sequence(ok, x, n, os), Ty::word(w), v, s) {
-        let r := sequence_right(A, who, next, x, n, os)(0, n, λ _ => y, s, flip(add_zero_right(n)), order, λ at' below i le => eq_subst_l(λ(i: Nat) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = y, only_zero(i, le), h(at', below)));
-        ChosenRight::mk(r.ran, λ at' below => chain(map_eq(low_part(w), _, _, r.has(at', below, past(os)(0), le_refl(_))), is_), ())
+        let r := sequence_right(A, who, next, x, n, os)(0, n, λ _ => y, s, add_zero_right(n), order, λ at' below i le => eq_subst_l(λ(i: Nat) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = y, only_zero(i, le), h(at', below)));
+        ChosenRight::mk(r.ran, λ at' below => map_eq(low_part(w), _, _, r.has(at', below, past(os)(0), le_refl(_))).trans(is_), ())
     }
 
     theorem longer_chosen({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, from: Size32Down, x: Arg, y: Bits(64), os: List<WordOp>, w: Width, v: BitVec(bits(w)), s: Mach, h: Sign::extend(64, Act::low(Size32Down::size(from), arg_value(s, x)), Sign::unsigned) = y, order: in_order(os)(0) = true, is_: (m: Memory) → low_part(w, outcome_of(m, os, y)) = v): ChosenRight(own, f, may, A, who, next, n, now, longer_first(ok, from, x, n, os), Ty::word(w), v, s) {
         let first := WordOp::extend(Sign::unsigned, from, x);
         let s1 := Mach::set(s, n, op_value(first, s));
-        let last := sequence_chosen(A, who, next, n + 1, now, ok, Arg::at_(n), y, os, w, v, s1, λ at' below => chain(below(n, by omega), chain(put_same(s.at, n, _), h)), order, is_(s.mem));
+        let last := sequence_chosen(A, who, next, n + 1, now, ok, Arg::at_(n), y, os, w, v, s1, λ at' below => below(n, by omega).trans(put_same(s.at, n, _).trans(h)), order, is_(s.mem));
         ChosenRight::mk(ran_then(ran_def(A, who, next, n, first, s, ()), last.ran), last.shows, last.old)
     }
 
     theorem bits_counted({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, k: Unary, w: Width, x: Arg, v, u: BitVec(bits(w)), s: Mach, h: (at': Nat → Bits(64)) → Below(n, s.at, at') → low_part(w, arg_value(Mach::mk(at', s.mem), x)) = v, order: in_order(count_code(k, w))(0) = true, is_: (m: Memory) → low_part(w, outcome_of(m, count_code(k, w), BitVec::resize(v, 64))) = u): ChosenRight(own, f, may, A, who, next, n, now, count_bits(ok, k, w, x, n), Ty::word(w), u, s) {
         have here: low_part(w, arg_value(s, x)) = v := h(s.at, λ _ _ => Refl());
         match w generalizing (v, u, h, order, is_, here) {
-            w8 => longer_chosen(A, who, next, n, now, ok, Size32Down::b8, x, _, _, Width::w8, u, s, chain(wider8_64(_), map_eq(λ(x: Bits(8)) => BitVec::resize(x, 64), _, _, here)), order, is_),
-            w16 => longer_chosen(A, who, next, n, now, ok, Size32Down::b16, x, _, _, Width::w16, u, s, chain(wider16_64(_), map_eq(λ(x: Bits(16)) => BitVec::resize(x, 64), _, _, here)), order, is_),
-            w32 => longer_chosen(A, who, next, n, now, ok, Size32Down::b32, x, _, _, Width::w32, u, s, chain(wider32_64(_), map_eq(λ(x: Bits(32)) => BitVec::resize(x, 64), _, _, here)), order, is_),
-            w64 => sequence_chosen(A, who, next, n, now, ok, x, _, _, Width::w64, u, s, λ at' below => chain(h(at', below), flip(BitVec::resize_self(64, v))), order, is_(s.mem))
+            w8 => longer_chosen(A, who, next, n, now, ok, Size32Down::b8, x, _, _, Width::w8, u, s, wider8_64(_).trans(map_eq(λ(x: Bits(8)) => BitVec::resize(x, 64), _, _, here)), order, is_),
+            w16 => longer_chosen(A, who, next, n, now, ok, Size32Down::b16, x, _, _, Width::w16, u, s, wider16_64(_).trans(map_eq(λ(x: Bits(16)) => BitVec::resize(x, 64), _, _, here)), order, is_),
+            w32 => longer_chosen(A, who, next, n, now, ok, Size32Down::b32, x, _, _, Width::w32, u, s, wider32_64(_).trans(map_eq(λ(x: Bits(32)) => BitVec::resize(x, 64), _, _, here)), order, is_),
+            w64 => sequence_chosen(A, who, next, n, now, ok, x, _, _, Width::w64, u, s, λ at' below => h(at', below).trans(BitVec::resize_self(64, v).symm), order, is_(s.mem))
         }
     }
 

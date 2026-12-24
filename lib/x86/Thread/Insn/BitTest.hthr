@@ -75,7 +75,7 @@ namespace Follows {
                 let g = h.snd;
                 let u = h.fst;
                 let o = x(u)(v);
-                have after: (u': Undefined) → Meets(cx.own, (y(r.fst, u')(o.view)).needs) = |u'| eq_subst_r(|a: α| Meets(cx.own, (y(a, u')(o.view)).needs), flip(g.value), each_append(o.needs, _, needs(u, u')).snd);
+                have after: (u': Undefined) → Meets(cx.own, (y(r.fst, u')(o.view)).needs) = |u'| eq_subst_r(|a: α| Meets(cx.own, (y(a, u')(o.view)).needs), g.value, each_append(o.needs, _, needs(u, u')).snd);
                 Prog::runs_mono(own := cx.own, |z', s'', m'', i| {
                     let k = covers(u, i.fst);
                     (pick(u, i.fst), relabel(Act::bind(x(u), |r| y(r, i.fst))(v), z(pick(u, i.fst))(v), k.value, k.view, joined(x(u), y, v, r.fst, g.value, i.fst, z', s'', m'', i.snd)))

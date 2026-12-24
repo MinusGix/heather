@@ -53,7 +53,7 @@ namespace Bytes {
             Nil => Refl(),
             Cons(v, rest) => {
                 have clear: Miss(run(Succ(a), rest), a) = |b, h| not_before(in_run(Succ(a), rest, h).fst);
-                have first: Table::get(Contents::write(Table::set(m, a, v), run(Succ(a), rest)), a) == v = chain(written(Table::set(m, a, v), run(Succ(a), rest), a), chain(missed(run(Succ(a), rest), a, Table::get(Table::set(m, a, v), a), clear), set_here(m, a, v)));
+                have first: Table::get(Contents::write(Table::set(m, a, v), run(Succ(a), rest)), a) == v = written(Table::set(m, a, v), run(Succ(a), rest), a).trans(missed(run(Succ(a), rest), a, Table::get(Table::set(m, a, v), a), clear).trans(set_here(m, a, v)));
                 same_cons(first, run_written(Table::set(m, a, v), Succ(a), rest))
             }
         }
@@ -112,7 +112,7 @@ theorem marked_bytes(a: PAddr, old, new: PageEntry): Address::oldBytes(Loc::chan
 namespace Memory {
     theorem entry_same(m, m': Contents, a: PAddr, h: (x: PAddr) → Le(a, x) → Lt(x, a + 8) → Table::get(m', x) == Table::get(m, x)): entryAt(m', a) == entryAt(m, a) { same_image(Bits::ofBytes(64), same_reads(m, m', a, 8, h)) }
 
-    theorem entry_held(m: Contents, a: PAddr, e: PageEntry, h: Contents::holds(m, Bytes::run(a, bytesOf(e))) == true): entryAt(m, a) == e { chain(same_image(Bits::ofBytes(64), Bytes::run_held(m, a, bytesOf(e), h)), word_of_bytes(e)) }
+    theorem entry_held(m: Contents, a: PAddr, e: PageEntry, h: Contents::holds(m, Bytes::run(a, bytesOf(e))) == true): entryAt(m, a) == e { same_image(Bits::ofBytes(64), Bytes::run_held(m, a, bytesOf(e), h)).trans(word_of_bytes(e)) }
 
-    theorem entry_written(m: Contents, a: PAddr, e: PageEntry): entryAt(Contents::write(m, Bytes::run(a, bytesOf(e))), a) == e { chain(same_image(Bits::ofBytes(64), Bytes::run_written(m, a, bytesOf(e))), word_of_bytes(e)) }
+    theorem entry_written(m: Contents, a: PAddr, e: PageEntry): entryAt(Contents::write(m, Bytes::run(a, bytesOf(e))), a) == e { same_image(Bits::ofBytes(64), Bytes::run_written(m, a, bytesOf(e))).trans(word_of_bytes(e)) }
 }

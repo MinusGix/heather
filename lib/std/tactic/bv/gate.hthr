@@ -84,14 +84,14 @@ namespace BvDecide {
     theorem flipped_means(P: Problem, value: Nat → Nat → Bool, s: Origin, b: Bool): Means(P, value, s, b) → Means(P, value, flipped(s), Bool::not(b)) {
         match s {
             Known(c) => λ h => map_eq(Bool::not, b, c, h),
-            Reads(f, v) => λ h => trans(Bool::not(b), Bool::not(Bool::xor(f, flat(P, value, v))), Bool::xor(Bool::not(f), flat(P, value, v)), map_eq(Bool::not, b, Bool::xor(f, flat(P, value, v)), h), not_xor(f, flat(P, value, v))),
+            Reads(f, v) => λ h => map_eq(Bool::not, b, Bool::xor(f, flat(P, value, v)), h).trans(not_xor(f, flat(P, value, v))),
             Outside => λ h => Triv
         }
     }
 
     theorem family_variable(P: Problem, value: Nat → Nat → Bool, j, i: Nat, h: i < P.stride): value(j, i) == flat(P, value, mul(j, P.stride) + i) {
         let parts := div_mod_unique(mul(j, P.stride) + i, P.stride, j, i, Refl(), h);
-        sym(flat(P, value, mul(j, P.stride) + i), value(j, i), cong_args(value, parts.left, parts.right))
+        cong_args(value, parts.left, parts.right)
     }
 
     theorem means_either(P: Problem, value: Nat → Nat → Bool, t: Bool, x, y: Origin, a, b: Bool, h: Means(P, value, x, a), g: Means(P, value, y, b)): Means(P, value, select(t, x, y), select(t, a, b)) {
@@ -183,7 +183,7 @@ namespace BvDecide {
 
     fn rule_holds(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use) → Bool { both_ways(|a: Bool| both_ways(|b: Bool| both_ways(|c: Bool| both_ways(|d: Bool| rule_case(gate, p, q, r, s, a, b, c, d))))) }
 
-    theorem rule_case_use(g, p, q, r, s: Bool, h: Bool::or(Bool::not(g), Bool::or(Bool::or(p, q), Bool::or(r, s))) == true, on: g == true, x: p == false, y: q == false, z: r == false, w: s == false): Empty { clash(trans(false, Bool::or(Bool::not(g), Bool::or(Bool::or(p, q), Bool::or(r, s))), true, by rw(on, x, y, z, w), h)) }
+    theorem rule_case_use(g, p, q, r, s: Bool, h: Bool::or(Bool::not(g), Bool::or(Bool::or(p, q), Bool::or(r, s))) == true, on: g == true, x: p == false, y: q == false, z: r == false, w: s == false): Empty { clash(Eq::trans(by rw(on, x, y, z, w), h)) }
 
     // A clause every line with this gate gives at every position.
     struct Rule(gate: Bool → Bool → Bool → Bool → Bool) {
@@ -260,7 +260,7 @@ namespace BvDecide {
     theorem port_read(P: Problem, value: Nat → Nat → Bool, f, b: Bool, v: Nat, l: Variable(P), a: Bool, m: a == Bool::xor(f, flat(P, value, v)), t: Bool): same(l.index, v) == t → Dodges(P, value, Says(b), a, select(t, Some(select(Bool::xor(f, b), l.yes, l.no)), None)) {
         match t {
             false => λ e => Triv,
-            true => λ e r => missed_read(f, b, flat(P, value, v), a, m, trans(flat(P, value, v), flat(P, value, l.index), Bool::not(Bool::xor(f, b)), map_eq(flat(P, value), v, l.index, nflip(same_reflects(l.index, v).yes(e))), picked_literal(P, value, l, Bool::xor(f, b), r)))
+            true => λ e r => missed_read(f, b, flat(P, value, v), a, m, map_eq(flat(P, value), v, l.index, nflip(same_reflects(l.index, v).yes(e))).trans(picked_literal(P, value, l, Bool::xor(f, b), r)))
         }
     }
 
@@ -300,9 +300,9 @@ namespace BvDecide {
         }
     }
 
-    theorem left_part(P: Problem, value: Nat → Nat → Bool, s, t: Literals(P), r: AllFalse(P, value, BitVec::bor(s, t))): AllFalse(P, value, s) { λ i h => r(i, trans(BitVec::bit_at(BitVec::bor(s, t), i), Bool::or(BitVec::bit_at(s, i), BitVec::bit_at(t, i)), true, BitVec::bit_at_bor(P.vars + P.vars, s, t, i), map_eq(|b: Bool| Bool::or(b, BitVec::bit_at(t, i)), BitVec::bit_at(s, i), true, h))) }
+    theorem left_part(P: Problem, value: Nat → Nat → Bool, s, t: Literals(P), r: AllFalse(P, value, BitVec::bor(s, t))): AllFalse(P, value, s) { λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(|b: Bool| Bool::or(b, BitVec::bit_at(t, i)), BitVec::bit_at(s, i), true, h))) }
 
-    theorem right_part(P: Problem, value: Nat → Nat → Bool, s, t: Literals(P), r: AllFalse(P, value, BitVec::bor(s, t))): AllFalse(P, value, t) { λ i h => r(i, trans(BitVec::bit_at(BitVec::bor(s, t), i), Bool::or(BitVec::bit_at(s, i), BitVec::bit_at(t, i)), true, BitVec::bit_at_bor(P.vars + P.vars, s, t, i), trans(Bool::or(BitVec::bit_at(s, i), BitVec::bit_at(t, i)), Bool::or(BitVec::bit_at(s, i), true), true, map_eq(Bool::or(BitVec::bit_at(s, i)), BitVec::bit_at(t, i), true, h), Bool::or_true_iff(BitVec::bit_at(s, i), true).mpr(Inr(Refl()))))) }
+    theorem right_part(P: Problem, value: Nat → Nat → Bool, s, t: Literals(P), r: AllFalse(P, value, BitVec::bor(s, t))): AllFalse(P, value, t) { λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(Bool::or(BitVec::bit_at(s, i)), BitVec::bit_at(t, i), true, h).trans(Bool::or_true_iff(BitVec::bit_at(s, i), true).mpr(Inr(Refl()))))) }
 
     theorem union_sound(P: Problem, value: Nat → Nat → Bool, x, y: Option<Literals(P)>, A, B: Sort): Answered(P, value, x, A) → Answered(P, value, y, B) → Answered(P, value, union(P, x, y), And<A, B>) {
         match x {
@@ -360,5 +360,5 @@ namespace BvDecide {
     fn instance(P: Problem, s: Statement, n: Line(P, s), u: Rule(s.gate), i: Nat, h: leb(Succ(i), s.count) == true, a, b, c, d: Variable(P), other: Clause(P)) → Clause(P) { clause_or(P, instance_set(P, s, n, u, i, a, b, c, d), instance_sound(P, s, n, u, i, a, b, c, d, le_of_leb(Succ(i), s.count, h)), other) }
 
     // A variable is true or false. This is the clause to fall back on.
-    fn either(P: Problem, v: Variable(P)) → Clause(P) { Clause::mk(set = BitVec::bor(v.yes, v.no), holds = λ value w r => clash(trans(false, flat(P, value, v.index), true, sym(flat(P, value, v.index), false, v.yes_false(value, left_part(P, value, v.yes, v.no, r))), v.no_false(value, right_part(P, value, v.yes, v.no, r))))) }
+    fn either(P: Problem, v: Variable(P)) → Clause(P) { Clause::mk(set = BitVec::bor(v.yes, v.no), holds = λ value w r => clash(Eq::trans(v.yes_false(value, left_part(P, value, v.yes, v.no, r)), v.no_false(value, right_part(P, value, v.yes, v.no, r))))) }
 }

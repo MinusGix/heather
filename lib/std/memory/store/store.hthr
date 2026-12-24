@@ -56,10 +56,10 @@ theorem Option::is_there<A>({ o: Option<A> }, { x: A }, is: o = Some(x)): Bool::
     ()
 }
 
-theorem Option::get_is<A>(o: Option<A>, h: Bool::IsTrue(o.is_some()), { x: A }, is: o = Some(x)): Option::get(o, h) = x { Option::some_inj(_, _, trans(_, _, _, sym(_, _, Option::some_get(o, h)), is)) }
+theorem Option::get_is<A>(o: Option<A>, h: Bool::IsTrue(o.is_some()), { x: A }, is: o = Some(x)): Option::get(o, h) = x { Option::some_inj(_, _, Eq::trans(Option::some_get(o, h), is)) }
 
 // The slots in a block that has `words`.
-fn block_rows<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: len(words) = (21 * q).toNat(), fits: Fits(q)) → Rows(7 * q) { Rows::mk(Option::get(H.block(heap, b), Option::is_there(here)), trans(_, _, _, cong(len, _, _, Option::get_is(_, _, here)), trans(_, _, _, long, fits.slots().right)), fits.slots().left) }
+fn block_rows<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: len(words) = (21 * q).toNat(), fits: Fits(q)) → Rows(7 * q) { Rows::mk(Option::get(H.block(heap, b), Option::is_there(here)), cong(len, _, _, Option::get_is(_, _, here)).trans(long.trans(fits.slots().right)), fits.slots().left) }
 
 theorem rows_are<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: len(words) = (21 * q).toNat(), fits: Fits(q)): (block_rows(H, heap, b, here, long, fits)).words = words { Option::get_is(_, _, here) }
 
@@ -72,20 +72,20 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     theorem holds(s: Store(H, s0)): Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), s.rows(), s.map()) { s.good.holds(s.rows(), rows_are(H, s.heap, s.block, s.good.here, s.good.long, s.good.fits)) }
 
     // # After a change of the slots
-    theorem as_long(s: Store(H, s0), r: Rows(7 * s.q)): len(r.words) = len(s.good.words) { trans(_, _, _, r.long, sym(_, _, trans(_, _, _, s.good.long, s.good.fits.slots().right))) }
+    theorem as_long(s: Store(H, s0), r: Rows(7 * s.q)): len(r.words) = len(s.good.words) { r.long.trans(s.good.long.trans(s.good.fits.slots().right).symm) }
 
     fn stays_good(s: Store(H, s0), r: Rows(7 * s.q), count: u64, map: FinMap<u64, u64>, holds: Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), r, map), counted: count.toNat() = map.size()) → Good(H, s0, H.store(s.heap, s.block, r.words), s.block, s.q, count) {
         Good {
             level: s.good.level,
             words: r.words,
             map: map,
-            here: trans(_, _, _, H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), s.block), cong(λ(b: Bool) => if b { Some(r.words) } else { H.block(s.heap, s.block) }, _, _, same_self(s.block))),
+            here: H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), s.block).trans(cong(λ(b: Bool) => if b { Some(r.words) } else { H.block(s.heap, s.block) }, _, _, same_self(s.block))),
             free: s.good.free,
-            others: λ c not => trans(_, _, _, H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), c), trans(_, _, _, cong(λ(b: Bool) => if b { Some(r.words) } else { H.block(s.heap, c) }, _, _, not), s.good.others(c, not))),
+            others: λ c not => H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), c).trans(cong(λ(b: Bool) => if b { Some(r.words) } else { H.block(s.heap, c) }, _, _, not).trans(s.good.others(c, not))),
             size: s.good.size,
             some: s.good.some,
             fits: s.good.fits,
-            long: trans(_, _, _, r.long, sym(_, _, s.good.fits.slots().right)),
+            long: r.long.trans(s.good.fits.slots().right.symm),
             holds: λ r2 same => holds.of_words(r2, same),
             counted: counted,
             heard: Heard::wrote(_, _, _, _, _, s.good.heard, s.good.here, s.as_long(r))
@@ -102,8 +102,8 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
 
     theorem room_says(s: Store(H, s0), k: u64, yes: s.has_room(k) = true): s.map().size() < (3 * s.q).toNat() ∨ s.map().get(k).is_some() = true {
         match room_or_there(yes) {
-            Inl(less) => Inl(eq_subst_l(λ(c: Nat) => c < (3 * s.q).toNat(), sym(_, _, s.good.counted), less)),
-            Inr(there) => Inr(trans(_, _, _, cong(λ(o: Option<u64>) => o.is_some(), _, _, sym(_, _, s.get_right(k))), there))
+            Inl(less) => Inl(eq_subst_l(λ(c: Nat) => c < (3 * s.q).toNat(), s.good.counted, less)),
+            Inr(there) => Inr(cong(λ(o: Option<u64>) => o.is_some(), _, _, s.get_right(k).symm).trans(there))
         }
     }
 

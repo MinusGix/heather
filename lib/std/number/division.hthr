@@ -74,7 +74,7 @@ namespace Nat {
 
     // Division with remainder.
     theorem divide(n, d: ℕ, pos: 0 < d): ∃ q, r: ℕ, n = d * q + r ∧ r < d {
-        ⟨n / d, n % d, sym(_, _, div_add_mod(n, d)), by omega⟩
+        ⟨n / d, n % d, div_add_mod(n, d), by omega⟩
     }
 
     // The quotient and the remainder are the only two numbers with this.
