@@ -16,31 +16,21 @@ import std::tactic::ground;
 class Read<R: Type> extends Operator::Source<R, Text> {}
 
 // All that will come. Only proofs look at it.
-fn contents<R: Read>(from: R) → Text { joined(coming(from)) }
+fn contents<R: Read>(from: R) → Text { (coming(from)).flatten }
 
 // And what is left of the input then, which can tell why it stopped.
 fn drained<R: Read>(from: R) → R { ended<R, Text>(from) }
-
-theorem joined_next<R: Read>(got: Pair<Option<Text>, R>): joined(match got {
-    (None, _) => Nil,
-    (Some(t), after) => Cons(t, coming(after)),
-}) = match got {
-    (None, _) => b"",
-    (Some(t), after) => t ++ contents(after),
-} {
-    match got {
-        (None, _) => Refl(),
-        (Some(_), _) => Refl(),
-    }
-}
 
 // What comes is what `next` gives, and then the rest.
 theorem contents_next<R: Read>(from: R): contents(from) = match R.next(from) {
     (None, _) => b"",
     (Some(t), after) => t ++ contents(after),
 } {
-    rw(coming_next(from));
-    joined_next(R.next(from))
+    rw(contents, coming_next(from));
+    match R.next(from) {
+        (None, _) => Refl(),
+        (Some(_), _) => Refl(),
+    }
 }
 
 theorem drained_next<R: Read>(from: R): drained(from) = match R.next(from) {
@@ -90,7 +80,7 @@ theorem copy_adds<R: Read, W: Writes>(from: R, to: W): {
     copy(&mut from, &mut to);
     to.text = was ++ all
 } {
-    rw(each_adds(copy::loop, Refl(), λ to => W.text(to), λ piece => piece, λ piece to => W.adds(to, piece), coming(from), to), map_id(coming(from)));
+    rw(each_adds(copy::loop, Refl(), λ to => W.text(to), λ piece => piece, λ piece to => W.adds(to, piece), coming(from), to), List::flat_map_id(coming(from)));
     Refl()
 }
 
@@ -211,4 +201,12 @@ theorem Input::reads_all<R: Fetches>(from: R, fine: (drained(Input::new(from))).
     let reads := Input::reads(from);
     rw(fine) in reads;
     reads
+}
+
+// Copies all of a file. If something can't be read, it copies what comes before and says why.
+fn copy_file<R: Fetch, W: Write>(file: &mut R, to: &mut W) → Result<Unit, Error> {
+    let mut input := Input::new(file);
+    copy(&mut input, &mut to);
+    file := input.inner;
+    ok_unless(input.trouble)
 }
