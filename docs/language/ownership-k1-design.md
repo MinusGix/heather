@@ -1316,11 +1316,23 @@ Each was in the outline or in the operations, and no example had shown it. The p
 | Calls: the trees | 700 | 650 |
 | Calls: the registers, and several ways to return | 600 | 1,330 |
 | Whole programs | not counted | 125 |
-| **So far** | **4,450** | **5,900** |
-| What passes the check is `Allowed` | 300 | open |
-| `swap` | 100 | open |
+| What passes the check is `Allowed`, and the theorem down to the machine | 300 | 350 |
+| `swap` | 100 | 215 |
+| **Together** | **4,850** | **6,510** |
 
 I was wrong by a third again. In both cases it was the same: the idea was right and short, and I hadn't counted what stands between. Where two ways lead to one label, everything that is known has to be shown again for what both know. And between the caller's registers and the routine's there are the copies of the arguments, the places that are lent, the numbers of the results, and a test for each way to return.
+
+**What the 6,510 lines are, and what would make them fewer.** Counted, and tried out where that was possible:
+
+| | Lines | |
+| --- | ---: | --- |
+| Braces, empty lines, comments | 2,210 | |
+| Imports | 546 | **my surplus.** An import passes on what it imports itself. Tried on four of the 21 files: 27 to 42 imports each, and one or two are enough |
+| Equations put together by hand (`chain`, `mapped`, `along`) | 480 | I replaced 50 of them by `by ground`. It found 10. Of the other 40, 17 end with the message `constructor arity`. The [known cause](../../issues/ground-applies-a-number.md) is that `ground` misreads a function that returns a function, and `find`, `outward` and `loans` are such functions |
+| Going through a computation case by case, written out by hand | 68 places | **my mistake, and no lack of the language.** `match m: f(x) { … }` puts `m` in place of `f(x)` everywhere, and I had written the statement again each time. One of the 68 is tried the short way, and passes |
+| The rest | about 3,200 | the cases themselves. Half of the 475 theorems are used once |
+
+So the language lacks less than I thought. What helps from outside is that mistake in `ground`. About 500 lines of imports and most of the 68 places I can take out myself. The rest is that a call is one thing in one language and five in the other.
 
 The other way would be that the check reads `Code` directly. Then this part goes away, but the 19,700 lines about the small language would have to be proved again for a language with types, scopes and labels that take values.
 
@@ -1354,7 +1366,7 @@ My estimates have been too low by half or more nearly every time. So here are tw
 | 2 | 150 | 400, and it was 10 | two cases in about ten proofs. It was two |
 | 3 | 200 | 400, and it was 1,100 | I had counted what the other files need, and not that the sketch's 970 lines had to be written again for the places of the rules |
 | 4 | 300 | 700, and it was 840, and 330 for the programs | half of it is calls, with several ways to return |
-| 5 | 1,000 | 2,500, and it is 5,900 so far, with about 400 to go | calls again: what is lent, seen from both sides |
+| 5 | 1,000 | 2,500, and it was 6,510 | calls again: what is lent, seen from both sides |
 | 6 | 1,200 | 3,000 | words become bytes, and a cell gets a size |
 
 **Parts 5 and 6 were what I was least sure of.** For part 5 I had said that something is wrong if it passes 3,000 lines. It has passed them, and what I had feared didn't happen: that a call is one thing in the outline and five in the code took work and no trick. The lines are above. Part 6 has nothing like it.

@@ -49,6 +49,7 @@ Language:
 - [Ownership for the new compiler](language/ownership-k1-design.md): what a reference is, which ones may still be used, what one writes, the proof, and what we take from the old checker.
 - [Operations on places](native/place-operations.md): what references add to the compiler's language. One page, for whoever works on the reader, the optimizer or machine code.
 - [Running out of memory](native/ran-out.md), as a second way to return: what comes back, what a caller does, the two theorems, and what it costs. One page, for the same readers.
+- [From `v.push(x)` to memory](native/push-to-memory.md): how the compiler puts the heap in, what is proved once for all programs, and what the reader, memory and ownership each do for it.
 - [Memory](native/memory-design.md): who gives it, what happens when there is none left, what new memory holds, who gives it back, and why that needs no effects. [One program](native/program-memory.md) goes all the way, from a growing list to the file that Linux starts.
 
 Proofs, library and tests:
