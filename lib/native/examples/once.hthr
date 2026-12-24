@@ -45,7 +45,9 @@ namespace Native {
 fn fill_rows(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), v: u8) → List<u8> {
     let mut to = Buffer::mk(xs, room);
     for i in n {
-        for j in n { to[j] := v; }
+        for j in n {
+            to[j] := v;
+        }
     }
     to.items
 }
@@ -55,7 +57,9 @@ fn fill_rows_native → Native(fill_rows) { by read }
 // A loop whose whole result is the buffer with its proof.
 fn fill(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), v: u8) → Buffer(u8, n.toNat()) {
     let mut to = Buffer::mk(xs, room);
-    for i in n { to[i] := v; }
+    for i in n {
+        to[i] := v;
+    }
     to
 }
 
@@ -66,7 +70,9 @@ register native fill_native;
 // A call in a loop.
 fn fill_often(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → List<u8> {
     let mut to = Buffer::mk(xs, room);
-    for i in n { to := fill(to.items, n, to.room, 7); }
+    for i in n {
+        to := fill(to.items, n, to.room, 7);
+    }
     to.items
 }
 
@@ -76,7 +82,9 @@ fn fill_often_native → Native(fill_often) { by read }
 fn raise(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), least: u8) → List<u8> {
     let mut to = Buffer::mk(xs, room);
     for i in n {
-        if to[i] < least { to[i] := least; }
+        if to[i] < least {
+            to[i] := least;
+        }
     }
     to.items
 }

@@ -13,6 +13,7 @@ use crate::{ensure, solve::Node as N};
 use heather_k1::hash::HashMap;
 use std::rc::Rc;
 
+mod choice;
 mod forms;
 mod native;
 mod terms;
@@ -86,6 +87,8 @@ struct Reader<'e, 'a, 'b> {
     called: Vec<u32>,
     /// The function being read, if it calls itself.
     recursion: Option<native::Recursion>,
+    /// How a choice of each type is held.
+    choices_kept: HashMap<Local, Option<Rc<choice::Kept>>>,
     /// The function being read, for messages.
     inside: terms::Of,
     boolean: u32,
@@ -121,7 +124,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let no_case = t.known("false_elim")?;
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], recursion: None, inside: None, boolean, list, word, to_nat, no_case };
+            called: vec![], recursion: None, choices_kept: HashMap::default(), inside: None, boolean, list, word, to_nat, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -197,6 +200,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// The parts of a value that are there at run time.
     fn parts(&mut self, ty: Local, x: Local) -> Result<Vec<(Local, Ty)>> {
         if let Some(t) = self.machine(ty)? { return Ok(vec![(x, t)]) }
+        if let Some(kept) = self.kept(ty)? { return self.kept_parts(&kept, x) }
         let mut out = vec![];
         for (x, ty) in self.fields(ty, x)?.unwrap_or_default() { out.extend(self.parts(ty, x)?); }
         Ok(out)
@@ -232,6 +236,17 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 return Ok(says.map(|_| ty))
             }
             _ => {}
+        }
+        if held && self.kept(ty)?.is_some() {
+            let level = self.t.level();
+            for (_, domains, _) in self.choice(ty)?.unwrap().1 {
+                for a in domains {
+                    if let Some(part) = self.speaks(a, held)? { self.t.ctx.truncate(level); return Ok(Some(part)) }
+                    self.t.ctx.push(a);
+                }
+                self.t.ctx.truncate(level);
+            }
+            return Ok(None)
         }
         // No field's type matters by its value.
         let x = self.t.put(N::Triv(0))?;
@@ -428,7 +443,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     let x = self.t.put(N::Pair(ty, x, y))?;
                     return self.hold(x, ty, &[first, second].concat())
                 };
-                let (x, at) = self.made(id, ls, head, params, &fields, line)?;
+                let (x, mut at) = self.made(id, ls, head, params, &fields, line)?;
+                if let Some(kept) = self.kept(ty)? {
+                    let family = self.t.el.module.built_by(id).unwrap();
+                    at = self.keep(&kept, (id - self.t.el.module.families[&family].first_constructor()) as usize, &at, line)?;
+                }
                 self.hold(x, ty, &at)
             }
             View::Opaque(x) => {
@@ -443,7 +462,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 // by the way it was written, for each use of it that comes later.
                 let key = if let View::Run(key, _) = &other { Some(*key) } else { None };
                 let (us, put) = self.put_all(ty)?;
-                if us.is_empty() || self.choices(ty)?.is_some() {
+                if us.is_empty() {
                     let x = self.view_term(&other)?;
                     return self.refuse(x, "a value of this type is used where it has to be stored, and it has no form in registers")
                 }
@@ -541,7 +560,21 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     /// A function of a choice, from what it is for each constructor, given the
     /// fields as terms.
-    fn by_choice(&mut self, ty: Local, result: Local, arms: &[(Local, Vec<Local>, Vec<Ty>)], mut arm: impl FnMut(&mut Self, usize, &[Local]) -> Result<Local>) -> Result<Local> {
+    fn by_choice(&mut self, ty: Local, result: Local, arms: &[Way], arm: impl FnMut(&mut Self, usize, &[Local]) -> Result<Local>) -> Result<Local> {
+        let x = self.by_arms(ty, result, arms, arm)?;
+        self.t.ctx.push(ty);
+        let (x, v) = (self.t.shift(x, 1)?, self.t.var(0)?);
+        let x = self.t.apply(x, &[v])?;
+        self.t.leave(x)
+    }
+
+    /// The same for the choice `x`.
+    fn by_cases(&mut self, ty: Local, result: Local, arms: &[Way], x: Local, arm: impl FnMut(&mut Self, usize, &[Local]) -> Result<Local>) -> Result<Local> {
+        let f = self.by_arms(ty, result, arms, arm)?;
+        self.t.apply(f, &[x])
+    }
+
+    fn by_arms(&mut self, ty: Local, result: Local, arms: &[Way], mut arm: impl FnMut(&mut Self, usize, &[Local]) -> Result<Local>) -> Result<Local> {
         let (N::Global(id, ls), params) = self.t.el.a.head_args(ty) else { unreachable!() };
         let motive = self.t.shift(result, 1)?;
         let motive = self.t.lam(ty, motive)?;
@@ -554,10 +587,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             for _ in domains { body = self.t.leave(body)?; }
             x = self.t.apply(x, &[body])?;
         }
-        self.t.ctx.push(ty);
-        let (x, v) = (self.t.shift(x, 1)?, self.t.var(0)?);
-        let x = self.t.apply(x, &[v])?;
-        self.t.leave(x)
+        Ok(x)
     }
 
     fn recursor(&mut self, id: u32, ls: u32, params: &[Local]) -> Result<Local> {
@@ -709,6 +739,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let proof = self.t.call("with_small", &[p, dest.ways, line.scope.ts, rest.code, env, r, h])?;
                 self.done(rest.code, proof, x, dest)
             }
+            (view @ View::Run(_, Run::Call { .. }), To::Label(_)) if self.kept(ty)?.is_some() => self.made_again(view, ty, line, dest),
+            (View::Held(held), To::Each(labels)) => { let labels = labels.clone(); self.which(&held, ty, line, dest, &labels) }
             (View::Run(_, Run::Call { f, by, args }), To::Label(_) | To::Each(_)) => self.call(f, by, args, line, dest),
             (View::Make { head, params, fields }, To::Each(labels)) => {
                 let N::Global(id, ls) = self.t.el.a.get(head) else { unreachable!() };
@@ -756,11 +788,17 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     /// Hand over values that are in scope.
     fn jump(&mut self, k: usize, at: &[(usize, Ty)], x: Local, line: &Line, dest: &Dest) -> Result<Read> {
+        let (r, left) = (self.out(dest, x)?, self.t.left(dest.ways)?);
+        let is = self.t.refl(left, r)?;
+        self.jump_as(k, at, x, is, line, dest)
+    }
+
+    /// The same, where `is` proves that this is how `x` leaves.
+    fn jump_as(&mut self, k: usize, at: &[(usize, Ty)], x: Local, is: Local, line: &Line, dest: &Dest) -> Result<Read> {
         let us: Vec<_> = at.iter().map(|p| p.1).collect();
         let (ts, env, us_) = (line.scope.ts, self.t.at(line.scope.env)?, self.t.tys(&us)?);
         let (label, places, p) = (self.t.label(&dest.outs, k)?, self.t.places(ts, at)?, self.program()?);
-        let (r, left) = (self.out(dest, x)?, self.t.left(dest.ways)?);
-        let is = self.t.refl(left, r)?;
+        let r = self.out(dest, x)?;
         let vs = at.iter().map(|p| self.held(self.placed[p.0])).collect::<Result<Vec<_>>>()?;
         let (given, has) = (self.t.tuple(&us, &vs)?, self.t.has_all(ts, env, at, &vs)?);
         let code = self.t.call("Code::jump", &[dest.ways, ts, us_, label, places])?;

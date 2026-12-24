@@ -9,6 +9,7 @@ import native::examples::division;
 import native::examples::sort;
 import native::examples::shapes;
 import native::examples::once;
+import native::examples::choices;
 import native::examples::calls;
 import native::examples::calls::{ twice };
 import native::examples::recursion;
@@ -67,6 +68,17 @@ namespace Native {
     theorem trade_first_compiles: (compile_native(Target::usual, [part(trade_first_native()), part(put_first_native())])).ok = true { Refl() }
 
     theorem fill_often_compiles: (compile_native(Target::usual, [part(fill_often_native()), part(fill_native())])).ok = true { Refl() }
+
+    // Choices that are kept. The first is found before its buffer is changed.
+    theorem found_before_compiles: (compile_native(Target::usual, [part(found_before_native()), part(find_native)])).ok = true { Refl() }
+
+    theorem find_twice_compiles: (compile_native(Target::usual, [part(find_twice_native), part(find_native)])).ok = true { Refl() }
+
+    theorem last_zero_compiles: (compile_native(Target::usual, [part(last_zero_native())])).ok = true { Refl() }
+
+    theorem turn_shape_compiles: (compile_native(Target::usual, [part(turn_shape_native)])).ok = true { Refl() }
+
+    theorem look_up_compiles: (compile_native(Target::usual, [part(look_up_native())])).ok = true { Refl() }
 
     // Narrow words, and several divisions. `divided_often` compiles as well, but takes
     // more steps than the kernel allows for one theorem.

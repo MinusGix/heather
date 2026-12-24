@@ -24,7 +24,7 @@ const PLACES: &[(&str, &[&str])] = &[
 ];
 
 /// What the reader uses of the standard library.
-const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim", "Or", "Option", "Some"];
+const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "BitVec::ofNat", "BitVec::eq_bit", "false_elim", "impossible_tf", "impossible_ft", "Or", "Option", "Some"];
 
 /// The full name of one of them. The compiler's own library has its names in
 /// `Native`, where they aren't in the way of a file that imports it.
@@ -467,7 +467,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         self.call("Val", &[t])
     }
 
-    fn list_of(&mut self, elem: Local, xs: &[Local]) -> Result<Local> {
+    pub fn list_of(&mut self, elem: Local, xs: &[Local]) -> Result<Local> {
         let family = self.known("List")?;
         let family = &self.el.module.families[&family];
         let (nil, cons) = (family.named_constructor("Nil").unwrap(), family.named_constructor("Cons").unwrap());
