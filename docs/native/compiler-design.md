@@ -627,7 +627,7 @@ rule theorem contains_sorted_is(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <
     contains(xs, n, c, fits) = contains_sorted(xs, n, c, fits)
 ```
 
-Whoever writes `contains(xs, n, c, fits)` where a proof of `Sorted(xs)` is known gets the binary search. Without one, the list is gone through. The function in the source stays the same, and so does what it returns. It is the same for a matrix that is known to be diagonal ([[matrices-with-a-known-shape]](../../issues/matrices-with-a-known-shape.md)).
+Whoever writes `contains(xs, n, c, fits)` where a proof of `Sorted(xs)` is known gets the binary search. Without one, the list is gone through. The function in the source stays the same, and so does what it returns. It is the same for [a matrix that is known to be diagonal](../../issues/matrices-with-a-known-shape.md).
 
 **Most of it is there.** The reader has equations `e == e2`: "read `e2` in place of `e`", a theorem with `register native` ([section 7](#7-reading-a-function)). It tries them before it opens the function `e`, which is the only moment when one can still see that a loop is a search. What is missing is a condition that is a proposition. Today the reader refuses
 a function if such a rule could fit and nobody says what `s` is, with a proof in scope as well as without.
