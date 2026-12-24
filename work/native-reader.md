@@ -11,6 +11,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 - `sort` and `planned` compile. `sum` takes 0.68 ticks for a byte and took 1.43. gcc takes 0.60 to 0.64.
 - In the [race](../bench/results/README.md), all 24 programs compile, and it was 14 of 23. In the middle they take 1.3 times as long as with `gcc -O2`, and it was 4 times. That is with the optimizer.
 - A test like `i + 2 < len(xs)` or `2 * i + 1 < len(xs)` is read for any sum on either side, with constant factors, and nothing in it can wrap. The code for it has no branch, so the optimizer can make a jump of each part, and move what doesn't change out of a loop: [sums.hthr](../lib/native/sums.hthr), with one theorem. [Heapsort](../bench/programs/heapsort/heapsort.hthr) uses it.
+- A place can be a sum or a product, as in `xs[i + 1]` and `xs[i * width + j]`. It costs no test: a place is less than 2^64 because the buffer is.
 - A function can have 500 operations in a row, 500 `let`s, or 100 `if`s.
 - `foldr(xs, op, s)` is read as a loop if `op` may be grouped and ordered as one likes: [totals.hthr](../lib/native/totals.hthr). The laws are an instance, and a refusal says which one is missing.
 - An `Option` or another choice can be a parameter, a field, what a loop changes, or matched on twice.
@@ -30,7 +31,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 None is open.
 
 ## Resume
-[[native-reader-sums-as-places]]: `xs[i + 1]` has no code yet. Then [[native-plain-loops-in-lanes]], first `resize` on lanes, together with the instructions. The [second answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) has a table of what works.
+[[native-plain-loops-in-lanes]], first `resize` on lanes, together with the instructions. The [second answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) has a table of what works.
 
 ## Handoff
 - [read.rs](../crates/elab-v2-arena/src/tactics/read.rs) makes code and proof together. `read/view.rs` says what an expression is (`View`, and `Run` for what has to run), `choice.rs` holds choices as a number and fields, `terms.rs` keeps scopes as balanced trees, `native.rs` does whole functions, calls and recursion, and `blame.rs` next to it finds the place in the source.

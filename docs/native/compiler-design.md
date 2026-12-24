@@ -554,6 +554,20 @@ the sum of the lower halves fits in a word, and so does that of the upper ones. 
 *We decided against* dividing, `i <= (len(xs) - 2) / 2`, since that works only for one product, and against always using halves, since a test like the one above would take 20 instructions and not 8.
 A product of two words, `i * width + j < n`, is refused with that reason. It would need the upper half of a multiplication ([issue](../../issues/native-reader-product-of-two-words.md)).
 
+**A place with a sum in it.** In `t := t + xs[i + 1]`, no word holds `i + 1` either, but here the code may add. The source has a proof `h` that `i + 1` is a place in `xs`, and a buffer
+that is held is shorter than 2^64. So the reader goes on in these steps, and each one is a theorem in [forms.hthr](../../lib/native/forms.hthr):
+
+```text
+xs[i + 1]
+  xs[toNat(ofNat(i + 1))]             i + 1 fits in 64 bits: by `h`, and since `xs` is held (`at_sum`)
+  a load at the word ofNat(i + 1)     now a word holds the place
+  ofNat(i) + ofNat(1)                 the word for a sum is the sum of the words, also if it wraps (`word_for_sum`)
+```
+
+The same goes for writing, for `take` and `drop`, for lanes, and for products. There it doesn't matter whether a factor is a constant, so `xs[i * width + j]` is read. The place costs no test.
+`BitVec::ofNat(i + 1)` alone needs only the last step, and no proof. *We decided against* looking for a proof that each sum fits, wherever one is found: only at a place is there one for certain.
+Where a sum has to fit and nothing says so, as in `for i in m.toNat() + 1`, it is refused with that reason.
+
 **What it refuses.** The message is at the expression in the source, also if that is in a loop or in another function of the file. There is a [test](../../crates/k1-cli/tests/native_read.rs) for each of these:
 
 | Expression | Reason |

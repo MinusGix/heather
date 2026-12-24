@@ -54,6 +54,9 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * (5000000000 * i.toNat()) < len(xs) }", "5000000000 * i.toNat()", "(5000000000 * i.toNat())", "this factor doesn't fit in 64 bits"),
     ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < len(xs) }", "n", "i.toNat() + n < len(xs)", "no word holds this number"),
     ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "n", "for i in n", "no word holds this number"),
+    ("fn f(n: u64, x: u8) → u8 {\n    let mut t = 0;\n    for i in n.toNat() + 1 { t := t + x; }\n    t\n}", "n.toNat() + 1", "n.toNat() + 1", "a sum of numbers that are only known when the program runs can be larger than every word"),
+    // The place is fine as it is, and a part of it isn't.
+    ("fn f(xs: List<u8>, n: Nat, h: n + 1 < len(xs)) → u8 { xs[n + 1] }", "n", "xs[n + 1]", "no word holds this number"),
     ("inductive Tree {\n    leaf,\n    node(left: Tree, item: u8, right: Tree)\n}\n\nfn f(x: Tree) → u8 {\n    match x {\n        leaf => 0,\n        node(_, item, _) => item\n    }\n}", "x", "x {", "values of its type have others of the same type in them"),
     ("fn f(x: u8, h: x == 0 ∨ x == 1) → u8 {\n    match h {\n        Inl(_) => 5,\n        Inr(_) => 6\n    }\n}", "h", "h {", "a disjunction is a proof"),
     ("fn f(x: Option<Nat>, y: u8) → u8 {\n    match x {\n        None => y,\n        Some(n) => if n == 0 { 0 } else { y }\n    }\n}", "v4", "if n == 0", "no word holds this number"),

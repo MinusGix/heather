@@ -50,8 +50,8 @@ pub(super) struct Same { rule: Rc<Rule>, reasons: Rc<Vec<Reason>> }
 type Filled = (Vec<Local>, Vec<Reason>, HashMap<usize, (usize, Ty)>);
 
 /// `a + b`, or `k * a` or `a * k` with a constant, in the order in which they are
-/// written. The number is the one of the function `*`.
-enum Parts { Plus([Local; 2]), Times(u32, Local, Local), Timed(u32, Local, Local) }
+/// written. The number is the one of the function `*`. `Product` has no constant.
+enum Parts { Plus([Local; 2]), Times(u32, Local, Local), Timed(u32, Local, Local), Product }
 
 /// A number, the word that holds it, and why.
 pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at: usize, pub why: Reason }
@@ -411,10 +411,13 @@ impl Reader<'_, '_, '_> {
                         }
                         return Ok(true)
                     }
-                    let y = if matches!(self.t.el.a.head_of(x), N::Global(..)) {
-                        let y = self.t.el.a.open_once(self.t.el.module, x)?;
-                        self.t.copy(y)?
-                    } else { x };
+                    let y = match self.t.el.a.head_of(x) {
+                        N::Global(..) => self.t.el.a.open_once(self.t.el.module, x)?,
+                        // A value that was put in the place of its variable.
+                        N::Lam(..) => self.t.el.a.beta(x)?,
+                        _ => x,
+                    };
+                    let y = self.t.copy(y)?;
                     let y = if y == x { self.t.whnf(x)? } else { y };
                     if y == x { break }
                     x = y;
@@ -716,10 +719,12 @@ impl Reader<'_, '_, '_> {
 
     /// Find or make a word that holds the number `m`.
     pub(super) fn number(&mut self, m: &Src, want: Option<Width>, line: &mut Line) -> Result<Number> {
-        // Reading further would open the product, down to the bits of a word.
+        // Reading further would open the sum or the product, down to the bits of a word.
         let x = self.t.term(m)?;
-        if self.product_in(x) == Some(x) && !self.is_known(x)? {
-            return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them")
+        match self.parts_of_sum(x)? {
+            Some(Parts::Product) => return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them"),
+            Some(_) => return self.refuse(x, "a sum of numbers that are only known when the program runs can be larger than every word. Add words, and use `toNat` for what is said about them"),
+            None => {}
         }
         let view = self.view(Exp { head: m.clone(), args: vec![] }, line)?;
         let have = match view {
@@ -774,8 +779,8 @@ impl Reader<'_, '_, '_> {
         Ok(Number { m: have.m, x, width: w, at: held.at[0].0, why: Reason::By(f, args.into()) })
     }
 
-    /// How a number is written, if it is a sum, or a product with a constant. It isn't
-    /// a constant itself, and no word holds it as it is.
+    /// How a number is written, if it is a sum or a product. It isn't a constant itself,
+    /// and no word holds it as it is.
     fn parts_of_sum(&mut self, m: Local) -> Result<Option<Parts>> {
         let (plus, times) = self.t.el.state().omega.as_ref().map(|laws| (laws.add, laws.mul)).unzip();
         let (to_nat, rules) = (self.to_nat, &self.rules);
@@ -787,7 +792,7 @@ impl Reader<'_, '_, '_> {
             (N::Succ(m), _) => Parts::Plus([self.t.put(N::Lit(1))?, m]),
             (N::Global(id, _), args) if Some(id) == times && args.len() == 2 => {
                 let [a, b] = args[..] else { unreachable!() };
-                if self.is_known(a)? { Parts::Times(id, a, b) } else if self.is_known(b)? { Parts::Timed(id, a, b) } else { return Ok(None) }
+                if self.is_known(a)? { Parts::Times(id, a, b) } else if self.is_known(b)? { Parts::Timed(id, a, b) } else { Parts::Product }
             }
             _ => return Ok(None),
         };
@@ -820,7 +825,8 @@ impl Reader<'_, '_, '_> {
                     (Reason::By(self.t.global("Sum::timed")?, vec![a, why].into()), self.t.apply(times, &[m, j])?)
                 })
             }
-            None => {}
+            // [Self::number] refuses this product, and says why.
+            Some(Parts::Product) | None => {}
         }
         if let Some(n) = self.literal(m)? {
             *known = match n.checked_mul(k).and_then(|n| known.checked_add(n)) { Some(k) => k, None => return self.refuse(m, "with the other constants here, this number doesn't fit in 64 bits") };

@@ -453,8 +453,9 @@ impl Reader<'_, '_, '_> {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
             if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
-            // A sum has a rule of its own, after those for numbers in words.
+            // For a sum there can be another rule, after those for numbers in words.
             let sums = rules.iter().any(|r| r.sums());
+            let mut in_words = None;
             let numbers = rules.iter().any(|r| matches!(r.does, forms::Does::Holds { .. }));
             let known = numbers && {
                 let mut m = self.t.term(&e.head)?;
@@ -462,6 +463,7 @@ impl Reader<'_, '_, '_> {
                 self.is_known(m)?
             };
             let missing = self.missing.len();
+            let mut chosen = None;
             for rule in rules {
                 if known { break }
                 let asks = self.classes(&rule);
@@ -473,15 +475,22 @@ impl Reader<'_, '_, '_> {
                 if let Some(found) = found {
                     let passed = self.missing.split_off(missing);
                     self.passed.extend(passed);
-                    if sums && !rule.sums() && !self.has_words(&rule, &found)? { continue }
-                    ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
-                    return Ok(Some(match rule.does {
-                        forms::Does::Op { .. } => View::Op(rule, found),
-                        forms::Does::Holds { .. } => View::Word(rule, found),
-                        forms::Does::Same { both: true, .. } => View::Held(self.first_of_both(rule, found, key, line)?),
-                        forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
-                    }))
+                    if !rule.sums() && !self.has_words(&rule, &found)? {
+                        if !sums && in_words.is_none() { in_words = Some((rule, found)); }
+                        continue
+                    }
+                    chosen = Some((rule, found));
+                    break
                 }
+            }
+            if let Some((rule, found)) = chosen.or(in_words) {
+                ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
+                return Ok(Some(match rule.does {
+                    forms::Does::Op { .. } => View::Op(rule, found),
+                    forms::Does::Holds { .. } => View::Word(rule, found),
+                    forms::Does::Same { both: true, .. } => View::Held(self.first_of_both(rule, found, key, line)?),
+                    forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
+                }))
             }
         }
         for (name, at) in [("Lanes::each", 3), ("Lanes::both", 4), ("Lanes::together", 2)] {

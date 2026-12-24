@@ -1,6 +1,6 @@
 ---
 title: Read a sum as a place, such as xs[i + 1]
-status: open
+status: closed
 labels: [native]
 area: heather-in-heather
 milestone: [nc-optimizer]
@@ -33,3 +33,7 @@ Until then, count with a word and write `xs[i + 1]` with `i: u64`, where `+` is 
 ## Done when
 
 `later` above and `BitVec::ofNat(i + 1)` have code, in the examples, and a sum that may not fit is refused with that as the reason.
+
+## Log
+
+- 2026-12-24: `later` above is in [sums.hthr](../lib/native/examples/sums.hthr) with six more like it. The words for the parts are added (`Form::word_for_sum`), and a place in a buffer always fits, since the buffer is shorter than 2 ^ 64 (`Form::at_sum`). The same goes for writing, `take`, `drop`, lanes, and a product of any two words. `for i in m.toNat() + 1` is refused, and says that the sum can be larger than every word.
