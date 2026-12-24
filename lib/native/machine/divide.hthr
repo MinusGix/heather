@@ -130,8 +130,7 @@ namespace Native {
         have c: bv_limit(n + n) = mul(bv_limit(n), bv_limit(n)) := pow_add(2, n, n);
         let g := copies_times(s, _, _, f);
         let h := append_toNat(high, x);
-        let i := BitVec::sresize_cases(x, n + n, by omega);
-        BitVec::toNat_inj(_, _, by omega)
+        by omega
     }
 
     // ## The words of a division, for any size
@@ -361,8 +360,6 @@ namespace Native {
             Inl(h) => Inl(λ e => ne_of_same(_, _, h, by omega)),
             Inr(h) => Inr(λ e => ne_of_same(_, _, h, by omega))
         };
-        let a := BitVec::magnitude_cases(x);
-        let b := BitVec::magnitude_cases(y);
         let c := same_or_mixed(BitVec::sign_bit(x), BitVec::sign_bit(y));
         by omega
     }
@@ -394,11 +391,9 @@ namespace Native {
     }
 
     theorem size_zero({ n: Nat }, y: BitVec(n)): BitVec::eq_bit(BitVec::magnitude(y), BitVec::zero()) = BitVec::eq_bit(y, BitVec::zero()) {
-        have some: 0 < bv_limit(n) := pow_two_pos(n);
-        have small: BitVec::toNat(y) < bv_limit(n) := BitVec::toNat_lt_pow(y);
-        have h: Or<BitVec::toNat(BitVec::magnitude(y)) = BitVec::toNat(y), And<0 < BitVec::toNat(BitVec::magnitude(y)), 0 < BitVec::toNat(y)>> := match BitVec::magnitude_cases(y) {
-            Inl(⟨_, e, _⟩) => Inl(e),
-            Inr(⟨_, e, b⟩) => Inr(⟨by omega, by omega⟩)
+        have h: Or<BitVec::toNat(BitVec::magnitude(y)) = BitVec::toNat(y), And<0 < BitVec::toNat(BitVec::magnitude(y)), 0 < BitVec::toNat(y)>> := match lt_or_ge(0, BitVec::toNat(y)) {
+            Inl(h) => Inr(⟨by omega, h⟩),
+            Inr(h) => Inl(by omega)
         };
         have r: same(BitVec::toNat(BitVec::magnitude(y)), BitVec::toNat(BitVec::zero(n := n))) = same(BitVec::toNat(y), BitVec::toNat(BitVec::zero(n := n))) := {
             rw(BitVec::toNat_zero(n));

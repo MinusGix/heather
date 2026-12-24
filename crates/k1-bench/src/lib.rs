@@ -75,6 +75,9 @@ pub const CASES: &[Case] = &[
         join(n, ", ", |i| format!("h{i}: a({i}) == a({n})")), join(n, ", ", |i| format!("h{i}")))),
     Case { issue: Some(("small-kernel-repeats-shared-terms", &[2])), ..case("omega", 4, |n| format!("theorem t(x0: Nat, {}): x0 <= x{n} {{ by omega }}",
         join(n, ", ", |i| format!("x{0}: Nat, h{i}: x{i} <= x{0}", i + 1)))) },
+    // Only the first of them matters.
+    Case { import: "std/core.hthr", ..case("omega, cases", 4, |n| format!("theorem t({}: Nat, {}): x0 != 1 {{ by omega }}",
+        join(n, ", ", |i| format!("x{i}")), join(n, ", ", |i| format!("h{i}: x{i} == 0 ∨ x{i} == 2")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
     Case { import: "std/order.hthr", ..case("calc", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ calc {{ {} }} }}",

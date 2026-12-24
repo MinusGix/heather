@@ -347,6 +347,13 @@ fn omega_and_holes_use_source_names() {
     };
     let text = run("import std::num;\ntheorem t(low, high: Nat, h: low <= high): high <= low = by omega;");
     assert!(text.starts_with("main.hthr:2:58: error: omega: counterexample to high <= low ["), "{text}");
+    // The numbers have to agree with every hypothesis, also with one of two cases.
+    let choices = |n: usize| ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"][..n].to_vec();
+    let sum = |n: usize, claim: &str| run(&format!("import std::core;\ntheorem t({}: Nat, {}): {} {claim} = by omega;", choices(n).join(", "),
+        choices(n).iter().map(|x| format!("h{x}: {x} == 0 ∨ {x} == 2")).collect::<Vec<_>>().join(", "), choices(n).join(" + ")));
+    assert!(sum(3, "!= 4").contains("omega: counterexample to a + b + c != 4 [a = 2, b = 2, c = 0]"), "{}", sum(3, "!= 4"));
+    // This is true, but takes too many cases.
+    assert!(sum(11, "!= 21").contains("error: omega: gave up after 512 cases"), "{}", sum(11, "!= 21"));
     let text = run("import std::num;\ntheorem t(low, high: Nat, h: low < high): low < high + 1 = ?goal;");
     assert!(text.ends_with("goal: low < high + 1\ncontext:\n  low: Nat\n  high: Nat\n  h: low < high\n"), "{text}");
     let text = run("import std::num;\ntheorem t: 2 * 3 == 6 = Refl();");

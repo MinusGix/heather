@@ -257,7 +257,8 @@ an error that names the class.
 
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is
-proved first, and the theorem is left out if it doesn't hold. [facts.hthr](../lib/std/data/bitvec/facts.hthr) has those for words.
+proved first, and the theorem is left out if it doesn't hold. [facts.hthr](../lib/std/data/bitvec/facts.hthr)
+has those for words, and [sresize.hthr](../lib/std/data/bitvec/sresize.hthr) those for their signs.
 
 [num.hthr](../lib/std/num.hthr) has more small proofs. See the
 [CLI guide](../crates/k1-cli/README.md) for the commands and

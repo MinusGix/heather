@@ -17,7 +17,7 @@ cache, and vary by about 10%. What was sped up before is in
 | 1 | Don't check imports again, and load definitions only when they are opened | x86 −17% CPU time, std −12%, native −12% | a small change in the fast kernel, one in the loader |
 | 2 | Replace a few dozen proofs by general lemmas | native −35% kernel steps, −25% CPU time; x86 −14% elaborator steps, −14% CPU time | **built** |
 | 3 | `ground`: try without unfolding first, and don't multiply independent cases | not built. `ground` is 26% of x86 | a change to the tactic |
-| 4 | Let `omega` know signs, sizes and extension of words | not built. It shortens the lemmas of 2 and avoids proofs per bit | lemmas in `std` |
+| 4 | Let `omega` know signs, sizes and extension of words | no time. Shorter lemmas, and no proofs per bit | **built** |
 | 5 | Compute the cache key from the sources | no time. Rules out a kind of mistake | **built** |
 
 Proposals 1 and 2 were not measured together. I expect most of both gains to
@@ -247,20 +247,31 @@ search are no replacement: on the check-speed branch other limits were just luck
 
 ## 4. Words as numbers
 
-`bv_decide` is right for masks and bit tricks. But signs, sizes and extension are
-claims about numbers, and there its proofs grow with the width. `omega` knows
-`+ - * / %`, shifts, `&`, `|` and `resize` on words
-(`std/data/bitvec/facts.hthr`). It lacks `neg`, `sign_bit`, `sresize`,
-`magnitude` and a word chosen by `select`.
+**Built.** `bv_decide` is right for masks and bit tricks. But signs, sizes and extension are
+claims about numbers, and there its proofs grow with the width. `omega` now knows
+`neg`, `sign_bit`, `sresize`, `magnitude` and a word chosen by `Bool::select`, for every width
+(`std/data/bitvec/sresize.hthr`, and through `std::word`). It also proves that two bits
+are equal, as the numbers 0 and 1.
 
-Most of the lemmas in `sresize.hthr` are "list these facts, then `by omega`". So
-adding the facts should shorten them much, and most such claims would need no
-lemma at all.
+| | Before | After |
+|---|---|---|
+| `magnitude_sresize`, `sresize_signed`, `sign_bit_sresize` | lists of three to six facts, then `by omega` | `by omega` |
+| All of `sresize.hthr`, elaborator and kernel steps (with one new lemma) | 375k, 184k | 490k, 285k |
+| All of `divide.hthr` | 449k, 553k | 486k, 601k |
+| `quotient_bound`, the largest that uses them in the division lemmas | 141k, 69k | 159k, 102k |
+| All of std, x86 and native | | the same, within 0.1M steps |
 
-**Costs.** Each fact with an "or" gives `omega` cases to split, and seven of
-them at once led it to a wrong "counterexample" in one proof. That should be
-understood first. I'd also rather not make `bv_decide` prove all bits in one step: it is
-much more work, and only shifts and carries would gain.
+So the gain is less to write and to know, not less work. It is small for the division lemmas, 5 lines fewer, since
+proposal 2 had already shortened them. `sresize.hthr` lost 22. Finding the facts costs `omega` a little more than being
+given them. New claims about signs need no lemma: `neg(neg(x)) = x` is `by omega`.
+
+**The wrong "counterexample"** came from giving up. Each fact with an "or" makes two cases, and `omega` took them
+all apart in turn, so seven make 128. At its limit of 64 it showed the numbers of an attempt that had left some of the "or"s
+out. Now it tests the numbers on every "or". If they break one, its cases come next. If
+they break none, the counterexample is real. An "or" that has nothing to do with the goal costs nothing any more:
+with twelve of them, a goal that needs one took 96,600 kernel steps, and takes 2,500. At the limit, now 512 attempts,
+`omega` says that it gave up. A claim that does need every combination takes about three times as long as before,
+and none in the library does. `issues/omega-false-counterexample.md` has what is left.
 
 ## 5. The cache key
 
@@ -313,5 +324,5 @@ have no good proposal for it.
     as little, see proposal 1. It waits for the kernel.
 81. **General lemmas.** Done, see proposal 2.
 82. **`ground`.** Its search may change. It is measured on what is left after 81.
-83. **Words.** The new facts go into `omega`, and the lemmas into `std/data/bitvec` right away.
+83. **Words.** Done, see proposal 4.
 84. **Cache key.** Done: any change to the checker's sources empties the cache.
