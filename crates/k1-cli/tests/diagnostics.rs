@@ -348,6 +348,13 @@ fn omega_and_holes_use_source_names() {
     };
     let text = run("import std::num;\ntheorem t(low, high: Nat, h: low <= high): high <= low = by omega;");
     assert!(text.starts_with("main.hthr:2:58: error: omega: counterexample to high <= low ["), "{text}");
+    // The numbers have to agree with every hypothesis, also with one of two cases.
+    let choices = |n: usize| ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"][..n].to_vec();
+    let sum = |n: usize, claim: &str| run(&format!("import std::core;\ntheorem t({}: Nat, {}): {} {claim} = by omega;", choices(n).join(", "),
+        choices(n).iter().map(|x| format!("h{x}: {x} == 0 ∨ {x} == 2")).collect::<Vec<_>>().join(", "), choices(n).join(" + ")));
+    assert!(sum(3, "!= 4").contains("omega: counterexample to a + b + c != 4 [a = 2, b = 2, c = 0]"), "{}", sum(3, "!= 4"));
+    // This is true, but takes too many cases.
+    assert!(sum(11, "!= 21").contains("error: omega: gave up after 512 cases"), "{}", sum(11, "!= 21"));
     let text = run("import std::num;\ntheorem t(low, high: Nat, h: low < high): low < high + 1 = ?goal;");
     assert!(text.ends_with("goal: low < high + 1\ncontext:\n  low: Nat\n  high: Nat\n  h: low < high\n"), "{text}");
     let text = run("import std::num;\ntheorem t: 2 * 3 == 6 = Refl();");
@@ -419,6 +426,8 @@ fn a_measure_says_why_it_was_refused() {
     }
     let text = run("import std::core;\naxiom P: Sort;\nfn f(i: Nat) → Nat decreases i { if P { f(i - 1) } else { 0 } }");
     assert!(text.contains("this proposition has no `Decide` instance, so it can't be tested: P"), "{text}");
+    let text = run(&format!("import std::core;\nfn f(i: Nat) → Nat decreases i {{ if {}i = 0 {{ f(i - 1) }} else {{ 0 }} }}", "i = 0 ∧ ".repeat(24)));
+    assert!(text.contains("no `Decide` instance was found for this proposition, since the search stops after 24 instances that need one another: i == 0"), "{text}");
     dir.write("bare.hthr", "fn f(i: Nat) → Nat decreases i { if 0 < i { f(i - 1) } else { 0 } }");
     let text = dir.check(&["bare.hthr", "--cache", "cache"]);
     assert!(!text.0 && text.1.contains("Add `import std::core;`"), "{}", text.1);

@@ -1006,7 +1006,7 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     fn hex(s: &str) -> bool {
         s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
     }
-    let dir = cache.join("segments");
+    let dir = folder(cache).join("segments");
     for path in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         if !fs::symlink_metadata(path)?.is_dir() { return Err(invalid("expected cache directory")) }
     }
@@ -1050,10 +1050,10 @@ fn offline_registry_gc() {
     let segment = live.with_extension("").with_extension("k1s");
     let stale = segment.with_extension(format!("{}.k1r", "0".repeat(64)));
     let standalone = segment.with_extension("k1r");
-    let orphan = root.join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
+    let orphan = folder(&root).join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
     for p in [&stale, &standalone, &orphan] { fs::write(p, []).unwrap() }
     #[cfg(unix)] {
-        let link = root.join("segments/link");
+        let link = folder(&root).join("segments/link");
         std::os::unix::fs::symlink(&live, &link).unwrap();
         assert!(prune_registry_sidecars(&root).is_err());
         assert!(stale.exists());

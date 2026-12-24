@@ -55,9 +55,17 @@ the value of usually means that its name isn't listed.
    proves each case. What one branch showed is kept with the assumptions that it used
    (`lemmas.rs`), so the others don't have to find it again.
 
-It first tries with the goal and the listed facts only, then with the whole context.
+Before all that, it looks at the claims as they are written (`unopened`). If the goal is among them, or
+`omega` can prove it from those about numbers with every call as an unknown, nothing has to be opened. So
+`f(x) < 5` and `5 <= f(x)` contradict each other without a look at `f`.
+
+It then tries with the goal and the listed facts only, then with the whole context.
 Many contexts hold a lot that has nothing to do with the goal. For a goal without
 variables, such as `0 < 8`, it doesn't even look at the context at first.
+
+**What isn't known yet.** A listed fact can have holes of its own, as in `ground(both(_, h))`. They stand for
+anything. A hole from around the call is different: something else will fill it, so a fact about one is an error, and
+the call is tried again later.
 
 **Where an equation can't be used.** In `f(p.fst, p.snd)` the second part can be a claim
 about the first one. Replacing `p.fst` alone would give a term without a type. So a part

@@ -82,4 +82,12 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
 
 ## Log
 
+- 2026-12-24: The same with `if` in a proof. The branch knows the test, and the goal doesn't:
+
+      import std::core;
+      theorem t(m, n: Nat, h: m <= n): (if m <= n { 1 } else { 2 }) = 1 { if k: m <= n { Refl() } else { by omega } }
+
+  In the first branch the goal is still `(if m <= n { 1 } else { 2 }) == 1`. `rw(Condition::taken(k));` takes the step, if the `if` is written
+  in the goal. If it is inside a function such as `xs.insert(x)`, one needs a theorem for each branch first
+  (`insert_le` and `insert_gt` in `lib/std/finite/sorted.hthr`).
 - 2026-12-24: `match h: c as M { … }` was accepted, and `h` was dropped. It is an error now ([[unread-syntax-to-restore]]). Without `as M`, the message is still that `h` is unknown.

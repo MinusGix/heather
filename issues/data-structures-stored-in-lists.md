@@ -69,3 +69,7 @@ lists.
 
 Other laws are [[search-trees-and-maps-laws]] and
 [[heaps-sequences-and-range-trees-laws]].
+
+## Log
+
+- 2026-12-24: Item 2 has an answer in another place: [lib/std/memory](../lib/std/memory/README.md) has a hash table for any keys and values, stored in slots with marks, and `insert`, `remove` and `get` are proved to do what a finite map does. It isn't Robin Hood or a Swiss table, so those two still have no storage here. What stood in the way: [[two-buffers]], [[equation-of-a-function-with-proof-arguments]], [[compare-at-a-known-type]], [[rules-for-an-if-that-uses-its-test]], [[rw-leaves-a-place-whose-universe-is-open]].

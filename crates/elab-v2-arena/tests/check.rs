@@ -150,6 +150,32 @@ fn newest_local_and_global_backtracking() {
     .unwrap();
 }
 
+/// The parts of `P -> Q` are smaller than it, so an instance can need theirs.
+#[test]
+fn instances_for_function_types() {
+    let base = "inductive D(A: Sort) { Mk(x: A) }
+        inductive Box(A: Sort) { Wrap(x: A) }
+        fn get(implicit A: Sort, inst d: D(A)) -> A { match d { Mk(x) => x } }
+        inst fn number() -> D(Nat) { Mk(9) }
+        inst fn boxed(implicit A: Sort, inst d: D(A)) -> D(Box(A)) { Mk(Wrap(get())) }
+        inst fn constant(implicit A: Sort, implicit B: Sort, inst d: D(B)) -> D(A -> B) { Mk(|_: A| get()) }";
+    run(&format!("{base}
+        fn one(P: Sort) -> P -> Nat {{ get() }}
+        theorem says(P: Sort, p: P): one(P)(p) == 9 = Refl();
+        fn two(P: Sort) -> Nat -> P -> Nat {{ get() }}
+        fn inside(P: Sort) -> Box(P -> Box(Nat)) {{ get() }}
+        theorem finds(P: Sort): inside(P) == Wrap(|_: P| Wrap(9)) = Refl();")).unwrap();
+    let refused = |source: &str| run(&format!("{base} {source}")).unwrap_err();
+    assert_eq!(refused("fn bad(P: Sort) -> Nat -> P { get() }"), "there is no instance of `D<Nat -> P>`");
+    // This one needs a larger type each time, and the search ends all the same.
+    assert_eq!(refused("inst axiom growing(implicit A: Sort, inst d: D(Nat -> A)): D(A); fn bad(P: Sort) -> P { get() }"), "there is no instance of `D<P>`");
+    // It gives up at some depth, and says that this is why.
+    let deep = |arrows: usize| format!("fn deep() -> {}Nat {{ get() }}", "Box(Nat) -> ".repeat(arrows));
+    run(&format!("{base} {}", deep(23))).unwrap();
+    let said = refused(&deep(24));
+    assert!(said.starts_with("no instance of `D<Box<Nat> -> ") && said.ends_with("` was found: the search stops after 24 instances that need one another"), "{said}");
+}
+
 #[test]
 fn negative_surface() {
     for src in [

@@ -45,7 +45,9 @@ A yes takes the recommendation. The link has the reasons.
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
 | **243** | Do you still use the build machine `furnace`? | If not, its issue is closed | |
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
+| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
+| **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
 | **170** | How does a loop that copies bytes become `rep movsb`? It is 7 to 55 times as fast. The compiler can recognise the loop, or the library has a function `copy` that becomes this instruction | The function. A loop that looks a little different would lose the speed without a word. Recognising loops can come later, as a rule that reports what it missed | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 | **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
@@ -56,7 +58,7 @@ A yes takes the recommendation. The link has the reasons.
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
-[183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
+[120](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
 [244](../issues/enabling-area-directions.md), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
@@ -88,6 +90,26 @@ Waits: nothing before the compiler's part of the memory work.
 - (b) Every generic function carries along what may be changed.
 
 You said that this needs thought. Nothing will be built that depends on it. [The question in the design](language/ownership-k1-design.md#questions).
+
+### 200. Signs for finite sets?
+
+`lib/std/finite` has finite sets, and `lib/std/graph` uses them everywhere. The lexer has none of the usual signs:
+
+```heather
+theorem step(h: s.has(a) = true): (s | t).has(a) = true            // today
+theorem step(h: a ∈ s): a ∈ s ∪ t                                  // with signs
+
+s <= t        s - t          s.sum(λ x => f(x))        FinSet::of([1, 2])
+s ⊆ t         s ∖ t          ∑ x ∈ s, f(x)             {1, 2}
+```
+
+- (a) All of them: `∈ ∉ ∪ ∩ ∖ ⊆`, `∑ x ∈ s, f(x)`, and `{1, 2}`. *Recommended.* `⊆` also gives `<=` back. Today it means "is a part of", so sets can't be put in order,
+  and there are no sets of sets. With `⊆`, `<=` can compare sets as it compares lists, and `s.subsets()` can be a set.
+- (b) Without `{1, 2}`, which looks like a block.
+- (c) None. Words like `s.has(a)` are enough.
+
+`a ∈ s` would stand for `s.has(a) = true`, so that proofs stay as they are. Read: [the issue](../issues/finite-set-notation.md).
+Waits: the lost proofs about trees, maps and heaps would be written with it from the start.
 
 ### 67. What does a program without an end mean?
 
@@ -129,9 +151,9 @@ Files that show the style of new library code. The others will be written like t
 - [gcd.hthr](../lib/std/number/gcd.hthr) and [chinese.hthr](../lib/std/number/chinese.hthr): number theory, and
   [its README](../lib/std/number/README.md) with an example of each part
 - [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
-- [vec.hthr](https://github.com/MinusGix/heather/blob/claude/memory-model/lib/std/memory/vec.hthr): the list that grows, as programs will use it
+- [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
 - [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
-- [multiset.hthr](https://github.com/MinusGix/heather/blob/claude/finite/lib/std/finite/multiset.hthr): finite things
+- [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 
 ## For later
 

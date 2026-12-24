@@ -169,7 +169,12 @@ namespace Native {
 
     // The stub of a guarded routine goes to the guard, `ask` bytes away, and after a yes to
     // `next`, `on` bytes away.
-    struct Stub { ask: Bits(64), guard: Linear, on: Bits(64), next: Linear }
+    struct Stub {
+        ask: Bits(64),
+        guard: Linear,
+        on: Bits(64),
+        next: Linear
+    }
 
     fn test_lines → List<AsmLine> { lines_of([compare_code(is_yes)]) }
 
