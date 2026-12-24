@@ -297,28 +297,34 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 
 | Remark | What came of it | State |
 |---|---|---|
-| `match Mod::eq_dec(x, 0)` is weird | `if zero: x = 0 { … } else { … }` | done in `rsa`. `units.hthr` and `euler.hthr` have one each |
-| `Mod::of_nat(a)` everywhere | `↑a`, see question 411 below | discuss, [[casting-standard]] |
+| `match Mod::eq_dec(x, 0)` is weird | `if zero: x = 0 { … } else { … }` | done in `lib/std/number` |
+| `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | open, [[casting-standard]] |
 | What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
 | A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
-| What is `Operator::Order`? | The class behind `<` and `<=`, without laws. `solve.hthr` says so now | done |
+| What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There is no hierarchy, see 414 below | discuss, [[one-order-hierarchy]] |
 | `Monotone(f)` should have a name | In [operators.hthr](../../lib/std/num/operators.hthr#L103), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
 | `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
 | An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
 | `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |
-| `op` needs a symbol, and shouldn't be passed everywhere | [A trial](seg-tree-after.hthr): `op` is part of the type, and is written `⋄` | discuss, [[symbol-on-a-parameter]] |
+| `op` needs a symbol, and shouldn't be passed everywhere | [A trial](seg-tree-after.hthr): `op` is part of the type, and is written `⋄` | open, [[symbol-on-a-parameter]] |
 | `SegMonoid` should be a monoid | `Monoid<A>(op)` in [algebra.hthr](../../lib/std/algebra/algebra.hthr), with instances for `+`, `*`, `min` and more | in the trial |
 | `seg_two_le`, `seg_build_split` | They go. With `decreases xs.len()` there is no number to count down, and so no proof about it | in the trial |
 | `rat.hthr` is horribly ugly | Its own instance does the rest by `ring` and `linarith` | open, [[rat-by-its-instance]] |
 | `window_drop_prefix` isn't about windows | It and eight more are facts about `take`, `drop` and `-`. They go to the lists | with the list pass, [[names-into-namespaces]] |
 | `append(take(xs, start), …)` reads inside out | `xs.take(start) ++ ys ++ xs.drop(start + ys.len())` | with the list pass |
 
-To talk about, with a recommendation each:
+Decided (Minus, 2026-12-24):
 
-- **410. The symbol for "some operation".** `∘` is already the composition of functions, and `∙` looks like `·`, the hole in `(· + 1)`. *Recommended:* `⋄`, and any parameter may carry it: `op as ⋄: A → A → A`.
-- **411. `↑a` for a number mod `n`.** `↑` was decided for steps that lose nothing, and `ℕ → Mod(n)` loses something. But in any semiring `↑n` is `K.of_nat(n)`, and `Mod(n)` is one. *Recommended:* yes, so `(↑a: Mod(n)) ^ k = ↑(a ^ k)`.
-- **412. Lemmas about a function.** *Recommended:* they live in a namespace with its name, `window::len` and `totient::pos`. The function itself belongs to the type that it is about, so that `xs.window(1, 3)` works.
-- **413. A type for a window.** *Recommended:* none. A window that is read is a list. One that points into a list is the slice `&mut xs[1..3]` of [the ownership design](../language/ownership-k1-design.md), and `xs.window(1, 3)` is what is in it.
+- **410.** `⋄` is the symbol for an operation that has none of its own, and any parameter may carry a symbol: `op as ⋄: A → A → A` ([[symbol-on-a-parameter]]).
+- **411.** `↑a` works for `Mod(n)`, as for every semiring: `(↑a: Mod(n)) ^ k = ↑(a ^ k)` ([[casting-standard]]).
+- **412.** Lemmas about a function live in a namespace with its name, `window::len` and `totient::pos`. The function itself belongs to the type that it is about, so that `xs.window(1, 3)` works.
+- **413.** No type of its own for a window, for now. It would be nice if a window and the slice `&mut xs[1..3]` were one thing, so this can come back with [the slices](../language/ownership-k1-design.md).
+- What makes a value and what works on it are written differently: `SegTree::of(op, xs)`, and then `l.join(r)`, not `join(l, r)`.
+- A lemma stands in the file of what it is about. The three about primes behind RSA are in `euler.hthr` now.
+
+To talk about:
+
+- **414. One hierarchy of orders.** There are two today, and neither has what a set with `⊆` needs. *Recommended:* `Preorder`, `PartialOrder` and `LinearOrder` by type, with `<=`, and lattices on top of them ([[one-order-hierarchy]]).
 
 ## Order
 

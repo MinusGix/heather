@@ -99,6 +99,12 @@ missing, and where each piece stands.
   `mono: ∀ x, y: L, x <= y → f(x) <= f(y)`. The same for `Injective(f)`.
 - Names in a file that share a prefix belong in a namespace: `t.len()` and
   `t.join(u)`, not `seg_len(t)` and `seg_join(t, u)`. `scripts/prefixes` finds them.
+- Lemmas about a function that isn't a type live in a namespace with its name:
+  `window::len`, `totient::pos`. The function itself belongs to the type that it is
+  about: `xs.window(1, 3)`.
+- A lemma stands in the file of what it is about, not where it was first needed.
+- An operation that is a parameter is written `⋄`: `op as ⋄: A → A → A`
+  ([[symbol-on-a-parameter]], not built yet).
 - A comment is for a reader who doesn't know the file. Say what a theorem means in
   the world, and what it doesn't say, such as that RSA gives the message back, and
   not that nobody else can read it.

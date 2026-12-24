@@ -24,8 +24,8 @@ meaning here". A field of a class and a function can have a symbol already.
 
 A class with a symbol isn't enough. The same numbers have `+`, `max` and `gcd`, so `Monoid<A>(op)` is about the operation and not about the type.
 
-Which symbol: `∘` is composition of functions. `∙` parses, but looks like `·`, the hole in `(· + 1)`. `⋄` is free. Question 410 in
-[the surface plan](../docs/library/surface-plan.md).
+Which symbol: `∘` is composition of functions. `∙` parses, but looks like `·`, the hole in `(· + 1)`. `⋄` is free, and
+Minus agreed on 2026-12-24 (question 410 in [the surface plan](../docs/library/surface-plan.md)).
 
 [The segment tree](../docs/library/seg-tree-after.hthr) shows what it is for. About 26 laws in 13 files of `lib/std` spell out `op(op(x, y), z) = op(x, op(y, z))`.
 

@@ -1,10 +1,12 @@
 // How lib/std/data/tree/seg_tree.hthr could look. This is a trial and has never been
-// checked: a symbol on a parameter, `op as ⋄`, isn't built, and nor are `h.symm` and the
-// methods of lists. `?proof` stands for a proof that is left out here.
+// checked: a symbol on a parameter, `op as ⋄`, isn't built, and nor are the methods of
+// lists. The proofs use facts about lists that would stand with the lists: `len_append`,
+// `sum_append`, `update_append`, `window_append`, `window_none`, `window_all`,
+// `update_one` and `take_append_drop`.
 //
 // A list that gives the sum of any part of it, and can be changed.
 //
-//     let t: SegTree<ℕ>(add) := SegTree::of([5, 2, 7, 1]);
+//     let t := SegTree::of(add, [5, 2, 7, 1]);
 //     t.query(1, 3)                             // 9, which is 2 + 7
 //     t.update(1, λ x => x + 10).query(1, 3)    // 19
 //
@@ -48,18 +50,6 @@ namespace SegTree<A>({ op as ⋄: A → A → A }, inst laws: Monoid<A>(op)) {
 
     fn join(l, r: SegTree<A>(op)) → SegTree<A>(op) { Branch(l.len() + r.len(), l.total() ⋄ r.total(), l, r) }
 
-    // Halves the list until one item is left.
-    fn of(xs: List<A>) → SegTree<A>(op) decreases xs.len() {
-        match xs {
-            [] => Nothing,
-            [x] => Leaf(x),
-            _ => {
-                let middle := xs.len() / 2;
-                join(of(xs.take(middle)), of(xs.drop(middle)))
-            },
-        }
-    }
-
     // The sum of the items from `lo` on that are before `hi`.
     fn query(t: SegTree<A>(op), lo, hi: ℕ) → A {
         match t generalizing (lo, hi) {
@@ -82,12 +72,27 @@ namespace SegTree<A>({ op as ⋄: A → A → A }, inst laws: Monoid<A>(op)) {
             Nothing => Nothing,
             Leaf(x) => if i = 0 { Leaf(f(x)) } else { Leaf(x) },
             Branch(_, _, l, r) with (left, right) => {
-                if i < l.len() { join(left(i), r) } else { join(l, right(i - l.len())) }
+                if i < l.len() { left(i).join(r) } else { l.join(right(i - l.len())) }
             },
         }
     }
+}
 
-    // # Why the answers are right
+// Halves the list until one item is left. The items don't say what `op` is, so it is the
+// first argument. Afterwards the type of the tree says it.
+fn SegTree::of<A>(op: A → A → A, inst laws: Monoid<A>(op), xs: List<A>) → SegTree<A>(op) decreases xs.len() {
+    match xs {
+        [] => Nothing,
+        [x] => Leaf(x),
+        _ => {
+            let middle := xs.len() / 2;
+            SegTree::of(op, xs.take(middle)).join(SegTree::of(op, xs.drop(middle)))
+        },
+    }
+}
+
+// # Why the answers are right
+namespace SegTree<A>({ op as ⋄: A → A → A }, inst laws: Monoid<A>(op)) {
     // Every branch says the truth about what is below it.
     fn Right(t: SegTree<A>(op)) → Sort {
         match t {
@@ -97,29 +102,99 @@ namespace SegTree<A>({ op as ⋄: A → A → A }, inst laws: Monoid<A>(op)) {
         }
     }
 
-    theorem right_of(xs: List<A>): (SegTree::of(xs): SegTree<A>(op)).Right() { ?proof }
+    theorem right_join({ l, r: SegTree<A>(op) }, hl: l.Right(), hr: r.Right()): l.join(r).Right() { ⟨Refl(), Refl(), hl, hr⟩ }
 
-    theorem right_update({ t: SegTree<A>(op) }, h: t.Right(), i: ℕ, f: A → A): t.update(i, f).Right() { ?proof }
+    theorem right_of(xs: List<A>): SegTree::of(op, xs).Right() decreases xs.len() {
+        match xs {
+            [] => Triv,
+            [_] => Triv,
+            _ => {
+                let middle := xs.len() / 2;
+                right_join(right_of(xs.take(middle)), right_of(xs.drop(middle)))
+            },
+        }
+    }
 
-    theorem len_items({ t: SegTree<A>(op) }, h: t.Right()): t.items().len() = t.len() { ?proof }
+    theorem right_update({ t: SegTree<A>(op) }, h: t.Right(), i: ℕ, f: A → A): t.update(i, f).Right() {
+        match t generalizing (h, i) {
+            Nothing => Triv,
+            Leaf(_) => if i = 0 { Triv } else { Triv },
+            Branch(_, _, l, _) with (left, right) => {
+                let ⟨_, _, hl, hr⟩ := h;
+                if i < l.len() { right_join(left(hl, i), hr) } else { right_join(hl, right(hr, i - l.len())) }
+            },
+        }
+    }
+
+    theorem len_items({ t: SegTree<A>(op) }, h: t.Right()): t.items().len() = t.len() {
+        match t generalizing (h) {
+            Nothing => Refl(),
+            Leaf(_) => Refl(),
+            Branch(_, _, _, _) with (left, right) => {
+                let ⟨size, _, hl, hr⟩ := h;
+                by rw(size, List::len_append, left(hl), right(hr))
+            },
+        }
+    }
 
     theorem total_items({ t: SegTree<A>(op) }, h: t.Right()): t.total() = t.items().sum(op) {
         match t generalizing (h) {
             Nothing => Refl(),
             Leaf(x) => (laws.right_unit(x)).symm,
-            Branch(_, _, l, r) with (left, right) => {
+            Branch(_, _, _, _) with (left, right) => {
                 let ⟨_, total, hl, hr⟩ := h;
-                rw(total, left(hl), right(hr));
-                List::sum_append(l.items(), r.items())
+                by rw(total, left(hl), right(hr), List::sum_append)
             },
         }
     }
 
-    theorem items_of(xs: List<A>): (SegTree::of(xs): SegTree<A>(op)).items() = xs { ?proof }
+    theorem items_of(xs: List<A>): SegTree::of(op, xs).items() = xs decreases xs.len() {
+        match xs {
+            [] => Refl(),
+            [_] => Refl(),
+            _ => {
+                let middle := xs.len() / 2;
+                rw(items_of(xs.take(middle)), items_of(xs.drop(middle)));
+                xs.take_append_drop(middle)
+            },
+        }
+    }
 
-    theorem items_update({ t: SegTree<A>(op) }, h: t.Right(), i: ℕ, f: A → A): t.update(i, f).items() = t.items().update(i, f) { ?proof }
+    theorem items_update({ t: SegTree<A>(op) }, h: t.Right(), i: ℕ, f: A → A): t.update(i, f).items() = t.items().update(i, f) {
+        match t generalizing (h, i) {
+            Nothing => Refl(),
+            Leaf(_) => if i = 0 { by rw(List::update_one) } else { by rw(List::update_one) },
+            Branch(_, _, l, _) with (left, right) => {
+                let ⟨_, _, hl, hr⟩ := h;
+                rw(List::update_append, len_items(hl));
+                if i < l.len() { by rw(left(hl, i)) } else { by rw(right(hr, i - l.len())) }
+            },
+        }
+    }
 
     // The three cases of `query` are facts about lists: a window that is empty, one that is
     // the whole list, and one that is cut in two.
-    theorem query_items({ t: SegTree<A>(op) }, h: t.Right(), lo, hi: ℕ): t.query(lo, hi) = t.items().window(lo, hi).sum(op) { ?proof }
+    theorem query_items({ t: SegTree<A>(op) }, h: t.Right(), lo, hi: ℕ): t.query(lo, hi) = t.items().window(lo, hi).sum(op) {
+        match t generalizing (h, lo, hi) {
+            Nothing => by rw(List::window_none),
+            Leaf(x) => if lo = 0 ∧ 0 < hi { by rw(List::window_all, laws.right_unit(x)) } else { by rw(List::window_none) },
+            Branch(size, _, l, _) with (left, right) => {
+                have len: t.items().len() = size := len_items(h);
+                if hi <= lo ∨ size <= lo {
+                    by rw(List::window_none)
+                } else if lo = 0 ∧ size <= hi {
+                    by rw(List::window_all, total_items(h))
+                } else {
+                    let ⟨_, _, hl, hr⟩ := h;
+                    rw(List::window_append, List::sum_append, len_items(hl));
+                    by rw(left(hl, lo, hi), right(hr, lo - l.len(), hi - l.len()))
+                }
+            },
+        }
+    }
+
+    // What a user of the tree wants to know.
+    theorem query_of(xs: List<A>, lo, hi: ℕ): SegTree::of(op, xs).query(lo, hi) = xs.window(lo, hi).sum(op) {
+        by rw(query_items(right_of(xs)), items_of(xs))
+    }
 }

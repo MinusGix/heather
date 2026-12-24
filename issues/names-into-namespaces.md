@@ -90,3 +90,4 @@ Tracked in `docs/library/surface-plan.md`.
 ## Log
 
 - 2026-12-24: `scripts/prefixes` finds files where most names share a prefix, such as `seg_` in `seg_tree.hthr`: 115 files in `lib/std` with 2,301 names. It suggests the type from the first parameters.
+- 2026-12-24: Minus agreed to question 412: lemmas about a function that is no type live in a namespace with its name, `window::len` and `totient::pos`, and the function itself with its type, `xs.window(1, 3)`. In `window.hthr`, nine lemmas are about `take`, `drop` and `-`, and move to the lists.
