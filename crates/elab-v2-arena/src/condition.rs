@@ -712,8 +712,8 @@ impl Elab<'_, '_> {
         let node = self.a.get(x);
         match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, true),
-            App(f, b) if self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, false),
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, true),
+            App(f, b) if self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, false),
             _ => {}
         }
         let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;
