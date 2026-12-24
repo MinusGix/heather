@@ -277,6 +277,9 @@ fn at(xs: List<u64>, i: u64, h: i.toNat() < len(xs)) → u64 { xs[i] }
 fn known(xs: List<u64>, h: xs == [1]) → u64 { 1 }
 fn same(xs: List<u16>) → List<u16> { xs }
 fn seven() → u64 { 7 }
+fn second(xs: List<u8>, ys: List<u64>) → List<u64> { ys }
+fn primes() → List<u8> { [2, 3, 5] }
+fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
 ");
     // Nothing here needs a C compiler, or a folder where one could be.
     let run = |args: &[&str]| {
@@ -294,14 +297,20 @@ fn seven() → u64 { 7 }
         (&["more::next", "255", "false"], "None\n"),
         (&["more::same", "1,2,65535"], "[1, 2, 65535]\n"),
         (&["more::seven"], "7\n"),
+        (&["more::second", "1,2,3", "7,18446744073709551615"], "[7, 18446744073709551615]\n"),
+        // This list is in the program, not among the arguments.
+        (&["more::primes"], "[2, 3, 5]\n"),
         (&["more::at", "1,2", "1"], "2\n"),
     ] {
         assert_eq!(run(args), answer, "{args:?}");
     }
+    let long = (0..3000).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    assert_eq!(run(&["more::same", &long]), format!("[{long}]\n"));
     for (args, says) in [
         (&["main::sum"][..], "main::sum takes a list such as 10,20,12. You gave nothing."),
         (&["main::sum", "ten"], "`ten` is not a list such as 10,20,12"),
         (&["more::product", "1", "4294967296"], "`4294967296` is not a number up to 4294967295, which more::product takes as argument 2."),
+        (&["more::many", "1", "2", "3", "4"], "cannot run more::many: its arguments take 7 registers, and there are 6"),
         (&["main::smu", "1"], "Did you mean `main::sum`?"),
         (&["main::total", "1"], "Use a loop"),
         (&["more::at", "1,2", "2"], "more::at stopped, because `h: i.toNat() < len(xs)` does not hold for these arguments."),

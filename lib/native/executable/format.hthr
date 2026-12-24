@@ -1,0 +1,247 @@
+// A program that Linux can start without a linker: ELF64 for x86-64, with segments.
+//
+// `Elf::read_program` is a specification, as `Elf::read` is for object files. It says which
+// bytes a file puts in memory, and refuses what nobody has described yet: segments on the same
+// page, more room than bytes, and an interpreter, which is how a program asks for shared
+// libraries.
+//
+// The numbers and the order of the fields are from the ELF gABI, chapter "Program Loading",
+// and from what Linux adds for the stack.
+// docs/native/compiler-design.md, section 12, explains the design.
+import std::core;
+import std::core::loop::{ chain, flip, map_eq };
+import std::num;
+import std::num::nat;
+import std::data::list::list;
+import std::data::list::window;
+import native::object::format;
+import native::object::write;
+
+namespace Elf {
+    // What the program may do with a segment. It may read all of them.
+    inductive May {
+        read,
+        run,
+        write
+    }
+
+    struct Segment {
+        // Of its first byte in memory.
+        address: Nat,
+        may: May,
+        content: List<u8>
+    }
+
+    struct Program {
+        // The address of the first instruction.
+        entry: Nat,
+        segments: List<Segment>
+    }
+
+    // ## Reading
+    // kind, flags, place in the file, address, physical address, size in the file, size in
+    // memory, alignment
+    fn segment_widths → List<Nat> { [4, 4, 8, 8, 8, 8, 8, 8] }
+
+    // Linux gives memory in pages of this size.
+    fn page → Nat { 4096 }
+
+    // The first page that starts at or after `n`.
+    fn next_page(n: Nat) → Nat { div(n + 4095, page) }
+
+    // 1 is "may be run", 2 is "may be written" and 4 "may be read".
+    fn may_of(flags: Nat) → Option<May> {
+        match flags {
+            4 => Some(May::read),
+            5 => Some(May::run),
+            6 => Some(May::write),
+            _ => None
+        }
+    }
+
+    // The entry, and how many segments there are. Their table is right after the header. A
+    // program needs no sections, so it says that there are none.
+    fn program_header(row: Row(header_widths)) → Option<Pair<Nat, Nat>> {
+        let (magic, class, order, version, system, kind, machine, version', entry, segments, sections, flags, size, segment_size, segment_count, section_size, count, names, _) := row;
+        <- check(same(magic, 0x464c457f) && same(class, 2) && same(order, 1) && same(version, 1) && same(system, 0));
+        <- check(same(kind, 2) && same(machine, 62) && same(version', 1) && same(segments, 64) && same(sections, 0) && same(flags, 0));
+        <- check(same(size, 64) && same(segment_size, 56) && leb(segment_count, 1000) && same(section_size, 0) && same(count, 0) && same(names, 0));
+        Some((entry, segment_count))
+    }
+
+    // The first row says that the stack can be read and written, and not run.
+    fn after_stack(rows: List<Row(segment_widths)>) → Option<List<Row(segment_widths)>> {
+        match rows {
+            Nil => None,
+            Cons(row, more) => {
+                <- check(same(row.fst, 0x6474e551) && same(row.snd.fst, 6));
+                Some(more)
+            }
+        }
+    }
+
+    // Linux maps whole pages, so a place in the file and its address have to agree about where
+    // in a page they are. A page belongs to one segment. The lowest addresses are never given
+    // to a program, and it ends below the upper half.
+    fn well_placed(at_, address, size, end: Nat) → Bool { same(mod(at_, page), mod(address, page)) && leb(next_page(end), div(address, page)) && leb(65536, address) && leb(address + size + page, pow(2, 47)) }
+
+    // `end` is where the segment before this one ends in memory.
+    fn read_segment(file: List<u8>, end: Nat, row: Row(segment_widths)) → Option<Segment> {
+        let (kind, flags, at_, address, _, size, room, align, _) := row;
+        <- check(same(kind, 1) && same(room, size) && same(align, page));
+        <- check(well_placed(at_, address, size, end));
+        let may <- may_of(flags);
+        let content <- slice(file, at_, size);
+        Some(Segment::mk(address, may, content))
+    }
+
+    fn read_segments(file: List<u8>, rows: List<Row(segment_widths)>) → Nat → Option<List<Segment>> {
+        match rows {
+            Nil => λ _ => Some(Nil),
+            Cons(row, _) with (more) => λ end => {
+                let segment <- read_segment(file, end, row);
+                let segments <- more(segment.address + len(segment.content));
+                Some(Cons(segment, segments))
+            }
+        }
+    }
+
+    // What a program's file says, if it follows the format.
+    fn read_program(file: List<u8>) → Option<Program> {
+        let first <- read_row(header_widths)(file);
+        let header <- program_header(first.fst);
+        let rows <- read_rows(segment_widths, header.snd)(first.snd);
+        let rows <- after_stack(rows);
+        let segments <- read_segments(file, rows)(0);
+        Some(Program::mk(header.fst, segments))
+    }
+
+    // ## Writing
+    fn may_number(m: May) → Nat {
+        match m {
+            read => 4,
+            run => 5,
+            write => 6
+        }
+    }
+
+    theorem may_read(m: May): may_of(may_number(m)) = Some(m) {
+        match m {
+            read => Refl(),
+            run => Refl(),
+            write => Refl()
+        }
+    }
+
+    fn program_header_row(entry, count: Nat) → Row(header_widths) { (0x464c457f, (2, (1, (1, (0, (2, (62, (1, (entry, (64, (0, (0, (64, (56, (count, (0, (0, (0, ())))))))))))))))))) }
+
+    fn stack_row → Row(segment_widths) { (0x6474e551, (6, (0, (0, (0, (0, (0, (0, ())))))))) }
+
+    fn segment_row(s: Segment, at_: Nat) → Row(segment_widths) { (1, (may_number(s.may), (at_, (s.address, (s.address, (len(s.content), (len(s.content), (page, ())))))))) }
+
+    // The contents lie one after another, from `at_` on.
+    fn segment_rows(ss: List<Segment>) → Nat → List<Row(segment_widths)> {
+        match ss {
+            Nil => λ _ => Nil,
+            Cons(s, _) with (more) => λ at_ => Cons(segment_row(s, at_), more(at_ + len(s.content)))
+        }
+    }
+
+    fn segment_bytes(ss: List<Segment>) → List<u8> {
+        match ss {
+            Nil => Nil,
+            Cons(s, _) with (more) => append(s.content, more)
+        }
+    }
+
+    fn all_placed(ss: List<Segment>) → (at_, end: Nat) → Bool {
+        match ss {
+            Nil => λ _ _ => true,
+            Cons(s, _) with (more) => λ at_ end => well_placed(at_, s.address, len(s.content), end) && more(at_ + len(s.content), s.address + len(s.content))
+        }
+    }
+
+    // How many bytes come before the segments: the header, and a row for the stack and for
+    // each segment.
+    fn before_segments(count: Nat) → Nat { 64 + mul(Succ(count), 56) }
+
+    fn table_of(ss: List<Segment>) → List<Row(segment_widths)> { Cons(stack_row, segment_rows(ss)(before_segments(len(ss)))) }
+
+    fn program_bytes(p: Program) → List<u8> { append(row_bytes(header_widths)(program_header_row(p.entry, Succ(len(p.segments)))), append(rows_bytes(segment_widths, table_of(p.segments)), segment_bytes(p.segments))) }
+
+    fn can_start(p: Program) → Bool { leb(len(p.segments), 999) && row_fits(header_widths)(program_header_row(p.entry, Succ(len(p.segments)))) && rows_fit(segment_widths, table_of(p.segments)) && all_placed(p.segments)(before_segments(len(p.segments)), 0) }
+
+    // The file of a program, if it can be written.
+    fn program_file(p: Program) → Option<List<u8>> { if can_start(p) { Some(program_bytes(p)) } else { None } }
+
+    // ## What the format says about it
+    theorem header_starts(entry, n: Nat, few: leb(n, 999) = true): program_header(program_header_row(entry, Succ(n))) = Some((entry, Succ(n))) { passed(_, _, map_eq(λ(b: Bool) => b && true && true && true, _, _, few)) }
+
+    theorem segment_read(s: Segment, end: Nat, front, rest: List<u8>, placed: well_placed(len(front), s.address, len(s.content), end) = true): read_segment(append(front, append(s.content, rest)), end, segment_row(s, len(front))) = Some(s) {
+        have sizes: (same(len(s.content), len(s.content)) && true) = true := map_eq(λ(b: Bool) => b && true, _, _, same_self(len(s.content)));
+        chain(passed(_, _, sizes), chain(passed(_, _, placed), chain(found(_, _, _, may_read(s.may)), found(_, _, _, slice_there(front, s.content, rest)))))
+    }
+
+    theorem segments_read(ss: List<Segment>): (front: List<u8>) → (at_, end: Nat) → len(front) = at_ → all_placed(ss)(at_, end) = true → read_segments(append(front, segment_bytes(ss)), segment_rows(ss)(at_))(end) = Some(ss) {
+        match ss {
+            Nil => λ _ _ _ _ _ => Refl(),
+            Cons(s, ss) with (ih) => λ front at_ end there placed => {
+                let t := both(_, _, placed);
+                let end' := s.address + len(s.content);
+                let file := append(front, append(s.content, segment_bytes(ss)));
+                have first: read_segment(file, end, segment_row(s, at_)) = Some(s) := eq_subst_r(λ(k: Nat) => read_segment(file, end, segment_row(s, k)) = Some(s), there, segment_read(s, end, front, segment_bytes(ss), eq_subst_l(λ(k: Nat) => well_placed(k, s.address, len(s.content), end) = true, there, t.fst)));
+                have next: len(append(front, s.content)) = at_ + len(s.content) := by rw(len_append(front, s.content), there);
+                have others: read_segments(file, segment_rows(ss)(at_ + len(s.content)))(end') = Some(ss) := eq_subst_r(λ(f: List<u8>) => read_segments(f, segment_rows(ss)(at_ + len(s.content)))(end') = Some(ss), append_assoc(front, s.content, segment_bytes(ss)), ih(append(front, s.content), _, end', next, t.snd));
+                chain(found(_, _, _, first), found(_, _, _, others))
+            }
+        }
+    }
+
+    theorem segment_rows_count(ss: List<Segment>): (at_: Nat) → len(segment_rows(ss)(at_)) = len(ss) {
+        match ss {
+            Nil => λ _ => Refl(),
+            Cons(s, _) with (ih) => λ at_ => map_eq(λ(k: Nat) => Succ(k), _, _, ih(at_ + len(s.content)))
+        }
+    }
+
+    // The steps of `read_program`, one after another.
+    theorem program_steps(file, rest: List<u8>, row: Row(header_widths), entry, count: Nat, all, rows: List<Row(segment_widths)>, segments: List<Segment>, h: read_row(header_widths)(file) = Some((row, rest)), h': program_header(row) = Some((entry, count)), g: read_rows(segment_widths, count)(rest) = Some(all), g': after_stack(all) = Some(rows), k: read_segments(file, rows)(0) = Some(segments)): read_program(file) = Some(Program::mk(entry, segments)) { chain(found(_, _, _, h), chain(found(_, _, _, h'), chain(found(_, _, _, g), chain(found(_, _, _, g'), found(_, _, _, k))))) }
+
+    theorem table_count(ss: List<Segment>): len(table_of(ss)) = Succ(len(ss)) { map_eq(λ(k: Nat) => Succ(k), _, _, segment_rows_count(ss)(_)) }
+
+    theorem table_size(ss: List<Segment>): len(rows_bytes(segment_widths, table_of(ss))) = mul(Succ(len(ss)), 56) { chain(rows_size(segment_widths, table_of(ss)), map_eq(λ(k: Nat) => mul(k, 56), _, _, table_count(ss))) }
+
+    theorem table_there(ss: List<Segment>, fits: rows_fit(segment_widths, table_of(ss)) = true): read_rows(segment_widths, Succ(len(ss)))(append(rows_bytes(segment_widths, table_of(ss)), segment_bytes(ss))) = Some(table_of(ss)) { eq_subst_r(λ(k: Nat) => read_rows(segment_widths, k)(append(rows_bytes(segment_widths, table_of(ss)), segment_bytes(ss))) = Some(table_of(ss)), table_count(ss), rows_read(segment_widths, table_of(ss), segment_bytes(ss))(fits)) }
+
+    theorem segments_there(header, table: List<u8>, ss: List<Segment>, at_: Nat, h: len(append(header, table)) = at_, placed: all_placed(ss)(at_, 0) = true): read_segments(append(header, append(table, segment_bytes(ss))), segment_rows(ss)(at_))(0) = Some(ss) { eq_subst_r(λ(f: List<u8>) => read_segments(f, segment_rows(ss)(at_))(0) = Some(ss), append_assoc(header, table, segment_bytes(ss)), segments_read(ss)(append(header, table), _, 0, h, placed)) }
+
+    theorem stack_first(ss: List<Segment>): after_stack(table_of(ss)) = Some(segment_rows(ss)(before_segments(len(ss)))) { Refl() }
+
+    // What `can_start` tests, one by one.
+    struct CanStart(p: Program) {
+        few: leb(len(p.segments), 999) = true,
+        header: row_fits(header_widths)(program_header_row(p.entry, Succ(len(p.segments)))) = true,
+        table: rows_fit(segment_widths, table_of(p.segments)) = true,
+        placed: all_placed(p.segments)(before_segments(len(p.segments)), 0) = true
+    }
+
+    theorem can_start_parts(p: Program, h: can_start(p) = true): CanStart(p) {
+        let a := both(_, _, h);
+        let b := both(_, _, a.fst);
+        let c := both(_, _, b.fst);
+        CanStart::mk(c.fst, c.snd, b.snd, a.snd)
+    }
+
+    theorem program_there(p: Program, ok: CanStart(p)): read_program(program_bytes(p)) = Some(p) {
+        let n := len(p.segments);
+        let row := program_header_row(p.entry, Succ(n));
+        let table := rows_bytes(segment_widths, table_of(p.segments));
+        program_steps(program_bytes(p), append(table, segment_bytes(p.segments)), row, p.entry, Succ(n), table_of(p.segments), segment_rows(p.segments)(before_segments(n)), p.segments, row_read(header_widths)(row, _, ok.header), header_starts(p.entry, n, ok.few), table_there(p.segments, ok.table), stack_first(p.segments), segments_there(row_bytes(header_widths)(row), table, p.segments, _, table_end(_, _, _, _, row_size(header_widths)(row), table_size(p.segments)), ok.placed))
+    }
+
+    // The format says of a file that it is the program that was written.
+    theorem program_reads(p: Program, file: List<u8>, written: program_file(p) = Some(file)): read_program(file) = Some(p) {
+        let w := when_written(_, _, _, written);
+        chain(map_eq(read_program, _, _, flip(w.snd)), program_there(p, can_start_parts(p, w.fst)))
+    }
+}

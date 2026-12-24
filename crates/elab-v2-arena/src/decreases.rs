@@ -439,22 +439,12 @@ impl Module {
             }
         }
 
-        // The generated equation is checked above in the open owner view.
-        // Rebuild tactic conversion from the same sealed entries as the arena.
-        let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
-        if sealed { self.tactics.as_mut().unwrap().env = k::Draft::default(); }
-
-        // Commit the loops, f#step, f, f#agrees and the opaque equations. A proof of
-        // an equation unfolds what it is about, which a sealed one can't.
+        // Commit the loops, f#step, f, f#agrees and the opaque equations.
         for (decl, expected_id) in decls.iter().zip(first..) {
             let k::Decl::Def { ty, body, reducible, .. } = decl else { unreachable!() };
             let t = self.db.get_mut().import(ty).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             let b = self.db.get_mut().import(body).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
-            let d = match (sealed, *reducible) {
-                (true, false) => Decl::Axiom(t),
-                (true, true) | (false, false) => Decl::Theorem(t, b),
-                (false, true) => Decl::Def(t, b),
-            };
+            let d = if *reducible { Decl::Def(t, b) } else { Decl::Theorem(t, b) };
             let id = self.db.get_mut().add(universes, d, GAS)
                 .map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             debug_assert_eq!(id, expected_id);

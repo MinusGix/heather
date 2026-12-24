@@ -84,7 +84,7 @@ impl Module {
     }
 
     /// The declarations of the loops. From here on each loop is its name.
-    pub(super) fn export_loops(&mut self, loops: &[Named], sealed: bool, a: &mut Arena, memo: &mut Vec<Option<k1_arena::ExprId>>,
+    pub(super) fn export_loops(&mut self, loops: &[Named], a: &mut Arena, memo: &mut Vec<Option<k1_arena::ExprId>>,
         params: u16) -> Result<Vec<Decl>>
     {
         let mut out = vec![];
@@ -96,8 +96,7 @@ impl Module {
             let id = first + out.len() as u32;
             memo[found.term.index()] = Some(self.db.get_mut().constant(id, &levels).map_err(|_| "arena overflow")?);
             let (proof, eq) = (a.export(self, found.equation.0, memo, 0)?, a.export(self, found.equation.1, memo, 0)?);
-            // The proof runs the loop, which isn't possible once it is sealed.
-            out.extend(if sealed { [Decl::Theorem(ty, term), Decl::Axiom(eq)] } else { [Decl::Def(ty, term), Decl::Theorem(eq, proof)] });
+            out.extend([Decl::Def(ty, term), Decl::Theorem(eq, proof)]);
         }
         Ok(out)
     }
@@ -109,6 +108,7 @@ impl Module {
         for (id, Named { name, modes: [modes, eq], .. }) in (first..).step_by(2).zip(loops) {
             self.register(&format!("{name}_eq"), id + 1, eq);
             self.register(&name, id, modes);
+            self.loops.extend([id, id + 1]);
         }
     }
 }

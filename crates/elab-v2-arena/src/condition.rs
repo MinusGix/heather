@@ -288,14 +288,17 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Lam(says, y.bit))?, self.a.put(Pi(says, y.bool))?))
     }
 
-    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> {
+    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> { self.tested_by(x, ty, d, &mut |el, goal| el.algebra_instance(goal)) }
+
+    /// The same, where `find` finds the instances of `Decide`.
+    pub(super) fn tested_by(&mut self, x: E, ty: E, d: usize, find: &mut dyn FnMut(&mut Self, E) -> Result<E>) -> Result<Condition> {
         let found = self.a.whnf(self.module, ty, d)?;
         let claim = match self.a.get(found) {
             // A negation, written `¬P` or `x != y`.
             Sort(_) if let shown = self.a.whnf(self.module, x, d)? && let Pi(p, never) = self.a.get(shown)
                 && !self.a.depends_on(never, 0, d)?
                 && let never = self.a.whnf(self.module, never, d)? && matches!(self.a.get(never), Empty(_)) => {
-                let c = self.tested(p, ty, d + 1)?;
+                let c = self.tested_by(p, ty, d + 1, find)?;
                 return self.joined("not", &[&c], Shape::Not(Box::new(c.clone())));
             }
             Sort(_) => x,
@@ -312,13 +315,18 @@ impl Elab<'_, '_> {
             }
         };
         let (_, goal) = self.decided((claim, claim))?;
-        let decision = self.algebra_instance(goal).map_err(|e| {
+        let decision = find(self, goal).map_err(|e| {
             if e.is_resource_error() { return e }
             let claim = self.format_local(claim, self.ctx.len());
             let why = if e.message == instance::DEEP { format!("no `Decide` instance was found for this proposition, since {}", instance::DEEP) }
                 else { "this proposition has no `Decide` instance, so it can't be tested".to_owned() };
             tactics::err(format!("{why}: {claim}"))
         })?;
+        self.by_instance(claim, decision, goal, d)
+    }
+
+    /// The condition that an instance of `Decide` decides. `goal` is its type.
+    pub(super) fn by_instance(&mut self, claim: E, decision: E, goal: E, d: usize) -> Result<Condition> {
         let (mut bit, bool) = self.project(decision, goal, "bit")?;
         let bool = self.a.whnf(self.module, bool, d)?;
         // Show the comparison that an instance uses, not the way to it.

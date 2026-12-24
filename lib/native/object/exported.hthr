@@ -126,7 +126,7 @@ namespace Native {
         have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → Serves(own, one(x), words, home, at_, f, vs, r) → Serves(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
             None => λ no _ => false_elim(none_is_some(_, no)),
             Some(x) => match x {
-                Placed::mk(part, guard, start, seen, code) => match guard {
+                Placed::mk(name, part, guard, start, seen, code) => match guard {
                     true => λ no _ => false_elim(none_is_some(_, no)),
                     false => λ is_ h => Elf::same_claim(λ(x: Facts) => Serves(own, x.layout(all.tables), words, home, at_, f, vs, r), some_same(_, _, is_), h)
                 }

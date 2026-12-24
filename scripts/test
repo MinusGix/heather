@@ -120,12 +120,12 @@ if [[ $scope == full || $scope == checks ]]; then
   library=
   cat "$library_log"
   if (( library_status != 0 )); then exit "$library_status"; fi
-  # Imports are loaded on demand. If that misses something, the module is
-  # checked again with all of them, and an editor shows an error that isn't there.
+  # Imports are loaded on demand. If one of them has to be there from the start,
+  # the module is elaborated a second time, and that should be mended.
   # Only the profile has all of these: --timings leaves out what takes no time.
   # The cache goes, or the next run would find such a module there and say nothing.
-  if again=$(grep -o '"start over with all imports","[^"]*"' "$profile"); then
-    echo "These modules are correct, but loading on demand missed something that they need:"
+  if again=$(grep -o '"start over","[^"]*"' "$profile"); then
+    echo "These modules were elaborated twice, because they needed an import that has to be there from the start:"
     cut -d'"' -f4 <<< "$again" | sort
     rm -rf "$CARGO_TARGET_DIR/k1-cache"
     exit 1

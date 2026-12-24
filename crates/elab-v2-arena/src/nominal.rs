@@ -527,7 +527,7 @@ impl Module {
                 let checked = Checked::Coind(block);
                 let Checked::Coind(block) = &checked else { unreachable!() };
                 self.settled()?;
-                let _checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
+                let _checking = trace::phase_of(trace::KERNEL, "declarations");
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
                     self.publish(univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
@@ -553,7 +553,7 @@ impl Module {
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
         self.settled()?;
-        let _checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
+        let _checking = trace::phase_of(trace::KERNEL, "declarations");
         let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(block.univ_params, &[], &checked, GAS, accept)
         } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;

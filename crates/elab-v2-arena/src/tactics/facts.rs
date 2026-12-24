@@ -144,9 +144,7 @@ pub(crate) fn triggers(module: &super::super::Module, id: u32, ty: &E) -> Result
     }
     let mut ids = vec![];
     constants(&rule.trigger, &mut ids);
-    // The field of a structure can lack a name, and comes with the structure.
-    let named = |i: u32| match module.observations.get(&i) { Some(&(family, _)) if module.declared_name(i).is_none() => family, _ => i };
-    Ok(ids.into_iter().map(|i| module.global_name(named(i))).collect())
+    Ok(ids.into_iter().map(|i| module.global_name(i)).collect())
 }
 
 struct Match { args: Vec<Option<E>>, levels: Vec<Option<L>> }
