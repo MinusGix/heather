@@ -1,46 +1,44 @@
 // One binary search for every kind of number.
 //
-// Where does 11 go in the sorted list 2, 3, 5, 7, 11, 13, 17, 19? `lower_bound` asks about the
-// middle of what is left, and goes on with one half. It leaves two things open: `N`, the kind of
-// number that it counts places with, and `before`, the operation that it asks. So one program
-// gives three things:
+// Where does 11 go in the sorted list 2, 3, 5, 7, 11, 13, 17, 19? `lower_bound` compares 11 with the
+// middle of what is left, and goes on with one half. `N` is the kind of number that it counts places
+// with. So one program is good for two things:
 //
-//     N = u64, and `before` compares two words     the machine code, as good as if it were
-//                                                  written for them (native/lower_bound.hthr)
-//     N = ℕ, and `before` counts                   log₂ n + 1 questions for n elements, and
-//                                                  no n is too large (`lower_bound_questions`)
-//     any N, and any `before`                      it finds the place (`lower_bound_finds`)
+//     lower_bound<u64>    is what runs. Its machine code is the same as if it were written for `u64`
+//     lower_bound<ℕ>      has no largest list, so one can say how the work grows: log₂ n + 1 rounds
 //
-// What does that cost? In the program the first line is longer than in one for `u64`, and `0` has
-// to say that it is an `N`. In the proof, one theorem deals with the kind of number: `middle`,
-// below. It says in numbers of ℕ what is true of the place in the middle. All that follows is
-// about ℕ.
-import self::binary_search;
+// One proof says for all of them that it finds the place, and one how many rounds it makes.
+//
+// The program doesn't know that somebody counts its rounds, and `Loop::round_count` does it from
+// outside. Each round compares once.
 import self::growth;
 import self::log2;
-import self::operation;
+import self::rounds;
 import self::run;
 import std::algebra;
 import std::core;
-import std::loop;
 import std::core::loop;
 import std::data::bitvec::natural;
 import std::data::list::facts;
 import std::data::list::list;
 import std::data::list::words;
+import std::finite::compare;
+import std::finite::sorted;
+import std::loop;
 import std::num;
 import std::num::facts;
 import std::num::natural;
 import std::tactic::ground;
 
-// The first place among the first `n` whose element doesn't go before `key`, in a sorted list.
+// The first place in a sorted list whose element doesn't go before `key`.
 // The test says `hi <= n` in each round, since nothing else keeps it for `omega`.
-fn lower_bound<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs: List<A>, n: N, key: A, fits: n.toNat() <= len(xs)) → N {
-    let mut lo: N = 0;
-    let mut hi = n;
+fn lower_bound<N: Natural, A: Compare>(xs: List<A>, key: A) → N {
+    let n: N := N.of(len(xs));
+    let mut lo: N := 0;
+    let mut hi := n;
     while lo < hi && hi <= n {
-        let m = lo + (hi - lo) / 2;
-        if before.call((xs[m], key)) {
+        let m := lo + (hi - lo) / 2;
+        if xs[m] < key {
             lo := m + 1;
         } else {
             hi := m;
@@ -79,132 +77,79 @@ theorem middle<N: Natural>(lo, hi: N, some: lo < hi): {
 }
 
 // ## It finds the place
-// What is known when the search is left with the places from `lo` up to `hi`: all before `lo` go
-// before the key, and from `hi` on none does. The search is over when the two meet.
-struct Between<A>(less: Pair<A, A> → Bool, xs: List<A>, key: A, n, lo, hi: ℕ) {
-    order: lo <= hi,
-    inside: hi <= n,
-    left: ∀ i: ℕ, ∀ x: A, nth(xs, i) = Some(x) → i < lo → less((x, key)) = true,
-    right: ∀ i: ℕ, ∀ x: A, nth(xs, i) = Some(x) → hi <= i → i < n → less((x, key)) = false
+// What is known while the places from `from` up to `to` are left. The search is over when the two meet.
+struct Found<A: Compare>(xs: List<A>, key: A, from, to: ℕ) {
+    order: from <= to,
+    inside: to <= len(xs),
+    left: ∀ i < from, xs[i] < key,
+    right: ∀ i < len(xs), to <= i → key <= xs[i],
 }
 
-theorem Between::all<A>(less: Pair<A, A> → Bool, xs: List<A>, key: A, n: ℕ): Between(less, xs, key, n, 0, n) {
-    Between { order: by omega, inside: le_refl(_), left: λ i x at none => match (by omega: Empty) {}, right: λ i x at late early => match (by omega: Empty) {} }
-}
-
-// The element in the middle goes before the key, and so does all that stands before it.
-theorem Between::above<A>(
-    { le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), { xs: List<A> }, sorted: Pairwise(xs, le), { key: A }, { n, lo, hi, m, next: ℕ }, { y: A },
-    known: Between(less, xs, key, n, lo, hi), mid: Middle(lo, hi, m, next), here: nth(xs, m) = Some(y), yes: less((y, key)) = true
-): Between(less, xs, key, n, next, hi)
-{
-    let ⟨_, high, next_is, _, _⟩ := mid;
-    Between {
-        order: by omega,
-        inside: known.inside,
-        left: λ i x at early => order.down(key, sorted_nth(order, sorted, at, here, by omega), yes),
-        right: known.right
+theorem Sorted::places<A: Compare>({ xs: List<A> }, h: Sorted(xs), { i, j: ℕ }, first: i < len(xs), last: j < len(xs), le: i <= j): xs[i] <= xs[j] {
+    if apart: i < j { pairwise_nth(xs, A.le, i, j, _, _, h, apart, at_nth(xs, i, _), at_nth(xs, j, _)) } else {
+        have same: i = j := by omega;
+        have both: Some(xs[i]) = Some(xs[j]) := chain(flip(at_nth(xs, i, first)), chain(cong(λ k => nth(xs, k), _, _, same), at_nth(xs, j, last)));
+        A.le_of_same(A.same_of_eq(lookup_some_injective(_, _, both)))
     }
+}
+
+// The element in the middle goes before `key`, and so does all that stands before it.
+theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, sorted: Sorted(xs), known: Found(xs, key, lo, hi), mid: Middle(lo, hi, m, next), here: m < len(xs), less: xs[m] < key): Found(xs, key, next, hi) {
+    let ⟨_, high, next_is, _, _⟩ := mid;
+    Found { order: by omega, inside: known.inside, left: λ i early => A.lt_of_le_of_lt(Sorted::places(sorted, _, _, by omega), less), right: known.right }
 }
 
 // It doesn't, and neither does what stands after it.
-theorem Between::below<A>(
-    { le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), { xs: List<A> }, sorted: Pairwise(xs, le), { key: A }, { n, lo, hi, m, next: ℕ }, { y: A },
-    known: Between(less, xs, key, n, lo, hi), mid: Middle(lo, hi, m, next), here: nth(xs, m) = Some(y), no: less((y, key)) = false
-): Between(less, xs, key, n, lo, m)
-{
-    Between {
-        order: mid.low,
-        inside: le_trans(_, _, _, le_of_lt(_, _, mid.high), known.inside),
-        left: known.left,
-        right: λ i x at late _ => order.up(key, sorted_nth(order, sorted, here, at, late), no)
-    }
+theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, sorted: Sorted(xs), known: Found(xs, key, lo, hi), mid: Middle(lo, hi, m, next), here: m < len(xs), no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
+    Found { order: mid.low, inside: le_of_lt(_, _, here), left: known.left, right: λ i h late => A.le_trans(A.le_of_not_lt(no), Sorted::places(sorted, _, _, late)) }
 }
 
-theorem lower_bound_finds<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(
-    { le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), before: F, answers: Answers(before, less), xs: List<A>, sorted: Pairwise(xs, le), n: N, key: A, fits: n.toNat() <= len(xs)
-): {
-    let place := (lower_bound(before, xs, n, key, fits)).fst.toNat();
-    Between(less, xs, key, n.toNat(), place, place)
+theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs), fits: Fits<N>(len(xs))): {
+    let place := (lower_bound(xs, key): N).toNat();
+    Found(xs, key, place, place)
 } {
-    have start: Between(less, xs, key, n.toNat(), (N.of(0)).toNat(), n.toNat()) := {
-        rw((by omega: (N.of(0)).toNat() = 0));
-        Between::all(less, xs, key, n.toNat())
+    have start: Found(xs, key, (N.of(0)).toNat(), (N.of(len(xs))).toNat()) := {
+        rw((by omega: (N.of(0)).toNat() = 0), N.whole(fits));
+        Found { order: by omega, inside: le_refl(_), left: λ i none => match (by omega: Empty) {}, right: λ i h late => match (by omega: Empty) {} }
     };
     rw(lower_bound);
     // while lo < hi && hi <= n
-    apply Loop::keeps(
-        lower_bound::loop(before, xs, n, key, fits), λ now => Answers(now.fst, less) ∧ Between(less, xs, key, n.toNat(), now.snd.fst.toNat(), now.snd.snd.toNat()), _,
-        Q = λ end => Between(less, xs, key, n.toNat(), end.snd.fst.toNat(), end.snd.fst.toNat()), start = ⟨answers, start⟩
-    );
-    ?round := λ now more so_far => {
-        let (asked, (lo, hi)) := now;
-        let ⟨answers, known⟩ := so_far;
-        let ⟨agree, after⟩ := Answers::next(answers, _);
+    apply Loop::keeps(lower_bound::loop(xs, key), λ now => Found(xs, key, now.fst.toNat(), now.snd.toNat()), _, Q = λ end => Found(xs, key, end.fst.toNat(), end.fst.toNat()), start = start);
+    ?round := λ now more known => {
+        let (lo, hi) := now;
         let mid := middle(lo, hi, more.left);
-        let here := at_nth(xs, (lo + (hi - lo) / 2).toNat(), _);
-        apply either_branch(_, λ(then: Sigma(λ(_: F) => Sigma(λ(_: N) => N))) => Answers(then.fst, less) ∧ Between(less, xs, key, n.toNat(), then.snd.fst.toNat(), then.snd.snd.toNat()));
-        ?yes := λ yes => ⟨after, Between::above(order, sorted, known, mid, here, chain(flip(agree), yes))⟩;
-        ?no := λ no => ⟨after, Between::below(order, sorted, known, mid, here, chain(flip(agree), no))⟩;
+        // if xs[m] < key
+        apply either_branch(_, λ(then: Sigma(λ(_: N) => N)) => Found(xs, key, then.fst.toNat(), then.snd.toNat()));
+        ?yes := λ yes => Found::above(sorted, known, mid, _, (A.lt_test()).reflects.left(yes));
+        ?no := λ no => Found::below(sorted, known, mid, _, (A.lt_test()).reflects.right(no));
     };
-    ?end := λ now over so_far => {
-        let (asked, (lo, hi)) := now;
-        let known := so_far.right;
-        have met: hi.toNat() = lo.toNat() := if more: lo < hi { false_elim(over(⟨more, known.inside⟩)) } else { le_antisym(_, _, by omega, known.order) };
+    ?end := λ now over known => {
+        rw(N.whole(fits)) in over;
+        have met: now.snd.toNat() = now.fst.toNat() := if more: now.fst < now.snd { false_elim(over(⟨more, known.inside⟩)) } else { le_antisym(_, _, by omega, known.order) };
         rw(met) in known;
         known
     };
 }
 
-// ## What it costs
-// What is left after a question has a binary digit less, and that pays for the question.
-theorem digit_pays<K: OrderedRing>({ price: K }, nonneg: 0 <= price, { rest, size: ℕ }, some: 0 < size, half: 2 * rest <= size): (K.of_nat(width(rest)) + 1) * price <= K.of_nat(width(size)) * price {
-    let digit := K.of_nat_le(Nat::width_lt(some, half));
-    K.mul_le(by linarith(digit), nonneg)
-}
-
-theorem lower_bound_cost<N: Natural, A, F: Operation<Pair<A, A>, Bool>, K: OrderedRing>(
-    { spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), nonneg: 0 <= price, before: F, xs: List<A>, n: N, key: A, fits: n.toNat() <= len(xs)
-): {
-    let was = before;
-    let _ = lower_bound(&mut before, xs, n, key, fits);
-    spent(before) <= spent(was) + K.of_nat(width(n.toNat())) * price
-} {
-    // What was spent and what the rest may cost are together at most what it may cost at the start.
-    let most := spent(before) + K.of_nat(width(n.toNat())) * price;
-    have start: spent(before) + K.of_nat(width(n.toNat() - (N.of(0)).toNat())) * price <= most := {
-        rw((by omega: n.toNat() - (N.of(0)).toNat() = n.toNat()));
-        K.le_refl(_)
+// ## How many rounds it makes
+// What is left has a binary digit less after each round, and the width of `n` is `log₂ n + 1`. A round compares once.
+theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) <= width(len(xs)) {
+    let left := λ(now: Sigma(λ(_: N) => N)) => width(now.snd.toNat() - now.fst.toNat());
+    have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) <= left((0, N.of(len(xs)))) := {
+        apply Loop::round_count_le(lower_bound::loop(xs, key), Refl(), left, λ _ => 0 = 0, start = Refl());
+        ?round := λ now more _ => {
+            let (lo, hi) := now;
+            let mid := middle(lo, hi, more.left);
+            have some: 0 < hi.toNat() - lo.toNat() := by omega;
+            ⟨Refl(), either_branch(_, λ then => left(then) < left((lo, hi)), λ _ => Nat::width_lt(some, mid.above), λ _ => Nat::width_lt(some, mid.below))⟩
+        };
     };
-    rw(lower_bound);
-    // while lo < hi && hi <= n
-    apply Loop::keeps(
-        lower_bound::loop(before, xs, n, key, fits), λ now => spent(now.fst) + K.of_nat(width(now.snd.snd.toNat() - now.snd.fst.toNat())) * price <= most, _,
-        Q = λ end => spent(end.fst) <= most, start = start
-    );
-    ?round := λ now more so_far => {
-        let (asked, (lo, hi)) := now;
-        let mid := middle(lo, hi, more.left);
-        have some: 0 < hi.toNat() - lo.toNat() := by omega;
-        apply either_branch(_, λ(then: Sigma(λ(_: F) => Sigma(λ(_: N) => N))) => spent(then.fst) + K.of_nat(width(then.snd.snd.toNat() - then.snd.fst.toNat())) * price <= most);
-        ?yes := λ _ => by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.above));
-        ?no := λ _ => by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.below));
-    };
-    ?end := λ now over so_far => by linarith(so_far, K.mul_nonneg(K.of_nat_nonneg(width(now.snd.snd.toNat() - now.snd.fst.toNat())), nonneg));
+    have most: (N.of(len(xs))).toNat() - (N.of(0)).toNat() <= len(xs) := by omega;
+    le_trans(_, _, _, rounds, Nat::width_mono(most))
 }
 
-// An operation that counts its calls. The width of `n` is `log₂ n + 1`.
-theorem lower_bound_questions<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>, n: N, key: A, fits: n.toNat() <= len(xs)): {
-    let mut counting = Counting { does: before, calls: 0 };
-    let _ = lower_bound(&mut counting, xs, n, key, fits);
-    counting.calls <= width(n.toNat())
-} {
-    Counting::calls_le(lower_bound_cost(Counting::meter::<Pair<A, A>, Bool, F, Int>(), by linarith, Counting { does: before, calls: 0 }, xs, n, key, fits))
-}
-
-// ## The same theorem for two kinds of number
-// In ℕ there is a list for every `n`, so one can say how the number of questions grows.
-fn questions_grow<K: OrderedRing>() → BigO(λ n => K.of_nat(width(n)), λ n => K.of_nat(n.log2())) {
+// In ℕ there is a list for every `n`, so one can say how the number of rounds grows.
+fn rounds_grow<K: OrderedRing>() → BigO(λ n => K.of_nat(width(n)), λ n => K.of_nat(n.log2())) {
     BigO {
         factor: K.of_nat(2),
         start: 2,
@@ -216,22 +161,10 @@ fn questions_grow<K: OrderedRing>() → BigO(λ n => K.of_nat(width(n)), λ n =>
     }
 }
 
-// In `u64` there is a largest `n`, so nothing grows for ever: 64 questions are always enough.
-theorem at_most_64_questions<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>, n: u64, key: A, fits: n.toNat() <= len(xs)): {
-    let mut counting = Counting { does: before, calls: 0 };
-    let _ = lower_bound(&mut counting, xs, n, key, fits);
-    counting.calls <= 64
-} {
-    le_trans(_, _, _, lower_bound_questions(before, xs, n, key, fits), Nat::width_le.mpr(BitVec::toNat_lt_pow(n)))
+// In `u64` there is a largest list, so nothing grows for ever: 64 rounds are always enough.
+theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(len(xs))): Loop::round_count(lower_bound::loop<u64, A>(xs, key), (0, BitVec::ofNat(len(xs)))) <= 64 {
+    le_trans(_, _, _, lower_bound_rounds<u64, A>(xs, key), Nat::width_le.mpr(fits))
 }
 
-// The search from the top of the file, in ℕ and in `u8`. Both ask whether 11, 5 and 7 go before 11.
-theorem eleven: {
-    let before = Counting { does: Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) }, calls: 0 };
-    let xs = [2, 3, 5, 7, 11, 13, 17, 19];
-    let in_nat = lower_bound(before, xs, 8, 11, by omega);
-    let in_word = lower_bound(before, xs, (8: u8), 11, by omega);
-    (in_nat.fst, in_nat.snd.calls) = (4, 3) ∧ (in_word.fst, in_word.snd.calls) = (4, 3)
-} {
-    ⟨Refl(), Refl()⟩
-}
+// The search from the top of the file, in ℕ and in `u8`.
+theorem eleven: (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): ℕ) = 4 ∧ (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): u8) = 4 { ⟨Refl(), Refl()⟩ }

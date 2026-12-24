@@ -90,6 +90,11 @@ namespace Nat {
         }⟩
     }
 
+    theorem width_mono({ m, n: ℕ }, h: m <= n): width(m) <= width(n) {
+        have all: n < 2 ^ width(n) := width_le.mp(le_refl(_));
+        width_le.mpr(by omega)
+    }
+
     // A number that is at most half as large has fewer digits.
     theorem width_lt({ m, n: ℕ }, some: 0 < n, half: 2 * m <= n): width(m) < width(n) {
         let digits := width_pos.mpr(some);
