@@ -1,4 +1,5 @@
 // Euler's theorem, and Fermat's for a prime modulus.
+export import self::chinese;
 export import self::units;
 export import std::core::perm;
 
@@ -167,9 +168,17 @@ namespace Prime {
 
     theorem fermat({ p: ℕ }, h: Prime(p), x: Mod(p)): x ^ p = x {
         have split: x ^ p = x * x ^ (p - 1) := Mod::pow_split(x, h.pos);
-        match Mod::eq_dec(x, 0) {
-            Inl(zero) => by ring(split, zero),
-            Inr(other) => by ring(split, pow_pred(h, other)),
+        if zero: x = 0 { by ring(split, zero) } else { by ring(split, h.pow_pred(zero)) }
+    }
+
+    // One step further. This form holds for `0` too.
+    theorem pow_back({ p: ℕ }, h: Prime(p), x: Mod(p), k: ℕ): x ^ ((p - 1) * k + 1) = x {
+        if zero: x = 0 {
+            rw(zero);
+            by ring
+        } else {
+            rw(pow_rest(h.pow_pred(zero), k, 1));
+            by ring
         }
     }
 }
@@ -185,4 +194,43 @@ theorem Prime::fermat_nat({ p: ℕ }, h: Prime(p), a: ℕ): a ^ p % p = a % p {
     have same: (Mod::of_nat(a): Mod(p)) ^ p = Mod::of_nat(a) := h.fermat(_);
     rw(Mod::of_nat_pow(p, a, p)) in same;
     Mod::of_nat_inj(same)
+}
+
+theorem Prime::pow_back_nat({ p: ℕ }, h: Prime(p), a, k: ℕ): a ^ ((p - 1) * k + 1) % p = a % p {
+    have same: (Mod::of_nat(a): Mod(p)) ^ ((p - 1) * k + 1) = Mod::of_nat(a) := h.pow_back(_, k);
+    rw(Mod::of_nat_pow(p, a, (p - 1) * k + 1)) in same;
+    Mod::of_nat_inj(same)
+}
+
+// The same mod `p * q`, which is what RSA rests on. Mod `p` and mod `q` it is the theorem
+// above. `p` and `q` are coprime, so a number is known mod `p * q` if it is known mod both.
+theorem Prime::pow_back_both(
+    { p, q, k: ℕ },
+    hp: Prime(p), hq: Prime(q),
+    apart: ¬(p = q),
+    once: k % ((p - 1) * (q - 1)) = 1,
+    x: Mod(p * q),
+): x ^ k = x
+{
+    let u := p - 1;
+    let v := q - 1;
+    let a := x.remainder;
+    have ⟨j, split⟩ := Nat::of_mod_eq(once);
+    have left: a ^ k % p = a % p := {
+        rw(split, mul_assoc(u, v, j));
+        hp.pow_back_nat(a, v * j)
+    };
+    have right: a ^ k % q = a % q := {
+        rw(split, mul_comm(u, v), mul_assoc(v, u, j));
+        hq.pow_back_nat(a, u * j)
+    };
+    have coprime: Coprime(p, q) := hp.coprime(λ divides => apart(hp.same_of_divides(hq, divides)));
+    have both: a ^ k % (p * q) = a % (p * q) := chinese_unique(coprime, left, right);
+    have whole: Mod::of_nat(a) = x := Mod::of_nat_remainder(Nat::mul_pos(hp.pos, hq.pos), x);
+    calc {
+        x ^ k = Mod::of_nat(a) ^ k := by rw(whole),
+        _ = Mod::of_nat(a ^ k) := Mod::of_nat_pow(p * q, a, k),
+        _ = Mod::of_nat(a) := Mod::of_nat_eq(both),
+        _ = x := whole,
+    }
 }

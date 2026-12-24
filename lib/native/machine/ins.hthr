@@ -59,12 +59,18 @@ namespace Native {
     }
 
     // An address in the program's memory: a register, maybe a scaled other one, and a
-    // constant.
+    // constant with a sign. The processor has room for 32 bits of it.
     struct Ref {
         base: Nat,
         index: Option<Pair<Nat, Scale>>,
-        far: Bits(64)
+        far: Bits(32)
     }
+
+    // The constant with its sign, as a whole word. It is computed in this way since
+    // `Bits::sext` takes the kernel about 70 times as many steps.
+    fn signed_far(c: Bits(32)) → Bits(64) { BitVec::sub(BitVec::bxor(Bits::zext(64, c), BitVec::ofNat(2147483648)), BitVec::ofNat(2147483648)) }
+
+    theorem signed_far_is(c: Bits(32)): signed_far(c) = Bits::sext(64, c) { by bv_decide }
 
     // Operations on two values of 128 bits.
     inductive VecTwo {
@@ -146,7 +152,7 @@ namespace Native {
         }
     }
 
-    fn ref_address(s: Mach, r: Ref) → Linear { BitVec::add(BitVec::add(s.at(r.base), index_value(s, r.index)), r.far) }
+    fn ref_address(s: Mach, r: Ref) → Linear { BitVec::add(BitVec::add(s.at(r.base), index_value(s, r.index)), signed_far(r.far)) }
 
     // A result of this size, put over the word that was there.
     fn over(s: Mach, size: Size, d: Nat, x: Bits(Size::bits(size))) → Mach { Mach::set(s, d, Act::merged(size, s.at(d), x)) }
@@ -424,8 +430,8 @@ namespace Native {
     // ## The processor's instructions
     fn ref_of(r: Ref) → Address {
         match r.index {
-            None => Does::near(reg(r.base), r.far),
-            Some(i) => Does::scaled(reg(r.base), reg(i.fst), i.snd, r.far)
+            None => Does::near(reg(r.base), signed_far(r.far)),
+            Some(i) => Does::scaled(reg(r.base), reg(i.fst), i.snd, signed_far(r.far))
         }
     }
 
@@ -682,8 +688,8 @@ namespace Native {
     theorem ref_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Ref, in_: RefIn(r), Q: Linear → View → Sort, then: Q(ref_address(s, r), v)): Does(own, Act::address(ref_of(r)), v, Q) {
         match r generalizing (in_, then) {
             Ref::mk(b, i, d) => match i generalizing (in_, then) {
-                None => Does::near_address(reg(b), d, s.at(b), v, Q, holds_reg(h, b, in_.fst), eq_subst_r(λ(a: Linear) => Q(BitVec::add(a, d), v), Linear::plus_zero(s.at(b)), then)),
-                Some(i) => Does::scaled_address(reg(b), reg(i.fst), i.snd, d, s.at(b), s.at(i.fst), v, Q, holds_reg(h, b, in_.fst), holds_reg(h, i.fst, in_.snd), then)
+                None => Does::near_address(reg(b), signed_far(d), s.at(b), v, Q, holds_reg(h, b, in_.fst), eq_subst_r(λ(a: Linear) => Q(BitVec::add(a, signed_far(d)), v), Linear::plus_zero(s.at(b)), then)),
+                Some(i) => Does::scaled_address(reg(b), reg(i.fst), i.snd, signed_far(d), s.at(b), s.at(i.fst), v, Q, holds_reg(h, b, in_.fst), holds_reg(h, i.fst, in_.snd), then)
             }
         }
     }
@@ -691,8 +697,8 @@ namespace Native {
     theorem address_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, r: Ref, below_: d < 15, in_: RefIn(r)): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), ref_of(r))), ins_after(Ins::address(d, r), s)) {
         match r generalizing (in_) {
             Ref::mk(b, i, a) => match i generalizing (in_) {
-                None => λ u => Does::bind(_, _, v, _, Does::near_offset(reg(b), a, s.at(b), v, _, holds_reg(h, b, in_.fst), eq_subst_r(λ(x: Linear) => Does(own, Act::writeGpr(Size::b64, reg(d), BitVec::add(x, a)), v, λ _ w => Holds(own, f, Mach::set(s, d, ref_address(s, Ref::mk(b, None, a))), w)), Linear::plus_zero(s.at(b)), write_reg(h, Size::b64, d, below_, _, _, λ w g => g)))),
-                Some(i) => λ u => Does::bind(_, _, v, _, Does::scaled_offset(reg(b), reg(i.fst), i.snd, a, s.at(b), s.at(i.fst), v, _, holds_reg(h, b, in_.fst), holds_reg(h, i.fst, in_.snd), write_reg(h, Size::b64, d, below_, _, _, λ w g => g)))
+                None => λ u => Does::bind(_, _, v, _, Does::near_offset(reg(b), signed_far(a), s.at(b), v, _, holds_reg(h, b, in_.fst), eq_subst_r(λ(x: Linear) => Does(own, Act::writeGpr(Size::b64, reg(d), BitVec::add(x, signed_far(a))), v, λ _ w => Holds(own, f, Mach::set(s, d, ref_address(s, Ref::mk(b, None, a))), w)), Linear::plus_zero(s.at(b)), write_reg(h, Size::b64, d, below_, _, _, λ w g => g)))),
+                Some(i) => λ u => Does::bind(_, _, v, _, Does::scaled_offset(reg(b), reg(i.fst), i.snd, signed_far(a), s.at(b), s.at(i.fst), v, _, holds_reg(h, b, in_.fst), holds_reg(h, i.fst, in_.snd), write_reg(h, Size::b64, d, below_, _, _, λ w g => g)))
             }
         }
     }

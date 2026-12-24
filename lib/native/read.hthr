@@ -89,11 +89,33 @@ namespace Native {
 
     theorem less_left(n, k, m: Nat, h: n < m): sub(n, k) < m { by omega }
 
+    theorem small_ref(reads: Bool, v: Val(Owning::ref_ty(reads))): small(Owning::ref_ty(reads))(v) {
+        match reads {
+            _ => ()
+        }
+    }
+
+    // An operation on places gives no buffer.
+    theorem small_owning(o: Owning::Op, v: Val(Owning::gives(o))): small(Owning::gives(o))(v) {
+        match o generalizing (v) {
+            nowhere(r) => small_ref(r, v),
+            step(r, _, _, _, _) => small_ref(r, v),
+            get(r, c) => match c generalizing (v) {
+                word(_) => (),
+                ref(s) => small_ref(Bool::or(r, s), v)
+            },
+            into(r, _) => small_ref(r, v),
+            out_of(r, _) => small_ref(r, v),
+            _ => ()
+        }
+    }
+
     // The operations keep to it.
     theorem small_compute(o: Op): (v: Vals(takes(o))) → Fine(o)(v) → small_all(takes(o))(v) → small(gives(o))(compute(o)(v)) {
         match o {
             data(_, _) => |_, h, _| h,
             store(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst)), h.fst),
+            owning(o) => |_, _, _| small_owning(o, _),
             prefix(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(len_take(v.fst, _, f)), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
             suffix(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(chain(len_drop(v.fst, _), index_sub_is(_, _))), less_left(_, _, _, h.fst)),
             _ => |_, _, _| ()

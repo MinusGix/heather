@@ -291,7 +291,7 @@ namespace Native {
         once: many_ways(LinuxCall::ways(c)) = false,
         who: Nat → Nat,
         told: AsTold(few_of(LinuxCall::params(c)), (LinuxCall::summary(c)).back, LinuxCall::ways(c), 0, who),
-        results: (t: Mach) → t.at(0) = (reply_of(c, vs, k, o)).word → ((l: Nat) → untouched(l) = true → t.at(l) = reg_words(x.gpr)(l)) → t.mem = Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o)) → AtLabel(under(A, who), LinuxCall::ways(c))(LinuxCall::does(c)(vs))(λ _ => Way::mk(0, few_of(LinuxCall::params(c)), Nil))(0)(first_words((LinuxCall::convention(c)).results, t))
+        results: (t: Mach) → t.at(0) = (reply_of(c, vs, k, o)).word → ((l: Nat) → untouched(l) = true → t.at(l) = reg_words(x.gpr)(l)) → t.mem = Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o)) → AtLabel(under(A, who), LinuxCall::ways(c))(LinuxCall::does(c)(vs))(λ _ => Way::mk(0, few_of(LinuxCall::params(c)), Nil))(0)(first_words(all_inside(0, (LinuxCall::convention(c)).results), t))
     }
 
     theorem inside_same(p: Nat, small: p < 15): seen_inside(0, p) = p { way_false(_, _, _, leb_false(15, p, small)) }

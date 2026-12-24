@@ -171,8 +171,13 @@ fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &[], A
 #[test]
 fn category_theory_in_the_small_kernel() { check("category", &["std/category"], &[], ALL_STEPS) }
 
+/// `std/cost/native` is about the code that the compiler makes, and
+/// `lib/native` isn't checked here either.
 #[test]
-fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &MATHEMATICS, 20_000_000) }
+fn costs_in_the_small_kernel() {
+    let others: Vec<_> = MATHEMATICS.into_iter().chain(["std/cost/native"]).collect();
+    check("cost", &["std/cost"], &others, 20_000_000)
+}
 
 #[test]
 fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS) }

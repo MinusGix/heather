@@ -633,6 +633,17 @@ A rule can also **compute its new side** from the constants. `x / 10` has no shi
 factor was found doesn't matter, and a wrong formula there could only lose the optimization. A `rule theorem` can't say this, since all its conditions are read at once: a shift in the second can't rely
 on the first. So this rule is a value of the type `Equation`, brought in with `register rule`, as any file can.
 
+For 64 bits, [high_reciprocal.hthr](../../lib/native/optimize/high_reciprocal.hthr) does the same with the upper half of a product. A factor may need 65 bits there, so there are three forms, the cheapest first:
+
+| | Form | Why it is right |
+| --- | --- | --- |
+| `x / 10` | `high(x, m) >> 3` | the factor is a word |
+| `x / 14` | `high(x >> 1, m) >> 2` | half of `x` has a bit less, so a shorter factor is good enough |
+| `x / 7` | `(((x - t) >> 1) + t) >> 2`, with `t = high(x, m)` | the factor is `m + 2⁶⁴`, and this sum never gets too long |
+
+Every constant from 3 to 300 that isn't a power of two finds one of them, and the machine code is what gcc writes. *Not there yet:* if `x` is known to be small, the third form is never needed, but the search
+doesn't look at ranges. And `x % c == 0` needs no quotient at all: a product with the inverse of an odd `c`, and one comparison.
+
 None of them mentions scopes, labels, loops or the rest of the program. *New against the sketch:* a rule matches through several operations, a derivation goes in both
 directions, and it can say that an operation is *allowed*. The last one is needed since a rule may only bring a shift or a division where it is known to be allowed.
 
@@ -643,7 +654,7 @@ The derivation back is what makes tests useful. After `if i < n { … }` the gra
 | --- | --- |
 | Constants, dead branches, tests that follow from others | the property `facts` (ranges, bits) |
 | Algebra, `x * 8`, `x / 8`, `x % 8` | a rule each |
-| `x / 10`, `x % 10` for words of up to 32 bits | a rule that computes the factor |
+| `x / 10`, `x % 10` for words of any width | a rule that computes the factor |
 | Turning a word: `(x >> k) \| (x << m)` | a rule whose condition is that `k + m` is the width. `Op::shift` turns too, and the library's `rotr` is read as that, by any count |
 | Fewer steps on bits: `(e & f) ⊕ (~e & g)` as in SHA-256 | a rule each |
 | Reading a place after a store to it, or beside it | a rule about `load(store(b, i, v), j)` |
@@ -662,7 +673,9 @@ graph without a thought about scopes. That solved what the sketch couldn't do:
 - **Rules through several operations**, since the operations in between are classes, whether they are in the code or not.
 - **Joining two values that turn out equal later.** One class then speaks for both. What was computed from the other is looked at again, up to a fixed depth.
 - **Choosing by cost.** Each class knows its cheapest form. The prices are [one function](../../lib/native/optimize/price.hthr) from operations to numbers, and a model of a processor
-  takes its place later.
+  takes its place later. What a form costs is a time: its own price, after the **latest** of its arguments, since operations that don't need each other run side by side. All work added up decides between equal times.
+  *What went wrong before:* it was the sum of the arguments. `x % 10` is `x - x / 10 * 10`, which mentions `x` twice, so whatever `x` had cost counted twice, and in a row of remainders four times, and eight times. From the third
+  on, a division looked cheaper than a product. *Where the time can go wrong:* it spends work to save a cycle, which is wrong in a loop that has nothing to wait for. It hasn't happened in the race.
 
 **What has one spelling is written in one way.** `x + 1 + 2 + 3 + 4` has a form for each order of its numbers, and rules that turn each into the others find them all: with a fifth number, the kernel ran out of steps. So
 a rule's *effect* decides how it is used. The compiler works it out from the two sides, by counting their operations once the constants are computed. Nobody has to say it, and it holds for a user's rules too.
@@ -773,7 +786,7 @@ loop which operations stay in it since they may not be allowed before it. It is 
 **The place is found from the words.** The code has no positions, and giving it some would mean that every pass has to keep them. But the words of the report are an expression again. So `heather build` looks for one like it in the
 function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none.
 
-What it doesn't have yet: the names of a loop's values (they are `v5`), and which rules were used.
+What it doesn't have yet: the names of a loop's values (they are `v5`), and which rules were used. Minus wants the whole report back that the old compiler had begun: [the steps, and which proof would help most](../../issues/optimizer-says-what-it-did.md).
 
 **What the source proves counts too.** The operation `known(b)` takes a bit. Its condition is that the bit is `true`, and on the machine it is nothing. In a program, `proved(h)` writes it:
 
@@ -1352,7 +1365,7 @@ In the word code the registers are hidden: `w9 := the second result of w6 and w7
   fails. So the plan must have moved it away before, and this needs no rule of its own.
 - *Narrow words.* For a division, 8 and 16 bits are made 32 bits long first, and the low part of the result is proved right. A narrow product needs no high half: it fits in a longer word.
 
-With `high_product`, `x / 10` on `u64` is four instructions and no division:
+With `high_product`, `x / 10` on `u64` is four instructions and no division. The optimizer [finds it](#small-pieces):
 
 ```
 movabs rcx, 0xcccccccccccccccd
@@ -1516,7 +1529,7 @@ theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
 **The caller's and the callee's view of one stack.** The callee has everything below its return address, down to what it needs. For the caller this is the room under its own slots. So `Frame`
 has a part `under`, which the routine never uses itself, and the callee gets a frame of its own inside it. The buffers of the callee are the caller's, with the rights that the caller has.
 
-#### Arguments on the stack
+#### Arguments and results on the stack
 
 C's convention has six registers for arguments, and a buffer takes two. So a function of four lists has two words more, and these go to the stack. This is what lies there during the call of a routine with `n` slots:
 
@@ -1538,6 +1551,17 @@ registers, or fewer.
 The plan has to know where the arguments are before it has chosen how many slots it needs, and they are above those slots. So it is made for a routine with very many slots, and afterwards the places above the ones in use move down (`lowered`). That is part of the guess, and the test sees only the result.
 
 Functions of 8 to 11 words that call each other in a loop, with arguments that go from stack to stack in another order, were compared with C for 20,000 random inputs each, compiled with and without optimization.
+
+**Results go the same way back.** Eight or nine words of them are in registers. The others are in the caller's first slots, where its arguments were:
+
+```heather
+struct Ten { a: u64, b: u64, …, j: u64 }
+fn spread(x, y: u64) → Ten { … }                      // the last two words go to slots n + 1 and n + 2
+fn gather(x, y: u64) → u64 { let t := spread(x, y); t.a + 2 * t.b + … + 10 * t.j }     // and are in slots 0 and 1 here
+```
+
+`over` is the larger one of both counts. Register 0 is on the way from slot to slot, and says which way the routine returned, so no result is in it then. C has no results of this kind. It can call `gather`, and `gather` calls `spread`.
+This was a reason to refuse a program until 24 December 2026.
 
 *What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, where a register that the callee keeps would sometimes be better (`rbx`, say). In a loop the plan
 [takes such a register](#words-in-a-loop), and elsewhere not yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
@@ -1680,7 +1704,6 @@ program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it 
 | Missing | What it needs |
 | --- | --- |
 | changing a table of constants | a buffer in the frame |
-| more than eight words of results | places in the caller's frame, as for arguments. C can't receive them this way, so it is only for calls between our own routines |
 
 #### Every test that can still say no
 
@@ -1691,7 +1714,7 @@ The aim is that a program is refused only for something that its author can see.
 | a store to a table of constants | the author, in the source | buffers in the frame, and then a copy that the author asks for |
 | the table that an operation uses is among the program's, `find_bytes` | nobody | done: `constants_there` |
 | an item of an old buffer is used, or a call that changes a buffer gets two that may be the same. The length of an old buffer is fine, since it can't change | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never needs a description that is `changed` |
-| at most 8 words of results | nobody should | places in the caller's frame |
+| there are places for all arguments and results, `fits` | nobody | done: `needs_no_plan`. Those without a register are in the caller's first slots |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile`, or is a system call | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
@@ -1700,7 +1723,7 @@ The aim is that a program is refused only for something that its author can see.
 | the summaries of the routines have settled, `settle`, and each routine agrees with its own | nobody | done: `always_fits` |
 | the convention names places that may be used, `of_regs` and `has_places` | nobody | done for C's convention: `has_code`. Another convention is tested once |
 | a store goes to a buffer that the callers were told of, `may_through` | nobody should | `see` reports what changes on the ways out of a routine. A store on a way that never ends isn't on one. So `see` has to say, too, what changes at all |
-| the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody should | for each form of instruction that we emit, a theorem that the encoder has bytes for it. That the bytes are right is proved (`encoded_routine`), except for jumps |
+| the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody should | for each form of instruction that we emit, a theorem that the encoder has bytes for it. An index that is a large constant did fail here (`xs[3000000000]`). Now the constant in an address has the type `Bits(32)`, so none is too large. That the bytes are right is proved (`encoded_routine`), except for jumps |
 
 Apart from the old buffers and the table of constants, none of these refuses any of the examples.
 
@@ -1721,7 +1744,7 @@ out when a program is compiled.
 *A loop* needs what is true in every round, so `look_around` looks again until nothing new comes out. That a certain number of looks is enough would be a proof about counting. It isn't needed: if the looks run out,
 each buffer may be any of them. That is less than could be known, and it is right for every loop. `settle` does the same for the summaries of routines that call each other. Neither has happened.
 
-`has_code` puts the pieces together. For C's convention, with the one of each system call beside it, there are four things that can keep a routine from having code: its own code (`ok`), more than eight words of results, in it or in what it calls, and a frame of 2 GiB.
+`has_code` puts the pieces together. For C's convention, with the one of each system call beside it, there are two things that can keep a routine from having code: its own code (`ok`), and a frame of 2 GiB.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
@@ -1736,12 +1759,11 @@ difference: there is no test of the code in it. Its proof is short because the i
 `finish_with` takes the plan if it passes, and this code otherwise. So the registers are no reason to refuse a routine, and that is a theorem (`needs_no_plan`):
 
 ```heather
-theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true,
-    few: leb(most_words(ways), 8) = true, calls: calls_few(picked.code) = true):
+theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true):
     (finish_with(usual_convention, p, system_v(…, ways), params, ways, picked)).ok = true
 ```
 
-It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense. `few` and `calls` say that the routine and the ones that it calls have at most eight words of results.
+It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense, and for any number of arguments and results.
 
 No example needs this code: all their plans pass. To test it, all of them were compiled with a plan that never passes. The same ones compile, `mix` has 157 bytes in place of
 14, and `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and `sort` gave the right results in 200,000 calls from C.
@@ -2262,7 +2284,7 @@ For Minus. Each works in the recommended way today.
 
 **Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. References can be returned and stored. The details
 are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, the programs that decide it, a proved prototype
-([`references`](../../examples/compiler-sketch/references/rules.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
+([`references`](../../lib/native/owning/rules.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
 the same one, and only `Apart` is a proposition.
 
 [A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and
@@ -2442,8 +2464,8 @@ Mine first where I have a preference.
 
 **From the optimizer** (§9). None of these holds anything up: the recommendation is what is built, or nothing is.
 
-300. **Do we add an operation for the high half of a product?** *Built as recommended,* on the side of the operations and the machine stage: [`Op::high_product`](#division-and-the-high-half-of-a-product), always on `u64`, since a shorter product fits in a
-    longer word. *Still open, for the optimizer:* the rule that turns `x / 10` on `u64` into it. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width.
+300. **Do we add an operation for the high half of a product?** *Settled, and built as recommended:* [`Op::high_product`](#division-and-the-high-half-of-a-product), always on `u64`, since a shorter product fits in a
+    longer word. The optimizer uses it for divisions of `u64` by a constant.
 301. **How does a fact that is proved in the source reach the optimizer?** *Built as recommended,* on the side of the operations and the optimizer: `known(b)`, whose condition is that `b` is `true`, and which is no code ([section 9](#finding-facts)).
     A program says `if proved(h) { x & 255 } else { 0 }`. *Still open, for the reader:* that hypotheses count by themselves, as in `fn low(x: u64, h: x < 256) → u64 { x & 255 }`. *Recommended:* the reader adds a `known` for each hypothesis in
     scope that it can read as a test. The proofs that places are apart, from the [operations on places](place-operations.md), can come in the same way.

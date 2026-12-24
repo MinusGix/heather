@@ -29,3 +29,8 @@ two 3.7 s, and the third loop brings 27 s more, so the cost comes from what is i
 a function of their own, the whole file takes 1.4 s ([bench/programs/merge](../bench/programs/merge/merge.hthr)).
 
 **Done when** the function above is checked in about the time that its loops take apart.
+
+## Log
+
+- 2026-12-24: Kruskal's algorithm in one function, with a loop for the keys, one that fills a table which carries a proof, and one over the edges with six `omega`s about that table: 11.7 s for this function, 0.6 of them in the kernel.
+  With plain lists and tests in place of the proofs ([bench/programs/kruskal](../bench/programs/kruskal/kruskal.hthr)) it is 1.9 s.

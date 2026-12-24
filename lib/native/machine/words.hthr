@@ -42,7 +42,7 @@ namespace Native {
     struct At {
         base: Arg,
         index: Option<Pair<Arg, Scale>>,
-        far: Bits(64)
+        far: Bits(32)
     }
 
     // Each gives one word. The first operand of most is the word that the result is
@@ -106,7 +106,7 @@ namespace Native {
         }
     }
 
-    fn at_address(s: Mach, r: At) → Linear { BitVec::add(BitVec::add(arg_value(s, r.base), index_at(s, r.index)), r.far) }
+    fn at_address(s: Mach, r: At) → Linear { BitVec::add(BitVec::add(arg_value(s, r.base), index_at(s, r.index)), signed_far(r.far)) }
 
     fn put_over(size: Size, x: Bits(64), y: Bits(Size::bits(size))) → Bits(64) { Act::merged(size, x, y) }
 
@@ -336,7 +336,7 @@ namespace Native {
         }
     }
 
-    theorem same_at_address(r: At, x: Arg, at_: Nat → Arg, w, s: Mach, p: arg_value(s, x) = arg_value(w, r.base), h: Agree(index_args(r.index), at_, w, s)): at_address(s, at_with(r, x, at_(0))) = at_address(w, r) { cong_args(λ(a: Bits(64))(b: Bits(64)) => BitVec::add(BitVec::add(a, b), r.far), p, same_index(r.index, at_, w, s, h)) }
+    theorem same_at_address(r: At, x: Arg, at_: Nat → Arg, w, s: Mach, p: arg_value(s, x) = arg_value(w, r.base), h: Agree(index_args(r.index), at_, w, s)): at_address(s, at_with(r, x, at_(0))) = at_address(w, r) { cong_args(λ(a: Bits(64))(b: Bits(64)) => BitVec::add(BitVec::add(a, b), signed_far(r.far)), p, same_index(r.index, at_, w, s, h)) }
 
     theorem op_same(o: WordOp, at_: Nat → Arg, w, s: Mach, mem: s.mem = w.mem, h: Agree(op_args(o), at_, w, s)): op_value(op_with(o, at_), s) = op_value(o, w) {
         match o generalizing (h) {
@@ -442,20 +442,30 @@ namespace Native {
     // The processor extends 32-bit constants with their sign.
     fn short(size: Size, c: Bits(64)) → Bool {
         match size {
-            b64 => BitVec::eq_bit(Bits::sext(64, Bits::zext(32, c)), c),
+            b64 => BitVec::eq_bit(signed_far(Bits::zext(32, c)), c),
             _ => true
+        }
+    }
+
+    // The constant as part of an address, if it fits there.
+    fn near(c: Bits(64)) → Option<Bits(32)> { way(short(Size::b64, c), Some(Bits::zext(32, c)), None) }
+
+    theorem near_right(c: Bits(64), k: Bits(32), is_: near(c) = Some(k)): signed_far(k) = c {
+        match bool_dec(short(Size::b64, c)) {
+            Inl(yes) => chain(map_eq(signed_far, _, _, flip(Option::some_inj(_, _, chain(flip(way_true(_, _, _, yes)), is_)))), BitVec::eq_of_eq_bit(64, _, _, yes)),
+            Inr(no) => false_elim(none_is_some(k, chain(flip(way_false(_, _, _, no)), is_)))
         }
     }
 
     // A constant that is added to a whole word. The processor can do that with a word that
     // is somewhere else, and in one instruction.
-    fn far_sum(o: AluOp, size: Size, y: Arg) → Option<Bits(64)> {
+    fn far_sum(o: AluOp, size: Size, y: Arg) → Option<Bits(32)> {
         match y {
             at_(_) => None,
             imm(c) => match size {
                 b64 => match o {
-                    add => way(short(Size::b64, c), Some(c), None),
-                    sub => way(short(Size::b64, BitVec::neg(c)), Some(BitVec::neg(c)), None),
+                    add => near(c),
+                    sub => near(BitVec::neg(c)),
                     _ => None
                 },
                 _ => None
@@ -463,20 +473,13 @@ namespace Native {
         }
     }
 
-    theorem short_sum(c: Bits(64), o: Option<Bits(64)>, b: Bool, is_: way(b, Some(c), None) = o): (k: Bits(64)) → o = Some(k) → k = c {
-        match b generalizing (is_) {
-            true => λ k e => flip(Option::some_inj(_, _, chain(is_, e))),
-            false => λ k e => false_elim(none_is_some(k, chain(is_, e)))
-        }
-    }
-
-    theorem far_sum_right(o: AluOp, size: Size, y: Arg, k: Bits(64), a: Bits(64), s: Mach, is_: far_sum(o, size, y) = Some(k)): BitVec::add(a, k) = put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o)) {
+    theorem far_sum_right(o: AluOp, size: Size, y: Arg, k: Bits(32), a: Bits(64), s: Mach, is_: far_sum(o, size, y) = Some(k)): BitVec::add(a, signed_far(k)) = put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o)) {
         match y generalizing (is_) {
             at_(_) => false_elim(none_is_some(k, is_)),
             imm(c) => match size generalizing (is_) {
                 b64 => match o generalizing (is_) {
-                    add => map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, short_sum(c, _, _, Refl())(k, is_)),
-                    sub => chain(map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, short_sum(BitVec::neg(c), _, _, Refl())(k, is_)), flip(BitVec::sub_eq_add_neg(a, c))),
+                    add => map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, near_right(c, k, is_)),
+                    sub => chain(map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, near_right(BitVec::neg(c), k, is_)), flip(BitVec::sub_eq_add_neg(a, c))),
                     _ => false_elim(none_is_some(k, is_))
                 },
                 _ => false_elim(none_is_some(k, is_))
@@ -561,19 +564,19 @@ namespace Native {
 
     theorem ref_same(r: At, s: Mach, h: at_ok(r) = true): ref_address(s, ref_for(r)) = at_address(s, r) {
         let ok := both_true(_, _, h);
-        cong_args(λ(a: Bits(64))(b: Bits(64)) => BitVec::add(BitVec::add(a, b), r.far), at_value(r.base, s, ok.fst), index_same(r.index, s, ok.snd))
+        cong_args(λ(a: Bits(64))(b: Bits(64)) => BitVec::add(BitVec::add(a, b), signed_far(r.far)), at_value(r.base, s, ok.fst), index_same(r.index, s, ok.snd))
     }
 
     // In place of the word at `d`, the operand that is there.
     theorem owned(g: Bits(64) → Bits(64), a: Arg, d: Nat, s: Mach, h: owns(a, d) = true): g(s.at(d)) = g(arg_value(s, a)) { map_eq(λ(a: Arg) => g(arg_value(s, a)), Arg::at_(d), a, flip(owns_right(a, d, h))) }
 
-    theorem alu_emits({ own: Rights }, f: Frame(own), o: AluOp, size: Size, x, y: Arg, d: Nat, s: Mach, far: Option<Bits(64)>, is_: far_sum(o, size, y) = far, ok: emit_ok(WordOp::alu(o, size, x, y), d) = true): Pair<AllMem(f, emit(WordOp::alu(o, size, x, y), d))(s), Got(s, after_all(emit(WordOp::alu(o, size, x, y), d))(s), d, op_value(WordOp::alu(o, size, x, y), s))> {
+    theorem alu_emits({ own: Rights }, f: Frame(own), o: AluOp, size: Size, x, y: Arg, d: Nat, s: Mach, far: Option<Bits(32)>, is_: far_sum(o, size, y) = far, ok: emit_ok(WordOp::alu(o, size, x, y), d) = true): Pair<AllMem(f, emit(WordOp::alu(o, size, x, y), d))(s), Got(s, after_all(emit(WordOp::alu(o, size, x, y), d))(s), d, op_value(WordOp::alu(o, size, x, y), s))> {
         let value := λ(a: Bits(64)) => put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o));
-        let Fits := λ(far: Option<Bits(64)>) => match far {
+        let Fits := λ(far: Option<Bits(32)>) => match far {
             None => owns(x, d),
             Some(_) => is_at(x)
         } = true;
-        let code := λ(far: Option<Bits(64)>) => match far {
+        let code := λ(far: Option<Bits(32)>) => match far {
             None => [Ins::alu(o, size, d, y)],
             Some(c) => way(owns(x, d), [Ins::alu(o, size, d, y)], [Ins::address(d, Ref::mk(place_of(x), None, c))])
         };
@@ -584,10 +587,10 @@ namespace Native {
             None => there(ok'),
             Some(c) => match bool_dec(owns(x, d)) {
                 Inl(e) => eq_subst_l(Good, way_true(_, _, _, e), there(e)),
-                Inr(e) => eq_subst_l(Good, way_false(_, _, _, e), (((), ()), got_set(s, d, _, _, chain(map_eq(λ(a: Bits(64)) => BitVec::add(a, c), _, _, chain(Linear::plus_zero(s.at(place_of(x))), at_value(x, s, ok'))), far_sum_right(o, size, y, c, arg_value(s, x), s, is_)))))
+                Inr(e) => eq_subst_l(Good, way_false(_, _, _, e), (((), ()), got_set(s, d, _, _, chain(map_eq(λ(a: Bits(64)) => BitVec::add(a, signed_far(c)), _, _, chain(Linear::plus_zero(s.at(place_of(x))), at_value(x, s, ok'))), far_sum_right(o, size, y, c, arg_value(s, x), s, is_)))))
             }
         };
-        eq_subst_l(λ(far: Option<Bits(64)>) => Good(code(far)), is_, good)
+        eq_subst_l(λ(far: Option<Bits(32)>) => Good(code(far)), is_, good)
     }
 
     theorem emit_right({ own: Rights }, f: Frame(own), o: WordOp, d: Nat, s: Mach, ok: emit_ok(o, d) = true, mem: OpMem(f, o, s)): Pair<AllMem(f, emit(o, d))(s), Got(s, after_all(emit(o, d))(s), d, op_value(o, s))> {

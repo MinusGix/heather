@@ -12,22 +12,22 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Optimizer** | `lib/native/optimize/` | optimizer | the same |
 | **Machine code** | `lib/native/machine/` | machine code | the same |
 | **Object files** | `lib/native/object/`, `crates/k1-cli/src/build/` | object files | the same |
-| **Ownership** | its design, `examples/compiler-sketch/` | ownership, memory model | Designs, prototypes and now `lib/native/owning/`, on `claude/owning`. New operations in `op.hthr` only when reader, optimizer and machine code have no objections |
+| **Ownership** | its design, `examples/compiler-sketch/` | ownership, memory model | `lib/native/owning/`, on `claude/ownership-design`. It also changes what it needs in the rest of the compiler |
 | **The outside world** | `lib/std/world/`, and its [design](../language/outside-world-design.md) | files and terminal | Nobody else changes them |
 | **The processor's view** | `lib/x86/Thread/Act.hthr`, `Eager.hthr`, `Touches.hthr`, `Insn/` | more instructions. System calls and whole runs in the same folder: files and terminal | the same. Machine code only uses them |
-| **Measuring compiled code** | `bench/` | nobody at the moment. The race is on `master`: `scripts/race` | It changes nothing in `lib/native`, and tells the thread whose part is slow |
+| **Measuring compiled code** | `bench/` | the race: `scripts/race`. At the moment it makes `[A; n]` in the library | It changes nothing in `lib/native`, and tells the thread whose part is slow |
 | **Kernels** | `crates/k1`, `crates/k1-arena`, `lean/` | kernel review. That data types keep the logic consistent is proved. One commit of `claude/nice-einstein-bw01bs` waits for [question 101](../questions.md) | Nobody else changes them |
 | **Tactics for numbers and words** | `crates/k1-omega`, `ground` | speed | Others file an issue |
 | **New mathematics** | `lib/std/analysis/functions/` (sine, `exp` and so on). `lib/std/number/`, `cost/`, `finite/`, `graph/` and `memory/` are on `master` | number theory | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
 | **Real functions** | `lib/std/num/creal.hthr`, `lib/std/analysis/real` and new files beside it | number theory | Nobody else changes them |
-| **Matrices** | `lib/std/linear/`, new | number theory. Its design comes first, and then one file for Minus to read | the same |
+| **Matrices** | `lib/std/linear/`, new | number theory, on `claude/matrices` | the same |
 | **Maps and trees** | `lib/std/data/tree`, `map`, `heap`, `graph`, `uf` | issue cleanup, on `claude/blissful-goodall-qb1x8u` | the same. Each type carries the proof that it is well formed |
 | **Memory in the library** | `lib/std/memory/` | memory model | the same |
 | **Library** | the rest of `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
 | **Scripts** | `scripts/`, `.github/` | scripts | |
 
-A small change in another area is fine if you say so in the commit. For a large one, ask its thread.
+A small change in another area is fine if you say so in the commit. For a large one, ask its thread. Nobody has to ask Minus for either ("we should avoid *overly* constraining our subthreads", 2026-12-24). The kernel and the rules of the language are the exception.
 
 ## Where threads meet
 
@@ -40,18 +40,19 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-On `master` are the optimizer, the reader that reads each loop once, object files, a proof about the program that `heather run` starts, machine code whose loops test at their end and that can
-lend a function the output, a heap, the system calls of a whole run, a small `cat`, interval trees, AES and GCM, loops over lanes, Dijkstra on any graph, a register allocator that spills only if
-needed, UTF-8 and edit distance, the functions on real numbers with their digits, one product on ℕ (`*` computes), `rw` along the ≈ of each part, the ownership prototype with its check for whole
-programs, the Lean proof that data types keep the logic consistent, and a choice between two words without a jump.
-`claude/next` holds what is being tested together before it goes there: matrices and their symbols, `d ∣ n` and `λ => e`, patterns that name their fields, undo and congruence closure, a check that
-shows every error, and slices in the ownership prototype.
+`master` moves to a commit of `claude/next` when GitHub's full run on it is green. In `claude/next` since the last one, 24 December 14:00 UTC: ownership in `lib/native/owning` with its operations in the compiler's
+language, the running time of compiled code, fast 64-bit division by a constant, `Native::unguessable`, `copy_over` as one instruction, Kruskal's algorithm, RSA with keys, and a heap that compiles.
 
-1. The rule for instances (question 286), which merges `claude/next` first, since both changed how an operator finds its meaning.
-   Then `heather run` in less than 2 seconds, a `cat` with file names, and a heap for large blocks, in whatever order they are tested. Each merges `master` first.
-2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
-3. The spelling pass over `lib/`. No other branch may have open changes there.
-4. Library work, many threads at once, one folder each.
+Next in line, each when its session says that it is ready:
+
+1. `claude/outside-world`: files, the terminal and the clock. And `claude/object-files`: `fn main` as a program without C. The second one to be merged takes in the first.
+2. `claude/memory-model`: the heap asks Linux to move pages.
+3. `claude/array`: `[A; n]` is `Array<A, n>`. Then `claude/matrices` with `solve`, the inverse and the determinant, and after that one type for a matrix.
+4. `claude/blissful-goodall-qb1x8u`: `==` and `by decide` for one's own types, and recursion wherever it ends.
+5. Signs for sets, then `if` with a proposition, `∀ i < m` and `h.symm` (notation).
+6. The names `f::native`, by a script, after object files.
+7. The change of the small kernel that finishes half of what is left, after its review and with Minus's yes.
+8. The spelling pass over `lib/`. No other branch may have open changes there.
 
 ## What starts next
 
