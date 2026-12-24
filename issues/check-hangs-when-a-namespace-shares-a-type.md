@@ -34,7 +34,7 @@ Ask the question for all roots before the loop in `pass`, while the syntax is as
 let inferred: Vec<_> = ast.roots.iter().map(|&root| infers_universe(&ast, leaf(&ast, root).1)).collect();
 ```
 
-and use `inferred[i]` for `open`.
+and use `inferred[i]` for `open`. Tried in a separate build, without committing it: 0 of 8 fresh checks of the same file hung.
 
 A file of 300 short theorems, by turns with `V: Type` and `V: Sort(u)`, didn't hang in 6 checks, so the example needs a proof that decides on the universe, or a slower file.
 
