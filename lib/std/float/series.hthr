@@ -1,5 +1,6 @@
 import self::creal_interval;
 import std::num::creal_lipschitz;
+import std::num::rat::field;
 
 // The bound starts at a specified index, independent of the precision.
 struct Series {
@@ -55,21 +56,12 @@ theorem series_err_half(s: Series, k: Nat, hk: s.start <= k): rLe(radd(series_er
 // The budget for the distance between partial sums telescopes.
 theorem series_tail(s: Series, n: Nat, h: s.start <= n, j: Nat): rLe(radd(rabs(rsub(series_sum(s, j + n), series_sum(s, n))), series_err(s, j + n)), series_err(s, n)) {
     let a = series_sum(s, n);
-    let b = series_err(s, n);
     match j {
-        Zero => le_of_le_of_same(radd(rabs(rsub(a, a)), b), radd(rzero(), b), b, radd_le_mono_r(rabs(rsub(a, a)), rzero(), b, le_of_same(rabs(rsub(a, a)), rzero(), abs_sub_self(a))), rzero_add(b)),
+        Zero => by linarith(abs_sub_self(a)),
         Succ(i) with (ih) => {
-            let k = i + n;
-            let t = series_term(s, k);
-            let u = series_sum(s, k);
-            let v = rabs(rsub(u, a));
-            let w = rabs(rsub(radd(u, t), a));
-            let e = series_err(s, Succ(k));
-            let d = rabs(t);
-            let step = dist_join(radd(u, t), u, a, d, v, le_of_same(rabs(rsub(radd(u, t), u)), d, abs_respects(rsub(radd(u, t), u), t, add_sub_cancel_l(u, t))), rle_refl(v));
-            let step2 = le_of_le_of_same(w, radd(d, v), radd(v, d), step, radd_comm(d, v));
-            let bound = series_err_step(s, k, le_trans(s.start, n, k, h, le_add_r(i, n)));
-            rle_trans(radd(w, e), radd(v, radd(d, d)), b, le_of_le_of_same(radd(w, e), radd(radd(v, d), d), radd(v, radd(d, d)), radd_le_mono(w, radd(v, d), e, d, step2, bound), radd_assoc(v, d, d)), ih)
+            let u = series_sum(s, i + n);
+            let t = series_term(s, i + n);
+            by linarith(ih, dist_triangle(radd(u, t), u, a), abs_respects(rsub(radd(u, t), u), t, add_sub_cancel_l(u, t)), series_err_step(s, i + n, by omega))
         },
     }
 }

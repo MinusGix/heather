@@ -619,7 +619,7 @@ Without the one that needs a new solver, 504 lines become 367, and 23,958 charac
 List every `theorem` in the `.hthr` files of `lib/std` and `lib/native`, by path and then by line. A proof is as long as the lines between the `{` that ends its statement and the `}` that closes it, without blank lines and lines of only a comment.
 1046 of 15,014 have more than ten. 1046 / 30 is 34, so these are number 34, 68, …, 1020.
 
-For each, the shortest version that I found was put in its place in a copy of `lib/`, checked without axioms, and counted after `heather fmt`. So "10" is a proof that exists, and no guess. The versions aren't in the library.
+For each, the shortest version that I found was put in its place in a copy of `lib/`, checked without axioms, and counted after `heather fmt`. So "10" is a proof that exists, and no guess. [This issue](../../issues/old-proofs-without-todays-steps.md#where-the-23-are) says which of them are in the library.
 
 ### The 30
 

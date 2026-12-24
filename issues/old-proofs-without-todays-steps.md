@@ -23,6 +23,16 @@ The count also found what stands in the way: [[ground-applies-a-number]], [[grou
 
 A `rw` that an `if` or a `match` has already done fails today, which is right, but it makes the first attempt look wrong. Take it away.
 
+## Where the 23 are
+
+| Proofs | |
+|---|---|
+| `new_forest` (cost/union_find), `first_from_first` (data/bitvec/single), `word_at_or_at_other` (data/set/bitset), `first_at_least_split` (data/tree/eytzinger), `unlink` (data/uf/classes), `eft_guard_minus` (float/eft), `series_tail` (float/series), `part_frames` (sys/machine/part), `ascii_denotes` (text/regex/utf8) | In the library since 2026-12-24. The files have 60 lines less |
+| `fold_prepend` (algebra/finite_fold), `right_place` (sys/regalloc) | Wait for the branches `claude/design-notation` and `claude/optimistic-darwin-xs3q6g`, which change these files |
+| Two in `lib/std/memory`, two in `lib/std/number` | Left to the threads that work there |
+| Those in `lib/native` | Left to those who write the compiler |
+| `items_merge` (finite/examples) | Needs a new solver, *products*: two products are equal if each factor occurs equally often, here for the sum of multisets ([the design](../docs/metaprogramming/tactics-in-heather-design.md)) |
+
 Where to begin: files whose authors aren't working on them, with the longest proofs first. `lib/native` belongs to those who write the compiler.
 
 ## Done when
