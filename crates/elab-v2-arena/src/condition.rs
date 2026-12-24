@@ -31,7 +31,7 @@ impl Condition {
 #[derive(Clone)]
 pub(super) struct Condition {
     /// The computed answer, and its type.
-    bit: E,
+    pub(super) bit: E,
     bool: E,
     shape: Shape,
     /// The proposition and its `Decide` dictionary. A plain `Bool` works
