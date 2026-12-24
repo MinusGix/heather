@@ -797,7 +797,7 @@ Ours is built like Cranelift's: a value enters the graph when it is created, and
 **The library's [e-graph](../../lib/std/data/egraph.hthr) isn't used.** It has no statement that its equations are true, and its maps are far too slow in the kernel. What we took from it is the idea of
 the cheapest form.
 
-**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 1.4, 2.6, 5.3 and 10.6 million steps of the kernel for the whole optimizer, with all rules of the library. A load costs several times as much, since it looks for its value in the stores before it, but only in so many. For the graph alone it is 0.9, 1.7, 3.5 and 6.9 million. Without rules it is a quarter of that. The
+**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 1.4, 2.8, 5.5 and 11 million steps of the kernel for the whole optimizer, with all rules of the library. A load costs several times as much, since it looks for its value in the stores before it, but only in so many. For the graph alone it is 0.9, 1.7, 3.5 and 6.9 million. Without rules it is a quarter of that. The
 sketch, with its list, ran out of steps at 80 operations. Five things keep it straight:
 
 - Classes are found by number in a [table](../../lib/native/table.hthr), and expressions and rules by a number made from their operation. Nothing is hashed with a random seed.
