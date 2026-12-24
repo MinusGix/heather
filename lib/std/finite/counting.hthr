@@ -148,3 +148,24 @@ namespace FinSet<A: Compare, B: Compare> {
         }
     }
 }
+
+theorem List::len_insert_new<A: Compare>({ x: A }, xs: List<A>): xs.has(x) = false → len(xs.insert_new(x)) = 1 + len(xs) {
+    match xs {
+        Nil => λ _ => Refl(),
+        Cons(y, t) with (ih) => λ new => by ground(List::insert_new, ih, A.eq_bit(x, y))
+    }
+}
+
+// A list without repetitions has as many elements as its set.
+theorem FinSet::size_of<A: Compare>(xs: List<A>): NoDup(xs) → (FinSet::of(xs)).size() = len(xs) {
+    match xs {
+        Nil => λ _ => Refl(),
+        Cons(x, t) with (ih) => λ once => {
+            have new: t.distinct().has(x) = false := {
+                rw(List::has_distinct(t, x));
+                Condition::is_false(_, λ again => once.fst((List::has_iff_mem(t, x)).mp(again)))
+            };
+            trans(_, _, _, List::len_insert_new(t.distinct(), new), next_eq(ih(once.snd)))
+        }
+    }
+}
