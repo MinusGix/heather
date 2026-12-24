@@ -9838,6 +9838,9 @@ namespace Places {
             Called::mk(D.good, steady_past(steady_t, D.steady), call_weaker(A, D.named, v, D.reads, |i, low| D.before(i, le_le(_, _, _, low, big)), kind))
         }
 
+        // Behind a call the machine is one that the table allows.
+        theorem call_world({ k: Nat }, { s0: State }, { t: Rows() }, { s: State }, { m: Machine }, { at_: Path() → Adr }, { c: Call }, { end: Rows() }, { steady: Nat → Bool }, { u: State }, { mu: Machine }, { to: Path() → Adr }, open: Nat → Bool, d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d), D: Done(k, s0, facts(k, t), s, m, at_, c, facts(count(c), end), steady, u, mu, to)): World(k, s0, facts(k, after_call(k, t, c, open, steady, end)), leave(c, s, u), leave_machine(c, m, mu), Layout(D)) { world_weaker((call_right(k, t, c, open, steady, end, d, G, F)).right, back_right(D)) }
+
         // ## Compared with the rules, and with many names
         fn both_after(k, width: Nat, os: List<Op>) → Rows() → Table → Pair<Rows(), Table> {
             match os {
@@ -9895,6 +9898,56 @@ namespace Places {
 
         // A cursor that goes down a list, with a place kept behind it.
         theorem agree_cursor(): agree(1, [Op::lend(0, 0, false), Op::step(1, 0, 1, Nil), Op::load_ref(2, 1, Nil), Op::step(3, 2, 1, Nil), Op::load_ref(4, 3, [Name::reg(2)]), Op::full(5, 4), Op::store_word(2, 5), Op::same(6, 0)]) == true { Refl() }
+
+        // ### Calls
+        // A routine starts with the table `start`, does `body`, and is called behind `os`. Then `more`
+        // is done.
+        fn agree_call(k: Nat, os: List<Op>, c: Call, steady: Nat → Bool, start: Rows(), body, more: List<Op>) → Bool {
+            let m = count(c);
+            let all = |_: Nat| true;
+            let width = list_len(os) + list_len(more) + len(c.back);
+            let inside_ = both_after(m, start.size + list_len(body), body)(start, make(m, start.size + list_len(body), facts(m, start), Turn::mk(|x| from_arg(number(m, x), false, |i| is_mine(row_at(start, i))), |_, _| true, all)));
+            let two = both_tables(k, width, os);
+            let f = read(k, two.snd);
+            let g = read(m, inside_.snd);
+            let late = both_after(k, width, more)(after_call(k, two.fst, c, all, steady, inside_.fst), make(k, width, returned(k, f, c, g, steady), returned_turn(k, f, used_call(k, f, turn(k, two.snd), c, all), c, g, turn(m, inside_.snd))));
+            agree_tables(k, late.fst, late.snd)
+        }
+
+        // The routine's owners, and then what is passed to it: each apart from all the others.
+        fn starts_with(m: Nat) → Nat → Rows() {
+            |n| match n {
+                Zero => start_rows(m),
+                Succ(r) with (ih) => enter(m, ih, false, true, true, Nil, [Source::name(Name::reg(r))])
+            }
+        }
+
+        // fn field(r: &mut Node) → &mut Node { &mut (*r).next }
+        theorem agree_field(): agree_call(1, [Op::lend(0, 0, false)], Call::mk(0, [0], Nil, [(1, 1)]), |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil)], [Op::store_word(1, 1)]) == true { Refl() }
+
+        // fn set(r: &mut &mut Node, x: &mut Node) { *r = x }
+        theorem agree_set(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], Call::mk(0, [0], [1], Nil), |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0)], [Op::load_ref(2, 0, Nil)]) == true { Refl() }
+
+        // Two references change places.
+        // fn exchange(a, b: &mut &mut Node) { let x = *a; let y = *b; *a = y; *b = x }
+        theorem agree_swap_two(): agree_call(4, [Op::lend(0, 2, false), Op::lend(1, 0, false), Op::store_ref(1, 0), Op::lend(2, 3, false), Op::lend(3, 1, false), Op::store_ref(3, 2), Op::lend(4, 0, false), Op::lend(5, 1, false)], Call::mk(0, [4, 5], Nil, Nil), |_| true, starts_with(2)(0), [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::load_ref(2, 0, Nil), Op::load_ref(3, 1, Nil), Op::store_ref(0, 3), Op::store_ref(1, 2)], [Op::lend(6, 0, false), Op::load_ref(7, 6, Nil), Op::lend(8, 1, false), Op::load_ref(9, 8, Nil), Op::store_word(7, 7)]) == true { Refl() }
+
+        // The routine may have moved what lies below the place, so the place below it is gone.
+        theorem agree_unsteady(): agree_call(1, [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil), Op::same(2, 0)], Call::mk(0, [0], Nil, Nil), |_| false, starts_with(1)(0), [Op::lend(0, 0, false), Op::store_word(0, 0)], Nil) == true { Refl() }
+
+        theorem agree_steady(): agree_call(1, [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil), Op::step(2, 1, 3, Nil)], Call::mk(0, [2], Nil, Nil), |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::store_word(0, 0)], [Op::lend(3, 0, false)]) == true { Refl() }
+
+        // What is passed comes back, or a place below it.
+        theorem agree_passed_back(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::step(2, 1, 5, Nil)], Call::mk(0, [0], [2], [(3, 1), (4, 2)]), |_| true, starts_with(1)(1), [Op::step(1, 0, 3, Nil), Op::lend(2, 0, false)], [Op::store_ref(4, 3), Op::load_ref(5, 0, Nil)]) == true { Refl() }
+
+        // Two elements of one array, apart from each other.
+        theorem agree_two_results(): agree_call(1, [Op::lend(0, 0, false), Op::step(1, 0, 0, Nil)], Call::mk(0, [1], Nil, [(2, 1), (3, 2)]), |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil), Op::step(2, 0, 6, [Name::reg(1)])], [Op::store_word(2, 2), Op::store_word(3, 2)]) == true { Refl() }
+
+        // The place that is lent was read from an owner, and may lie in either of two.
+        theorem agree_below_two(): agree_call(3, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::store_ref(0, 1), Op::load_ref(2, 0, Nil), Op::lend(3, 2, false)], Call::mk(0, [2], [3], [(4, 1)]), |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0)], [Op::load_ref(5, 4, Nil)]) == true { Refl() }
+
+        // One place is left in two owners.
+        theorem agree_stored_two(): agree_call(3, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::lend(2, 2, false)], Call::mk(0, [0, 1], [2], Nil), |_| true, starts_with(2)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0), Op::load_ref(2, 1, Nil), Op::lend(3, 1, false), Op::store_ref(3, 2)], Nil) == true { Refl() }
 
         // `n` places in one array, each apart from the others. The first comes last in the list.
         fn siblings(n: Nat) → Rows() {
