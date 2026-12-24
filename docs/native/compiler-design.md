@@ -962,7 +962,7 @@ The aim is that a program is refused only for something that its author can see.
 | a buffer is always the same one at a label, `gives_arg` | the author, in the source | descriptions with several areas, see above |
 | a store to a table of constants | the author, in the source | buffers in the frame, and then a copy that the author asks for |
 | the table that an operation uses is among the program's, `find_bytes` | nobody | done: `constants_there` |
-| a value of an old buffer is used, or one buffer is given twice to a call that changes it | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never has a `gone` description |
+| an item of an old buffer is used, or one buffer is given twice to a call that changes it. The length of an old buffer is fine, since it can't change | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never needs a description that is `changed` |
 | at most 8 words of results | nobody should | places in the caller's frame |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile` | the author | stays |

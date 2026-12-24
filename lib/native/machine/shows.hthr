@@ -99,6 +99,7 @@ namespace Native {
     fn BufferShows({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), w: Width, xs: List<BitVec(bits(w))>, d: Desc, s: Mach) → Sort {
         match d {
             buffer(b) => BufShows(A.at_, w, b, xs, s),
+            changed(a) => arg_value(s, a) = BitVec::ofNat(len(xs)),
             gone => Unit,
             _ => Empty
         }
@@ -167,6 +168,10 @@ namespace Native {
             },
             buffer(w) => match d generalizing (h, g) {
                 buffer(b) => BufShows::mk(h.size, lies_same(w, m, m', A.at_(b.area), _, v, h.lies, g)),
+                changed(a) => match a generalizing (h) {
+                    at_(_) => h,
+                    imm(_) => h
+                },
                 _ => h
             }
         }
@@ -345,16 +350,37 @@ namespace Native {
         }
     }
 
-    theorem or_gone_shown({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, t: Ty, v: Val(t), d: Desc, s: Mach, h: Stays(A, n, t, v, d, s), c: Bool): Stays(A, n, t, v, way(c, d, Desc::gone), s) {
+    theorem size_shows({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), t: Ty, v: Val(t), b: Buf, at_: Nat → Bits(64), m, m': Bytewise, h: Shows(A, t)(v)(Desc::buffer(b))(Mach::mk(at_, m))): Shows(A, t)(v)(Desc::changed(b.size))(Mach::mk(at_, m')) {
+        match t generalizing (v, h) {
+            word(_) => false_elim(h),
+            bit => false_elim(h),
+            buffer(_) => match b generalizing (h) {
+                mk(p, a, _, _) => match a generalizing (h) {
+                    at_(_) => h.size,
+                    imm(_) => h.size
+                }
+            }
+        }
+    }
+
+    theorem or_changed_shown({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, t: Ty, v: Val(t), b: Buf, s: Mach, h: Stays(A, n, t, v, Desc::buffer(b), s), c: Bool): Stays(A, n, t, v, way(c, Desc::buffer(b), Desc::changed(b.size)), s) {
         match c {
             true => h,
-            false => λ at' _ => gone_shows(A, t, v, _)
+            false => λ at' k => size_shows(A, t, v, b, at', s.mem, s.mem, h(at', k))
+        }
+    }
+
+    // Whether the buffer was up to date or not, its length was known.
+    theorem size_known({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, t: Ty, v: Val(t), b: Buf, s: Mach, c: Bool, h: Stays(A, n, t, v, way(c, Desc::buffer(b), Desc::changed(b.size)), s)): Stays(A, n, t, v, Desc::changed(b.size), s) {
+        match c generalizing (h) {
+            true => λ at' k => size_shows(A, t, v, b, at', s.mem, s.mem, h(at', k)),
+            false => h
         }
     }
 
     theorem shown_fresh({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, t: Ty, v: Val(t), d: Desc, now: Versions(), s: Mach, h: Stays(A, n, t, v, d, s)): Stays(A, n, t, v, fresh_desc(now, d), s) {
         match d generalizing (h) {
-            buffer(b) => or_gone_shown(A, n, t, v, Desc::buffer(b), s, h, same(b.version, version_of(now, b.area))),
+            buffer(b) => or_changed_shown(A, n, t, v, b, s, h, same(b.version, version_of(now, b.area))),
             _ => h
         }
     }
@@ -372,15 +398,16 @@ namespace Native {
             buffer(b) => match bool_dec(same(b.version, version_of(now', b.area))) {
                 Inl(yes) => {
                     let g := fresh_older(now, now', areas, newer, b, old, yes);
-                    let was: Stays(A, n, t, v, Desc::buffer(b), s) := eq_subst_r(λ(c: Bool) => Stays(A, n, t, v, way(c, Desc::buffer(b), Desc::gone), s), g.snd, h);
-                    eq_subst_l(λ(c: Bool) => Stays(A, m, t, v, way(c, Desc::buffer(b), Desc::gone), s'), yes, λ at' k => shows_later(A, t, v, Desc::buffer(b), at', s.mem, s'.mem, was(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), area_same(A, areas, _, _, mem, can, b.area, g.fst)))
+                    let was: Stays(A, n, t, v, Desc::buffer(b), s) := eq_subst_r(λ(c: Bool) => Stays(A, n, t, v, way(c, Desc::buffer(b), Desc::changed(b.size)), s), g.snd, h);
+                    eq_subst_l(λ(c: Bool) => Stays(A, m, t, v, way(c, Desc::buffer(b), Desc::changed(b.size)), s'), yes, λ at' k => shows_later(A, t, v, Desc::buffer(b), at', s.mem, s'.mem, was(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), area_same(A, areas, _, _, mem, can, b.area, g.fst)))
                 },
-                Inr(no) => eq_subst_l(λ(c: Bool) => Stays(A, m, t, v, way(c, Desc::buffer(b), Desc::gone), s'), no, λ at' k => gone_shows(A, t, v, _))
+                Inr(no) => eq_subst_l(λ(c: Bool) => Stays(A, m, t, v, way(c, Desc::buffer(b), Desc::changed(b.size)), s'), no, λ at' k => shows_later(A, t, v, Desc::changed(b.size), at', s.mem, s'.mem, size_known(A, n, t, v, b, s, _, h)(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()))
             },
             word(a) => λ at' k => shows_later(A, t, v, Desc::word(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             known(a) => λ at' k => shows_later(A, t, v, Desc::known(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             asked(a) => λ at' k => shows_later(A, t, v, Desc::asked(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             held(a) => λ at' k => shows_later(A, t, v, Desc::held(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
+            changed(a) => λ at' k => shows_later(A, t, v, Desc::changed(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             gone => λ at' k => gone_shows(A, t, v, _)
         }
     }

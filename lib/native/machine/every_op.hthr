@@ -115,7 +115,7 @@ namespace Native {
                 let d := both_true(_, _, b.snd);
                 store_right(A, n, now, _, w, buf_of(at_(0)), word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, buffer_right(A, n, w, v.fst, at_(0), s, h.fst, b.fst), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, n, Width::w64, _, _, s, h.snd.fst, c.fst)), word_right(A, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, d.fst, d.snd)
             },
-            size(w) => no_code(A, n, now, _, _, Ty::word(Width::w64), _, s, λ at' below => (buffer_right(A, n, w, v.fst, at_(0), s, h.fst, ok)(at', below)).size, ())
+            size(w) => no_code(A, n, now, _, _, Ty::word(Width::w64), _, s, size_right(A, n, w, v.fst, at_(0), s, h.fst, ok), ())
         }
     }
 }

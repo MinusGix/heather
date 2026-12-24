@@ -60,7 +60,9 @@ namespace Native {
         // A word that is one or zero.
         held(a: Arg),
         buffer(b: Buf),
-        // Not there any more.
+        // A buffer that has changed since. Only its length is still right.
+        changed(size: Arg),
+        // Nothing is known.
         gone
     }
 
@@ -85,7 +87,7 @@ namespace Native {
 
     fn fresh_desc(now: Versions(), d: Desc) → Desc {
         match d {
-            buffer(b) => way(same(b.version, version_of(now, b.area)), d, Desc::gone),
+            buffer(b) => way(same(b.version, version_of(now, b.area)), d, Desc::changed(b.size)),
             _ => d
         }
     }
@@ -157,6 +159,23 @@ namespace Native {
         match d {
             buffer(_) => true,
             _ => false
+        }
+    }
+
+    // The length of a buffer doesn't change, so the one of an old buffer will do.
+    fn has_size(d: Desc) → Bool {
+        match d {
+            buffer(_) => true,
+            changed(_) => true,
+            _ => false
+        }
+    }
+
+    fn size_arg(d: Desc) → Arg {
+        match d {
+            buffer(b) => b.size,
+            changed(a) => a,
+            _ => zero_arg()
         }
     }
 
@@ -309,7 +328,7 @@ namespace Native {
                 let b := buf_of(at_(0));
                 Chosen::mk(and_then(and_then(is_buffer(at_(0)), and_then(may(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), [WordIns::store(size_of(w), place_in(w, b.ptr, y), word_arg(at_(2)))], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, Succ(version_of(now, b.area)))), n, [b.area])
             },
-            size(_) => just(is_buffer(at_(0)), Desc::word(buf_of(at_(0)).size), n)
+            size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n)
         }
     }
 }

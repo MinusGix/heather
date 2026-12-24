@@ -211,6 +211,14 @@ namespace Native {
         }
     }
 
+    theorem size_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, w: Width, xs: List<BitVec(bits(w))>, d: Desc, s: Mach, h: Stays(A, n, Ty::buffer(w), xs, d, s), is_: has_size(d) = true): (at': Nat → Bits(64)) → Below(n, s.at, at') → arg_value(Mach::mk(at', s.mem), size_arg(d)) = BitVec::ofNat(len(xs)) {
+        match d generalizing (h, is_) {
+            buffer(b) => λ at' below => (h(at', below)).size,
+            changed(_) => h,
+            _ => impossible_ft(is_)
+        }
+    }
+
     // Where a load or a store goes.
     theorem place_right(w: Width, p, i: Arg, s: Mach): at_address(s, place_in(w, p, i)) = (element(w, arg_value(s, p), BitVec::toNat(arg_value(s, i)))).start {
         match i {
