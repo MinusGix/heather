@@ -16,6 +16,7 @@ import self::many;
 import self::proved;
 import self::sort;
 import self::stores;
+import self::turning;
 
 namespace Native {
     namespace Examples {
@@ -240,6 +241,15 @@ namespace Native {
         // nothing tests for 0.
         theorem scaled_down_divides_once: after(divisions, scaled_down_native) == (1, 0) { chain(Refl(), Refl()) }
 
+        // A store, a step and one test are left, with the 1.
+        theorem mark_every_less: (before(work, mark_every_native), after(work, mark_every_native)) == ((3, 7), (3, 3)) { Refl() }
+
+        // ## A test of two parts
+        // One of the jumps is the loop's own test.
+        theorem mixed_outside_jumps: (jumps_before(mixed_outside_native), jumps_after(mixed_outside_native)) == (2, 3) { Refl() }
+
+        theorem outside_jumps: (jumps_before(outside_native), jumps_after(outside_native)) == (2, 2) { Refl() }
+
         // ## Choices without a jump
         theorem smaller_jumps: (jumps_before(smaller_native), jumps_after(smaller_native)) == (1, 0) { Refl() }
 
@@ -265,5 +275,25 @@ namespace Native {
         theorem divided_jumps: (jumps_before(divided_native), jumps_after(divided_native)) == (2, 1) { Refl() }
 
         theorem divided_always_jumps: (jumps_before(divided_always_native), jumps_after(divided_always_native)) == (1, 0) { Refl() }
+
+        // ## Bits that change places
+        theorem turned_less: (before(work, turned_native), after(work, turned_native)) == ((3, 0), (1, 0)) { Refl() }
+
+        theorem turned_up_less: (before(work, turned_up_native), after(work, turned_up_native)) == ((3, 0), (1, 0)) { Refl() }
+
+        theorem turned_with_xor_less: after(work, turned_with_xor_native) == (1, 0) { Refl() }
+
+        theorem nearly_turned_same: (before(work, nearly_turned_native), after(work, nearly_turned_native)) == ((3, 0), (3, 0)) { Refl() }
+
+        // The turn, and the `&`.
+        theorem turned_by_less: after(work, turned_by_native) == (2, 0) { Refl() }
+
+        theorem swapped_halves_less: after(work, swapped_halves_native) == (1, 0) { Refl() }
+
+        theorem big_one_less: after(work, big_one_native) == (5, 0) { Refl() }
+
+        theorem choice_less: (before(work, choice_native), after(work, choice_native)) == ((4, 0), (3, 0)) { Refl() }
+
+        theorem majority_less: (before(work, majority_native), after(work, majority_native)) == ((5, 0), (4, 0)) { Refl() }
     }
 }

@@ -25,6 +25,6 @@ For the optimizer. Section 10 of the [design](../docs/native/compiler-design.md)
 A branch in a branch for `a && b`, which that list has, brings `parse_decimal` 1.7 to 2.0 times and `find_byte` 1.2 to 1.9. It brings nothing in `lower_bound` and `hash_probe`, where both parts are
 cheap and nobody can predict them, so there is no hurry for those.
 
-Loops that copy (`rep movsb` is 7 to 55 times as fast as a byte at a time) and vectors come after these, since the model of the processor doesn't have them yet ([[x86-view-more-instructions]]).
+Loops that copy ([[optimizer-loop-that-copies]], `rep movsb` is 7 to 55 times as fast as a byte at a time) and vectors come after these, since the model of the processor doesn't have them yet ([[x86-view-more-instructions]]).
 
 **Done when** `scripts/race` shows them in the compiler's own code. Then the file in `bench/what-if` can go.

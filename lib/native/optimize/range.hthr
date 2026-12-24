@@ -227,7 +227,7 @@ namespace Native {
                 match k {
                     left => left(n, a, b),
                     right => right(n, a, b),
-                    signed_right => all(n)
+                    _ => all(n)
                 }
             }
 
@@ -273,7 +273,7 @@ namespace Native {
             match k {
                 left => left_within(n, a, b, x, _, i, j),
                 right => right_within(n, a, b, x, _, i, j),
-                signed_right => all_right(n, _)
+                _ => all_right(n, _)
             }
         }
 

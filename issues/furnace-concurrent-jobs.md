@@ -1,6 +1,6 @@
 ---
 title: The build machine runs one job at a time
-status: open
+status: closed
 labels: [tooling, infrastructure, testing, performance, ask-minus]
 area: infrastructure
 created: 2026-09-16
@@ -18,7 +18,7 @@ furnace run -- bash -c 'scripts/perf' &       # from another one: breaks the fir
 
 Almost all work runs in cloud machines since October 2026, and no document of today mentions `furnace`.
 
-**For Minus:** do you still use it? If not, this can be closed. If you do, it needs, in this order:
+Closed on 2026-12-24: Minus doesn't use it any more. If it comes back, it needs, in this order:
 
 - One checkout there for each local one, a shared or separate directory for builds (two builds in one wait for each
   other), and removal of old ones. A second job from the same checkout waits and says so.

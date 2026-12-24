@@ -35,7 +35,7 @@ asks = "Is a loop recognised as a copy?"
 item = "byte"
 forms = ["copy_bytes"]
 why = """Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same."""
-instructions = 5.19
+instructions = 5.13
 
 [reverse]
 asks = "Two places that move towards each other"
@@ -76,8 +76,8 @@ instructions = 10.03
 asks = "Eight values that change places, rotations, and too few registers"
 item = "byte"
 forms = ["sha256_block"]
-why = """There are more values than registers, so seven moves in a round go to the stack and nine reads come back, and a rotation takes five instructions and not one. The round itself is one loop. The constants come from the caller, and could be a table now."""
-instructions = 114.27
+why = """There are more values than registers, so [six moves in a round](../../issues/native-moves-in-sha256-rounds.md) go to the stack and eight reads come back. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now."""
+instructions = 84.00
 
 [lower_bound]
 asks = "Branches that nobody can predict"
@@ -97,8 +97,8 @@ instructions = 39.41
 asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
-why = """One loop with one load. The test for a number that is too large is made of 0s and 1s, which takes 15 of the 26 instructions for a digit. gcc makes half of it a jump that always goes the same way."""
-instructions = 298.70
+why = """One loop with one load, and 14 instructions for a digit, where gcc has 16. The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it."""
+instructions = 169.59
 
 [utf8_valid]
 asks = "Many tests in a row"
@@ -153,8 +153,8 @@ instructions = 12.91
 asks = "Stores with a stride, in a loop inside a loop"
 item = "byte"
 forms = ["sieve"]
-why = """The step of the inner loop is tested in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The number to store is written anew in each round. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds."""
-instructions = 13.95
+why = """The inner loop is as short as gcc's, but for the number to store, which goes [through a register](../../issues/native-store-a-constant.md) in each round. The source tests the step in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The optimizer computes `n - i` once, before the loop. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds."""
+instructions = 7.48
 
 [matmul]
 asks = "Three loops, and places that are computed from two counters"
