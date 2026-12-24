@@ -16,7 +16,11 @@ Every function on words, buffers, and structs and choices of them is read, with 
 - An `Option` or another choice can be a parameter, a field, what a loop changes, or matched on twice.
 - What stops reading in lib/std, by how often: `cargo run --release -p heather-k1-bench --example survey`, under `scripts/capped`. What is left there is nearly all for proofs.
 
+- With `import native::vectors;` a plain `for` loop does several places in a round, in the vector registers: totals, and buffers that are written place by place. [plain_loops.hthr](../lib/native/examples/plain_loops.hthr) has theorems about which ones, and `heather build --report` says why another one stays as it is.
+- A hypothesis counts by itself: whatever is proved in scope and can be tested is known to the optimizer.
+
 ## Remaining
+- Loops with lanes that count with a word, and those that add up wider words: [[native-plain-loops-in-lanes]].
 - Tests with a product of two words, `i * width + j < n`: [[native-reader-product-of-two-words]]. That needs the upper half of a multiplication as an operation.
 - `heather build` stops at about 100 operations, because the kernel runs the compiler for its proof, and that takes a million steps for each.
 - A row of `match`es whose arms name what is in the value doubles the kernel's work, and more than about 15 run out of steps: [[block-values-under-binders]]. `if`s with `let`s in them no longer do.
@@ -26,7 +30,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 None is open.
 
 ## Resume
-When the compiler has operations on lanes: two forms next to [totals.hthr](../lib/native/totals.hthr) for loops with lanes. A form can ask for an instance already, and the parts of a loop are found as instances. The [second answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) says what the library has to have first.
+[[native-plain-loops-in-lanes]], first the equation for `Loop::count_by`. The [second answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) has a table of what works.
 
 ## Handoff
 - [read.rs](../crates/elab-v2-arena/src/tactics/read.rs) makes code and proof together. `read/view.rs` says what an expression is (`View`, and `Run` for what has to run), `choice.rs` holds choices as a number and fields, `terms.rs` keeps scopes as balanced trees, `native.rs` does whole functions, calls and recursion, and `blame.rs` next to it finds the place in the source.

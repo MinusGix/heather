@@ -534,11 +534,11 @@ for i in m {
 | `Round(16, m, λ i check h => check ⊕ xs[i], 0)` | `round_add` with `op := ⊕` | `CommMonoid<u8>(⊕)`, and the same `Block` |
 | `Block(16, m, λ i h => xs[i])` | `block_load` | nothing |
 
-`Round` holds a `Widened`, and `Block` holds a block with its `Gives`. That is all they are, and each instance is one of your theorems. It takes 100 lines, which are [in a test](../../crates/k1-cli/tests/rounds.hthr) for now.
+`Round` holds a `Widened`, and `Block` holds a block with its `Gives`. That is all they are, and each instance is one of your theorems. It takes 100 lines, which are in [parts.hthr](../../lib/std/data/lanes/parts.hthr) now, with [tests](../../crates/k1-cli/tests/rounds.hthr).
 It finds a plain sum, `total + x.resize(64)`, `total + x.popcount()`, `total + k * x`, `found | (x & mask)`, `total + xs[i] * ys[i]`, two totals in one loop, the copy above, `out[i] := 0`, and `out[i] := out[i] + k * xs[i]`. And it says of the others which part it missed:
 
 ```text
-error: there is no instance of `Round<u64>(4, len(xs), |n, x, h| mixed(x, xs[n]), 0)`
+error: there is no instance of `Lanes::Round<u64>(4, len(xs), |n, x, h| mixed(x, xs[n]), 0)`
 ```
 
 For this the search had to learn one thing. In `Block(n, m, λ i h => ?f(?x(i, h)))` for `λ i h => xs[i].resize(64)`, nothing said what `?f` is. Now `?f` takes what it can't see, which is all that depends on `i`. So it is `λ a. a.resize(64)`.
@@ -556,17 +556,27 @@ class There<A, B>(n, m: Nat, value: (i: Nat) → Buffer(A, m) → i < m → B) {
 Its instances are `out[i]` itself, a `Block`, and an operation on one or two such values. So `out[i] ⊕ key` is found from the outside in, and your `Widened::change` gets its `value` from `now`. Nobody writes it down. A loop that looks elsewhere is refused:
 
 ```text
-error: there is no instance of `Round<Buffer<u64>(m)>(4, m, |n, x, h| Buffer::set(m, x, n, x[m - 1 - n], h), out)`
+error: there is no instance of `Lanes::Round<Buffer<u64>(m)>(4, m, |n, x, h| Buffer::set(m, x, n, x[m - 1 - n], h), out)`
 ```
 
 *What it doesn't find:* neighbours added up first, `Loop::each_in_groups`. I haven't tried it. It has the same loop on its left as a plain total, so something else has to choose between the two.
 
-*What I'd like you to do:*
+**All of this is built (2026-12-24).** `Round`, `Block` and `There` are in the library, and so is the class that says how many lanes: `Lanes::Count<S> { count: Nat, some: 0 < count }`, with 32 for `u8`, 8 for `u32` and 4 for `u64`. That is two registers. The smallest counts if a loop changes several things. A faster processor would be another instance.
 
-- **Move `Round`, `Block` and `There` into `lib/std/data/lanes`,** in your words. A new kind of part is then one more instance.
-- **Say how many lanes.** The loop in the source doesn't, and a form may only leave out what the left side or an instance gives. I would use a class: `Lanes::Count<A> { count: Nat, some: 0 < count }`, with 32 for `u8` and 4 for `u64`. Then a faster processor is another instance.
+One equation is enough, not two, since a loop over a list is read as one over its places before that. It is in [vectors.hthr](../../lib/native/vectors.hthr), and a file has it with `import native::vectors;`.
 
-*What I do then:* the two equations in `lib/native`, next to `totals.hthr`, once the compiler has [the operations on lanes](#which-files-change). Without these there is nothing that the right side could be read as. A search is an equation of its own, `Loop::search_in_lanes`, and a `while` that also writes has to wait: its test and its body are one expression.
+| Loop, with that import | Today |
+| --- | --- |
+| `for x in xs { total := total + x; }` | two registers with 4 totals each, then the rest |
+| `for i in m.toNat() { out[i] := out[i] ⊕ key; }` | the same with loads and stores |
+| the copy with its checksum, above | 32 bytes in a round |
+| `total := total + k * x` for 32 bits, `total := total + x.resize(64)` | one by one. The parts are found, but the compiler has no such operation on lanes. The report says so |
+| `for i in n { … }` where `n` is a `u64` | one by one. That is a loop of another kind, `Loop::count_by`, which has no equation yet |
+| `h := (h ⊕ x) * 16777619` | one by one, and it can't be otherwise |
+
+[The design](compiler-design.md#7-reading-a-function) follows the second one through the reader. What is missing in the fourth and fifth row is [an issue](../../issues/native-plain-loops-in-lanes.md).
+
+A search is an equation of its own, `Loop::search_in_lanes`, and a `while` that also writes has to wait: its test and its body are one expression.
 
 **Optimizer.** The equation is used when the loop is read, before you see it. A loop that becomes a plain sum only by your work is missed, for instance when a check goes away or a routine is placed inside. The same theorem could be yours, about `Code`, with one round there for 32 here.
 I would begin with the reader, and see in the output which loops are missed.
