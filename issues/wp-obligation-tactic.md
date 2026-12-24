@@ -1,11 +1,11 @@
 ---
 title: A tactic for computed native obligations (Wp, Stretch, Straight)
-status: open
+status: closed
 labels: [tactics,native,proofs]
 area: tactics
 milestone: [hih-program-logic]
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-12-24
 ---
 
 A tactic that discharges the routine part of a computed obligation
@@ -37,3 +37,7 @@ shape by hand a third time.
 
 - **[[native-one-wp]]** owns the obligation's shape.
 - **[[host-elaboration-interface]]** owns how Heather code reads a goal.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Wp, Stretch and Straight are gone with the old native proofs; the new compiler proves a routine once per rule. docs/native/compiler-design.md

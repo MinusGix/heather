@@ -19,8 +19,8 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - More than six words of arguments, or eight of results.
 - Some tests on a program are still ours and should be theorems, such as that the summaries of routines settle. Section 10 of the design lists every test that can refuse a program.
 - Words that live across a call always go to the stack, and a last call isn't a jump.
+- Object files are in a [note of their own](native-object-files.md).
 - Nothing follows the processor model yet.
-- Object files are written in a session of their own.
 
 ## Decision
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.

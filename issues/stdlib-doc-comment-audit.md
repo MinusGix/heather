@@ -1,59 +1,41 @@
 ---
-title: "Make lib documentation concise, current, and API-facing"
+title: Say at the top of each library file what it is for
 status: open
-labels: [stdlib,docs,cleanup]
+labels: [stdlib, docs, cleanup, lost-in-cutover]
 area: language
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-24
 ---
 
-Comments throughout `lib/` mix several jobs: public API documentation,
-historical implementation narrative, issue-round evidence, explanations for
-constraints that no longer exist, and long rationale around small definitions.
-That made sense while the library was being used as a language probe, but it
-now obscures the API a reader is trying to learn.
+Someone who opens a file of the standard library should learn from its first
+lines what the file is for, and from a line above a definition what it means
+and what may surprise.
 
-Audit the library module by module. Keep concise semantic contracts,
-non-obvious proof/computation behavior, law orientation, and genuine usage
-guidance close to declarations. Delete obsolete history; move durable design
-rationale to an owning design document or issue; and avoid explaining code
-whose definition is clearer than the prose. This is an editorial audit, not a
-line-count contest: subtle definitions may still deserve substantial notes.
+The old library had too many comments, many of them history. This issue asked
+to cut them down to what a reader needs. The move to the new checker cut much
+deeper: `lib/std` now has about 4,000 comment lines in 89,000. The old one had
+24,000 in 260,000. Of 408 files, half start without a word about what they
+are for, among them `num/nat.hthr`, `data/list/list.hthr` and `text/utf8.hthr`.
+Explanations that a user needs went with the history: argument order, what an
+operation does at the edge (`sub` stops at zero, `take` past the end), which
+of two similar lemmas to use.
 
-The audit should also settle a consistent distinction between module comments,
-public declaration documentation, and short implementation comments, even if
-Heather does not yet extract documentation mechanically.
+## What is needed
 
-## Acceptance
+- Each file in `lib/std` starts with one to five lines: what it provides, and
+  where to look for the rest.
+- Each definition that a user calls has a line on its meaning and on its
+  surprises. Take these from the old files where they are still true.
+- No history, no issue names, no explanation of code that explains itself.
 
-- Every `lib/std` module is reviewed, with high-churn experimental modules
-  handled after their public shape is settled.
-- Comments that describe a completed migration, old limitation, test-round
-  narrative, or stale implementation detail are removed or re-homed.
-- Public declarations retain a short statement of meaning and any surprising
-  laws, opacity, reduction, argument order, or failure behavior.
-- Terminology and notation match current source spellings.
-- Representative before/after modules establish a written comment style that
-  future library changes can follow.
-- The library and full test suite still check after the editorial pass.
+The rules are written down in `docs/library/stdlib-style.md`. Begin with the
+files a beginner opens: `core`, `num`, `data/list`, `text`. `docs/library/surface-plan.md`
+lists this for discussion, so agree with Minus on two or three files before
+doing the rest.
 
-## What it assumes from elsewhere
+## Done when
 
-- **[[tree-library-public-shape]]** owns the public-vs-experimental boundary in
-  `lib/std/data/tree.hthr`. Assumed here: that module's deep audit waits until its
-  declarations have stable homes.
+Every file of `lib/std` has its first lines, and a check refuses a new file
+without them.
 
-## Log
-
-- 2026-08-20: Filed separately from the completed kernel-comment audit: the
-  problem here is library voice and historical accumulation, not stale kernel
-  rule counts.
-- 2026-08-20: First editorial slice landed alongside the surface-style cleanup.
-  Nat, Int, Bool, List, Logic, Option, and Pair now open with API-facing module
-  comments; obsolete migration narratives and dated workaround reports were
-  removed from representative declaration sections, while representation,
-  reduction, motive, and law-orientation guidance stayed local. The comment
-  roles are written in `docs/library/stdlib-style.md`. Full suite: 1,980 passed, 0
-  failed. This issue remains open for the deeper declaration-by-declaration
-  pass, with Tree still intentionally deferred to [[tree-library-public-shape]].
-- 2026-11-05: gardener: cites a file it shares with [[stdlib-surface-style-lint]] (`docs/library/stdlib-style.md`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/stdlib-doc-comment-audit.md`.

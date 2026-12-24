@@ -1,10 +1,10 @@
 ---
 title: Allow a hole inside an `on` right-hand side
-status: open
+status: closed
 labels: [frontend,elaboration]
 area: language
 created: 2026-07-24
-updated: 2026-07-24
+updated: 2026-12-24
 ---
 
 [[goal-holes]] refuses a hole inside an `on` right-hand side:
@@ -59,3 +59,4 @@ idiom: today the strong goal must be introduced with a `let`
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[lsp-from-the-meta-layer]] (`docs/archive/surface-v3.md`); [[surface-syntax]] (`docs/archive/surface-v3.md`); [[warm-replay-relocate-cost]] (`crates/kernel/src/subst.rs`).
+- 2026-12-24: Closed: done. A named goal can be filled with another one. Program checked 2026-12-24: `?p; ?p := ?q; ?q := by omega;` proves `n + 0 = n`; docs/language/working-on-goals-design.md

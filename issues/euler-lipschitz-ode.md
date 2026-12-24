@@ -5,7 +5,7 @@ labels: [stdlib,mathematics,analysis,reals,continuous-time]
 area: mathematics
 milestone: [math-reals]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 Solutions of `x' = f(t, x)`, `x(0) = x₀` for a Lipschitz field as the limit
@@ -22,7 +22,7 @@ Scope, scalar first, at a `CauchyComplete` ordered field:
 - the limit satisfies the integral equation and is the only function that
   does (uniqueness by the same Grönwall bound).
 
-Acceptance probe: the Euler program for `x' = x` has limit `CReal::exp`.
+Acceptance probe: the Euler program for `x' = x` has limit `exp` ([[real-functions-and-derivatives]]).
 
 Picard iteration (Makarov and Spitters did it in Coq over CoRN) is the
 alternative; it needs function spaces as complete spaces, where
@@ -35,9 +35,12 @@ Not in scope: systems (vector state), guards and events
 
 ## What it assumes from elsewhere
 
-- **[[riemann-integration]]** owns the integral. Assumed here: the integral
-  of a uniformly continuous function and its bound.
+- The integral of a uniformly continuous function and its bound are in
+  `lib/std/analysis/calculus/integral.hthr`, both directions of the fundamental
+  theorem in `ftc.hthr` beside it.
 - **[[step-families-and-order]]** owns the order record. Assumed here: its
   definition.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/euler-lipschitz-ode.md`.
 
 ## Log

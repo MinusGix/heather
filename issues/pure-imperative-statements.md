@@ -1,47 +1,74 @@
 ---
-title: let mut, :=, for, while and early exit in pure functions, lowered to folds
+title: Leave a loop or a function early, and ranges a..b
 status: open
-labels: [frontend,syntax,elaboration,ergonomics]
+labels: [frontend, syntax, elaboration, ergonomics, lost-in-cutover]
 area: language
 milestone: [lang-sequencing]
 created: 2026-10-31
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
-Round R3 of `docs/native/compiler-milestones-proposal.md` (§3.1, §3.3, §7): local state and loops in pure functions.
+Searching a list is the most ordinary loop there is, and it can't be written:
 
-## Scope
+```heather
+fn find(xs: List<u8>, c: u8) → Option<u64> {
+    let mut i: u64 = 0;
+    for x in xs {
+        if x == c { return Some(i); }
+        i := i + 1;
+    }
+    None
+}
+```
 
-Against `docs/language/sequencing-surface-design.md` (§4–§9, §12), in two slices:
+```text
+error: use a block tail expression instead of return
+```
 
-**R3a.**
+The old toolchain took it. Today `let mut`, `:=`, `+=`, fields (`q.a := 3`), `if` without `else`,
+loops in loops, `for` over a list or up to a number, and `while` with `decreases` all work. What
+doesn't:
 
-- `let mut`, `:=` (also to field paths, via `with`), a statement `if`/`match` with optional `else`, `for` over lists and `a..b` ranges, `break`/`continue`/`return`, loop labels, and `while … fuel n { … } exhausted { … }`.
-- Lowering (§5): SSA aliases with per-variable annotated joins, and every loop's body as a named sibling step function (`f::step`, `f::State`, `f::run`; `f::<label>_step` when labelled, ordinals otherwise). `for` is `O::foldl` with no early exit and `O::for_in` with one. `List::for_in` and `ForStep` go into `list.hthr`.
-- The same forms in a carrier scope (§6): CPS over `O::foldr`, joins through `bind`, fuel-only `while`. `?` inside a loop is `return Err(…)` (§6.3).
-- `mut self` parameters (§8.2): the method returns the pair, and a call on a `let mut` local reassigns it.
-- `f_unfold` by `refl` for every function with a layer-2 statement (§7.1). The library theorems `List::foldl_invariant` and `List::for_in_invariant` (§7.2).
-- Negative controls from design §10, layer-2 rows.
+| Missing | Message today | Before |
+| --- | --- | --- |
+| `return` in a loop, or before the end of a function | "use a block tail expression instead of return" | worked, but for `return` in a nested loop |
+| `break` | "expected an `if` statement" | worked |
+| `continue` | "expected an `if` statement" | worked |
+| `for i in a..b` | "unknown name `..`" | worked |
+| a part of a list: `xs[lo..hi]`, `xs[lo..]` | "unknown name `..`" | worked |
+| `i &= 7`, `i \|= 1`, `i ⊕= x` (`+=`, `-=`, `*=` work) | "expected expression, found `=`" | worked |
+| a name for a loop, to leave the outer one | "expected expression, found `'`" | was planned |
+| `for (i, x) in xs`, with the place | "expected \|, found `in`" | not there |
+| `while let Some(v) = next(&mut it)` | "expected expression, found `let`" | not there |
+| `while … fuel n`, for a loop whose end isn't proved | "expected {, found `fuel`" | was planned |
 
-**R3b.** `while c decreases m { … }` as a generated `decreases` function with the state as separate parameters and the condition under `match h:` (§5.3). Depends on [[unfolding-computed-scrutinee]] for its `_unfold` (probe P5).
+## What should happen
 
-Cost as a shape (§12): linear lowering, one condition copy per assigned local per `if`, and each loop body elaborated once as its step's declaration.
+- All of these work in a pure function. An early `return` skips the rest of the function.
+- `while let` stops when the pattern doesn't match, as the existing `if let` chooses.
+- The two messages about `break` and `continue` outside a loop say so.
+- **A theorem about such a loop is as short as about one without.** `break` and `return` are a third
+  way for a round to end, beside "again" and "the test failed". `Loop` already has a result type
+  apart from its state (`lib/std/core/loop.hthr`), so the rules stay the same.
+- `xs[lo..hi]` is `window` of the library, with its bound found like the one for `xs[i]`.
+- After `for i in a..b` the body knows `a <= i` and `i < b`.
+- The reader makes one jump from an early exit, with no flag that is set and tested again.
+- In a block over another type with `let x <- e;`, loops work too, and an early exit leaves the block.
+
+## From the audit of 2026-12-24
+
+- Files of the old library, tests included: 34 with `break;`, 3 with `continue;`, and 52 with one of these or `return`.
 
 ## Done when
 
-R3a: `wc`'s step is written imperatively, and its facts are proved by the existing tactics with no hand unfolding. R3b: the decimal formatter is a `while` over `m`, and `decimal_places` is proved against it.
+`find` above checks, a theorem says that its answer is the first place of `c`, `by read` makes
+code for it with one test for the byte, and `for i in 1..n` and `xs[2..]` check.
 
 ## What it assumes from elsewhere
 
-- **[[sequencing-surface-design]]** owns the lowering.
-- **[[loop-invariant-rules]]** owns the invariant rule over these loops.
+- **[[question-mark-leaves-early]]** owns `e?`. **[[loop-invariant-in-source-k1]]** owns facts that stay true in a loop.
+- **[[rt-several-written-spans]]** owns lending a part to a function that changes it.
 
-## Log
+The old rules and their reasons: `docs/language/sequencing-surface-design.md` (§15 and §17 to §22).
 
-- 2026-10-31: R3b's unfolding dependency is now [[unfolding-through-convoyed-match]]; R2's annotated per-variable join loses its required annotation with [[match-infers-constant-motive]].
-- 2026-11-01: Layer 1 landed ([[binding-statements]], docs/language/sequencing-surface-design.md §13): the lowering is in the parser's continuation walk (try_lower.rs), scoped per block. Statement if/match here needs the join points of [[bind-in-non-tail-match-arms]].
-- 2026-11-02: First R3a slice built (docs/language/sequencing-surface-design.md §14): let mut, :=, statement if/match with optional else and else-if (parser, staged per-variable joins, residuals for enclosing scopes), and for over lists lifted in the elaborator to f::step/f::State over foldl, with captures, nested loops and f_unfold. Open here: break/continue/return, ranges, labels, while, carrier-scope loops, field-path assignment, mut self, the invariant theorems, and wc's step (its split_all; omega facts hit [[split-all-nested-if-omega-kernel-refusal]]).
-- 2026-11-02: Early exit built (docs/language/sequencing-surface-design.md §15): break/continue/return in a for body, lowered in tail position by the parser and lifted to ForStep leaves over List::for_in; a returning loop splits the body (`match #forN { Return(r) => r, _ => rest }`), and a stateless search is a loop with an empty state record. Refused at parse time: exits outside a loop, code after an exit, and return from a loop nested in another loop or statement form (needs §6.3). Still open: labels, nested return, ranges, while, carrier-scope loops, field-path assignment, mut self, the invariant theorems, wc's step.
-- 2026-11-02: `while c decreases m { … }` built (docs/language/sequencing-surface-design.md §16), reusing the for marker. It lifts to a decreases `f::run` with the state as separate parameters, the body hoisted in SSA form above `match h: decide_bit<c>()`, and `f::run_unfold`. Fixed on the way: select_scope keeps an arm's equation for an argument passed through a let. Filed [[decreases-shadowed-let]]. Open for R3b: exits in a while, the fuelled form, a while holding a for, and the decimal formatter as a while.
-- 2026-11-02: Ranges built (docs/language/sequencing-surface-design.md §17): `for i in a..b` is List::range_from(a, b - a), and `0..n` is List::range(n), both written only in a for header.
-- 2026-11-17: `return` outside a loop built (docs/language/sequencing-surface-design.md §22): a statement `if`/`match` that returns takes the rest of the function's body into its arms in the parser (`imperative::lower_body`), in plain, `decreases`, `mut self` and `runtime fn` bodies and beside `?`. The sort example's `sift` is written with guards that return; probes in lib/_tests/std/core/early_return_tests.hthr.
+The text before the move to K1: `git show legacy-final-2026-12:issues/pure-imperative-statements.md`.

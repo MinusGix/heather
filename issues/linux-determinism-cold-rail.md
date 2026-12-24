@@ -1,10 +1,10 @@
 ---
 title: linux_determinism dies at the 300 CPU-s rail when it builds the read-loop images itself
-status: open
+status: closed
 labels: [testing,performance]
 area: infrastructure
 created: 2026-11-20
-updated: 2026-12-04
+updated: 2026-12-24
 ---
 
 In a plain `scripts/test` after a compiler edit, `crates/elab/tests/linux_determinism.rs`
@@ -48,3 +48,4 @@ the targets that need them start.
   (`scripts/test --pr -p heather-elab --test linux_determinism`) all 13 pass.
   Suspect the shared decl-cache / verdict store under the full suite's
   concurrency vouching for the unmutated declaration; not investigated.
+- 2026-12-24: Closed: this can't come up any more. The test and the library loading that killed it are deleted. scripts/test: 1800 s of CPU per process and the library checked first into one cache; what a program may see of Linux is docs/native/compiler-design.md §14

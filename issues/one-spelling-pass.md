@@ -1,11 +1,11 @@
 ---
 title: The formatter writes the agreed spelling
 status: open
-labels: [tooling,syntax]
+labels: [tooling,syntax, lost-in-cutover]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 `docs/library/surface-plan.md` has the decisions. The formatter should make
@@ -24,3 +24,7 @@ Then goals print the same way, and the old spellings stop parsing. Of 399
 `fmt --check` should cover them, and the code in the docs, afterwards.
 
 The pass over `lib/` is one commit, at a moment agreed with Minus.
+
+## From the audit of 2026-12-24
+
+- The printer (`crates/elab-v2-arena/src/print.rs`) writes `Unit`, `Empty`, `==`, `->` and `|x| x`. A goal says `(p -> Empty) ∨ f == f` for `(p → ⊥) ∨ f = f`.

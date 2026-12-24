@@ -4,36 +4,27 @@ status: open
 labels: [testing,tooling]
 area: infrastructure
 created: 2026-10-24
-updated: 2026-10-25
+updated: 2026-12-24
+milestone: [none]
 ---
 
-About 260 tests only assert that elaboration fails (`is_err()`,
-`unwrap_err()`, a `refused(src)` helper that reads nothing), and about 100
-more accept some source and refuse other source the same way
-(`scripts/test-census --list bare_refusal`). Such a test passes whenever
-elaboration fails for *any* reason. A renamed lemma, a missing import or a
-parse error keeps it green while it tests nothing
-(`docs/test-value-audit.md` §3.6).
+A test that only says `assert!(….is_err())` passes when the refusal happens for any reason. A renamed
+lemma, a missing import or a typing mistake in the test keeps it green while it tests nothing.
+It happened: one old test of a bound in `bitvec` passed only because it wrote a name wrong.
 
-`crates/elab/tests/linux_wp.rs`'s `assert_refused` already does the right
-thing: the first error must be the kernel's or the checker's refusal, not an
-unbound name or a parse. Only that one file uses it.
+On 2026-12-23 there were 171 lines with such an assertion in `crates/`, against 19 that look at the error.
+Most are in `crates/k1-modules/tests/project.rs` (23), `crates/elab-v2-arena/tests/check.rs` (19),
+`crates/k1-owned` (goes away), `crates/k1/src/tests.rs` (9) and
+`crates/k1-tactics/tests/tactics.rs` (9).
 
-## Proposal
+- One helper per crate that takes the source and the reason: `refused(src, "expected Nat")`. In the
+  kernels the reason is the variant of the error.
+- Change them file by file, whenever a file is touched. A refusal of a false statement becomes
+  a `¬` theorem in the library ([the audit](../docs/test-value-audit.md), §5).
+- When few are left, let `cargo clippy` or a small script refuse new ones.
 
-- `support::refused(src, Reason)` with `Reason::Kernel`,
-  `Reason::Elab("fragment")`, `Reason::Resolution`, `Reason::Parse`,
-  generalising `assert_refused`.
-- `scripts/check-elab-test-families.mjs` (it already walks every elab test
-  file) prints the bare refusals as a warning list, to begin with. Make it an
-  error once the list is short.
-- Fix refusals file by file as they are touched. A refusal of a false
-  *mathematical* claim usually becomes a `¬` theorem instead
-  ([[library-tests-as-theorems]]).
+Cases that have no test at all today are in [[refusals-without-a-test]].
 
-## Log
+Tests that only want "both kernels say the same" compare two results and are fine.
 
-- 2026-10-24: The helper exists: `support::assert_refused` with `Refusal::{Kernel, Mismatch, Says}` (crates/elab/tests/support). The float refusals use it. The rest migrate as their files are touched; `scripts/test-census --list bare_refusal` is the list. The lint in check-elab-test-families.mjs is not done.
-- 2026-10-24: The census counts a test whose body or helper names a `Refusal::` as refusal-with-reason. The number, algebra and relation files now use `support::assert_refused` throughout ([[library-tests-as-theorems]]).
-- 2026-10-25: Round 3 of the library migration gave every remaining library-family refusal a reason, `lib_setoid_mergeable.rs`'s eighteen included. One control was passing for an incidental reason: `bitvec`'s value-bound refusal wrote an unqualified `toNat`, so `<` had no meaning at its carrier. A `decide` refusal at a string goal spells the literal's kernel encoding ([[decide-refusal-spells-string-literal-encoding]]).
-- 2026-11-05: gardener: cites a file it shares with [[elab-whnf-copies-straight-continuations]] (`crates/elab/tests/linux_wp.rs`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/refusal-tests-pin-their-reason.md`.

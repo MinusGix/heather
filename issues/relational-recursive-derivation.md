@@ -1,10 +1,10 @@
 ---
 title: Derive recursive compatibility from constructor cases and induction evidence
-status: open
+status: closed
 labels: [setoids,design,backlog]
 area: tactics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 Transparent unfolding is not a general proof of recursive compatibility. The independent tree backend supplies concrete branching-induction obligations; the list backend supplies a linear control.
@@ -21,3 +21,7 @@ Do not treat pointwise list parametricity as finite-set semantics. Customers: `t
 ## Scheduling
 
 Captured for a future concrete driver; not scheduled by this filing. See [[setoid-roadmap-and-resumption]].
+
+## Log
+
+- 2026-12-24: Closed: merged into [[setoid-auto-lifting]]. One case of the same feature: recursion along a list or a tree.

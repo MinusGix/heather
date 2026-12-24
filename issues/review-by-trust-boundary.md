@@ -1,49 +1,38 @@
 ---
-title: A PR review view by trust boundary: statements and kernel first, proofs collapsed
+title: Show the changed statements and kernel lines of a branch on one page
 status: open
 labels: [tooling,meta,review]
 area: infrastructure
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
-`docs/agent-policy.md` §5 owns where review effort goes. This issue owns a
-view that makes a large PR reviewable in that order.
+[The agent policy](../docs/agent-policy.md#5-review-where-errors-can-hide) says what a person should read: every line of the
+kernels, and in the library what definitions, theorems, classes and axioms *say*. The kernel has checked the proofs. A diff on
+GitHub shows everything alike, so the two lines that matter are between two thousand that don't.
 
-Large PRs are mostly right, and reading all of one to find the rest costs
-more than it should. In Heather most of a PR's lines are often proofs the
-kernel has already checked; what needs a person is whether the statements
-say the right thing, and the trusted Rust.
+## What is wanted
 
-## The view
+For a branch compared with master, on one page:
 
-For a PR (or a local branch against `origin/master`):
+1. **Statements**: each new or changed theorem, definition, class and axiom of `lib/`, without the proof. A changed statement
+   is shown before and after.
+2. **Kernels**: every change in `crates/k1` and `crates/k1-arena`, in full.
+3. **What the author is least sure of**: file, lines and one sentence each.
+4. **The rest**, by kind, one line each.
 
-1. **Statements**: every new or changed theorem, definition signature,
-   axiom, class field and `runtime fn` contract in `lib/`, with proof
-   bodies collapsed. Changed statements shown as a diff of the statement
-   alone.
-2. **Kernel**: every hunk in `crates/kernel/`, in full.
-3. **Flagged**: hunks a reviewer thread marked as least certain, each with
-   its reason.
-4. **The rest**, grouped by kind (elaborator, compiler, tests, docs,
-   issues) and collapsed under a one-line summary each.
+For example, a branch that proves `gcd_comm` and changes `divides` shows two entries under 1:
 
-Actions per hunk or statement: comment (sent to the thread that owns the
-branch, with file and line), ask why, approve the section.
+```
+new      theorem gcd_comm(a, b: Nat): gcd(a, b) = gcd(b, a)
+changed  fn divides(a, b: Nat) → Prop
+```
 
 ## Work
 
-- Statement extraction from `.hthr` diffs. The tree-sitter grammar
-  (`tree-sitter-heather/`) or the CLI's own parser can find declaration
-  heads; a `heather` subcommand that prints a module's declaration
-  signatures would serve this and the export work alike.
-- The reviewer thread's flag format: path, line range, one-line reason.
-- Where it lives: a tab in `scripts/issue serve` next to the Roadmap tab
-  ([[area-notes-and-roadmap-map]]), or in Minus's own harness, reading the
-  same extraction. The extraction is the part that belongs in Heather.
+- A command that prints the declarations of a file with their statements and without proofs. `heather` has none today:
+  `heather parse` prints a count, and `heather wire` prints kernel terms. An editor and an index of the library can use the same
+  command, so look at the language server's design first.
+- A script that runs it on both versions of each changed file and compares the output.
 
-## Done when
-
-A PR's statements and kernel hunks can be read on one screen, separate
-from everything the kernel backstops.
+The first version: `git show legacy-final-2026-12:issues/review-by-trust-boundary.md`.

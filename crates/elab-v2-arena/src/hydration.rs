@@ -84,7 +84,7 @@ struct MemberForm {
     /// Operators as written.
     operators: Vec<(String, usize)>,
     hidden: Vec<(usize, Vec<bool>)>,
-    called: Vec<(usize, Vec<String>)>,
+    called: Vec<(usize, Vec<nominal::Argument>)>,
 }
 
 #[derive(Debug, Clone)]

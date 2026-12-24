@@ -1,12 +1,12 @@
 ---
 title: The elaborator's reduction is stuck on a structural recursion arm's hidden children binder
-status: open
+status: closed
 thread: Refine hypotheses through calls in case splits
 labels: [elaborator,matching,recursion]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 Inside an arm of a structural recursion (`emits_runs` in
@@ -38,3 +38,7 @@ as it does outside the recursion.
 may stay for readability), and a probe in `lib/_tests` shows a
 `match h:` in a recursion arm refining a hypothesis about a call on the
 arm's constructor.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Recursion has no hidden binder of children any more. docs/kernel/k1-spec.md: recursors compute on constructors; induction hypotheses are ordinary names written `with (ih)`

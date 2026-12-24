@@ -1,10 +1,10 @@
 ---
 title: Inline enum types in signatures: Result<T, enum EOF|Unexpected(Char)>
 status: open
-labels: [frontend,syntax,design]
+labels: [frontend, syntax, design, ask-minus]
 area: language
 created: 2026-08-13
-updated: 2026-09-18
+updated: 2026-12-24
 ---
 
 Sketch from the showcase critique (2026-08-13). Rust makes declaring a

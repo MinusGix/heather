@@ -217,7 +217,7 @@ enum Failure { Fits(Vec<(usize, i128)>), Other(Box<Error>) }
 impl From<Box<Error>> for Failure { fn from(e: Box<Error>) -> Self { Failure::Other(e) } }
 impl From<k::Error> for Failure { fn from(e: k::Error) -> Self { Failure::Other(e.into()) } }
 
-fn up(t: &E, by: usize) -> k::Result<E> { k::Fuel::new(GAS).shift(t, by, 0) }
+pub(crate) fn up(t: &E, by: usize) -> k::Result<E> { k::Fuel::new(GAS).shift(t, by, 0) }
 
 impl Problem<'_> {
     fn unknown(&mut self, term: E, reduced: Option<E>, literal: Option<Vec<u64>>) -> E {

@@ -1,11 +1,11 @@
 ---
 title: The kernel runs out of fuel checking that a lender and a loop lower together
-status: open
+status: closed
 labels: [native,ir,kernel,probes]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 A probe cannot state that the function compiler accepts a two-function program of a lender and a loop:
@@ -29,3 +29,7 @@ It is no obstacle to compiling: `heather compile-x86` checks the lowering a piec
 ## Done when
 
 The theorem above checks in `runtime_span_lend_tests.hthr`, or the file states acceptance another way that does.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The function compiler whose acceptance this stated is gone; the new one proves its result for each function. docs/native/compiler-design.md; lib/native

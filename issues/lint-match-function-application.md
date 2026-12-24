@@ -1,10 +1,10 @@
 ---
 title: "Lint matches that return a function only to be immediately applied"
-status: open
+status: closed
 labels: [tooling,lint,frontend,elaboration,stdlib,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-24
 ---
 
 A recurring dependent-elimination spelling puts a hypothesis outside a
@@ -83,3 +83,4 @@ application arguments in order, and an explicit function-valued motive.
   position and a follow-up `--review --fix` pass removes any redundant motive).
   Also added review-mode probed `RedundantMatchConvoy` (`redundant-match-convoy`)
   for non-lambda immediately-applied hypothesis and `refl` convoys.
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. A `match` applied to a hypothesis is in its table.

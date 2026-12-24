@@ -1,9 +1,9 @@
 ---
 title: real_log_tests' exp_log_one_wrong control now refused by OutOfFuel, not the expected mismatch
-status: open
+status: closed
 labels: [kernel,tests]
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-24
 ---
 
 Seen 2026-12-06 on a `scripts/test --pr` run over `origin/master` at 0ce4bc6
@@ -25,3 +25,7 @@ Either the conversion check now spends more fuel before it reaches the
 differing literal (a kernel regression worth bisecting against 576b609),
 or the expectation should accept the fuel refusal. The claim is still
 refused, so nothing unsound is accepted.
+
+## Log
+
+- 2026-12-24: Closed: done. A wrong claim of this shape, exp(1) against exp(0) for real numbers, is refused as a type mismatch at once. Run on 2026-12-24 with lib/std/analysis/real/exp.hthr. The test file itself is gone

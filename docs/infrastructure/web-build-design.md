@@ -1,5 +1,8 @@
 # Heather in the browser: the WebAssembly build and the web editor
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> `crates/web` and `scripts/web-build` are gone, and the page is not built today ([wasm-build](../../issues/wasm-build.md)).
+
 Status: first round landed 2026-12-09 (`crates/web`, `web/`,
 `scripts/web-build`). The open directions are in
 [wasm-build](../../issues/wasm-build.md) and the issues it links; this doc

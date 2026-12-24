@@ -1,10 +1,10 @@
 ---
 title: "`=` inside a lambda inside parentheses in a `let` type annotation fails to parse"
-status: open
+status: closed
 labels: [frontend,syntax,parser,ergonomics]
 area: language
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-24
 ---
 
 Writing an equality inside a lambda inside parentheses in a `let` type
@@ -41,3 +41,7 @@ a `let` / `have` type annotation — an `=` inside parentheses cannot be the
 ## Done when
 
 `let ex: Exists<Nat>(λ a => a = 0) = Exists(0, refl);` and `have ex: Exists<Nat>(λ a => a = 0) = Exists(0, refl);` parse and check without inner parentheses, with a parser test.
+
+## Log
+
+- 2026-12-24: Closed: done. An `=` in the type of a `let` or `have` inside a lambda in parentheses is read as an equation. Tried on 2026-12-24 with the current checker: the example checks. Parser: crates/syntax-v2/src/parser.rs

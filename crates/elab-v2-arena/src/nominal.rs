@@ -121,7 +121,7 @@ pub(super) struct Family {
     /// For a field written `∀ { x: A }, …`, which of its arguments calls leave out.
     pub(super) hidden: Vec<(usize, Vec<bool>)>,
     /// What the arguments of a field are called, `""` for those without a name.
-    pub(super) called: Vec<(usize, Vec<String>)>,
+    pub(super) called: Vec<(usize, Vec<Argument>)>,
 }
 
 /// The fields that hide arguments, when `parents` come before them.
@@ -129,24 +129,53 @@ pub(super) fn hidden_fields(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>], pare
     fields.iter().enumerate().map(|(i, f)| (parents + i, hidden_arguments(ast, f.kind.value))).filter(|h| !h.1.is_empty()).collect()
 }
 
-/// The names that the types of fields give to their arguments.
-pub(super) fn called_fields(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>], parents: usize) -> Vec<(usize, Vec<String>)> {
+/// What the type of a field calls one of its arguments, and the tactic that
+/// finds it for a call that leaves it out.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Argument { pub name: String, pub tactic: Option<String> }
+
+impl Module {
+    /// The fields whose calls can run a tactic, and which.
+    pub fn field_tactics(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>]) -> Vec<(s::Name, Vec<String>)> {
+        called_fields(ast, fields, 0).into_iter()
+            .map(|(i, args)| (fields[i].kind.name, args.into_iter().filter_map(|a| a.tactic).collect::<Vec<_>>()))
+            .filter(|f| !f.1.is_empty()).collect()
+    }
+}
+
+/// The arguments of the fields that name any.
+pub(super) fn called_fields(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>], parents: usize) -> Vec<(usize, Vec<Argument>)> {
     fields.iter().enumerate().map(|(i, f)| {
-        let (mut ty, mut found) = (f.kind.value, vec![]);
-        loop {
-            match &ast[ty].kind {
-                X::Group(x) => ty = *x,
-                X::Binary(Binary::Arrow, _, rest) => { found.push(String::new()); ty = *rest }
-                X::Call(f, args) if matches!(&ast[*f].kind, X::Path(p) if p.len() == 1 && ast[p[0].kind] == "Pi")
-                    && let [arg] = args.as_slice() && let X::Lambda(ps, body) = &ast[arg.kind.value].kind =>
-                {
-                    found.extend(ps.iter().map(|p| ast[p.kind.name.kind].to_owned()));
-                    ty = *body
-                }
-                _ => return (parents + i, found),
+        let found = field_params(ast, f.kind.value).into_iter().map(|p| p.map_or_else(Argument::default, |p| Argument {
+            name: ast[p.kind.name.kind].to_owned(),
+            tactic: given(ast, p).and_then(|x| defaults::default_tactic(ast, x)).map(str::to_owned),
+        }));
+        (parents + i, found.collect::<Vec<_>>())
+    }).filter(|f| f.1.iter().any(|arg| !arg.name.is_empty())).collect()
+}
+
+/// What a parameter has after `:=`.
+fn given(ast: &s::Ast<'_>, p: &s::Node<s::Param>) -> Option<Index> {
+    let i = ast.defaults.binary_search_by_key(&p.kind.ty.0, |x| x.0.0).ok()?;
+    Some(ast.defaults[i].1)
+}
+
+/// The arguments that the type of a field takes. Those of `A → B` have no name.
+fn field_params<'s>(ast: &'s s::Ast<'_>, mut ty: Index) -> Vec<Option<&'s s::Node<s::Param>>> {
+    let mut found = vec![];
+    loop {
+        match &ast[ty].kind {
+            X::Group(x) => ty = *x,
+            X::Binary(Binary::Arrow, _, rest) => { found.push(None); ty = *rest }
+            X::Call(f, args) if matches!(&ast[*f].kind, X::Path(p) if p.len() == 1 && ast[p[0].kind] == "Pi")
+                && let [arg] = args.as_slice() && let X::Lambda(ps, body) = &ast[arg.kind.value].kind =>
+            {
+                found.extend(ps.iter().map(Some));
+                ty = *body
             }
+            _ => return found,
         }
-    }).filter(|f| f.1.iter().any(|name| !name.is_empty())).collect()
+    }
 }
 
 // Which arguments a field's type puts in braces, up to the last one.
@@ -330,7 +359,7 @@ pub(super) struct Member {
     /// See [Family].
     pub operators: Vec<(String, usize)>,
     pub hidden: Vec<(usize, Vec<bool>)>,
-    pub called: Vec<(usize, Vec<String>)>,
+    pub called: Vec<(usize, Vec<Argument>)>,
 }
 
 pub(super) fn is_class(ast: &s::Ast<'_>, h: &s::Header) -> bool {
@@ -632,6 +661,11 @@ impl Module {
         let mut children = vec![];
         let mut el = Elab::new(ast, self, a, ctx, &mut children);
         let defaults = el.header(h, false)?;
+        if let Item::Struct(_, _, fs) = item {
+            for p in fs.iter().flat_map(|f| field_params(ast, f.kind.value)).flatten() {
+                if let Some(value) = given(ast, p) { el.runs_at_calls(value)?; }
+            }
+        }
         let mut values = vec![];
         let mut lends = vec![];
         // A family without a level of its own is as large as its generic parameters.

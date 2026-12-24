@@ -1,10 +1,10 @@
 ---
 title: A measured principle's found-proof lifting re-elaborates its scope per query
-status: open
+status: closed
 labels: [tactics,performance]
 area: tactics
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 Found measuring [[branch-equations-silent-without-logic]]'s cost note.
@@ -42,3 +42,7 @@ the same call, the IH argument being the function's call argument), or
 the query's telescope elaborated once per walk and extended, not rebuilt
 per query. Then measure `word_map.hthr` again: the companions'
 `f_unfold`/`ext`/`irrel` (~37 s across the four) are the next cost.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. It measured the generated principles of measured functions; if induct f(x) comes back they are designed anew. docs/language/working-on-goals-design.md, section 5 (induct f(x) waits for verified programs)

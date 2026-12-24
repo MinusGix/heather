@@ -1,10 +1,10 @@
 ---
 title: while decreases: a measure assigned inside if arms is opaque to the obligation
-status: open
+status: closed
 labels: [elaboration,termination,loops]
 area: language
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-24
 ---
 
 A `while … decreases m` whose body assigns the measured word inside the
@@ -28,3 +28,7 @@ first, outside every branch, and stop with a second word in the test
 
 Wanted: the obligation keeps each arm's assignment (the join's outputs as
 the arms' terms, or one obligation per arm).
+
+## Log
+
+- 2026-12-24: Closed: done. A while whose measure is assigned in both arms of an if is accepted. crates/k1-cli/tests/loops.hthr; tried with `while 0 < left { if t == 5 { left := 0; } else { left := left - 1; } }`

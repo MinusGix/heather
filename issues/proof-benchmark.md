@@ -4,7 +4,8 @@ status: open
 labels: [tooling,testing,design,meta]
 area: infrastructure
 created: 2026-08-05
-updated: 2026-08-05
+updated: 2026-12-24
+milestone: [none]
 ---
 
 From the 2026-08-05 riff under [[ai-facing-tooling]]. Not scheduled —
