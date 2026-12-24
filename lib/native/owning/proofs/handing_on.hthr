@@ -92,6 +92,16 @@ namespace Native {
                 }
             }
 
+            theorem has_is_mem(c: Nat, xs: List<Nat>): Places::has(xs, c) == true → Mem(c, xs) {
+                match xs {
+                    Nil => |no| impossible_tf(no.symm),
+                    Cons(x, xs) with (ih) => |in_| match in_cons(x, xs, c, in_) {
+                        Inl(here) => Inl(here),
+                        Inr(later) => Inr(ih(later))
+                    }
+                }
+            }
+
             // Where the block is, if it has places.
             fn spot(at_: u64, slots: List<Option<u64>>) → Option<Nat> {
                 match slots {

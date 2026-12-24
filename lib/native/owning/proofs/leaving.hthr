@@ -179,7 +179,7 @@ namespace Native {
                     let v = b.g.named(c, in_);
                     ⟨v.witness, (v.proof.fst, goes_on(b, c, v.witness, v.proof.fst, v.proof.snd))⟩
                 };
-                Handed::mk(m2, s2.bs, kept_names(keeps, s2.who), b.g.new, b.g.blocks, s2.holds, heap, kept_too(s2.bs, b.g.kept)(|c, in_| (goes(c, in_)).proof.snd.snd), b.g.apart, mine,
+                Handed::mk(m2, s2.bs, kept_names(keeps, s2.who), b.g.new, b.g.blocks, s2.holds, heap, (vals_long(all.heap)(_, s2.heap)).symm.trans(s2.heap_long), kept_too(s2.bs, b.g.kept)(|c, in_| (goes(c, in_)).proof.snd.snd), b.g.apart, mine,
                     |c, v, in_, has_| {
                         have not_back: Places::has(without(after.ours, keeps), v) == false = not_so(_, |yes| impossible_tf(in_.symm.trans((without_in(after.ours, keeps, v, yes)).snd)));
                         let on = b.stayed.on(c, v, s.ours_old(v, mine(v, in_)), (b.gave.others(v, not_back)).trans(mine(v, in_)), has_);

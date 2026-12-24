@@ -41,6 +41,7 @@ namespace Native {
                 blocks: List<Option<Nat>>,
                 holds: H.Holds(m, after),
                 heap: Heap_comes(C, H, t, to.heap, m, new, ys),
+                long: len(H.moving(m)) == len(C.moving),
                 kept: Kept(after, zs, new, blocks),
                 apart: NoDup(there_are(blocks)),
                 keeps: (v: Nat) → Places::has(to.keeps, v) == true → Places::has(now.ours, v) == true,
@@ -87,7 +88,7 @@ namespace Native {
 
             // **What is handed over after a step is handed over from before it.**
             theorem handed_back<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, next: Now }, { vals, t, u: Table<Value> }, { who, names: Names() }, { bs, after: Contents() }, { to: Label }, { zs, ys: List<Value> }, g: Grows(t, u), f: Label_fits(to, vals, t), s: Stayed(now, next, who, names, bs, after, vals.size), h: Handed(C, H, was, given, next, u, names, after, to, zs, ys)): Handed(C, H, was, given, now, t, who, bs, to, zs, ys) {
-                Handed::mk(h.m, h.after, h.names, h.new, h.blocks, h.holds, heap_back(C, H, g, h.m, h.new, ys, to, f)(h.heap), h.kept, h.apart,
+                Handed::mk(h.m, h.after, h.names, h.new, h.blocks, h.holds, heap_back(C, H, g, h.m, h.new, ys, to, f)(h.heap), h.long, h.kept, h.apart,
                     |v, in_| s.ours(v, f.old(v, in_), h.keeps(v, in_)),
                     |c, v, in_, has_| {
                         let one = s.on(c, v, f.old(v, in_), h.keeps(v, in_), has_);
