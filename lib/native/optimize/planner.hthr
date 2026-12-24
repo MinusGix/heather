@@ -260,14 +260,17 @@ namespace Native {
             // They are at these places.
             two(first, second: Nat, alone: Bool),
             // Each should get a jump. A test that comes to a label has parts that aren't in scope there.
-            apart(alone: Bool)
+            apart(alone: Bool),
+            // One test that nobody can guess. Parts of it, or a part next to it, would be guessed wrong too.
+            random
         }
 
         fn Halves::opposite(h: Halves) → Halves {
             match h {
                 one => Halves::one,
                 two(a, b, alone) => Halves::two(a, b, Bool::not(alone)),
-                apart(alone) => Halves::apart(Bool::not(alone))
+                apart(alone) => Halves::apart(Bool::not(alone)),
+                random => Halves::random
             }
         }
 
@@ -318,11 +321,19 @@ namespace Native {
             }
         }
 
+        // A first part that nobody can guess gets no jump of its own.
+        fn joined_tests(a, b: Made, count: Made → Nat) → Nat {
+            match a.halves {
+                random => 1,
+                _ => tests_in(a, count) + tests_in(b, count)
+            }
+        }
+
         fn made_by_two(o: Op, a, b: Made) → Made {
             match o {
                 logic(k) => match k {
-                    and => Made::mk(joined_bits(0, a.value, b.value), tests_in(a, |a| a.ands) + tests_in(b, |b| b.ands), 1, Halves::one, Nil, 0),
-                    or => Made::mk(joined_bits(1, a.value, b.value), 1, tests_in(a, |a| a.ors) + tests_in(b, |b| b.ors), Halves::one, Nil, 0),
+                    and => Made::mk(joined_bits(0, a.value, b.value), joined_tests(a, b, |a| a.ands), 1, Halves::one, Nil, 0),
+                    or => Made::mk(joined_bits(1, a.value, b.value), 1, joined_tests(a, b, |a| a.ors), Halves::one, Nil, 0),
                     xor => unknown_made
                 },
                 compare(k, _) => match a.value {
@@ -346,6 +357,7 @@ namespace Native {
                 Cons(a, xs) => match xs {
                     Nil => match o {
                         invert => Made::mk(Option::map(a.value, |v: Nat| sub(1, v)), a.ors, a.ands, Halves::opposite(a.halves), Nil, 0),
+                        random => Made::mk(a.value, 1, 1, Halves::random, Nil, 0),
                         _ => unknown_made
                     },
                     Cons(b, _) => made_by_two(o, a, b)
@@ -490,13 +502,17 @@ namespace Native {
                 Succ(_) with (ih) => |h| match h {
                     one => None,
                     apart(alone) => Some(alone),
+                    random => None,
                     two(a, b, alone) => {
                         let first = used_by(known, run, enough_steps)(a);
                         let second = used_by(known, run, enough_steps)(b);
-                        one_of(leb(apart_enough, price_without(known, Places::merge(first)(after), second)), Some(alone), match ih((made_at(known, a)).halves) {
-                            None => None,
-                            Some(inner) => one_of(Bool::xor(inner, alone), None, Some(alone))
-                        })
+                        match (made_at(known, a)).halves {
+                            random => None,
+                            _ => one_of(leb(apart_enough, price_without(known, Places::merge(first)(after), second)), Some(alone), match ih((made_at(known, a)).halves) {
+                                None => None,
+                                Some(inner) => one_of(Bool::xor(inner, alone), None, Some(alone))
+                            })
+                        }
                     }
                 }
             }

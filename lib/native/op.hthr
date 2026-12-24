@@ -84,7 +84,10 @@ namespace Native {
         size(w: Width),
         // A bit that is `true`, because the source proves it. There is no code for this. It is how
         // the optimizer hears of it.
-        known
+        known,
+        // The bit itself. Its data goes both ways, and nobody can guess which. There is no code for this
+        // either.
+        random
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
@@ -110,7 +113,8 @@ namespace Native {
             load(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             store(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)],
             size(w) => [Ty::buffer(w)],
-            known => [Ty::bit]
+            known => [Ty::bit],
+            random => [Ty::bit]
         }
     }
 
@@ -135,7 +139,8 @@ namespace Native {
             load(w) => Ty::word(w),
             store(w) => Ty::buffer(w),
             size(_) => Ty::word(Width::w64),
-            known => Ty::bit
+            known => Ty::bit,
+            random => Ty::bit
         }
     }
 
@@ -232,7 +237,8 @@ namespace Native {
             load(_) => |v| word_at(v.fst, BitVec::toNat(v.snd.fst)),
             store(_) => |v| replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst),
             size(_) => |v| BitVec::ofNat(len(v.fst)),
-            known => |_| true
+            known => |_| true,
+            random => |v| v.fst
         }
     }
 

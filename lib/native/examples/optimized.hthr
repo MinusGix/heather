@@ -11,6 +11,7 @@ import self::buffers;
 import self::choosing;
 import self::crc32;
 import self::division;
+import self::guessing;
 import self::loops;
 import self::many;
 import self::proved;
@@ -76,6 +77,13 @@ namespace Native {
         fn jumps_before({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, n.code) }
 
         fn jumps_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
+
+        fn is_choice(o: Op) → Bool {
+            match o {
+                select(_) => true,
+                _ => false
+            }
+        }
 
         // A constant is mostly part of the instruction that uses it.
         fn work(o: Op) → Bool {
@@ -249,6 +257,18 @@ namespace Native {
         theorem mixed_outside_jumps: (jumps_before(mixed_outside_native), jumps_after(mixed_outside_native)) == (2, 3) { Refl() }
 
         theorem outside_jumps: (jumps_before(outside_native), jumps_after(outside_native)) == (2, 2) { Refl() }
+
+        // ## A test that nobody can guess
+        // With the mark the search has two choices, and its comparison is no jump any more.
+        theorem search_choices: (after(is_choice, search_native), after(is_choice, search_plain_native)) == ((0, 2), (0, 0)) { Refl() }
+
+        theorem below_ten_jumps: (jumps_before(below_ten_native), jumps_after(below_ten_native)) == (1, 0) { Refl() }
+
+        // A load stays behind its test, marked or not.
+        theorem loaded_jumps: (jumps_before(loaded_native), jumps_after(loaded_native)) == (3, 2) { Refl() }
+
+        // The second part would have a jump of its own, as in `mixed_outside`.
+        theorem either_jumps: (jumps_before(either_native), jumps_after(either_native)) == (2, 2) { Refl() }
 
         // ## Choices without a jump
         theorem smaller_jumps: (jumps_before(smaller_native), jumps_after(smaller_native)) == (1, 0) { Refl() }

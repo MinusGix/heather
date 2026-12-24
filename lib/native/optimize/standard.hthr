@@ -23,6 +23,9 @@ import self::rules;
 namespace Native {
     namespace Optimize {
         namespace Standard {
+            // Once there is a jump or a choice, the mark has done its work.
+            rule theorem random_is(b: Bool): Native::unguessable_bit(b) == b { Refl() }
+
             // ## Adding
             rule theorem add_zero(w: Width, x: BitVec(bits(w))): x + 0 == x { BitVec::add_zero(x) }
 

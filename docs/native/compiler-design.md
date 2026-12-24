@@ -848,7 +848,7 @@ In the race's `parse_decimal`, `total < K || total == K && d < 6` took 15 of 26 
 | `a` is random, and `b` is true whenever `a` isn't | **3.6, 8.3** | **3.6, 8.5** |
 
 So a jump mostly wins a little, and more the more `b` costs. It loses a lot in the last row, where nobody can guess `a`, though the whole test is easy to guess. For a dear `b` such data gets slower with this rule: 5 cycles for a word here. An example is "a lower case letter, or in this
-table" on ordinary text. The program doesn't show it, so this needs the same word from the programmer as `lower_bound` (question 305). In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
+table" on ordinary text. The program doesn't show it, so the programmer has to say it, with [`Native::unguessable`](#a-choice-in-place-of-a-jump) on `a`. Then both are computed. In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
 
 ### Labels
 
@@ -892,8 +892,35 @@ The guess was measured on the race, with the choices that it refuses written [by
 | `merge` of 131,072 words, which it can't | 11.2 | 11.0 | jump |
 | `lower_bound`, a random search | 193 | 50 | jump, and here that is wrong |
 
-So 2 is right for programs that go forward, where a wrong choice costs four times the time and the best one wins nothing. In a binary search nobody can guess the test, and a choice would be four times as fast. gcc and rustc make a jump there too. The program
-doesn't show the difference, so the programmer has to say it. Today that is `Bool::select(c, x, y)`, which is always a choice. It doesn't help in this very loop, since `omega` can't look into it. Question 305 is about a better way.
+So 2 is right for programs that go forward, where a wrong choice costs four times the time and the best one wins nothing. In a binary search nobody can guess the test. gcc and rustc make a jump there too.
+
+**The programmer can say so:**
+
+```rust
+if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }
+```
+
+This says something about the data, and not which instruction to use. `unguessable(P)` *is* the claim `P`, so for `if`, `omega` and every proof the program is the same, and `below_ten_is` in [guessing.hthr](../../lib/native/examples/guessing.hthr) shows it by
+computation. Only the way to decide it has a mark. That becomes `Op::random`, which gives its bit back and has no code. The passes ask for it three times:
+
+- Steering doesn't matter for such a test, since the processor would guess wrong half of the time and not have the next word on its way.
+- The arms may cost 8 and not 4, since one wrong guess in two costs twice as much as one in four.
+- In `a || b` with a marked `a`, `b` gets [no jump of its own](#tests), whatever it costs.
+
+Then a rule, `random_is`, says that the operation is its argument, and the mark is gone. If an arm has a load, there is a jump in spite of the mark, since the load may only be allowed there. Nothing reports that yet.
+
+A search in the race, with the mark on its comparison. Cycles for one search, by the number of words:
+
+| | 4,096 | 131,072 | 4,194,304 |
+| --- | --: | --: | --: |
+| without the mark | 197 | 338 | 1007 |
+| with it | 58 | 151 | 953 |
+| `gcc -O2` | 212 | 354 | 1104 |
+
+With the largest table the time is spent waiting for memory. The two are nearly equal there, probably since a jump that is guessed right has already asked for the next word. Fetching early could give that to the choice as well.
+
+The race itself has no mark, since the compiler should find this out by itself one day.
+The marked search tests `hi <= n` in each round, 165 instructions and not 126, because of what the next paragraph says.
 
 *What it doesn't do:* what a test says is forgotten in arms that became a choice. In `if x < 100 { (x + y) & 255 } else { 0 }` the walk could use `x < 100`, and after the choice it can't
 ([issue](../../issues/optimizer-choice-forgets-the-test.md)).
@@ -2285,9 +2312,8 @@ Mine first where I have a preference.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
     back, and give users no switch for them now.
 
-305. **How does a programmer say that nobody can guess a test?** In `lower_bound` the compiler makes a jump, and [a choice would be four times as fast](#a-choice-in-place-of-a-jump) for random searches. *Recommended:* a mark on the test, such as
-    `if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }`. It means nothing, so `if`, `omega` and all proofs stay as they are, and only the optimizer reads it. It says something about the data, which is what the programmer knows, and not which
-    instruction to use. The other ways: `Bool::select` everywhere, which hides the test from proofs, or the compiler recognises that a loop halves something, which is a guess about a guess.
+305. **How does a programmer say that nobody can guess a test?** *Built as recommended,* `if Native::unguessable(xs[m] < c) { … }`: see [a choice in place of a jump](#a-choice-in-place-of-a-jump). Minus agreed on 24 December 2026, and wants the compiler to find
+    this out by itself as well, from a model of the processor.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.

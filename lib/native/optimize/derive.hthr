@@ -192,7 +192,8 @@ namespace Native {
                 load(w) => |_| Range::all(bits(w)),
                 store(_) => |a| a.fst,
                 size(_) => |a| sized(a.fst),
-                known => |_| Some(true)
+                known => |_| Some(true),
+                random => |a| a.fst
             }
         }
 
@@ -217,7 +218,8 @@ namespace Native {
                 load(w) => |_, _, _, _| all_right(bits(w), _),
                 store(_) => |a, v, i, _| carry(|n: Nat| Pair<a.fst.least <= n, at_most_some(n, a.fst.most)>, _, _, flip(length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst)), i.fst),
                 size(_) => |a, v, i, f| sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
-                known => |_, _, _, _| Refl()
+                known => |_, _, _, _| Refl(),
+                random => |_, _, i, _| i.fst
             }
         }
 
