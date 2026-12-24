@@ -520,3 +520,46 @@ theorem doubles(k: ℕ → ℕ, x: ℕ, h: Is(k(x)), one: k(1) = 2, two: k(2) = 
 
 // `k(x)` is `x + x`, so `k` is `λ x. x + x` or `λ _. x + x`. Only the first one fits here.
 theorem found(x: ℕ, h: Is(x + x)): 4 = 4 { doubles(_, x, h, Refl(), Refl()) }
+
+// ## Lists
+
+fn ends(xs: List<ℕ>) → ℕ {
+    match xs {
+        [] => 0,
+        [x] => x,
+        [x, y] => x + y,
+        [x, _, z, ..rest] => x + z + len(rest)
+    }
+}
+
+theorem ends_is: ends([]) = 0 ∧ ends([7]) = 7 ∧ ends([3, 4]) = 7 ∧ ends([1, 2, 3, 4]) = 5 { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
+
+// A pattern is the same thing as the constructor, and builds the same list.
+theorem same_thing(xs: List<ℕ>): (match xs { [] => 0, [x, .._] => x }) = (match xs { Nil => 0, Cons(x, _) => x }) { Refl() }
+
+fn heads(xss: List<List<ℕ>>) → List<ℕ> {
+    match xss {
+        [] => [],
+        [[], ..rest] => heads(rest),
+        [[x, .._], ..rest] => [x, ..heads(rest)]
+    }
+}
+
+theorem heads_is: heads([[1, 2], [], [3]]) = [1, 3] { Refl() }
+
+fn total(xs: List<ℕ>) → ℕ {
+    match xs {
+        [] => 0,
+        [x, ..t] with (ih) => x + ih
+    }
+}
+
+theorem total_append(xs, ys: List<ℕ>): total(xs ++ ys) = total(xs) + total(ys) {
+    match xs {
+        [] => by omega,
+        [x, ..t] => {
+            have h := total_append(t, ys);
+            by omega
+        }
+    }
+}

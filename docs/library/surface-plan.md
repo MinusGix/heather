@@ -281,7 +281,6 @@ The newer files have less of this, but not none. What the "files that show the s
 
 | What one wants to write | Instead of | How often | What it takes |
 |---|---|---|---|
-| `[] => …` and `[x, ..rest] => …` | `Nil =>`, `Cons(x, rest) =>` | 1,648 and 1,647 | [[list-patterns]]. `[x, ..rest]` builds a list already |
 | `∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]` | `∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, …` | about 230, in three spellings | [[bounded-forall]] |
 | `h.symm` and `h.trans(g)`, for `=` and `≈` | `flip(h)`, `chain(h, g)`, `K.symm(h)`, `K.trans(h, g)` | about 4,270 for `=` | [[special-forms-as-declarations]]: a method on an equation |
 | `by omega` in a case that can't happen, whatever the goal is | `false_elim(by omega)`, `match (by omega: Empty) {}` | 29 and 39 | [[omega-closes-any-goal]] |

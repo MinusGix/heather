@@ -161,7 +161,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
     text around it doesn't say what it is.
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
-  of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+  of a part is smaller too: `[a, b, ..rest]` may recurse on `rest`.
 - In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
   that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
   `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Four
@@ -446,7 +446,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
-- **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
+- **A number takes the type that is expected**, also inside `Some(0)`, `[1, ..xs]` or `[1, 2]`. In `x + 1` it is the
   type of `x`. After `let mut i = 0`, the first use of `i` that needs another type decides. With nothing to tell, it
   is a `Nat`. A number that doesn't fit is an error, and never cut off. In a call inside another generic call, write the
   type, as in `f(g((1: u8)))` ([issue](../issues/number-in-a-nested-generic-call-k1.md)).
