@@ -10,7 +10,8 @@ updated: 2026-12-24
 
 The [checker in Lean](../lean/k1/README.md#a-checker-that-runs) is the only one with a proof that what it accepts follows the
 rules. With 100,000 steps for each declaration it accepts 18,604 of the 19,378 in `std` and refuses none. 774 don't
-finish, and 1,447 more use one of those. `x86` and `native` haven't been tried.
+finish, and 1,447 more use one of those. I tried 408 of the 774 again with 1,000,000 steps: 234 were
+accepted and 174 still didn't finish. `x86` and `native` haven't been tried.
 
 **What is slow:**
 

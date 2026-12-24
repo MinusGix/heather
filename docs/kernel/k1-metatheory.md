@@ -611,7 +611,7 @@ and `Checked.empty_needs` in `Finite.lean` for what the kernel checks):
 > `Empty`.
 
 [What it doesn't say](#what-this-theorem-doesnt-say) is as important, above all that nothing
-connects it to the Rust kernels.
+connects it to the Rust kernels. A [checker in Lean](../../lean/k1/README.md#a-checker-that-runs) is connected to it.
 
 The proof gives each type a set and shows that every rule is true of sets. `Empty` is the
 empty set, so nothing is in it.
