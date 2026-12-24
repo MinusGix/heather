@@ -13,7 +13,7 @@ wrong guess costs 13 to 17 cycles. The code should compute the answer without a 
 
 ```
 fn step(i, v, x: u64) → u64 { (i << 1) + (if v < x { 1 } else { 0 }) }
-fn step_native → Native(step) { by read }
+fn step::native → Native(step) { by read }
 ```
 
 **Built on 2026-12-24** ([how](../docs/native/compiler-design.md#a-choice-in-place-of-a-jump)): `step` is a comparison and `setb`. `if c { a } else { b }` becomes `cmov` where both sides are cheap and can't go wrong, and where the chosen word doesn't decide a later

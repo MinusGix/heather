@@ -24,7 +24,7 @@ fn scaled(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs)) → u64 {
     for i in n { s := s + xs[i] * BitVec::udiv(a, b); }
     s
 }
-fn scaled_native → native::native::Native(scaled) { by read }
+fn scaled::native → native::native::Native(scaled) { by read }
 
 namespace Native { fn three → Nat { 1 * 3 } }
 ```

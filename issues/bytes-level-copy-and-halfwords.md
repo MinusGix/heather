@@ -14,7 +14,7 @@ A buffer of bytes should be read and written a word at a time where the program 
 fn word_at(xs: List<u8>, i: u64, h: i.toNat() + 3 < len(xs)) → u32 {
     (xs[i].resize(32) << 24) | (xs[i + 1].resize(32) << 16) | (xs[i + 2].resize(32) << 8) | xs[i + 3].resize(32)
 }
-fn word_at_native → Native(word_at) { by read }
+fn word_at::native → Native(word_at) { by read }
 ```
 
 This is read today and becomes four loads, three shifts and three `or`s. It should be one load and a `bswap`. SHA-256 does this 16 times for
