@@ -134,6 +134,9 @@ namespace Native {
 
         theorem length(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): BitVec::toNat(BitVec::ofNat(len(xs), n := 64)) == len(xs) { BitVec::toNat_ofNat(64, len(xs), h) }
 
+        // The word for a number that another word holds.
+        theorem word_for(v, w: Width, x: BitVec(bits(v)), n: Nat, p: BitVec::toNat(x) == n): BitVec::ofNat(n, n := bits(w)) == BitVec::resize(x, bits(w)) { cong_fn(λ n => BitVec::ofNat(n, n := bits(w)), flip(p)) }
+
         theorem widened(v, w: Width, x: BitVec(bits(v)), n: Nat, p: BitVec::toNat(x) == n, h: leb(bits(v), bits(w)) == true): BitVec::toNat(BitVec::resize(x, bits(w))) == n { chain(BitVec::resize_toNat(bits(v), bits(w), le_of_leb(bits(v), bits(w), h), x), p) }
 
         // ## Buffers
@@ -355,6 +358,8 @@ namespace Native {
     register native Form::ctz;
 
     register native Form::resize;
+
+    register native Form::word_for;
 
     register native Form::sresize;
 
