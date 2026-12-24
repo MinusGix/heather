@@ -1,18 +1,18 @@
 # fnv1a: a chain in which each round waits for the last
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Each byte waits for the multiplication before it, so there is nothing to win but the loop. The number to multiply with is written again in each round, which costs an instruction and no time. **This was written for older machine code.**
+Each byte waits for the multiplication before it, so there is nothing to win but the loop. The number to multiply with is written again in each round, which costs an instruction and no time.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 3.92 (3.92) | 3.92 (3.92) | 3.91 (3.92) | 3.71 (3.92) |
-| 524,288 | 3.91 (3.92) | 3.91 (3.92) | 3.92 (3.92) | 3.92 (3.92) |
-| 16,777,216 | 4.03 (4.17) | 4.08 (4.14) | 4.02 (4.17) | 4.04 (4.17) |
+| 16,384 | 3.92 (3.92) | 3.92 (3.92) | 3.92 (3.92) | 3.92 (3.92) |
+| 524,288 | 3.90 (3.91) | 3.91 (3.92) | 3.90 (3.92) | 3.91 (3.92) |
+| 16,777,216 | 4.08 (5.54) | 4.09 (4.17) | 3.98 (4.13) | 4.12 (4.17) |
 | instructions | 7.02 | 6.03 | 6.03 | 3.80 |
 | bytes of code | 62 | 52 | 51 | 167 |
 
@@ -75,4 +75,4 @@ L2:                                             1.00  jne L1
                                                       xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `02ab76a5707ae2e5` for this machine code.
+`instructions` in bench/programs.toml is 7.02 for this machine code.

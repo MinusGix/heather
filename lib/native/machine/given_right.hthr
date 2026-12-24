@@ -106,8 +106,10 @@ namespace Native {
     }
 
     // ## In memory
-    // The program has the code of this call, and the layout says the truth about it.
+    // The program has the code of this call, and the layout says the truth about it. The thread
+    // may use what the target has.
     struct GivenThere(own: Rights, base: Linear, o: Layout, c: Given) {
+        offers: Target::Offered(Target::usual, own.features),
         conv: o.conv(Given::routine(c)) = Given::convention(c),
         sums: o.sums(Given::routine(c)) = Given::summary(c),
         slots: o.slots(Given::routine(c)) = 0,
@@ -122,7 +124,7 @@ namespace Native {
         ret: Lines(own, BitVec::add(past_lines(la, number_lines(Sink::file(k), 1)), BitVec::ofNat(2)), lines_of([Asm::ret]))
     }
 
-    theorem parts_there(own: Rights, la: Linear, k: Sink, h: Rights::Holds(own, la, Given::bytes(Given::write(k)))): Parts(own, la, k) {
+    theorem parts_there(own: Rights, offers: Target::Offered(Target::usual, own.features), la: Linear, k: Sink, h: Rights::Holds(own, la, Given::bytes(Given::write(k)))): Parts(own, la, k) {
         let ns := number_lines(Sink::file(k), 1);
         let ret := lines_of([Asm::ret]);
         have read: well_encoded(Target::usual, ns) = true := match k {
@@ -135,7 +137,7 @@ namespace Native {
         };
         let a := held_parts(own, bytes_of_lines(ns), append(SysCall::bytes, bytes_of_lines(ret)))(la, h);
         let b := held_parts(own, SysCall::bytes, bytes_of_lines(ret))(_, eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(SysCall::bytes, bytes_of_lines(ret))), after_, a.snd));
-        Parts::mk(code_there(own, Target::usual, la, ns, encoded_lines(_), read, a.fst), b.fst, code_there(own, Target::usual, _, ret, encoded_lines(_), Refl(), b.snd))
+        Parts::mk(code_there(own, Target::usual, offers, la, ns, encoded_lines(_), read, a.fst), b.fst, code_there(own, Target::usual, offers, _, ret, encoded_lines(_), Refl(), b.snd))
     }
 
     // ## The text
@@ -208,10 +210,10 @@ namespace Native {
 
     theorem reg_words_right(g: Gprs, l: Nat, small: l < 15): nth(all_regs(g), l) = Some(reg_words(g)(l)) { for_each(15, λ l => nth(all_regs(g), l) = Some(reg_words(g)(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), l, small) }
 
-    theorem write_serves(own: Rights, k: Sink, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(Given::write(k))), vs: Vals(Given::params(Given::write(k)))): Serves(own, alone_layout(Given::write(k), start, all), words, base, after_bytes(base, start), Given::routine(Given::write(k)), vs, Given::does(Given::write(k))(vs)) {
+    theorem write_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), k: Sink, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(Given::write(k))), vs: Vals(Given::params(Given::write(k)))): Serves(own, alone_layout(Given::write(k), start, all), words, base, after_bytes(base, start), Given::routine(Given::write(k)), vs, Given::does(Given::write(k))(vs)) {
         λ f may_ slots enough A home to regs o x arr given => {
             let la := after_bytes(base, start);
-            let code := parts_there(own, la, k, there);
+            let code := parts_there(own, offers, la, k, there);
             Arrives::runs(entered(f, regs, Memory::mk(x.mem, o)), x, numbers_set(own, f.sound, x, la, k, arr.at_, code.numbers), λ w at_call => {
                 let file := BitVec::ofNat(Sink::file(k), n := 64);
                 let t := vs.snd.fst;
@@ -246,9 +248,9 @@ namespace Native {
         }
     }
 
-    theorem given_serves(own: Rights, c: Given, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c))): Serves(own, alone_layout(c, start, all), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
+    theorem given_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), c: Given, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c))): Serves(own, alone_layout(c, start, all), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
         match c generalizing (there, vs) {
-            Given::write(k) => write_serves(own, k, start, all, words, base, there, vs)
+            Given::write(k) => write_serves(own, offers, k, start, all, words, base, there, vs)
         }
     }
 
@@ -282,7 +284,7 @@ namespace Native {
         let f := Given::routine(c);
         let at_ := after_bytes(base, o.start(f));
         let Here := λ(v: Convention)(s: Summary)(n: Nat)(a: Bool) => Serves(own, Layout::mk(λ _ => v, λ _ => s, λ _ => n, λ _ => o.start(f), o.constants, a), words, base, at_, f, vs, Given::does(c)(vs));
-        have there: Here(Given::convention(c), Given::summary(c), 0, true) := given_serves(own, c, o.start(f), o.constants, words, base, h.there, vs);
+        have there: Here(Given::convention(c), Given::summary(c), 0, true) := given_serves(own, h.offers, c, o.start(f), o.constants, words, base, h.there, vs);
         have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) := J(λ(v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ(s: Summary) _ => Here(Given::convention(c), s, o.slots(f), o.asks), J(λ(n: Nat) _ => Here(Given::convention(c), Given::summary(c), n, o.asks), J(λ(a: Bool) _ => Here(Given::convention(c), Given::summary(c), 0, a), there, flip(h.asks)), flip(h.slots)), flip(h.sums)), flip(h.conv));
         CanCall::mk(serves, λ sound => given_low(own, sound, _, c, h.there), eq_subst_l(λ(v: Convention) => of_regs(v) = true, h.conv, given_regs(c)))
     }
