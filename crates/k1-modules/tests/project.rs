@@ -1604,6 +1604,35 @@ fn late_defaults_restart_once() {
     }
 }
 
+// Nobody asks by name for these, and a module without them is checked twice:
+// a fact about a field, which `omega` finds by its term, and what a loop needs
+// when it is elaborated again.
+#[test]
+fn unnamed_needs_are_loaded() {
+    let facts = "import std::num; import std::data::list::list;
+        struct Row<A>(n: Nat) { items: List<A>, size: len(items) = n }
+        theorem Row::has_size<A>({ n: Nat }, r: Row<A>(n)): len(r.items) = n { r.size }
+        register omega Row::has_size;";
+    let loops = "import std::core; import std::num;
+        fn up({ n: Nat }, f: Nat → Bool, least: n = n) → Nat {
+            let mut i := 0;
+            while i < n && f(i) { i := i + 1; }
+            i
+        }";
+    let cache = Cache::new();
+    for (base, text, app) in [
+        ("facts", facts, "import self::facts; import std::num; theorem below({ n: Nat }, r: Row<Nat>(n), i: Nat, h: i < n): i < len(r.items) { by omega }"),
+        ("loops", loops, "import self::loops; fn high(n: Nat, f: Nat → Bool) → Nat { up(f, Refl(n)) }"),
+    ] {
+        std_project(&cache, base, text);
+        let path = cache.0.join("app.hthr");
+        fs::write(&path, app).unwrap();
+        let b = heather_k1_modules::build_file(&cache.0, &path, Some(&cache.0)).unwrap();
+        let (loaded, all) = (b.modules["app"].hydrated, b.modules.values().map(|m| m.declarations().len()).sum::<usize>());
+        assert!(0 < loaded && loaded < all / 2, "{base}: {loaded} of {all}");
+    }
+}
+
 // The client can load either meaning of a name first. It still has to be told
 // about the other one.
 #[test]
