@@ -853,7 +853,7 @@ impl Module {
         let univ_params = arena.levels.generalize()?;
         if matches!(item, Item::Theorem(..)) { arena.settle_proof(ty)?; }
         arena.finish()?;
-        let named = match (item, b) {
+        let mut named = match (item, b) {
             (Item::Fn(..), Some(b)) if !instance => self.named_loops(ast, h, &name, b, &mut found, arena)?,
             _ => vec![],
         };
@@ -864,7 +864,14 @@ impl Module {
             return Err(end)
         }
         let ty = arena.zonk(ty)?;
-        let body = body.map(|x| arena.zonk(x)).transpose()?;
+        let mut body = body.map(|x| arena.zonk(x)).transpose()?;
+        if !named.is_empty() {
+            let same = &mut loops::Settled::default();
+            for loops::Named { found, .. } in &mut named {
+                for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = arena.settled(*x, same, 0)? }
+            }
+            body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
+        }
         let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
         self.settled()?;
         let cp = self.db.get_mut().checkpoint();
@@ -904,7 +911,7 @@ impl Module {
         let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(univ_params, &loops, &checked, arena.fuel, accept)
                 .map(|range| range.start)
-                .inspect_err(|_| self.db.get_mut().rewind(cp).expect("unpublished batch"))
+                .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
         } else {
             self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
         };

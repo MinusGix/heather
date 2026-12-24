@@ -214,6 +214,10 @@ macro_rules! nodes {
             pub fn level(self) -> Option<u32> {
                 match self { $($level(l) => Some(l),)* _ => None }
             }
+            /// The same with another level, if it has one.
+            pub fn leveled(self, to: u32) -> Self {
+                match self { $($level(_) => $level(to),)* other => other }
+            }
             #[inline]
             pub fn map(self, mut f: impl FnMut(ExprId, u32) -> Result<ExprId>) -> Result<Self> {
                 Ok(match self {

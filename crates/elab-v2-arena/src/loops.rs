@@ -45,6 +45,46 @@ pub(super) fn names(ast: &s::Ast<'_>, body: Index) -> Vec<(s::StmtId, String)> {
     }).collect()
 }
 
+/// Terms in which equal universes are the same level.
+#[derive(Default)]
+pub(super) struct Settled { terms: HashMap<E, E>, levels: HashMap<k::LevelExpr, u32>, lists: HashMap<Vec<u32>, u32> }
+
+impl Arena {
+    /// `x` with each universe replaced by its value. A proof from a tactic comes
+    /// back like that, and a loop in it has to be the same term as elsewhere.
+    pub(super) fn settled(&mut self, x: E, same: &mut Settled, d: usize) -> Result<E> {
+        self.tick(d)?;
+        if let Some(&y) = same.terms.get(&x) { return Ok(y) }
+        let mut level = |a: &mut Self, l| -> Result<u32> {
+            let value = a.levels.closed(l)?;
+            if let Some(&l) = same.levels.get(&value) { return Ok(l) }
+            let l = a.levels.put(value.clone())?;
+            same.levels.insert(value, l);
+            Ok(l)
+        };
+        let node = self.get(x);
+        let node = match node {
+            Global(id, ls) | Rec(id, ls) if ls != 0 => {
+                let args = self.levels.args(ls).to_vec().into_iter().map(|l| level(self, l)).collect::<Result<Vec<_>>>()?;
+                let ls = match same.lists.get(&args) {
+                    Some(&ls) => ls,
+                    None => {
+                        let ls = self.levels.list(args.clone())?;
+                        same.lists.insert(args, ls);
+                        ls
+                    }
+                };
+                if matches!(node, Rec(..)) { Rec(id, ls) } else { Global(id, ls) }
+            }
+            _ if let Some(l) = node.level() => node.leveled(level(self, l)?),
+            _ => node.map(|y, _| self.settled(y, same, d + 1))?,
+        };
+        let y = self.put(node)?;
+        same.terms.insert(x, y);
+        Ok(y)
+    }
+}
+
 impl Module {
     /// The declarations that come before a function for the loops in it.
     pub fn loop_names(ast: &s::Ast<'_>, body: Index) -> Vec<String> {

@@ -388,11 +388,11 @@ impl Module {
             self.settled()?;
             let mut db = self.replica()?;
             for decl in &self.tactics.as_ref().unwrap().pending {
-                omega::replay(&mut db, decl)?;
+                omega::replay(&mut db, decl, crate::CERTIFICATE_GAS)?;
             }
             let (eq, others) = batch.decls.split_last().unwrap();
-            for decl in others { omega::replay(&mut db, decl)?; }
-            omega::replay(&mut db, eq).map_err(|e|
+            for decl in others { omega::replay(&mut db, decl, crate::CERTIFICATE_GAS)?; }
+            omega::replay(&mut db, eq, crate::CERTIFICATE_GAS).map_err(|e|
                 err_at(ast[body_expr].span, format!("arena rejected {eq_name}: {e:?}")))?;
             Ok(batch)
         });

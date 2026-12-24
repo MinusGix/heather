@@ -217,7 +217,8 @@ impl Module {
     /// Add a slot to a copy of the checked prefix. Returns the next slot.
     pub(super) fn mirror(&self, db: &mut k1_arena::Arena, id: u32) -> k::Result<u32> {
         if self.is_vacant(id) { db.leave(id + 1); return Ok(id + 1) }
-        replay(db, &self.entry(id)?)
+        // Declarations before this one can have certificates.
+        replay(db, &self.entry(id)?, CERTIFICATE_GAS)
     }
 
     /// A disposable copy of the checked prefix.
@@ -375,11 +376,14 @@ impl Module {
     pub(super) fn publish(&mut self, params: u16, before: &[Decl], decl: &Checked, fuel: u64,
         accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
         // A published arena prefix cannot be rewound. Preflight the entire
-        // batch in a disposable arena before touching the checked prefix.
+        // batch in a disposable arena before touching the checked prefix. Both
+        // have the same limit. The order of the terms can differ and with it the
+        // number of steps, so the second time may take twice as many.
+        let part = GAS.max(fuel);
         let mut db = self.replica()?;
         let mut inputs = vec![];
         for d in self.tactics.iter().flat_map(|s| &s.pending) {
-            replay(&mut db, d)?;
+            replay(&mut db, d, part)?;
             inputs.push(if let k::Decl::IndBlock(b) = d {
                 Checked::Block(decreases::import_ind_block(self.db.get_mut(),b).map_err(|_| k::Error::InvalidBlock)?)
             } else {
@@ -388,24 +392,24 @@ impl Module {
         }
         let helpers = inputs.len();
         inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
-        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?)?; }
-        replay(&mut db, &self.reference_input(decl,params)?)?;
+        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?, part)?; }
+        replay(&mut db, &self.reference_input(decl,params)?, fuel)?;
         for input in &inputs {
             let (d, params) = match input {
-                Checked::Block(b) => { self.db.get_mut().add_ind(b,GAS)?; continue }
+                Checked::Block(b) => { self.db.get_mut().add_ind(b,2*GAS)?; continue }
                 Checked::Term(t) => (t.decl, t.univ_params),
                 _ => unreachable!(),
             };
-            let id = self.db.get_mut().add(params, d, GAS.max(fuel))?;
+            let id = self.db.get_mut().add(params, d, 2*part)?;
             if let Decl::Def(_, body) = d { self.unfolds(id, body); }
         }
         let range = match decl {
             Checked::Term(d) => {
-                let id = self.db.get_mut().add(params, d.decl, fuel)?;
+                let id = self.db.get_mut().add(params, d.decl, 2*fuel)?;
                 id..id+1
             }
-            Checked::Block(b) => self.db.get_mut().add_ind(b,GAS)?,
-            Checked::Coind(b) => self.db.get_mut().add_coind(b,GAS)?,
+            Checked::Block(b) => self.db.get_mut().add_ind(b,2*GAS)?,
+            Checked::Coind(b) => self.db.get_mut().add_coind(b,2*GAS)?,
         };
         if let Some(s) = &mut self.tactics { s.pending.clear() }
         inputs.into_iter().for_each(accept);
@@ -461,10 +465,9 @@ pub(super) fn input(db: &mut k1_arena::Arena, d: &k::Decl, slot: &mut dyn FnMut(
     })
 }
 
-pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
+pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl, fuel: u64) -> k::Result<u32> {
     Ok(match input(db, d, &mut Ok)? {
-        // Declarations before this one can have certificates.
-        Checked::Term(t) => db.add(t.univ_params,t.decl,CERTIFICATE_GAS)? + 1,
+        Checked::Term(t) => db.add(t.univ_params,t.decl,fuel)? + 1,
         Checked::Coind(b) => db.add_coind(&b,GAS)?.end,
         Checked::Block(b) => db.add_ind(&b,GAS)?.end,
     })
