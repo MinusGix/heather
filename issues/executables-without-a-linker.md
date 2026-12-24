@@ -33,3 +33,14 @@ And apart from `cat`:
 7. A program that calls itself is refused, as nobody knows how much stack it needs. A bound that follows from the arguments would do, or a test of the stack.
 
 **Done when** `cat` with arguments, written as an ordinary function, becomes a program this way.
+
+## How arguments could work
+*Proposed.* Linux puts the count, the address of each text and the texts themselves on the stack, and each text ends with a zero byte. `Linux::Begins` says no more than that: not that the texts lie next to each other.
+
+- **A new type of value, a list of texts.** It takes two words: where the addresses begin, and how many there are. Nothing is copied. *Example:* for `cat a bc` it is the address of the second address, since `args` leaves out the name of the program, and 2.
+- **One new operation: text number `i`.** It loads the address, looks for the zero byte, and gives an ordinary buffer. So `for name in args` is a loop that counts, as one over a buffer is.
+- **All of it may only be read.** Then all texts can share one area, as the tables of constants do, and nobody has to prove that two of them are separate.
+
+Two other ways: copying the arguments into a buffer of the program needs a limit, and an answer for what happens above it. Taking all texts as one buffer with zeros in between needs what `Begins` doesn't say.
+
+The type goes into `lib/native/value.hthr`, and the start of the program into `lib/native/machine/main.hthr`. The session for memory of a program (`docs/native/program-memory.md`) changes the start too, so this comes after its merge.
