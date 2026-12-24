@@ -48,7 +48,7 @@ namespace Native {
     // ## One loop
     theorem memcpy_time: memcpy_native.time_le(operations, λ to from n _ _ => 4 * n.toNat() + 1) {
         memcpy_native.time_by(λ to _ from _ n _ _ _ => Account {
-            says: (rounds(n.toNat(), λ i _ => n.toNat() - i.toNat()), done),
+            says: rounds(n.toNat(), λ i _ => n.toNat() - i.toNat(), done),
             holds: λ _ _ => ⟨up_starts(0, n), λ i _ => ⟨λ on => up_goes_on(i, n, is_below(on)), λ _ => ()⟩⟩,
             bound: le_refl(_)
         })
@@ -57,7 +57,7 @@ namespace Native {
     // The loop is left at the end or when the byte is there, and then `i < n` is asked once more.
     theorem memchr_time: memchr_native.time_le(operations, λ xs n c _ => 5 * n.toNat() + 5) {
         memchr_native.time_by(λ xs _ n _ c _ _ => Account {
-            says: (rounds(n.toNat(), λ i => n.toNat() - i.toNat()), done),
+            says: rounds(n.toNat(), λ i => n.toNat() - i.toNat(), done),
             holds: λ _ _ => {
                 let left = λ(P, R: Sort) => (⟨λ _ => (), λ _ => ()⟩: (P → Unit) ∧ (R → Unit));
                 ⟨up_starts(0, n), λ i => ⟨λ inside => ⟨λ _ => up_goes_on(i, n, is_below(inside)), λ _ => left(_, _)⟩, λ _ => ⟨λ no => impossible_ft(no), λ _ => left(_, _)⟩⟩⟩
@@ -84,7 +84,7 @@ namespace Native {
     // A round that goes on takes 9 operations, and the last one 3.
     theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3) {
         lower_bound_native.time_by(λ xs _ c _ n _ _ => Account {
-            says: (rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat())), done),
+            says: rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), done),
             holds: λ _ _ => ⟨width_at_first(n), λ lo hi => ⟨λ on => {
                 let half := halves(lo, hi, n, on);
                 ⟨λ _ => half.left, λ _ => half.right⟩
@@ -110,7 +110,7 @@ namespace Native {
     // Each of the `n` rounds moves a byte down to its place, which takes at most `n` steps.
     theorem sort_time: sort_native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) {
         sort_native.time_by(λ xs _ n _ _ => Account {
-            says: (rounds(n.toNat(), λ i to => n.toNat() - i.toNat()), (rounds(n.toNat(), λ to k => n.toNat() - k.toNat()), done)),
+            says: rounds(n.toNat(), λ i to => n.toNat() - i.toNat(), rounds(n.toNat(), λ to k => n.toNat() - k.toNat(), done)),
             holds: λ _ _ => ⟨up_starts(0, n), λ i to => ⟨λ outer => {
                 let next := up_goes_on(i, n, is_below(outer));
                 ⟨up_starts(0, n), λ to k => ⟨λ inner => ⟨λ _ => up_goes_on(k, n, lt_trans(_, _, _, is_below(inner), is_below(outer))), λ _ => next⟩, λ _ => ⟨λ no => impossible_ft(no), λ _ => next⟩⟩⟩

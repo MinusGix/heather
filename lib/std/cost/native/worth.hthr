@@ -1,0 +1,316 @@
+// A dearer bill is worth more.
+//
+// `dearest` takes the dearer entry for each loop, before anything is known of the rounds
+// (bill.hthr). With the rounds put in, the result is at least as much as for each of the two
+// (`dearer_right`). For that every step of `worth` has to grow with its entries, the sum over
+// the rounds too.
+import self::bill;
+import self::loops;
+import self::time;
+import std::algebra;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+
+namespace Native {
+    // ## What the entries for the loops are worth
+    fn amount(a: Option<ℕ>) → ℕ {
+        match a {
+            None => 0,
+            Some(n) => n,
+        }
+    }
+
+    theorem amount_sum(a, b: Option<ℕ>): amount(sum_of(a, b)) = amount(a) + amount(b) {
+        match a {
+            None => Refl(),
+            Some(m) => match b {
+                None => (by omega: m = m + 0),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem amount_rounds(n, once: ℕ, loops: Option<ℕ>): amount(rounds_worth(n, once, loops)) = (amount(loops) + once) * n {
+        match loops {
+            None => match once {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem amount_loop(n, once: ℕ, inner, last: Option<ℕ>): amount(sum_of(rounds_worth(n, once, inner), last)) = (amount(inner) + once) * n + amount(last) {
+        rw(amount_sum, amount_rounds);
+        Refl()
+    }
+
+    theorem rounds_mono(n, once, once2: ℕ, loops, loops2: Option<ℕ>, h: amount(loops) <= amount(loops2), g: once <= once2): amount(rounds_worth(n, once, loops)) <= amount(rounds_worth(n, once2, loops2)) {
+        rw(amount_rounds, amount_rounds);
+        mul_le_mono_r(n, _, _, add_le_mono(_, _, _, _, h, g))
+    }
+
+    theorem sum_mono(a, b, c, d: Option<ℕ>, h: amount(a) <= amount(c), g: amount(b) <= amount(d)): amount(sum_of(a, b)) <= amount(sum_of(c, d)) {
+        rw(amount_sum, amount_sum);
+        add_le_mono(_, _, _, _, h, g)
+    }
+
+    theorem total_amount(once: ℕ, loops: Option<ℕ>): total(once, loops) = amount(loops) + once {
+        match loops {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem total_mono(once, once2: ℕ, loops, loops2: Option<ℕ>, h: amount(loops) <= amount(loops2), g: once <= once2): total(once, loops) <= total(once2, loops2) {
+        rw(total_amount, total_amount);
+        add_le_mono(_, _, _, _, h, g)
+    }
+
+    theorem both_nothing(a, b: Option<ℕ>, h: amount(a) = 0, g: amount(b) = 0): amount(sum_of(a, b)) = 0 {
+        rw(amount_sum, h, g);
+        Refl()
+    }
+
+    theorem rounds_nothing(n, once: ℕ, loops: Option<ℕ>, h: once = 0, g: amount(loops) = 0): amount(rounds_worth(n, once, loops)) = 0 {
+        rw(amount_rounds, h, g);
+        Refl()
+    }
+
+    theorem total_nothing(once: ℕ, loops: Option<ℕ>, h: once = 0, g: amount(loops) = 0): total(once, loops) = 0 {
+        rw(total_amount, h, g);
+        Refl()
+    }
+
+    // ## Sums over the rounds
+    theorem sum_up({ f, g: ℕ → ℕ }, h: ∀ i: ℕ, f(i) <= g(i), n: ℕ): ∑ i < n, f(i) <= ∑ i < n, g(i) {
+        match n {
+            0 => le_refl(_),
+            n + 1 with (ih) => add_le_mono(_, _, _, _, ih, h(n)),
+        }
+    }
+
+    theorem sum_further(f: ℕ → ℕ, m, n: ℕ): m <= n → ∑ i < m, f(i) <= ∑ i < n, f(i) {
+        match n {
+            0 => λ h => {
+                have none: m = 0 := by omega;
+                rw(none);
+                le_refl(_)
+            },
+            Succ(n) with (ih) => λ h => if last: m = Succ(n) {
+                rw(last);
+                le_refl(_)
+            } else {
+                le_trans(_, _, _, ih(by omega), le_add_l(_, _))
+            },
+        }
+    }
+
+    theorem sum_nothing(f: ℕ → ℕ, h: ∀ i: ℕ, f(i) = 0, n: ℕ): ∑ i < n, f(i) = 0 {
+        match n {
+            0 => Refl(),
+            n + 1 with (ih) => {
+                let last := h(n);
+                (by omega: (∑ i < n, f(i)) + f(n) = 0)
+            },
+        }
+    }
+
+    // If the last round has no loops, it isn't counted in the sum.
+    theorem rounds_sum_mono<L>(
+        most, once, once2: ℕ, value: ℕ → L → Option<ℕ>, { none, none2: Bool }, more: L → L → L, again, again2, last, last2: L, less: none2 = true → none = true, h: once <= once2,
+        g: ∀ i: ℕ, amount(value(i)(again)) <= amount(value(i)(again2)), first: ∀ i: ℕ, amount(value(i)(again)) <= amount(value(i)(more(again2, last2))), both: ∀ i: ℕ, amount(value(i)(more(again, last))) <= amount(value(i)(more(again2, last2)))
+    ): rounds_sum(most, once, value, none, more, again, last) <= rounds_sum(most, once2, value, none2, more, again2, last2)
+    {
+        match none generalizing (less) {
+            true => match none2 {
+                true => sum_up(λ i => total_mono(_, _, _, _, g(i), h), most),
+                false => le_trans(_, _, _, sum_up(λ i => total_mono(_, _, _, _, first(i), h), most), sum_further(λ i => total(once2, value(i)(more(again2, last2))), most, Succ(most), le_add_r(1, most))),
+            },
+            false => match none2 generalizing (less) {
+                true => {
+                    impossible_ft(less(Refl()))
+                },
+                false => sum_up(λ i => total_mono(_, _, _, _, both(i), h), Succ(most)),
+            },
+        }
+    }
+
+    theorem rounds_sum_nothing<L>(most, once: ℕ, value: ℕ → L → Option<ℕ>, { none: Bool }, more: L → L → L, again, last: L, h: none = true, g: once = 0, all: ∀ i: ℕ, amount(value(i)(again)) = 0): rounds_sum(most, once, value, none, more, again, last) = 0 {
+        rw(h);
+        sum_nothing(λ i => total(once, value(i)(again)), λ i => total_nothing(once, _, g, all(i)), most)
+    }
+
+    fn loops_amount(outs: Ways(), ts: Scope(), c: Code(outs, ts), K: Sort(1), m: Said(outs, ts, c)(K)) → Loops(outs, ts, c) → ℕ { λ x => amount(worth(outs, ts, c)(K, m, x)) }
+
+    // Each entry is at most as dear as the one of `y`.
+    fn Under(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) → Loops(outs, ts, c) → Sort {
+        match c {
+            jump(_, _, _, _, _) => λ x y => Unit,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ x y => yes(x.fst, y.fst) ∧ no(x.snd, y.snd),
+            block(_, _, _, _, _) with (first, then) => λ x y => first(x.fst, y.fst) ∧ then(x.snd, y.snd),
+            repeat(_, _, _, _, _) with (body) => λ x y => (x.fst.once <= y.fst.once ∧ body(x.fst.loops, y.fst.loops)) ∧ body(x.snd, y.snd),
+            call(_, _, _, _, _) => λ x y => x = true → y = true,
+        }
+    }
+
+    theorem under_self(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x: Loops(outs, ts, c), Under(outs, ts, c)(x, x) {
+        match c {
+            jump(_, _, _, _, _) => λ x => (),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ x => ⟨yes(x.fst), no(x.snd)⟩,
+            block(_, _, _, _, _) with (first, then) => λ x => ⟨first(x.fst), then(x.snd)⟩,
+            repeat(_, _, _, _, _) with (body) => λ x => ⟨⟨le_refl(_), body(x.fst.loops)⟩, body(x.snd)⟩,
+            call(_, _, _, _, _) => λ x h => h,
+        }
+    }
+
+    theorem under_dearer(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, dearer_loops(outs, ts, c)(x, y)) ∧ Under(outs, ts, c)(y, dearer_loops(outs, ts, c)(x, y)) {
+        match c {
+            jump(_, _, _, _, _) => λ x y => ⟨(), ()⟩,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ x y => {
+                let one := yes(x.fst, y.fst);
+                let two := no(x.snd, y.snd);
+                ⟨⟨one.left, two.left⟩, ⟨one.right, two.right⟩⟩
+            },
+            block(_, _, _, _, _) with (first, then) => λ x y => {
+                let one := first(x.fst, y.fst);
+                let two := then(x.snd, y.snd);
+                ⟨⟨one.left, two.left⟩, ⟨one.right, two.right⟩⟩
+            },
+            repeat(_, _, _, _, _) with (body) => λ x y => {
+                let one := body(x.fst.loops, y.fst.loops);
+                let two := body(x.snd, y.snd);
+                ⟨⟨⟨le_max_l(_, _), one.left⟩, two.left⟩, ⟨⟨le_max_r(_, _), one.right⟩, two.right⟩⟩
+            },
+            call(_, _, _, _, _) => λ x y => ⟨λ h => (Bool::or_true_iff(x, y)).mpr(Inl(h)), λ h => (Bool::or_true_iff(x, y)).mpr(Inr(h))⟩,
+        }
+    }
+
+    theorem dearer_under(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x, y, u, v: Loops(outs, ts, c), Under(outs, ts, c)(x, u) → Under(outs, ts, c)(y, v) → Under(outs, ts, c)(dearer_loops(outs, ts, c)(x, y), dearer_loops(outs, ts, c)(u, v)) {
+        match c {
+            jump(_, _, _, _, _) => λ x y u v h g => (),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ x y u v h g => ⟨yes(_, _, _, _, h.left, g.left), no(_, _, _, _, h.right, g.right)⟩,
+            block(_, _, _, _, _) with (first, then) => λ x y u v h g => ⟨first(_, _, _, _, h.left, g.left), then(_, _, _, _, h.right, g.right)⟩,
+            repeat(_, _, _, _, _) with (body) => λ x y u v h g => ⟨⟨max_le(_, _, _, le_trans(_, _, _, h.left.left, le_max_l(_, _)), le_trans(_, _, _, g.left.left, le_max_r(_, _))), body(_, _, _, _, h.left.right, g.left.right)⟩, body(_, _, _, _, h.right, g.right)⟩,
+            call(_, _, _, _, _) => λ x y u v h g so => match Bool::or_true_split(x, y, so) {
+                Inl(is) => (Bool::or_true_iff(u, v)).mpr(Inl(h(is))),
+                Inr(is) => (Bool::or_true_iff(u, v)).mpr(Inr(g(is))),
+            },
+        }
+    }
+
+    theorem without_under(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, y) → without_loops(outs, ts, c)(y) = true → without_loops(outs, ts, c)(x) = true {
+        match c {
+            jump(_, _, _, _, _) => λ x y h none => Refl(),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ x y h none => {
+                let split := Bool::and_true_split(_, _, none);
+                (Bool::and_true_iff(_, _)).mpr(⟨yes(_, _, h.left, split.left), no(_, _, h.right, split.right)⟩)
+            },
+            block(_, _, _, _, _) with (first, then) => λ x y h none => {
+                let split := Bool::and_true_split(_, _, none);
+                (Bool::and_true_iff(_, _)).mpr(⟨first(_, _, h.left, split.left), then(_, _, h.right, split.right)⟩)
+            },
+            repeat(_, _, _, _, _) with (body) => λ x y h none => {
+                let split := Bool::and_true_split(_, _, none);
+                let round := Bool::and_true_split(_, _, split.left);
+                let dear := same_sound(_, _, round.left);
+                let cheap := h.left.left;
+                have cheap: x.fst.once = 0 := by omega;
+                (Bool::and_true_iff(_, _)).mpr(⟨(Bool::and_true_iff(_, _)).mpr(⟨{
+                    rw(cheap);
+                    Refl()
+                }, body(_, _, h.left.right, round.right)⟩), body(_, _, h.right, split.right)⟩)
+            },
+            call(_, _, _, _, _) => λ x y h none => match x generalizing (h) {
+                true => {
+                    rw(h(Refl())) in none;
+                    none
+                },
+                false => Refl(),
+            },
+        }
+    }
+
+    theorem without_worth(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x: Loops(outs, ts, c), without_loops(outs, ts, c)(x) = true → ∀ K: Sort(1), ∀ m: Said(outs, ts, c)(K), loops_amount(outs, ts, c, K, m)(x) = 0 {
+        match c {
+            jump(_, _, _, _, _) => λ x none K m => Refl(),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(outs, ts, _, a, b) with (yes, no) => λ x none K m => {
+                let split := Bool::and_true_split(_, _, none);
+                let one := yes(x.fst, split.left, _, m);
+                let two := no(x.snd, split.right, K, others(outs, ts, a)(_, m));
+                both_nothing(_, _, one, two)
+            },
+            block(outs, ts, us, a, b) with (first, then) => λ x none K m => {
+                let split := Bool::and_true_split(_, _, none);
+                let one := first(x.fst, split.left, _, m);
+                let two := then(x.snd, split.right, K, others(_, _, a)(_, m));
+                both_nothing(_, _, one, two)
+            },
+            repeat(outs, ts, us, _, b) with (body) => λ x none K m => {
+                let split := Bool::and_true_split(_, _, none);
+                let round := Bool::and_true_split(_, _, split.left);
+                let once := same_sound(_, _, round.left);
+                match m {
+                    rounds(most, _, m) => both_nothing(_, _, rounds_nothing(most, _, _, once, body(_, round.right, K, m)), body(_, split.right, K, m)),
+                    each(most, _, m, _) => rounds_sum_nothing(most, _, _, _, _, _, split.right, once, λ i => body(_, round.right, End, m(i))),
+                }
+            },
+            call(_, _, _, _, _) => λ x none K m => match x generalizing (none) {
+                true => {
+                    impossible_ft(none)
+                },
+                false => Refl(),
+            },
+        }
+    }
+
+    theorem worth_mono(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, y) → ∀ K: Sort(1), ∀ m: Said(outs, ts, c)(K), loops_amount(outs, ts, c, K, m)(x) <= loops_amount(outs, ts, c, K, m)(y) {
+        match c {
+            jump(_, _, _, _, _) => λ x y h K m => le_refl(_),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(outs, ts, _, a, b) with (yes, no) => λ x y h K m => sum_mono(_, _, _, _, yes(_, _, h.left, _, m), no(_, _, h.right, K, others(outs, ts, a)(_, m))),
+            block(_, _, _, a, _) with (first, then) => λ x y h K m => sum_mono(_, _, _, _, first(_, _, h.left, _, m), then(_, _, h.right, K, others(_, _, a)(_, m))),
+            repeat(outs, ts, us, _, b) with (body) => λ x y h K m => match m {
+                rounds(most, _, m) => sum_mono(_, _, _, _, rounds_mono(most, _, _, _, _, body(_, _, h.left.right, K, m), h.left.left), body(_, _, h.right, K, m)),
+                each(most, _, m, _) => {
+                    let again := h.left.right;
+                    let more := under_dearer(_, _, b)(y.fst.loops, y.snd);
+                    rounds_sum_mono(
+                        most, _, _, _, dearer_loops(_, _, b), _, _, _, _, without_under(_, _, b)(_, _, h.right), h.left.left, λ i => body(_, _, again, End, m(i)),
+                        λ i => le_trans(_, _, _, body(_, _, again, End, m(i)), body(_, _, more.left, End, m(i))), λ i => body(_, _, dearer_under(_, _, b)(_, _, _, _, again, h.right), End, m(i))
+                    )
+                },
+            },
+            call(_, _, _, _, _) => λ x y h K m => match x generalizing (h) {
+                true => {
+                    rw(h(Refl()));
+                    le_refl(_)
+                },
+                false => le_add_l(0, _),
+            },
+        }
+    }
+
+    // `more` gives something that is worth at least as much as both.
+    fn Dearer<L>(w: L → ℕ, more: L → L → L) → Sort { ∀ x, y: L, w(x) <= w(more(x, y)) ∧ w(y) <= w(more(x, y)) }
+
+    theorem dearer_right(outs: Ways(), ts: Scope(), c: Code(outs, ts), K: Sort(1), m: Said(outs, ts, c)(K)): Dearer(loops_amount(outs, ts, c, K, m), dearer_loops(outs, ts, c)) {
+        λ x y => {
+            let both := under_dearer(outs, ts, c)(x, y);
+            ⟨worth_mono(outs, ts, c)(_, _, both.left, K, m), worth_mono(outs, ts, c)(_, _, both.right, K, m)⟩
+        }
+    }
+}

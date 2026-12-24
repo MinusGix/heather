@@ -16,6 +16,7 @@
 // is run.
 import self::loops;
 import self::time;
+import std::algebra;
 import std::core;
 import std::core::loop;
 import std::num;
@@ -68,6 +69,18 @@ namespace Native {
         }
     }
 
+    // Is there no loop and no call that costs anything?
+    fn without_loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) → Bool {
+        match c {
+            jump(_, _, _, _, _) => λ x => true,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ x => yes(x.fst) && no(x.snd),
+            block(_, _, _, _, _) with (first, then) => λ x => first(x.fst) && then(x.snd),
+            repeat(_, _, _, _, _) with (body) => λ x => same(x.fst.once, 0) && body(x.fst.loops) && body(x.snd),
+            call(_, _, _, _, _) => λ x => ! x,
+        }
+    }
+
     // ## With the rounds put in
     // `None` stands for nothing, so that a sum has no `0 +` in it.
     fn sum_of(a, b: Option<ℕ>) → Option<ℕ> {
@@ -90,24 +103,39 @@ namespace Native {
         }
     }
 
+    fn total(once: ℕ, loops: Option<ℕ>) → ℕ {
+        match loops {
+            None => once,
+            Some(n) => n + once,
+        }
+    }
+
+    // The sum over the rounds. If the last one has loops too, it is one more round that may have
+    // any number.
+    fn rounds_sum<L>(most, once: ℕ, value: ℕ → L → Option<ℕ>, none: Bool, more: L → L → L, again, last: L) → ℕ {
+        match none {
+            true => ∑ i < most, total(once, value(i)(again)),
+            false => ∑ i < Succ(most), total(once, value(i)(more(again, last))),
+        }
+    }
+
     fn worth(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ∀ K: Sort(1), Said(outs, ts, c)(K) → Loops(outs, ts, c) → Option<ℕ> {
         match c {
             jump(_, _, _, _, _) => λ K m x => None,
             set(_, _, _, _, _) with (rest) => rest,
             branch(outs, ts, _, a, b) with (yes, no) => λ K m x => sum_of(yes(Said(outs, ts, b)(K), m, x.fst), no(K, others(outs, ts, a)(_, m), x.snd)),
             block(outs, ts, us, a, b) with (first, then) => λ K m x => sum_of(first(Said(outs, Table::push_all(us)(ts), b)(K), m, x.fst), then(K, others(_, _, a)(_, m), x.snd)),
-            repeat(_, _, _, _, _) with (body) => λ K m x => sum_of(rounds_worth(m.fst.most(), x.fst.once, body(K, m.snd, x.fst.loops)), body(K, m.snd, x.snd)),
+            repeat(outs, ts, us, _, b) with (body) => λ K m x => match m {
+                rounds(most, _, inner) => sum_of(rounds_worth(most, x.fst.once, body(K, inner, x.fst.loops)), body(K, inner, x.snd)),
+                each(most, _, inner, _) => {
+                    let ts = Table::push_all(us)(ts);
+                    Some(rounds_sum(most, x.fst.once, λ i => body(End, inner(i)), without_loops(_, ts, b)(x.snd), dearer_loops(_, ts, b), x.fst.loops, x.snd))
+                },
+            },
             call(_, _, _, _, _) => λ K m x => match x {
                 true => Some(m.fst),
                 false => None,
             },
-        }
-    }
-
-    fn total(once: ℕ, loops: Option<ℕ>) → ℕ {
-        match loops {
-            None => once,
-            Some(n) => n + once,
         }
     }
 

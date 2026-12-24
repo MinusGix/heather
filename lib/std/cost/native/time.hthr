@@ -35,7 +35,7 @@ namespace Native {
     }
 
     // Each operation is 1. A constant is part of the instruction that uses it, and there is no
-    // code for `known`.
+    // code for `known` and `random`.
     fn operations → Prices {
         Prices {
             op: λ o => match o {
@@ -43,6 +43,7 @@ namespace Native {
                 flag(_) => 0,
                 data(_, _) => 0,
                 known => 0,
+                random => 0,
                 _ => 1,
             },
             test: 0
