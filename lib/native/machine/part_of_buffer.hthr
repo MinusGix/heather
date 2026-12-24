@@ -90,11 +90,11 @@ namespace Native {
     // ## The words that describe it
     theorem count_is(i: Bits(64), n: Nat, h: n = BitVec::toNat(i)): i = BitVec::ofNat(n) { chain(flip(BitVec::ofNat_toNat(i)), map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, flip(h))) }
 
-    theorem left_over(k, n: Nat, h: n <= k): sub(k, n) + n = k { by omega }
+    theorem sub_back(k, n: Nat, h: n <= k): sub(k, n) + n = k { by omega }
 
     theorem fewer_is(k: Nat, i: Bits(64), fits: BitVec::toNat(i) <= k): BitVec::sub(BitVec::ofNat(k), i) = BitVec::ofNat(sub(k, BitVec::toNat(i))) {
         let n := BitVec::toNat(i);
-        have whole: BitVec::ofNat(k, n := 64) = BitVec::add(BitVec::ofNat(sub(k, n)), i) := chain(map_eq(λ(j: Nat) => BitVec::ofNat(j, n := 64), _, _, flip(left_over(k, n, fits))), chain(BitVec::ofNat_add(64, _, _), map_eq(λ(x: Bits(64)) => BitVec::add(BitVec::ofNat(sub(k, n)), x), _, _, BitVec::ofNat_toNat(i))));
+        have whole: BitVec::ofNat(k, n := 64) = BitVec::add(BitVec::ofNat(sub(k, n)), i) := chain(map_eq(λ(j: Nat) => BitVec::ofNat(j, n := 64), _, _, flip(sub_back(k, n, fits))), chain(BitVec::ofNat_add(64, _, _), map_eq(λ(x: Bits(64)) => BitVec::add(BitVec::ofNat(sub(k, n)), x), _, _, BitVec::ofNat_toNat(i))));
         chain(map_eq(λ(x: Bits(64)) => BitVec::sub(x, i), _, _, whole), BitVec::add_sub_cancel(BitVec::ofNat(sub(k, n)), i))
     }
 
