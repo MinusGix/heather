@@ -227,6 +227,14 @@ std::linear::rows::Rows::fill_rule
 std::linear::solve::Matrix::hilbert_answer
 std::linear::solve::Matrix::textbook_answer
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
+std::memory::examples::backwards::from_linux::backwards_or_refused
+std::memory::examples::backwards::from_linux::either
+std::memory::examples::backwards::keep_piece::loop_eq
+std::memory::examples::backwards::right::backwards_right
+std::memory::examples::backwards::right::keep_all_right
+std::memory::examples::backwards::right::keep_piece_right
+std::memory::examples::backwards::right::read_more
+std::memory::examples::backwards::right::say_all_right
 std::memory::examples::count_words::loop_eq
 std::memory::examples::count_words_right
 std::memory::examples::finds
@@ -738,9 +746,6 @@ std::tactic::ground::tests::numbers_multiply
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
 std::text::edit_row::EditRow::distance::loop2_eq
-std::text::edit_row::EditRow::distance::loop
-std::text::edit_row::EditRow::distance::loop2_eq
-std::text::edit_row::EditRow::distance::loop3
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
