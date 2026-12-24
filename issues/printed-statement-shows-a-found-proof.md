@@ -10,7 +10,7 @@ updated: 2026-12-24
 `crates/k1-modules/tests/read_back.rs` prints every statement and elaborates the text again. This one couldn't be read back:
 
 ```heather
-theorem four_rounds_is(p: Sha2, state: Sha2Halves(width(p)), x: Lanes(4, BitVec(width(p)))):
+theorem four_rounds_is(p: Sha2, state: Sha2Halves(width(p)), x: Lanes<BitVec(width(p)), 4>):
     (four_rounds(p, state, x)).state() = round_with(p, … round_with(p, state.state(), x.lane(0)) …, x.lane(3))
 ```
 
