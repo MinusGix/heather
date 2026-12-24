@@ -26,7 +26,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Where threads meet
 
-- **`compile`, `Compiled`, `Answers` and `Frame`** in `lib/native/machine` are used by object files. Whoever is merged second adapts.
+- **`compile`, `Compiled`, `Answers` and `Frame`** in `lib/native/machine` are used by object files, which are on `master`. Machine code adapts them.
 - **`lib/native/native.hthr`, `op.hthr`, `code.hthr` and `program.hthr`** are the language that reader, optimizer, machine code and
   ownership share. Say in the first line of the commit message if you change one, and why.
 - **`docs/native/compiler-design.md`**: change only the section of your part. Longer text goes into a document of its own, with a link.
@@ -35,7 +35,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-1. Object files, machine code, optimizer. If machine code is ready first, it goes first. The reader and the kernel review go in whenever they are ready.
+1. Machine code, reader, optimizer. The kernel review goes in whenever it is ready. (Object files are in.)
 2. The third step of the notation, then the editor, then repairs to language features that the change of kernels lost.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.
