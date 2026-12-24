@@ -1,6 +1,6 @@
 # Numbers in ℕ, kept in words
 
-Status: **a proposal, 2026-12-24. Nothing of it is built.** One page, for Minus to decide [question 32](../questions.md).
+Status: **waits, decided by Minus on 2026-12-24** ([question 32](../questions.md)). Nothing of it is built. To be taken up again when a real program asks for it.
 
 Minus: "Interesting methodology. Feels a bit magic but also is neat and something that is valuable. Though we ideally avoid overrelying on it, idk. And, like where we want that etc, hmmm".
 

@@ -1,5 +1,7 @@
 // A place in a list: an index that is inside, as a type of its own. A sketch, for a talk with Minus on 24 December 2026.
 //
+// The type will be called `Index(xs)` (Minus, the same day).
+//
 // Open: what happens to a place when the list changes (`after_push` carries one over by hand), and one type for all that has `xs[i]`.
 import std::std;
 import std::word;
