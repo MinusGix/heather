@@ -26,4 +26,5 @@ import x86::Thread::Programs::Wrong;
 import x86::Thread::Programs::Yes;
 import x86::Thread::Ticks;
 import x86::Thread::Touches;
+import x86::Thread::Tty;
 import x86::Virt::Vmx::Start;

@@ -1,0 +1,206 @@
+// The terminal as Linux has it: one file that a program writes to and reads from, such as `/dev/tty`. It is one
+// thing, so its calls are in one list, and one sees there that a question was asked before the program waited.
+// This file is ours.
+import std::core::loop::{ chain };
+import std::data::list::list;
+import std::num;
+import std::world;
+import std::world::linux::{ Answer, File, Receive, Received::Less, Received::Smaller, Send, Talk };
+import std::world::terminal::{ ask };
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Asking;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+import x86::Thread::SendAll;
+
+struct Tty {
+    number: Bits(64),
+    thing: Thing,
+}
+
+namespace Tty {
+    fn output(tty: Tty) → Out { Out { number: tty.number, thing: tty.thing } }
+
+    fn input(tty: Tty) → In { In { number: tty.number, place: 0, thing: tty.thing } }
+
+    fn send(self: &mut Tty, t: List<Byte>) → Answer<Nat> {
+        let mut out := output(self);
+        let answer := out.send(t);
+        self.thing := out.thing;
+        answer
+    }
+
+    fn receive(self: &mut Tty) → Answer<List<Byte>> {
+        let mut input := input(self);
+        let answer := input.receive();
+        self.thing := input.thing;
+        answer
+    }
+
+    fn left(tty: Tty) → Nat { List::length(tty.thing.answers) }
+
+    theorem fewer(tty: Tty, t: List<Byte>): Answer::Less(left, tty, send(tty, t)) {
+        have fewer := Out::fewer(output(tty), t);
+        rw(send);
+        match Out::send(output(tty), t) generalizing (fewer) {
+            (Answer::did(_), _) => (),
+            (Answer::interrupted, _) => fewer,
+            (Answer::failed(_), _) => (),
+        }
+    }
+
+    theorem fewer_read(tty: Tty): Received::Less(left, tty, receive(tty)) {
+        have fewer := In::fewer(input(tty));
+        rw(receive);
+        match In::receive(input(tty)) generalizing (fewer) {
+            (Answer::did(Nil), _) => (),
+            (Answer::did(Cons(_, _)), _) => fewer,
+            (Answer::interrupted, _) => fewer,
+            (Answer::failed(_), _) => (),
+        }
+    }
+}
+
+instance Send<Tty> {
+    send := Tty::send,
+    signals := Tty::left,
+    less := Tty::fewer
+}
+
+instance Receive<Tty> {
+    receive := Tty::receive,
+    left := Tty::left,
+    less := Tty::fewer_read
+}
+
+// # What comes from it
+// One reads at most a buffer for each answer. So this is more than what still comes.
+namespace Tty {
+    fn size(tty: Tty) → Nat { left(tty) * Succ(In::room) }
+
+    theorem le_of_same({ m, n: Nat }, h: m = n): m <= n { by omega }
+
+    fn Fits(answer: Answer<List<Byte>>) → Sort {
+        match answer {
+            Answer::did(t) => len(t) <= In::room,
+            _ => Unit
+        }
+    }
+
+    theorem fits(answer: Answer<Nat>, a: Linux::Reply): Fits(In::given(answer, a)) {
+        match answer {
+            Answer::did(n) => {
+                have length: len(a.text(n)) = n := chain(SendAll::len_is(a.text(n)), Linux::firsts_length(a.bytes, n));
+                rw(In::given);
+                if few: n <= In::room { le_trans(_, _, _, le_of_same(length), few) } else { () }
+            },
+            Answer::interrupted => (),
+            Answer::failed(_) => ()
+        }
+    }
+
+    theorem one_less({ n: Nat }, left: Nat, h: n <= 4096): n + left * 4097 < Succ(left) * 4097 { by omega }
+
+    theorem fewer_answers(left: Nat): left * 4097 <= Succ(left) * 4097 { by omega }
+
+    theorem reads_smaller(tty: Tty): Received::Smaller(size, tty, receive(tty)) {
+        match tty {
+            Tty::mk(number, thing) => match thing {
+                Thing::mk(answers, asked) => match answers {
+                    Nil => le_refl(0),
+                    Cons(a, rest) => {
+                        let from := Tty { number: number, thing: Thing { answers: Cons(a, rest), asked: asked } };
+                        let after := (receive(from)).snd;
+                        let left := List::length(rest);
+                        have any: (answer: Answer<List<Byte>>) → Fits(answer) → Received::Smaller(size, from, (answer, after)) := λ answer fits => match answer generalizing (fits) {
+                            Answer::did(t) => match t generalizing (fits) {
+                                Nil => fewer_answers(left),
+                                Cons(_, _) => one_less(left, fits)
+                            },
+                            Answer::interrupted => fewer_answers(left),
+                            Answer::failed(_) => fewer_answers(left)
+                        };
+                        any(In::answer(a), fits(Answer::of(a.word), a))
+                    }
+                }
+            }
+        }
+    }
+
+    theorem write_quiet(tty: Tty, t: List<Byte>): size((send(tty, t)).snd) <= size(tty) {
+        match tty {
+            Tty::mk(_, thing) => match thing {
+                Thing::mk(answers, _) => match answers {
+                    Nil => le_refl(0),
+                    Cons(_, rest) => fewer_answers(List::length(rest))
+                }
+            }
+        }
+    }
+}
+
+// With the text that Linux says that it took: that is what is on the screen.
+instance<F: Receive> Receive<Counted<F>> {
+    receive := λ c => {
+        let (answer, raw) := F.receive(c.raw);
+        (answer, Counted { raw: raw, sent: c.sent })
+    },
+    left := λ c => F.left(c.raw),
+    less := λ c => {
+        have less := F.less(c.raw);
+        match F.receive(c.raw) generalizing (less) {
+            (Answer::did(Nil), _) => (),
+            (Answer::did(Cons(_, _)), _) => less,
+            (Answer::interrupted, _) => less,
+            (Answer::failed(_), _) => ()
+        }
+    }
+}
+
+instance Talk<Counted<Tty>> {
+    apart := λ _ => Refl(),
+    size := λ c => Tty::size(c.raw),
+    smaller := λ c => {
+        have smaller := Tty::reads_smaller(c.raw);
+        match Tty::receive(c.raw) generalizing (smaller) {
+            (Answer::did(Nil), _) => smaller,
+            (Answer::did(Cons(_, _)), _) => smaller,
+            (Answer::interrupted, _) => smaller,
+            (Answer::failed(_), _) => smaller
+        }
+    },
+    quiet := λ c t => Tty::write_quiet(c.raw, t)
+}
+
+// # An example
+namespace Tty {
+    fn opened(number: Bits(64), answers: List<Linux::Reply>) → File<Counted<Tty>> { File { raw: Counted { raw: Tty { number: number, thing: Thing { answers: answers, asked: Nil } }, sent: Nil } } }
+
+    fn greet<T: Terminal, X>(terminal: &mut T, others: &mut X) → u8 {
+        match ask(&mut terminal, b"Who is there? ") {
+            None => 1,
+            Some(name) => {
+                terminal.write(b"Hello, ");
+                terminal.write(name);
+                0
+            }
+        }
+    }
+
+    // The terminal takes half of the question first, and a signal comes while the program waits. The greeting is
+    // in one call.
+    fn answers → List<Linux::Reply> {
+        let took := λ(n: Nat) => Linux::Reply { word: bv(n, 64), bytes: Nil };
+        [took(7), took(7), Linux::Reply { word: Asm::back(4), bytes: Nil }, Linux::Reply { word: 4, bytes: b"Ada\n" }, took(11)]
+    }
+
+    theorem in_turn: {
+        let mut tty := opened(3, answers);
+        let mut others := ();
+        let status := talk(Conversation { main: greet }, &mut tty, &mut others);
+        status = 0 ∧ tty.raw.raw.thing.asked = [Linux::Request::write(3, b"Who is there? "), Linux::Request::write(3, b"there? "), Linux::Request::read(3, 4096), Linux::Request::read(3, 4096), Linux::Request::write(3, b"Hello, Ada\n")]
+    } { ⟨Refl(), Refl()⟩ }
+}
