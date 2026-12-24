@@ -138,6 +138,9 @@ namespace Native {
 
             theorem any(x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::any_lane), (x, ()), Lanes::any(x)) { ((), Refl()) }
 
+            // The answers as words.
+            theorem masks(w: Width, x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::mask_lanes(w)), (x, ()), Lanes::each(mask_of(bits(w)), x)) { ((), Refl()) }
+
             // Answers from as many tests: a word for each, which is 1 or 0, and then all are compared with 1.
             theorem made(w: Width, xs: List<Bool>, full: len(xs) == n): Lanes::mk(xs, full) == Lanes::each(is_one(w), Lanes::mk(map(xs, one_or_zero(w)), chain(len_map(xs, one_or_zero(w)), full))) {
                 Lanes::same_items(Lanes::mk(xs, full), all_asked(w, xs), chain(len_map(map(xs, one_or_zero(w)), is_one(w)), chain(len_map(xs, one_or_zero(w)), full)))
@@ -226,6 +229,8 @@ namespace Native {
     register native Form::answers::not;
 
     register native Form::answers::any;
+
+    register native Form::answers::masks;
 
     register native Form::answers::as_word;
 }

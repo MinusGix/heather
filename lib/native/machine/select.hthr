@@ -474,14 +474,15 @@ namespace Native {
         }
     }
 
-    // Both comparisons took words of the same width.
+    // In lanes of the width that is less, if the comparisons took words of two widths.
     fn choose_logic(m: Nat, k: Logic, at_: Nat → Desc, n: Nat) → Chosen {
-        let w := lane_width(at_(0));
-        let count := registers_for(m, w);
-        match same_width(w, lane_width(at_(1))) {
-            None => just(false, Desc::gone, n),
-            Some(_) => Chosen::mk(and_then(has_answers(m, at_(0), n), has_answers(m, at_(1), n)), Spread::both_code(Spread::logic_op(k), registers_of(at_(0)), registers_of(at_(1)), n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
-        }
+        let v := lane_width(at_(0));
+        let w := lane_width(at_(1));
+        let to := way(leb(Spread::steps(v), Spread::steps(w)), w, v);
+        let count := registers_for(m, to);
+        let a := Spread::recut(v, to, registers_of(at_(0)), registers_for(m, v), n);
+        let b := Spread::recut(w, to, registers_of(at_(1)), registers_for(m, w), a.next);
+        Chosen::mk(and_then(has_answers(m, at_(0), n), has_answers(m, at_(1), n)), append(a.code, append(b.code, Spread::both_code(Spread::logic_op(k), a.at_, b.at_, b.next, count))), Desc::lanes(Spread::from_(b.next), to), b.next + 2 * count, Nil)
     }
 
     fn choose_invert(m: Nat, at_: Nat → Desc, n: Nat) → Chosen {
@@ -498,13 +499,16 @@ namespace Native {
 
     fn choose_bits(m: Nat, at_: Nat → Desc, n: Nat) → Chosen {
         let w := lane_width(at_(0));
-        match Spread::narrowed(w, registers_of(at_(0)), registers_for(m, w), n) {
-            None => just(false, Desc::gone, n),
-            Some(b) => {
-                let more := std::num::nat::sub(b.count, 1);
-                Chosen::mk(and_then(and_then(leb(1, b.count), leb(b.count, 4)), has_answers(m, at_(0), n)), append(b.code, Spread::bits_code(m, b.at_, more, b.next)), Desc::word(Arg::at_(Spread::bits_place(m, more, b.next))), Spread::bits_next(more, b.next), Nil)
-            }
-        }
+        let b := Spread::recut(w, Width::w8, registers_of(at_(0)), registers_for(m, w), n);
+        let more := std::num::nat::sub(b.count, 1);
+        Chosen::mk(and_then(and_then(leb(1, b.count), leb(b.count, 4)), has_answers(m, at_(0), n)), append(b.code, Spread::bits_code(m, b.at_, more, b.next)), Desc::word(Arg::at_(Spread::bits_place(m, more, b.next))), Spread::bits_next(more, b.next), Nil)
+    }
+
+    // The answers as words of `w`.
+    fn choose_mask(m: Nat, w: Width, at_: Nat → Desc, n: Nat) → Chosen {
+        let v := lane_width(at_(0));
+        let c := Spread::recut(v, w, registers_of(at_(0)), registers_for(m, v), n);
+        Chosen::mk(and_then(Spread::whole(m, w), has_answers(m, at_(0), n)), c.code, Desc::lanes(c.at_, w), c.next, Nil)
     }
 
     fn choose_lanes(can: Nat → Bool, touch: Nat → List<Nat>, m: Nat, o: LaneOp, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
@@ -522,7 +526,8 @@ namespace Native {
             logic_lanes(k) => choose_logic(m, k, at_, n),
             invert_lanes => choose_invert(m, at_, n),
             any_lane => choose_any(m, at_, n),
-            lane_bits(_) => choose_bits(m, at_, n)
+            lane_bits(_) => choose_bits(m, at_, n),
+            mask_lanes(w) => choose_mask(m, w, at_, n)
         }
     }
 
@@ -639,9 +644,9 @@ namespace Native {
             owning(_) => Desc::gone,
             buffer(_) => Desc::buffer(Buf::mk(Arg::at_(base), Arg::at_(base + 1), first_area(areas), version_of(now, first_area(areas)))),
             thing(k) => Desc::thing(k, version_of(now, Lent::area(k))),
-            lanes(_, k) => match k {
+            lanes(m, k) => match k {
                 word(w) => Desc::lanes(Spread::from_(base), w),
-                bit => Desc::gone
+                bit => Desc::lanes(Spread::from_(base), answer_width(m))
             }
         }
     }
@@ -685,6 +690,9 @@ namespace Native {
         }
     }
 
+    // Answers in lanes of the width that all have at a label.
+    fn answers_sent(m: Nat, d: Desc, n: Nat) → Spread::Cut { Spread::recut(lane_width(d), answer_width(m), registers_of(d), registers_for(m, lane_width(d)), n) }
+
     // The code and the moves that hand over values.
     struct Sent {
         ok: Bool,
@@ -725,7 +733,12 @@ namespace Native {
                             let r := more(later, base + 2 * count, n);
                             Sent::mk(and_then(is_lanes(at_(0)), r.ok), r.code, append(Spread::lane_moves(registers_of(at_(0)), base, count)(0), r.moves), r.next)
                         },
-                        bit => Sent::mk(false, Nil, Nil, n)
+                        bit => {
+                            let c := answers_sent(m, at_(0), n);
+                            let count := registers_for(m, answer_width(m));
+                            let r := more(later, base + 2 * count, c.next);
+                            Sent::mk(and_then(and_then(Spread::whole(m, answer_width(m)), has_answers(m, at_(0), n)), r.ok), append(c.code, r.code), append(Spread::lane_moves(c.at_, base, count)(0), r.moves), r.next)
+                        }
                     }
                 }
             }

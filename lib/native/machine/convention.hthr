@@ -4,7 +4,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ div, sub };
+import std::num::nat::{ div, mul, sub };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Thread::Act;
@@ -54,14 +54,20 @@ namespace Native {
 
     fn registers_for(n: Nat, w: Width) → Nat { div(n, lanes_in(w)) }
 
-    // Lanes of bits have no fixed form, so they aren't handed over.
+    // Answers of a comparison take lanes as wide as what was compared. Where two ways meet they are all in
+    // lanes of this width, the least one that fills whole registers.
+    fn answer_width(n: Nat) → Width {
+        let fills := λ(w: Width) => same(mul(registers_for(n, w), lanes_in(w)), n);
+        way(fills(Width::w8), Width::w8, way(fills(Width::w16), Width::w16, way(fills(Width::w32), Width::w32, Width::w64)))
+    }
+
     fn words_in(t: Ty) → Nat {
         match t {
             buffer(_) => 2,
             thing(_) => 0,
             lanes(n, k) => match k {
                 word(w) => 2 * registers_for(n, w),
-                bit => 0
+                bit => 2 * registers_for(n, answer_width(n))
             },
             _ => 1
         }

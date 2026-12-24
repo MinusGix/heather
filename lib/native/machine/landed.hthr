@@ -5,6 +5,7 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
+import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -42,8 +43,10 @@ import self::every_op;
 import self::row;
 import self::lanes::code;
 import self::lanes::registers::{ Native::Spread::Before, Native::Spread::Before::mk, Native::Spread::earlier_shows, Native::Spread::low_from };
-import self::lanes::held::{ Native::Spread::Shows };
-import self::lanes::chosen::{ Native::Spread::shown };
+import self::lanes::held::{ Native::Spread::Masks, Native::Spread::Shows, Native::Spread::ShowsMasks };
+import self::lanes::logic::{ Native::Spread::answers_kept };
+import self::lanes::recut::{ Native::Spread::fitted };
+import self::lanes::chosen::{ Native::Spread::answers_there, Native::Spread::ran, Native::Spread::shown, Native::Spread::whole_right };
 
 namespace Native {
     // ## Values at a label
@@ -367,7 +370,11 @@ namespace Native {
                             let count := registers_for(m, w);
                             lanes_sorted(all, _, low_, registers_of(at_(0)), base, count)(0, by omega, eq_subst_l(From_word(all, _), (by omega: base + 2 * 0 = base), h), λ last => ih(all, later, low_, base + 2 * count, n, by omega, eq_subst_r(λ(l: Nat) => From_word(all, (send(us)(later, base + 2 * count, n)).moves, base + 2 * l), zero_plus(count), last)))
                         },
-                        bit => Refl()
+                        bit => {
+                            let count := registers_for(m, answer_width(m));
+                            let c := answers_sent(m, at_(0), n);
+                            lanes_sorted(all, _, low_, c.at_, base, count)(0, by omega, eq_subst_l(From_word(all, _), (by omega: base + 2 * 0 = base), h), λ last => ih(all, later, low_, base + 2 * count, c.next, by omega, eq_subst_r(λ(l: Nat) => From_word(all, (send(us)(later, base + 2 * count, c.next)).moves, base + 2 * l), zero_plus(count), last)))
+                        }
                     }
                 }
             }
@@ -407,6 +414,10 @@ namespace Native {
     }
 
     theorem lanes_there(m: Nat, w: Width, x: Lanes<BitVec(bits(w)), m>, r: Spread::Registers, base, count: Nat, u, t: Mach, h: Spread::Shows(m, bits(w), lanes_in(w), count, x, r, u), g: Lanes_gone(u, t, r, base, 0, count)): Spread::Shows(m, bits(w), lanes_in(w), count, x, Spread::from_(base), t) { λ q less => InLanes::same(g(q, by omega, by omega), h(q, less)) }
+
+    theorem answers_moved({ n, w, p, count: Nat }, x: Lanes<Bool, n>, r: Spread::Registers, base: Nat, u, t: Mach, h: Spread::ShowsMasks(n, w, p, count, x, r, u), g: Lanes_gone(u, t, r, base, 0, count)): Spread::ShowsMasks(n, w, p, count, x, Spread::from_(base), t) {
+        λ q less => eq_subst_l(λ(v: Bits(128)) => Spread::Masks(w, x, mul(q, p), p, v), g(q, by omega, by omega), h(q, less))
+    }
 
     theorem send_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, now: Versions(), us: List<Ty>): (vs: Vals(us)) → (at_: Nat → Desc) → (base: Nat) → (n: Nat) → (s: Mach) → ((i: Nat) → NotOld(next, now, at_(i))) → ArgsShown(under(A, who), n, us)(vs)(at_)(s) → (send(us)(at_, base, n)).ok = true → SentRight(own, f, may, A, who, next, us, vs, base, sent_areas(us)(at_), n, send(us)(at_, base, n), s) {
         match us {
@@ -454,7 +465,23 @@ namespace Native {
                             (lanes_there(m, w, vs.fst, registers_of(at_(0)), base, count, _, t, Spread::shown(A, who, _, m, w, vs.fst, at_(0), _, kept, b.fst), p.fst), r.there(t, mem, p.snd))
                         })
                     },
-                    bit => impossible_ft(ok)
+                    bit => {
+                        let to := answer_width(m);
+                        let count := registers_for(m, to);
+                        let c := answers_sent(m, at_(0), n);
+                        let b := both_true(_, _, ok);
+                        let o := both_true(_, _, b.fst);
+                        let a := Spread::answers_there(A, who, n, m, vs.fst, at_(0), s, h.fst, o.snd);
+                        let there := Spread::fitted(f, lane_width(at_(0)), to, registers_of(at_(0)), n, s, a.low, a.whole, Spread::whole_right(m, to, o.fst), a.shows);
+                        let x := Spread::ran(A, who, next, there.made);
+                        let r := ih(vs.snd, λ j => at_(Succ(j)), base + 2 * count, c.next, run_all(c.code)(s), λ i => known(Succ(i)), args_later(A, who, next, n, c.next, s, _, x.le, x.at_, x.mem, now, rest)(vs.snd, λ j => at_(Succ(j)), λ i => known(Succ(i)), h.snd), b.snd);
+                        let more := send(rest)(λ j => at_(Succ(j)), base + 2 * count, c.next);
+                        let e := run_append(c.code, more.code)(s);
+                        SentRight::mk(ran_then(x, r.ran), λ t mem g => {
+                            let p := lanes_gave(more.moves, _, t, c.at_, base, count)(0, eq_subst_r(λ(u: Mach) => Gave(append(Spread::lane_moves(c.at_, base, count)(0), more.moves), u, t), e, g));
+                            (answers_moved(vs.fst, c.at_, base, _, t, Spread::answers_kept(there.shows, r.ran.at_, there.low), p.fst), r.there(t, chain(mem, map_eq(λ(u: Mach) => u.mem, _, _, e)), p.snd))
+                        })
+                    }
                 }
             }
         }
@@ -531,7 +558,7 @@ namespace Native {
                 owning(_) => impossible_ft(ok),
                 lanes(m, k) => match k generalizing (ok) {
                     word(w) => ih(λ j => at_(Succ(j)), base + 2 * registers_for(m, w), n, λ i => known(Succ(i)), (both_true(_, _, ok)).snd),
-                    bit => impossible_ft(ok)
+                    bit => ih(λ j => at_(Succ(j)), base + 2 * registers_for(m, answer_width(m)), (answers_sent(m, at_(0), n)).next, λ i => known(Succ(i)), (both_true(_, _, ok)).snd)
                 },
                 buffer(_) => {
                     let b := both_true(_, _, ok);
@@ -574,7 +601,7 @@ namespace Native {
             owning(_) => λ _ _ => (),
             lanes(n, k) => match k generalizing (v, le, h) {
                 word(w) => λ at' below => lanes_stay(n, w, v, base, registers_for(n, w), m, s, at', le, below, h),
-                bit => λ _ _ => ()
+                bit => λ at' below => Spread::answers_kept(h, below, Spread::low_from(base, _, _, le))
             },
             buffer(w) => λ at' below => {
                 let b := before_two(_, _, le);
@@ -822,12 +849,19 @@ namespace Native {
 
     theorem first_there(a, b, end, m: Nat, s, u: Mach, h: SameFrom(a, b, end, s, u), small: 0 < m, most: a + m <= end): u.at(b) = s.at(a) { chain(map_eq(u.at, _, _, flip(no_step(b))), chain(one_there(a, b, end, m, 0, s, u, h, small, most), map_eq(s.at, _, _, no_step(a)))) }
 
+    // Both words of register `i`.
+    theorem both_there(a, b, end, count, i: Nat, s, u: Mach, same_: SameFrom(a, b, end, s, u), small: i < count, most: a + 2 * count <= end): both_at(u.at, b + 2 * i) = both_at(s.at, a + 2 * i) {
+        have low: u.at(b + 2 * i) = s.at(a + 2 * i) := one_there(a, b, end, 2 * count, 2 * i, s, u, same_, by omega, most);
+        have high: u.at(Succ(b + 2 * i)) = s.at(Succ(a + 2 * i)) := chain(cong_fn(u.at, (by omega: Succ(b + 2 * i) = b + (2 * i + 1))), chain(one_there(a, b, end, 2 * count, 2 * i + 1, s, u, same_, by omega, most), cong_fn(s.at, (by omega: a + (2 * i + 1) = Succ(a + 2 * i)))));
+        eq_congr(cong_fn(TwoWords::joined, low), high)
+    }
+
     theorem lanes_moved(m: Nat, w: Width, x: Lanes<BitVec(bits(w)), m>, a, b, count, end: Nat, s, u: Mach, same_: SameFrom(a, b, end, s, u), most: a + 2 * count <= end, h: Spread::Shows(m, bits(w), lanes_in(w), count, x, Spread::from_(a), s)): Spread::Shows(m, bits(w), lanes_in(w), count, x, Spread::from_(b), u) {
-        λ q less => {
-            have low: u.at(b + 2 * q) = s.at(a + 2 * q) := one_there(a, b, end, 2 * count, 2 * q, s, u, same_, by omega, most);
-            have high: u.at(Succ(b + 2 * q)) = s.at(Succ(a + 2 * q)) := chain(cong_fn(u.at, (by omega: Succ(b + 2 * q) = b + (2 * q + 1))), chain(one_there(a, b, end, 2 * count, 2 * q + 1, s, u, same_, by omega, most), cong_fn(s.at, (by omega: a + (2 * q + 1) = Succ(a + 2 * q)))));
-            InLanes::same(eq_congr(cong_fn(TwoWords::joined, low), high), h(q, less))
-        }
+        λ q less => InLanes::same(both_there(a, b, end, count, q, s, u, same_, less, most), h(q, less))
+    }
+
+    theorem masks_moved({ n, w, p: Nat }, x: Lanes<Bool, n>, a, b, count, end: Nat, s, u: Mach, same_: SameFrom(a, b, end, s, u), most: a + 2 * count <= end, h: Spread::ShowsMasks(n, w, p, count, x, Spread::from_(a), s)): Spread::ShowsMasks(n, w, p, count, x, Spread::from_(b), u) {
+        answers_moved(x, Spread::from_(a), b, s, u, h, λ i _ less => both_there(a, b, end, count, i, s, u, same_, eq_subst_r(λ(n: Nat) => i < n, zero_plus(_), less), most))
     }
 
     theorem shows_moved(area: Nat → Range, t: Ty, a, b, end: Nat, areas: List<Nat>, s, u: Mach, h: SameFrom(a, b, end, s, u), mem: u.mem = s.mem, most: a + words_in(t) <= end): (v: Val(t)) → Shows(area, t)(v)(param_desc(t, a, areas, Nil))(s) → Shows(area, t)(v)(param_desc(t, b, areas, Nil))(u) {
@@ -838,7 +872,7 @@ namespace Native {
             owning(_) => λ _ _ => (),
             lanes(m, k) => match k generalizing (most) {
                 word(w) => λ v g => lanes_moved(m, w, v, a, b, registers_for(m, w), end, s, u, h, most, g),
-                bit => λ _ _ => ()
+                bit => λ v g => masks_moved(v, a, b, registers_for(m, answer_width(m)), end, s, u, h, most, g)
             },
             buffer(w) => λ v g => buffer_there(area, w, v, Buf::mk(Arg::at_(a), Arg::at_(a + 1), first_area(areas), 0), b, s, u, g, mem, first_there(a, b, end, 2, s, u, h, le_of_leb(1, 2, Refl()), most), one_there(a, b, end, 2, 1, s, u, h, le_of_leb(2, 2, Refl()), most))
         }

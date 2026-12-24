@@ -404,25 +404,56 @@ namespace Native {
 
         fn narrow_code(size: PackSize, a: Registers, count, d: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_two(VecTwo::two_packed(Sign::signed, size), register(a, 2 * q), register(a, partner(count, q))), d, half_of(count)) }
 
-        // Registers whose lanes are bytes, `count` of them, and the first free word after them.
-        struct Bytes {
+        // ## The answers of a comparison in lanes of another width
+        // All ones of 64 bits are all ones of 32 bits twice, so PACKSSDW takes these too.
+        fn pack_for(w: Width) → PackSize {
+            match w {
+                w8 => PackSize::wb,
+                w16 => PackSize::wb,
+                _ => PackSize::dw
+            }
+        }
+
+        fn slimmer(w: Width) → Width {
+            match w {
+                w64 => Width::w32,
+                w32 => Width::w16,
+                _ => Width::w8
+            }
+        }
+
+        // The same answers in `count` registers, and the first free word after them.
+        struct Cut {
             code: List<WordIns>,
             at_: Registers,
             count: Nat,
             next: Nat
         }
 
-        fn narrowed(w: Width, a: Registers, count, d: Nat) → Option<Bytes> {
-            let c := half_of(count);
-            let e := d + 2 * c;
-            match w {
-                w8 => Some(Bytes::mk(Nil, a, count, d)),
-                w16 => Some(Bytes::mk(narrow_code(PackSize::wb, a, count, d), from_(d), c, e)),
-                w32 => Some(Bytes::mk(append(narrow_code(PackSize::dw, a, count, d), narrow_code(PackSize::wb, from_(d), c, e)), from_(e), half_of(c), e + 2 * half_of(c))),
-                // PACK takes no lanes of 64 bits, and there is no comparison of them either.
-                w64 => None
+        // Lanes that are half as wide, `t` times.
+        fn cut_down(t: Nat) → Width → Registers → Nat → Nat → Cut {
+            match t {
+                Zero => λ _ a count d => Cut::mk(Nil, a, count, d),
+                Succ(_) with (rest) => λ w a count d => {
+                    let c := half_of(count);
+                    let r := rest(slimmer(w))(from_(d))(c)(d + 2 * c);
+                    Cut::mk(append(narrow_code(pack_for(w), a, count, d), r.code), r.at_, r.count, r.next)
+                }
             }
         }
+
+        // Lanes that are twice as wide: each is next to itself.
+        fn cut_up(t: Nat) → Width → Registers → Nat → Nat → Cut {
+            match t {
+                Zero => λ _ a count d => Cut::mk(Nil, a, count, d),
+                Succ(_) with (rest) => λ w a count d => {
+                    let r := rest(wider(w))(from_(d))(2 * count)(d + 2 * (2 * count));
+                    Cut::mk(append(pairs_code(w, a, a, d, count), r.code), r.at_, r.count, r.next)
+                }
+            }
+        }
+
+        fn recut(w, to: Width, a: Registers, count, d: Nat) → Cut { way(leb(steps(w), steps(to)), cut_down(std::num::nat::sub(steps(to), steps(w)))(w)(a)(count)(d), cut_up(std::num::nat::sub(steps(w), steps(to)))(w)(a)(count)(d)) }
 
         // The lowest bits of register `q`, one for each byte that belongs to one of the `n` lanes.
         fn part_code(n, x, q, d: Nat) → List<WordIns> {

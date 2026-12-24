@@ -80,6 +80,8 @@ namespace Native {
         any_lane,
         // The answers as the bits of one word, the first lane lowest.
         lane_bits(w: Width),
+        // The answers as words: all ones for a yes, and 0 for a no.
+        mask_lanes(w: Width),
         // They go to neighbours in a buffer.
         store_lanes(w: Width),
         // A lane of each side becomes one that is twice as wide, the first one low.
@@ -156,6 +158,7 @@ namespace Native {
             invert_lanes => [Ty::lanes(n, LaneTy::bit)],
             any_lane => [Ty::lanes(n, LaneTy::bit)],
             lane_bits(_) => [Ty::lanes(n, LaneTy::bit)],
+            mask_lanes(_) => [Ty::lanes(n, LaneTy::bit)],
             store_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::lanes(n, LaneTy::word(w))],
             pair_lanes(w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
             shift_lanes(_, _, w) => [Ty::lanes(n, LaneTy::word(w))],
@@ -175,6 +178,7 @@ namespace Native {
             invert_lanes => Ty::lanes(n, LaneTy::bit),
             any_lane => Ty::bit,
             lane_bits(w) => Ty::word(w),
+            mask_lanes(w) => Ty::lanes(n, LaneTy::word(w)),
             store_lanes(w) => Ty::buffer(w),
             pair_lanes(w) => Ty::lanes(n, LaneTy::word(wider(w))),
             shift_lanes(_, _, w) => Ty::lanes(n, LaneTy::word(w)),
@@ -283,6 +287,14 @@ namespace Native {
         }
     }
 
+    // All ones, or 0.
+    fn mask_of(n: Nat, b: Bool) → BitVec(n) {
+        match b {
+            true => BitVec::all_ones(),
+            false => BitVec::ofNat(0)
+        }
+    }
+
     // The same by a number that is known.
     fn shifted({ n: Nat }, k: Shift, a: BitVec(n), c: Nat) → BitVec(n) {
         match k {
@@ -366,6 +378,7 @@ namespace Native {
             invert_lanes => |v| Lanes::each(Bool::not, v.fst),
             any_lane => |v| Lanes::any(v.fst),
             lane_bits(_) => |v| Lanes::bits(v.fst),
+            mask_lanes(w) => |v| Lanes::each(mask_of(bits(w)), v.fst),
             store_lanes(_) => |v| stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst.items),
             pair_lanes(w) => |v| Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst),
             shift_lanes(k, c, _) => |v| Lanes::each(|a| shifted(k, a, c), v.fst),

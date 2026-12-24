@@ -77,6 +77,9 @@ namespace Native {
 
         theorem answers_later({ n, w, p, m, d: Nat }, { x: Lanes<Bool, n> }, { a: Registers }, { s, t: Mach }, h: ShowsMasks(n, w, p, m, x, a, s), e: Before(d, s, t), low: Low(a, m, d)): ShowsMasks(n, w, p, m, x, a, t) { λ q less => eq_subst_l(λ(v: Bits(128)) => Masks(w, x, mul(q, p), p, v), same_both(e, low(q, less)), h(q, less)) }
 
+        // Only the words matter.
+        theorem answers_kept({ n, w, p, m, d: Nat }, { x: Lanes<Bool, n> }, { a: Registers }, { s, t: Mach }, h: ShowsMasks(n, w, p, m, x, a, s), below: Below(d, s.at, t.at), low: Low(a, m, d)): ShowsMasks(n, w, p, m, x, a, t) { answers_later(t := Mach::mk(t.at, s.mem), h, Before::mk(below, Refl()), low) }
+
         struct Inverted(own: Rights, f: Frame(own), { n: Nat }, w: Width, p, count, d: Nat, x: Lanes<Bool, n>, is_: List<WordIns>, s: Mach) {
             made: Made(own, f, d, is_, d + 2 + 2 * count, s),
             shows: ShowsMasks(n, bits(w), p, count, Lanes::each(Bool::not, x), from_(d + 2), run_all(is_)(s))
