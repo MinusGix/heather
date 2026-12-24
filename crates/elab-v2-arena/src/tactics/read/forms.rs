@@ -242,9 +242,38 @@ impl Reader<'_, '_, '_> {
                     if y == x { break }
                     x = y;
                 }
+                if let N::Lam(..) = self.t.el.a.get(x) && let Some(args) = self.written_with_inputs(g, patterns.len(), x)? {
+                    for (p, a) in patterns.into_iter().zip(args) {
+                        if !self.fit(p, &self.t.src(a), found, later)? { return Ok(false) }
+                    }
+                    return Ok(true)
+                }
                 Ok(false)
             }
         }
+    }
+
+    /// What `f` is given, if `x` is `λ a b. f(given…, a, b)` with `count` things given.
+    /// This is the function `f(given…)`, as in `λ a b => a + b`.
+    fn written_with_inputs(&mut self, f: u32, count: usize, x: Local) -> Result<Option<Vec<Local>>> {
+        let (mut body, mut inputs) = (x, 0);
+        while let N::Lam(_, b) = self.t.el.a.get(body) { (body, inputs) = (b, inputs + 1); }
+        for _ in 0..16 {
+            if let (N::Global(h, _), mut args) = self.t.el.a.head_args(body) && h == f && args.len() == count + inputs {
+                let last = args.split_off(count);
+                if last.iter().enumerate().any(|(i, &a)| self.t.el.a.get(a) != N::Var((inputs - 1 - i) as u32)) { return Ok(None) }
+                for a in &mut args {
+                    for i in 0..inputs { if self.t.el.a.depends_on(*a, i as u32, self.t.d)? { return Ok(None) } }
+                    for _ in 0..inputs { *a = self.t.without(*a)?; }
+                }
+                return Ok(Some(args))
+            }
+            let y = if matches!(self.t.el.a.head_of(body), N::Global(..)) { self.t.el.a.unfold(self.t.el.module, body)? } else { body };
+            let y = if y == body { self.t.whnf(body)? } else { self.t.copy(y)? };
+            if y == body { return Ok(None) }
+            body = y;
+        }
+        Ok(None)
     }
 
     // Use.
@@ -292,6 +321,8 @@ impl Reader<'_, '_, '_> {
                     let held = self.value(&Exp { head: src.clone(), args: vec![] }, ty, line)?;
                     places.insert(i, held.at[0]);
                     self.held(held.term)?
+                } else if matches!(&rule.does, Does::Op { xs, .. } if xs.contains(&i)) {
+                    return self.refuse(src.x, "a vector register holds 16 bytes. Lanes have to fill one or more of them, and their number has to be known when the code is made")
                 } else { src.x }
             } else {
                 match rule.binders[i].kind {
@@ -365,6 +396,13 @@ impl Reader<'_, '_, '_> {
         let t = self.t.whnf(t)?;
         let (N::Global(id, _), args) = self.t.el.a.head_args(t) else { return Err(err("`read`: a rule's type isn't fixed")) };
         if id == self.t.id("Ty::bit") { return Ok(Ty::Bit) }
+        if id == self.t.id("Ty::lanes") {
+            let lane = self.t.whnf(args[1])?;
+            let (_, of) = self.t.el.a.head_args(lane);
+            let w = match of[..] { [w] => { let w = self.t.call("bits", &[w])?; self.width(w)? } _ => None };
+            let (Some(n), Some(w)) = (self.literal(args[0])?, w) else { return Err(err("`read`: a rule's lanes aren't fixed")) };
+            return Ok(Ty::Lanes(n, w))
+        }
         let w = self.t.call("bits", &args)?;
         let Some(w) = self.width(w)? else { return Err(err("`read`: a rule's width isn't fixed")) };
         Ok(if id == self.t.id("Ty::word") { Ty::Word(w) } else { Ty::Buffer(w) })

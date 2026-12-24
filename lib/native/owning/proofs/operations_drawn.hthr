@@ -1,0 +1,340 @@
+// Every operation of the compiler's code and its outline: they do the same, with the same places.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::tactic::ground;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::owning::rules;
+import native::owning::table;
+import native::owning::check;
+import native::owning::things;
+import native::owning::op;
+import native::owning::outline;
+import self::rules_right;
+import self::things_right;
+import self::seen_as_tree;
+import self::shown;
+import self::words_drawn;
+import self::steps_drawn;
+import self::copies_drawn;
+import self::arrives;
+import self::jumps_drawn;
+import self::scopes_drawn;
+import self::labels_drawn;
+import self::places_drawn;
+import self::lent_as_tree;
+
+namespace Native {
+    namespace Owning {
+        namespace Outline {
+            // # One operation
+            fn step_in(s: Stepped) → Option<Step> {
+                match s {
+                    no(_) => None,
+                    ok(s) => Some(s)
+                }
+            }
+
+            struct Stepped_so(why: Option<Not>, s, t: Step) {
+                none: why == None<Not>,
+                same_: s == t
+            }
+
+            theorem went_on(why: Option<Not>, s, t: Step, e: if_none(why, s) == Stepped::ok(t)): Stepped_so(why, s, t) {
+                match why generalizing (e) {
+                    None => Stepped_so::mk(Refl(), Option::some_inj(_, _, Places::mapped(step_in, e))),
+                    Some(_) => Option::none_ne_some(t, Places::mapped(step_in, e), _)
+                }
+            }
+
+            theorem plain_gives(o: Native::Op): Or<Pair<All_numeric(Native::takes(o)), Numeric(Native::gives(o))>, Exists<Op>(|p| o == Native::Op::owning(p))> {
+                match o {
+                    owning(p) => Inr(⟨p, Refl()⟩),
+                    _ => Inl(by ground)
+                }
+            }
+
+            theorem two_numbers(g: Values(), u, v: Ty, ns: List<Nat>, vs: Vals([u, v]), h: Args(g, [u, v])(ns, vs)): Exists<Nat>(|p| Exists<Nat>(|q| ns == [p, q])) {
+                match ns {
+                    Nil => false_elim(h),
+                    Cons(p, ns) => match ns {
+                        Nil => false_elim(h.snd),
+                        Cons(q, ns) => ⟨p, ⟨q, Places::mapped(|ns: List<Nat>| Cons(p, Cons(q, ns)), h.snd.snd)⟩⟩
+                    }
+                }
+            }
+
+            theorem three_numbers(g: Values(), u, v, w: Ty, ns: List<Nat>, vs: Vals([u, v, w]), h: Args(g, [u, v, w])(ns, vs)): Exists<Nat>(|p| Exists<Nat>(|q| Exists<Nat>(|r| ns == [p, q, r]))) {
+                match ns {
+                    Nil => false_elim(h),
+                    Cons(p, ns) => {
+                        let ⟨q, ⟨r, e⟩⟩ = two_numbers(g, v, w, ns, vs.snd, h.snd);
+                        ⟨p, ⟨q, ⟨r, Places::mapped(|ns: List<Nat>| Cons(p, ns), e)⟩⟩⟩
+                    }
+                }
+            }
+
+            // # The facts behind a new place
+            theorem apart_other(p, q: Place(), h: Apart_if_any(p, q)): Apart_if_any(q, p) {
+                match p generalizing (h) {
+                    None => match q {
+                        _ => ()
+                    },
+                    Some(p) => match q generalizing (h) {
+                        None => (),
+                        Some(q) => Places::apart_flip(h)
+                    }
+                }
+            }
+
+            theorem on_place(p, q, r: Place(), e: p == q, h: Apart_if_any(p, r)): Apart_if_any(q, r) { Places::along(|p: Place()| Apart_if_any(p, r), e, h) }
+
+            // The value `n` is a reference to `p`.
+            theorem one_ref(g: Values(), n: Nat, p: Place(), h: Ref_at(g, n, p), r: Bool, v: Val(ref_ty(r)), is_: g(n) == Some(Value::mk(ref_ty(r), v))): at_ref(r)(v) == p {
+                let ⟨r2, ⟨w, two⟩⟩ = h;
+                chain(flip(place_in_ref(r, v)), chain(Places::mapped(place_in, one_value(g, n, is_, two.fst)), chain(place_in_ref(r2, w), two.snd)))
+            }
+
+            theorem just_in(n, y: Nat, h: y < n): y < n + 1 { by omega }
+
+            theorem not_older(n, y: Nat, a: n <= y, b: y < n): Empty { by omega }
+
+            theorem far_here(n: Nat, p: Place(), g, h: Values(), same_: (y: Nat) → y < n → h(y) == g(y), here: Ref_at(h, n, p), o: Native::Op, ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(h, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), rest: List<Nat>, later: Far_all(n, g, p, rest)): Far_all(n, g, p, far_with(n, o, ns, rest)) {
+                match o generalizing (vs, args, fine) {
+                    owning(o) => match o generalizing (vs, args, fine) {
+                        surely_apart(a, b) => {
+                            let ⟨x, ⟨y, is_⟩⟩ = two_numbers(h, _, _, ns, vs, args);
+                            rw(is_) in args;
+                            rw(is_);
+                            let old: (k: Bool) → (w: Val(ref_ty(k))) → (y: Nat) → h(y) == Some(Value::mk(ref_ty(k), w)) → Apart_if_any(p, at_ref(k)(w)) → y < n → Exists<Place()>(|q| Pair<Ref_at(g, y, q), Apart_if_any(p, q)>) = |k, w, y, at_, apart, low| ⟨at_ref(k)(w), (⟨k, ⟨w, (chain(flip(same_(y, low)), at_), Refl())⟩⟩, apart)⟩;
+                            let on: (i: Bool) → same(x, n) == i → (j: Bool) → same(y, n) == j → Far_all(n, g, p, match Places::on_side(i, Some(y), Places::on_side(j, Some(x), None)) {
+                                None => rest,
+                                Some(y) => Cons(y, rest)
+                            }) = |i| match i {
+                                true => |e, _, _| {
+                                    have at_ := args.fst;
+                                    rw(same_sound(x, n, e)) in at_;
+                                    (old(b, vs.snd.fst, y, args.snd.fst, on_place(_, _, _, one_ref(h, n, p, here, a, vs.fst, at_), fine)), later)
+                                },
+                                false => |_, j| match j {
+                                    true => |e| {
+                                        have at_ := args.snd.fst;
+                                        rw(same_sound(y, n, e)) in at_;
+                                        (old(a, vs.fst, x, args.fst, on_place(_, _, _, one_ref(h, n, p, here, b, vs.snd.fst, at_), apart_other(_, _, fine))), later)
+                                    },
+                                    false => |_| later
+                                }
+                            };
+                            on(_, Refl(), _, Refl())
+                        },
+                        _ => ()
+                    },
+                    _ => ()
+                }
+            }
+
+            theorem far_right(D: Does(), n: Nat, p: Place(), g: Values(), outs: Ways(), ts: Scope(), c: Code(outs, ts)): n < ts.size → (e: Env(ts)) → (r: Left(outs)) → ((y: Nat) → y < n → held(e)(y) == g(y)) → Ref_at(held(e), n, p) → Native::Goes(D, outs, ts, c)(e, r) → Far_all(n, g, p, far_from(n, outs, ts, c)) {
+                match c {
+                    set(outs, ts, o, xs, next) with (rest) => |low, e, r, same_, here, goes| {
+                        let vs = Native::read(Native::takes(o), e)(xs);
+                        let x = pushed_next(e, Native::compute(o)(vs));
+                        let later = rest(up_low(low), push(e, Native::compute(o)(vs)), r, |y, l| chain(x.older(y, lt_trans(_, _, _, l, low)), same_(y, l)), {
+                            let ⟨k, ⟨w, two⟩⟩ = here;
+                            ⟨k, ⟨w, (chain(x.older(n, low), two.fst), two.snd)⟩⟩
+                        }, goes.snd);
+                        far_here(n, p, g, held(e), same_, here, o, numbers(Native::takes(o))(xs), vs, read_args(e, Native::takes(o))(xs), goes.fst, _, later)
+                    },
+                    _ => |_, _, _, _, _, _| ()
+                }
+            }
+
+            // Operations that this theorem covers: all but `swap`, which is a call in the outline, and `into`, which
+            // the outline refuses to use.
+            fn Covered_op(o: Native::Op) → Sort {
+                match o {
+                    owning(o) => match o {
+                        swap => Empty,
+                        into(_, _) => Empty,
+                        _ => Unit
+                    },
+                    _ => Unit
+                }
+            }
+
+            theorem one_number(g: Values(), u: Ty, ns: List<Nat>, vs: Vals([u]), h: Args(g, [u])(ns, vs)): Exists<Nat>(|p| ns == [p]) {
+                match ns {
+                    Nil => false_elim(h),
+                    Cons(p, ns) => ⟨p, Places::mapped(|ns: List<Nat>| Cons(p, ns), h.snd)⟩
+                }
+            }
+
+            theorem first_number_(g: Values(), u: Ty, us: List<Ty>, ns: List<Nat>, vs: Vals(Cons(u, us)), h: Args(g, Cons(u, us))(ns, vs)): Exists<Nat>(|p| Exists<List<Nat>>(|rest| ns == Cons(p, rest))) {
+                match ns {
+                    Nil => false_elim(h),
+                    Cons(p, ns) => ⟨p, ⟨ns, Refl()⟩⟩
+                }
+            }
+
+            theorem new_ref({ g, h: Values() }, { size: Nat }, r: Bool, p: Place(), x: Next(g, h, size, Value::mk(ref_ty(r), as_ref(r)(p)))): Ref_at(h, size, p) { ⟨r, ⟨as_ref(r)(p), (x.newest, ref_back_(r, p))⟩⟩ }
+
+            theorem on_take_back({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), ways: List<How>, far, ns: List<Nat>, vs: Vals(takes(Op::take_back(ways))), args: Args(g, takes(Op::take_back(ways)))(ns, vs), fine: Fine(Op::take_back(ways))(vs), x: Next(g, h, size, Value::mk(gives(Op::take_back(ways)), compute(Op::take_back(ways))(vs))), step_: Step, e: place_step(Op::take_back(ways), a, size, far, ns) == Stepped::ok(step_)): Follows(L, a, size, h, s, step_) {
+                let to = |t: Step| Follows(L, a, size, h, s, t);
+                let ⟨w, ⟨rest, is_⟩⟩ = first_number_(g, _, _, ns, vs, args);
+                rw(is_) in args;
+                rw(is_) in e;
+                let ⟨l, ⟨refs, is_⟩⟩ = first_number_(g, _, _, rest, vs.snd, args.snd);
+                rw(is_) in args;
+                rw(is_) in e;
+                let on: (now: Now) → a.now == now → (match now {
+                    these(_) => Stepped::no(Not::unpaired(size)),
+                    away(refs2, ways2, was, left) => if_none(or_not(Bool::and(Bool::and(same_all(refs)(refs2), same_hows(ways)(ways2)), Bool::and(Places::has(was, w), same(left, l))), Not::unpaired(size)), Step::mk(Nil, Is::good, Now::these([size])))
+                }) == Stepped::ok(step_) → Follows(L, a, size, h, s, step_) = |now| match now {
+                    these(_) => |_, e| Option::none_ne_some(step_, Places::mapped(step_in, e), _),
+                    away(refs2, ways2, was, left) => |now_, e| {
+                        let E = went_on(_, _, _, e);
+                        let all_ = Places::and_parts_(_, _, is_yes(_, _, E.none));
+                        let one = Places::and_parts_(_, _, all_.fst);
+                        let two = Places::and_parts_(_, _, all_.snd);
+                        have now2: a.now == Now::away(refs, ways, was, l) := chain(now_, away_as(_, _, _, _, was, _, _, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(left, l, two.snd)));
+                        Places::along(to, E.same_, take_back_right(sh, ways, w, l, refs, was, now2, two.fst, vs, args, fine, x))
+                    }
+                };
+                on(_, Refl(), e)
+            }
+
+            theorem on_out_of({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, ways: List<How>, far, ns: List<Nat>, vs: Vals(takes(Op::out_of(r, ways))), args: Args(g, takes(Op::out_of(r, ways)))(ns, vs), fine: Fine(Op::out_of(r, ways))(vs), x: Next(g, h, size, Value::mk(gives(Op::out_of(r, ways)), compute(Op::out_of(r, ways))(vs))), step_: Step, e: place_step(Op::out_of(r, ways), a, size, far, ns) == Stepped::ok(step_)): Follows(L, a, size, h, s, step_) {
+                let to = |t: Step| Follows(L, a, size, h, s, t);
+                let ⟨p, ⟨refs, is_⟩⟩ = first_number_(g, _, _, ns, vs, args);
+                rw(is_) in args;
+                rw(is_) in e;
+                let on: (i: Is) → is_at(a, p) == i → (match i {
+                    back(refs2) => if_none(or_not(same_all(refs2)(refs), Not::unpaired(size)), plain_op(a, Places::Op::same(size, p, r))),
+                    _ => Stepped::no(Not::unpaired(p))
+                }) == Stepped::ok(step_) → Follows(L, a, size, h, s, step_) = |i| match i {
+                    back(refs2) => |is_, e| {
+                        let E = went_on(_, _, _, e);
+                        have same_ := same_all_so(refs2)(refs, is_yes(_, _, E.none));
+                        Places::along(to, E.same_, out_of_right(S, sh, r, ways, p, refs, chain(is_, Places::mapped(Is::back, same_)), vs, args, fine, x))
+                    },
+                    _ => |_, e| Option::none_ne_some(step_, Places::mapped(step_in, e), _)
+                };
+                on(_, Refl(), e)
+            }
+
+            theorem on_step({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, cells, cell, bytes, at: Nat, far, ns: List<Nat>, vs: Vals(takes(Op::step(r, cells, cell, bytes, at))), args: Args(g, takes(Op::step(r, cells, cell, bytes, at)))(ns, vs), fine: Fine(Op::step(r, cells, cell, bytes, at))(vs), x: Next(g, h, size, Value::mk(gives(Op::step(r, cells, cell, bytes, at)), compute(Op::step(r, cells, cell, bytes, at))(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step_: Step, e: place_step(Op::step(r, cells, cell, bytes, at), a, size, far, ns) == Stepped::ok(step_)): Follows(L, a, size, h, s, step_) {
+                let to = |t: Step| Follows(L, a, size, h, s, t);
+                let ⟨p, ⟨i, ⟨q, is_⟩⟩⟩ = three_numbers(g, _, _, _, ns, vs, args);
+                rw(is_) in args;
+                rw(is_) in e;
+                let E = went_on(_, _, _, e);
+                let ok = both_none(_, _, E.none);
+                let two = both_none(_, _, ok.fst);
+                Places::along(to, E.same_, step_right_(S, sh, r, cells, cell, bytes, at, p, i, q, far, vs, args, fine, two.fst, (both_none(_, _, two.snd)).fst, ok.snd, x, far_(stepped(at_ref(r)(vs.fst), BitVec::toNat(vs.snd.fst) * cells + cell), new_ref(r, stepped(at_ref(r)(vs.fst), BitVec::toNat(vs.snd.fst) * cells + cell), x))))
+            }
+
+            // The operations on places. `far_` is what the reader has proved right behind this one.
+            theorem place_step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Op, far: List<Nat>, covers: Covered_op(Native::Op::owning(o)), ns: List<Nat>, vs: Vals(takes(o)), args: Args(g, takes(o))(ns, vs), fine: Fine(o)(vs), x: Next(g, h, size, Value::mk(gives(o), compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step_: Step, e: place_step(o, a, size, far, ns) == Stepped::ok(step_)): Follows(L, a, size, h, s, step_) {
+                let to = |t: Step| Follows(L, a, size, h, s, t);
+                match o generalizing (covers, vs, args, fine, x, e) {
+                    nowhere(r) => Places::along(to, (went_on(None, _, _, e)).same_, nowhere_right(S, sh, r, x)),
+                    filled(r) => {
+                        let ⟨p, is_⟩ = one_number(g, _, ns, vs, args);
+                        rw(is_) in args;
+                        rw(is_) in e;
+                        let E = went_on(_, _, _, e);
+                        Places::along(to, E.same_, filled_right(S, sh, r, p, vs.fst, args.fst, E.none, x))
+                    },
+                    share => {
+                        let ⟨p, is_⟩ = one_number(g, _, ns, vs, args);
+                        rw(is_) in args;
+                        rw(is_) in e;
+                        let E = went_on(_, _, _, e);
+                        Places::along(to, E.same_, share_right(S, sh, p, vs.fst, args.fst, E.none, x))
+                    },
+                    full(r) => {
+                        let ⟨p, ⟨q, is_⟩⟩ = two_numbers(g, _, _, ns, vs, args);
+                        rw(is_) in args;
+                        rw(is_) in e;
+                        let E = went_on(_, _, _, e);
+                        let ok = both_none(_, _, E.none);
+                        Places::along(to, E.same_, full_right(S, sh, r, p, q, vs, args, fine, ok.fst, ok.snd, x))
+                    },
+                    step(r, cells, cell, bytes, at) => on_step(S, sh, r, cells, cell, bytes, at, far, ns, vs, args, fine, x, far_, step_, e),
+                    get(r, c) => {
+                        let ⟨p, ⟨q, is_⟩⟩ = two_numbers(g, _, _, ns, vs, args);
+                        rw(is_) in args;
+                        rw(is_) in e;
+                        match c generalizing (vs, args, fine, x, e) {
+                            word(w) => {
+                                let E = went_on(_, _, _, e);
+                                let ok = both_none(_, _, E.none);
+                                Places::along(to, E.same_, get_word(S, sh, r, w, p, q, vs, args, fine, ok.fst, ok.snd, x))
+                            },
+                            ref(k) => {
+                                let E = went_on(_, _, _, e);
+                                let ok = both_none(_, _, E.none);
+                                Places::along(to, E.same_, get_ref_right(S, sh, r, k, p, q, far, vs, args, fine, ok.fst, ok.snd, x, far_(_, new_ref(Bool::or(r, k), _, x))))
+                            }
+                        }
+                    },
+                    put(c) => {
+                        let ⟨p, ⟨y, ⟨q, is_⟩⟩⟩ = three_numbers(g, _, _, _, ns, vs, args);
+                        rw(is_) in args;
+                        rw(is_) in e;
+                        match c generalizing (vs, args, fine, x, e) {
+                            word(w) => {
+                                let E = went_on(_, _, _, e);
+                                let ok = both_none(_, _, E.none);
+                                let two = both_none(_, _, ok.fst);
+                                Places::along(to, E.same_, put_word(S, sh, w, p, y, q, vs, args, fine, two.fst, (both_none(_, _, two.snd)).fst, ok.snd, x))
+                            },
+                            ref(k) => {
+                                let E = went_on(_, _, _, e);
+                                let ok = both_none(_, _, E.none);
+                                let two = both_none(_, _, ok.fst);
+                                Places::along(to, E.same_, put_ref_right(S, sh, k, p, y, q, vs, args, fine, two.fst, (both_none(_, _, two.snd)).fst, ok.snd, x))
+                            }
+                        }
+                    },
+                    swap => false_elim(covers),
+                    surely_apart(_, _) => Places::along(to, (went_on(None, _, _, e)).same_, apart_right(S, sh, x)),
+                    lend(ways) => {
+                        let ⟨q, ⟨refs, is_⟩⟩ = first_number_(g, _, _, ns, vs, args);
+                        rw(is_) in args;
+                        rw(is_) in e;
+                        Places::along(to, (went_on(_, _, _, e)).same_, lend_right(sh, ways, q, refs, vs, args, fine, x))
+                    },
+                    named(r, j) => {
+                        let ⟨p, is_⟩ = one_number(g, _, ns, vs, args);
+                        rw(is_) in args;
+                        rw(is_) in e;
+                        Places::along(to, (went_on(_, _, _, e)).same_, named_right(sh, r, j, p, vs.fst, args.fst, x))
+                    },
+                    into(_, _) => false_elim(covers),
+                    take_back(ways) => on_take_back(S, sh, ways, far, ns, vs, args, fine, x, step_, e),
+                    out_of(r, ways) => on_out_of(S, sh, r, ways, far, ns, vs, args, fine, x, step_, e)
+                }
+            }
+
+            theorem words_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, t: All_numeric(Native::takes(o)), u: Numeric(Native::gives(o)), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), step: Step, e: if_none(first_not(no_values(a, Native::takes(o))(ns), or_not(Bool::not(is_thing(Native::gives(o))), Not::outside(size))), plain_op(a, Places::Op::word(size, on_numbers(o), ns))) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
+                let E = went_on(_, _, _, e);
+                let ok = both_none(_, _, E.none);
+                Places::along(|t: Step| Follows(L, a, size, h, s, t), E.same_, word_step(S, sh, o, t, u, ns, vs, args, ok.fst, x))
+            }
+
+            theorem step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, far: List<Nat>, covers: Covered_op(o), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step: Step, e: step_of(o, a, size, far, ns) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
+                match o generalizing (covers, vs, args, fine, x, e) {
+                    owning(o) => place_step_right(S, sh, o, far, covers, ns, vs, args, fine, x, far_, step, e),
+                    _ => words_right(S, sh, _, by ground, by ground, ns, vs, args, x, step, e)
+                }
+            }
+        }
+    }
+}

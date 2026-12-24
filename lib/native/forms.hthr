@@ -29,6 +29,7 @@ import std::data::list::words;
 import self::table;
 import self::value;
 import self::scope;
+import self::lanes_forms;
 import self::op;
 import self::code;
 import self::program;

@@ -1,11 +1,33 @@
-// An order. `<` comes first and `x <= y` means that `y < x` is false. No law
-// decides between `x < y` and `y <= x`, so the real numbers have one too.
+// Orders, each with more laws than the one before:
+//
+//   Preorder        steps with `<=` can be put after each other
+//   PartialOrder    `x <= y` and `y <= x` give `x ≈ y`, as for sets with `⊆`
+//   Order           any two values can be compared, as far as that goes for real numbers
+//
+// These are about *the* order of a type, the one that `<=` means. A type has one. For any
+// other relation, such as `∣` on numbers or an order turned around, `std::order::order` has
+// the same classes with the relation as an argument: `Relation::Preorder<A>(r)`.
 export import std::algebra::ring;
 import std::core::relation::laws;
 
-class Order<A: Setoid> {
-    lt as <: A → A → Sort,
+class Preorder<A> {
     le as <=: A → A → Sort,
+    le_refl(x: A): x <= x,
+    le_trans({ x, y, z: A }, h: x <= y, g: y <= z): x <= z,
+}
+
+class PartialOrder<A: Setoid> extends Preorder<A> {
+    le_of_same({ x, y: A }, h: x ≈ y): x <= y,
+    le_antisymm({ x, y: A }, h: x <= y, g: y <= x): x ≈ y,
+}
+
+// A larger argument never gives a smaller value.
+fn Monotone<A: Preorder, B: Preorder>(f: A → B) → Sort { ∀ x, y: A, x <= y → f(x) <= f(y) }
+
+// `<` comes first, and `x <= y` means that `y < x` is false. No law decides between
+// `x < y` and `y <= x`, so the real numbers have an order too.
+class Order<A: Setoid> extends PartialOrder<A> {
+    lt as <: A → A → Sort,
     lt_congr: ∀ { x, x2, y, y2: A }, x < y → x ≈ x2 → y ≈ y2 → x2 < y2,
     lt_irrefl: ∀ x: A, ¬(x < x),
     lt_trans: ∀ { x, y, z: A }, x < y → y < z → x < z,
@@ -13,25 +35,13 @@ class Order<A: Setoid> {
     lt_split: ∀ { x, y: A }, x < y → ∀ z: A, x < z ∨ z < y,
     le_of_not_lt: ∀ { x, y: A }, ¬(y < x) → x <= y,
     not_lt_of_le: ∀ { x, y: A }, x <= y → ¬(y < x),
-    le_antisymm: ∀ { x, y: A }, x <= y → y <= x → x ≈ y,
 }
 
 namespace Order<K: Order> {
-    theorem le_refl(x: K): x <= x { K.le_of_not_lt(K.lt_irrefl(x)) }
-
     theorem le_of_lt({ x, y: K }, h: x < y): x <= y { K.le_of_not_lt(λ back => K.lt_irrefl(x, K.lt_trans(h, back))) }
 
     theorem le_congr({ x, x2, y, y2: K }, h: x <= y, hx: x ≈ x2, hy: y ≈ y2): x2 <= y2 {
         K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.lt_congr(back, K.symm(hy), K.symm(hx))))
-    }
-
-    theorem le_of_same({ x, y: K }, h: x ≈ y): x <= y { K.le_congr(K.le_refl(x), K.refl(x), h) }
-
-    theorem le_trans({ x, y, z: K }, h: x <= y, g: y <= z): x <= z {
-        K.le_of_not_lt(λ back => match K.lt_split(back, y) {
-            Inl(zy) => K.not_lt_of_le(g, zy),
-            Inr(yx) => K.not_lt_of_le(h, yx),
-        })
     }
 
     theorem lt_of_lt_of_le({ x, y, z: K }, h: x < y, g: y <= z): x < z {

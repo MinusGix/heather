@@ -1,0 +1,136 @@
+// The registers have numbers where the compiler's code has words, bits and buffers. No value gets lost on
+// the way, so an operation computes the same.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::bitvec::core;
+import std::data::bitvec::resize;
+import std::data::lanes::core;
+import std::data::list::list;
+import std::tactic::ground;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::owning::rules;
+import native::owning::things;
+import native::owning::op;
+import native::owning::outline;
+import self::rules_right;
+import self::seen_as_tree;
+import self::shown;
+
+namespace Native {
+    namespace Owning {
+        // # A list of words as a number
+        // Division takes the first digit off again.
+        theorem one_digit(n, k: Nat, x: BitVec(n)): And::<div(BitVec::toNat(x) + k * bv_limit(n), bv_limit(n)) == k, mod(BitVec::toNat(x) + k * bv_limit(n), bv_limit(n)) == BitVec::toNat(x)> { div_mod_unique(_, bv_limit(n), k, BitVec::toNat(x), add_comm(_, _), BitVec::toNat_lt_pow(x)) }
+
+        theorem low_digit(n, k: Nat, x: BitVec(n)): BitVec::ofNat(BitVec::toNat(x) + k * bv_limit(n), n := n) == x { BitVec::toNat_inj(_, _, chain(BitVec::toNat_ofNat_mod(n, _), (one_digit(n, k, x)).right)) }
+
+        theorem has_word(m, b: Nat, h: m < b): 1 <= b { by omega }
+
+        theorem fuel_left(x, d, e, f, most: Nat, one: e == d, more: e <= f, le: Succ(x + f) <= Succ(most)): d <= most { by omega }
+
+        theorem fuel(x, d, b, most: Nat, h: 1 <= b, le: Succ(x + d * b) <= Succ(most)): d <= most {
+            have more: d * 1 <= d * b := mul_le_mono_l(d, 1, b, h);
+            fuel_left(x, d, d * 1, d * b, most, chain(mul_comm(d, 1), mul_left_one(d)), more, le)
+        }
+
+        theorem never_low(n: Nat, h: Succ(n) <= 0): Empty { by omega }
+
+        theorem digits_back(n: Nat, xs: List<BitVec(n)>): (most: Nat) → digits(n)(xs) <= most → undigits(n, most)(digits(n)(xs)) == xs {
+            match xs {
+                Nil => |most, _| match most {
+                    _ => Refl()
+                },
+                Cons(x, xs) with (ih) => |most, le| match most generalizing (le) {
+                    Zero => false_elim(never_low(_, le)),
+                    Succ(most) => cong_cons(_, x, _, xs, low_digit(n, _, x), {
+                        rw((one_digit(n, digits(n)(xs), x)).left);
+                        ih(most, fuel(_, _, _, most, has_word(_, _, BitVec::toNat_lt_pow(x)), le))
+                    })
+                }
+            }
+        }
+
+        // # One value
+        fn Numeric(t: Ty) → Sort {
+            match t {
+                thing(_) => Empty,
+                owning(_) => Empty,
+                _ => Unit
+            }
+        }
+
+        fn All_numeric(us: List<Ty>) → Sort {
+            match us {
+                Nil => Unit,
+                Cons(u, _) with (ih) => Pair<Numeric(u), ih>
+            }
+        }
+
+        theorem lane_back(k: LaneTy, v: In_lane(k)): to_lane(k)(from_lane(k)(v)) == v {
+            match k generalizing (v) {
+                word(_) => Refl(),
+                bit => match v {
+                    _ => Refl()
+                }
+            }
+        }
+
+        theorem lanes_there(k: LaneTy, xs: List<In_lane(k)>): map(map(xs, from_lane(k)), to_lane(k)) == xs {
+            match xs {
+                Nil => Refl(),
+                Cons(x, xs) with (ih) => cong_cons(_, x, _, xs, lane_back(k, x), ih)
+            }
+        }
+
+        theorem count_found(m, n: Nat, e: m == n): Exists<m == n>(|p| same_count(m)(n) == Some(p)) { J(|n: Nat, _: m == n| Exists<m == n>(|p| same_count(m)(n) == Some(p)), ⟨Refl(), same_count_self(m)⟩, e) }
+
+        theorem lanes_back<A>(n: Nat, other: A, x: Lanes<A, n>, ys: List<A>, e: ys == x.items): as_lanes(n, other, ys) == x {
+            let ⟨p, found⟩ = count_found(len(ys), n, chain(Places::mapped(|xs: List<A>| len(xs), e), x.full));
+            chain(Places::mapped(lanes_if(n, other, ys), found), flip(Lanes::same_items(x, flip(e), p)))
+        }
+
+        theorem value_back(t: Ty, h: Numeric(t), v: Val(t)): valued(t)(number(t)(v)) == v {
+            match t generalizing (h, v) {
+                word(w) => BitVec::ofNat_toNat(v),
+                bit => match v {
+                    _ => Refl()
+                },
+                buffer(w) => digits_back(bits(w), v)(_, le_refl(_)),
+                lanes(n, k) => lanes_back(n, _, v, _, chain(Places::mapped(|xs: List<BitVec(lane_bits(k))>| map(xs, to_lane(k)), digits_back(lane_bits(k), map(v.items, from_lane(k)))(_, le_refl(_))), lanes_there(k, v.items))),
+                thing(_) => false_elim(h),
+                owning(_) => false_elim(h)
+            }
+        }
+
+        fn codes(us: List<Ty>) → Vals(us) → List<Nat> {
+            match us {
+                Nil => |_| Nil,
+                Cons(u, _) with (ih) => |vs| Cons(number(u)(vs.fst), ih(vs.snd))
+            }
+        }
+
+        theorem same_pair<A, B>(a, x: A, b, y: B, p: a == x, q: b == y): (a, b) == (x, y) { by rw(p, q) }
+
+        theorem values_back(us: List<Ty>): All_numeric(us) → (vs: Vals(us)) → valued_all(us)(codes(us)(vs)) == vs {
+            match us {
+                Nil => |_, _| Refl(),
+                Cons(u, _) with (ih) => |h, vs| same_pair(_, _, _, _, value_back(u, h.fst, vs.fst), ih(h.snd, vs.snd))
+            }
+        }
+
+        theorem same_numbers(o: Native::Op, h: All_numeric(Native::takes(o)), vs: Vals(Native::takes(o))): on_numbers(o)(codes(Native::takes(o))(vs)) == number(Native::gives(o))(Native::compute(o)(vs)) { Places::mapped(|vs: Vals(Native::takes(o))| number(Native::gives(o))(Native::compute(o)(vs)), values_back(Native::takes(o))(h, vs)) }
+
+        // All operations but the ones on places.
+        theorem plain_types(o: Native::Op): Or<All_numeric(Native::takes(o)), Exists<Op>(|p| o == Native::Op::owning(p))> {
+            match o {
+                owning(p) => Inr(⟨p, Refl()⟩),
+                _ => Inl(by ground)
+            }
+        }
+    }
+}

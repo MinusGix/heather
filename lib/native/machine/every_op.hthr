@@ -36,6 +36,7 @@ import self::does;
 import self::ins;
 import self::words;
 import self::facts;
+import self::multiply;
 import self::divide;
 import self::dividing;
 import self::select;
@@ -44,12 +45,21 @@ import self::names;
 import self::chosen;
 import self::part_of_buffer;
 import self::counted;
+import self::lanes::chosen::{ Native::Spread::lanes_right };
 
 namespace Native {
     theorem buffer_known(next: Nat, now: Versions(), d: Desc, is_: is_buffer(d) = true, old: NotOld(next, now, d)): (buf_of(d)).area < next {
         match d generalizing (is_, old) {
             buffer(_) => old.snd,
             _ => impossible_ft(is_)
+        }
+    }
+
+    // ## Products
+    theorem product_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, w: Width, x, y: Arg, s: Mach, by_: Option<Scale>, is_: multiple_of(y) = by_): ChosenRight(own, f, may, A, who, next, n, now, multiply_by(ok, w, x, y, n, by_), Ty::word(w), BitVec::mul(low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y))), s) {
+        match by_ generalizing (is_) {
+            None => new_word(A, who, next, n, now, _, _, w, _, s, (), times_right(w, _, _)),
+            Some(by_) => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(map_eq(low_part(w), _, _, chain(multiple_right(arg_value(s, x), by_), map_eq(λ(k: Bits(64)) => BitVec::mul(arg_value(s, x), k), _, _, scale_right(y, s, by_, is_)))), product_part(w, _, _)))
         }
     }
 
@@ -67,7 +77,7 @@ namespace Native {
                     let b := both_true(_, _, ok);
                     let p := word_right(A, who, next, n, w, _, _, s, h.fst, b.fst);
                     let q := word_right(A, who, next, n, w, _, _, s, h.snd.fst, b.snd);
-                    new_word(A, who, next, n, now, _, _, w, _, s, (), chain(times_right(w, _, _), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => BitVec::mul(x, y), p, q)))
+                    eq_subst_r(λ(v: BitVec(bits(w))) => ChosenRight(own, f, may, A, who, next, n, now, multiply_by(and_then(is_word(at_(0)), is_word(at_(1))), w, word_arg(at_(0)), word_arg(at_(1)), n, multiple_of(word_arg(at_(1)))), Ty::word(w), v, s), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => BitVec::mul(x, y), p, q), product_right(A, who, next, n, now, _, w, _, _, s, _, Refl()))
                 },
                 plus => plain_right(A, who, next, n, now, Arith::plus, Refl(), w, v, at_, s, h, ok),
                 minus => plain_right(A, who, next, n, now, Arith::minus, Refl(), w, v, at_, s, h, ok),
@@ -146,7 +156,8 @@ namespace Native {
             suffix(w) => {
                 let b := both_true(_, _, ok);
                 suffix_right(A, who, next, n, now, _, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd)
-            }
+            },
+            lanes(m, o) => Spread::lanes_right(A, who, next, n, now, m, o, v, at_, s, h, fine, ok)
         }
     }
 }

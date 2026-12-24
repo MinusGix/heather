@@ -9,7 +9,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
-Nothing waits at the moment. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
@@ -85,6 +85,20 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
+
+### How much work a program does
+
+A theorem can say how long a compiled program takes at most, such as `(13 * n + 8) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
+[The reasons for each](library/cost-design.md#a-guard-and-the-complexity-of-a-method), with an example and what a textbook does.
+
+| | Question | Recommended | Waits |
+| --- | --- | --- | --- |
+| **194** | You wondered whether two things should be separate: a guard against a program that got slow, and how much work a method needs in principle. Are they? | Yes. The guard is about compiled code, and mostly inferred. The method is counted by lending it what is counted, such as the comparison, and no compiler is in that. Both are built. New is [a third kind](../lib/std/cost/methods.hthr), about every method: nobody finds a place in a sorted list with fewer questions than binary search | |
+| **195** | On numbers of 64 bits every program that ends is O(1), and [Heather proves it](../lib/std/cost/native/examples.hthr) for insertion sort. What does one claim then? | The number itself, never only how it grows | |
+| **196** | What does an addition in ℕ cost, where numbers can have a million digits? | No price. When ℕ is compiled, `+` is a loop over words and has its own theorem | |
+| **197** | What do `n` words of new memory cost: 1, or `n`? | `1 + n`, since somebody clears them | Nothing, until programs that ask for memory are compiled |
+| **198** | Is a division as dear as an addition? | Yes, in the abstract model. Who cares about divisions counts them with prices of their own, which is one line. The model of the processor has the real price | |
+| **199** | What does a call cost? | 1, and the time of what is called | |
 
 ### Libraries for C, and running programs
 
@@ -171,6 +185,13 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **419** | `f(a = b)` gives the parameter `a` a value. A proposition as an argument is `f((a = b))`. Is that fine? | Yes. The message says so when one forgets it | |
 | **420** | Does `let { a, b } := x` come back? It takes the fields `a` and `b` out of `x`. The parser knows more forms that are [refused today](../issues/unread-syntax-to-restore.md) | This one yes. The others go from the parser, unless somebody misses them | |
+| **421** | [Proofs that follow the program](tactics/proofs-that-follow-the-program-design.md): is `follow f;` a step that opens `f` up to its first loop, and does nothing else? | Yes. The loops are for theorems | the proofs about programs |
+| **422** | May one name, `Loop::keeps`, do for all kinds of loops? | Yes, as soon as `apply` finds the loop in the goal | |
+| **423** | Does the state of a loop get the names of the source, `now.out` for `now.snd.fst`? | Yes, with the pair of today underneath | |
+| **424** | May a proof say "the next test in the goal", `if less: _ { … } else { … }`? | Yes | |
+| **425** | Does `ground` leave a function closed if it is given a theorem about it? | Yes, after a run over the library | |
+| **426** | Is `while … keeps` in a program only for what the program needs to run? | Yes, as a rule of style. What a theorem says belongs beside the program | |
+| **427** | Do we want `ghost` values, which a program carries only for its proof? | Not now | |
 
 ### Tools and tests
 

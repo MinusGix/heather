@@ -59,8 +59,21 @@ Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
   ): x ^ k = x
   {
   ```
+- If a signature is broken, its body has lines of its own too, also a short one.
 - An `if` is on one line, or all its branches are open. Never
   `if c { x } else {` with more lines after it.
+- A statement made of several with `∧` is on one line, or has a line for each of
+  them, with the `∧` in front. Only the outermost ones break: what is inside of
+  brackets stays together. The same for `∨` and for a chain of `→`.
+
+  ```heather
+  out.text = shows ++ files.flat_map(shown)
+  ∧ errors.text = says ++ files.flat_map(complaint)
+  ∧ fine = files.all(well)
+  ```
+
+  Where a theorem has a chain of `→` that is too long for a line, the conditions
+  are often better off as parameters, each with a name.
 - Every step of a `calc` has a left side. `_` is the end of the step above, and
   something that computes to it can stand there too, to show it in another form:
   `_ = b := h`, not `= b := h`.

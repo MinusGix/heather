@@ -32,6 +32,7 @@ import self::convention;
 import self::facts;
 import self::select;
 import self::shows;
+import self::items;
 import self::landed;
 import self::ins;
 import self::does::{ Native::Arg };
@@ -49,41 +50,12 @@ import self::separate;
 
 namespace Native {
     // ## The bytes of a buffer
-    theorem byte_place(k, b, n: Nat, h: k < n * b): div(k, b) < n { div_lt_of_lt_mul(k, b, n, eq_subst_r(λ(m: Nat) => k < m, mul_comm(n, b), h)) }
-
-    theorem byte_parts(k, b: Nat): b * div(k, b) + mod(k, b) = k { chain(map_eq(λ(m: Nat) => m + mod(k, b), _, _, mul_comm(b, div(k, b))), div_mul_add_mod(k, b)) }
-
-    theorem item_end(b, n, i: Nat, h: i < n): b * i + b <= n * b { eq_subst_r(λ(m: Nat) => m <= n * b, chain(mul_comm(Succ(i), b), chain(mul_succ(b, i), add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h)) }
-
-    theorem some_bytes(w: Width): 0 < bytes_of(w) {
-        match w {
-            w8 => by omega,
-            w16 => by omega,
-            w32 => by omega,
-            w64 => by omega
-        }
-    }
-
-    // An address among the bytes of a buffer is in one of its items.
-    theorem in_item(w: Width, p: Bits(64), n: Nat, a: Linear, h: Range::Has(Range::mk(p, n * bytes_of(w)), a)): Range::Has(element(w, p, div(BitVec::toNat(BitVec::sub(a, p)), bytes_of(w))), a) {
-        let b := bytes_of(w);
-        let k := BitVec::toNat(BitVec::sub(a, p));
-        let start_ := BitVec::add(p, BitVec::ofNat(b * div(k, b)));
-        have there: BitVec::add(start_, BitVec::ofNat(mod(k, b))) = a := chain(Linear::plus_plus(p, b * div(k, b), mod(k, b)), chain(map_eq(λ(m: Nat) => BitVec::add(p, BitVec::ofNat(m)), _, _, byte_parts(k, b)), Linear::reach(p, a)));
-        eq_subst_r(λ(a: Linear) => Range::Has(element(w, p, div(k, b)), a), there, Range::at(start_, b, mod(k, b), mod_lt(k, b, some_bytes(w))))
-    }
-
-    // And every item is among them.
-    theorem item_in(w: Width, p: Bits(64), n, i: Nat, below: i < n): Range::Inside(element(w, p, i), Range::mk(p, n * bytes_of(w))) { Range::part(p, n * bytes_of(w), bytes_of(w) * i, bytes_of(w), item_end(bytes_of(w), n, i, below)) }
-
     // The size that the caller says is the number of bytes.
     theorem size_right(words: Nat → Bits(64), s: Span, n: Nat, count: words(s.at_ + 1) = BitVec::ofNat(n), small: bytes_of(s.width) * n < pow(2, 64)): BitVec::toNat(span_size(words, s)) = n * bytes_of(s.width) {
         let b := bytes_of(s.width);
         have product: span_size(words, s) = BitVec::ofNat(n * b) := chain(map_eq(λ(x: Bits(64)) => BitVec::mul(x, BitVec::ofNat(b)), _, _, count), flip(BitVec::ofNat_mul(64, n, b)));
         chain(map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, product), BitVec::toNat_ofNat(64, n * b, eq_subst_r(λ(m: Nat) => m < pow(2, 64), mul_comm(b, n), small)))
     }
-
-    theorem bytes_inside(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Range::Inside(Range::mk(p, len(xs) * bytes_of(w)), r) { λ a in_ => h.inside(_, byte_place(_, _, _, in_), a, in_item(w, p, len(xs), a, in_)) }
 
     theorem lies_exactly(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Lies(w, m, Range::mk(p, len(xs) * bytes_of(w)), p, xs) { Lies::mk(h.small, λ i below => item_in(w, p, len(xs), i, below), h.words) }
 
@@ -106,6 +78,10 @@ namespace Native {
                 bit => λ vs a n k e g => ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), g.snd),
                 thing(_) => λ vs a n k e g => ih(vs.snd, a + 0, n + 0, k, one_further(a, c, n, 0, e), g.snd),
                 owning(_) => λ vs a n k e g => ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), g.snd),
+                lanes(m, l) => {
+                    let w := words_in(Ty::lanes(m, l));
+                    λ vs a n k e g => ih(vs.snd, a + w, n + w, k, one_further(a, c, n, w, e), g.snd)
+                },
                 buffer(w) => λ vs a n k e g i m is_ => match i generalizing (is_) {
                     Zero => eq_subst_l(λ(m: Nat) => Range::Inside(span_range(words, Span::mk(n, w)), A.at_(m)), chain(is_, no_step(k)), eq_subst_l(λ(r: Range) => Range::Inside(r, A.at_(k)), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst), bytes_inside(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))),
                     Succ(i) => ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), g.snd, i, m, by omega)
@@ -123,6 +99,10 @@ namespace Native {
                 bit => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
                 thing(_) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 0, n + 0, k, one_further(a, c, n, 0, e), r, g.snd)),
                 owning(_) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
+                lanes(m, l) => {
+                    let w := words_in(Ty::lanes(m, l));
+                    λ vs a n k e r g => (g.fst, ih(vs.snd, a + w, n + w, k, one_further(a, c, n, w, e), r, g.snd))
+                },
                 buffer(w) => λ vs a n k e r g => (BufShows::mk(g.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, s.at(a), vs.fst), chain(r(0, k, flip(no_step(k))), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst)), lies_exactly(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))), ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), λ i m is_ => r(Succ(i), m, by omega), g.snd))
             }
         }

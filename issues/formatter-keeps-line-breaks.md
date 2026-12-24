@@ -29,7 +29,25 @@ Decided by Minus on 2026-12-24. The text is enough for all four:
 - [ ] A long signature is broken by what its parameters are, and never reordered. A trial on the 12,222 theorems in `lib/std` whose header is on one line: 6,309 have a signature
   of more than 120 characters. The rule breaks 3,636 of them, and 3,280 then fit into 120. In the others every parameter is a value, or the trial couldn't read them.
 
-The rule, from top to bottom. A parameter that something later mentions, or the claim, is a value. Any other is a fact. Values that follow each other share a line. So do facts that mention at
+From Minus's reading of [cat.hthr](../examples/world/cat.hthr) on the same day. The text is enough for these two as well:
+
+- [ ] If a statement with `∧` has a break at one of its outermost `∧`, it breaks at all of them, and each `∧` starts its line. The same for `∨` and for a chain of `→`. `one_does` there has four
+  claims on one line of 113 characters. Whether to break is still up to the author. Later the formatter can do it where such a statement is longer than 120 characters, as for signatures.
+- [ ] If a signature is broken, the body is on lines of its own. Today `main` there is one line of 184 characters, with `{ if cat(…) { 0 } else { 1 } }` at its end.
+
+  ```heather
+  fn main<R: Fetch, D: Files<R>, O: Write, E: Write>(
+      args: List<Text>,
+      out: &mut O, errors: &mut E, disk: &mut D,
+  ) → u8
+  {
+      if cat(&mut disk, args, &mut out, &mut errors) { 0 } else { 1 }
+  }
+  ```
+
+  In a function the result says too little about which parameters belong together, so there the author chooses the lines, and the formatter only gives the body its own.
+
+The rule for signatures, from top to bottom. A parameter that something later mentions, or the claim, is a value. Any other is a fact. Values that follow each other share a line. So do facts that mention at
 most one value and have no `∀` or `→`, such as `hp: Prime(p), hq: Prime(q)`. Every other fact has a line of its own:
 
 ```heather

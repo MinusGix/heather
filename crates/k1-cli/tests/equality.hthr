@@ -1,0 +1,102 @@
+import std::core;
+import std::num;
+import std::data;
+import std::text;
+
+// A type without data, in a function, an `if` and a proof.
+
+inductive Color {
+    Red,
+    Green
+}
+
+generate decidable_eq(Color);
+
+fn same(a, b: Color) → Bool { a == b }
+
+theorem same_sees_the_difference: same(Red, Green) = false { Refl() }
+
+fn points(guess, answer: Color) → ℕ { if guess = answer { 1 } else { 0 } }
+
+theorem one_point: points(Green, Green) = 1 { Refl() }
+
+/// Each branch knows what was found out.
+theorem as_it_is(a: Color): a = Red ∨ a ≠ Red { if h: a = Red { Inl(h) } else { Inr(h) } }
+
+theorem two_colors: Red ≠ Green { by decide }
+
+// Fields can have any type whose values can be compared.
+
+struct Point {
+    x: u64,
+    y: u64
+}
+
+generate decidable_eq(Point);
+
+inductive Shape {
+    Line(ends: List<Point>),
+    Dot(at: Point, color: Color),
+    Text(at: Point, words: String, size: Option<ℕ>),
+    Both(under: Shape, over: Shape),
+}
+
+generate decidable_eq(Shape);
+
+fn same_shape(a, b: Shape) → Bool { a == b }
+
+fn dot(color: Color) → Shape { Dot(⟨1, 2⟩, color) }
+
+theorem shapes_are_compared_deeply:
+    same_shape(Both(Line([⟨0, 0⟩]), dot(Red)), Both(Line([⟨0, 0⟩]), dot(Red))) = true
+    ∧ same_shape(Both(Line([⟨0, 0⟩]), dot(Red)), Both(Line([⟨0, 0⟩]), dot(Green))) = false
+    ∧ same_shape(Text(⟨1, 2⟩, "a", Some(12)), Text(⟨1, 2⟩, "b", Some(12))) = false
+{ ⟨Refl(), Refl(), Refl()⟩ }
+
+struct Everything {
+    a: Rat,
+    b: Result<Int, Char>,
+    c: Fin(3),
+    d: Pair<Unit, Bool>
+}
+
+generate decidable_eq(Rat);
+
+generate decidable_eq(Everything);
+
+// The values of a type with parameters can be compared if those of each parameter can.
+
+inductive Tree<A> {
+    Leaf,
+    Node(left: Tree<A>, value: A, more: List<A>, right: Tree<A>)
+}
+
+generate decidable_eq(Tree);
+
+fn same_tree<A: DecEq>(a, b: Tree<A>) → Bool { a == b }
+
+theorem trees: Node(Leaf, Red, [Green], Leaf) ≠ Node(Leaf, Red, [Red], Leaf) { by decide }
+
+theorem lists_of_trees: [Leaf, Node(Leaf, Red, [], Leaf)] ≠ [Leaf] { by decide }
+
+struct Tagged<A, B> {
+    tag: A,
+    value: B,
+    rows: List<List<B>>
+}
+
+generate decidable_eq(Tagged);
+
+theorem tagged: Tagged::mk(Red, 'a', [['b']]) ≠ Tagged::mk(Red, 'a', [['c']]) { by decide }
+
+// `decide` runs the test of anything that has one.
+
+theorem options: Some((1, "a")) ≠ Some((2, "a")) { by decide }
+
+theorem no_unary_numbers: (Some((100000000000000, "a")): Option<Pair<ℕ, String>>) = Some((100000000000000, "a")) { by decide }
+
+theorem integers: (-3: Int) ≠ 4 { by decide }
+
+theorem numbers: 7 < 100 ∧ ((3: u8) < 2 ∨ ¬(100000 ≤ 99999)) { by decide }
+
+theorem all_bits: ∀ b: Bool, (b && true) = b { by decide }

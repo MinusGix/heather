@@ -8,6 +8,12 @@ fn words_are_written_like_numbers() {
     assert!(ok, "{text}");
 }
 
+#[test]
+fn arrays_have_methods() {
+    let (ok, text) = check("arrays", &[include_str!("arrays.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
 /// Each source, and what its message has to say.
 const REFUSED: &[(&str, &str)] = &[
     // Numbers that don't fit are never cut off.
@@ -29,6 +35,11 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(xs: List<u8>, i, n: u64, fits: n.toNat() <= len(xs), h: i <= n) → u8 { xs[i] }", "counterexample to i.toNat() < len(xs) ["),
     ("fn f(xs: List<u8>, i: Nat) → u8 { if i < 4 { xs[i] } else { 0 } }", "counterexample to i < len(xs) ["),
     ("fn f(xs: List<u8>) → List<u8> { let mut ys = xs; ys[2] := 1; ys }", "counterexample to 2 < len(xs) ["),
+    // The length of an array is a part of its type.
+    ("fn f(v: [u8; 4]) → u8 { v[4] }", "nothing here shows that this position is in range: unproved: 4 < 4\n"),
+    ("fn f<n: ℕ>(v: [u8; n], i: ℕ) → u8 { v.at(i) }", "`v.at` needs `i < n`. Nothing in scope proves it, nor does `by omega`:\n"),
+    ("def v: [ℕ; 4] := Array::of([1, 2, 3]);", "`Array::of` needs `len([1, 2, 3]) == 4`. Nothing in scope proves it, nor does `by omega`:\n"),
+    ("fn f<n: ℕ>(v: [u8; n]) → [u8; n] { v.push(0) }", "expected: [u8; n]\n   found: [u8; n + 1]\n"),
     // In a loop the variables have their names. Here `i` could start above `n`.
     ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs)) → u8 { let mut i = 0; let mut t = 0; while i != n { t := xs[i]; i := i + 1; } t }",
         "counterexample to i.toNat() < len(xs) ["),
@@ -45,4 +56,4 @@ const REFUSED: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn a_refusal_says_what_is_missing() { wrong_refusals("refused", "import std::word;\n", REFUSED) }
+fn a_refusal_says_what_is_missing() { wrong_refusals("refused", "import std::word; import std::data::vec::array;\n", REFUSED) }

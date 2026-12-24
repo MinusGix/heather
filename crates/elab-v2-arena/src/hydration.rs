@@ -68,6 +68,8 @@ pub struct Form {
     pub instance: bool,
     /// Whether it is `priv`.
     pub private: bool,
+    /// How far after a function the equation comes that a measure gives it.
+    pub equation: Option<u32>,
     /// The symbol it was declared with, as in `fn pow as ^(…)`.
     pub notation: Option<String>,
 }
@@ -315,6 +317,7 @@ impl Module {
             if form.private { m.private.insert(id); }
             if let Some(symbol) = &form.notation { m.import_notation(symbol, id); }
             if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }
+            if let Some(after) = form.equation { m.equations.insert(id, id + after); }
             Ok(())
         }).map_err(|e| *e)
     }
@@ -408,9 +411,10 @@ impl Module {
 
     // The checked type already has the dictionaries that follow the generics
     // for their bounds. Only the domains of a class at one of those are such.
-    fn calling(&self, &Form { ref params, generic, .. }: &Form, ty: K) -> Vec<Parameter> {
+    fn calling(&self, &Form { ref params, generic, instance, .. }: &Form, ty: K) -> Vec<Parameter> {
         let mut modes: Vec<_> = params.iter().map(|(mode, name)| if name.is_empty() { Parameter::unnamed(*mode) } else { Parameter::named(mode.calling(), name) }).collect();
-        if !params.iter().any(|p| p.0 == Mode::Annotated) { return modes }
+        let derived = instance && params.is_empty();
+        if !derived && !params.iter().any(|p| p.0 == Mode::Annotated) { return modes }
         let db = self.db.borrow();
         let mut domains = vec![];
         let mut node = db.view(ty).unwrap();
@@ -419,6 +423,8 @@ impl Module {
             domains.push(domain);
             node = rest;
         }
+        // `generate` takes types, and an instance for each.
+        if derived { return domains.iter().map(|d| Parameter::unnamed(if d.tag == Tag::Sort { Mode::Implicit } else { Mode::Inst })).collect() }
         let excess = domains.len().saturating_sub(params.len());
         for (i, &domain) in domains.iter().enumerate().skip(generic).take(excess) {
             let (mut head, mut first) = (domain, None);

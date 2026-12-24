@@ -44,6 +44,21 @@ theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y {
     K.refl(y)
 }
 
+// The equality of a type, as the `≈` that classes ask for.
+fn Setoid::eq<A> → Setoid<A> {
+    Setoid {
+        same: λ x y => x = y,
+        refl: λ x => Refl(),
+        symm: λ x y h => by rw(h),
+        trans: λ x y z h g => by rw(h, g),
+    }
+}
+
+// A type where `≈` is `=`.
+class Discrete<A: Setoid> {
+    eq_of_same: ∀ { x, y: A }, x ≈ y → x = y,
+}
+
 // The laws of `+` alone, for a type that has an equality.
 class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
     add_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x + y ≈ x2 + y2,
@@ -57,21 +72,10 @@ register rw AddCommMonoid::add_congr;
 namespace AddCommMonoid<K: AddCommMonoid> {
     theorem add_zero(x: K): x + 0 ≈ x { K.trans(K.add_comm(x, 0), K.zero_add(x)) }
 
-    theorem add_left_comm(x, y, z: K): x + (y + z) ≈ y + (x + z) {
-        calc {
-            x + (y + z) ≈ (x + y) + z := K.symm(K.add_assoc(x, y, z)),
-            ≈ (y + x) + z := K.add_congr(K.add_comm(x, y), K.refl(z)),
-            ≈ y + (x + z) := K.add_assoc(y, x, z),
-        }
-    }
+    // `by abel` proves every equation of this kind.
+    theorem add_left_comm(x, y, z: K): x + (y + z) ≈ y + (x + z) { by abel }
 
-    theorem add_add_comm(x, y, z, w: K): (x + y) + (z + w) ≈ (x + z) + (y + w) {
-        calc {
-            (x + y) + (z + w) ≈ x + (y + (z + w)) := K.add_assoc(x, y, z + w),
-            ≈ x + (z + (y + w)) := K.add_congr(K.refl(x), K.add_left_comm(y, z, w)),
-            ≈ (x + z) + (y + w) := K.symm(K.add_assoc(x, z, y + w)),
-        }
-    }
+    theorem add_add_comm(x, y, z, w: K): (x + y) + (z + w) ≈ (x + z) + (y + w) { by abel }
 }
 
 // The laws of `*` alone. It may depend on the order of its arguments.

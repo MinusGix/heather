@@ -109,6 +109,7 @@ struct Reader<'e, 'a, 'b> {
     boolean: u32,
     list: u32,
     word: u32,
+    lanes: u32,
     to_nat: u32,
     /// The types of what a program is lent, where they are in scope.
     lent: [(Option<u32>, Lent); 4],
@@ -163,12 +164,12 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Terms::new(el, d)?;
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
-        let no_case = t.known("false_elim")?;
+        let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
         let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, lent, thing, no_case };
+            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -243,6 +244,12 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         else if id == self.word { self.width(args[0])?.map(Ty::Word) }
         else if id == self.list {
             match self.machine(args[0])? { Some(Ty::Word(w)) => Some(Ty::Buffer(w)), _ => None }
+        } else if id == self.lanes {
+            // They fill one vector register or more.
+            match (self.machine(args[0])?, self.literal(args[1])?) {
+                (Some(Ty::Word(w)), Some(n)) if n > 0 && n % (128 / w.bits()) == 0 => Some(Ty::Lanes(n, w)),
+                _ => None,
+            }
         } else { None })
     }
 
@@ -493,6 +500,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn constant(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Option<Held>> {
         if e.args.iter().chain([&e.head]).any(|s| self.t.is_open(s)) { return Ok(None) }
         let Some(t) = self.machine(ty)? else { return Ok(None) };
+        // Lanes come from a word or a buffer, which can be the constant.
+        if matches!(t, Ty::Lanes(..)) { return Ok(None) }
         let x = self.t.whole(e)?;
         if !self.t.el.a.is_closed(x) { return Ok(None) }
         let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
@@ -529,6 +538,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
             Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
+            Ty::Lanes(..) => return self.refuse(x, "this puts lanes together one by one, and there is no operation for that. Use `Lanes::all` for one word in every lane, or `Lanes::load` for words of a buffer"),
         };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
         let proof = self.t.call(rule, &args)?;
@@ -585,7 +595,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     // `true`, or a list or word whose parts are written out.
                     let args = fields.iter().map(|f| self.t.term(f)).collect::<Result<Vec<_>>>()?;
                     let x = self.t.apply(x, &args)?;
-                    if self.t.el.a.is_closed(x) { return self.constant_of(x, t, line) }
+                    if self.t.el.a.is_closed(x) || matches!(t, Ty::Lanes(..)) { return self.constant_of(x, t, line) }
                     return self.refuse(x, "this builds a buffer or word one piece at a time")
                 }
                 let N::Global(id, ls) = self.t.el.a.get(head) else {

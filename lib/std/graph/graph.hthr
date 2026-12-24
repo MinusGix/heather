@@ -14,21 +14,21 @@ import std::tactic::ground;
 struct Graph<V: Compare> {
     nodes: FinSet<V>,
     edges: FinSet<Pair<V, V>>,
-    inside: ∥edges <= nodes.product(nodes)∥,
+    inside: ∥edges ⊆ nodes.product(nodes)∥,
 }
 
 namespace Graph<V: Compare> {
-    fn edge(g: Graph<V>, a, b: V) → Bool { g.edges.has((a, b)) }
+    fn edge(g: Graph<V>, a, b: V) → Bool { (a, b) ∈ g.edges }
 
     // Both ends of an edge are nodes.
-    theorem ends(g: Graph<V>, { a, b: V }, h: g.edge(a, b) = true): g.nodes.has(a) = true ∧ g.nodes.has(b) = true {
-        have all: g.edges <= g.nodes.product(g.nodes) := Squash::recover_with(g.inside, FinSet::le_dec(_, _));
+    theorem ends(g: Graph<V>, { a, b: V }, h: g.edge(a, b)): a ∈ g.nodes ∧ b ∈ g.nodes {
+        have all: g.edges ⊆ g.nodes.product(g.nodes) := Squash::recover_with(g.inside, FinSet::le_dec(_, _));
         by ground(all((a, b), h), FinSet::has_product(g.nodes, g.nodes, a, b))
     }
 
     theorem ext({ g, h: Graph<V> }, nodes: g.nodes = h.nodes, edges: ∀ a, b: V, g.edge(a, b) = h.edge(a, b)): g = h {
-        let one := eq_subst_r(λ n => ∀ i: ∥g.edges <= n.product(n)∥, g = Graph::mk(n, g.edges, i), nodes, λ _ => Refl());
-        eq_subst_r(λ e => ∀ i: ∥e <= h.nodes.product(h.nodes)∥, g = Graph::mk(h.nodes, e, i), FinSet::ext(λ p => edges(p.fst, p.snd)), one)(h.inside)
+        let one := eq_subst_r(λ n => ∀ i: ∥g.edges ⊆ n.product(n)∥, g = Graph::mk(n, g.edges, i), nodes, λ _ => Refl());
+        eq_subst_r(λ e => ∀ i: ∥e ⊆ h.nodes.product(h.nodes)∥, g = Graph::mk(h.nodes, e, i), FinSet::ext(λ p => edges(p.fst, p.snd)), one)(h.inside)
     }
 
     // The graph on `nodes` with an edge from `a` to `b` if `edge(a, b)`.
@@ -64,10 +64,10 @@ namespace Graph<V: Compare> {
     theorem reverse_reverse(g: Graph<V>): g.reverse().reverse() = g { ext(Refl(), λ a b => chain(edge_reverse(g.reverse(), a, b), edge_reverse(g, b, a))) }
 
     // The part of the graph on the nodes in `s`.
-    fn keep(g: Graph<V>, s: FinSet<V>) → Graph<V> { of(g.nodes & s, g.edge) }
+    fn keep(g: Graph<V>, s: FinSet<V>) → Graph<V> { of(g.nodes ∩ s, g.edge) }
 
     theorem edge_keep(g: Graph<V>, s: FinSet<V>, a, b: V): g.keep(s).edge(a, b) = (s.has(a) && s.has(b) && g.edge(a, b)) {
-        rw(edge_of(g.nodes & s, g.edge, a, b));
+        rw(edge_of(g.nodes ∩ s, g.edge, a, b));
         by ground(FinSet::has_inter(g.nodes, s, a), FinSet::has_inter(g.nodes, s, b), ends(g, a := a, b := b))
     }
 }

@@ -69,6 +69,8 @@ fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }    // a
 
 Today: "unknown name `sum`", "unknown name `odd`". If the library has a function of that name, the call silently means that one.
 
+Done on 2026-12-24: a function calls itself wherever the recursion ends, neighbours call each other, and theorems do both. The name never means another function.
+
 **5. Compare values of your own type.** Medium. `crates/k1-derive`, `crates/elab-v2-arena/src/derive_wire.rs`. [decidable-equality-for-own-types](../../issues/decidable-equality-for-own-types.md)
 
 ```heather
@@ -76,7 +78,7 @@ inductive Color { Red, Green }    generate decidable_eq(Color);
 fn same(a, b: Color) → Bool { if a = b { true } else { false } }
 ```
 
-Today: "this proposition has no `Decide` instance". The function is generated, and nothing makes `=` use it.
+Done on 2026-12-24: `generate decidable_eq` makes an instance, for fields of any type that has one, and `by decide` uses it too.
 
 **6. Join lists and strings with `++`.** Medium. The operators of the elaborator, `lib/std/num/operators.hthr`, `lib/std/data/list`, `lib/std/text`. [append-and-other-operators-k1](../../issues/append-and-other-operators-k1.md)
 

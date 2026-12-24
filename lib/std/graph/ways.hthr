@@ -33,7 +33,7 @@ namespace Link {
 
     // The way leads from `x` to `y`, over edges in `f`.
     theorem way({ n: ℕ }, { f: List<Link<ℕ>> }, within: Within(f, FinSet::below(n)), { x, y: ℕ }, { path: List<UfStep<ℕ>> }, h: buf_explain(f.ways(n), x, y) = Some(path)):
-        Walk(path, x, y) ∧ (∀ s: UfStep<ℕ>, Mem(s, path) → Mem(s.edge.as_link(), f))
+        Walk(path, x, y) ∧ (∀ s ∈ path, s.edge.as_link() ∈ f)
     {
         let ⟨walk, given⟩ := UfImage::explain_right(ways_right(within), h);
         ⟨walk, λ s m => {

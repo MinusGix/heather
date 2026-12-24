@@ -170,13 +170,3 @@ theorem route_read<A>(m: DataNatMap<A>, p: List<Bool>): route_get(m, p) == at_ke
 theorem nat_map_at_key<A>(m: DataNatMap<A>, k: Nat): nat_map_get(m, k) == at_key(m, k) { trans(nat_map_get(m, k), at_key(m, route_key(nat_route(k))), at_key(m, k), route_read(m, nat_route(k)), cong(at_key(m), route_key(nat_route(k)), k, nat_route_key(k))) }
 
 theorem nat_map_get_empty<A>(k: Nat): nat_map_get(nat_map_empty<A>(), k) == None<A> { nat_map_at_key(MEmpty<A>, k) }
-
-fn array_empty<A> → Array<A> { Array::mk(0, MEmpty) }
-
-fn array_nth<A>(a: Array<A>, i: Nat) → Option<A> { nat_map_get(a.slots, i) }
-
-fn array_snoc<A>(a: Array<A>, x: A) → Array<A> { Array::mk(Succ(a.count), nat_map_set(a.slots, a.count, x)) }
-
-theorem array_nth_snoc_last<A>(a: Array<A>, x: A): array_nth(array_snoc(a, x), a.count) == Some(x) { nat_map_get_set_same(a.slots, a.count, x) }
-
-theorem array_nth_snoc_other<A>(a: Array<A>, x: A, i: Nat, ne: a.count == i → Empty): array_nth(array_snoc(a, x), i) == array_nth(a, i) { nat_map_get_set_other(a.slots, a.count, x, i, ne) }

@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 # for a commit that doesn't build, `library` for one that stops at the library check.
 # `lints passed` or `lints FAILED` is what clippy says. Without it, the commit's
 # scripts/test is from before it ran clippy.
-FAKE_TEST = r"""#!/bin/bash
+FAKE_TEST = r"""#!/usr/bin/env bash
 echo "$(git rev-parse HEAD) $*" >> "$RUNS"
 case $(cat results) in
   broken) echo 'error: could not compile'; exit 101 ;;
