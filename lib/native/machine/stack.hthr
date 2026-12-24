@@ -1,0 +1,151 @@
+// The arguments of a program on its stack: `arguments` reads the texts that Linux put there.
+//
+//   On_stack        a text of the list, seen from the stack pointer
+//   Texts_on_stack  all of them, within so many bytes from the stack pointer on
+//   arguments_are   these bytes as a buffer have the arguments of the program
+//
+// lib/native/arguments.hthr has the way back, from the buffer to the texts.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::tabulate;
+import std::data::list::words;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::word;
+import std::tactic::bv_decide;
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Calls;
+import x86::Thread::Linux;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Start;
+import x86::Thread::Tree;
+import native::arguments;
+import native::value;
+import self::room;
+
+namespace Native {
+    // The bytes from `p` on are the text `t`, then a zero, and `t` has no zero.
+    fn Reads_text(m: Bytewise, p: Linear, t: List<Byte>) → Sort {
+        match t generalizing (p) {
+            Nil => m(p) = bv(0, 8),
+            Cons(b, _) with (Rest) => Pair<Pair<m(p) = b, b = bv(0, 8) → Empty>, Rest(p + bv(1, 64))>
+        }
+    }
+
+    // Text number `i` starts `off` bytes behind the stack pointer, and has its address in the list.
+    struct OnStack(m: Bytewise, sp: Linear, size, i: Nat, t: List<Byte>) {
+        off: Nat,
+        address: Bytewise::word(m, 64, 8, sp + bv(8 * i + 8, 64)) = sp + bv(off, 64),
+        ends: off + Succ(List::length(t)) <= size,
+        text: Reads_text(m, sp + bv(off, 64), t)
+    }
+
+    struct AllOnStack(m: Bytewise, sp: Linear, size: Nat, texts: List<List<Byte>>) {
+        small: size < pow(2, 47),
+        count: Bytewise::word(m, 64, 8, sp) = bv(List::length(texts), 64),
+        few: 8 * List::length(texts) + 8 <= size,
+        each: (i: Nat) → (t: List<Byte>) → nth(texts, i) = Some(t) → OnStack(m, sp, size, i, t)
+    }
+
+    // ## Back from the buffer
+    // The bytes from `p` on, as a buffer.
+    fn bytes_at(m: Bytewise, p: Linear, n: Nat) → List<BitVec(8)> { items_at(Width::w8, m, p, n) }
+
+    theorem marked_there(m: Bytewise, t: List<Byte>): (p: Linear) → (n: Nat) → List::length(t) < n → Reads_text(m, p, t) → Arguments::marked(bytes_at(m, p, n)) = t {
+        match t {
+            Nil => λ p n long zero => match n generalizing (long) {
+                Zero => false_elim(by omega),
+                Succ(n) => Arguments::marked_zero(_, _, chain(Bytewise::one_byte(m, p), zero))
+            },
+            Cons(b, t) with (ih) => λ p n long h => match n generalizing (long) {
+                Zero => false_elim(by omega),
+                Succ(n) => {
+                    have first: Bytewise::word(m, 8, 1, p) = b := chain(Bytewise::one_byte(m, p), h.fst.fst);
+                    chain(Arguments::marked_next(Bytewise::word(m, 8, 1, p), bytes_at(m, p + bv(1, 64), n), λ zero => h.fst.snd(chain(flip(first), zero))), cong_args(λ(b: Byte)(t: List<Byte>) => Cons(b, t), first, ih(p + bv(1, 64), n, by omega, h.snd)))
+                }
+            }
+        }
+    }
+
+    theorem bytes_later(m: Bytewise, k: Nat): (p: Linear) → (n: Nat) → drop(bytes_at(m, p, k + n), k) = bytes_at(m, p + bv(k, 64), n) {
+        match k {
+            Zero => λ p n => chain(drop_zero(_), map_eq(λ(p: Linear) => bytes_at(m, p, n), _, _, flip(Linear::plus_zero(p)))),
+            Succ(k) with (ih) => λ p n => chain(ih(p + bv(1, 64), n), map_eq(λ(p: Linear) => bytes_at(m, p, n), _, _, Linear::step(p, k)))
+        }
+    }
+
+    theorem nth_byte(m: Bytewise, n: Nat): (p: Linear) → (i: Nat) → i < n → nth(bytes_at(m, p, n), i) = Some(m(p + bv(i, 64))) {
+        match n {
+            Zero => λ _ i low => false_elim(none_there(i, low)),
+            Succ(n) with (ih) => λ p i low => match i generalizing (low) {
+                Zero => map_eq(λ(b: Byte) => Some(b), _, _, chain(Bytewise::one_byte(m, p), map_eq(m, _, _, flip(Linear::plus_zero(p))))),
+                Succ(i) => chain(ih(p + bv(1, 64), i, one_down(low)), map_eq(λ(a: Linear) => Some(m(a)), _, _, Linear::step(p, i)))
+            }
+        }
+    }
+
+    theorem bytes_count(m: Bytewise, p: Linear, n: Nat): len(bytes_at(m, p, n)) = n { items_count(Width::w8, m, p, n) }
+
+    // Byte `j` of the word at `i`.
+    theorem byte_of_word(m: Bytewise, p: Linear, n: Nat, i, j: Nat, k: u64, here: k.toNat() = i + j, inside: i + j < n, low: j < 8): Arguments::byte(bytes_at(m, p, n), k) = BitVec::resize(Bits::lane(Bytewise::word(m, 64, 8, p + bv(i, 64)), 8, j), 64) {
+        let xs := bytes_at(m, p, n);
+        have in_: k.toNat() < len(xs) := {
+            rw(bytes_count(m, p, n), here);
+            inside
+        };
+        have there: at(xs, k.toNat(), in_) = m(p + bv(i + j, 64)) := at_of_nth(_, _, _, _, chain(map_eq(nth(xs), _, _, here), nth_byte(m, n)(p, i + j, inside)));
+        have same: Bits::lane(Bytewise::word(m, 64, 8, p + bv(i, 64)), 8, j) = m(p + bv(i + j, 64)) := chain(Bytewise::word_lane(m, 64, 8, p + bv(i, 64), Refl(), j, low), map_eq(m, _, _, Linear::plus_plus(p, i, j)));
+        chain(Arguments::byte_is(xs, k, in_), map_eq(λ(b: Byte) => (BitVec::resize(b, 64): u64), _, _, chain(there, flip(same))))
+    }
+
+    fn lane_of(x: Bits(64), j: Nat) → u64 { BitVec::resize(Bits::lane(x, 8, j), 64) }
+
+    theorem lanes_of(x: Bits(64)): x = Arguments::joined(lane_of(x, 0), lane_of(x, 1), lane_of(x, 2), lane_of(x, 3), lane_of(x, 4), lane_of(x, 5), lane_of(x, 6), lane_of(x, 7)) { by bv_decide }
+
+    theorem few_bytes(i, n: Nat, inside: i + 8 <= n, small: n < pow(2, 47)): i + 8 < 2 ^ 64 { by omega }
+
+    theorem inside_too(i, j, n: Nat, inside: i + 8 <= n, low: j < 8): i + j < n { by omega }
+
+    theorem word_there(m: Bytewise, p: Linear, n: Nat, i: u64, inside: i.toNat() + 8 <= n, small: n < pow(2, 47)): Arguments::word(bytes_at(m, p, n), i) = Bytewise::word(m, 64, 8, p + bv(i.toNat(), 64)) {
+        let x := Bytewise::word(m, 64, 8, p + bv(i.toNat(), 64));
+        have lanes := Arguments::word_is(bytes_at(m, p, n), i, lane_of(x), few_bytes(_, _, inside, small), λ j low k here => byte_of_word(m, p, n, i.toNat(), j, k, here, inside_too(_, _, _, inside, low), low));
+        chain(lanes, flip(lanes_of(x)))
+    }
+
+    theorem tabulated<A>(f: Nat → A, xs: List<A>, h: (i: Nat) → (x: A) → nth(xs, i) = Some(x) → f(i) = x): List::tabulate(len(xs), f) = xs {
+        match xs generalizing (f, h) {
+            Nil => Refl(),
+            Cons(x, xs) with (ih) => cong_args(λ(x: A)(xs: List<A>) => Cons(x, xs), h(0, x, Refl()), ih(λ i => f(Succ(i)), λ i y there => h(Succ(i), y, there)))
+        }
+    }
+
+    // **The buffer from the stack pointer on has the arguments,** if it is long enough.
+    theorem arguments_are({ m: Bytewise }, { sp: Linear }, { size: Nat }, { name: List<Byte> }, { args: List<List<Byte>> }, h: AllOnStack(m, sp, size, Cons(name, args))): arguments(sp, bytes_at(m, sp, size)) = args {
+        let n := List::length(args);
+        have all: 8 * Succ(n) + 8 <= size := h.few;
+        have small: size < pow(2, 47) := h.small;
+        let xs := bytes_at(m, sp, size);
+        have first: Arguments::word(xs, 0) = BitVec::ofNat(Succ(n)) := chain(word_there(m, sp, size, 0, by omega, small), chain(map_eq(λ(a: Linear) => Bytewise::word(m, 64, 8, a), _, _, Linear::plus_zero(sp)), h.count));
+        have many: (Arguments::count(xs)).toNat() = len(args) := Arguments::count_is(xs, n, first, by omega);
+        have texts: (i: Nat) → (t: List<Byte>) → nth(args, i) = Some(t) → Arguments::text(sp, xs, BitVec::ofNat(i)) = t := λ i t there => {
+            have low: i < n := nth_some_below(args, i, t)(there);
+            let one := h.each(Succ(i), t, there);
+            have where_: (8 * (BitVec::ofNat(i): u64) + 16).toNat() = 8 * i + 16 := Arguments::address_at(i, by omega);
+            have fits: (8 * (BitVec::ofNat(i): u64) + 16).toNat() + 8 <= size := {
+                rw(where_);
+                by omega
+            };
+            have address: Arguments::word(xs, 8 * BitVec::ofNat(i) + 16) = sp + bv(one.off, 64) := chain(word_there(m, sp, size, _, fits, small), chain(map_eq(λ(k: Nat) => Bytewise::word(m, 64, 8, sp + bv(k, 64)), _, _, chain(where_, (by omega: 8 * i + 16 = 8 * Succ(i) + 8))), one.address));
+            let off := one.off;
+            have ends: off + Succ(List::length(t)) <= size := one.ends;
+            have rest: off + (sub(size, off)) = size := by omega;
+            chain(Arguments::text_is(sp, xs, BitVec::ofNat(i), off, by omega, address), chain(map_eq(λ(k: Nat) => Arguments::marked(drop(bytes_at(m, sp, k), off)), _, _, flip(rest)), chain(map_eq(Arguments::marked, _, _, bytes_later(m, off)(sp, sub(size, off))), marked_there(m, t)(sp + bv(off, 64), sub(size, off), by omega, one.text))))
+        };
+        chain(map_eq(λ(k: Nat) => List::tabulate(k, λ i => Arguments::text(sp, xs, BitVec::ofNat(i))), _, _, many), tabulated(_, args, texts))
+    }
+}
