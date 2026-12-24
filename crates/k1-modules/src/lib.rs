@@ -484,25 +484,31 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     // telescope. Each remaining inferred sort can generalize at most one
     // parameter. Keep the proof for more complex constraints (e.g. two
     // binders unified by its body). Replay still compares the entire type.
+    let mut small = Vec::new();
     if let Some((univ_params, mut ty)) = known && let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
         let mut arity = h.universes.len();
-        let mut small = Vec::new();
-        for p in &h.params {
+        for (i, p) in h.params.iter().enumerate() {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
             if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
-                    small.push(p.kind.ty);
+                    small.push(i);
                 } else {
                     arity += 1;
                 }
             }
         }
         if usize::from(univ_params) != arity { return }
-        for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
     if let Item::Theorem(h, t, _) | Item::Fn(h, t, _) = item {
+        // The declarations of a namespace share the types of its parameters,
+        // so a type that changes here becomes one of its own.
+        for i in small {
+            let p = &mut h.params[i];
+            ast.exprs.push(s::Node { span: p.span, kind: s::Expr::Sort(None) });
+            p.kind.ty = s::ExprId(ast.exprs.len() as u32 - 1);
+        }
         let header = s::Header { name: h.name, universes: std::mem::take(&mut h.universes),
             params: std::mem::take(&mut h.params) };
         *item = Item::Axiom(header, *t);
