@@ -462,7 +462,7 @@ namespace Native {
                 have g2: InSlots(up, n, w, s2) := wide_apart(f, up, n, le, Xmm::x1, _, w, s1, g1);
                 have left_: wide_at(s2, Xmm::x0) = both_at(w.at, x) := chain(Wide::wide_other(s1, Xmm::x1, Xmm::x0, _, λ e => by omega), brought(f, up, n, le, Xmm::x0, x, w, s, g, b.fst));
                 have right_: wide_at(s2, Xmm::x1) = both_at(w.at, y) := brought(f, up, n, le, Xmm::x1, y, w, s1, g1, b.snd);
-                VecEmitted::mk(Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, b.fst), both_hold(_, _, pair_room(up, n, f.slots, y, le, b.snd), Refl())), ((), ((), ((), ())))), chain(Wide::both_there(s2, wide_place(Xmm::x0), _), cong_args(two_value(o), left_, right_)), wide_apart(f, up, n, le, Xmm::x0, _, w, s2, g2), Refl())
+                VecEmitted::mk(Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, b.fst), both_hold(_, _, pair_room(up, n, f.slots, y, le, b.snd), both_hold(_, _, fine, Refl()))), ((), ((), ((), ())))), chain(Wide::both_there(s2, wide_place(Xmm::x0), _), cong_args(two_value(o), left_, right_)), wide_apart(f, up, n, le, Xmm::x0, _, w, s2, g2), Refl())
             },
             vec_shuffle(x, which) => {
                 let s1 := wide_after(Wide::wide_back(Xmm::x0, up + x), s);

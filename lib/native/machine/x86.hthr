@@ -132,7 +132,7 @@ namespace Native {
             },
             alu(o, size, d, a) => {
                 let ok := both_true(_, _, fine.fst);
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => alu_does(h, o, size, d, a, reg_ok(d, ok.fst), arg_is_ok(f, a, ok.snd)))
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => alu_does(h, o, size, d, a, reg_ok(d, ok.fst), second_is_ok(f, size, a, ok.snd)))
             },
             times(size, d, l) => {
                 let ok := both_true(_, _, fine.fst);

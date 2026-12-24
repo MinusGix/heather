@@ -180,6 +180,7 @@ namespace Native {
     fn VecFine({ own: Rights }, f: Frame(own), v: VecIns, s: Mach) → Sort {
         match v {
             vec_def(_, o) => match o {
+                vec_two(o, _, _) => two_real(o) = true,
                 vec_load(r) => CanRead(f, Range::mk(at_address(s, r), 16)),
                 _ => Unit
             },
@@ -438,14 +439,6 @@ namespace Native {
     fn at_ok(r: At) → Bool { and_then(is_at(r.base), index_is_at(r.index)) }
 
     fn test_for(q: Ask) → Test { Test::mk(q.cond, q.size, place_of(q.left), q.right) }
-
-    // The processor extends 32-bit constants with their sign.
-    fn short(size: Size, c: Bits(64)) → Bool {
-        match size {
-            b64 => BitVec::eq_bit(signed_far(Bits::zext(32, c)), c),
-            _ => true
-        }
-    }
 
     // The constant as part of an address, if it fits there.
     fn near(c: Bits(64)) → Option<Bits(32)> { way(short(Size::b64, c), Some(Bits::zext(32, c)), None) }

@@ -72,6 +72,14 @@ namespace Native {
 
     theorem signed_far_is(c: Bits(32)): signed_far(c) = Bits::sext(64, c) { by bv_decide }
 
+    theorem no_sign(x: Bits(32), h: BitVec::unsigned_lt_bit(x, BitVec::ofNat(2147483648)) = true): signed_far(x) = Bits::zext(64, x) { by bv_decide }
+
+    // A small distance is itself in an address.
+    theorem small_far(k: Nat, small: k < 2147483648): signed_far(BitVec::ofNat(k)) = BitVec::ofNat(k) {
+        have is_: BitVec::toNat(BitVec::ofNat(k, n := 32)) = k := BitVec::toNat_ofNat(32, k, lt_of_lt_of_le(_, _, _, small, le_of_leb(2147483648, 4294967296, Refl())));
+        chain(no_sign(_, eq_subst_l(λ(n: Nat) => leb(Succ(n), 2147483648) = true, is_, leb_true(_, _, small))), map_eq(λ(n: Nat) => BitVec::ofNat(n, n := 64), _, _, is_))
+    }
+
     // Operations on two values of 128 bits.
     inductive VecTwo {
         // Lane by lane. The ones on single bits, such as PAND, only exist with lanes of 64 bits.
@@ -87,6 +95,102 @@ namespace Native {
         two_distance,
         // The first value shifted by a constant. The second one doesn't matter.
         two_shifted(op: ShiftOp, lane: Size16Up, count: Bits(8))
+    }
+
+    // The operations of SSE2, which each processor of the target has. A lane of another size
+    // needs a newer processor, or doesn't exist.
+    fn lanes_real(op: PackedOp, lane: Size) → Bool {
+        match op {
+            padd => true,
+            psub => true,
+            pand => match lane {
+                b64 => true,
+                _ => false
+            },
+            pandn => match lane {
+                b64 => true,
+                _ => false
+            },
+            por => match lane {
+                b64 => true,
+                _ => false
+            },
+            pxor => match lane {
+                b64 => true,
+                _ => false
+            },
+            pmull => match lane {
+                b16 => true,
+                _ => false
+            },
+            pavg => match lane {
+                b8 => true,
+                b16 => true,
+                _ => false
+            },
+            padds(unsigned) => match lane {
+                b8 => true,
+                b16 => true,
+                _ => false
+            },
+            padds(signed) => match lane {
+                b8 => true,
+                b16 => true,
+                _ => false
+            },
+            psubs(unsigned) => match lane {
+                b8 => true,
+                b16 => true,
+                _ => false
+            },
+            psubs(signed) => match lane {
+                b8 => true,
+                b16 => true,
+                _ => false
+            },
+            pmin(unsigned) => match lane {
+                b8 => true,
+                _ => false
+            },
+            pmin(signed) => match lane {
+                b16 => true,
+                _ => false
+            },
+            pmax(unsigned) => match lane {
+                b8 => true,
+                _ => false
+            },
+            pmax(signed) => match lane {
+                b16 => true,
+                _ => false
+            },
+            _ => false
+        }
+    }
+
+    fn two_real(o: VecTwo) → Bool {
+        match o {
+            two_lanes(op, lane) => lanes_real(op, lane),
+            two_equal(lane) => leb(Size::bits(lane), 32),
+            two_greater(lane) => leb(Size::bits(lane), 32),
+            two_mixed(_, lane) => match lane {
+                single => false,
+                double => false,
+                _ => true
+            },
+            two_packed(sign, size) => match (sign, size) {
+                (unsigned, dw) => false,
+                (_, _) => true
+            },
+            two_distance => true,
+            two_shifted(op, lane, _) => match (op, lane) {
+                (shl, _) => true,
+                (shr, _) => true,
+                (sar, b16) => true,
+                (sar, b32) => true,
+                (_, _) => false
+            }
+        }
     }
 
     // On the vector registers. Each is 128 bits, which are two words of the state (`row.hthr`).
@@ -283,20 +387,37 @@ namespace Native {
 
     fn and_then(a, b: Bool) → Bool { way(a, b, false) }
 
+    // The processor extends 32-bit constants with their sign, and only a move has room for more.
+    fn short(size: Size, c: Bits(64)) → Bool {
+        match size {
+            b64 => BitVec::eq_bit(signed_far(Bits::zext(32, c)), c),
+            _ => true
+        }
+    }
+
+    // The second operand of an operation of this size.
+    fn second_ok(n: Nat, size: Size, a: Arg) → Bool {
+        match a {
+            at_(l) => in_frame(n, l),
+            imm(c) => short(size, c)
+        }
+    }
+
     // No slot, since only one operand of an instruction can be in memory.
-    fn in_ins(a: Arg) → Bool {
+    fn in_ins(size: Size, a: Arg) → Bool {
         match a {
             at_(l) => is_reg(l),
-            imm(_) => true
+            imm(c) => short(size, c)
         }
     }
 
     fn ref_ok(r: Ref) → Bool { and_then(is_reg(r.base), index_ok(r.index)) }
 
-    fn test_ok(n: Nat, t: Test) → Bool { and_then(is_reg(t.left), arg_ok(n, t.right)) }
+    fn test_ok(n: Nat, t: Test) → Bool { and_then(is_reg(t.left), second_ok(n, t.size, t.right)) }
 
     fn wide_ok(n: Nat, w: Wide) → Bool {
         match w {
+            wide_two(o, _, _) => two_real(o),
             wide_from(_, l) => is_reg(l),
             wide_to(d, _) => is_reg(d),
             wide_signs(d, _) => is_reg(d),
@@ -320,7 +441,7 @@ namespace Native {
         match i {
             copy(d, a) => and_then(is_reg(d), arg_ok(n, a)),
             save(d, l) => and_then(and_then(leb(15, d), in_frame(n, d)), is_reg(l)),
-            alu(_, _, d, a) => and_then(is_reg(d), arg_ok(n, a)),
+            alu(_, size, d, a) => and_then(is_reg(d), second_ok(n, size, a)),
             times(_, d, l) => and_then(is_reg(d), in_frame(n, l)),
             scan(_, d, l) => and_then(is_reg(d), in_frame(n, l)),
             flip_bits(_, d) => is_reg(d),
@@ -331,7 +452,7 @@ namespace Native {
             extend(_, _, d, l) => and_then(is_reg(d), in_frame(n, l)),
             address(d, r) => and_then(is_reg(d), ref_ok(r)),
             load(_, d, r) => and_then(is_reg(d), ref_ok(r)),
-            store(_, r, a) => and_then(in_ins(a), ref_ok(r)),
+            store(size, r, a) => and_then(in_ins(size, a), ref_ok(r)),
             pair(_, l) => and_then(in_frame(n, l), Bool::not(same(l, 2))),
             wide(w) => wide_ok(n, w)
         }
@@ -370,6 +491,13 @@ namespace Native {
         }
     }
 
+    theorem second_is_ok({ own: Rights }, f: Frame(own), size: Size, a: Arg, h: second_ok(f.slots, size, a) = true): ArgIn(f, a) {
+        match a generalizing (h) {
+            at_(l) => frame_ok(f, l, h),
+            imm(_) => ()
+        }
+    }
+
     theorem index_is_ok(i: Option<Pair<Nat, Scale>>, h: index_ok(i) = true): IndexIn(i) {
         match i generalizing (h) {
             None => (),
@@ -384,7 +512,7 @@ namespace Native {
 
     theorem test_is_ok({ own: Rights }, f: Frame(own), t: Test, h: test_ok(f.slots, t) = true): TestIn(f, t) {
         let b := both_true(_, _, h);
-        (reg_ok(t.left, b.fst), arg_is_ok(f, t.right, b.snd))
+        (reg_ok(t.left, b.fst), second_is_ok(f, t.size, t.right, b.snd))
     }
 
     // ## Calls
@@ -720,14 +848,14 @@ namespace Native {
         }
     }
 
-    theorem read_stored({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, a: Arg, in_: in_ins(a) = true, Q: Bits(Size::bits(sz)) → View → Sort, then: Q(Act::low(sz, arg_value(s, a)), v)): Does(own, Act::readRegImm(stored_source(sz, a)), v, Q) {
+    theorem read_stored({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, a: Arg, in_: in_ins(sz, a) = true, Q: Bits(Size::bits(sz)) → View → Sort, then: Q(Act::low(sz, arg_value(s, a)), v)): Does(own, Act::readRegImm(stored_source(sz, a)), v, Q) {
         match a generalizing (in_, then) {
             at_(l) => read_reg(h, sz, l, reg_ok(l, in_), Q, then),
             imm(_) => ((), then)
         }
     }
 
-    theorem store_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, a: Arg, from: in_ins(a) = true, in_: RefIn(r), can: CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size)))): InsDoes(f, v, Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), stored_source(size, a)))), ins_after(Ins::store(size, r, a), s)) { λ u => Does::bind(_, _, v, _, read_stored(h, size, a, from, _, Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::store(size, ref_address(s, r), _, v, _, can.fst, holds_store(h, Size::bytes(size), _, _, can.snd)))))) }
+    theorem store_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, a: Arg, from: in_ins(size, a) = true, in_: RefIn(r), can: CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size)))): InsDoes(f, v, Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), stored_source(size, a)))), ins_after(Ins::store(size, r, a), s)) { λ u => Does::bind(_, _, v, _, read_stored(h, size, a, from, _, Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::store(size, ref_address(s, r), _, v, _, can.fst, holds_store(h, Size::bytes(size), _, _, can.snd)))))) }
 
     theorem extend_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sign: Sign, from: Size32Down, d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, extend_code(sign, from, d, l), ins_after(Ins::extend(sign, from, d, l), s)) {
         match sign {
