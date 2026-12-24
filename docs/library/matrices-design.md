@@ -179,7 +179,7 @@ The [fifth trial](matrices/5-determinant.hthr) has it over any commutative ring,
 | `Alternating::is_det` | `D(A) ≈ det(A) * D(1)`: up to a number, there is no other |
 | `det_mul` | `det(A * B) ≈ det(A) * det(B)`. `A ↦ det(A * B)` is `Alternating`, and at the identity it is `det(B)` |
 | `det_transpose` | `det(Aᵀ) ≈ det(A)` |
-| `det_dependent` | If a combination of the rows is 0 and one row counts once in it, the determinant is 0 |
+| `det_dependent` | If a combination of the rows is 0 and one row counts once in it, the determinant is 0. It follows from `det_mul` and `det_transpose` |
 | `Matrix::inverse_of_det`, `Inverse::det_apart` | Over a field, `A` has an inverse exactly if `det(A)` isn't 0 |
 
 I took the three laws and not the sum over all permutations, since the laws are what one uses. The definition is opened in four proofs only: `det_congr`, `det_alternating`, `det_column_linear` and `det_one`.
