@@ -1,0 +1,69 @@
+// The code of `out.send(text)`, for the output of a program and for its errors.
+//
+// `read` makes code for a function out of its definition. This one is written by hand, since its
+// definition says what Linux answers, and only Linux can work that out: the code is a call of
+// the routine `write` (`given`). Everything that prints calls it.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::num::nat;
+import std::word;
+import std::world::output;
+import std::world::text;
+import std::world::thing;
+import self::table;
+import self::value;
+import self::outside;
+import self::scope;
+import self::op;
+import self::code;
+import self::given;
+import self::program;
+import self::read;
+import self::native;
+
+namespace Native {
+    // What it asks for, and what is there afterwards.
+    fn sent(k: Sink, before: Thing, t: List<BitVec(8)>) → Left(Given::ways(Given::write(k))) { Given::does(Given::write(k))((before, (t, ()))) }
+
+    // Their routines have the numbers after those of the calls (`Given::name`).
+    fn sends(k: Sink) → Routine { Routine::mk(2 + Sink::file(k), Given::params(Given::write(k)), Given::ways(Given::write(k))) }
+
+    fn sends_code(k: Sink) → Code((sends(k)).ways, Table::of_list((sends(k)).params)) {
+        match k {
+            output => Code::call(_, _, Given::routine(Given::write(Sink::output)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ())),
+            errors => Code::call(_, _, Given::routine(Given::write(Sink::errors)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ()))
+        }
+    }
+
+    // No routine of the program takes the place of `write`.
+    fn Leaves(p: Program(), k: Sink) → Sort { p(Given::routine(Given::write(k))) == None }
+
+    // `write` does this in every program that leaves it alone.
+    theorem write_returns(k: Sink, p: Program(), left: Leaves(p, k), before: Thing, t: List<BitVec(8)>): Returns(p)(Given::routine(Given::write(k)), (before, (t, ())), sent(k, before, t)) {
+        let f = Given::routine(Given::write(k));
+        ⟨1, along(|c| RunsOnce(RunsTo(p, 0), f, c, (before, (t, ())), sent(k, before, t)), flip(left), along(|d| Gives(f, d, (before, (t, ())), sent(k, before, t)), flip(given_self(Given::write(k))), Refl()))⟩
+    }
+
+    // Its arguments are the routine's own.
+    theorem sends_right(k: Sink, p: Program(), found: p(sends(k)) == Some(sends_code(k)), left: Leaves(p, k), before: Thing, t: List<BitVec(8)>): Returns(p)(sends(k), (before, (t, ())), sent(k, before, t)) {
+        match k generalizing (found, left) {
+            output => returns_right(p, sends(Sink::output), sends_code(Sink::output), found, (before, (t, ())), sent(Sink::output, before, t), ⟨sent(Sink::output, before, t), (write_returns(Sink::output, p, left, before, t), Refl())⟩),
+            errors => returns_right(p, sends(Sink::errors), sends_code(Sink::errors), found, (before, (t, ())), sent(Sink::errors, before, t), ⟨sent(Sink::errors, before, t), (write_returns(Sink::errors, p, left, before, t), Refl())⟩)
+        }
+    }
+
+    // ## For `read`
+    // It passes the thing and the text. It gets back the answer and the thing.
+    fn passed_on({ F: Sort }, k: Sink, thing: F → Thing) → Passing(F → List<BitVec(8)> → Pair<u64, F>, (sends(k)).params, (sends(k)).ways) {
+        Passing::takes(F, [Ty::thing(Sink::lent(k))], |out| (thing(out), ()), _, _, _, |_| Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], |t| (t, ()), _, _, _, |_| Passing::gives(Pair<u64, F>, _, |r| Inl((r.fst, (thing(r.snd), ()))))))
+    }
+
+    fn write_native → Native(Output::write) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, |out| out.thing), sends_code(Sink::output), |p| Leaves(p, Sink::output), |p, found, left, out, _, t, _| sends_right(Sink::output, p, found, left, out.thing, t)) }
+
+    fn write_errors_native → Native(Errors::write) { NativeCode::mk(sends(Sink::errors), passed_on(Sink::errors, |out| out.thing), sends_code(Sink::errors), |p| Leaves(p, Sink::errors), |p, found, left, out, _, t, _| sends_right(Sink::errors, p, found, left, out.thing, t)) }
+
+    register native write_native;
+
+    register native write_errors_native;
+}

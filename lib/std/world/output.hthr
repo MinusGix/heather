@@ -1,0 +1,79 @@
+// The output of a program and its errors, as Linux gives them to it.
+//
+// Which of the two it is stands in the type. So the compiler knows it, and neither takes a
+// register: `out.send(text)` is a call of the routine that writes to the output.
+//
+//   fn main(out: &mut Output) { let _ := out.send(b"Hello!\n"); }
+import self::linux;
+import self::text;
+import self::thing;
+import std::core::loop;
+import std::data::list::list;
+import std::num;
+import std::word;
+
+struct Output {
+    thing: Thing
+}
+
+struct Errors {
+    thing: Thing
+}
+
+// How many answers are left. Each is given once, so signals can't go on for ever.
+fn Thing::left(self: Thing) → Nat { len(self.answers) }
+
+// The word that Linux answers when it is asked to write.
+fn Thing::write(self: &mut Thing, file: u64, t: Text) → u64 {
+    let answer := self.ask(Linux::Request::write(file, t));
+    answer.word
+}
+
+theorem Thing::fewer(thing: Thing, file: u64, t: Text): Answer::Less(Thing::left, thing, (Answer::of((Thing::write(thing, file, t)).fst), (Thing::write(thing, file, t)).snd)) {
+    match thing {
+        Thing::mk(answers, asked) => match answers {
+            Nil => (),
+            Cons(answer, rest) => {
+                let before := Thing { answers: Cons(answer, rest), asked: asked };
+                let after := (Thing::write(before, file, t)).snd;
+                have any: ∀ a: Answer<Nat>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
+                    Answer::interrupted => le_refl(Succ(len(rest))),
+                    _ => (),
+                };
+                any(Answer::of(answer.word))
+            },
+        },
+    }
+}
+
+namespace Output {
+    fn write(self: &mut Output, t: Text) → u64 { self.thing.write(1, t) }
+
+    fn send(self: &mut Output, t: Text) → Answer<Nat> { Answer::of(self.write(t)) }
+}
+
+namespace Errors {
+    fn write(self: &mut Errors, t: Text) → u64 { self.thing.write(2, t) }
+
+    fn send(self: &mut Errors, t: Text) → Answer<Nat> { Answer::of(self.write(t)) }
+}
+
+// The same for something that has a thing inside.
+theorem Answer::less_inside<F>({ thing: F → Thing }, { from: F }, answer: Answer<Nat>, after: F, less: Answer::Less(Thing::left, thing(from), (answer, thing(after)))): Answer::Less(λ f => (thing(f)).left, from, (answer, after)) {
+    match answer {
+        Answer::interrupted => less,
+        _ => (),
+    }
+}
+
+instance Send<Output> {
+    send := Output::send,
+    signals := λ out => out.thing.left,
+    less := λ out t => Answer::less_inside(_, _, Thing::fewer(out.thing, 1, t)),
+}
+
+instance Send<Errors> {
+    send := Errors::send,
+    signals := λ out => out.thing.left,
+    less := λ out t => Answer::less_inside(_, _, Thing::fewer(out.thing, 2, t)),
+}

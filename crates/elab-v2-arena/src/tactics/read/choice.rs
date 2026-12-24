@@ -61,6 +61,8 @@ impl Reader<'_, '_, '_> {
             }
             of.push(mine);
         }
+        // A constructor without the thing would have to have one all the same.
+        if slots.iter().any(|t| matches!(t, Ty::Thing(_))) { return Ok(None) }
         Ok(Some(Kept { ty, ctors, slots, tagged, of }))
     }
 
@@ -111,6 +113,7 @@ impl Reader<'_, '_, '_> {
                 let elem = self.t.val(Ty::Word(w))?;
                 self.t.list_of(elem, &[])
             }
+            Ty::Thing(_) => unreachable!("no choice is kept with one"),
         }
     }
 

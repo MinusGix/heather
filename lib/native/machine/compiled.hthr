@@ -250,9 +250,9 @@ namespace Native {
     // What a routine of the program returns, a call of it comes back with, if there is stack
     // for as many levels as the calls go. Without recursion that is a number that the program
     // decides alone.
-    theorem answers_there(own: Rights, base: Linear, o: Layout, parts: List<Part>, h: AnswersTo(own, base, o, parts), f: Routine, found: IsPart(parts, f), ends: calls_end(callees(parts), len(parts))(f) = true, vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(parts))(f, vs, r)): Serves(own, o, room_in(o, parts, len(parts))(f), base, after_bytes(base, o.start(f)), f, vs, r) {
+    theorem answers_there(own: Rights, base: Linear, o: Layout, parts: List<Part>, h: AnswersTo(own, base, o, parts), f: Routine, found: IsPart(parts, f), { levels: Nat }, ends: calls_end(callees(parts), levels)(f) = true, vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(parts))(f, vs, r)): Serves(own, o, room_in(o, parts, levels)(f), base, after_bytes(base, o.start(f)), f, vs, r) {
         let depth := goes.witness;
-        serves_more(own, o, _, _, _, _, f, vs, r, room_ends(callees(parts), o.slots, len(parts))(f, ends, depth), h(depth, f, found, vs, r, runs_next(program_of(parts), depth)(f, vs, r, goes.proof)))
+        serves_more(own, o, _, _, _, _, f, vs, r, room_ends(callees(parts), o.slots, levels)(f, ends, depth), h(depth, f, found, vs, r, runs_next(program_of(parts), depth)(f, vs, r, goes.proof)))
     }
 
     // ## The compiler is right

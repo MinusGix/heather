@@ -22,7 +22,7 @@ mod rule;
 mod terms;
 mod view;
 use forms::{Reason, Rule, Same};
-use terms::{Exp, Fun, Scope, Spot, Src, Terms, Ty, Width};
+use terms::{Exp, Fun, Lent, Scope, Spot, Src, Terms, Ty, Width};
 use view::{Callee, Cases, Run, View};
 
 /// What a value is known by, whatever the context.
@@ -110,6 +110,10 @@ struct Reader<'e, 'a, 'b> {
     list: u32,
     word: u32,
     to_nat: u32,
+    /// The types of what a program is lent, where they are in scope.
+    lent: [(Option<u32>, Lent); 2],
+    /// The type inside of them.
+    thing: Option<u32>,
     /// `false_elim`, which is a theorem and so has no definition to open.
     no_case: u32,
 }
@@ -160,8 +164,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mut t = Terms::new(el, d)?;
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let no_case = t.known("false_elim")?;
+        let lent = [("Output", Lent::Output), ("Errors", Lent::Errors)].map(|(name, k)| (t.el.module.library("std::world::output", name), k));
+        let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, no_case };
+            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, lent, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -281,9 +287,23 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(Some(out))
     }
 
+    /// Which thing a value of this type is, if it is what a program is lent.
+    fn lent(&mut self, ty: Local) -> Result<Option<Ty>> {
+        let ty = self.t.whnf(ty)?;
+        let N::Global(id, _) = self.t.el.a.get(ty) else { return Ok(None) };
+        Ok(self.lent.iter().find(|l| l.0 == Some(id)).map(|l| Ty::Thing(l.1)))
+    }
+
+    /// Whether this is the type of all of these things. It doesn't say which one it is.
+    fn is_thing(&mut self, ty: Local) -> Result<bool> {
+        let ty = self.t.whnf(ty)?;
+        Ok(matches!(self.t.el.a.get(ty), N::Global(id, _) if self.thing == Some(id)))
+    }
+
     /// The parts of a value that are there at run time.
     fn parts(&mut self, ty: Local, x: Local) -> Result<Vec<(Local, Ty)>> {
         if let Some(t) = self.machine(ty)? { return Ok(vec![(x, t)]) }
+        if let Some(t) = self.lent(ty)? { return Ok(vec![(self.fields(ty, x)?.unwrap()[0].0, t)]) }
         if let Some(kept) = self.kept(ty)? { return self.kept_parts(&kept, x) }
         let mut out = vec![];
         for (x, ty) in self.fields(ty, x)?.unwrap_or_default() { out.extend(self.parts(ty, x)?); }
@@ -303,7 +323,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// The first part of a type that may say something at run time. With `held`,
     /// parts that a register or buffer holds don't count.
     fn speaks(&mut self, ty: Local, held: bool) -> Result<Option<Local>> {
-        if self.machine(ty)?.is_some() { return Ok(if held { None } else { Some(ty) }) }
+        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(if held { None } else { Some(ty) }) }
         // An order between words or other numbers comes down to one of `Nat`.
         let orders: Vec<u32> = self.t.el.orders();
         let ty = self.t.el.a.expose(self.t.el.module, ty, &|id| orders.contains(&id), self.t.d)?;
@@ -492,15 +512,15 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     fn constant_of(&mut self, x: Local, t: Ty, line: &mut Line) -> Result<Held> {
-        let (rule, args) = match t {
-            Ty::Bit => ("Form::flag", vec![x]),
-            Ty::Word(w) => ("Form::word", vec![self.t.width(w)?, x]),
+        let (op, rule, args) = match t {
+            Ty::Bit => ("Op::flag", "Form::flag", vec![x]),
+            Ty::Word(w) => ("Op::word", "Form::word", vec![self.t.width(w)?, x]),
             Ty::Buffer(w) => {
                 let small = self.small_data()?;
-                ("Form::data", vec![self.t.width(w)?, x, small])
+                ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
+            Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
         };
-        let op = match t { Ty::Bit => "Op::flag", Ty::Word(_) => "Op::word", Ty::Buffer(_) => "Op::data" };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
         let proof = self.t.call(rule, &args)?;
         let proof = self.t.name(proof)?;

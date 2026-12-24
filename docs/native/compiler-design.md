@@ -1535,8 +1535,20 @@ This goes from `Thing::ask` to the bytes. The two answers and the output after t
 
 *Refused:* a function for C that makes a system call. C would get a number that doesn't depend on the arguments alone, and the statement about such functions has no place for that. An object file tests it for each routine (`asks_nothing`).
 
-**What is left.** `read` doesn't make these calls yet: `out.send(t)` has to become the routine `write`. The routine `read` changes a buffer of its caller, so its summary names that buffer beside the input, and Linux has to leave everything else as it was. The start of a program and its exit are there, by hand, in
-[`Programs/Hello`](../../lib/x86/Thread/Programs/Hello.hthr). Then comes the step from `Walk` to `Proceeds`.
+**How `read` makes these calls.** [`Output` and `Errors`](../../lib/std/world/output.hthr) are types of their own, each with a `Thing` inside. So the type says which one it is, and nothing has to be known about the number of a file when the program runs.
+`read` knows two things about them: such a value has the type `Ty::thing(…)`, and it can't be made or put into a choice, since no operation gives one. It knows nothing about system calls. [`lent`](../../lib/native/lent.hthr) has the code of `Output::write`, written by hand
+with its proof and registered like any other `Native`, and all else is made from it: `out.send(t)` is `Answer::of(out.write(t))`. One more system call is one more function in that file.
+
+```heather
+fn greet<F: Send>(out: &mut F) { let _ := out.send(b"Hello!\n"); }
+
+fn main(out: &mut Output) { greet(&mut out) }       // a call of `write`
+```
+
+*A whole program* is [`Native::Standalone`](../../lib/native/whole.hthr): the routines, which one is `main`, and what that is lent. `ok` tests it, and without recursion the stack it takes is one number for all runs. `hello` in [examples](../../lib/native/examples/hello.hthr) goes from the function to the machine.
+
+**What is left.** The routine `read` changes a buffer of its caller, so its summary names that buffer beside the input, and Linux has to leave everything else as it was. A program can test which answer it got, but not yet compute with the number
+in `did(n)`, since that is a `Nat`. And a program that calls itself is refused, because no number says how much stack is enough for it.
 
 ### What isn't compiled yet
 

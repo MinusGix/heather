@@ -133,7 +133,7 @@ namespace Native {
     // ## One routine
     theorem sum_alone: no_recursion(compile_native(Target::usual, usual_rules, sum_only), sum_only, sum_native.routine) = true { Refl() }
 
-    theorem sum_room: room(compile_native(Target::usual, usual_rules, sum_only), 1)(sum_native.routine) = 0 { Refl() }
+    theorem sum_room: room(compile_native(Target::usual, usual_rules, sum_only), 2)(sum_native.routine) = 0 { Refl() }
 
     theorem sum_returns: Runs(sum_native, program_of(sum_only)) { runs(sum_native, program_of(sum_only), link(sum_native, program_of(sum_only), Refl(), ())) }
 
@@ -144,7 +144,7 @@ namespace Native {
 
     theorem twice_ends: no_recursion(compile_native(Target::usual, usual_rules, twice_parts), twice_parts, twice_native().routine) = true { Refl() }
 
-    theorem twice_room: room(compile_native(Target::usual, usual_rules, twice_parts), 2)(twice_native().routine) = 1 { Refl() }
+    theorem twice_room: room(compile_native(Target::usual, usual_rules, twice_parts), 3)(twice_native().routine) = 1 { Refl() }
 
     theorem twice_returns: Runs(twice_native(), program_of(twice_parts)) { runs(twice_native(), program_of(twice_parts), link(twice_native(), program_of(twice_parts), Refl(), (link(mix_native(), program_of(twice_parts), Refl(), ()), ()))) }
 
@@ -180,10 +180,10 @@ namespace Native {
 
 // The bytes for `sum`, called with a pointer in `rdi` and a length in `rsi`, come back
 // with the sum in `rax`. No stack is needed.
-theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::sum_only), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::sum_only, sum_native, ⟨_, Refl()⟩, 0, Native::sum_compiles, Native::sum_alone, Native::sum_room, (xs, ()), Inl((sum(xs), ())), Native::sum_returns(xs, (small, ()))) }
+theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::sum_only), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::sum_only, sum_native.routine, ⟨_, Refl()⟩, 0, Native::sum_compiles, Native::sum_alone, Native::sum_room, (xs, ()), Inl((sum(xs), ())), Native::sum_returns(xs, (small, ()))) }
 
 // `twice` calls `mix`. There has to be one word of stack for that, the address to return to.
-theorem twice_right(a, b: u64): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::twice_parts), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::twice_parts, twice_native(), ⟨_, Refl()⟩, 1, Native::twice_compiles, Native::twice_ends, Native::twice_room, (a, (b, ())), Inl((twice(a, b), ())), Native::twice_returns(a, ((), ()), b, ((), ()))) }
+theorem twice_right(a, b: u64): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::twice_parts), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::twice_parts, twice_native().routine, ⟨_, Refl()⟩, 1, Native::twice_compiles, Native::twice_ends, Native::twice_room, (a, (b, ())), Inl((twice(a, b), ())), Native::twice_returns(a, ((), ()), b, ((), ()))) }
 
 // ## Arguments on the stack
 // Eleven words: a buffer takes two. The last five are on the stack.

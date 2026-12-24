@@ -463,11 +463,50 @@ namespace Native {
         })
     }
 
-    // ## A program that is lent its output
-    // It touches no other thing that a routine can be lent.
-    fn only_output(may: Nat → Bool) → Bool { (! may(Lent::area(Lent::input))) && (! may(Lent::area(Lent::errors))) && (! may(Lent::area(Lent::disk))) && (! may(Lent::area(Lent::clock))) }
+    // ## What a program does, as its `main` says it
+    // The things of the routine are these afterwards, and all others are as they were.
+    fn thing_after(ks: List<Lent>) → Vals(lent_types(ks)) → World → About → Thing {
+        match ks {
+            Nil => λ _ o i => o.thing(i),
+            Cons(k, _) with (rest) => λ vs o i => if About::same(i, Lent::about(k)) { vs.fst } else { rest(vs.snd, o, i) }
+        }
+    }
 
-    theorem all_four(a, b, c, d: Bool, h: ((! a) && (! b) && (! c) && (! d)) = true): Pair<a = false, Pair<b = false, Pair<c = false, d = false>>> { by ground(h) }
+    fn is_lent(ks: List<Lent>) → About → Bool {
+        match ks {
+            Nil => λ _ => false,
+            Cons(k, _) with (rest) => λ i => About::same(i, Lent::about(k)) || rest(i)
+        }
+    }
+
+    theorem neither(a, b: Bool, x: a = false, y: b = false): (a || b) = false { by ground(x, y) }
+
+    theorem same_after(ks: List<Lent>, o, p: World, i: About): (vs: Vals(lent_types(ks))) → Are(ks)(vs)(p) → (is_lent(ks)(i) = false → p.thing(i) = o.thing(i)) → p.thing(i) = thing_after(ks)(vs, o, i) {
+        match ks {
+            Nil => λ _ _ rest => rest(Refl()),
+            Cons(k, ks) with (ih) => λ vs are rest => match on: About::same(i, Lent::about(k)) {
+                true => chain(map_eq(p.thing, i, Lent::about(k), About::same_is(i, Lent::about(k), on)), are.fst),
+                false => ih(vs.snd, are.snd, λ no => rest(neither(_, _, on, no)))
+            }
+        }
+    }
+
+    // The routine may change nothing that it isn't lent.
+    fn keeps(ks: List<Lent>, may: Nat → Bool, k: Lent) → Bool { is_lent(ks)(Lent::about(k)) || (! may(Lent::area(k))) }
+
+    fn keeps_rest(ks: List<Lent>, may: Nat → Bool) → Bool { keeps(ks, may, Lent::output) && keeps(ks, may, Lent::input) && keeps(ks, may, Lent::errors) && keeps(ks, may, Lent::disk) && keeps(ks, may, Lent::clock) }
+
+    theorem kept_all(ks: List<Lent>, may: Nat → Bool, h: keeps_rest(ks, may) = true, k: Lent): keeps(ks, may, k) = true {
+        match k {
+            output => by ground(h),
+            input => by ground(h),
+            errors => by ground(h),
+            disk => by ground(h),
+            clock => by ground(h)
+        }
+    }
+
+    theorem not_changed(a, b: Bool, h: (a || (! b)) = true, no: a = false): b = false { by ground(h, no) }
 
     // A file that isn't one of the first three.
     theorem file_unlent(n: Nat): Unlent(About::file(Succ(Succ(Succ(n))))) {
@@ -483,19 +522,41 @@ namespace Native {
         }
     }
 
-    // `main` is written as a function from the output before it to the one after it.
-    theorem fits_output(main: Out → Out, may: Nat → Bool, only: only_output(may) = true, answers: About → List<Linux::Reply>): Fits([Lent::output], may, ((main(Out::output(answers(About::output)))).thing, ()), World::start(answers), λ o => World::Within(World::writes(main), answers, World::all_asked(o))) {
-        let still := all_four(_, _, _, _, only);
-        let asked := λ(t: Thing) => t.asked;
-        fits_plan([Lent::output], may, _, answers, (World::writes(main)).asks, Refl(), λ p e i no => match i generalizing (no) {
-            process => impossible_tf(no),
-            disk => map_eq(asked, _, _, e.kept(Lent::disk, still.snd.snd.fst)),
-            clock => map_eq(asked, _, _, e.kept(Lent::clock, still.snd.snd.snd)),
-            file(n) => match n {
-                0 => map_eq(asked, _, _, e.kept(Lent::input, still.fst)),
-                1 => map_eq(asked, _, _, e.are.fst),
-                2 => map_eq(asked, _, _, e.kept(Lent::errors, still.snd.fst)),
-                Succ(Succ(Succ(n))) => map_eq(asked, _, _, e.others(_, file_unlent(n)))
+    theorem rest_kept({ ks: List<Lent> }, { may: Nat → Bool }, { after: Vals(lent_types(ks)) }, { o, p: World }, e: Ended(ks, may, after, o, p), ok: keeps_rest(ks, may) = true, i: About, no: is_lent(ks)(i) = false): p.thing(i) = o.thing(i) {
+        have mine: ((k: Lent) → is_lent(ks)(Lent::about(k)) = false → p.thing(Lent::about(k)) = o.thing(Lent::about(k))) := λ k no => e.kept(k, not_changed(_, _, kept_all(ks, may, ok, k), no));
+        match i generalizing (no) {
+            process => e.others(About::process, process_unlent),
+            disk => mine(Lent::disk, no),
+            clock => mine(Lent::clock, no),
+            file(n) => match n generalizing (no) {
+                0 => mine(Lent::input, no),
+                1 => mine(Lent::output, no),
+                2 => mine(Lent::errors, no),
+                Succ(Succ(Succ(n))) => e.others(_, file_unlent(n))
+            }
+        }
+    }
+
+    // `main` says how the things are afterwards. So the program asks each thing for what `main`
+    // asks of it, and at last for its end.
+    fn main_plan(ks: List<Lent>, main: World → Vals(lent_types(ks))) → World::Plan {
+        World::Plan {
+            asks: λ answers i => match i {
+                process => [Linux::Request::exit(bv(0, 64))],
+                _ => (thing_after(ks)(main(World::start(answers)), World::start(answers), i)).asked
+            },
+            last: About::process
+        }
+    }
+
+    theorem fits_main(ks: List<Lent>, main: World → Vals(lent_types(ks)), may: Nat → Bool, ok: keeps_rest(ks, may) = true, answers: About → List<Linux::Reply>): Fits(ks, may, main(World::start(answers)), World::start(answers), λ o => World::Within(main_plan(ks, main), answers, World::all_asked(o))) {
+        fits_plan(ks, may, _, answers, (main_plan(ks, main)).asks, Refl(), λ p e i no => {
+            have as_said := map_eq(λ(t: Thing) => t.asked, _, _, same_after(ks, World::start(answers), p, i, main(World::start(answers)), e.are, rest_kept(e, ok, i)));
+            match i generalizing (no, as_said) {
+                process => impossible_tf(no),
+                disk => as_said,
+                clock => as_said,
+                file(_) => as_said
             }
         })
     }
