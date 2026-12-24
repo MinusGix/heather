@@ -1225,7 +1225,7 @@ std::world::lines::Lines::gather_leads
 std::world::lines::Lines::gathers
 std::world::lines::Lines::next_first
 std::world::lines::cut_append
-std::world::lines::joined_lines
+std::world::lines::flatten_lines
 std::world::lines::lines_cut
 std::world::lines::lines_not_empty
 std::world::lines::lines_of_a_poem

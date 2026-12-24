@@ -35,7 +35,9 @@ fn reply(got: Option<Nat>) → List<Said> {
 theorem next_year_says<T: Talks>(terminal: T): {
     let was := terminal.said;
     next_year(&mut terminal);
-    ∃ got: Option<Nat>, ∃ happened: List<Said>, Said::Until(question, number, again, got, happened) ∧ terminal.said = was ++ happened ++ reply(got)
+    ∃ got: Option<Nat>, ∃ happened: List<Said>,
+        Said::Until(question, number, again, got, happened)
+        ∧ terminal.said = was ++ happened ++ reply(got)
 } {
     let ⟨happened, then, asked⟩ := ask_until_says(terminal, question, number, again);
     ⟨(ask_until(terminal, question, number, again)).fst, happened, asked, {

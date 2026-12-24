@@ -845,6 +845,7 @@ impl Module {
                 ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
                 el.own = Some((h.name.kind, lends.clone()));
             }
+            if !function { el.settle_statement()?; }
             el.a.finish_statement(el.module)?;
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }

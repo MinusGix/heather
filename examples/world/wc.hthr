@@ -69,7 +69,10 @@ theorem len_onto(c: u8, ws: List<Text>, some: 0 < len(ws)): len(onto(c, ws)) = l
     }
 }
 
-theorem begun_words(t: Text): begun(t, false) = len(words(t)) ∧ begun(t, true) + (if starts_word(t) { 1 } else { 0 }) = len(words(t)) {
+theorem begun_words(t: Text):
+    begun(t, false) = len(words(t))
+    ∧ begun(t, true) + (if starts_word(t) { 1 } else { 0 }) = len(words(t))
+{
     match t {
         Nil => ⟨Refl(), Refl()⟩,
         Cons(c, rest) => by ground(begun_words(rest), len_onto(c, words(rest))),
@@ -92,7 +95,13 @@ theorem wc_counts<R: Read>(input: R): {
 // # The program
 fn Counts::text(self: Counts) → Text { f"{self.lines} {self.words} {self.bytes}\n" }
 
-fn main<R: Read, W: Write, E: Write>(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8 {
+fn main<R: Read, W: Write, E: Write>(
+    args: List<Text>,
+    input: &mut R,
+    out: &mut W,
+    errors: &mut E,
+) → u8
+{
     match args {
         Nil => {
             let counts := wc(&mut input);

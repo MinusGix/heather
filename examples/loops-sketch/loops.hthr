@@ -7,13 +7,6 @@ import std::data::list::pointwise;
 import std::world::number;
 import std::tactic::ground;
 
-theorem joined_append(xs, ys: List<Text>): joined(xs ++ ys) = joined(xs) ++ joined(ys) {
-    match xs {
-        Nil => Refl(),
-        Cons(x, rest) with (ih) => by ground(ih, joined, append_assoc),
-    }
-}
-
 // # One `if`
 // What holds in each branch holds for the `if`. `same` finds its parts: give `Refl()`.
 theorem Bool::either<A>({ bit: Bool }, { yes, no: A }, x: A, same: x = if bit { yes } else { no }, Q: A → Sort, taken: bit = true → Q(yes), skipped: bit = false → Q(no)): Q(x) {
@@ -54,11 +47,11 @@ namespace Kept {
     // What is seen at `seen` grows by `adds` of what each round reads.
     fn adds<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → Pair<B, D> }, { s: S }, seen: S → Text, adds: B → Text, each: ∀ x: A, ∀ now: S, seen(body(x, now)) = seen(now) ++ adds((step(world(now), x)).fst)) → Kept(body, world, step, s) {
         Kept {
-            says: λ read now => seen(now) = seen(s) ++ joined(map(read, adds)),
+            says: λ read now => seen(now) = seen(s) ++ (map(read, adds)).flatten,
             start: flip(append_nil(seen(s))),
             round: λ read x now so_far => {
-                rw(map_append, joined_append, -append_assoc(seen(s), _, _), -so_far);
-                by ground(each(x, now), joined, append_nil)
+                rw(map_append, List::flatten_append, -append_assoc(seen(s), _, _), -so_far);
+                by ground(each(x, now), List::flatten, append_nil)
             },
         }
     }
