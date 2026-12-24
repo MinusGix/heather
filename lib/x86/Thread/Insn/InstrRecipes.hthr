@@ -3,6 +3,7 @@ import std::num;
 import x86::Init::Basic;
 import x86::Insn::Instr;
 import x86::Syntax::Instr;
+import x86::Thread::Insn::FloatRecipes;
 import x86::Thread::Insn::Recipes;
 import x86::Thread::Insn::VecRecipes;
 import x86::Thread::InstrRecipe;
@@ -19,6 +20,9 @@ theorem Instr::recipe_runs(i: Instr): Recipe::Runs(Instr::exec(i), Instr::recipe
         simdInt(i) => SimdInt::recipe_runs(i),
         simdCompare(i) => SimdCompare::recipe_runs(i),
         simdShuffle(i) => SimdShuffle::recipe_runs(i),
+        simdFloat(i) => SimdFloat::recipe_runs(i),
+        simdMath(i) => SimdMath::recipe_runs(i),
+        simdConvert(i) => SimdConvert::recipe_runs(i),
         _ => ()
     }
 }
