@@ -126,15 +126,34 @@ theorem in_turn_next<R, A, S>(inst source: Operator::Source<R, A>, body: A → S
     pull_is(from, λ after => (after, s), λ a after => in_turn(body, after, body(a, s)))
 }
 
-theorem each_in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R): ∀ s: S, in_turn(body, from, s) = (ended(from), Loop::run(Loop::each(body), (coming(from), s))) {
-    Source::induct(λ from => ∀ s: S, in_turn(body, from, s) = (ended(from), Loop::run(Loop::each(body), (coming(from), s))), λ from later s => {
+// The rounds of a loop over a list, one after the other.
+fn rounds<A, S>(body: A → S → S, xs: List<A>, s: S) → S {
+    match xs {
+        Nil => s,
+        Cons(a, rest) => rounds(body, rest, body(a, s)),
+    }
+}
+
+theorem rounds_run<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::run(Loop::each(body), (xs, s)) = rounds(body, xs, s) {
+    match xs {
+        Nil => Loop::each_done(body, s),
+        Cons(a, rest) => chain(Loop::each_unfold(body, _, Refl(), a, rest, s), rounds_run(body, rest, body(a, s))),
+    }
+}
+
+fn InTurn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R) → Sort { ∀ s: S, in_turn(body, from, s) = (ended(from), rounds(body, coming(from), s)) }
+
+theorem in_turn_rounds<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R): InTurn(body, from) {
+    Source::induct(InTurn(body), λ from later s => {
         rw(in_turn_next(body, from, s), ended_next(from), coming_next(from));
         match source.next(from) generalizing (later) {
             (None, _) => Refl(),
-            (Some(a), after) => {
-                rw(Loop::each_unfold(body, _, Refl(), a, coming(after), s));
-                later(body(a, s))
-            },
+            (Some(a), after) => later(body(a, s)),
         }
     }, from)
+}
+
+theorem each_in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S): in_turn(body, from, s) = (ended(from), Loop::run(Loop::each(body), (coming(from), s))) {
+    rw(rounds_run(body, coming(from), s));
+    in_turn_rounds(body, from, s)
 }
