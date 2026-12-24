@@ -32,6 +32,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::convention;
 import self::does;
 import self::ins;
 import self::words;
@@ -71,10 +72,10 @@ namespace Native {
         }
     }
 
-    theorem run_words_ends({ own: Rights }, f: Frame(own), is_: List<WordIns>, rest: Native::Flow<WordIns, Ask>, l: Nat, t: Mach): (s: Mach) → AllFine(f, is_)(s) → Ends<WordIns, Ask, Mach>(word_machine(f), rest, run_all(is_)(s), l, t) → Ends<WordIns, Ask, Mach>(word_machine(f), run_words(is_, rest), s, l, t) {
+    theorem run_words_ends({ own: Rights }, f: Frame(own), K: Calls, is_: List<WordIns>, rest: WordFlow(), Q: Nat → Mach → Sort): (s: Mach) → AllFine(f, is_)(s) → Ends(word_machine(f, K), rest)(Q)(run_all(is_)(s)) → Ends(word_machine(f, K), run_words(is_, rest))(Q)(s) {
         match is_ {
             Nil => λ _ _ h => h,
-            Cons(i, more) with (ih) => λ s h g => Ends::run(i, run_words(more, rest), s, word_after(i, s), t, l, (h.fst, Refl()), ih(word_after(i, s), h.snd, g))
+            Cons(i, more) with (ih) => λ s h g => (h.fst, ih(word_after(i, s), h.snd, g))
         }
     }
 
@@ -466,79 +467,6 @@ namespace Native {
             w16 => short_right16(A, n, now, ok, k, x, y, v, u, s, p, qn, not_by_zero(_, v, u, can)),
             w32 => whole_division(A, n, now, ok, k, false, Width::w32, x, y, _, s, eq_subst_l(λ(a: Bits(32)) => CanDivide(sign_of(k), a, Act::low(Size::b32, arg_value(s, y))), p, eq_subst_l(λ(b: Bits(32)) => CanDivide(sign_of(k), v, b), q0, can)), chain(low_low32(_), chain(cong_args(λ(a: Bits(32))(b: Bits(32)) => part_of(takes_rest(k), sign_of(k), a, b), p, q0), same_division(k, v, u)))),
             w64 => whole_division(A, n, now, ok, k, true, Width::w64, x, y, _, s, eq_subst_l(λ(a: Bits(64)) => CanDivide(sign_of(k), a, arg_value(s, y)), p, eq_subst_l(λ(b: Bits(64)) => CanDivide(sign_of(k), v, b), q0, can)), chain(cong_args(λ(a: Bits(64))(b: Bits(64)) => part_of(takes_rest(k), sign_of(k), a, b), p, q0), same_division(k, v, u)))
-        }
-    }
-
-    // ## Every operation
-    theorem choose_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, now: Versions(), o: Op, v: Vals(takes(o)), at_: Nat → Desc, s: Mach, h: ArgsShown(A, n, takes(o))(v)(at_)(s), fine: Fine(o)(v), ok: (choose_op(may, o, at_, now, n)).ok = true): ChosenRight(own, f, may, A, n, now, choose_op(may, o, at_, now, n), gives(o), compute(o)(v), s) {
-        match o generalizing (v, h, fine, ok) {
-            word(w, c) => no_code(A, n, now, true, _, _, _, s, λ _ _ => widened_low(w, c), ()),
-            flag(b) => no_code(A, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
-            data(_, _) => impossible_ft(ok),
-            arith(k, w) => match k generalizing (ok) {
-                times => {
-                    let b := both_true(_, _, ok);
-                    let p := word_right(A, n, w, _, _, s, h.fst, b.fst);
-                    let q := word_right(A, n, w, _, _, s, h.snd.fst, b.snd);
-                    new_word(A, n, now, _, _, w, _, s, (), chain(times_right(w, _, _), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => BitVec::mul(x, y), p, q)))
-                },
-                plus => plain_right(A, n, now, Arith::plus, Refl(), w, v, at_, s, h, ok),
-                minus => plain_right(A, n, now, Arith::minus, Refl(), w, v, at_, s, h, ok),
-                both => plain_right(A, n, now, Arith::both, Refl(), w, v, at_, s, h, ok),
-                either => plain_right(A, n, now, Arith::either, Refl(), w, v, at_, s, h, ok),
-                differ => plain_right(A, n, now, Arith::differ, Refl(), w, v, at_, s, h, ok)
-            },
-            unary(k, w) => match k generalizing (ok) {
-                flip_bits => new_word(A, n, now, _, _, w, _, s, (), chain(flip_right(w, _), map_eq(λ(x: BitVec(bits(w))) => BitVec::complement(x), _, _, word_right(A, n, w, _, _, s, h.fst, ok)))),
-                negate => new_word(A, n, now, _, _, w, _, s, (), chain(negate_right(w, _), map_eq(λ(x: BitVec(bits(w))) => BitVec::neg(x), _, _, word_right(A, n, w, _, _, s, h.fst, ok)))),
-                _ => impossible_ft(ok)
-            },
-            compare(k, w) => {
-                let b := both_true(_, _, ok);
-                no_code(A, n, now, _, _, Ty::bit, _, s, λ at' g => chain(compare_right(k, w, _, _), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => compare_of(k, x, y), word_stays(A, n, w, _, _, s, h.fst, b.fst)(at', g), word_stays(A, n, w, _, _, s, h.snd.fst, b.snd)(at', g))), ())
-            },
-            shift(k, w) => {
-                let b := both_true(_, _, ok);
-                shifted_right(A, n, now, _, k, w, word_arg(at_(0)), word_arg(at_(1)), _, _, s, word_right(A, n, w, _, _, s, h.fst, b.fst), word_right(A, n, w, _, _, s, h.snd.fst, b.snd), fine)
-            },
-            divide(k, w) => {
-                let b := both_true(is_word(at_(0)), is_word(at_(1)), chain(flip(divide_words_ok(_, k, w, _, _, n)), ok));
-                division_right(A, n, now, _, k, w, _, _, _, _, s, word_right(A, n, w, _, _, s, h.fst, b.fst), λ at' below => word_stays(A, n, w, _, _, s, h.snd.fst, b.snd)(at', below), fine)
-            },
-            logic(k) => {
-                let b := both_true(_, _, ok);
-                two_bits_right(A, n, now, k, at_(0), at_(1), v.fst, v.snd.fst, s, h.fst, h.snd.fst, b.fst, b.snd)
-            },
-            invert => no_code(A, n, now, _, _, Ty::bit, _, s, invert_right(A, n, v.fst, at_(0), s, h.fst, ok), not_a_buffer(now, at_(0))),
-            select(w) => {
-                let b := both_true(_, _, ok);
-                let c := both_true(_, _, b.fst);
-                let r := select_right(A, n, now, w, at_(0), at_(1), at_(2), v.fst, v.snd.fst, v.snd.snd.fst, s, h.fst, h.snd.fst, h.snd.snd.fst, b.snd, c.fst, c.snd);
-                ChosenRight::mk(r.ran, r.shows, r.old)
-            },
-            resize(a, w) => resized(A, n, now, a, w, v.fst, at_(0), s, h.fst, narrower(a, w), Refl(), ok),
-            signed_resize(a, w) => signed_resized(A, n, now, a, w, v.fst, at_(0), s, h.fst, narrower(a, w), Refl(), ok),
-            word_of_bit(w) => {
-                let r := settle_right(A, n, at_(0), v.fst, s, h.fst, ok);
-                ChosenRight::mk(r.ran, λ at' below => chain(map_eq(low_part(w), _, _, r.is_(at', below)), bit_low(w, v.fst)), ())
-            },
-            bit_of_word(w) => {
-                let b := both_true(_, _, ok);
-                set_bit(A, n, now, w, _, _, _, _, s, _, word_right(A, n, w, _, _, s, h.fst, b.fst), word_right(A, n, w, _, _, s, h.snd.fst, b.snd), fine)
-            },
-            load(w) => {
-                let b := both_true(_, _, ok);
-                let r := load_right(A, w, buf_of(at_(0)), word_arg(at_(1)), v.fst, BitVec::toNat(v.snd.fst), s, buffer_right(A, n, w, v.fst, at_(0), s, h.fst, b.fst)(s.at, λ _ _ => Refl()), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, n, Width::w64, _, _, s, h.snd.fst, b.snd)), fine);
-                new_word(A, n, now, _, _, w, _, s, r.fst, r.snd)
-            },
-            store(w) => {
-                let a := both_true(_, _, ok);
-                let b := both_true(_, _, a.fst);
-                let c := both_true(_, _, a.snd);
-                let d := both_true(_, _, b.snd);
-                store_right(A, n, now, _, w, buf_of(at_(0)), word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, buffer_right(A, n, w, v.fst, at_(0), s, h.fst, b.fst), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, n, Width::w64, _, _, s, h.snd.fst, c.fst)), word_right(A, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, d.fst, d.snd)
-            },
-            size(w) => no_code(A, n, now, _, _, Ty::word(Width::w64), _, s, λ at' below => (buffer_right(A, n, w, v.fst, at_(0), s, h.fst, ok)(at', below)).size, ())
         }
     }
 }

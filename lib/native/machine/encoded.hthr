@@ -26,6 +26,7 @@ import x86::Thread::Tree;
 import native::table;
 import self::laid;
 import self::ins;
+import self::target;
 
 namespace Native {
     fn same_line(xs: List<Byte>) → List<Byte> → Bool {
@@ -74,8 +75,6 @@ namespace Native {
         }
     }
 
-    fn plain_processor → Dialect { Portable::baseline(Mode::long64, []) }
-
     fn has_bytes(bytes: List<Byte>) → Bool {
         match bytes {
             Nil => false,
@@ -83,15 +82,20 @@ namespace Native {
         }
     }
 
-    // The bytes of each line are ones that the encoder gives for its instruction.
-    fn well_encoded(ls: List<AsmLine>) → Bool {
+    // The bytes of each line are ones that the encoder gives for its instruction, when it
+    // may only use what every processor of the target has.
+    fn well_encoded(t: Target, ls: List<AsmLine>) → Bool {
         match ls {
             Nil => true,
-            Cons(l, _) with (rest) => and_then(and_then(has_bytes(l.bytes), one_of(l.bytes, Portable::portableEncodings(plain_processor, l.instr))), rest)
+            Cons(l, _) with (rest) => and_then(and_then(has_bytes(l.bytes), one_of(l.bytes, Portable::portableEncodings(Target::least(t), l.instr))), rest)
         }
     }
 
-    theorem any_processor(cpu: CpuModel, apx: Bool): Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), plain_processor) { Dialect::Extends::mk(Refl(), λ h => h, λ f h => impossible_ft(h), le_of_leb(0, _, Refl()), λ h => impossible_ft(h)) }
+    theorem any_processor(t: Target, cpu: CpuModel, apx: Bool): Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), Target::least(t)) {
+        match t {
+            x86_64 => Dialect::Extends::mk(Refl(), λ h => h, λ f h => impossible_ft(h), le_of_leb(0, _, Refl()), λ h => impossible_ft(h))
+        }
+    }
 
     theorem some_bytes(bytes: List<Byte>, h: has_bytes(bytes) = true): 0 < List::length(bytes) {
         match bytes generalizing (h) {
@@ -100,13 +104,13 @@ namespace Native {
         }
     }
 
-    theorem lines_decode(ls: List<AsmLine>, h: well_encoded(ls) = true): Code::AllRight(ls) {
+    theorem lines_decode(t: Target, ls: List<AsmLine>, h: well_encoded(t, ls) = true): Code::AllRight(ls) {
         match ls generalizing (h) {
             Nil => (),
             Cons(l, rest) with (ih) => {
                 let b := both_true(_, _, h);
                 let c := both_true(_, _, b.fst);
-                (AsmLine::Right::mk(some_bytes(l.bytes, c.fst), λ cpu apx => RoundTrip::portableEncodingsDecode(plain_processor, _, l.instr, l.bytes, any_processor(cpu, apx), one_of_right(l.bytes, _, c.snd))), ih(b.snd))
+                (AsmLine::Right::mk(some_bytes(l.bytes, c.fst), λ cpu apx => RoundTrip::portableEncodingsDecode(Target::least(t), _, l.instr, l.bytes, any_processor(t, cpu, apx), one_of_right(l.bytes, _, c.snd))), ih(b.snd))
             }
         }
     }
@@ -142,5 +146,5 @@ namespace Native {
         }
     }
 
-    theorem code_there(own: Rights, la: Linear, ls: List<AsmLine>, ok: well_encoded(ls) = true, h: Rights::Holds(own, la, bytes_of_lines(ls))): Lines(own, la, ls) { (lines_decode(ls, ok), lines_from_bytes(own, ls)(la, h)) }
+    theorem code_there(own: Rights, t: Target, la: Linear, ls: List<AsmLine>, ok: well_encoded(t, ls) = true, h: Rights::Holds(own, la, bytes_of_lines(ls))): Lines(own, la, ls) { (lines_decode(t, ls, ok), lines_from_bytes(own, ls)(la, h)) }
 }

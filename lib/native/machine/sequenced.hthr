@@ -1,0 +1,113 @@
+// Running a fixed sequence of operations gives what the sequence says.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ mul };
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bitvec::ring;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import std::data::list::words;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::flow;
+import self::laid;
+import self::frame;
+import self::convention;
+import self::does;
+import self::ins;
+import self::words;
+import self::facts;
+import self::divide;
+import self::dividing;
+import self::select;
+import self::shows;
+import self::chosen;
+import self::sequence;
+
+namespace Native {
+    // After word `k` of a sequence, which is the word before `m` in the routine, the words have
+    // the values `xs`, whatever happens to the words from `m` on.
+    fn SoFar(x: Arg, n, k, m: Nat, xs: Nat → Bits(64), s: Mach) → Sort { (at': Nat → Bits(64)) → Below(m, s.at, at') → (i: Nat) → i <= k → arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = xs(i) }
+
+    theorem le_of_succ(i, k: Nat, h: Succ(i) <= Succ(k)): i <= k { by omega }
+
+    theorem arg_agrees(x: Arg, n, k: Nat, xs: Nat → Bits(64), s: Mach, h: (i: Nat) → i <= k → arg_value(s, placed_arg(x, n, Arg::at_(i))) = xs(i), a: Arg, g: arg_below(a, Succ(k)) = true): arg_value(s, placed_arg(x, n, a)) = arg_value(Mach::mk(xs, s.mem), a) {
+        match a generalizing (g) {
+            at_(i) => h(i, le_of_succ(i, k, le_of_leb(_, _, g))),
+            imm(c) => Refl()
+        }
+    }
+
+    theorem args_agree(x: Arg, n, k: Nat, xs: Nat → Bits(64), s: Mach, h: (i: Nat) → i <= k → arg_value(s, placed_arg(x, n, Arg::at_(i))) = xs(i), args: List<Arg>, g: all_below(args, Succ(k)) = true): Agree(args, λ j => placed_arg(x, n, nth_arg(args)(j)), Mach::mk(xs, s.mem), s) {
+        match args generalizing (g) {
+            Nil => (),
+            Cons(a, args) with (ih) => {
+                let b := both_true(_, _, g);
+                (arg_agrees(x, n, k, xs, s, h, a, b.fst), ih(b.snd))
+            }
+        }
+    }
+
+    theorem up_to_next(i, k: Nat, h: i <= Succ(k)): Or<i <= k, i = Succ(k)> {
+        match below_or_ge(k, i) {
+            Inl(is_past) => Inr(by omega),
+            Inr(is_low) => Inl(is_low)
+        }
+    }
+
+    theorem next_place(n, k, m: Nat, h: m = n + k): Succ(m) = n + Succ(k) { by omega }
+
+    theorem memory_unused({ own: Rights }, f: Frame(own), o: WordOp, at_: Nat → Arg, s: Mach, h: no_memory(o) = true): OpMem(f, op_with(o, at_), s) {
+        match o generalizing (h) {
+            load(_, _) => impossible_ft(h),
+            _ => ()
+        }
+    }
+
+    theorem one_further(x: Arg, n, k, m: Nat, xs: Nat → Bits(64), s: Mach, place: m = n + k, h: SoFar(x, n, k, m, xs, s), v: Bits(64)): SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), v), Mach::set(s, m, v)) {
+        λ at' below i le => match up_to_next(i, k, le) {
+            Inl(is_low) => chain(h(at', λ j small => chain(below(j, by omega), put_other(s.at, m, j, v, above(j, m, small))), i, is_low), flip(put_other(xs, Succ(k), i, v, λ e => by omega))),
+            Inr(e) => eq_subst_l(λ(i: Nat) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = put(xs, Succ(k), v)(i), e, chain(map_eq(at', _, _, flip(place)), chain(below(m, by omega), chain(put_same(s.at, m, v), flip(put_same(xs, Succ(k), v))))))
+        }
+    }
+
+    theorem one_ran({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, o: WordOp, s: Mach, mem: OpMem(f, o, s)): Ran(own, f, may, A, n, [WordIns::def(n, o)], Succ(n), Nil, s) { Ran::mk((mem, ()), by omega, λ k low => put_other(s.at, n, k, op_value(o, s), above(k, n, low)), wrote_none(A, Nil, s.mem), none_may(may)) }
+
+    struct SequenceRight(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), x: Arg, n: Nat, os: List<WordOp>, k, m: Nat, xs: Nat → Bits(64), s: Mach) {
+        ran: Ran(own, f, may, A, m, sequence(x, n, os)(m), past(os)(m), Nil, s),
+        has: SoFar(x, n, past(os)(k), past(os)(m), outcomes(s.mem, os)(k)(xs), run_all(sequence(x, n, os)(m))(s))
+    }
+
+    theorem sequence_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), x: Arg, n: Nat, os: List<WordOp>): (k, m: Nat) → (xs: Nat → Bits(64)) → (s: Mach) → m = n + k → in_order(os)(k) = true → SoFar(x, n, k, m, xs, s) → SequenceRight(own, f, may, A, x, n, os, k, m, xs, s) {
+        match os {
+            Nil => λ k m xs s place ok h => SequenceRight::mk(ran_nothing(A, m, s), h),
+            Cons(o, os) with (ih) => λ k m xs s place ok h => {
+                let b := both_true(_, _, ok);
+                let c := both_true(_, _, b.fst);
+                have value: op_value(placed_op(x, n, o), s) = op_value(o, Mach::mk(xs, s.mem)) := op_same(o, _, Mach::mk(xs, s.mem), s, Refl(), args_agree(x, n, k, xs, s, h(s.at, λ _ _ => Refl()), op_args(o), c.snd));
+                have now: SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), op_value(o, Mach::mk(xs, s.mem))), Mach::set(s, m, op_value(placed_op(x, n, o), s))) := eq_subst_l(λ(v: Bits(64)) => SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), op_value(o, Mach::mk(xs, s.mem))), Mach::set(s, m, v)), value, one_further(x, n, k, m, xs, s, place, h, _));
+                let rest := ih(Succ(k), Succ(m), _, _, next_place(n, k, m, place), b.snd, now);
+                SequenceRight::mk(ran_then(one_ran(A, m, placed_op(x, n, o), s, memory_unused(f, o, _, s, c.fst)), rest.ran), rest.has)
+            }
+        }
+    }
+}
