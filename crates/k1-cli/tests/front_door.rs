@@ -30,7 +30,7 @@ struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
-        for path in ["lib/std", "lib/native", "examples/first-steps", "examples/compiler-sketch", "book/src/examples", "web/worlds"] {
+        for path in ["lib/std", "lib/native", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
@@ -135,6 +135,9 @@ fn working_examples_check() {
         assert_eq!(ok, !refused, "{file}: {output}");
         assert!(ok || output.starts_with(&format!("{file}:")), "{output}");
     }
+    // These import each other, so imports start in their own folder.
+    let (ok, output) = checkout.run("target/release/heather check --cache target/k1-cache --deny-axioms examples/tactics-sketch");
+    assert!(ok, "{output}");
 }
 
 #[test]

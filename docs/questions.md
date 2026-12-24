@@ -47,6 +47,11 @@ A yes takes the recommendation. The link has the reasons.
 | **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
 | **170** | How does a loop that copies bytes become `rep movsb`? It is 7 to 55 times as fast. The compiler can recognise the loop, or the library has a function `copy` that becomes this instruction | The function. A loop that looks a little different would lose the speed without a word. Recognising loops can come later, as a rule that reports what it missed | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
+| **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
+| **282** | What does a generator make? A description of the type as data, with ordinary functions and theorems on it, or new declarations such as `red_is_not_blue`? | Descriptions first. The other way only for what needs a name or a fast program | |
+| **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
+| **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
+| **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
@@ -110,6 +115,23 @@ Waits: the lost proofs about trees, maps and heaps would be written with it from
 They answer different questions. *Recommended:* `Run` for a `while` that needn't end, such as a server, and `CoTree` for a `partial fn` that calls itself and returns a value.
 Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end).
 
+### 280. How does one write a tactic?
+
+As a function whose type says that the answer is right. This one decides every equation of its kind, and both answers carry their proof:
+
+```heather
+fn solve(e: Equation) → Answer(e)
+```
+
+The elaborator only turns the goal into `e`, and the kernel evaluates `solve(e)`.
+
+- (a) This way, and requests to the elaborator with typed answers where no small language covers the goals. *Recommended.*
+- (b) Only requests: a tactic is a program that asks about the goal and builds a term.
+- (c) A language of its own for tactics, with patterns and backtracking.
+
+Read: [in short, and one program step by step](metaprogramming/tactics-in-heather-design.md#1-in-short), then [side by side](metaprogramming/tactics-in-heather-design.md#6-side-by-side).
+Waits: everything about tactics and generators in Heather.
+
 ## Worth reading
 
 In this order. The parts named are enough to object to the design.
@@ -117,7 +139,7 @@ In this order. The parts named are enough to object to the design.
 1. **[Ownership](language/ownership-k1-design.md)**: §1, §2, the programs in §3, and §6. It has your answers now, and the compiler is built on it next.
 2. **[Memory](native/memory-design.md)**: §1, §2, and in §11 the program with five tables. You have agreed to its questions, except 111.
 3. **[What to bring back first](infrastructure/issue-review-2026-12.md#what-to-bring-back-first)**: fifteen things that the change of kernels lost, in order. Is the order right?
-4. **[The review of the two kernels](kernel/k1-review-2026-12.md)**: "The short version" and "What is left".
+4. **[Tactics written in Heather](metaprogramming/tactics-in-heather-design.md)**: §1 and §3. It goes with question 280.
 5. **[A small elaborator that does a lot](elaborator/small-elaborator-design.md)**: §1, §2 and §6. It has been a proposal since 22 December.
 
 Files that show the style of new library code. The others will be written like them:

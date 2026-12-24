@@ -48,6 +48,14 @@ back is more Rust.
 | messages | "live tactic: Mismatch". `Fail` takes one of nine fixed reasons and no text |
 | fields of a record that the tactic holds | not possible, also in the old one: it needed one theorem for each field |
 
+## The design
+
+[Tactics written in Heather](../docs/metaprogramming/tactics-in-heather-design.md) compares six ways on the same problems and proposes one (2026-12-24, question 280 in `docs/questions.md`): a tactic is a function
+whose type says that its answer is right, and requests like the ones here, with typed answers, are for the goals that no small language covers. Nothing should be added to `Tac<Expr>` before that is decided.
+Two more things found on the way: a tactic that calls `fail` gives "expected natural number", whatever the reason (`fn never → Tac<Expr> { fail<Expr>(NotRecord) }`). And a small tactic for `and` proves `(p ∧ q) ∧ r`, but
+ends with "live tactic: Fuel" on `r ∧ (r ∧ r)` (`examples/tactics-sketch/today.hthr`).
+Smaller ones: [[instances-for-function-types]], [[ambiguous-name-changes-an-import]].
+
 ## First step
 
 Write one real tactic this way and see what it needs: `sets`, or `mono` ([[mono-failure-under-upcast-cost]]), whose proved parts are in
