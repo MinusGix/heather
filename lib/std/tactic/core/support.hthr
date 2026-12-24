@@ -190,8 +190,6 @@ theorem put_case<A>(p: Nat → A → Sort, m: NatMap<A>, k: Nat, x: A, old: Inva
 
 theorem put_ok<A>(p: Nat → A → Sort, m: NatMap<A>, k: Nat, x: A, old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) { |i: Nat| put_case(p, m, k, x, old, ok, i, same(i, k), Refl()) }
 
-register simp tactic_same_self;
-
 // Keep the engine API while sharing the implementations used by the tactics.
 fn engine_choose<A>(b: Bool, yes, no: A) → A { choose(b, yes, no) }
 
@@ -254,8 +252,6 @@ theorem engine_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
 }
 
 fn engine_minus(n, m: Nat) → Nat { minus(n, m) }
-
-register simp engine_same_self;
 
 // Eliminate incompatible Boolean constructors by transporting Unit.
 fn EngineTruth(b: Bool) → Sort { Truth(b) }

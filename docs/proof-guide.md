@@ -109,6 +109,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `match (a, b) { (red, y) => …, (_, blue) => …, other => … }` tests several
   values, first match first. A last arm may name what is left. The first value
   that an arm tests is the one recursion goes down on.
+- `C(size := s, ..)` matches fields by name, in any order. `..` stands for all fields that
+  aren't written. Patterns without a name come first.
 - Two types may share a constructor name. Then write `Size::b8`, or plain `b8`
   where the expected type says which one is meant, as in patterns.
 - `let x <- action; …` uses the `bind` of the action's own type, such as

@@ -362,6 +362,7 @@ impl<'a> Elab<'a, '_> {
                             match &ast[p].kind {
                                 Pattern::Path(p, None) if let [name] = p.as_slice() => todo.push(Hide(name.kind)),
                                 Pattern::Path(_, Some(ps)) | Pattern::Tuple(ps) => pats.extend(ps),
+                                Pattern::Field(_, p) => pats.push(*p),
                                 _ => {}
                             }
                         }

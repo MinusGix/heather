@@ -211,11 +211,15 @@ impl Source {
             if let Stmt::Bind { name, .. } | Stmt::For { capture: name, .. } = &s.kind { names.push(*name) }
         }
         for p in &ast.patterns {
-            if let Pattern::Path(path, None) = &p.kind && let [n] = path.as_slice() { names.push(*n) }
+            match &p.kind {
+                Pattern::Path(path, None) if let [n] = path.as_slice() => names.push(*n),
+                Pattern::Field(n, _) => names.push(*n),
+                _ => {}
+            }
         }
         for s in &ast.syntax {
             match s {
-                Surface::NamedPattern(_, n) | Surface::EquationMatch(_, n) | Surface::WithinFor(_, n, _)
+                Surface::EquationMatch(_, n) | Surface::WithinFor(_, n, _)
                     | Surface::WithinUntyped(_, n) => names.push(*n),
                 Surface::Invert(_, ns) => names.extend(ns),
                 Surface::Section(_, params) | Surface::NamedResult(_, params) | Surface::Method(_, params, _) =>
