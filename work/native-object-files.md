@@ -14,14 +14,14 @@ reviewed: 2026-12-24
 - A function that can't be compiled is refused by name and with the reason. So is a `spec fn`, and a file with an axiom.
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
 
-- On d9fd3650b, which has master c7e452a7d: `scripts/test` gives 1120 passed, 0 failed, 17 ignored, and the lints pass. All of `lib/` checks from an empty cache with `--deny-axioms`.
+- On cbb78ec7d, which has master 056263f41: `scripts/test` gives 1147 passed, 0 failed, 17 ignored, and the lints pass. All of `lib/` checks from an empty cache with `--deny-axioms`.
 
 ## Remaining
 - A file has only code: no tables of constants and no relocations.
 - Only exported functions have names in the file. A debugger shows no name for the other routines.
 - A called function needs `register native` in Heather first, as the reader says.
 - A build of five functions takes 5.5 seconds, and `heather run` 1.8. Most of it is for loading the compiler's proofs: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
-- The program that `heather run` starts has no theorem of its own: [[executables-without-a-linker]].
+- The program that `heather run` starts has no theorem of its own: [[executables-without-a-linker]], which says what is missing.
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
 ## Decision

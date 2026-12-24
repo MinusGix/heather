@@ -42,6 +42,6 @@ twice, where FILE imports `x86::Machine::Step`.
   What is left is about even: 0.9 CPU seconds in "read cache", 0.6 in "plan imports" and 0.5 in "parse".
   - An error still costs a second pass over all imports, now the largest part by far. `heather run other::twice 2`, which is refused since `twice` is on `Nat`, takes 5.7 seconds,
     against 1.7 for a function that compiles. It is `compile_full` in `Client::compile` and in `build_one`, which elaborates all imported files again to see
-    whether it was the loading on demand that failed. Loading on demand has found every module of the library correct so far without this (no "start over with all imports" in `--timings` of a cold check),
-    and the editor has no second pass. So either its errors can be believed, or the ones that can't need a kind of their own.
+    whether it was the loading on demand that failed. It still is, for four modules of the library: [[loading-on-demand-misses-facts]].
+    When that is repaired, its errors can be believed, and the second pass can go.
   - `with_client` parses all imported files a second time, 0.1 seconds. `Unit` borrows the text, so `Build` can't keep it.
