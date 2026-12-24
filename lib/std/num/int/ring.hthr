@@ -1,6 +1,7 @@
 // The integers are an ordered ring.
 export import std::num::int;
 export import std::algebra::ordered_ring;
+import std::algebra::short;
 export import std::num::operators;
 import std::core::relation::props;
 
@@ -68,3 +69,5 @@ instance Operator::Div<Int> {
 instance Operator::Rem<Int> {
     rem := imod
 }
+
+inst fn Int::short → Short<Int> { Short { short: λ x => ⟨x, Refl()⟩ } }
