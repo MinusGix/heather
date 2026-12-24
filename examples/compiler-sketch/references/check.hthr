@@ -111,7 +111,7 @@ namespace Places {
                 word(_, f, _) => Op::word(new, f, Nil),
                 lend(_, j, way) => Op::lend(new, j, way),
                 same(_, r, reads) => Op::same(new, n(r), reads),
-                step(_, r, i, far) => Op::step(new, n(r), i, each(name_there(n), far)),
+                step(_, r, i, cut, far) => Op::step(new, n(r), i, cut, each(name_there(n), far)),
                 full(_, r) => Op::full(new, n(r)),
                 filled(_, r) => Op::filled(new, n(r)),
                 load_word(_, r) => Op::load_word(new, n(r)),
@@ -127,7 +127,7 @@ namespace Places {
                 word(d, _, _) => Some(d),
                 lend(d, _, _) => Some(d),
                 same(d, _, _) => Some(d),
-                step(d, _, _, _) => Some(d),
+                step(d, _, _, _, _) => Some(d),
                 full(d, _) => Some(d),
                 filled(d, _) => Some(d),
                 load_word(d, _) => Some(d),
@@ -256,7 +256,7 @@ namespace Places {
             }
         }
 
-        fn call_names(k: Nat, p: Known, g: Signature, c: Call) → Call { Call::mk(c.routine, each(now(p), c.lent), each(now(p), c.passed), results(g, c.back)(unused(k, p))) }
+        fn call_names(k: Nat, p: Known, g: Signature, c: Call) → Call { Call::mk(c.routine, each(now(p), c.lent), c.slices, each(now(p), c.passed), results(g, c.back)(unused(k, p))) }
 
         fn do_call(k: Nat, p: Known, g: Signature, c: Call) → Known { Known::mk(after_call(k, p.rows, call_names(k, p, g, c), open_in(g), firm_of(g), g.finish.rows), names_back(g, c.back, p.now)(unused(k, p))) }
 

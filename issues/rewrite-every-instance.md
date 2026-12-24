@@ -51,3 +51,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/rewrite-ev
 ## Log
 
 - 2026-12-24: A `λ` that is applied hides what `rw` looks for: `h: f(b) = c ⊢ (|x: ℕ| f(x) + 1)(b) = c + 1` with `rw(h)` says "rw found no `f(b)` in the goal". Such goals come from every lemma that takes a predicate, as the rules for loops do. The second point under Wanted would cover it. A beta step alone is enough here.
+- 2026-12-24: `rw(len_map(_, _))` in the goal `len(xs) + 1 = len(map(xs, f)) + 1` leaves `len(?6) + 1 == len(map(xs, f)) + 1`, with a hole in it, and the next `by omega` then says "tactic needs a fully resolved goal". `rw(len_map(xs, _))` works.

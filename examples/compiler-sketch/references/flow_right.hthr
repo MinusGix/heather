@@ -173,7 +173,7 @@ namespace Places {
                 word(_, _, _) => new,
                 lend(_, j, _) => (new, less_now(_, _, none_or(_, _, (none_first(_, _, (none_first(_, _, h)).snd)).fst))),
                 same(_, r, _) => (new, there_(_, h, 0, r, Refl())),
-                step(_, r, _, _) => (new, there_(_, h, 0, r, Refl())),
+                step(_, r, _, _, _) => (new, there_(_, h, 0, r, Refl())),
                 full(_, r) => (new, there_(_, h, 0, r, Refl())),
                 filled(_, r) => (new, there_(_, h, 0, r, Refl())),
                 load_word(_, r) => (new, there_(_, h, 0, r, Refl())),
@@ -202,7 +202,7 @@ namespace Places {
                 filled(_, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
                 lend(_, _, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
                 same(_, _, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
-                step(_, _, _, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
+                step(_, _, _, _, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
                 full(_, r) => |_, _| {
                     let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
                     new_(_, U.good, U.size, _, _, _, _, _, _)
@@ -248,7 +248,7 @@ namespace Places {
                 word(d, _, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 lend(d, _, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 same(d, _, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
-                step(d, _, _, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
+                step(d, _, _, _, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 full(d, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 filled(d, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 load_word(d, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),

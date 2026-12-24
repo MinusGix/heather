@@ -55,6 +55,7 @@ A yes takes the recommendation. The link has the reasons.
 | **233** | An entry of a matrix: `A[i, j]`, or `A[i][j]`? [Design](library/matrices-design.md) | `A[i, j]`, as in a book. `x[i]` is the entry of a vector, and a row is `A.row(i)` | Step 2, for the spelling |
 | **234** | Is a vector a matrix with one column? | Yes. Then `(A * B) * x ≈ A * (B * x)` is the theorem about three matrices, and `A * X ≈ B` solves for many right sides at once | Step 2 |
 | **235** | A matrix with `m + n` rows where `n + m` are expected: may one write `↑A`? `omega` proves that the sizes are equal, and nothing about the entries changes | Yes. It is the same rule as for `↑n`: the step is always written, and its target is found | |
+| **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Matrices have begun, in a new folder that can go again. What comes after them waits |
 | **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
@@ -68,7 +69,7 @@ A yes takes the recommendation. The link has the reasons.
 | **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
 | **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
-| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is [about 40 lines](https://github.com/MinusGix/heather/blob/claude/nice-einstein-bw01bs/docs/trust-base.md#the-one-shortcut-in-the-small-kernel), and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | Yes, as the only exception. Then about 200 more proofs no longer rest on the fast kernel alone | The last commit of the kernel review |
+| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **Wait** (changed on 24 December). A checker written in Lean, proved to follow the rules, now accepts 18,604 of the 19,378 declarations of `std`. A shortcut *there* costs no trust, since its proof covers it. So the small kernel may not need one. We are counting which proofs neither of the two finishes | The last commit of the kernel review |
 | **100** | May the fast kernel remember the type of a term by the variables that the term mentions, and not by all that are in scope? Then it would find the type again in more places. But this is trusted code | Yes, try it, and keep it only if it's clearly faster | Nothing is built before your answer |
 | **102** | May the fast kernel take over what another part of the same run has just checked? Each module has a kernel of its own, and it checks all imports again. [Taking them over](../issues/kernel-takes-over-what-it-checked.md) would save 6% of the time for all of `lib/x86`, and next to nothing when you edit one file. It is trusted code | Not now. The gain is small for something that has to be right, and the design stays in the issue | Nothing is built before your answer |
 | **96** | May there be an `&` to something that holds an `&mut`? Asking an iterator how many are left would then be `it: &Iter`. But the number behind the `&mut` could still change through a copy that was taken out before, so `&` would not mean the value there | No, for now. Such a function takes `&mut Iter`. A finer rule, like Rust's, can come later, and no program breaks | |
@@ -229,7 +230,7 @@ Files that show the style of new library code. The others will be written like t
 
 - [gcd.hthr](../lib/std/number/gcd.hthr) and [chinese.hthr](../lib/std/number/chinese.hthr): number theory, and
   [its README](../lib/std/number/README.md) with an example of each part
-- [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
+- [derivative.hthr](../lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
 - [exp.hthr](../lib/std/analysis/functions/exp.hthr) and [sin_cos.hthr](../lib/std/analysis/functions/sin_cos.hthr): functions on the reals, and
   [their README](../lib/std/analysis/functions/README.md) with an example of each part
 - [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
@@ -237,6 +238,9 @@ Files that show the style of new library code. The others will be written like t
 - [write.hthr](../lib/std/world/write.hthr): writing, buffers and failures, and
   [grep.hthr](../examples/world/grep.hthr), a program down to Linux
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
+- [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 233 to 235 are about how they are written
+- [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
+- [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 
 ## For later
 

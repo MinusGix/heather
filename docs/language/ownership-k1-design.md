@@ -6,7 +6,7 @@ references and data couldn't hold them. Minus rejected that as half a method, an
 Minus has answered the questions (§12), but hasn't read this closely yet. The operations that it adds to the compiler's language are on [a page of their own](../native/place-operations.md).
 
 What is called *proved* is in the folder [`references`](../../examples/compiler-sketch/references) (start with `rules.hthr`), without axioms, for a small language with references, loops and calls. What programs mean is in
-[`meaning.hthr`](../../examples/compiler-sketch/meaning.hthr), and ranges are in [`places.hthr`](../../examples/compiler-sketch/places.hthr). Nothing is built in the elaborator, so error messages and new words are proposals.
+[`meaning.hthr`](../../examples/compiler-sketch/meaning.hthr). Plain parameters (§6) have a small language of their own, in [`whichever.hthr`](../../examples/compiler-sketch/whichever.hthr). Nothing is built in the elaborator, so error messages and new words are proposals.
 
 ## 1. In short
 
@@ -86,7 +86,7 @@ So the sentence to rely on is: **two references are apart, or both only read, or
 It asks nothing about which one was "taken from" the other. The check does write that down, but only to decide *which* of the two goes on. If it wrote nonsense there, the sentence would still be true.
 (Before, the sentence had an exception for "taken from", and what that means after a call one had to read in the check.)
 
-For two references that may *both* be used there are also `references_apart` and, for two in one list, `two_stored`. So nobody has to prove it for a list, and `clear_all` in §6 needs no condition.
+For slices it speaks of any cell of the one and any cell of the other. For two references that are stored in one list there is `two_stored`: they are apart. So nobody has to prove it for a list, and `clear_all` in §6 needs no condition.
 
 *The new proof found a hole.* After `if c { a := &mut *b } else { b := &mut *a }` each of the two counted as taken from the other, so both could be used in turns. Nothing went wrong in memory, but the sentence was false. Now neither outlives the other (`both_from_each_other` is refused).
 
@@ -98,7 +98,7 @@ One piece of the rule is already known to be spare. Reading through an `&` ends 
 ## 3. The programs that decide it
 
 Each one shows what you write, what it means, what the check knows, and what the machine does. The names in brackets are the tests in [`programs.hthr`](../../examples/compiler-sketch/references/programs.hthr).
-The prototype has lists of nodes and cells. It has no ranges, so some programs are marked **not in the prototype**.
+The prototype has lists of nodes and cells, and slices. One program is marked **not in the prototype**.
 
 ### An iterator that gives out `&mut`
 
@@ -251,7 +251,7 @@ row[j] := 6;                          // refused, unless k ≠ i
 
 `rows` owns everything in it, so a place can go through several blocks. *Checked:* `row_of_rows`, `row_replaced`.
 
-### Quicksort with `split`: not in the prototype
+### Quicksort with `split`
 
 ```heather
 fn split(xs: &mut [A], n: u64) → (&mut{xs[..n]} [A], &mut{xs[n..]} [A])
@@ -266,8 +266,31 @@ fn sort(xs: &mut [u8]) {
 ```
 
 - **Means:** `xs := sort(take(p, xs')) ++ sort(drop(p, xs'))`, where `xs'` is what `partition` made. Each call to `sort` is an ordinary function on a list.
-- **The check:** a range of elements is a place as well, and `split` says which ones it returns. That `xs[..n]` and `xs[n..]` are apart is then a fact about numbers, which `omega` finds. *Proved:* `split_aside`. In Rust, `split_at_mut` is `unsafe` inside.
-- **The machine:** two pairs of pointer and length. Nothing is copied.
+- **The check:** a slice is a place with a start and a length. `split` isn't built in. It takes two slices of `xs`, and gives the proof that the second is apart from the first. That proof is one theorem for all lists and all `n` (`parts_far`). In Rust, `split_at_mut` is `unsafe` inside.
+- **The machine:** a slice is an address, with its length in a word beside it. Nothing is copied.
+
+*Checked:* `sorts`, in [`slices.hthr`](../../examples/compiler-sketch/references/slices.hthr), has `partition` and `sort` with its two calls. `splits` writes to both halves in turns.
+
+*Refused:* the same program with two slices that overlap, or where nobody says that they are apart. The second one ends the first (`slices_overlap`):
+
+```text
+error: `a` isn't good any more
+  3 |     let b := &mut xs[1..4];
+    |              ------------- may overlap `a`, which is xs[0..2]
+  4 |     a[0] := 5;
+    |     ^ used here
+  help: start `b` at 2, or show that the two are apart
+```
+
+### Two elements of one array
+
+```heather
+fn swap_cells(xs: &mut [u8], i, j: u64) {
+    if i ≠ j { swap(&mut xs[i], &mut xs[j]); }
+}
+```
+
+The two elements are apart because of `i ≠ j` (`cells_far`). Here that comes from the `if`. It can also be a condition of the function, and then nothing is tested at run time. `partition` does this at each step. Without the fact the call is refused, as in §2.
 
 ### A parser that keeps slices of its input: not in the prototype
 
@@ -285,6 +308,7 @@ fn word(p: &mut Parser) → &{input} [u8] {
 - **Means:** `rest` is a list of bytes, and so is `w`. A proof about the parser never sees a reference.
 - **The check:** the words lie in `input`. They are good until `input` is changed or gone, however often the parser is lent.
 - **The machine:** pointer and length for each.
+- **What is missing:** the prototype can lend a slice, pass it, return it and carry it round a loop. It can't store one in memory, as `rest` is here.
 
 ## 4. Things that aren't trees
 
@@ -464,7 +488,8 @@ let rest := tail(xs);
 swap(first, &mut rest[0]);        // fine: `rest` lies in xs[1..], and 0 isn't there
 ```
 
-With `&mut{xs} [A]` the `swap` is refused, because `rest[0]` could be `xs[0]`. *Proved:* `outside_aside`. An element outside of the named range is apart from all that lies in it, so a write through the result doesn't change it, and a proof about `xs[0]` goes on.
+With `&mut{xs} [A]` the `swap` is refused, because `rest[0]` could be `xs[0]`. *Proved:* `outside_aside`, in [`places.hthr`](../../examples/compiler-sketch/places.hthr). An element outside of the named range is apart from all that lies in it, so a write through the result doesn't change it, and a proof about `xs[0]` goes on.
+(In the prototype a signature can only name a whole parameter. `rest_from` returns a slice of its slice, and the caller may use the other half of the array beside it: `uses_returned`. A range in the braces needs a number in the signature, which it doesn't have yet.)
 
 A wider name is always allowed, and says less. If the body returns something outside of the name, the function is refused.
 
@@ -556,7 +581,33 @@ error: `drop` takes `xs`, and `xs` is still used
   help: put line 5 before line 4, or give it a copy: `drop(xs.copy(), 1)`
 ```
 
-**The reading version is proved in the prototype** (`as_with_copies`, §7): a function that is lent `&xs` does the same as with a copy of `xs`, and `xs` is as it was. The rest is worked out on paper: the taking version, and how one of the two is found. The old compiler's text doesn't have it, as far as I found.
+**The reading version is proved** for the language with references (`as_with_copies`, §7): a function that is lent `&xs` does the same as with a copy of `xs`, and `xs` is as it was.
+
+**The choice between the two is proved** in a small language of its own, with functions on trees, `let`, `match`, `if` and recursive calls ([`whichever.hthr`](../../examples/compiler-sketch/whichever.hthr), and the proofs in [`whichever_right.hthr`](../../examples/compiler-sketch/whichever_right.hthr)). When a thing is given away there, a hole is left, and a run that meets a hole is stuck.
+
+- **Each version is right** (`right`). If the program passes, every version that takes at least what it must gives what the function means, and never gets stuck.
+- **Nothing is lost** (`nothing_lost`). The cells that a version took and those that it made are the cells of its result and those that it gave back.
+- **The search finds the answer** (`least`, `finds`). Suppose that there is any choice of "takes" and "reads" with which the program passes. Then the rounds of step 1 never take more than that choice. Once a round changes nothing, what they found passes. So a function is never refused because the compiler looked badly.
+
+What the rounds find, and what a run then does with memory:
+
+| | must take | cells made and given back |
+| --- | --- | --- |
+| `length(xs)` | nothing | reads: 0 and 0. Takes `[1, 4, 5]`: 0 and 3 |
+| `join(xs, ys)`, which builds a new front | `ys` | reads `xs`: 3 and 0. Takes `xs`: 3 and 3 |
+| `merge(xs, ys)` of two sorted lists | both | takes `[1, 4]` and `[2, 3]`: 3 and 3 |
+| `doubled(xs) = { let ys = copied(xs); join(xs, ys) }` | nothing | `copied` reads `xs`. `join` takes it if it is ours |
+| `twice(xs) = join(xs, xs)` | refused | `join` keeps its second argument, and then the first is gone |
+
+**What turned out differently than on paper:**
+
+- *One rule is enough:* a place may be used if it is apart from everything that is gone. "The body returns it" and "the body changes it" aren't cases of their own.
+- *`merge` passes as anybody would write it.* It returns `xs` whole in one case and takes it apart in another. What is gone is counted for each way through the code.
+- *How a call picks its version needs almost no proof.* The compiler marks last uses, and then the check looks at the marked body. If it doesn't pass, the unmarked one is used. All that must be proved is that marking changes nothing else (`choice_means`). My first version got just that wrong: it put a wrong body in place, and the check let it through,
+  since that body was fine as well, only for another function. The cause is a [trap in the language](../../issues/match-with-ih-names-outer-value.md).
+- *Taking pays when the result is as big as what was taken.* Then as many cells are given back as are made (`as_many`), so `join` could write its result over `xs`. The prototype only counts. That the new cells can go where the old ones were is for the optimizer.
+
+*Not in it:* a function as an argument, so `map` in the table above is still on paper. Changing a parameter in place is in the other prototype, and the two aren't one language yet. And I didn't prove that the rounds come to an end. They can only add, and there are only so many parameters, so the compiler needs at most one round for each parameter and one more.
 
 **`spec fn`** marks a function that is only for proofs, and [never compiled](spec-functions-design.md). Today K1 half does that. `heather build` refuses to export one, but if a function that you export *calls* one, it is
 [compiled without a word](../../issues/spec-fn-in-compiled-code.md). For ownership the word is useful: a `spec fn` may use its arguments as often as it likes and isn't checked.
@@ -593,7 +644,7 @@ In the prototype an `&` is a place, like an `&mut`. That it *means the value* is
 
 **While it may be used, nothing changes under it** (`still_the_same`). Take any step of a program that passes: an operation or a call. If an `&` may still be used after it, every cell under its place is as it was.
 
-**A function can't tell it from a copy** (`as_with_copies`, `lent_unchanged`). Take a function that is lent `&x`. For each of its runs there is one with a copy of `x` that gives the same result, and `x` is the same after it. So `f(&x)` means `f(x)`. This is what question 45 needs: a plain parameter that is only read may be an `&`, and no proof about the function notices.
+**A function can't tell it from a copy** (`as_with_copies`, `lent_unchanged`). Take a function that is lent `&x`. For each of its runs there is one with a copy of `x` that gives the same result, and `x` is the same after it. So `f(&x)` means `f(x)`. All of it holds for slices too. This is what question 45 needs: a plain parameter that is only read may be an `&`, and no proof about the function notices.
 
 The copies matter in the proof when one place is lent twice, as in `pick_one(&xs, &xs)`. With copies these are two owners, and in memory they are one.
 
@@ -677,6 +728,8 @@ Measured in millions of kernel steps, for a whole function (the machine here doe
 | calls of `append` on one list | 1.0 | 1.8 | 3.4 | 3.6 (0.2 s) |
 | calls of `it.next()`, with all results still in use | 3.6 | 10.0 | over 20 | over 20 |
 
+I measured again after slices came in, and nothing changed. `partition` takes 2.6 million (55 ms), and `sort` 1.2 million (25 ms).
+
 With 100 names and then a loop: 3 million for numbers (77 ms) and 9 million for the second line (0.4 s). The third and fourth go over the 20 million where my measuring tool stops, so they take about a second or more. Five nested loops take 3.6 million (0.1 s).
 
 The last line is the weak one. Twenty results of `next` that are all kept have to be apart from each other, and each call asks about all of them. A loop over an iterator keeps only one, and `for x in xs.iter_mut() { *x += 1; }` takes 0.8 million.
@@ -685,7 +738,7 @@ The last line is the weak one. Twenty results of `next` that are all kept have t
 
 - *A name that has to do with many others.* It has as many entries as such names. If all have to do with each other, the short table is a square too. I see no way around that which keeps the facts.
 - *Storing into an owner* goes through the names that have to do with the owner, and those that have to do with what is stored.
-- *`far`, your own proofs that places are apart.* For 100 places in one array the list itself has 5,000 entries. A real program should say `i ≠ j` once for a range (step 6).
+- *`far`, your own proofs that places are apart.* For 100 places in one array the list itself has 5,000 entries. With slices one says it once for a range.
 
 **Three things came out simpler than expected:**
 
@@ -706,9 +759,9 @@ fn keep(r: &mut &mut Node, x: &mut Node) { let y = &mut *x; *r = y; (*x).size = 
 
 Using `x` ends `y`, but `*r` still holds it, and the check called the owner of `*r` usable. Now the second kind is proved as well: an operation (`turn_right`) and a call (`call_turn_right`) end every name that the rules end. `one_at_a_time` follows for the whole check. Two more theorems are about the edge of a routine. It may count on a turn at its start only if the caller has it to give (`start_turn`), and promise one at its end only if it still has it (`finish_turn`).
 
-**Every test is needed.** I weakened the rules, the table and the check in 116 ways, one at a time. 103 of them stop a proof. Four about calls passed at first, and that is how I found the mistake above. Two more passed until `start_turn` and `finish_turn` were there.
+**Every test is needed.** I weakened the rules, the table and the check in 121 ways, one at a time. 108 of them stop a proof that needs the test. Five of the 121 are new and about slices, and all five are among the 108. Four about calls passed at first, and that is how I found the mistake above. Two more passed until `start_turn` and `finish_turn` were there.
 
-The other 13 are only stopped by an example that must be refused, so no theorem says yet why they are there. I had claimed before that all are proved. For one of them that was wrong: the proof only stopped because it takes the test apart, and not because it needs it. The 13 are:
+The other 13 are only stopped by an example that must be refused, so no theorem says yet why they are there. I had claimed before that all are proved. For one of them that was wrong: the proof only stopped because it takes the test apart, and not because it needs it. Four of the 13 also stop `settles` in that way, and I don't count that. The 13 are:
 
 - *A thing that only goes along* can't be lent as `&mut` (`list_is_closed`). The theorem would be: a function changes such a thing only through references that were stored before.
 - *Reading ends an `&mut`* to the same place. That one is spare (§2).
@@ -730,11 +783,11 @@ The limit is the sum of all that. It took 1,360 lines, more than I expected, bec
 - A name that a call doesn't pass was counted as good inside the routine.
 - At its end a routine couldn't leave a name out, even if its signature said that the caller doesn't get it. That refused good programs.
 
-**Sizes.** What a compiler runs is the table and the check, 1,450 lines. The rules, with the meaning of programs and the machine, are 1,490. The proofs are 14,100, of which 3,600 are for the rules, 6,150 for the table, 2,600 for the whole check, 1,450 for the loops, and 530 for the meaning of `&T`. The examples are 1,200.
+**Sizes.** What a compiler runs is the table and the check, 1,450 lines. The rules, with the meaning of programs and the machine, are 1,680. The proofs are 15,420, of which 4,620 are for the rules, 6,250 for the table, 2,480 for the whole check, 1,440 for the loops, and 630 for the meaning of `&T`. The examples are 1,400. Plain parameters (§6) are apart from that: 630 lines with the examples, and 1,440 of proofs.
 
 **What is left out, or weaker than it sounds**
 
-- *Not there at all:* ranges, traits, threads, freeing, and running out of memory.
+- *Not there at all:* slices that are stored in memory, traits, threads, freeing, and running out of memory.
 - *An owner that holds both* an `&` and an `&mut` counts as holding an `&mut`. The real language knows more from the types.
 - *An `&` into a list ends when an iterator over it moves on,* if it was taken from what `it.next()` gave out (`reads_over_next`). One takes it again.
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
@@ -894,12 +947,13 @@ Here the owner is always current. There is no writing back, so there is no order
 | `placement*`, `place_complete` | 27,383 | **drop, keep the statement** | "The right answer, or a stop because there is no room" |
 | `owned*`, `owned_pin*` | 28,994 | **drop** | One proof for each shape of code. The reader replaces them |
 
-The comparison isn't fair yet: §7 says what is missing here. I had expected ranges, `&T` and types with several shapes to add hundreds of lines each, and wrote: if one adds more than 1,500, the design is wrong there, and we should stop and look. Two of the three are in now:
+The comparison isn't fair yet: §7 says what is missing here. I had expected ranges, `&T` and types with several shapes to add hundreds of lines each, and wrote: if one adds more than 1,500, the design is wrong there, and we should stop and look. All three are in now:
 
 | | Lines added |
 | --- | ---: |
 | Types with several shapes, `Option<&mut A>` as one word, and `match` | 190, of which 80 are examples |
 | `&T`, and that it means the value | 1,790 |
+| Slices, `split`, and two elements at once | 1,510 |
 
 **So `&T` is over the line, and I looked.** The 1,790 are about
 
@@ -908,6 +962,15 @@ The comparison isn't fair yet: §7 says what is missing here. I had expected ran
 - 1,120 in the rules, the table, the check and their proofs, spread over 15 files. They are for two things, which I can't divide sharply. One is that a reference has a kind, `&` or `&mut`. The other is that two owners of a function may be the same memory, as in `f(&xs, &xs)`. Before, owners were always apart, and that was used everywhere. The two largest pieces, 400 lines in the proofs of the rules and of calls, are mostly for that.
 
 None of it is one idea proved again for another shape of code, which was the disease of the old checker, and types with several shapes then came almost for free. A good part of the last item could be saved by refusing `f(&xs, &xs)`. I think that is too common to refuse. So I would keep the design, but Minus should know that my estimate was wrong.
+
+**Slices are at the line, and I looked there too.** I had expected 500 to 700, since the facts about numbers were there already. Those did stay small, about 60 lines. The rest is this:
+
+- **The check hardly noticed.** `check.hthr` and `table.hthr` have as many lines as before, and their proofs needed about five changes of one line. A slice is one more thing that a name can hold.
+- **1,040 of the lines are in the proofs of the rules,** and 180 in the rules. Two sentences that had been true weren't any more. "A reference has one place" became "a reference has these places", which is nothing for an empty slice. And "what a routine is lent has a cell of its own" is false for a slice, which is only a row of cells inside something else.
+  Everything that says what memory holds at the start and end of a call used the second one.
+- 200 are examples, and 100 the meaning of `&`, now for slices as well.
+
+That is one idea, proved once. No operation got a second proof for slices: taking an element and taking a slice are one operation, `step`. So here too I would keep the design. But my estimates were too low by half or more nearly every time (plain parameters in §6: 600 expected, 2,080 written). Those for the real language should be read in the same way.
 
 ### The bugs, as tests
 
@@ -957,10 +1020,10 @@ Each step is useful if the next one never comes.
 | --- | --- | --- | --- | --- |
 | 1 | **The reader makes one loop** for all values | `sort` compiles, and no loop, call or `if` appears twice | reader's files | `claude/reader`. [Settled](../../issues/native-reader-one-loop-for-all-values.md) |
 | 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorems of §7 for it. Five nested loops check quickly, and so do 100 names. The prototype has all of that for its small language, so this step is moving `table.hthr` and `check.hthr` over, with their proofs, and adding what the real language has more of. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [thirteen operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader (**none**, 2026-12-24), optimizer and machine code |
-| 3 | **`&T`, types with several shapes, `move`.** The prototype has the first two | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
+| 3 | **`&T`, types with several shapes, `move`.** The prototype has the first two, and which version of a function reads or takes a plain parameter | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
 | 4 | **Down to addresses:** the code after the check, and the table as facts | a load moves over a store only with `apart`. Then no second check, by a theorem | `lib/native/owning/`, then `optimize/` and `machine/` by their threads | steps 2 and 3, calls in machine code |
 | 5 | **The surface:** references in results and fields, `move`, messages with source lines, the `T → T` reading | the messages of §5 from the command line. `iter_mut` in a proof is a `map` | elaborator, `lend.rs` | the notation thread |
-| 6 | **Ranges:** `split`, slices, two elements at once | quicksort on two halves. The parser keeps slices. The facts about ranges are proved already | `lib/native/owning/`, a few laws in `lib/std/data/list` | step 2. It can go beside 3 to 5 |
+| 6 | **Ranges:** `split`, slices, two elements at once. The prototype has all of it but slices that are stored | quicksort on two halves. The parser keeps slices | `lib/native/owning/`, a few laws in `lib/std/data/list` | step 2. It can go beside 3 to 5 |
 | 7 | **Memory:** `Vec` that grows, freeing, running out | a growing hash table, and nothing is lost | `lib/native/owning/`, `lib/std` | the memory design |
 | 8 | **Threads:** `par`, then locks | the answer of `par` is the answer of one after the other | | step 4 |
 

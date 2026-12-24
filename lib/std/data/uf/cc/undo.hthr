@@ -1,0 +1,137 @@
+// Going back gives the same state again, whatever was done since.
+//
+// A state keeps the ones that were saved, and no step but `cc_rollback` and `cc_commit`
+// touches them. So after any run, `cc_rollback` gives the state in which the run began
+// (`CCRun::undone`). A run may try things and undo them on its own, to any depth.
+import self::apart;
+import self::closure;
+
+// The states that a program can get to, from one saved state to the next.
+inductive CCRun<R>: IncrementalCC<R> → IncrementalCC<R> → Sort {
+    Stop(s: IncrementalCC<R>): CCRun(s, s),
+    Atom(s, t: IncrementalCC<R>, more: CCRun((cc_push_atom(s)).fst, t)): CCRun(s, t),
+    App(s, u, t: IncrementalCC<R>, a, b, i: ℕ, made: cc_push_app(s, a, b) = Some((u, i)), more: CCRun(u, t)): CCRun(s, t),
+    Union(s, t: IncrementalCC<R>, a, b: ℕ, reason: R, more: CCRun(cc_union(s, a, b, reason), t)): CCRun(s, t),
+    Close(s, t: IncrementalCC<R>, derive: CCCong → R, more: CCRun(cc_close(s, derive), t)): CCRun(s, t),
+    Watch(s, t: IncrementalCC<R>, a, b, i: ℕ, more: CCRun(cc_watch_pair(s, a, b, i), t)): CCRun(s, t),
+    Drain(s, t: IncrementalCC<R>, more: CCRun(cc_drain_pairs(s), t)): CCRun(s, t),
+    // Try something, and undo it.
+    Tried(s, u, t: IncrementalCC<R>, inner: CCRun(cc_checkpoint(s), u), more: CCRun(cc_rollback(u), t)): CCRun(s, t),
+    // Try something, and keep it.
+    Kept(s, u, t: IncrementalCC<R>, inner: CCRun(cc_checkpoint(s), u), more: CCRun(cc_commit(u), t)): CCRun(s, t),
+}
+
+namespace IncrementalCC {
+    theorem history_join<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R, link: Bool): cc_history(cc_union_if(s, a, b, reason, link)) = cc_history(s) {
+        match link {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem history_union<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R): cc_history(cc_union(s, a, b, reason)) = cc_history(s) { history_join(s, a, b, reason, _) }
+
+    theorem history_merge<R>(s: IncrementalCC<R>, derive: CCCong → R, a, b: ℕ): cc_history(cc_merge_apps(s, derive, a, b)) = cc_history(s) {
+        match nat_map_get(s.tables.apps, a) {
+            None => Refl(),
+            Some(x) => match nat_map_get(s.tables.apps, b) {
+                None => Refl(),
+                Some(y) => match cc_matches(s.forest.current.forest, x, y) {
+                    false => Refl(),
+                    true => history_union(s, a, b, _),
+                },
+            },
+        }
+    }
+
+    theorem history_visit<R>(s: IncrementalCC<R>, derive: CCCong → R, i: ℕ): cc_history(cc_visit(s, derive, i)) = cc_history(s) {
+        let find := uf_find(s.uf());
+        match is: s.tables.app(i) {
+            None => {
+                rw(visit_unknown(s, derive, i, is));
+                Refl()
+            },
+            Some(x) => match hit: s.tables.lookup(find(x.fn_id), find(x.arg)) {
+                None => {
+                    rw(visit_free(s, derive, i, is, hit));
+                    Refl()
+                },
+                Some(j) => {
+                    rw(visit_taken(s, derive, i, is, hit));
+                    if one: i = j { Refl() } else { history_merge(s, derive, i, j) }
+                },
+            },
+        }
+    }
+
+    theorem history_batch<R>(ids: List<ℕ>, derive: CCCong → R, s: IncrementalCC<R>): cc_history(cc_batch(ids, derive, s)) = cc_history(s) {
+        match ids generalizing (s) {
+            Nil => Refl(),
+            Cons(i, rest) with (ih) => trans(_, _, _, ih(cc_visit(s, derive, i)), history_visit(s, derive, i)),
+        }
+    }
+
+    theorem history_rounds<R>(fuel: ℕ, derive: CCCong → R, s: IncrementalCC<R>): cc_history(cc_rounds(fuel, derive, s)) = cc_history(s) {
+        match fuel generalizing (s) {
+            0 => Refl(),
+            k + 1 with (ih) => match s.tables.pending {
+                Nil => Refl(),
+                Cons(_, _) => trans(_, _, _, ih(cc_round(s, derive)), history_batch(s.tables.pending, derive, _)),
+            },
+        }
+    }
+
+    theorem history_close<R>(s: IncrementalCC<R>, derive: CCCong → R): cc_history(cc_close(s, derive)) = cc_history(s) { history_rounds(Succ(s.uf().n), derive, s) }
+
+    theorem app_inside<R>(s: IncrementalCC<R>, a, b: ℕ, inside: both(uf_inside(s.uf(), a), uf_inside(s.uf(), b)) = true): ∃ u: IncrementalCC<R>, cc_push_app(s, a, b) = Some((u, s.uf().n)) ∧ cc_history(u) = cc_history(s) {
+        let f := s.uf();
+        ⟨IncrementalCC::mk(buf_push(s.forest), cc_register(s.tables, f.n, CCApp::mk(a, b), uf_find(f, a), uf_find(f, b)), s.saved), by ground(cc_push_app, inside), Refl()⟩
+    }
+
+    theorem history_app<R>({ s, t: IncrementalCC<R> }, { a, b, i: ℕ }, made: cc_push_app(s, a, b) = Some((t, i))): cc_history(t) = cc_history(s) {
+        match inside: both(uf_inside(s.uf(), a), uf_inside(s.uf(), b)) {
+            true => {
+                let ⟨u, made_u, same⟩ := app_inside(s, a, b, inside);
+                have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, trans(_, _, _, sym(_, _, made_u), made));
+                have first: u = t := cong(λ(p: Pair<IncrementalCC<R>, ℕ>) => p.fst, _, _, one);
+                rw(-first);
+                same
+            },
+            false => {
+                have none: cc_push_app(s, a, b) = None := by ground(cc_push_app, inside);
+                Option::none_ne_some(_, trans(_, _, _, sym(_, _, none), made), _)
+            },
+        }
+    }
+
+    theorem history_commit<R>({ s, t: IncrementalCC<R> }, h: cc_history(t) = cc_history(cc_checkpoint(s))): cc_history(cc_commit(t)) = cc_history(s) {
+        match t generalizing (h) {
+            IncrementalCC::mk(forest, tables, saved) => match forest generalizing (h) {
+                BacktrackUnionFind::mk(now, before) => {
+                    have images: before = Cons(s.forest.current, s.forest.saved) := cong(λ(p: Pair<List<UfImage<R>>, List<CCTables>>) => p.fst, _, _, h);
+                    have rows: saved = Cons(s.tables, s.saved) := cong(λ(p: Pair<List<UfImage<R>>, List<CCTables>>) => p.snd, _, _, h);
+                    rw(images, rows);
+                    Refl()
+                },
+            },
+        }
+    }
+}
+
+namespace CCRun {
+    theorem history<R>({ s, t: IncrementalCC<R> }, run: CCRun(s, t)): cc_history(t) = cc_history(s) {
+        match run {
+            Stop(s) => Refl(),
+            Atom(s, t, _) with (ih) => ih,
+            App(s, u, t, a, b, i, made, _) with (ih) => trans(_, _, _, ih, IncrementalCC::history_app(made)),
+            Union(s, t, a, b, reason, _) with (ih) => trans(_, _, _, ih, IncrementalCC::history_union(s, a, b, reason)),
+            Close(s, t, derive, _) with (ih) => trans(_, _, _, ih, IncrementalCC::history_close(s, derive)),
+            Watch(s, t, a, b, i, _) with (ih) => ih,
+            Drain(s, t, _) with (ih) => ih,
+            Tried(s, u, t, _, _) with (tried, ih) => trans(_, _, _, ih, cong(λ x => cc_history(x), _, _, cc_undo_restore(s, u, tried))),
+            Kept(s, u, t, _, _) with (kept, ih) => trans(_, _, _, ih, IncrementalCC::history_commit(kept)),
+        }
+    }
+
+    theorem undone<R>({ s, t: IncrementalCC<R> }, run: CCRun(cc_checkpoint(s), t)): cc_rollback(t) = s { cc_undo_restore(s, t, history(run)) }
+}

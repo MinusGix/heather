@@ -1,89 +1,116 @@
+// The way between two places in Kruskal's tree.
+//
+//     buf_explain(kruskal_paths(n, es), x, y)
+//
+// is the list of chosen edges that lead from `x` to `y`, if there is a way at all
+// (`kruskal_way`, `kruskal_way_iff`). The algorithm joins the ends of each edge that it
+// chooses, and the union-find remembers the edge as the reason.
 import self::kruskal;
-import std::data::uf::backtrack;
+import std::data::uf::explain;
 
-fn weighted_link(s: BacktrackUnionFind<Nat>, e: UEdge) → BacktrackUnionFind<Nat> { buf_union(s, e.u, e.v, e.weight) }
+fn link_of(e: UEdge) → UfEdge<ℕ> { UfEdge::mk(e.u, e.v, e.weight) }
 
-fn weighted_paths(n: Nat, f: List<UEdge>) → BacktrackUnionFind<Nat> { kfold(buf_new<Nat>(n), weighted_link, f) }
+fn edge_of(e: UfEdge<ℕ>) → UEdge { UEdge::mk(e.a, e.b, e.reason) }
 
-fn kruskal_paths(n: Nat, es: List<UEdge>) → BacktrackUnionFind<Nat> { weighted_paths(n, kruskal(n, es)) }
+fn weighted_link(s: BacktrackUnionFind<ℕ>, e: UEdge) → BacktrackUnionFind<ℕ> { buf_union(s, e.u, e.v, e.weight) }
 
-fn weighted_edge_in(f: List<UEdge>, e: UfEdge<Nat>) → Sort { Mem(UEdge::mk(e.a, e.b, e.reason), f) }
+fn weighted_paths(n: ℕ, f: List<UEdge>) → BacktrackUnionFind<ℕ> { kfold(buf_new<ℕ>(n), weighted_link, f) }
 
-theorem kfold_map(init: BacktrackUnionFind<Nat>, initial: UnionFind, step: BacktrackUnionFind<Nat> → UEdge → BacktrackUnionFind<Nat>, op: UnionFind → UEdge → UnionFind, base: init.current.forest == initial, keep: Pi(|s: BacktrackUnionFind<Nat>| Pi(|e: UEdge| step(s, e).current.forest == op(s.current.forest, e))), f: List<UEdge>): kfold(init, step, f).current.forest == kfold(initial, op, f) {
+fn kruskal_paths(n: ℕ, es: List<UEdge>) → BacktrackUnionFind<ℕ> { weighted_paths(n, kruskal(n, es)) }
+
+theorem weighted_right(n: ℕ, f: List<UEdge>, valid: EdgesValid(n, f)): UfImage::Right(n, weighted_paths(n, f).current, map(f, link_of)) {
     match f {
-        Nil => base,
+        Nil => buf_right_new(n),
         Cons(e, t) with (ih) => {
-            let s := kfold(init, step, t);
-            let r := kfold(initial, op, t);
-            trans(step(s, e).current.forest, op(s.current.forest, e), op(r, e), keep(s, e), cong(|x: UnionFind| op(x, e), s.current.forest, r, ih))
+            let ⟨in_u, in_v⟩ := valid(e, Inl(Refl()));
+            buf_right_union(n, weighted_paths(n, t), ih(λ x m => valid(x, Inr(m))), e.u, e.v, e.weight, in_u, in_v)
         },
     }
 }
 
-theorem weighted_guard(s: BacktrackUnionFind<Nat>, e: UEdge, b: Bool): (match b {
-    false => s,
-    true => {
-        let g := uf_union(s.current.forest, e.u, e.v);
-        let tree := UfBridge(buf_proof(s.current, e.u), UfEdge::mk(e.u, e.v, e.weight), buf_proof(s.current, e.v));
-        let trees := update(s.current.trees, uf_find(g, e.u), |old: ProofTree<Nat>| tree);
-        BacktrackUnionFind::mk(UfImage::mk(g, trees), s.saved)
-    },
-}).current.forest == (match b {
-    true => uf_union(s.current.forest, e.u, e.v),
-    false => s.current.forest,
-}) {
-    match b {
+theorem kruskal_right(n: ℕ, es: List<UEdge>): UfImage::Right(n, kruskal_paths(n, es).current, map(kruskal(n, es), link_of)) { weighted_right(n, kruskal(n, es), kruskal_chosen_valid(n, es)) }
+
+theorem edge_of_link(f: List<UEdge>, e: UfEdge<ℕ>, m: Mem(e, map(f, link_of))): Mem(edge_of(e), f) {
+    let ⟨x, here, is_e⟩ := mem_map_inv(f, link_of, e, m);
+    rw(-is_e);
+    here
+}
+
+// The explanation leads from `x` to `y`, over edges that the algorithm chose.
+theorem kruskal_way(n: ℕ, es: List<UEdge>, { x, y: ℕ }, { path: List<UfStep<ℕ>> }, h: buf_explain(kruskal_paths(n, es), x, y) = Some(path)): Walk(path, x, y) ∧ (∀ s: UfStep<ℕ>, Mem(s, path) → Mem(edge_of(s.edge), kruskal(n, es))) {
+    let ⟨walk, links⟩ := UfImage::explain_right(kruskal_right(n, es), h);
+    ⟨walk, λ s m => edge_of_link(kruskal(n, es), s.edge, links(s, m))⟩
+}
+
+theorem walk_reaches(f: List<UEdge>, path: List<UfStep<ℕ>>, { x, y: ℕ }, walk: Walk(path, x, y), chosen: ∀ s: UfStep<ℕ>, Mem(s, path) → Mem(edge_of(s.edge), f)): UReach(f, x, y) {
+    match path generalizing (x, walk, chosen) {
+        Nil => {
+            have same: x = y := walk;
+            rw(same);
+            ureach_refl(f, y)
+        },
+        Cons(s, t) with (ih) => {
+            let ⟨here, rest⟩ := walk;
+            have first: Mem(edge_of(s.edge), f) := chosen(s, Inl(Refl()));
+            have step: UReach(f, s.start(), s.stop()) := match s generalizing (first) {
+                UfStep::mk(e, true) => ureach_edge_fwd(f, edge_of(e), first),
+                UfStep::mk(e, false) => ureach_edge_bwd(f, edge_of(e), first),
+            };
+            rw(-here);
+            ureach_trans(f, _, _, _, step, ih(s.stop(), rest, λ x m => chosen(x, Inr(m))))
+        },
+    }
+}
+
+// There is an explanation exactly if the edges connect `x` and `y`.
+theorem kruskal_way_iff(n: ℕ, es: List<UEdge>, valid: EdgesValid(n, es), { x, y: ℕ }, in_x: x < n): (∃ path: List<UfStep<ℕ>>, buf_explain(kruskal_paths(n, es), x, y) = Some(path)) ↔ UReach(es, x, y) {
+    let right := kruskal_right(n, es);
+    let spans := (kruskal_spans(n, es, valid)).right(x, y);
+    let forest := kruskal_paths(n, es).current.forest;
+    ⟨λ way => {
+        let ⟨path, h⟩ := way;
+        let ⟨walk, chosen⟩ := kruskal_way(n, es, h);
+        spans.mpr(walk_reaches(kruskal(n, es), path, walk, chosen))
+    }, λ reach => {
+        have together: y < n ∧ uf_find(forest, x) = uf_find(forest, y) := Star::invariant(UStep(kruskal(n, es)), λ z => z < n ∧ uf_find(forest, x) = uf_find(forest, z), λ i j here step => {
+            let ⟨e, m, ends⟩ := step;
+            let ⟨in_u, in_v, one⟩ := right.links(link_of(e), mem_map(e, kruskal(n, es), link_of, m));
+            match ends {
+                Inl(⟨from, to⟩) => {
+                    rw(-from) in here;
+                    rw(-to);
+                    ⟨in_v, trans(_, _, _, here.right, one)⟩
+                },
+                Inr(⟨from, to⟩) => {
+                    rw(-from) in here;
+                    rw(-to);
+                    ⟨in_u, trans(_, _, _, here.right, sym(_, _, one))⟩
+                },
+            }
+        }, x, y, ⟨in_x, Refl()⟩, spans.mp(reach));
+        have size: forest.n = n := (UnionFind::made_forest(right.made)).left;
+        have low_x: x < forest.n := by omega;
+        have low_y: y < forest.n := by omega;
+        ⟨_, UfImage::explain_some((UnionFind::connected_iff(forest, low_x, low_y)).mpr(together.right))⟩
+    }⟩
+}
+
+theorem link_forest(s: BacktrackUnionFind<ℕ>, e: UEdge): weighted_link(s, e).current.forest = kruskal_link(s.current.forest, e) {
+    let f := s.current.forest;
+    match both(both(uf_inside(f, e.u), uf_inside(f, e.v)), neg(uf_connected(f, e.u, e.v))) {
         true => Refl(),
         false => Refl(),
     }
 }
 
-theorem weighted_link_spec(s: BacktrackUnionFind<Nat>, e: UEdge): weighted_link(s, e).current.forest == kruskal_link(s.current.forest, e) {
-    let f := s.current.forest;
-    weighted_guard(s, e, both(both(uf_inside(f, e.u), uf_inside(f, e.v)), neg(uf_connected(f, e.u, e.v))))
-}
-
-theorem weighted_paths_spec(n: Nat, f: List<UEdge>): kfold(buf_new<Nat>(n), weighted_link, f).current.forest == kfold(uf_new(n), kruskal_link, f) { kfold_map(buf_new<Nat>(n), uf_new(n), weighted_link, kruskal_link, Refl(), weighted_link_spec, f) }
-
-theorem kruskal_paths_spec(n: Nat, es: List<UEdge>): kruskal_paths(n, es).current.forest == kruskal_with_uf(n, es).snd { weighted_paths_spec(n, kruskal(n, es)) }
-
-theorem kruskal_paths_len(n: Nat, es: List<UEdge>): kruskal_paths(n, es).current.forest.n == n {
-    let s := kruskal_paths(n, es).current.forest;
-    let t := kruskal_with_uf(n, es).snd;
-    trans(s.n, t.n, n, cong(|a: UnionFind| a.n, s, t, kruskal_paths_spec(n, es)), kruskal_uf_len(n, es))
-}
-
-theorem kruskal_paths_connected(n: Nat, es: List<UEdge>, x, y: Nat): uf_connected(kruskal_paths(n, es).current.forest, x, y) == uf_connected(kruskal_with_uf(n, es).snd, x, y) { cong(|s: UnionFind| uf_connected(s, x, y), kruskal_paths(n, es).current.forest, kruskal_with_uf(n, es).snd, kruskal_paths_spec(n, es)) }
-
-inductive UfChain(f: List<UEdge>): List<UfStep<Nat>> → Nat → Nat → Sort {
-    ChainHere(x: Nat): UfChain(f, Nil<UfStep<Nat>>, x, x),
-    ChainForward(e: UfEdge<Nat>, t: List<UfStep<Nat>>, z: Nat, p: weighted_edge_in(f, e), rest: UfChain(f, t, e.b, z)): UfChain(f, Cons(UfStep::mk(e, true), t), e.a, z),
-    ChainBackward(e: UfEdge<Nat>, t: List<UfStep<Nat>>, z: Nat, p: weighted_edge_in(f, e), rest: UfChain(f, t, e.a, z)): UfChain(f, Cons(UfStep::mk(e, false), t), e.b, z),
-}
-
-fn WeightedChain(f: List<UEdge>, x, y: Nat) → Sort { ∃ ss: List<UfStep<Nat>>, UfChain(f, ss, x, y) }
-
-theorem weighted_cons(f: List<UEdge>, e: UEdge, m: Mem(e, f), x, y, z: Nat, dir: Or<And<e.u == x, e.v == y>, And<e.v == x, e.u == y>>, tail: WeightedChain(f, y, z)): WeightedChain(f, x, z) {
-    match e generalizing (m, dir) {
-        UEdge::mk(a, b, w) => match dir {
-            Inl(p) => j(p.left, |i: _, _: _| WeightedChain(f, i, z), ⟨Cons(UfStep::mk(UfEdge::mk(a, b, w), true), tail.witness), ChainForward(UfEdge::mk(a, b, w), tail.witness, z, m, j(sym(b, y, p.right), |i: _, _: _| UfChain(f, tail.witness, i, z), tail.proof))⟩),
-            Inr(p) => j(p.left, |i: _, _: _| WeightedChain(f, i, z), ⟨Cons(UfStep::mk(UfEdge::mk(a, b, w), false), tail.witness), ChainBackward(UfEdge::mk(a, b, w), tail.witness, z, m, j(sym(a, y, p.right), |i: _, _: _| UfChain(f, tail.witness, i, z), tail.proof))⟩),
-        },
+theorem kfold_map(init: BacktrackUnionFind<ℕ>, f: List<UEdge>): kfold(init, weighted_link, f).current.forest = kfold(init.current.forest, kruskal_link, f) {
+    match f {
+        Nil => Refl(),
+        Cons(e, t) with (ih) => trans(_, _, _, link_forest(kfold(init, weighted_link, t), e), cong(λ s => kruskal_link(s, e), _, _, ih)),
     }
 }
 
-theorem weighted_chain_n(f: List<UEdge>, k: Nat): Pi(|x, y: Nat| StarN<Nat>(UStep(f), k, x, y) → WeightedChain(f, x, y)) {
-    match k {
-        Zero => |x: _, y: _, p: _| j(p, |i: _, _: _| WeightedChain(f, x, i), ⟨Nil<UfStep<Nat>>, ChainHere(x)⟩),
-        Succ(j) with (ih) => |x: _, y: _, p: _| {
-            let step := p.proof.left;
-            weighted_cons(f, step.witness, step.proof.left, x, p.witness, y, step.proof.right, ih(p.witness, y, p.proof.right))
-        },
-    }
-}
+// Without the reasons it is the union-find of `kruskal_with_uf`.
+theorem kruskal_paths_spec(n: ℕ, es: List<UEdge>): kruskal_paths(n, es).current.forest = kruskal_with_uf(n, es).snd { kfold_map(buf_new<ℕ>(n), kruskal(n, es)) }
 
-theorem kruskal_paths_chain(n: Nat, es: List<UEdge>, x, y: Nat, reach: UReach(kruskal(n, es), x, y)): WeightedChain(kruskal(n, es), x, y) { weighted_chain_n(kruskal(n, es), reach.witness, x, y, reach.proof) }
-
-theorem kruskal_paths_complete(n: Nat, es: List<UEdge>, valid: EdgesValid(n, es), x, y: Nat, reach: UReach(es, x, y)): WeightedChain(kruskal(n, es), x, y) { kruskal_paths_chain(n, es, x, y, kruskal_spans(n, es, valid).right(x, y).mp(reach)) }
-
-theorem kruskal_parallel_reverse: buf_explain(kruskal_paths(2, [UEdge::mk(0, 1, 3), UEdge::mk(0, 1, 1)]), 1, 0) == Some([UfStep::mk(UfEdge::mk(0, 1, 1), false)]) = Refl();
+theorem kruskal_parallel_reverse: buf_explain(kruskal_paths(2, [UEdge::mk(0, 1, 3), UEdge::mk(0, 1, 1)]), 1, 0) = Some([UfStep::mk(UfEdge::mk(0, 1, 1), false)]) { Refl() }
