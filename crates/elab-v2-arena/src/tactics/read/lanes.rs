@@ -67,7 +67,7 @@ impl Reader<'_, '_, '_> {
             }
             let (head, _) = self.t.el.a.head_args(body);
             let next = if let N::Global(..) = head { let x = self.t.el.a.open_once(self.t.el.module, body)?; self.t.copy(x)? } else { body };
-            let next = if next == body { self.t.whnf(body)? } else { next };
+            let next = if next == body { self.opened(body)? } else { next };
             if next == body { return Ok(None) }
             body = next;
         }

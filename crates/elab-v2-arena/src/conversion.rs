@@ -113,15 +113,29 @@ impl Arena {
     }
 
     /// Open the name at the head of `x`, or take the field that it asks for, and no more than that.
-    /// `laws.monoid.unit` is `BitVec::ofNat(0)` then, and not yet what that computes to.
+    /// `laws.monoid.unit` is `BitVec::ofNat(0)` then, and not yet what that computes to. A field of
+    /// what a loop gives stays as it is, since finding it would run the loop.
     pub(super) fn open_once(&mut self, module: &Module, x: E) -> Result<E> {
-        let (Global(id, _), mut args) = self.head_args(x) else { return Ok(x) };
-        let Some(&field) = module.observations.get(&id) else { return self.unfold(module, x) };
-        args.reverse();
-        let Some(value) = self.observe(module, id, field, &mut args, 0)? else { return Ok(x) };
-        args.reverse();
-        let x = self.apply(value, &args)?;
-        self.beta(x)
+        let (Global(id, _), args) = self.head_args(x) else { return Ok(x) };
+        let Some(&(of, _)) = module.observations.get(&id) else { return self.unfold(module, x) };
+        let params = module.families[&of].params.len();
+        let Some(&(mut record)) = args.get(params) else { return Ok(x) };
+        loop {
+            self.tick(0)?;
+            let (head, given) = self.head_args(record);
+            let opened = match head {
+                Global(ctor, _) if module.built_by(ctor) == Some(of) => {
+                    let Some(&field) = given.get(params + (id - of - 2) as usize) else { return Ok(x) };
+                    let x = self.apply(field, &args[params + 1..])?;
+                    return self.beta(x)
+                }
+                Global(..) => self.open_once(module, record)?,
+                Lam(..) => self.beta(record)?,
+                _ => return Ok(x),
+            };
+            if opened == record { return Ok(x) }
+            record = opened;
+        }
     }
 
     // Only a saturated projection can take a corecursor step. Recursive

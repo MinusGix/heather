@@ -1075,3 +1075,32 @@ All 102 declarations checked, without axioms. What the proofs needed:
 - **A name for the loop when it is halfway.** `cat` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `cat_from(fine, …)`, the loop from any `fine` on, and that had to be written by hand (16 lines).
 - `cat_tells`, `cat_joins` and `cat_quiet` stayed as they were, and `buffer_gives` but for a word in its statement (`Gives(true, …)`).
 - One bug: [`ground` after `rw` with `loop_eq`](../../issues/ground-after-loop-eq-of-a-loop-that-leaves.md).
+
+### What a compiled program needs
+
+*From the thread of the compiler, 2026-12-24.* The program that should compile, `echo` with one argument on each line:
+
+```heather
+fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
+    for a in args {
+        out.write(a)?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+```
+
+**This compiles today,** with the name `print` in place of `write`, since `Output::write` is taken by the single call. It prints its arguments. With `/dev/full` as its output it writes `no space left` once and ends with status 1. It is a test in `crates/k1-cli/tests/objects.rs`:
+
+```heather
+fn Output::print(self: &mut Output, t: Text) → Result<Unit, Error> { ok_unless(File::send_all(&mut self, t)) }
+```
+
+`File::send_all` for `Output` and `Errors` is one routine each, however often a program writes. What is left:
+
+| What | Who |
+| --- | --- |
+| **The name.** `Output::write` and `Errors::write` are the single call today. I agree to `write_once` for them. They are used in `lib/std/world/output.hthr`, in `lib/native/lent.hthr` (`write::native` and `write_errors::native`), `lib/native/examples/primes/on_heap.hthr`, and three tests in `crates/k1-cli/tests/objects.rs` | the thread that makes `write` return a `Result`, in the same change |
+| **No second word for it.** `out.print(a)` would do the same as `out.write(a)`. *Recommended:* only `write`, and `print` if it takes anything that can be shown, as `out.print(n)` for a number | Minus |
+| **`?` and `return`** | done, also in a loop. The program above compiles with `out.print(a)?`, 2583 bytes with its proof checked. One case is left: [a loop that doesn't use the output](../../issues/reader-leaves-a-loop-beside-an-output.md) can't be left with `return` |
+| **`main` with a `Result`** | done, for `Result<Unit, Error>` and `Result<u8, Error>`. An `Err` is a line on the errors, `why.text`, and the status 1. The name of the program isn't in front of it yet (question 158) |

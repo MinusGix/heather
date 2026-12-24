@@ -33,8 +33,8 @@ enum Kind {
     Known { m: Local },
     /// A test that has to come out as `want` before the code is run.
     Test { test: Local, want: Local },
-    /// An instance of a class. Without one, the next rule is tried.
-    Instance,
+    /// An instance of a class, `given` by the expression or looked for. Without one, the next rule is tried.
+    Instance { given: bool },
 }
 
 /// Why a rule applies, given that the buffers in scope fit in memory.
@@ -62,9 +62,15 @@ pub(super) struct Missing { rule: u32, why: String, of: String, at: Option<Rc<Sp
 /// What a try can change, to take it back.
 pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, placed: Vec<Key> }
 
+impl Binder {
+    fn asks(&self) -> bool { matches!(self.kind, Kind::Instance { given: false }) }
+}
+
 impl Rule {
     pub fn sums(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Sum)) }
-    pub fn asks(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Instance)) }
+    /// Whether it needs an instance that isn't in the expression. `send_all(file, text)` has the one that
+    /// says how `file` is written to, so an equation about it doesn't ask.
+    pub fn asks(&self) -> bool { self.binders.iter().any(Binder::asks) }
 }
 
 impl Reader<'_, '_, '_> {
@@ -153,7 +159,11 @@ impl Reader<'_, '_, '_> {
                 (N::Global(w, _), _) if Some(w) == self.t.el.module.built_by(self.t.id("Width::w8")) => Kind::Width,
                 (N::Global(s, _), _) if s == self.t.id("Sum") => { sums = true; Kind::Sum }
                 (N::Nat, _) if sums => Kind::Rest,
-                (N::Global(c, _), _) if self.t.el.module.families.get(&c).is_some_and(|f| f.class) => Kind::Instance,
+                (N::Global(c, _), _) if self.t.el.module.families.get(&c).is_some_and(|f| f.class) => {
+                    let mut given = false;
+                    for &x in &args { given = given || self.t.el.a.depends_on(x, (domains.len() - 1 - i) as u32, self.t.d)?; }
+                    Kind::Instance { given }
+                }
                 (N::Global(s, _), args) if s == self.t.id("small") => match self.t.el.a.get(args[1]) {
                     N::Var(j) => Kind::Small { of: place(j) },
                     _ => Kind::Plain,
@@ -194,7 +204,7 @@ impl Reader<'_, '_, '_> {
         // The constants of a sum are known when it is taken apart.
         if rule.sums() { return Ok(Some(found)) }
         for (i, b) in rule.binders.iter().enumerate() {
-            if let (Kind::Instance, None) = (&b.kind, &found[i]) {
+            if let (Kind::Instance { .. }, None) = (&b.kind, &found[i]) {
                 let env = self.filled(&found[..i]);
                 let class = self.t.term(&Src { x: b.ty, ..env })?;
                 let (class, about) = self.t.el.a.head_args(class);
@@ -334,7 +344,7 @@ impl Reader<'_, '_, '_> {
 
     /// The classes that a rule asks for.
     pub(super) fn classes(&self, rule: &Rule) -> Vec<u32> {
-        rule.binders.iter().filter(|b| matches!(b.kind, Kind::Instance)).filter_map(|b| match self.t.el.a.head_of(b.ty) { N::Global(id, _) => Some(id), _ => None }).collect()
+        rule.binders.iter().filter(|b| b.asks()).filter_map(|b| match self.t.el.a.head_of(b.ty) { N::Global(id, _) => Some(id), _ => None }).collect()
     }
 
     /// `y` is the expression at `key` in another form, by a rule that asks for nothing. What was asked
@@ -382,7 +392,7 @@ impl Reader<'_, '_, '_> {
             }
             N::Succ(p) => {
                 let x = self.t.term(arg)?;
-                let x = self.t.whnf(x)?;
+                let x = self.opened(x)?;
                 let y = match self.t.el.a.get(x) {
                     N::Succ(y) => y,
                     N::Lit(n) if n > 0 => self.t.put(N::Lit(n - 1))?,
@@ -420,7 +430,7 @@ impl Reader<'_, '_, '_> {
                         _ => x,
                     };
                     let y = self.t.copy(y)?;
-                    let y = if y == x { self.t.whnf(x)? } else { y };
+                    let y = if y == x { self.opened(x)? } else { y };
                     if y == x { break }
                     x = y;
                 }
@@ -430,6 +440,8 @@ impl Reader<'_, '_, '_> {
                     }
                     return Ok(true)
                 }
+                // A name can stand for the same as what is there, as `Text` does for `List<u8>`.
+                if patterns.is_empty() { later.push((pattern, arg.clone())); return Ok(true) }
                 Ok(false)
             }
         }
@@ -451,7 +463,7 @@ impl Reader<'_, '_, '_> {
                 return Ok(Some(args))
             }
             let y = if matches!(self.t.el.a.head_of(body), N::Global(..)) { self.t.el.a.open_once(self.t.el.module, body)? } else { body };
-            let y = if y == body { self.t.whnf(body)? } else { self.t.copy(y)? };
+            let y = if y == body { self.opened(body)? } else { self.t.copy(y)? };
             if y == body { return Ok(None) }
             body = y;
         }

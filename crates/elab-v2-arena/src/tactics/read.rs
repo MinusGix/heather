@@ -85,7 +85,7 @@ const TOO_LONG: &str = "with this, the code has more than 4,000 steps in a row. 
 /// Code that is being read from the start on.
 struct Line { scope: Scope, steps: Vec<Step>, outs: Rc<Vec<Vec<Ty>>> }
 
-/// How many steps it may take to see that a term with variables is a number.
+/// How many steps it may take to compute a term with variables. See [Reader::near].
 const NEAR: usize = 1 << 14;
 
 struct Reader<'e, 'a, 'b> {
@@ -289,14 +289,20 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(Width::ALL.into_iter().find(|w| n == Some(w.bits())))
     }
 
-    /// The number that a term computes to, if it is a small one. With variables in it, a term can be
-    /// the length of what a loop gives, and a number is only looked for near by.
-    fn literal(&mut self, n: Local) -> Result<Option<u64>> {
-        if self.t.el.a.is_closed(n) { return self.computed(n) }
+    /// The number that a term computes to, if it is a small one.
+    fn literal(&mut self, n: Local) -> Result<Option<u64>> { Ok(self.near(n, Self::computed)?.flatten()) }
+
+    /// What a term computes to, or itself if that isn't near by.
+    fn opened(&mut self, x: Local) -> Result<Local> { Ok(self.near(x, |me, x| me.t.whnf(x))?.unwrap_or(x)) }
+
+    /// Compute a term. With variables in it, it can be what a loop gives, and nobody wants to run that
+    /// here. So then it may only take a few steps.
+    fn near<T>(&mut self, x: Local, compute: impl FnOnce(&mut Self, Local) -> Result<T>) -> Result<Option<T>> {
+        if self.t.el.a.is_closed(x) { return compute(self, x).map(Some) }
         let rest = self.t.el.a.allot(NEAR);
-        let found = self.computed(n);
+        let found = compute(self, x);
         self.t.el.a.give_back(rest);
-        match found { Err(e) if e.message == "fuel" && rest > 0 => Ok(None), found => found }
+        match found { Err(e) if e.message == "fuel" && rest > 0 => Ok(None), found => found.map(Some) }
     }
 
     fn computed(&mut self, n: Local) -> Result<Option<u64>> {

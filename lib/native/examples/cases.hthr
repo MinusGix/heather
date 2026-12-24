@@ -1,0 +1,77 @@
+// One word against many numbers. The optimizer asks `x < 5` first, and so on in each half.
+// [optimized.hthr](optimized.hthr) says how many tests are left.
+import std::word;
+import native::native;
+import native::forms;
+
+// What a small calculator does for each key. Nine tests in a row, in no order.
+fn calculate(key: u8, a, b: u64) → u64 {
+    if key == 4 {
+        a + b
+    } else if key == 1 {
+        a - b
+    } else if key == 2 {
+        a * b
+    } else if key == 3 {
+        a & b
+    } else if key == 0 {
+        a | b
+    } else if key == 5 {
+        a ⊕ b
+    } else if key == 6 {
+        a * 3 + b
+    } else if key == 7 {
+        b - a
+    } else if key == 8 {
+        a * a
+    } else {
+        a
+    }
+}
+
+fn calculate::native → Native(calculate) { by read }
+
+// Many numbers in one test. There is no jump for each of them, and one question first halves the work.
+// The place of the first byte that ends a word.
+fn word_end(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut i: u64 = 0;
+    while i < n && ! (xs[i] == 32 || xs[i] == 10 || xs[i] == 13 || xs[i] == 9 || xs[i] == 44 || xs[i] == 58 || xs[i] == 93 || xs[i] == 125) {
+        i := i + 1;
+    }
+    i
+}
+
+fn word_end::native → Native(word_end) { by read }
+
+// Three tests stay a row, and the last one becomes a choice between two words.
+fn three(key: u8, a, b: u64) → u64 {
+    if key == 4 {
+        a + b
+    } else if key == 1 {
+        a - b
+    } else if key == 2 {
+        a * b
+    } else {
+        a
+    }
+}
+
+fn three::native → Native(three) { by read }
+
+// So do numbers that are far apart, if there is much to do for all others: it would be written once
+// between any two of them.
+fn sparse(key: u8, a, b: u64) → u64 {
+    if key == 10 {
+        a + b
+    } else if key == 20 {
+        a - b
+    } else if key == 30 {
+        a * b
+    } else if key == 40 {
+        a & b
+    } else {
+        ((a * 7) ⊕ (b * 5)) * ((a + b) ⊕ (b - a)) + ((a ⊕ b) * 9 + (a & b) * 11)
+    }
+}
+
+fn sparse::native → Native(sparse) { by read }

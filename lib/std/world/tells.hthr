@@ -1,0 +1,322 @@
+// What arrives when a program says a number or an error digit by digit (`tell.hthr`): the same as `show` writes, or a
+// beginning of it if there was trouble.
+import self::error;
+import self::linux;
+import self::output;
+import self::tell;
+import self::text;
+import self::write;
+import std::core::loop;
+import std::core::result;
+import std::num;
+import std::data::bitvec::div;
+import std::tactic::ground;
+import std::text::decimal;
+import std::text::show;
+import std::word;
+
+// # Digits from the front
+theorem tenfold(k: ℕ): 10 ^ Succ(k) = 10 ^ k * 10 { Refl() }
+
+theorem below_power(k: ℕ): k <= 10 ^ k {
+    match k {
+        0 => by omega,
+        Succ(j) with (ih) => {
+            have more := tenfold(j);
+            have some := ten_pow_positive(j);
+            by omega
+        },
+    }
+}
+
+// `n` from the place `10 ^ k` on, without the zeros in front.
+fn Digits::from(k, n: ℕ) → Text {
+    match k {
+        0 => [digit(n % 10)],
+        Succ(j) with (rest) => if 10 ^ Succ(j) <= n { Cons(digit(n / 10 ^ Succ(j) % 10), rest) } else { rest },
+    }
+}
+
+theorem Digits::front(j: ℕ): ∀ n: ℕ, places(Succ(j), n) = Cons(digit(n / 10 ^ j % 10), places(j, n)) {
+    match j {
+        0 => λ n => cong(λ m => [digit(m % 10)], _, _, div_one(n).symm),
+        Succ(i) with (ih) => λ n => {
+            have down: n / 10 / 10 ^ i = n / 10 ^ Succ(i) := div_div(n, 10, 10 ^ i, by omega, ten_pow_positive(i)).trans(cong(λ m => n / m, _, _, mul_comm(10, 10 ^ i).trans(tenfold(i))));
+            map_eq(λ(t: Text) => t ++ [digit(n % 10)], _, _, ih(n / 10)).trans(cong(λ m => Cons(digit(m % 10), places(Succ(i), n)), _, _, down))
+        },
+    }
+}
+
+theorem Digits::here(j, n: ℕ, big: 10 ^ Succ(j) <= n): Digits::from(Succ(j), n) = Cons(digit(n / 10 ^ Succ(j) % 10), Digits::from(j, n)) {
+    if h: 10 ^ Succ(j) <= n { Refl() } else { false_elim(h(big)) }
+}
+
+theorem Digits::later(j, n: ℕ, small: ¬(10 ^ Succ(j) <= n)): Digits::from(Succ(j), n) = Digits::from(j, n) {
+    if h: 10 ^ Succ(j) <= n { false_elim(small(h)) } else { Refl() }
+}
+
+// Once a digit has been written, all that follow are.
+theorem Digits::all(k, n: ℕ, big: 10 ^ k <= n): Digits::from(k, n) = places(Succ(k), n) {
+    match k generalizing (big) {
+        0 => Refl(),
+        Succ(j) with (ih) => {
+            have big: 10 ^ Succ(j) <= n := big;
+            have more := tenfold(j);
+            have less: 10 ^ j <= n := by omega;
+            if h: 10 ^ Succ(j) <= n { cong(λ rest => Cons(digit(n / 10 ^ Succ(j) % 10), rest), _, _, ih(less)).trans(Digits::front(Succ(j))(n).symm) } else { false_elim(h(big)) }
+        },
+    }
+}
+
+theorem Digits::whole(k, n: ℕ, small: n < 10 ^ Succ(k)): Digits::from(k, n) = decimal(n) {
+    match k generalizing (small) {
+        0 => {
+            have small: n < 10 := small;
+            cong(λ m => [digit(m)], _, _, mod_of_lt(n, 10, small)).trans(decimal_one(n, n, by omega).symm)
+        },
+        Succ(j) with (ih) => if big: 10 ^ Succ(j) <= n {
+            have top: tens(Succ(j), n) <= 9 := {
+                rw(tens_is_div(Succ(j), n));
+                have small: n < 10 ^ Succ(j) * 10 := small;
+                have few := div_lt_of_lt_mul(n, 10 ^ Succ(j), 10, small);
+                by omega
+            };
+            have lead: 1 <= tens(Succ(j), n) := {
+                rw(tens_is_div(Succ(j), n));
+                le_div_of_mul_le(n, 10 ^ Succ(j), 1, ten_pow_positive(Succ(j)), by omega)
+            };
+            have room: Succ(j) <= n := le_trans(_, _, _, below_power(Succ(j)), big);
+            have all: Digits::from(Succ(j), n) = decimal(n) := Digits::all(Succ(j), n, big).trans(decimal_places(Succ(j), n, n, room, top, lead).symm);
+            Digits::here(j, n, big).trans(all)
+        } else { ih(by omega) },
+    }
+}
+
+// # A number
+theorem digit_sent(d: ℕ, small: d < 10): take(drop(b"0123456789", d), 1) = [digit(d)] {
+    match d {
+        0 => Refl(),
+        1 => Refl(),
+        2 => Refl(),
+        3 => Refl(),
+        4 => Refl(),
+        5 => Refl(),
+        6 => Refl(),
+        7 => Refl(),
+        8 => Refl(),
+        9 => Refl(),
+        _ => false_elim(by omega),
+    }
+}
+
+// What one place adds.
+fn Digits::at(k, n: ℕ) → Text {
+    match k {
+        0 => [digit(n % 10)],
+        Succ(j) => if 10 ^ Succ(j) <= n { [digit(n / 10 ^ Succ(j) % 10)] } else { b"" },
+    }
+}
+
+theorem Digits::at_next(j, n: ℕ): Digits::from(Succ(j), n) = Digits::at(Succ(j), n) ++ Digits::from(j, n) {
+    if 10 ^ Succ(j) <= n { Refl() } else { Refl() }
+}
+
+theorem Digits::value(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k): (n / place % 10).toNat() = n.toNat() / 10 ^ k % 10 {
+    have some: 0 < place.toNat() := {
+        rw(there);
+        ten_pow_positive(k)
+    };
+    BitVec::toNat_urem(n / place, 10).trans(cong(λ m => m % 10, _, _, BitVec::toNat_udiv(n, place, some).trans(cong(λ d => n.toNat() / d, _, _, there))))
+}
+
+theorem Digits::first({ place: u64 }, there: place.toNat() = 10 ^ 0): place = 1 {
+    have one: place.toNat() = 1 := there;
+    by omega
+}
+
+theorem Digits::below({ n, place: u64 }, { p: ℕ }, there: place.toNat() = p, low: p <= n.toNat()): place <= n { by omega }
+
+theorem Digits::not_first({ place: u64 }, j: ℕ, there: place.toNat() = 10 ^ Succ(j), h: place = 1): Empty {
+    have more := tenfold(j);
+    have some := ten_pow_positive(j);
+    by omega
+}
+
+theorem Digits::tenth({ place: u64 }, j: ℕ, there: place.toNat() = 10 ^ Succ(j)): (place / 10).toNat() = 10 ^ j {
+    have more := tenfold(j);
+    by omega
+}
+
+theorem Digits::written(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, h: place <= n ∨ place = 1): take(drop(b"0123456789", (n / place % 10).toNat()), 1) = Digits::at(k, n.toNat()) {
+    rw(Digits::value(n, place, k, there), digit_sent(n.toNat() / 10 ^ k % 10, by omega));
+    match k generalizing (there) {
+        0 => cong(λ m => [digit(m % 10)], _, _, div_one(n.toNat())),
+        Succ(j) => if big: 10 ^ Succ(j) <= n.toNat() { Refl() } else {
+            {
+                match h {
+                    Inl(low) => false_elim(big({
+                        have low: place.toNat() <= n.toNat() := low;
+                        by omega
+                    })),
+                    Inr(one) => false_elim(Digits::not_first(j, there, one)),
+                }
+            }
+        },
+    }
+}
+
+theorem Digits::left_out(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, h: ¬(place <= n ∨ place = 1)): Digits::at(k, n.toNat()) = b"" {
+    match k generalizing (there) {
+        0 => false_elim(h(Inr(Digits::first(there)))),
+        Succ(j) => if big: 10 ^ Succ(j) <= n.toNat() { false_elim(h(Inl(Digits::below(there, big)))) } else { Refl() },
+    }
+}
+
+theorem File::sends_digit<F: Takes>(file: F, n, place: u64, trouble: Option<Error>, k: ℕ, there: place.toNat() = 10 ^ k, all: Text, before: Arrived(F.sent(file), all, trouble)): {
+    let mut out := file;
+    let trouble := File::send_digit(&mut out, n, place, trouble);
+    Arrived(F.sent(out), all ++ Digits::at(k, n.toNat()), trouble)
+} {
+    match trouble generalizing (before) {
+        Some(why) => Begins::more(before, _),
+        None => {
+            if h: place <= n || place = 1 {
+                have sent := File::sends_all(take(drop(b"0123456789", (n / place % 10).toNat()), 1), file);
+                have before: F.sent(file) = all := before;
+                have text := Digits::written(n, place, k, there, h);
+                rw(before) in sent;
+                eq_subst_r(λ t => Arrived(F.sent((File::send_all(file, take(drop(b"0123456789", (n / place % 10).toNat()), 1))).snd), all ++ t, (File::send_all(file, take(drop(b"0123456789", (n / place % 10).toNat()), 1))).fst), text, sent)
+            } else {
+                have before: F.sent(file) = all := before;
+                rw(Digits::left_out(n, place, k, there, h));
+                before.trans(append_nil(all).symm)
+            }
+        },
+    }
+}
+
+theorem File::sends_from<F: Takes>(n: u64, k: ℕ): ∀ file: F, ∀ place: u64, ∀ trouble: Option<Error>, ∀ all: Text, place.toNat() = 10 ^ k → Arrived(F.sent(file), all, trouble) → {
+    let end := Loop::run(File::send_number::loop(F := F, n), (file, (place, trouble)));
+    Arrived(F.sent(end.fst), all ++ Digits::from(k, n.toNat()), end.snd.snd)
+} {
+    match k {
+        0 => λ file place trouble all there before => {
+            have one: place = 1 := Digits::first(there);
+            rw(File::send_number::loop_eq(F := F, n, file, place, trouble), one, File::send_number::loop_eq(F := F, n, _, 1 / 10, _));
+            have next := File::sends_digit(file, n, 1, trouble, 0, Refl(), all, before);
+            next
+        },
+        Succ(j) with (ih) => λ file place trouble all there before => {
+            rw(File::send_number::loop_eq(F := F, n, file, place, trouble));
+            have some: place != 0 := λ none => {
+                have more := tenfold(j);
+                have some := ten_pow_positive(j);
+                by omega
+            };
+            if h: place != 0 {
+                have next := File::sends_digit(file, n, place, trouble, Succ(j), there, all, before);
+                have rest := ih((File::send_digit(file, n, place, trouble)).snd, place / 10, (File::send_digit(file, n, place, trouble)).fst, all ++ Digits::at(Succ(j), n.toNat()), Digits::tenth(j, there), next);
+                rw(append_assoc(all, Digits::at(Succ(j), n.toNat()), Digits::from(j, n.toNat())), -Digits::at_next(j, n.toNat())) in rest;
+                rest
+            } else { false_elim(h(some)) }
+        },
+    }
+}
+
+theorem File::sends_number<F: Takes>(file: F, n: u64): {
+    let mut out := file;
+    let trouble := File::send_number(&mut out, n);
+    Arrived(F.sent(out), F.sent(file) ++ n.shown, trouble)
+} {
+    have start: (10_000_000_000_000_000_000: u64).toNat() = 10 ^ 19 := {
+        have here: (10_000_000_000_000_000_000: u64).toNat() = 10_000_000_000_000_000_000 := by omega;
+        here.trans(Refl())
+    };
+    have all := File::sends_from(n, 19, file, 10_000_000_000_000_000_000, None, F.sent(file), start, Refl());
+    rw(Digits::whole(19, n.toNat(), le_trans(_, _, _, BitVec::toNat_lt_pow(n), le_of_leb(2 ^ 64, 10 ^ 20, Refl())))) in all;
+    all
+}
+
+// # The line of an error
+theorem Error::says_by_number(number: u64, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28)): Error::told(number.toNat()) = b"error " ++ number.shown {
+    says_number(number.toNat(), λ h => a(by omega), λ h => b(by omega), λ h => c(by omega), λ h => d(by omega), λ h => e(by omega), λ h => f(by omega))
+}
+
+theorem File::words_are(number: u64): {
+    let words := File::words(number);
+    if words = b"" { Error::told(number.toNat()) = b"error " ++ number.shown } else { Error::told(number.toNat()) = words }
+} {
+    rw(File::words);
+    if a: number = 0 {
+        rw(a);
+        Refl()
+    } else if b: number = 2 {
+        rw(b);
+        Refl()
+    } else if c: number = 13 {
+        rw(c);
+        Refl()
+    } else if d: number = 17 {
+        rw(d);
+        Refl()
+    } else if e: number = 21 {
+        rw(e);
+        Refl()
+    } else if f: number = 28 {
+        rw(f);
+        Refl()
+    } else {
+        Error::says_by_number(number, a, b, c, d, e, f)
+    }
+}
+
+// A step after another one, which is left out if that one had trouble.
+theorem File::goes_on<F: Takes>(got: Pair<Option<Error>, F>, next: F → Pair<Option<Error>, F>, all, more: Text, before: Arrived(F.sent(got.snd), all, got.fst), after: ∀ file: F, F.sent(file) = all → Arrived(F.sent((next(file)).snd), all ++ more, (next(file)).fst)): {
+    let end := match got.fst {
+        Some(trouble) => (Some(trouble), got.snd),
+        None => next(got.snd),
+    };
+    Arrived(F.sent(end.snd), all ++ more, end.fst)
+} {
+    match got {
+        (Some(_), _) => Begins::more(before, more),
+        (None, file) => after(file, before),
+    }
+}
+
+theorem File::sends_after<F: Takes>(t: Text, all: Text, file: F, h: F.sent(file) = all): Arrived(F.sent((File::send_all(file, t)).snd), all ++ t, (File::send_all(file, t)).fst) {
+    have sent := File::sends_all(t, file);
+    rw(h) in sent;
+    sent
+}
+
+fn File::rest_of_line<F: Send>(number: u64, file: F) → Pair<Option<Error>, F> {
+    match (File::send_number(file, number)).fst {
+        Some(trouble) => (Some(trouble), (File::send_number(file, number)).snd),
+        None => File::send_all((File::send_number(file, number)).snd, b"\n"),
+    }
+}
+
+theorem File::sends_error<F: Takes>(file: F, why: Error): {
+    let mut out := file;
+    let trouble := File::send_error(&mut out, why);
+    Arrived(F.sent(out), F.sent(file) ++ why.text ++ b"\n", trouble)
+} {
+    have words := File::words_are(why.number);
+    let was := F.sent(file);
+    if none: File::words(why.number) = b"" {
+        let number := why.number.shown;
+        have words: why.text = b"error " ++ number := words;
+        rw(words, append_assoc(b"error ", number, b"\n"), -append_assoc(was, b"error ", number ++ b"\n"));
+        File::goes_on(File::send_all(file, b"error "), File::rest_of_line(why.number), was ++ b"error ", number ++ b"\n", File::sends_all(b"error ", file), λ file h => {
+            have sent := File::sends_number(file, why.number);
+            rw(h) in sent;
+            rw(-append_assoc(was ++ b"error ", number, b"\n"));
+            File::goes_on(File::send_number(file, why.number), λ file => File::send_all(file, b"\n"), (was ++ b"error ") ++ number, b"\n", sent, File::sends_after(b"\n", _))
+        })
+    } else {
+        have words: why.text = File::words(why.number) := words;
+        rw(words, -append_assoc(was, File::words(why.number), b"\n"));
+        File::goes_on(File::send_all(file, File::words(why.number)), λ file => File::send_all(file, b"\n"), was ++ File::words(why.number), b"\n", File::sends_all(File::words(why.number), file), File::sends_after(b"\n", _))
+    }
+}

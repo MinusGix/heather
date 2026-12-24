@@ -296,6 +296,15 @@ namespace Native {
             }
         }
 
+        // A test that asks which of these numbers a word is, such as `x == 32 || x == 10`. The answer
+        // for all other numbers is the same. `once` is for `x == 32`. The numbers are in order.
+        struct Asks {
+            word: Nat,
+            width: Width,
+            points: List<Nat>,
+            once: Bool
+        }
+
         // Its value if it is a constant, and how many tests it takes to know it if it is a test: a
         // branch on `a && b` can be one on `a` and one on `b`. Then what it is computed from, and what
         // the last step costs.
@@ -305,10 +314,11 @@ namespace Native {
             ors: Nat,
             halves: Halves,
             args: List<Nat>,
-            price: Nat
+            price: Nat,
+            asks: Option<Asks>
         }
 
-        fn made_as(v: Option<Nat>) → Made { Made::mk(v, 1, 1, Halves::one, Nil, 0) }
+        fn made_as(v: Option<Nat>) → Made { Made::mk(v, 1, 1, Halves::one, Nil, 0, None) }
 
         fn unknown_made → Made { made_as(None) }
 
@@ -354,8 +364,8 @@ namespace Native {
         fn made_by_two(o: Op, a, b: Made) → Made {
             match o {
                 logic(k) => match k {
-                    and => Made::mk(joined_bits(0, a.value, b.value), joined_tests(a, b, |a| a.ands), 1, Halves::one, Nil, 0),
-                    or => Made::mk(joined_bits(1, a.value, b.value), 1, joined_tests(a, b, |a| a.ors), Halves::one, Nil, 0),
+                    and => Made::mk(joined_bits(0, a.value, b.value), joined_tests(a, b, |a| a.ands), 1, Halves::one, Nil, 0, None),
+                    or => Made::mk(joined_bits(1, a.value, b.value), 1, joined_tests(a, b, |a| a.ors), Halves::one, Nil, 0, None),
                     xor => unknown_made
                 },
                 compare(k, _) => match a.value {
@@ -378,8 +388,8 @@ namespace Native {
                 },
                 Cons(a, xs) => match xs {
                     Nil => match o {
-                        invert => Made::mk(Option::map(a.value, |v: Nat| sub(1, v)), a.ors, a.ands, Halves::opposite(a.halves), Nil, 0),
-                        random => Made::mk(a.value, 1, 1, Halves::random, Nil, 0),
+                        invert => Made::mk(Option::map(a.value, |v: Nat| sub(1, v)), a.ors, a.ands, Halves::opposite(a.halves), Nil, 0, None),
+                        random => Made::mk(a.value, 1, 1, Halves::random, Nil, 0, None),
                         _ => unknown_made
                     },
                     Cons(b, _) => made_by_two(o, a, b)
@@ -391,7 +401,7 @@ namespace Native {
             match x {
                 anything => unknown_made,
                 constant(v) => made_as(Some(v)),
-                test(alone) => Made::mk(None, 1, 1, Halves::apart(alone), Nil, 0)
+                test(alone) => Made::mk(None, 1, 1, Halves::apart(alone), Nil, 0, None)
             }
         }
 
@@ -428,13 +438,63 @@ namespace Native {
             }
         }
 
+        fn put_number(n: Nat, ns: List<Nat>) → List<Nat> {
+            match ns {
+                Nil => [n],
+                Cons(m, rest) with (ih) => one_of(same(n, m), Cons(m, rest), one_of(leb(n, m), Cons(n, Cons(m, rest)), Cons(m, ih)))
+            }
+        }
+
+        fn all_numbers(ms: List<Nat>) → List<Nat> → List<Nat> {
+            match ms {
+                Nil => |ns| ns,
+                Cons(m, _) with (ih) => |ns| put_number(m, ih(ns))
+            }
+        }
+
+        fn asks_two(a, b: Option<Asks>) → Option<Asks> {
+            match a {
+                None => None,
+                Some(a) => match b {
+                    None => None,
+                    Some(b) => one_of(same(a.word, b.word), Some(Asks::mk(a.word, a.width, all_numbers(a.points)(b.points), false)), None)
+                }
+            }
+        }
+
+        fn asks_number(x: Nat, w: Width, v: Option<Nat>) → Option<Asks> { Option::map(v, |v: Nat| Asks::mk(x, w, [v], true)) }
+
+        fn asks_of(o: Op, ms: List<Made>, xs: List<Nat>) → Option<Asks> {
+            match ms {
+                Cons(a, Cons(b, Nil)) => match xs {
+                    Cons(x, Cons(y, Nil)) => match o {
+                        compare(k, w) => match k {
+                            equal => match b.value {
+                                Some(v) => asks_number(x, w, Some(v)),
+                                None => asks_number(y, w, a.value)
+                            },
+                            _ => None
+                        },
+                        logic(_) => asks_two(a.asks, b.asks),
+                        _ => None
+                    },
+                    _ => None
+                },
+                Cons(a, Nil) => match o {
+                    invert => Option::map(a.asks, |a: Asks| a with { once = false }),
+                    _ => None
+                },
+                _ => None
+            }
+        }
+
         // What the operation gives, and how it is computed.
         fn made_here(o: Op, known: Table<Made>, xs: List<Nat>) → Made {
             let m = made_by(o, map(xs, made_at(known)));
             Made::mk(m.value, m.ands, m.ors, match m.halves {
                 one => halves_of(o, known, xs),
                 h => h
-            }, xs, usual_price(o))
+            }, xs, usual_price(o), asks_of(o, map(xs, made_at(known)), xs))
         }
 
         fn push_made(known: Table<Made>, o: Op, xs: List<Nat>) → Table<Made> { Table::push(known, made_by(o, map(xs, made_at(known)))) }
@@ -449,6 +509,20 @@ namespace Native {
         fn unknown_as(vs: List<Ty>) → List<Made> { map(vs, |_| unknown_made) }
 
         // ## Notes about a part of a program
+        // A chain of tests that all ask which number a word is. `size` and `jumps` are those of what can
+        // be reached with several numbers, such as the last `else`. If the chain becomes a tree, there may be
+        // more of that.
+        struct Cases {
+            word: Nat,
+            width: Width,
+            points: List<Nat>,
+            tests: Nat,
+            size: Nat,
+            jumps: List<List<Arrival>>,
+            // Whether each other part is reached with one number.
+            exact: Bool
+        }
+
         struct Notes {
             // The places from outside that it uses.
             live: List<Nat>,
@@ -458,7 +532,9 @@ namespace Native {
             // Whether it has a test before any loop.
             tests: Bool,
             // Given the places from outside that are still used after it.
-            plan: List<Nat> → Plan
+            plan: List<Nat> → Plan,
+            // If it begins with tests of one word.
+            cases: Option<Cases>
         }
 
         // What an operation needs, and what it costs.
@@ -552,14 +628,207 @@ namespace Native {
             }
         }
 
-        // What only `known` uses is never written.
-        fn noted_set(k: Nat, x: Price, rest: Notes) → Notes {
-            let used = Places::has(k, rest.live);
-            let live = Places::below(k, rest.live);
-            Notes::mk(one_of(used, Places::merge(Places::all_of(x.needs))(live), live), rest.jumps, one_of(used, rest.size + x.size, rest.size), rest.tests, |after| Plan::step(rest.plan(after)))
+        // The chain begins after an operation, which gives place `k`.
+        fn cases_before(k: Nat, c: Option<Cases>) → Option<Cases> {
+            match c {
+                None => None,
+                Some(c) => one_of(leb(Succ(c.word), k), Some(c), None)
+            }
         }
 
-        fn noted_op(k: Nat, o: Op, xs: List<Nat>, known: Table<Made>, answer: Made, rest: Table<Made> → Notes) → Notes { noted_set(k, priced(o, known, answer.value, xs), rest(Table::push(known, answer))) }
+        // What only `known` uses is never written.
+        fn noted_set(k: Nat, ordered: Bool, x: Price, rest: Notes) → Notes {
+            let used = Places::has(k, rest.live);
+            let live = Places::below(k, rest.live);
+            Notes::mk(one_of(used, Places::merge(Places::all_of(x.needs))(live), live), rest.jumps, one_of(used, rest.size + x.size, rest.size), rest.tests, |after| Plan::step(rest.plan(after)), one_of(ordered, None, cases_before(k, rest.cases)))
+        }
+
+        fn noted_op(k: Nat, o: Op, xs: List<Nat>, known: Table<Made>, answer: Made, rest: Table<Made> → Notes) → Notes { noted_set(k, in_order(o), priced(o, known, answer.value, xs), rest(Table::push(known, answer))) }
+
+        // A label goes away if there is one jump, or if the code behind it is this small for all
+        // other jumps together. When a jump brings a constant, a test behind the label often goes
+        // away with it, and more may be copied if that is so for each jump. Without a test it is a
+        // copy that saves a jump and nothing else.
+        fn small_enough(tests, shorter: Bool) → Nat { one_of(tests, one_of(shorter, 16, 8), 2) }
+
+        // ## A chain of tests as a tree
+        // `if x == 0 { … } else if x == 1 { … } …` asks once for each number. Asking `x < 5` first, and so on
+        // in each half, takes as many questions as the number of tests has binary digits. All that follows is
+        // written for each answer, and there the walk knows the answer to every other question. So the plan
+        // only has to say which questions to ask first.
+        //
+        // Four tests or more, each with a jump, become a tree. Six numbers or more in one test, such as
+        // `x == 32 || x == 10 || …`, are computed without a jump, and a question first leaves four of them.
+        fn tree_enough → Nat { 4 }
+
+        fn numbers_enough → Nat { 6 }
+
+        // The proof about a program goes through all of it, so there is an end.
+        fn tree_most → Nat { 15 }
+
+        // Every fourth number.
+        fn fourths(ps: List<Nat>) → Nat → List<Nat> {
+            match ps {
+                Nil => |_| Nil,
+                Cons(p, _) with (ih) => |n| match n {
+                    Zero => Cons(p, ih(3)),
+                    Succ(n) => ih(n)
+                }
+            }
+        }
+
+        fn some_fourths(ps: List<Nat>) → List<Nat> { one_of(leb(numbers_enough, len(ps)), fourths(ps)(4), Nil) }
+
+        fn taken(ps: List<Nat>) → Nat → Pair<List<Nat>, List<Nat>> {
+            match ps {
+                Nil => |_| (Nil, Nil),
+                Cons(p, ps) with (ih) => |n| match n {
+                    Zero => (Nil, Cons(p, ps)),
+                    Succ(n) => (Cons(p, (ih(n)).fst), (ih(n)).snd)
+                }
+            }
+        }
+
+        // The one in the middle first, and then each half in the same way.
+        fn middle_first(steps: Nat) → List<Nat> → List<Nat> {
+            match steps {
+                Zero => |ps| ps,
+                Succ(_) with (ih) => |ps| {
+                    let halves = taken(ps)(len(ps) / 2);
+                    match halves.snd {
+                        Nil => Nil,
+                        Cons(m, high) => Cons(m, append(ih(halves.fst), ih(high)))
+                    }
+                }
+            }
+        }
+
+        // How often the last `else` is written, if there is a leaf for each number: from this one, or 0 at
+        // the start, up to the next. In a leaf with a single number the test has an answer.
+        fn open_leaves(ps: List<Nat>) → (from: Nat) → Nat {
+            match ps {
+                Nil => |_| 0,
+                Cons(p, ps) with (ih) => |from| match ps {
+                    Nil => 1,
+                    Cons(q, _) => one_of(Bool::and(same(from, p), same(q, p + 1)), 0, 1) + ih(q)
+                }
+            }
+        }
+
+        // `x < p` for each of these, as operations behind place `k`.
+        fn questions(w: Width, x: Nat, ps: List<Nat>) → Nat → List<Early> {
+            match ps {
+                Nil => |_| Nil,
+                Cons(p, _) with (ih) => |k| Cons(Early::mk(Op::word(w, BitVec::ofNat(p)), Nil), Cons(Early::mk(Op::compare(Compare::below, w), [x, k]), ih(k + 2)))
+            }
+        }
+
+        fn answers(ps: List<Nat>) → Nat → List<Nat> {
+            match ps {
+                Nil => |_| Nil,
+                Cons(_, _) with (ih) => |k| Cons(k + 1, ih(k + 2))
+            }
+        }
+
+        fn asking(xs: List<Early>, ks: List<Nat>, label: Option<Bool>, p: Plan) → Plan {
+            match p {
+                sides(ns, _, _, how, a, b) => Plan::sides(ns, xs, ks, match label {
+                    None => how,
+                    Some(shared) => Apart::label(shared, false)
+                }, a, b),
+                _ => Plan::sides(Nil, xs, ks, Apart::copies(false, false), Plan::simple, Plan::simple)
+            }
+        }
+
+        fn without_first(ps: List<Nat>) → List<Nat> {
+            match ps {
+                Nil => Nil,
+                Cons(_, ps) => ps
+            }
+        }
+
+        // The test at place number `k`, with the questions of its tree before it if that is worth it.
+        fn as_tree(k: Nat, n: Notes, c: Cases, or_else: Notes) → Notes {
+            let each = leb(tree_enough, c.tests);
+            let ps = one_of(each, without_first(c.points), some_fourths(c.points));
+            let more = one_of(Bool::and(each, c.exact), sub(open_leaves(c.points)(0), 1), len(ps));
+            let asked = middle_first(tree_most)(ps);
+            one_of(Bool::and(Bool::and(leb(1, len(ps)), leb(len(ps), tree_most)), leb(std::num::nat::mul(more, c.size), small_enough(true, false))), Notes::mk(Places::merge([c.word])(n.live), added(n.jumps)(times(more, c.jumps)), n.size + std::num::nat::mul(more, c.size) + len(ps), true, |after| asking(questions(c.width, c.word, asked)(k), answers(asked)(k), None, n.plan(after)), n.cases), or_else)
+        }
+
+        // The first of these places with a test of one word.
+        fn first_asks(known: Table<Made>, xs: List<Nat>) → Option<Asks> {
+            match xs {
+                Nil => None,
+                Cons(x, _) with (ih) => match (made_at(known, x)).asks {
+                    None => ih,
+                    Some(a) => Some(a)
+                }
+            }
+        }
+
+        // A jump that brings the answer of such a test can ask before it, too.
+        fn jump_tree(k: Nat, known: Table<Made>, xs: List<Nat>, n: Notes) → Notes {
+            match first_asks(known, xs) {
+                None => n,
+                Some(a) => as_tree(k, n, Cases::mk(a.word, a.width, a.points, 1, 0, n.jumps, false), n)
+            }
+        }
+
+        fn same_word(x: Nat, c: Option<Cases>) → Option<Cases> {
+            match c {
+                None => None,
+                Some(c) => one_of(same(x, c.word), Some(c), None)
+            }
+        }
+
+        fn cases_of(a: Option<Asks>, yes, no: Notes) → Option<Cases> {
+            match a {
+                None => None,
+                Some(a) => {
+                    let own = one_of(a.once, 0, yes.size);
+                    let jumps = one_of(a.once, Nil, yes.jumps);
+                    Some(match same_word(a.word, no.cases) {
+                        None => Cases::mk(a.word, a.width, a.points, 1, own + no.size, added(jumps)(no.jumps), a.once),
+                        Some(c) => Cases::mk(a.word, a.width, all_numbers(a.points)(c.points), c.tests + 1, own + c.size, added(jumps)(c.jumps), Bool::and(a.once, c.exact))
+                    })
+                }
+            }
+        }
+
+        fn is_word(x: Nat, chain: Option<Nat>) → Bool {
+            match chain {
+                None => false,
+                Some(y) => same(x, y)
+            }
+        }
+
+        fn asked_word(a: Option<Asks>) → Option<Nat> { Option::map(a, |a: Asks| a.word) }
+
+        // One test for six numbers or more, where one side is too large to be written twice. That side gets a label,
+        // and the questions stand before the test. If the test is an `||`, only the side for `false` can have the
+        // label, as the other one would get a jump from each part.
+        fn labelled_tree(k: Nat, test: Made, yes, no, n: Notes) → Notes {
+            match test.asks {
+                None => n,
+                Some(a) => {
+                    let shared = leb(no.size, yes.size);
+                    let other = one_of(shared, no, yes);
+                    let ps = some_fourths(a.points);
+                    let more = len(ps);
+                    let asked = middle_first(tree_most)(ps);
+                    one_of(Bool::and(Bool::and(leb(1, more), leb(more, tree_most)), Bool::and(leb(std::num::nat::mul(more, other.size), 2), same(one_of(shared, test.ors, test.ands), 1))), n with { live = Places::merge([a.word])(n.live), size = n.size + std::num::nat::mul(more, other.size) + more, jumps = added(n.jumps)(times(more, other.jumps)), plan = |after| asking(questions(a.width, a.word, asked)(k), answers(asked)(k), Some(shared), n.plan(after)) }, n)
+                }
+            }
+        }
+
+        // Only the first test of a chain asks for all of it.
+        fn with_tree(k: Nat, chain: Option<Nat>, test: Made, yes, no, n: Notes) → Notes {
+            match n.cases {
+                None => n,
+                Some(c) => one_of(is_word(c.word, chain), n, as_tree(k, n, c, labelled_tree(k, test, yes, no, n)))
+            }
+        }
 
         // For a test `a && b`, the side for `false` is written twice if it is small: a jump, or little
         // more. For `a || b` it is the other side.
@@ -569,7 +838,7 @@ namespace Native {
             let twice = (may_repeat(test.ors, yes), may_repeat(test.ands, no));
             let yeses = one_of(twice.fst, test.ors, 1);
             let noes = one_of(twice.snd, test.ands, 1);
-            Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(times(yeses, yes.jumps))(times(noes, no.jumps)), std::num::nat::mul(yeses, yes.size) + std::num::nat::mul(noes, no.size) + sub(yeses + noes, 1), true, |after| Plan::sides(Places::shared(yes.live)(no.live), Apart::copies(twice.fst, twice.snd), yes.plan(after), no.plan(after)))
+            Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(times(yeses, yes.jumps))(times(noes, no.jumps)), std::num::nat::mul(yeses, yes.size) + std::num::nat::mul(noes, no.size) + sub(yeses + noes, 1), true, |after| Plan::sides(Places::shared(yes.live)(no.live), Nil, Nil, Apart::copies(twice.fst, twice.snd), yes.plan(after), no.plan(after)), cases_of(test.asks, yes, no))
         }
 
         // If that side is too large for it, it gets a label, where the second part costs enough.
@@ -577,7 +846,7 @@ namespace Native {
             let live = Places::merge(yes.live)(no.live);
             match one_of(Bool::or(may_repeat(test.ors, yes), may_repeat(test.ands, no)), None, apart_at(known, run, live, enough_steps)(test.halves)) {
                 None => copied_sides(c, test, yes, no),
-                Some(shared) => Notes::mk(Places::merge([c])(live), added(yes.jumps)(no.jumps), yes.size + no.size + 2, true, |after| Plan::sides(Places::shared(yes.live)(no.live), Apart::label(shared, may_repeat(2, one_of(shared, no, yes))), yes.plan(after), no.plan(after)))
+                Some(shared) => Notes::mk(Places::merge([c])(live), added(yes.jumps)(no.jumps), yes.size + no.size + 2, true, |after| Plan::sides(Places::shared(yes.live)(no.live), Nil, Nil, Apart::label(shared, may_repeat(2, one_of(shared, no, yes))), yes.plan(after), no.plan(after)), cases_of(test.asks, yes, no))
             }
         }
 
@@ -588,7 +857,7 @@ namespace Native {
                 None => both_sides(known, run, c, test, yes, no),
                 Some(v) => {
                     let side = one_of(same(v, 0), no, yes);
-                    Notes::mk(side.live, side.jumps, side.size, side.tests, |after| Plan::sides(Nil, Apart::copies(false, false), yes.plan(after), no.plan(after)))
+                    Notes::mk(side.live, side.jumps, side.size, side.tests, |after| Plan::sides(Nil, Nil, Nil, Apart::copies(false, false), yes.plan(after), no.plan(after)), None)
                 }
             }
         }
@@ -600,7 +869,9 @@ namespace Native {
         // test needs is among these.
         struct Look {
             twice: Bool,
-            run: Nat
+            run: Nat,
+            // Behind a test of this word, which can be the start of a chain.
+            chain: Option<Nat>
         }
 
         // ## Labels
@@ -621,12 +892,6 @@ namespace Native {
         }
 
         fn copies_of(twice: Bool, then: Table<Made> → Notes, known: Table<Made>, usual: Notes, xs: List<Arrival>) → List<Copy> { map(xs, |a| Copy::mk(a, one_of(Bool::and(twice, some_known(a.values)), then(all_made(map(a.values, made_of))(known)), usual))) }
-
-        // A label goes away if there is one jump, or if the code behind it is this small for all
-        // other jumps together. When a jump brings a constant, a test behind the label often goes
-        // away with it, and more may be copied if that is so for each jump. Without a test it is a
-        // copy that saves a jump and nothing else.
-        fn small_enough(tests, shorter: Bool) → Nat { one_of(tests, one_of(shorter, 16, 8), 2) }
 
         fn all_shorter(size: Nat, xs: List<Copy>) → Bool {
             match xs {
@@ -724,16 +989,24 @@ namespace Native {
             }
         }
 
+        // The second part of a block belongs to every way that leads there.
+        fn cases_in_block(c: Option<Cases>, then: Notes, inline_: Bool) → Option<Cases> {
+            Option::map(c, |c: Cases| {
+                let n = one_of(inline_, len(to_first(c.jumps)), 1);
+                c with { size = c.size + std::num::nat::mul(n, then.size), jumps = added(to_others(c.jumps))(times(n, then.jumps)), exact = Bool::and(c.exact, Bool::or(inline_, same(then.size, 0))) }
+            })
+        }
+
         fn noted_block(k: Nat, twice: Bool, known: Table<Made>, first: Notes, then: Look → Table<Made> → Notes, vs: List<Ty>) → Notes {
-            let usual = then(Look::mk(twice, k), all_made(made_arriving(vs)(arriving(to_first(first.jumps))))(known));
-            let copies = copies_of(Bool::and(twice, several(to_first(first.jumps))), then(Look::mk(false, k)), known, usual, to_first(first.jumps));
+            let usual = then(Look::mk(twice, k, None), all_made(made_arriving(vs)(arriving(to_first(first.jumps))))(known));
+            let copies = copies_of(Bool::and(twice, several(to_first(first.jumps))), then(Look::mk(false, k, None)), known, usual, to_first(first.jumps));
             let parts = sorted(copies);
             let live = Places::below(k, usual.live);
             let all = Places::merge(first.live)(live);
             let jumps = to_others(first.jumps);
             match leb(sizes(after_first(parts.snd)), small_enough(usual.tests, all_shorter(usual.size, parts.snd))) {
-                true => Notes::mk(all, added(jumps)(jumps_after(copies)), first.size + sizes(copies), Bool::or(first.tests, usual.tests), |after| Plan::inline(first.plan(Places::merge(after)(live)), usual.plan(after))),
-                false => Notes::mk(all, added(jumps)(added(jumps_after(parts.fst))(usual.jumps)), first.size + sizes(parts.fst) + usual.size, Bool::or(first.tests, usual.tests), |after| Plan::label(Places::shared(first.live)(live), map(parts.fst, |c| c.from), first.plan(Places::merge(after)(live)), usual.plan(after)))
+                true => Notes::mk(all, added(jumps)(jumps_after(copies)), first.size + sizes(copies), Bool::or(first.tests, usual.tests), |after| Plan::inline(first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, true)),
+                false => Notes::mk(all, added(jumps)(added(jumps_after(parts.fst))(usual.jumps)), first.size + sizes(parts.fst) + usual.size, Bool::or(first.tests, usual.tests), |after| Plan::label(Places::shared(first.live)(live), map(parts.fst, |c| c.from), first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, false))
             }
         }
 
@@ -817,14 +1090,14 @@ namespace Native {
             let jumps = to_others(body.jumps);
             let again = len(to_first(body.jumps));
             match rounds_written(again, body.size, n) {
-                Some(n) => Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, |after| Plan::loop(us, outer, s.found, Nil, no_more(us), Nil, n + 1, 0, body.plan(after))),
+                Some(n) => Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, |after| Plan::loop(us, outer, s.found, Nil, no_more(us), Nil, n + 1, 0, body.plan(after)), None),
                 None => {
                     let splits = chosen(s.tests)(body.size);
                     let copies = pow(2, len(splits));
                     Notes::mk(live, times(copies, jumps), std::num::nat::mul(copies, body.size), false, |after| {
                         let around = Places::merge(after)(outer);
                         Plan::loop(us, outer, s.found, splits, more(around, s.found), guesses, one_of(same(again, 0), 1, 0), 0, body.plan(around))
-                    })
+                    }, None)
                 }
             }
         }
@@ -834,26 +1107,29 @@ namespace Native {
             match c {
                 jump(outs, us, vs, l, xs) => |look, known| {
                     let xs = numbers(us, vs)(xs);
-                    Notes::mk(Places::all_of(xs), one_jump(outs, vs, l, Arrival::mk(map(xs, coming(known, look.run, Places::all_of(xs))))), 0, false, |_| Plan::simple)
+                    jump_tree(us.size, known, xs, Notes::mk(Places::all_of(xs), one_jump(outs, vs, l, Arrival::mk(map(xs, coming(known, look.run, Places::all_of(xs))))), 0, false, |_| Plan::simple, None))
                 },
                 set(_, us, o, xs, _) with (rest) => |look, known| {
                     let xs = numbers(us, takes(o))(xs);
-                    noted_op(us.size, o, xs, known, made_here(o, known, xs), rest(look))
+                    noted_op(us.size, o, xs, known, made_here(o, known, xs), rest(look with { chain = one_of(in_order(o), None, look.chain) }))
                 },
                 branch(_, us, c, _, _) with (yes, no) => |look, known| {
-                    let next = Look::mk(look.twice, us.size);
-                    noted_branch(known, look.run, c.n, yes(next, Table::put(known, c.n, made_as(Some(1)))), no(next, Table::put(known, c.n, made_as(Some(0)))))
+                    let next = Look::mk(look.twice, us.size, None);
+                    let more = next with { chain = asked_word((made_at(known, c.n)).asks) };
+                    let a = yes(next, Table::put(known, c.n, made_as(Some(1))));
+                    let b = no(more, Table::put(known, c.n, made_as(Some(0))));
+                    with_tree(us.size, look.chain, made_at(known, c.n), a, b, noted_branch(known, look.run, c.n, a, b))
                 },
                 block(_, us, vs, _, _) with (first, then) => |look, known| noted_block(us.size, look.twice, known, first(look, known), then, vs),
                 repeat(outs, us, vs, start, c) with (body) => |look, known| {
                     let starts = numbers(us, vs)(start);
-                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(map(starts, made_at(known)))(known)), |around, found| steps_of(before_loop(known), places_kept(known, around) + words_kept(found), outs, us, vs, c), guesses_for(_, us, vs, c), body(Look::mk(look.twice, us.size), all_made(unknown_as(vs))(known)))
+                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(map(starts, made_at(known)))(known)), |around, found| steps_of(before_loop(known), places_kept(known, around) + words_kept(found), outs, us, vs, c), guesses_for(_, us, vs, c), body(Look::mk(look.twice, us.size, None), all_made(unknown_as(vs))(known)))
                 },
-                call(outs, us, f, xs, ls) => |_, _| Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, |_| Plan::simple)
+                call(outs, us, f, xs, ls) => |_, _| Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, |_| Plan::simple, None)
             }
         }
 
         // The plan for a program with these parameters.
-        fn planned(outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Plan { (noted(outs, _, c)(Look::mk(true, 0), all_made(unknown_as(vs))(Table::empty()))).plan(Nil) }
+        fn planned(outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Plan { (noted(outs, _, c)(Look::mk(true, 0, None), all_made(unknown_as(vs))(Table::empty()))).plan(Nil) }
     }
 }

@@ -238,11 +238,20 @@ impl Arena {
         self.size_by(t, |a, e| Ok((1, a.get(e).children().collect())))
     }
 
-    // An alias is as large as what it stands for, wherever it occurs.
+    /// Whether the head of `t` is a name for types, as in `Text` or `Buffer(u8, n)`.
+    fn is_named_type(&mut self, module: &Module, t: E) -> Result<bool> {
+        let Global(id, ls) = self.head_of(t) else { return Ok(false) };
+        let ty = module.db.borrow().decl_type(id).map_err(|_| "missing definition")?;
+        let mut ty = self.import(module, ty, ls, 0)?;
+        while let Pi(_, b) = self.get(ty) { ty = b; }
+        Ok(matches!(self.get(ty), Sort(_)))
+    }
+
+    // An alias is as large as what it stands for, wherever it occurs. Only a type has one. A value can
+    // open to a whole program, and `1000000 * n + 1` to one `Succ` after another.
     fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<Size> {
         self.size_by(t, |a, e| {
-            let e = a.whnf(module, e, 0)?;
-            // Only types: `1000000 * n + 1` opens to one `Succ` after another.
+            let e = if a.is_named_type(module, e)? { a.whnf(module, e, 0)? } else { e };
             if let Pi(x, y) | Lam(x, y) | Sigma(x, y) = a.get(e) { return Ok((1, vec![x, y])) }
             let (_, args) = a.head_args(e);
             Ok((1 + args.len(), args))
