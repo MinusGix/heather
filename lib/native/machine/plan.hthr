@@ -16,12 +16,16 @@ import x86::Syntax::General;
 import x86::Syntax::Operand;
 import x86::Thread::Act;
 import native::table;
+import native::code;
 import self::flow;
 import self::frame;
+import self::convention;
 import self::does;
 import self::ins;
 import self::words;
 import self::select;
+import self::know;
+import self::calling;
 import self::assign;
 
 namespace Native {
@@ -587,53 +591,120 @@ namespace Native {
 
     fn fuel_for(want: Know()) → Nat { 4 + (len(want) + len(want) + len(want)) }
 
-    fn plan_flow(c: Native::Flow<WordIns, Ask>) → (Nat → Needs()) → Later {
+    // ## Calls
+    // The words from before `d`.
+    fn older(xs: Needs(), d: Nat) → Needs() {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => way(leb(Succ(x), d), Cons(x, rest), rest)
+        }
+    }
+
+    fn up_from(n: Nat) → Nat → Needs() {
+        match n {
+            Zero => λ _ => Nil,
+            Succ(_) with (rest) => λ k => Cons(k, rest(Succ(k)))
+        }
+    }
+
+    // Without the `n` words from `base` on.
+    fn without_these(xs: Needs(), base, n: Nat) → Needs() {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => way(and_then(leb(base, x), leb(Succ(x), base + n)), rest, Cons(x, rest))
+        }
+    }
+
+    // A place is only worth asking for before a call if the callee keeps it.
+    fn staying(v: Convention, p: Option<Nat>) → Option<Nat> {
+        match p {
+            None => None,
+            Some(p) => way(stays_put(v, p), Some(p), None)
+        }
+    }
+
+    // Where the words that are needed after a call are during it: where they are now, if
+    // the callee keeps that place, and otherwise in a free register that it keeps, or in a
+    // slot.
+    fn keep_words(v: Convention, ks: Needs(), needs: Needs(), hs: Know()) → List<Nat> → Know() {
+        match ks {
+            Nil => λ _ => Nil,
+            Cons(k, _) with (rest) => λ used => {
+                let open := λ(p: Nat) => Bool::not(within(p, used));
+                let there := find_first(places(hs, Arg::at_(k)), λ p => and_then(stays_put(v, p), open(p)));
+                let p := match or_else(there, find_first(v.kept, λ p => and_then(open(p), free(hs, needs, p)))) {
+                    Some(p) => p,
+                    None => slot_for(hs, needs, used)
+                };
+                Cons((p, Arg::at_(k)), rest(Cons(p, used)))
+            }
+        }
+    }
+
+    fn plan_flow(conv: Routine → Convention, c: WordFlow()) → (Nat → Needs()) → Later {
         match c {
             go(l) => λ of => Later::mk(of(l), λ ends => Made_::mk(hint_in(ends(l)), λ hs => Plan::go(arrange(ends(l))(fuel_for(ends(l)))(hs).cs))),
             run(i, _) with (rest) => λ of => {
                 let r := rest(of);
                 match i {
-                    def(d, o) => {
-                        let later := without(r.needs, d);
-                        Later::mk(arg_needs(op_args(o), later), λ ends => {
-                            let m := r.given_(ends);
-                            let first := way(owns_first(op_wants(o)), nth_arg(op_args(o))(0), zero_arg());
-                            Made_::mk(λ k => or_else(m.hints(k), way(owns(first, k), m.hints(d), None)), λ hs => {
-                                let x := ready(o, hs, later, m.hints(d));
-                                Plan::run(x.cs, x.xs, x.d, m.plan(only(Cons((x.d, Arg::at_(d)), renewed(x.hs, d, x.d)), r.needs)))
-                            })
-                        })
-                    },
-                    moves(ms) => {
-                        let before := needs_moved(ms, r.needs);
-                        Later::mk(before, λ ends => {
-                            let m := r.given_(ends);
-                            Made_::mk(λ k => or_else(moved_hint(ms, k, m.hints), m.hints(k)), λ hs => {
-                                let x := place_constants(ms, r.needs, before, m.hints)(hs)(Nil);
-                                Plan::run(x.cs, Nil, 0, m.plan(only(moved_know(ms, x.hs), r.needs)))
-                            })
-                        })
-                    },
-                    store(size, a, v) => {
-                        let xs := Cons(v, at_args(a));
-                        let needs := arg_needs(xs, r.needs);
+                    call(c) => {
+                        let v := conv(c.c.f);
+                        let count := args_count(c.c.f);
+                        let later := older(r.needs, c.d);
+                        let needs := append(up_from(count)(c.base), without_these(later, c.base, count));
                         Later::mk(needs, λ ends => {
                             let m := r.given_(ends);
-                            Made_::mk(m.hints, λ hs => {
-                                let x := set_up([Want::in_reg, Want::in_reg, Want::in_reg])(xs)(hs)(needs)(Nil);
-                                Plan::run(x.cs, x.xs, 0, m.plan(only(x.hs, r.needs)))
+                            Made_::mk(λ k => way(and_then(leb(c.base, k), leb(Succ(k), c.base + count)), Some(nth_place(v.args)(sub(k, c.base))), staying(v, m.hints(k))), λ hs => {
+                                let args := from_word(v.args)(count)(c.base);
+                                let want := append(args, keep_words(v, later, needs, hs)(wanted_places(args)));
+                                let x := arrange(want)(fuel_for(want))(hs);
+                                Plan::run(x.cs, Nil, 0, m.plan(only(after_call(v, c, x.hs), r.needs)))
                             })
                         })
                     },
-                    divide(rest, _, _, d, x, y) => {
-                        let later := without(r.needs, d);
-                        Later::mk(arg_needs([x, y], later), λ ends => {
-                            let m := r.given_(ends);
-                            Made_::mk(λ k => or_else(m.hints(k), way(owns(x, k), Some(0), None)), λ hs => {
-                                let z := ready_to_divide(x, y, hs, later);
-                                Plan::run(z.cs, z.xs, 0, m.plan(only(Cons((way(rest, 2, 0), Arg::at_(d)), renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))), r.needs)))
+                    simple(i) => match i {
+                        def(d, o) => {
+                            let later := without(r.needs, d);
+                            Later::mk(arg_needs(op_args(o), later), λ ends => {
+                                let m := r.given_(ends);
+                                let first := way(owns_first(op_wants(o)), nth_arg(op_args(o))(0), zero_arg());
+                                Made_::mk(λ k => or_else(m.hints(k), way(owns(first, k), m.hints(d), None)), λ hs => {
+                                    let x := ready(o, hs, later, m.hints(d));
+                                    Plan::run(x.cs, x.xs, x.d, m.plan(only(Cons((x.d, Arg::at_(d)), renewed(x.hs, d, x.d)), r.needs)))
+                                })
                             })
-                        })
+                        },
+                        moves(ms) => {
+                            let before := needs_moved(ms, r.needs);
+                            Later::mk(before, λ ends => {
+                                let m := r.given_(ends);
+                                Made_::mk(λ k => or_else(moved_hint(ms, k, m.hints), m.hints(k)), λ hs => {
+                                    let x := place_constants(ms, r.needs, before, m.hints)(hs)(Nil);
+                                    Plan::run(x.cs, Nil, 0, m.plan(only(moved_know(ms, x.hs), r.needs)))
+                                })
+                            })
+                        },
+                        store(size, a, v) => {
+                            let xs := Cons(v, at_args(a));
+                            let needs := arg_needs(xs, r.needs);
+                            Later::mk(needs, λ ends => {
+                                let m := r.given_(ends);
+                                Made_::mk(m.hints, λ hs => {
+                                    let x := set_up([Want::in_reg, Want::in_reg, Want::in_reg])(xs)(hs)(needs)(Nil);
+                                    Plan::run(x.cs, x.xs, 0, m.plan(only(x.hs, r.needs)))
+                                })
+                            })
+                        },
+                        divide(rest, _, _, d, x, y) => {
+                            let later := without(r.needs, d);
+                            Later::mk(arg_needs([x, y], later), λ ends => {
+                                let m := r.given_(ends);
+                                Made_::mk(λ k => or_else(m.hints(k), way(owns(x, k), Some(0), None)), λ hs => {
+                                    let z := ready_to_divide(x, y, hs, later);
+                                    Plan::run(z.cs, z.xs, 0, m.plan(only(Cons((way(rest, 2, 0), Arg::at_(d)), renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))), r.needs)))
+                                })
+                            })
+                        }
                     }
                 }
             },

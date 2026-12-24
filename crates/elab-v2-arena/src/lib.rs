@@ -601,6 +601,7 @@ impl Module {
             if let Some(timed) = &mut timed {
                 timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             }
+            let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
             expansion.undo(ast);
             result.map_err(|e| e.at(ast[root].span))?;
@@ -1951,6 +1952,13 @@ impl<'a> Elab<'a, '_> {
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
             X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
+            X::Call(h, args) if let [a] = args.as_slice() && self.unbound(*h, declared::INVERSE) => {
+                let x = self.infer(a.kind.value, d)?;
+                return match self.inverse(x, a.kind.value, d)? {
+                    Some(found) => Ok(found),
+                    None => Err(self.meaningless(declared::INVERSE, x.1)),
+                }
+            }
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),
         };

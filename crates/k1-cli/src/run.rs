@@ -24,8 +24,8 @@ pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
         }
     };
     let workspace = Workspace::new(None, work.cache())?;
-    let compiled = native::one(&workspace, &work.roots, &export)?;
-    println!("{}", answer(function, &compiled, args)?);
+    let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), false)?;
+    println!("{}", answer(function, &made.functions[0], args)?);
     Ok(())
 }
 
@@ -95,7 +95,7 @@ fn answer(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<Stri
     let passed = types.iter().zip(args).enumerate()
         .map(|(i, (ty, text))| ty.argument(text).ok_or_else(|| wrong(function, text, &wants[i], i, args.len())))
         .collect::<Result<Vec<_>, _>>()?;
-    let answer = start::call(&compiled.code, &passed).map_err(|e| format!("cannot run {function}: {e}"))?;
+    let answer = start::call(&compiled.answer.code, &passed).map_err(|e| format!("cannot run {function}: {e}"))?;
     let (way, mut words) = answer.words(compiled.ways.len());
     let shown = compiled.ways.get(way).and_then(|(name, types)| {
         let values = types.iter().map(|ty| ty.show(&mut words, &answer)).collect::<Option<Vec<_>>>()?;

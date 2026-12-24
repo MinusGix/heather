@@ -619,28 +619,28 @@ for real processors, and it was good. It returns as one such model as soon as pa
 
 ## 10. Registers, stack and instructions
 
-**Built** in [lib/native/machine](../../lib/native/machine), for all operations but those in the table at the end of this
+**Built** in [lib/native/machine](../../lib/native/machine), for whole programs with calls and recursion, and for all operations but those in the table at the end of this
 section. Where a choice is still Minus's, §19 has it.
 
-This is the way down: from a program of the language (§6) to bytes. It is one function, `compile`, and one theorem.
+This is the way down: from a program of the language (§6) to bytes. A program is a list of routines, which can call each other. It is one function, `compile`, and one theorem.
 
 ```heather
-theorem compiled_right(D, v, params, ways, code,
-    ok: compile(v, params, ways, code).ok = true,
-    vs: Vals(params), r: Left(ways),
-    goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r))
-    : Answers(v, params, ways, compile(v, params, ways, code), vs, r)
+theorem compiled_right(target, conv, parts,
+    ok: compile(target, conv, parts).ok = true,
+    depth: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways),
+    runs: RunsTo(program_of(parts), Succ(depth))(f, vs, r))
+    : Answers(compile(target, conv, parts), room(…, depth)(f), f, vs, r)
 ```
 
-If the program, started with the values `vs`, leaves by `r`, then a call of the *bytes* with `vs` comes back with `r`. `v` is
-the calling convention, which is data. `Answers` says it for every place where the bytes and the stack can be:
+If the routine `f`, called with the values `vs`, leaves by `r`, then a call of its *bytes* with `vs` comes back with `r`. `conv` gives each routine
+its calling convention, which is data. `room` is how many words of stack the routines that `f` calls need, and is a number that can be computed (see [Calls](#calls)). `Answers` says it for every place where the bytes and the stack can be:
 the results are in the registers that the convention names, the stack pointer and the registers that a routine keeps are as before,
-and no memory has changed but the routine's part of the stack and the buffers in `wrote`.
+and no memory has changed but this part of the stack and the buffers that `f` writes to.
 
-For `sum` this joins up with what the reader proves, and the whole chain is one statement:
+For `sum` this joins up with what the reader proves, and the whole chain is one statement. The `0` is the stack for calls:
 
 ```heather
-theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(…, compile_native(sum_native), (xs, ()), Inl((sum(xs), ())))
+theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, [part(sum_native)]), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ())))
 ```
 
 ### The stages, and what each gives the next
@@ -668,9 +668,10 @@ as "a loop with two exits".
 | Stage | From, to | "Agrees" means | Theorem |
 | --- | --- | --- | --- |
 | Instruction choice, `select_code` | the language → code on *words*, numbered without end | each value is what its *description* says | `code_right` |
-| Places, `assign` | words → registers and stack slots | the listed places hold the listed words | `assign_right` |
+| Places, `assign`, or `in_slots` | words → registers and stack slots | the listed places hold the listed words | `assign_right`, `in_slots_right` |
 | Layout, `place` | a tree → lines, one after the other, with jumps | the processor is at the address of label `l` | `place_joined`, `laid_runs` |
 | Frame and return | the flow → a routine that can be called | the caller finds its registers and stack again | `whole_runs` |
+| Calls | one routine → a program of routines | a call instruction does what the caller's proof assumes of it | `calls_run`, `serves_to` |
 | Encoding | lines → bytes | every 64-bit processor reads the bytes as these instructions | `lines_decode` |
 
 Each stage may refuse (`ok = false`), and the theorem holds whenever it doesn't. So a choice that comes from a guess needs no
@@ -699,7 +700,7 @@ a function, so it is the only test about memory.
 
 `plan_flow` proposes a place for every word: it walks the code backwards to find what is needed, then forwards, with hints such as "this
 word ends up in `rax`". Nothing is proved about it. `assign` walks the code with the plan, and keeps a list of what each place
-holds. An instruction whose operands aren't where the plan says is refused. This is less than 700 lines with its proof, for any
+holds. If the operands of an instruction aren't where the plan says, the plan is refused, and simpler code that needs none [takes its place](#every-test-that-can-still-say-no). This is less than 700 lines with its proof, for any
 allocator that we may write later, also one outside Heather.
 
 Registers and slots have numbers in one row: 0 to 14 are registers, and from 15 on slots. A register that the caller
@@ -801,53 +802,145 @@ The test refused it. That is what the test is for.
 
 ### A program that is refused
 
-The in-place `sort` of the examples has this inner loop, which moves larger words up, and gives back two values, the buffer and the place
-where it stopped:
-
 ```heather
-while j > 0 && a[j - 1] > x { a[j] := a[j - 1];  j := j - 1; }
+fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
+    let mut ys = xs;
+    ys[0] := 1;
+    xs[0] + ys[0]
+}
 ```
 
-The reader makes *a loop for each value that a loop gives back*. The first loop computes `a`, and throws `j` away. The second
-starts again **from the old `a`**, to compute `j`. As functions both are right. On the machine, the first loop has already
-moved the words in the only copy there is.
+As a function this is fine: `xs` and `ys` are two lists. In memory there is one buffer, and after the store the old first word is gone. So `xs` has an old
+version, its description is `gone`, and the test fails. This is the right answer, as the bytes would have returned something wrong. Loading `xs[0]` before the
+store makes it compile. Copying the buffer would as well, and a compiler shouldn't do that without being asked. Once ownership is checked (§13), the language refuses such a
+program before it gets here, and names the line.
 
-So the second loop reads a buffer with an old version, its description is `gone`, and the test fails. This is the right answer: the
-bytes would have returned something wrong. The missing piece isn't here. One loop has to give back both values, in the reader or
-in the first pass of the optimizer ([issue](../../issues/native-reader-one-loop-for-all-values.md)). Copying the buffer would also make it compile, and nobody would want that.
+**Versions belong to ways, not to lines.** In
+
+```heather
+if ahead { a[j] := a[j - 1]; go on } else { stop }
+```
+
+the code for `stop` comes after the store in the listing, but no way leads from one to the other. So for each label, the compiler keeps the areas that may have changed *on the
+way there* (`Marks`), or that no way leads there. Code after a block starts with what may have changed on the ways to it. `Lands` promises this of the label that the code gets to.
+
+### Calls
+
+```heather
+fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
+
+fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
+
+theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, [part(twice_native()), part(mix_native())]), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ())))
+```
+
+`mix` and `twice` lie one after the other in the bytes. The `1` is one word of stack, for the address that `mix` returns to.
+
+The three languages needed nothing new for this. A call is an instruction, and what an instruction does is a relation, so it may be "whatever the callee's theorem says".
+
+- **In words**, `w7, w8 := call f(w1, w2)`. Its meaning is an assumption `D` about routines, the same one that the reader's language has in `Goes(D, …)`. A routine that can
+  return in several ways leaves the number of the way in a word more, and tests follow.
+- **Buffers across a call.** Before anything else, the compiler makes a *summary* of each routine: which of its buffers it writes to, and where each buffer that it gives back came from. The caller then knows
+  that the buffers written to have a new version, and that all others are as before. Two buffers in one call must be different ones if either is written to. For routines that call each other, the summaries are made in rounds, until they stay the same.
+  This needs no proof either: at the end each routine is tested against its summary.
+- **In places**, the arguments must be where the callee's convention wants them, and afterwards every place that it doesn't keep is forgotten, as division does with `rdx`. The plan moves words that are needed later to the stack before the call.
+- **In lines**, `call` with a distance. The lengths of all routines are known before their distances are, since a call always has 5 bytes.
+
+**How deep calls go decides how much stack they need.** The theorem goes by the depth. A call that is one level less deep has been proved already, and that is the meaning of the `call` instruction. For each level a routine needs
+its own slots and one word for the address to return to. `room` takes the largest of what the routines that are called need:
+
+```heather
+theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
+```
+
+- **Without recursion**, `room` is one number for the program, and `native_answers` doesn't mention the depth. `no_recursion` is the test for it: looking one level deeper than there are routines finds nothing more.
+- **With recursion** it grows with the depth, and the depth depends on the arguments. `compiled_right` says it for each depth. Whoever starts the program must give it that much stack, or show that the depth is small. A processor
+  wouldn't tell us: it only stops at a page that isn't there.
+
+**The caller's and the callee's view of one stack.** The callee has everything below its return address, down to what it needs. For the caller this is the room under its own slots. So `Frame`
+has a part `under`, which the routine never uses itself, and the callee gets a frame of its own inside it. The buffers of the callee are the caller's, with the rights that the caller has.
+
+*What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, even in a loop, where a register that the callee keeps would be better (`rbx`, say). The convention allows that, and the plan
+doesn't choose it yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
+
+`fibonacci`, `side` (several results, several ways to call itself), `add_up`, `twice` and two callers were run from C against the same functions there, 200,000 times for `twice`, with all kept registers compared. There was no difference.
 
 ### What isn't compiled yet
 
 `compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the
-program. We haven't yet *proved* that there is always a plan that passes. Of the 69 routines in
-[examples](../../lib/native/examples), 57 compile. The other 12 are five with calls, three that count bits, `crc32` and `table`
+program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it compiles. Of the 69 routines in
+[examples](../../lib/native/examples), 62 compile. The other 7 are three that count bits, `crc32` and `table`
 (tables of constants), and `sort` and `planned`, where the reader reads an old buffer.
 
 | Missing | What it needs |
 | --- | --- |
 | counting bits, leading and trailing zeros | instructions of newer processors, or longer code for older ones (§19) |
 | tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
-| calls | `assign` forgets every register that the callee may change, as division does for one, and the callee's `Answers` as the meaning of the call. The stack below must be large enough |
 | more than six words of arguments, or more than eight of results | places in the caller's frame |
+| a function that changes a buffer *and* gives back something else, when it is called | the reader must make one call for both. Today it makes one for each, and the second one wants the old buffer. This is the same change as one loop for all results |
 
-**How a plan can never fail.** Give each word its own slot, and compute through two or three registers that hold nothing in between.
-Such a plan passes for a simple reason: each word is always where its number says. So the work is one theorem, "`assign` accepts the
-slot plan", by the same recursion as `assign_right`. `compile` then takes the good plan if it passes, and otherwise this one, and the word `ok`
-goes from the theorem. It needs a store in the frame for each step of a parallel move, which exists.
+#### Every test that can still say no
 
-**How calls fit in** (proposed, not built). The three languages need little, since a call can already be an instruction of a `Machine`: `Step` is a relation.
+The aim is that a program is refused only for something that its author can see. These are all the tests, and what each needs so that it is a theorem instead:
 
-- *In words*, `w7, w8 := call f(w1, w2)`. Its step says: `D` gives this answer for these arguments. `D` is the same assumption about routines that the reader's language has (`Goes(D, …)`),
-  and the buffers that `f` changes get a new version. A routine with several ways to return leaves its way number in a word, and tests follow.
-- *In places*, the arguments must be where the convention says. Afterwards `assign` forgets every place that `kept` doesn't list, and learns where the results are. The planner should
-  prefer kept registers for words that live across a call. If it doesn't, the test fails, as for `rdx` in a division.
-- *In lines*, `call` with a distance, like a jump to a label of the whole program. Routines lie one after another, and a list gives each one its start. This is one more sum of lengths, like the one for the returns.
-- *The theorem goes by the depth of the calls.* `RunsTo(p, depth)` already says "with calls at most this deep". The claim for `depth + 1` uses `Answers` for `depth` as the meaning of each call.
-  **What changes in the statement is the stack:** a run of depth `d` needs `d` times (the largest frame + 8 bytes) below the return address, the caller must own that much, and it comes back with other contents.
-  `Frame` has to say so, and `Home` too, which today promises that only the routine's own frame changed.
+| The test | Who sees it | What it needs |
+| --- | --- | --- |
+| an operation has no instructions yet: counting bits, tables | nobody should | the instructions |
+| a value of an old buffer is used, or one buffer is given twice to a call that changes it | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never has a `gone` description |
+| at most 6 words of arguments, 8 of results | nobody should | places in the caller's frame |
+| code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
+| every routine that is called is given to `compile` | the author | stays |
+| the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
+| the moves into a label's words are in order, `sorted_out` | nobody should | a theorem about `send`, by recursion on the types |
+| what a round changes is within what `see` said before | nobody should | a theorem that `see` and `select_code` find the same areas, by recursion on the code |
+| the summaries of the routines have settled, `settle` | nobody should | each round adds an area or is the last, and there are only as many areas as buffers |
+| each routine agrees with its summary | nobody should | follows from the two before |
+| the convention names registers that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
+| each line has an encoding for the target, `well_encoded` | nobody should | the encoder's theorem for each form of instruction that we emit |
 
-For Heather's recursive functions the depth is known: `add_up(n)` has depth `n + 1`. A program's theorem then has a condition such as "the stack has 16 bytes for each element", which can be seen and discharged. A processor
-wouldn't tell us: it only stops at a page that isn't there.
+Apart from the first three rows, none of these refuses any of the examples. But that is experience, and not a theorem.
+
+**A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
+to 3, computes there, and puts the result back.
+
+```
+w7 := w4 + w6      mov rax, [slot 4];  mov rcx, [slot 6];  add eax, ecx;  mov [slot 7], rax
+```
+
+Moves of several words at once go through a second row of slots, so it doesn't matter which one reads what another one writes. The theorem `in_slots_right` has the same form as `assign_right`, with one
+difference: there is no test of the code in it. Its proof is short because the invariant is one line, "the word `k` is in slot `k`".
+
+`finish_with` takes the plan if it passes, and this code otherwise. So the registers are no reason to refuse a routine, and that is a theorem (`needs_no_plan`):
+
+```heather
+theorem needs_no_plan(p: Plan, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true,
+    few: has_places(system_v(ways), params, ways) = true, calls: all_callable(usual_convention, picked.code) = true):
+    (finish_with(usual_convention, p, system_v(ways), params, ways, picked)).ok = true
+```
+
+It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense. `few` and `calls` say that the routine and the ones that it calls have at most six words of arguments and eight of results.
+
+No example needs this code: all their plans pass. To test it, all of them were compiled with a plan that never passes. The same ones compile, `mix` has 157 bytes in place of
+14, and `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and `sort` gave the right results in 200,000 calls from C.
+
+*Why not prove that the planner is always right?* That would be a theorem about each clever thing that it does, and again after each change. This one is about code that never changes. A plan
+that doesn't pass is still a mistake in the planner, but now it costs speed and not the program.
+
+### The target
+
+`compile` takes a `Target`, which says on which processors the bytes have to run. There is one so far, and it is the default, `Target::usual`: **x86-64, also called
+x86-64-v1**. That is what every 64-bit processor of AMD and Intel has, from the first ones in 2003 on. Rust, GCC and Clang have the same default.
+
+| Level | Processors since about | Adds, as far as we would use it |
+| --- | --- | --- |
+| x86-64-v1 | 2003 | the base |
+| x86-64-v2 | 2008 (Intel), 2011 (AMD) | `popcnt` for counting bits |
+| x86-64-v3 | 2013 (Intel), 2015 (AMD) | `lzcnt` and `tzcnt` for zeros, shifts by any register, 256-bit vectors |
+| x86-64-v4 | 2017 (Intel), 2022 (AMD) | 512-bit vectors, on some processors only |
+
+That nothing needs more than the target isn't a promise but a test: `well_encoded` asks for each line whether its bytes are ones that a processor with the base and no single
+feature more can read. The theorem holds for every processor, so it doesn't mention the target. For a newer level it would have to say what the processor has.
+A command that compiles has to print `Target::assumed`, one line that names the level. The rest is in [an issue](../../issues/native-processor-levels.md).
 
 ### The processor model
 
@@ -1075,9 +1168,17 @@ relocations, or with a kind of section that isn't described, is refused. Accepti
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
 
-**What the theorem says.** `Exported(file, name, n)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
+**What the theorem says.** `Exported(file, name, parts, n, stack)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
 place gets the function's result, as in `Answers` (§10). The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to
 their first byte, come from `Linked`. The others stay with the caller: the stack, the return address, the buffers.
+
+**A function that calls others** has them in its own code. `parts` is a program: the function first, then all that it calls, directly or not. The command finds
+them in the `needs` of the code (§7), and the whole program is what stands at the function's name. So no linker has to join calls, and the proof about one name
+needs no other. Two exported functions that call the same third one have a copy each. One copy needs either one theorem for the whole file, which is longer than
+one proof may be for more than a few functions, or relocations.
+
+`stack` is how many words the caller has to leave free below the function's own. It is a number that the kernel computed, or `None` for a function that calls itself, where the number depends on the
+arguments. Then the theorem says only that some number is enough. The header has it in bytes: `Uses 48 bytes of stack.`
 
 **What the kernel evaluates: all of it.** For each function the kernel checks that `compile` gives these literal bytes, and once that `object` gives this literal file. Measured in its steps:
 
@@ -1156,10 +1257,10 @@ For Minus. Each works in the recommended way today.
 
 ## 13. Ownership
 
-**Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. The details
-are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, whole programs, a proved prototype with loops and calls
-([`owning.hthr`](../../examples/compiler-sketch/owning.hthr)), and the steps. It corrects one thing below: being the only name of a buffer isn't a fact about a value that one can
-prove, so only `Apart` is a proposition.
+**Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. References can be returned and stored. The details
+are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, the programs that decide it, a proved prototype
+([`references.hthr`](../../examples/compiler-sketch/references.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
+the same one, and only `Apart` is a proposition.
 
 [A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and
 [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr) proves it for straight-line code.
@@ -1253,7 +1354,7 @@ fixed what the parts say to each other, so several can be made strong at the sam
 | A | **Machine views** (§11): one thread, regions, integer instructions, and how code composes. **Built** | hand-written `memchr` and `memcpy` are short proofs against the full model |
 | B | **The language and its reader** (§6, §7): numbers as places, all word sizes, buffers with writes, nested loops, calls, recursion | the library's own list, string and number functions are read, without a proof by hand |
 | C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of missing facts | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
-| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back. **Built** for one routine without calls, counting bits and tables. Open: those, a plan that always passes, the model, object files | every program from B compiles, with no failure branch, and choices follow the model |
+| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back. **Built** for programs with calls and recursion, without counting bits and tables. Open: those, a plan that always passes, the model, object files | every program from B compiles, with no failure branch, and choices follow the model |
 | E | **Ownership** (§13), with the shared facts about memory | an in-place sort, a hash table and a growable buffer, with callers checked |
 | F | **Numbers** (§5): the class, ranges, large numbers | one generic routine at `u8`, `u64` and `Nat`, each as good as if written for it |
 | G | **Programs** (§11, §14): the world, capabilities, start-up | `wc` and `grep` as static programs |
@@ -1314,21 +1415,23 @@ Mine first where I have a preference.
 6. **What may we assume about the operating system** in the one-thread view (§11)?
 7. **How far can the third row of §14 go?** Which measures give a useful bound on depth?
 
-**For Minus, from the way down** (§10). Each works in the recommended way today unless it says otherwise.
+**From the way down** (§10). Minus answered all of these on 2026-12-23. New ones go on from 14.
 
-8. **How is a buffer passed?** As two words, pointer and length, in that order. A C function that takes `(const char *s, size_t n)` then fits a Heather function on one
-   list, but `memchr(xs, n, c)` has both a length and an `n`. *Recommended:* keep two words for every buffer, and let the optimizer drop a parameter that nobody reads. Then the
-   exported `memchr` takes three words again. The other way, a length only on request, makes the calling convention depend on proofs.
-9. **How does a routine with several ways to return say which one it was?** In `rax`, with the values in `rdx`, `rcx` and so on. C can read `rax` and `rdx`, so an
-   `Option<u64>` is a struct of two words for C. *Recommended:* keep this for exported functions. Calls between our own routines should use the flags or two return addresses later. That
-   is only another `Convention`.
-10. **Which processors do we compile for?** Now: every x86-64 processor. *Recommended:* keep that as the default, and make the list of features a parameter of `compile`,
-   as it already is for the encoder. Counting bits then has a form for old processors and a shorter one with `popcnt`, `lzcnt` and `tzcnt`.
-11. **What if a routine is too large?** Code over 2 GiB and frames over 2 GiB are refused, by a test. *Recommended:* leave it. It is the one kind of refusal that should stay, since the
-   file format has the same limit. It means that "every program compiles" has the condition "if it is smaller than 2 GiB".
-12. **Who removes the double loops** (§10): the reader, or the optimizer? *Recommended:* the reader. `sort` can't be compiled without it, so it isn't an optimization, and the reader
-   knows that both values come from one loop. The optimizer would have to find out again.
-13. **Do we take a plan from outside?** `compile_with` accepts any plan, so an allocator that runs natively could suggest one. *Recommended:* not yet. The kernel runs ours fast enough.
+8. **How is a buffer passed?** *Settled:* a buffer is a pointer and a length, as two words in that order. Dropping a parameter that nobody reads is the optimizer's
+   work. Arrays of a fixed size on the stack may come later. They are another thing than `List` and `Vec`: their length is in the type, so it takes no word, and they need room in the
+   frame. Nothing is built for them, but a type decides by itself how many words it takes (`words_in`), and a frame has room besides its slots, so there is a place for them.
+9. **Which calling convention?** *Settled:* the convention between our own routines is ours to design for speed. It is whatever the current compiler does, and nothing
+   more is promised. Heather code can look it up, as the compiler is written in Heather. The C convention is for functions that are declared external in C's style, as with
+   `extern "C"` in Rust. So `Convention` stays a parameter, also for each routine that is called, and no limit of the C one may be built into calls between our own routines. The number of the
+   way to return is in `rax` today, with the values in `rdx`, `rcx` and so on. Flags or two return addresses would be faster, and are a later change to the convention.
+10. **Which processors do we compile for?** *Settled:* the default is the common one, the same as Rust's: `x86-64`, also called x86-64-v1, so every 64-bit x86 processor since 2003.
+   It is a named value, `Target`, that `compile` takes, and a command that compiles prints which level it assumed (§10). Newer levels, single features and other processors are
+   [worked out in an issue](../../issues/native-processor-levels.md) and not built.
+11. **What if a routine is too large?** *Settled:* code and frames over 2 GiB stay refused, by a test. So "every program compiles" has the condition "if it is
+   smaller than 2 GiB". Lifting it is [something to think about later](../../issues/native-code-over-two-gib.md).
+12. **Who removes the double loops** (§10)? *Settled:* the reader. It makes [one loop for all the results of a loop](../../issues/native-reader-one-loop-for-all-values.md).
+13. **Do we take a plan from outside?** *Settled:* not now. `compile_with` stays open for one. What is wanted first is a proof about our own planner: a program that the compiler supports
+   always gets a plan that passes. The conditions that remain, such as the size limit and the number of words of arguments, should be things that one can see in the program.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.

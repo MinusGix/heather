@@ -252,6 +252,16 @@ fn near_misses_get_no_shortcut() {
         (false, "fn divmod_double(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
             match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
                 select(leb(p + p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_keep(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                select(leb(p, rem(ih)), DivMod::mk(Succ(quot(ih)), rem(ih)), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_reset(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                select(leb(p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), 0)) } } }"),
+        // The step takes the remainder apart, and compares nothing.
+        (false, "fn divmod_split(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => match rem(ih) {
+                Zero => DivMod::mk(Succ(quot(ih)), 0), Succ(j) => DivMod::mk(quot(ih), Succ(Succ(j))) } } } }"),
         // Right, but a step has an answer before it knows the last one.
         (false, "fn divmod_apart(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
             match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
@@ -269,9 +279,9 @@ fn near_misses_get_no_shortcut() {
     }
 }
 
-/// Division of a number that starts with an unknown stops after one step.
+/// Operations on numbers that end in an unknown. A division stops after one step.
 #[test]
-fn stuck_divisions_agree() {
+fn stuck_operations_agree() {
     let (mut module, mut decls) = load("std/num/nat.hthr");
     for (i, (equal, left, right)) in [
         (true, "divmod(40 + x, 7)", "divmod(Succ(39 + x), 7)"),
@@ -285,6 +295,19 @@ fn stuck_divisions_agree() {
         (false, "divmod(40 + x, 7)", "divmod(40 + y, 7)"),
         (false, "divmod(40 + x, 7)", "divmod(40 + x, 8)"),
         (false, "rem(divmod(7 + x, 7))", "rem(divmod(x, 7))"),
+        // Only the start of one number is known.
+        (true, "divmod(7, 3 + y)", "divmod_step(2 + y, divmod(6, 3 + y))"),
+        (true, "divmod(0, 3 + y)", "DivMod::mk(0, 0)"),
+        (false, "divmod(7, 3 + y)", "divmod(7, 3)"),
+        (false, "divmod(x, 3 + y)", "divmod(x, 3)"),
+        (true, "mul(2, 3 + y)", "(3 + y) + mul(1, 3 + y)"),
+        (true, "mul(2 + x, 3)", "3 + mul(1 + x, 3)"),
+        (false, "mul(2, 3 + y)", "6"),
+        (false, "mul(2 + x, 3)", "6"),
+        (false, "pow(2, 3 + y)", "8"),
+        (false, "pow(2 + x, 3)", "8"),
+        (true, "pow(0, 0)", "1"),
+        (false, "pow(0, y)", "0"),
     ].into_iter().enumerate() {
         let src = format!("theorem stuck{i}(x, y: Nat): {left} == {right} {{ Refl() }}");
         let ast = parse_file(&src);
@@ -792,6 +815,16 @@ fn near_misses_get_no_word_shortcut() {
             {}", map("same_skips", "Skips", "b"))),
         (false, format!("inductive Later: Nat → Sort {{ NoLater: Later(1), AddLater(n: Nat, b: Bool, rest: Later(n)): Later(Succ(n)) }}
             {}", map("same_later", "Later", "b"))),
+        // The rest is always empty, or of a length that isn't one less.
+        (false, format!("inductive Ones: Nat → Sort {{ NoOnes: Ones(0), AddOnes(n: Nat, b: Bool, rest: Ones(0)): Ones(Succ(n)) }}
+            {}", map("same_ones", "Ones", "b"))),
+        (false, "inductive Halves: Nat → Sort { NoHalves: Halves(0), AddHalves(n: Nat, b: Bool, rest: Halves(half(n))): Halves(Succ(n)) }
+            fn same_halves({ n: Nat }, w: Halves(n)) -> Halves(n) { match w {
+                NoHalves => NoHalves, AddHalves(k, b, _) with (ih) => AddHalves(k, b, ih) } }".replace("half(n)", "BitVec::high_bits(n)")),
+        // A second word of another length, a carry that is a number, and a longer result.
+        (false, "fn add_from_empty({ n: Nat }, a: BitVec(n), b: BitVec(0), c: Bool) -> BitVec(n) { a }".into()),
+        (false, "fn add_to_pair({ n: Nat }, a, b: BitVec(n), c: Nat) -> BitVec(n) { a }".into()),
+        (false, "fn add_all({ n: Nat }, a, b: BitVec(n), c: Bool) -> BitVec(Succ(n)) { BCons(n, c, a) }".into()),
         (true, "fn invert({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
             BNil => BNil, BCons(k, b, _) with (ih) => BCons(k, Bool::not(b), ih) } }".into()),
         // Wrong only at one place in a long word.
@@ -814,12 +847,44 @@ fn near_misses_get_no_word_shortcut() {
             BNil => 1, BCons(k, b, _) with (ih) => (ih + ih) + of_bit(b) } }".into()),
         (false, "fn bit_until({ n: Nat }, x: BitVec(n), i: Nat) -> Bool { match x {
             BNil => false, BCons(_, b, t) => match i { 0 => b, Succ(j) => select(same(j, 1000), false, BitVec::bit_at(t, j)) } } }".into()),
+        (false, "fn bit_flipped({ n: Nat }, x: BitVec(n), i: Nat) -> Bool { match x generalizing (i) {
+            BNil => false, BCons(_, b, _) with (ih) => match i { 0 => Bool::not(b), Succ(j) => ih(j) } } }".into()),
         (false, "fn gate_one_side({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(|a, b| f(a, a), x, y) }".into()),
         (false, "fn gate_backwards({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(f, y, x) }".into()),
         (false, "fn of_nat_reversed({ n: Nat }, x: Nat) -> BitVec(n) { match n {
             0 => BNil, Succ(k) with (ih) => BCons(k, BitVec::odd_bit(BitVec::high_bits(x)), ih) } }".into()),
         (false, "fn add_no_carry({ n: Nat }, a, b: BitVec(n), c: Bool) -> BitVec(n) { match a generalizing (b, c) {
             BNil => BNil, BCons(k, d, _) with (ih) => BCons(k, Bool::xor(d, BitVec::head_bit(b)), ih(BitVec::tail_bits(b), BitVec::get_or_zero(BitVec::tail_bits(b), 0))) } }".into()),
+        // Without an axiom, an empty word can only be `BNil`. With one, each of
+        // these is an operation except that it ends in a word nobody knows.
+        (false, "axiom end: BitVec(0);
+            fn of_nat_end({ n: Nat }, x: Nat) -> BitVec(n) { match n generalizing (x) {
+                0 => end, Succ(k) with (ih) => BCons(k, BitVec::odd_bit(x), ih(BitVec::high_bits(x))) } }".into()),
+        (false, "fn invert_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
+            BNil => end, BCons(k, b, _) with (ih) => BCons(k, Bool::not(b), ih) } }".into()),
+        (false, "fn zip_end({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { match x generalizing (y) {
+            BNil => end, BCons(k, b, _) with (ih) => BCons(k, f(b, BitVec::head_bit(y)), ih(BitVec::tail_bits(y))) } }".into()),
+        (false, "fn add_end({ n: Nat }, a, b: BitVec(n), c: Bool) -> BitVec(n) { match a generalizing (b, c) {
+            BNil => end, BCons(k, d, _) with (ih) => BCons(k, BitVec::sum_bit(d, BitVec::head_bit(b), c),
+                ih(BitVec::tail_bits(b), BitVec::carry_majority(d, BitVec::head_bit(b), c))) } }".into()),
+        (false, "fn list_end(n: Nat, f: Nat → Bool) -> BitVec(n) { match n generalizing (f) {
+                0 => end, Succ(k) with (ih) => BCons(k, f(0), ih(|i: Nat| f(Succ(i)))) } }
+            fn up_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, |i| match i { 0 => false, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
+        (false, "fn down_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, |i| BitVec::bit_at(x, Succ(i))) }".into()),
+        // Here only the empty word is unknown.
+        (false, "fn up_empty({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => end, Succ(k) => BCons(k, false, BitVec::tabulate(k, |i| BitVec::bit_at(x, i))) } }".into()),
+        (false, "fn down_empty({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => end, Succ(k) => BCons(k, BitVec::bit_at(x, 1), BitVec::tabulate(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
+        (true, "fn up_right({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) => BCons(k, false, BitVec::tabulate(k, |i| BitVec::bit_at(x, i))) } }".into()),
+        (true, "fn down_right({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), BitVec::tabulate(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
+        // And here only the end of the others.
+        (false, "fn up_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) => BCons(k, false, list_end(k, |i| BitVec::bit_at(x, i))) } }".into()),
+        (false, "fn down_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), list_end(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
     ] {
         assert_eq!(fast(&src), fits, "{src}");
     }

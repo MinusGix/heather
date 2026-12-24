@@ -44,6 +44,13 @@ impl Reader<'_, '_, '_> {
         Ok(Some(Unfolding { step, same, agrees, ty: self.t.copy(ty)? }))
     }
 
+    /// Refuse a function that is only for proofs.
+    pub(super) fn not_spec(&mut self, id: u32) -> Result<()> {
+        if !self.t.el.module.registrations.spec.contains(&id) { return Ok(()) }
+        let f = self.t.global_id(id)?;
+        self.refuse(f, "it is a `spec fn`, which is only for proofs")
+    }
+
     /// Take a function type apart. Enters its parameters.
     fn shape(&mut self, ty: Local) -> Result<Shape> {
         let (mut params, mut uses, mut rest) = (vec![], vec![], self.t.whnf(ty)?);
@@ -103,7 +110,7 @@ impl Reader<'_, '_, '_> {
         if id != native { return Err(err("`read` proves `Native(f)` for a function `f`")) }
         if !self.t.el.a.is_closed(goal) { return Err(err("`read` needs a function that doesn't depend on anything local")) }
         let (a, f) = (self.t.copy(args[0])?, self.t.copy(args[1])?);
-        if let N::Global(id, _) = self.t.el.a.get(f) { self.natives.remove(&id); }
+        if let N::Global(id, _) = self.t.el.a.get(f) { self.not_spec(id)?; self.natives.remove(&id); }
         // The context of all that follows: a program, what the calls need of
         // it, for a recursion what holds of smaller calls, and the parameters.
         let program = self.t.global("Program")?;

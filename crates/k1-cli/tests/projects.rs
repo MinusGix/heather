@@ -133,12 +133,12 @@ fn a_new_project_checks_runs_and_builds() {
 #[test]
 fn init_keeps_what_is_there() {
     let home = Home::new("init");
-    home.write("old/src/deep/facts.hthr", "fn three -> Nat { 3 }\n");
+    home.write("old/src/deep/facts.hthr", "import std::data::bitvec::core;\nfn three -> u64 { 3 }\n");
     home.write("old/.gitignore", "*.o");
     assert!(home.ok("old", &["init"]).contains("with the files that are in src"));
     assert_eq!(home.read("old/.gitignore"), "*.o\n/target\n");
     assert_eq!(home.names("old/src"), ["deep"]);
-    assert_eq!(home.read("old/src/deep/facts.hthr"), "fn three -> Nat { 3 }\n");
+    assert_eq!(home.read("old/src/deep/facts.hthr"), "import std::data::bitvec::core;\nfn three -> u64 { 3 }\n");
     assert!(home.ok("old", &["check"]).starts_with("old: checked 1 declaration in 1 file"));
     assert!(home.ok("old", &["run", "deep::facts::three"]).starts_with("3\n"));
     home.refuses("old", &["build"], &["lists no functions to build", "exports = [\"main::sum\"]"]);
@@ -246,7 +246,7 @@ fn commands_know_where_they_are() {
     home.refuses(".", &["chekc"], &["Did you mean `heather check`?"]);
 
     // One file needs no project, and uses the library all the same.
-    home.write("one.hthr", "import std::num; fn five -> Nat { 2 + 3 }");
+    home.write("one.hthr", "import std::data::bitvec::core; fn five -> u64 { 2 + 3 }");
     home.ok(".", &["check", "one.hthr"]);
     assert!(home.ok(".", &["run", "one.hthr::five"]).starts_with("5\n"));
     // Another copy of the library, as when working on Heather itself.

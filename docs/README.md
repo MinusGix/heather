@@ -17,6 +17,7 @@ CLAUDE.md says when each one applies.
 - [K0 metatheory in Heather](kernel/k0-metatheory.md) maps the remaining soundness assumptions to Lean proofs and gives the focused replay procedure.
 - `kernel/trust-and-bootstrap-status.md`: end-to-end inventory of Heather's trust & bootstrap stack (`K0`, Lean 4 metatheory, `C0`/`c0_high`, `K0.5` ELF, `Ψ`/`bytes_level`), honest TCB gap audit, and staged roadmap to full verified bootstrap.
 - [The fast kernel](kernel/k1-fast-kernel-design.md): design for lazy evaluation, real numbers and packed words in `k1-arena`, with the same rules as `k1`. All of it is built.
+- [Review of the two K1 kernels](kernel/k1-review-2026-12.md), December 2026: what was found, which rules and checks have a test, what is left to look at, and how to run the checks again.
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [Leaving out proofs that are in scope](language/proofs-from-scope-design.md): `K.half_pos` instead of `K.half_pos(hx)`, and `h: P := by omega` for a proof that a tactic finds at each call.
 - [Numerals, powers, sums and `|x|` for any class](language/class-notation-design.md): `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`.
@@ -24,7 +25,7 @@ CLAUDE.md says when each one applies.
 - [Division](language/division-design.md): `x⁻¹`, `x / y`, and the tactic `positivity` that finds the proof they need.
 - [Method calls, operators on functions, and bundles](language/calls-and-bundles-design.md): `hf.add(hg)`, `f * g`, and structs for arguments that travel together.
 - [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value.
-- [Ownership for the new compiler](language/ownership-k1-design.md): when a function may change its buffers in place, what one writes, the proof, and what we take from the old checker.
+- [Ownership for the new compiler](language/ownership-k1-design.md): what a reference is, which ones may still be used, what one writes, the proof, and what we take from the old checker.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
 - [Native priority graph](native/priorities.md) groups parallel work, proof boundaries and integration tests.
@@ -60,7 +61,7 @@ CLAUDE.md says when each one applies.
 | `itrees/` | Interaction trees and coinductive itrees |
 | `library/` | Library design: algebra, the separation algebra (`separation-algebra-design.md`), orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |
 | `showcase/` | Checked example programs (`showcases.tsv` lists them) and the prose around them: subtypes, setoids, relational contexts, the calculator |
-| `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking, the WebAssembly build and web editor (`web-build-design.md`), the command-line frontend proposal (`cli-design.md`), standalone projects and packaging (`projects-and-packaging-design.md`) |
+| `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking, the WebAssembly build and web editor (`web-build-design.md`), the command-line frontend proposal (`cli-design.md`), standalone projects and packaging (`projects-and-packaging-design.md`), and why checking the library costs what it does (`structural-costs.md`) |
 | `surveys/` | Paper and outside-system surveys, and whole-library assessments |
 | `delam/` | The type theory (`delam/README.md` says which chapters matter) |
 | `papers/` | The papers the docs and issues read, with an index |

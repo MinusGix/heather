@@ -173,7 +173,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("spec")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
@@ -183,7 +183,7 @@ impl<'a> Index<'a> {
                 rule.lemma
             } else if let Some((name, _)) = row.law() {
                 name
-            } else if row.table == "native" {
+            } else if matches!(&*row.table, "native" | "spec") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name
@@ -279,9 +279,11 @@ impl<'a> Index<'a> {
         if uses("ground") { for name in Module::ground_names() { seed(name) } }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { seed("Pair::mk"); }
-        if uses("ring") || uses("linarith") { for name in Module::ring_names() { seed(&name) } }
-        if uses("linarith") { for name in Module::order_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
+        // `positivity` asks `linarith`.
+        let signs = uses("positivity");
+        if uses("ring") || uses("linarith") || signs { for name in Module::ring_names() { seed(&name) } }
+        if uses("linarith") || signs { for name in Module::order_names() { seed(&name) } }
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }
         }
@@ -295,8 +297,9 @@ impl<'a> Index<'a> {
         let mut registered = RegistryDelta::default();
         registered.entries.extend(ast.symbols.iter().chain(&implied).filter_map(|name| self.tactics.get(name)).flatten().copied().cloned());
         let live = !registered.entries.is_empty();
-        // `read` takes whatever is registered for native code.
-        if uses("read") { registered.entries.extend(view.table("native").iter().cloned()); }
+        // `read` takes whatever is registered for native code, and no `spec fn`.
+        if uses("read") { registered.entries.extend(view.table("native").iter().chain(view.table("spec")).cloned()); }
+        if uses("positivity") { registered.entries.extend(view.table("positivity").iter().cloned()); }
         if uses(":rw") || uses(":rw_in") {
             registered.entries.extend(view.table("rw").iter().cloned());
             wanted.extend(self.named("Setoid::same_of_eq"));
@@ -636,6 +639,9 @@ impl Elaborated<'_> {
     pub fn value(&mut self, i: usize, fuel: &mut k::Fuel) -> k::Result<Expr> {
         self.module.evaluate((self.imports.len() + i) as u32, fuel)
     }
+
+    /// The same for an imported declaration that the source uses.
+    pub fn imported_value(&mut self, id: u32, fuel: &mut k::Fuel) -> k::Result<Expr> { self.module.evaluate(id, fuel) }
 }
 
 #[cfg(test)]

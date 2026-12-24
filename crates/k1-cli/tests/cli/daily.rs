@@ -1,5 +1,5 @@
-use super::{DATA, Project, binary, run};
-use std::{fs, process::Command};
+use super::{DATA, Project, run};
+use std::fs;
 
 #[test]
 fn cached_opaque_cutoff() {

@@ -95,7 +95,7 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 | The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
 | A checker written in Lean follows the core rules | the two Rust kernels |
-| Some facts about data type declarations | **that data types keep the logic consistent** |
+| Some facts about data type declarations, and sets that behave like them | **that data types keep the logic consistent** ([plan](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) |
 
 The last row matters most: nearly all of the library uses data types. Their rules
 are standard, but we haven't proved that ours are safe.
@@ -104,8 +104,10 @@ are standard, but we haven't proved that ours are safe.
 
 No proof says either Rust kernel follows the rules. The evidence is that they are
 small, have never disagreed on a library proof that both could finish, and pass tests
-that feed them bad proofs. One test breaks library proofs at random and compares the
-two kernels' answers.
+that feed them bad proofs. Some tests break library proofs at random, or make up terms
+and types, and compare the two kernels' answers. The
+[review of December 2026](kernel/k1-review-2026-12.md) says what that found, which
+rules have a test and what nobody has checked.
 
 You also trust the Rust compiler, the operating system and the hardware.
 
@@ -241,7 +243,7 @@ processor and the system, and on these:
   addresses, where the program may run it, and a symbol's address is where its section starts plus the symbol's value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
-- **The caller follows the C convention of Linux**, leaves enough room on the stack, and meets the function's preconditions, which C can't check:
+- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and meets the function's preconditions, which C can't check:
   buffers that are as long as it says, a buffer that is changed and overlaps no other, and what the header lists.
 - **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs.
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With
@@ -306,4 +308,5 @@ On 2026-12-21, by reading the code and running it:
   kernel caught them.
 - A cache file with one flipped bit was noticed and rebuilt.
 
-The Lean results are taken from that folder's README. The Lean proofs were not re-run.
+On 2026-12-24 all Lean proofs were built again with Lean 4.19.0, and the checks for axioms
+and gaps in that folder's README passed.

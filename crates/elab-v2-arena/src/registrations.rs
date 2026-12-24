@@ -10,10 +10,16 @@ pub(super) struct Entries {
     pub rules: Vec<RegistryRow>,
     /// What `read` knows: a theorem for each form, and functions with native code.
     pub native: Vec<u32>,
+    /// The functions that are only for proofs.
+    pub spec: Vec<u32>,
     /// Theorems about terms that `omega` can use.
     pub facts: Vec<u32>,
-    /// The rules of `rw`, each a theorem or a law of a class.
+    /// The rules of `rw` and `positivity`, each a theorem or a law of a class.
     laws: Vec<Law>,
+    /// What `positivity` knows about its rules.
+    pub signs: std::sync::OnceLock<std::sync::Arc<[tactics::SignRule]>>,
+    /// The rules of `rw` by the function or relation that each is about.
+    pub congruences: std::sync::OnceLock<std::sync::Arc<tactics::Congruences>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -26,6 +32,7 @@ struct Law {
 
 impl Entries {
     fn insert(&mut self, row: &RegistryRow) -> Result<()> {
+        (self.signs, self.congruences) = Default::default();
         if let Some((kind, target)) = row.tactic() {
             let name = target.rsplit("::").next().unwrap();
             let entry = (kind, row.decl_id);
@@ -38,6 +45,8 @@ impl Entries {
             if !self.rules.contains(row) { self.rules.push(row.clone()); }
         } else if row.table == "native" {
             if !self.native.contains(&row.decl_id) { self.native.push(row.decl_id); }
+        } else if row.table == "spec" {
+            if !self.spec.contains(&row.decl_id) { self.spec.push(row.decl_id); }
         } else if let Some((_, field)) = row.law() {
             let law = Law { tactic: row.table.as_str().into(), id: row.decl_id, field: field.map(Into::into) };
             if !self.laws.contains(&law) { self.laws.push(law); }
@@ -55,10 +64,10 @@ impl Module {
     pub fn import_registrations(&mut self, view: &RegistryView) -> std::result::Result<(), Error> {
         let mut entries = Entries::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("spec")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma)).or_else(|| row.fact().map(|f| f.1))
-                .or_else(|| row.law().map(|l| l.0)).or_else(|| (row.table == "native").then_some(&*row.head));
+                .or_else(|| row.law().map(|l| l.0)).or_else(|| matches!(&*row.table, "native" | "spec").then_some(&*row.head));
             if !target.is_some_and(|s| self.has_name(s, row.decl_id)) {
                 return Err("invalid registered target".into());
             }
@@ -90,7 +99,7 @@ impl Module {
             _ => { let id = self.resolve_global(target, "unknown register target")?; (id, id, self.global_name(id)) }
         };
         let ty = self.db.borrow().export(self.db.borrow().decl_type(law)?)?;
-        tactics::rule(tactic, target, &ty)?;
+        self.check_rule(tactic, target, &ty)?;
         self.settled()?;
         let row = RegistryRow { table: tactic.into(), payload_hash: sha::digest(head.as_bytes()), head, decl_id, priority: 0 };
         self.registrations.insert(&row)?;

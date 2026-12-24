@@ -220,11 +220,69 @@ fn the_header_fits_the_code() {
     at.run("./caller", &[]);
 }
 
+/// Two files have native code of the same name, and a file calls both.
+const HELPER: &str = "
+fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
+fn mix_native → Native(mix) { by read }
+register native mix_native;
+fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
+fn twice_native → Native(twice) { by read }
+register native twice_native;
+";
+const OTHER: &str = "
+fn stir(a, b: u64) → u64 { a - b }
+fn mix_native → Native(stir) { by read }
+register native mix_native;
+";
+const CALLS: &str = "import helper;
+import other;
+fn both(n: u64) → u64 { mix(stir(n, 3), 3) }
+fn four(a, b: u64) → u64 { twice(mix(a, b), twice(b, a)) }
+fn fibonacci(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1) + fibonacci(n - 2) } }
+fn fibonacci_native → Native(fibonacci) { by read }
+register native fibonacci_native;
+fn far(n, m: u64) → u64 { mix(fibonacci(n), fibonacci(m)) }
+";
+const CALLS_CALLER: &str = r#"
+#include "calls.h"
+static uint64_t mix(uint64_t a, uint64_t b) { return (a * b) ^ (a + b); }
+static uint64_t twice(uint64_t a, uint64_t b) { uint64_t c = mix(a, b); return mix(c, c - a); }
+static uint64_t fib(uint64_t n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+int main(void) {
+    uint64_t x = 88172645463325252u;
+    for (int i = 0; i < 20000; i++) {
+        uint64_t a = x;
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+        if (four(a, x) != twice(mix(a, x), twice(x, a)) || both(x) != mix(x - 3, 3)) return 1;
+    }
+    for (uint64_t n = 0; n < 16; n++) for (uint64_t m = 0; m < 16; m++) if (far(n, m) != mix(fib(n), fib(m))) return 2;
+    return fibonacci(24) != fib(24);
+}
+"#;
+
+#[test]
+fn functions_that_call_others_have_them_in_their_code() {
+    let at = Place::new("calls");
+    at.write("helper.hthr", &format!("{IMPORTS}{HELPER}"));
+    at.write("other.hthr", &format!("{IMPORTS}{OTHER}"));
+    at.write("calls.hthr", &format!("{IMPORTS}{CALLS}"));
+    at.write("caller.c", CALLS_CALLER);
+    let library = format!("{ROOT}/lib");
+    let built = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .args(["build", "calls.hthr", "--export", "both", "--export", "four", "--export", "fibonacci", "--export", "far", "--obj", "calls.o", "--header", "calls.h", "--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
+        .env("HEATHER_LIB_DIR", library).current_dir(&at.0).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let header = at.read("calls.h");
+    assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+}
+
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
-    ("fn f(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { f(n - 1) + f(n - 2) } }", "it calls another function, or itself"),
     ("fn f(x: u32) → u32 { BitVec::popcount(x) }", "it counts bits"),
+    ("fn ones(x: u32) → u32 { BitVec::popcount(x) }\nfn ones_native → Native(ones) { by read }\nregister native ones_native;\nfn f(x: u32) → u32 { ones(x) + 1 }", "it calls a function without machine code: it counts bits"),
     ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
@@ -253,13 +311,16 @@ fn a_function_without_code_is_refused_with_the_reason() {
 #[test]
 fn wrong_requests_are_refused() {
     let at = Place::new("requests");
-    let source = format!("{IMPORTS}fn more(n: Nat) → Nat {{ Succ(n) }}\nfn inc(x: u8) → u8 {{ x + 1 }}\nfn double(x: u8) → u8 {{ x + x }}\nspec fn view(x: u8) → Nat {{ x.toNat() }}\nspec fn next(x: u8) → u8 {{ x + 1 }}\n");
+    let source = format!("{IMPORTS}fn more(n: Nat) → Nat {{ Succ(n) }}\nfn inc(x: u8) → u8 {{ x + 1 }}\nfn double(x: u8) → u8 {{ x + x }}\nspec fn next(x: u8) → u8 {{ x + 1 }}\nfn calls(x: u8) → u8 {{ next(x) }}\nfn unused(xs: List<Nat>, x: u8) → u8 {{ x }}\nfn assumes(x: u8, h: 1 < 2) → u8 {{ x }}\nfn small(x: u8, h: next(x) < 9) → u8 {{ x }}\n");
+    at.write("axiom.hthr", &format!("{IMPORTS}axiom trusted: Nat;\nfn inc(x: u8) → u8 {{ x + 1 }}\n"));
     at.write("f.hthr", &source);
     at.write("f.o", "saved");
     for (args, why) in [
-        (&["--export", "more", "--obj", "f.o"][..], "cannot compile more: `read` can't make code for `Nat`"),
-        (&["--export", "view", "--obj", "f.o"], "cannot compile view: it is a `spec fn`, which is only for proofs"),
-        (&["--export", "next", "--obj", "f.o"], "cannot compile next: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "more", "--obj", "f.o"][..], "Use a word, such as `u64`"),
+        (&["--export", "next", "--obj", "f.o"], "cannot compile next: `read` can't make code for `next`: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "calls", "--obj", "f.o"], "cannot compile calls: `read` can't make code for `next`: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "unused", "--obj", "f.o"], "a call can't pass `xs: List<Nat>`, and it says nothing about the other arguments"),
+        (&["--export", "assumes", "--obj", "f.o"], "a call can't pass `h: 1 < 2`, and it says nothing about the other arguments"),
         (&["--export", "double", "--obj", "f.o"], "C has another meaning for this name"),
         (&["--export", "ince", "--obj", "f.o"], "Did you mean `inc`?"),
         (&["--export", "inc", "--obj", "f.o", "--header", "f.o"], "distinct"),
@@ -268,6 +329,11 @@ fn wrong_requests_are_refused() {
         let (good, said) = at.heather(&[&["build", "f.hthr"], args].concat());
         assert!(!good && said.contains(why), "{args:?}\n{said}");
     }
+    let (good, said) = at.heather(&["build", "axiom.hthr", "--export", "inc", "--obj", "f.o"]);
+    assert!(!good && said.contains("axiom.hthr has the axiom `trusted`"), "{said}");
+    // A precondition may mention a `spec fn`.
+    let (good, said) = at.heather(&["build", "f.hthr", "--export", "small", "--obj", "small.o"]);
+    assert!(good, "{said}");
     // Whatever goes wrong, the files that are there stay.
     assert_eq!((at.read("f.hthr"), at.read("f.o")), (source, "saved".into()));
 }

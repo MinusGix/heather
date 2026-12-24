@@ -162,6 +162,8 @@ pub(super) struct Values {
     big_words: usize,
     /// The parts a fast operation builds its answers from.
     pub parts: HashMap<u32, (V, [T; 2])>,
+    /// How many of those are being worked out, each for the one before.
+    pub chain: u32,
     /// Functions that are a fast operation short of some arguments, with the
     /// ones it has.
     short: HashMap<V, (u32, Op, Vec<T>)>,
