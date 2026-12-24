@@ -1,0 +1,307 @@
+// One law for how a type is kept, tried on a pointer that may be missing, on numbers in words, and on a table in columns.
+// `Vec` as a block is the fourth example, in raw_vec.hthr and what follows it.
+//
+// docs/native/representations-design.md follows this file.
+import std::core;
+import std::core::condition;
+import std::core::loop;
+import std::data::list::buffer;
+import std::data::list::list;
+import std::loop;
+import std::num;
+import std::num::facts;
+import std::tactic::ground;
+import std::word;
+import self::representations;
+
+// # The law
+// Each kept value `r` that is good means one value.
+struct KeptAs(A, R: Sort) {
+    means: R → A,
+    good: R → Sort,
+}
+
+// `raw` does with what is kept what `f` does with the values. `when` says for which values it does.
+fn Fits<A, R, B, T>(a: KeptAs(A, R), b: KeptAs(B, T), when: A → Sort, f: A → B, raw: R → T) → Sort { ∀ r: R, a.good(r) → when(a.means(r)) → b.good(raw(r)) ∧ b.means(raw(r)) = f(a.means(r)) }
+
+// One after the other. The second one's condition is about what the first one gives.
+theorem then_fits<A, R, B, T, C, U>({ a: KeptAs(A, R) }, { b: KeptAs(B, T) }, { c: KeptAs(C, U) }, { p: A → Sort }, { q: B → Sort }, { f: A → B }, { g: B → C }, { raw: R → T }, { raw2: T → U }, first: Fits(a, b, p, f, raw), second: Fits(b, c, q, g, raw2)): Fits(a, c, λ x => p(x) ∧ q(f(x)), λ x => g(f(x)), λ r => raw2(raw(r))) {
+    λ r good when => {
+        let ⟨good1, same1⟩ := first(r, good, when.left);
+        let ⟨good2, same2⟩ := second(raw(r), good1, eq_subst_r(q, flip(same1), when.right));
+        ⟨good2, chain(same2, map_eq(g, _, _, same1))⟩
+    }
+}
+
+// Two values side by side.
+fn both<A, R, B, T>(a: KeptAs(A, R), b: KeptAs(B, T)) → KeptAs(Pair<A, B>, Pair<R, T>) { KeptAs { means: λ r => (a.means(r.fst), b.means(r.snd)), good: λ r => a.good(r.fst) ∧ b.good(r.snd) } }
+
+// # A pointer that may be missing
+// A way to put a value into words and get it back is the case in which each value can be kept.
+fn from_put<A, R>(get: R → A) → KeptAs(A, R) { KeptAs { means: get, good: λ _ => 0 = 0 } }
+
+fn plain<A> → KeptAs(A, A) { from_put(λ x => x) }
+
+// `or_null` keeps every `Option<Handle>`, and testing for 0 is asking for `None`.
+theorem or_null_fits: Fits(plain<Option<Handle>>, from_put(from_null), λ _ => 0 = 0, λ x => x, or_null) { λ x _ _ => ⟨Refl(), null_back(x)⟩ }
+
+// # A number in a word
+// Every word means a number. So `good` says nothing, and the condition is on the operations.
+fn in_word → KeptAs(ℕ, u64) { KeptAs { means: λ x => x.toNat(), good: λ _ => 0 = 0 } }
+
+fn two_words → KeptAs(Pair<ℕ, ℕ>, Pair<u64, u64>) { both(in_word, in_word) }
+
+// `lo + hi` may have no word at all. That is the one that needs a reason.
+theorem add_fits: Fits(two_words, in_word, λ p => p.fst + p.snd < 2 ^ 64, λ p => p.fst + p.snd, λ p => p.fst + p.snd) {
+    λ r _ small => {
+        have few: r.fst.toNat() + r.snd.toNat() < 2 ^ 64 := small;
+        have same: (r.fst + r.snd).toNat() = r.fst.toNat() + r.snd.toNat() := by omega;
+        ⟨Refl(), same⟩
+    }
+}
+
+theorem sub_fits: Fits(two_words, in_word, λ p => p.snd <= p.fst, λ p => p.fst - p.snd, λ p => p.fst - p.snd) {
+    λ r _ less => {
+        have low: r.snd.toNat() <= r.fst.toNat() := less;
+        have same: (r.fst - r.snd).toNat() = r.fst.toNat() - r.snd.toNat() := by omega;
+        ⟨Refl(), same⟩
+    }
+}
+
+theorem half_fits: Fits(in_word, in_word, λ _ => 0 = 0, λ n => n / 2, λ x => x / 2) {
+    λ r _ _ => {
+        have same: (r / 2).toNat() = r.toNat() / 2 := by omega;
+        ⟨Refl(), same⟩
+    }
+}
+
+// The middle in one step needs no reason about a sum: this one is right whenever `lo <= hi`.
+theorem middle_fits: Fits(two_words, in_word, λ p => p.fst <= p.snd, λ p => (p.fst + p.snd) / 2, λ p => p.fst + (p.snd - p.fst) / 2) {
+    λ r _ order => {
+        have up: r.fst.toNat() <= r.snd.toNat() := order;
+        have same: (r.fst + (r.snd - r.fst) / 2).toNat() = (r.fst.toNat() + r.snd.toNat()) / 2 := by omega;
+        ⟨Refl(), same⟩
+    }
+}
+
+// # A whole loop
+// With a test that comes out true, one gets what stands there, for the proof that the test found.
+theorem chosen<P, A>(d: Decide<P>, yes: P → A, no: A, e: d.bit = true): Condition::choose(d, yes, no) = yes(Condition::yes(d, e)) { J(λ(x: Bool)(q: d.bit = x) => Condition::choose_bit(d, yes, no, d.bit, Refl()) = Condition::choose_bit(d, yes, no, x, q), Refl(), e) }
+
+// If the two loops ask the same question and each round fits, then so does the loop. `Keeps` is what the loop on the values
+// keeps, and it is where the rounds take their reasons from.
+theorem loop_fits<A, R, B, T>(
+    a: KeptAs(A, R), b: KeptAs(B, T), Keeps: A → Sort,
+    { m: A → ℕ }, { P: A → Sort }, { test: ∀ s: A, Decide<P(s)> }, { after: ∀ s: A, P(s) → A }, { less: ∀ s: A, ∀ h: P(s), m(after(s, h)) < m(s) }, { result: A → B }, l: Loop<A, B>, known: l = Loop::repeat(m, P, test, after, less, result),
+    { m': R → ℕ }, { P': R → Sort }, { test': ∀ s: R, Decide<P'(s)> }, { after': ∀ s: R, P'(s) → R }, { less': ∀ s: R, ∀ h: P'(s), m'(after'(s, h)) < m'(s) }, { result': R → T }, raw: Loop<R, T>, known': raw = Loop::repeat(m', P', test', after', less', result'),
+    on: ∀ r: R, a.good(r) → Keeps(a.means(r)) → P'(r) → P(a.means(r)),
+    off: ∀ r: R, a.good(r) → Keeps(a.means(r)) → ¬P'(r) → ¬P(a.means(r)),
+    round: ∀ r: R, a.good(r) → Keeps(a.means(r)) → ∀ h': P'(r), ∀ h: P(a.means(r)), Keeps(after(a.means(r), h)) ∧ a.good(after'(r, h')) ∧ a.means(after'(r, h')) = after(a.means(r), h),
+    end: ∀ r: R, a.good(r) → Keeps(a.means(r)) → ¬P'(r) → b.good(result'(r)) ∧ b.means(result'(r)) = result(a.means(r)),
+    r: R, good: a.good(r), start: Keeps(a.means(r))
+): b.good(Loop::run(raw, r)) ∧ b.means(Loop::run(raw, r)) = Loop::run(l, a.means(r))
+{
+    let goal := Loop::run(l, a.means(r));
+    Loop::repeat_rule(raw, known', λ now => a.good(now) ∧ Keeps(a.means(now)) ∧ Loop::run(l, a.means(now)) = goal, λ t => b.good(t) ∧ b.means(t) = goal,
+        λ now h' so_far => {
+            let ⟨fine, kept, same⟩ := so_far;
+            let s := a.means(now);
+            have yes: test(s).bit = true := decide_bit_of(test(s), on(now, fine, kept, h'));
+            let ⟨kept_next, fine_next, next⟩ := round(now, fine, kept, h', Condition::yes(test(s), yes));
+            have step: Loop::run(l, a.means(now)) = Loop::run(l, after(s, Condition::yes(test(s), yes))) := chain(Loop::repeat_unfold(m, P, test, after, less, result, l, known, s), chosen(test(s), λ h => Loop::run(l, after(s, h)), result(s), yes));
+            ⟨fine_next, eq_subst_r(Keeps, flip(next), kept_next), chain(map_eq(Loop::run(l), _, _, next), chain(flip(step), same))⟩
+        },
+        λ now stop so_far => {
+            let ⟨fine, kept, same⟩ := so_far;
+            let ⟨good_end, end_is⟩ := end(now, fine, kept, stop);
+            have last: Loop::run(l, a.means(now)) = result(a.means(now)) := chain(Loop::repeat_unfold(m, P, test, after, less, result, l, known, a.means(now)), Condition::choose_no(test(a.means(now)), λ h => Loop::run(l, after(a.means(now), h)), result(a.means(now)), off(now, fine, kept, stop)));
+            ⟨good_end, chain(end_is, chain(flip(last), same))⟩
+        }, r, ⟨good, start, Refl()⟩)
+}
+
+// # Binary search on ℕ
+// As one would write it. The first place whose number isn't below `c`.
+fn lower_bound(xs: List<u32>, c: u32) → ℕ {
+    let mut lo := 0;
+    let mut hi := len(xs);
+    while lo < hi && hi <= len(xs) {
+        let m := (lo + hi) / 2;
+        if xs[m] < c {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
+    }
+    lo
+}
+
+// The same with a word for each number.
+fn lower_bound_in_words(xs: List<u32>, c: u32, n: u64, long: n.toNat() = len(xs)) → u64 {
+    let mut lo := 0;
+    let mut hi := n;
+    while lo < hi && hi <= n {
+        let m := lo + (hi - lo) / 2;
+        if xs[m] < c {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
+    }
+    lo
+}
+
+// The two variables of the loop.
+fn lo_and_hi → KeptAs(Sigma(λ(_: ℕ) => ℕ), Sigma(λ(_: u64) => u64)) { KeptAs { means: λ s => (s.fst.toNat(), s.snd.toNat()), good: λ _ => 0 = 0 } }
+
+// Where the reasons for a round come from: `lo < hi` is the loop's own test, and `hi <= len(xs)` is what it keeps. No word is
+// tested when the program runs, and nobody has to know how long a list can be.
+theorem search_round(c, a, b: u32, same: b = a, n: ℕ, lo, hi, m: u64, middle: m.toNat() = (lo.toNat() + hi.toNat()) / 2, more: lo.toNat() < hi.toNat(), kept: hi.toNat() <= n): {
+    let m' := (lo.toNat() + hi.toNat()) / 2;
+    let next': Sigma(λ(_: ℕ) => ℕ) := if a < c { (m' + 1, hi.toNat()) } else { (lo.toNat(), m') };
+    let next: Sigma(λ(_: ℕ) => ℕ) := (next'.fst, next'.snd);
+    let raw': Sigma(λ(_: u64) => u64) := if b < c { (m + 1, hi) } else { (lo, m) };
+    let raw: Sigma(λ(_: u64) => u64) := (raw'.fst, raw'.snd);
+    next.snd <= n ∧ 0 = 0 ∧ lo_and_hi.means(raw) = next
+} {
+    rw(same);
+    if less: a < c {
+        have up: (m + 1).toNat() = (lo.toNat() + hi.toNat()) / 2 + 1 := by omega;
+        ⟨kept, Refl(), cong(λ k => (k, hi.toNat()), _, _, up)⟩
+    } else {
+        have low: (lo.toNat() + hi.toNat()) / 2 <= n := by omega;
+        ⟨low, Refl(), cong(λ k => (lo.toNat(), k), _, _, middle)⟩
+    }
+}
+
+theorem same_item<A>(xs: List<A>, i, k: ℕ, h: i < len(xs), g: k < len(xs), e: i = k): xs[i] = xs[k] { at_of_nth(xs, i, h, xs[k], chain(map_eq(nth(xs), _, _, e), (read_index(xs, k, g)).found)) }
+
+// **Both find the same place,** for every list in memory.
+theorem same_search(xs: List<u32>, c: u32, n: u64, long: n.toNat() = len(xs)): (lower_bound_in_words(xs, c, n, long)).toNat() = lower_bound(xs, c) {
+    let ⟨_, same⟩ := loop_fits(lo_and_hi, lo_and_hi, λ s => s.snd <= len(xs), lower_bound::loop(xs, c), Refl(), lower_bound_in_words::loop(xs, c, n, long), Refl(),
+        λ r _ kept h => {
+            let ⟨more, low⟩ := h;
+            have first: r.fst.toNat() < r.snd.toNat() := more;
+            ⟨first, kept⟩
+        },
+        λ r _ kept no h => {
+            let ⟨more, low⟩ := h;
+            have first: r.fst.toNat() < r.snd.toNat() := more;
+            have inside: r.snd.toNat() <= len(xs) := kept;
+            have second: r.snd.toNat() <= n.toNat() := by omega;
+            no(⟨first, second⟩)
+        },
+        λ r _ kept h' h => {
+            let ⟨more, _⟩ := h';
+            have first: r.fst.toNat() < r.snd.toNat() := more;
+            have inside: r.snd.toNat() <= len(xs) := kept;
+            let m := r.fst + (r.snd - r.fst) / 2;
+            have middle: m.toNat() = (r.fst.toNat() + r.snd.toNat()) / 2 := by omega;
+            search_round(c, _, _, same_item(xs, m.toNat(), (r.fst.toNat() + r.snd.toNat()) / 2, _, _, middle), len(xs), r.fst, r.snd, m, middle, first, inside)
+        },
+        λ r _ _ _ => ⟨Refl(), Refl()⟩, (0, n), Refl(), (by omega: n.toNat() <= len(xs)));
+    have begins: lo_and_hi.means((0, n)) = (0, len(xs)) := cong(λ k => (0, k), _, _, long);
+    cong(λ(s: Sigma(λ(_: ℕ) => ℕ)) => s.fst, _, _, chain(same, map_eq(Loop::run(lower_bound::loop(xs, c)), _, _, begins)))
+}
+
+// # A table in columns
+struct Particle {
+    x: u64,
+    y: u64,
+}
+
+// One list for each field. Both have as many items.
+struct Columns {
+    xs: List<u64>,
+    ys: List<u64>,
+}
+
+fn particles(xs, ys: List<u64>) → List<Particle> {
+    match xs generalizing (ys) {
+        Nil => Nil,
+        Cons(x, _) with (rest) => match ys {
+            Nil => Nil,
+            Cons(y, ys) => Cons(Particle { x: x, y: y }, rest(ys)),
+        },
+    }
+}
+
+fn in_columns → KeptAs(List<Particle>, Columns) { KeptAs { means: λ c => particles(c.xs, c.ys), good: λ c => len(c.xs) = len(c.ys) } }
+
+// **A question about one field is a question about one list.** So `∑ p ∈ ps, p.x` runs over neighbours.
+theorem column_x(xs: List<u64>): ∀ ys: List<u64>, len(xs) = len(ys) → map(particles(xs, ys), λ p => p.x) = xs {
+    match xs {
+        Nil => λ _ _ => Refl(),
+        Cons(x, xs) with (ih) => λ ys same => match ys {
+            Nil => false_elim(by omega),
+            Cons(y, ys) => cong(λ rest => Cons(x, rest), _, _, ih(ys, by omega)),
+        },
+    }
+}
+
+fn sum_of(xs: List<u64>) → u64 {
+    let mut total := 0;
+    for x in xs {
+        total := total + x;
+    }
+    total
+}
+
+theorem sum_fits: Fits(in_columns, plain<u64>, λ _ => 0 = 0, λ ps => sum_of(map(ps, λ p => p.x)), λ c => sum_of(c.xs)) { λ c good _ => ⟨Refl(), cong(sum_of, _, _, flip(column_x(c.xs)(c.ys, good)))⟩ }
+
+theorem nothing_there(x: Option<u64>): None<Particle> = match x {
+    None => None,
+    Some(_) => None,
+} {
+    match x {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
+// One whole particle costs one look into each list.
+theorem one_particle(xs: List<u64>): ∀ ys: List<u64>, ∀ i: ℕ, nth(particles(xs, ys), i) = match nth(xs, i) {
+    None => None,
+    Some(x) => match nth(ys, i) {
+        None => None,
+        Some(y) => Some(Particle { x: x, y: y }),
+    },
+} {
+    match xs {
+        Nil => λ _ _ => Refl(),
+        Cons(x, xs) with (ih) => λ ys i => match ys {
+            Nil => match i {
+                0 => Refl(),
+                i + 1 => nothing_there(nth(xs, i)),
+            },
+            Cons(y, ys) => match i {
+                0 => Refl(),
+                i + 1 => ih(ys, i),
+            },
+        },
+    }
+}
+
+theorem particles_end(xs: List<u64>, p: Particle): ∀ ys: List<u64>, len(xs) = len(ys) → particles(xs ++ [p.x], ys ++ [p.y]) = particles(xs, ys) ++ [p] {
+    match xs {
+        Nil => λ ys same => match ys {
+            Nil => Refl(),
+            Cons(_, _) => false_elim(by omega),
+        },
+        Cons(x, xs) with (ih) => λ ys same => match ys {
+            Nil => false_elim(by omega),
+            Cons(y, ys) => cong(λ rest => Cons(Particle { x: x, y: y }, rest), _, _, ih(ys, by omega)),
+        },
+    }
+}
+
+// Putting one at the end. `then_fits` and `loop_fits` do the rest, as for a number.
+theorem push_fits(p: Particle): Fits(in_columns, in_columns, λ _ => 0 = 0, λ ps => ps ++ [p], λ c => Columns { xs: c.xs ++ [p.x], ys: c.ys ++ [p.y] }) {
+    λ c good _ => {
+        have same: len(c.xs) = len(c.ys) := good;
+        have long: len(c.xs ++ [p.x]) = len(c.ys ++ [p.y]) := {
+            rw(len_append, len_append, same);
+            Refl()
+        };
+        ⟨long, particles_end(c.xs, p)(c.ys, same)⟩
+    }
+}

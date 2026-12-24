@@ -96,7 +96,7 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 ### Libraries for C, and running programs
 
-A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 31](native/compiler-design.md#questions-about-object-files), and [27 and 28](native/representations-design.md#questions-for-minus).
+A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 31](native/compiler-design.md#questions-about-object-files), and [27, 28 and 32](native/representations-design.md#questions-for-minus).
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
@@ -107,6 +107,7 @@ A file can be built so that C calls its functions. C knows nothing of our proofs
 | **29** | C calls `memcpy(to, 4, from, 4, 9)`. The code tests `n <= len(to)` first. What happens when that fails? | The program stops there, with "Illegal instruction". Nothing was changed, and nobody can overlook it. An error result would have no room in `memcpy`, and C can forget to look | |
 | **30** | `parse.hthr` has an axiom that `digits` doesn't use. May `digits` be built? | Not for now: a file with an axiom, or one that imports it, is refused. Later the kernel could say which axioms a proof uses | |
 | **31** | A struct has two proofs inside, and code can decide only one of them: `struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }`. Is `small` tested when C passes one? | No: half of the proofs don't make a `Known`, so the theorem couldn't say what the test is good for. The output names `all` as the field that is in the way | |
+| **32** | One day a program in ℕ can be compiled, with a word for each number, where Heather finds a reason that it fits: a binary search is written with `(lo + hi) / 2`. What if there is no reason, as in a sum of numbers of which nobody says how large they are? | The program is refused, and the message names the operation and what would do. A test that stops the program does less than the source says, so one should write it there | |
 
 ### What a proof says about the processor
 
