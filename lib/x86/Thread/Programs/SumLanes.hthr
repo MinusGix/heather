@@ -295,7 +295,10 @@ namespace SumLanes {
     // Half of the lanes and half of them again, and the total stays the same.
     fn plus(a, b: Bits(32)) → Bits(32) { PackedOp::apply(a, b, PackedOp::padd) }
 
-    theorem together_is(x: Lanes(8, u32), a: Bits(128), h: InLanes(Lanes::halved(n := 1, plus, Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, x))), 0, 1, a)): together(x) == Bits::lane(a, 32, 0) {
+    // Eight totals become four, two and one.
+    fn last(x: Lanes(8, u32)) → Lanes(1, u32) { Lanes::halved(n := 1, plus, Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, x))) }
+
+    theorem together_is(x: Lanes(8, u32), a: Bits(128), h: InLanes(last(x), 0, 1, a)): together(x) == Bits::lane(a, 32, 0) {
         let laws: CommMonoid<u32>(λ total x => total + x) = BitVec::add_monoid(n := 32);
         let one := Lanes::halved(n := 4, plus, x);
         let two := Lanes::halved(n := 2, plus, one);
@@ -311,7 +314,7 @@ namespace SumLanes {
         let c := InLanes::packed(32, PackedOp::padd, b, InLanes::down(4, b, b));
         have four: InLanes(Lanes::halved(n := 4, plus, h.x), 0, 4, a) := InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, s.low1), InLanes::halved(n := 4, plus, h.held.low, h.held.high, le_of_leb(4, 4, Refl())));
         have two: InLanes(Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, h.x)), 0, 2, b) := InLanes::halved_down(n := 2, 32, PackedOp::padd, 8, four, Refl(), le_of_leb(2, 4, Refl()));
-        have one: InLanes(Lanes::halved(n := 1, plus, Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, h.x))), 0, 1, c) := InLanes::halved_down(n := 1, 32, PackedOp::padd, 4, two, Refl(), le_of_leb(1, 4, Refl()));
+        have one: InLanes(last(h.x), 0, 1, c) := InLanes::halved_down(n := 1, 32, PackedOp::padd, 4, two, Refl(), le_of_leb(1, 4, Refl()));
         have left: Bits::toNat(s.rcx) + sub(count(v), Bits::toNat(s.rcx)) == count(v) := {
             have inside: Bits::toNat(s.rcx) <= count(v) := h.inside;
             by omega
