@@ -1320,7 +1320,7 @@ impl Elab<'_, '_> {
                 || matches!(arms, [a] if matches!(self.ast[a.kind.pat].kind, Pattern::Wild)))
         {
             ensure(names.is_empty() && annotation.is_none(), "a match on several values infers its motive")?;
-            return self.several(scrutinee, xs, arms, expected, d);
+            return self.several(scrutinee, xs, &[], arms, expected, d);
         }
         let (x, ty) = self.infer(scrutinee, d)?;
         let ty = self.a.whnf(self.module, ty, d)?;
@@ -1331,7 +1331,15 @@ impl Elab<'_, '_> {
             && let [name] = path.as_slice()
             && matches!(self.field_constructor(ty, self.ast[name.kind], d), Ok(false))
         {
-            return self.several(scrutinee, &[scrutinee], arms, expected, d);
+            return self.several(scrutinee, &[scrutinee], &[], arms, expected, d);
+        }
+        // Where the goal mentions the value, each arm is about its own case.
+        // So are the hypotheses that are named.
+        if annotation.is_none() && arms.iter().all(|a| a.kind.ih.is_none())
+            && let Some(goal) = expected && !matches!(self.a.get(x), Var(_))
+            && (!names.is_empty() || { let x = self.settled(x)?; self.a.has_part(x, goal)? })
+        {
+            return self.several(scrutinee, &[scrutinee], names, arms, expected, d);
         }
         let goal = self.match_goal(expected)?;
         // Abstract the selected telescope in context order. Each domain
@@ -1551,24 +1559,38 @@ impl Elab<'_, '_> {
     // the order of the arms. A value that is not a local variable is bound
     // first, so every column of the matrix is a context position.
     fn several(
-        &mut self, scrutinee: Index, xs: &[Index], arms: &[s::Node<s::Arm>], expected: Option<E>, d: usize,
+        &mut self, scrutinee: Index, xs: &[Index], names: &[s::Name], arms: &[s::Node<s::Arm>], expected: Option<E>, d: usize,
     ) -> Result<(E, E)> {
         let goal = self.match_goal(expected)?;
         let outer = self.ctx.len();
         let mut positions = vec![];
+        // The values that aren't variables get one, and so do the named
+        // hypotheses, which are about the variables then.
         let (mut args, mut domains) = (vec![], vec![]);
         for &x in xs {
             let (x, ty) = self.infer(x, d)?;
+            let x = self.settled(x)?;
             if let Var(i) = self.a.get(x) {
                 positions.push(outer - 1 - i as usize);
             } else {
                 positions.push(outer + args.len());
-                domains.push(self.a.shift(ty, args.len() as u32)?);
+                domains.push((None, self.a.shift(ty, args.len() as u32)?));
                 args.push(x);
             }
         }
-        let inner = if args.is_empty() { goal } else { self.a.abstract_vars(goal, &args)? };
-        self.ctx.extend(domains.iter().map(|&ty| (None, ty)));
+        for name in names {
+            let (x, dom) = if let Some(id) = self.visible(name.kind) { self.read_slot(id)? } else {
+                let (index, dom) = self.local(name.kind).ok_or("unknown generalizing local")?;
+                (self.a.put(Var(index as u32))?, self.a.shift(dom, index as u32 + 1)?)
+            };
+            ensure(!args.contains(&x), "invalid generalizing local")?;
+            let dom = self.showing(&args, dom, d)?;
+            domains.push((Some(name.kind), self.about(dom, &args)?));
+            args.push(x);
+        }
+        let inner = if names.is_empty() { goal } else { self.showing(&args, goal, d)? };
+        let inner = self.about(inner, &args)?;
+        self.ctx.extend(domains.iter().copied());
         let mut rows = vec![];
         let (mut open, mut unsettled) = (vec![], None);
         for (i, arm) in arms.iter().enumerate() {
@@ -1627,8 +1649,30 @@ impl Elab<'_, '_> {
         matrix.all_proved()?;
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
         self.ctx.truncate(outer);
-        for &ty in domains.iter().rev() { result = self.a.put(Lam(ty, result))?; }
+        for &(_, ty) in domains.iter().rev() { result = self.a.put(Lam(ty, result))?; }
         Ok((self.a.apply(result, &args)?, self.a.zonk(goal)?))
+    }
+
+    // `x` with what is known about its holes.
+    fn settled(&mut self, x: E) -> Result<E> {
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        self.a.zonk(x)
+    }
+
+    // `t`, with the operations of known instances written out if only that
+    // shows one of `args`.
+    fn showing(&mut self, args: &[E], t: E, d: usize) -> Result<E> {
+        for &x in args { if self.a.has_part(x, t)? { return Ok(t) } }
+        self.opened(t, d)
+    }
+
+    // `t` with a variable for each of `args`, the last one innermost.
+    fn about(&mut self, mut t: E, args: &[E]) -> Result<E> {
+        for (i, &x) in args.iter().enumerate() {
+            let x = self.a.shift(x, i as u32)?;
+            t = self.a.abstracted(t, x)?;
+        }
+        Ok(t)
     }
 
     // Split the first tested value. Whatever depends on it, and each argument

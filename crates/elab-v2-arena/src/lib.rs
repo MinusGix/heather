@@ -1445,6 +1445,7 @@ impl<'a> Elab<'a, '_> {
         if !self.guessed.is_empty() { self.reconsider(i, t, d)? }
         match &self.ast[i].kind {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
+            X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),

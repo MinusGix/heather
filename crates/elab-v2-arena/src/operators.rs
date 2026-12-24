@@ -97,8 +97,14 @@ impl Elab<'_, '_> {
 
     /// An instance of one of the operator classes.
     pub(super) fn operator_instance(&mut self, class: &str, args: &[E]) -> Result<Option<(E, E)>> {
-        let Some(id) = self.module.library(HOME, &format!("Operator::{class}")) else { return Ok(None) };
-        let head = self.a.put(Global(id, 0))?;
+        self.instance_in(HOME, class, args)
+    }
+
+    /// The same for one that is declared in another module.
+    pub(super) fn instance_in(&mut self, home: &str, class: &str, args: &[E]) -> Result<Option<(E, E)>> {
+        let Some(id) = self.module.library(home, &format!("Operator::{class}")) else { return Ok(None) };
+        let ls = self.a.levels.fresh_args(self.module.arity(id))?;
+        let head = self.a.put(Global(id, ls))?;
         let goal = self.a.apply(head, args)?;
         let mark = self.a.mark();
         match self.algebra_instance(goal) {
@@ -115,7 +121,7 @@ impl Elab<'_, '_> {
     }
 
     /// Replace the fields of known instances by what they are.
-    fn opened(&mut self, x: E, d: usize) -> Result<E> {
+    pub(super) fn opened(&mut self, x: E, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let node = self.a.get(x);
         if let App(f, instance) = node && let Global(id, _) = self.a.head_of(f)

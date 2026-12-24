@@ -69,7 +69,7 @@ pub(super) fn respects(ty: &heather_k1::Expr) -> bool {
 
 impl crate::Arena {
     /// `x` with the first variable in the place of each `part`.
-    fn abstracted(&mut self, x: Local, part: Local) -> Result<Local> { self.replaced(x, part, 0, &mut HashMap::default()) }
+    pub(in super::super) fn abstracted(&mut self, x: Local, part: Local) -> Result<Local> { self.replaced(x, part, 0, &mut HashMap::default()) }
 
     fn replaced(&mut self, x: Local, part: Local, depth: u32, memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
         if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
@@ -87,7 +87,7 @@ impl crate::Arena {
         Ok(y)
     }
 
-    fn has_part(&mut self, part: Local, x: Local) -> Result<bool> {
+    pub(in super::super) fn has_part(&mut self, part: Local, x: Local) -> Result<bool> {
         let found = self.abstracted(x, part)?;
         self.depends_on(found, 0, 0)
     }
@@ -166,6 +166,14 @@ impl Elab<'_, '_> {
         }
         if !self.a.has_part(rule.from, goal)? && let Some((inside, found)) = self.inside_a_side(i, goal, reverse, d)? {
             (goal, rule) = (inside, found);
+        }
+        // An operation of a class may be the function that the rule is about.
+        if !self.a.has_part(rule.from, goal)? {
+            let inside = self.opened(start, d)?;
+            if inside != start {
+                let found = self.rule_of(i, inside, reverse, d)?;
+                if self.a.has_part(found.from, inside)? { (goal, rule) = (inside, found); }
+            }
         }
         if !self.a.has_part(rule.from, goal)? {
             let under = self.a.unsolved(rule.from)? != 0 && self.under_a_binder(rule.from, goal)?;
@@ -284,7 +292,8 @@ impl Elab<'_, '_> {
             proof = self.a.put(S::App(proof, x))?;
             ty = self.a.sub(rest, x)?;
         }
-        // `dSame(x, y)` can be a name for some `u ≈ v`.
+        // `dSame(x, y)` can be a name for some `u ≈ v`, and so can a `match` on a
+        // case that is known.
         let written = ty;
         let mut found = None;
         for _ in 0..8 {
@@ -296,7 +305,9 @@ impl Elab<'_, '_> {
                 };
                 if known { found = sides; break }
             }
-            let inside = self.a.unfold(self.module, ty)?;
+            let mut inside = self.a.unfold(self.module, ty)?;
+            // A `match` on a known case says the same as its arm.
+            if inside == ty { inside = self.a.whnf(self.module, ty, d)?; }
             if inside == ty { break }
             ty = self.a.beta(inside)?;
         }

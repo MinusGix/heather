@@ -1426,6 +1426,8 @@ impl Arena {
             let (l, r) = (self.get(x), self.get(y));
             if l == r || !seen.insert((x, y)) { continue; }
             self.tick(0)?;
+            // A solved universe has several IDs too.
+            if let (Global(i, a), Global(j, b)) = (l, r) && i == j && self.levels.alike(a, b)? { continue }
             if seen.len() > VISITS || l.children().len() == 0
                 || std::mem::discriminant(&l) != std::mem::discriminant(&r)
             {
