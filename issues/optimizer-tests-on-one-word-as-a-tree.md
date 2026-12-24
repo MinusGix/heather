@@ -1,6 +1,6 @@
 ---
 title: Test one word against many constants as a tree, not one after the other
-status: open
+status: closed
 labels: [native,perf,optimizer]
 area: heather-in-heather
 milestone: [nc-optimizer]
@@ -53,3 +53,7 @@ tests, and here there are eight.
 ## Done when
 
 `interpreter` and `json_scan` in the race are as fast as with the tests by hand.
+
+## Log
+
+- 2026-12-24: Built: a plan puts questions such as x < 5 before a test or a jump, and all that follows is written for each answer (split_on_ends, the theorem that splits loops). interpreter takes 7.5 cycles, before 10.3, and by hand 7.8. json_scan takes 4.6, before 6.5, and by hand 5.0. What is left is in [[optimizer-tree-with-a-large-else]].

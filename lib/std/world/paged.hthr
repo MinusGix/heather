@@ -1,0 +1,259 @@
+// A buffer that a program can have: a page, and how many bytes at its beginning are used.
+//
+// `Buffered` joins what waits with what comes, and code has no place for a new text. This puts each byte into
+// the page, and sends the page when it is full. `Paged::same` says that it is that buffer: the same answers,
+// and the same calls for what is behind it. So whatever is proved for `Buffered` holds here.
+import self::error;
+import self::text;
+import self::write;
+import std::core::loop;
+import std::core::option_result;
+import std::core::result;
+import std::data::list::buffer;
+import std::num;
+import std::tactic::ground;
+import std::word;
+
+struct Paged<W> {
+    inner: W,
+    page: Text,
+    used: u64,
+    trouble: Option<Error>,
+}
+
+// `page` with this byte at `i`, if it is that long.
+fn with_byte(page: Text, i: u64, c: u8) → Text {
+    let mut page := page;
+    if room: i.toNat() < len(page) {
+        page[i] := c;
+    }
+    page
+}
+
+namespace Paged {
+    fn new<W>(inner: W, page: Text) → Paged<W> { Paged { inner: inner, page: page, used: 0, trouble: None } }
+
+    // One byte. If that fills the page, the page goes out.
+    fn put<W: Write>(self: &mut Paged<W>, c: u8) → Result<Unit, Error> {
+        self.page := with_byte(self.page, self.used, c);
+        self.used := self.used + 1;
+        if self.used < 4096 {
+            return Ok(());
+        }
+        self.used := 0;
+        let answer := self.inner.write(self.page);
+        self.trouble := answer.err;
+        answer
+    }
+
+    fn write<W: Write>(self: &mut Paged<W>, t: Text) → Result<Unit, Error> {
+        if let Some(why) := self.trouble {
+            return Err(why);
+        }
+        for c in t {
+            self.put(c)?;
+        }
+        Ok(())
+    }
+
+    // What waits goes out, and then nothing waits.
+    fn flush<W: Write>(self: &mut Paged<W>) → Result<Unit, Error> {
+        if let Some(why) := self.trouble {
+            return Err(why);
+        }
+        let used := self.used;
+        self.used := 0;
+        let answer := self.inner.write(take(self.page, used.toNat()));
+        self.trouble := answer.err;
+        answer
+    }
+}
+
+instance<W: Write> Write<Paged<W>> { write := Paged::write }
+
+namespace Paged {
+    // The page has 4096 bytes, and one of them is free.
+    fn Fits<W>(p: Paged<W>) → Sort { len(p.page) = 4096 ∧ p.used.toNat() < 4096 }
+
+    // Which buffer it is.
+    fn as_buffer<W>(p: Paged<W>) → Buffered<W> { Buffered { inner: p.inner, waiting: take(p.page, p.used.toNat()), trouble: p.trouble } }
+
+    // The same for both: what they answer, and what they are afterwards.
+    fn Same<W>(p: Pair<Result<Unit, Error>, Paged<W>>, b: Pair<Result<Unit, Error>, Buffered<W>>) → Sort { p.fst = b.fst ∧ as_buffer(p.snd) = b.snd ∧ Fits(p.snd) }
+
+    theorem with_byte_is(page: Text, i: u64, c: u8, room: i.toNat() < len(page)): with_byte(page, i, c) = replace(page, i.toNat(), c) {
+        rw(with_byte);
+        if there: i.toNat() < len(page) { Refl() } else { false_elim(there(room)) }
+    }
+
+    theorem take_put(page: Text, i: Nat, c: u8, room: i < len(page)): take(replace(page, i, c), i + 1) = take(page, i) ++ [c] {
+        match page generalizing (i, room) {
+            Nil => false_elim(by omega),
+            Cons(d, page) with (later) => match i generalizing (room) {
+                Zero => match page {
+                    Nil => Refl(),
+                    Cons(_, _) => Refl(),
+                },
+                Succ(i) => map_eq(λ rest => Cons(d, rest), _, _, later(i, by omega)),
+            },
+        }
+    }
+
+    // The page is full with this byte, and goes out.
+    theorem sends_same<W: Write>(inner: W, page, waiting: Text, c: u8, long: len(page) = 4096, last: len(waiting) + 1 = 4096, grown: take(page, 4096) = waiting ++ [c]): {
+        let (answer, after) := W.write(inner, page);
+        let sent := Paged { inner: after, page: page, used: 0, trouble: answer.err };
+        Same((answer, sent), Buffered::write(Buffered { inner: inner, waiting: waiting, trouble: None }, [c]))
+    } {
+        have is_page: Buffered::page = 4096 := Refl();
+        have one: len([c]) = 1 := Refl();
+        have fits: len([c]) <= Buffered::page - len(waiting) := by omega;
+        have whole: waiting ++ take([c], Buffered::page - len(waiting)) = page := {
+            rw(take_whole([c], _, fits), -grown);
+            take_whole(page, _, by omega)
+        };
+        have full: ¬len(waiting) + len([c]) < Buffered::page := by omega;
+        rw(Buffered::write_full(inner, waiting, [c], full), whole, drop_whole([c], _, fits));
+        have none: take(page, 0) = b"" := match page {
+            Nil => Refl(),
+            Cons(_, _) => Refl(),
+        };
+        match W.write(inner, page) {
+            (Err(why), after) => ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: Some(why) }, _, _, none), ⟨long, by omega⟩⟩,
+            (Ok(()), after) => {
+                have nothing: len(b"") = 0 := Refl();
+                rw(Buffered::write_short(after, b"", b"", by omega));
+                ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: None }, _, _, none), ⟨long, by omega⟩⟩
+            },
+        }
+    }
+
+    theorem put_same<W: Write>(p: Paged<W>, fits: Fits(p), fine: p.trouble = None, c: u8): Same(put(p, c), Buffered::write(as_buffer(p), [c])) {
+        let ⟨long, free⟩ := fits;
+        have room: p.used.toNat() < len(p.page) := by omega;
+        let page := replace(p.page, p.used.toNat(), c);
+        let waiting := take(p.page, p.used.toNat());
+        have still: len(page) = 4096 := (length_replace(p.page, _, c)).trans(long);
+        have waits: len(waiting) = p.used.toNat() := len_take(p.page, _, by omega);
+        have grown: take(page, p.used.toNat() + 1) = waiting ++ [c] := take_put(p.page, p.used.toNat(), c, room);
+        have next: (p.used + 1).toNat() = p.used.toNat() + 1 := by omega;
+        rw(put, as_buffer, fine, with_byte_is(p.page, p.used, c, room));
+        if more: p.used + 1 < 4096 {
+            have is_page: Buffered::page = 4096 := Refl();
+            have one: len([c]) = 1 := Refl();
+            have short: len(waiting) + len([c]) < Buffered::page := by omega;
+            rw(Buffered::write_short(p.inner, waiting, [c], short), next, grown);
+            ⟨Refl(), Refl(), ⟨still, by omega⟩⟩
+        } else {
+            have last: p.used.toNat() + 1 = 4096 := by omega;
+            rw(last) in grown;
+            sends_same(p.inner, page, waiting, c, still, by omega, grown)
+        }
+    }
+
+    // It remembers what it says.
+    theorem put_told<W: Write>(p: Paged<W>, fine: p.trouble = None, c: u8): (put(p, c)).fst.err = (put(p, c)).snd.trouble {
+        rw(put);
+        if p.used + 1 < 4096 { fine } else { Refl() }
+    }
+
+    theorem write_none<W: Write>(p: Paged<W>, fine: p.trouble = None): write(p, b"") = (Ok(()), p) {
+        rw(write, fine);
+        Refl()
+    }
+
+    theorem write_byte<W: Write>(p: Paged<W>, fine: p.trouble = None, c: u8, t: Text): write(p, Cons(c, t)) = match put(p, c) {
+        (Ok(_), p) => write(p, t),
+        (Err(why), p) => (Err(why), p),
+    } {
+        have told := put_told(p, fine, c);
+        rw(write, fine, write::loop_eq);
+        match put(p, c) generalizing (told) {
+            (Ok(()), p) => {
+                have fine: p.trouble = None := told;
+                rw(write, fine);
+                Refl()
+            },
+            (Err(_), _) => Refl(),
+        }
+    }
+
+    // After a trouble, both say it again and do nothing.
+    theorem same_troubled<W: Write>(p: Paged<W>, fits: Fits(p), why: Error, broken: p.trouble = Some(why), t: Text): Same((Err(why), p), Buffered::write(as_buffer(p), t)) {
+        let b := as_buffer(p);
+        have broken: b.trouble = Some(why) := broken;
+        rw(Buffered::write_eq(b, t), broken);
+        ⟨Refl(), Refl(), fits⟩
+    }
+
+    theorem same_fine<W: Write>(t: Text): ∀ p: Paged<W>, Fits(p) → p.trouble = None → Same(write(p, t), Buffered::write(as_buffer(p), t)) {
+        match t {
+            Nil => λ p fits fine => {
+                let ⟨long, free⟩ := fits;
+                let waiting := take(p.page, p.used.toNat());
+                have is_page: Buffered::page = 4096 := Refl();
+                have waits: len(waiting) = p.used.toNat() := len_take(p.page, _, by omega);
+                have nothing: len(b"") = 0 := Refl();
+                have short: len(waiting) + len(b"") < Buffered::page := by omega;
+                rw(write_none(p, fine), as_buffer, fine, Buffered::write_short(p.inner, waiting, b"", short), append_nil);
+                ⟨Refl(), Refl(), fits⟩
+            },
+            Cons(c, t) with (later) => λ p fits fine => {
+                have one := put_same(p, fits, fine, c);
+                have told := put_told(p, fine, c);
+                have cut: Buffered::write(as_buffer(p), Cons(c, t)) = Buffered::write((Buffered::write(as_buffer(p), [c])).snd, t) := Buffered::write_append(as_buffer(p), [c], t);
+                rw(write_byte(p, fine, c, t), cut);
+                match put(p, c) generalizing (one, told) {
+                    (Ok(()), p) => {
+                        let ⟨_, same, fits⟩ := one;
+                        rw(-same);
+                        later(p, fits, told)
+                    },
+                    (Err(why), p) => {
+                        let ⟨_, same, fits⟩ := one;
+                        rw(-same);
+                        same_troubled(p, fits, why, told, t)
+                    },
+                }
+            },
+        }
+    }
+
+    // **It is the same as `Buffered`,** for every text.
+    theorem same<W: Write>(p: Paged<W>, fits: Fits(p), t: Text): Same(write(p, t), Buffered::write(as_buffer(p), t)) {
+        match trouble: p.trouble {
+            None => same_fine(t, p, fits, trouble),
+            Some(why) => {
+                same_troubled(p, fits, why, trouble, t)
+            },
+        }
+    }
+
+    theorem write_troubled<W: Write>(p: Paged<W>, why: Error, broken: p.trouble = Some(why), t: Text): write(p, t) = (Err(why), p) {
+        rw(write, broken);
+        Refl()
+    }
+
+    theorem append_fine<W: Write>(s, t: Text): ∀ p: Paged<W>, p.trouble = None → write(p, s ++ t) = write((write(p, s)).snd, t) {
+        match s {
+            Nil => λ p fine => by rw(write_none(p, fine)),
+            Cons(c, s) with (later) => λ p fine => {
+                have told := put_told(p, fine, c);
+                rw(write_byte(p, fine, c, s ++ t), write_byte(p, fine, c, s));
+                match put(p, c) generalizing (told) {
+                    (Ok(()), p) => later(p, told),
+                    (Err(why), p) => (write_troubled(p, why, told, t)).symm,
+                }
+            },
+        }
+    }
+
+    // To write two texts is to write them joined, here as for `Buffered`. With this the compiler writes
+    // `f"cat: {name}"` one part after the other.
+    theorem write_append<W: Write>(p: Paged<W>, s, t: Text): write(p, s ++ t) = write((write(p, s)).snd, t) {
+        match trouble: p.trouble {
+            None => append_fine(s, t, p, trouble),
+            Some(why) => (write_troubled(p, why, trouble, t)).symm,
+        }
+    }
+}

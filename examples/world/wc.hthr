@@ -1,5 +1,7 @@
 // `wc`: how many lines, words and bytes an input has.
 import std::world;
+import std::core::result;
+import std::core::source;
 import std::text::decimal;
 import std::tactic::ground;
 
@@ -11,30 +13,46 @@ struct Counts {
 
 fn is_space(c: u8) → Bool { c == b' ' || c == b'\n' || c == b'\t' }
 
-fn wc<R: Read>(input: &mut R) → Counts {
-    let mut lines := 0;
-    let mut words := 0;
-    let mut bytes := 0;
-    let mut inside := false;
-    for piece in &mut input {
-        for c in piece {
+// What was counted so far, and whether the last byte was inside a word.
+struct Seen {
+    lines: Nat,
+    words: Nat,
+    bytes: Nat,
+    inside: Bool,
+}
+
+namespace Seen {
+    fn nothing → Seen { Seen { lines: 0, words: 0, bytes: 0, inside: false } }
+
+    fn see(self: &mut Seen, t: Text) {
+        for c in t {
             if c == b'\n' {
-                lines := lines + 1;
+                self.lines := self.lines + 1;
             }
-            if ! is_space(c) && ! inside {
-                words := words + 1;
+            if ! is_space(c) && ! self.inside {
+                self.words := self.words + 1;
             }
-            inside := ! is_space(c);
-            bytes := bytes + 1;
+            self.inside := ! is_space(c);
+            self.bytes := self.bytes + 1;
         }
     }
-    Counts { lines: lines, words: words, bytes: bytes }
+
+    fn counts(self: Seen) → Counts { Counts { lines: self.lines, words: self.words, bytes: self.bytes } }
+}
+
+fn wc<R: Read>(input: &mut R) → Result<Counts, Error> {
+    let mut seen := Seen::nothing;
+    for piece in &mut input {
+        let t := piece?;
+        seen.see(t);
+    }
+    Ok(seen.counts)
 }
 
 // A word may be cut in two where one piece ends and the next begins.
 theorem poem: {
-    let mut input := [b"Roses are r", b"ed,\nviolets", b" are blue.\n"];
-    wc(&mut input) = Counts { lines: 2, words: 6, bytes: 33 }
+    let mut input := [Ok(b"Roses are r"), Ok(b"ed,\nviolets"), Ok(b" are blue.\n")];
+    wc(&mut input) = Ok(Counts { lines: 2, words: 6, bytes: 33 })
 } { Refl() }
 
 // # What it counts
@@ -79,17 +97,39 @@ theorem begun_words(t: Text):
     }
 }
 
-theorem wc_counts<R: Read>(input: R): {
-    let all := contents(input);
-    wc(&mut input) = Counts { lines: count(all, λ c => c == b'\n'), words: len(words(all)), bytes: len(all) }
-} {
+fn counts(t: Text) → Counts { Counts { lines: count(t, λ c => c == b'\n'), words: len(words(t)), bytes: len(t) } }
+
+theorem see_counts(t: Text): (Seen::see(Seen::nothing, t)).counts = counts(t) {
     // The counts, with what the bytes that are left will add.
-    let same := Loop::each_same(wc::loop2, Refl(), λ rest now => match now {
-        (lines, words, bytes, inside) => Counts { lines: lines + count(rest, λ c => c == b'\n'), words: words + begun(rest, inside), bytes: bytes + len(rest) }
-    }, λ c rest now => match now {
-        (lines, words, bytes, inside) => by ground(is_space, len, begun, count)
-    }, contents(input), (0, (0, (0, false))));
-    by ground(wc, each_byte(wc::loop, wc::loop2, Refl(), Refl(), coming(input), _), same, begun_words(contents(input)))
+    let same := Loop::each_same(Seen::see::loop, Refl(), λ rest seen => Counts { lines: seen.lines + count(rest, λ c => c == b'\n'), words: seen.words + begun(rest, seen.inside), bytes: seen.bytes + len(rest) }, λ c rest seen => by ground(is_space, len, begun, count), t, Seen::nothing);
+    by ground(Seen::see, Seen::nothing, Seen::counts, counts, same, begun_words(t))
+}
+
+// It doesn't matter where the bytes are cut.
+theorem see_append(seen: Seen, a, b: Text): Seen::see(seen, a ++ b) = Seen::see(Seen::see(seen, a), b) { each_append(_, a, b, seen) }
+
+theorem wc_next<R: Read>(input: R, seen: Seen): Loop::run(wc::loop<R>, (input, seen)) = match R.next(input) {
+    (None, after) => Stay((after, seen)),
+    (Some(piece), after) => match piece {
+        Err(why) => Leave((Err(why), after)),
+        Ok(t) => Loop::run(wc::loop<R>, (after, Seen::see(seen, t))),
+    },
+} { by ground(wc::loop_eq) }
+
+theorem wc_counts<R: Read>(input: R): {
+    let read := (Read::all(input)).fst;
+    let answer := wc(&mut input);
+    answer = match read.trouble {
+        None => Ok(counts(read.text)),
+        Some(why) => Err(why),
+    }
+} {
+    have seen := (Read::sees_all(λ input seen => Loop::run(wc::loop<R>, (input, seen)), Seen::see, λ input seen => Stay((input, seen)), λ input why => Leave((Err(why), input)), wc_next, λ _ => Refl(), see_append, input))(Seen::nothing);
+    rw(wc, seen);
+    match (Read::all(input)).fst.trouble {
+        Some(_) => Refl(),
+        None => map_eq(λ counts => Ok<Counts, Error>(counts), _, _, see_counts((Read::all(input)).fst.text)),
+    }
 }
 
 // # The program
@@ -100,40 +140,72 @@ fn main<R: Read, W: Write, E: Write>(
     input: &mut R,
     out: &mut W,
     errors: &mut E,
-) → u8
+) → Result<u8, Error>
 {
     match args {
         Nil => {
-            let counts := wc(&mut input);
-            out.write(counts.text);
-            0
+            let counts := wc(&mut input)?;
+            out.write(counts.text)?;
+            Ok(0)
         },
         _ => {
-            errors.write(b"usage: wc < FILE\n");
-            2
+            errors.write(b"usage: wc < FILE\n")?;
+            Ok(2)
         },
     }
 }
 
-fn counts(t: Text) → Counts { Counts { lines: count(t, λ c => c == b'\n'), words: len(words(t)), bytes: len(t) } }
+fn started<R: Read, W: Write, E: Write> → Program<R, W, E, Unit> {
+    Program {
+        main: λ input out errors _ => {
+            let (said, (input, (out, errors))) := main([], input, out, errors);
+            (said, (input, (out, (errors, ()))))
+        }
+    }
+}
 
-theorem main_adds<R: Read, W: Writes, E: Write>(input: R, out: W, errors: E): {
-    let was := out.text;
-    let all := contents(input);
-    let _ := main([], &mut input, &mut out, &mut errors);
-    out.text = was ++ (counts(all)).text
+theorem main_gives<R: Read, W: Write, E: Write>(input: R, out: W, errors: E): {
+    let was := out;
+    let read := (Read::all(input)).fst;
+    let said := main([], &mut input, &mut out, &mut errors);
+    said = Ok(0) → read.trouble = None ∧ Given(was, (counts(read.text)).text, out, Ok(()))
 } {
-    rw(main, wc_counts(input));
-    W.adds(out, _)
+    have counted := wc_counts(input);
+    rw(main);
+    match wc(input) generalizing (counted) {
+        (answer, _) => match (Read::all(input)).fst.trouble generalizing (counted) {
+            Some(_) => {
+                rw(counted);
+                λ no => by ground(no)
+            },
+            None => {
+                rw(counted);
+                have given := Given::one(out, (counts((Read::all(input)).fst.text)).text);
+                match W.write(out, (counts((Read::all(input)).fst.text)).text) generalizing (given) {
+                    (Ok(_), _) => λ _ => ⟨Refl(), given⟩,
+                    (Err(_), _) => λ no => by ground(no),
+                }
+            },
+        },
+    }
 }
 
 // `wc < file > found`: if the status is 0, then these are the counts of the whole file.
-theorem wc_on_linux<R: Gives, W: Takes, E: Write>(input: R, out: W, errors: E): {
+theorem wc_on_linux<R: Gives, W: TakesPart, E: Write>(input: R, out: W, errors: E): {
     let mut found := File { raw: out };
-    let status := run(Program { main: main([]) }, File { raw: input }, &mut found, &mut errors);
+    let mut others := ();
+    let status := run(started, b"wc", File { raw: input }, &mut found, &mut errors, &mut others);
     status = 0 → W.sent(found.raw) = W.sent(out) ++ (counts(R.rest(input))).text
 } {
-    let from := Input::new(File { raw: input });
+    let from := File { raw: input };
     let to := File { raw: out };
-    zero_means_all(Program { main: main([]) }, λ t => (counts(t)).text, File { raw: input }, to, errors, λ _ => ⟨Refl(), main_adds(from, writer(to), errors)⟩)
+    have gives := main_gives(Input::new(from), Buffered::new(to), errors);
+    λ zero => {
+        let ⟨said, arrived⟩ := zero_says(started, b"wc", from, to, errors, (), λ said => (gives(said)).right, zero);
+        have told := Given::tells(arrived);
+        have reads := Input::reads(from);
+        rw(Reading::Of, (gives(said)).left) in reads;
+        rw(reads) in told;
+        told
+    }
 }

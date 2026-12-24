@@ -5,10 +5,10 @@ import std::core::result::{ Result };
 import std::data::list::list;
 import std::num;
 import std::tactic::ground;
-import std::world;
+import std::world::text;
 import std::world::error::{ Error };
 import std::world::linux::{ File, Folder };
-import std::world::read::{ copy, copy_file };
+import std::world::read::{ Fetch };
 import x86::Base::Bits;
 import x86::Config::Config;
 import x86::Config::Feature;
@@ -23,6 +23,8 @@ import x86::Thread::Exchanges::{ Reads };
 import x86::Thread::Linux;
 import x86::Thread::Outside;
 import x86::Thread::Proceeds;
+import x86::Thread::Quietly;
+import x86::Thread::Quietly::{ copy };
 import x86::Thread::Placed;
 import x86::Thread::Programs::Cat::Calls;
 import x86::Thread::Programs::Cat::Code;
@@ -156,7 +158,7 @@ namespace Cat {
         match got {
             (Ok(file), disk) => {
                 let last := drained(Input::new(file));
-                told(last.trouble, name, Folder::close(disk, last.inner), (copy(Input::new(file), out)).snd, errors)
+                told(last.trouble, name, Folder::close_raw(disk, last.inner), (copy(Input::new(file), out)).snd, errors)
             },
             (Err(why), disk) => told(Some(why), name, disk, out, errors)
         }
@@ -191,15 +193,15 @@ namespace Cat {
         }
     }
 
-    theorem one_opens(disk: Folder<Shelf>, name: Text, out, errors: Pen): one<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors) = behind(name, out, errors, Folder::open(disk, name)) {
+    theorem one_opens(disk: Folder<Shelf>, name: Text, out, errors: Pen): one<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors) = behind(name, out, errors, Folder::open_raw(disk, name)) {
         have all: (got: Pair<Result<File<OpenFile>, Error>, Folder<Shelf>>) → complains(name, errors, prints(got, out)) = behind(name, out, errors, got) := λ got => match got {
             (Ok(file), disk) => {
                 let last := drained(Input::new(file));
-                complains_is(name, errors, last.trouble, Folder::close(disk, last.inner), (copy(Input::new(file), out)).snd)
+                complains_is(name, errors, last.trouble, Folder::close_raw(disk, last.inner), (copy(Input::new(file), out)).snd)
             },
             (Err(why), disk) => Refl()
         };
-        one_step<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors).trans(all(Folder::open(disk, name)))
+        one_step<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors).trans(all(Folder::open_raw(disk, name)))
     }
 
     theorem behind_is(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, out, errors: Pen): behind(name, out, errors, lent(Shelf::opened(o, before, files, count, asked))) = after(o, before, files, count, asked, name, out, errors) {
@@ -216,8 +218,8 @@ namespace Cat {
     }
 
     theorem one_is(answers: List<Linux::Reply>, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, out, errors: Pen): one(shelf(answers, before, files, count, asked), name, out, errors) = after(Opens::of(name, answers), before, files, count, asked, name, out, errors) {
-        have opens: Folder::open(shelf(answers, before, files, count, asked), name) = lent(Shelf::opened(Opens::of(name, answers), before, files, count, asked)) := map_eq(lent, _, _, Shelf::opens(name, answers, before, files, count, asked));
-        have first: one(shelf(answers, before, files, count, asked), name, out, errors) = behind(name, out, errors, Folder::open(shelf(answers, before, files, count, asked), name)) := one_opens(shelf(answers, before, files, count, asked), name, out, errors);
+        have opens: Folder::open_raw(shelf(answers, before, files, count, asked), name) = lent(Shelf::opened(Opens::of(name, answers), before, files, count, asked)) := map_eq(lent, _, _, Shelf::opens(name, answers, before, files, count, asked));
+        have first: one(shelf(answers, before, files, count, asked), name, out, errors) = behind(name, out, errors, Folder::open_raw(shelf(answers, before, files, count, asked), name)) := one_opens(shelf(answers, before, files, count, asked), name, out, errors);
         first.trans(map_eq(behind(name, out, errors), _, _, opens).trans(behind_is(Opens::of(name, answers), before, files, count, asked, name, out, errors)))
     }
 

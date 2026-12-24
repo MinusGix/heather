@@ -1,7 +1,8 @@
 // `cat` as it could look, after Minus's reading of examples/world/cat.hthr on 24 December 2026.
 //
-// A sketch. Nothing here is checked, since `f"…"`, `?`, `defer`, a `write` that returns a `Result`
-// and `(out: …, errors: …)` aren't built. docs/library/surface-plan.md says what each piece needs.
+// A sketch, and nothing checks it. examples/world/cat.hthr is almost there: it has `f"…"`, `?`, writes that
+// return a `Result` and `(out: …, errors: …)`. What it doesn't have yet: `defer`, `return` as an arm of a
+// `match`, `disk.reads(names)` and `out.takes(t)` with a dot. docs/library/surface-plan.md says what each needs.
 import std::world;
 
 // # The program

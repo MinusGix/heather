@@ -67,4 +67,9 @@ The example checks, and an entry outside of a matrix still says which of the two
 
 ## Log
 
-- 2026-12-24: Done, with the repair above. Goals write `A[i, j]` only for the proofs that this finds: the oldest hypothesis for each half. The example is in `crates/k1-cli/tests/matrices.hthr`.
+- 2026-12-24: Done, with the repair above. The example is in `crates/k1-cli/tests/matrices.hthr`.
+- 2026-12-24: Three more things belong to it:
+  - `A[i, j]` was stored as an entry at `(i, j).fst` and `(i, j).snd`, and each `rw` and each check computed the pair away again. Now `plain` does it once, where `A[i, j]` is written, and the term is
+    `Matrix::entry(A, i, j, row, column)`. No proof changed. `lib/std/linear/determinant.hthr` takes 27 million steps of the elaborator then, and 35 million without.
+  - Goals show that term as `A[i, j]`. If the proofs are in bars, it doesn't matter which they are. If not, `A[i, j]` is only shown for those that it would find, the oldest hypothesis for each half.
+  - A hypothesis that says the whole condition, as for two words with `i < m ∧ j < n ∧ m * n < 2 ^ w`, comes before the halves.

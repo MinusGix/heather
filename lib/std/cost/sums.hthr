@@ -171,7 +171,7 @@ namespace OrderedField<K: OrderedField> {
     fn harmonic(n: ℕ) → K { ∑ i < n, K.one_over(i) }
 
     theorem one_le_harmonic(m: ℕ): 1 <= K.harmonic(Succ(m)) {
-        by linarith(K.sum_first(m, K.one_over), K.sum_nonneg(m, λ i _ => K.le_of_lt(one_over_pos(Succ(i)))), mul_one_over(0))
+        by linarith(K.sum_first(m, λ i _ => K.one_over(i)), K.sum_nonneg(m, λ i _ => K.le_of_lt(one_over_pos(Succ(i)))), mul_one_over(0))
     }
 
     // The `m` terms after the first `n` are at most `1 / (n + 1)` each,

@@ -3,8 +3,10 @@
 // `lanes_forms` has the same for all lanes. These are apart, since who imports it needn't see what
 // `bv_decide` brings along.
 import std::core;
+import std::core::loop::{ flip };
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
+import std::data::list::list;
 import std::num::operators;
 import std::tactic::bv_decide;
 import self::value;
@@ -51,6 +53,68 @@ namespace Native {
             }
         }
 
+        // ## A choice
+        // `mask & (a ⊕ b)` is what has to be turned over in `b`.
+        theorem picked_is(w: Width, c: Bool, a, b: BitVec(bits(w))): Bool::select(c, a, b) == BitVec::bxor(BitVec::band(mask_of(bits(w), c), BitVec::bxor(a, b)), b) {
+            match w generalizing (a, b) {
+                _ => match c {
+                    true => by bv_decide,
+                    false => by bv_decide
+                }
+            }
+        }
+
+        theorem picked_or_zero(w: Width, c: Bool, a: BitVec(bits(w))): Bool::select(c, a, BitVec::ofNat(0)) == BitVec::band(mask_of(bits(w), c), a) {
+            match w generalizing (a) {
+                _ => match c {
+                    true => by bv_decide,
+                    false => by bv_decide
+                }
+            }
+        }
+
+        theorem zero_or_picked(w: Width, c: Bool, b: BitVec(bits(w))): Bool::select(c, BitVec::ofNat(0), b) == BitVec::bxor(BitVec::band(mask_of(bits(w), c), b), b) {
+            match w generalizing (b) {
+                _ => match c {
+                    true => by bv_decide,
+                    false => by bv_decide
+                }
+            }
+        }
+
+        theorem picked_answer(c, a, b: Bool): Bool::select(c, a, b) == Bool::or(Bool::and(c, a), Bool::and(Bool::not(c), b)) {
+            match c {
+                false => Refl(),
+                true => match a {
+                    false => Refl(),
+                    true => Refl()
+                }
+            }
+        }
+
+        // ## Products
+        // Words of up to 32 bits lose nothing if only the lower half of 64 is looked at.
+        theorem half_is_all(v: Width, h: leb(bits(v), 32) == true, x: BitVec(bits(v))): BitVec::resize(BitVec::resize(BitVec::resize(x, 64), 32), 64) == BitVec::resize(x, 64) {
+            match v generalizing (h, x) {
+                w64 => impossible_ft(h),
+                _ => by bv_decide
+            }
+        }
+
+        fn long_times({ u, v: Width }, x: BitVec(bits(u)), y: BitVec(bits(v))) → BitVec(64) { BitVec::mul(BitVec::resize(x, 64), BitVec::resize(y, 64)) }
+
+        theorem long_times_low(u, v: Width, h: leb(bits(u), 32) == true, g: leb(bits(v), 32) == true, x: BitVec(bits(u)), y: BitVec(bits(v))): long_times(x, y) == low_times(BitVec::resize(x, 64), BitVec::resize(y, 64)) {
+            cong_args(|a, b: BitVec(64)| BitVec::mul(a, b), half_is_all(u, h, x), half_is_all(v, g, y))
+        }
+
+        // ## Shifts
+        // The word comes last, so that they are functions on a lane.
+        fn shifted_left({ n: Nat }, k: Nat, x: BitVec(n)) → BitVec(n) { BitVec::shift_left(x, k) }
+
+        fn shifted_right({ n: Nat }, k: Nat, x: BitVec(n)) → BitVec(n) { BitVec::shift_right(x, k) }
+
+        fn signed_shifted_right({ n: Nat }, k: Nat, x: BitVec(n)) → BitVec(n) { BitVec::arithmetic_shift_right(x, k) }
+
         // ## Longer words
         // `x.resize(m)` and `x.sresize(m)`, with the word last, so that they are functions on a lane.
         fn resized({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { BitVec::resize(x, m) }
@@ -76,6 +140,28 @@ namespace Native {
         // The sign goes to the bits above it when it is turned over and taken off again.
         fn sign_at(v: Width, m: Nat) → BitVec(m) { BitVec::ofNat(pow(2, bits(v) - 1)) }
 
+        // The highest bit doesn't matter if none is added.
+        theorem signed_the_same(v, w: Width, h: leb(bits(w), bits(v)) == true, x: BitVec(bits(v))): signed_resized(bits(w), x) == resized(bits(w), x) {
+            match v generalizing (h, x) {
+                w8 => match w generalizing (h) {
+                    w8 => by bv_decide,
+                    _ => impossible_ft(h)
+                },
+                w16 => match w generalizing (h) {
+                    w8 => by bv_decide,
+                    w16 => by bv_decide,
+                    _ => impossible_ft(h)
+                },
+                w32 => match w generalizing (h) {
+                    w64 => impossible_ft(h),
+                    _ => by bv_decide
+                },
+                w64 => match w {
+                    _ => by bv_decide
+                }
+            }
+        }
+
         theorem signed_is(v, w: Width, h: leb(Succ(bits(v)), bits(w)) == true, x: BitVec(bits(v))): signed_resized(bits(w), x) == BitVec::sub(BitVec::bxor(resized(bits(w), x), sign_at(v, bits(w))), sign_at(v, bits(w))) {
             match v generalizing (h, x) {
                 w8 => match w generalizing (h) {
@@ -96,6 +182,55 @@ namespace Native {
                 w64 => match w generalizing (h) {
                     _ => impossible_ft(h)
                 }
+            }
+        }
+
+        // ## A test as a word
+        fn one_or_zero(w: Width, b: Bool) → BitVec(bits(w)) { word_of(b) }
+
+        fn is_one(w: Width, a: BitVec(bits(w))) → Bool { BitVec::eq_bit(a, BitVec::ofNat(1)) }
+
+        theorem asked_word(w: Width, b: Bool): is_one(w, one_or_zero(w, b)) == b {
+            match w {
+                w8 => match b {
+                    _ => Refl()
+                },
+                w16 => match b {
+                    _ => Refl()
+                },
+                w32 => match b {
+                    _ => Refl()
+                },
+                w64 => match b {
+                    _ => Refl()
+                }
+            }
+        }
+
+        theorem one_of_them(xs: List<Bool>): foldr(xs, Bool::or, false) == list_any_bit(xs, |b| b) {
+            match xs {
+                Nil => Refl(),
+                Cons(b, _) with (ih) => match b {
+                    true => Refl(),
+                    false => ih
+                }
+            }
+        }
+
+        theorem all_of_them(xs: List<Bool>): foldr(xs, Bool::and, true) == Bool::not(list_any_bit(map(xs, Bool::not), |b| b)) {
+            match xs {
+                Nil => Refl(),
+                Cons(b, _) with (ih) => match b {
+                    true => ih,
+                    false => Refl()
+                }
+            }
+        }
+
+        theorem all_asked(w: Width, xs: List<Bool>): xs == map(map(xs, one_or_zero(w)), is_one(w)) {
+            match xs {
+                Nil => Refl(),
+                Cons(b, _) with (ih) => cong_args(|a: Bool, ys: List<Bool>| Cons(a, ys), asked_word(w, b), ih)
             }
         }
     }

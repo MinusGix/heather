@@ -1,54 +1,19 @@
-// The product of two matrices of words, row by row, and that it is the product of mathematics.
+// The product of two matrices of words, row by row, and that it is the product of mathematics. The program and its proof, for matrices of
+// any size and any numbers, are at the end of lib/std/linear/program.hthr.
 import std::word;
-import std::data::list::buffer;
-import std::data::bitvec::loop_rule;
 import std::data::bitvec::ring;
-import std::linear::rows;
+import std::linear::program;
 
-// Matrices of 32 rows and 32 columns.
-fn matmul_32(to, a, b: Rows<u32, 32, 32>) → Rows<u32, 32, 32> {
-    have p: 1024 <= len(a.items) := a.full;
-    have q: 1024 <= len(b.items) := b.full;
-    let mut out: Buffer<u32, 1024> := Buffer::mk(to.items, to.full);
-    for i in (32: u64) {
-        for j in (32: u64) {
-            let mut total = 0;
-            for k in (32: u64) {
-                total := total + a.items[i * 32 + k] * b.items[k * 32 + j];
-            }
-            out[i * 32 + j] := total;
-        }
-    }
-    Rows { items: out.items, full: out.room }
-}
+fn matmul_32(to, a, b: Matrix<u32, 32, 32>) → Matrix<u32, 32, 32> { Matrix::mul_into(to, a, b) }
 
-theorem place_32(i, j: u64, low: i < 32, left: j < 32): (i * 32 + j).toNat() = i.toNat() * 32 + j.toNat() {
-    // workaround: [[omega-forgets-products-of-its-numbers]]. With 992 in sight, `omega` sees that nothing wraps.
-    have small: i.toNat() * 32 <= 992 := by omega;
-    by omega
-}
-
-// The inner loop adds up one entry of the product.
-theorem matmul_32::entry(a, b: Rows<u32, 32, 32>, i, j: u64, low: i < 32, left: j < 32):
-    Loop::run(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), (0, 0)) = (a.matrix() * b.matrix()).entry(i.toNat(), j.toNat())
-{
-    Loop::word_rule(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), Refl(), λ n total => total = ∑ k < n, a.matrix().entry(i.toNat(), k) * b.matrix().entry(k, j.toNat()), λ k total inside before => {
-        rw(before, a.item_is_entry((i * 32 + k).toNat(), i.toNat(), k.toNat(), place_32(i, k, low, inside)), b.item_is_entry((k * 32 + j).toNat(), k.toNat(), j.toNat(), place_32(k, j, inside, left)));
-        Refl()
-    }, 0, Refl())
-}
-
-// What the program computes, for the ring of the 32-bit words.
-theorem matmul_32::right(to, a, b: Rows<u32, 32, 32>): matmul_32(to, a, b).matrix() ≈ a.matrix() * b.matrix() {
-    have filled := Rows::fill_rule(matmul_32::loop(a, b, a.full, b.full), Refl(), a.matrix() * b.matrix(), place_32, matmul_32::entry(a, b), Buffer::mk(to.items, to.full));
-    filled
-}
+// The words with `+` and `*` are a ring, and `=` there is the `≈` of matrices.
+theorem matmul_32::right(to, a, b: Matrix<u32, 32, 32>): matmul_32(to, a, b) = a * b { Matrix::eq_of_same(Matrix::mul_into_right(to, a, b, by ground)) }
 
 // One entry of the product.
-fn row_by_column(a, b: List<u32>, i, j: u64, p: 1024 <= len(a), q: 1024 <= len(b), low: i < 32, left: j < 32) → u32 {
+fn row_by_column(a, b: Matrix<u32, 32, 32>, i, j: u64, low: i < 32, left: j < 32) → u32 {
     let mut total = 0;
     for k in (32: u64) {
-        total := total + a[i * 32 + k] * b[k * 32 + j];
+        total := total + a[i, k] * b[k, j];
     }
     total
 }

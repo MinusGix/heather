@@ -332,8 +332,8 @@ impl<'a> Unit<'a> {
             digest(&facts)
         };
         let given = |h: &s::Header| -> Vec<s::ExprId> { h.params.iter().filter_map(|p| defaults.get(&p.kind.ty).copied()).collect() };
-        let form_of = |h: &s::Header, lends, instance, private| {
-            let plain = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given(h).is_empty();
+        let form_of = |h: &s::Header, function: bool, lends, instance, private| {
+            let plain = function && h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given(h).is_empty();
             let params = if plain { vec![] } else { h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect() };
             Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, equation: None, notation: Module::notation_of(&ast, h) }
         };
@@ -396,7 +396,7 @@ impl<'a> Unit<'a> {
                         let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
                         if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
                         let own: String = Module::qualifier(&ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
-                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, lends, false, hidden)));
+                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, false, hidden)));
                     }
                     let (theorem, count) = (members[0].1 == 2, members.len() as u32);
                     // What they share is hidden if all of them are.
@@ -494,7 +494,7 @@ impl<'a> Unit<'a> {
             let measured = ast.has_equation(id);
             let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
-            forms.insert(widths.len(), Shape::Terms(form_of(h, lends, decl.kind.instance, hidden), measured));
+            forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden), measured));
             if measured {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));

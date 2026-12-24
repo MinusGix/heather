@@ -25,10 +25,10 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - A short test of a loop stands at the end of each arm that goes on with it, a stored word that the next round reads has its address first, and a constant is stored without a register. `bubble_pass` went from 4.9 cycles for each item to 1.7 (gcc 1.3), and `utf8_valid` from 3.8 to 1.7. None of these can make code wrong: they are guesses before the proof.
 - A loop of up to 64 bytes lies in one line of the processor if that can be had. `matmul` takes 1.3 cycles for a product there, and 2.2 elsewhere. The gap in front of a routine is a part of the proof about the file.
 - Words that live through a division in a loop stay out of `rax` and `rdx`, and those that live through a shift by a word out of `rcx`. `radix_sort` is faster than with gcc -O2.
-- A call of a routine by itself at its end is the next round of a loop, also if something is added to what it returns (`looped_runs`, `summed_runs`). `queens` went from 12.8 cycles to 9.3, and `fibonacci` takes half the time.
+- A call of a routine by itself at its end is the next round of a loop, also if something is added to what it returns (`looped_runs`, `summed_runs`). `queens` went from 12.8 cycles to 9.0, and `fibonacci` takes half the time.
 - If the direction flag was clear at the call, it's clear at the return, and nothing is assumed about the caller (`Still_up` in `frame`).
 - Values of 128 bits go to the vector registers (from the x86 session).
-- The last full `scripts/test` was on 025862d58: 1297 passed, 0 failed, 12 ignored.
+- The last full `scripts/test` was on e6fa9cefd: 1343 passed, 0 failed, 12 ignored.
 - A loop that pushes to a list on the heap, with the test and the store in place, takes 14 instructions for a round. Its 500 squares were right when C called it.
 - The proof about a whole program is put together from one for each routine (`pieces_compile`), so only a single routine can be too long. The program with a growing list, 13 routines, was built that way in a trial.
 - `program_good`: every line of a program below 2 GiB has bytes. `compile` tests only the length.

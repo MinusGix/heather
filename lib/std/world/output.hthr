@@ -1,12 +1,15 @@
 // The output of a program and its errors, as Linux gives them to it.
 //
 // Which of the two it is stands in the type. So the compiler knows it, and neither takes a
-// register: `out.send(text)` is a call of the routine that writes to the output.
+// register.
 //
-//   fn main(out: &mut Output) { let _ := out.send(b"Hello!\n"); }
+//   out.write(text)   all of the text, or the reason why not. This is what programs use
+//   out.send(text)    one call. Linux may take only a part, and a signal may interrupt it
+//   out.call(text)    the same, and the word that Linux answers
 import self::linux;
 import self::text;
 import self::thing;
+import self::write;
 import std::core::loop;
 import std::data::list::list;
 import std::num;
@@ -47,15 +50,15 @@ theorem Thing::fewer(thing: Thing, file: u64, t: Text): Answer::Less(Thing::left
 }
 
 namespace Output {
-    fn write(self: &mut Output, t: Text) → u64 { self.thing.write(1, t) }
+    fn call(self: &mut Output, t: Text) → u64 { self.thing.write(1, t) }
 
-    fn send(self: &mut Output, t: Text) → Answer<u64> { Answer::of(self.write(t)) }
+    fn send(self: &mut Output, t: Text) → Answer<u64> { Answer::of(self.call(t)) }
 }
 
 namespace Errors {
-    fn write(self: &mut Errors, t: Text) → u64 { self.thing.write(2, t) }
+    fn call(self: &mut Errors, t: Text) → u64 { self.thing.write(2, t) }
 
-    fn send(self: &mut Errors, t: Text) → Answer<u64> { Answer::of(self.write(t)) }
+    fn send(self: &mut Errors, t: Text) → Answer<u64> { Answer::of(self.call(t)) }
 }
 
 // The same for something that has a thing inside.
@@ -77,3 +80,12 @@ instance Send<Errors> {
     signals := λ out => out.thing.left,
     less := λ out t => Answer::less_inside(_, _, Thing::fewer(out.thing, 2, t)),
 }
+
+// The compiler has one routine for each of these, and every place that writes calls it.
+fn Output::write(self: &mut Output, t: Text) → Result<Unit, Error> { File::send_all(&mut self, t) }
+
+fn Errors::write(self: &mut Errors, t: Text) → Result<Unit, Error> { File::send_all(&mut self, t) }
+
+instance Write<Output> { write := Output::write }
+
+instance Write<Errors> { write := Errors::write }

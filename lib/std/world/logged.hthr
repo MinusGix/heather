@@ -7,9 +7,11 @@
 // `greet`, doesn't change.
 //
 // The order is that of the program's writes. For the order in which they arrive outside,
-// neither may stand behind a buffer: use `Careful` and no `Buffered`.
+// neither may stand behind a buffer.
 import self::text;
+import self::error;
 import self::write;
+import std::core::result;
 import std::text::show;
 import std::tactic::ground;
 
@@ -28,23 +30,18 @@ struct Logged<L, W> {
 namespace Logged {
     fn new<L, W>(log: L, out: W) → Logged<L, W> { Logged { log: log, out: out, order: [] } }
 
-    fn note<L: Write, W>(self: &mut Logged<L, W>, t: Text) {
-        self.log.write(t);
+    fn note<L: Write, W>(self: &mut Logged<L, W>, t: Text) → Result<Unit, Error> {
         self.order := Cons(Did::logged(t), self.order);
+        self.log.write(t)
     }
 
-    fn write<L, W: Write>(self: &mut Logged<L, W>, t: Text) {
-        self.out.write(t);
+    fn write<L, W: Write>(self: &mut Logged<L, W>, t: Text) → Result<Unit, Error> {
         self.order := Cons(Did::sent(t), self.order);
+        self.out.write(t)
     }
 }
 
 instance<L, W: Write> Write<Logged<L, W>> { write := Logged::write }
-
-instance<L, W: Writes> Writes<Logged<L, W>> {
-    text := λ both => both.out.text,
-    adds := λ both t => W.adds(both.out, t)
-}
 
 fn sent(order: List<Did>) → Text {
     match order {
@@ -66,36 +63,63 @@ fn logged(order: List<Did>) → Text {
     }
 }
 
-// The order tells the truth: both texts are what it says was written.
+// The order tells the truth: both texts are what it says was written. That is so as long as every write
+// worked.
 fn Logged::True<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>) → Sort { L.text(both.log) = log ++ logged(both.order) ∧ W.text(both.out) = out ++ sent(both.order) }
 
 theorem Logged::new_true<L: Writes, W: Writes>(log: L, out: W): Logged::True(log.text, out.text, Logged::new(log, out)) { ⟨append_nil(_), append_nil(_)⟩ }
 
-theorem Logged::note_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>, t: Text, h: Logged::True(log, out, both)): Logged::True(log, out, Logged::note(both, t)) {
+theorem Logged::note_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>, t: Text, h: Logged::True(log, out, both)): {
+    let answer := both.note(t);
+    answer = Ok(()) → Logged::True(log, out, both)
+} {
     let ⟨left, right⟩ := h;
-    ⟨{
-        rw(Logged::note, L.adds(both.log, t), left);
-        append_assoc(_, _, _)
-    }, right⟩
+    have told := L.adds(both.log, t);
+    rw(Logged::note);
+    match L.write(both.log, t) generalizing (told) {
+        (Ok(_), _) => λ _ => ⟨{
+            rw(told, left);
+            append_assoc(_, _, _)
+        }, right⟩,
+        (Err(_), _) => λ fine => by ground(fine),
+    }
 }
 
-theorem Logged::write_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>, t: Text, h: Logged::True(log, out, both)): Logged::True(log, out, Logged::write(both, t)) {
+theorem Logged::write_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>, t: Text, h: Logged::True(log, out, both)): {
+    let answer := both.write(t);
+    answer = Ok(()) → Logged::True(log, out, both)
+} {
     let ⟨left, right⟩ := h;
-    ⟨left, {
-        rw(Logged::write, W.adds(both.out, t), right);
-        append_assoc(_, _, _)
-    }⟩
+    have told := W.adds(both.out, t);
+    rw(Logged::write);
+    match W.write(both.out, t) generalizing (told) {
+        (Ok(_), _) => λ _ => ⟨left, {
+            rw(told, right);
+            append_assoc(_, _, _)
+        }⟩,
+        (Err(_), _) => λ fine => by ground(fine),
+    }
 }
 
 // # An example
-fn welcome<L: Write, W: Write>(both: &mut Logged<L, W>, name: Text) {
-    both.note(name);
-    greet(&mut both, name);
+fn welcome<L: Write, W: Write>(both: &mut Logged<L, W>, name: Text) → Result<Unit, Error> {
+    both.note(name)?;
+    greet(&mut both, name)
 }
 
-// Nothing is said to someone before they are in the log.
+// Nothing is said to someone before they are in the log. If they can't be put there, nothing is said at all.
 theorem log_first<L: Write, W: Write>(both: Logged<L, W>, name: Text): {
     let before := both.order;
-    welcome(&mut both, name);
-    both.order = [Did::sent(f"Hello, {name}!\n"), Did::logged(name)] ++ before
-} { Refl() }
+    let noted := (L.write(both.log, name)).fst;
+    let _ := welcome(&mut both, name);
+    match noted {
+        Ok(_) => both.order = [Did::sent(f"Hello, {name}!\n"), Did::logged(name)] ++ before,
+        Err(_) => both.order = [Did::logged(name)] ++ before,
+    }
+} {
+    rw(welcome, Logged::note);
+    match L.write(both.log, name) {
+        (Ok(_), _) => Refl(),
+        (Err(_), _) => Refl(),
+    }
+}
