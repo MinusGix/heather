@@ -1,11 +1,11 @@
 ---
 title: The formatter writes the agreed spelling
 status: open
-labels: [tooling,syntax]
+labels: [tooling,syntax, lost-in-cutover]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 `docs/library/surface-plan.md` has the decisions. The formatter should make
@@ -23,4 +23,11 @@ Then goals print the same way, and the old spellings stop parsing. Of 399
 `.hthr` files outside `lib/`, 367 need formatting and 18 don't parse, so
 `fmt --check` should cover them, and the code in the docs, afterwards.
 
-The pass over `lib/` is one commit, at a moment agreed with Minus.
+The pass over `lib/` happens at a moment agreed with Minus.
+[The plan](../docs/library/spelling-pass.md) says which rewrites are in it, which tool does
+each, and how `scripts/same-terms` shows that no file says something else. A trial on a copy
+of `lib/` worked.
+
+## From the audit of 2026-12-24
+
+- The printer (`crates/elab-v2-arena/src/print.rs`) writes `Unit`, `Empty`, `==`, `->` and `|x| x`. A goal says `(p -> Empty) ∨ f == f` for `(p → ⊥) ∨ f = f`.

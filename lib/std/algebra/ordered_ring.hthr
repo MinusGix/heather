@@ -4,6 +4,8 @@
 // known, so the lemmas below are the ones that multiply, and short names.
 export import std::algebra::ring;
 export import std::algebra::order;
+import std::num::nat;
+import std::num::facts;
 
 class OrderedRing<A> extends CommRing<A>, Order<A> {
     zero_lt_one: (0: A) < 1,
@@ -56,6 +58,23 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem of_nat_succ_pos(n: Nat): 0 < K.of_nat(Succ(n)) { by linarith(K.of_nat_nonneg(n)) }
 
+    theorem of_nat_le({ m, n: Nat }, h: m <= n): K.of_nat(m) <= K.of_nat(n) {
+        have parts: m + (n - m) = n := by omega;
+        by linarith(K.of_nat_nonneg(n - m), K.of_nat_add(m, n - m), K.of_nat_congr(parts))
+    }
+
+    theorem of_nat_lt({ m, n: Nat }, h: m < n): K.of_nat(m) < K.of_nat(n) { by linarith(of_nat_le((h: Succ(m) <= n))) }
+
+    // What `<=` says of the images in `K`, it says of the numbers.
+    theorem le_of_of_nat({ m, n: Nat }, h: K.of_nat(m) <= K.of_nat(n)): m <= n {
+        le_of_not_lt(n, m, λ more => K.not_lt_of_le(h, K.of_nat_lt(more)))
+    }
+
+    theorem le_mul_of_of_nat({ k, m, n: Nat }, h: K.of_nat(k) <= K.of_nat(m) * K.of_nat(n)): k <= m * n {
+        let bound: k <= mul(m, n) := K.le_of_of_nat(by linarith(h, K.of_nat_mul(m, n)));
+        by omega
+    }
+
     theorem le_of_sums(n: Nat, { x, y, l, r: K }, h: l <= r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x <= y {
         K.le_of_not_lt(λ back => {
             have gap: 0 < x - y := by linarith;
@@ -100,6 +119,11 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem mul_le({ x, y, z: K }, h: x <= y, hz: 0 <= z): x * z <= y * z { by linarith(K.mul_nonneg(K.sub_nonneg(h), hz)) }
 
+    theorem le_of_mul_le({ c, x, y: K }, hc: 0 < c, h: c * x <= c * y): x <= y {
+        apply K.le_of_not_lt;
+        λ back => by linarith(K.mul_pos(hc, K.sub_pos(back)))
+    }
+
     // `by linarith` uses these to take a fact many times at once.
     theorem le_times(n: Nat, { x, y: K }, h: x <= y): K.of_nat(n) * x <= K.of_nat(n) * y {
         by linarith(K.mul_nonneg(K.of_nat_nonneg(n), K.sub_nonneg(h)))
@@ -116,6 +140,8 @@ namespace OrderedRing<K: OrderedRing> {
             by linarith(K.mul_nonneg(low, low))
         })
     }
+
+    theorem pow_two_nonneg(x: K): 0 <= x ^ 2 { by linarith(K.square_nonneg(x)) }
 
     theorem pow_nonneg({ x: K }, hx: 0 <= x, n: Nat): 0 <= x ^ n {
         match n {
@@ -145,4 +171,136 @@ namespace OrderedRing<K: OrderedRing> {
             m + 1 with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, m))),
         }
     }
+
+    // The sign of a product, a sum, `-x` and a power. `by positivity` puts these together.
+    theorem one_pos: K.zero < 1 { K.zero_lt_one }
+
+    theorem mul_pos_pos({ x, y: K }, hx: 0 < x, hy: 0 < y): 0 < x * y { K.mul_pos(hx, hy) }
+
+    theorem neg_pos({ x: K }, h: x < 0): 0 < -x { by linarith }
+
+    theorem neg_below({ x: K }, h: 0 < x): -x < 0 { by linarith }
+
+    theorem neg_nonneg({ x: K }, h: x <= 0): 0 <= -x { by linarith }
+
+    theorem neg_nonpos({ x: K }, h: 0 <= x): -x <= 0 { by linarith }
+
+    theorem neg_apart({ x: K }, h: x < 0 ∨ 0 < x): -x < 0 ∨ 0 < -x {
+        match h {
+            Inl(low) => Inr(K.neg_pos(low)),
+            Inr(high) => Inl(K.neg_below(high)),
+        }
+    }
+
+    theorem mul_neg_pos({ x, y: K }, hx: x < 0, hy: 0 < y): x * y < 0 { by linarith(K.mul_pos(K.neg_pos(hx), hy)) }
+
+    theorem mul_pos_neg({ x, y: K }, hx: 0 < x, hy: y < 0): x * y < 0 { by linarith(K.mul_pos(hx, K.neg_pos(hy))) }
+
+    theorem mul_neg_neg({ x, y: K }, hx: x < 0, hy: y < 0): 0 < x * y { by linarith(K.mul_pos(K.neg_pos(hx), K.neg_pos(hy))) }
+
+    theorem mul_nonpos_nonneg({ x, y: K }, hx: x <= 0, hy: 0 <= y): x * y <= 0 { by linarith(K.mul_nonneg(K.neg_nonneg(hx), hy)) }
+
+    theorem mul_nonneg_nonpos({ x, y: K }, hx: 0 <= x, hy: y <= 0): x * y <= 0 { by linarith(K.mul_nonneg(hx, K.neg_nonneg(hy))) }
+
+    theorem mul_nonpos_nonpos({ x, y: K }, hx: x <= 0, hy: y <= 0): 0 <= x * y { by linarith(K.mul_nonneg(K.neg_nonneg(hx), K.neg_nonneg(hy))) }
+
+    theorem mul_apart({ x, y: K }, hx: x < 0 ∨ 0 < x, hy: y < 0 ∨ 0 < y): x * y < 0 ∨ 0 < x * y {
+        match (hx, hy) {
+            (Inl(a), Inl(b)) => Inr(K.mul_neg_neg(a, b)),
+            (Inl(a), Inr(b)) => Inl(K.mul_neg_pos(a, b)),
+            (Inr(a), Inl(b)) => Inl(K.mul_pos_neg(a, b)),
+            (Inr(a), Inr(b)) => Inr(K.mul_pos(a, b)),
+        }
+    }
+
+    theorem square_pos({ x: K }, h: x < 0 ∨ 0 < x): 0 < x * x {
+        match h {
+            Inl(low) => K.mul_neg_neg(low, low),
+            Inr(high) => K.mul_pos(high, high),
+        }
+    }
+
+    theorem pos_add_nonneg({ x, y: K }, hx: 0 < x, hy: 0 <= y): 0 < x + y { by linarith }
+
+    theorem nonneg_add_pos({ x, y: K }, hx: 0 <= x, hy: 0 < y): 0 < x + y { by linarith }
+
+    theorem pow_pos({ x: K }, hx: 0 < x, n: Nat): 0 < x ^ n {
+        match n {
+            0 => K.zero_lt_one,
+            m + 1 => K.mul_pos(pow_pos(hx, m), hx),
+        }
+    }
+
+    theorem pow_two_pos({ x: K }, h: x < 0 ∨ 0 < x): 0 < x ^ 2 { by linarith(K.square_pos(h)) }
+
+    theorem pow_apart({ x: K }, h: x < 0 ∨ 0 < x, n: Nat): x ^ n < 0 ∨ 0 < x ^ n {
+        match n {
+            0 => Inr(K.zero_lt_one),
+            m + 1 => K.mul_apart(pow_apart(h, m), h),
+        }
+    }
+
+    theorem of_nat_pos({ n: Nat }, h: 0 < n): 0 < K.of_nat(n) {
+        match (n, h) {
+            (0, h) => {
+                have never: Empty := by omega;
+                match never {}
+            },
+            (Succ(m), _) => K.of_nat_succ_pos(m),
+        }
+    }
 }
+
+register positivity OrderedRing::one_pos;
+
+register positivity OrderedRing::mul_pos_pos;
+
+register positivity OrderedRing::mul_neg_pos;
+
+register positivity OrderedRing::mul_pos_neg;
+
+register positivity OrderedRing::mul_neg_neg;
+
+register positivity OrderedRing::mul_nonneg;
+
+register positivity OrderedRing::mul_nonpos_nonneg;
+
+register positivity OrderedRing::mul_nonneg_nonpos;
+
+register positivity OrderedRing::mul_nonpos_nonpos;
+
+register positivity OrderedRing::mul_apart;
+
+register positivity OrderedRing::square_pos;
+
+register positivity OrderedRing::square_nonneg;
+
+register positivity OrderedRing::pos_add_nonneg;
+
+register positivity OrderedRing::nonneg_add_pos;
+
+register positivity OrderedRing::add_nonneg;
+
+register positivity OrderedRing::neg_pos;
+
+register positivity OrderedRing::neg_below;
+
+register positivity OrderedRing::neg_nonneg;
+
+register positivity OrderedRing::neg_nonpos;
+
+register positivity OrderedRing::neg_apart;
+
+register positivity OrderedRing::pow_pos;
+
+register positivity OrderedRing::pow_nonneg;
+
+register positivity OrderedRing::pow_two_nonneg;
+
+register positivity OrderedRing::pow_two_pos;
+
+register positivity OrderedRing::pow_apart;
+
+register positivity OrderedRing::of_nat_pos;
+
+register positivity OrderedRing::of_nat_nonneg;

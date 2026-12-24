@@ -1,10 +1,10 @@
 ---
 title: Tests name the library modules they import, not hand-ordered closures
-status: open
+status: closed
 labels: [testing,tooling]
 area: infrastructure
 created: 2026-10-25
-updated: 2026-10-25
+updated: 2026-12-24
 ---
 
 `docs/test-value-audit.md` §4.2: the elab tests hand-maintain library
@@ -25,3 +25,7 @@ should see one run of it, since it touches image keys.
 
 Split out of [[hthr-test-corpus]] when the corpus runner landed
 (2026-10-25); this half is independent of it.
+
+## Log
+
+- 2026-12-24: Closed: done. Tests name a file and its imports are followed; no hand-kept lists of modules. crates/k1-bench/src/library.rs, used by crates/k1-corpus/tests/damage.rs with one entry per test; heather_k1_modules::Build::with_client in crates/k1-modules/src/lazy.rs

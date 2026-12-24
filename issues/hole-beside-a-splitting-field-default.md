@@ -1,10 +1,10 @@
 ---
 title: A hole beside a splitting field default is an internal error
-status: open
+status: closed
 labels: [elaborator,tactics,bug]
 area: tactics
 created: 2026-10-01
-updated: 2026-10-12
+updated: 2026-12-24
 ---
 
 A `?hole` in a record construction whose omitted field has a tactic default
@@ -34,3 +34,4 @@ Related: [[field-defaults-under-locals]].
 ## Log
 
 - 2026-10-12: 2026-10-12: Parameter defaults (docs/language/named-arguments-design.md §9.6) fill an omitted parameter the same way, so a `?hole` beside a call whose omitted default splits presumably meets the same pre-count; not reproduced.
+- 2026-12-24: Closed: done. Holes and defaults no longer share counted slots; the hole reports its goal. crates/k1-cli/tests/goals.rs; I ran: fn need(a, b: Nat, h: a < b := by omega) → Nat { a } fn u(b: Nat) → Nat { need(?x, b) } and it prints the goal Nat with b in scope

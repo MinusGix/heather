@@ -1,10 +1,10 @@
 ---
 title: A real one-line elaborator edit still recompiles the crate's shared Vec unit
-status: open
+status: closed
 labels: [performance,build,tooling]
 area: infrastructure
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 After [[elaborator-crate-compile-per-edit]] a one-line elaborator edit recompiles `heather-elab-lib` in 13 to 17 s when it adds a line and in 5 to 7 s when it keeps the line's length. The difference is one codegen unit: the crate's `Vec<T>` code.
@@ -33,3 +33,7 @@ rustc groups generic instances by the generic's own module, so every `Vec<T>` me
 ## Done when
 
 A one-line elaborator edit that adds a line recompiles the library in under ten seconds, or the unit's cost is shown to be the floor.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[kernel-edit-rebuild-cost]]. The same cost in the other crate; its cause is explained in the target

@@ -1,47 +1,34 @@
 ---
-title: Pin Omega search and certificate growth telemetry
+title: Measure what omega costs as a goal grows
 status: open
 labels: [proofs,performance,arithmetic,testing]
 area: tactics
 created: 2026-08-27
-updated: 2026-10-28
+updated: 2026-12-24
+milestone: [tac-arith]
 ---
 
-Turn Omega's existing audit data into explicit scaling rails. Measure total and
-reachable derivations, discarded work, peak constraint-frontier size,
-generated certificate source size, and reconstruction/checking time on stable
-adversarial families.
+Keep an eye on what one `omega` costs as a goal grows. Nobody measures these families today:
 
-The same report must separate ordinary Omega, CutSat search, and CutSat proof
-reconstruction so fallback improvements remain attributable. In particular,
-[[arithmetic-certificate-dag-sharing]] owns reducing large proof DAGs while this
-issue owns the source-size/check-cost rails that demonstrate the reduction.
+- a chain `n0 = n1 + 1, n1 = n2 + 1, …` with 64 equations (40 pass on 2026-12-24; the old checker needed 3.7 s
+  for 64, mostly for a proof of 1.2 MB that should have been linear);
+- many `/` and `%` in one goal;
+- facts that have nothing to do with the goal: a proof with 30 of them in scope should cost about the same as one without;
+- the same large unknown in many facts;
+- word facts in a big context, where `omega` and `bv_decide` replaced proofs by hand that were several times cheaper.
 
-The purpose is regression detection rather than a universal benchmark. Counts
-that are deterministic should be pinned exactly; wall-clock measurements
-should be recorded or bounded coarsely enough to remain reliable. Include
-equality chains, dense Fourier--Motzkin projections, balanced hard equalities,
-division auxiliaries, and repeated shared opaque atoms.
+They belong in `crates/k1-bench/src/lib.rs`, where `scripts/perf` shows the slope.
 
-## Acceptance
+What helped before: use only the facts that share an unknown with the goal, and prove an arithmetic step
+in a lemma of its own with only its hypotheses.
 
-- `OmegaReport` exposes every deterministic count needed by the scaling rails,
-  including peak frontier size.
-- Dedicated tests demonstrate certificate sharing and detect accidental
-  exponential reconstruction growth.
-- Slow families live in an independently schedulable target with recorded
-  timing history.
-- Telemetry never changes the trusted certificate boundary.
+The text before the move to K1: `git show legacy-final-2026-12:issues/omega-performance-telemetry.md`.
 
-## What it assumes from elsewhere
+## From merged issues
 
-- **[[omega-linear-arithmetic]]** owns audit reports and derivation sharing.
-- **[[test-suite-target-timing-and-slow-lane]]** owns runner scheduling.
+- [[omega-certificate-long-equation-chains]]: The chain comes from 64 nested matches on a `Nat` around one `omega` that needs every equation. Aim: the proof grows in line with the chain, in size and in checking time.
+- [[bv-omega-check-cost]]: The word cases were lemmas about packed fields: `times256(x)` as eight doublings, a line state `2^40 * n + 43758137392`, and one digit step that subtracts a constant if it fits. The two dearest causes were an `omega` that saw every fact in scope, and one `omega` for each `+` instead of one for the whole word.
 
 ## Log
 
-- 2026-09-04: Sibling filed 2026-09-04: [[omega-per-goal-elaboration-cost]] owns attributing and reducing the tens of seconds one ordinary linear goal (cutsat_left_cut, 55 s) takes to elaborate; this issue stays the rails that detect regression.
-- 2026-09-05: OmegaReport grew a 'phases' field (OmegaPhases, per-invocation wall time by phase) in the [[omega-per-goal-elaboration-cost]] round, 2026-09-05; the counts this issue owns are untouched.
-- 2026-09-22: 2026-09-22: After the app@ round the CutSat lemmas lead the perf corpus; attribution question filed as [[omega-cutsat-lemma-cost]]. A clean probe of per-certificate check cost: an identity goal h : a < b ⊢ a < b over two list_len atoms checks in 224 ms ([[measure-obligation-omega-on-a-written-proof]]).
-- 2026-09-23: Correction to the 2026-09-22 entry: the calc_parser goal was not an identity. It was a mutual group's scaled obligation, and those sites now close without omega ([[measure-obligation-omega-on-a-written-proof]]). The per-certificate cost it pointed at stands: a two-variable linear Nat goal costs 200-500 ms per item cold (elaborating a ~5 KB certificate, then gating it), whatever the atoms.
-- 2026-10-28: Tracker tidy: dropped `blocked-by: [omega-linear-arithmetic]`. That issue is closed (the affine solver and its certificates landed), so nothing blocks this one; its scope here is unchanged.
+- 2026-12-24: A case for facts that have nothing to do with the goal: `scripts/perf why search_from_cost` (`lib/std/cost/binary_search.hthr`). Seven calls of `omega` take 60 to 80 ms each, together about 80% of the declaration's time, for goals such as `2 * (more / 2) <= Succ(more)`. Each has only 18k to 31k steps, so the time isn't in the steps that are counted.

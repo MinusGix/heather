@@ -30,7 +30,7 @@ scripts/bench-pack > target/pack.csv
 workloads. Corpus counts go to stderr. The CSV reports one invocation over
 all streams, median and second-lowest/highest ns in nine warmed batches and
 decimal MB/s. For fixed sizes, seeds and optimizer modes also run
-[`scripts/bench-native --kernels`](native-benchmarking.md#levenshtein-and-crc32).
+[`scripts/bench-native --kernels`](../archive/native-benchmarking.md#levenshtein-and-crc32).
 That harness already compares building and reusing the table.
 
 [The corpus generator](../../perf/bench/pack/corpus.py) sends the blob IDs

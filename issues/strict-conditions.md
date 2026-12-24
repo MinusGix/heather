@@ -1,42 +1,46 @@
 ---
-title: Conditions whose proofs are interchangeable: squashed parameters
+title: "Conditions whose proofs do not matter: take a plain proof for `∥P∥`"
 status: open
-labels: [elaboration,sprop,language]
+labels: [elaboration, sprop, language, lost-in-cutover]
 area: language
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
+milestone: [none]
 ---
 
-A parameter or field whose proofs are never compared: two calls that differ
-only in a found proof are equal by `refl`. Heather keeps proofs relevant, so
-a search that finds two terms for one condition (a `decreases` body's
-companions, a value holding a proof) gives two calls that do not convert.
-PR #607 worked around it by lifting found proofs out of `decreases` bodies
-(`measure::lift_found`) and by defining `Vec::at` as the total read.
+Two calls that differ only in the proof of a condition should count as the same call. For most functions they do, because the proof is never looked at. For an unknown function they don't:
 
-Design and status: `docs/language/strict-conditions-design.md`. The condition's type
-is `∥P∥`; the kernel's squash irrelevance already makes the arguments
-convertible at an opaque head (no kernel change), and the elaborator
-accepts a proof of `P` (a search, a tactic, or an inferred proof) where
-`∥P∥` is expected.
+```heather
+theorem same(n: Nat, F: (0 < n) → Nat, h, k: 0 < n): F(h) = F(k) { Refl() }
+```
+
+    `Refl()` proves an equality only when both sides compute to the same value
+
+If the parameter is `∥0 < n∥`, the squashed proposition, it checks. Two values of `record Bounded { n: Nat, h: ∥0 < n∥ }` with the same `n` are then the same as well. So this is the type to give to a condition. But today it is awkward to call:
+
+```heather
+fn at9(xs: List<Nat>, i: Nat, h: ∥i < len(xs)∥) → Nat { i }
+fn u(xs: List<Nat>, i: Nat, h: i < len(xs)) → Nat { at9(xs, i, h) }
+```
+
+    type mismatch
+    expected: Squash(i < len(xs))
+       found: i < len(xs)
+
+`Squash::mk(h)` has to be written, and leaving the argument out finds nothing. The old checker took a proof of `P` where `∥P∥` was expected, also one that it had found itself.
+
+The other way is missing too: `omega` with `h: ∥0 < n∥` in scope doesn't see it ("counterexample to 0 < n [n = 0]"), though the squash can be left for anything that can be decided.
+
+## What should happen
+
+- `at9(xs, i, h)`, `at9(xs, i)` with `h` in scope, and `h: ∥P∥ := by omega` check.
+- `omega` and the search in scope read `∥P∥` as `P` if `P` can be decided ([[infer-through-squash-hypothesis]]).
+- Then the library's conditions, such as the bound of `xs[i]`, can take squashed proofs, which would also settle [[element-of-element-bound-k1]].
+
+Minus decided on 2026-11-14 that the type `∥P∥` is written as it is, with no extra mark on the parameter. The rule from a squashed contradiction to a real one, open at that time, is in the kernel now.
 
 ## Done when
 
-- Two `v.at(i, inside := p)` and `v.at(i, inside := q)` are equal by `refl`
-  with the head opaque, with a negative control (probes:
-  `lib/_tests/std/core/squash_conditions_tests.hthr`).
-- A probe shows the lifting is unnecessary for a squashed condition.
-- The note says what retires the lifting.
+The three calls check, and `Vec`'s and `List`'s bounds are squashed or there is a reason here why not.
 
-## Open for Minus
-
-1. The surface: the type `∥P∥` alone, or a binder marker as sugar.
-2. The release bridge `∥Empty∥ → Empty` (kernel; note §4.2), which makes
-   every decidable condition recoverable and lets `vector_index` take its
-   bound squashed.
-3. Retiring `measure::lift_found` (note §5).
-
-## Log
-
-- 2026-11-14: 2026-11-14: PR #614 merged. Minus's rulings on the three open points: the surface is the type `∥P∥` alone, with no binder marker; he is unsure about the kernel bridge `∥Empty∥ → Empty`, so it is not built (a squashed bound still cannot rule a case out, and `Vec::at` stays the total read); `measure::lift_found` stays.
-- 2026-11-14: A squashed found proof is lifted again, for cost and not for the equation: left at its call it was searched for at every copy of the body the recursion's companions spell ([[squashed-found-proof-searched-per-copy]]).
+The text before the move to K1: `git show legacy-final-2026-12:issues/strict-conditions.md`.

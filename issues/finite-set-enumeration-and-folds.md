@@ -1,24 +1,46 @@
 ---
-title: Specify finite enumeration and lawful finite-set observations
+title: Count and add up over finite sets, with any equality on elements
 status: open
 labels: [setoids,design,backlog]
 area: mathematics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-23
 ---
 
-The FiniteSets laws describe extensional set algebra but do not themselves establish finiteness. List and tree implementations are finite; cardinality, deduplicated enumeration, and arbitrary folds do not follow from the current abstract interface.
+The library has finite sets with two implementations: lists
+(`lib/std/data/set/list_finite.hthr`) and trees (`tree_finite.hthr`). A theorem
+written once for the class `FiniteSets` holds for both, and
+`lib/std/data/set/transfer.hthr` moves sets between them. The class knows
+members, union and image. It doesn't let you count, add up, or list.
 
-## Acceptance
+## What is needed, when a client asks for it
 
-- Add an explicit finite coverage/enumeration capability only when a client requires it, with executable witnesses distinguished from squashed existence.
-- Separate folding raw representatives under duplicate-insensitive algebraic laws from folding duplicate-free enumerations under weaker laws.
-- State the decidability or other evidence needed for deduplication and cardinality; relate alternate enumerations at the correct relation.
-- Prove representation independence for one requested observation and retain raw length as a negative control.
-- Keep endofunction image, heterogeneous image, and enumeration capabilities distinct when their assumptions differ.
+- **Count and add up.** The length of a list with repeats isn't the size of
+  the set. Either the function doesn't care about repeats (a maximum), or the
+  list has none first. The statement should say which of the two is used, and
+  that the answer is the same for both implementations.
+  `lib/std/algebra/finite_fold.hthr` has the order part: a fold over a
+  commutative operation gives the same for any order (`fold_perm`).
+- **What it takes.** Removing repeats needs a test for equality of the
+  elements. Only the functions that need it should ask for it.
+- **Elements that count as equal without being the same**, such as `1/2` and
+  `2/4` as unreduced fractions. Both implementations compare elements with
+  `=`. Members, one-element sets and images would then be stated for a given
+  relation, and the function of an image has to respect it.
 
-Related: [[finite-set-client-design]], [[relation-indexed-algebra]], [[relational-higher-order-derivation]], [[subtype-transfer-and-evidence]]. This is a client capability issue, not a requirement to complete a finite-set library before other work resumes.
+## Controls
 
-## Scheduling
+The raw length and the first element of a list are not functions of the set.
+A theorem should say so for each.
 
-Captured for a future concrete driver; not scheduled by this filing. See [[setoid-roadmap-and-resumption]].
+## Not now
+
+This area was paused in September 2026 until a real program needs it
+([[relational-transfer-core]] has the decision). No syntax and no
+module-sealing feature should be built for it alone.
+
+Older notes: `docs/showcase/finite-set-client-design.md` and
+`docs/showcase/three-small-transfer-experiences.md`. The clients in
+`docs/showcase` that used these sets no longer check ([[showcases-check-again]]).
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/finite-set-enumeration-and-folds.md`.

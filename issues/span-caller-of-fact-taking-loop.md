@@ -1,11 +1,11 @@
 ---
 title: A runtime fn over a Bytes(n) that calls a loop taking facts is refused
-status: open
+status: closed
 labels: [native,runtime-fn,proofs]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-18
-updated: 2026-11-19
+updated: 2026-12-24
 ---
 
 A loop over a `Bytes(n)` that takes facts now gets its theorem
@@ -63,3 +63,4 @@ follow.
 
 ## Log
 - 2026-11-19: a third route, [[loops-on-one-combinator]]: a loop's facts become fields of its state, so a caller passes them in the initial state it builds; the loop's code is never asked to agree where they fail.
+- 2026-12-24: Closed: merged into [[loop-invariant-in-source-k1]]. The new reader takes functions with facts; what is left is saying the fact at the loop

@@ -237,7 +237,12 @@ impl<'a> Elab<'a, '_> {
             if let X::Block(ss, tail) = &self.ast[i].kind && !ss.is_empty() {
                 let own: Vec<_> = own.collect();
                 if !own.is_empty() {
-                    return self.local_block(ss, *tail, Some(ty), &own, 1).map(|r| r.0).map_err(|e| e.at(self.ast[i].span));
+                    let span = self.ast[i].span;
+                    let prev = std::mem::replace(&mut self.block_end, span.end);
+                    if self.module.record_info { self.note_expected(span, ty); }
+                    let out = self.local_block(ss, *tail, Some(ty), &own, 1);
+                    self.block_end = prev;
+                    return out.map(|r| r.0).map_err(|e| e.at(span));
                 }
             }
             return self.check_at(i, ty, 0, true)
@@ -357,6 +362,7 @@ impl<'a> Elab<'a, '_> {
                             match &ast[p].kind {
                                 Pattern::Path(p, None) if let [name] = p.as_slice() => todo.push(Hide(name.kind)),
                                 Pattern::Path(_, Some(ps)) | Pattern::Tuple(ps) => pats.extend(ps),
+                                Pattern::Field(_, p) => pats.push(*p),
                                 _ => {}
                             }
                         }
@@ -367,7 +373,7 @@ impl<'a> Elab<'a, '_> {
                 X::Call(h, _) if let X::Project(obj, _) = ast[*h].kind && let Some((_, name, _)) = path(ast, obj)
                     && !hidden.contains(&name.kind) && !found.contains(&name.kind)
                     && slots.iter().any(|&s| self.lets[s].0 == Some(name.kind))
-                    && matches!(self.callee(*h, 0)?, Some((Some(lends), true)) if lends.lent(0)) =>
+                    && matches!(self.callee(*h, 0)?, Some((Some(lends), Some(slot))) if lends.lent(slot)) =>
                 {
                     found.push(name.kind);
                     todo.push(See(i));
@@ -385,44 +391,46 @@ impl<'a> Elab<'a, '_> {
 
     // # Calls
 
-    /// What the function at the head of a call lends, and whether it is a
-    /// method, which takes what stands before the dot as its first argument.
-    /// Nothing for a name that isn't known, which has its own message.
-    fn callee(&mut self, h: Index, d: usize) -> Result<Option<(Option<Lends>, bool)>> {
+    /// What the function at the head of a call lends, and for a method, which
+    /// parameter the value before the dot fills. Nothing for a name that isn't
+    /// known, which has its own message.
+    fn callee(&mut self, h: Index, d: usize) -> Result<Option<(Option<Lends>, Option<usize>)>> {
         match &self.ast[h].kind {
             X::Group(x) | X::Generic(x, ..) => self.callee(*x, d),
             X::Path(p) => {
                 if let [name] = p.as_slice() {
                     let local = self.local(name.kind).map(|(i, _)| self.ctx.len() - 1 - i);
-                    if self.lets.iter().any(|l| l.0 == Some(name.kind)) { return Ok(Some((None, false))) }
+                    if self.lets.iter().any(|l| l.0 == Some(name.kind)) { return Ok(Some((None, None))) }
                     if let Some((own, lends)) = &self.own && *own == name.kind
-                        && local.is_none_or(|l| self.is_callback(name.kind, l)) { return Ok(Some((Some(lends.clone()), false))) }
-                    if local.is_some() { return Ok(Some((None, false))) }
+                        && local.is_none_or(|l| self.is_callback(name.kind, l)) { return Ok(Some((Some(lends.clone()), None))) }
+                    if local.is_some() { return Ok(Some((None, None))) }
                 }
                 let name = p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
-                Ok(self.module.lookup(&name).map(|id| (self.module.lends.get(&id).cloned(), false)))
+                Ok(self.module.lookup(&name).map(|id| (self.module.lends.get(&id).cloned(), None)))
             }
             &X::Project(obj, field) => {
                 // An error here comes again when the call is elaborated.
                 let found = self.undoing(|_| true, |el| el.member(obj, el.ast[field.kind], d))?;
-                let Ok(Some((id, method))) = found else { return Ok(None) };
-                Ok(Some((self.module.lends.get(&id).cloned(), method)))
+                let Ok(Some((id, slot))) = found else { return Ok(None) };
+                Ok(Some((self.module.lends.get(&id).cloned(), slot)))
             }
             _ => Ok(None),
         }
     }
 
-    /// The declaration that `obj.field` means, and whether it is a method.
-    fn member(&mut self, obj: Index, field: &str, d: usize) -> Result<Option<(u32, bool)>> {
+    /// The declaration that `obj.field` means, and for a method, which parameter
+    /// `obj` fills.
+    fn member(&mut self, obj: Index, field: &str, d: usize) -> Result<Option<(u32, Option<usize>)>> {
         let (v, ty) = self.infer(obj, d)?;
+        if let Some(m) = self.named_method(ty, field, d)? { return Ok(Some((m.id, Some(m.slot)))) }
         let mut ty = self.a.whnf(self.module, ty, d)?;
-        let mut method = false;
+        let mut method = None;
         if matches!(self.a.get(ty), Sort(_)) {
             let Some(pair) = self.bound_receiver(v, field)? else { return Ok(None) };
             ty = pair.1;
         } else if matches!(self.a.head_of(ty), Var(_)) {
             let Some(pair) = self.bound_receiver(ty, field)? else { return Ok(None) };
-            (ty, method) = (pair.1, true);
+            (ty, method) = (pair.1, Some(0));
         }
         let owner = match self.a.head_of(ty) {
             Global(id, _) => {
@@ -432,14 +440,14 @@ impl<'a> Elab<'a, '_> {
                 if !f.parents.is_empty() && let Some((_, ty)) = self.a.inherited(self.module, v, ty, |_, f| within(f).is_some())?
                     && let Global(id, _) = self.a.head_of(ty) && let Some(i) = within(&self.module.families[&id])
                 { return Ok(Some((id + 2 + i as u32, method))) }
-                if method { return Ok(None) }
-                return Ok(self.module.method(Some(id), &format!("{}::{field}", f.owner)).map(|id| (id, true)))
+                if method.is_some() { return Ok(None) }
+                return Ok(self.module.method(Some(id), &format!("{}::{field}", f.owner)).map(|m| (m, Some(self.module.receiver_slot(m, id).unwrap_or(0)))))
             }
             Nat => "Nat",
             Squash(_) => "Squash",
             _ => return Ok(None),
         };
-        Ok(self.module.method(None, &format!("{owner}::{field}")).map(|id| (id, true)))
+        Ok(self.module.method(None, &format!("{owner}::{field}")).map(|id| (id, Some(0))))
     }
 
     /// Match the arguments of a call with what the function lends.
@@ -452,7 +460,7 @@ impl<'a> Elab<'a, '_> {
         if marks.is_empty() && !receiver.and_then(|obj| path(ast, obj))
             .is_some_and(|(_, name, _)| self.visible(name.kind).is_some_and(|id| slots.contains(&id))) { return Ok(None) }
         let name = callee_text(ast, *h);
-        let Some((lends, method)) = self.callee(*h, d)? else { return Ok(None) };
+        let Some((lends, slot)) = self.callee(*h, d)? else { return Ok(None) };
         let Some(lends) = lends else {
             let Some(&mark) = marks.first() else { return Ok(None) };
             let local = matches!(&ast[*h].kind, X::Path(p) if matches!(p.as_slice(), [n]
@@ -462,15 +470,15 @@ impl<'a> Elab<'a, '_> {
                     Call it without `&mut` and use what it returns")
             } else { format!("`{name}` takes nothing as `&mut`") }).at(ast[mark].span))
         };
-        if marks.is_empty() && !(method && lends.lent(0)) { return Ok(None) }
+        if marks.is_empty() && !slot.is_some_and(|i| lends.lent(i)) { return Ok(None) }
         let mut given = vec![None; lends.params.len()];
         let mut next = 0;
-        if method && !given.is_empty() { (given[0], next) = (receiver, 1) }
+        if let Some(own) = slot.and_then(|i| given.get_mut(i)) { *own = receiver; }
         for arg in args {
             let value = arg.kind.value;
             let at = match arg.kind.name {
                 Some(n) => lends.params.iter().position(|p| p.0 == ast[n.kind]),
-                None => { next += 1; Some(next - 1) }
+                None => { if slot == Some(next) { next += 1; } next += 1; Some(next - 1) }
             };
             let param = at.and_then(|i| lends.params.get(i));
             let about = param.filter(|p| p.0 != "_").map_or("this argument".into(), |p| format!("`{}`", p.0));
@@ -594,8 +602,8 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// A method that changes its receiver may only run as a statement does.
-    pub(super) fn may_change(&mut self, h: Index, id: u32) -> Result<()> {
-        if self.open.contains(&h) || !self.module.lends.get(&id).is_some_and(|l| l.lent(0)) { return Ok(()) }
+    pub(super) fn may_change(&mut self, h: Index, id: u32, slot: usize) -> Result<()> {
+        if self.open.contains(&h) || !self.module.lends.get(&id).is_some_and(|l| l.lent(slot)) { return Ok(()) }
         let mut at = h;
         while let X::Generic(x, ..) | X::Universes(x, _) | X::Group(x) = self.ast[at].kind { at = x }
         let X::Project(obj, field) = self.ast[at].kind else { return Ok(()) };
@@ -946,7 +954,7 @@ impl<'a> Elab<'a, '_> {
                 if callee.is_none() || args.iter().any(|a| el.marked(a.kind.value).is_some()) { el.infer(i, d)?; }
                 callee
             } else { None };
-            if let Some((Some(lends), method)) = &callee && !(*method && lends.lent(0)) {
+            if let Some((Some(lends), slot)) = &callee && !slot.is_some_and(|i| lends.lent(i)) {
                 let lent: Vec<_> = lends.params.iter().filter(|p| p.1).map(|p| format!("`{}`", p.0)).collect();
                 return Err(tactics::err(format!("this call returns the new value of {}, which would be lost here. Lend it with `&mut`",
                     if lent[0] == "`_`" { "what it takes".into() } else { lent.join(" and ") })))

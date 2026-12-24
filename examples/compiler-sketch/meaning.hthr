@@ -1,0 +1,164 @@
+// What programs with references mean, written by hand as the compiler would write it, and what
+// a proof about them looks like. docs/language/ownership-k1-design.md §3 has the programs.
+// Nothing imports this.
+//
+// A `&mut A` into a list is a place: the number of an element. The owner's value is current all
+// the time, so a write through a place is an update of the owner. `each_place` is what a library
+// proves once. After that, a proof about a program with `iter_mut` mentions no place.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::num::nat;
+import std::data::list::list;
+
+namespace Meaning {
+    theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
+
+    // # for x in xs.iter_mut() { *x := f(*x); }
+    struct Iter {
+        at: Nat
+    }
+
+    // fn next(it: &mut Iter<A>) → Option<&mut A>
+    // It gives the place that `it` is at, if the list goes on there.
+    fn next<A>(there: Option<A>, it: Iter) → Pair<Option<Nat>, Iter> {
+        match there {
+            None => (None, it),
+            Some(_) => (Some(it.at), Iter::mk(Succ(it.at)))
+        }
+    }
+
+    fn body<A>(f: A → A, more: List<A> → Iter → List<A>, xs: List<A>, r: Pair<Option<Nat>, Iter>) → List<A> {
+        match r.fst {
+            None => xs,
+            Some(x) => more(update(xs, x, f), r.snd)
+        }
+    }
+
+    fn goes<A>(f: A → A, n: Nat) → List<A> → Iter → List<A> {
+        match n {
+            Zero => |xs, _| xs,
+            Succ(_) with (more) => |xs, it| body(f, more, xs, next(nth(xs, it.at), it))
+        }
+    }
+
+    fn for_each<A>(xs: List<A>, f: A → A) → List<A> { goes(f, len(xs))(xs)(Iter::mk(0)) }
+
+    theorem next_there<A>(front: List<A>, x: A, xs: List<A>): nth(append(front, Cons(x, xs)), len(front)) == Some(x) {
+        match front {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => ih
+        }
+    }
+
+    theorem next_changes<A>(front: List<A>, x: A, xs: List<A>, f: A → A): update(append(front, Cons(x, xs)), len(front), f) == append(front, Cons(f(x), xs)) {
+        match front {
+            Nil => Refl(),
+            Cons(y, _) with (ih) => mapped(|xs: List<A>| Cons(y, xs), ih)
+        }
+    }
+
+    theorem next_end<A>(front: List<A>, x: A, xs: List<A>): append(front, Cons(x, xs)) == append(append(front, [x]), xs) { flip(append_assoc(front, [x], xs)) }
+
+    theorem len_end<A>(front: List<A>, x: A): len(append(front, [x])) == Succ(len(front)) {
+        match front {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => mapped(|n: Nat| Succ(n), ih)
+        }
+    }
+
+    theorem goes_on<A>(f: A → A, xs: List<A>): (front: List<A>) → goes(f, len(xs))(append(front, xs))(Iter::mk(len(front))) == append(front, map(xs, f)) {
+        match xs {
+            Nil => |_| Refl(),
+            Cons(x, xs) with (ih) => |front| {
+                let more = goes(f, len(xs));
+                let it = Iter::mk(len(front));
+                let all = append(front, Cons(x, xs));
+                let here = mapped(|o: Option<A>| body(f, more, all, next(o, it)), next_there(front, x, xs));
+                let write = mapped(|ys: List<A>| more(ys)(Iter::mk(Succ(len(front)))), chain(next_changes(front, x, xs, f), next_end(front, f(x), xs)));
+                let place = mapped(|n: Nat| more(append(append(front, [f(x)]), xs))(Iter::mk(n)), flip(len_end(front, f(x))));
+                chain(here, chain(write, chain(place, chain(ih(append(front, [f(x)])), flip(next_end(front, f(x), map(xs, f)))))))
+            }
+        }
+    }
+
+    // The library proves this once, for every body.
+    theorem each_place<A>(xs: List<A>, f: A → A): for_each(xs, f) == map(xs, f) { goes_on(f, xs, Nil) }
+
+    // So a program with `iter_mut` is a `map` for its proof.
+    theorem add_one_keeps_length(xs: List<Nat>): len(for_each(xs, |n| n + 1)) == len(xs) { chain(mapped(|ys: List<Nat>| len(ys), each_place(xs, |n: Nat| n + 1)), len_map(xs, |n: Nat| n + 1)) }
+
+    // # A loop that walks down
+    // let mut r = &mut *xs;
+    // while let Cons(_, rest) = r { r = rest; }
+    // *r = [x];
+    // As places: `r` is how far it has come, and the write is at that depth.
+    fn put_down<A>(depth: Nat, new: List<A>) → List<A> → List<A> {
+        match depth {
+            Zero => |_| new,
+            Succ(_) with (deeper) => |xs| match xs {
+                Nil => Nil,
+                Cons(x, rest) => Cons(x, deeper(rest))
+            }
+        }
+    }
+
+    fn walked<A>(xs: List<A>) → Nat {
+        match xs {
+            Nil => 0,
+            Cons(_, _) with (r) => Succ(r)
+        }
+    }
+
+    fn at_end<A>(xs: List<A>, x: A) → List<A> { put_down(walked(xs), [x])(xs) }
+
+    // The loop only goes from a place to one below it, and touches the list nowhere else. So it
+    // means a function on what lies at the place, and a step down is a call of it.
+    fn push<A>(xs: List<A>, x: A) → List<A> {
+        match xs {
+            Nil => [x],
+            Cons(y, _) with (rest) => Cons(y, rest)
+        }
+    }
+
+    theorem same_meaning<A>(xs: List<A>, x: A): at_end(xs, x) == push(xs, x) {
+        match xs {
+            Nil => Refl(),
+            Cons(y, _) with (ih) => mapped(|xs: List<A>| Cons(y, xs), ih)
+        }
+    }
+
+    theorem push_right<A>(xs: List<A>, x: A): push(xs, x) == append(xs, [x]) {
+        match xs {
+            Nil => Refl(),
+            Cons(y, _) with (ih) => mapped(|xs: List<A>| Cons(y, xs), ih)
+        }
+    }
+
+    // # *longest(&mut a, &mut b) = x;
+    // A place in one of two owners. Which one, the result says.
+    inductive Which(A, B: Type) {
+        first(at: Nat),
+        second(at: Nat)
+    }
+
+    fn longest(a, b: List<Nat>, i, j: Nat) → Which(List<Nat>, List<Nat>) {
+        match leb(len(a), len(b)) {
+            true => Which::second(j),
+            false => Which::first(i)
+        }
+    }
+
+    fn write(a, b: List<Nat>, r: Which(List<Nat>, List<Nat>), x: Nat) → Pair<List<Nat>, List<Nat>> {
+        match r {
+            first(i) => (update(a, i, |_| x), b),
+            second(j) => (a, update(b, j, |_| x))
+        }
+    }
+
+    theorem lengths_stay(a, b: List<Nat>, r: Which(List<Nat>, List<Nat>), x: Nat): Pair<len((write(a, b, r, x)).fst) == len(a), len((write(a, b, r, x)).snd) == len(b)> {
+        match r {
+            first(i) => (len_update(a, i, |_| x), Refl()),
+            second(j) => (Refl(), len_update(b, j, |_| x))
+        }
+    }
+}

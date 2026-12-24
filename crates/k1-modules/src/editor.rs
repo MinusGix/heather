@@ -1,0 +1,960 @@
+//! Checking an open file again after every edit.
+//!
+//! What this finds is what `heather check` finds, except that it goes on after
+//! an error. It uses the same parts: [files] for the imports, `build_files` for
+//! the modules behind them, [lazy::Needs] for what has to be loaded at the
+//! start, and [attempt] for each declaration. It adds three shortcuts:
+//!
+//! - The modules behind the imports stay in memory while their texts are the same.
+//! - Copies of the module between two declarations let a check begin near the
+//!   first change. Theorems on the way there are stated, not proved.
+//! - After an edit to a proof, everything behind it keeps its result, if the
+//!   theorem still says the same.
+//!
+//! A session is a value: checking works on a copy, which a server keeps or
+//! drops. So a check that nobody waits for any more can't spoil anything.
+use super::*;
+use heather_elab_v2_arena::{Checked, InfoItem};
+use std::{path::PathBuf, sync::{Arc, Mutex, atomic::AtomicBool}, time::{Instant, SystemTime}};
+pub use heather_elab_v2_arena::Stop;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+    Hint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub span: s::Span,
+    pub severity: Severity,
+    pub message: String,
+}
+
+impl Diagnostic {
+    fn error(span: s::Span, message: impl Into<String>) -> Self {
+        Self { span, severity: Severity::Error, message: message.into() }
+    }
+}
+
+const START: s::Span = s::Span { start: 0, end: 0 };
+
+#[derive(Clone, Debug, Default)]
+pub struct CheckResult {
+    pub diagnostics: Vec<Diagnostic>,
+    pub unused_imports: Vec<(String, s::Span)>,
+    pub checked_decls: usize,
+    /// The files behind this one, however far. It has to be checked again
+    /// when one of them changes.
+    pub upstream: BTreeSet<PathBuf>,
+    /// Someone asked for it to stop, so the rest says nothing.
+    pub cancelled: bool,
+}
+
+/// Reported right before each declaration, so that a supervisor can tell which
+/// one took all the memory or time.
+pub struct DeclNotice<'a> {
+    pub hash: Hash,
+    pub name: &'a str,
+    pub span: s::Span,
+}
+
+#[derive(Clone, Default)]
+pub struct CheckControl {
+    /// Set by whoever has a newer text. It is looked at between declarations
+    /// and while one is elaborated, but not while the kernel checks one.
+    pub superseded: Arc<AtomicBool>,
+    /// How long one declaration may take.
+    pub decl_timeout: Option<Duration>,
+    /// The session as it is after a part of the file, now and then. Whoever
+    /// doesn't wait for the end can go on from it.
+    pub progress: Arc<Mutex<Option<EditorSession>>>,
+}
+
+const CHECKPOINT_STRIDE: usize = 8;
+const MAX_CHECKPOINTS: usize = 32;
+/// A declaration that takes this long gets a checkpoint of its own.
+const SLOW: Duration = Duration::from_millis(10);
+const PROGRESS: Duration = Duration::from_millis(500);
+
+/// How the files behind the imports were found, to see that they are still the
+/// same without reading them.
+struct Found {
+    path: PathBuf,
+    roots: files::Roots,
+    /// The imports as they are written.
+    written: Vec<String>,
+    /// The time and the length of each file, if they say that it didn't change.
+    stamps: Vec<Option<(SystemTime, u64)>>,
+}
+
+impl Found {
+    fn new(path: &Path, roots: &files::Roots, written: Vec<String>, files: &[files::Source], began: SystemTime) -> Self {
+        // A file that is as new as the look at it can change once more without
+        // a new time.
+        let stamps = files.iter().map(|file| stamp(&file.path).filter(|(time, _)| *time + Duration::from_secs(2) < began)).collect();
+        Self { path: path.to_owned(), roots: roots.clone(), written, stamps }
+    }
+
+    fn holds(&self, path: &Path, roots: &files::Roots, written: &[String], files: &[files::Source], overlays: &BTreeMap<PathBuf, String>) -> bool {
+        self.path == path && self.roots == *roots && self.written == written
+            && files.iter().zip(&self.stamps).all(|(file, old)| match overlays.get(&file.path) {
+                Some(text) => *text == file.text,
+                None => old.is_some() && *old == stamp(&file.path),
+            })
+    }
+}
+
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// The modules behind the imports of a file.
+struct PinnedUpstream {
+    module_name: String,
+    imports: Vec<(String, Filter)>,
+    fingerprint: Hash,
+    files: Vec<files::Source>,
+    build: Build,
+    order: Vec<String>,
+    slots: Vec<Symbol>,
+    slot_names: HashSet<String>,
+    view: RegistryView,
+    /// The declarations whose calls can run a tactic, and which.
+    runs: Vec<(String, Vec<String>)>,
+}
+
+/// What a check began with. Checkpoints of a text that needs something else
+/// at the start are of no use.
+#[derive(PartialEq)]
+struct Start {
+    needs: lazy::Needs,
+    scope: Option<HashSet<Symbol>>,
+    /// Names of imports that the file declares itself.
+    shadowed: BTreeSet<String>,
+    derives: bool,
+    /// It registers a tactic written in Heather.
+    producer: bool,
+    skip: BTreeSet<Hash>,
+}
+
+impl Start {
+    /// Nothing looks at an earlier proof, so editing one changes nothing else.
+    fn proofs_are_private(&self) -> bool {
+        !self.needs.grind && !self.needs.live() && !self.producer && !self.derives
+    }
+}
+
+/// The module right before a root.
+struct Checkpoint {
+    root: usize,
+    module: Mutex<Module>,
+    slots: Vec<bool>,
+    broken: BTreeSet<String>,
+    bool_taut: bool,
+    /// How long it took to get here.
+    spent: Duration,
+}
+
+impl Checkpoint {
+    fn module(&self) -> Module { self.module.lock().unwrap().copy() }
+}
+
+/// What a check found out about one root. The diagnostics are relative to it.
+#[derive(Clone)]
+struct CachedRoot {
+    token_hash: Hash,
+    raw_hash: Hash,
+    sig_hash: Hash,
+    is_theorem: bool,
+    stmt_known: Option<(u16, Expr)>,
+    stmt_hash: Option<Hash>,
+    failed: bool,
+    slot_delta: usize,
+    loaded_changed: bool,
+    diagnostics: Vec<Diagnostic>,
+}
+
+/// How far a check came. After an interrupted one, `roots` are only the first.
+struct FileState {
+    start: Arc<Start>,
+    checkpoints: Vec<Arc<Checkpoint>>,
+    roots: Vec<CachedRoot>,
+}
+
+/// What is known about one open file. A copy costs next to nothing.
+#[derive(Clone, Default)]
+pub struct EditorSession {
+    upstream: Option<Arc<PinnedUpstream>>,
+    found: Option<Arc<Found>>,
+    /// The imports of the last text, and where it has them.
+    imports: Vec<(String, s::Span)>,
+    state: Option<Arc<FileState>>,
+    info: Option<(usize, Hash, Arc<Vec<InfoItem>>)>,
+}
+
+/// Check a text without using or keeping anything.
+pub fn check_document(cache: &Path, path: &Path, text: &str, roots: &files::Roots,
+    overlays: &BTreeMap<PathBuf, String>, skip: &BTreeSet<Hash>, on_decl: &mut dyn FnMut(DeclNotice<'_>)) -> CheckResult
+{
+    EditorSession::default().check(cache, path, text, roots, overlays, skip, &CheckControl::default(), on_decl)
+}
+
+/// Goes on from a checkpoint without the lookup tables for imports. Making
+/// those takes long, and few edits ask for an import that isn't loaded.
+struct DemandProbe {
+    slots: Vec<bool>,
+    asked: bool,
+}
+
+impl Load for DemandProbe {
+    fn slots(&self) -> &[bool] { &self.slots }
+    fn supply(&mut self, m: &mut Module, _published: bool) -> Result<bool> {
+        if m.take_wanted().is_empty() { return Ok(false) }
+        self.asked = true;
+        Err(invalid("needs the lookup tables"))
+    }
+}
+
+impl PinnedUpstream {
+    /// Check these files and prepare what all checks of their user need.
+    fn new(cache: &Path, module_name: String, imports: Vec<(String, Filter)>, fingerprint: Hash, files: Vec<files::Source>) -> Result<Self> {
+        let build = if files.is_empty() { Build::default() } else { build_files(cache, &files)? };
+        let order = import_order(imports.iter().map(|i| &i.0), &build.modules);
+        let mut pinned = Self { module_name, imports, fingerprint, files, build, order,
+            slots: vec![], slot_names: HashSet::default(), view: RegistryView::default(), runs: vec![] };
+        let (slots, view, runs) = {
+            let project = pinned.project()?;
+            let (slots, deps) = import_plan(&pinned.order, &project, &pinned.build.modules)?;
+            let (_, view) = registry_cache::registered(&pinned.order, &pinned.build.modules, &slots)?;
+            let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| ((*name).to_owned(), tactics.clone())).collect();
+            (slots, view, runs)
+        };
+        pinned.slot_names = slots.iter().filter(|s| !s.name.starts_with('#')).map(|s| s.text().to_owned()).collect();
+        (pinned.slots, pinned.view, pinned.runs) = (slots, view, runs);
+        Ok(pinned)
+    }
+
+    fn project(&self) -> Result<Project<'_>> {
+        let project = project(&self.files)?;
+        project.0.values().try_for_each(|file| file.parse().map(drop))?;
+        Ok(project)
+    }
+
+    /// Run something with the lookup tables for imports, from a fork or from
+    /// the first declaration.
+    fn within<T>(&self, text: &str, ast: &s::Ast<'_>, rows: &[String], scope: Option<&HashSet<Symbol>>, fork: Option<Fork>,
+        run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<T>
+    {
+        let project = self.project()?;
+        let (slots, deps) = import_plan(&self.order, &project, &self.build.modules)?;
+        let index = lazy::Index::new(&deps, &slots, scope, &self.view)?;
+        Ok(index.within_text(&self.module_name, text, ast, rows.iter().map(String::as_str), fork, run)?.value)
+    }
+}
+
+impl EditorSession {
+    /// The files behind the imports, as the last check read them.
+    pub fn upstream_sources(&self) -> &[files::Source] { self.upstream.as_ref().map_or(&[], |p| &p.files) }
+
+    /// The imports of the last checked text, with their files.
+    pub fn direct_import_targets(&self) -> Vec<(String, s::Span, PathBuf)> {
+        let files = self.upstream_sources();
+        self.imports.iter().filter_map(|(name, span)| {
+            Some((name.clone(), *span, files.iter().find(|s| s.name == *name)?.path.clone()))
+        }).collect()
+    }
+
+    /// The import with this number in the elaborator.
+    pub fn slot(&self, id: u32) -> Option<Symbol> { self.upstream.as_ref()?.slots.get(id as usize).copied() }
+
+    /// The import that a name means in a namespace of the last checked text, by
+    /// the rules of the elaborator: which imports are in scope, and from where.
+    pub fn imported(&self, name: &str, namespace: &str) -> Option<Symbol> {
+        let module = self.state.as_ref()?.checkpoints.first()?.module.lock().unwrap();
+        let mut scope = namespace;
+        loop {
+            if let Some(id) = module.lookup(&format!("{scope}{name}")) { return self.slot(id) }
+            let outer = scope.strip_suffix("::")?;
+            scope = &scope[..outer.rfind("::").map_or(0, |i| i + 2)];
+        }
+    }
+
+    /// What the declaration at a byte of the text says about its parts: goals,
+    /// types and what is in scope. Just that one is elaborated again, from the
+    /// checkpoint before it.
+    pub fn info_at(&mut self, text: &str, pos: u32, stop: &Stop) -> Arc<Vec<InfoItem>> {
+        let mut ast = scoped_ast(text);
+        ast.errors.clear();
+        let mut roots = std::mem::take(&mut ast.roots);
+        roots.retain(|&r| !matches!(ast[leaf(&ast, r).1].kind.item, Item::Import(_)));
+        let Some(k) = roots.iter().position(|&r| ast[r].span.start <= pos && pos <= ast[r].span.end) else { return Arc::default() };
+        // What is before it can change what it says.
+        let hash = digest(&text.as_bytes()[..ast[roots[k]].span.end as usize]);
+        if let Some((at, old, items)) = &self.info && *at == k && *old == hash { return items.clone() }
+        let (Some(state), Some(upstream)) = (&self.state, &self.upstream) else { return Arc::default() };
+        let infos: Vec<_> = roots[..=k].iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
+        if state.start.skip.contains(&infos[k].token_hash) { return Arc::default() }
+        // The text can be newer than the check.
+        let same = first_change(&state.roots, &infos);
+        let latest = if state.start.needs.grind { 0 } else { k.min(same) };
+        let Some(from) = state.checkpoints.iter().rfind(|cp| cp.root <= latest) else { return Arc::default() };
+        let run = |first: usize, m: &mut Module, load: &mut dyn Load| {
+            let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, stop.clone());
+            for i in first..k {
+                walk.pass_by(i, state.roots.get(i).filter(|_| i < same), &state.start)?;
+                if stop.asked() { return Ok(vec![]) }
+            }
+            walk.m.set_recording_info(true);
+            let result = walk.root(k, false, stop);
+            let items = walk.m.take_info();
+            walk.m.set_recording_info(false);
+            // What a failed declaration recorded is the most useful.
+            result.map(|_| items)
+        };
+        let mut probe = DemandProbe { slots: from.slots.clone(), asked: false };
+        let mut found = run(from.root, &mut from.module(), &mut probe);
+        if probe.asked && !stop.asked() {
+            let fork = Fork { module: from.module(), slots: from.slots.clone(), next: from.root };
+            let mut ast = ast.clone();
+            ast.roots.clone_from(&roots);
+            found = upstream.within(text, &ast, &[], state.start.scope.as_ref(), Some(fork), run);
+        }
+        let items = Arc::new(found.unwrap_or_default());
+        if !stop.asked() { self.info = Some((k, hash, items.clone())); }
+        items
+    }
+
+    /// Check a text, using what the last check left.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check(&mut self, cache: &Path, path: &Path, text: &str, roots: &files::Roots, overlays: &BTreeMap<PathBuf, String>,
+        skip: &BTreeSet<Hash>, control: &CheckControl, on_decl: &mut dyn FnMut(DeclNotice<'_>)) -> CheckResult
+    {
+        let mut result = CheckResult::default();
+        if let Err(found) = self.check_into(&mut result, cache, path, text, roots, overlays, skip, control, on_decl) {
+            result.diagnostics.push(found);
+        }
+        if control.superseded.load(std::sync::atomic::Ordering::Relaxed) {
+            return CheckResult { cancelled: true, upstream: result.upstream, ..Default::default() }
+        }
+        result.diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+        result
+    }
+
+    /// An error here is one that nothing after it can be checked without.
+    #[allow(clippy::too_many_arguments)]
+    fn check_into(&mut self, result: &mut CheckResult, cache: &Path, path: &Path, text: &str, roots: &files::Roots, overlays: &BTreeMap<PathBuf, String>,
+        skip: &BTreeSet<Hash>, control: &CheckControl, on_decl: &mut dyn FnMut(DeclNotice<'_>)) -> std::result::Result<(), Diagnostic>
+    {
+        let at_start = |e: io::Error| Diagnostic::error(START, e.to_string());
+        let stop = Stop { flag: control.superseded.clone(), deadline: None };
+        if text.len() > u32::MAX as usize { return Err(Diagnostic::error(START, "source exceeds 32-bit span limit")) }
+        let mut ast = scoped_ast(text);
+        let mut written = vec![];
+        let mut written_at = vec![];
+        for &root in &ast.roots {
+            let Item::Import(parts) = &ast[root].kind.item else { break };
+            written.push(parts.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
+            written_at.push(ast[root].span);
+        }
+        let errors = &mut result.diagnostics;
+        let kept = self.upstream.clone().filter(|p| self.found.as_ref().is_some_and(|f| f.holds(path, roots, &written, &p.files, overlays)));
+        let (module_name, direct, upstream) = if let Some(kept) = &kept {
+            let direct = kept.imports.iter().map(|i| i.0.clone()).zip(written_at).collect();
+            (kept.module_name.clone(), direct, None)
+        } else {
+            let began = SystemTime::now();
+            let found = files::discover_for_editor(path, text, &ast, roots, overlays).map_err(|e| Diagnostic::error(START, e))?;
+            // An import that wasn't found may be there next time.
+            if !found.errors.is_empty() { written.clear(); }
+            errors.extend(found.errors.iter().map(|(span, message)| Diagnostic::error(*span, message)));
+            self.found = Some(Arc::new(Found::new(path, roots, written, &found.upstream, began)));
+            (found.module_name, found.direct_imports, Some(found.upstream))
+        };
+        result.upstream = upstream.as_deref().or(kept.as_ref().map(|p| &p.files[..])).unwrap_or_default().iter().map(|f| f.path.clone()).collect();
+        errors.extend(ast.errors.iter().map(|e| Diagnostic::error(e.span, e.describe(text))));
+
+        let mut filters = BTreeMap::new();
+        let mut roots = std::mem::take(&mut ast.roots);
+        let mut first = true;
+        roots.retain(|&root| {
+            let (scope, id) = leaf(&ast, root);
+            if !matches!(ast[id].kind.item, Item::Import(_)) { first = false; return true }
+            let span = ast[id].span;
+            if first && scope.is_empty() { filters.insert(span.start, Filter::of(&ast, id)); } else { errors.push(Diagnostic::error(span, LATE_IMPORT)); }
+            false
+        });
+        let (names, spans): (Vec<_>, Vec<_>) = direct.iter().filter(|(_, span)| filters.contains_key(&span.start)).cloned().unzip();
+        let filters: Vec<_> = spans.iter().map(|span: &s::Span| filters[&span.start].clone()).collect();
+        let imports: Vec<_> = names.iter().cloned().zip(filters.iter().cloned()).collect();
+        self.imports = names.iter().cloned().zip(spans.iter().copied()).collect();
+        let fingerprint = upstream.as_deref().map_or_else(|| kept.as_ref().unwrap().fingerprint, fingerprint);
+        if self.upstream.as_ref().is_none_or(|p| p.module_name != module_name || p.imports != imports || p.fingerprint != fingerprint) {
+            (self.state, self.info, self.upstream) = (None, None, None);
+            let files = upstream.unwrap_or_else(|| kept.unwrap().files.clone());
+            let built = PinnedUpstream::new(cache, module_name, imports, fingerprint, files);
+            self.upstream = Some(Arc::new(built.map_err(|e| Diagnostic::error(spans.first().copied().unwrap_or(START), e.to_string()))?));
+        }
+        let upstream = self.upstream.clone().unwrap();
+        if stop.asked() { return Ok(()) }
+
+        let own: Vec<_> = roots.iter().flat_map(|&root| { let (scope, id) = leaf(&ast, root); declared_names(&ast, &scope, id) }).collect();
+        let mut hidden = vec![];
+        let (scope, _) = visibility_of(&names, &filters, &spans, &own.iter().map(String::as_str).collect(), &upstream.build.modules, &upstream.slots, &mut hidden);
+        errors.extend(hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)));
+
+        ast.errors.clear();
+        ast.roots.clone_from(&roots);
+        let implied = implied_by(&ast, upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics)));
+        let start = Arc::new(Start {
+            needs: lazy::Needs::of(text, &ast, &implied, &upstream.view),
+            scope,
+            shadowed: own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect(),
+            derives: roots.iter().any(|&root| {
+                let id = leaf(&ast, root).1;
+                matches!(ast[id].kind.item, Item::Axiom(..)) && matches!(derive_wire::request(&ast, id), Ok(Some(_)))
+            }),
+            producer: ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic")),
+            skip: skip.clone(),
+        });
+        let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
+        let old = self.state.clone().filter(|old| old.start == start);
+        let plan = old.as_deref().and_then(|old| Resume::plan(old, &infos));
+        let on_decl = std::cell::RefCell::new(on_decl);
+        let save = |state: FileState| {
+            let state = Some(Arc::new(state));
+            *control.progress.lock().unwrap() = Some(Self { upstream: self.upstream.clone(), found: self.found.clone(), imports: self.imports.clone(), state, info: None });
+        };
+        let run = |m: &mut Module, load: &mut dyn Load, plan: Option<&Resume<'_>>| {
+            let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, stop.clone());
+            walk.check(&start, plan, control.decl_timeout, &mut |notice| (on_decl.borrow_mut())(notice), &save)
+        };
+        // Only what derives something needs all imports.
+        let on_demand = !upstream.slots.is_empty() && !start.derives;
+        let mut done = None;
+        if let Some(plan) = &plan {
+            let mut probe = DemandProbe { slots: plan.from.slots.clone(), asked: false };
+            let load: &mut dyn Load = if on_demand { &mut probe } else { &mut Everything };
+            let result = run(&mut plan.from.module(), load, Some(plan));
+            if !probe.asked { done = Some(result); }
+        }
+        let done = match done {
+            Some(done) => done,
+            None if stop.asked() => return Ok(()),
+            None if on_demand => {
+                let fork = plan.as_ref().map(|p| Fork { module: p.from.module(), slots: p.from.slots.clone(), next: p.from.root });
+                // A fork that has to begin again begins at the first declaration.
+                let forked = std::cell::Cell::new(fork.is_some());
+                upstream.within(text, &ast, &own, start.scope.as_ref(), fork, |_, m, load| run(m, load, plan.as_ref().filter(|_| forked.replace(false))))
+            }
+            None => upstream.project().and_then(|project| {
+                let (slots, deps) = import_plan(&upstream.order, &project, &upstream.build.modules)?;
+                let mut m = with_imports(&upstream.module_name, &deps, &slots, None, start.needs.live(), &upstream.view, start.scope.as_ref())?;
+                run(&mut m, &mut Everything, None)
+            }),
+        };
+        let outcome = done.map_err(at_start)?;
+        // An interrupted check that began at a change in a proof knows less
+        // than the one before it, which says what follows from that proof.
+        if !outcome.stopped || !plan.as_ref().is_some_and(|p| p.proof_only) { self.state = Some(Arc::new(outcome.state)); }
+        if outcome.stopped { return Ok(()) }
+        result.diagnostics.extend(outcome.diagnostics);
+        result.checked_decls = outcome.checked;
+        if result.diagnostics.is_empty() {
+            result.unused_imports = detect_unused_imports(text, &ast, &upstream.build, &names, &filters, &spans);
+        }
+        Ok(())
+    }
+}
+
+/// What a check starts from instead of the first declaration.
+struct Resume<'a> {
+    old: &'a FileState,
+    from: &'a Checkpoint,
+    /// The first root that changed.
+    first: usize,
+    /// Nothing else changed than the proof of that one.
+    proof_only: bool,
+}
+
+impl<'a> Resume<'a> {
+    fn plan(old: &'a FileState, new: &[RootInfo]) -> Option<Self> {
+        let first = first_change(&old.roots, new);
+        let from = old.checkpoints.iter().rfind(|cp| cp.root <= if old.start.needs.grind { 0 } else { first })?;
+        let proof_only = old.start.proofs_are_private() && old.roots.len() == new.len() && first < new.len()
+            && old.roots[first + 1..].iter().zip(&new[first + 1..]).all(|(old, new)| unchanged(old, new))
+            && {
+                let (was, now) = (&old.roots[first], &new[first]);
+                was.is_theorem && now.is_theorem && was.sig_hash == now.sig_hash && was.stmt_hash.is_some()
+                    && was.slot_delta == 1 && !was.loaded_changed
+                    && !old.start.skip.contains(&was.token_hash) && !old.start.skip.contains(&now.token_hash)
+            };
+        Some(Self { old, from, first, proof_only })
+    }
+}
+
+struct RootInfo {
+    scope: String,
+    name: String,
+    span: s::Span,
+    token_hash: Hash,
+    raw_hash: Hash,
+    sig_hash: Hash,
+    is_theorem: bool,
+}
+
+struct Outcome {
+    state: FileState,
+    diagnostics: Vec<Diagnostic>,
+    checked: usize,
+    stopped: bool,
+}
+
+type Answer = std::result::Result<Vec<Checked>, heather_elab_v2_arena::Error>;
+
+/// On the way through the declarations of a text.
+struct Walk<'w> {
+    text: &'w str,
+    ast: &'w s::Ast<'w>,
+    /// The same with one root, and with theorems that are only stated.
+    work: s::Ast<'w>,
+    roots: &'w [s::DeclId],
+    infos: &'w [RootInfo],
+    m: &'w mut Module,
+    load: &'w mut dyn Load,
+    /// Names of declarations that failed and have no statement.
+    broken: BTreeSet<String>,
+    bool_taut: bool,
+    stop: Stop,
+}
+
+impl<'w> Walk<'w> {
+    fn new(text: &'w str, ast: &'w s::Ast<'w>, roots: &'w [s::DeclId], infos: &'w [RootInfo], m: &'w mut Module, load: &'w mut dyn Load, stop: Stop) -> Self {
+        Self { text, ast, work: ast.clone(), roots, infos, m, load, broken: BTreeSet::new(), bool_taut: false, stop }
+    }
+
+    /// Elaborate one root as it is in `work`. An error that isn't the answer
+    /// means that the walk can't go on like this.
+    fn root(&mut self, i: usize, explain: bool, stop: &Stop) -> Result<Answer> {
+        self.work.roots.clear();
+        self.work.roots.push(self.roots[i]);
+        self.m.stop_when(Some(stop.clone()));
+        self.m.set_format_on_demand(explain);
+        let answer = attempt(self.m, self.load, |m| {
+            let mut batch = vec![];
+            Ok(m.extend_in_place(&mut self.work, false, |d| batch.push(d)).map(|()| batch))
+        });
+        self.m.set_format_on_demand(false);
+        self.m.stop_when(None);
+        answer
+    }
+
+    fn id(&self, i: usize) -> s::DeclId { leaf(self.ast, self.roots[i]).1 }
+
+    /// Go over a root whose errors are known, or don't matter.
+    fn pass_by(&mut self, i: usize, old: Option<&CachedRoot>, start: &Start) -> Result<()> {
+        let stop = self.stop.clone();
+        self.bool_taut |= self.infos[i].name == "bool_taut";
+        if start.skip.contains(&self.infos[i].token_hash) { return self.leave_out(i).map(drop) }
+        if let Some(old) = old && start.proofs_are_private() && old.is_theorem && !old.failed && old.slot_delta == 1 {
+            let id = self.id(i);
+            state(&mut self.work, id, old.stmt_known.as_ref().map(|(params, ty)| (*params, ty)));
+            if self.root(i, false, &stop)?.is_ok() { return Ok(()) }
+            self.work.decls[id.0 as usize] = self.ast.decls[id.0 as usize].clone();
+        }
+        if self.root(i, false, &stop)?.is_err() { self.leave_out(i)?; }
+        Ok(())
+    }
+
+    /// Go on without a root that failed. Those after it can still use what a
+    /// theorem says.
+    fn leave_out(&mut self, i: usize) -> Result<Vec<Checked>> {
+        let id = self.id(i);
+        if matches!(self.work[id].kind.item, Item::Theorem(..)) {
+            state(&mut self.work, id, None);
+            let stop = self.stop.clone();
+            if let Ok(batch) = self.root(i, false, &stop)? { return Ok(batch) }
+        }
+        for name in declared_names(self.ast, &self.infos[i].scope, id) {
+            self.broken.insert(name.rsplit("::").next().unwrap().to_owned());
+            self.broken.insert(name);
+        }
+        Ok(vec![])
+    }
+
+    fn checkpoint(&self, root: usize, spent: Duration) -> Arc<Checkpoint> {
+        Arc::new(Checkpoint { root, module: self.m.copy().into(), slots: self.load.slots().to_vec(), broken: self.broken.clone(), bool_taut: self.bool_taut, spent })
+    }
+
+    fn check(&mut self, start: &Arc<Start>, plan: Option<&Resume<'_>>, limit: Option<Duration>, on_decl: &mut dyn FnMut(DeclNotice<'_>), save: &dyn Fn(FileState)) -> Result<Outcome> {
+        let mut state = FileState { start: start.clone(), checkpoints: vec![], roots: Vec::with_capacity(self.roots.len()) };
+        let mut diagnostics = Vec::new();
+        let mut spent = Duration::ZERO;
+        let mut first = 0;
+        if let Some(plan) = plan {
+            (self.broken, self.bool_taut, spent, first) = (plan.from.broken.clone(), plan.from.bool_taut, plan.from.spent, plan.first);
+            state.checkpoints.extend(plan.old.checkpoints.iter().take_while(|cp| cp.root <= plan.from.root).cloned());
+            self.keep(&mut state.roots, &mut diagnostics, plan.old, 0..first);
+            for (i, root) in plan.old.roots.iter().enumerate().take(first).skip(plan.from.root) {
+                if self.stop.asked() { return Ok(Outcome { state, diagnostics, checked: 0, stopped: true }) }
+                self.pass_by(i, Some(root), start)?;
+            }
+        } else {
+            state.checkpoints.push(self.checkpoint(0, spent));
+        }
+        let mut saved = Instant::now();
+        for i in first..self.roots.len() {
+            // `grind` can use everything before it, so no checkpoint will do.
+            let after = state.checkpoints.last().unwrap().root;
+            if !start.needs.grind && i > after && (i - after >= CHECKPOINT_STRIDE || spent > state.checkpoints.last().unwrap().spent + SLOW) {
+                state.checkpoints.push(self.checkpoint(i, spent));
+            }
+            if saved.elapsed() > PROGRESS && plan.is_none_or(|p| !p.proof_only) {
+                save(FileState { start: start.clone(), checkpoints: state.checkpoints.clone(), roots: state.roots.clone() });
+                saved = Instant::now();
+            }
+            let began = Instant::now();
+            let info = &self.infos[i];
+            on_decl(DeclNotice { hash: info.token_hash, name: &info.name, span: info.span });
+            let Some(root) = self.judge(i, start, limit)? else {
+                thin(&mut state.checkpoints);
+                return Ok(Outcome { state, diagnostics, checked: 0, stopped: true })
+            };
+            spent += began.elapsed();
+            diagnostics.extend(moved(&root.diagnostics, info.span.start));
+            state.roots.push(root);
+            // Nothing after an edited proof can depend on it, as long as the
+            // theorem says the same.
+            if let Some(plan) = plan && plan.proof_only && i == plan.first
+                && let (old, new) = (&plan.old.roots[i], &state.roots[i])
+                && new.slot_delta == 1 && !new.loaded_changed && new.stmt_hash.is_some() && new.stmt_hash == old.stmt_hash
+            {
+                self.keep(&mut state.roots, &mut diagnostics, plan.old, i + 1..self.roots.len());
+                state.checkpoints.extend(plan.old.checkpoints.iter().filter(|cp| cp.root > i).cloned());
+                break
+            }
+        }
+        if self.bool_taut { let _ = attempt(self.m, self.load, |m| m.register_bool_taut().map_err(invalid)); }
+        thin(&mut state.checkpoints);
+        let checked = state.roots.iter().filter(|r| !r.failed).count();
+        Ok(Outcome { state, diagnostics, checked, stopped: self.stop.asked() })
+    }
+
+    /// Take over what an earlier check found for these roots.
+    fn keep(&self, roots: &mut Vec<CachedRoot>, diagnostics: &mut Vec<Diagnostic>, old: &FileState, which: std::ops::Range<usize>) {
+        for i in which {
+            diagnostics.extend(moved(&old.roots[i].diagnostics, self.infos[i].span.start));
+            roots.push(old.roots[i].clone());
+        }
+    }
+
+    /// Check one root and find its errors, or nothing if it was interrupted.
+    fn judge(&mut self, i: usize, start: &Start, limit: Option<Duration>) -> Result<Option<CachedRoot>> {
+        let infos = self.infos;
+        let info = &infos[i];
+        self.bool_taut |= info.name == "bool_taut";
+        let (count, loaded) = (self.m.len(), self.load.slots().to_vec());
+        let limited = Stop { deadline: limit.map(|d| Instant::now() + d), ..self.stop.clone() };
+        let too_long = |what: &str| Diagnostic::error(info.span, format!("checking `{}` hit the {what} limit; edit it to try again", info.name));
+        let answer = if start.skip.contains(&info.token_hash) { Err(too_long("memory or time")) } else {
+            let mut answer = self.root(i, false, &limited)?;
+            // The first run doesn't print terms, since most failures there
+            // only mean that an import is missing.
+            if let Err(e) = &answer && !e.is_resource_error() && !limited.asked()
+                && (e.message == "type mismatch" && e.to_string() == "type mismatch" || e.message == "K1 rejected declaration")
+            {
+                let again = self.root(i, true, &limited)?;
+                if again.is_err() { answer = again; }
+            }
+            // Look at this first: a stopped elaboration fails in any way.
+            answer.map_err(|e| if limited.asked() { too_long("time") } else { self.explain(info, &e) })
+        };
+        if self.stop.asked() { return Ok(None) }
+        let (batch, found) = match answer {
+            Ok(batch) => (batch, None),
+            Err(found) => (self.leave_out(i)?, Some(found)),
+        };
+        if self.stop.asked() { return Ok(None) }
+        let slot_delta = self.m.len().saturating_sub(count);
+        let (stmt_known, stmt_hash) = if info.is_theorem && slot_delta == 1 { statement(self.m, &batch) } else { (None, None) };
+        Ok(Some(CachedRoot {
+            token_hash: info.token_hash, raw_hash: info.raw_hash, sig_hash: info.sig_hash, is_theorem: info.is_theorem,
+            stmt_known, stmt_hash, slot_delta,
+            failed: found.is_some(),
+            loaded_changed: self.load.slots() != loaded.as_slice(),
+            diagnostics: found.into_iter().map(|d| Diagnostic {
+                span: s::Span { start: d.span.start.saturating_sub(info.span.start), end: d.span.end.saturating_sub(info.span.start) }, ..d
+            }).collect(),
+        }))
+    }
+
+    /// The error of a root, or a hint if it only follows from an earlier one.
+    fn explain(&self, info: &RootInfo, e: &heather_elab_v2_arena::Error) -> Diagnostic {
+        let span = if e.span.end == 0 { info.span } else { e.span };
+        let message = e.to_string();
+        match mentions_broken(self.text, &self.work, info.span, span, &message, &self.broken) {
+            Some(broken) => Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`") },
+            None => Diagnostic::error(span, message),
+        }
+    }
+}
+
+/// Leave out checkpoints where that costs the least time later.
+fn thin(checkpoints: &mut Vec<Arc<Checkpoint>>) {
+    while checkpoints.len() > MAX_CHECKPOINTS {
+        let gap = |i: usize| (checkpoints[i + 1].spent - checkpoints[i - 1].spent, checkpoints[i + 1].root - checkpoints[i - 1].root);
+        let least = (1..checkpoints.len() - 1).min_by_key(|&i| gap(i)).unwrap();
+        checkpoints.remove(least);
+    }
+}
+
+fn statement(m: &Module, batch: &[Checked]) -> (Option<(u16, Expr)>, Option<Hash>) {
+    let [Checked::Term(term)] = batch else { return (None, None) };
+    let Some(last) = m.len().checked_sub(1) else { return (None, None) };
+    let id = last as u32;
+    let Ok(ty) = m.arena().decl_type(id) else { return (None, None) };
+    let Ok(exported) = m.arena().export(ty) else { return (None, None) };
+    let hash = wire::encode(&[Decl::Axiom {
+        univ_params: term.univ_params,
+        ty: exported.clone(),
+    }])
+    .ok()
+    .map(|bytes| digest(&bytes));
+    (Some((term.univ_params, exported)), hash)
+}
+
+fn unchanged(old: &CachedRoot, new: &RootInfo) -> bool {
+    // An error can be at a place that depends on spaces.
+    old.token_hash == new.token_hash && (old.diagnostics.is_empty() || old.raw_hash == new.raw_hash)
+}
+
+fn first_change(old: &[CachedRoot], new: &[RootInfo]) -> usize { old.iter().zip(new).take_while(|(old, new)| unchanged(old, new)).count() }
+
+fn moved(diagnostics: &[Diagnostic], by: u32) -> impl Iterator<Item = Diagnostic> {
+    diagnostics.iter().map(move |d| Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() })
+}
+
+impl RootInfo {
+    fn of(text: &str, ast: &s::Ast<'_>, root: s::DeclId) -> Self {
+        let (scope, id) = leaf(ast, root);
+        let span = ast[root].span;
+        let token_hash = root_hash(text, ast, &scope, span);
+        let (is_theorem, sig_hash) = match &ast[id].kind.item {
+            Item::Theorem(_, ty, _) if !ast[id].kind.instance =>
+                (true, root_hash(text, ast, &scope, s::Span { start: span.start, end: ast[*ty].span.end.max(span.start) })),
+            _ => (false, token_hash),
+        };
+        let name = decl_display_name(ast, &scope, id);
+        Self { scope, name, span, token_hash, raw_hash: digest(text[span].as_bytes()), sig_hash, is_theorem }
+    }
+}
+
+fn fingerprint(files: &[files::Source]) -> Hash {
+    let mut bytes = Vec::new();
+    for file in files {
+        field(&mut bytes, file.name.as_bytes());
+        field(&mut bytes, file.text.as_bytes());
+    }
+    digest(&bytes)
+}
+
+fn mentions_broken<'a>(
+    source: &str,
+    ast: &s::Ast<'_>,
+    decl_span: s::Span,
+    err_span: s::Span,
+    err_msg: &str,
+    broken: &'a BTreeSet<String>,
+) -> Option<&'a str> {
+    if broken.is_empty() {
+        return None;
+    }
+    let err_start = ast.tokens.partition_point(|t| t.span.start < err_span.start);
+    let err_end = ast.tokens.partition_point(|t| t.span.start < err_span.end);
+    for t in &ast.tokens[err_start..err_end] {
+        let tok = &source[t.span];
+        if let Some(found) = broken.get(tok) {
+            return Some(found.as_str());
+        }
+    }
+    for name in broken {
+        if err_msg.contains(&format!("`{name}`")) {
+            return Some(name.as_str());
+        }
+    }
+    let start = ast.tokens.partition_point(|t| t.span.start < decl_span.start);
+    let end = ast.tokens.partition_point(|t| t.span.start < decl_span.end);
+    for t in &ast.tokens[start..end] {
+        let tok = &source[t.span];
+        if let Some(found) = broken.get(tok) {
+            return Some(found.as_str());
+        }
+    }
+    None
+}
+
+fn root_hash(source: &str, ast: &s::Ast<'_>, scope: &str, span: s::Span) -> Hash {
+    let start = ast.tokens.partition_point(|t| t.span.start < span.start);
+    let end = ast.tokens.partition_point(|t| t.span.start < span.end);
+    let mut bytes = Vec::new();
+    field(&mut bytes, scope.as_bytes());
+    bytes.extend(token_bytes(source, &ast.tokens[start..end]));
+    digest(&bytes)
+}
+
+fn decl_display_name(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> String {
+    match &ast[id].kind.item {
+        Item::Fn(h, ..)
+        | Item::Theorem(h, ..)
+        | Item::Axiom(h, ..)
+        | Item::Inductive(h, ..)
+        | Item::Struct(h, ..)
+        | Item::Coinductive(h, ..) => format!("{scope}{}", ast[h.name.kind]),
+        Item::Mutual(ids) => ids
+            .first()
+            .map(|&first| decl_display_name(ast, scope, first))
+            .unwrap_or_else(|| "mutual".into()),
+        Item::Register(table, _) => format!("register {}", ast[table.kind]),
+        Item::LinkedDesignation(op, _) => format!("designation {}", ast[op.kind]),
+        _ => "declaration".into(),
+    }
+}
+
+/// The names that a declaration adds. A [Unit] has the same ones as its rows,
+/// but only if the whole text is without errors.
+fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
+    let decl = &ast[id].kind;
+    let names = match &decl.item {
+        Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) => {
+            let name = ast[h.name.kind];
+            if decl.instance && name == "instance" { return vec![] }
+            let mut names = vec![name.to_owned()];
+            if let Item::Fn(_, _, body) = &decl.item && !decl.instance {
+                names.extend(Module::loop_names(ast, *body).into_iter().map(|inner| format!("{name}::{inner}")));
+            }
+            if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
+                names.extend(["#step", "#agrees", "_eq"].map(|end| format!("{name}{end}")));
+            }
+            names
+        }
+        Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) | Item::Mutual(_) => nominal::names(ast, id).map_or(vec![], |n| n.1),
+        _ => vec![],
+    };
+    names.into_iter().map(|name| format!("{scope}{name}")).collect()
+}
+
+/// Conservatively detect direct imports that contribute no referenced names,
+/// operators, instances, tactics, or exports to the current clean file.
+fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports: &[String], filters: &[Filter], spans: &[s::Span]) -> Vec<(String, s::Span)> {
+    let tokens: BTreeSet<&str> = ast.tokens.iter().map(|t| &source[t.span]).collect();
+    let syms: BTreeSet<&str> = ast.symbols.iter().copied().collect();
+    let uses_tactics = Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
+    let uses_loops_or_mut = ["while", "for", "decreases", "mut"].iter().any(|k| tokens.contains(k));
+    let uses_arith = ast.exprs.iter().any(|e| {
+        matches!(
+            e.kind,
+            s::Expr::Binary(
+                s::Binary::Add
+                    | s::Binary::Mul
+                    | s::Binary::Sub
+                    | s::Binary::Div
+                    | s::Binary::Rem
+                    | s::Binary::Lt
+                    | s::Binary::Le
+                    | s::Binary::Gt
+                    | s::Binary::Ge,
+                ..
+            )
+        )
+    });
+    let mut path_strings: BTreeSet<String> = BTreeSet::new();
+    for expr in &ast.exprs {
+        if let s::Expr::Path(parts) = &expr.kind && parts.len() > 1 {
+            path_strings.insert(parts.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
+        }
+    }
+
+    let mut unused = Vec::new();
+    for ((dep, filter), &span) in imports.iter().zip(filters).zip(spans) {
+        if filter.export {
+            continue;
+        }
+        let Some(seg) = build.modules.get(dep.as_str()) else { continue };
+        // Check if any public symbol exported by `dep` (or its transitive chain) is mentioned.
+        let mut used = false;
+        for sym in &seg.slots {
+            if seg.hidden.contains(sym) || sym.name.starts_with(['#', '$']) {
+                continue;
+            }
+            if let Some(sel) = &filter.selection && !sel.contains(&sym.name) {
+                continue;
+            }
+            let short = sym.name.rsplit("::").next().unwrap_or(&sym.name);
+            if syms.contains(short)
+                || syms.contains(sym.name.as_str())
+                || path_strings.contains(&sym.name)
+                || path_strings.contains(&format!("{}::{}", sym.module, sym.name))
+            {
+                used = true;
+                break;
+            }
+        }
+        if used {
+            continue;
+        }
+        // Check registries (operators, instances, tactics, omega/grind rules) in `dep` and its deps.
+        for mod_name in std::iter::once(dep).chain(seg.dependencies.iter()) {
+            let Some(mseg) = build.modules.get(mod_name.as_str()) else { continue };
+            let delta = &mseg.registry_delta;
+            if delta.designations.iter().any(|d| tokens.contains(d.op.as_str())) {
+                used = true;
+                break;
+            }
+            if !delta.instances.is_empty() && (uses_arith || uses_tactics || uses_loops_or_mut) {
+                used = true;
+                break;
+            }
+            if !delta.entries.is_empty() && uses_tactics {
+                used = true;
+                break;
+            }
+            if uses_loops_or_mut && (mod_name.ends_with("::loop") || mod_name.ends_with("::condition")) {
+                used = true;
+                break;
+            }
+        }
+        if !used {
+            unused.push((dep.clone(), span));
+        }
+    }
+    unused
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_declares_the_same_names_in_both_paths() {
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+        let mut folders: Vec<_> = ["std/core", "std/num", "std/data", "std/algebra", "native/machine"].iter().map(|f| lib.join(f)).collect();
+        let mut seen = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() { folders.push(path); continue }
+                if path.extension().is_none_or(|e| e != "hthr") { continue }
+                let source = fs::read_to_string(&path).unwrap();
+                let ast = scoped_ast(&source);
+                let own: BTreeSet<_> = ast.roots.iter().flat_map(|&root| { let (scope, id) = leaf(&ast, root); declared_names(&ast, &scope, id) }).collect();
+                let unit = Unit::parse(&source).unwrap();
+                let rows: BTreeSet<_> = unit.rows.iter().map(|row| row.0.clone()).filter(|name| !name.starts_with("$instance")).collect();
+                assert_eq!(own, rows, "{}", path.display());
+                seen += rows.len();
+            }
+        }
+        assert!(seen > 1000, "{seen}");
+    }
+}

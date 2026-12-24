@@ -1,11 +1,11 @@
 ---
 title: Wrapped intervals and known bits over words, proved sound once
-status: open
+status: closed
 labels: [bitvec,native,analysis]
 area: mathematics
 milestone: [hih-native-heather]
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-24
 ---
 
 The `fits` premises of no-overflow word lemmas and `InBounds` facts are
@@ -30,3 +30,7 @@ produced by the interval domain, and an alignment fact by known bits.
 
 - **[[machine-words-modular-ring]]** owns wrap-around arithmetic facts.
 - **[[dataflow-checked-fixpoints]]** owns the framework.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[dataflow-checked-fixpoints]]. Ranges and known bits are the first kinds of knowledge the target asks for

@@ -1,10 +1,10 @@
 ---
 title: What simp lacked on the native proof chains
-status: open
+status: closed
 labels: [tactics,simp,native]
 area: tactics
 created: 2026-11-12
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 The simp adoption round (2026-11-12, Minus chose it over more features)
@@ -202,3 +202,4 @@ A conditional law blocked at its first instance hides the rest
 (span read-over-write laws, 2026-11-16): [[simp-blocked-instance-hides-later-ones]].
 - 2026-11-17: The compile converses (section above): three converses of native_compile_correct.hthr are one simp_only each; items 17 to 20 keep ten more by hand.
 - 2026-11-17: Item 17 fixed (recursion_at_constructor takes an arm that is a match on a spelled scrutinee); seven more converses converted; 18 and 20 and live_head_plain remain.
+- 2026-12-24: Closed: merged into [[simp-tactic]]. Its open items are about the same tactic, and its proofs are gone; the lasting ones are kept.

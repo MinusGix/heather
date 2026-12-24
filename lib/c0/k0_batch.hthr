@@ -391,5 +391,3 @@ fn k0_ctx_lookup(ctx: List<K0Expr>, i: Nat) → Option<K0Expr> {
 }
 
 theorem k0_ctx_lookup_zero(ctx: K0Ctx, ty: K0Expr): k0_ctx_lookup(k0_ctx_push(ctx, ty), 0) == Some(k0_lift(ty, 1, 0)) { Refl() }
-
-register simp k0_ctx_lookup_zero;

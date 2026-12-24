@@ -2,8 +2,10 @@
 title: A function `Type::name` silently hides the constructor of the same name
 status: open
 labels: [elaborator,names]
+area: language
+milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 `Move::extend` can mean the constructor `extend` of `Move`, or a function `extend` in some
@@ -19,3 +21,7 @@ the wrong meaning gave a type mismatch. If the types agreed, nothing would be re
 
 The lookup is in `crates/elab-v2-arena/src/surface.rs`, where `owned_constructor` is only asked
 after `lookup` and `call_head` find nothing.
+
+## Log
+
+- 2026-12-24: An instance `Counting::judge` for a struct with a field `judge` is accepted too, and breaks the import: [[instance-named-as-a-field]].

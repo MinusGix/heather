@@ -22,6 +22,8 @@ pub use defaults::default_tactic;
 mod omega;
 mod defaults;
 mod bounds;
+mod methods;
+mod pointwise;
 mod surface;
 mod text;
 mod primitive;
@@ -38,7 +40,11 @@ mod operators;
 mod notation;
 mod registrations;
 mod hydration;
+mod info;
+mod stop;
+pub use stop::Stop;
 pub use hydration::{BlockForm, Form, Imports};
+pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
@@ -309,6 +315,12 @@ pub struct Module {
     hidden_classes: Vec<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
+    // Format type mismatches and kernel rejections even with imports on demand.
+    format_on_demand: bool,
+    // Record on-demand editor info (goals, types, block scopes). Off by default.
+    record_info: bool,
+    info: std::cell::RefCell<Vec<InfoItem>>,
+    stop: Option<Stop>,
     steps: u64,
     /// Whether the type expected of a call fills holes before its arguments
     /// are checked. See [Self::retry_forward].
@@ -375,6 +387,10 @@ impl Module {
             notations: vec![],
             hidden_classes: vec![],
             explaining: false,
+            format_on_demand: false,
+            record_info: false,
+            info: Default::default(),
+            stop: None,
             steps: 0,
             forward: false,
             presumed: std::cell::Cell::new(false),
@@ -389,20 +405,6 @@ impl Module {
             s::Surface::Modifier(root, name) if *root == id => Some(ast[name.kind]),
             _ => None,
         })
-    }
-
-    /// These words promise a check of ownership, and there is none yet.
-    fn refuse_ownership(ast: &s::Ast<'_>, id: s::DeclId) -> Result<()> {
-        let Some(word) = ast.syntax.iter().find_map(|item| match item {
-            s::Surface::Modifier(root, name) if *root == id => Some(name),
-            _ => None,
-        }) else { return Ok(()) };
-        let message = match ast[word.kind] {
-            "owned" => "`owned fn` is not supported: ownership is not checked yet. Write `fn`, which can use a value more than once",
-            "runtime" => "`runtime fn` is not supported: ownership is not checked yet. Write `fn`, which `heather build` can compile",
-            _ => return Ok(()),
-        };
-        Err(tactics::err(message).at(word.span))
     }
 
     /// Replay checked dependencies with module-local unfoldings sealed.
@@ -428,6 +430,28 @@ impl Module {
         self.importing = false;
         *ast = tree.into_owned();
         result
+    }
+
+    /// Make what comes next run out of steps as soon as this asks for it.
+    pub fn stop_when(&mut self, stop: Option<Stop>) { self.stop = stop; }
+
+    pub fn set_format_on_demand(&mut self, on: bool) { self.format_on_demand = on; }
+
+    pub fn set_recording_info(&mut self, on: bool) {
+        self.record_info = on;
+        self.info.get_mut().clear();
+    }
+
+    pub fn take_info(&mut self) -> Vec<InfoItem> {
+        std::mem::take(self.info.get_mut())
+    }
+
+    fn push_info_item(&self, item: InfoItem) {
+        self.info.borrow_mut().push(item);
+    }
+
+    fn extend_info(&self, items: Vec<InfoItem>) {
+        self.info.borrow_mut().extend(items);
     }
 
     pub fn arena(&self) -> std::cell::Ref<'_, k1_arena::Arena> {
@@ -467,7 +491,10 @@ impl Module {
         self.extend_with(ast, drop)
     }
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
-        self.extend_tree(&mut Cow::Borrowed(ast), accept)
+        let mut ast = Cow::Borrowed(ast);
+        if ast.has_sections() { ast.to_mut().splice_sections(); }
+        if let Some((span, message)) = ast.unread() { return Err(Error { span, message: message.into(), .."unread form".into() }) }
+        self.extend_tree(&mut ast, accept)
     }
 
     fn extend_tree(&mut self, ast: &mut Cow<'_, s::Ast<'_>>, mut accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
@@ -480,6 +507,7 @@ impl Module {
         self.grind.begin(ast, self.count);
         let roots = ast.roots.clone();
         let mut scratch = self.scratch.take().unwrap_or_default();
+        scratch.arena.levels.stop = self.stop.clone().filter(|_| !self.importing);
         // A file can introduce prerequisites before its first omega proof.
         // Stage their IDs too: switching arenas after publication is unsafe.
         if self.auto_intern && self.is_empty()
@@ -648,7 +676,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
     ) -> Result<()> {
-        if rejected.message != "K1 rejected declaration" || rejected.resource || self.on_demand() {
+        if rejected.message != "K1 rejected declaration" || rejected.resource || (self.on_demand() && !self.format_on_demand) {
             return Err(rejected);
         }
         self.explaining = true;
@@ -684,8 +712,6 @@ impl Module {
             Item::LinkedDesignation(op, path) => return self.link(ast, *op, path),
             _ => {}
         }
-        let members = if let Item::Mutual(ids) = item { ids } else { std::slice::from_ref(&root) };
-        for &id in members { Self::refuse_ownership(ast, id)?; }
         let Scratch { arena, ctx, memo, children } = scratch;
         arena.reset();
         ctx.clear();
@@ -741,62 +767,71 @@ impl Module {
         arena.levels.bind(ast, h)?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
         let instance = ast[root].kind.instance;
-        let defaults = el.header(h, matches!(item, Item::Fn(..)) && !instance)?;
         let function = matches!(item, Item::Fn(..));
-        let mut ty = if function { el.ty(t, 0)?.0 } else { el.claimed(t, &h.params)? };
-        let lends = if function { Lends::of(ast, &h.params, t) } else { None };
-        if let Some(lends) = &lends {
-            ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
-            el.own = Some((h.name.kind, lends.clone()));
-        }
-        el.a.finish_statement(el.module)?;
-        el.proving = matches!(item, Item::Theorem(..));
-        // Only a direct match body can use its minors as the
-        // function's recursive results. Nested computations cannot.
-        if let Some(body) = b {
-            let tail = strip_wrappers(ast, body);
-            if let X::Match(scrutinee, ..) = ast[tail].kind {
-                el.function = Some((h, scrutinee));
-                el.recursive_defaults = &defaults;
+        let defaults = el.header(h, function && !instance)?;
+        let (ty, body, lends, key, mut found) = el.run_and_harvest(|el| {
+            let mut ty = if function { el.ty(t, 0)?.0 } else { el.claimed(t, &h.params)? };
+            let lends = if function { Lends::of(ast, &h.params, t) } else { None };
+            if let Some(lends) = &lends {
+                ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
+                el.own = Some((h.name.kind, lends.clone()));
             }
-        }
-        let mut body = if anonymous {
-            let Some(X::Call(_, fields)) = b.map(|i| &ast[i].kind) else { return Err("instance fields".into()) };
-            Some(el.dictionary(ty, fields)?)
-        } else if let Some(i) = b && !function && let X::Block(ss, tail) = &ast[i].kind
-            && let own = el.changed_params(i, &h.params)? && !own.is_empty()
-        {
-            Some(el.local_block(ss, *tail, Some(ty), &own, 1)?.0)
-        } else if let Some(i) = b {
-            Some(match el.tried(|el| el.check_body(i, ty, &h.params, lends.as_ref()))? {
-                Ok(x) => x,
-                Err(e) if e.message == NOT_A_PART => {
-                    el.deep = true;
-                    el.recursive_parent = None;
-                    el.check_body(i, ty, &h.params, lends.as_ref())?
+            el.a.finish_statement(el.module)?;
+            if el.module.record_info { el.note_header(h, ty); }
+            el.proving = matches!(item, Item::Theorem(..));
+            // Only a direct match body can use its minors as the
+            // function's recursive results. Nested computations cannot.
+            if let Some(body) = b {
+                let tail = strip_wrappers(ast, body);
+                if let X::Match(scrutinee, ..) = ast[tail].kind {
+                    el.function = Some((h, scrutinee));
+                    el.recursive_defaults = &defaults;
                 }
-                Err(e) => return Err(e),
-            })
-        } else { None };
-        el.resolve()?;
-        el.all_filled()?;
-        el.link_universes()?;
-        if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
-            let term = el.a.zonk(term)?;
-            body = Some(el.a.close_recursive_fold(el.module, term, parent)?);
-        }
-        let key = if instance {
-            ensure(
-                h.params.iter().all(|p| p.kind.mode != Mode::Explicit),
-                "explicit instance argument",
-            )?;
-            let t = el.a.zonk(ty)?;
-            Some(el.a.key(self, t)?)
-        } else {
-            None
-        };
-        el.a.settle_links(el.module)?;
-        let mut found = std::mem::take(&mut el.loops);
+            }
+            let mut body = if anonymous {
+                let Some(X::Call(_, fields)) = b.map(|i| &ast[i].kind) else { return Err("instance fields".into()) };
+                Some(el.dictionary(ty, fields)?)
+            } else if let Some(i) = b && !function && let X::Block(ss, tail) = &ast[i].kind
+                && let own = el.changed_params(i, &h.params)? && !own.is_empty()
+            {
+                let span = ast[i].span;
+                let prev_end = std::mem::replace(&mut el.block_end, span.end);
+                if el.module.record_info { el.note_expected(span, ty); }
+                let out = el.local_block(ss, *tail, Some(ty), &own, 1);
+                el.block_end = prev_end;
+                Some(out?.0)
+            } else if let Some(i) = b {
+                Some(match el.undoing(|r| r.as_ref().is_err_and(|e| e.message == NOT_A_PART), |el| el.check_body(i, ty, &h.params, lends.as_ref()))? {
+                    Ok(x) => x,
+                    Err(e) if e.message == NOT_A_PART => {
+                        el.deep = true;
+                        el.recursive_parent = None;
+                        el.check_body(i, ty, &h.params, lends.as_ref())?
+                    }
+                    Err(e) => return Err(e),
+                })
+            } else { None };
+            el.resolve()?;
+            el.all_filled()?;
+            el.link_universes()?;
+            if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
+                let term = el.a.zonk(term)?;
+                body = Some(el.a.close_recursive_fold(el.module, term, parent)?);
+            }
+            let key = if instance {
+                ensure(
+                    h.params.iter().all(|p| p.kind.mode != Mode::Explicit),
+                    "explicit instance argument",
+                )?;
+                let t = el.a.zonk(ty)?;
+                Some(el.a.key(el.module, t)?)
+            } else {
+                None
+            };
+            el.a.settle_links(el.module)?;
+            let found = std::mem::take(&mut el.loops);
+            Ok((ty, body, lends, key, found))
+        })?;
         let univ_params = arena.levels.generalize()?;
         if matches!(item, Item::Theorem(..)) { arena.settle_proof(ty)?; }
         arena.finish()?;
@@ -1001,8 +1036,14 @@ struct Elab<'a, 'b> {
     /// The next term to check is an argument, and what it leaves open can wait
     /// for the arguments after it.
     leaves: bool,
+    /// Where the context has the argument of an operator on functions.
+    points: Vec<usize>,
+    /// Operands that are no functions, found out for the operator around them.
+    values: heather_k1::hash::HashSet<Index>,
     /// Where the context has the variables of a loop as a round starts.
     starts: Vec<(usize, SymId)>,
+    notes: Vec<info::RawNote>,
+    block_end: u32,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a, 'b> Elab<'a, 'b> {
@@ -1012,6 +1053,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             ast, module, a, ctx, children,
             splits: vec![],
             symbols: vec![],
+            notes: vec![],
+            block_end: 0,
             function: None,
             deep: false,
             recursive_defaults: &[],
@@ -1042,6 +1085,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             guessed: vec![],
             leaves: false,
             starts: vec![],
+            points: vec![],
+            values: heather_k1::hash::HashSet::default(),
         }
     }
 }
@@ -1105,6 +1150,7 @@ impl<'a> Elab<'a, '_> {
         self.check_at(i, t, d, false)
     }
     fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
+        if self.module.record_info { self.note_expected(self.ast[i].span, t); }
         if trace::watched() { return self.traced("check", Some(i), String::new(), |el| el.check_now(i, t, d, body)) }
         self.check_now(i, t, d, body)
     }
@@ -1301,7 +1347,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len()];
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
         let undone = undo(&result);
@@ -1326,6 +1372,7 @@ impl<'a> Elab<'a, '_> {
             self.guessed.truncate(sizes[11]);
             self.starts.truncate(sizes[12]);
             self.splits.truncate(sizes[13]);
+            self.notes.truncate(sizes[14]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1447,6 +1494,16 @@ impl<'a> Elab<'a, '_> {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
+            &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
+                let x = self.check(a, t, d + 1)?;
+                return Ok(self.negation(x, t, d)?.0)
+            }
+            // The goal can say what a lambda beside an operator takes.
+            &X::Binary(op, a, b) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.module.designated(&op).is_none()
+                && let Some((x, u)) = self.expected_pointwise(op, a, b, t, d)? => {
+                self.equate(u, t).map_err(|e| self.mismatch(e, t, u))?;
+                return Ok(x)
+            }
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
@@ -1459,7 +1516,12 @@ impl<'a> Elab<'a, '_> {
                 return self.check_at(x, t, d + 1, body)
             }
             X::Block(ss, Some(x)) if ss.is_empty() => return self.check_at(*x, t, d + 1, body),
-            X::Block(ss, tail) => return Ok(self.local_block(ss, *tail, Some(t), &[], d + 1)?.0),
+            X::Block(ss, tail) => {
+                let prev = std::mem::replace(&mut self.block_end, self.ast[i].span.end);
+                let out = self.local_block(ss, *tail, Some(t), &[], d + 1);
+                self.block_end = prev;
+                return Ok(out?.0);
+            }
             X::Tuple(xs) if xs.is_empty() => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
@@ -1544,7 +1606,9 @@ impl<'a> Elab<'a, '_> {
                 || matches!(self.ast[*body].kind, X::By(_))
                 || matches!(&self.ast[*body].kind, X::Call(h, args) if args.is_empty()
                     && (self.unbound(*h, "Refl") || self.unbound(*h, "SRefl")))
-                || ps.iter().any(|p| matches!(self.ast[p.kind.ty].kind, X::Hole(None))) => {
+                || ps.iter().any(|p| matches!(self.ast[p.kind.ty].kind, X::Hole(None)))
+                // A name for a function type, as `Deriv(d, f, p)`.
+                || self.a.whnf(self.module, t, d).is_ok_and(|t| matches!(self.a.get(t), Pi(..))) => {
                 let start = self.ctx.len();
                 let mut goal = t;
                 for p in ps {
@@ -1847,8 +1911,15 @@ impl<'a> Elab<'a, '_> {
 
     // Infer, leaving open arguments to a caller that knows the expected type.
     fn infer_open(&mut self, i: Index, d: usize) -> Result<(E, E)> {
-        if trace::watched() { return self.traced("infer", Some(i), String::new(), |el| el.infer_inner(i, d).map_err(|e| e.at(el.ast[i].span))) }
-        self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
+        let res = if trace::watched() {
+            self.traced("infer", Some(i), String::new(), |el| el.infer_inner(i, d).map_err(|e| e.at(el.ast[i].span)))
+        } else {
+            self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
+        };
+        if self.module.record_info && let Ok((_, ty)) = &res {
+            self.note_inferred(self.ast[i].span, *ty);
+        }
+        res
     }
     fn infer_inner(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         self.a.tick(d)?;
@@ -1865,7 +1936,12 @@ impl<'a> Elab<'a, '_> {
                 if self.is_named_goal(i, x) { self.only_a_proof(i, found.1)?; }
                 return Ok(found)
             }
-            X::Block(ss, tail) => return self.local_block(ss, *tail, None, &[], d),
+            X::Block(ss, tail) => {
+                let prev = std::mem::replace(&mut self.block_end, self.ast[i].span.end);
+                let out = self.local_block(ss, *tail, None, &[], d);
+                self.block_end = prev;
+                return out;
+            }
             X::Match(x, n, motive, arms) if n.is_empty() => {
                 return self.cases((*x, n), arms, *motive, None, d);
             }
@@ -1897,6 +1973,7 @@ impl<'a> Elab<'a, '_> {
             X::Unary(s::Unary::Neg, a) => return self.negated(*a, None, d),
             &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
                 | Binary::Gt | Binary::Ge), a, b) => return self.arithmetic(op, a, b, None, d),
+            &X::Binary(Binary::Compose, g, f) => return self.composed(g, f, d),
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;
                 let empty = self.a.put(Empty(0))?;
@@ -1951,6 +2028,13 @@ impl<'a> Elab<'a, '_> {
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
             X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
+            X::Call(h, args) if let [a] = args.as_slice() && self.unbound(*h, declared::INVERSE) => {
+                let x = self.infer(a.kind.value, d)?;
+                return match self.inverse(x, a.kind.value, d)? {
+                    Some(found) => Ok(found),
+                    None => Err(self.meaningless(declared::INVERSE, x.1)),
+                }
+            }
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),
         };

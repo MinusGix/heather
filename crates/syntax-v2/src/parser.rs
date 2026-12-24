@@ -1009,6 +1009,20 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 let op = if self.kind() == Nat { self.symbol() } else { self.operator_name()? };
                 self.ast.syntax.push(Surface::Alias(name, op));
             }
+            // `inv as ⁻¹(x: A, h: x < 0 ∨ 0 < x := by positivity): A`
+            if sep == Colon && self.kind() == LParen {
+                let at = self.start();
+                let params = self.params(true)?;
+                self.need(Colon, ": and the type that this gives")?;
+                let ty = self.type_expr()?;
+                let body = self.push(at, Expr::Lambda(params, ty));
+                let head = self.head(name.span, "Pi");
+                let value = self.call(at, head, &[body]);
+                self.ast.syntax.push(Surface::Signature(name));
+                fields.push(self.node(start, Field { name, value }));
+                self.separator();
+                continue
+            }
             self.need(sep, match sep { Colon => ":", Define => ":=", _ => "=>" })?;
             if sep == Colon { self.leading = Some(self.pos); }
             let value = if sep == Colon { self.type_expr()? } else { self.expr()? };
@@ -2347,16 +2361,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             let name = self.symbol();
             self.bump();
             let pat = self.pattern()?;
-            self.ast.syntax.push(Surface::NamedPattern(pat, name));
-            Ok(pat)
+            self.ast.patterns.push(self.node(name.span.start, Pattern::Field(name, pat)));
         } else if self.kind() == Dot {
             let at = self.bump().span.start;
             self.need(Dot, "..")?;
-            let id = PatId(self.ast.patterns.len() as u32);
-            self.ast.patterns.push(self.node(at, Pattern::Wild));
-            self.ast.syntax.push(Surface::RestPattern(id));
-            Ok(id)
-        } else { self.pattern() }
+            self.ast.patterns.push(self.node(at, Pattern::Rest));
+        } else { return self.pattern() }
+        Ok(PatId(self.ast.patterns.len() as u32 - 1))
     }
 
     fn pattern(&mut self) -> Parsed<PatId> {
@@ -2407,7 +2418,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if !named || p.ast[TokId(p.pos.0+1)].kind != Nat { return p.error("=>, or a name before `+` and a number after it, as in `m + 1`") }
                 let plus = p.bump().span;
                 let n = p.symbol();
-                let count: u32 = p.ast[n.kind].parse().ok().filter(|n| (1..=64).contains(n)).ok_or_else(|| Error { span: n.span, expected: "a number from 1 to 64", found: Nat })?;
+                let count: u32 = p.ast[n.kind].parse().ok().filter(|n| (1..=64).contains(n)).ok_or(Error { span: n.span, expected: "a number from 1 to 64", found: Nat })?;
                 for _ in 0..count {
                     let next = p.intern_name(plus, "Succ");
                     p.ast.patterns.push(p.node(start, Pattern::Path(vec![next], Some(vec![id]))));

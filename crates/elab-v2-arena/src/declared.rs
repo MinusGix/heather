@@ -16,6 +16,10 @@ pub(super) const DECLARED: &str = "as ";
 pub(super) const NEGATE: &str = "unary -";
 /// `of_nat as 2: Nat → A` gives every numeral from 2 up its meaning.
 pub(super) const NUMERAL: &str = "2";
+pub(super) const INVERSE: &str = "⁻¹";
+
+/// An operation with its type, and the class and field that it comes from.
+type Declared = Option<((E, E), Option<(u32, usize)>)>;
 
 impl Module {
     /// The operator that a field written `as op` has, and how many values it takes.
@@ -69,7 +73,7 @@ impl Module {
     /// The rows of the classes that the operators in a source can mean.
     pub fn declared_rows<'a>(token: &str) -> impl Iterator<Item = &'a str> {
         let rows: &[&str] = match token {
-            "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /"], "%" => &["as %"],
+            "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /", "as ⁻¹", "as *"], "⁻" => &["as ⁻¹"], "%" => &["as %"],
             "<" | ">" => &["as <"], "<=" | ">=" | "≤" | "≥" => &["as <="], "≈" => &["as ≈"], "0" => &["as 0"], "1" => &["as 1"],
             "^" => &["as ^"], "∑" => &["as ∑"], "∏" => &["as ∏"], "|" => &["as |_| <="],
             _ if token.starts_with(|c: char| c.is_ascii_digit()) => &["as 2"],
@@ -112,7 +116,10 @@ impl Elab<'_, '_> {
     }
 
     /// The operation that an operator names at a type, with its type.
-    pub(super) fn declared(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {
+    pub(super) fn declared(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> { Ok(self.declared_by(op, carrier)?.map(|found| found.0)) }
+
+    /// The same, with the class that says so and its field, except in that class.
+    fn declared_by(&mut self, op: &str, carrier: E) -> Result<Declared> {
         if !self.has_declared() { return Ok(None) }
         let carrier = self.a.zonk(carrier)?;
         if !self.a.is_ground(carrier) { return Ok(None) }
@@ -121,15 +128,15 @@ impl Elab<'_, '_> {
             && self.a.get(carrier) == Var(self.ctx.len() as u32 - 1)
         {
             let i = (self.ctx.len() - 1 - at) as u32;
-            return Ok(Some((self.a.put(Var(i))?, self.a.shift(self.ctx[at].1, i + 1)?)))
+            return Ok(Some(((self.a.put(Var(i))?, self.a.shift(self.ctx[at].1, i + 1)?), None)))
         }
         if let Some(found) = self.declared_here(op, carrier)? { return Ok(Some(found)) }
         self.declared_instance(op, carrier)
     }
 
     // From a class in the context, or one that it extends.
-    fn declared_here(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {
-        let method = |f: &nominal::Family| f.operators.iter().find(|o| o.0 == op).map(|o| f.projections[o.1].clone());
+    fn declared_here(&mut self, op: &str, carrier: E) -> Result<Declared> {
+        let method = |f: &nominal::Family| f.operators.iter().find(|o| o.0 == op).map(|o| (f.projections[o.1].clone(), o.1));
         for i in 0..self.ctx.len() as u32 {
             let ty = self.ctx[self.ctx.len() - 1 - i as usize].1;
             let (Global(id, _), args) = self.a.head_args(ty) else { continue };
@@ -142,11 +149,11 @@ impl Elab<'_, '_> {
                 Err(_) => continue,
             }
             let (value, ty) = (self.a.put(Var(i))?, self.a.shift(ty, i + 1)?);
-            if let Some(field) = method(&self.module.families[&id]) { return self.project(value, ty, &field).map(Some) }
+            if let Some((name, field)) = method(&self.module.families[&id]) { return Ok(Some((self.project(value, ty, &name)?, Some((id, field))))) }
             let Some((value, ty)) = self.a.inherited(self.module, value, ty, |_, f| method(f).is_some())? else { continue };
             let Global(id, _) = self.a.head_of(ty) else { continue };
-            let field = method(&self.module.families[&id]).unwrap();
-            return self.project(value, ty, &field).map(Some)
+            let (name, field) = method(&self.module.families[&id]).unwrap();
+            return Ok(Some((self.project(value, ty, &name)?, Some((id, field)))))
         }
         Ok(None)
     }
@@ -167,7 +174,7 @@ impl Elab<'_, '_> {
 
     // From an instance. The result is the function that the instance names, so
     // `x + y` on `Rat` is `radd(x, y)`, as if it had been written that way.
-    fn declared_instance(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {
+    fn declared_instance(&mut self, op: &str, carrier: E) -> Result<Declared> {
         let mut classes: Vec<_> = self.module.operator_classes.iter()
             .filter(|id| !self.module.hidden_classes.contains(id))
             .filter_map(|id| {
@@ -176,7 +183,8 @@ impl Elab<'_, '_> {
                 Some((f.owner.clone(), *id, *field))
             }).collect();
         classes.sort();
-        let mut found: Option<(String, (E, E))> = None;
+        #[allow(clippy::type_complexity)]
+        let mut found: Option<(String, (E, E), (u32, usize))> = None;
         for (owner, id, field) in classes {
             let mark = self.a.mark();
             let levels = match self.module.arity(id) {
@@ -198,15 +206,15 @@ impl Elab<'_, '_> {
                 && let Some(&given) = args.get(self.module.families[&id].params.len() + field)
                 && matches!(self.a.head_of(given), Global(..)) { method = given; }
             match &found {
-                None => found = Some((owner, (method, ty))),
-                Some((other, (first, _))) => match self.a.attempt(self.module, *first, method, false) {
+                None => found = Some((owner, (method, ty), (id, field))),
+                Some((other, (first, _), _)) => match self.a.attempt(self.module, *first, method, false) {
                     Ok(()) => {}
                     Err(e) if e.is_resource_error() => return Err(e),
                     Err(_) => return Err(tactics::err(format!("`{}` has two meanings here, from `{other}` and `{owner}`", spelled(op)))),
                 }
             }
         }
-        Ok(found.map(|f| f.1))
+        Ok(found.map(|f| (f.1, Some(f.2))))
     }
 
     // An instance of a class for a type, once what the class needs is found.
@@ -235,6 +243,40 @@ impl Elab<'_, '_> {
             return self.apply_declared(add, t, &[given[0], y]).map(Some)
         }
         Ok(None)
+    }
+
+    /// `x⁻¹`. The class says what has to be known about `x`, and which tactic
+    /// finds it: `inv as ⁻¹(x: A, h: x < 0 ∨ 0 < x := by positivity): A`.
+    pub(super) fn inverse(&mut self, (x, carrier): (E, E), at: Index, d: usize) -> Result<Option<(E, E)>> {
+        let Some(((mut f, mut t), of)) = self.declared_by(INVERSE, carrier)? else { return Ok(None) };
+        let Some((class, field)) = of else {
+            return Err(tactics::err("`⁻¹` can't be used in the class that declares it. Write the field and its proof").at(self.ast[at].span))
+        };
+        (f, t) = self.apply_declared(f, t, &[x])?;
+        let family = &self.module.families[&class];
+        for arg in family.called.iter().find(|c| c.0 == field).map_or(&[][..], |c| &c.1).iter().skip(1) {
+            t = self.a.whnf(self.module, t, 0)?;
+            let Pi(claim, rest) = self.a.get(t) else { break };
+            if !self.pending.is_empty() { self.resolve_known()?; }
+            let claim = self.a.zonk(claim)?;
+            let proof = match arg.tactic.as_deref() {
+                None => self.proof_from_scope(at, (claim, rest.into()), Some(&arg.name))?,
+                Some(tactic) if self.a.unsolved(claim)? > 0 => self.proved_later(at, (claim, rest.into()), tactic.into())?,
+                Some(tactic) => {
+                    self.module.asked.set(true);
+                    self.by_call(tactic, &[], claim, d).map_err(|e| if e.is_resource_error() { e } else { e.at(self.ast[at].span) })?
+                }
+            };
+            (f, t) = self.apply_declared(f, t, &[proof])?;
+        }
+        Ok(Some((f, t)))
+    }
+
+    /// `x / y` is `x * y⁻¹`, as `x - y` is `x + -y`.
+    pub(super) fn quotient(&mut self, [x, y]: [E; 2], carrier: E, at: Index, d: usize) -> Result<Option<(E, E)>> {
+        let Some((mul, t)) = self.declared("*", carrier)? else { return Ok(None) };
+        let Some((y, _)) = self.inverse((y, carrier), at, d)? else { return Ok(None) };
+        self.apply_declared(mul, t, &[x, y]).map(Some)
     }
 
     pub(super) fn apply_declared(&mut self, f: E, mut t: E, given: &[E]) -> Result<(E, E)> {
@@ -310,6 +352,8 @@ pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
         NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0), NUMERAL => (NUMERAL, 1),
         "+" => ("+", 2), "-" => ("-", 2), "*" => ("*", 2), "/" => ("/", 2), "%" => ("%", 2),
         "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2),
+        // The number, and the proof that it has an inverse.
+        INVERSE => (INVERSE, 2),
         _ => return None,
     })
 }

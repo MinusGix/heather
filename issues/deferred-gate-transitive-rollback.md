@@ -1,10 +1,10 @@
 ---
 title: Deferred gate failure path: transitive rollback and cone-vouching instead of a serial replay
-status: open
+status: closed
 labels: [elaboration,kernel,parallelism,caching,design,diagnostics]
 area: infrastructure
 created: 2026-09-11
-updated: 2026-09-11
+updated: 2026-12-24
 ---
 
 Make the deferred kernel gate's failure path canonical instead of replaying the module serially: on a rejected proof, roll back the failed declaration and its transitive dependents, and have the cache vouch only for declarations whose whole dependency cone passed.
@@ -38,3 +38,4 @@ Only if failing-module latency in the dev loop matters: today's failure cost is 
 ## Log
 
 - 2026-09-11: 2026-09-11: since §5.2 verdict reuse landed, a failing module's remaining duplicated cost is the frontend replay itself (elaboration of every declaration up to the failure, plus check_type at every gate site) — the kernel is asked once per obligation at any width. That duplicated elaboration is the datum this issue's trigger should watch: heather-cli certificate unit tests, W=8 warm, 139 s CPU against a 146 s serial gate, so today the replay is already net cheaper than serial and the trigger is not near.
+- 2026-12-24: Closed: this can't come up any more. No declaration is committed before its proof's verdict and then taken back. crates/k1-modules/README.md, Several threads on one module: threads agree at the end, or one thread checks the module again. Nothing is published before that

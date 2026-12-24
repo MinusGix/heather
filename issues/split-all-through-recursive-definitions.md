@@ -1,10 +1,10 @@
 ---
 title: split_all: unfold a recursive definition with its recursive calls respelled
-status: open
+status: closed
 labels: [tactics,elaboration,proofs]
 area: tactics
 created: 2026-10-01
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 `split_all` finds the matches blocking a goal by unfolding transparent
@@ -35,3 +35,4 @@ Acceptance: `count_lines_fold`'s Cons case is
 - 2026-11-11: The equation-style unfolding exists for `simp_only`: `goal_combinators::recursion_at_constructor` takes the reduct walk's refolded firing (`refold.rs`) to the selected arm, contracts the hypothesis's β-redexes and child reads, and replaces each child by the pattern variable that converts with it, so `simp(Seq(a, b))` reads `seq(simp(a), simp(b))`. `simplify_goal_with(…, recursive: true)` turns it on; `split_all` still calls `simplify_goal` without it, since turning it on there changes the goals library proofs were written against (whole-library re-elaboration). That switch is what is left of this issue.
 - 2026-12-04: `induct_grind` hits the same refolding gap when a step's goal nests
   two recursive calls; tracked in [[induct-nested-recursive-calls]].
+- 2026-12-24: Closed: done. split_all doesn't come back; ground keeps recursive calls as calls after one step. docs/language/working-on-goals-design.md, Decided; I ran a line counter's step, wcl(Cons(b, r)) <= wcl(r) + 1, with by ground(wcl) and it checks

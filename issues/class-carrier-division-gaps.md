@@ -1,11 +1,11 @@
 ---
 title: Close the class-carrier division gaps: written sign goals, numerals, trace spelling
-status: open
+status: closed
 labels: [mathematics,tactics,diagnostics]
 area: mathematics
 milestone: [math-classes]
 created: 2026-11-06
-updated: 2026-11-08
+updated: 2026-12-23
 ---
 
 Inside `section<K: OrderedField(≈, <, <=, +, *)>` a divisor's apartness is
@@ -29,3 +29,4 @@ searched through the sign predicates `PositiveBy`, `NegativeBy`, `NonNegBy`
 - 2026-11-08: The numerals bullet is done ([[class-carrier-arithmetic-surface]]):
   `a / 2` at `K` is `Ring::nat_cast<K>(2)`, signed by
   `OrderedRing::positive_nat_cast`. Removed from the list above.
+- 2026-12-23: Closed: merged into [[positivity-evidence]]. Division for classes is k1-math-notation; finding the sign of a divisor is part of the target

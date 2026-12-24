@@ -1,10 +1,10 @@
 ---
 title: Make a red sentinel say whether the PR lane's selection would have run the failure
-status: open
+status: closed
 labels: [testing]
 area: infrastructure
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-24
 ---
 
 `scripts/test --pr` now runs only the test files a diff can affect
@@ -19,3 +19,4 @@ docs/infrastructure/testing-architecture-design.md asked for before trusting the
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[pr-affected-runtime-readers]] (`scripts/affected-targets.mjs`).
+- 2026-12-24: Closed: merged into [[testing-architecture]]. Same need: check the choice of tests against the nightly run

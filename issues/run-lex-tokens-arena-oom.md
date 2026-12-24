@@ -1,9 +1,9 @@
 ---
 title: native_owned: lex_tokens run OOMs in heather_run's thunk arena (1.5 GiB Vec growth)
-status: open
+status: closed
 labels: [run,perf,tests]
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-24
 ---
 
 Seen 2026-12-06 on a branch over `origin/master` at 0b2260c whose diff is
@@ -26,3 +26,7 @@ optimizer round 2 merge): `native_dropin`'s
 (`compile-owned examples/owned-native/crc.hthr crc32 --asm …`,
 `memory allocation of 1073741824 bytes failed` under `--limits dev`), so
 the arena growth is not specific to `lex_tokens`.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. It was a bug in the arena of the deleted interpreter crates/run. docs/native/compiler-design.md §2: owned programs run as compiled bytes. An evaluator for values is asked for again in issues/heather-eval.md

@@ -1,11 +1,11 @@
 ---
 title: K0.5: tie the emitted ELF to the proved program, retire the legacy binary modes, check the level bound
-status: open
+status: closed
 labels: [kernel,native,trust]
 area: kernel
 milestone: [none]
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 `k0_5_start_strict_sound` (`lib/c0/k0_5_start_sound.hthr`) is a theorem about
@@ -67,3 +67,7 @@ No `lean-toolchain` file is checked in under `crates/core-kernel/lean`
 (`lake-manifest.json` is ignored), so the replay scripts build `k0_lean` with
 whatever Lean is installed. Pinning one makes the recorded replays
 reproducible.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[core-kernel-bootstrap]]. Its three gaps are listed there, so that a new version closes them

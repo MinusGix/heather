@@ -1,54 +1,78 @@
 ---
-title: Expose a scoped host elaboration interface usable from Heather
+title: Write tactics in Heather
 status: open
-labels: [metaprogramming,elaboration,design]
+labels: [metaprogramming, elaboration, design, lost-in-cutover]
 area: tactics
-milestone: [hih-passes]
+milestone: [tac-host-interface]
 created: 2026-09-07
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
-Own the public interface between user metafunctions and the active compiler:
-scoped name resolution, checking syntax against expected types, diagnostics,
-instance lookup, and checked declaration publication. Initially implemented by
-Rust, the interface must admit an ordinary Heather implementation later.
+A tactic can be an ordinary function in Heather. The kernel checks the proof that it returns, so nobody has to trust it. A little of
+this works today. This file checks, and `m` picks the argument that fits the goal, in either order:
 
-An import of elaborator definitions names a module implementation; it does not
-implicitly replace the elaborator currently executing the build. Access to the
-current environment is an explicit host context/capability. Pin the active
-implementation for a build. Future self-hosting may build a selected toolchain
-and hand off at a stage boundary; mid-module self-replacement is not required.
-Artifact identity must account for dependencies/configuration, not just a version
-string. Identity and correctness are separate claims.
+```heather
+import std::core; import std::num; import std::data;
+import std::tactic::core::reflect_kit; import std::tactic::core::requests;
 
-## Acceptance
+fn m → Tac<Expr> {
+    Ask<Expr>(Infer(Hd(1)), λ (o: Option<Nat>) => match o {
+        Some(t) => Ask<Expr>(MatchConclusion(t, 0), λ (o: Option<TypedSlots>) => match o {
+            Some(_) => Pure(Hd(1)),
+            None => Pure(Hd(2)),
+        }),
+        None => Pure(Hd(2)),
+    })
+}
+register tactic m;
+theorem t(a, b: Nat, q: a = b, p: a = a): a = b { by m(p, q) }
+```
 
-- Specify a bounded context interface and its effects, including instance lookup,
-  expected-type checking, diagnostics, and publication after kernel checking.
-- Keep structured syntax, source provenance, hygienic names, and typed references
-  across calls; avoid requiring string round trips after resolution.
-- Separate imported elaborator definitions from current host services explicitly.
-- Document which parts are host primitives and how Heather implementations could
-  replace them without changing generator clients.
-- Distinguish well-typed emitted terms from preservation of surface semantics;
-  moving elaboration into Heather enables proofs but does not itself prove either.
+`Hd(0)` is the goal and `Hd(1)`, `Hd(2)`, … are the arguments of the call. `crates/k1-modules/README.md` describes it ("Imported tactics"), and no
+file in `lib` uses it. The old library had 117 files of tactics built on this idea. As long as it only does toys, every tactic that comes
+back is more Rust.
 
-## What it assumes from elsewhere
+## What is missing
 
-- [[generators-in-the-language]] owns moving generators into Heather.
-- [[scoped-declaration-generators]] owns invocation and module expansion.
+| Need | Today |
+|---|---|
+| the facts in scope | only what the call passes. `by m()` gives "out-of-scope handle" |
+| a tactic with a parameter, `fn m(k: Nat) → Tac<Expr>` | "expected tactic program or equality lemma" |
+| naming a theorem or a type | a global is a number, `Global(id)`. The old one had `name_of(append_nil)`, checked when the tactic is compiled |
+| patterns for terms: "is the goal `x + y <= z`?" | taken apart by hand. The old one had `match_pat` and `quote_pat` |
+| tables that modules fill: `registered(T)` | none. The old `mono`, `cast` and `sets` read theirs from there |
+| splitting into cases, calling `omega`, `ring` or the SAT solver, finding an instance | no request for it. Rust answers 19 kinds, the old one 53 |
+| the 19 kinds themselves | the library's file declares 9 of them, without `Snapshot`, which reads a whole term at once |
+| size of the work | 64 requests in one call. The old limit was 10,000 |
+| `x <- a; y` for `Tac`, and `first`, `try`, `repeat`, `intro`, `assumption` | only `bind` and a few helpers in `lib/std/tactic/core` |
+| messages | "live tactic: Mismatch". `Fail` takes one of nine fixed reasons and no text |
+| fields of a record that the tactic holds | not possible, also in the old one: it needed one theorem for each field |
 
-## Log
+## The design
 
-- 2026-09-08: [[heather-checked-construction-api]] owns the first bounded Heather-side construction customer; this issue retains the host capability boundary.
-- 2026-10-21: Design proposal: docs/metaprogramming/host-elaboration-interface-design.md. Tactics are ordinary Heather values of a request tree `Tac<A>` (an interaction tree over a `Req`/`Resp` container) that the elaborator runs like an in-language analyzer, seeing terms through a lazy surface-level view with host-issued handles; layer-m Code stays the home of typed generators (design §2 says why tactics are the opposite case). Four decisions for Minus in §0; rounds R1–R4 in §10. The probe (crates/elab/tests/tactic_request_tree.rs) checks the protocol, `bind` and a Heather handler compute in today's surface.
-- 2026-10-21: Round 1 (Minus approved §0 and the §8a execution tiers): lib/std/tactic/tactic.hthr (Tac, requests Goal/Defeq/Fail, `assumption`, the host_* protocol functions), the elaborator's host loop crates/elab/src/host.rs, `by t` in checking positions, and the NativeTactic Rust trait speaking the same protocol. Results are reified to kernel terms and conversion-checked at the goal; failures report each local tried. The kernel now memoizes the elim_W step syntax (fire_elim_w rebuilt a shifted eliminator per step). One run is limited to about a thousand requests: [[tactic-run-continuation-chain]]. Design §12 records what round 1 changed from the plan.
-- 2026-10-21: The ~1000-request cap is lifted host-side ([[tactic-run-continuation-chain]], closed); left-nested binds remain exponential in their depth, [[tier2-left-nested-bind-cost]], which R3's loop combinators should know about.
-- 2026-10-21: Minus: `Tac<A>` moves onto the tree library's `ITree` over a `Host` container (design §0, item 3) once R2 lands, not before (the other condition, the run-length fix of [[tactic-run-continuation-chain]], is in).
-- 2026-10-21: Round 2: binders and composition. Requests Open/Infer/Resolve, `Lam` in `Expr`, binder scopes in host.rs, and quoting of the goal's terms where a tactic argument expects an `Expr` (`by apply(h2, apply(h1, assumption()))`). The library gains `focus`, `attempt`, `first_of` as pure handlers (no host rollback: requests have no side effects) and `exact`, `intro`, `apply`. Done-when met: `apply` closes implication chains (also a recursive client `auto`), and a failed `first_of` reports each alternative with its notes. View/Whnf/Hole move to R2½ with the speller refactor. Design §13 records the departures.
-- 2026-10-22: Round 2½: View (on the speller's shared call recogniser and instance recognisers), Whnf, and Match (the elaborator's unifier with a function type's leading parameters as scratch-world metavariables). `apply` now fills every parameter its conclusion determines, implicit ones included (`by apply(sym, assumption())`), and proves the rest with its premise tactic. Bare globals are quoted and resolved with their whole type. Hole stays deferred: no tactic needs metavariables shared across premises yet. Design §14.
-- 2026-10-22: Round 2¾ (host round 3): holes shared across premises. `Hole(ty)` makes a run-scoped metavariable in the unifier's scratch-world form; `Defeq` and every application's domain check solve holes by the elaborator's unifier (one home scope at a time, `unify_under`), and the kernel only ever sees zonked terms. `Mark`/`Restore` let `attempt` forget a failed alternative's solutions. `apply` makes a depended-on open parameter a hole, so `apply(trans, assumption())` closes `a = c`. Also `GlobalRef` identities (`Lookup`, `Global(g)`, `HGlobal`'s reference) and `At` notes, rendered by the host. Design §15.
-- 2026-10-22: Round 3 (tac-first-port): split_all in Heather. New requests Cases(e, goal) (the elaborator's own match on e, the motive abstracting e and what reaches it through definitions, one branch per constructor with its fields and equation as locals), Constructor(goal) (one branch per field) and Close(split, proofs); View's HMatch(scrut). A split's skeleton is elaborated with marker leaves twice to record the branches (a dependent field is refused) and once more by Close with the proofs. lib/std/tactic/tactic.hthr gains reflexivity, cases_on and split_all; it closes the ten goals of goal_combinators.rs (tactic_split_all.rs). Evaluation between requests dominates a run: [[tactic-strategy-step-cost]]. Design §16.
-- 2026-10-28: Round 4: publication, through [[heather-checked-construction-api]] (closed by it). The host loop now runs in two modes: `by` (a goal, ends in a result) and `generate` (no goal, ends in `Publish`); the capability boundary is unchanged, every new request is a host primitive answered by the elaborator, and the published members go through the ordinary source declaration path, kernel gate included. Design §19. R3½ (oracles) and the Tac→ITree move remain.
-- 2026-10-31: Rounds 1–3 met `tac-host-interface` and `tac-in-heather`, now marked done in docs/roadmap.md. Still open here: R3½ (oracles with checked certificates) and moving `Tac` onto `ITree`; the issue keeps `hih-passes`.
-- 2026-11-05: gardener: cites a file it shares with [[runtime-body-reflection-requests]] (`lib/std/tactic/tactic.hthr`).
+[Tactics written in Heather](../docs/metaprogramming/tactics-in-heather-design.md) compares six ways on the same problems and proposes one (2026-12-24, question 280 in `docs/questions.md`): a tactic is a function
+whose type says that its answer is right, and requests like the ones here, with typed answers, are for the goals that no small language covers. Nothing should be added to `Tac<Expr>` before that is decided.
+Two more things found on the way: a tactic that calls `fail` gives "expected natural number", whatever the reason (`fn never → Tac<Expr> { fail<Expr>(NotRecord) }`). And a small tactic for `and` proves `(p ∧ q) ∧ r`, but
+ends with "live tactic: Fuel" on `r ∧ (r ∧ r)` (`examples/tactics-sketch/today.hthr`).
+Smaller ones: [[instances-for-function-types]], [[ambiguous-name-changes-an-import]].
+
+## First step
+
+Write one real tactic this way and see what it needs: `sets`, or `mono` ([[mono-failure-under-upcast-cost]]), whose proved parts are in
+`lib/std/tactic`. Then a page in the book with the example above. `lib/std/tactic/README.md` lists five blockers from the time of the move.
+The first, running a registered program, is solved.
+
+Generators of declarations need the same view of a program: [[generators-in-the-language]].
+Old design: `docs/metaprogramming/host-elaboration-interface-design.md`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/host-elaboration-interface.md`.
+
+## From merged issues
+
+- [[tactic-host-record-fields]]: A third gap of the old host: when a hole is solved, its type has to be compared with the solution's type, or a hole that occurs only in types stays open. And a theorem about a class has to be usable for a goal about a known type such as `Rat`.
+- [[elabcode-abstraction-layer]]: The idea behind it (2026-08-11): programs that write programs shouldn't touch kernel terms, but a small syntax tree that a normal function can read. Turning a term into the tree and back should give the same term.
+
+## From the audit of 2026-12-24
+
+- 261 files imported the old `tactic.hthr`. Its helper modules `snapshot_query`, `reflect`, `fact_request` and `relation_context` are gone too.
+- 28 files in `lib/std/tactic` hold proved parts that no tactic uses. Where each belongs: `arith/cutsat/*` [[omega-dark-grey-shadows]]; `arith/norm_num` [[norm-num-float-values]]; `cc/simp*` [[simp-tactic]]; `cc/{hgrind_core,dag_grind,forest_cc*,incremental_grind*,egraph_conflict}` and `sat/{cdcl*,lrat}` [[grind-port]]; `cc/set_tactic` [[sets-tactic]]; `core/mono*` [[mono-failure-under-upcast-cost]]; `core/wlog` [[wlog-tactic]]; `core/{proof_context,quotation,reflect_kit,same}` here.

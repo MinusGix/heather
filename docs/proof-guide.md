@@ -27,11 +27,19 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   the products: `by linarith(K.square_nonneg(x - y))` proves
   `x * y + x * y <= x * x + y * y`. If it fails, it lists the facts it had.
   In a class with only an `Order` it looks for a chain of facts, as in `a <= b`, `b ≈ c`, `c < d`.
+- `by positivity` proves `0 < x`, `0 <= x`, `x < 0`, `x <= 0` and `x < 0 ∨ 0 < x` from how `x` is
+  made, such as `0 < e / (c + 1)` from `0 < e` and `0 <= c`. `linarith` sees a product as one unknown,
+  and `positivity` never adds two facts. `register positivity name;` teaches it a theorem about
+  your own function.
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
   a `Nat`. Where only numbers are written and a class is in scope, say which: `(0: K) < 2`.
   `|x| <= e` means `-e <= x ∧ x <= e`, and `|x|` alone has no meaning. Exclusive or is `⊕`.
   See [the design](language/class-notation-design.md).
+- `x⁻¹` and `x / y` work in an `OrderedField`. The proof that the number isn't zero is found by
+  `positivity`, from what is in scope: `d / (1 - c)` with `h: c < 1`. Where that fails, the message
+  says which part it knows too little about. A hypothesis has to come before the `⁻¹` that needs it.
+  `K.inv(x, h)` takes a proof of your own. See [the design](language/division-design.md).
 - `m + 1` is a pattern for `Succ(m)`, and `m + 2` for `Succ(Succ(m))`. As an expression, `m + 1` is still
   a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
@@ -101,6 +109,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `match (a, b) { (red, y) => …, (_, blue) => …, other => … }` tests several
   values, first match first. A last arm may name what is left. The first value
   that an arm tests is the one recursion goes down on.
+- `C(size := s, ..)` matches fields by name, in any order. `..` stands for all fields that
+  aren't written. Patterns without a name come first.
 - Two types may share a constructor name. Then write `Size::b8`, or plain `b8`
   where the expected type says which one is meant, as in patterns.
 - `let x <- action; …` uses the `bind` of the action's own type, such as
@@ -114,11 +124,17 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `record Regs extends User as user { … }` keeps a `user` field. `r.rip`,
   `r with { rip = v }` and `Regs { rip: v, … }` reach through it. An instance of a
   class gives the fields of its parents the same way.
-- With `<K: OrderedField>`, `K.half_pos(h)` is the theorem `OrderedField::half_pos`,
+- With `<K: OrderedField>`, `K.le_of_close(h)` is the theorem `OrderedField::le_of_close`,
   written like the laws of the class.
-- A proof that is in scope can be left out: `K.half_pos` instead of `K.half_pos(h)`, or
-  `_` for one argument. If two hypotheses fit and the choice shows later, it is an error
-  that names both. Data is never searched for.
+- With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
+  for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
+  Leave `()` out when there is nothing in it: `hf.neg`.
+- `f * g`, `c * f`, `-f`, `f ^ 2` and `g ∘ f` are functions if `f` and `g` are: `f * g` is
+  `λ x => f(x) * g(x)`, the same term. Goals show such a function as `f * g`.
+- A proof that is in scope can be left out: `K.sub_pos` instead of `K.sub_pos(h)`, or
+  `_` for one argument. If two hypotheses say different things and the choice shows later, it is
+  an error that names both. A function takes the oldest proof of a statement, and wants the
+  proof of an `∃` written. Data is never searched for.
 - `theorem f(n, d: Nat, pos: 0 < d := by omega)` runs `omega` at each call that leaves
   `pos` out, if nothing in scope proves it.
 - `class Order<A: Setoid> { … }` is a class that needs another one. `<K: Order>`

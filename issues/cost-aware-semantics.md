@@ -1,47 +1,34 @@
 ---
-title: Cost as a provable property: investigate calf's phase distinction for Heather
+title: State and prove how much work a program does
 status: open
 labels: [semantics,metatheory,design,research]
 area: heather-in-heather
-milestone: [hih-memory]
+milestone: [none]
 created: 2026-09-24
-updated: 2026-09-24
+updated: 2026-12-24
 ---
 
-Investigate cost as a first-class, provable property of Heather programs,
-starting from calf (Niu, Sterling, Grodin, Harper, *A cost-aware logical
-framework*, POPL 2022; `docs/papers/2107.04663.pdf`) and its successor decalf
-(arXiv 2307.05938, not downloaded).
+Heather can prove what a program returns and not how much work it does. Someone who writes a sort
+wants to state that it makes at most `n · log n` comparisons. Someone who changes the compiler wants
+to state that a loop got no more instructions.
 
-## Why Heather specifically
+This is a question to look into, and not planned work. The paper to start from is *A cost-aware
+logical framework* (Niu, Sterling, Grodin, Harper, POPL 2022, `docs/papers/2107.04663.pdf`), with its
+successor decalf (arXiv 2307.05938). There, cost is a `step` that a program performs, and a theorem
+says that a program's answer can't depend on its cost.
 
-- calf treats cost as an effect (`step`) and separates behaviour from cost
-  with a **modal phase distinction**, with a noninterference theorem:
-  input/output behaviour cannot depend on cost. DeLaM is a layered modal
-  theory, so the question is whether that phase distinction is another
-  modality beside the layers, or already expressible with them.
-- `step` is an interaction tree's Tau (`docs/itrees/interaction-trees-fit.md`).
-  Counting Taus in a fuel-cut tree is a cost semantics for free, so this
-  could share one denotation with [[interaction-trees-container-model]].
-- The IR's depth fuel and [[memory-bound-certificates]]' metered allocation
-  are already cost models, just unnamed ones. Recurrence-relation and
-  amortized (physicist's method) proofs would give them a vocabulary.
+A short note should answer:
 
-## Acceptance (an investigation)
+1. Can that separation of answer and cost be a definition in the library, or does it need a change
+   to the type theory?
+2. What does a theorem about compiled code count? The views in `lib/x86/Thread` go one instruction at
+   a time, so a number of instructions is easy to state. Time is not, since the model has none.
+3. How does one example look: Euclid's algorithm or merge sort?
 
-A short doc answering: (1) can calf's phase distinction be stated in
-Heather without a kernel change (e.g. as a record/modality in the library),
-or does it need one; (2) what a cost theorem about a `runtime_fn` would
-quantify over: IR steps, x86 instructions, or both, related by a
-certificate; (3) one worked example (Euclid or merge sort, as in the paper)
-sketched against current `lib/`.
+[[memory-bound-certificates]] is about the memory that a program uses, which is a cost too.
 
-## What it assumes from elsewhere
-
-- **[[memory-bound-certificates]]** owns the space model. Assumed here: only
-  that it meters by an explicit budget, which is a cost effect.
-- **[[effects-direction]]** owns how effects are denoted at all.
+The text before the move to K1: `git show legacy-final-2026-12:issues/cost-aware-semantics.md`.
 
 ## Log
 
-- 2026-11-05: gardener: cites a file it shares with [[linux-syscall-trace-model]] (`docs/itrees/interaction-trees-fit.md`); [[polynomial-functor-interfaces]] (`docs/itrees/interaction-trees-fit.md`).
+- 2026-12-24: Answered by `docs/library/cost-design.md`. The separation is a definition in the library and needs no change to the kernel: what is counted is an operation that is lent to the program (`Operation` in `lib/std/cost/operation.hthr`). The program's behaviour is its run with `Plain`, its cost the run with `Counting`, and one theorem covers both. The examples are merge sort and Euclid, and binary search, a growing vector, a binary counter and union-find beside them. This can be closed when Minus has answered question 190.

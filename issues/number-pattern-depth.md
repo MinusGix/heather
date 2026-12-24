@@ -4,12 +4,13 @@ status: open
 labels: [elaborator,performance]
 area: language
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `match x { 1000 => a, other => b }` becomes a thousand matches on `Zero` and `Succ` inside each other, and the last
-arm is elaborated again at each level. So about 400 works, and 1000 is refused with "elaboration exceeded its limit
-(depth)".
+arm is elaborated again at each level. 1000 works since December 24, 2026. 2000 is refused:
+
+    elaboration exceeded its limit (depth). Split the declaration into smaller steps
 
 A table over consecutive small numbers, `0 => a, 1 => b, …`, is fine: each level uses one arm.
 

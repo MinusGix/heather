@@ -1,81 +1,50 @@
 ---
-title: "Finite functions, finite maps and multisets, as what big operators range over"
+title: Finite maps, bags, and sums over them
 status: open
-labels: [stdlib,mathematics,finite]
+labels: [stdlib, mathematics, finite, lost-in-cutover]
 area: mathematics
 milestone: [math-finite]
 created: 2026-11-10
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
-Area 1 of the 2026-11-10 ranking, third piece.
+Sums, counting and tables run over finite things: a list whose order doesn't
+matter, a finite type, a map with finitely many keys. The library has parts of
+this and no common interface.
 
-`lib/std/data/nat_map.hthr` is the only map, keyed by `Nat`. There is no
-multiset. `big_operator.hthr` sums without a statement that the sum does
-not depend on order.
+What is there: folds that don't depend on order (`fold_perm`, `over_reindex`,
+`over_swap` in `lib/std/algebra/finite_fold.hthr`), "same list up to order"
+with its test by counting (`perm_iff_occurrences` in `lib/std/core/perm.hthr`),
+`Fintype`, and two maps, `NatMap` (`lib/std/data/map/nat_map.hthr`) and a list
+of pairs (`assoc.hthr`).
 
-## Scope
+## What the old library had and this one doesn't
 
-- Functions out of a finite type: extensionality as a decidable
-  comparison when the codomain has one, tabulation and lookup as inverse.
-- A finite map interface over a key type with decidable equality, with
-  the list-backed and `NatMap` implementations as instances and the point
-  update laws stated once ([[state-location-and-frame-kit]] owns those
-  laws for stores; cite, do not copy).
-- Multisets as lists up to `Perm`, with `count` as the complete
-  invariant, union, and a fold over a commutative monoid that respects
-  `Perm`.
-- Sums and products over a finite type and over a multiset, as the
-  meaning [[big-operator-semantics]] gives its notation.
+- A constant factor moves into and out of a sum: `Semiring::mul_over_l`,
+  `over_mul_r`, `mul_range_l`, `range_mul_r`, `range_mul_range` (a product of two
+  sums) and `range_cauchy`. Without them a dot product isn't linear.
+- A function out of a finite type as a table, with "look up what you stored"
+  in both directions: `Fintype::tabulate_get`, `assoc_fn_tabulate`,
+  `tabulate_assoc_fn`.
+- Lookup in the list of pairs after removing another key, and what a missing
+  or present key says (`assoc_get_remove_other`, `assoc_get_absent`,
+  `assoc_get_present`).
+
+Old files: `git show legacy-final-2026-12:lib/std/algebra/finite_fold.hthr`,
+`…/big_operator.hthr` and `…/lib/std/data/assoc.hthr`.
+
+## What was never built
+
+- One class for finite maps, with `NatMap`, the list of pairs and the maps of
+  [[search-trees-and-maps-laws]] as instances. This is a class shape, so Minus
+  decides.
+- Bags (lists up to order) as a type, with union, counting, and the fold over
+  them.
+- `range_perm` in `big_operator.hthr` as a case of `fold_perm`.
 
 ## Done when
 
-`big_operator.hthr`'s reindexing and reordering lemmas are instances of
-the multiset fold, and [[finite-linear-algebra]] can state a dot product
-over `Fin n` with no local sum lemma.
+[[finite-linear-algebra]] can state a dot product over `Fin(n)` and prove it
+linear with no sum lemma of its own.
 
-## What it assumes from elsewhere
-
-- **[[finite-types-and-enumeration]]** owns the class.
-- **[[big-operator-semantics]]** owns the notation.
-
-## Log
-
-- 2026-11-11: First round, the multiset and finite-type folds.
-  `lib/std/algebra/finite_fold.hthr`: over a commutative monoid the fold of
-  a list respects `Perm` (`CommMonoidRel::fold_picks`, `fold_perm`,
-  `fold_map_perm`), so it is a function of the multiset;
-  `MonoidRel::over(op, f)` is the fold over a finite type, equal along every
-  duplicate-free complete list (`over_enumeration`), with `over_cong`,
-  `over_unit`, `over_op`, reindexing along a bijection of finite types
-  (`over_reindex`), the instances' decompositions (`over_fin` = the range
-  fold, `over_option`, `over_or`, `over_pair`), Fubini (`over_swap`) and a
-  semiring's factor (`Semiring::mul_over_l`, `over_mul_r`). `perm.hthr`
-  gains `picks_map` and `perm_map`, `fin.hthr` `Fin::to_nat` with its bound,
-  `fintype.hthr` the pointwise comparison of functions out of a finite type
-  (`Fintype::agree`, `Agree` for `decide`). The multiset's complete
-  invariant was already there (`List::perm_iff_occurrences`). Probes in
-  `lib/_tests/std/algebra/finite_fold_tests.hthr` state a dot product over
-  `Fin(n)` with additivity and homogeneity from these laws alone, which is
-  the second half of "done when".
-
-  Remaining: the finite map interface with `NatMap` and a list-backed
-  instance, tabulation and lookup as inverses, and `big_operator.hthr`'s
-  `range_perm` re-derived from `fold_perm` (it is still the Fubini and
-  Kronecker-delta proof; the route is `over_fin` then `over_reindex` at
-  `Fin(n)`, which needs the bijection of `Nat` below `n` carried to
-  `Fin(n)`: a `Fin::of_nat` with its round trips).
-
-- 2026-11-11: Second round, the list-backed map and tabulation.
-  `lib/std/data/assoc.hthr`: a `List<Pair<K, V>>` read from the front at a
-  key type with `DecEq` (`assoc_get`, `assoc_set`, `assoc_remove`,
-  `assoc_keys`), the point laws under `nat_map.hthr`'s names
-  (`assoc_get_set_same`, `assoc_get_set_other`) with removal's two, what
-  the keys say (`assoc_get_absent`, `assoc_get_present`, `assoc_get_row`),
-  and a function out of a finite type as a table: `Fintype::tabulate`,
-  `tabulate_get`, and `assoc_fn` with both round trips. Probes in
-  `lib/_tests/std/data/assoc_tests.hthr`.
-
-  Remaining: one interface class over `NatMap` and the association list
-  (a class shape, so Minus's call; asked in the thread), and `range_perm`
-  re-derived from `fold_perm`.
+The text before the move to K1: `git show legacy-final-2026-12:issues/finite-maps-and-multisets.md`.

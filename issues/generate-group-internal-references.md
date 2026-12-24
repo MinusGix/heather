@@ -1,10 +1,10 @@
 ---
 title: Let a generated declaration cite an earlier member of its group
-status: open
+status: closed
 labels: [metaprogramming,elaboration]
 area: tactics
 created: 2026-10-28
-updated: 2026-12-01
+updated: 2026-12-24
 ---
 
 A `generate` publishes its declarations only after the generator's run ends
@@ -34,3 +34,4 @@ all-or-nothing publication.
 - 2026-11-12: A fourth customer (2026-11-12, PR #551): `generate laid(T, [codec, …]);` (`lib/std/machine/laid.hthr`, `docs/native/layout-design.md` §6.2) publishes `T::stored()` and one `T::f_part()` per field, and a part's type is `Part<T, B>(T::stored())`. A member cannot cite `T::stored`, so each part's type and body carry the record's codec written out again, which makes the group's text quadratic in the number of fields and prints the whole codec in a diagnostic. This customer needs more than a typed reference: the part's body has type `Part<T, B>(fields.record(…))`, which is the statement only if the reference **unfolds** to the earlier member's body during the run's check. A reference that is opaque in the run (enough for a theorem citing a theorem, as `f::agrees` citing `f::sourced`) would refuse it.
 - 2026-11-12: A second place the missing reference costs: the generator of a function of a laid record publishes `T::m::bytes`, its instance, its program and three theorems, and every one after the first names the written function and the instance in full, as holes. In the kernel each declaration then carries its own copy, and two copies compared are walked ([[conversion-proof-compared-at-computed-type]]). With a member citable by name, each mention would be a name and the comparison one step. `HWorld::written` (rt_held.hthr) exists only to give the kernel a name to meet at in its place.
 - 2026-12-01: A fifth customer, and a route around it (2026-12-01): `generate decidable_eq(T);` needs a recursive `T::same` and laws citing it. Members may now be written as source (`AsSource`, design §29), which the host elaborates as written items in the group's transaction, so they recurse and cite one another by name. That covers groups a generator can spell as text; a built member (terms from views, `Numeral`) still cannot cite an earlier one, which this issue remains open for.
+- 2026-12-24: Closed: merged into [[generators-in-the-language]]. The text there has it: declarations of one generator may refer to each other.

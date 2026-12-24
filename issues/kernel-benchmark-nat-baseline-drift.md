@@ -1,10 +1,10 @@
 ---
 title: Reconcile the saved Nat benchmark timings with the current unchanged kernel
-status: open
+status: closed
 labels: [kernel,performance,benchmarking]
 area: infrastructure
 created: 2026-09-14
-updated: 2026-09-14
+updated: 2026-12-24
 ---
 
 During [[result-propagation]], `scripts/bench --check` flags 12 timing
@@ -64,3 +64,4 @@ Related methodology owner: [[kernel-benchmarks]].
   benchmarks, Cargo configuration and baseline remain unchanged; these
   observations do not attribute the existing baseline drift to this change.
   Raw run: `/tmp/evidence_bench.log`.
+- 2026-12-24: Closed: this can't come up any more. The saved timings and the kernel they were for are deleted. perf/README.md, Seconds or instructions: changes are judged against a commit on the same machine with scripts/perf ab, not against stored seconds; crates/k1-bench/src/lib.rs has the slopes for K1

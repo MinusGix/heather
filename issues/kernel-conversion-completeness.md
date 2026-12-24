@@ -1,61 +1,42 @@
 ---
-title: Conversion completeness: transitivity self-check on real queries, and a statement for K0
+title: The kernels must not refuse what the rules allow
 status: open
 labels: [kernel,conversion,metatheory,testing]
 area: kernel
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
-`docs/surveys/rocq4all-survey.md` §3.1. Rocq4All's argument for a
-completeness theorem is a history: Lean's definitional equality was not
-transitive, so its kernel and con-leche rejected valid proofs, and a
-machine-checked consistency proof of con-leche could not see it. A
-soundness or consistency result constrains what a checker accepts and says
-nothing about what it rejects.
+A kernel can also be wrong by refusing a correct proof. Soundness proofs and tests that hunt for false theorems don't see that. Lean's kernel had such a case: its equality was not transitive, so it refused valid proofs, and a machine-checked consistency proof couldn't notice (`docs/surveys/rocq4all-survey.md` §3.1).
 
-Heather has no completeness statement for either kernel. `checkEnv_sound`
-(K0) is one-directional. For Ψ, `tests/conv_properties.rs`,
-`conv_pair_properties.rs` and `conv_differential.rs` test reflexivity,
-conversion with a weak head normal form, perturbed positives, "fuel never
-flips a verdict" and agreement with `oracle::conv_term`, over *generated*
-terms.
+Where K1 could refuse too much:
 
-Where conversion could be incomplete by construction: fuel turned into a
-refusal at the gate; cheap-route-first heuristics (`eta_before_unfolding`,
-the lazy-δ meet, head comparison before unfolding) if one ever answers "not
-convertible" instead of falling through; irrelevance arms that fire on a
-type computed differently at two call sites
-([[conversion-proof-compared-at-computed-type]]); restricted β such as `Wf`
-at an open tag.
+- A quick answer that says "no" where it should go on. The fast kernel compares the arguments of two calls before it unfolds them, and it takes shortcuts for numbers and words (`docs/kernel/k1-fast-kernel-design.md` §7).
+- Limits. A wrong claim about a number in the thousands already ends at one:
 
-## Proposed
+```heather
+theorem wrong(c: Nat): leb(3000, c) = leb(3001, c) { Refl() }
+// the kernel reached its nesting limit before it could decide this declaration. It may still be correct.
+```
 
-1. **A transitivity and symmetry self-check over the library's own
-   queries.** During a sweep, sample accepted root queries `(a, b)` at
-   `(type, scope)`; when `(a, b)` and `(b, c)` were both accepted at the
-   same type and scope, ask `(a, c)`, and ask `(b, a)` for every sample.
-   Anything but "convertible" (or `OutOfFuel`, counted apart) is a
-   counterexample in terms somebody wrote. A slow self-check in the style
-   of `crates/kernel/src/checks.rs`, on in `--long`.
-2. **Heuristics never refuse.** Audit each early route in `conv.rs` for
-   the property "a failed attempt falls through to the reference path", and
-   state it beside the code. A differential test that disables each
-   heuristic and compares verdicts would hold it.
-3. **State completeness for K0.** Relative to `Declarative.lean`:
-   declaratively convertible, and enough fuel, implies `conv` accepts.
-   Rocq4All's split says what it needs: normalisation, which K0's soundness
-   does not use. Either prove it in Lean for the bounded hierarchy or carry
-   it as one named hypothesis; even the conditional theorem rules out a
-   non-transitive `conv`.
-4. **Mark "decided" in the ledger.** `docs/kernel/type-theory-ledger.md`
-   says which rules are proved and where. Add whether the algorithm is
-   known to decide each conversion rule, so "sound" and "complete" are not
-   read as one word.
+  At 1000 it answers "no". The message is honest, but a true claim of that shape could meet the same limit.
+- Irrelevance and η, when the type of a comparison is computed in two ways.
 
-Not for the thread that is changing the kernel now to absorb: item 1 is a
-test addition, items 3 and 4 touch `k0_lean` and docs only.
+The two kernels are compared on verdicts, and `docs/trust-base.md` says what a disagreement means. No statement says that either decides the rules.
 
-Related, from the same survey: [[kernel-reference-conversion-mode]] (the reference path a refusal has to come from), [[kernel-statement-review-ledger]].
+## Wanted
 
-## Log
+1. **Ask the library's own questions again.** During a full check, take a sample of accepted comparisons. For `a = b` ask `b = a`. For `a = b` and `b = c` ask `a = c`. Anything but "yes" or a limit is a bug, in terms that somebody wrote.
+2. **A quick path never says "no".** Go through each one and write that a failed attempt falls through to the full comparison. A test that switches each off and compares verdicts would hold it.
+3. **State completeness.** If the rules make two terms equal, enough steps find it. It needs normalisation as an assumption, and even so it rules out an equality that isn't transitive. `lean/k1` is the place.
+
+## Done when
+
+Points 1 and 2 are tests, and point 3 is a statement in `lean/k1`, proved or marked as open.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/kernel-conversion-completeness.md`.
+
+## From merged issues
+
+- [[run-elimination-meet]]: It came up in proofs about UTF-8: `leb(0x800, code)` and `leb(0xD800, code)` with an unknown `code` unfold one level for each number. The true form checks today at 55,296. A false claim in a proof about code points gets the message about nesting and not "these are different".
+- [[kernel-failed-conversion-cost]]: A false claim should cost about as much as finding the difference. Tried on 2026-12-24: a wrong field after 320 updates of a struct, and two words doubled 30 times, are refused in under a second. Not tried: a false claim about the end of a long x86 run, which took the old kernel 150 seconds.

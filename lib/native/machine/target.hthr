@@ -1,0 +1,41 @@
+// The processor that the compiler writes code for.
+// docs/native/compiler-design.md, section 10, explains the levels.
+import std::text;
+import x86::Base::Prelude;
+import x86::Config::Config;
+import x86::Encode::Portable;
+
+namespace Native {
+    // The code runs on every processor that has at least what the target says. There is one
+    // target so far. Newer levels are in issues/native-processor-levels.md.
+    inductive Target {
+        // The 64-bit processors of AMD and Intel, all of them. It is also called x86-64-v1.
+        x86_64
+    }
+
+    namespace Target {
+        // What a user gets who doesn't choose.
+        fn usual → Target { Target::x86_64 }
+
+        fn name(t: Target) → String {
+            match t {
+                x86_64 => "x86-64"
+            }
+        }
+
+        // The least of the processors that the code has to run on. Every line that the
+        // compiler writes is one that this processor can read.
+        fn least(t: Target) → Dialect {
+            match t {
+                x86_64 => Portable::baseline(Mode::long64, [])
+            }
+        }
+
+        // What a command that compiles has to print.
+        fn assumed(t: Target) → String {
+            match t {
+                x86_64 => "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run."
+            }
+        }
+    }
+}

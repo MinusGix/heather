@@ -1,10 +1,10 @@
 ---
 title: The module-image writer publishes an image deeper than its reader's depth budget
-status: open
+status: closed
 labels: [cache,robustness]
 area: infrastructure
 created: 2026-09-29
-updated: 2026-09-29
+updated: 2026-12-24
 ---
 
 The cache refuses to publish an image past the reader's node budget
@@ -30,3 +30,7 @@ is raising the budget (address space only, 4 KiB a level).
 
 - **[[module-image-decode-depth-vs-stack]]** owns the decoder's stack. Assumed
   here: only that the reader refuses a node deeper than `max_depth`.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Stored terms are a flat table, so there is no depth that the reader limits. crates/k1-store/src/lib.rs stores rows and byte ranges; crates/k1/src/nesting.rs gives deep terms a stack of their own

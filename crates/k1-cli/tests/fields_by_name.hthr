@@ -1,0 +1,80 @@
+// Patterns that name the fields of a constructor. Each theorem holds by
+// computation, so it says which field a name was given.
+import std::core;
+import std::data::list::list;
+
+struct Rect {
+    height: Nat,
+    width: Nat
+}
+
+fn width(r: Rect) → Nat {
+    match r {
+        Rect::mk(width := w, height := h) => w
+    }
+}
+
+theorem width_by_name: width(Rect::mk(3, 5)) = 5 { Refl() }
+
+inductive Three {
+    C(a, b, c: Nat),
+    D
+}
+
+// Patterns without a name come first.
+fn last(t: Three) → Nat {
+    match t {
+        C(x, c := z, ..) => z,
+        D(..) => 9
+    }
+}
+
+theorem last_by_name: last(C(1, 2, 3)) = 3 { Refl() }
+
+theorem last_of_none: last(D) = 9 { Refl() }
+
+fn middle(t: Three) → Nat { if let C(b := y, ..) := t { y } else { 0 } }
+
+theorem middle_by_name: middle(C(1, 2, 3)) = 2 { Refl() }
+
+inductive Tree {
+    Leaf,
+    Node(left: Tree, value: Nat, right: Tree)
+}
+
+fn rightmost(t: Tree, otherwise: Nat) → Nat {
+    match t {
+        Leaf => otherwise,
+        Node(right := r, value := v, ..) => rightmost(r, v)
+    }
+}
+
+theorem rightmost_by_name: rightmost(Node(Node(Leaf, 9, Leaf), 1, Node(Leaf, 2, Leaf)), 0) = 2 { Refl() }
+
+// Below another pattern, where the arms are tried in order.
+fn inner(t: Tree) → Nat {
+    match t {
+        Node(right := Node(value := v, ..), left := Leaf, ..) => v,
+        Node(left := Node(value := v, ..), ..) => v,
+        _ => 0
+    }
+}
+
+theorem inner_right: inner(Node(Leaf, 1, Node(Leaf, 2, Leaf))) = 2 { Refl() }
+
+theorem inner_left: inner(Node(Node(Leaf, 3, Leaf), 1, Node(Leaf, 2, Leaf))) = 3 { Refl() }
+
+// A type from another file.
+fn second(xs: List<Nat>) → Nat {
+    match xs {
+        Cons(tail := Cons(head := x, ..), ..) => x,
+        _ => 0
+    }
+}
+
+theorem second_by_name: second([4, 5, 6]) = 5 { Refl() }
+
+// A function with `decreases` keeps its symbol.
+fn repeated as ^(x: Bool, n: Nat) → Bool decreases n { x }
+
+theorem repeated_symbol(x: Bool): x ^ 2 = x { Refl() }

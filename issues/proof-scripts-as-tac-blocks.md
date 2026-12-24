@@ -1,10 +1,10 @@
 ---
 title: Proof scripts are Tac blocks: goal combinators move from the grammar into lib/std/tactic
-status: open
+status: closed
 labels: [design,tactics,syntax,proofs]
 area: tactics
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Item 4 of the fundamental-improvements memo of 2026-10-31 (Claude Doc, https://claude.ai/artifact/Y2Jo9y9Mgd52QdguvaL43s). Minus agrees (2026-10-31): the tactic language was built
@@ -43,3 +43,7 @@ Then tactic authors and proof writers use one language, and new combinators
 Built-in goal-combinator grammar is gone from `parser.rs`, every existing
 script checks unchanged or through a mechanical rewrite, and a user-defined
 combinator works with no parser change.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Decided the other way: a proof is an ordinary block, and by holds one tactic call. docs/language/working-on-goals-design.md; docs/kernel/k1-expr-tactics-design.md

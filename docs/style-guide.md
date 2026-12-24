@@ -122,6 +122,12 @@ and is then written with it: `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`,
 `K.pow(x, n)`, `K.sum(n, λ i => f(i))` or `Bound(x, e)`. `K.sum(n, f)` stays the way to pass a
 function that has a name. In a `match` on a number, write `m + 1` and not `Succ(m)`. Exclusive or is `⊕`.
 
+Combine functions without a lambda where the operators say it: `f * g`, `c * f`, `-f`, `f ^ 2`
+and `g ∘ f`, not `λ x => f(x) * g(x)`. Keep the lambda where the argument is used in another way.
+
+Call a theorem on the proof that is being worked on, `hf.add(hg.neg)`, and by its full name when
+there is nothing to start from, `Deriv::constant(c)`.
+
 Write `f ≫ g` for forward composition and `g ∘ f` for function composition.
 Both associate to the left and bind more tightly than multiplication.
 Parenthesize mixed chains. The syntax operators are `Binary::Then` and
@@ -143,8 +149,10 @@ If `ring` or `linarith` proves it, use that. Use `rw(h);` for what isn't arithme
 When a call ends in one long proof, write `apply f(…);` and the proof after it. When it has a
 long proof in the middle, or two, name them, `f(x, ?near, ?far);`, and prove them below. A proof
 whose statement is worth reading is a `have` before the call.
+Write `d / (1 - c)`, and not `K.inv(1 - c, h)` with a proof. Use `by positivity` for
+`0 < a * b` and `0 <= x / 2`, where `linarith` doesn't look into the product.
 Leave out a proof that is in scope when the statement says all there is to
-say, as in `K.half_pos`. Write it when it carries the argument, as in
+say, as in `K.sub_pos`. Write it when it carries the argument, as in
 `K.lt_trans(below, small)`.
 Avoid a one-use helper such as `atanh_split` when a single tactic
 closes the goal. Use the bounds directly on algebraic theorems.

@@ -5,26 +5,29 @@ labels: [stdlib,mathematics,reals,setoids,axioms]
 area: mathematics
 milestone: [math-reals]
 created: 2026-09-02
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-Construct maps among regular Cauchy, located Dedekind, lower, and later localic
-presentations, stating exactly which structures each map preserves. Prove
-inverse/equivalence results only under the principles actually required, with
-directional results retained when a full equivalence is unavailable.
+The library has two forms of the real line: regular Cauchy sequences of rationals (`CReal`,
+`lib/std/num/creal.hthr`) and the line as a space without points
+(`lib/std/topology/locale/real_locale.hthr`). Dedekind cuts ([[located-dedekind-reals]]) and
+lower reals ([[lower-real-numbers]]) are planned. Someone who proves a theorem in one form
+wants to know which theorems carry over to another, and what that costs.
 
-The issue owns the comparison theorems, not the presentations. Its first
-acceptance is one nontrivial map plus a transferred abstract theorem and an
-assumption inventory. Do not introduce a nominal `Real` equality that erases
-constructively meaningful distinctions.
+Build maps between them, and say for each which structure it keeps. Prove that two are
+inverse only under the principles that this needs, and keep one-way results where a full
+equivalence isn't available. Don't introduce one nominal `Real` that hides differences which
+matter constructively.
 
-## What it assumes from elsewhere
+There is one map today: `CReal::formal_point` sends a Cauchy real to a point of the line. The
+converse is [[localic-real-points-are-cauchy]], and it is the first acceptance: a map, one
+theorem carried across it, and the list of assumptions.
 
-- **[[setoid-morphisms-and-transport]]** owns generic transport machinery.
-- **[[axiom-provenance]]** owns transitive assumption reporting.
+At the end, write down the recommendation that the first design asked for: which form is the
+core, which API is constructive, and where classical principles are imported by name.
 
-## Log
+The text before the move to K1: `git show legacy-final-2026-12:issues/real-presentation-comparison.md`.
 
-- 2026-09-02: Filed to make interoperability a theorem/API problem rather than
-  a demand that every representation share one implementation.
-- 2026-11-10: A first map exists one way: `CReal::formal_point` sends a Cauchy real to a point of the localic line, preserving order facts and negation (lib/std/locale/real_point.hthr). The converse and the round trip, which would be this issue's first acceptance, are [[localic-real-points-are-cauchy]].
+## From merged issues
+
+- [[real-number-foundation]]: The recommendation should say, for each form: which equality it has, which completeness needs choice or excluded middle, and whether classical reasoning can stay in a layer above a constructive core. It should also say how finite sums, series, measures and integrals rest on it ([[big-operator-semantics]]).

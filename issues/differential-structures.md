@@ -5,7 +5,7 @@ labels: [stdlib,mathematics,analysis,design]
 area: mathematics
 milestone: [math-reals,ml-layers]
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
 Axis 1 of `docs/library/analysis-foundations-design.md` (§3.1): one interface for
@@ -37,6 +37,8 @@ manifold customer.
 
 ## What it assumes from elsewhere
 - **[[formal-power-series]]**: polynomials, jets and Hurwitz series.
-- **[[real-functions-and-derivatives]]** owns the `CReal` derivative; this
-  issue owns the interface it instantiates.
+- `Deriv` (`lib/std/analysis/calculus/derivative.hthr`) is the derivative over every
+  ordered field; this issue owns the interface that it would instantiate.
 - **[[ml-layers-reverse-mode]]**: the reverse-mode customer.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/differential-structures.md`.

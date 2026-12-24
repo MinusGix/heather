@@ -1,10 +1,10 @@
 ---
 title: Spell numerals at parameterized carriers (BitVec(n), SInt(n)) as numerals in diagnostics
-status: open
+status: closed
 labels: [frontend,diagnostics,notation,ergonomics]
 area: language
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-24
 ---
 
 Since [[diagnostic-numeral-literal-spelling]] a diagnostic spells a numeral at
@@ -27,3 +27,7 @@ context.
 - `lib/_tests/std/num/operator_display_tests.hthr` (or a bitvec probe file)
   shows `x = 3` for a numeral at `BitVec(8)`.
 - `BitVec::ofNat(k)` at a `k` that is not a literal keeps its call spelling.
+
+## Log
+
+- 2026-12-24: Closed: done. A number at a word type is printed as a number. Tried on 2026-12-24 with the current checker: for `x: u8` the goal says `x == 3`. crates/elab-v2-arena/src/print.rs

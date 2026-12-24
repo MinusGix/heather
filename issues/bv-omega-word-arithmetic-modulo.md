@@ -1,10 +1,10 @@
 ---
 title: bv_omega: a low mask as a remainder, a borrowing subtraction modulo a power of two
-status: open
+status: closed
 labels: [tactics,bitvec]
 area: tactics
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 Found proving the word map's specification ([[runtime-hash-map-spec]],
@@ -43,3 +43,4 @@ variable rather than a refusal; `omega`'s coefficients are wide enough for
   - `omega`'s Fourier–Motzkin step no longer overflows at a `2^64` coefficient beside a bound near `2^64`: it scaled the interval only to learn which sides exist (now read off the sign), and it combines bounds by their lcm, not their product.
 
   Left: a bare `a - b` that may borrow, with no mask, is still a side condition (the wrap is stated only under a low mask); and CutSat's own resolution still overflows 128 bits on `((j + 2^64 - i) % 2^64) % 4` once the real shadow has failed (it multiplies `2^64`-scale coefficients). The word map no longer meets either. Probes and controls: `lib/_tests/std/tactic/bitvec_omega_tests.hthr` ("Arithmetic modulo a power of two").
+- 2026-12-24: Closed: merged into [[bv-omega-definition-summaries]]. Same tactic, same kind of goal: masks and subtractions that borrow.

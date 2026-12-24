@@ -1,10 +1,10 @@
 ---
 title: --timings adds a quarter to the cold check it measures
-status: open
+status: closed
 labels: [performance,tooling,instrumentation]
 area: infrastructure
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 `heather check --timings` costs about a quarter of the cold check it measures, and most of that lands in the table's `other` column, where it reads as unexplained compiler time. Found while writing [[performance-overview-2026-11-11]].
@@ -43,3 +43,7 @@ The user-time part has not been profiled. A callgrind pair of the same check wit
 ## Done when
 
 A cold showcase check with `--timings` is within a few percent of the plain one, and a run killed at the rail still leaves the running declaration's name.
+
+## Log
+
+- 2026-12-24: Closed: done. Timers no longer read files of the system for each declaration. crates/trace/src/lib.rs: one atomic switch when off, clock and counters in memory when on, and the file is written at the end; perf/README.md, Seconds or instructions

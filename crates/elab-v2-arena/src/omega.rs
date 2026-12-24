@@ -102,6 +102,10 @@ impl Module {
             notations: self.notations.clone(),
             hidden_classes: self.hidden_classes.clone(),
             explaining: self.explaining,
+            format_on_demand: self.format_on_demand,
+            record_info: false,
+            info: Default::default(),
+            stop: None,
             steps: self.steps,
             forward: self.forward,
             presumed: self.presumed.clone(),
@@ -282,6 +286,8 @@ impl Module {
         // It starts again anyway, with what it asked for.
         if self.settled().is_err() { return Err(original) }
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
+        // Only a function or a theorem can bring the arithmetic along.
+        if cold && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
         let (by, omega, order) = requested(ast, ast[root].span);
         let span = ast[root].span;
         let within = |at: Span| at.start >= span.start && at.end <= span.end;

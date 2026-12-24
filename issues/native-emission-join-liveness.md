@@ -1,10 +1,10 @@
 ---
 title: A sequence's join has the kernel work out the liveness of everything after it
-status: open
+status: closed
 labels: [performance,native,compiler]
 area: heather-in-heather
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 Found after [[native-certificate-layout-per-item]] took the layout out of the emission statements of a native tool's certificate. What was left of them on `sort_tool` (14.3 M evaluator steps over 260 statements) split evenly: the parts stated by one `refl` (127, 7.7 M), and the joins of a sequence's two parts (106 `Stmt::emits_then_of`, 6.5 M). The joins of a branch or a loop are about 5 thousand steps each; a sequence's averaged 60 thousand.
@@ -33,3 +33,7 @@ Evaluator steps, cold `write-elf`, after the layout fix and with this: `sort_too
 ## The shape that would retire all four
 
 Emission that reads its sets and does not compute them: the sets live between statements, and what is known where each starts, as notes beside the statement tree (one entry a sequence), supplied by the untrusted side. `Stmt::emits` becomes the notes' reader, and one theorem says the reader over the notes the check computes is today's `emits` (the pattern of `Stmt::checked` and `Stmt::checked_sound`). The check already makes one pass that finds every set; it would return them as the notes. Then a part of any size evaluates no liveness, the joins are all as cheap as a branch's, and the fork's reads read the same notes. It is a change to `emits`' signature, so to `native_compile_correct` and the files around it, which the one-compiler round's open pull request (#551) is rewriting: to be done on top of that.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[native-certificate-whole-program-evaluations]]. One issue for the cost of compiling; its numbers are kept there

@@ -1,103 +1,48 @@
 ---
-title: A definition's own equations, one per branch, so a proof never restates the function
+title: Use one branch of a function in a proof without writing it out
 status: open
-labels: [proofs,elaboration,native]
+labels: [proofs, elaboration, native, lost-in-cutover]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-11-14
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
-Brief §5 of the optimizer side threads (2026-11-14): to use a function in a
-proof it had to be restated. `Sha256::pushed` and `Sha256::padded` were
-`push` and `pad` again with the test's bit as a parameter, equal by `refl`,
-so that a case on the bit selected a branch.
+Every proof about a function with an `if` starts by choosing a branch. The old checker made one theorem for each: `f::True` and `f::False`, `f::False::True` for an `if` inside an `else`, `f::Cons` for a `match`, and `f::induct` for a proof that follows the function's recursion. They had the condition as a hypothesis:
 
-## What is built (2026-11-14)
+```heather
+fn mx(a, b: Nat) → Nat { if a <= b { b } else { a } }
+theorem use1(a, b: Nat, h: a <= b): mx(a, b) + 1 = b + 1 { rw(mx::True(a, b, h)); Refl() }
+```
 
-`crates/elab/src/branch_equations.rs`, elaborated after the declaration
-(`DeclarationsMut::elab_branch_equations`).
+    unknown name `mx::True`
 
-- **Which declarations.** Every `fn` (not `meta`, not a `def` value, not
-  `decreases`, `partial` or a `for` loop) whose body, after its `let`s, is a
-  test on a `Bool`: `if P`, `if h: P`, `match b { True => …, False => … }`
-  (an `_` arm standing for the other), `match h: b`. A body that calls the
-  function again is skipped: its equations are its unfolding's
-  ([[loop-invariant-rules]]'s `f::step`/`f::done`).
-- **One equation per leaf.** An arm that is itself a test is split again,
-  so `if a { … } else { if b { … } else { … } }` has `f::True`,
-  `f::False::True`, `f::False::False`; at most sixteen leaves, else none.
-- **Names** (Minus, 2026-11-14): by the arms taken, `f::True`/`f::False`,
-  minted `f#True`, `f#False#True` and designated as `f::ext` is, so no
-  name a module may declare is taken.
-- **Statement.** `f(x̄) = arm` under one hypothesis per test, in the form
-  the source wrote: `P` and `¬P` for `if P` (a `Nat` or word comparison
-  stays one), `b = True`/`b = False` for a `Bool` (`if b` where `b` is not
-  a proposition is read as the elaborator reads it, second). A condition
-  that reads a `let` before it is stated with the `let`'s value. The arm is
-  stated under the `let`s on the way to it and checked at the declaration's
-  result type (an equation's sides are inferred, so a literal arm would
-  take its default carrier otherwise).
-- **Proof.** One `Bool::convoy_true`/`convoy_false` (a test with an
-  equation) or `Bool::picked_true`/`picked_false` (one without) per test,
-  chained by `trans`; the arm is the body's own, found proofs included. The
-  checker sees each; one it refuses leaves `f` as it is, and a reference to
-  the name reports the reason (`no branch equation …`).
-- **As `simp` laws.** They are laws like any lemma: `simp_only(f::True)`
-  fires where the hypothesis is in scope (simp design §10's side
-  conditions).
+Today one states the equation and names the branch by its test:
 
-Probes: `lib/_tests/std/core/branch_equations_tests.hthr`.
+```heather
+have e: mx(a, b) = b := Condition::taken(h); rw(e); Refl()
+```
 
-## Open
+That works, and it is short for a small function. Where it hurts: the right side has to be written out in full each time, so a proof about a function with ten lines in a branch repeats those lines. `rw(Condition::taken(h))` without the statement finds nothing if the `if` is still inside `mx`. A `_` for the right side isn't filled in. For a function with `decreases` there are two steps, `f_eq` and then the branch: `chain(f_eq(n), Condition::taken(h))`.
 
-- A nested pattern; an indexed family; and the `_` arm, whose condition is
-  every other constructor's failure. (A `match` on a call's result or a
-  field, typed by the elaborator, is read since 2026-11-16:
-  [[induct-through-result-matches]],
-  `docs/tactics/functional-induction-design.md` §1.1.)
-- `f::True`/`f::False` beside `f::step`/`f::done` for a `decreases` body,
-  so the two schemes are one (the loops' generator,
-  `measure::step_equations`, would become this one after `f::unfold`).
-- `unfold`/case analysis that picks the equation itself: a case on the
-  condition that rewrites the call in each branch.
-- Cost: every branching `fn` elaborates its equations eagerly. On the
-  library (2026-11-14) about four hundred `fn`s qualify, and their
-  equations are around one percent of the library's elaboration time; the
-  largest are the lexer's `step_*` tables (read as `Bool` after the
-  proposition reading fails, so elaborated twice) and record functions
-  with long arms. Lazy generation, at a first reference, is the change if
-  that grows.
+## What should happen
+
+Either the theorems come back, made when they are first named, or `rw(mx, h)` unfolds `mx` and takes the branch that `h` decides, so that nobody has to name one. The second needs no new names. `by ground` proves `mx(a, b) + 1 = b + 1` already. It doesn't for a function with `decreases`, and it can't be used to rewrite.
+
+The old rules worth keeping: a test on `P` is stated with `P` and `¬P`, not with `= true`; at most sixteen branches; what a `let` above the `if` says goes into the statement. 14 files of the old library used them.
+
+`induct f(x)`, planned with the work on verified programs, replaces `f::induct`.
+
+## Done when
+
+`use1` can be proved without writing the branch's result, and a function with `decreases` needs one step, not two.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/definition-branch-equations.md`.
 
 ## Log
 
-- 2026-11-14: built; the SHA-256 stream proof
-  (`lib/native/crypto/sha256_stream_agreement.hthr`) uses
-  `Sha256::push::True`/`False`, `Sha256::pad::True`/`False` and
-  `Sha256::put::True` in place of `pushed`, `padded`, `push_is`, `pad_is`
-  and the hand convoy in `put_inside`. Found on the way: `omega` writes a
-  hypothesis's name into generated source, so a primed name (`h'`) breaks
-  its parse ("unterminated character literal"); the generator numbers its
-  names instead (`h2`). The whole library re-elaborated with the generator
-  on: every module passes. The SHA-256 rewrite is its own change
-  (`/mnt/project-files/branch-equations/sha256-stream-by-branch-equations.patch`
-  until it lands).
-- 2026-11-14: constructor arms. A `match` on a parameter whose written
-  type is an inductive (or `Nat`) gets `f::C` per written arm: the arm's
-  fields as parameters, typed from the declaration's field types at the
-  parameter's type arguments, and `h: x = C(ȳ)`; proved by `j` from `h`
-  to the constructor, where the `match` computes. Arms chain with tests
-  (`f::Succ::True`). PR #640 landed the SHA-256 use of the `Bool` round. On the library: about a third of the
-  `fn`s that reach the generator get equations (some thousands in all); the
-  equations' own elaboration is a few percent of the library's CPU, and a
-  whole-library sweep at three jobs is slower by a similar fraction. Lazy
-  generation at a first reference is the change that would remove it.
-- 2026-11-15: a measured (`decreases`) body has them too, each proved from
-  `f_unfold` and then the same chain of `picked`/`convoy` steps; a leaf's
-  recursive call stays the call, and the body's `on` discharges are no part
-  of an equation. Built after `f::step`/`f::done`, where the companions are.
-  The UTF-8 validator's loop proof (`examples/utf8/utf8_check.hthr`) cites
-  one per branch (`utf8_valid_from::True::False::True`): a chain of
-  `rewrite`s through the loop's step could not reach a test below a decided
-  one, whose `if False { … } else { … }` the rewrite reads only one step
-  down. Probes `halve` and `hop` in `branch_equations_tests`.
+- 2026-12-24: From `lib/std/cost/merge_sort.hthr`. After `rw(merge_eq(Cons(x, more), Cons(y, rest)))` the goal still says `match Cons(x, more) { Nil => …, Cons(head, tail) => match Cons(y, rest) { … } }`, so a reader sees the whole body and not the `if` that is left. `Condition::taken(h)` works on it. For a function with `decreases`, `by ground(log)` and `by ground(log_eq)` don't prove `n < 2 ⊢ log(n) = 0`, and `by grind(log_eq)` says "constant pattern binding every parameter". A branch that uses its test fits neither `Condition::taken` nor a lemma: [[lemma-about-an-if-that-uses-its-test]].
+- 2026-12-24: Ten theorems in `lib/std/number` do nothing else than take one branch: `gcd_step`, `bezout_step`, `prime_factors_none`, `prime_factors_step`,
+  `factor_from_stop`, `factor_from_found`, `factor_from_next`, `sieve_from_nil`, `sieve_from_stop` and `sieve_from_next`. The longest is
+  `chain(factor_from_eq(n, d), chain(Condition::skipped(large), Condition::taken(g)))`. If `omega` decided the tests from what is in scope, no `h` would have to be named, and
+  `omega` itself could prove `f(n) = 2` from `¬(n = 0)` for `fn f(n: ℕ) → ℕ { if n = 0 { 1 } else { 2 } }`. Today it answers with `f(n) = 3`.

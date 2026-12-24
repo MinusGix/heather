@@ -1,11 +1,11 @@
 ---
 title: A statement's byte nodes through the shared leaf (U5 step 5d)
-status: open
+status: closed
 labels: [native,ir,proofs,compiler]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 A statement of `Source` lowers its own byte nodes (`BufferLoad`, `BufferStore`) with code of its own: `Prog::byte_to` and `byte_from` test the index and read the buffer's address off the layout, proved by `goes_byte_to`, `goes_byte_from`, `goes_loads`, `goes_stores` and `goes_byte_node` (`lib/native/native_compile_bytes.hthr`). A function's byte nodes go through the shared leaf (`emit_leaf`, `lib/native/function_ir/function_ir_lower_calls.hthr`), which takes a buffer's home as two values of its scope and lowers an access where the path knows the index below the length. This is step 5d of U5 ([[native-one-compiler]], `docs/native/native-procedures-are-functions-design.md` §3) and step V6 of the views ([[source-buffers-as-views]], `docs/native/native-library-exports-design.md` §3.1). It is the one place the two compilers still lower the same node twice.
@@ -30,3 +30,7 @@ It pays when a statement holds a buffer's home as a word and not as a layout con
 
 - **[[statement-lends-named-buffers]]** decides what a statement's home is. Built before it, the bridge is written for literal addresses and again for words.
 - **[[native-one-compiler]]** owns the order of U5's steps.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Statements and functions had separate code for bytes; there are only functions now. docs/native/compiler-design.md §2: there is one path
