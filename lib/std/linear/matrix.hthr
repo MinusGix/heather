@@ -185,7 +185,7 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
                     K.zero_mul(_)
                 }),
             ≈ A.entry(i, j) := {
-                rw(Condition::taken((Refl(): i = i)));
+                rw(Condition::taken(Refl(i)));
                 K.one_mul(_)
             },
         }
@@ -199,7 +199,7 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
                     K.mul_zero(_)
                 }),
             ≈ A.entry(i, j) := {
-                rw(Condition::taken((Refl(): j = j)));
+                rw(Condition::taken(Refl(j)));
                 K.mul_one(_)
             },
         }

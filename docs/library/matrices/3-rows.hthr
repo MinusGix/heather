@@ -1,4 +1,4 @@
-// Trial 3: row after row in one list, and the program with three loops. `mul(a, b)` stands for
+// Trial 3: row after row in one list, and the program with three loops. `a * b` stands for
 // `a * b`, which doesn't compute yet.
 import std::algebra::ring::sums;
 import std::num::operators;
@@ -16,25 +16,25 @@ struct Matrix<m: ℕ, n: ℕ, K> {
 
 struct Rows<m: ℕ, n: ℕ, K> {
     items: List<K>,
-    full: len(items) = mul(m, n)
+    full: len(items) = m * n
 }
 
-theorem Rows::place({ m, n, i, j: ℕ }, x: i < m, y: j < n): mul(i, n) + j < mul(m, n) {
-    have below: mul(i + 1, n) <= mul(m, n) := mul_le_mono_r(n, i + 1, m, by omega);
-    have next: mul(i + 1, n) = n + mul(i, n) := {
+theorem Rows::place({ m, n, i, j: ℕ }, x: i < m, y: j < n): i * n + j < m * n {
+    have below: (i + 1) * n <= m * n := mul_le_mono_r(n, i + 1, m, by omega);
+    have next: (i + 1) * n = n + i * n := {
         rw(add_comm(i, 1));
         Refl()
     };
     by omega
 }
 
-theorem Rows::place_inj({ n, i, j, k, l: ℕ }, y: j < n, z: l < n, same: mul(i, n) + j = mul(k, n) + l): i = k ∧ j = l {
+theorem Rows::place_inj({ n, i, j, k, l: ℕ }, y: j < n, z: l < n, same: i * n + j = k * n + l): i = k ∧ j = l {
     if a: i < k {
-        have low: mul(i, n) + j < mul(k, n) := Rows::place(a, y);
+        have low: i * n + j < k * n := Rows::place(a, y);
         false_elim(by omega)
     } else {
         if b: k < i {
-            have low: mul(k, n) + l < mul(i, n) := Rows::place(b, z);
+            have low: k * n + l < i * n := Rows::place(b, z);
             false_elim(by omega)
         } else {
             have rows: i = k := by omega;
@@ -45,15 +45,15 @@ theorem Rows::place_inj({ n, i, j, k, l: ℕ }, y: j < n, z: l < n, same: mul(i,
 }
 
 namespace Rows<m: ℕ, n: ℕ, K> {
-    theorem inside(R: Rows<m, n, K>, { i, j: ℕ }, x: i < m, y: j < n): mul(i, n) + j < len(R.items) {
+    theorem inside(R: Rows<m, n, K>, { i, j: ℕ }, x: i < m, y: j < n): i * n + j < len(R.items) {
         rw(R.full);
         Rows::place(x, y)
     }
 
-    fn get(R: Rows<m, n, K>, i, j: ℕ, x: i < m := by omega, y: j < n := by omega) → K { at(R.items, mul(i, n) + j, inside(R, x, y)) }
+    fn get(R: Rows<m, n, K>, i, j: ℕ, x: i < m := by omega, y: j < n := by omega) → K { at(R.items, i * n + j, inside(R, x, y)) }
 
     fn set(R: Rows<m, n, K>, i, j: ℕ, v: K, x: i < m := by omega, y: j < n := by omega) → Rows<m, n, K> {
-        Rows { items: put_at(R.items, mul(i, n) + j, v, inside(R, x, y)), full: trans(_, _, _, len_put_at(R.items, _, v, _), R.full) }
+        Rows { items: put_at(R.items, i * n + j, v, inside(R, x, y)), full: trans(_, _, _, len_put_at(R.items, _, v, _), R.full) }
     }
 }
 
@@ -85,10 +85,10 @@ fn Matrix::mul<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(A: Matrix<m, n, K>, B: Matri
 }
 
 namespace Rows<m: ℕ, n: ℕ, K: Semiring> {
-    fn matrix(R: Rows<m, n, K>) → Matrix<m, n, K> { Matrix { entry: λ i j => or_pad(nth(R.items, mul(i, n) + j), 0) } }
+    fn matrix(R: Rows<m, n, K>) → Matrix<m, n, K> { Matrix { entry: λ i j => or_pad(nth(R.items, i * n + j), 0) } }
 
     theorem matrix_get(R: Rows<m, n, K>, i, j: ℕ, { x: i < m }, { y: j < n }): R.matrix.entry(i, j) = R.get(i, j) {
-        have found := read_index(R.items, mul(i, n) + j, inside(R, x, y)).found;
+        have found := read_index(R.items, i * n + j, inside(R, x, y)).found;
         rw(Rows::matrix, found);
         Refl()
     }
@@ -98,10 +98,10 @@ namespace Rows<m: ℕ, n: ℕ, K: Semiring> {
     {
         rw(Rows::matrix, Rows::set);
         if same: k = i ∧ l = j {
-            rw(same.left, same.right, nth_put_at_same(R.items, mul(i, n) + j, v, inside(R, x, y)));
+            rw(same.left, same.right, nth_put_at_same(R.items, i * n + j, v, inside(R, x, y)));
             Refl()
         } else {
-            rw(nth_put_at_other(R.items, mul(i, n) + j, v, inside(R, x, y), mul(k, n) + l, λ e => same(Rows::place_inj(t, y, e))));
+            rw(nth_put_at_other(R.items, i * n + j, v, inside(R, x, y), k * n + l, λ e => same(Rows::place_inj(t, y, e))));
             Refl()
         }
     }

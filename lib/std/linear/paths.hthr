@@ -38,16 +38,20 @@ theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): �
         0 => λ j _ => if same: i = j { Refl() } else { Refl() },
         k + 1 with (before) => λ j _ => {
             let A := (Matrix::roads(n, road)) ^ k;
-            have last: (∀ l: ℕ, l < n → len(if road(l, j) { map(ways(n, road, k, i, l), λ way => way ++ [j]) } else { [] }) = mul(A.entry(i, l), if road(l, j) { 1 } else { 0 })) := λ l inside => if there: road(l, j) {
+            let last: ℕ → List<List<ℕ>> := λ l => if road(l, j) { map(ways(n, road, k, i, l), λ way => way ++ [j]) } else { [] };
+            have each: (∀ l: ℕ, l < n → len(last(l)) = A.entry(i, l) * (if road(l, j) { 1 } else { 0 })) := λ l inside => if there: road(l, j) {
                 calc {
                     len(map(ways(n, road, k, i, l), λ way => way ++ [j])) = len(ways(n, road, k, i, l)) := len_map(_, _),
                     = A.entry(i, l) := before(l, inside),
-                    = mul(A.entry(i, l), 1) := sym(_, _, (Nat::semiring).mul_one(_)),
+                    = A.entry(i, l) * 1 := by omega,
                 }
             } else {
-                sym(_, _, (Nat::semiring).mul_zero(_))
+                by omega
             };
-            trans(_, _, _, len_gather(n, _), Semiring::sum_congr(n, last))
+            calc {
+                len(gather(n, last)) = ∑ l < n, len(last(l)) := len_gather(n, last),
+                = ∑ l < n, A.entry(i, l) * (if road(l, j) { 1 } else { 0 }) := Semiring::sum_congr(n, each),
+            }
         },
     }
 }

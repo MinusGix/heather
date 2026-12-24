@@ -70,7 +70,7 @@ theorem sum_pick<K: Semiring>(n, p: ℕ, v: ℕ → K, d: K, inside: p < n): ∑
                 K.mul_zero(_)
             }),
         ≈ v(p) * d := {
-            rw(Condition::taken((Refl(): p = p)));
+            rw(Condition::taken(Refl(p)));
             K.refl(_)
         },
     }
