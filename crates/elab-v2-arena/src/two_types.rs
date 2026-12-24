@@ -59,10 +59,13 @@ impl Module {
     }
 }
 
+/// The product with its type, or two operands and the type that they have.
+type Product = std::result::Result<(E, E), (E, E, E)>;
+
 impl Elab<'_, '_> {
     /// `a * b`, by the function for the types of `a` and `b`. Without one, these
     /// are the operands of an operator that is about one type.
-    pub(super) fn factors(&mut self, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<std::result::Result<(E, E), (E, E, E)>> {
+    pub(super) fn factors(&mut self, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<Product> {
         let mut found = self.module.times();
         let numbers = [a, b].map(|x| self.only_numbers(x));
         if found.is_empty() || numbers == [true, true] { return self.operands(a, b, expected, d).map(Err) }
