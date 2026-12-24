@@ -125,7 +125,7 @@ Near the largest word, `i + 32` starts again at 0, and the test holds. In C it c
 
 ## What the compiler has to know
 
-- **Two types of value,** `n` lanes of one width, and `n` bits. A value takes as many registers as it needs, as a buffer takes two today.
+- **One more type of value,** `n` lanes, which are words of one width or bits. A value takes as many registers as it needs, as a buffer takes two today.
 - **One operation, "this on each lane",** for every operation that there is. `x + 0 = x` then holds on lanes because it holds on each.
 - **Five that aren't lane by lane:** read, write, the same value in all lanes, "does none pass?" and "put them together". A sixth, "add up eight neighbours", is only for sums of bytes in 64 bits.
 
@@ -249,27 +249,30 @@ It is 220 lines, with [90 more](../../lib/x86/Thread/TwoWords.hthr) in `lib/x86`
 ### Types and operations
 
 ```heather
+// What one lane has.
+inductive Kind { word(w: Width), bit }
+
 inductive Ty {
     …
-    // `n` words of one width, side by side.
-    lanes(n: Nat, w: Width),
-    // The answer of a comparison: `n` bits.
-    marks(n: Nat)
+    // `n` of them side by side. A comparison gives `n` bits.
+    lanes(n: Nat, k: Kind)
 }
 ```
+
+[`lane_ops.hthr`](../../examples/compiler-sketch/lane_ops.hthr) has this type and the operations with their meaning, as a checked file that uses the compiler's own `Op` and `compute`:
 
 | `Op` | Its meaning | On x86-64 |
 | --- | --- | --- |
 | `each(n, o)` | `o` on each lane, for an `o` that takes and gives words or bits | one instruction for each register, or the sequence below |
-| `all(n, w)` | the same word in each lane | `movd` or `movq`, then `pshufd`. A byte is multiplied by `0x0101…` first |
-| `load_lanes(n, w)` | `Lanes::load(xs, i, n, …)`. It may run if `i + n <= len(xs)` | `movdqu` |
-| `store_lanes(n, w)` | `Lanes::store(out, i, x, …)`, with the same condition | `movdqu` |
-| `together(n, o)` | `Lanes::together(o, unit, x)`, for an `o` with an instance | half of the lanes on the other half, `log2 n` times |
+| `all(n, k)` | the same word in each lane | `movd` or `movq`, then `pshufd`. A byte is multiplied by `0x0101…` first |
+| `load(n, w)` | `Lanes::load(xs, i, n, …)`. It may run if `i + n <= len(xs)` | `movdqu` |
+| `store(n, w)` | the `n` words go to `out` from `i` on, with the same condition | `movdqu` |
+| `together(n, k, w)` | `Lanes::together`, for `+`, `*`, `&`, `\|` and `⊕` | half of the lanes on the other half, `log2 n` times |
 | `none(n)` | does no lane pass? | `pmovmskb` and a test |
 
-- **`each` contains an ordinary operation.** So a `rule theorem` about words holds on lanes by one proof for all rules, as the optimizer asked.
-- **A buffer isn't put into lanes.** In `each(n, load)` the buffer would be the same for every lane, and only `i` differs. That is reading from `n` places at once, which this processor can't do. So it's an operation of its own, for neighbours.
-- **`marks` have no fixed form.** On x86 a comparison gives lanes of all ones or all zeros, as wide as the words that were compared. So `Desc` says how wide, as `asked` says today where a comparison is. The source never sees it.
+- **`each` contains an ordinary operation,** and its meaning is `compute(o, …)` for each lane. So it is given once, for all operations. `each_has` and `law` say that a rule about words holds on lanes, for any rule, as the optimizer asked. `without_carry`, one of its rules, is the example.
+- **`load` isn't `each(n, load)`.** There the buffer is the same for every lane, and each has a place of its own. This processor has no instruction for it. Neighbours are what it can read at once, and `load_is` says that this is the library's `Lanes::load`.
+- **Bits have no fixed form.** On x86 a comparison gives lanes of all ones or all zeros, as wide as the words that were compared. So `Desc` says how wide, as `asked` says today where a comparison is. The source never sees it.
 - **Adding up at the end** is proved by halves, in [`halves.hthr`](../../lib/std/data/lanes/halves.hthr): `Lanes::together_halved` for any operation that has the laws, and `InLanes::halved_down` for one register.
 
 **Everything compiles.** A register is two words of 64 bits here, so `&`, `|` and `⊕` always have an instruction. For the rest, each lane is taken out, computed by today's code for words, and put back. This is a step before the plan, proved once from `Op`'s meaning alone.
@@ -295,7 +298,7 @@ The lines are guesses. `Ty::thing`, a type that takes no register, needed 476 ne
 
 | Files in `lib/native` | Today | What changes | New lines |
 | --- | ---: | --- | ---: |
-| `value`, `op` | 471 | two types, six operations and what they mean | 180 |
+| `value`, `op` | 471 | one type, six operations and what they mean, as in the trial | 180 |
 | `frame`, `called`, `called_back`, `guarded` | 1,400 | the new field of `Holds` | 120 |
 | `ins`, `words`, `know`, `assign` | 1,993 | instructions on pairs: two registers, a constant (`pshufd`, shifts), read, write, to a word and back. The proofs are the trial's | 550 |
 | `plan`, `slots` | 1,927 | the second list, pairs of slots, and what one instruction of words becomes | 350 |
@@ -310,8 +313,8 @@ The lines are guesses. `Ty::thing`, a type that takes no register, needed 476 ne
 
 1. The row in `Holds`, and the end of `stays_put`. No instruction uses it yet.
 2. The instructions, the plan and the slots, tested with code for words by hand.
-3. The two types, `each`, `all`, `load_lanes` and `together`. Then `sum` compiles when it is written with `Lanes::each_by`.
-4. `marks` and `none` for `memchr`, and `store_lanes` for loops that write.
+3. The type, `each`, `all`, `load` and `together`. Then `sum` compiles when it is written with `Lanes::each_by`.
+4. Lanes of bits and `none` for `memchr`, and `store` for loops that write.
 5. "Each lane on its own", so that nothing is refused.
 
 The first step touches files that are being changed for things from outside. So it starts when that is in.
