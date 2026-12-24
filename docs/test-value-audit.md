@@ -153,7 +153,7 @@ What the wrapper costs:
 - The program can't be imported, run with `--only`, timed with `--timings`,
   or exported.
 - It links into a test binary. The families
-  (`docs/infrastructure/elab-test-families-design.md`) contain that cost, but they don't
+  (`docs/infrastructure/elab-test-families-design.md@legacy-final-2026-12`) contain that cost, but they don't
   remove it.
 
 **Verdict.** Keep the content and change the form: a `.hthr` corpus checked

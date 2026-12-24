@@ -1,10 +1,10 @@
 ---
 title: A module image moved over another world fails instead of rebuilding when the store is rewritten concurrently
-status: open
+status: closed
 labels: [tooling,infrastructure,cache]
 area: infrastructure
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 Under `scripts/test --pr`, three native test targets failed together because
@@ -46,3 +46,7 @@ A move or replay whose world no longer matches (another length, a binding
 with no counterpart) falls back to elaborating the module, as a miss does,
 with a one-line note; and a reproduction (two processes over one store, one
 rewriting the images the other has planned) passes.
+
+## Log
+
+- 2026-12-24: Closed: done. Tried several checks at once over one empty cache: all pass. crates/k1-modules/src/storage.rs writes a new file and renames it; crates/k1-modules/tests/project.rs, corrupt_cache_recovers: an unusable entry is checked again

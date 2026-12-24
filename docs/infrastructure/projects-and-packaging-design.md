@@ -244,7 +244,7 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
 ## 4. What it can't do yet
 
 - **Not every function can be compiled.** The compiler in the library takes machine
-  words, `Bool` and lists of words, and no calls or recursion yet. It says what
+  words, `Bool` and lists of words. If it can't compile a function it says what
   stands in the way. Checking has no such limit.
 - **A function on `Nat` is refused**, since a `Nat` can be larger than any register.
   [What each kind of function needs](../../issues/no-c-in-the-build.md#what-each-kind-of-function-needs).
@@ -252,8 +252,7 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
   the compiler is right ([issue](../../issues/native-compiler-imports-its-proof.md)).
 - **The version means little until there are releases.** It is `0.0.1` in every
   build today, and nothing compares the program with the library beside it.
-- **No release is made.** `scripts/package-release` and `scripts/warm-release-cache`
-  still build the removed crate. The two copies in §2 are all that is needed.
+- **No release is made.** The two copies in §2 are all that is needed.
 
 ## 5. What the previous toolchain had
 

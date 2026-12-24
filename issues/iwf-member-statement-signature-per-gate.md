@@ -1,9 +1,9 @@
 ---
 title: Each member of a mutual group re-judges the family signature in its own statement gate
-status: open
+status: closed
 labels: [elaboration,inductives,performance]
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-24
 area: language
 milestone: [math-metatheory]
 ---
@@ -43,3 +43,7 @@ judges references), which removes 1 and most of 2; a global-use bound in
 
 Acceptance: `inductive/mutual-recursion` towards 1 over 4..32 and the ring's
 whole-file gate about linear from 80 to 160, or a recorded reason.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Mutual types are declared as one block, not encoded; 80 of them check in 0.6 s. docs/kernel/k1-spec.md §3; run with 10, 40 and 80 types on 2026-12-24. Mutual functions are missing: issues/mutual-recursion-measure-synthesis.md

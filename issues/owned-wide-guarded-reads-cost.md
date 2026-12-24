@@ -1,48 +1,49 @@
 ---
-title: owned fn: many guarded reads in a row blow up planning and certification; the planner spills nothing under a branch
+title: The proof that a function compiled runs out of steps at about 15 tests
 status: open
 labels: [ownership,native,perf]
 area: heather-in-heather
-milestone: [nh-ownership]
+milestone: [nc-way-down]
 created: 2026-12-03
-updated: 2026-12-04
+updated: 2026-12-24
 ---
 
-Guarded element reads (issues/owned-nth-unwrap-or-unchecked-read.md) cost a
-join each. `examples/owned-native/kernels.hthr`'s straight-line kernels pay
-for many of them in a row:
+`by read` makes code for a function, and one line proves that the machine code passed the
+compiler's own tests. For a function of ordinary size that line fails:
 
-- `wide16` (sixteen `xs.nth(k).unwrap_or(0)`) still plans and lowers, but
-  `compile-owned --no-certify` takes about nine minutes of a release build
-  (2026-12-03), nearly all of it planning, and its certificate exhausts the
-  test's 8 GiB rail. It certified, in seconds, while the reads were
-  unchecked (issues/compile-owned-certificate-fuel.md), and it has left
-  `crates/cli/tests/native_owned.rs` for now.
-- `wide24` in the same form exhausted memory while planning, before any
-  certificate. It now reads under one bounds test,
-  `if 24 <= xs.len() { … xs.at(k) … }`, so each read is the proven plain
-  load. Its refusal changed: the planner spills nothing inside a branch's
-  arm, so it runs out of registers there ("in the second arm of the branch
-  on 4: … no register takes 62"), not at the frame's eight slots.
+```heather
+fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs)) → u64 {
+    if n < 16 { 0 }
+    else if xs[0] == 60 { 0 } else if xs[1] == 61 { 1 } …      // 16 such tests
+    else { 99 }
+}
+fn f_native → Native(f) { by read }
+theorem f_compiles: (Native::compile_native(f_native)).ok = true { Refl() }
+```
 
-The same one-test form for `wide16` is refused for the same reason. Two
-gaps, either of which brings the kernels back:
+```text
+error: the kernel ran out of steps before it could decide this declaration.
+```
 
-- the planner (`lib/native/bytes_level/bytes_level_plan.hthr`) spills to
-  frame slots inside a branch arm as it does in straight-line code (the
-  unified framed-spilling work);
-- consecutive guarded reads of one sequence cost less to plan and certify:
-  the planning and certificate cost grows much faster than the number of
-  joins, which is worth profiling before guessing (a join's arms are a
-  load and a constant).
+With 12 tests it checks in about 4 seconds. With 16 it doesn't. `lower_bound` and
+`divided_often` in the examples have the same problem
+([machine.hthr](../lib/native/examples/machine.hthr) says so). A scanner that looks for a few keywords is already too large.
+
+## What should happen
+
+- The cost grows in proportion to the code, and a function with a hundred tests and reads compiles.
+  `docs/native/compiler-design.md` §7 has measured that for the reader. The same table is needed for the
+  machine stage: tests in a row, reads in a row, values that live at the same time.
+- Find what grows faster (`scripts/perf why`). A limit that is raised only moves the problem.
+- Better still, the line goes away: a theorem says that a plan with a slot for each value always
+  passes (§10, "How a plan can never fail").
 
 ## Done when
 
-`wide16` certifies again (back in `crates/cli/tests/native_owned.rs`'s
-exit cases), and `wide24`'s refusal is the
-frame's eight slots again.
+The function above checks with 100 tests, in time proportional to their number.
 
-## Log
+## From before
 
-- 2026-12-03: The first gap is closed: the planner spills inside a branch's arms (the frame-spilling branch, [[bytes-level-planner-limits]]). `wide24`'s refusal is the frame's again: "its frame: it needs 10 slots (the call saves' and the frame slots'), past the 8 a routine has" (crates/cli/tests/native_owned.rs pins it). Ten slots fit the frame's imm8 opening with every callee-saved register, so raising the cap to ten (bounds only, no new instruction forms) would compile it. `wide16` is unchanged here (its cost is the guarded reads' joins).
-- 2026-12-04: `wide24` now compiles: its frame (ten slots and six saves) is under the widened cap ([[bytes-level-planner-limits]]); it runs natively in crates/cli/tests/native_owned.rs.
+In the old toolchain 16 reads in a row took nine minutes to plan, and its insertion sort six and a half.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/owned-wide-guarded-reads-cost.md`.

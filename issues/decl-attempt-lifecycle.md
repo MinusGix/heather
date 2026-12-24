@@ -1,10 +1,10 @@
 ---
 title: Explicit declaration-attempt lifecycle: scoped attempt API, phase check, structural reset, delta_psi upkeep
-status: open
+status: closed
 labels: [elaboration,refactor,state-machine]
 area: infrastructure
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 Give the declaration attempt an explicit lifecycle: a scoped API for the attempt protocol, a phase check on `prepare`, structural reset, and `delta_psi` maintained by the operations that move it.
@@ -33,3 +33,7 @@ An ordinary declaration's scratch state moves Idle → restartable → elaborati
 ## Related
 
 Filed together from the implicit-state-machines survey (`docs/elaborator/implicit-state-machines-survey.md`, 2026-11-02, ranked there): [[elab-field-lifetimes-explicit]], [[module-pass-state-machine]], [[kernel-psi-bound-cache]], [[goal-slot-state-enum]], [[kernel-checker-mode-enum]].
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The attempt state with its hand-kept resets doesn't exist. crates/elab-v2-arena/src/solve.rs, Arena: the arena is reset for each declaration; a restart copies the Module as it was between two declarations (crates/k1-modules/README.md, Incremental builds)

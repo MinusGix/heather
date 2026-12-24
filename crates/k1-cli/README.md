@@ -123,4 +123,4 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
   `-fno-builtin`, or choose another name.
 - If one function can't be compiled, nothing is written, and the message names it and says why. A function on `Nat` is refused, since a `Nat` can be larger than any register: use `u64`. Not yet: tables of
-  constants, counting bits, more than six words of arguments, results that C can't receive in two registers, and very long functions.
+  constants, more than six words of arguments, results that C can't receive in two registers, and very long functions.

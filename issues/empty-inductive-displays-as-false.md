@@ -1,10 +1,10 @@
 ---
 title: An empty inductive declared under another name displays as False
-status: open
+status: closed
 labels: [diagnostics,elab,tutorial]
 area: language
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 An inductive type with no constructors becomes the kernel's built-in empty
@@ -34,3 +34,7 @@ kernel type.
   module that shows it, when exactly one such declaration is in scope.
 - Or refuse a second empty inductive under another name, pointing at
   `False`, so the identification is visible where it happens.
+
+## Log
+
+- 2026-12-24: Closed: done. A type of one's own without constructors is printed by its own name. Tried on 2026-12-24 with the current checker: with `inductive Never {}`, the goal says `Never`. crates/elab-v2-arena/src/print.rs

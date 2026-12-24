@@ -1,18 +1,18 @@
 ---
 title: Make opening and editing a big proof feel quick
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 ---
 ## Done when
 You can open a large proof, break a line, fix it and undo the edit without waiting for the whole file each time. The editor reports the same errors as a fresh check.
 
 ## Evidence
-In one benchmark the first edit took about 7 milliseconds inside the checker. Opening the file took about 300 milliseconds, even with a warm cache. Heather still had to unpack all 1,771 saved records.
+An edited file is checked again as a whole, with its imports from the cache. For most library files that is well under a second. The old checker could redo a single declaration and kept a process running between edits. Both are gone.
 
 ## Remaining
-Measure from opening the file to seeing the first useful answer in the editor. Find out how much work can wait, and check that changing an import never leaves an old answer on screen.
+Measure from saving the file to seeing the first useful answer, for a large file near the end of the import chain. Find out how much of a check is needed after changing one proof, and check that changing an import never leaves an old answer on screen.
 
 ## Resume
-Time the SwissTable and induction examples from a cold editor through failure, repair and undo. Compare results to a clean run after adding a dependency and changing an import. Separate opening costs from daemon edit time.
+Run `scripts/perf` and look at its edited checks. Then take the slowest library file from `heather check --timings`, change one proof in the middle, and compare with a check from an empty cache. That says whether a cache for each declaration is worth building.
 
 ## Handoff
-See [[demand-replay-retries]], [[swiss-table-demand-fallback]], `crates/cli/tests/unified_demand_cache.rs` and §8 of `docs/language/package-order-independence-design.md`. Preserve the repeat-edit lookup budget.
+`crates/k1-modules/README.md` explains when a module is reused, and `perf/README.md` the measurements. The old design for single declarations is in `docs/infrastructure/declaration-slice-replay-design.md` and §8 of `docs/language/package-order-independence-design.md`. A language server would keep the imports in memory, see [[lsp-from-the-meta-layer]].

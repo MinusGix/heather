@@ -1,10 +1,10 @@
 ---
 title: Expose shared arithmetic reflection for future solvers
-status: open
+status: closed
 labels: [proofs,elaboration,arithmetic,design]
 area: tactics
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-24
 ---
 
 Finish separating canonical arithmetic reflection and certificate plumbing
@@ -34,3 +34,7 @@ solver framework designed in advance.
   consumer that makes the extraction concrete.
 - **[[grind-port]]** owns whole-solver orchestration, not this representation.
 
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. It split a Rust file that is gone; every arithmetic tactic today reads kernel terms through one shared carrier module. crates/elab-v2-arena/src/tactics/carrier.rs
+- 2026-12-24: Closed: this can't come up any more. It split a Rust file that is gone; linarith and omega have separate readers now, so neither gets the other's search. crates/k1-tactics/src/farkas.rs and crates/k1-omega/src/lower.rs

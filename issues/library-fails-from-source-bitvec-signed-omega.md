@@ -1,9 +1,9 @@
 ---
 title: The library does not check from source at master: omega is stuck in BitVec::toInt_ofInt_of_fits (bitvec_signed.hthr)
-status: open
+status: closed
 labels: [library,elab,regression]
 created: 2026-12-08
-updated: 2026-12-12
+updated: 2026-12-24
 area: tactics
 ---
 
@@ -81,3 +81,5 @@ will say.
 - 2026-12-12: At ebdbbac1a the signed round trip passed from source, but adding --review made the kernel reject BitVec::toInt_ofInt_of_fits#aux1 at fits.right with and without --cache. Passing the two projections directly to the match clears the failure. To reproduce the remaining review-mode discrepancy, reintroduce let lo = fits.left and let hi = fits.right before the match and apply it to lo and hi.
 - 2026-12-12: Reproduced the BitSet binder failures and SlotMap request overruns at 27e145bc7. BitSet now fixes the bit position during induction. SlotMap transports the sum_map_update_nth law across an occupancy equivalence. Both modules and the collection, core structures and view tests pass with axioms denied. An unrestricted induction scope problem remains. In auto_induct_tests.hthr, remove fixed := [acc] from neg_false_sum_acc to reproduce the two-binder Expr error, or remove fixed := [bit] from the word proofs. The cell-count and implicit vector tests need their local step equations to close within the usual search budget.
 - 2026-12-12: 2026-12-12: A `scripts/test --pr` on `claude/awesome-rubin-09xh6u` (f1960e8 plus new, unimported regex modules) fails `library.rs` on `lib/_tests/native/runtime/rt_tests.hthr` (`by reflects_as(…)`: "rt: the reflection differs", and `NotConvertible` at `leaf_misreflects`, `safe_pred_plain_if`, `push_line_misreflects`) and `lib/_tests/lang/ownership/owned_union_find_tests.hthr` (`by cs_grind(…)`: "push_inv: Or split did not close every branch", then unbound `ends_into`/`link_case`/`link_merged`); both reproduce with `heather check --cache` on the module alone. `native_dropin` (2) and `native_lift_obj` (5) fail on `by grind_using(…)`: "the tactic's result is not a term" (`memchr8_absent`, `run_spec`) and a `bv_decide` past 10000 requests.
+- 2026-12-24: Closed: done. That module and its proof were replaced; signed words are proved by bv_decide, and the full test run checks lib from source. lib/std/tactic/bv/signed.hthr; crates/k1-cli/tests
+- 2026-12-24: Closed: done. The theorem that failed is proved in lib today, and the test of the whole library checks it from source. lib/std/data/bitvec/sint.hthr (toInt_ofInt_of_fits); crates/k1-cli/tests/library.rs

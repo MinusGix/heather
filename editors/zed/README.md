@@ -2,31 +2,26 @@
 
 This extension recognizes `.hthr` files and provides Tree-sitter highlighting,
 matching brackets, indentation, outline entries, function/type text objects,
-and compiler diagnostics plus names through `heather-lsp`.
+and errors, goals, names and completion through `heather lsp`.
+
+> Most of `lib/` doesn't parse with the grammar yet
+> ([issue](../../issues/tree-sitter-grammar-drift.md)), so colours and the
+> outline are wrong in places. Errors, goals and names come from the server.
 
 ## Language server
 
-Install the server somewhere on Zed's `PATH`:
+The extension starts `heather lsp`, so `heather` has to be on the `PATH`. The
+server checks the text as you type, with the unsaved text of other open files.
+Hover shows the type and, in a proof, the goal.
 
-```sh
-cargo install --path crates/lsp
-```
-
-The server checks an opened file, including its import closure, from the
-buffer Zed sent rather than from the last saved copy. It checks again when the
-file is saved. Edits between saves update document and workspace symbols but
-do not run the compiler on every keystroke. This keeps large standard-library
-modules responsive while still making save the natural diagnostic boundary.
-
-Open the Heather repository as the Zed project. The server automatically adds
-`lib/std`, `lib`, and the project root to Heather's module search path, so a
-file anywhere under `lib/` can resolve its standard-library imports.
+It finds imports as `heather check` does: from the `heather.toml` above the
+file, or from the folder of the file, and in Heather's library.
 
 ## Local development
 
 1. Run `npm install` in `tree-sitter-heather`, then run
    `scripts/check-tree-sitter` from the repository root.
-2. Install `heather-lsp` as above, then run `scripts/zed-dev-extension` from
+2. Run `scripts/zed-dev-extension` from
    the repository root (the script itself is independent of its working
    directory, so an absolute invocation works from anywhere). It creates the
    ignored `editors/zed/.dev` extension with a local Git snapshot of the

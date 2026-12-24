@@ -1,10 +1,10 @@
 ---
 title: What is left of shift_global after the signature memo: Psi-multiplicity times signature size
-status: open
+status: closed
 labels: [kernel,conversion,performance]
 area: kernel
 created: 2026-09-19
-updated: 2026-10-25
+updated: 2026-12-24
 ---
 
 With [[global-ref-rescope-per-occurrence]] fixed (2026-09-19), the *occurrence*
@@ -90,3 +90,4 @@ that does not exist.
   reasoning above stands, but the +2.8 % should not be quoted as its evidence.
 - 2026-10-25: From docs/surveys/segmap-survey.md §2: candidate 1 stays a weight-0 thinning (a constant offset, composing by addition), which is all a lazy signature read needs. A cutoff (invariant (I) of the lazy-offset design) would need a weight-1 offset, i.e. northeast c then north k; but the boxed sites materialize for trap 2 (boxes compare by ==), not for lack of a cutoff, so a richer offset type alone would not make them lazy.
 - 2026-11-05: gardener: cites a file it shares with [[env-lookup-depth]] (`docs/surveys/segmap-survey.md`); [[open-payload-shift-copies]] (`docs/surveys/segmap-survey.md`); [[perf-dashboard]] (`perf/README.md`).
+- 2026-12-24: Closed: this can't come up any more. Signatures aren't shifted any more: definitions have fixed numbers. docs/kernel/k1-spec.md §2

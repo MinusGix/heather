@@ -1,39 +1,26 @@
 ---
-title: "Derive a finite type's instance for an enum: the generator cannot build a match"
+title: generate fintype(T) for a type with a few cases
 status: open
 labels: [stdlib,derive,generators,finite]
 area: tactics
-milestone: [math-finite]
+milestone: [none]
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
-Found by [[finite-types-and-enumeration]] (2026-11-11).
+A type with a few cases is finite, and the library can use that: test a claim on all its values, count them, search them
+(`class Fintype` in `lib/std/core/fintype.hthr`). For each own type the instance is written by hand, and it is all routine:
 
-An enum's `Fintype` instance is mechanical
-(`lib/_tests/std/data/fintype_tests.hthr`, `Color`): the constructor
-list, a `match` with one `Inl(refl)` per constructor for completeness,
-and one refuted equation per pair of constructors for `NoDup`. A
-generator in `lib/std/tactic/derive.hthr` can produce the instance
-declaration (`AsInstance`) and the list, but not the two proofs: the
-reflected `Expr` (`lib/std/tactic/tactic.hthr`) has application, `λ`,
-`Π` and equations, and no `match` or eliminator.
+```heather
+inductive Color { Red, Green, Blue }
+```
 
-## Scope
+needs the list `[Red, Green, Blue]`, a proof that each colour is in it, and a proof that none is there twice.
 
-- Give generators a way to build a case analysis over a named inductive:
-  a `Match` node in `Expr`, or a request answering the type's eliminator
-  as a handle ([[generator-ctors-open-types]] owns the neighbouring
-  `Ctors` questions).
-- `generate fintype(T);` for an inductive whose constructors have no
-  fields, then for constructors whose fields are finite types (a sum of
-  products of the fields' enumerations).
-- The `NoDup` evidence is quadratic in the constructor count as written
-  by hand. Generate it through an injection into `Fin(n)` (the
-  constructor's index) and `List::nodup_map`'s converse, so it is linear.
+Wanted: `generate fintype(Color);`. First for cases without fields, then for fields that are finite themselves. An instruction set with
+a few dozen cases has to be quick, so the proof that nothing occurs twice should go through the number of each case and not through all pairs.
 
-## Done when
+It could be the third built-in generator in `crates/k1-derive`, or the first in Heather ([[generators-in-the-language]]).
+For a proof about one value `match c { _ => by omega }` already goes through all cases without an instance.
 
-`generate fintype(Color);` replaces the hand instance in the probes, and
-an opcode-sized enum (a few dozen constructors) derives within the
-suite's rails.
+The text before the move to K1: `git show legacy-final-2026-12:issues/derive-fintype-for-enums.md`.

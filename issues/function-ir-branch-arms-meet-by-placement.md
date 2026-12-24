@@ -1,71 +1,50 @@
 ---
-title: A branch keeps only the registers its arms agree on, so a placement can lose an output
+title: Prove that every supported program gets a register plan
 status: open
 labels: [native,x86,ir,proofs]
 area: heather-in-heather
-milestone: [nh-library]
+milestone: [nc-way-down]
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
-The function compiler's code for a `Conditional` ends each arm where the
-placement left it, and continues from the meet of the two arms' files
-(`File::meet`, `lib/native/function_ir/function_ir_lower_structured.hthr`):
-a register is known after the branch only where both arms hold the same
-value in it. Nothing in the emitter brings an output to a common place. So
-whether a branch's outputs survive it is the placement's to arrange, and a
-placement that puts one output in different registers in the two arms
-loses it; the next read of it is a refusal (`lower_program_lent` is
-`None`) with no reason given.
+`compile` chooses registers with a program that nobody has to trust, and a test accepts or refuses the choice. If it refuses,
+the answer is `ok = false`. Nothing says that this can't happen to the next program:
 
-The heuristic (`StructuredRegion::plan_in`) arranges it by picking a
-target register for each output (`pick_targets`) and asking each arm's
-node for that output to take it if it is free. It is not free when another
-live value was put there first. Met in U3c step 3c
-([[native-one-compiler]], `docs/native/native-one-compiler-design.md` §2.3): the
-reflector writes a self-call's arguments left to right, so a loop over a
-span makes its next index before it reads the byte, the tally then took
-the register the next index was wanted in, and the generated loop was
-refused though the hand-ordered one of step 2 was taken
-(`count_early_body` beside `count_body` in
-`lib/_tests/native/runtime/rt_span_loops_tests.hthr`).
+```
+fn pick(c: Bool, a, b: u64) → Pair<u64, u64> { if c { (a, b) } else { (b, a) } }
+```
 
-## What the library does about it
+Here the two ways want `a` and `b` in each other's places. This one compiles today. The old compiler refused programs like it and only said
+that they were refused.
 
-A branch whose first plan loses an output read after it is planned a
-second time `apart`: fresh places inside it keep clear of every register
-something is wanted in, while another is free. A branch whose first plan
-loses nothing keeps that plan, so no compiled code changed. This is a
-second guess, not a guarantee: under register pressure the second plan can
-lose an output too.
+## What should happen
 
-Keeping wanted registers clear everywhere, as the first and only plan, also
-works and is simpler. It changes the registers of nearly every compiled
-function (a straight-line body's temporaries leave RAX to the result), so
-every pinned program in `crates/elab/tests/fixtures/function_ir_*` and the
-checked-in `crates/linked/generated/*.s` would be rewritten. Left as a
-choice for a round about the heuristic.
+Every program that the compiler supports gets a plan, and that is a theorem. `docs/native/compiler-design.md` §10 has the idea ("How a plan can never fail"):
+give each word its own place on the stack and compute through two or three registers that hold nothing in between. `assign` accepts that plan by the same recursion
+as `assign_right`. `compile` takes the good plan when it passes and this one otherwise, and `ok` goes from the theorem.
 
-## The fix in the emitter
+Minus wants this proof before the compiler takes plans from outside (§19, question 13).
 
-Each arm ends with moves of the branch's outputs to the targets
-(`File::move_outputs`, as a function's end and a loop's back edge already
-do, with `outputs_check` judging where they end), and the code after the
-branch starts from the targets' file. Then any placement that keeps the
-outputs alive compiles, the meet is needed only for what crosses the branch
-untouched, and the placement heuristic's target requests become a way to
-save moves instead of a condition of compiling. The targets would be part
-of the placement (untrusted), as a loop's state registers are.
+Until it is there, a refusal says which value it is about, where it was, and where it was expected.
 
-## Acceptance
+## Programs that the old compiler refused
 
-- A branch with two outputs whose arms place them crosswise compiles, with
-  the moves, under any placement that keeps them in registers.
-- The second plan in `plan_in` is deleted.
-- A refusal at a lost value says which value and where
-  (the refusal reasons of `Source::refusal` do for statements; the function
-  compiler's `None` says nothing).
+They make good tests:
 
-## Log
+- the two ways of a branch leave two results crosswise, as in `pick`
+- one way makes a result with a call and the other doesn't
+- a loop that carries twelve values and calls a function with six arguments
+- two spans and a count compared in one loop (`differ_from`)
 
-- 2026-11-11: Filed from U3c step 3c with the second plan as the stopgap.
+## Done when
+
+The theorem has no `ok`, or only the condition that code and frame are smaller than 2 GiB, and the four programs are in
+`lib/native/examples`, those with calls after [[x86-calls-stack-frames]].
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/function-ir-branch-arms-meet-by-placement.md`.
+
+## From merged issues
+
+- [[planner-branch-output-from-call]]: When one way of a branch makes the result with a call, it arrives in `rax`, and the other way has it elsewhere. The old planner lost it when `rax` was taken by something else after the join.
+- [[native-emission-total]]: The later steps should take the *proof* that the plan passed and return code, instead of testing again and returning an `Option`. In the old compiler every step could fail, and each caller had to handle a failure that never happened.

@@ -1,10 +1,10 @@
 ---
 title: Make code equality read NatLit as its unary spelling (recursor β on box n breaks subject reduction)
-status: open
+status: closed
 labels: [kernel,soundness]
 area: kernel
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-24
 ---
 
 `Term::NatLit(n)` is "a compact spelling of `Succ^n(Zero)` whose one-step
@@ -65,3 +65,7 @@ closes (both fail today; both are stated so that any of the three fixes
 passes them).
 
 Found by [[kernel-soundness-review]].
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. K1 has no quoted code, so nothing can tell a literal from its successors. docs/kernel/k1-spec.md §2. Literals and successors check as equal, run on 2026-12-24

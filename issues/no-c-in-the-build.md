@@ -38,3 +38,8 @@ These are the functions that only the way through C took. It had `Nat` as a `uin
 | builds data on its way | a list of pairs that a later step takes apart | nothing if it never has to be stored. Otherwise an allocator |
 
 Functions on words have two gaps of their own: [[native-reader-long-functions]] and [[spec-fn-in-compiled-code]].
+
+## From merged issues
+
+- [[c-backend-multiplication-and-memory]]: a function that uses `*` was refused, and a built object had 4096 slots. `heather new` and `heather run` use words now, where neither happens.
+- [[k1-owned-kernels-gcc-pin]]: the sixteen kernels compiled only with some versions of GCC. They are deleted.

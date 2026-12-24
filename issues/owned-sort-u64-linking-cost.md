@@ -1,11 +1,11 @@
 ---
 title: Link sort_u64 for the native data-structure bench: compile-owned cost and open precondition
-status: open
+status: closed
 labels: [ownership,native,linking,perf]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-24
 ---
 
 `sort_u64` (examples/owned-native/nested.hthr, in-place insertion sort) is
@@ -44,3 +44,7 @@ keep it from being a clean link today:
 - [[owned-linked-exports]]
 - [[owned-linked-closed-form-precondition]]
 - [[owned-nested-loop-mut-buffer]]
+
+## Log
+
+- 2026-12-24: Closed: merged into [[native-reader-one-loop-for-all-values]]. The sort can't be compiled until its loop is read once

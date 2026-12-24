@@ -28,8 +28,9 @@ example. File the issue if there is none. If you can't go on without it, put its
 Do it yourself when the need is plain and no design is in question: a missing lemma, a message that misleads, a cost
 whose cause is known. Improvements that help the task at hand are welcome, also when nobody listed them.
 
-Ask Minus when it changes a design or a priority, or needs large work in another area. Ask with a number, a short example
-and your recommendation, and go on with what doesn't depend on the answer.
+Ask Minus when it changes a design or a priority, or needs large work in another area. Put the question into
+[questions.md](questions.md) with a number, a short example and your recommendation, and go on with what doesn't depend
+on the answer.
 
 ## 4. Mark every workaround
 

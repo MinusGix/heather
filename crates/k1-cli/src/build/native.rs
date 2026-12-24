@@ -391,11 +391,11 @@ fn shape(trial: &Elaborated<'_>, body: &Expr) -> Option<Shape> {
 fn function(ast: &Ast<'_>, name: &str) -> Option<DeclId> {
     fn find(ast: &Ast<'_>, ids: &[DeclId], scope: &str, name: &str) -> Option<DeclId> {
         ids.iter().find_map(|&id| match &ast[id].kind.item {
-            Item::Namespace(n, inner) => find(ast, inner, &format!("{scope}{}::", &ast[n.kind]), name),
+            Item::Namespace(n, inner) => find(ast, inner, &format!("{scope}{}::", ast[n.kind]), name),
             Item::Mutual(inner) => find(ast, inner, scope, name),
             Item::Fn(h, ..) => {
-                let qualifier: String = heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| format!("{}::", &ast[n.kind])).collect();
-                (format!("{scope}{qualifier}{}", &ast[h.name.kind]) == name).then_some(id)
+                let qualifier: String = heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
+                (format!("{scope}{qualifier}{}", ast[h.name.kind]) == name).then_some(id)
             }
             _ => None,
         })

@@ -1,10 +1,10 @@
 ---
 title: Accept a class field that names its carrier as a term at generic uses
-status: open
+status: closed
 labels: [classes, elaboration]
 area: language
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-24
 ---
 
 A class field whose type mentions the class's type parameter as a bare term
@@ -32,3 +32,7 @@ docs/native/runtime-fn-setups-design.md §16.8) is spelled through `Itself` for 
 
 The bare form above is accepted at a generic use, `runtime.hthr`'s `Compile`
 drops `Itself`, and a probe in `lib/_tests` uses such a class generically.
+
+## Log
+
+- 2026-12-24: Closed: done. A class field can name the type it is about, also inside a term. Tried on 2026-12-24 with the current checker: a class with such a field and a generic use of it checks. crates/elab-v2-arena/src/bounds.rs

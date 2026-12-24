@@ -17,7 +17,7 @@ theorem ex_proof(a: Nat, e: Exists<Nat>(λ k => a = k + 2)): 2 <= a { omega(e.pr
 ```
 
 is refused. The report lists `__omega_fact_0: a = add(e.witness, 2)` (the
-display contracts the redex, [[redex-spelled-as-contractum]]) but the atoms
+display contracts the redex, `redex-spelled-as-contractum`) but the atoms
 are only `[a]`. The workaround recorded in memory (CutSat round, 2026-10-28)
 is a typed `have` that restates the contractum.
 

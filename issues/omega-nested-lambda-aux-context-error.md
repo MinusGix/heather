@@ -1,10 +1,10 @@
 ---
 title: "`omega` inside a nested lambda fails transparent `#aux` context check"
-status: open
+status: closed
 labels: [bug,elaborator,tactics,omega]
 area: tactics
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-24
 ---
 
 Calling `omega` (or `omega(h1, h2)`) inside a nested lambda inside a large
@@ -63,3 +63,8 @@ Either:
 `omega` / `omega(...)` inside a nested lambda in checking position elaborates
 and checks without hitting `"internal: a named value's context does not check
 on its own"`, with a regression test in `lib/_tests` or `crates/elab/tests`.
+
+## Log
+
+- 2026-12-24: Closed: done. omega under a lambda works, and no helper definition is lifted out of the context any more. crates/k1-omega/src/replay.rs; I ran: theorem t(a: Nat): ∀ b c: Nat, a < b → b < c → a < c { λ b c h g => by omega }-style probe, and it checks
+- 2026-12-24: Closed: done. omega under a lambda works, and no helper definition is lifted out of the context any more. crates/k1-omega/src/replay.rs; I ran: theorem t: ∀ a, b: Nat, a < b → a <= b { λ a b h => by omega } and it checks

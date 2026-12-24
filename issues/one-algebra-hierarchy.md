@@ -1,11 +1,11 @@
 ---
 title: One algebra hierarchy, with the operations in the class
 status: open
-labels: [k1,classes,stdlib]
+labels: [k1,classes,stdlib, lost-in-cutover]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 Agreed, and the classes are built. The analysis is in
@@ -21,6 +21,10 @@ Agreed, and the classes are built. The analysis is in
 - [x] The files that took a `RingOps` have moved, and it is gone, with `RingLaws`,
   `semiring.hthr`, `ordered_field.hthr`, `ordered_sign.hthr` and `field_division.hthr`.
 - [x] `ring` reads a `CommRing` itself.
+- [ ] A class between `Semiring` and `CommRing`, for commuting products without negatives. The old
+  `CommSemiring` proved the binomial theorem at `Nat`. Today `CommRing::add_pow` in
+  `lib/std/algebra/binomial.hthr` needs a `CommRing`, and at `Nat` it says "no instance" (tried 2026-12-24).
+  Eight old files used the class (`git show legacy-final-2026-12:lib/std/algebra/difference.hthr`, line 239).
 - [ ] The `Algebra` namespace in `classes.hthr` still has classes over `=` for `abel`,
   `linarith` and the operators of `Int` and `Bool`. They should be the same classes.
 - [x] An instance over many levels can be one literal: [[deep-class-literal-cost]].

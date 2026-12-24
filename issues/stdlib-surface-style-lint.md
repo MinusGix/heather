@@ -1,10 +1,10 @@
 ---
 title: "Standard-library surface style: n-ary calls, designated operators, and a lint"
-status: open
+status: closed
 labels: [stdlib,ergonomics,tooling,lint]
 area: language
 created: 2026-08-19
-updated: 2026-09-16
+updated: 2026-12-24
 ---
 
 Heather's surface now accepts substantially better spellings than parts of the
@@ -145,3 +145,4 @@ rewrite that would change which later argument participates in inference.
   This issue remains open for provenance-aware designated-operator spelling.
 - 2026-09-16: [[heather-formatter]] takes the whitespace half (the tight-comma spelling in lib/std/parser, 1,741 of the library's 1,790 occurrences). It decides nothing about which spelling is idiomatic, which stays here.
 - 2026-11-05: gardener: cites a file it shares with [[stdlib-doc-comment-audit]] (`docs/library/stdlib-style.md`).
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. Spelling is the formatter's work, and the rest is in its table.

@@ -13,6 +13,7 @@ members = [
     "crates/trace",
     "crates/k1-store",
     "crates/k1-cli",
+    "crates/k1-lsp",
     "crates/k1-corpus",
     "crates/syntax-v2",
     "crates/elab-v2-arena",

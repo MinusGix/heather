@@ -1,44 +1,46 @@
 ---
-title: Argument reduction for exp, sin, cos, and log by atanh, in the CReal interval checker
+title: Prove closed inequalities about reals by computing enclosures
 status: open
-labels: [reals,intervals,float]
+labels: [reals, intervals, float, lost-in-cutover]
 area: mathematics
 created: 2026-10-27
-updated: 2026-11-01
+updated: 2026-12-23
 ---
 
-`CReal::exp_rat`, `sin_rat` and `cos_rat` (`lib/std/num/float/elementary.hthr`,
-`docs/library/floating-point-design.md` §16, "Series and elementary functions") sum
-their series from `start`, the point past which each ratio is at most 1/2:
-twice `⌊|a|⌋ + 1` for exp and once for sin and cos. The enclosure therefore
-costs a step per unit of the argument before it starts to converge, and the
-term at `start` can be large (`exp(100)` starts near `2^80`), which `Series::settle`
-pays for in more steps. There is no `log` yet.
+Someone who needs `exp(1) < 3` or `log 2 > 0.69` in a proof wants to write one word and
+have the number computed. The previous library had `by intervals()` for it. Today it can be
+done by hand, and this checks:
 
-Scope:
+```
+import std::float::elementary::real;
+theorem e_lt_3(): cLt(exp_rat(rone()), ofRat(ofInt(OfNat(3)))) {
+    enclosed_lt_of_search(exp_rat_enclosed(interval_mul, checked_mul, rone()),
+        real_enclosed(ofRat(ofInt(OfNat(3)))), 8, 16, 3, Refl())
+}
+```
 
-- argument reduction for exp, `exp(a) = exp(a / 2^k)^(2^k)`, as an
-  `Enclosed` leaf whose enclosure is the power of the reduced series'
-  (`Interval::pow_has_real`), with the identity proved at `CReal`; it needs
-  `exp(a + b) ≈ exp(a) · exp(b)` at rationals, or at least the halving case;
-- range reduction for sin and cos by multiples of π/2, which needs π as a
-  real with an enclosure (Machin's formula from an atan series is the usual
-  route);
-- `log` at positive rationals by the atanh series,
-  `log(x) = 2 · atanh((x - 1)/(x + 1))`, after reducing `x` by powers of two
-  (`log(x · 2^k) = log(x) + k · log 2`), stated against a real `log` that is
-  `exp`'s inverse, so it waits for that law too.
+## What the previous library had and today's doesn't
 
-## What it assumes from elsewhere
-- **[[interval-elementary-functions]]** (closed) owns `Series`, the three
-  functions at rationals, and the `RBox` leaf.
-- **[[elementary-functions-at-reals]]** owns the functional equations the
-  reductions need.
+- **The tactic** `by intervals()` for `<`, `<=` and apartness between closed expressions
+  over the rationals and the reals, with `+`, `-`, `*`, inverse, natural powers, and `exp`,
+  `sin` and `cos` of rational or real arguments. Old file:
+  `git show legacy-final-2026-12:lib/std/tactic/interval_tactic.hthr`. `RealExpr`, which
+  it read goals into, is still in `lib/std/float/creal_interval.hthr`.
+- **Enclosures of products, inverses and powers of reals:** `Interval::mul_has_real`,
+  `recip_has_real`, `pow_has_real`. Without them `real_expr_enclose` is proved only for a
+  single number, not for an expression (`git show
+  legacy-final-2026-12:lib/std/num/float/creal_interval.hthr`).
+- **Enclosures at real arguments:** `exp_enclose`, `sin_enclose`, `cos_enclose` and the
+  argument halving in `trig_reduced` (`lib/std/float/elementary/real.hthr`) are functions
+  with no theorem (old: `exp_enclose_has`, `trig_at_has`); so is `log_box`. The old proofs
+  are in `lib/std/num/float/elementary_real.hthr` and `transcendental.hthr`.
 
-## Log
+## Never written
 
-- 2026-10-31: 2026-10-31: log at positive rationals landed by the binade reduction (`Binade::of`, log 2 = 2·atanh(1/3)) and is an `Enclosed` leaf through `RealExpr::enclosed` ([[creal-compress-and-transcendentals]]); its statement as exp's inverse stays open. exp's halving reduction and sin/cos range reduction are still open here.
-- 2026-11-01: sin and cos reduce by halving, not by π. The leaves scale x by 2^-k, k = width of its bound, enclose sin and cos there and double back k times by the addition laws on intervals (`CReal::trig_reduced`, elementary_real.hthr). `sin(10)`, `cos(10)`, `sin(30)` and `cos(100)` close by `intervals()`.
-  - Two costs had to go first. The Lipschitz modulus grew like exp(2B); it is now a constant 2·exp_reach(1), from |sin|, |cos| <= 1 (trig_law.hthr). The base series also ran at a term read at 2^-57 that still carried its trailing zero bits; it now runs at the term after `Dyadic::trim`.
-  - `sin(1000)` does not close at the default precision.
-  - Left here: π reduction for sin and cos, which would cut the doublings, and exp's halving reduction.
+- **`log` in the tactic.**
+- **Reduce the argument of `exp`:** `exp(a) = exp(a / 2^k)^(2^k)`. The series starts to
+  converge only after `2·|a|` terms, and `exp(100)` has terms near `2^80`.
+- **Reduce `sin` and `cos` by multiples of π/2**, with an enclosure of π from Machin's
+  formula.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/interval-log-and-reduction.md`.

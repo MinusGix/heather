@@ -239,6 +239,14 @@ fn beside(file: &str) -> Result<PathBuf, String> {
     Ok(path.parent().unwrap_or(&path).to_owned())
 }
 
+/// Where the imports of a file in no project start. A file of a library, such as
+/// the one of a checkout, is known by its path there, and imports from the same
+/// library.
+pub fn alone(dir: &Path) -> Result<Roots, String> {
+    let start = dir.ancestors().find(|dir| library::is_library(dir)).unwrap_or(dir);
+    Roots::new(start, &library::find())
+}
+
 /// Without files, all files under `src` of the project around the working
 /// directory. With `--root`, imports start there and projects don't matter.
 pub fn work(args: &Args) -> Result<Vec<Work>, String> {
@@ -259,12 +267,7 @@ pub fn work(args: &Args) -> Result<Vec<Work>, String> {
         let dir = beside(&file)?;
         match folder(&dir) {
             Some(project) => projects.entry(project).or_default().push(file),
-            None => {
-                // A file of a library, such as the one of a checkout, is known by
-                // its path there, and imports from the same library.
-                let start = dir.ancestors().find(|dir| library::is_library(dir)).unwrap_or(&dir);
-                work.push(Work { project: None, roots: Roots::new(start, &library::find())?, files: vec![file] })
-            }
+            None => work.push(Work { project: None, roots: alone(&dir)?, files: vec![file] }),
         }
     }
     for (dir, files) in projects {

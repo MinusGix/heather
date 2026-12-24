@@ -61,6 +61,7 @@ namespace Native {
         match o {
             alu(_, size, _, y) => [Want::own, given_or_reg(size, y)],
             times(_, _, _) => [Want::own, Want::anywhere],
+            scan(_, _, _) => [Want::own, Want::anywhere],
             flip_bits(_, _) => [Want::own],
             negate(_, _) => [Want::own],
             flag(q, _) => [Want::own, Want::in_reg, given_or_reg(q.size, q.right)],

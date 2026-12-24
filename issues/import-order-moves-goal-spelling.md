@@ -1,11 +1,11 @@
 ---
 title: An import in a dependency changes whether bv_omega can spell an importer's goal
-status: open
+status: closed
 thread: Rebuild loops on one combinator
 labels: [elaborator,tactics]
 area: language
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-24
 ---
 
 Adding `import loop;` to `lib/native/runtime/rt.hthr` (which already reached
@@ -26,3 +26,7 @@ Likely a base name (`Loop`, `run`, `Pass`, …) that now resolves to another
 global, or a qualified spelling that does not resolve back, depending on the
 order of the import closure. A goal's spelling should not depend on what a
 dependency imports. Worked around in round 3b by not importing.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Tactics get the goal as a term and no longer as printed text that is parsed again. crates/elab-v2-arena/src/tac_host.rs; what is printed is tested to read back in crates/k1-modules/tests/read_back.rs

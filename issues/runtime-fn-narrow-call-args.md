@@ -1,11 +1,11 @@
 ---
 title: Export wide results to C, take records with enum fields, count slots
-status: open
+status: closed
 labels: [native, runtime-fn, compiler]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-21
-updated: 2026-11-22
+updated: 2026-12-24
 ---
 
 What docs/native/runtime-fn-setups-design.md §16.17 left refused after
@@ -53,3 +53,7 @@ each stands after §16.18.
 
 A record with an enum field is returned from one runtime fn and matched in
 another, and a record of three words is returned to a C caller.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[owned-packed-records-followups]]. Narrow words, records and more than two results work in the reader; C's packing rules are in the target
