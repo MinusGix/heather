@@ -1,5 +1,5 @@
 ---
-title: Bring back the proved UTF-8 check and edit distance
+title: Edit distance with whole words (Myers' method), and proofs for the machine code of it and of the UTF-8 check
 status: open
 labels: [native, library, examples, lost-in-cutover]
 area: heather-in-heather
@@ -23,7 +23,9 @@ C-like code. Neither has a place in the plan for the new compiler, and no other 
 `Utf8::valid_up_to_is` that the other loop finds the place up to which they are. The race's program ([utf8_valid](../bench/programs/utf8_valid/utf8_valid.hthr)) is the same loop, and has a theorem that says so. What is
 missing there is the link from the machine code to the function: the program is compiled, and no theorem mentions both.
 
-The library has nothing on edit distance. The old examples don't check.
+**Edit distance is done** as part 2 asks, and more than before ([edit_distance.hthr](../lib/std/text/edit_distance.hthr), 2026-12-24). `Edits(n, xs, ys)` says that `n` single edits lead from one list to the other, at any places, and
+`xs.distance(ys)` is the least such `n`. The old theorem spoke only of ways to line the two lists up. The distance is symmetric and obeys the triangle inequality, which was open.
+The race's program with one row is in [edit_row.hthr](../lib/std/text/edit_row.hthr), and `EditRow::distance_is` proves it. That was open too. It isn't compiled yet.
 
 Before that, I tried a UTF-8 check as a table of nine states on 2026-12-24. The function is right on examples by `Refl()`, and `by read`
 makes code for the step and for the loop within 3 seconds:
@@ -40,13 +42,12 @@ declaration`. The step alone, about 25 comparisons, is too large ([[self-hosted-
 ## What should happen
 
 1. ~~The theorem about UTF-8. This needs no compiler: `valid(xs) = true` exactly when the decoder gives a text.~~ Done.
-2. Edit distance in `lib/std/text`: the definition, and that it is the smallest number of edits. The old proof was
-   about 240 lines and uses only lists and numbers.
+2. ~~Edit distance in `lib/std/text`: the definition, and that it is the smallest number of edits.~~ Done.
 3. Myers' method with its theorem. Compiled, it needs a count of bits ([[verified-lowering-instruction-coverage]]) and a
    table of 256 words that it fills.
 4. Both as functions that C can call, next to the usual C versions in speed ([[machine-code-speed-tools]]).
 
-2 can be done now. What the old UTF-8 proof read like, and why, is in [[utf8-example-elegance]].
+What the old UTF-8 proof read like, and why, is in [[utf8-example-elegance]].
 
 ## Worth reusing
 

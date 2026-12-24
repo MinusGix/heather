@@ -155,6 +155,10 @@ namespace List<A: Compare> {
 
     theorem distance_cons(x: A, xs: List<A>, y: A, ys: List<A>): [x, ..xs].distance([y, ..ys]) = min(min(xs.distance([y, ..ys]), [x, ..xs].distance(ys)) + 1, xs.distance(ys) + price(x, y)) { Refl() }
 
+    theorem price_same(x: A): price(x, x) = 0 { if h: x = x { Refl() } else { false_elim(h(Refl())) } }
+
+    theorem price_other(x, y: A, other: ¬(x = y)): price(x, y) = 1 { if h: x = y { false_elim(other(h)) } else { Refl() } }
+
     theorem price_le(x, y: A): price(x, y) <= 1 { if x = y { by omega } else { by omega } }
 
     // # Each edit counts once
@@ -253,7 +257,7 @@ namespace List<A: Compare> {
             Nil => Refl(),
             Cons(x, t) with (ih) => {
                 let step := distance_cons(x, t, x, t);
-                have free: price(x, x) = 0 := if h: x = x { Refl() } else { false_elim(h(Refl())) };
+                let free := price_same(x);
                 by omega
             },
         }

@@ -126,6 +126,20 @@ theorem take_same<A>(xs, ys: List<A>, n: ℕ, in_xs: n <= len(xs), in_ys: n <= l
     }
 }
 
+theorem take_next<A>(xs: List<A>, n: ℕ, { a: A }, h: nth(xs, n) = Some(a)): take(xs, n + 1) = append(take(xs, n), [a]) {
+    match xs generalizing (n, h) {
+        Nil => Option::none_ne_some(_, h, _),
+        Cons(x, t) with (ih) => match n {
+            Zero => {
+                have same: x = a := Option::some_inj(_, _, h);
+                rw(same);
+                cong(Cons(a), _, _, take_zero(t))
+            },
+            Succ(m) => cong(Cons(x), _, _, ih(m, h)),
+        },
+    }
+}
+
 theorem len_window<A>(xs: List<A>, start, end: ℕ, h: end <= len(xs)): len(window(xs, start, end)) = end - start {
     let size := index_sub_is(end, start);
     let whole := index_sub_is(len(xs), start);
