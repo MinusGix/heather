@@ -847,7 +847,10 @@ namespace Native {
                 match like(k) {
                     stay => here(true),
                     register => here(true),
-                    one_of(_) => rest,
+                    one_of(ps) => match find_first(places(hs, Arg::at_(k)), λ p => within(p, ps)) {
+                        None => rest,
+                        Some(p) => Cons(p, rest)
+                    },
                     slot => rest
                 }
             }
@@ -882,6 +885,13 @@ namespace Native {
         }
     }
 
+    fn away_from(ps: List<Nat>, p: Option<Nat>) → Option<Nat> {
+        match p {
+            None => None,
+            Some(p) => way(within(p, ps), None, Some(p))
+        }
+    }
+
     // ## Plans
     struct Made_ {
         hints: Nat → Option<Nat>,
@@ -894,9 +904,11 @@ namespace Native {
         // The most registers that are in use at one point.
         most: Nat,
         // The words that are needed after a call from before it, and the registers that all
-        // calls keep.
+        // calls keep. A division counts as a call that uses up the registers 0 and 2.
         across: Needs(),
         keeps: List<Nat>,
+        // Which word gets which one's value, as at the end of a round.
+        moved: List<Pair<Nat, Arg>>,
         // The first words of the values of 128 bits that are needed.
         vecs: Needs(),
         given_: (Nat → Know()) → Made_
@@ -905,14 +917,37 @@ namespace Native {
     // Words that aren't halves of a vector value.
     fn word_count(needs, vecs: Needs()) → Nat { sub(len(needs), len(vecs) + len(vecs)) }
 
-    fn before_vec(r: Later, needs, vecs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later { Later::mk(needs, larger(word_count(needs, vecs) + more, r.most), r.across, r.keeps, vecs, given_) }
+    fn before_vec(r: Later, needs, vecs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later { Later::mk(needs, larger(word_count(needs, vecs) + more, r.most), r.across, r.keeps, r.moved, vecs, given_) }
 
     // One instruction more, that takes `more` registers for itself.
     fn before(r: Later, needs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later { before_vec(r, needs, r.vecs, more, given_) }
 
+    // The words that get the value of one of these.
+    fn given_by(ms: List<Pair<Nat, Arg>>, ks: List<Nat>) → List<Nat> {
+        match ms {
+            Nil => Nil,
+            Cons(m, _) with (rest) => match m.snd {
+                at_(k) => way(within(k, ks), Cons(m.fst, rest), rest),
+                imm(_) => rest
+            }
+        }
+    }
+
+    // What lives through a call or a division, if `later` are the words that are needed after it. A word that gets its
+    // value from one of these at the end of a round counts, too: *example:* `i`, if `i + 1` waits.
+    fn lives_through(r: Later, later, vecs: Needs()) → Needs() {
+        let ks := those(later, λ k => Bool::not(a_half(vecs, k)));
+        append(ks, append(given_by(r.moved, ks), r.across))
+    }
+
+    // A division or a long product.
+    fn before_pair(r: Later, needs, later: Needs(), given_: (Nat → Know()) → Made_) → Later {
+        Later::mk(needs, larger(2 + word_count(needs, r.vecs), r.most), lives_through(r, later, r.vecs), those(r.keeps, λ p => Bool::not(within(p, [0, 2]))), r.moved, r.vecs, given_)
+    }
+
     fn both_ways(a, b: Later, needs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later {
         let vecs := joined_needs(a.vecs, b.vecs);
-        Later::mk(needs, larger(word_count(needs, vecs) + more, larger(a.most, b.most)), append(a.across, b.across), those(a.keeps, λ p => within(p, b.keeps)), vecs, given_)
+        Later::mk(needs, larger(word_count(needs, vecs) + more, larger(a.most, b.most)), append(a.across, b.across), those(a.keeps, λ p => within(p, b.keeps)), append(a.moved, b.moved), vecs, given_)
     }
 
     // What later code can use: the words that it needs, and constants that a register happens
@@ -1181,22 +1216,30 @@ namespace Native {
         let away := those(waits, λ k => Bool::not(has_register(k)));
         let living := way(calls, once(those(a.across, λ k => within(k, used)))(Nil), Nil);
         let through := those(again, λ k => within(k, living));
+        let kept_now := λ(k: Nat) => match find_first(places(hs, Arg::at_(k)), λ p => within(p, a.keeps)) {
+            None => false,
+            Some(_) => true
+        };
         // Those that a call in the loop would send away go first.
         let lost := way(calls, those(waits, λ k => and_then(has_register(k), Bool::not(within(or_zero(place_for(hs, Arg::at_(k))), a.keeps)))), Nil);
         let could := those(waits, λ k => and_then(has_register(k), Bool::not(within(k, lost))));
         let missing_ := sub(a.most, 15 + (len(away) + len(lost)));
         let free_ones := those(a.keeps, λ p => free(hs, again, p));
-        let more := larger(missing_, sub(len(living), len(free_ones)));
-        let out := append(lost, last_ones(could, more));
+        // Those that the loop makes itself, too.
+        let to_move := those(living, λ k => Bool::not(kept_now(k)));
+        let more := larger(missing_, sub(len(to_move), len(free_ones)));
+        // Around a division there may be registers enough for these, too, and they cost nothing.
+        let enough := and_then(same(more, 0), leb(len(to_move) + len(lost), len(those(free_ones, λ p => within(p, any_may_change())))));
+        let out := append(way(enough, Nil, lost), last_ones(could, more));
         let room := leb(missing_, len(could));
-        λ k => way(within(k, out), Liking::slot, way(within(k, through), Liking::one_of(a.keeps), way(and_then(room, and_then(Bool::not(has_register(k)), within(k, used))), Liking::register, Liking::stay)))
+        λ k => way(within(k, out), Liking::slot, way(either(within(k, through), within(k, lost)), Liking::one_of(a.keeps), way(and_then(room, and_then(Bool::not(has_register(k)), within(k, used))), Liking::register, Liking::stay)))
     }
 
     fn plan_flow(up: Nat, conv: Routine → Convention, c: WordFlow()) → (Nat → Live) → Later {
         match c {
             go(l) => λ of => {
                 let x := of(l);
-                Later::mk(x.words, word_count(x.words, x.vecs), Nil, registers(), x.vecs, λ ends => Made_::mk(hint_in(ends(l)), λ hs => Plan::go(arrange(up, x.vecs, ends(l))(fuel_for(ends(l)))(hs).cs)))
+                Later::mk(x.words, word_count(x.words, x.vecs), Nil, registers(), Nil, x.vecs, λ ends => Made_::mk(hint_in(ends(l)), λ hs => Plan::go(arrange(up, x.vecs, ends(l))(fuel_for(ends(l)))(hs).cs)))
             },
             run(i, _) with (rest) => λ of => {
                 let r := rest(of);
@@ -1207,7 +1250,7 @@ namespace Native {
                         let later := older(r.needs, c.d);
                         let vecs := older(r.vecs, c.d);
                         let needs := append(up_from(count)(c.base), without_these(later, c.base, count));
-                        Later::mk(needs, larger(Succ(word_count(needs, vecs)), r.most), append(those(later, λ k => Bool::not(a_half(vecs, k))), r.across), those(r.keeps, λ p => within(p, v.kept)), vecs, λ ends => {
+                        Later::mk(needs, larger(Succ(word_count(needs, vecs)), r.most), lives_through(r, later, vecs), those(r.keeps, λ p => within(p, v.kept)), r.moved, vecs, λ ends => {
                             let m := r.given_(ends);
                             Made_::mk(λ k => way(and_then(leb(c.base, k), leb(Succ(k), c.base + count)), only_reg(Some(nth_place(v.args)(sub(k, c.base)))), staying(v, m.hints(k))), λ hs => {
                                 let args := from_word(v.args)(count)(c.base);
@@ -1241,7 +1284,8 @@ namespace Native {
                         },
                         moves(ms) => {
                             let old := needs_moved(ms, r.needs);
-                            before_vec(r, old, needs_moved(ms, r.vecs), 0, λ ends => {
+                            let vecs := needs_moved(ms, r.vecs);
+                            Later::mk(old, larger(word_count(old, vecs), r.most), r.across, r.keeps, append(ms, r.moved), vecs, λ ends => {
                                 let m := r.given_(ends);
                                 Made_::mk(λ k => or_else(moved_hint(ms, k, m.hints), m.hints(k)), λ hs => {
                                     let x := place_constants(up, ms, r.needs, old, m.hints)(hs)(Nil);
@@ -1262,9 +1306,9 @@ namespace Native {
                         },
                         pair(_, rest, d, x, y) => {
                             let later := without(r.needs, d);
-                            before(r, arg_needs([x, y], later), 2, λ ends => {
+                            before_pair(r, arg_needs([x, y], later), later, λ ends => {
                                 let m := r.given_(ends);
-                                Made_::mk(λ k => or_else(m.hints(k), way(owns(x, k), Some(0), None)), λ hs => {
+                                Made_::mk(λ k => or_else(away_from([0, 2], m.hints(k)), way(owns(x, k), Some(0), None)), λ hs => {
                                     let z := ready_to_pair(up, x, y, hs, later);
                                     Plan::run(z.cs, z.xs, 0, m.plan(only(Cons((way(rest, 2, 0), Arg::at_(d)), renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))), r.needs)))
                                 })
@@ -1315,7 +1359,7 @@ namespace Native {
                 let again := first.needs;
                 let vecs := first.vecs;
                 let a := body(with_live(Live::mk(again, vecs), of));
-                Later::mk(again, a.most, a.across, a.keeps, vecs, λ ends => Made_::mk(λ _ => None, λ hs => {
+                Later::mk(again, a.most, a.across, a.keeps, a.moved, vecs, λ ends => Made_::mk(λ _ => None, λ hs => {
                     let want := label_places(up, vecs, again, hs, λ _ => None, in_loop(again, a, inside, hs));
                     let x := a.given_(with_know(want, ends));
                     Plan::repeat(arrange(up, vecs, want)(fuel_for(want))(hs).cs, want, x.plan(want))
