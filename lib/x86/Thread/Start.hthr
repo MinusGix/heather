@@ -239,18 +239,7 @@ theorem below_top(start, below, n: Nat, h: n <= below): (start + (below - n)) + 
     by omega
 }
 
-theorem before_top({ first, i, n, end: Nat }, h: i < n, k: first + n <= end): first + i < end { by omega }
-
 theorem up_to({ first, top, end: Nat }, h: first = top, k: top <= end): first <= end { by omega }
-
-// A byte of these is where one thinks it is.
-theorem Range::place({ end: Nat }, ends: end <= pow(2, 47), first, n: Nat, to: first + n <= end, la: Linear, inside: Range::Has(Range(start = bv(first, 64), size = n), la)): first <= Bits::toNat(la) ∧ Bits::toNat(la) < end {
-    let i := Bits::toNat(la - bv(first, 64));
-    have inside: i < n := inside;
-    have before: first + i < end := before_top(inside, to);
-    have here: Bits::toNat(la) = first + i := Eq::trans(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
-    ⟨eq_subst_l(λ(a: Nat) => first <= a, here, from_start(first, i)), eq_subst_l(λ(a: Nat) => a < end, here, before)⟩
-}
 
 // It belongs to the stack.
 theorem Stack::has(stack: Stack, ends: stack.end <= pow(2, 47), first, n: Nat, from: stack.low <= first, to: first + n <= stack.end, la: Linear, inside: Range::Has(Range(start = bv(first, 64), size = n), la)): stack.covers(la) = true {

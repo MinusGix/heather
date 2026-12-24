@@ -30,7 +30,7 @@ namespace Native {
             // `push` gets its block for good. `primes_is` and `main` only call something that needs a heap, and the others don't.
             theorem plans_are: map([18, 100, 107, 140], plans) == [None, Some([true, false, false]), Some(Nil), Some(Nil)] { Refl() }
 
-            theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl()) }
+            theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl())) }
 
             // With a heap of 16 pages.
             fn news → List<Part> { InHeap::memory_parts(there, plans, olds) }

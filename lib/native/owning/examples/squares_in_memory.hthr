@@ -31,8 +31,19 @@ namespace Native {
 
             theorem square_in_step: in_step(square_is, square_code) { ⟨_, (Refl(), Refl())⟩ }
 
+            // 120 is no name of a second entrance.
+            theorem small_plans_: (n: Nat) → (takes: List<Bool>) → plans_(n) == Some(takes) → leb(pow(2, 64), n) == false {
+                |n, takes| {
+                    have by_side: (b: Bool) → same(n, 120) == b → on_side(b, Some(Nil), None) == Some(takes) → leb(pow(2, 64), n) == false = |b| match b {
+                        true => |is, _| carry(|n: Nat| leb(pow(2, 64), n) == false, _, _, (same_sound(_, _, is)).symm, Refl()),
+                        false => |_, no| Option::none_ne_some(takes, no, _)
+                    };
+                    by_side(_, Refl())
+                }
+            }
+
             fn step_ → InHeap::Step_of(C_, before_, after_, plans_) {
-                InHeap::Step_of::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(d, no, _)), λ f _ some => Blocks::outside_of(plans_, after_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some))
+                InHeap::Step_of::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(d, no, _)), λ f _ some => Blocks::outside_of(plans_, after_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans_)
             }
 
             // A heap of so many pages.

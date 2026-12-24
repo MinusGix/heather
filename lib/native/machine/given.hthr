@@ -37,13 +37,17 @@ namespace Native {
         // two that SYSCALL spoils are kept.
         //
         // `receive` and `fetch` give the buffer back, and it is still in rsi and rdx.
+        //
+        // `more` has the address and the size where Linux wants them. Four more registers say what
+        // kind of memory it should be.
         fn convention(k: LinuxCall) → Convention {
             match k {
                 write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
                 receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
                 open => Convention::mk([3, 2], [0], [3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
                 fetch => Convention::mk([4, 3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
-                close => Convention::mk([4], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0)
+                close => Convention::mk([4], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+                more => Convention::mk([4, 3], [0], [3, 9, 10, 11, 12, 13, 14], 0)
             }
         }
 
@@ -62,20 +66,24 @@ namespace Native {
                 receive => Summary::mk([Lent::area(Lent::input), first_own], filled),
                 open => Summary::mk([Lent::area(Lent::disk)], plain),
                 fetch => Summary::mk([Lent::area(Lent::disk), first_own], filled),
-                close => Summary::mk([Lent::area(Lent::disk)], plain)
+                close => Summary::mk([Lent::area(Lent::disk)], plain),
+                more => Summary::mk([Lent::area(Lent::memory)], plain)
             }
         }
 
         // The numbers that go into registers, and which ones: that of the file, and in rax the one
         // that Linux has for the call. `open` also says that the name is looked up in the folder
-        // where the program is, and that the file is only read.
+        // where the program is, and that the file is only read. For `more` it is how the memory can be
+        // used (read and written), that it is new and only for this process, that it is no file, and
+        // where in that file.
         fn numbers(k: LinuxCall) → List<Pair<Gpr, Nat>> {
             match k {
                 write(to) => [(Gpr::rdi, Sink::file(to)), (Gpr::rax, 1)],
                 receive => [(Gpr::rdi, 0), (Gpr::rax, 0)],
                 open => [(Gpr::rdi, 0xFFFF_FF9C), (Gpr::rdx, 0x80000), (Gpr::rax, 257)],
                 fetch => [(Gpr::rax, 0)],
-                close => [(Gpr::rax, 3)]
+                close => [(Gpr::rax, 3)],
+                more => [(Gpr::rdx, 3), (Gpr::r10, 0x10_0022), (Gpr::r8, 0xFFFF_FFFF), (Gpr::r9, 0), (Gpr::rax, 9)]
             }
         }
 
@@ -94,7 +102,8 @@ namespace Native {
                 receive => None,
                 open => Some((Gpr::rdx, 4096)),
                 fetch => Some((Gpr::rdi, 3)),
-                close => Some((Gpr::rdi, 3))
+                close => Some((Gpr::rdi, 3)),
+                more => None
             }
         }
 
@@ -142,7 +151,7 @@ namespace Native {
             }
         }
 
-        theorem named_self(c: Given): named(name(c)) = Some(c) { each(λ c => named(name(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
+        theorem named_self(c: Given): named(name(c)) = Some(c) { each(λ c => named(name(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
     }
 
     // Which of these routines `f` is. Both the name and the types have to be right.
@@ -156,5 +165,5 @@ namespace Native {
     // Two with the same name are the same.
     theorem same_given(c, d: Given, h: same(Given::name(c), Given::name(d)) = true): c = d { Option::some_inj(_, _, Eq::trans(Given::named_self(c), map_eq(Given::named, _, _, same_sound(_, _, h)).trans(Given::named_self(d)))) }
 
-    theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) { Given::each(λ c => given_of(Given::routine(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
+    theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) { Given::each(λ c => given_of(Given::routine(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
 }

@@ -14,6 +14,7 @@ import native::value;
 import native::scope;
 import native::op;
 import native::code;
+import native::entrance;
 import native::given;
 import native::native;
 import native::program;
@@ -302,10 +303,11 @@ namespace Native {
             }
 
             // `q` is the program that the step makes of `p`. A routine without a plan is as it was, and calls none that has one.
-            // What asks the world outside has no code in either, and no plan.
+            // What asks the world outside has no code in either, and no plan. And no name with a plan is that of a second entrance.
             struct Step_of(C: Heap_code, p, q: Program(), plans: Plans()) {
                 code_: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) == Some(c) → New_code(C, q, plans, f, c, plans(f.name)),
-                outside_: (f: Native::Routine) → p(f) == None → Option::IsSome(given(f)) → Pair<plans(f.name) == None, q(f) == None>
+                outside_: (f: Native::Routine) → p(f) == None → Option::IsSome(given(f)) → Pair<plans(f.name) == None, q(f) == None>,
+                names_: (n: Nat) → (takes: List<Bool>) → plans(n) == Some(takes) → leb(pow(2, 64), n) == false
             }
 
             // What a routine gets for good are different blocks, and none of those that it reads. It may read one twice.

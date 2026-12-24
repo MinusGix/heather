@@ -66,6 +66,9 @@ import self::called_back;
 import self::names;
 import self::constants;
 import self::given;
+import self::entrances;
+import native::entrance;
+import native::given;
 
 namespace Native {
     // ## What each routine changes
@@ -140,20 +143,67 @@ namespace Native {
         }, _, _, none)
     }
 
-    // A routine that isn't a part can be a system call.
-    fn of_stranger(f: Routine) → Summary {
+    // A routine that isn't a part can be a system call, or the entrance of a part.
+    fn stranger<A>(f: Routine, call: Given → A, entrance: Entrance → A, other: A) → A {
         match given_of(f) {
-            None => nothing_known,
-            Some(c) => Given::summary(c)
+            Some(c) => call(c),
+            None => match entrance_of(f) {
+                Some(e) => entrance(e),
+                None => other
+            }
         }
     }
 
-    theorem stranger_given(c: Given): of_stranger(Given::routine(c)) = Given::summary(c) {
+    theorem stranger_call<A>(c: Given, call: Given → A, entrance: Entrance → A, other: A): stranger(Given::routine(c), call, entrance, other) = call(c) {
         map_eq(λ(o: Option<Given>) => match o {
-            None => nothing_known,
-            Some(c) => Given::summary(c)
+            Some(c) => call(c),
+            None => match entrance_of(Given::routine(c)) {
+                Some(e) => entrance(e),
+                None => other
+            }
         }, _, _, given_of_self(c))
     }
+
+    theorem not_given(f: Routine, none: native::given::Native::given(f) = None): given_of(f) = None {
+        map_eq(λ(o: Option<Vals(f.params) → Option<Left(f.ways)>>) => match o {
+            None => None,
+            Some(_) => Given::named(f.name)
+        }, _, _, none)
+    }
+
+    theorem stranger_entrance<A>(f: Routine, none: native::given::Native::given(f) = None, e: Entrance, is_: entrance_of(f) = Some(e), call: Given → A, entrance: Entrance → A, other: A): stranger(f, call, entrance, other) = entrance(e) {
+        map_eq(λ(o: Option<Given>) => match o {
+            Some(c) => call(c),
+            None => match entrance_of(f) {
+                Some(e) => entrance(e),
+                None => other
+            }
+        }, _, _, not_given(f, none)).trans(map_eq(λ(o: Option<Entrance>) => match o {
+            Some(e) => entrance(e),
+            None => other
+        }, _, _, is_))
+    }
+
+    theorem stranger_all<A>(P: A → Sort, f: Routine, call: Given → A, entrance: Entrance → A, other: A, calls: (c: Given) → P(call(c)), entrances: (e: Entrance) → P(entrance(e)), rest: P(other)): P(stranger(f, call, entrance, other)) {
+        have both: (o: Option<Given>) → (p: Option<Entrance>) → P(match o {
+            Some(c) => call(c),
+            None => match p {
+                Some(e) => entrance(e),
+                None => other
+            }
+        }) := λ o p => match o {
+            Some(c) => calls(c),
+            None => match p {
+                Some(e) => entrances(e),
+                None => rest
+            }
+        };
+        both(given_of(f), entrance_of(f))
+    }
+
+    fn of_stranger(f: Routine) → Summary { stranger(f, Given::summary, entrance_summary, nothing_known) }
+
+    theorem stranger_given(c: Given): of_stranger(Given::routine(c)) = Given::summary(c) { stranger_call(c, _, _, _) }
 
     fn sums_from(parts: List<Part>, known: List<Summary>) → Routine → Summary { λ f => by_part(parts, f, λ i => if_there(nth(known, i), nothing_known), of_stranger(f)) }
 
@@ -388,14 +438,72 @@ namespace Native {
         }
     }
 
+    // ## The entrances of the program
+    fn entrances_in(parts: List<Part>) → List<Entrance> { entrances_of(all_calls(parts)) }
+
+    // They come last, after the system calls.
+    fn start_outside(parts: List<Part>, at_: Nat, f: Routine) → Nat {
+        let cs := given_calls(parts);
+        stranger(f, λ _ => given_start(cs)(at_, f.name), entrance_start(entrances_in(parts))(at_ + List::length(given_bytes(cs))), at_)
+    }
+
+    fn slots_outside(parts: List<Part>, ms: List<Built>, f: Routine) → Nat { stranger(f, λ _ => 0, λ e => by_part(parts, Entrance::inside(e), λ _ => (built_at(parts, ms, Entrance::inside(e))).done.slots, 0), 0) }
+
+    fn is_part(parts: List<Part>, f: Routine) → Bool {
+        match program_of(parts)(f) {
+            None => false,
+            Some(_) => true
+        }
+    }
+
+    // What the entrance needs of the routine behind it.
+    fn entrance_ok(o: Layout, parts: List<Part>, e: Entrance) → Bool {
+        let f := Entrance::inside(e);
+        and_then(Entrance::fine(e), and_then(is_part(parts, f), and_then(enters_ok(o.conv(f)), told_ok(e, o.sums(f)))))
+    }
+
+    fn all_entrances_ok(o: Layout, parts: List<Part>, es: List<Entrance>) → Bool {
+        match es {
+            Nil => true,
+            Cons(e, _) with (rest) => and_then(entrance_ok(o, parts, e), rest)
+        }
+    }
+
+    theorem one_ok(o: Layout, parts: List<Part>, es: List<Entrance>, h: all_entrances_ok(o, parts, es) = true, e: Entrance, in_: has_entrance(e, es) = true): entrance_ok(o, parts, e) = true {
+        match es generalizing (h, in_) {
+            Nil => impossible_ft(in_),
+            Cons(x, es) with (ih) => {
+                let two := both_true(_, _, h);
+                match bool_dec(same_entrance(x, e)) {
+                    Inl(yes) => eq_subst_r(λ(e: Entrance) => entrance_ok(o, parts, e) = true, same_entrance_is(x, e, yes), two.fst),
+                    Inr(no) => ih(two.snd, map_eq(λ(b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))
+                }
+            }
+        }
+    }
+
+    // What comes after the routines that the compiler makes.
+    fn last_bytes(to: Routine → Nat, parts: List<Part>, at_: Nat) → List<Byte> {
+        let calls := given_bytes(given_calls(parts));
+        append(calls, bytes_of_lines(entrances_code(to, entrances_in(parts))(at_ + List::length(calls))))
+    }
+
     fn layout_of(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, parts: List<Part>, ms: List<Built>) → Layout {
         let first := List::length(in_front(all));
         let cs := given_calls(parts);
-        Layout::mk(conv, sums, λ f => by_part(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, 0), λ f => by_part(parts, f, start_from(ms)(first), given_start(cs)(first + sizes_of(ms), f.name)), all, any_asking(cs))
+        Layout::mk(conv, sums, λ f => by_part(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, slots_outside(parts, ms, f)), λ f => by_part(parts, f, start_from(ms)(first), start_outside(parts, first + sizes_of(ms), f)), all, any_asking(cs))
     }
 
-    // How long the program is: its constants, its routines and its system calls.
-    fn program_size(all: List<BitVec(8)>, parts: List<Part>, ms: List<Built>) → Nat { List::length(in_front(all)) + (sizes_of(ms) + List::length(given_bytes(given_calls(parts)))) }
+    // How long the entrances are.
+    fn entrances_size(es: List<Entrance>) → Nat {
+        match es {
+            Nil => 0,
+            Cons(_, _) with (rest) => entrance_size + rest
+        }
+    }
+
+    // How long the program is: its constants, its routines, its system calls and its entrances.
+    fn program_size(all: List<BitVec(8)>, parts: List<Part>, ms: List<Built>) → Nat { List::length(in_front(all)) + (sizes_of(ms) + (List::length(given_bytes(given_calls(parts))) + entrances_size(entrances_in(parts)))) }
 
     // Every distance in a program of less than 2 GiB fits in an instruction.
     fn below_far_(n: Nat) → Bool { leb(Succ(n), pow(2, 31)) }
@@ -422,7 +530,7 @@ namespace Native {
         let ms := map(parts, build(conv, sums, all, plans));
         let layout := layout_of(conv, sums, all, parts, ms);
         let lines := lines_from(layout.start, ms)(List::length(in_front(all)));
-        Compiled::mk(and_then(all_built(ms), below_far_(program_size(all, parts, ms))), target, append(in_front(all), append(bytes_of_lines(lines), given_bytes(given_calls(parts)))), layout, callees(parts))
+        Compiled::mk(and_then(all_built(ms), and_then(below_far_(program_size(all, parts, ms)), all_entrances_ok(layout, parts, entrances_in(parts)))), target, append(in_front(all), append(bytes_of_lines(lines), last_bytes(layout.start, parts, List::length(in_front(all)) + sizes_of(ms)))), layout, callees(parts))
     }
 
     // Our own choice of registers.
@@ -442,20 +550,10 @@ namespace Native {
     fn plain_convention(f: Routine) → Convention { system_v(args_count(f), f.ways) }
 
     // The convention that every routine has if nobody says otherwise: C's, but a system call
-    // says for itself where its words have to be.
-    fn usual_convention(f: Routine) → Convention {
-        match given_of(f) {
-            None => plain_convention(f),
-            Some(c) => Given::convention(c)
-        }
-    }
+    // says for itself where its words have to be. An entrance has that of the routine behind it.
+    fn usual_convention(f: Routine) → Convention { stranger(f, Given::convention, λ e => plain_convention(Entrance::inside(e)), plain_convention(f)) }
 
-    theorem usual_given(c: Given): usual_convention(Given::routine(c)) = Given::convention(c) {
-        map_eq(λ(o: Option<Given>) => match o {
-            None => plain_convention(Given::routine(c)),
-            Some(c) => Given::convention(c)
-        }, _, _, given_of_self(c))
-    }
+    theorem usual_given(c: Given): usual_convention(Given::routine(c)) = Given::convention(c) { stranger_call(c, _, _, _) }
 
     // The words of stack that a call of a routine needs below its own slots, when calls go
     // this many levels deep.

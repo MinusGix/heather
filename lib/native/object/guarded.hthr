@@ -175,10 +175,10 @@ namespace Native {
     // of its own.
     fn file_ok(all: Contents, es: List<Export>, file: List<u8>) → Bool {
         let o := file_layout(all);
-        and_then(laid_out(o, all.placed)(len(all.front)), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) {
+        and_then(laid_out(o, all.placed)(len(all.front)), and_then(doors_fit(o, all), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) {
             None => false,
             Some(made) => same_line(made)(file)
-        }))
+        })))
     }
 
     struct FileMade(all: Contents, es: List<Export>, file: List<u8>) {
@@ -187,9 +187,10 @@ namespace Native {
         written: Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) = Some(file)
     }
 
-    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, all.given, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
+    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, all.given, all.entrances, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
         let a := both_true(_, _, ok);
-        let b := both_true(_, _, a.snd);
+        let doors := both_true(_, _, a.snd);
+        let b := both_true(_, _, doors.snd);
         have written: ((made: Option<List<u8>>) → (match made {
             None => false,
             Some(made) => same_line(made)(file)
@@ -197,7 +198,7 @@ namespace Native {
             None => λ no => impossible_ft(no),
             Some(made) => λ h => map_eq(λ(xs: List<u8>) => Some(xs), _, _, same_line_right(made)(file, h))
         };
-        FileMade::mk(FileFits::mk(rules, all_made, a.fst), b.fst, written(_, b.snd))
+        FileMade::mk(FileFits::mk(rules, all_made, a.fst, doors.fst), b.fst, written(_, b.snd))
     }
 
     // ## In memory

@@ -1291,6 +1291,70 @@ fn a_program_reads_its_input_to_the_end() {
     assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
 }
 
+/// Keeps how long each argument is and then the numbers that it reads, and prints all of them backwards.
+const KEEPS: &str = r#"import std::std;
+import std::word;
+import std::world::error;
+import std::world::text;
+import std::world::read;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::world::tell;
+import std::memory::memory;
+import std::memory::memory::growing;
+import std::memory::vec::at;
+import std::memory::examples::backwards;
+import native::growing;
+import native::examples::primes::on_linux;
+
+fn main(args: List<Text>, input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    let mut all := VecAt::none;
+    let mut n: u64 := 0;
+    let mut enough := true;
+    for a in args {
+        if enough { enough := all.push(&mut memory, BitVec::ofNat(len(a))); }
+    }
+    match keep_all(&mut all, &mut n, &mut memory, &mut enough, &mut input) {
+        Ok(_) => if enough {
+            say_all(all, memory, &mut out);
+            0
+        } else { errors.out_of_memory() },
+        Err(why) => errors.status_of(Err(why)),
+    }
+}
+"#;
+
+/// Nobody says how much memory it may have. It asks Linux, and if there is no more, it says so.
+#[test]
+fn a_program_gets_its_memory_from_linux() {
+    let at = Place::new("memory");
+    at.write("keeps.hthr", KEEPS);
+    at.beside(&["build", "keeps.hthr", "--proof", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("theorem made: whole.Made(main, file)"));
+    let backwards = |count: u32| (1..=count).rev().chain([0, 2, 1]).map(|n| format!("{n}\n")).collect::<String>();
+    let run = |count: u32, limit: &str| {
+        at.write("in", &(1..=count).map(|n| format!("{n}\n")).collect::<String>());
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./keeps a bc '' < in")]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    // It keeps all of them, and nothing says how many there are.
+    for count in [0, 1, 5, 40_000] { assert!(run(count, "") == (Some(0), backwards(count), String::new()), "{count}") }
+    // With less and less room Linux refuses at some point. Then it says so.
+    let (mut enough, mut refused) = (0, 0);
+    for size in [200, 400, 800, 1600, 3200, 6400] {
+        match run(40_000, &format!("ulimit -v {size};")) {
+            (Some(0), out, errors) => { enough += 1; assert!(out == backwards(40_000) && errors.is_empty(), "{size}") }
+            (Some(71), out, errors) => { refused += 1; assert_eq!((out.as_str(), errors.as_str()), ("", "out of memory\n"), "{size}") }
+            other => panic!("{size}: {other:?}"),
+        }
+    }
+    assert!(enough > 0 && refused > 0, "{enough} {refused}");
+    // An input that breaks off is another ending. Linux can't read a directory like a file.
+    let out = Command::new(at.0.join("keeps")).args(["a", "bc"]).stdin(fs::File::open(&at.0).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"is a directory\n"[..]));
+}
+
 /// Three files by their names, of which one isn't there. The disk has one page, so one of them is open at a time.
 const SHOWS: &str = r#"import std::std;
 import std::world::disk;
@@ -1539,7 +1603,7 @@ fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
         ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
