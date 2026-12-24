@@ -197,7 +197,7 @@ In the order in which I would like them. I leave all of them to whoever has the 
 
 1. [[rw-between-two-types]]: `rw(h)` with `h: A ≈ B` in `A * C`. **Done**, also for `rw(Matrix::mul_assoc)` without arguments. It needs
    `register rw Matrix::mul_congr;`.
-2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, and goals that show them. **Done**. `A[i, j]` is `A[(i, j)]` until question 233 is decided. It is written like that in `crates/k1-cli/tests/matrices.hthr`. The goal shows an entry as `A.entry(i, j)`.
+2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them. **Done**, and written like that in `crates/k1-cli/tests/matrices.hthr`. The goal shows an entry as `A.entry(i, j)`.
 3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. **Done.** For `∑ i < len(xs), xs[i]` the message says what to write.
 4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`. **Done.**
 5. [[calc-along-an-instance-of-setoid]]: `calc` chains `A ≈ B ≈ C` for matrices only with an instance that says so (`Matrix::steps`).
@@ -215,4 +215,4 @@ When the symbols came, only the spelling changed: 73 lines by a script, and no p
   `(matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix`, and [compiled.hthr](../../bench/programs/matmul/compiled.hthr) proves the same of a call of the machine code. C passes a pointer and a
   length, and the size of the matrix is listed under "Assumed about the caller", where it was tested before ([[proof-in-an-argument-is-not-tested]]).
 
-Questions 233 to 236 in [questions.md](../questions.md) are about this page.
+An entry is written `A[i, j]` (Minus, 2026-12-24). Questions 234 to 236 in [questions.md](../questions.md) are about this page.
