@@ -5,6 +5,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::logic;
 import std::core::loop::{ chain, flip };
 import std::num;
+import std::tactic::bv_decide;
 import std::num::nat::{ div, mod, mul };
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -20,6 +21,7 @@ import x86::Syntax::General;
 import x86::Syntax::Operand;
 import x86::Thread::Act;
 import x86::Thread::Arith;
+import x86::Thread::Bytes;
 import x86::Thread::Fills;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Memory;
@@ -27,6 +29,7 @@ import x86::Thread::Pieces;
 import x86::Thread::Ranges;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Thread::Words;
 
 // ## Numbers of elements and bytes
 theorem row_index'(k, c, j, b, x, y: Nat, hx: x == b + y, h: j < b, g: x <= c): y + j < c { by omega }
@@ -188,5 +191,24 @@ namespace Strings {
                 f.wrote(_, eq_subst_r(|a: Linear| Member<_>(a, wrote), at, did(e.k, e.element, e.j, e.byte)))
             }
         })
+    }
+}
+
+// ## The elements of one batch
+theorem tile_at(k, j, b, x: Nat, h: j < b, e: x == k * b + j): x % b == j { (div_mod_unique(x, b, k, j, flip(e), h)).right }
+
+theorem first_byte(j: Nat, h: j < 1): j == 0 { by omega }
+
+theorem byte_whole(x: Byte): x == Bits::lane(x, 8, 0) { by bv_decide }
+
+namespace Strings {
+    theorem tiled_at(sz: Size, x: Bits(Size::bits(sz)), k, j: Nat, h: Lt(j, Size::bytes(sz)), small: Lt(k * Size::bytes(sz) + j, pow(2, 64))): Act::tiled(sz, x, bv(k * Size::bytes(sz) + j, 64)) == Bits::lane(x, 8, j) {
+        have at: Bits::toNat(bv(k * Size::bytes(sz) + j, 64)) % Size::bytes(sz) == j = tile_at(k, j, Size::bytes(sz), _, h, BitVec::toNat_ofNat(64, k * Size::bytes(sz) + j, small));
+        match sz generalizing (x, h, small, at) {
+            b8 => chain(byte_whole(x), map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, flip(first_byte(j, h)))),
+            b16 => map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, at),
+            b32 => map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, at),
+            b64 => map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, at)
+        }
     }
 }

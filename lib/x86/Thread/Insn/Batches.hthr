@@ -222,7 +222,7 @@ namespace Strings {
         }
     }
 
-    theorem loads({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, word: Nat → Bits(Size::bits(sz)), k: Nat, h: Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), |x| Loaded(cx, see, q, sz, word, k, x), StringInstr::loadCopied(wide(op, sz), seg, k)) {
+    theorem load_copied({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, word: Nat → Bits(Size::bits(sz)), k: Nat, h: Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), |x| Loaded(cx, see, q, sz, word, k, x), StringInstr::loadCopied(wide(op, sz), seg, k)) {
         let s = wide(op, sz);
         let user = Regs::asUser(q);
         Sees::then(_, StringInstr::copySource(s, seg, k), Sees::copy_source(op, sz, seg, zero, q, up, k, h.from), |loc, at| Sees::then(_, StringInstr::atomicity(s), atomic(s), |atomicity, _| {
@@ -234,7 +234,7 @@ namespace Strings {
 
     theorem copy_loaded({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, word: Nat → Bits(Size::bits(sz)), plan: StringBatch, h: (k: Nat) → Lt(k, Succ(plan.ahead)) → Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), |ms| Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), StringInstr::copyLoaded(wide(op, sz), plan, seg)) {
         let s = wide(op, sz);
-        Sees::then(_, StringInstr::batch(plan, StringInstr::loadCopied(s, seg)), Sees::batched(|k, x| Loaded(cx, see, q, sz, word, k, x), plan, StringInstr::loadCopied(s, seg), |k, l| loads(op, sz, seg, zero, q, up, word, k, h(k, l))), |loaded, a| Sees::then(_, StringInstr::batch(plan, StringInstr::target(s, AccessKind::write)), Sees::batched(|k, l| l == store(q, sz, cx, k), plan, StringInstr::target(s, AccessKind::write), |k, l| Sees::target(op, sz, AccessKind::write, q, up, k, (h(k, l)).to)), |targets, b| {
+        Sees::then(_, StringInstr::batch(plan, StringInstr::loadCopied(s, seg)), Sees::batched(|k, x| Loaded(cx, see, q, sz, word, k, x), plan, StringInstr::loadCopied(s, seg), |k, l| load_copied(op, sz, seg, zero, q, up, word, k, h(k, l))), |loaded, a| Sees::then(_, StringInstr::batch(plan, StringInstr::target(s, AccessKind::write)), Sees::batched(|k, l| l == store(q, sz, cx, k), plan, StringInstr::target(s, AccessKind::write), |k, l| Sees::target(op, sz, AccessKind::write, q, up, k, (h(k, l)).to)), |targets, b| {
             let again = Address::overlap(List::flatMap(|x: Pair<Loc, Bits(Size::bits(sz))>| x.fst, loaded), List::flatten(targets));
             let from_memory = |i: Nat| again && (plan.redo || bne(i, 0));
             let z = zipped(from_memory, 0, loaded, targets, a.each, b.each);
