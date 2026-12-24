@@ -676,7 +676,7 @@ Nothing here depends on [question 150](../questions.md). A loop needs no conditi
 *Assumed of the kernel* (`Heeds`, with the table in `Linux`): if a thread is back from a call, it shows its old view but for RAX, RCX, R11, the flags and the bytes that this call may fill. Nobody promises that it comes back.
 A call that Linux starts again by itself, as after a stop and `fg`, counts as one. The thread has no handlers for signals.
 
-*What the compiler has to give for this:* `Proceeds` for the code of `main`, for all lists of answers, and from it `calls_of_main` gives the calls of every run. `Proceeds::runs` takes what the compiler proves already, `Eventually` up to the next
+*What the compiler has to give for this:* `Proceeds` for the code of `main`, for all lists of answers. From it, `calls_of_a_plan` gives the calls of every run, or `calls_of_main` if the output is all that `main` is lent. `Proceeds::runs` takes what the compiler proves already, `Eventually` up to the next
 `SYSCALL`. `Proceeds::then` puts pieces together.
 
 **4. What each operation of the library becomes:**
