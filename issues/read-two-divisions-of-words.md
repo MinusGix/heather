@@ -19,7 +19,7 @@ import std::data::bitvec::div;
 import native::native;
 import native::forms;
 fn g(x, y: BitVec(32)) → BitVec(32) { x / y }
-fn g_native → native::native::Native(g) { by read }
+fn g::native → native::native::Native(g) { by read }
 // `read` can't make code for `BCons(31, BitVec::odd_bit(arg1.toNat() / arg2.toNat()), …)`
 ```
 

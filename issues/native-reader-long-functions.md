@@ -12,7 +12,7 @@ updated: 2026-12-24
 
 ```heather
 fn f(x, y: u64) → u64 { (x * 0 + y) ⊕ (x * 1 + y) ⊕ … }    // 60 of these
-fn f_native → Native(f) { by read }
+fn f::native → Native(f) { by read }
 ```
 
 `heather check` says only `error: cannot build module: Wire`, without a place. 50 of them work, and give 998 bytes of code.
@@ -41,6 +41,6 @@ and the depth of the source's own terms. Past 4,000 levels, the message says so 
 (`long_functions_are_read` in [native_read.rs](../crates/k1-cli/tests/native_read.rs)):
 
 ```
-f.hthr:6:1: error: the term that `f_native` was elaborated to nests more than 4000 levels deep, and none that is deeper can be stored. Split it into shorter ones
-fn f_native → Native(f) { by read }
+f.hthr:6:1: error: the term that `f::native` was elaborated to nests more than 4000 levels deep, and none that is deeper can be stored. Split it into shorter ones
+fn f::native → Native(f) { by read }
 ```

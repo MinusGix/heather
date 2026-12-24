@@ -152,12 +152,19 @@ fn explicit_calls_and_comparisons() {
         assert_eq!(a[args[3].kind.name.unwrap().kind], "T");
         assert!(matches!(a[args[4].kind.value].kind, Expr::Hole(Some(_))));
     }
-    // Equality is available in type arguments. Value calls still reject
-    // a projected name as a named argument.
+    // A named argument begins with one name. After anything else, `=` is an equation.
     let a = clean("axiom t: f(x.y = z);");
     let Expr::Call(_, args) = &a[ty(&a)].kind else { panic!() };
     assert!(matches!(a[args[0].kind.value].kind, Expr::Binary(Binary::Eq, ..)));
-    assert!(parse_decl("fn t -> T { f(x.y = z) }").is_err());
+    let a = clean("fn t -> T { f(x.y = z) }");
+    assert!(a.exprs.iter().any(|x| matches!(x.kind, Expr::Binary(Binary::Eq, ..))));
+    // After another operator it can't name one, so it is an equation there too.
+    for s in ["(p -> x = y)", "g(x) && (x = y -> x = y)", "(p && x = y)", "f(x + 1 = y)", "f((x = y))",
+        "have h: x = y -> y = x := p; h", "let h: x = x && x = y := p; h"] {
+        let source = format!("fn t -> T {{ {s} }}");
+        let a = clean(&source);
+        assert!(a.exprs.iter().any(|x| matches!(x.kind, Expr::Binary(Binary::Eq, ..))), "{s}");
+    }
     for bad in ["Vec<>", "f.[]", "f(x = )", "x >>", "(x, ,)"] {
         assert!(parse_decl(&format!("axiom a(): {bad};")).is_err(), "{bad}");
     }

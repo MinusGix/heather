@@ -1,12 +1,12 @@
 // Bounds for the time of a function's code, for all its arguments.
 //
-//     theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
+//     theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
 //
 // says: whatever `xs`, `c` and `n` are, every run of the code of `lower_bound` takes at most
 // this many operations. The bound is a function of the same arguments as `lower_bound`. The
 // last one is the proof that `n` isn't larger than the list.
 //
-// If all loops count up, the proof is `lower_bound_native.time_counted(Refl())`, or whatever the
+// If all loops count up, the proof is `lower_bound::native.time_counted(Refl())`, or whatever the
 // function is (counting.hthr). This isn't so for `lower_bound`. Then one gives an `Account` for
 // these arguments, with what is left of each loop. [examples.hthr](examples.hthr) has both.
 //
