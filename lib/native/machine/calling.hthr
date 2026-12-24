@@ -35,6 +35,41 @@ namespace Native {
         }
     }
 
+    fn all_regs_(ps: List<Nat>) → Bool {
+        match ps {
+            Nil => true,
+            Cons(p, _) with (rest) => and_then(is_reg(p), rest)
+        }
+    }
+
+    theorem nth_reg(ps: List<Nat>, h: all_regs_(ps) = true): (i: Nat) → nth_place(ps)(i) < 15 {
+        match ps generalizing (h) {
+            Nil => λ _ => le_of_leb(1, 15, Refl()),
+            Cons(p, ps) with (ih) => {
+                let b := both_true(_, _, h);
+                λ i => match i {
+                    Zero => le_of_leb(_, _, b.fst),
+                    Succ(i) => ih(b.snd, i)
+                }
+            }
+        }
+    }
+
+    fn clear_of(p: Nat, ps: List<Nat>) → Bool {
+        match ps {
+            Nil => true,
+            Cons(q, _) with (rest) => and_then(Bool::not(same(p, q)), rest)
+        }
+    }
+
+    // They are different registers.
+    fn regs_apart(ps: List<Nat>) → Bool {
+        match ps {
+            Nil => true,
+            Cons(p, ps) with (rest) => and_then(is_reg(p), and_then(clear_of(p, ps), rest))
+        }
+    }
+
     theorem no_step(k: Nat): k + 0 = k { by omega }
 
     theorem step_over(k, i: Nat): k + Succ(i) = Succ(k) + i { by omega }

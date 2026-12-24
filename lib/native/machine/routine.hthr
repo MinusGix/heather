@@ -31,6 +31,8 @@ import self::select;
 import self::know;
 import self::calling;
 import self::assign;
+import self::slots;
+import native::machine::know::{ Native::either };
 import self::plan;
 
 namespace Native {
@@ -68,22 +70,27 @@ namespace Native {
         slots: Nat
     }
 
-    fn clear_of(p: Nat, ps: List<Nat>) → Bool {
-        match ps {
-            Nil => true,
-            Cons(q, _) with (rest) => and_then(Bool::not(same(p, q)), rest)
-        }
-    }
-
     // There are places for all arguments and results, and `rax` is free for saying which
     // way the routine returned.
     fn has_places(v: Convention, params: List<Ty>, ways: Ways()) → Bool { and_then(leb(after_params(params)(0), len(v.args)), and_then(leb(most_words(ways), len(v.results)), and_then(clear_of(0, v.kept), way(many_ways(ways), clear_of(0, v.results), true)))) }
 
+    // How many words there are, with those of the results.
+    fn words_of(x: Edges, ways: Ways(), c: WordFlow()) → Nat { larger_of(x.out + most_words(ways), flow_top(c)) }
+
+    // The code that needs no plan. It takes the kept registers and the arguments to their
+    // slots, and brings back what the caller wants.
+    fn unplanned(conv: Routine → Convention, v: Convention, x: Edges, ways: Ways(), c: WordFlow()) → PlaceFlow() { run_all(stow(append(v.kept, v.args))(x.out, 0), in_slots(conv, words_of(x, ways, c), c)(λ l => fetch((x.ends)(l)))) }
+
+    // It asks nothing of the program. The places in the conventions have to be registers,
+    // and different ones.
+    fn unplanned_ok(conv: Routine → Convention, v: Convention, c: WordFlow()) → Bool { and_then(all_regs_(append(v.kept, v.args)), and_then(regs_apart(append(v.kept, v.results)), all_callable(conv, c))) }
+
+    // The plan is used if it passes.
     fn finish_with(conv: Routine → Convention, p: Plan, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked) → Finished {
         let x := edges(v, params, ways);
         let n := plan_slots(p)(0);
         let done := assign(n, conv, picked.code)(p, x.ends, x.start);
-        Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, done.ok)), picked.code, done.code, n)
+        Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, either(done.ok, unplanned_ok(conv, v, picked.code)))), picked.code, way(done.ok, done.code, unplanned(conv, v, x, ways, picked.code)), way(done.ok, n, words_of(x, ways, picked.code) + flow_more(picked.code)))
     }
 
     // ## Bytes
