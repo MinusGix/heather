@@ -69,4 +69,14 @@ namespace Coprime {
             common(g, divides_of_mul(apart, left), right)
         })
     }
+
+    // A factor coprime to `n` can be cancelled mod `n`.
+    theorem mod_cancel({ n, r, x, y: ℕ }, h: Coprime(n, r), same: (x * r) % n = (y * r) % n): x % n = y % n {
+        have ⟨k, hk⟩ := Nat::factor_of_mod_eq(same);
+        rw(Int::of_nat_mul(x, r), Int::of_nat_mul(y, r)) in hk;
+        let u: Int := bezout(n, r).fst;
+        let v: Int := bezout(n, r).snd;
+        have parts: OfNat(x) = OfNat(y) + OfNat(n) * (u * (OfNat(x) - OfNat(y)) + v * k) := by ring(hk, bezout_one(h));
+        Nat::mod_eq(_, parts)
+    }
 }

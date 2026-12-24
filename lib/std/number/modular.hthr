@@ -5,7 +5,6 @@
 // remainder, so equal numbers are `=` and `Refl()` proves facts about given ones.
 // `Mod(0)` is the whole numbers, since `a % 0 = a`.
 export import self::integers;
-export import std::algebra::ring::naturals;
 import std::core::loop;
 
 struct Mod(n: ℕ) {
