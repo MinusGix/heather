@@ -3275,6 +3275,7 @@ namespace Places {
             lend(d, _, way) => match way {
                 along => |other, h| Kept_mine::mk(new_keeps(d, y, other, h), |_, _, no| false_elim(no)),
                 behind => |other, h| Kept_mine::mk(new_keeps(d, y, other, h), |_, _, no| false_elim(no)),
+                unwritten => |other, h| Kept_mine::mk(new_keeps(d, y, other, h), |_, _, no| false_elim(no)),
                 read => |other, h| Kept_mine::mk(new_keeps(d, y, other, taken(T, d, true, |_| true, h)), |_, _, no| false_elim(no)),
                 write => |other, h| Kept_mine::mk(new_keeps(d, y, other, taken(T, d, true, |_| true, h)), |_, _, no| false_elim(no))
             },
@@ -3303,7 +3304,17 @@ namespace Places {
     }
 
     // ## ... and at a call
-    fn Uses_sent(kind: Name → Kind, c: Call, open: Nat → Bool, r: Nat, u: Use) → Sort { Or<Exists<Nat>(|n| Pair<arg(c.passed, n) == Some(r), u == use_of(kind(Name::reg(r)))>), Exists<Nat>(|n| Pair<arg(c.lent, n) == Some(r), u == on_side(open(n), use_of(kind(Name::reg(r))), along_of(kind(Name::reg(r))))>)> }
+    // How the routine uses what is lent to it.
+    fn sent_use(way: Way, a: Kind) → Use {
+        match way {
+            write => use_of(a),
+            read => use_of(a),
+            along => along_of(a),
+            _ => Use::none
+        }
+    }
+
+    fn Uses_sent(kind: Name → Kind, c: Call, how: Nat → Way, r: Nat, u: Use) → Sort { Or<Exists<Nat>(|n| Pair<arg(c.passed, n) == Some(r), u == use_of(kind(Name::reg(r)))>), Exists<Nat>(|n| Pair<arg(c.lent, n) == Some(r), u == sent_use(how(n), kind(Name::reg(r)))>)> }
 
     theorem regs_free(f: Facts, kind: Name → Kind, T: Turn, xs: List<Nat>): (used_regs(f, kind, T, xs)).free == T.free {
         match xs {
@@ -3375,8 +3386,19 @@ namespace Places {
         }
     }
 
-    theorem call_uses(k: Nat, f: Facts, kind: Name → Kind, T: Turn, c: Call, open: Nat → Bool, y: Name, h: (used_call(k, f, kind, T, c, open)).mine(y) == true): Kept_mine(f, kind, T, Uses_sent(kind, c, open), y) {
-        let off: Nat → Bool = |j| Bool::not(open(j));
+    theorem by_way(way: Way, P: Use → Sort, a: Kind, open: takes_turn(way) == true → P(use_of(a)), loose: writes_along(way) == true → P(along_of(a)), none_: P(Use::none)): P(sent_use(way, a)) {
+        match way {
+            write => open(Refl()),
+            read => open(Refl()),
+            along => loose(Refl()),
+            behind => none_,
+            unwritten => none_
+        }
+    }
+
+    theorem call_uses(k: Nat, f: Facts, kind: Name → Kind, T: Turn, c: Call, how: Nat → Way, y: Name, h: (used_call(k, f, kind, T, c, how)).mine(y) == true): Kept_mine(f, kind, T, Uses_sent(kind, c, how), y) {
+        let off: Nat → Bool = |j| writes_along(how(j));
+        let open: Nat → Bool = |j| takes_turn(how(j));
         let U = used_lent(f, kind, along_of, T, c.lent)(off);
         let V = used_lent(f, kind, use_of, U, c.lent)(open);
         let regs_ = regs_keep(f, kind, V, y, c.passed, stored_keep(f, kind, c, _, y, k, h));
@@ -3390,7 +3412,7 @@ namespace Places {
             },
             Inr(p) => {
                 let ⟨n, is_, as_⟩ = p;
-                along(|u: Use| Stays_by(f, kind, T, y, Name::reg(r), u), flip(as_), side_when(open(n), Stays_by(f, kind, T, y, Name::reg(r)), |yes| stays_free(same_, open_.snd(n, r, is_, yes)), |no| along_.snd(n, r, is_, mapped(Bool::not, no))))
+                along(|u: Use| Stays_by(f, kind, T, y, Name::reg(r), u), flip(as_), by_way(how(n), Stays_by(f, kind, T, y, Name::reg(r)), _, |yes| stays_free(same_, open_.snd(n, r, is_, yes)), |yes| along_.snd(n, r, is_, yes), |hit| impossible_ft(hit)))
             }
         })
     }

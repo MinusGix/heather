@@ -38,4 +38,7 @@ twice, where FILE imports `x86::Machine::Step`.
   A check of one changed file with those imports went from 2.7 to 0.7 CPU seconds in "plan imports", and one where nothing changed from 0.19 to 0.09 seconds.
   What is left is about even: 0.9 CPU seconds in "read cache", 0.6 in "plan imports" and 0.5 in "parse".
   - An error cost a second pass over all imports, the largest part by far: `heather run other::twice 2` was refused after 5.7 seconds. It takes 0.85 now.
-  - `with_client` parses all imported files a second time, 0.1 seconds. `Unit` borrows the text, so `Build` can't keep it.
+- 2026-12-24: Opening 758 modules for `heather run` took 0.8 seconds, and takes 0.6: a build that is asked questions keeps the parsed texts (`Opened`), so nothing is parsed twice.
+  Three things that grew with modules times names are gone: a tree of names to put the imports of each module in order, a list with each instance inserted in the middle, and a hash table of all names.
+  What is left there, in CPU seconds over four cores: 0.7 in "read cache", 0.8 in "plan imports", 0.4 in "parse". A quarter of all instructions is SHA-256, without the instructions
+  that the processor has for it. These need one `unsafe` call, and `crates/elab-v2-arena` forbids that.

@@ -805,10 +805,10 @@ fn watching_shows_the_work_for_one_declaration() {
         let (ok, text) = dir.check(&watched);
         assert!(ok, "{text}");
         let profile = fs::read_to_string(out).unwrap();
-        assert_eq!(profile.matches("\"trees\":").count(), 1, "{profile}");
-        let tree = profile.split("\"trees\":").nth(1).unwrap();
-        assert!(tree.starts_with("[{\"name\":\"N::six\",\"spans\":[\n[-1,\"declaration\","), "{tree}");
-        assert!(tree.contains("[\"declarations\",\"twice\","), "{tree}");
+        // One thread proves it. If a second one joins, that checks what it states.
+        let trees: Vec<_> = profile.split("\"trees\":").skip(1).collect();
+        assert!(trees.iter().all(|t| t.starts_with("[{\"name\":\"N::six\",\"spans\":[\n[-1,\"declaration\",")), "{profile}");
+        assert_eq!(trees.iter().filter(|t| t.contains("[\"declarations\",\"twice\",")).count(), 1, "{profile}");
     }
     // Without it nothing is recorded, and the cache is used.
     let (ok, text) = dir.check(&watched[..5]);

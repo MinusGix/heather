@@ -91,7 +91,7 @@ namespace Native {
 
     // The places for the routine's own `n` slots are free. The return address and what the
     // caller has above it are slots 0 to `k`, and they have to stay.
-    fn unopened({ own: Rights }, f: Frame(own), n, k: Nat, size: f.slots = n + k) → Frame(own) { Frame::mk(f.sound, f.low, f.under + n, slot_at(f, n), chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * n)), _, _, f.starts), chain(Linear::plus_plus(f.low, 8 * f.under, 8 * n), map_eq(λ(k: Nat) => BitVec::add(f.low, BitVec::ofNat(k)), _, _, all_free(f.under, n)))), k, eq_subst_l(λ(k: Nat) => Rights::Writes(own, Range::mk(f.low, 8 * k)), same_frame(f.under, n, k, f.slots, size), f.writes), eq_subst_l(λ(k: Nat) => 8 * k < pow(2, 31), same_frame(f.under, n, k, f.slots, size), f.small), f.kept, f.asks) }
+    fn unopened({ own: Rights }, f: Frame(own), n, k: Nat, size: f.slots = n + k) → Frame(own) { Frame::mk(f.sound, f.offers, f.low, f.under + n, slot_at(f, n), chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * n)), _, _, f.starts), chain(Linear::plus_plus(f.low, 8 * f.under, 8 * n), map_eq(λ(k: Nat) => BitVec::add(f.low, BitVec::ofNat(k)), _, _, all_free(f.under, n)))), k, eq_subst_l(λ(k: Nat) => Rights::Writes(own, Range::mk(f.low, 8 * k)), same_frame(f.under, n, k, f.slots, size), f.writes), eq_subst_l(λ(k: Nat) => 8 * k < pow(2, 31), same_frame(f.under, n, k, f.slots, size), f.small), f.kept, f.asks) }
 
     theorem unopened_range({ own: Rights }, f: Frame(own), n, k: Nat, size: f.slots = n + k): frame_range(unopened(f, n, k, size)) = frame_range(f) { map_eq(λ(k: Nat) => Range::mk(f.low, 8 * k), _, _, same_frame(f.under, n, k, f.slots, size)) }
 
