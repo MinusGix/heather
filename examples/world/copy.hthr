@@ -42,7 +42,7 @@ theorem fill_whole<R: Fetches, F: Attempts>(draft: F, from: R, empty: F.text(dra
     (_, Some(_)) => Unit,
 } {
     let input := Input::new(from);
-    let out := (copy(input, writer(draft))).snd;
+    let (_, out) := copy(input, writer(draft));
     have all: out.close.text = F.text(draft) ++ contents(input) := writer_text(copy_adds(input, writer(draft)));
     rw(empty) in all;
     have came := Input::reads(from);

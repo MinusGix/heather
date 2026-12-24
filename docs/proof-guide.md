@@ -49,6 +49,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `have h := lemma(…);` needs no type, since the lemma says it, and `have ⟨x, h⟩ := lemma(…);`
   is the same for an `∃`. With `let ⟨x, h⟩`, the whole call is there once for each part, and
   again in their types. An arm of a `match` changes what a `have` says and not what a `let` says.
+- `let (a, b) := f(x);` in a proof names the parts of a pair or another record: `a` is `f(x).fst`, so what is
+  proved about one is proved about the other. If the goal should say `(a, b)` where it says `f(x)`, take
+  `match f(x) { (a, b) => … }`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
