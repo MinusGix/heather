@@ -1,6 +1,6 @@
 ---
 title: The order of two imports decides which instance is taken
-status: open
+status: closed
 labels: [classes,modules]
 area: language
 created: 2026-12-24
@@ -41,6 +41,8 @@ The same happens without any change of order. `import std::finite::orders` gives
 read it, and a proof that was there before fails (`finite-orders-change-less-than-on-words`, on `claude/next`).
 
 ## Proposed rule
+
+*Built on 2026-12-24. [The README of the modules](../crates/k1-modules/README.md#names) has the rule as it is now, which differs in a few places, see the log.*
 
 **If several instances fit, they have to be equal by computing, or it's an error at the use that names both. If they are equal, the one from the oldest module is taken. A file's own instance comes before all others,
 as its own names do.**
@@ -109,6 +111,20 @@ time, too little to see in the total (three runs each, in turns).
 Swapping two imports never changes what a program means, and one more import can only make a line an error. The example of `finite-orders-change-less-than-on-words` checks. The rule is in
 `crates/k1-modules/README.md`, beside the one for names, and `docs/trust-base.md` no longer names this as a gap.
 
+All of it holds, except for a `designation`, which is about [[x86-import-changes-number-operators]].
+
 ## Log
 
 - 2026-12-24: counted, and proposed the rule above. Question 286 in [questions.md](../docs/questions.md). Nothing of it is built.
+- 2026-12-24: built, before an answer to question 286. All of `lib/` checks (42,148 declarations in 1,361 files). Apart from `Compare` for five types, only `regalloc.hthr` changed: two lines that bridged two tests for `q = r` by hand are gone. The time is the same.
+  Compared with the terms before, on the 19,373 declarations of `lib/std`: 17 say it with another instance, always the older `Decide` in place of the equal `Compare::eq_test`, and 39 have another proof.
+  What came out differently than proposed:
+  - The order of the imports has no influence at all, also not on which of two equal instances is written down. A module is older the fewer modules it rests on, and then by its name.
+  - Instances that come with the type aren't compared, as those in one module aren't. Otherwise a proposition with a `Decide` of its own, such as `fn P(n: Nat) → Sort { n = 3 }`, couldn't have one
+    beside `Nat::eq_decide`.
+  - Two that differ in their proofs only are fine. This was one of the open points above.
+  - A type's own subtraction and inverse go before the ones that are made of `-y` and `y⁻¹`, if whoever has those has the type's own too.
+  - The proof that `0` is in range in `xs[0] + ys[0]` chose the instance of that `+`, before anything said which type it is. A tactic can't do this any more.
+  - `x ^ n`, `U.get(u)` and `for` follow the rule too.
+  - The count above only saw what `lib/` does. Trying `=`, `<` and `<=` on 19 types, with and without the orders, found four more conflicts like that of `Bool`: `if a = b` on words, lists, `Char` and `String`, which
+    a program would have hit at once. Their `Compare` tests `=` as the type does without it now (`Compare::testing`), and `the_orders_change_no_comparison` in `crates/k1-cli/tests/meanings.rs` keeps it so.

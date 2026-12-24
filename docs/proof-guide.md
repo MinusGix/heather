@@ -310,6 +310,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 an error that names the class.
 
 A file uses its own instances and those of the modules that it imports, directly or through others, unless they are `priv`.
+If instances of two modules fit and don't compute to the same, it is an error that names both, and
+[one that the file declares itself](../crates/k1-modules/README.md#names) settles it.
 
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is
