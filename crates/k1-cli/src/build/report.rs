@@ -12,7 +12,8 @@ struct Round { loops: usize, operations: usize, loads: usize, stores: usize, tes
 struct Line {
     /// `step`, `known`, `loop`, `mark`, `fact`, `test` or `left`.
     kind: String,
-    /// How many loops are around it, and about how many cycles it saves each time.
+    /// How many loops are around it, and about how many cycles it saves each time. For a rule that is
+    /// the gain of this use, by the prices of the optimizer.
     loops: usize,
     saves: usize,
     /// It is about loaded words, so whether it holds depends on the input.
@@ -61,8 +62,6 @@ impl Report {
             let line = Line { kind: kind.into(), loops: number(1)?, saves: number(2)?, data: data == "data", what, says: renamed(says, names), rule: rule.into(), needs: renamed(needs, names), place: found.map(|f| f.place) };
             if said.insert((line.kind.clone(), line.what.clone(), line.says.clone(), line.needs.clone(), line.place.clone())) { lines.push(line) }
         }
-        // What is known decided the most, so it comes before other steps in the same loop.
-        lines.sort_by_key(|l| (std::cmp::Reverse(l.loops), l.kind != "known"));
         Some(Self { name: short_name(path).into(), path: path.into(), before, after, lines })
     }
 
@@ -78,11 +77,11 @@ impl Report {
             if !lines.is_empty() { out += &format!("\n  {title}\n{}", lines.concat()) } else if !none.is_empty() { out += &format!("\n  {title}\n    {none}\n") }
         };
         let whole = |lines: &mut dyn Iterator<Item = &Line>| lines.map(|l| format!("    {}{}\n", l.at(), l.sentence())).collect::<Vec<_>>();
-        part("did", "nothing", whole(&mut self.of(&["known", "step", "loop"])));
+        let gains = |lines: &mut dyn Iterator<Item = &Line>| lines.map(|l| format!("    {}{}\n", l.at(), l.with_gain())).collect::<Vec<_>>();
+        part("did", "nothing", gains(&mut self.of(&["known", "step", "loop"])));
         part("was asked for, and changed nothing", "", whole(&mut self.of(&["mark"])));
         let deep = self.after.loops;
         part(if deep > 0 { "is left in a round" } else { "is left" }, "no load, store, division or test", whole(&mut self.of(&["left"]).filter(|l| l.loops == deep)));
-        let gains = |lines: &mut dyn Iterator<Item = &Line>| lines.map(|l| format!("    {}{}\n", l.at(), l.with_gain())).collect::<Vec<_>>();
         part("would help", "no fact that a rule asks for is missing", gains(&mut self.of(&["fact", "test"]).filter(|l| !l.data)));
         part("would help, but depends on what is in a buffer", "", gains(&mut self.of(&["fact"]).filter(|l| l.data)));
         out
@@ -111,7 +110,7 @@ impl Line {
         format!("about {} cycle{}{}", self.saves, if self.saves == 1 { "" } else { "s" }, match self.loops { 0 => String::new(), 1 => " in each round".into(), n => format!(" in each round, {n} loops deep") })
     }
 
-    fn with_gain(&self) -> String { if self.saves == 0 { self.sentence() } else { format!("{}. That saves {}", self.sentence(), self.gain()) } }
+    fn with_gain(&self) -> String { if self.saves == 0 { self.sentence() } else { format!("{}. That {} {}", self.sentence(), if let "fact" | "test" = self.kind.as_str() { "would save" } else { "saves" }, self.gain()) } }
 
     fn json(&self) -> String {
         let place = self.place.as_ref().map_or("null".into(), |p| format!(r#"{{"file":{},"line":{},"column":{}}}"#, quoted(&p.file), p.line, p.column));
@@ -127,10 +126,11 @@ pub(super) fn short(reports: &[Report]) -> String {
     let name = |r: &Report| if reports.iter().filter(|q| q.name == r.name).count() > 1 { r.path.clone() } else { r.name.clone() };
     let mut rows = vec![["".into(), "a round".into(), "what saved most".into(), "left in a round".into()]];
     for r in reports {
-        let most = r.of(&["known", "step", "loop"]).find(|l| l.saves > 0);
-        let most = most.map_or("nothing".into(), |l| {
+        let gains: Vec<_> = r.of(&["known", "step", "loop"]).filter(|l| l.saves > 0).collect();
+        let most = gains.first().map_or("nothing".into(), |l| {
             let line = l.place.as_ref().map_or(String::new(), |p| format!(" (line {})", p.line));
-            format!("{}{line}", cut(&format!("{}{}", l.expression(SHOWN / 2), l.says), SHOWN + 10))
+            let more = if gains.len() > 1 { format!(", and {} smaller", gains.len() - 1) } else { String::new() };
+            format!("{}{line}{more}", cut(&format!("{}{}", l.expression(SHOWN / 2), l.says), SHOWN + 10))
         });
         rows.push([name(r), format!("{} → {}{}", r.before.operations, r.after.operations, if r.before.loops == 0 { ", no loop" } else { "" }), most, r.left()]);
     }

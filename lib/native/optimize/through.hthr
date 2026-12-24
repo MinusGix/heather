@@ -277,7 +277,7 @@ namespace Native {
             fn with_gain(h: Hint) → Text() {
                 match h.gain {
                     Zero => sentence(h),
-                    Succ(n) => joined([sentence(h), b". That saves about ", number_shown(h.gain), one_of(leb(n, 0), b" cycle", b" cycles"), in_rounds(loops_deep(h))])
+                    Succ(n) => joined([sentence(h), b". That would save about ", number_shown(h.gain), one_of(leb(n, 0), b" cycle", b" cycles"), in_rounds(loops_deep(h))])
                 }
             }
 
