@@ -5555,7 +5555,7 @@ namespace Places {
         fn fill_owner(k, j: Nat, whole: Bool, x: Row, t: Rows()) → Rows() {
             match row_at(t, j) {
                 gone(_) => t,
-                here(u, m, near, from) => set_row(t, j, on_side(whole, usable(x), Bool::and(u, usable(x))), on_side(whole, true, m), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), append(from_of(x), from)))
+                here(u, m, near, from) => set_row(t, j, on_side(whole, usable(x), Bool::and(u, usable(x))), Bool::and(is_mine(x), on_side(whole, true, m)), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), append(from_of(x), from)))
             }
         }
 
@@ -7482,20 +7482,20 @@ namespace Places {
         theorem into_one(k, j: Nat, whole: Bool, x: Row, { t: Rows() }, { js: List<Nat> }, { v: Rows() }, F: Into(k, whole, x, t, js, v), low: j < k, alone: whole == true → js == Nil, new: (n: Nat) → t.size <= n → about(near_of(x), n) == quiet()): Into(k, whole, x, t, Cons(j, js), fill_owner(k, j, whole, x, v)) {
             let go: (r: Row) → row_at(v, j) == r → Into(k, whole, x, t, Cons(j, js), match r {
                 gone(_) => v,
-                here(u, m, near, from) => set_row(v, j, on_side(whole, usable(x), Bool::and(u, usable(x))), on_side(whole, true, m), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), append(from_of(x), from)))
+                here(u, m, near, from) => set_row(v, j, on_side(whole, usable(x), Bool::and(u, usable(x))), Bool::and(is_mine(x), on_side(whole, true, m)), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), append(from_of(x), from)))
             }) = |r| match r {
                 gone(_) => |is_| false_elim(along(Here, is_, (F.good).owners(j, low))),
                 here(u, m, near, from) => |is_| {
                     let u2 = on_side(whole, usable(x), Bool::and(u, usable(x)));
                     let xs = filled(k, j, whole, near, near_of(x));
                     let from2 = on_side(whole, from_of(x), append(from_of(x), from));
-                    let w = set_row(v, j, u2, on_side(whole, true, m), xs, from2);
+                    let w = set_row(v, j, u2, Bool::and(is_mine(x), on_side(whole, true, m)), xs, from2);
                     let N: (n: Nat) → about(near, n) == pair_of(v, j, n) = |n| mapped(|r: Row| about(near_of(r), n), flip(is_));
                     let X = |n: Nat| about(near_of(x), n);
                     let over: leb(k, j) == false = leb_false(k, j, low);
                     let j_in: Here(row_at(v, j)) = (F.good).owners(j, low);
                     let says: (n: Nat) → Fill_says(leb(k, n), same(j, n), whole, pair_of(v, j, n), X(n), about(xs, n)) = |n| along(|s: Says| Fill_says(leb(k, n), same(j, n), whole, s, X(n), about(xs, n)), N(n), along(|r: Says| Fill_says(leb(k, n), same(j, n), whole, about(near, n), X(n), r), flip(about_filled(k, j, whole, near, near_of(x), n)), filled_right(leb(k, n), same(j, n), whole, about(near, n), X(n))));
-                    let R = set_right(k, v, j, u2, on_side(whole, true, m), xs, from2, F.good, j_in, |n, big| {
+                    let R = set_right(k, v, j, u2, Bool::and(is_mine(x), on_side(whole, true, m)), xs, from2, F.good, j_in, |n, big| {
                         let big: t.size <= n = along(|m: Nat| m <= n, F.size, big);
                         let no: j == n → Empty = |p| not_over(_, _, here_below(t, j, F.here_(j, j_in)), along(|m: Nat| t.size <= m, flip(p), big));
                         chain(about_filled(k, j, whole, near, near_of(x), n), chain(mapped(|s: Says| filled_says(leb(k, n), same(j, n), whole, s, X(n)), chain(N(n), (F.good).fresh(j, n, along(|m: Nat| m <= n, flip(F.size), big)))), chain(mapped(filled_says(leb(k, n), same(j, n), whole, quiet()), new(n, big)), chain(mapped(|b: Bool| filled_says(leb(k, n), b, whole, quiet(), quiet()), not_same(_, _, no)), filled_quiet(leb(k, n), whole)))))
@@ -9948,6 +9948,19 @@ namespace Places {
 
         // One place is left in two owners.
         theorem agree_stored_two(): agree_call(3, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::lend(2, 2, false)], Call::mk(0, [0, 1], [2], Nil), |_| true, starts_with(2)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0), Op::load_ref(2, 1, Nil), Op::lend(3, 1, false), Op::store_ref(3, 2)], Nil) == true { Refl() }
+
+        // The routine stores a place and then uses the one that it was taken from. What our owner
+        // holds has ended.
+        theorem agree_ended_inside(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], Call::mk(0, [0], [1], Nil), |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::same(2, 0), Op::store_ref(1, 2), Op::store_word(0, 0)], Nil) == true { Refl() }
+
+        // A call uses what is passed, so a place below that ends.
+        theorem agree_passed_ends(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::step(2, 1, 5, Nil)], Call::mk(0, [0], [1], [(3, 0)]), |_| true, starts_with(1)(1), Nil, Nil) == true { Refl() }
+
+        // A call uses the owners in which the lent place may lie, so what was read from them ends.
+        theorem agree_owner_ends(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::store_ref(0, 1), Op::lend(2, 0, false), Op::load_ref(3, 2, Nil), Op::lend(4, 0, false)], Call::mk(0, [4], Nil, Nil), |_| true, starts_with(1)(0), [Op::lend(0, 0, false)], Nil) == true { Refl() }
+
+        // The result was read from an owner. Reading it again ends the result.
+        theorem agree_loaded_then(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::store_ref(0, 1), Op::lend(2, 0, false)], Call::mk(0, [2], Nil, [(3, 1)]), |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::load_ref(1, 0, Nil)], [Op::lend(4, 0, false), Op::load_ref(5, 4, Nil)]) == true { Refl() }
 
         // `n` places in one array, each apart from the others. The first comes last in the list.
         fn siblings(n: Nat) → Rows() {
