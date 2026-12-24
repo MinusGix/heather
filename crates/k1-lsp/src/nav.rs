@@ -520,7 +520,7 @@ pub fn references(view: View<'_>, pos: u32, include_declaration: bool, open_docs
                 if tok.kind != Kind::Ident {
                     continue;
                 }
-                if &source[tok.span] != name {
+                if source[tok.span] != *name {
                     continue;
                 }
                 if !include_declaration && tok.span == def_span {
@@ -573,7 +573,7 @@ pub fn references(view: View<'_>, pos: u32, include_declaration: bool, open_docs
                 let mut i = 0usize;
                 while i < ast.tokens.len() {
                     let tok = ast.tokens[i];
-                    if tok.kind == Kind::Ident && &text.as_str()[tok.span] == short {
+                    if tok.kind == Kind::Ident && text.as_str()[tok.span] == *short {
                         if is_def_file && !include_declaration && tok.span == def_span {
                             i += 1;
                             continue;
@@ -720,16 +720,17 @@ fn enclosing_namespace(ast: &Ast<'_>, pos: u32) -> Option<String> {
     fn walk(ast: &Ast<'_>, roots: &[DeclId], pos: u32, prefix: &str) -> Option<String> {
         for &id in roots {
             let sp = ast[id].span;
-            if sp.start <= pos && pos <= sp.end {
-                if let Item::Namespace(ns, children) = &ast[id].kind.item {
-                    let ns_name = ast[ns.kind];
-                    let next = if ns_name == "section" {
-                        prefix.to_owned()
-                    } else {
-                        format!("{prefix}{ns_name}::")
-                    };
-                    return walk(ast, children, pos, &next).or(Some(next));
-                }
+            if sp.start <= pos
+                && pos <= sp.end
+                && let Item::Namespace(ns, children) = &ast[id].kind.item
+            {
+                let ns_name = ast[ns.kind];
+                let next = if ns_name == "section" {
+                    prefix.to_owned()
+                } else {
+                    format!("{prefix}{ns_name}::")
+                };
+                return walk(ast, children, pos, &next).or(Some(next));
             }
         }
         None
@@ -786,7 +787,8 @@ fn find_local_binder(ast: &Ast<'_>, pos: u32, target: &str) -> Option<(Span, Spa
 
     fn find_in_pat(ast: &Ast<'_>, pat: PatId, target: &str, best: &mut Option<Span>) {
         match &ast[pat].kind {
-            Pattern::Wild | Pattern::Nat(_) => {}
+            Pattern::Wild | Pattern::Nat(_) | Pattern::Rest => {}
+            Pattern::Field(_, p) => find_in_pat(ast, *p, target, best),
             Pattern::Path(parts, args) => {
                 if args.is_none() && parts.len() == 1 && ast[parts[0].kind] == target {
                     *best = Some(parts[0].span);

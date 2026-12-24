@@ -12,7 +12,7 @@ import std::cost::union_find;
 import std::data::list::list;
 import std::tactic::ground;
 
-namespace UfStep<R: Type> {
+namespace UfStep<R> {
     fn start(s: UfStep<R>) → ℕ { if s.forward { s.edge.a } else { s.edge.b } }
 
     fn stop(s: UfStep<R>) → ℕ { if s.forward { s.edge.b } else { s.edge.a } }
@@ -53,7 +53,7 @@ fn Walk::dec<R>(path: List<UfStep<R>>, a, b: ℕ) → Walk(path, a, b) ∨ ¬Wal
     }
 }
 
-namespace ProofTree<R: Type> {
+namespace ProofTree<R> {
     // Each bridge stands between its ends.
     fn Bridged(t: ProofTree<R>) → Sort {
         match t {
@@ -227,7 +227,7 @@ theorem in_same(
     }⟩
 }
 
-namespace UfImage<R: Type> {
+namespace UfImage<R> {
     theorem proof_joined({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given), { a, b, i: ℕ }, reason: R, in_a: a < n, together: uf_find(uf_union(v.forest, a, b), i) = uf_find(uf_union(v.forest, a, b), a)):
         buf_proof(v.join(a, b, reason), i) = UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b))
     {

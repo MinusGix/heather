@@ -24,7 +24,7 @@ struct Equalities<R> {
     right: ∥UfImage::Right(state.forest.n, state, given)∥,
 }
 
-namespace Equalities<R: Type> {
+namespace Equalities<R> {
     fn new(n: ℕ) → Equalities<R> { Equalities { state: UfImage::new(n), given: Nil, right: Squash::mk(UfImage::right_new(n)) } }
 
     fn size(s: Equalities<R>) → ℕ { s.state.forest.n }
@@ -63,7 +63,7 @@ namespace Equalities<R: Type> {
     fn add(s: Equalities<R>, a, b: ℕ, reason: R) → Equalities<R> { s.add_at(a, b, reason, side(a, s.size()), side(b, s.size())) }
 }
 
-namespace Equalities<R: Type> {
+namespace Equalities<R> {
     theorem given_new(n: ℕ): (new<R>(n)).given = Nil { Refl() }
 
     theorem size_new(n: ℕ): (new<R>(n)).size() = n { Refl() }

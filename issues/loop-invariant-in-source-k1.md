@@ -36,3 +36,26 @@ Binary search over a sorted `List<u32>` is written with one comparison in its te
 
 - [[span-caller-of-fact-taking-loop]]: A sort is the case to test: its outer loop calls an inner loop that needs `j <= i` and `i < len(xs)`.
 - [[spec-auto-ir-and-loop-ranks]]: A loop that doubles: `let mut i: u64 = 1; while i < cap && i < 1000000 { i := i + i; }` is refused with "nothing shows that this loop ends", because nothing says that `0 < i` stays true. Then no counter is needed that only shows the end.
+
+## Log
+
+- 2026-12-24: Binary search with a loop, tried for `lib/std/cost/binary_search.hthr`:
+
+  ```heather
+  fn find(xs: List<ℕ>, k: ℕ) → ℕ {
+      let mut lo = 0; let mut hi = len(xs);
+      while lo < hi { let m = (lo + hi) / 2; if xs[m] < k { lo := m + 1; } else { hi := m; } }
+      lo
+  }
+  ```
+
+  "nothing here shows that this position is in range: counterexample to (lo + hi) / 2 < len(xs) [len(xs) = 0, hi = 1, …]". The file uses a recursive function that takes the proof `low + size <= len(xs)`.
+
+  A list that the loop writes to has the same gap, since its length stays the same in each round and nothing says so:
+
+  ```heather
+  fn copy(old, new: List<ℕ>, h: len(old) <= len(new)) → List<ℕ> { let mut new := new; for i in len(old) { new[i] := 1; } new }
+  ```
+
+  "counterexample to i < len(new)". With `new: Buffer(ℕ, room)` it checks.
+- 2026-12-24: `while … invariant …` was parsed, and nothing read it. It is an error now, which points to `Loop::repeat_rule`.

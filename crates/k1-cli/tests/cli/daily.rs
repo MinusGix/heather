@@ -1,5 +1,5 @@
-use super::{DATA, Project, binary, run};
-use std::{fs, process::Command};
+use super::{DATA, Project, run};
+use std::fs;
 
 #[test]
 fn cached_opaque_cutoff() {
@@ -37,6 +37,22 @@ fn cached_opaque_cutoff() {
     .unwrap();
     check(1, 1);
     check(2, 0);
+}
+
+/// The kernel checks what `generate` makes, so it assumes nothing.
+#[test]
+fn a_generated_proof_is_no_axiom() {
+    let p = Project::new("generated");
+    let source = "inductive Color { Red, Blue } namespace N { struct P { x: Nat } generate ext(P); } generate decidable_eq(Color);";
+    let file = p.put("color.hthr", source);
+    let (root, cache) = (p.0.to_str().unwrap().to_owned(), p.0.join("cache"));
+    for _ in 0..2 {
+        let said = run(&["check", "--deny-axioms", "--root", &root, "--cache", cache.to_str().unwrap(), &file], true);
+        assert!(said.contains("checked 4 declarations") && !said.contains("axioms"), "{said}");
+    }
+    let file = p.put("both.hthr", &format!("{source} axiom trusted: Nat;"));
+    let said = run(&["check", "--deny-axioms", &file], false);
+    assert!(said.contains("forbidden axioms: trusted\n"), "{said}");
 }
 
 #[test]
@@ -91,7 +107,7 @@ fn imported_axioms_and_wire_json() {
 fn offline_gc() {
     let p = Project::new("gc");
     let root = p.0.to_str().unwrap();
-    let app = p.put("app.hthr", "axiom x: Nat; register simp x;");
+    let app = p.put("app.hthr", "axiom x: Nat; register native x;");
     run(&["check", "--cache", root, &app], true);
     let dir = p.0.join("segments");
     let before = fs::read_dir(&dir).unwrap().count();
@@ -144,73 +160,12 @@ fn invalid_options() {
             "duplicate option --arena",
         ),
         (vec!["fmt", "--check", DATA, "--write"], "conflict"),
-        (
-            vec!["build", DATA, "--obj", "x", "--opt", "4"],
-            "invalid --opt",
-        ),
+        (vec!["build", DATA, "--obj", "x", "--emit-c", "x.c"], "unknown option --emit-c"),
         (
             vec!["build", DATA, "--export", "x", "--export", "x"],
             "duplicate export",
         ),
     ] {
         assert!(run(&args, false).contains(msg))
-    }
-}
-#[test]
-fn multiple_exports() {
-    let p = Project::new("exports");
-    let source = p.put(
-        "both.hthr",
-        "fn first(n: Nat) -> Nat { n } fn second(n: Nat) -> Nat { Succ(n) }",
-    );
-    let obj = p.put("both.o", "");
-    let header = p.put("both.h", "");
-    let c = p.put("both.c", "");
-    let mut args = vec![
-        "build", "--export", "first", &source, "--obj", &obj, "--opt", "s", "--export", "second",
-        "--header", &header, "--emit-c", &c,
-    ];
-    run(&args, true);
-    let nm = Command::new("nm").args(["-g", &obj]).output().unwrap();
-    let symbols = String::from_utf8(nm.stdout).unwrap();
-    for name in ["first", "second"] {
-        assert!(symbols.contains(&format!(" T {name}")));
-        for file in [&header, &c] {
-            assert!(fs::read_to_string(file).unwrap().contains(name))
-        }
-    }
-    let before = fs::read(&obj).unwrap();
-    args.extend(["--target", "invalid-unknown-none"]);
-    assert!(run(&args, false).contains("--target=invalid-unknown-none"));
-    assert_eq!(fs::read(obj).unwrap(), before);
-}
-
-#[cfg(unix)]
-#[test]
-fn compiler_flags() {
-    use std::os::unix::fs::PermissionsExt;
-    let p = Project::new("cc-flags");
-    let cc = p.put("cc", "#!/bin/sh\nprintf '%s\\n' \"$@\" >&2\nexit 1\n");
-    fs::set_permissions(cc, fs::Permissions::from_mode(0o755)).unwrap();
-    let input = p.put("id.hthr", "fn identity(n: Nat) -> Nat { n }");
-    let obj = p.put("id.o", "saved");
-    for level in ["", "0", "1", "2", "3", "s"] {
-        let mut cmd = Command::new(binary());
-        cmd.env("PATH", &p.0)
-            .args(["build", &input, "--export", "identity", "--obj", &obj]);
-        if !level.is_empty() {
-            cmd.args(["--opt", level, "--target", "sample-triple"]);
-        }
-        let result = cmd.output().unwrap();
-        let error = String::from_utf8(result.stderr).unwrap();
-        let opt = if level.is_empty() { "2" } else { level };
-        assert!(
-            error
-                .split_whitespace()
-                .any(|line| line == format!("-O{opt}")),
-            "{error}"
-        );
-        assert_eq!(error.contains("--target=sample-triple"), !level.is_empty());
-        assert_eq!(fs::read_to_string(&obj).unwrap(), "saved");
     }
 }

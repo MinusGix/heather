@@ -91,3 +91,4 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
   in the goal. If it is inside a function such as `xs.insert(x)`, one needs a theorem for each branch first
   (`insert_le` and `insert_gt` in `lib/std/finite/sorted.hthr`).
 - 2026-12-24: `match f(n) generalizing (h) { … }` changes neither the goal nor `h`: only a variable is replaced. Where `h: P(f(n))` says what `f` gave, one needs a theorem about any value first. In `lib/std/data/tree/balanced.hthr` these are `popped_node` and `balanced_followed_by`, and `first_of` and `followed_by` are functions of their own only for that.
+- 2026-12-24: `match h: c as M { … }` was accepted, and `h` was dropped. It is an error now ([[unread-syntax-to-restore]]). Without `as M`, the message is still that `h` is unknown.

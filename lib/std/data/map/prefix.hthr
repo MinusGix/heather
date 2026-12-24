@@ -217,7 +217,7 @@ namespace TrieMap<A: Route, V: Type> {
             let ⟨zs, e⟩ := List::of_begins(xs, a, begins);
             rw(begins, e);
             have same: (m.trie.below(List::path(xs))).get(List::path(append(xs, zs))) = m.trie.get(List::path(append(xs, zs))) := {
-                rw(List::path_append(xs, zs), List::path_append(xs, zs));
+                rw(List::path_append(xs, zs));
                 Trie::get_below(m.trie, List::path(xs), List::path(zs))
             };
             cong(λ o => Option::map(o, λ e => e.snd), _, _, same)

@@ -1,6 +1,6 @@
 ---
 title: "`check` can hang when theorems of a namespace share an inferred type"
-status: open
+status: closed
 labels: [cli,modules]
 area: infrastructure
 created: 2026-12-24
@@ -28,31 +28,24 @@ leaves `V` open. Then a file that imports the map, and has any error of its own,
 
     error: cannot build module: ("import changed during replay", Symbol { module: "std::finite::map", name: "FinMap::empty" })
 
-and not what the error is. With `V` open in both, the real message came back.
+and not what the error is. With `V` open in both, the real message came back. The checker takes the statements of the imports one by one and writes into the same node there.
 
 ## Cause
 
-All theorems of a namespace share the syntax node for the type of `V`. `pass` asks `infers_universe(&ast, id)` when it comes to a theorem, to know
-whether it has to publish the statement, or wait for it. But `state` writes `Sort(None)` into that node, when a statement that it takes over has a small universe. From then
-on this worker thinks that no theorem of the namespace is open. It doesn't publish the ones that it claims, and the other worker waits for them.
+All theorems of a namespace shared the syntax node for the type of `V`. `pass` asks `infers_universe(&ast, id)` when it comes to a theorem, to know
+whether it has to publish the statement, or wait for it. But `state` wrote `Sort(None)` into that node, when a statement that it takes over has a small universe. From then
+on this worker thought that no theorem of the namespace is open. It didn't publish the ones that it claimed, and the other worker waited for them.
 
 ## Repair
 
-Ask the question for all roots before the loop in `pass`, while the syntax is as it was parsed:
+`state` gives the theorem that it changes a syntax node of its own, and leaves the shared one alone.
 
-```rust
-let inferred: Vec<_> = ast.roots.iter().map(|&root| infers_universe(&ast, leaf(&ast, root).1)).collect();
-```
-
-and use `inferred[i]` for `open`. Tried in a separate build, without committing it: 0 of 8 fresh checks of the same file hung.
-
-A file of 300 short theorems, by turns with `V: Type` and `V: Sort(u)`, didn't hang in 6 checks, so the example needs a proof that decides on the universe, or a slower file.
-
-## Done when
-
-`namespace Tree` in `lib/std/finite/examples.hthr` and the namespaces in `map.hthr` and `sum.hthr` say `V` and `A` again, and a test of `together` has two theorems that share such a parameter.
+The first idea was to ask `infers_universe` for all theorems before the loop. That ends the waiting. But a theorem that this worker proves later still got `V: Type`, so the workers disagreed about what it states,
+and the whole module was checked again: in the test, 20 times out of 20. And the error about an import would have stayed. With a node of its own, neither happens.
 
 ## Log
 
-- 2026-12-24: Again in `lib/std/data/uf/explain.hthr` (`claude/blissful-goodall-qb1x8u`), with `namespace UfImage<R>`: every check hung, and `R: Type` stopped it. The stack trace is the one
-  above: one worker in `Walker::statement`, the other gone. `CPU_SECONDS` in `scripts/capped` doesn't end such a check, since it uses no processor time, so a script needs `timeout`.
+- 2026-12-24: repaired. `walkers_find_what_one_finds` in `crates/k1-modules/src/lazy.rs` has such a namespace. It fails after a minute if a worker waits forever, and also if the module had to be checked again.
+  `a_narrow_theorem_leaves_its_namespace_alone` in `tests/project.rs` is the error about an import, in five lines. `lib/std/finite` says `V` and `A` again, and 12 of 12 checks from an empty cache finish.
+- 2026-12-24: One case is still checked again: `theorem bounded<α: Plain>(…)`, if its proof only fits a small `α`. The other workers can't know that without waiting for the proof, and waiting at every theorem
+  with a class parameter would cost more. It doesn't happen in any of the 1086 modules of the library. The test has this case too, and there only the result has to be the same.

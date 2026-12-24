@@ -196,9 +196,18 @@ impl Elab<'_, '_> {
             return Err(tactics::err(format!("nothing here says whether these numbers are in `{ty}` or in `Nat`. Write `({first}: {ty})` or `({first}: Nat)`"))
                 .at(self.ast[a].span))
         }
+        if let Some(found) = self.pointwise(symbol, [a, b], expected, d)? { return Ok(found) }
         let (x, y, carrier) = self.operands(a, b, expected.filter(|_| !relation), d)?;
-        let given = if swap { [y, x] } else { [x, y] };
-        let ty = if relation { self.a.put(Sort(0))? } else { carrier };
+        self.operate(symbol, carrier, if swap { [y, x] } else { [x, y] }, b, d)
+    }
+
+    pub(super) fn expected_pointwise(&mut self, op: Binary, a: Index, b: Index, t: E, d: usize) -> Result<Option<(E, E)>> {
+        let Some((symbol, _)) = arithmetic(op) else { return Ok(None) };
+        self.pointwise(symbol, [a, b], Some(t), d)
+    }
+
+    pub(super) fn operate(&mut self, symbol: &str, carrier: E, given: [E; 2], b: Index, d: usize) -> Result<(E, E)> {
+        let ty = if symbol.starts_with('<') { self.a.put(Sort(0))? } else { carrier };
         if carrier == E::NAT && let Some(x) = self.nat_arithmetic(symbol, given, b, d)? { return Ok((x, ty)) }
         if carrier != E::NAT && let Some(found) = self.declared_operation(symbol, carrier, &given)? { return Ok(found) }
         if symbol == "/" && let Some(found) = self.quotient(given, carrier, b, d)? { return Ok(found) }
@@ -292,6 +301,11 @@ impl Elab<'_, '_> {
 
     pub(super) fn negated(&mut self, a: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         let (x, t) = if self.only_numbers(a) && let Some(t) = expected { (self.check(a, t, d)?, t) } else { self.infer(a, d)? };
+        self.negation(x, t, d)
+    }
+
+    pub(super) fn negation(&mut self, x: E, t: E, d: usize) -> Result<(E, E)> {
+        if let Some(f) = self.negated_function(x, t, d)? { return Ok((f, t)) }
         if let Some(found) = self.declared_operation(declared::NEGATE, t, &[x])? { return Ok(found) }
         if let Some(x) = self.operator_at("Neg", "neg", t, &[x], d)? { return Ok((x, t)) }
         if self.has_algebra() {
@@ -412,9 +426,27 @@ impl Elab<'_, '_> {
         // Finding the value can change what is around it.
         let now = self.infer(xs, d)?;
         if now.0 != old.0 { (found, _) = self.access("Store", names, now, xs, i, d)?; }
-        let proof = self.in_range(found.bound, i, d)?;
+        let proof = self.may_store(found.bound, i, d)?;
         let x = self.a.apply(found.run, &[v, proof])?;
         self.a.beta(x)
+    }
+
+    /// A proof that this place can be written. It becomes a part of the new
+    /// value, and goals show it, so a hypothesis that says this comes before
+    /// `omega`. The oldest one is taken, so that one that is added later
+    /// changes nothing.
+    fn may_store(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
+        let bound = self.a.zonk(bound)?;
+        if self.a.unsolved(bound)? == 0 {
+            for k in (0..self.ctx.len() as u32).rev() {
+                let ty = self.ctx[self.ctx.len() - 1 - k as usize].1;
+                if !self.same_relation(ty, bound) || self.a.unsolved(ty)? != 0 { continue }
+                let ty = self.a.shift(ty, k + 1)?;
+                let ty = self.a.zonk(ty)?;
+                if ty == bound || self.peeked(|el| Ok(el.equate(ty, bound).is_ok()))? { return self.a.put(Var(k)) }
+            }
+        }
+        self.in_range(bound, i, d)
     }
 
     fn in_range(&mut self, bound: E, i: Index, d: usize) -> Result<E> {

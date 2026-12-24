@@ -117,6 +117,8 @@ namespace MinHeap<A: Compare> {
         })
     }
 
+    theorem size_rest({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): h.size() = h.rest().size() + 1 { HeapTree::size_rest(t := h.tree, first) }
+
     theorem first_least({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x), a: A, there: 0 < h.items().count(a)): x <= a {
         Squash::recover_with(squash_map(h.ordered, λ o => HeapTree::top_least(t := h.tree, o, first, a, there)), (A.le_decide(x, a)).dec)
     }
@@ -136,7 +138,7 @@ namespace MinHeap<A: Compare> {
             0 => match Option::cases(h.first()) {
                 Inl(none) => ⟨Triv, λ a => by rw(first_none(none))⟩,
                 Inr(⟨x, first⟩) => {
-                    rw(HeapTree::size_rest(t := h.tree, first)) in enough;
+                    rw(size_rest(first)) in enough;
                     have none: Empty := by omega;
                     match none {}
                 },
@@ -147,7 +149,7 @@ namespace MinHeap<A: Compare> {
                     ⟨Triv, λ a => by rw(first_none(none))⟩
                 },
                 Inr(⟨x, first⟩) => {
-                    rw(HeapTree::size_rest(t := h.tree, first)) in enough;
+                    rw(size_rest(first)) in enough;
                     let ⟨sorted, same⟩ := ih(h.rest(), by omega);
                     rw(take_succ(m, h), first);
                     ⟨⟨λ y there => first_least(first, y, {

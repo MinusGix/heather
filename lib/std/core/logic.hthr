@@ -289,7 +289,7 @@ theorem cong_args<A, B, C>(f: A → B → C, { a1, a2: A }, { b1, b2: B }, ea: a
 // congruence closure, `docs/tactics/grind-design.md`): each a small fact
 // about `=`, here rather than in the tactic's own module so that a proof the
 // tactic returns typechecks where only `logic` is imported. A module that
-// imports a tactic for its `by`s only (`import grind for tactics;`) checks
+// imports a tactic for its `by`s only checks
 // the returned term in its own world, which holds these and not the tactic
 // (issues/tactic-only-imports.md).
 // Congruence of an application in both places, in the function alone, and

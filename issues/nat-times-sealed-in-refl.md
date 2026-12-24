@@ -22,6 +22,7 @@ on, since they match on the sealed operator (`arith_op` in
 
 ## Log
 
+- 2026-12-24: More cases, from `lib/std/cost`. `theorem t: ∑ i < 10, 2 ^ i * (1000 / 2 ^ i) = 9120 { Refl() }` is refused, and checks with `mul(2 ^ i, 1000 / 2 ^ i)`. The same choice is in definitions: `growth.hthr` says `mul(c, factor)` where a bound starts, and the program in `growing_vector.hthr` says `n + n` instead of `2 * n`, so that an example about it computes. The library's `K.of_nat_mul` is about `mul`, so it doesn't fit a goal with `*` ([[ring-of-nat-of-a-product]]).
 - 2026-12-24: Writing [lib/std/number](../lib/std/number/README.md) needed both products. A function that should be evaluated has to say `mul(a, b)`,
   its theorem says `a * b`, and `rw(Nat::mul_eq(a, b))` goes between them, on 29 lines. `/`, `%` and `^` compute, and so does `*` from
   `Semiring<Nat>`, so `x ^ (a * b)` and `x ^ mul(a, b)` are different to `ring`. With one product all of this goes away.

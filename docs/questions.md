@@ -18,7 +18,11 @@ A yes takes the recommendation. The link has the reasons.
 | **68** | Are interaction trees still a focus? | No: "steady", and mathematics in third place | |
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
-| **26** | `heather run` lets the kernel compute the bytes and starts them. Should it also check the written proof about them, as `heather build` does? It would take twice as long | No | |
+| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 3.5 seconds | Yes. You want to refuse whatever isn't sure (answer 23) | |
+| **27** | A library can say how a type is kept in words, such as `Option<Handle>` as one pointer where `None` is null. Does a type have one such way, or can each function choose? | One for a type | The first such type |
+| **28** | Who may say it for a type that isn't theirs? Two libraries could both do it for `Option<Handle>` | Only the module that declares one of the types in it, here `Handle` | The first such type |
+| **29** | C calls `memcpy(to, 4, from, 4, 9)`. The code tests `n <= len(to)` first. What happens when that fails? | The program stops there, with "Illegal instruction". Nothing was changed, and nobody can overlook it. An error result would have no room in `memcpy`, and C can forget to look | |
+| **30** | `parse.hthr` has an axiom that `digits` doesn't use. May `digits` be built? | Not for now: a file with an axiom, or one that imports it, is refused. Later the kernel could say which axioms a proof uses | |
 | **130** | Where does the editor keep checked modules of files in no project, such as those of `lib/`? Today they go away with the editor, so the first file of `lib/native` is slow each time | The same place as in 25 | |
 | **131** | May `heather check` go on after an error, as the editor does, and report every error? | Yes, next | |
 | **132** | Zed has no panel for extensions. How does it show the goal? | When you hover, and a real panel in VS Code | |
@@ -32,23 +36,34 @@ A yes takes the recommendation. The link has the reasons.
 | **270** | ARM: on x86, the view that one thread has is proved from a machine with several processors. May it be an assumption on ARM at first? | Yes. A model with several processors comes with threads | Step 2 of ARM |
 | **271** | May `lib/arm64` be under BSD 3-Clause? It would be a rewriting of Sequent's model, arm64-hol. The licence says nothing about patents | Yes. The models under Apache-2.0 lack division, and have no recorded answers of a processor | Step 2 of ARM |
 | **272** | May a test be started by hand on GitHub's ARM machines? They cost nothing for a public repository | Yes. It is the only real ARM processor that we can reach | |
+| **190** | May a program be lent what its cost counts, as in `merge_sort(&mut before, xs)`? A proof lends a counter, so "at most `n * ⌈log₂ n⌉` comparisons" is about the function that one runs. Loops are counted without any change to the program. [The design](library/cost-design.md) compares this with four other ways | Yes | |
+| **191** | Does such a function also get a plain version, `sort(xs)`, that lends an ordinary comparison? [Example](library/cost-design.md#questions-for-minus) | Yes, for the few functions where the number of calls matters | |
+| **192** | Should Heather make the induction rule of a function that calls itself, so that a proof only says what happens on each way through the body? By hand the two rules are a quarter of [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) | Yes | |
+| **193** | Is `⌈log₂ n⌉` written like that, or `n.log2_up()` as now? | As now, until `⌊x⌋` and `⌈x⌉` exist for the reals. Then all of them together | |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
 | **243** | Do you still use the build machine `furnace`? | If not, its issue is closed | |
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
-| **201** | `heather check` can wait forever when several threads check one file. The [repair](../issues/check-hangs-when-a-namespace-shares-a-type.md#repair) is three lines in `crates/k1-modules`. May the session for finite things make it? | Yes, or the next one that works there. With it 0 of 8 checks hang, before 7 of 8 | Three notes in `lib/std/finite` that go around it |
 | **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
+| **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
+| **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
 | **170** | How does a loop that copies bytes become `rep movsb`? It is 7 to 55 times as fast. The compiler can recognise the loop, or the library has a function `copy` that becomes this instruction | The function. A loop that looks a little different would lose the speed without a word. Recognising loops can come later, as a rule that reports what it missed | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
+| **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
+| **282** | What does a generator make? A description of the type as data, with ordinary functions and theorems on it, or new declarations such as `red_is_not_blue`? | Descriptions first. The other way only for what needs a name or a fast program | |
+| **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
+| **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
+| **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
-[183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
+[120](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
-[244](../issues/enabling-area-directions.md), [170 and 171](../bench/what-would-help.md), changes 4 and 3. 25 and 26 are in the compiler design on the branch `claude/object-files`.
+[244](../issues/enabling-area-directions.md), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
+[25, 26, 29 and 30](native/compiler-design.md#questions-about-object-files), [27 and 28](native/representations-design.md#questions-for-minus).
 
 ## Needs some thought
 
@@ -105,6 +120,23 @@ Waits: the lost proofs about trees, maps and heaps would be written with it from
 They answer different questions. *Recommended:* `Run` for a `while` that needn't end, such as a server, and `CoTree` for a `partial fn` that calls itself and returns a value.
 Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end).
 
+### 280. How does one write a tactic?
+
+As a function whose type says that the answer is right. This one decides every equation of its kind, and both answers carry their proof:
+
+```heather
+fn solve(e: Equation) → Answer(e)
+```
+
+The elaborator only turns the goal into `e`, and the kernel evaluates `solve(e)`.
+
+- (a) This way, and requests to the elaborator with typed answers where no small language covers the goals. *Recommended.*
+- (b) Only requests: a tactic is a program that asks about the goal and builds a term.
+- (c) A language of its own for tactics, with patterns and backtracking.
+
+Read: [in short, and one program step by step](metaprogramming/tactics-in-heather-design.md#1-in-short), then [side by side](metaprogramming/tactics-in-heather-design.md#6-side-by-side).
+Waits: everything about tactics and generators in Heather.
+
 ## Worth reading
 
 In this order. The parts named are enough to object to the design.
@@ -112,7 +144,7 @@ In this order. The parts named are enough to object to the design.
 1. **[Ownership](language/ownership-k1-design.md)**: §1, §2, the programs in §3, and §6. It has your answers now, and the compiler is built on it next.
 2. **[Memory](native/memory-design.md)**: §1, §2, and in §11 the program with five tables. You have agreed to its questions, except 111.
 3. **[What to bring back first](infrastructure/issue-review-2026-12.md#what-to-bring-back-first)**: fifteen things that the change of kernels lost, in order. Is the order right?
-4. **[The review of the two kernels](kernel/k1-review-2026-12.md)**: "The short version" and "What is left".
+4. **[Tactics written in Heather](metaprogramming/tactics-in-heather-design.md)**: §1 and §3. It goes with question 280.
 5. **[A small elaborator that does a lot](elaborator/small-elaborator-design.md)**: §1, §2 and §6. It has been a proposal since 22 December.
 
 Files that show the style of new library code. The others will be written like them:
@@ -120,9 +152,9 @@ Files that show the style of new library code. The others will be written like t
 - [gcd.hthr](../lib/std/number/gcd.hthr) and [chinese.hthr](../lib/std/number/chinese.hthr): number theory, and
   [its README](../lib/std/number/README.md) with an example of each part
 - [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
-- [vec.hthr](https://github.com/MinusGix/heather/blob/claude/memory-model/lib/std/memory/vec.hthr): the list that grows, as programs will use it
-- [sums.hthr](https://github.com/MinusGix/heather/blob/claude/costs/lib/std/cost/sums.hthr): how long programs take
-- [multiset.hthr](https://github.com/MinusGix/heather/blob/claude/finite/lib/std/finite/multiset.hthr): finite things
+- [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
+- [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
+- [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 
 ## For later
 

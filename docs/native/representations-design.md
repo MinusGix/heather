@@ -1,0 +1,80 @@
+# How a value is kept in machine words, and how to choose another way
+
+**Proposed, 2026-12-24.** The laws below are checked in [representations.hthr](../../examples/compiler-sketch/representations.hthr). The compiler doesn't use them yet.
+
+Minus: `way == 0` shouldn't be something that one has to know, and a library should be able to say that `None` is a null pointer. The first is done: the C header has an `enum` with the
+constructors' names. This is about the second.
+
+## The example
+
+```heather
+struct Handle { address: u64, real: address ≠ 0 }
+
+fn find(table: List<u64>, name: u64) → Option<Handle>
+```
+
+**By default** an `Option` that a function returns is a number for the constructor and the value. In C that is a struct of two words, `way` and `value`. It works for every type, and nobody has to do anything.
+
+**A `Handle` is never 0**, so 0 is free to mean `None`. Then the result is one word, and in C a plain pointer:
+
+```c
+void *find(const uint64_t *table, uint64_t table_length, uint64_t name);   /* NULL is None */
+```
+
+## What a library writes
+
+How to put a value into words, how to get it back, and a proof that this gives the same value:
+
+```heather
+struct Represented(A: Sort, ways: Ways()) {
+    put: A → Left(ways),
+    get: Left(ways) → A,
+    back: (x: A) → get(put(x)) = x
+}
+```
+
+`ways` is what the compiler already has for results: one list of machine types for each way to return. `[[], [u64]]` is the default for `Option<u64>`, with two ways, and `[[u64]]` is one word.
+For `Option<Handle>`, `put` gives 0 for `None` and the address for `Some`. `get` tests for 0, and that test is also where the `real` of the new `Handle` comes from. The proof is two cases.
+
+**The proof is what makes this safe to offer.** Someone could want the null pointer for `None` in `Option<List<u8>>` too. But `Some([])` can be a null pointer as well, so C couldn't tell them apart. There is no such `back`:
+`no_empty_for_none` in the example file proves it. The mistake shows when the library is checked, and not when a program runs.
+
+`back` alone is enough. Some words may stand for no value, and `get` can answer anything for those. If C passes such words as an *argument*, that is something that the caller has to make sure of, and it is listed with the
+other [assumptions about the caller](../trust-base.md#object-files), or tested at the entry if it can be.
+
+## How it fits what is there
+
+**The reader (`by read`).** `Passing` says today how each argument and result goes into words, with `put` for an argument and `out` for a result. These come from the shape of the type, and nothing else can supply them. With a
+`Represented` for the type, the reader takes its `put`. Two things follow:
+
+- To *return* an `Option<Handle>`, the code computes `put(x)`. `put` is an ordinary function, so the reader reads it like any other. `None` in an arm becomes 0, and nothing is tested at run time.
+- To *match* on one that is held in a word, the code matches on `get(w)` instead, which is the same value by `back`. `get` is an ordinary function too: here it is `if w == 0`.
+
+So no code is written by hand, and there is no second proof about code. This also takes away a limit. A choice can't be a parameter or a loop's state today, since nothing stores which constructor it is.
+With a representation in one way, something does. The default could be one as well: `[[u64, u64]]`, a number and a value, with zeros for `None`. Then every `Option` could be passed and stored.
+
+**Structs** go field by field, as now. A field whose type has a representation takes the words of that. `struct Entry { key: u64, handle: Option<Handle> }` is two words. The proof for the struct follows from its fields' proofs,
+and the compiler makes it. A representation for the whole struct comes before those of its fields.
+
+**In memory** the same law is there for bytes. [`Stored`](layout-design.md#52-layer-3-what-is-stored) of the layout library has `read`, `write` and `round`, which are `get`, `put` and `back`, and a size. That library was built for the old
+toolchain and has to be ported. Then an array of `Option<Handle>` needs no new proof: first to a word with `Represented`, then to bytes with the word's `Stored`. `Stored::map` is that step. So there is one law with two targets,
+words for registers and bytes for memory, and offsets and padding stay in the layout library.
+
+**Addresses.** `find` returns a number here. What it points to, and who may use it, belongs to [ownership](../language/ownership-k1-design.md). The [tagged pointers of section 6](compiler-design.md#6-the-intermediate-language) also need a fact about all
+addresses, such as "below 2^47". That fact would be a parameter of the `Represented`.
+
+## In steps
+
+1. `Represented`, a table `register represented`, and the reader takes `put` for results. The header gets a pointer type if the library says so. Test: `find` from C.
+2. `get`, for parameters and matches, and the loops' states.
+3. The default in one way, so that every choice can be passed and stored.
+4. Bytes, once the layout library is on K1.
+
+## Questions for Minus
+
+The numbers go on from [section 12 of the compiler's design](compiler-design.md#questions-about-object-files).
+
+27. **Does a type have one representation, or can a function choose?** *Example:* `find` is called from C, where NULL is natural, and from Heather, where two words might be faster. *Recommended:* one for a type, registered
+    beside it. Whoever wants another one writes a new type around it, as with `Handle`. Then two functions always agree on what they pass each other.
+28. **Who may register one for a type that isn't theirs?** *Example:* two libraries both say how `Option<Handle>` is kept, and a program uses both. *Recommended:* only the module that declares one of the types in it, so here the module of `Handle`.
+    A second one for the same type is an error.
