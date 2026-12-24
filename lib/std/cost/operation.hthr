@@ -21,9 +21,12 @@
 import std::core;
 import std::num;
 import std::algebra;
+import std::data::list::list;
+import std::tactic::ground;
 
-// Something that takes an `X`, gives a `Y`, and may remember that it did.
-class Operation<F, X, Y> {
+// Something that takes an `X`, gives a `Y`, and may remember that it did. It's part of a
+// running program, so `F`, `X` and `Y` are types of the lowest universe.
+class Operation<F: Type, X: Type, Y: Type> {
     call: &mut F → X → Y
 }
 
@@ -59,4 +62,73 @@ theorem Counting::meter<X, Y, F: Operation<X, Y>, K: OrderedRing>(): Meter::<X, 
 // Where counting starts at 0, a cost in an ordered ring is a number of calls.
 theorem Counting::calls_le<K: OrderedRing>({ calls, most: ℕ }, cost: K.of_nat(calls) <= K.of_nat(0) + K.of_nat(most) * 1): calls <= most {
     K.le_of_of_nat(by linarith(cost))
+}
+
+// What an operation answers if it's asked `xs`, one after the other.
+fn ask_all<X, Y, F: Operation<X, Y>>(f: F, xs: List<X>) → List<Y> {
+    match xs generalizing (f) {
+        Nil => Nil,
+        Cons(x, _) with (rest) => Cons(F.call(f, x).fst, rest(F.call(f, x).snd))
+    }
+}
+
+// Two operations that can't be told apart by asking them, whatever each remembers.
+fn Alike<X, Y, F: Operation<X, Y>, G: Operation<X, Y>>(f: F, g: G) → Sort { ∀ xs: List<X>, ask_all(f, xs) = ask_all::<X, Y, G>(g, xs) }
+
+// An operation that always answers like the function `like`, whatever it remembers.
+fn Answers<X, Y, F: Operation<X, Y>>(f: F, like: X → Y) → Sort { ∀ xs: List<X>, ask_all(f, xs) = map(xs, like) }
+
+theorem Counting::alike<X, Y, F: Operation<X, Y>>(f: F, n: ℕ): Alike::<X, Y, Counting<F>, F>(Counting { does: f, calls: n }, f) {
+    λ xs => match xs generalizing (f, n) {
+        Nil => Refl(),
+        Cons(x, _) with (ih) => cong(Cons(F.call(f, x).fst), _, _, ih(F.call(f, x).snd, Succ(n)))
+    }
+}
+
+theorem Plain::answers<X, Y>(does: X → Y): Answers(Plain { does: does }, does) {
+    λ xs => match xs {
+        Nil => Refl(),
+        Cons(x, _) with (ih) => cong(Cons(does(x)), _, _, ih)
+    }
+}
+
+theorem Counting::answers<X, Y, F: Operation<X, Y>>({ f: F }, { like: X → Y }, h: Answers(f, like), n: ℕ): Answers(Counting { does: f, calls: n }, like) {
+    λ xs => chain(Counting::alike(f, n)(xs), h(xs))
+}
+
+// Then they give the same answer now, and can't be told apart later.
+theorem Alike::next<X, Y, F: Operation<X, Y>, G: Operation<X, Y>>({ f: F }, { g: G }, h: Alike::<X, Y, F, G>(f, g), x: X): F.call(f, x).fst = G.call(g, x).fst ∧ Alike::<X, Y, F, G>(F.call(f, x).snd, G.call(g, x).snd) {
+    ⟨(cons_inj(_, _, _, _, h([x]))).fst, λ xs => (cons_inj(_, _, _, _, h([x, ..xs]))).snd⟩
+}
+
+theorem Answers::next<X, Y, F: Operation<X, Y>>({ f: F }, { like: X → Y }, h: Answers(f, like), x: X): F.call(f, x).fst = like(x) ∧ Answers(F.call(f, x).snd, like) {
+    ⟨(cons_inj(_, _, _, _, h([x]))).fst, λ xs => (cons_inj(_, _, _, _, h([x, ..xs]))).snd⟩
+}
+
+// What a comparison has to say to be of use. `less((x, y))` answers whether `x` has to
+// come before `y`, and `le(x, y)` means that it may. For two people of the same age both
+// `le(x, y)` and `le(y, x)` hold. Then `less` says no, whichever way one asks.
+struct Comparison<A>(le: A → A → Sort, less: Pair<A, A> → Bool) {
+    trans: ∀ x, y, z: A, le(x, y) → le(y, z) → le(x, z),
+    yes: ∀ x, y: A, less((x, y)) = true → le(x, y) ∧ ¬le(y, x),
+    no: ∀ x, y: A, less((x, y)) = false → le(y, x)
+}
+
+theorem Comparison::refl<A>({ le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), x: A): le(x, x) {
+    by ground(order.yes(x, x), order.no(x, x))
+}
+
+// People by age, words by length, and numbers by themselves.
+fn Comparison::along<A>(age: A → ℕ) → Comparison::<A>(λ x y => age(x) <= age(y), λ p => leb(Succ(age(p.fst)), age(p.snd))) {
+    Comparison {
+        trans: λ x y z h k => by omega,
+        yes: λ x y h => {
+            have younger: age(x) < age(y) := le_of_leb(_, _, h);
+            ⟨by omega, by omega⟩
+        },
+        no: λ x y h => {
+            have not_younger: ¬(age(x) < age(y)) := not_le_of_leb(_, _, h);
+            by omega
+        }
+    }
 }

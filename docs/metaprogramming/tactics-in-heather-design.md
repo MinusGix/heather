@@ -482,7 +482,7 @@ Each step is useful if the next one never comes.
 | 1 | **`by compute`** evaluates a goal `f(x) = true`. As a default of a parameter it already runs at each call (`h: … := by decide` does, but `decide` gives up too early here) | `monoid([a, b])` | a small tactic |
 | 2 | **The answer is printed.** If a type has an instance of `Explain`, a refusal shows what it says | the message of §3 | errors |
 | 3 | **`by name` for a theorem,** where the unknowns are collected and not listed: `monoid(letters xs: List<M>, …)` | `by monoid` | reader, instance search |
-| 4 | **A fast reader,** that also goes under binders and [through `→`](../../issues/instances-for-function-types.md) | `by sets`, sums | instance search |
+| 4 | **A fast reader,** that also goes under binders ([through `→`](../../issues/instances-for-function-types.md) it does since 2026-12-24) | `by sets`, sums | instance search |
 | 5 | **What is left becomes goals:** an argument `rest: Each(…)` is evaluated and then shown as goals. The facts in scope are read too | `by sets { … }` for the rest | goals |
 | 6 | **`Described` for each type,** written by the elaborator. `decidable_eq` and `ext` move from Rust to the library. | generators without generated code | `crates/k1-derive` |
 | 7 | **`Ask<P>`** with patterns and quotations, when a tactic needs it | tactics for any goal | the requests of today are replaced |

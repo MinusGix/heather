@@ -2,7 +2,7 @@
 //! either side broaden the search. Always recheck under a solver mark.
 use heather_k1::hash::HashSet;
 use super::*;
-use std::collections::BinaryHeap;
+use std::{cell::Cell, collections::BinaryHeap};
 
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(super) enum Head {
@@ -110,7 +110,7 @@ impl Arena {
         while let Some(e) = todo.pop() {
             self.tick(0)?;
             size += 1;
-            if let App(f, a) = self.get(e) {
+            if let App(f, a) | Pi(f, a) = self.get(e) {
                 todo.extend([f, a])
             }
         }
@@ -123,6 +123,11 @@ impl Arena {
         let mut size = 0;
         while let Some(e) = todo.pop() {
             let e = self.whnf(module, e, 0)?;
+            if let Pi(a, b) = self.get(e) {
+                size += 1;
+                todo.extend([a, b]);
+                continue
+            }
             let (_, args) = self.head_args(e);
             size += 1 + args.len();
             todo.extend(args);
@@ -143,8 +148,7 @@ impl Elab<'_, '_> {
     // Tactic and operator lookup is immediate. Keep unrelated implicit
     // arguments in the pending queue until ordinary elaboration resolves them.
     pub(super) fn algebra_instance(&mut self, ty: E) -> Result<E> {
-        let goal = Search { ctx: self.ctx, locals: &self.locals };
-        goal.search(self.module, self.a, ty, &mut vec![], &mut HashSet::default(), &mut false)
+        Search::new(self.ctx, &self.locals).run(self.module, self.a, ty)
     }
 
     pub fn defer(&mut self, ty: E) -> Result<E> {
@@ -165,15 +169,15 @@ impl Elab<'_, '_> {
         self.pending.last_mut().unwrap().call = Some((h, number));
         Ok(hole)
     }
-    /// Nothing gives what `goal` asks for.
-    fn no_instance(&mut self, goal: Goal) -> Box<Error> {
+    /// Nothing gives what `goal` asks for, or it was too deep to tell.
+    fn no_instance(&mut self, goal: Goal, deep: bool) -> Box<Error> {
         let ty = self.a.zonk(goal.ty).unwrap_or(goal.ty);
         let counts = self.a.head_args(ty).1.first() == Some(&E::NAT);
         let mut ctx = goal.ctx;
         std::mem::swap(self.ctx, &mut ctx);
         let shown = self.format_local(ty, self.ctx.len());
         std::mem::swap(self.ctx, &mut ctx);
-        let mut text = format!("there is no instance of `{shown}`");
+        let mut text = if deep { format!("no instance of `{shown}` was found: {DEEP}") } else { format!("there is no instance of `{shown}`") };
         if counts && let Some((_, Some(number))) = goal.call && let X::Nat(n) = self.ast[number].kind {
             let n = self.ast[n];
             text.push_str(&format!(". Nothing says which type `{n}` has here, so it is a `Nat`. Write the type, as in `({n}: T)`"));
@@ -208,12 +212,9 @@ impl Elab<'_, '_> {
         for goal in std::mem::take(&mut self.pending) {
             // What waited for the others can tell which class this is.
             if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
-            let mut failed: HashSet<Vec<u64>> = HashSet::default();
-            let mut hit_cycle = false;
-            let search = Search { ctx: &goal.ctx, locals: &goal.locals };
-            match search.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle) {
+            match Search::new(&goal.ctx, &goal.locals).run(self.module, self.a, goal.ty) {
                 Ok(value) => found.push((goal.hole, value)),
-                Err(e) if e.message == NONE => return Err(self.no_instance(goal)),
+                Err(e) if e.message == NONE || e.message == DEEP => return Err(self.no_instance(goal, e.message == DEEP)),
                 Err(e) => return Err(e),
             }
         }
@@ -231,11 +232,24 @@ impl Elab<'_, '_> {
     }
 }
 const NONE: &str = "no instance";
+/// How many instances may need one another in a row.
+const DEPTH: usize = 24;
+pub(super) const DEEP: &str = "the search stops after 24 instances that need one another";
 struct Search<'a> {
     ctx: &'a [(Option<SymId>, E)],
     locals: &'a [usize],
+    /// Whether it stopped somewhere because of `DEPTH`.
+    deep: Cell<bool>,
 }
-impl Search<'_> {
+impl<'a> Search<'a> {
+    fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self { Self { ctx, locals, deep: Cell::new(false) } }
+
+    fn run(&self, module: &Module, a: &mut Arena, ty: E) -> Result<E> {
+        let found = self.search(module, a, ty, &mut vec![], &mut HashSet::default(), &mut false);
+        if self.deep.get() && found.as_ref().is_err_and(|e| e.message == NONE) { return Err(DEEP.into()) }
+        found
+    }
+
     /// A class at its type, with holes for the instances that it needs.
     fn without_needs(&self, module: &Module, a: &mut Arena, ty: E) -> Result<Option<E>> {
         let ty = a.whnf(module, ty, 0)?;
@@ -296,7 +310,8 @@ impl Search<'_> {
             return Err(NONE.into());
         }
         let weight = a.weight(ty)?;
-        let mut decreases = path.len() < 24;
+        let mut decreases = path.len() < DEPTH;
+        if !decreases { self.deep.set(true); }
         for &(head, w, outer) in path.iter() {
             if !decreases { break }
             decreases = head != key[0] || weight < w

@@ -53,8 +53,8 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 
 | File | What is proved |
 | --- | --- |
-| [merge_sort](merge_sort.hthr) | at most `n * ⌈log₂ n⌉` comparisons, and counting doesn't change the result |
-| [binary_search](binary_search.hthr) | at most `log₂ n + 1` comparisons |
+| [merge_sort](merge_sort.hthr) | the result is sorted, has the same elements, and takes at most `n * ⌈log₂ n⌉` comparisons |
+| [binary_search](binary_search.hthr) | what is in the list is found, with at most `log₂ n + 1` comparisons |
 | [growing_vector](growing_vector.hthr) | `n` pushes copy fewer than `2 * n` elements |
 | [binary_counter](binary_counter.hthr) | counting to `n` flips fewer than `2 * n` bits |
 | [euclid](euclid.hthr) | at most as many rounds as both numbers have binary digits together |
@@ -64,7 +64,7 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 
 | File | |
 | --- | --- |
-| [operation](operation.hthr) | `Operation`, `Plain`, `Counting`, and `Meter`, which says what a call costs |
+| [operation](operation.hthr) | `Operation`, `Plain`, `Counting`, `Meter`, which says what a call costs, and `Answers`, which says what it answers |
 | [rounds](rounds.hthr) | the rounds of a loop, and what they cost |
 | [amortized](amortized.hthr) | costs that are saved for: one step may be expensive if all of them together are cheap |
 | [recurrence](recurrence.hthr) | `T(n) <= a * T(n / b) + f(n)`, solved for all three cases, and seven common ones ready to use |
@@ -72,6 +72,22 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 | [sums](sums.hthr) | arithmetic, geometric and harmonic sums, and sums of logarithms |
 | [log2](log2.hthr) | `n.log2()` and `n.log2_up()`, which are `⌊log₂ n⌋` and `⌈log₂ n⌉` |
 | [run](run.hthr) | taking a run of a function apart at its `if`s |
+
+## To prove that the result is right
+
+What an operation costs and what it answers are two promises, and a theorem asks only for those that it needs. `Meter` is the first. The second is `Answers(before, less)`: `before` may
+remember what it likes, but it always answers like the function `less`. `Comparison(le, less)` says that `less` compares by the order `le`. With both, sorting sorts:
+
+```heather
+theorem sorted_numbers(xs: List<ℕ>): {
+    let before = Counting { does: Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) }, calls: 0 };
+    Pairwise(merge_sort(before, xs).fst, λ x y => x <= y)
+} {
+    sorted_merge_sort(Comparison::along(λ n => n), _, Counting::answers(Plain::answers(_), 0), xs)
+}
+```
+
+An operation that answers at random still gets the same elements back (`perm_merge_sort`), at the same cost.
 
 ## Common questions
 
