@@ -98,4 +98,5 @@ linear with no sum lemma of its own.
 The text before the move to K1: `git show legacy-final-2026-12:issues/finite-maps-and-multisets.md`.
 >>>>>>> origin/master
 - 2026-12-24: `lib/std/graph` is built on these sets: paths, search, components, dominators, loops, and equations over a graph. What still stands in the way when one writes such files:
-  [[check-hangs-when-a-namespace-shares-a-type]], [[rw-refuses-a-variable-of-the-goal]], [[ground-takes-data-for-proofs]], [[ring-in-a-commutative-monoid]], [[have-statement-with-an-arrow]].
+  [[check-hangs-when-a-namespace-shares-a-type]], [[rw-refuses-a-variable-of-the-goal]], [[ground-takes-data-for-proofs]], [[ring-in-a-commutative-monoid]], [[have-statement-with-an-arrow]],
+  [[ground-opens-a-call-that-a-fact-names]], [[rw-in-an-applied-function]], [[fmt-indents-two-things-wrongly]].

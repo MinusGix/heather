@@ -27,7 +27,7 @@ A yes takes the recommendation. The link has the reasons.
 | **243** | Do you still use the build machine `furnace`? | If not, its issue is closed | |
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
 | **201** | `heather check` can wait forever when several threads check one file. The [repair](../issues/check-hangs-when-a-namespace-shares-a-type.md#repair) is three lines in `crates/k1-modules`. May the session for finite things make it? | Yes, or the next one that works there. With it 0 of 8 checks hang, before 7 of 8 | Three notes in `lib/std/finite` that go around it |
-| **202** | Should Dijkstra's and Kruskal's algorithms get the new graphs of `lib/std/graph`? Today each has its own type, and a file says what its results mean | Yes, with the lost proofs (148). [What it takes](../lib/std/graph/README.md#what-should-be-replaced-later) | |
+| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
