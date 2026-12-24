@@ -381,17 +381,17 @@ namespace Native {
         }
     }
 
-    fn any_given(cs: List<Given>) → Bool {
+    fn any_asking(cs: List<Given>) → Bool {
         match cs {
             Nil => false,
-            Cons(_, _) => true
+            Cons(c, _) with (rest) => either(Given::asking(c), rest)
         }
     }
 
     fn layout_of(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, parts: List<Part>, ms: List<Built>) → Layout {
         let first := List::length(in_front(all));
         let cs := given_calls(parts);
-        Layout::mk(conv, sums, λ f => by_part(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, 0), λ f => by_part(parts, f, start_from(ms)(first), given_start(cs)(first + sizes_of(ms), f.name)), all, any_given(cs))
+        Layout::mk(conv, sums, λ f => by_part(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, 0), λ f => by_part(parts, f, start_from(ms)(first), given_start(cs)(first + sizes_of(ms), f.name)), all, any_asking(cs))
     }
 
     // What the compiler makes of a program. If `ok` is false, a test didn't pass, and the

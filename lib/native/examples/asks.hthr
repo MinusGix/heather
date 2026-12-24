@@ -36,7 +36,7 @@ namespace Native {
         let W := [Ty::word(Width::w64), Ty::thing(Lent::output)];
         let f := Routine::mk(1000, [Ty::thing(Lent::output), Ty::buffer(Width::w8)], [W]);
         let ts := Table::of_list(f.params);
-        let send := Given::routine(Given::write(Sink::output));
+        let send := Given::routine(Given::asks(LinuxCall::write(Sink::output)));
         let out := In::here(Nil, W);
         let once := Table::push_all(W)(ts);
         let again := Table::push_all(W)(once);

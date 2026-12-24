@@ -1,0 +1,112 @@
+// The routines with code of their own, seen from a routine that calls them.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::world::thing;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Follow;
+import x86::Thread::Linux;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Ranges;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCall;
+import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::WideMemory;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::given;
+import native::outside;
+import self::given;
+import self::given_right;
+import self::copy_right;
+import self::convention;
+import self::frame;
+import self::row;
+import self::shows;
+import self::landed;
+import self::across;
+import self::names;
+import self::renamed;
+import self::laid;
+import self::parts;
+import self::routine;
+import self::called;
+import self::finished;
+import self::called_back;
+import self::callee;
+import self::handed;
+import self::encoded;
+import self::target;
+import self::arrives;
+import self::x86;
+
+namespace Native {
+    // The program has the code of this call, and the layout says the truth about it. The thread
+    // may use what the target has.
+    struct GivenThere(own: Rights, base: Linear, o: Layout, c: Given) {
+        offers: Target::Offered(Target::usual, own.features),
+        conv: o.conv(Given::routine(c)) = Given::convention(c),
+        sums: o.sums(Given::routine(c)) = Given::summary(c),
+        slots: o.slots(Given::routine(c)) = 0,
+        asks: Given::asking(c) = true → o.asks = true,
+        there: Rights::Holds(own, after_bytes(base, o.start(Given::routine(c))), Given::bytes(c))
+    }
+
+    theorem given_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), c: Given, start: Nat, all: List<BitVec(8)>, asks: Bool, may_: Given::asking(c) = true → asks = true, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c))): Serves(own, alone_layout(c, start, all, asks), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
+        match c generalizing (may_, there, vs) {
+            Given::asks(k) => J(λ(b: Bool) _ => Serves(own, alone_layout(Given::asks(k), start, all, b), words, base, after_bytes(base, start), Given::routine(Given::asks(k)), vs, LinuxCall::does(k)(vs)), asked_serves(own, offers, k, start, all, words, base, there, vs), flip(may_(Refl()))),
+            Given::copy => copy_serves(own, offers, start, all, asks, words, base, there, vs)
+        }
+    }
+
+    theorem given_regs(c: Given): of_regs(Given::convention(c)) = true { Given::each(λ c => of_regs(Given::convention(c)) = true, Refl(), Refl(), Refl(), Refl(), c) }
+
+    // ## Seen from a routine that calls
+    // A routine that is called with these arguments comes back with `r`, and can be called: it
+    // starts below the end of what a program can use, and its convention is one that a caller
+    // can keep to.
+    struct CanCall(own: Rights, base: Linear, o: Layout, below: Nat, g: Routine, vs: Vals(g.params), r: Left(g.ways)) {
+        serves: Serves(own, o, below, base, after_bytes(base, o.start(g)), g, vs, r),
+        low: Rights::Sound(own) → Low(after_bytes(base, o.start(g))),
+        regs: of_regs(o.conv(g)) = true
+    }
+
+    // Code can only be in the lower half.
+    theorem given_low(own: Rights, sound: Rights::Sound(own), la: Linear, c: Given, h: Rights::Holds(own, la, Given::bytes(c))): Low(la) {
+        let first := λ(c: Given) => Rights::Holds(own, la, Given::bytes(c)) → Low(la);
+        Given::each(first, λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), c)(h)
+    }
+
+    theorem given_reached(own: Rights, base: Linear, o: Layout, words: Nat, c: Given, h: GivenThere(own, base, o, c), vs: Vals(Given::params(c))): CanCall(own, base, o, words, Given::routine(c), vs, Given::does(c)(vs)) {
+        let f := Given::routine(c);
+        let at_ := after_bytes(base, o.start(f));
+        let Here := λ(v: Convention)(s: Summary)(n: Nat)(a: Bool) => Serves(own, Layout::mk(λ _ => v, λ _ => s, λ _ => n, λ _ => o.start(f), o.constants, a), words, base, at_, f, vs, Given::does(c)(vs));
+        have there: Here(Given::convention(c), Given::summary(c), 0, o.asks) := given_serves(own, h.offers, c, o.start(f), o.constants, o.asks, h.asks, words, base, h.there, vs);
+        have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) := J(λ(v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ(s: Summary) _ => Here(Given::convention(c), s, o.slots(f), o.asks), J(λ(n: Nat) _ => Here(Given::convention(c), Given::summary(c), n, o.asks), there, flip(h.slots)), flip(h.sums)), flip(h.conv));
+        CanCall::mk(serves, λ sound => given_low(own, sound, _, c, h.there), eq_subst_l(λ(v: Convention) => of_regs(v) = true, h.conv, given_regs(c)))
+    }
+}
