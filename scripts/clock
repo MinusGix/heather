@@ -7,6 +7,7 @@
     scripts/clock --size 1         with the second size of data, and not the first
     scripts/clock --small          the small model in lib/std/cost/processor.hthr, for the loop with the most rounds
     scripts/clock --measure        the short loops of bench/clock/snippets.txt, on this processor and in the model
+    scripts/clock --write          all of it, into bench/clock/results.md
 
 Run `scripts/race` before, on the same machine: the programs and the measured cycles are taken from there.
 bench/clock/README.md says what the model knows, and what it leaves out.
@@ -319,13 +320,12 @@ def measure(tool, costs):
     # One after the other, so that nothing else runs.
     real = [cycles(size) for _, _, size in asked]
     with futures.ThreadPoolExecutor(os.cpu_count()) as pool: model = list(pool.map(lambda a: replay(tool, costs, exe, a[2], enough=400_000 if a[2] >= 1000 else 40_000)[0], asked))
-    print(f"{'':44}{'model':>8}{'processor':>11}")
-    logs, before = [], None
+    lines, logs, before = ["| | model | processor | |", "|---|--:|--:|--:|"], [], None
     for (title, name, _), (r, n), m in zip(asked, real, model):
-        if title != before: print(title); before = title
-        logs.append(math.log(m / n / r))
-        print(f"  {name:42}{m / n:8.2f}{r:11.2f}" + (f"{m / n / r:8.2f}x" if abs(logs[-1]) > 0.1 else ""))
-    print(f"{len(logs)} snippets, off by a factor of {math.exp(sum(map(abs, logs)) / len(logs)):.2f} in the middle")
+        if title != before: lines.append(f"| **{title}** | | | |"); before = title
+        logs.append(abs(math.log(m / n / r)))
+        lines.append(f"| {name} | {m / n:.2f} | {r:.2f} | " + (f"{m / n / r:.2f}x |" if logs[-1] > math.log(1.1) else "|"))
+    return "\n".join(lines) + f"\n\n{len(logs)} loops, off by a factor of {math.exp(sum(logs) / len(logs)):.2f} in the middle, and {sum(l < math.log(1.1) for l in logs)} by less than a tenth."
 
 
 def replay(tool, costs, exe, size, small=False, enough=ENOUGH):
@@ -345,24 +345,75 @@ def replay(tool, costs, exe, size, small=False, enough=ENOUGH):
         ran = {int(a, 16): (int(n), int(x)) for a, n, _, x in map(str.split, rest)}
         _, _, *way = ask("rounds")[0].split()
         way = [int(a, 16) for a in way]
-        return as_steps(costs, [(steps[a], 100 * ran[a][1] / ran[a][0]) for a in way]), ran[way[0]][0]
+        return as_steps(costs, [(steps[a], 100 * ran[a][1] / ran[a][0]) for a in way]), ran[way[0]][0], len(way) * ran[way[0]][0] / sum(n for n, _ in ran.values())
     return int(w[3]), int(w[5]), [(int(a, 16), texts[int(a, 16)][0], int(n), int(t), int(x)) for a, n, t, x in map(str.split, rest)]
 
 
 def judge(found):
     """How far off {(program, version): (model, processor)} is, and whether it puts them in the right order."""
-    logs = [abs(math.log(m / r)) for m, r in found.values() if m]
+    logs = [abs(math.log(m / r)) for m, r in found.values()]
     def order(pairs):
         # Two that take nearly the same time have no order.
         pairs = [(a, b) for a, b in pairs if max(a[1], b[1]) > 1.1 * min(a[1], b[1])]
         return f"{sum((a[0] < b[0]) == (a[1] < b[1]) for a, b in pairs)} of {len(pairs)}"
     programs = {}
     for (p, v), f in found.items(): programs.setdefault(p, {})[v] = f
-    first = [f for (_, v), f in found.items() if v == next(iter(found))[1]]
-    print(f"{len(logs)} versions, off by a factor of {math.exp(sum(logs) / len(logs)):.2f} in the middle, and {sum(l < math.log(1.1) for l in logs)} by less than a tenth.")
-    print("In the right order, where the processor says that they differ by more than a tenth:")
-    print(f"  two versions of a program: {order([x for f in programs.values() for x in itertools.combinations(f.values(), 2)])}")
-    print(f"  two programs of ours:      {order(itertools.combinations(first, 2))}")
+    ours = [f for (_, v), f in found.items() if v == next(iter(found))[1]]
+    return f"""{len(logs)} versions, off by a factor of {math.exp(sum(logs) / len(logs)):.2f} in the middle, and {sum(l < math.log(1.1) for l in logs)} by less than a tenth.
+Two that differ by more than a tenth are in the right order:
+- two versions of a program: {order([x for f in programs.values() for x in itertools.combinations(f.values(), 2)])}
+- two programs of ours: {order(itertools.combinations(ours, 2))}"""
+
+
+def clock(jobs, sizes, tool, costs):
+    """{(program, version): (cycles in the model, wrong guesses, where)}, each for one item."""
+    def work(j):
+        cycles, wrong, where = replay(tool, costs, RACE / j[0] / j[1], sizes[j]["size"])
+        return cycles / sizes[j]["items"], wrong / sizes[j]["items"], where
+    with futures.ThreadPoolExecutor(os.cpu_count()) as pool: return dict(zip(jobs, pool.map(work, jobs)))
+
+
+def small(jobs, sizes, tool, costs):
+    """{(program, version): (cycles in the small model, how much of all that runs is in that loop)}."""
+    with futures.ThreadPoolExecutor(os.cpu_count()) as pool: found = list(pool.map(lambda j: replay(tool, costs, RACE / j[0] / j[1], sizes[j]["size"], True), jobs))
+    return {j: (n / 100 * times / sizes[j]["items"], share) for j, (_, times, share), n in zip(jobs, found, ask_heather([f[0] for f in found]))}
+
+
+def page(jobs, sizes, tool, costs):
+    about = json.loads((ROOT / "bench/results/results.json").read_text())
+    whole, one = clock(jobs, sizes, tool, costs), small([j for j in jobs if j[1] != "rust"], sizes, tool, costs)
+    one = {j: m for j, (m, share) in one.items() if share > 0.5}
+    rows = []
+    for p in dict.fromkeys(p for p, _ in jobs):
+        cells = []
+        for v in "heather", "gcc", "rust":
+            real, model = sizes[p, v]["cycles"], whole[p, v][0]
+            cells += [f"{real:.2f}", f"{model:.2f}"] + ([f"{one[p, v]:.2f}" if (p, v) in one else ""] if v != "rust" else [])
+        rows.append(f"| [{p}](../results/{p}.md) | " + " | ".join(cells) + " |")
+    (CLOCK / "results.md").write_text(f"""# The model next to the processor
+
+Written by `scripts/clock --write`. [What this is](README.md).
+
+{about['processor']}. The times are from the race of {about['date']}.
+
+The numbers are cycles for one item, with data that fits in the first cache. **real** is the race, **replay** the model in
+[clock.rs](clock.rs), and **small** the function in [processor.hthr](../../lib/std/cost/processor.hthr). That one only sees the loop with
+the most rounds, and has no number where less than half of the instructions are in it.
+
+| program | Heather: real | replay | small | gcc -O2: real | replay | small | rustc -O: real | replay |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+""" + "\n".join(rows) + f"""
+
+**The replay:** {judge({j: (whole[j][0], sizes[j]['cycles']) for j in jobs})}
+
+**The small model:** {judge({j: (m, sizes[j]['cycles']) for j, m in one.items()})}
+
+## Short loops
+
+Each shows one property of the processor. [snippets.txt](snippets.txt) has their instructions. A last column stands where the two differ by more than a tenth.
+
+{measure(tool, costs)}
+""")
 
 
 def main():
@@ -371,6 +422,7 @@ def main():
     args.add_argument("--why", action="store_true")
     args.add_argument("--small", action="store_true")
     args.add_argument("--measure", action="store_true")
+    args.add_argument("--write", action="store_true")
     args.add_argument("--size", type=int, default=0)
     args.add_argument("--versions", default="heather,gcc,rust")
     args.add_argument("--processor", default="golden_cove")
@@ -380,32 +432,21 @@ def main():
     (OUT / "costs").write_text("".join(f"{k} {v}\n" for k, v in costs["processor"].items()))
     tool = OUT / "clock"
     if not tool.exists() or tool.stat().st_mtime < (CLOCK / "clock.rs").stat().st_mtime: subprocess.run(["rustc", "--edition=2024", "-O", CLOCK / "clock.rs", "-o", tool], check=True)
-    if args.measure: return measure(tool, costs)
+    if args.measure: return print(measure(tool, costs))
     race = json.loads((ROOT / "target/race/last.json").read_text())["programs"]
-    chosen = [p for p in race if not args.programs or p in args.programs]
-    jobs = [(p, v) for p in chosen for v in args.versions.split(",") if v in race[p]["versions"] and len(race[p]["versions"][v]["sizes"]) > args.size]
-    if args.small:
-        sizes = {(p, v): race[p]["versions"][v]["sizes"][args.size] for p, v in jobs}
-        with futures.ThreadPoolExecutor(os.cpu_count()) as pool: found = list(pool.map(lambda j: replay(tool, costs, RACE / j[0] / j[1], sizes[j]["size"], True), jobs))
-        judged = {}
-        for (p, v), (_, times), n in zip(jobs, found, ask_heather([f[0] for f in found])):
-            s = sizes[p, v]
-            model = n / 100 * times / s["items"]
-            judged[p, v] = model, s["cycles"]
-            print(f"{p:16}{v:9}{model:9.2f}{s['cycles']:11.2f}{model / s['cycles']:7.2f}x   {n / 100:.2f} cycles for a round")
-        return judge(judged)
-    def work(j):
-        p, v = j
-        size = race[p]["versions"][v]["sizes"][args.size]
-        cycles, wrong, where = replay(tool, costs, RACE / p / v, size["size"])
-        return cycles / size["items"], wrong / size["items"], size["cycles"], where, size["items"]
-    with futures.ThreadPoolExecutor(os.cpu_count()) as pool: found = dict(zip(jobs, pool.map(work, jobs)))
-    print(f"{'':16}{'':9}{'model':>9}{'processor':>11}{'':>8}  wrong guesses for an item")
-    for (p, v), (model, wrong, real, where, items) in found.items():
-        print(f"{p if v == args.versions.split(',')[0] else '':16}{v:9}{model:9.2f}{real:11.2f}{model / real:7.2f}x  {wrong:.3f}")
-        if args.why:
-            for at, text, n, waited, x in where: print(f"    {n / items:8.2f} {waited / n:7.1f} {x / n:6.2f}  {at:x}  {text}")
-    judge({j: (f[0], f[2]) for j, f in found.items()})
+    versions = args.versions.split(",")
+    sizes = {(p, v): race[p]["versions"][v]["sizes"][args.size] for p in race if not args.programs or p in args.programs
+             for v in versions if v in race[p]["versions"] and len(race[p]["versions"][v]["sizes"]) > args.size}
+    jobs = list(sizes)
+    if args.write: return page(jobs, sizes, tool, costs)
+    print(f"{'':25}{'model':>9}{'processor':>11}{'':>8}  " + ("how much of what runs is in this loop" if args.small else "wrong guesses for an item"))
+    found = small(jobs, sizes, tool, costs) if args.small else clock(jobs, sizes, tool, costs)
+    for (p, v), f in found.items():
+        real = sizes[p, v]["cycles"]
+        print(f"{p if v == versions[0] else '':16}{v:9}{f[0]:9.2f}{real:11.2f}{f[0] / real:7.2f}x  " + (f"{f[1]:.0%}" if args.small else f"{f[1]:.3f}"))
+        if args.why and not args.small:
+            for at, text, n, waited, x in f[2]: print(f"    {n / sizes[p, v]['items']:8.2f} {waited / n:7.1f} {x / n:6.2f}  {at:x}  {text}")
+    print(judge({j: (f[0], sizes[j]["cycles"]) for j, f in found.items() if not args.small or f[1] > 0.5}))
 
 
 if __name__ == "__main__": main()

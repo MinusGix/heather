@@ -3,6 +3,8 @@
 fetch = 8
 width = 6
 window = 512
+waiting = 97
+loads_waiting = 70
 leave = 8
 stores = 112
 stores_kept = 2

@@ -19,7 +19,8 @@
 //!     finished    in the order of the program, 8 in a cycle
 //!
 //! After a wrong guess nothing is fetched until the jump is done, and some cycles more.
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::io::{BufRead, Write};
 
 type Costs = HashMap<String, u64>;
@@ -34,6 +35,11 @@ struct Piece {
     busy: u64,
     needs: Vec<usize>,
     gives: Vec<usize>,
+}
+
+impl Piece {
+    /// Where it waits, and how many can wait there.
+    fn queue(&self, c: &Costs) -> (usize, u64) { if self.kind == Kind::Load { (0, c["loads_waiting"]) } else { (1, c["waiting"]) } }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -207,6 +213,8 @@ struct Clock<'a> {
     entered: Row,
     finished: Row,
     inside: VecDeque<u64>,
+    /// When each piece that hasn't started yet starts: in the queue for loads, and in that for the rest.
+    waiting: [BinaryHeap<Reverse<u64>>; 2],
     kept: Row,
     kept_line: u64,
     stores: VecDeque<Stored>,
@@ -221,7 +229,7 @@ impl<'a> Clock<'a> {
     fn new(costs: &'a Costs, steps: usize) -> Clock<'a> {
         Clock {
             costs, ready: [0; REGISTERS], names: std::array::from_fn(|i| (i as u64, 0)), names_given: 17, units: Units { first: 0, busy: VecDeque::new(), used: [0; 32] },
-            fetched: Row::default(), entered: Row::default(), finished: Row::default(), inside: VecDeque::new(), kept: Row::default(), kept_line: 0, stores: VecDeque::new(),
+            fetched: Row::default(), entered: Row::default(), finished: Row::default(), inside: VecDeque::new(), waiting: Default::default(), kept: Row::default(), kept_line: 0, stores: VecDeque::new(),
             levels: [Cache::new(costs["l1"], costs["l1_ways"]), Cache::new(costs["l2"], costs["l2_ways"]), Cache::new(costs["l3"], costs["l3_ways"])],
             coming: HashMap::new(), streams: VecDeque::new(), guesser: Guesser::new(costs["guess_sets"] as usize, costs["fast_jumps"] as usize, costs["fast_past"] as usize), seen: vec![Seen::default(); steps],
         }
@@ -262,7 +270,12 @@ impl<'a> Clock<'a> {
         let mut from = self.fetched.now;
         while self.inside.len() as u64 + s.slots > c["window"] { from = from.max(self.inside.pop_front().unwrap()); }
         if s.pieces.iter().any(|p| p.kind == Kind::Store) && self.stores.len() as u64 >= c["stores"] { from = from.max(self.stores.pop_front().unwrap().kept); }
+        for p in s.pieces.iter().filter(|p| p.units != 0) {
+            let (queue, most) = p.queue(c);
+            while self.waiting[queue].len() as u64 >= most { from = from.max(self.waiting[queue].pop().unwrap().0); }
+        }
         let entered = self.entered.next(from, s.slots, c["width"]);
+        for queue in &mut self.waiting { while queue.peek().is_some_and(|t| t.0 <= entered) { queue.pop(); } }
 
         let mut done = entered;
         let mut address = 0;
@@ -274,6 +287,7 @@ impl<'a> Clock<'a> {
         for piece in &s.pieces {
             let ready = piece.needs.iter().map(|&r| self.ready[r]).max().unwrap_or(0).max(entered + 1);
             let started = self.units.take(ready, piece.units, piece.busy);
+            if piece.units != 0 { self.waiting[piece.queue(c).0].push(Reverse(started)); }
             let mut end = started + piece.takes;
             match piece.kind {
                 Kind::Plain => {}
