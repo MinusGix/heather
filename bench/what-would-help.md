@@ -1,6 +1,6 @@
 # What would help most
 
-Written on 2026-12-24 for `master` d344c2d67, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
+Written on 2026-12-24 for commit 493f883f5, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
 
 **Today the 14 programs that compile take 4.0 times as long as with `gcc -O2`, in the middle.** With each loop read once, which is done on the reader's branch, that is 2.4 times, and
 `prefix_sums`, `sha256_block` and `add_big` run too. With the changes 4 to 7, 9 and 10 made by hand it is 1.1 to 1.2 times for these 17. So nothing in the design stands in the way of code as good as gcc's without vectors.
