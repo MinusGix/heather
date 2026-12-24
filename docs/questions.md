@@ -61,7 +61,7 @@ theorem t(h: a = b): b = a { h.symm }      // today
 theorem t(h: a = b): b = a { h }           // proposed
 ```
 
-- (a) The elaborator does it ([the issue](../issues/equality-orientation-ergonomics.md)), and writes `h.symm` into the proof. It tries this only where a whole equation is expected, both types are known, and the straight way fails. The kernel doesn't change. `omega`, `linarith` and `ground` take both directions already, and in `rw(h)` the direction keeps its meaning. *Recommended,* after a count of how many of the 1,600 lines in `lib/std` with `flip`, `sym` or `symm` get shorter.
+- (a) The elaborator does it ([the issue](../issues/equality-orientation-ergonomics.md)), and writes `h.symm` into the proof. It tries this only where a whole equation is expected, both types are known, and the straight way fails. The kernel doesn't change. `omega`, `linarith` and `ground` take both directions already, and in `rw(h)` the direction keeps its meaning. *Recommended.* `lib/std` turns an equation around about 2,200 times, and between a third and a half of these could go. That is a rough count, read from the text by a script.
 - (b) The kernel treats both as the same. No: this is trusted code, and the proofs `h` and `h.symm` are different things there.
 - (c) No. One sees each turn.
 
