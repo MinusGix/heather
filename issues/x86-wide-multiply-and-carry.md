@@ -1,41 +1,35 @@
 ---
-title: x86 model: widening multiply and carry chains (MUL, MULX, ADC, SBB, ADCX/ADOX)
+title: Multiply two words into two, and add with carry
 status: open
 labels: [x86,native,compiler,cryptography]
 area: heather-in-heather
-milestone: [hih-crypto]
+milestone: [nc-numbers]
 created: 2026-11-10
-updated: 2026-11-19
+updated: 2026-12-24
 ---
 
-The second instruction group of `docs/native/native-lexer-crypto-roadmap.md` §2
-piece 6, needed from stage C4 (Poly1305, then field arithmetic for
-X25519): the machine model has no multiply and no carry chain.
+Numbers longer than a word are multiplied word by word, and each step needs the product of two words
+as two words, and additions that pass on a carry. The compiler has neither among its operations
+(`lib/native/op.hthr`), so code for large numbers or for X25519 would have to split words in half and
+be several times slower.
 
-## Scope
+## What should happen
 
-- `MUL` and `IMUL` (64 × 64 to 128 in RDX:RAX; the two- and three-operand
-  `IMUL`), `ADC` and `SBB`, `CMOVcc`, and the remaining `SETcc` conditions.
-  `MULX`, `ADCX` and `ADOX` if BMI2/ADX are taken as target facts.
-- FunctionIR nodes for the widening multiply and add-with-carry, valued by
-  [[bitvec-rotates-and-wide-ops]]'s `mul_wide` and `adc`.
-- The leakage contract's line for each ([[native-constant-time]]): `MUL`
-  and `CMOV` are on Intel's data-operand-independent list, and the model
-  should say which list it assumes.
+- Two functions in the library, with their meaning on `Nat`: a product that gives a high and a low
+  word with `high · 2^64 + low = a · b`, and an addition that takes and gives a carry
+  ([[bitvec-rotates-and-wide-ops]]).
+- The same two as operations of the compiler, each with two results.
+- `MUL` is in the view of one thread (`lib/x86/Thread/Act.hthr`). `MULX`, `ADCX` and `ADOX` are not
+  ([[x86-view-more-instructions]]), and not every processor has them.
+- The carry lives in a flag that most instructions destroy. The compiler either keeps the chain
+  together or puts the carry in a register. The second is simpler and good enough at first.
+
+`MUL` is on Intel's list of instructions whose time doesn't depend on the operands, which matters for
+[[native-constant-time]].
 
 ## Done when
 
-A 2 × 2 limb multiply with carries certifies and agrees with its Heather
-function at `Nat`, through `mul_wide` and `adc`'s `toNat` readings.
+Two numbers of two words each are multiplied by compiled code, with a theorem on `Nat`. The first
+users are [[numeral-linked]] and [[field-arithmetic-language]].
 
-## What it assumes from elsewhere
-
-- **[[x86-narrow-and-rotate-forms]]** comes first.
-- **[[x86-idiv-signed-division]]** owns division, which neither roadmap
-  target needs.
-- **[[field-arithmetic-language]]** is the customer: its compile strategy
-  emits these instructions and nothing else in `rt` needs them yet.
-
-## Log
-
-- 2026-11-19: 2026-11-19: `MUL r/m64` (RDX:RAX, `mul_high`/`mul_low`) and `IMUL r64, r/m64` are in the model, flags undefined, checked against a CPU; FunctionIR reaches them through the operation rows (`Mul`, and `MUL` in the divide-by-constant rows). Still open here: ADC/SBB, CMOVcc, MULX/ADCX/ADOX, the widening multiply as a node.
+The text before the move to K1: `git show legacy-final-2026-12:issues/x86-wide-multiply-and-carry.md`.

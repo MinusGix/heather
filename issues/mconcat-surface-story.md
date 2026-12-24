@@ -1,10 +1,10 @@
 ---
 title: The surface story for mconcat: name (fold?), and whether it deserves syntax
-status: open
+status: closed
 labels: [design,library,ergonomics]
 area: language
 created: 2026-08-11
-updated: 2026-08-11
+updated: 2026-12-24
 ---
 
 Two user musings from the op-as round review (2026-08-11), filed before they
@@ -36,3 +36,4 @@ question.
 ## Log
 
 - 2026-08-11: bare-symbol-checking-carrier landed 2026-08-11: mconcat(++, xss), mconcat(||, bs), mconcat(&&, bs) are legal. As predicted, 'the operation must be spelled at every call site' is now weaker as an argument for computational functions and unchanged for lemmas. Not decided here.
+- 2026-12-24: Closed: merged into [[operation-indexed-classes]]. The name `mconcat` is discussed there.

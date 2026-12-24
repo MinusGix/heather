@@ -1,10 +1,10 @@
 ---
 title: A squashed found proof is searched for at every copy of a decreases body
-status: open
+status: closed
 labels: [performance,elaborator,recursion]
 area: language
 created: 2026-11-14
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 A `decreases` function is lowered to several declarations that each elaborate the body's syntax: `f#body`, `f#ext` and `f_unfold` (`measure::companions`). `f#ext` and `f_unfold` spell the body several times over. A call in the body that leaves a proof to a search (`v.at(j + 14)`, whose `inside` defaults to `bv_omega`) is searched for at every one of those spellings.
@@ -41,3 +41,4 @@ The loop went from 15 s to 2 s.
 
 - 2026-11-14: Found while looking for what a cold library gate pays ([[sentinel-seed-follows-master]]); fixed for context-search defaults in the same round.
 - 2026-11-17: let values in the default-goal query, the squashed probe kept (loops thread).
+- 2026-12-24: Closed: this can't come up any more. A recursion has one body and one equation, so a proof is searched for once. crates/elab-v2-arena/src/decreases.rs: `f_eq` follows from the general theorem of the library, not from copies of the body

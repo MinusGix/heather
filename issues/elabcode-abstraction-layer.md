@@ -1,10 +1,10 @@
 ---
 title: ElabCode: metaprograms over a friendly reflected AST, certified against raw Code
-status: open
+status: closed
 labels: [metaprogramming,design,frontend,stdlib]
 area: tactics
 created: 2026-08-11
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 User plan, stated 2026-08-11: most metaprograms should eventually NOT touch raw Code terms — arcane, iffy, disconnected from the normal code view. Instead: an ElabCode inductive (quote-style / simplified-elaborator-ish AST as ordinary data), manipulated by ordinary functions, theorems, tactics, DSL-ish parts, with a translation to the true underlying Code that is what actually gets kernel-checked. Tricky Annoying Stuff obscured behind the layer.
@@ -26,3 +26,4 @@ Wants: fn-reflection-for-analyzers (the reflect inputs), retire-rust-transcriber
 - 2026-10-21: docs/metaprogramming/host-elaboration-interface-design.md places this pattern for tactics: the reflected AST is a lazy surface-level `Expr`/`Head` view with host-issued handles, manipulated as ordinary data, and the translation to the real thing is the host's elaboration of a returned `Expr` against the goal, re-checked by the kernel. Raw Code stays the carrier for typed generators.
 - 2026-10-31: `tac-host-interface` is marked done in docs/roadmap.md (its "done when" is met), so this issue no longer serves it; it stays open in area `tactics` with no milestone.
 - 2026-11-05: gardener: cites a file it shares with [[frontend-roadmap]] (`docs/metaprogramming/opaque-globals-analysis-design.md`); [[generators-in-the-language]] (`docs/metaprogramming/opaque-globals-analysis-design.md`).
+- 2026-12-24: Closed: merged into [[host-elaboration-interface]]. Same aim: tactics work on a simple view of a term. K1's Expr with handles is that view.

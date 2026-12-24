@@ -1,11 +1,11 @@
 ---
 title: Bound elaboration cost for grouped consumer proofs
-status: open
+status: closed
 labels: [tactics,perf]
 area: tactics
 milestone: [tac-general]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-24
 ---
 
 While developing [premise inference](../docs/tactics/algorithm-proofs.md#inferring-premises),
@@ -47,3 +47,7 @@ Use a single kernel worker, a warm cache and `HEATHER_TACTIC_PROFILE=1`.
 Compare scope size, the generated proof terms, elaboration retries and
 the kernel gate separately. A large grouping should check or report a
 bounded refusal. Keep the independent decision and missing-premise tests.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[grind-port]]. The proofs and tactics it measured are gone; the shape that blew up is kept as a case.

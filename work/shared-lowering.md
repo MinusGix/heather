@@ -1,6 +1,6 @@
 ---
 title: Share one backend between runtime and owned functions
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 milestone: nh-ownership
 ---
 ## Done when
@@ -13,4 +13,4 @@ All 17 runtime programs now use the same backend as owned functions, including t
 The old compiler still helps test the new one. We need to know what we’d lose by deleting it.
 
 ## Handoff
-See [[bytes-level-translation]] and `scripts/bytes-level-crosscheck` for execution comparisons against `0673e89e8`. Production support excludes the six reference modules. The separate `function-ir` workstream tracks their remaining users and the future of the source IR.
+This was done in the previous toolchain. Both kinds of function and their backend were removed on 2026-12-21, so there is nothing left to share. The files are in the tag `legacy-final-2026-12`. The [new compiler](../docs/native/compiler-design.md) has one kind of function and one way down.

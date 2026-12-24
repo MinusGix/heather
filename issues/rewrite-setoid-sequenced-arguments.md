@@ -1,11 +1,11 @@
 ---
 title: Cross two changed arguments one at a time in a relation rewrite
-status: open
+status: closed
 labels: [setoids,relations,tactics]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-24
 ---
 
 A relation `rewrite` crosses a node by one argument's `PreservesRelation` or
@@ -26,3 +26,7 @@ Also left from [[rewrite-setoid-heterogeneous-sources]]: a hypothesis whose
 type is a telescope ending in `PreservesRelation` (`(u: A) →
 PreservesRelation(R, S, f)`) names no relation; only one stated as written
 does.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[rewrite-every-instance]]. Same tactic, point 6: several changed arguments.

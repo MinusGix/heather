@@ -1,36 +1,38 @@
 ---
-title: Search the library by type: heather search, exact? and apply?
+title: "Search the library by statement: heather search and exact?"
 status: open
 labels: [tactics,tooling]
 area: tactics
-milestone: [tac-general]
+milestone: [none]
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
-Finding a lemma means grepping `lib/` by name and guessing its spelling. The
-interval rounds spent many rounds of `grep -n "^theorem Rat::"` to find
-`Rat::le_add_shift`, `Rat::inv_succ_mul` and `Rat::abs_le_natAbs`, and an
-existing lemma is easy to re-prove by accident (`facts-live-in-their-type-file`
-exists partly for this reason).
+Finding a theorem means `grep` over `lib/` and guessing its name. People and agents therefore prove things again that the library has.
+You know what the theorem should say, not what it is called.
 
-Wanted: search by type (Lean's `exact?` / `apply?`, plus a `heather search`
-command).
+```heather
+theorem t(a, b, c: Nat, h: a <= b): a * c <= b * c { by exact? }
+// wanted: Nat::mul_le_mono_r(c, a, b, h)   lib/std/num/nat.hthr:794
+```
 
-Scope:
+`exact?` isn't read today, and `heather` has no `search`. The old toolchain had neither.
 
-- `heather search '<type pattern>'` over a checked world: it lists
-  declarations whose statement unifies with the pattern, metavariables
-  allowed (`?x + ?y <= ?y + ?x` at `Rat`), modulo the carrier's designations,
-  with module and line;
-- a tactic `exact?` that tries each candidate whose conclusion unifies with
-  the goal, closes the goal by any one that checks, and reports the term it
-  used so the user can paste it. `apply?` does the same and lists what remains
-  open;
-- an index built from module images (`crates/cache`), so a search does not
-  re-elaborate. Conclusions are keyed by head symbol and carrier, so the
-  unifier runs on few candidates;
-- output also as data, for agents (`ai-facing-tooling`).
+## Wanted
 
-## What it assumes from elsewhere
-- **[[ai-facing-tooling]]**: the data form of the results.
+1. **`heather search '?x * ?z <= ?y * ?z'`** lists theorems whose conclusion fits, with module and line, and the import that is missing.
+   `?x` stands for anything. It also finds by the names used in the statement: "about `len` and `append`".
+2. **`by exact?`** tries the theorems that fit the goal, fills their premises from scope and prints the line to write instead. It is
+   an error to leave it in a file. `apply?` lists what would remain to be proved.
+3. **The order of the results**: first those whose premises are all in scope, then those with few open premises. Say which are open. Never hide
+   one because it needs an axiom; say so.
+4. **Many in, few out**: give `ground` a whole group of theorems and get back the short list that it needed ([[automation-lemma-registries]]).
+
+An index comes from the cached modules (`--cache`), sorted by the outermost operation and its type, so that nothing is checked again. A result has to
+be usable in the file as it is found: through the same lookup as names in a program. Results as data for agents: [[json-diagnostics]].
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/lemma-search.md`.
+
+## From merged issues
+
+- [[lemma-selection-and-search]]: Keep a record of which goal was closed by which theorems, if it costs nothing: it is data for choosing theorems later and can't be made up afterwards.

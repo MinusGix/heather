@@ -16,14 +16,21 @@ mod linear;
 mod ordered;
 mod read;
 mod relation;
+mod positivity;
+pub(super) use positivity::SignRule;
+pub(super) use step::Congruences;
 mod step;
 
-/// Refuse a rule that the tactic could never use.
-pub(super) fn rule(tactic: &str, name: &str, ty: &heather_k1::Expr) -> Result<()> {
-    if tactic == "rw" && !step::respects(ty) {
-        return Err(err(format!("`{name}` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values, as `add_congr` and `lt_congr` do")))
+/// Whether a tactic looks in scope itself, and takes the same proof each time.
+pub(super) fn reads_scope(tactic: &str) -> bool { tactic == "positivity" }
+
+impl crate::Module {
+    /// Refuse a rule that the tactic could never use.
+    pub(super) fn check_rule(&self, tactic: &str, name: &str, ty: &heather_k1::Expr) -> Result<()> {
+        if tactic == "positivity" { return self.sign_rule(name, ty) }
+        if step::respects(ty) { return Ok(()) }
+        Err(err(format!("`{name}` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values, as `add_congr` and `lt_congr` do")))
     }
-    Ok(())
 }
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
@@ -49,7 +56,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
-        | "omega" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
+        | "omega" | "positivity" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
         | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
 }
 
@@ -83,6 +90,10 @@ impl Elab<'_, '_> {
             "bv_decide" => return self.bv_decide(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
+            "positivity" => {
+                if let Some(a) = args.first() { return Err(err("positivity takes no arguments. It uses what is in scope").at(a.span)) }
+                return self.positivity(goal, d)
+            }
             _ => {}
         }
         self.synchronized()?;
@@ -207,7 +218,7 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn mismatch(&mut self, mut e: Box<Error>, expected: Local, found: Local) -> Box<Error> {
-        if e.message == "type mismatch" && !self.module.on_demand() {
+        if e.message == "type mismatch" && (!self.module.on_demand() || self.module.format_on_demand) {
             let found = self.a.beta(found).unwrap_or(found);
             let [expected, found] = self.format_both(expected, found);
             e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
@@ -413,7 +424,7 @@ impl Elab<'_, '_> {
 
     /// The names in scope and their types. One that a later name hides is
     /// listed only if something shown here is about it.
-    pub(super) fn format_context(&mut self, goal: &str) -> String {
+    pub(super) fn format_context_entries(&mut self, goal: &str) -> Vec<(String, String)> {
         let names = self.context_names(self.ctx.len());
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
@@ -433,7 +444,15 @@ impl Elab<'_, '_> {
             *hidden &= !text.contains(&**name);
             if !*hidden { text.push(' '); text += ty; }
         }
-        lines.into_iter().filter(|x| !x.0).map(|(_, name, ty)| format!("  {name}: {ty}")).collect::<Vec<_>>().join("\n")
+        lines.into_iter().filter(|x| !x.0).map(|(_, name, ty)| (name, ty)).collect()
+    }
+
+    pub(super) fn format_context(&mut self, goal: &str) -> String {
+        self.format_context_entries(goal)
+            .into_iter()
+            .map(|(name, ty)| format!("  {name}: {ty}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn state(&self) -> &super::omega::State { self.module.tactics.as_ref().unwrap() }

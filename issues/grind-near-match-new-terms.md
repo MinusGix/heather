@@ -1,11 +1,11 @@
 ---
 title: "grind: a near match's hole solution that is no node of the graph is dropped"
-status: open
+status: closed
 labels: [tactics]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 A near match with free binders asks `Defeq` with holes and looks each
@@ -25,3 +25,7 @@ end the question though the instance exists:
   or as interned terms.
 
 Neither has a probe that needs it yet; this is where to look when one does.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[grind-port]]. About rule matching, which ground doesn't have yet; the case is worth keeping.

@@ -1,104 +1,52 @@
 ---
-title: "LSP: what the meta-layer can tell an editor directly"
+title: See errors, goals and types while you edit
 status: open
-labels: [tooling, metaprogramming, design]
+labels: [tooling, metaprogramming, design, lost-in-cutover]
 area: language
 created: 2026-07-24
-updated: 2026-08-25
+updated: 2026-12-24
+milestone: [none]
 ---
 
-Speculative design note, not a work item — parked so the idea is not
-re-derived later. An LSP is firmly after [[cli-check-diagnostics]], but *what*
-Heather's LSP could serve is unusual enough to record now, because it may
-influence how `Compile`/`runtime_func` are shaped while they are still
-being designed.
+`heather lsp` gives an editor errors while you type, the goal and the types under the
+mouse, definitions, uses, an outline, completion, formatting and the removal of unused
+imports. The design is in `docs/infrastructure/editor-design.md`, the code in
+`crates/k1-lsp` and `crates/k1-modules/src/editor.rs`. Zed starts it. VS Code doesn't yet
+([[vscode-lsp-client]]).
 
-The ordinary route is: the compiler exposes an API, the LSP calls it, and
-the editor renders whatever the compiler's authors thought to expose. The
-observation (user, 2026-07-24) is that Heather's compilation story is
-*closely linked to kernel-time code*, so a lot of what an editor wants is
-already a first-class, well-typed value in the language rather than a
-compiler internal:
+Left to do:
+- an answer before a slow proof further down is done ([[lsp-errors-before-the-slow-proof]]),
+- binders, and exact uses ([[lsp-exact-references]]),
+- a goal while the proof has a syntax error. The parser drops the whole declaration then, so
+  there is nothing to elaborate, as in `match n { Zero => , Succ(k) => 1 }`,
+- the help on an `import` says where the file is, but not what is used from it.
 
-- **Goal state is already code.** A hole is `u : Trm(Γ ⊢ P)` and its
-  statement is contextual type code (docs/archive/surface-v3.md §2). The
-  unfilled-goal listing [[goal-holes]] already renders is not a debug view
-  of a compiler data structure — it is a projection of language values.
-- **A `Compile` instance carries its own generated IR and its equivalence
-  proof** ([[compile-typeclass-design]], [[certifying-generator]]). An
-  editor could show, inline against the source function, the code that will
-  actually run *and* the certificate that it matches — with no compiler
-  surface dedicated to it, because both are ordinary values.
-- **`runtime_func`** likewise knows the relationship between the source
-  definition and the emitted function, so "what did this compile to, and
-  why is that sound" is answerable directly rather than reconstructed.
+Things that the old one taught:
+- Print goals and types only when asked. Printing them all while checking cost half
+  as much again on `egraph.hthr`, and recording them cost nearly nothing. A record that mentions
+  an open goal has to be printed before its declaration ends. The others can wait.
+- For a jump to a definition, record the full name that a name resolved to beside its place in the text.
+- A name in a signature, a `let` or a pattern is not an expression, so it needs its own
+  record, or hovering over it shows nothing.
+- An empty proof body `{ }` should count as a goal, so that a proof can begin there.
+- Later, a view could be a Heather function from a goal to something to draw, so that a
+  library can bring its own view.
 
-The interesting consequence: **an editor feature could be a library**. A
-meta-function `Code(Γ ⊢ T) → Presentation` is an ordinary typed program;
-if the LSP's job is largely to run such functions and ship their output,
-then domain-specific IDE views (show me this instance's IR, show me the
-optimisation guard that fired and its proof) are written by whoever writes
-the domain library, not by whoever writes the LSP. That is the same move as
-[[surface-syntax]]'s position on tactics — solvers are ordinary
-untrusted-by-construction meta-functions — applied to tooling.
+Reusable: `git show legacy-final-2026-12:crates/lsp/src/main.rs`,
+`git show legacy-final-2026-12:docs/elaborator/info-tree-design.md`.
+Its ten tests are worth taking over first (`git show legacy-final-2026-12:crates/lsp/tests/protocol.rs`): unsaved text of an
+imported file wins over the cache, and columns count UTF-16 units, as the protocol wants.
 
-## Assumption-aware discovery
+## Done when
 
-The editor presentation of theorem search should show the requirement delta
-owned by [[lemma-selection-and-search]], not a binary constructive/classical
-classification. A completion or hover can distinguish compactly:
+In one editor, a wrong proof is underlined while you type, and the goal at the cursor
+is shown beside the text without a `?goal`.
 
-```text
-result                    ready
-result                    needs Stable<P>
-result                    needs ClassicalOn<A>
-result                    uses axiom host_conformance
-```
+What a server should answer, as tests: `git show legacy-final-2026-12:crates/lsp/tests/protocol.rs`. Completion (`completions.rs`) also worked in a file that didn't parse yet, and the help on an import (`import_hover.rs`) and the removal of unused ones (`code_actions.rs`) needed to know what a file uses from each import, which is [[lint-roadmap]].
 
-Profiles are expanded implicitly for this display through the same resolution
-judgment as elaboration. Thus a theorem returns to normal positioning inside
-an `assuming classical` environment, and a narrow local proof makes it normal
-without requiring that environment. Outside either context it is down-ranked,
-not hidden: the missing requirement may be trivial for the user's special
-case.
+## From merged issues
 
-Useful editor actions follow the data rather than the word “classical”:
+- [[info-tree-definitions]]: For a jump to a definition, record the full name that a name in the source resolved to beside its span; resolution knows both. The web page could then also link a lemma in a hover to its entry in the list of lemmas.
+- [[info-tree-lazy-spelling]]: A record whose type mentions no open goal can be printed later, against the finished module; only records that mention one have to be printed before the declaration ends. Measured on egraph.hthr with 12,000 records.
 
-- prove the exact missing proposition here;
-- add an ordinary requirement to one declaration or `assuming` to an item group;
-- activate an existing constructive provider with `using`;
-- select an axiom-backed provider as an explicit trust escalation.
-
-The last action must display its provenance impact before editing. Whether an
-interface is broad, indexed, or constructively implemented is derived from
-the real requirement/provider graph; profile annotations for subjective
-“triviality” or “nonconstructiveness” wait for evidence that this data is
-insufficient.
-
-## What to keep in mind meanwhile
-
-- Do not let `Compile`/`runtime_func` bury the source↔IR correspondence in
-  elaborator-internal state; if it is a value, the above is nearly free.
-- The goal listing's structured form (`GoalReport`) is the prototype of this
-  shape: `elab` produces data, the front-end renders. Keep new diagnostics
-  on that side of the line ([[dependency-policy]]: rendering lives in the
-  CLI).
-- Determinism matters here too: an editor view keyed on elaborated syntax
-  has the same exposure as any other syntax-keyed consumer
-  ([[elaboration-determinism]]).
-- Assumption-aware ranking is computed once by
-  [[lemma-selection-and-search]] and serialized in the structured form shared
-  with [[ai-facing-tooling]]; the LSP owns only its editor rendering and
-  actions.
-
-`salsa`-style incrementality is the *other* half of an LSP and is orthogonal
-to all of this; it becomes interesting only once something re-checks on
-keystroke.
-
-## Log
-
-- 2026-08-25: Added assumption-aware discovery: display the exact requirement
-  delta, implicitly expand profiles through the real resolver, down-rank but
-  never hide unmet candidates, and make axiom-backed `using` an explicit
-  provenance-bearing editor action.
-- 2026-11-05: gardener: cites a file it shares with [[nested-goal-discharge]] (`docs/archive/surface-v3.md`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/lsp-from-the-meta-layer.md`.

@@ -1,10 +1,10 @@
 ---
 title: One selection language for search, hint sets, and the used-subset that comes back
-status: open
+status: closed
 labels: [tooling,frontend,design,metaprogramming]
 area: tactics
 created: 2026-08-05
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 From the 2026-08-05 riff under [[ai-facing-tooling]]. Not scheduled —
@@ -97,3 +97,4 @@ source theorem rather than occupy an equal-ranked slot.
 - 2026-11-02: Piece 3's used-subset report exists for grind: `grind_report(names, hints)` says which hints and named lemmas the proof cites and which it does not, as a `tactic-report` warning (the `Say` host request, docs/metaprogramming/host-elaboration-interface-design.md §23; [[grind-e-matching]]).
 - 2026-11-06: The used subset must be closed under what the search stood on, not only what the proof cites: a hint can be needed without being cited (a *lurking* hint, Axolocl, CAV 2025). `grind_report` now says so ("not cited, but needed to find it", [[grind-report-lurking-hints]], docs/tactics/grind-design.md §9.6); a minimizer should keep those, or re-run the narrowed call before committing it. Over-supply has a cost of its own: one more lemma can lengthen a call's run (it once exhausted the evaluator's depth past about 2,000 requests, fixed in [[grind-unrelated-lemma-fuel]]).
 - 2026-11-08: 2026-11-08: Papercut found by the tactics survey: grind_using's lemma names are String literals, so a client module must import char and string just to name a hint. Selecting by identifier would remove that scope leak.
+- 2026-12-24: Closed: merged into [[lemma-search]]. Same feature; its ranking and the used subset are points 3 and 4 there.

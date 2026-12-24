@@ -4,11 +4,13 @@ status: open
 labels: [design,stdlib,logic,orders,ergonomics]
 area: mathematics
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-23
 ---
 
 Order trichotomy currently returns nested disjunctions such as
-`a < b ∨ a = b ∨ b < a`. The proposition is mathematically fine but awkward
+`a < b ∨ a = b ∨ b < a` (`lt_trichotomy` for `Nat`, `ilt_trichotomy` for `Int`,
+`rlt_trichotomy` for `Rat`), taken apart with `Inl(l)`, `Inr(Inl(e))` and
+`Inr(Inr(g))`. The proposition is mathematically fine but awkward
 to name, pattern-match, transport, and specialize at zero. Investigate a
 generic three-constructor proposition (for example `Trichotomy(lt, eq, gt)`)
 with named less/equal/greater constructors and an eliminator.
@@ -28,6 +30,8 @@ compiled representation of a decision procedure, as recorded by
   migration.
 - The design states how, but does not conflate, a compiled `Ordering` decision
   relates to the proposition.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/trichotomy-proposition.md`.
 
 ## Log
 

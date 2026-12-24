@@ -1,10 +1,10 @@
 ---
 title: "Research a constructive core and classical interface for real numbers"
-status: open
+status: closed
 labels: [stdlib,mathematics,research,design]
 area: mathematics
 created: 2026-08-20
-updated: 2026-09-02
+updated: 2026-12-24
 ---
 
 Choose the foundational representation and library boundary for real numbers
@@ -64,3 +64,4 @@ analysis library.
   [[frame-and-locale-foundations]] and [[localic-real-numbers]] own the
   point-free path. This issue retains only the eventual foundation/layering
   recommendation across those results.
+- 2026-12-24: Closed: merged into [[real-presentation-comparison]]. The research was split into issues per form of the reals; only the closing recommendation was left.

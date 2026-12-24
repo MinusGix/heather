@@ -5,7 +5,7 @@ labels: [design,machine-learning]
 area: machine-learning
 milestone: [ml-layers]
 created: 2026-10-21
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
 A small layer grammar (linear, pointwise activation, compose, fork,
@@ -22,7 +22,7 @@ layer, subgradients allowed) and the theoretical claim of differentiability.
 
 First customer: a two-layer network that evaluates at `Rat`, with its
 gradient checked against the formal derivative by evaluation at concrete
-values. Longer term this is a compiler pass and belongs with `hih-passes`.
+values. Longer term this is a compiler pass and belongs with `nc-optimizer`.
 
 ## What it assumes from elsewhere
 
@@ -30,6 +30,8 @@ values. Longer term this is a compiler pass and belongs with `hih-passes`.
   computed pairing per shape.
 - **[[finite-linear-algebra]]** owns matrices. Assumed here: matrix-vector
   products and transpose with their basic laws.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/ml-layers-reverse-mode.md`.
 
 ## Log
 

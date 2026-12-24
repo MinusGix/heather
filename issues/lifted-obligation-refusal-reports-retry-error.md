@@ -1,10 +1,10 @@
 ---
 title: A refused lifted decreases obligation reports the un-lifted retry's error, not its own
-status: open
+status: closed
 labels: [frontend,diagnostics,elaboration,proofs]
 area: language
 created: 2026-09-06
-updated: 2026-09-06
+updated: 2026-12-24
 ---
 
 Found by the [[omega-measure-at-constructor-pattern]] design pass
@@ -31,3 +31,4 @@ they wrote, or the next round in `elab_measure_decl`.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[omega-guard-reads-nat-match]] (`docs/tactics/omega-measure-reduction-design.md`).
+- 2026-12-24: Closed: done. There is one attempt, and its message is the one shown. Checked 2026-12-24: a call that does not decrease gets the `omega` counterexample of the condition itself, at the call; crates/elab-v2-arena/src/decreases.rs

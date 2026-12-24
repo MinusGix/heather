@@ -1,32 +1,53 @@
 ---
-title: Write optimizer rules as theorems about words, registered from anywhere
+title: Use theorems marked as rules in the compiler, also from a user's file
 status: open
-labels: [native,optimizer,readability,metaprogramming]
+labels: [native, optimizer, readability, metaprogramming, lost-in-cutover]
 area: heather-in-heather
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-24
+milestone: [nc-optimizer]
 ---
 
-Design: `docs/native/optimizer-rules-design.md` (Minus agreed the surface, the report and the direction on 2026-11-16, §11).
+Someone who knows a good way to compute something writes it as a theorem in their own file, and the compiler uses it:
 
-Today a rule is a clause over node constructors and ids, a soundness proof over a valuation, a line of `rules()` unpacking a list of numbers, and a recogniser in `function_ir_learn.hthr` naming it by its place in the table. Wanted: a rule is an ordinary theorem about words under a `rule` prefix, and the clause, its soundness, its guard, its registration and its recogniser come from the statement.
+```
+rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ⊕ y) { by bv_decide }
 
-Steps (design §10), each landing alone with the same code out of the optimizer:
+fn low(x, m: u64) → u64 { x - (x & m) }
+fn low_native → Native(low) { by read }
+```
 
-1. Fact forms and the operator table as library definitions, and the generated soundness as a tactic used by hand on today's clauses.
-2. `rule theorem`: the generator, registered by name (`registered(Rule)`); port rules 0 to 44; plans name rules by key.
-3. The matcher in `learn`; single-rule recognisers ported onto it; strategies (word load, word store, guards) as registered learners.
-4. The report (`compile-x86 --explain-optimizer`) and `rule_check`.
-5. Saturation for the equation rules on `lib/std/data/egraph.hthr`.
-6. Domains (ranges first, joins where paths meet, the loop check).
-7. Open fact forms, the order graph, tagged library theorems replacing composite rules, rules found by machine.
+Today the file checks, and the word `rule` does nothing: `low` is compiled as it is written, without a message. (So is `csimp theorem`.) The
+previous compiler had 45 such rules, and a program could add its own: `git show legacy-final-2026-12:examples/x86-native/own_rule.hthr`.
 
-Built (design §12): `rule_sound` (`function_ir_rule_sound.hthr`), the `rule` prefix generator (`function_ir_rule.hthr`, publishing `name_entry: RuleEntry`), and all 45 rules of `function_ir_rules.hthr` stated as `rule theorem`s. Tests: `lib/_tests/native/function_ir/function_ir_rule_tests.hthr` (the generator) and `function_ir_rule_words_tests.hthr` (`rule_sound` by hand).
+## What should happen
 
-Step 3, first part (design §12): `function_ir_match.hthr` finds a rule's numbers from the shape the generator publishes (`name_entry.pattern`), for a rule whose conclusion is a node; `matchable()` lists `add_zero`, `narrow_back` and `swap_twice`, and the two hand recognisers in `Seen::replaced` are gone. Tests: `function_ir_match_tests.hthr`, and `plus_zero_made` in `function_ir_learn_tests.hthr`. The nine range rules are found the same way (`ranging()`, `Seen::bounding`), in place of the arms of `Seen::pass` that named them. Left of step 3: rules that decide a bit or give an order, the narrowings in a branch's arm, the strategies as registered learners, and "Accepted". A rule registers itself (`name_entry: RuleEntry`, through `DeclForm::AsRegistered`), and a compilation's tables are the library's rules in their places and then the rules its program's modules register (`Tables::of`, design §12): `examples/x86-native/own_rule.hthr` compiles with its own `or_zero`. Plans still name a rule by place.
+- The rule is turned into operations once, where it is declared. One that the compiler can't use is refused
+  there, with the reason.
+- Importing a file brings its rules. The order of imports doesn't change the code.
+- A condition such as `h: k < 64` is asked of what the compiler knows at that place ([[facts-on-demand]]).
+- A rule may say how one operation is computed by another, also in several steps, and may be about a whole function: "use `fast` for `clear`,
+  here is the proof that they are equal". `csimp theorem` was that.
+- A rule about loops works the same way (a new loop, and a relation between the two states).
+- **A report** says for one function which rules were used, and which would have matched except for a missing fact.
 
-Left of step 2: registration by name, which needs the tactic host to publish a `register def` (a new `DeclForm`, an elaborator change); with it plans name rules by key and `rules()` goes.
+Minus agreed on the form, the report and the direction on 2026-11-16.
+`docs/native/compiler-design.md` §9 has the design today. Its open question 2 belongs here: how does a rule whose
+result is several operations enter the walk?
 
-Found on the way: a tactic failure whose message prints a very large goal can run the checker out of memory while the message is read back; the generator avoids `whnf` on statements for that reason.
+Until then the word should be refused, as [[partial-fn-means-fn]] asks.
 
-Related: [[optimizer-as-refinement]], [[optimizer-search-answers-memo]].
+## Done when
+
+The example compiles to code without a subtraction, the same rule with a wrong right side is refused as a theorem, and the
+report names `clear_bits`.
+
+A rule that would lead back to itself is refused, alone or through others. The old tests for that and for wrong shapes:
+`git show legacy-final-2026-12:crates/elab/tests/csimp.rs`.
+
+## Worth reusing
+
+`docs/native/optimizer-rules-design.md`, and the rules themselves in
+`git show legacy-final-2026-12:lib/native/function_ir/function_ir_rules.hthr`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/optimizer-rules-as-theorems.md`.

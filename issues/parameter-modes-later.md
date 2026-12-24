@@ -1,11 +1,11 @@
 ---
 title: Parameter modes: what the residue round left (elements apart, f(&a), generators publishing modes)
-status: open
+status: closed
 labels: [ownership,language,frontend]
 area: language
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 What [[parameter-modes-residue]] left of the parameter-mode surface (docs/language/sequencing-surface-design.md §24.6). Each is a surface form or a protocol change; none is a checker.
@@ -20,3 +20,8 @@ What [[parameter-modes-residue]] left of the parameter-mode surface (docs/langua
 ## What it assumes from elsewhere
 
 - **[[ownership-discipline-over-code]]** owns the judgment and the `Apart` request. Assumed here: only that it reads the modes from the declaration (`tactic::modes`).
+
+## Log
+
+- 2026-12-24: Closed: merged into [[lending-in-k1]]. Two elements at once is step 3 of the target
+- 2026-12-24: Closed: merged into [[lending-in-k1]]. Two elements at once is step 3 of the target; conditions that lend and dropped answers work

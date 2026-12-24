@@ -1,10 +1,10 @@
 ---
 title: Reference-only conversion gate, registration checks for accelerations, and stated cache-key invariants
-status: open
+status: closed
 labels: [kernel,conversion,design,testing]
 area: kernel
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 `docs/surveys/rocq4all-survey.md` §3.2 and §3.4. Rocq4All keeps a reference
@@ -45,3 +45,5 @@ Design first: another thread is changing `crates/kernel`.
 Related, from the same survey: [[kernel-conversion-completeness]], [[kernel-statement-review-ledger]].
 
 ## Log
+
+- 2026-12-24: Closed: merged into [[kernel-soundness-review]]. The reference check exists as heather replay with the small kernel, and fast operations are checked by their equations

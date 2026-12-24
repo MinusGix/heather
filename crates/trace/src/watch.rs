@@ -179,6 +179,7 @@ pub fn opened(doing: &'static str, steps: u64, found: impl IntoIterator<Item = (
 
 #[test]
 fn a_watched_declaration_is_a_tree() {
+    let _turn = super::turn();
     super::start();
     watch("m", "f");
     let sleep = || std::thread::sleep(std::time::Duration::from_micros(50));

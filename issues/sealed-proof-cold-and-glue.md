@@ -1,10 +1,10 @@
 ---
 title: Keep sealed proofs unloaded on a cold run and through value-machine glue
-status: open
+status: closed
 labels: [kernel,cache,memory]
 area: kernel
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-24
 ---
 
 Two places a kept theorem proof still costs memory without being opened,
@@ -24,3 +24,7 @@ load on first use).
   not recorded as opened). Deferring the term to glue force would need a
   closure kind that loads on force. Nothing in today's corpus loads this way
   (the wc warm build loads none), so this is a note, not a cost.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Proofs of imported modules stay closed in their cache files and are skipped. crates/k1-modules/README.md; crates/k1-arena

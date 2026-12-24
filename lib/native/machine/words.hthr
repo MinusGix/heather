@@ -50,6 +50,8 @@ namespace Native {
     inductive WordOp {
         alu(o: AluOp, size: Size, x, y: Arg),
         times(size: Size16Up, x, y: Arg),
+        // The number of the lowest or highest one in `y`, or `x` if there is none.
+        scan(from: Half, x, y: Arg),
         flip_bits(size: Size, x: Arg),
         negate(size: Size, x: Arg),
         // Over `x`: one or zero in the low byte.
@@ -92,6 +94,7 @@ namespace Native {
         match o {
             alu(o, size, x, y) => put_over(size, arg_value(s, x), AluOp::apply(Act::low(size, arg_value(s, x)), Act::low(size, arg_value(s, y)), o)),
             times(size, x, y) => put_over(Size16Up::size(size), arg_value(s, x), product_low(Size16Up::size(size), Act::low(Size16Up::size(size), arg_value(s, x)), Act::low(Size16Up::size(size), arg_value(s, y)))),
+            scan(from, x, y) => scanned(from, arg_value(s, x), arg_value(s, y)),
             flip_bits(size, x) => put_over(size, arg_value(s, x), BitVec::complement(Act::low(size, arg_value(s, x)))),
             negate(size, x) => put_over(size, arg_value(s, x), UnaryOp::apply(Act::low(size, arg_value(s, x)), UnaryOp::neg)),
             flag(q, x) => put_over(Size::b8, arg_value(s, x), Bits::ofBool(8, ask_holds(q, s))),
@@ -211,6 +214,7 @@ namespace Native {
         match o {
             alu(o, size, _, _) => WordOp::alu(o, size, at_(0), at_(1)),
             times(size, _, _) => WordOp::times(size, at_(0), at_(1)),
+            scan(from, _, _) => WordOp::scan(from, at_(0), at_(1)),
             flip_bits(size, _) => WordOp::flip_bits(size, at_(0)),
             negate(size, _) => WordOp::negate(size, at_(0)),
             flag(q, _) => WordOp::flag(ask_with(q, at_(1), at_(2)), at_(0)),
@@ -237,6 +241,7 @@ namespace Native {
         match o {
             alu(_, _, x, y) => [x, y],
             times(_, x, y) => [x, y],
+            scan(_, x, y) => [x, y],
             flip_bits(_, x) => [x],
             negate(_, x) => [x],
             flag(q, x) => [x, q.left, q.right],
@@ -246,6 +251,16 @@ namespace Native {
             extend(_, _, x) => [x],
             sum(x, _) => [x],
             load(_, r) => at_args(r)
+        }
+    }
+
+    fn nth_arg(xs: List<Arg>) → Nat → Arg {
+        match xs {
+            Nil => λ _ => Arg::imm(BitVec::ofNat(0)),
+            Cons(x, _) with (rest) => λ j => match j {
+                Zero => x,
+                Succ(j) => rest(j)
+            }
         }
     }
 
@@ -272,6 +287,7 @@ namespace Native {
         match o generalizing (h) {
             alu(o, size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, b), o)), h.fst, h.snd.fst),
             times(size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), b))), h.fst, h.snd.fst),
+            scan(from, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => scanned(from, a, b), h.fst, h.snd.fst),
             flip_bits(size, x) => map_eq(λ(a: Bits(64)) => put_over(size, a, BitVec::complement(Act::low(size, a))), _, _, h.fst),
             negate(size, x) => map_eq(λ(a: Bits(64)) => put_over(size, a, UnaryOp::apply(Act::low(size, a), UnaryOp::neg)), _, _, h.fst),
             flag(q, x) => cong_args(λ(a: Bits(64))(b: Bool) => put_over(Size::b8, a, Bits::ofBool(8, b)), h.fst, same_ask(q, at_(1), at_(2), w, s, h.snd.fst, h.snd.snd.fst)),
@@ -373,6 +389,7 @@ namespace Native {
         match o {
             alu(_, _, x, _) => owns(x, d),
             times(_, x, y) => and_then(owns(x, d), is_at(y)),
+            scan(_, x, y) => and_then(owns(x, d), is_at(y)),
             flip_bits(_, x) => owns(x, d),
             negate(_, x) => owns(x, d),
             flag(q, x) => and_then(owns(x, d), is_at(q.left)),
@@ -389,6 +406,7 @@ namespace Native {
         match o {
             alu(o, size, _, y) => [Ins::alu(o, size, d, y)],
             times(size, _, y) => [Ins::times(size, d, place_of(y))],
+            scan(from, _, y) => [Ins::scan(from, d, place_of(y))],
             flip_bits(size, _) => [Ins::flip_bits(size, d)],
             negate(size, _) => [Ins::negate(size, d)],
             flag(q, _) => [Ins::flag(test_for(q), d)],
@@ -448,6 +466,10 @@ namespace Native {
             times(size, x, y) => {
                 let b := both_true(_, _, ok);
                 (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), s.at(place_of(y))))), x, d, s, b.fst), map_eq(λ(c: Bits(64)) => put_over(Size16Up::size(size), arg_value(s, x), product_low(Size16Up::size(size), Act::low(Size16Up::size(size), arg_value(s, x)), Act::low(Size16Up::size(size), c))), _, _, at_value(y, s, b.snd)))))
+            },
+            scan(from, x, y) => {
+                let b := both_true(_, _, ok);
+                (((), ()), got_set(s, d, _, _, chain(owned(λ a => scanned(from, a, s.at(place_of(y))), x, d, s, b.fst), map_eq(λ(c: Bits(64)) => scanned(from, arg_value(s, x), c), _, _, at_value(y, s, b.snd)))))
             },
             flip_bits(size, x) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, BitVec::complement(Act::low(size, a))), x, d, s, ok))),
             negate(size, x) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, UnaryOp::apply(Act::low(size, a), UnaryOp::neg)), x, d, s, ok))),

@@ -1,11 +1,11 @@
 ---
 title: Support single-fn ::ir and richer loop ranks in spec_auto::prove_spec_total
-status: open
+status: closed
 labels: [native,ownership,tactics,ergonomics]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-24
 ---
 
 While exporting native data-structure kernels in `lib/native/data/` with closed
@@ -46,3 +46,7 @@ While exporting native data-structure kernels in `lib/native/data/` with closed
 - `spec_auto` accepts conjunctive loop headers (`while cond && 0 < fuel`) and/or
   upward/doubling loop ranks (`i < cap` with `i' > i`) so hot loops do not need
   a runtime `fuel` register solely for termination certification.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[loop-invariant-in-source-k1]]. Its loops that double a counter need a fact that stays true

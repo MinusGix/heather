@@ -1,10 +1,10 @@
 ---
 title: The long self-check lane had stopped building; what it says now that it runs
-status: open
+status: closed
 labels: [kernel,testing,elaboration]
 area: kernel
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 `scripts/test --long` builds the kernel with `long-checks`, which runs every
@@ -80,3 +80,4 @@ own tests under the lane, which is seconds once the checks do not nest.
   - `native_linked::linked_exports_are_what_the_compiler_emits`: a rail, not a disagreement. Three `compile-x86 lib/lang/lexer/lexer_scan.hthr` children ran at once and each needs about the whole 300 s CPU rail with every check on (`scan_begin` finished at 96% of it, `scan_step` and `scan_accept` were killed at 98%). The default lane's same children are far inside it. Either the long lane gives this gate the write-elf gates' longer rail, or it is the lane's standing measure of what the scanner's certificate costs under full checking.
 
   Everything else passes with every check on every occasion, the whole-library gate included (`crates/cli/tests/library.rs`, 1808 s of wall and two `heather check` children at 95% and 98% of the rail, so it is one slow box away from the same kind of red) and `native_cat`, `native_tools`, `native_program`, `native_branches`.
+- 2026-12-24: Closed: this can't come up any more. The self-checks and the lane that ran them are gone with the old kernel; there is one lane. scripts/test. The review of the new kernels is issues/kernel-soundness-review.md

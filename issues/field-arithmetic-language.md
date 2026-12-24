@@ -1,44 +1,42 @@
 ---
-title: A field-arithmetic sublanguage with its own compile strategy (Poly1305, X25519)
+title: Make fast arithmetic modulo a prime from its description, with one proof
 status: open
 labels: [cryptography,native,design,metaprogramming]
 area: heather-in-heather
 milestone: [hih-crypto]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-Stage C5 of `docs/native/native-lexer-crypto-roadmap.md` §4. Poly1305 (mod
-2¹³⁰ − 5) and X25519 (mod 2²⁵⁵ − 19) need limb arithmetic: unsaturated
-limbs, delayed carries, a reduction that uses the prime's shape. Nobody
-should write or prove that code per prime. Fiat Cryptography's answer is a
-compiler: a prime and a limb layout in, straight-line word code and its
-proof out.
+Poly1305 computes modulo 2¹³⁰ − 5 and X25519 modulo 2²⁵⁵ − 19. Fast code splits such a number into
+five words and delays the carries. Nobody should write or prove that by hand for each prime. Fiat
+Cryptography makes it from the prime and the layout, with the proof.
 
-In `docs/compilation-vision.md`'s terms this is a DSL with its own compiler
-(§2.2), or equally a `datarepr` of ℤ/p as limbs (§2.4): the question of
-which is part of the design.
+Heather never had anything like this. In the terms of `docs/native/compiler-design.md` §15 it is one
+more small language: its programs become ordinary Heather functions on `u64`, which the one compiler
+compiles.
 
-## Scope
+A design note comes first:
 
-- A design note first: the term language (field expressions over ℤ/p), its
-  meaning (`ModEq`, `lib/std/num`), the limb representation and its
-  invariant (bounds per limb), the compiler to `rt` terms or FunctionIR,
-  and one soundness theorem for every prime of the supported shape.
-- `field def Fe25519 = 2^255 - 19 limbs 5 x 51;` as the frontend, in the
-  shape of `regex def`.
-- Whether `datarepr` covers a quotient specification type
-  (`docs/native/datarepr-design.md` speaks of inductives).
-- Constant time by construction: the generated code is straight-line, so
-  the `ct fn` judgment ([[native-constant-time]]) accepts it.
+- **The language:** sums, products and squares modulo `p`.
+- **The representation:** how many bits each word holds, and the bound that each operation needs and
+  leaves.
+- **One theorem** for every prime of the form 2ⁿ − c, not one for each prime.
+- **How it is written**, for example `field Fe25519 = 2^255 - 19 in 5 × 51 bits`.
+- **No jump depends on a value**, so the code runs in constant time ([[native-constant-time]]).
+
+It needs the product of two words as two words and additions with carry
+([[x86-wide-multiply-and-carry]]), and numbers modulo `n` in the library ([[integers-mod-n]]).
 
 ## Done when
 
-Multiplication mod 2²⁵⁵ − 19 is generated, certified natively, and agrees
-with multiplication in ℤ/p by the language's one theorem, with RFC 7748's
-vectors passing on the ladder built over it.
+Multiplication modulo 2²⁵⁵ − 19 is made this way, compiled, and proved equal to multiplication modulo
+the prime, and the vectors of RFC 7748 pass.
 
-## What it assumes from elsewhere
+The text before the move to K1: `git show legacy-final-2026-12:issues/field-arithmetic-language.md`.
 
-- **[[x86-wide-multiply-and-carry]]** owns the instructions.
-- **[[bitvec-rotates-and-wide-ops]]** owns `mul_wide` and `adc`.
+## Log
+
+- 2026-12-24: [limbs.hthr](../lib/std/number/limbs.hthr) has the multiplication with one theorem for every modulus of this shape, and its bounds by
+  evaluation. The proposal for the rest, with questions, is
+  [field-arithmetic-design.md](../docs/native/field-arithmetic-design.md).

@@ -9,28 +9,29 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - `sum` over a list of bytes is 48 bytes of machine code, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
 - `twice_right` says the same for a routine that calls another, and `fibonacci_room` how much stack a recursive one needs: two words for each level.
 - `needs_no_plan`: the choice of registers is never a reason to refuse a routine. If a plan doesn't pass, there is code that keeps each word in a slot of its own.
-- All routines in `lib/native/examples` compile but for five, which count bits or have a table of constants.
+- All routines in `lib/native/examples` compile but for the two that have a table of constants.
+- Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, `sort`, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - For the byte loops the code takes 1.1 to 2 times as long as gcc `-O2` without vectors, and so does binary search. Most of the difference is in the code that arrives: a test that is made twice, and a division by 2.
 
 ## Remaining
-- Refused: counting bits (3) and tables of constants (2).
+- Refused: tables of constants (2).
 - More than six words of arguments, or eight of results.
 - Some tests on a program are still ours and should be theorems, such as that the summaries of routines settle. Section 10 of the design lists every test that can refuse a program.
 - Words that live across a call always go to the stack, and a last call isn't a jump.
 - Nothing follows the processor model yet.
-- Object files are written in a session of their own.
+- Object files are in a [note of their own](native-object-files.md).
 
 ## Decision
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order, since a program that is refused is worse than a slow one: counting bits, tables of constants, more than six words of arguments. Then the tests that should be theorems, and last calls as jumps.
+In this order, since a program that is refused is worse than a slow one: tables of constants, more than six words of arguments. Then the tests that should be theorems, and last calls as jumps.
 
 The reader has a session of its own (`claude/reader`). It reads every loop and call once now.
 
 ## Handoff
-- `lib/native/machine/`: `select` and `selected` (words), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine).
+- `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine).
 - Calls: `convention` (what a routine changes and keeps), `across` (what a call means to the caller), `callee` and `called_back` (that the call instruction does this), `parts` (a program and its stack), `program` (`compile`) and `compiled` (the theorem).
 - [[native-reader-one-loop-for-all-values]], [[x86-import-changes-number-operators]] and [[constructor-pattern-depends-on-loaded-modules]] came up on the way.
 - To see bytes or listings, write a definition and print it: `scripts/capped target/release/examples/print lib target/k1-cache FILE NAME,NAME` (`crates/k1-bench/examples/print.rs`).

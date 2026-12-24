@@ -1,10 +1,10 @@
 ---
 title: Reduce checker cost for proof-carrying parser composition
-status: open
+status: closed
 labels: [frontend,parsing,performance,proofs]
 area: heather-in-heather
 created: 2026-09-15
-updated: 2026-09-16
+updated: 2026-12-24
 ---
 
 ## Problem
@@ -69,3 +69,4 @@ Preserve the open grammar theorem, source/span invariants and empty axiom audit.
 - 2026-09-16: Coordinator: slice 1 of the close_body family landed — the instance matcher sees through a **quote** with one head step of `decoded` (docs/elaborator/instance-match-quote-arm-design.md; 23 lines in `Holes::ty`'s former-mismatch arm). `Certified walk` reads → zero; the per-receiver exponent ×14.6/×14.0 → ×4.8/×4.3 (`t_cb1..3`), ×23.6/×14.8 → ×6.8/×4.6 (`t_pcr3`). Showcase serial 65.0 → 52.0 s (gate 50.1 → 38.5 s, maxrss 2.39 → 1.65 GB); default width 33.1 → 28.6 s, 6.6 → 4.8 GB; `close_body` 6.8 → 3.0 s, `expr_body`/`factor_body` −49 %; `complete_post`, `Grammar`, `Certified` byte-identical in counts. One item rises — `open_body` 60 049 → 82 365 queries, the one-receiver case where the reference's δ+β is not amortized (boundary 2's trade, sign measured for the first time) — accepted as the next slice's datum; twenty small theorems +1–4 % steps, every whole-file total falls. Next: slice 2 (name the function-typed value-parameter domain: surviving `ref` spines are ~45 k nodes of that `Π`), then the tower readback for `complete_post`.
 - 2026-09-16: Two API-shape observations from the showcase client, not cost: four copies of one selector-inversion proof and a dummy `ignored: Nat` parameter on `TokenSpan`. [[parser-client-boilerplate-shapes]] owns them; anything that replaces the four proofs still has to be measured here before it counts as an improvement.
 - 2026-11-05: gardener: cites a file it shares with [[emission-walker-residual-sites]] (`docs/elaborator/complete-post-attribution-design.md`); [[list-instance-match-wf-sigma-decline]] (`docs/elaborator/closed-argument-and-parameter-domain-spelling-design.md`).
+- 2026-12-24: Closed: merged into [[parser-cached-cursor-cost]]. The cost was measured in the deleted elaborator; measuring it again is a point of the target

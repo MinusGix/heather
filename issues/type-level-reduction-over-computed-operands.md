@@ -1,10 +1,10 @@
 ---
 title: A proposition over computed Nat operands costs gigabytes to reduce at the type level where its term-level decision is cheap
-status: open
+status: closed
 labels: [kernel,elaboration,conversion,performance]
 area: kernel
 created: 2026-09-09
-updated: 2026-09-09
+updated: 2026-12-24
 ---
 
 Found by the reflection round ([[reflection-through-decide-instances]]),
@@ -56,3 +56,4 @@ in a step.
 ## Log
 
 - 2026-09-09: 2026-09-09: A third route into the same cost: the canonical-derivation table's conversion-keyed lookup, comparing Decide<unsigned_lt(64, ofNat(64, 2^63), zero(64))> against Decide<unsigned_lt(64, ripple_add(…), ripple_add(…))> to find them unequal (~6.5 GB, same head). Bounded in [[reflection-through-decide-instances]] by DERIVED_LOOKUP_FUEL; the underlying failed conversion over two closed BitVec values is this issue's.
+- 2026-12-24: Closed: merged into [[bitvector-literal-entry-cost]]. What a user saw, a proposition over computed words that costs far more than its Bool, is left in ground

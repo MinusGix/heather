@@ -74,7 +74,7 @@ impl Elab<'_, '_> {
         Ok(values)
     }
 
-    fn runs_at_calls(&self, value: Index) -> Result<std::rc::Rc<str>> {
+    pub(super) fn runs_at_calls(&self, value: Index) -> Result<std::rc::Rc<str>> {
         let name = default_tactic(self.ast, value).filter(|name| !matches!(*name, "defer" | "apply"))
             .ok_or_else(|| tactics::err("this tactic runs at each call that leaves the argument out, so it can't mention anything from here. Write its name alone, as in `by omega`").at(self.ast[value].span))?;
         let m = self.module;

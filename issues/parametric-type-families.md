@@ -1,11 +1,11 @@
 ---
 title: Decide whether <A> type parameters become kernel families (Option as a Type → Type value)
-status: open
+status: closed
 labels: [design,kernel,elaboration,inductives]
 area: language
 milestone: [lang-sequencing]
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Item 1 of the fundamental-improvements memo of 2026-10-31 (Claude Doc, https://claude.ai/artifact/Y2Jo9y9Mgd52QdguvaL43s). **Minus is unsure about this one (2026-10-31)**, so this is a
@@ -57,3 +57,4 @@ patches or this round's first step).
 
 - 2026-10-31: [[higher-kinded-classes]] landed without this round: pieces 1–2 did not need <A> as kernel families, because tier-0/1 generic declarations already register D#tycode_fn : Π(A : Ty 0). Ty l, which is the constructor value, and the unifier's ?M(A) ≟ Option<A> is first-order against its respelling. This round no longer gates it; what remains of the case is the cost side (per-use substitution, trial-by-kernel-check resolution, level profiles other than all-Ty 0). docs/language/classes/higher-kinded-classes-design.md §6.
 - 2026-11-05: gardener: cites a file it shares with [[dependent-field-injectivity]] (`docs/inductives/inductive-tier0-lowering.md`); [[inductive-compiler]] (`docs/inductives/inductive-tier0-lowering.md`); [[tier2-type-code-functions]] (`docs/language/classes/higher-kinded-classes-design.md`).
+- 2026-12-24: Closed: done. Settled by the new kernel: `Option` is a function from types to types. Program checked 2026-12-24: `fn app<M: Sort → Sort>(x: M(Nat)) → M(Nat)` used as `app::<Option>(Some(3))`

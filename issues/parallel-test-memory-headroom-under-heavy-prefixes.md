@@ -1,10 +1,10 @@
 ---
 title: Keep concurrent heavy semantic test targets under the per-binary CPU rail (ulimit -t 300)
-status: open
+status: closed
 labels: [testing,tooling,performance,parallelism,memory]
 area: infrastructure
 created: 2026-09-02
-updated: 2026-09-11
+updated: 2026-12-24
 ---
 
 The full FunctionIR block-argument verification selected five concurrent
@@ -42,3 +42,4 @@ detection.
 - 2026-09-05: 2026-09-05, end of round: with HEATHER_TEST_JOBS=4 the full run still came back INCOMPLETE with exactly the three decreases targets dead (termination_measures, decreases_unfolding, mutual_recursion; ~90-110 s wall each standalone, all green). The cap they hit is the per-binary CPU ulimit (-t 300) with the harness's in-binary test threads summing CPU under contention. Protocol used: rerun each standalone via scripts/test -p heather-elab --test <t>.
 - 2026-09-11: Retitled 2026-09-11: the last entry's diagnosis is that the cap the decreases/termination targets hit is the per-binary CPU ulimit (-t 300) with in-binary test threads summing CPU under contention, not memory. The title and three of four acceptance items said memory, which would send the work the wrong way; the runner still reads MemAvailable once at startup (scripts/run-test-targets.mjs), and that is a secondary rail. Fix direction: CPU-aware scheduling of the heavy prefixes, or fewer heavy prefixes (see [[integration-test-prefix-reelaboration]]).
 - 2026-09-11: 2026-09-11: the three decreases/termination targets that hit the rail (termination_measures 78 s, decreases_unfolding 77 s, omega_measure_reduction 66 s on this box) now share one image replay per worker and are off the slowest-16 list entirely. The rail-scheduling question stays open for the x86 shards and omega_div_mod, but the concrete failure this issue recorded no longer reproduces.
+- 2026-12-24: Closed: done. Each start looks at free memory and what running tests may still need. scripts/run-test-binaries: RESERVE, the last recorded peak of each binary, and the check against available memory before every start

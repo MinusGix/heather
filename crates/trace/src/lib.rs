@@ -210,8 +210,19 @@ fn text(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// Tracing is one switch for the whole process, and nothing turns it off. So
+/// its tests take turns, and each starts with it off.
+#[cfg(test)]
+fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
+    ON.store(false, Ordering::Relaxed);
+    turn
+}
+
 #[test]
 fn phases_add_up() {
+    let _turn = turn();
     use std::{thread::sleep, time::Duration};
     let ms = Duration::from_millis;
     { let _off = job("off", || unreachable!()); let _phase = phase("off"); }

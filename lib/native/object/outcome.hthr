@@ -27,19 +27,9 @@ import self::exported;
 
 namespace Native {
     // ## Why there is no code
-    fn uncounted(k: Unary) → Bool {
-        match k {
-            count_ones => true,
-            leading_zeros => true,
-            trailing_zeros => true,
-            _ => false
-        }
-    }
-
     fn unsupported(o: Op) → Option<List<u8>> {
         match o {
             data(_, _) => Some(b"it has a table of constants"),
-            unary(k, _) => if uncounted(k) { Some(b"it counts bits") } else { None },
             _ => None
         }
     }

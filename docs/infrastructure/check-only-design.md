@@ -1,5 +1,8 @@
 # `heather check --only`: elaborate and gate one declaration, replay the rest
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> `heather check --only` does not exist now. The commands of today are in [`crates/k1-cli/README.md`](../../crates/k1-cli/README.md).
+
 Status: design 2026-09-17, implemented the same day. Owner:
 `issues/check-single-item-measurement.md`.
 

@@ -285,6 +285,7 @@ impl Elab<'_, '_> {
                     && let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field)
                 {
                     ensure(!decorated, "expected global")?;
+                    if self.module.record_info { self.note_member(f.span, id); }
                     self.may_change(whole, id + 2 + i as u32)?;
                     let (x, t) = self.project(class, of, field)?;
                     let t = self.a.whnf(self.module, t, d)?;
@@ -300,12 +301,14 @@ impl Elab<'_, '_> {
                         let family = self.module.families.get(&id).ok_or("unknown receiver")?;
                         if family.projections.iter().any(|s| s == field) {
                             ensure(!decorated, "expected global")?;
+                            if self.module.record_info { self.note_member(f.span, id); }
                             return self.field_call((v, ty), field, args, types, whole, d);
                         }
                         if !family.parents.is_empty()
                             && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
                                 |_, f| f.projections.iter().any(|s| s == field))? {
                             ensure(!decorated, "expected global")?;
+                            if self.module.record_info && let Global(id, _) = self.a.head_of(ty) { self.note_member(f.span, id); }
                             return self.field_call((parent, ty), field, args, types, whole, d);
                         }
                         family.owner.as_str()
@@ -317,6 +320,7 @@ impl Elab<'_, '_> {
                 let key = format!("{owner}::{field}");
                 let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
                     .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
+                if self.module.record_info { self.note_member(f.span, id); }
                 self.may_change(whole, id)?;
                 // `K.f(x)` is `Class::f<K>(x)` when `f` finds the class itself.
                 if bound && self.module.modes.get(&id).is_some_and(|ps| ps.iter().any(|p| p.mode == Mode::Inst)) {
@@ -674,6 +678,7 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Snd(x))?, self.a.sub(b, first)?))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn arrange(
         &mut self,
         (mut x, t): (E, E),
@@ -836,23 +841,26 @@ impl Elab<'_, '_> {
         let family = &self.module.families[&id];
         let hidden = family.hidden.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
         let mut named: Vec<_> = args.iter().filter(|a| a.kind.name.is_some()).collect();
-        if args.is_empty() || hidden.is_empty() && named.is_empty() { return self.positional(f, t, args, types, d) }
-        ensure(types.is_empty(), "unexpected type arguments")?;
         let called = family.called.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
+        // The arguments that can be left out, up to the last one.
+        let found = called.iter().rposition(|c| c.tactic.is_some()).map_or(0, |i| i + 1);
+        if args.is_empty() || hidden.is_empty() && named.is_empty() && found == 0 { return self.positional(f, t, args, types, d) }
+        ensure(types.is_empty(), "unexpected type arguments")?;
         for a in &named {
-            if !called.iter().any(|c| c == self.ast[a.kind.name.unwrap().kind]) { return Err("unknown named argument".into()) }
+            if !called.iter().any(|c| c.name == self.ast[a.kind.name.unwrap().kind]) { return Err("unknown named argument".into()) }
         }
         let mut args = args.iter().filter(|a| a.kind.name.is_none());
         for i in 0.. {
-            if i >= hidden.len() && named.is_empty() { break }
+            if i >= hidden.len().max(found) && named.is_empty() { break }
             let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
-            let own = named.iter().position(|a| called.get(i).is_some_and(|c| c == self.ast[a.kind.name.unwrap().kind]));
+            let own = named.iter().position(|a| called.get(i).is_some_and(|c| c.name == self.ast[a.kind.name.unwrap().kind]));
             let v = if let Some(j) = own { self.argument(named.remove(j).kind.value, (a, b.into()), d)? }
                 else if hidden.get(i) == Some(&true) { self.implicit(a)? }
                 else if let Some(arg) = args.next() { self.argument(arg.kind.value, (a, b.into()), d)? }
+                else if let Some(tactic) = called.get(i).and_then(|c| c.tactic.as_deref()) { self.proved_later(at, (a, b.into()), tactic.into())? }
                 else if named.is_empty() { return Ok((f, t)) }
-                else { self.proof_from_scope(at, (a, b.into()), called.get(i).map(String::as_str))? };
+                else { self.proof_from_scope(at, (a, b.into()), called.get(i).map(|c| &*c.name))? };
             f = self.a.put(App(f, v))?;
             t = self.a.sub(b, v)?;
         }
@@ -861,7 +869,7 @@ impl Elab<'_, '_> {
     }
 
     /// An argument that a call leaves out, although it gives a later one.
-    fn proof_from_scope(&mut self, at: Index, (a, rest): (E, Rest<'_>), name: Option<&str>) -> Result<E> {
+    pub(super) fn proof_from_scope(&mut self, at: Index, (a, rest): (E, Rest<'_>), name: Option<&str>) -> Result<E> {
         let hole = self.implicit(a)?;
         let proof = self.proving && !self.gives_data(rest);
         self.leave_open(at, a, hole, proof, None);

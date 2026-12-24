@@ -1,11 +1,11 @@
 ---
 title: The span reflector refuses another computation called last; record η makes that pin a conversion
-status: open
+status: closed
 labels: [runtime, reflection]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 A `runtime fn` over a span must end in `Mutated(span, value)`, in a
@@ -35,3 +35,7 @@ helper without binding the result first.
 A `runtime fn` ending in `g(span, …)` for a computation `g` of the program
 compiles and pins, with a probe in `lib/_tests/native/runtime/`, and the
 refusal's message no longer lists the restriction.
+
+## Log
+
+- 2026-12-24: Closed: done. A function that ends in the call of another lending function is read and compiles. lib/native/examples/lending.hthr; tried `set(&mut xs, 0, …)` as the last step, (compile_native f_native).ok = true

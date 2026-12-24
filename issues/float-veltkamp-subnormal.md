@@ -1,33 +1,31 @@
 ---
-title: Veltkamp splitting at a subnormal input
+title: "Veltkamp's splitting: the algorithm, and subnormal inputs"
 status: open
-labels: [mathematics, floating-point]
+labels: [mathematics, floating-point, lost-in-cutover]
 area: mathematics
 milestone: [math-float]
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-23
 ---
 
-`Finite::veltkamp` (design §19) assumes `x` normal (`half <= x.mag`). The
-split still holds for a subnormal `x` with `xh` and `xl` on the grids the
-statement names, but the proof's first step, `C·x >= half·2^(c+s+1)` so
-that `g`'s exponent is at least `c + s`, fails: a subnormal's significand
-is below `half`.
+Veltkamp's algorithm splits a float into a high and a low half with three operations and a
+constant: `g = C·x`, `d = x - g`, `xh = g + d`, `xl = x - xh`. Dekker's product and every
+exact product without `fma` begin with it.
 
-## What it assumes from elsewhere
+The previous library proved it for a normal `x` (`Finite::veltkamp`). Today
+`lib/std/float/eft.hthr` proves that a split exists (`eft_split_signed`), and not that these
+three operations compute it. The exact sums and products are back (`fast_two_sum`,
+`two_sum`, `two_product`).
 
-- **[[float-eft-veltkamp]]** (closed) owns the normal case and its lemmas
-  (`vk_*` in `lib/std/num/float/eft.hthr`).
+1. **Bring back the normal case.** Old file:
+   `git show legacy-final-2026-12:lib/std/num/float/eft.hthr`, the lemmas `vk_*` and
+   `Finite::veltkamp`.
+2. **A subnormal `x`, never written.** The statement still holds, but the proof's first step
+   doesn't: `C·x >= half·2^(c+s+1)` needs a significand of at least `half`. Either read `x`
+   at its own leading bit, since a subnormal is a normal number of a wider exponent range,
+   or split on whether `C·x` is itself subnormal: then `g = C·x` exactly, and `xh = x` and
+   `xl = 0` may follow by computing. Low priority: Dekker's product excludes underflow.
 
-## Notes
+Design: `docs/library/floating-point-design.md` §19.
 
-The likely route reads `x` at its own leading bit rather than at `bexp`
-(a subnormal `m·2^1` is a normal number of a wider exponent range), or
-splits on whether `C·x` is itself subnormal: then `g = C·x` exactly when
-it fits, and `d = x - g = -S·x`, `xh = x` and `xl = 0` might follow by
-direct computation. Low priority: Dekker's product, the customer, already
-excludes underflow.
-
-## Log
-
-- 2026-11-05: gardener: cites a file it shares with [[match-on-proof-call-cost]] (`lib/std/num/float/eft.hthr`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/float-veltkamp-subnormal.md`.

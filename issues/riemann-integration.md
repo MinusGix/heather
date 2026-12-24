@@ -1,11 +1,11 @@
 ---
 title: Integrate uniformly continuous functions as the limit of Riemann sums
-status: open
+status: closed
 labels: [stdlib,mathematics,analysis,reals,continuous-time]
 area: mathematics
 milestone: [math-reals]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 The integral of a uniformly continuous function on `[a, b]` as the limit of
@@ -36,3 +36,5 @@ read off a run by Richardson.
   that a Cauchy sequence with a modulus has a limit.
 
 ## Log
+
+- 2026-12-24: Closed: done. The integral, its laws and both directions of the fundamental theorem are proved; the rate for Lipschitz functions moved to step-families-and-order. lib/std/analysis/calculus/integral.hthr (uniform_integral, HasIntegral::unique, adjacent, mono) and lib/std/analysis/calculus/ftc.hthr (integral_derivative, derivative_integral)

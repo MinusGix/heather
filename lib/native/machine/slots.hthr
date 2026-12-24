@@ -334,6 +334,7 @@ namespace Native {
         match o {
             alu(_, _, _, _) => both_hold(_, _, one, Refl()),
             times(_, _, _) => both_hold(_, _, one, Refl()),
+            scan(_, _, _) => both_hold(_, _, one, Refl()),
             flag(_, _) => both_hold(_, _, both_hold(_, _, two, Refl()), Refl()),
             choose(_, _, _) => both_hold(_, _, both_hold(_, _, three, one), Refl()),
             extend(_, _, _) => both_hold(_, _, reg_in(m, 0, Refl()), Refl()),

@@ -1,7 +1,6 @@
 # Leaving out proofs that are in scope
 
-Status: built 2026-12-23, in `crates/elab-v2-arena/src/scope.rs`. The tactic for signs
-and apartness is not. Issue:
+Status: built 2026-12-23, in `crates/elab-v2-arena/src/scope.rs`. Issue:
 [proofs-from-the-context](../../issues/proofs-from-the-context.md).
 
 Most hypotheses that a proof passes along could be found by looking. This says when
@@ -71,13 +70,24 @@ which one is meant, and it checks. Taking the nearest would mean that a new hypo
 changes what the rest of the proof is about.
 
 In a function the proof is part of the value: `K.inv(x, h)` and `K.inv(x, g)` are two
-terms. There the **oldest** facts that are enough are used, so that a hypothesis added later
-changes nothing that was found before (decided 2026-12-23, and still to be built: today two
-proofs of one statement are an error). Two cases stay an error: the hypotheses say
-different things and the choice changes the result, as in `K.small_factor(_, _)`; and the
-statement is an `∃`, since that proof contains an answer and two of them can give different
-values. In a theorem nobody asks which proof it was. A type that holds data, such as
-`Vec(A, n)`, is never searched for.
+terms. There the **oldest** proof of a statement is used, so that a hypothesis added later
+changes nothing that was found before (decided 2026-12-23). `x⁻¹` finds its proof in the
+same way, with a [tactic](division-design.md#which-proof). Two cases are an error, in a
+function as well as in a statement:
+
+```
+fn between<K: OrderedField>(x: K, { y: K }, h: x < y) → K { y - x }
+fn above<K: OrderedField>(x: K, h: ∃ y: K, x < y) → K { … }
+
+between(x, _)    // with h: x < y and g: x < z
+error: both `h` and `g` fit `_`, and they say different things, which changes this value. Write the one that you mean
+
+above(x, _)
+error: `_` needs a proof of `∃ y: K, x < y`, and that contains an answer, so the value depends on which proof it is. Write it
+```
+
+In a proof nobody asks which one it was. A type that holds data, such as `Vec(A, n)`, is
+never searched for.
 
 **5. When it looks.** At the end of the proof, or earlier where a tactic needs the
 finished statement. At that earlier point rule 4 applies to everything that the goal
@@ -100,10 +110,8 @@ file doesn't have to mention `omega`. A default that isn't a tactic, such as
 The tactic is a name alone. `by omega(n)` is refused, since `n` means nothing at the
 call. Defaults of struct fields still run once, at the struct.
 
-This is what `x⁻¹` and `a / b` need, `h: Apart(x) := by apart`. What such a tactic
-knows, for example that a product of positive numbers is positive, is added to the
-tactic, as `register omega name;` does. That is its own design, for
-[the notation](../../issues/k1-math-notation.md).
+`x⁻¹` and `x / y` work like this. The class says `h: x < 0 ∨ 0 < x := by positivity`, and
+[division](division-design.md) says what that tactic knows.
 
 There is no new kind of parameter. `{ h: 0 < x }` would say "never written" where a
 plain `h` can be left out anyway.
@@ -165,7 +173,7 @@ to know what is in the middle. The formatter doesn't decide this.
 2. Tactics as defaults, run at the call. Done.
 3. [derivative.hthr](../../lib/std/analysis/calculus/derivative.hthr) written this way,
    to read. Done. Whether to do the other files is open.
-4. The tactic for signs and apartness, with `x⁻¹` and `/`.
+4. The tactic for signs and apartness, with `x⁻¹` and `/`. [Done](division-design.md).
 
 ## Decided
 
