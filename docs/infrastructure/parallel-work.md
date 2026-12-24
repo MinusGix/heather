@@ -32,7 +32,7 @@ A small change in another area is fine if you say so in the commit. For a large 
   ownership share. Say in the first line of the commit message if you change one, and why.
 - **`docs/native/compiler-design.md`**: change only the section of your part. Longer text goes into a document of its own, with a link.
 - **`work/native-way-down.md`** belongs to machine code. The others keep a note of their own.
-- **The cache key** is computed from the checker's sources (`crates/k1-modules/README.md`). A branch that still changes `KEY` by hand takes `master`'s line when it merges.
+- **The cache key** is computed from the checker's sources (`crates/k1-modules/README.md`), so nobody chooses one. A branch that still changes `KEY` by hand takes `master`'s line when it merges.
 
 ## Order
 

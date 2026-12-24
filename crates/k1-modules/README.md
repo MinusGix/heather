@@ -165,8 +165,14 @@ To see whether a change to the checker changes any result, build both versions w
 `HEATHER_CACHE_KEY=same cargo build ...` and compare their caches, each filled from empty.
 Without it every file differs. Such a build is for comparing only: it reuses
 results of any other build with the same value.
-Nothing deletes the results of older checkers yet
-(`issues/old-results-stay-in-the-module-cache.md`).
+
+Each version of the checker has a folder of its own in the cache, `checker-<hash>`. A check
+deletes those of other versions, except the two used last, for people who go back and forth
+between branches (`src/folder.rs`). A full folder for std, x86 and native has 94 MB. A
+process holds a lock on the folder that it uses, and a folder in use is left alone. Only
+files with names that the cache itself gives are deleted, and links are never followed.
+On systems other than Unix nothing is deleted. `segments` and `receipts` directly in the cache come from
+versions before 2026-12-24. Nothing reads them any more, so delete them by hand.
 
 The rest of a key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. For the names that a module can see, it has one hash

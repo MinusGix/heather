@@ -11,6 +11,8 @@ use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, sync::OnceLock, time::Duration};
 pub mod files;
+mod folder;
+pub use folder::folder;
 mod nominal;
 mod lazy;
 mod symbol;
@@ -70,6 +72,8 @@ pub struct Build {
     pub declared: BTreeMap<String, Declared>,
     /// How long each of `modules` took, whether checked or read from the cache.
     pub times: BTreeMap<String, Duration>,
+    /// Nobody deletes the results while they are in use.
+    _folder: Option<folder::Folder>,
 }
 
 #[derive(Debug)]
@@ -1234,8 +1238,8 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
     }
     let blocked: Vec<_> = pending.iter().filter(|(_, n)| **n > 0).collect();
     if !blocked.is_empty() { return Err(invalid(("import cycle blocks", blocked))) }
-    let dirs = ["segments", "receipts"].map(|dir| cache.join(dir));
-    dirs.iter().try_for_each(fs::create_dir_all)?;
+    let folder = folder::Folder::open(cache)?;
+    let dirs = &folder.dirs;
     // A text with a receipt was parsed before. All others are parsed first,
     // since no module is checked while one doesn't parse.
     let files: Vec<_> = project.0.iter().collect();
@@ -1261,7 +1265,8 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
         let first = result.batches.iter().flatten().find_map(|name| failed.iter().position(|(n, _)| n == name));
         return Err(failed.swap_remove(first.unwrap()).1)
     }
-    schedule::run(&mut result, project, &dirs, receipts)?;
+    schedule::run(&mut result, project, dirs, receipts)?;
+    result._folder = Some(folder);
     Ok(result)
 }
 
