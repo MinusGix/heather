@@ -10,3 +10,6 @@
 # collapse them in diffs; the dumps they come from are compressed.
 vendor/sequent-isa/*.hthr linguist-generated=true
 vendor/sequent-isa/dump/*.xz binary
+
+# Each line is a name of its own. Two branches that both add some need both.
+crates/k1-cli/tests/unfinished/*.txt merge=union
