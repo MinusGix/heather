@@ -76,8 +76,8 @@ head, and `g.loop(s, h)` doesn't see them. `g.component(a)` does. `Graph::nested
 
 - **Dijkstra's algorithm** finds distances and not the paths. It asks for `g.next(a)`, which looks at every node of the graph, where a list of edges for
   each node would be read at once.
-- **Kruskal's algorithm** asks for the labels of both ends of each edge, and a label is found by going through all chosen edges. A union-find answers the same question in a few steps.
-  `way_iff` says that its answers agree with the labels, so it could stand in for them.
+- **Kruskal's algorithm** asks for the labels of both ends of each edge, and a label is found by going through all chosen edges. With a union-find it takes a few steps for each edge, and
+  [std::cost::kruskal](../cost/kruskal.hthr) proves that it finds the same edges, for nodes that are numbers. [Machine code](../../../issues/spanning-forest-as-machine-code.md) is one step more.
 - **`std::order::fixpoint`** does what `solve.hthr` does, for finite types with a listed set of values. `Domain` covers that too.
 
 These algorithms are written to be proved. `reach` looks at every pair of nodes in each step, and `search` keeps what it has seen in a list. A fast one,
