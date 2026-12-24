@@ -236,7 +236,7 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 | **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
 | | **5.** *Done.* `errors.out_of_memory()` writes the line and gives the status 71. `AllOrOutOfMemory(main, ran, why)` is the promise: the program does what `main` says, or it has written a beginning of it, then `out of memory`, the status is 71, and `why` holds, such as that Linux refused. (Without a reason, a program that always gives up would keep the promise too.) | [`ends.hthr`](../../lib/std/memory/examples/primes/ends.hthr) proves it for the primes with a heap that asks Linux. Your last function calls it on the way "ran out" |
 | **this side** | **6.** *Done* for a whole program, for a room: [one theorem](#one-theorem-for-a-whole-program) | |
-| **the memory** | **7.** The vector that the reader reads, as library code: a block, its room and its length, with `new`, `push`, `xs[i]` and `len`. For each there is the theorem that it does what the one on `Vec` does. The sketch [`vec_with_room.hthr`](../../examples/compiler-sketch/vec_with_room.hthr) has nearly all of it (`push_view`, and `grow` as a loop) | 2 needs these theorems, and 1 has something to try. [One thing has to be settled first](#what-a-length-is) |
+| **the memory** | **7.** The vector that the reader reads, as library code: a block, its room and its length, with `new`, `push`, `xs[i]` and `len`. For each there is the theorem that it does what the one on `Vec` does. The sketch [`vec_with_room.hthr`](../../examples/compiler-sketch/vec_with_room.hthr) has nearly all of it (`push_view`, and `grow` as a loop) | 2 needs these theorems, and 1 has something to try. [Its length is a word](#what-a-length-is) |
 | | **8.** The same start as in 6, with the memory that asks Linux in place of a room. `heather build` lends it (`begun`), so a `main` doesn't ask for it, and nobody says how many pages there are. The reason in `AllOrOutOfMemory(main, ran, why)` is then that Linux refused | then nobody writes `memory: &mut Growing` any more. `start_in_memory` is written for a room (`fixed_code`), and `growing_code` has the same four routines. It doesn't wait for the reader: `square_program` is there to try it with |
 | | **9.** A loop over the items on the memory from Linux, as a call through the second entrance (`part_of_block`). For one function it is written by hand (`space_divided`). It has to come out of the step for any | without it such a loop calls a routine for each item. The word in place, `v[i]` as one load, is the [machine code's](compiler-design.md#what-blocks-will-need) |
 
@@ -271,17 +271,11 @@ theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), 
 
 ### What a length is
 
-*To be settled between the reader, ownership and the memory, before 7 goes into the library.* Is `len` a `u64` or a `ℕ`?
+**A `u64`,** since that is what lies in memory, and the functions on a vector take and give words as in all that is compiled. (Settled on 24 December 2026.)
 
-| | `len: u64` | `len: ℕ` |
-| --- | --- | --- |
-| `push` on a vector with 2⁶⁴ − 1 items | the new length is 0, so `push` is wrong there | right |
-| `v.push(x).items() = v.items() ++ [x]` | needs `v.len < 2⁶⁴ − 1`, and so does each program that calls `push` | holds as it stands, and is proved in the sketch |
-| for the reader | a word already | it has to keep this number in a word |
+*What that costs:* on a vector with 2⁶⁴ − 1 items the length after a `push` would be 0. So the theorem about `push` has one condition, that the length has a next word. No program ever comes there: a block gets its size as a word, and whoever asks for more has run out. In a loop over a `u64` the condition follows from the loop.
 
-**I'd take `ℕ`.** No program ever has so many items: a block gets its size as a word, and whoever asks for more has run out. So the condition would be noise in every theorem about a program. And the reader doesn't have to prove anything about the size of `len` either. The value says it itself, by `fits: len <= room`, and `room` is the size of a block that is there.
-
-That is less than [numbers in ℕ kept in words](numbers-in-words.md) in general, which wait until a program asks for them. It is one rule: *a number that is at most the size of a block, with the proof at hand, is a word.* A piece of it is there today: in `for i in len(xs)` the `i` is in ℕ and in a register, since `i < len(xs)`. If the reader finds even that too much for now, `len: u64` works with the condition, and only the theorems change later.
+`room` is a number in ℕ in the type of the places, and it isn't stored: it is the size of the block. So `grow` can ask for twice as many without a condition. If that is more than a word can count, the program has run out there.
 
 ### What isn't in it
 
