@@ -158,15 +158,9 @@ namespace BitVec {
         have bits: (∀ i: ℕ, bit_at(rest, i) = both(bit_at(w, i), leb(j, i))) := bit_at_from(w, j);
         if h: trailing_zeros(rest) < n {
             let y := trailing_zeros(rest);
-            have set: bit_at(rest, y) = true := bit_at_trailing_zeros(n, rest, h);
-            let ⟨there, late⟩ := (both_leb(bit_at(w, y), j, y)).mp(trans(_, _, _, sym(_, _, bits(y)), set));
+            let ⟨there, late⟩ := (both_leb(bit_at(w, y), j, y)).mp(by rw(-bits(y), bit_at_trailing_zeros(n, rest, h)));
             ⟨there, late, λ z le there => trailing_zeros_le_of_bit_true(n, rest, z, by ground(bits(z), le, there))⟩
-        } else {
-            λ z le => {
-                have none: bit_at(rest, z) = false := if inside: z < n { bit_at_under_trailing_zeros(n, rest, z, by omega) } else { bit_at_ge(n, rest, z, by omega) };
-                by ground(bits(z), none, le)
-            }
-        }
+        } else { λ z le => if inside: z < n { by ground(bits(z), bit_at_under_trailing_zeros(n, rest, z, by omega), le) } else { bit_at_ge(n, w, z, by omega) } }
     }
 
     theorem last_to_last({ n: ℕ }, w: BitVec(n), j: ℕ): LastTo(bit_at(w), j, last_to(w, j)) {

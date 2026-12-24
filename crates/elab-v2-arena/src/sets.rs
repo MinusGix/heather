@@ -130,7 +130,12 @@ impl Elab<'_, '_> {
         Ok((x, self.a.zonk(t)?))
     }
 
+    /// The function for this type. What the file itself declares comes first, and
+    /// otherwise there is only one: a second is an error, so that no import
+    /// changes what a sign means.
     fn only_meaning<'t>(&mut self, sign: &str, found: &'t [two_types::Times], t: E) -> Result<&'t two_types::Times> {
+        let mut own = found.iter().filter(|f| self.module.names.own(f.id));
+        if let (Some(f), None) = (own.next(), own.next()) { return Ok(f) }
         match found {
             [f] => Ok(f),
             [] => {

@@ -52,7 +52,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn first as ᵀ<K>(x, y: K) → K { x }",
         ":13: error: `ᵀ` takes one value, and this function takes 2\n"),
     ("fn first as *<K>({ m, n: ℕ }, A, B: Matrix<m, n, K>) → Matrix<m, n, K> { A } fn t(A: Matrix<2, 2, Int>) → Matrix<2, 2, Int> { A * A }",
-        "error: `*` has two meanings here, `Matrix::mul` and `first`\n"),
+        "error: `*` has two meanings here, `Matrix::mul` from this file and `first` from this file, and they aren't equal by computing\n"),
 ];
 
 #[test]

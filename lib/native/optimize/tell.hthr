@@ -101,6 +101,8 @@ namespace Native {
                 load(_) => true,
                 store(_) => true,
                 size(_) => true,
+                prefix(_) => true,
+                suffix(_) => true,
                 known => true,
                 _ => false
             }

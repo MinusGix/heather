@@ -106,6 +106,7 @@ pub(super) struct Index<'a> {
     deps: &'a [Import<'a>],
     slots: &'a [Symbol],
     helpers: Vec<usize>,
+    behind: Arc<HashMap<String, Arc<[String]>>>,
     view: &'a RegistryView,
     // Importers may use different tactics with one name. Keep every candidate
     // so the elaborator can report the ambiguity where the name is used.
@@ -308,7 +309,7 @@ impl<'a> Index<'a> {
             let types = heads.iter().filter(|head| *head != "_").map(|head| catalog.meanings(head)).filter(|slots| !slots.is_empty());
             (std::iter::once(catalog.meanings(class)).chain(types).collect(), *id)
         })).collect();
-        Ok(Self { deps, slots, rows, instances, catalog, helpers, tactics, rules, view })
+        Ok(Self { deps, slots, rows, instances, catalog, helpers, behind: behind(deps), tactics, rules, view })
     }
 
     fn global(&self, owner: &Segment, id: u32) -> k::Result<u32> {
@@ -549,6 +550,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
             first += dep.rows.len() as u32;
         }
         m.expect(name, runs, index.slots.len(), index.catalog.clone());
+        m.rest_on(index.behind.clone());
         let mut registered = index.registered(&start.needs);
         let mut new = self.close(start.wanted.iter().copied())?;
         let mut all = vec![];
@@ -876,6 +878,30 @@ mod tests {
                 let all = before;
                 for q in &questions { let _ = ask(client, q); }
                 assert_eq!(loaded(), all, "a question that was asked before loads nothing");
+                Ok(())
+            }).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two imports have different instances for one type, so using the class is an
+    /// error. A question before may have loaded just one of them, and that decides nothing.
+    #[test]
+    fn what_a_question_loaded_chooses_no_instance() {
+        let dir = std::env::temp_dir().join(format!("k1-question-instances-{}", std::process::id()));
+        let base = "inductive Color { Red, Blue } class Named<A> { name: A → Nat }";
+        let one = "import base; inst fn named_one() → Named<Color> { Named { name: λ _ => 1 } }";
+        let two = "import base; inst fn named_two() → Named<Color> { Named { name: λ _ => 2 } }";
+        let imports = "import base; import one; import two;";
+        let build = open(&dir, &[("base", base), ("one", one), ("two", two), ("client", imports)]).unwrap();
+        let ask = |client: &Client<'_>, q: &str| client.compile(&format!("{imports} {q}")).map(|(found, _)| found.output).map_err(|e| e.to_string());
+        let used = "fn a → Nat { Red.name() }";
+        let alone = build.with_client("client", |client| Ok(ask(client, used))).unwrap().unwrap_err();
+        assert!(alone.contains("named_one") && alone.contains("named_two"), "{alone}");
+        for first in ["named_one", "named_two"] {
+            build.with_client("client", |client| {
+                ask(client, &format!("fn a → Named<Color> {{ {first}() }}")).unwrap();
+                assert_eq!(ask(client, used), Err(alone.clone()), "after {first}");
                 Ok(())
             }).unwrap();
         }

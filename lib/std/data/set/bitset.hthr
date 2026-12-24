@@ -242,24 +242,14 @@ theorem word_at_or_at_same_bit(ws: List<BitWord(64)>, i: Nat, mask: BitWord(64),
 }
 
 theorem word_at_or_at_other(ws: List<BitWord(64)>, i, k: Nat, mask: BitWord(64)): ((k == i) → Empty) → word_at(words_or_at(ws, i, mask), k) == word_at(ws, k) {
-    match i generalizing (ws, k) {
-        Zero => match k {
-            Zero => |ne: (0 == 0) → Empty| false_elim(ne(Refl())),
-            Succ(j) => |ne: (Succ(j) == 0) → Empty| match ws {
-                Nil => Refl(),
-                Cons(w, t) => Refl()
-            },
-        },
-        Succ(a) with (ih) => match k {
-            Zero => |ne: (0 == Succ(a)) → Empty| match ws {
-                Nil => Refl(),
-                Cons(w, t) => Refl()
-            },
-            Succ(j) => |ne: (Succ(j) == Succ(a)) → Empty| match ws {
-                Nil => ih(Nil, j, |p: j == a| ne(next_eq(p))),
-                Cons(w, t) => ih(t, j, |p: j == a| ne(next_eq(p))),
-            },
-        },
+    match (i, ws, k) {
+        (0, _, 0) => λ ne => false_elim(ne(Refl())),
+        (a + 1, Nil, j + 1) => λ ne => word_at_or_at_other(Nil, a, j, mask, λ p => ne(next_eq(p))),
+        (a + 1, Cons(_, t), j + 1) => λ ne => word_at_or_at_other(t, a, j, mask, λ p => ne(next_eq(p))),
+        (0, Nil, _) => λ _ => Refl(),
+        (0, Cons(_, _), _) => λ _ => Refl(),
+        (_ + 1, Nil, 0) => λ _ => Refl(),
+        (_ + 1, Cons(_, _), 0) => λ _ => Refl(),
     }
 }
 

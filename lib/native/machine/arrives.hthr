@@ -41,21 +41,46 @@ namespace Native {
 
     fn Memory::write({ w: Nat }, m: Memory, n: Nat, la: Linear, x: Bits(w)) → Memory { Memory::mk(Bytewise::write(m.bytes, n, la, x), m.world) }
 
+    // The name of a thing in the theorems about Linux.
+    fn Lent::about(k: Lent) → About {
+        match k {
+            output => About::output,
+            input => About::input,
+            errors => About::errors,
+            disk => About::disk,
+            clock => About::clock
+        }
+    }
+
+    // Nobody can lend it, such as a file that the program opened itself, or its end.
+    fn Unlent(i: About) → Sort { (k: Lent) → i = Lent::about(k) → Empty }
+
+    // The three files that are open from the start still have their numbers. A program that the
+    // compiler makes never closes them, and Linux gives their numbers to no other file.
+    struct Standing(o: World) {
+        input: o.numbers.file(BitVec::ofNat(0)) = Some(0),
+        output: o.numbers.file(BitVec::ofNat(1)) = Some(1),
+        errors: o.numbers.file(BitVec::ofNat(2)) = Some(2)
+    }
+
     // With `asks = false` the program has no code that asks the outside.
     inductive Walk(own: Rights, asks: Bool, Q: World → Views): World → View → Sort(1) {
         there(o: World, v: View, holds: Q(o)(v)): Walk(own, asks, Q, o, v),
-        on_its_own(o: World, v: View, K: Views, gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v),
-        // It is at a SYSCALL that comes back, and asks something of the thing that this request
-        // is about.
-        calls(o: World, v: View, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns = true, next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, whose(Linux::request(v)), Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o(whose(Linux::request(v))), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
+        // `K` isn't empty. `gets` alone would also hold if the processor started the same
+        // instruction again for ever.
+        on_its_own(o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v),
+        // It is at a SYSCALL that comes back, and asks something of the thing `i`. That the
+        // request is about this one may need that the files have their numbers, and then they
+        // have them afterwards too.
+        calls(o: World, v: View, i: About, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns = true, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(World::ask(o, i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
     }
 
     namespace Walk {
         theorem then({ own: Rights }, { asks: Bool }, { K, Q: World → Views }, { o: World }, { v: View }, first: Walk(own, asks, K, o, v), next: (o: World) → (w: View) → K(o)(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v) {
             match first {
                 there(o, v, h) => next(o, v, h),
-                on_its_own(o, v, K', gets, _) with (later) => Walk::on_its_own(o, v, K', gets, later),
-                calls(o, v, may, call, back, _) with (later) => Walk::calls(o, v, may, call, back, later)
+                on_its_own(o, v, K', some, gets, _) with (later) => Walk::on_its_own(o, v, K', some, gets, later),
+                calls(o, v, i, may, call, back, about, stays, _) with (later) => Walk::calls(o, v, i, may, call, back, about, stays, later)
             }
         }
 
@@ -65,8 +90,8 @@ namespace Native {
         theorem silent({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, never: asks = false, h: Walk(own, asks, Q, o, v)): Eventually(own, Q(o), v) {
             match h {
                 there(o, v, h) => Eventually::now(v, h),
-                on_its_own(o, v, K, gets, _) with (later) => Eventually::then(gets, later),
-                calls(_, _, may, _, _, _) => false_elim(impossible_ft(chain(flip(never), may)))
+                on_its_own(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
+                calls(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(chain(flip(never), may)))
             }
         }
     }
@@ -79,7 +104,7 @@ namespace Native {
         theorem now<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { R: S → Views }, s: S, v: View, h: R(s)(v)): Arrives(own, asks, world, R, s, v) { Walk::there(world(s), v, ⟨s, (Refl(), h)⟩) }
 
         // What it does by itself leaves the world as it is.
-        theorem runs<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K: Views }, { R: S → Views }, s: S, v: View, h: Eventually(own, K, v), next: (w: View) → K(w) → Arrives(own, asks, world, R, s, w)): Arrives(own, asks, world, R, s, v) { Walk::on_its_own(world(s), v, K, h, next) }
+        theorem runs<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K: Views }, { R: S → Views }, s: S, v: View, some: Exists<View>(K), h: Eventually(own, K, v), next: (w: View) → K(w) → Arrives(own, asks, world, R, s, w)): Arrives(own, asks, world, R, s, v) { Walk::on_its_own(world(s), v, K, some, h, next) }
 
         theorem then<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K, R: S → Views }, s: S, v: View, h: Arrives(own, asks, world, K, s, v), next: (t: S) → (w: View) → K(t)(w) → Arrives(own, asks, world, R, t, w)): Arrives(own, asks, world, R, s, v) {
             Walk::then(h, λ o w g => match g {
