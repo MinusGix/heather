@@ -38,6 +38,15 @@ namespace Native {
         }
     }
 
+    // Nothing is claimed if no precondition is tested.
+    theorem fails_never.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (K: Vals(ps) → Sort(u)) → Fails(how)(Nil, K) {
+        match how {
+            takes(T, us, put, B, ps, ways, _) with (rest) => |K, x, _| rest(x)(|v| K(joined(us, ps)(put(x), v))),
+            knows(T, B, ps, ways, _) with (rest) => |K, x| rest(x)(K),
+            gives(R, ways, out) => |_| ()
+        }
+    }
+
     theorem fails_each.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (tested: List<Bool>) → (K: Vals(ps) → Sort(u)) → (L: Vals(ps) → Sort(w)) → ((v: Vals(ps)) → small_all(ps)(v) → K(v) → L(v)) → Fails(how)(tested, K) → Fails(how)(tested, L) {
         match how {
             takes(T, us, put, B, ps, ways, _) with (rest) => |tested, K, L, each, h, x, small| rest(x)(tested, |v| K(joined(us, ps)(put(x), v)), |v| L(joined(us, ps)(put(x), v)), |v, more| each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small)),

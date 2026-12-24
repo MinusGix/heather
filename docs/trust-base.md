@@ -235,7 +235,7 @@ meanings with [Rattle's model of the processor](native/rattle-x86-port.md).
 `heather build` runs a compiler that is written and proved in Heather, and the kernel checks each file that it
 writes. The theorem (`Elf::Exported` in [`lib/native/object`](../lib/native/object/exported.hthr)) says: whoever
 links and loads this file, and calls the address of the name with the arguments in place, gets what the Heather
-function returns. It uses no axioms. It rests on what the [next section](#proofs-about-machine-code-in-libx86thread) says about the
+function returns, or the program stops because something that is tested at the entry doesn't hold. It uses no axioms. It rests on what the [next section](#proofs-about-machine-code-in-libx86thread) says about the
 processor and the system, and on these:
 
 - **The linker and the loader follow the format** (`Elf::Linked`). Our description of it is
@@ -243,8 +243,10 @@ processor and the system, and on these:
   addresses, where the program may run it, and a symbol's address is where its section starts plus the symbol's value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
-- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and meets the function's preconditions, which C can't check:
-  buffers that are as long as it says, a buffer that is changed and overlaps no other, and what the header lists.
+- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and passes
+  buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
+- **What the header lists as assumed holds.** Preconditions that code can decide are tested at each call, and so is that a buffer that changes has
+  no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
 - **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs.
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With
   `--proof` you can read the theorem, check it again, and compare its bytes with the file.

@@ -117,7 +117,8 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
   uses, unless it calls itself, since then that depends on the arguments.
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
 - A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
-- C can't pass proofs, so the caller has to meet the preconditions that the header lists. The proof says nothing about other calls.
+- C can't pass proofs. So the code tests the preconditions that it can before anything else, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
+  What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both.
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with

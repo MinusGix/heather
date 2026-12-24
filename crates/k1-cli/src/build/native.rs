@@ -453,10 +453,10 @@ fn proof(head: &str, functions: &[Compiled<'_>], object: &[u8]) -> String {
     for f in functions {
         let name = f.name;
         out += &format!("    // `{}` in the compiler's language, and its machine code.\n    fn {name}_native → Native({0}) {{ by read }}\n\n", f.path);
-        let mut made = format!("Native::code_for({name}_parts, {name}_native.routine)");
+        let mut made = format!("Native::plain_code({name}_parts, {name}_native.routine)");
         if let Some((_, calls)) = &f.answer.guard {
             out += &format!("    // The tests of its preconditions.\n    fn {name}_guard → Guard({name}_native) {{ by read }}\n\n    fn {name}_asking → List<Native::Part> {{ {} }}\n\n", parts(&format!("Native::guard_part({name}_guard)"), calls));
-            made = format!("Native::guarded_code_for({name}_parts, {name}_native.routine, {name}_asking, Native::guard_of({name}_guard.name, {name}_native.routine))");
+            made = format!("Native::tested_code({name}_parts, {name}_native.routine, {name}_asking, Native::guard_of({name}_guard.name, {name}_native.routine))");
         }
         out += &format!("    // It, and the functions that it calls.\n    fn {name}_parts → List<Native::Part> {{ {} }}\n\n    // The words of stack that those need, and the bytes.\n    theorem {name}_code: {made} = Some(Native::CodeFor::mk({}, {})) {{ chain(Refl(), Refl()) }}\n\n", parts(&format!("Native::part({name}_native)"), &f.answer.calls), stack(f), literal(&f.answer.code));
     }
@@ -474,8 +474,8 @@ fn proof(head: &str, functions: &[Compiled<'_>], object: &[u8]) -> String {
         });
         out += &format!("    // Whoever links and loads the file and calls `{name}` gets what `{}` returns.\n", f.path);
         out += &match guard {
-            None => format!("    theorem {name}_exported: Elf::Exported(file, b\"{name}\", {name}_parts, {name}_native, {}) {{ Elf::exported(written, {place}, {name}_parts, {name}_native, {name}_code, {link}) }}\n", stack(f)),
-            Some((tested, has)) => format!("    // If a precondition that is tested doesn't hold, the call stops the program. The list says which are.\n    theorem {name}_exported: Elf::Guarded(file, b\"{name}\", {name}_parts, _, _, {name}_native, [{tested}], {}) {{ Elf::guarded(written, {place}, {name}_parts, {name}_native, {name}_asking, {name}_guard, {name}_code, {link}, Refl(), {has}) }}\n", stack(f)),
+            None => format!("    theorem {name}_exported: Elf::Exported(file, b\"{name}\", {name}_parts, {name}_native, Nil, {}) {{ Elf::exported(written, {place}, {name}_parts, {name}_native, {name}_code, {link}) }}\n", stack(f)),
+            Some((tested, has)) => format!("    // If a precondition that is tested doesn't hold, the call stops the program. The list says which are.\n    theorem {name}_exported: Elf::Exported(file, b\"{name}\", {name}_parts, {name}_native, [{tested}], {}) {{ Elf::exported_tested(written, {place}, {name}_parts, {name}_native, {name}_asking, {name}_guard, {name}_code, {link}, Refl(), {has}) }}\n", stack(f)),
         };
     }
     out + "}\n"
@@ -592,13 +592,16 @@ impl Compiled<'_> {
             }
         }
         // Only a precondition can be a parameter that isn't passed.
-        let tested: Vec<_> = self.params.iter().filter(|p| p.passed.is_empty() && p.sure).map(|p| p.text.clone()).collect();
+        let mut tested: Vec<_> = self.params.iter().filter(|p| p.passed.is_empty() && p.sure).map(|p| p.text.clone()).collect();
         for p in self.params.iter().filter(|p| !p.sure) {
             assumed.push(if p.passed.is_empty() { p.text.clone() } else { format!("{}, with a proof in it that isn't passed", p.text) })
         }
         if !changed.is_empty() {
             notes.push(format!("Changes {}.", changed.join(" and ")));
-            if buffers.len() > 1 { assumed.push(format!("{} and the other buffers don't overlap", changed.join(", "))) }
+            for (i, name) in changed.iter().enumerate() {
+                let others: Vec<_> = buffers.iter().filter(|b| !changed[..=i].contains(b)).cloned().collect();
+                if !others.is_empty() { tested.push(format!("{name} has no byte in common with {}", others.join(" or "))) }
+            }
         }
         // Lending gives the new value back as a part of the result.
         for p in self.params.iter().filter(|p| p.text.contains(": &mut ")) {

@@ -206,7 +206,7 @@ fn the_header_fits_the_code() {
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
     for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
-        "  - to and the other buffers don't overlap\n", "  - to points to to_length items that can be read and written, or to_length is 0\n", "const uint16_t *from", "x is passed by value"] {
+        " *   - to has no byte in common with from\n * Assumed", "  - to points to to_length items that can be read and written, or to_length is 0\n", "const uint16_t *from", "x is passed by value"] {
         assert!(header.contains(part), "{part}\n{header}");
     }
     at.write("caller.c", SHAPES_CALLER);
@@ -221,8 +221,8 @@ fn the_header_fits_the_code() {
 }
 
 /// Preconditions that are tested: with all six registers in use, in a function that calls
-/// itself, with a call of another function, and one after another. The last two functions have
-/// something that isn't tested.
+/// itself, with a call of another function, and one after another. Buffers that change are
+/// tested, too. The last two functions have something that isn't tested.
 const TESTED: &str = "import std::data::list::buffer;
 fn even(n: u64) → Bool { n % 2 == 0 }
 fn even_native → Native(even) { by read }
@@ -233,6 +233,17 @@ fn fibonacci(n, one: u64, h: one == 1) → u64 decreases n.toNat() { if n < 2 { 
 fn filled(xs: List<u8>, n: u64, c: u8, room: n.toNat() <= len(xs)) → List<u8> {
     let mut out = Buffer::mk(xs, room);
     for i in n { out[i] := c; }
+    out.items
+}
+fn widened(to: List<u32>, xs: List<u8>, ys: List<u16>, a: 3 <= len(to), b: 3 <= len(xs), c: 3 <= len(ys)) → List<u32> {
+    let mut out = Buffer::mk(to, a);
+    out[0] := xs[0].resize(32) + ys[0].resize(32);
+    out[2] := xs[2].resize(32) + ys[2].resize(32);
+    out.items
+}
+fn copied(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u32> {
+    let mut out = Buffer::mk(to, room);
+    for i in n { out[i] := from[i]; }
     out.items
 }
 struct Digit { value: u64, small: value < 10 }
@@ -270,6 +281,31 @@ int main(void) {
     CHECK(shared[0] == 0 && shared[4] == 0);
     filled(shared, 4, 4, 9);
     CHECK(shared[0] == 9 && shared[3] == 9 && shared[4] == 0);
+
+    /* A buffer that changes may touch another one, and have no byte in common with it. */
+    uint32_t *a = (uint32_t *)(void *)shared + 16;
+    for (uint32_t i = 0; i < 16; i++) a[i] = i;
+    copied(a, 8, a + 8, 8, 8);
+    CHECK(a[0] == 8 && a[7] == 15 && a[8] == 8);
+    copied(a + 8, 8, a, 8, 7);
+    STOPS(copied(a, 8, a, 8, 8));
+    STOPS(copied(a, 8, a + 7, 8, 8));
+    STOPS(copied(a + 7, 8, a, 8, 8));
+    STOPS(copied(a, 8, (const uint32_t *)(const void *)((const char *)(a + 8) - 1), 7, 7));
+    STOPS(copied(a, 16, a + 4, 1, 0));
+    CHECK(a[0] == 8 && a[7] == 15 && a[8] == 8 && a[15] == 15);
+    /* No bytes, so none in common, wherever the pointer goes. */
+    copied(a, 16, a + 4, 0, 0);
+    copied(a, 16, NULL, 0, 0);
+    copied(NULL, 0, NULL, 0, 0);
+    /* The two that are only read may be the same. */
+    const uint8_t *bytes = (const uint8_t *)(a + 3);
+    a[3] = 0x04030201;
+    a[4] = 0x08070605;
+    widened(a, 3, bytes, 3, (const uint16_t *)(const void *)bytes, 3);
+    CHECK(a[0] == 0x202 && a[1] == 9 && a[2] == 0x608);
+    STOPS(widened(a, 4, bytes, 3, (const uint16_t *)ys, 3));
+    STOPS(widened(a, 3, xs, 3, (const uint16_t *)(const void *)(a + 2), 3));
     return 0;
 }
 "#;
@@ -278,9 +314,10 @@ int main(void) {
 fn preconditions_are_tested_before_anything_else() {
     let at = Place::new("tested");
     at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
-    let exports = ["joined", "halved", "fibonacci", "filled", "digit", "listed"].map(|name| ["--export", name]).concat();
+    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "digit", "listed"].map(|name| ["--export", name]).concat();
     let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
-    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2]\n"] {
+    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2]\n",
+        "c: 3 <= len(ys); to has no byte in common with xs or ys\n"] {
         assert!(said.contains(part), "{part}\n{said}");
     }
     at.write("caller.c", TESTED_CALLER);

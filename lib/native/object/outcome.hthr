@@ -99,8 +99,8 @@ namespace Native {
     // Code for a function, with a guard if there are parts for one.
     fn whole_code(parts: List<Part>, f: Routine, asking: List<Part>) → Option<CodeFor> {
         match asking {
-            Nil => code_for(parts, f),
-            Cons(g, _) => guarded_code_for(parts, f, asking, g.f)
+            Nil => plain_code(parts, f),
+            Cons(g, _) => tested_code(parts, f, asking, g.f)
         }
     }
 
