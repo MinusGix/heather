@@ -18,6 +18,7 @@ import self::call_turns_right;
 import self::check;
 import self::named_right;
 import self::flow_right;
+import self::check_right;
 
 namespace Places {
     namespace Short {
@@ -289,6 +290,94 @@ namespace Places {
                     let ⟨j, is_, open_⟩ = p;
                     (lent_keep(f, T, q, c2.lent, open, regs_.before)).snd(j, n(x), arg_there_(n, c.lent, j, x, is_), open_)
                 }
+            })
+        }
+
+        // ## The start and the end of a routine
+        // A routine counts on a turn at its start only if the caller has it to give: what is passed may
+        // be used, and so may all that is stored where a lent place may lie.
+        theorem mine_reg(k: Nat, t: Known, r: Nat, h: is_ended(k, t, r) == None): may(what(k, t), turn_now(k, t), Name::reg(r)) == true { and_true(_, _, (not_ended(k, t, r, h)).snd, Refl()) }
+
+        theorem lent_turn({ k: Nat }, { t: Known }, F: Fine(k, t), a: Nat, h: usable(reg_row(k, t, a)) == true, ok: may_around(k, t, a) == true): every(k, |i| Bool::or(not_in(what(k, t), a, i), may(what(k, t), turn_now(k, t), Name::root(i)))) == true {
+            let q = up(k, now(t)(a));
+            all_every(k, _)(|i, low| match told_bool(not_in(what(k, t), a, i)) {
+                Inl(out) => or_left_(_, _, out),
+                Inr(no) => {
+                    let num: number(k, Name::root(i)) == Some(i) = side_true(_, _, _, leb_true(_, _, low));
+                    let l = F.good.owners(i, low);
+                    let to_: (what(k, t)).know(Name::reg(a), Name::root(i)) == (pair_of(t.rows, q, i)).to = read_pair(k, t.rows, Name::reg(now(t)(a)), Name::root(i), q, i, Refl(), num, used_here(_)(h), l);
+                    let two = and_parts_(_, _, all_listed(|j| Bool::and(is_mine(row_at(t.rows, j)), not_twice(row_at(t.rows, j), j)), _, i)(ok, homes_all(k, i, low, near_of(row_at(t.rows, q)), chain(mapped(is_apart, flip(to_)), no))));
+                    let low_ = leb_true(_, _, low);
+                    let there_ = here_there(_, l);
+                    or_right_(_, _, and_true(_, _, chain(from_some(number(k, Name::root(i)), false, |i| is_mine(row_at(t.rows, i)), i, num), two.fst), and_true(_, _, and_true(_, _, low_, low_), and_true(_, _, and_true(_, _, there_, there_), mapped(Bool::not, none_both(i, near_of(row_at(t.rows, i)))(two.snd))))))
+                }
+            })
+        }
+
+        theorem start_turn({ k: Nat }, { t: Known }, F: Fine(k, t), firm: Nat → Bool, g: Signature, c: Call, ok: no_call(k, firm, t, g, c) == None, x: Name): (turn_now(g.count, g.start)).mine(x) == true → (lifted_turn(k, what(k, t), turn_now(k, t), c)).mine(x) == true {
+            let T = call_tests(k, firm, t, g, c, ok);
+            match x {
+                reg(r) => |_| by_arg(arg(c.passed, r), |b: Bool| b == true, true, |a| may(what(k, t), turn_now(k, t), Name::reg(a)), |_| Refl(), |a, is_| mine_reg(k, t, a, none_at(_, _, (none_append(_, c.passed, _, T.turn)).fst, r, a, is_))),
+                root(j) => |h| {
+                    let start_ = |i: Nat| is_mine(row_at(g.start.rows, i));
+                    match below_or_ge(j, g.count) {
+                        Inr(over) => impossible_ft(chain(flip(from_none(number(g.count, Name::root(j)), false, start_, side_false(_, _, _, not_true(_, |yes| not_over(_, _, less_now(_, _, yes), over))))), h)),
+                        Inl(low) => {
+                            let mine_ = chain(flip(from_some(number(g.count, Name::root(j)), false, start_, j, side_true(_, _, _, leb_true(_, _, low)))), h);
+                            let one = or_right(_, _, mapped(Bool::not, mine_), every_one(count(c), _, T.mine_, j, along(|n: Nat| j < n, flip(T.many), low)));
+                            by_arg(arg(c.lent, j), |b: Bool| b == true, true, |a| every(k, |i| Bool::or(not_in(what(k, t), a, i), may(what(k, t), turn_now(k, t), Name::root(i)))), |_| Refl(), |a, is_| lent_turn(F, a, T.lent(j, a, is_), chain(flip(from_some(arg(c.lent, j), true, may_around(k, t), a, is_)), one)))
+                        }
+                    }
+                }
+            }
+        }
+
+        // At its end the routine promises a turn only if it still has it, and says of everything that
+        // was taken from something else that it was.
+        struct Turn_kept(k: Nat, p, t: Known) {
+            mine: (x: Name) → is_mine(row_named(k, p, x)) == true → is_mine(row_named(k, t, x)) == true,
+            from_: (x, y: Name) → (x == y → Empty) → is_mine(row_named(k, p, x)) == true → is_mine(row_named(k, p, y)) == true → is_from(k, t, x, y) == true → is_from(k, p, x, y) == true
+        }
+
+        struct Numbered(k: Nat, p: Known, x: Name) {
+            i: Nat,
+            low: i < names_in(k, p),
+            that: name(k, i) == x
+        }
+
+        theorem gone_there(k: Nat, p: Known, x: Name, none: number(k, x) == None): row_named(k, p, x) == Row::gone(0) {
+            match x generalizing (none) {
+                reg(r) => Option::none_ne_some(up(k, r), flip(none), _),
+                root(_) => from_none(_, Row::gone(0), row_at(p.rows), none)
+            }
+        }
+
+        theorem numbered_mine(k: Nat, p: Known, no: Nameless(k, p.rows), x: Name, m: is_mine(row_named(k, p, x)) == true): Numbered(k, p, x) {
+            let some: Named(now(p), x) = match x generalizing (m) {
+                reg(r) => |z| nameless_row(k, p.rows, no)(along(|n: Nat| Here(row_at(p.rows, up(k, n))), z, mine_here(_)(m))),
+                root(_) => ()
+            };
+            match counted(k, p, x, some) {
+                numbered(i, low, that) => Numbered::mk(i, low, that),
+                unnumbered(none) => impossible_ft(chain(flip(mapped(is_mine, gone_there(k, p, x, none))), m))
+            }
+        }
+
+        theorem finish_turn(g: Signature, E: Fine(g.count, g.finish), t: Known, h: keeps_word(g, t) == true): Turn_kept(g.count, g.finish, t) {
+            let k = g.count;
+            let p = g.finish;
+            let n = names_in(k, p);
+            let row = |i: Nat, low: i < n| and_parts_(_, _, every_one(n, |i| Bool::and(le_bit(is_mine(row_named(k, p, name(k, i))), is_mine(row_named(k, t, name(k, i)))), every(n, |j| Bool::or(same(i, j), le_bit(is_from(k, t, name(k, i), name(k, j)), is_from(k, p, name(k, i), name(k, j)))))), (and_parts_(_, _, h)).snd, i, low));
+            // A name whose row says `mine` is one of those that were asked about.
+            let number_: (x: Name) → is_mine(row_named(k, p, x)) == true → Numbered(k, p, x) = |x, m| numbered_mine(k, p, E.nameless, x, m);
+            Turn_kept::mk(|x, m| {
+                let N = number_(x, m);
+                bit_over(_, _, along(|x: Name| le_bit(is_mine(row_named(k, p, x)), is_mine(row_named(k, t, x))) == true, N.that, (row(N.i, N.low)).fst), m)
+            }, |x, y, differ, m, l, yes| {
+                let N = number_(x, m);
+                let O = number_(y, l);
+                let one = or_right(_, _, not_true(_, |e| false_elim(differ(chain(flip(N.that), chain(mapped(name(k), same_eq(_, _, e)), O.that))))), every_one(n, |j| Bool::or(same(N.i, j), le_bit(is_from(k, t, name(k, N.i), name(k, j)), is_from(k, p, name(k, N.i), name(k, j)))), (row(N.i, N.low)).snd, O.i, O.low));
+                bit_over(_, _, along(|x: Name| le_bit(is_from(k, t, x, y), is_from(k, p, x, y)) == true, N.that, along(|y: Name| le_bit(is_from(k, t, name(k, N.i), y), is_from(k, p, name(k, N.i), y)) == true, O.that, one)), yes)
             })
         }
 

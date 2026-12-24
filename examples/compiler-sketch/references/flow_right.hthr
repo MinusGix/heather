@@ -268,7 +268,7 @@ namespace Places {
             }
         }
 
-        theorem none_both(why: Nat → Option<Why>, xs, ys: List<Nat>): first_why(why, append(xs, ys)) == None → Pair<first_why(why, xs) == None, first_why(why, ys) == None> {
+        theorem none_append(why: Nat → Option<Why>, xs, ys: List<Nat>): first_why(why, append(xs, ys)) == None → Pair<first_why(why, xs) == None, first_why(why, ys) == None> {
             match xs {
                 Nil => |h| (Refl(), h),
                 Cons(x, xs) with (ih) => |h| {
@@ -389,8 +389,10 @@ namespace Places {
             lent: (j, a: Nat) → arg(c.lent, j) == Some(a) → usable(reg_row(k, p, a)) == true,
             passed: (r, a: Nat) → arg(c.passed, r) == Some(a) → usable(reg_row(k, p, a)) == true,
             apart_: first_overlap(what(k, p), c.lent) == None,
+            turn: first_why(is_ended(k, p), sent_regs(c, open_in(g))) == None,
             ends: sent_ends(k, p, open_in(g), c) == None,
             many: count(c) == g.count,
+            mine_: lent_mine(k, p, g, c) == true,
             tells_: tells(g.count, names_in(g.count, g.start), what(g.count, g.start), lifted(k, what(k, p), c), from_itself(g.count, g.start)) == true,
             firm_: keeps_firm(k, what(k, p), c, firm_of(g), firm) == true,
             along_: Bool::or(g.empty, goes_along(k, what(k, p), c)) == true,
@@ -405,9 +407,9 @@ namespace Places {
             let five = none_first(_, _, four.snd);
             let six = none_first(_, _, five.snd);
             let seven = none_first(_, _, six.snd);
-            let good = none_both(_, c.lent, c.passed, one.fst);
+            let good = none_append(_, c.lent, c.passed, one.fst);
             let gets_ = and_parts_(_, _, none_or(_, _, five.fst));
-            Call_tests::mk(|j, a, e| not_stale(k, p, a, none_at(_, _, good.fst, j, a, e)), |r, a, e| not_stale(k, p, a, none_at(_, _, good.snd, r, a, e)), two.fst, four.fst, same_eq(_, _, gets_.fst), (and_parts_(_, _, gets_.snd)).snd, none_or(_, _, six.fst), none_or(_, _, seven.fst), seven.snd)
+            Call_tests::mk(|j, a, e| not_stale(k, p, a, none_at(_, _, good.fst, j, a, e)), |r, a, e| not_stale(k, p, a, none_at(_, _, good.snd, r, a, e)), two.fst, three.fst, four.fst, same_eq(_, _, gets_.fst), (and_parts_(_, _, gets_.snd)).fst, (and_parts_(_, _, gets_.snd)).snd, none_or(_, _, six.fst), none_or(_, _, seven.fst), seven.snd)
         }
 
         // ## The rows of what comes back

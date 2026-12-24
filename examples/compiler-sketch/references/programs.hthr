@@ -296,6 +296,14 @@ namespace Places {
 
         theorem stale_in_iter(): passes(3, next_after_swap()) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(2, 2), (3, 4)]))) { Refl() }
 
+        // let mut it = xs.iter_mut(); xs[0] = 5; it.next();
+        // What `it` holds has ended, although the place itself is as good as before.
+        theorem used_under_iter(): passes(2, [lend(0, 0), lend(1, 1), store_ref(0, 1), let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4), along_(1, 1), next_call(2, 3)]) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(2, 2), (3, 4)]))) { Refl() }
+
+        // fn poke(it: &mut Iter, xs: &mut List) { xs[0] = 5; }
+        // It would have to say that `it` can't be used behind it, and it promises the opposite.
+        theorem keeps_quiet(): answer(check_code(sigs(table_of(library())), Signature::mk(2, Nil, Nil, iter_starts(), iter_starts(), false), one_after([let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4)]))) == Answer::no(Why::promise) { Refl() }
+
         // let x = &mut a[0]; loop { *x = 5; swap(a, b); }
         // It is right the first time round, and wrong the second.
         theorem stale_next_time(): passes(2, [let_(7, 0), lend(1, 0), lend(2, 1), step(3, 1, 7), loop_(one_after([store(3, 7), swap_(1, 2)]))]) == Answer::no(Why::stale(3)) { Refl() }
