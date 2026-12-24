@@ -81,8 +81,8 @@ fn or_default<A: Default>(o: Option<A>) → A {
     Option::unwrap_or(o, A.default)
 }
 
-fn below_default<A: Cmp + Default>(x: A) → Sort {
-    A.le(x, A.default)
+fn below_default<A: Order + Default>(x: A) → Sort {
+    x <= A.default
 }
 ```
 
@@ -117,6 +117,10 @@ for `Bool`. Give a class its operators where it is declared:
 ```heather
 class Field<K> { zero as 0: K, add as +: K → K → K, same as ≈: K → K → Sort }
 ```
+
+Then write `x + y` and `0`, not `K.add(x, y)` and `K.zero`. A test looks for such calls in the library, the examples and
+the documents that one reads first, and shows each line with the sign. `K.add` stays the way to pass the
+operation itself, as in `cong_args(K.add, p, q)`, and `K.zero` is for a place where nothing else says that it is a `K`.
 
 A function that has a symbol in mathematics says so itself, `fn pow as ^<K: Semiring>(x: K, n: Nat) → K`,
 and is then written with it: `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`, not `x + x`,

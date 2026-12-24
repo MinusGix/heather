@@ -36,7 +36,7 @@ the user still lists the unknowns by hand, a refusal says only `false`, and read
 
 | | Problem | Example | Why it is here |
 | --- | --- | --- | --- |
-| **A** | decide a kind of problem | `a · (1 · b) = b · a` in every commutative monoid | the simplest honest tactic |
+| **A** | decide a kind of problem | `a * (1 * b) = b * a` in every commutative monoid | the simplest honest tactic |
 | **B** | a search that may fail, or leaves goals | from `p ∧ q` prove `q ∧ s`. `s` is left | failure, and more than one goal |
 | **C** | a generator | the cases of `Color { red, green, blue }` differ, and equality can be tested | the input is a type |
 | D | `omega` | `a < b → 2 * a + 1 < 2 * b` | finding is hard, and checking is easy |
@@ -51,7 +51,7 @@ A, B and C are written out in each design of §4. D to G are in §5.
 *Checked:* [`monoid.hthr`](../../examples/tactics-sketch/monoid.hthr).
 
 ```heather
-theorem moved<M: CommMonoid>(a, b: M): M.mul(a, M.mul(M.one, b)) = M.mul(b, a) { monoid([a, b], Refl()) }
+theorem moved<M: CommMonoid>(a, b: M): a * (1 * b) = b * a { monoid([a, b], Refl()) }
 ```
 
 **The language of the problem.** Products as data, and what they mean:
@@ -60,7 +60,7 @@ theorem moved<M: CommMonoid>(a, b: M): M.mul(a, M.mul(M.one, b)) = M.mul(b, a) {
 inductive Word { unit, letter(i: Nat), times(a, b: Word) }
 
 fn value<M: CommMonoid>(env: Nat → M, w: Word) → M {
-    match w { unit => M.one, letter(i) => env(i), times(a, b) => M.mul(value(env, a), value(env, b)) }
+    match w { unit => 1, letter(i) => env(i), times(a, b) => value(env, a) * value(env, b) }
 }
 ```
 
@@ -101,16 +101,16 @@ Now the use, one step at a time:
 ```heather
 class Reads<M: CommMonoid>(xs: List<M>, x: M) { word: Word, means: value(letters(xs), word) = x }
 
-inst fn reads_mul<…>(…, inst a: Reads<M>(xs, x), inst b: Reads<M>(xs, y)) → Reads<M>(xs, M.mul(x, y)) {
+inst fn reads_mul<…>(…, inst a: Reads<M>(xs, x), inst b: Reads<M>(xs, y)) → Reads<M>(xs, x * y) {
     Reads::mk(times(a.word, b.word), cong_args(M.mul, a.means, b.means))
 }
 ```
 
-The field `means` is why nobody has to trust the reading. If an instance read `x · y` as `times(y, x)`, its proof would be refused. That is the difference from tactics that read terms with a program: there a mistake shows up when somebody uses the tactic.
+The field `means` is why nobody has to trust the reading. If an instance read `x * y` as `times(y, x)`, its proof would be refused. That is the difference from tactics that read terms with a program: there a mistake shows up when somebody uses the tactic.
 
 ### One that is refused
 
-`a · (a · b) = (a · b) · b` is false. Today one sees:
+`a * (a * b) = (a * b) * b` is false. Today one sees:
 
 ```
 error: `Refl()` proves an equality only when both sides compute to the same value
@@ -181,7 +181,7 @@ Mtac2 for Rocq is built this way. *Checked:* [`asks.hthr`](../../examples/tactic
 fn read<M: CommMonoid>(xs: List<M>, fuel: Nat, x: M) → Ask<Reads<M>(xs, x)> {
     match fuel generalizing (x) {
         Zero => fail("too deep"),
-        Succ(_) with (next) => factors(M, M.one, M.mul, x, λ shape => match shape {
+        Succ(_) with (next) => factors(M, 1, M.mul, x, λ shape => match shape {
             nothing(e) => done(Reads::mk(unit, e)),
             product(a, b, e) => then(next(a), λ p => then(next(b), λ q =>
                 done(Reads::mk(times(p.word, q.word), chain(cong_args(M.mul, p.means, q.means), e))))),
@@ -280,7 +280,7 @@ This is Ltac, Ltac2, Eisbach or Elpi: words for goals, patterns and choice, whic
 // A.
 tactic monoid {
     repeat first { rw(M.mul_assoc), rw(M.one_mul), rw(mul_one) };
-    repeat { match goal { ?x · (?y · ?z) = _ if y < x => rw(swap_first(x, y, z)) } };     // needs an order on terms
+    repeat { match goal { ?x * (?y * ?z) = _ if y < x => rw(swap_first(x, y, z)) } };     // needs an order on terms
     refl
 }
 
@@ -583,7 +583,7 @@ One thing stays outside of all functions: *reading*, that is, how the argument w
 - **`ring` is the first test, and not `monoid`.** Its function and theorem are in the library. Only the reading is Rust ([`relation.rs`](../../crates/elab-v2-arena/src/tactics/relation.rs)). If reading by instances is about as fast there, that Rust goes away, and every other solver gets the same reader.
   If it is much slower, we know it before anything is built on it.
 - **Before that, the count:** 30 proofs of `lib/` with more than ten lines. Which need a step, which a solver, and which solver doesn't exist? [Section 11](#11-the-count) has the answer.
-- **Spelling.** The examples here and in `examples/tactics-sketch` get `a * b` and `1` for `M.mul(a, b)` and `M.one`. A class can give its operations these signs (`mul as *: A → A → A`), as the rings in the library do.
+- **Spelling.** The examples here and in `examples/tactics-sketch` write `a * b` and `1`: the class gives its operations these signs (`mul as *: A → A → A`), as the rings in the library do. A test finds `M.mul(a, b)` in the library, the examples and the documents that one reads first, and shows the line with the sign.
 
 ### Compiled answers (question 285)
 
