@@ -7,14 +7,17 @@ The first part is about seven larger programs, and new. [The second](#the-first-
 Written on 2026-12-24. Most of the race is one loop. These have several, with tests that depend on the data and calls: [`queens`](programs/queens/queens.hthr),
 [`radix_sort`](programs/radix_sort/radix_sort.hthr), [`interpreter`](programs/interpreter/interpreter.hthr), [`count_words`](programs/count_words/count_words.hthr) (a hash table),
 [`automaton`](programs/automaton/automaton.hthr) (a regular expression), [`lz4`](programs/lz4/lz4.hthr) and [`json_scan`](programs/json_scan/json_scan.hthr).
-All seven compiled at fdc6c4a4b and gave C's answers. `json_scan` was refused for a while, since [every proof took more steps](../issues/optimizer-looks-ahead-into-every-loop.md) and it was the closest to the limit. It has one routine more now. Two are as fast as `gcc -O2`, and five are slower. For four of those one change explains most of it:
+All seven compile and give C's answers. When they were written, two were as fast as `gcc -O2`, and four of the others lacked one thing each. **Three of these four are done**, on the same day:
 
-| | Change | For | What it brings, in cycles for an item in the first cache |
-| --- | --- | --- | --- |
-| 1 | [**Tests of one word as a tree**](../issues/optimizer-tests-on-one-word-as-a-tree.md), and not one after the other | optimizer | `interpreter` 10.3 to 7.8, `json_scan` 6.5 to 5.0 |
-| 2 | [**The count of a shift stays in `rcx`**](../issues/native-shift-count-stays-in-rcx.md) | plan of the registers | `radix_sort` 22.3 to 16.1, and gcc takes 17.2 |
-| 3 | [**A function that calls itself last jumps to its start**](../issues/optimizer-last-call-is-a-jump.md) | optimizer | `queens` 12.8 to 9.3 |
-| 4 | [**The compiler chooses what is a routine**](../issues/optimizer-chooses-what-is-a-routine.md) | optimizer | `lz4` 5.8 to 3.6. In the race it's chosen by hand |
+| | Change | For | Before, in cycles for an item in the first cache | By hand | Now | gcc -O2 |
+| --- | --- | --- | --: | --: | --: | --: |
+| 1, done | [**Tests of one word as a tree**](../issues/optimizer-tests-on-one-word-as-a-tree.md), and not one after the other | `interpreter` | 9.7 | 7.8 | 7.4 | 7.2 |
+| | | `json_scan` | 6.4 | 5.0 | 4.6 | 2.9 |
+| 2, done | [**The count of a shift stays in `rcx`**](../issues/native-shift-count-stays-in-rcx.md) | `radix_sort` | 21.9 | 16.1 | 16.7 | 17.1 |
+| 3, done | [**A function that calls itself last jumps to its start**](../issues/optimizer-last-call-is-a-jump.md) | `queens` | 13.2 | 9.3 | 9.2 | 7.3 |
+| 4 | [**The compiler chooses what is a routine**](../issues/optimizer-chooses-what-is-a-routine.md) | `lz4` | 3.7 | | 3.1 | 1.8 |
+
+For 4, proofs take fewer steps now ([why](../issues/optimizer-looks-ahead-into-every-loop.md)), so `lz4` needs no routine any more, and is faster without one. `json_scan` and `radix_sort` still have one each, chosen by hand.
 
 ### What was refused
 
@@ -25,7 +28,7 @@ This is where I had to write something else than I wanted to. The last column sa
 | A loop over the free places, with a call of the function itself inside | `queens` | [the equation `place_eq` can't be proved](../issues/loop-around-a-call-of-the-function-itself.md) | the loop as a second call | every search is like this, and it costs time |
 | One loop that reads a part, tests it, and goes on or gives up | `lz4` | [nothing shows that this loop ends: fuel](../issues/loop-ends-through-three-ifs.md), after 75 s | a function for one part, and a test that `i` has moved | every decoder is like this |
 | A loop with two tests, `at < n && 0 < left` | `interpreter` | [elaboration exceeded its limit (fuel)](../issues/loop-with-two-tests-and-many-arms.md), after 45 s | `decreases left.toNat()` | easy, if one knows it |
-| Small functions, and no word about machine code | `lz4`, `json_scan`, `radix_sort` | [the proof takes more than 100 million steps](../issues/optimizer-chooses-what-is-a-routine.md) | two lines that make a routine of a function | which function is a guess |
+| Small functions, and no word about machine code | `json_scan`, `radix_sort`, and `lz4` before | [the proof takes more than 100 million steps](../issues/optimizer-chooses-what-is-a-routine.md) | two lines that make a routine of a function | which function is a guess |
 | A buffer and a number as the result | `lz4` | [its result takes 4 words, and C can receive two](../issues/native-results-of-three-words.md) | only the buffer | C needs the length |
 | `match what { 0 => …, 1 => …, _ => … }` on a byte | `interpreter` | [numeric pattern requires Nat](../issues/decimals-suffixes-and-word-patterns.md) | `if what == 0 { … } else if …` | more to write |
 | `let all = (1 << n) - 1;` | `queens` | [`<<` has no meaning on `Nat`](../issues/shift-of-a-number-in-a-let.md) | `let all: u32 = …` | the message leads the wrong way |
@@ -33,10 +36,13 @@ This is where I had to write something else than I wanted to. The last column sa
 
 **Ownership** was in the way only once: a buffer can't be returned to C with something else. All buffers here are changed in place, and none of the seven copies one.
 
-### What is fast only when it's written strangely
+### What is left
 
-Two of the seven: the tests as a tree in `interpreter`, and `if b <= 32 { … } else { … }` around four comparisons in `json_scan`. Nobody should have to write either.
-With changes 1 to 3, `radix_sort` is faster than `gcc -O2`, `interpreter` takes 1.1 times as long, `queens` 1.2 and `json_scan` 1.4. `lz4` stays at twice as long in the first cache, until [a loop that copies](../issues/optimizer-loop-that-copies.md) is one copy.
+- `lz4` takes 1.7 times as long as with gcc in the first cache, until [a loop that copies](../issues/optimizer-loop-that-copies.md) is one copy. With larger data it is as fast.
+- `json_scan` takes 1.6 times as long there, and 1.2 with larger data. I haven't looked yet where the rest goes.
+- `queens` takes 1.3 times as long, for the moves around its first call.
+
+Nothing has to be written strangely any more to be fast. Before change 1, the tests in `interpreter` and `json_scan` had to be a tree in the source.
 
 ## The first 23 programs
 

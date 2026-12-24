@@ -17,7 +17,7 @@ Not built: the optimizer doesn't use it yet, and there are no theorems about cyc
 | **What does it see?** | The small model sees *steps*: a part of the processor, how long it takes, which values it needs, and which one it gives. Both the optimizer's operations and the final instructions can be written that way. The replay sees final instructions only |
 | **Is it a Heather function?** | The small one is, so the compiler can ask it and a theorem can speak of it. The replay is a tool. It judges the small one, and finds out why a program is slow |
 | **What does it cost in the checker?** | 2 to 3 ms for a loop of 10 steps, and 8 to 21 for one of 70. The small kernel counts in unary and doesn't finish such examples, which matters once a theorem rests on them |
-| **How far is it off?** | The replay: 8% on average over 30 programs in three languages, and of 414 pairs of our programs, one is in the wrong order. The small one: 18% on average, and 16 of 385 pairs. [Two decisions](#where-it-is-wrong) it gets wrong are below |
+| **How far is it off?** | The replay: 10% in the middle for 38 programs in three languages, and of 676 pairs of our programs, 6 are in the wrong order. The small one: 21% in the middle, and 21 of 570 pairs. [All numbers](../../bench/clock/results.md). [Two decisions](#where-it-is-wrong) it gets wrong are below |
 | **What is measured?** | [All times of instructions](../../bench/clock/README.md#where-the-numbers-are-from), and what a wrong guess costs. Taken from tables: how many instructions are on the way at once |
 
 ## An example from start to end
@@ -163,7 +163,7 @@ These are measured, and not repaired:
 - **A test that never fails** costs up to 0.9 cycles in each round of quicksort. Both models say nearly 0. It is the jump and not the comparison. In a short loop of its own the same jump costs less than half a cycle, and nothing if the other jumps are easy to guess. I don't know the reason.
 - **A merge that nobody can guess.** The small model says 13 with a jump and 9 with a choice, and the replay 14.9 and 10.0. On the processor there is no difference (10.9 and 11.2). A merge has a jump by default, so the decision is right anyway. With the mark on it, a choice would win nothing.
 - `merge` with 4,096 words (the replay is 1.2 to 1.5 times too slow, in all three languages), `utf8_valid` (1.3) and Rust's `parse_decimal` (1.5).
-- **A long row of jumps**, as in our `interpreter` (1.5 in all sizes), and [small inputs that the processor learns by heart](../../bench/clock/README.md#where-it-is-wrong).
+- **A long row of jumps**, and [small inputs that the processor learns by heart](../../bench/clock/README.md#where-it-is-wrong). `json_scan` is the worst: 1.9 times too slow with a small text, and 1.2 with a larger one.
 
 I don't correct a number to make one program of the race fit. Such a number would be wrong for the next program.
 

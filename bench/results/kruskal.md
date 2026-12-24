@@ -1,6 +1,6 @@
 # kruskal: a whole algorithm: a sort, a union-find, and a buffer that nobody gets back
 
-2026-12-24 20:32 UTC, commit 72f2826f6  
+2026-12-24 22:33 UTC, commit 4b5743dd6  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one road: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 247.11 (245.50–248.12) | 231.53 (220.11–235.55) | 227.24 (221.39–230.05) | 207.21 (204.01–212.35) |
-| 32,768 | 375.88 (370.34–379.33) | 352.00 (350.33–361.55) | 352.34 (333.36–357.25) | 317.58 (316.06–325.74) |
-| 1,048,576 | 900.38 (887.15–943.51) | 863.55 (812.97–913.02) | 868.11 (769.39–910.98) | 817.30 (730.45–854.19) |
-| instructions | 322.12 | 210.73 | 196.91 | 186.11 |
-| bytes of code | 3065 | 415 | 1166 | 911 |
+| 1,024 | 243.29 (237.86–247.48) | 230.23 (228.66–234.98) | 226.46 (220.87–228.68) | 206.61 (198.67–210.96) |
+| 32,768 | 376.45 (368.49–383.67) | 356.01 (352.89–360.90) | 353.23 (344.51–359.68) | 317.63 (304.34–327.59) |
+| 1,048,576 | 858.70 (835.78–881.15) | 849.86 (767.70–873.57) | 859.99 (800.45–881.81) | 747.91 (716.42–776.29) |
+| instructions | 321.14 | 210.73 | 196.91 | 186.11 |
+| bytes of code | 3089 | 415 | 1166 | 911 |
 
 The compiler refuses `kruskal`:
 
@@ -529,107 +529,112 @@ L26:
 L27:
        ·  mov edx,0x0
        ·  mov esi,0x0
-       ·  mov r14,QWORD PTR [rsp]
-       ·  mov QWORD PTR [rsp],rbx
-       ·  mov rbx,rdx
+       ·  mov QWORD PTR [rsp+0x38],r13
+       ·  mov QWORD PTR [rsp+0x40],r12
        ·  mov rdx,QWORD PTR [rsp+0x8]
-       ·  mov QWORD PTR [rsp+0x8],rbp
+       ·  mov QWORD PTR [rsp+0x48],rdx
+       ·  mov rdx,QWORD PTR [rsp]
+       ·  mov QWORD PTR [rsp+0x8],rdx
+       ·  mov QWORD PTR [rsp],r15
+       ·  mov r12,rsi
+       ·  mov r13,QWORD PTR [rsp+0x30]
+       ·  mov QWORD PTR [rsp+0x30],rbp
        ·  mov rbp,QWORD PTR [rsp+0x18]
-       ·  mov QWORD PTR [rsp+0x18],r12
-       ·  mov r12,rbx
-       ·  cmp rbx,r15
+       ·  mov QWORD PTR [rsp+0x18],rbx
+       ·  mov rbx,rsi
+       ·  cmp rbx,QWORD PTR [rsp]
        ·  jae L34
 L28:
-    1.00  mov rsi,QWORD PTR [rbp+rbx*8+0x0]
-    1.00  mov edi,0xffffffff
-    1.00  and rsi,rdi
-    1.00  cmp rsi,r15
+    1.00  mov rdx,QWORD PTR [rbp+rbx*8+0x0]
+    1.00  mov esi,0xffffffff
+    1.00  and rdx,rsi
+    1.00  cmp rdx,QWORD PTR [rsp]
     1.00  jae L33
-    1.00  mov edi,DWORD PTR [r14+rsi*4]
-    1.00  mov QWORD PTR [rsp+0x38],rdx
-    1.00  mov QWORD PTR [rsp+0x40],rsi
+    1.00  mov rsi,QWORD PTR [rsp+0x8]
+    1.00  mov esi,DWORD PTR [rsi+rdx*4]
+    1.00  mov rdi,rax
+    1.00  mov r14,rdx
+    1.00  mov rdx,QWORD PTR [rsp+0x38]
+    1.00  mov rax,rsi
     1.00  mov rsi,rcx
-    1.00  mov rdx,r13
+    1.00  mov rcx,rax
+    1.00  call L10
+    1.00  mov rsi,rax
+    1.00  mov rax,rdx
+    1.00  mov rdx,r14
+    1.00  mov rdi,QWORD PTR [rsp+0x48]
+    1.00  mov edi,DWORD PTR [rdi+rdx*4]
+    1.00  mov r14,rsi
+    1.00  mov rsi,rcx
     1.00  mov rcx,rdi
     1.00  mov rdi,rax
-    1.00  call L10
-    1.00  mov rsi,QWORD PTR [rsp+0x40]
-    1.00  mov rdi,rax
-    1.00  mov rax,rdx
+    1.00  mov r15,rdx
     1.00  mov rdx,QWORD PTR [rsp+0x38]
-    1.00  mov r8d,DWORD PTR [rdx+rsi*4]
-    1.00  mov QWORD PTR [rsp+0x38],rdi
-    1.00  mov QWORD PTR [rsp+0x40],rdx
-    1.00  mov QWORD PTR [rsp+0x48],rsi
-    1.00  mov rdi,rax
-    1.00  mov rsi,rcx
-    1.00  mov rdx,r13
-    1.00  mov rcx,r8
     1.00  call L10
-    1.00  mov rdi,QWORD PTR [rsp+0x38]
-    1.00  mov r8,rcx
+    1.00  mov rsi,r14
+    1.00  mov rdi,rcx
     1.00  mov rcx,rdx
-    1.00  mov rdx,QWORD PTR [rsp+0x40]
-    1.00  mov rsi,QWORD PTR [rsp+0x48]
-    1.00  cmp rdi,r13
+    1.00  mov rdx,r15
+    1.00  cmp rsi,QWORD PTR [rsp+0x38]
     1.00  jae L32
-    1.00  cmp rax,r13
+    1.00  cmp rax,QWORD PTR [rsp+0x38]
     1.00  jae L31
-    1.00  cmp rdi,rax
+    1.00  cmp rsi,rax
     1.00  jne L29
     0.75  add rbx,0x1
     0.75  mov rax,rcx
-    0.75  mov rcx,r8
-    0.75  cmp rbx,r15
+    0.75  mov rcx,rdi
+    0.75  cmp rbx,QWORD PTR [rsp]
     0.75  jb L28
        ·  jmp L34
 L29:
-    0.25  cmp r12,r15
+    0.25  cmp r12,QWORD PTR [rsp]
     0.25  jae L30
-    0.25  mov DWORD PTR [rcx+rdi*4],eax
-    0.25  mov QWORD PTR [rbp+r12*8+0x0],rsi
+    0.25  mov DWORD PTR [rcx+rsi*4],eax
+    0.25  mov QWORD PTR [rbp+r12*8+0x0],rdx
     0.25  add rbx,0x1
     0.25  add r12,0x1
     0.25  mov rax,rcx
-    0.25  mov rcx,r8
-    0.25  cmp rbx,r15
+    0.25  mov rcx,rdi
+    0.25  cmp rbx,QWORD PTR [rsp]
     0.25  jb L28
           jmp L34
 L30:
           add rbx,0x1
           mov rax,rcx
-          mov rcx,r8
-          cmp rbx,r15
+          mov rcx,rdi
+          cmp rbx,QWORD PTR [rsp]
           jb L28
           jmp L34
 L31:
           add rbx,0x1
           mov rax,rcx
-          mov rcx,r8
-          cmp rbx,r15
+          mov rcx,rdi
+          cmp rbx,QWORD PTR [rsp]
           jb L28
           jmp L34
 L32:
           add rbx,0x1
           mov rax,rcx
-          mov rcx,r8
-          cmp rbx,r15
+          mov rcx,rdi
+          cmp rbx,QWORD PTR [rsp]
           jb L28
           jmp L34
 L33:
           add rbx,0x1
-          cmp rbx,r15
+          cmp rbx,QWORD PTR [rsp]
           jb L28
 L34:
-       ·  mov QWORD PTR [rbp+r15*8+0x0],r12
-       ·  mov rbx,QWORD PTR [rsp]
-       ·  mov r12,QWORD PTR [rsp+0x18]
-       ·  mov r13,QWORD PTR [rsp+0x20]
+       ·  mov rax,QWORD PTR [rsp]
+       ·  mov QWORD PTR [rbp+rax*8+0x0],r12
+       ·  mov rbx,QWORD PTR [rsp+0x18]
+       ·  mov r12,QWORD PTR [rsp+0x40]
        ·  mov r14,QWORD PTR [rsp+0x28]
        ·  mov r15,QWORD PTR [rsp+0x10]
        ·  mov rax,rbp
-       ·  mov rbp,QWORD PTR [rsp+0x8]
-       ·  mov rdx,QWORD PTR [rsp+0x30]
+       ·  mov rbp,QWORD PTR [rsp+0x30]
+       ·  mov rdx,r13
+       ·  mov r13,QWORD PTR [rsp+0x20]
        ·  add rsp,0x50
        ·  ret
 L35:
@@ -1070,7 +1075,8 @@ L57:
        ·  cmp eax,0x0
        ·  jne L23
           ud2
-          nop DWORD PTR [rax+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 322.12 for this machine code.
+`instructions` in bench/programs.toml is 321.14 for this machine code.

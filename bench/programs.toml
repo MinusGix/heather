@@ -174,8 +174,8 @@ instructions = 139.45
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
-why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop."""
-instructions = 113.23
+why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. The last call of the function itself is a jump to its start, as in gcc's code. What is left is the call of `partition`, which gcc writes into `sort`."""
+instructions = 108.83
 
 [heapsort]
 asks = "Places that double in each round, so no test may wrap"
@@ -265,8 +265,8 @@ instructions = 13.03
 asks = "Loops in a loop, lengths from the data, and copies that overlap"
 item = "byte"
 forms = ["lz4", "lz4_into"]
-why = """In the first cache gcc is twice as fast. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. Larger data is 1.1 times gcc's, and as fast as Rust's. [Which functions are routines](../../issues/optimizer-chooses-what-is-a-routine.md) matters: with four in place of one it takes 5.8 cycles. The first form gives back the length too, and C can't receive that."""
-instructions = 11.01
+why = """In the first cache gcc takes 0.6 times as long. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. With larger data there is no difference. All functions are in one routine. With [one more](../../issues/optimizer-chooses-what-is-a-routine.md) it took 3.6 cycles, and with four 5.8. The first form gives back the length too, and C can't receive that."""
+instructions = 9.97
 
 [json_scan]
 asks = "Branches that depend on each byte, with small loops behind them"
