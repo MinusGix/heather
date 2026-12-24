@@ -46,3 +46,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/setoid-aut
 - [[relational-higher-order-derivation]]: Example of a chain: a set, listed without repeats (up to order), and its length (by `=`). The relation in the middle has to be chosen by the user, since the type `List` alone doesn't say it.
 - [[relational-derivation-diagnostics]]: Tell apart: no proof found, two proofs fit, something that isn't supported, and out of steps.
 - [[relational-derivation-cost]]: In the old checker the finite sets were the slow case: a class with many fields was opened again at each step. Register a theorem at each named function so that bodies are opened once.
+- [[respects-for-relations-on-states]]: The same for relations between states, also inductive ones. Its example has 290 lines that such a generator would write.
