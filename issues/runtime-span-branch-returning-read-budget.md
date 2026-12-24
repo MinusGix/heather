@@ -45,4 +45,4 @@ A function of a laid record that branches and returns a field in one arm reflect
 
 ## Log
 
-- 2026-12-24: Closed: done. A branch with a store in one arm and a read as the other's result compiles. lib/native/examples/buffers.hthr; tried `if i < 4 { xs[i] := 1; 0 } else { xs[i] }`, (compile_native f_native).ok = true
+- 2026-12-24: Closed: done. A branch with a store in one arm and a read as the other's result compiles. lib/native/examples/buffers.hthr; tried `if i < 4 { xs[i] := 1; 0 } else { xs[i] }`, (compile_native f::native).ok = true

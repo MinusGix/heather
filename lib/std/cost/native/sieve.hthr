@@ -47,7 +47,7 @@ fn sieve(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → List<u8> {
     a.items
 }
 
-fn sieve_native → Native(sieve) { by read }
+fn sieve::native → Native(sieve) { by read }
 
 namespace Native {
     // What the tests of the two loops say.
@@ -91,8 +91,8 @@ namespace Native {
         by omega
     }
 
-    theorem sieve_time: sieve_native.time_le(operations, λ xs n _ => (6 * n.toNat().log2() + 21) * n.toNat() + 6) {
-        sieve_native.time_by(λ xs _ n _ _ => Account {
+    theorem sieve_time: sieve::native.time_le(operations, λ xs n _ => (6 * n.toNat().log2() + 21) * n.toNat() + 6) {
+        sieve::native.time_by(λ xs _ n _ _ => Account {
             says: each(n.toNat(), λ _ i => i.toNat() - 2, λ r => rounds(n.toNat() / (r + 2), λ _ j => (n.toNat() - j.toNat()) / (r + 2), done), done),
             holds: λ _ _ => ⟨(by omega: 0 <= n.toNat()), λ _ i => ⟨λ on => {
                 let at := sieve_in_range(i, n, on);

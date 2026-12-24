@@ -17,6 +17,8 @@ use super::{*, declared::Meaning};
 const POWER: &str = "^";
 /// `|x| <= e`.
 pub(super) const WITHIN: &str = "|_| <=";
+/// The function behind `∑` at this type has terms without a proof.
+const OTHER_KIND: &str = "the terms of a sum without proofs";
 /// What the parser calls `|x|`.
 const BARS: &str = "|x|";
 /// `xs ++ ys` is a call of the function, so the values say what its types are.
@@ -130,6 +132,21 @@ impl Elab<'_, '_> {
     fn repeated(&mut self, op: s::Name, bound: Index, closed: bool, body: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         let mut n = self.check(bound, E::NAT, d)?;
         if closed { n = self.a.put(Succ(n))?; }
+        let claims = self.claims_of_terms(self.ast[op.kind])?;
+        if let Some(claim) = claims.iter().flatten().next().copied() {
+            if claims.iter().all(Option::is_some) { return self.proved_terms(op, n, claim, body, expected, d) }
+            // Some take the proof. The type of the terms says which one this is.
+            return match self.tried(|el| el.proved_terms(op, n, claim, body, expected, d))? {
+                Ok(found) => Ok(found),
+                Err(e) if e.message == OTHER_KIND => self.plain_terms(op, n, body, expected, d),
+                Err(e) => self.plain_terms(op, n, body, expected, d).map_err(|_| e),
+            }
+        }
+        self.plain_terms(op, n, body, expected, d)
+    }
+
+    /// The sum of terms that are there for all numbers, `f: ℕ → K`.
+    fn plain_terms(&mut self, op: s::Name, n: E, body: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         // Numbers alone have the type that is expected of the sum.
         let numbers = matches!(self.ast[body].kind, X::Lambda(_, x) if self.only_numbers(x));
         let (f, item) = if numbers && let Some(t) = expected {
@@ -146,6 +163,63 @@ impl Elab<'_, '_> {
         };
         let item = if self.is_nat(item, d)? { E::NAT } else { item };
         let g = self.symbol_at(self.ast[op.kind], item, d).map_err(|e| e.at(op.span))?;
+        Ok((self.a.apply(g, &[n, f])?, item))
+    }
+
+    /// For each function that `∑` can stand for here: what its terms get a
+    /// proof of, as a function of `n` and `i`. That is `i < n` in
+    /// `fn sum as ∑(n: ℕ, f: (i: ℕ) → i < n → K) → K`, and nothing for `f: ℕ → K`.
+    fn claims_of_terms(&mut self, symbol: &str) -> Result<Vec<Option<E>>> {
+        let ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && self.module.knows(n.1)).map(|n| n.1).collect();
+        ids.into_iter().map(|id| self.claim_of_terms(id)).collect()
+    }
+
+    fn claim_of_terms(&mut self, id: u32) -> Result<Option<E>> {
+        let mark = self.a.mark();
+        // The claim is about numbers, so it has no universes.
+        let (_, mut ty) = self.global(id, Some(vec![0; self.module.arity(id) as usize]))?;
+        let mut last = None;
+        while let Pi(domain, rest) = self.a.get(ty) { (last, ty) = (Some(domain), rest); }
+        let claim = if let Some(f) = last && let Pi(E::NAT, inner) = self.a.get(f) && let Pi(claim, _) = self.a.get(inner)
+            && self.a.loose(claim) <= 2 && self.a.unsolved(claim)? == 0 { Some(claim) } else { None };
+        let Some(claim) = claim else { self.a.rollback(mark); return Ok(None) };
+        let of_i = self.a.put(Lam(E::NAT, claim))?;
+        self.a.put(Lam(E::NAT, of_i)).map(Some)
+    }
+
+    /// The same for terms that get a proof of `i < n`. Each of them has it, also
+    /// one that doesn't use it, so there is one kind of sum.
+    fn proved_terms(&mut self, op: s::Name, n: E, claim: E, body: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        let X::Lambda(ps, term) = &self.ast[body].kind else { return Err("the terms of a sum".into()) };
+        let (&term, name) = (term, ps[0].kind.name.kind);
+        let start = self.ctx.len();
+        let under_i = self.a.shift(n, 1)?;
+        let i = self.a.put(Var(0))?;
+        let claim = self.a.apply(claim, &[under_i, i])?;
+        let claim = self.a.beta(claim)?;
+        self.ctx.push((Some(name), E::NAT));
+        self.ctx.push((None, claim));
+        let (x, item) = if self.only_numbers(term) && let Some(t) = expected {
+            let item = self.a.shift(t, 2)?;
+            (self.check(term, item, d)?, t)
+        } else {
+            let (x, t) = self.infer(term, d)?;
+            let t = self.a.zonk(t)?;
+            if self.a.depends_on(t, 0, 0)? || self.a.depends_on(t, 1, 0)? {
+                let (sign, ty) = (self.ast[op.kind], self.format_local(t, self.ctx.len()));
+                return Err(tactics::err(format!("the terms of `{sign}` have one type, and this one has the type `{ty}`, which depends on `{}`", self.ast[name])).at(self.ast[term].span))
+            }
+            let zero = self.a.put(Zero)?;
+            let t = self.a.sub(t, zero)?;
+            (x, self.a.sub(t, zero)?)
+        };
+        self.locals.retain(|&i| i < start);
+        self.ctx.truncate(start);
+        let f = self.a.put(Lam(claim, x))?;
+        let f = self.a.binder(Lam(E::NAT, f), Some(name))?;
+        let item = if self.is_nat(item, d)? { E::NAT } else { item };
+        let g = self.symbol_at(self.ast[op.kind], item, d).map_err(|e| e.at(op.span))?;
+        if let Global(id, _) = self.a.head_of(g) { ensure(self.claim_of_terms(id)?.is_some(), OTHER_KIND)?; }
         Ok((self.a.apply(g, &[n, f])?, item))
     }
 
@@ -202,7 +276,7 @@ impl Elab<'_, '_> {
     }
 
     /// Whether something in this could need a proof that isn't written.
-    fn may_leave_out(&self, term: Index) -> bool {
+    pub(super) fn may_leave_out(&self, term: Index) -> bool {
         if self.wants_facts(term) { return true }
         let (mut todo, mut stmts) = (vec![term], vec![]);
         while let Some(i) = todo.pop() {

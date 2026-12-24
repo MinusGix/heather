@@ -1,6 +1,5 @@
 // Asks until the answer is a number.
 import std::world;
-import std::text::decimal;
 import std::tactic::ground;
 
 fn question → Text { b"How old are you? " }
@@ -11,9 +10,7 @@ fn next_year<T: Terminal>(terminal: &mut T) {
     match ask_until(&mut terminal, question, number, again) {
         None => (),
         Some(n) => {
-            terminal.write(b"Next year you will be ");
-            terminal.write(decimal(n + 1));
-            terminal.write(b".\n");
+            terminal.write(f"Next year you will be {n + 1}.\n");
         },
     }
 }
@@ -29,7 +26,7 @@ theorem bo: {
 fn reply(got: Option<Nat>) → List<Said> {
     match got {
         None => [],
-        Some(n) => [Said::shown(b"Next year you will be "), Said::shown(decimal(n + 1)), Said::shown(b".\n")],
+        Some(n) => [Said::shown(f"Next year you will be {n + 1}.\n")],
     }
 }
 
@@ -38,7 +35,9 @@ fn reply(got: Option<Nat>) → List<Said> {
 theorem next_year_says<T: Talks>(terminal: T): {
     let was := terminal.said;
     next_year(&mut terminal);
-    ∃ got: Option<Nat>, ∃ happened: List<Said>, Said::Until(question, number, again, got, happened) ∧ terminal.said = was ++ happened ++ reply(got)
+    ∃ got: Option<Nat>, ∃ happened: List<Said>,
+        Said::Until(question, number, again, got, happened)
+        ∧ terminal.said = was ++ happened ++ reply(got)
 } {
     let ⟨happened, then, asked⟩ := ask_until_says(terminal, question, number, again);
     ⟨(ask_until(terminal, question, number, again)).fst, happened, asked, {
@@ -46,7 +45,7 @@ theorem next_year_says<T: Talks>(terminal: T): {
         match ask_until(terminal, question, number, again) generalizing (then) {
             (None, _) => chain(then, map_eq(λ later => T.said(terminal) ++ later, _, _, flip(append_nil(happened)))),
             (Some(n), after) => {
-                rw(T.shows(_, _), T.shows(_, _), T.shows(_, _), then);
+                rw(T.shows(_, _), then);
                 by ground(append_assoc)
             },
         }

@@ -1863,6 +1863,15 @@ impl Arena {
         }
         Ok(())
     }
+    /// Whether a term in head normal form waits for a variable, and so doesn't
+    /// show which value it is.
+    fn stuck(&self, module: &Module, x: ExprId) -> bool {
+        match self.head_of(x) {
+            Var(_) | Fst(_) | Snd(_) | Rec(..) | J(..) | ElimNat(..) => true,
+            Global(id, _) => module.built_by(id).is_none() && module.observations.contains_key(&id),
+            _ => false,
+        }
+    }
     // Two successors leave their predecessors to compare. Those come back to
     // the loop above, since a number can have thousands of them.
     fn compare_heads(&mut self, module: &Module, a: ExprId, b: ExprId, start: usize, d: usize, defer: bool) -> Result<Option<(ExprId, ExprId)>> {
@@ -1914,7 +1923,8 @@ impl Arena {
             }
         }
         if self.eager && !self.trying && self.agree_by_arguments(module, a, b, d, defer)? { return Ok(None) }
-        let (a, b) = if early { (a, b) } else {
+        // The hole here can be one that was filled by another hole.
+        let (a, b) = if early { (self.zonk(a)?, self.zonk(b)?) } else {
             let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
             (self.whnf(module, a, d)?, self.whnf(module, b, d)?)
         };
@@ -2010,6 +2020,10 @@ impl Arena {
                 Ok(None)
             }
             (Zero, Lit(0)) | (Lit(0), Zero) => Ok(None),
+            // `()` is the only value of `Unit`. Whether that is the type of the
+            // other side isn't known here, so the kernel has the last word.
+            (Triv(_), _) if !module.certain && self.stuck(module, b) => { module.presumed.set(true); Ok(None) }
+            (_, Triv(_)) if !module.certain && self.stuck(module, a) => { module.presumed.set(true); Ok(None) }
             _ => Err("type mismatch".into()),
         }
     }

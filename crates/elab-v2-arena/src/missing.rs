@@ -59,8 +59,8 @@ impl Module {
     pub fn leave_out_generated(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> bool {
         let Ok(Some(req)) = derive_wire::request(ast, root) else { return false };
         self.missing.names.insert(req.name());
-        if let Some(text) = req.instance()
-            && let (Some(class), Some(of)) = (self.library(derive_wire::HOME, "DecEq"), self.lookup(&req.target))
+        if let (Some(text), Some((home, class))) = (req.instance(), req.class())
+            && let (Some(class), Some(of)) = (self.library(home, class), self.lookup(&req.target))
         {
             self.missing.instances.push((vec![Head::Global(class), Head::Global(of)], text));
         }
