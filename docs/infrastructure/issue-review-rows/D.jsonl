@@ -56,3 +56,26 @@
 {"slug": "tier2-type-code-functions", "group": "D", "decision": "obsolete", "reason": "Types have names in the kernel, so none has to be registered", "lost": false, "minus": false, "evidence": "docs/kernel/k1-spec.md: inductive types are constants"}
 {"slug": "match-motive-stuck-spelling-budget", "group": "D", "decision": "obsolete", "reason": "The result type of a `match` is taken from the goal as a term, not written out and read again", "lost": false, "minus": false, "evidence": "crates/elab-v2-arena/src/nominal.rs; docs/elaborator/small-elaborator-design.md §5 has printing apart from this"}
 {"slug": "zonk-reads-in-one-pass", "group": "D", "decision": "obsolete", "reason": "Filling in solved unknowns is one pass that remembers shared parts", "lost": false, "minus": false, "evidence": "crates/elab-v2-arena/README.md; crates/elab-v2-arena/tests/bench.rs tests its growth at 10,000 and 20,000 nodes"}
+{"slug": "measures-found-again", "group": "D", "decision": "new", "reason": "gcd, merge, counting up to n: the old checker found the measure", "lost": true, "minus": false}
+{"slug": "decreases-on-theorems", "group": "D", "decision": "new", "reason": "Strong induction as a proof that calls itself; refused with \"not supported yet\"", "lost": true, "minus": false}
+{"slug": "statement-ifs-in-a-row-run-out-of-fuel", "group": "D", "decision": "new", "reason": "Eight in a row work, twelve do not; the work doubles with each", "lost": false, "minus": false}
+{"slug": "unnamed-fields-and-big-records", "group": "D", "decision": "new", "reason": "`Rect(Nat, Nat)` is refused as \"duplicate or excessive fields\"", "lost": true, "minus": false}
+{"slug": "patterns-by-field-name", "group": "D", "decision": "new", "reason": "Gone, and `Cons(tail := t, ..)` silently takes the head", "lost": true, "minus": false}
+{"slug": "programs-that-build-code", "group": "D", "decision": "new", "reason": "Quotes, `match code` and `meta fn` are gone, and nothing takes their place yet", "lost": true, "minus": true}
+{"slug": "match-arm-equation-k1", "group": "D", "decision": "rewrite", "reason": "The most used lost form: 386 old files; five programs that are refused today", "lost": true, "minus": false}
+{"slug": "match-eqbind-generalizes-passed-hypotheses", "group": "D", "decision": "rewrite", "reason": "The arms do not change what is known unless `generalizing` is written, 836 times in std", "lost": true, "minus": false}
+{"slug": "fn-recursion-means-the-function", "group": "D", "decision": "rewrite", "reason": "A recursive call can silently mean a library function of the same name", "lost": true, "minus": false}
+{"slug": "recursion-meaning-check", "group": "D", "decision": "rewrite", "reason": "Structural recursion has no checked equation any more, and a wrong meaning passes today", "lost": true, "minus": false}
+{"slug": "indexed-families", "group": "D", "decision": "rewrite", "reason": "Declaring them works; calls to itself and impossible arms at list indices do not", "lost": true, "minus": false}
+{"slug": "nested-inductives-container-fields", "group": "D", "decision": "rewrite", "reason": "A list of children is refused, and the old container field is gone", "lost": true, "minus": false}
+{"slug": "mutual-recursion-measure-synthesis", "group": "D", "decision": "rewrite", "reason": "Mutual functions are gone, and a match on a mutual type demands the arms of the whole group", "lost": true, "minus": false}
+{"slug": "definition-branch-equations", "group": "D", "decision": "rewrite", "reason": "f::True and the others are gone; today the branch is written out", "lost": true, "minus": false}
+{"slug": "record-update-indexed-records", "group": "D", "decision": "rewrite", "reason": "It worked at the end of the old toolchain and is refused today", "lost": true, "minus": false}
+{"slug": "named-argument-checking-context-loss", "group": "D", "decision": "rewrite", "reason": "Ordinary parameters cannot be named in a call any more", "lost": true, "minus": false}
+{"slug": "have-destructuring", "group": "D", "decision": "rewrite", "reason": "have with a bracket works; have without a type and with a pair or fields does not", "lost": true, "minus": false}
+{"slug": "bind-in-non-tail-match-arms", "group": "D", "decision": "rewrite", "reason": "Still refused; shown with an example and the form that works", "lost": false, "minus": false}
+{"slug": "strict-conditions", "group": "D", "decision": "rewrite", "reason": "The type works; giving it a plain proof, which the old checker allowed, does not", "lost": true, "minus": false}
+{"slug": "number-pattern-depth", "group": "D", "decision": "rewrite", "reason": "Still true; the numbers brought up to date", "lost": false, "minus": false}
+{"slug": "case-algebra-definitions", "group": "D", "decision": "rewrite", "reason": "Only an idea; says what can be written by hand today", "lost": false, "minus": false}
+{"slug": "proof-scale-abbreviations", "group": "D", "decision": "rewrite", "reason": "A name given in the claim works, but the proof does not know it", "lost": false, "minus": false}
+{"slug": "proof-modularity-design", "group": "D", "decision": "rewrite", "reason": "One part is built (`interface fn`); lists the parts that are missing", "lost": false, "minus": false}

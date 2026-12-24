@@ -1,44 +1,31 @@
 ---
-title: Preserve parameter expected types while elaborating named arguments
+title: Name any argument in a call
 status: open
-labels: [frontend,elaboration,syntax,proofs,ergonomics]
+labels: [frontend, elaboration, syntax, proofs, ergonomics, lost-in-cutover]
 area: language
 created: 2026-08-31
-updated: 2026-08-31
+updated: 2026-12-24
 ---
 
-Named arguments are reordered into declaration order, but some payloads are
-still elaborated in synthesis position instead of against the selected
-parameter's instantiated domain. The FunctionIR certificate generator exposed
-three equivalent symptoms:
+A call can't name an ordinary argument:
 
-- `head := ⟨output, ⟨left, right⟩⟩` reports that anonymous constructor notation
-  has no expected type;
-- `found := Exists(origin, proof)` cannot infer the value parameter that the
-  parameter type fixes; and
-- implicit declaration parameters such as a list head or directory entry are
-  not recovered from the named proof argument or the call's expected result.
+```heather
+fn window(xs: List<Nat>, start, width: Nat) → Nat { … }
+window(xs, width = 3, start = 0)
+```
 
-The current workaround adds typed helper theorems and spells data parameters
-explicitly. That is useful generated staging, but it contradicts the named
-argument design's checking-position rule.
+    unknown named argument
 
-## Acceptance
+Names work only for `{implicit}` parameters and those with a default. So the reader of `window(xs, 0, 3)` has to look up which number is which, and a theorem with nine hypotheses can't be called with the two that need explaining named. The old checker took any parameter by name, in any order, with the rest by position: `f(xs, i, lt := h)`.
 
-- A named argument payload is checked against the selected parameter domain
-  after earlier declaration-order arguments have been applied and zonked.
-- Anonymous constructors, `Exists(...)`, `refl`, lambdas, and holes behave the
-  same in positional and named arguments at the same parameter.
-- Free written order remains supported and diagnostics still point to the
-  written named argument.
-- Existing no-named-argument and partial-application controls remain unchanged.
+## What should happen
 
-## What it assumes from elsewhere
+`f(xs, width = 3, start = 0)`: arguments without a name fill the parameters from the left, and named ones the rest. A name that isn't a parameter is refused with the list of names, and a parameter given twice is refused too. A named argument is checked against the type of its parameter, exactly as one by position is. The old checker failed at that for a while: `head := ⟨a, b⟩` said that it knew no type.
 
-- **[[named-arguments]]** owns ordering and application semantics. Assumed
-  here: named payloads are elaborated in declaration order and should use the
-  ordinary explicit-argument checking path.
-- **[[implicit-value-inference-through-constructor-fields]]** owns nominal
-  inference beneath constructor fields. Assumed here: this issue does not need
-  such inference when the selected parameter already supplies the complete
-  expected type.
+Changing a parameter's name can then break callers. That is also so today for defaults.
+
+## Done when
+
+`window` works in both orders, `⟨…⟩`, `Refl()` and `_` work as named arguments, and the message for a wrong name lists the right ones.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/named-argument-checking-context-loss.md`.
