@@ -127,7 +127,7 @@ fn working_examples_check() {
         "examples/compiler-sketch/in_place.hthr".into(), "examples/compiler-sketch/memory.hthr".into(),
         "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into(),
         "examples/compiler-sketch/references.hthr".into(), "examples/compiler-sketch/places.hthr".into(),
-        "examples/compiler-sketch/meaning.hthr".into()];
+        "examples/compiler-sketch/meaning.hthr".into(), "examples/compiler-sketch/lanes.hthr".into()];
     for entry in fs::read_dir(checkout.0.join("examples/first-steps")).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         if name.ends_with(".hthr") { files.push(format!("examples/first-steps/{name}")); }
