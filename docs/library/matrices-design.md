@@ -143,14 +143,30 @@ than functions ([[let-before-a-matrix-computed-for-each-entry]]).
 | `Matrix::more_unknowns` in [unknowns.hthr](../../lib/std/linear/unknowns.hthr) | With fewer equations than unknowns, `A * x ≈ 0` has an answer with a 1 in it |
 | `Matrix::inverse_is_square` | If `A * B ≈ 1` and `B * A ≈ 1`, then `A` has as many rows as columns |
 
-**The dimension doesn't need a choice.** A basis of `n` vectors for a space `V` is a pair of linear maps between `V` and `Vector<n, K>` that undo each other. Two bases, of `m` and of `n` vectors, give
-linear maps between `Vector<m, K>` and `Vector<n, K>` that undo each other. As matrices, that is `inverse_is_square`, so `m = n`. The dimension is the relation "`V` has a basis of `n` vectors", and
-the theorem is that there is at most one such `n`. Nobody has to pick a basis to say it, or to compare two of them. Two things are missing:
-
-- a class for a space over `K`, with `c * v`, which also asks for the symbol ([[matrix-symbols]]);
-- that a linear map from `Vector<n, K>` to `Vector<m, K>` is a matrix: column `j` is what it makes of the vector with a 1 at `j`. This is one sum.
-
 A basis for the solutions of `A * x ≈ 0` is more work, and so are the rank and the determinant: `solve` doesn't return the steps that it took.
+
+## Spaces and the dimension
+
+The [fourth trial](matrices/4-spaces.hthr) has all of this, checked:
+
+| Name | What it says |
+| --- | --- |
+| `V: Space<K>` | The elements of `V` can be added and multiplied by a number of `K`: `v + w`, `v.scale(c)`. Over a ring this is called a module |
+| `Basis<K, V>(e)`, for a list `e` | Every `v` is a combination `e₀ * x₀ + e₁ * x₁ + …`, and only the numbers 0 give 0 |
+| `Basis::same_length` | Two bases have the same number of elements |
+| `Dimension<K, V>(n)` | There is a basis with `n` elements. `Dimension::unique`: at most one `n` has this |
+| `Linear::is_matrix` | A linear map between spaces with bases is a matrix, whose columns say where the basis goes |
+
+**One fact carries both theorems:** `e * (A * x) = (e * A) * x`, where `e` is a row of vectors and `A` a matrix of numbers (`combine_mul`). If `f = e * A` has more elements than `e`, then `A * x ≈ 0` has an answer
+apart from 0 (`more_unknowns`), so `f * x = e * (A * x) = 0`, and `f` is no basis. If `A` has the coordinates of `map(e₀), map(e₁), …`, the same line says that `map` is `A`.
+
+**The dimension doesn't need a choice.** It is a relation and not a function, so nobody has to pick a basis to say it, or to compare two of them. `K` has to be a `DecidableField`, since
+`more_unknowns` looks for numbers that aren't 0.
+
+**A basis is something one computes with.** `spans` finds the coordinates, so a basis is an `fn` and no theorem. In the example, polynomials of degree below 3 are functions `ℚ → ℚ` that are
+`a + b * x + c * x²` for some `a`, `b` and `c`. The kernel computes the matrix of `p(x) ↦ p(x + 1)` for the basis `1, x, x²`, and it is Pascal's triangle.
+
+`∑` works for vectors, since it only needs `+` and `0`. For that, it moved from `Semiring` to `AddCommMonoid`. `c * v` waits for [[matrix-symbols]].
 
 ## What is missing in the language
 
@@ -176,4 +192,4 @@ The first file does without them, with `A.mul(B)` and `A.transpose`. When the sy
   `(matmul_32(to, a, b)).matrix ≈ a.matrix.mul(b.matrix)`, and [compiled.hthr](../../bench/programs/matmul/compiled.hthr) proves the same of a call of the machine code. C passes a pointer and a
   length, and the size of the matrix is listed under "Assumed about the caller", where it was tested before ([[proof-in-an-argument-is-not-tested]]).
 
-Questions 233 to 235 in [questions.md](../questions.md) are about this page.
+Questions 233 to 236 in [questions.md](../questions.md) are about this page.

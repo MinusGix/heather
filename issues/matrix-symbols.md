@@ -37,3 +37,4 @@ What one wants to write about matrices, and what there is today ([design](../doc
 ## Log
 
 - 2026-12-24: `lib/std/linear/matrix.hthr` is written, with `A.mul(B)`, `A.transpose` and `A.at(i, j)`. About goals: if a field of an instance is a function with a name, goals show that name, `Matrix::add(A, B)`. With `λ A B => …` in its place they show `A + B`. So `+` has a `λ` there, and `*` for square matrices shows as `Matrix::mul(A, B)`.
+- 2026-12-24: A space over `K` needs the same: `c * v` for a number `c: K` and a vector `v: V`. A class can declare `scale as *: K → V → V` today, and then `c * v` is refused with "expected: `K`, found: `V`", since both sides are read with one type. The [fourth trial](../docs/library/matrices/4-spaces.hthr) writes `v.scale(c)`, with the vector first, because a method is looked up by the first argument.
