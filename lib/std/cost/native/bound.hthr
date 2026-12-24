@@ -211,22 +211,22 @@ namespace Native {
     // `again` is a bound for a round that goes on, and `Fits` says of a round that leaves with `r`
     // how long it takes.
     theorem rounds_bound<S, R>(
-        { round: S → Or<S, R> → Sort }, cost: ∀ s: S, ∀ x: Or<S, R>, round(s, x) → ℕ, holds: S → Sort, left: S → ℕ, Q: R → Sort, again: ℕ, Fits: R → ℕ → Sort,
-        each: ∀ s: S, ∀ x: Or<S, R>, ∀ h: round(s, x), holds(s) → (match x {
-            Inl(t) => (holds(t) ∧ left(t) < left(s)) ∧ cost(s, x, h) <= again,
+        { round: S → Or<S, R> → Sort }, cost: ∀ s: S, ∀ x: Or<S, R>, round(s, x) → ℕ, left: S → ℕ, Q: R → Sort, again: ℕ, Fits: R → ℕ → Sort,
+        each: ∀ s: S, ∀ x: Or<S, R>, ∀ h: round(s, x), (match x {
+            Inl(t) => left(t) < left(s) ∧ cost(s, x, h) <= again,
             Inr(y) => Q(y) ∧ Fits(y, cost(s, x, h))
         }),
         { s: S }, { r: R }, h: Rounds<S, R>(round, s, r)
-    ): holds(s) → ∀ most: ℕ, left(s) <= most → Q(r) ∧ (∃ last: ℕ, Fits(r, last) ∧ rounds_time(cost, h) <= again * most + last)
+    ): ∀ most: ℕ, left(s) <= most → Q(r) ∧ (∃ last: ℕ, Fits(r, last) ∧ rounds_time(cost, h) <= again * most + last)
     {
         match h {
-            last(s, r, h) => λ start most few => {
-                let ⟨so, fits⟩ := each(s, Inr(r), h, start);
+            last(s, r, h) => λ most few => {
+                let ⟨so, fits⟩ := each(s, Inr(r), h);
                 ⟨so, ⟨cost(s, Inr(r), h), ⟨fits, le_add_r(_, _)⟩⟩⟩
             },
-            next(s, t, r, h, rest) with (ih) => λ start most few => {
-                let ⟨⟨kept, fewer⟩, cheap⟩ := each(s, Inl(t), h, start);
-                let ⟨so, ⟨last, ⟨fits, later⟩⟩⟩ := ih(kept, left(t), le_refl(_));
+            next(s, t, r, h, rest) with (ih) => λ most few => {
+                let ⟨fewer, cheap⟩ := each(s, Inl(t), h);
+                let ⟨so, ⟨last, ⟨fits, later⟩⟩⟩ := ih(left(t), le_refl(_));
                 let more := mul_le_mono_l(again, Succ(left(t)), most, by omega);
                 let step := mul_succ(again, left(t));
                 ⟨so, ⟨last, ⟨fits, (by omega: cost(s, Inl(t), h) + rounds_time(cost, rest) <= again * most + last)⟩⟩⟩
@@ -370,24 +370,23 @@ namespace Native {
                 )(h.proof.snd)
             },
             repeat(outs, ts, us, start, b) with (body) => λ K m e Q r h so => {
-                let ⟨first, each⟩ := so;
-                let ⟨holds, few⟩ := m.fst.starts(_, first);
+                let ⟨few, each⟩ := so;
                 let inner = Table::push_all(us)(ts);
                 let round = λ(s: Vals(us)) => push_vals(us)(ts, e, s);
                 let price = dearest(p, Cons(us, outs), inner, b);
                 let worth_of = loops_amount(Cons(us, outs), inner, b, K, m.snd);
                 let Q_round = λ(s: Vals(us)) => Advances(outs, us, m.fst, s, Q);
-                have shown: ∀ s: Vals(us), m.fst.Holds()(s) → Ensures(D, clock, Cons(us, outs), inner, b)(K, m.snd, round(s), Q_round(s)) := λ s => m.fst.round(s, _, every(us)(_, each)(s));
+                have shown: ∀ s: Vals(us), Ensures(D, clock, Cons(us, outs), inner, b)(K, m.snd, round(s), Q_round(s)) := every(us)(_, each);
                 let ⟨done, ⟨last, ⟨fits, all⟩⟩⟩ := rounds_bound(
-                    λ s x => time(p, D, clock, Cons(us, outs), inner, b)(round(s), x), m.fst.Holds(), m.fst.left(), Q, paid(worth_of, price(0)), λ y t => AtMost(worth_of, t, price(Succ(way(outs)(y)))),
+                    λ s x => time(p, D, clock, Cons(us, outs), inner, b)(round(s), x), m.fst.left(), Q, paid(worth_of, price(0)), λ y t => AtMost(worth_of, t, price(Succ(way(outs)(y)))),
                     λ s x => match x {
-                        Inl(t) => λ g now => {
-                            let ⟨on, cheap⟩ := body(K, m.snd, round(s), Q_round(s), Inl(t), g, shown(s, now));
-                            ⟨m.fst.goes_on(s, t, on), at_most_paid(worth_of, _, price(0), cheap)⟩
+                        Inl(t) => λ g => {
+                            let ⟨on, cheap⟩ := body(K, m.snd, round(s), Q_round(s), Inl(t), g, shown(s));
+                            ⟨on, at_most_paid(worth_of, _, price(0), cheap)⟩
                         },
-                        Inr(y) => λ g now => body(K, m.snd, round(s), Q_round(s), Inr(y), g, shown(s, now)),
+                        Inr(y) => λ g => body(K, m.snd, round(s), Q_round(s), Inr(y), g, shown(s)),
                     }, h
-                )(holds, m.fst.most(), few);
+                )(m.fst.most(), few);
                 ⟨done, at_most_around(worth_of, _, no_loops(_, _, b), m.fst.most(), _, last, λ x y => amount_loop(_, _, _, _), price(0), _, fits, all)⟩
             },
             call(outs, ts, f, xs, ls) => λ K m e Q r h so => {

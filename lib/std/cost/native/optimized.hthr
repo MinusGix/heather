@@ -39,13 +39,15 @@ namespace Native {
     fn NativeCode::better({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Body(n.routine) { Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code) }
 
     fn sort_says(n: u64) → Pair<Progress([Ty::word(Width::w64), Ty::buffer(Width::w8)]), Pair<Progress([Ty::buffer(Width::w8), Ty::word(Width::w64)]), End>> {
-        (rounds(n.toNat(), λ i _ => (n - i).toNat()), (rounds(n.toNat(), λ _ k => (n - k).toNat()), done))
+        (rounds(n.toNat(), λ i _ => n.toNat() - i.toNat()), (rounds(n.toNat(), λ _ k => n.toNat() - k.toNat()), done))
     }
 
-    // What has to be shown for that, where `i` and `k` are below something.
-    fn Starts(n: u64) → Sort { (n - 0).toNat() <= n.toNat() }
+    // What has to be shown for that.
+    // workaround: [[compute-a-goal-on-request]]. The proof is the one of `sort_time`, and without
+    // the three functions here it could stand where that one does.
+    fn Starts(n: u64) → Sort { n.toNat() - (0: u64).toNat() <= n.toNat() }
 
-    fn GoesOn(i, n: u64) → Sort { (n - (i + 1)).toNat() < (n - i).toNat() }
+    fn GoesOn(i, n: u64) → Sort { n.toNat() - (i + 1).toNat() < n.toNat() - i.toNat() }
 
     fn InnerShown(n, i: u64, to: List<u8>, k: u64) → Sort {
         let swap = (word_at(to, (i - k).toNat())).unsigned_lt_bit(word_at(to, (i - k - 1).toNat()));
@@ -55,9 +57,9 @@ namespace Native {
     fn SortShown(n: u64) → Sort { Starts(n) ∧ (∀ i: u64, ∀ to: List<u8>, (i.unsigned_lt_bit(n) = true → Starts(n) ∧ (∀ to: List<u8>, ∀ k: u64, InnerShown(n, i, to, k))) ∧ (i.unsigned_lt_bit(n) = false → Unit)) }
 
     theorem sort_shown(n: u64): SortShown(n) {
-        ⟨up_starts(n), λ i _ => ⟨λ outer => {
+        ⟨up_starts(0, n), λ i _ => ⟨λ outer => {
             let next := up_goes_on(i, n, is_below(outer));
-            ⟨up_starts(n), λ _ k => ⟨λ inner => ⟨λ _ => up_goes_on(k, n, lt_trans(_, _, _, is_below(inner), is_below(outer))), λ _ => next⟩, λ _ => next⟩⟩
+            ⟨up_starts(0, n), λ _ k => ⟨λ inner => ⟨λ _ => up_goes_on(k, n, lt_trans(_, _, _, is_below(inner), is_below(outer))), λ _ => next⟩, λ _ => next⟩⟩
         }, λ _ => ()⟩⟩
     }
 

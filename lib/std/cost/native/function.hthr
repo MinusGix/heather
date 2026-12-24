@@ -105,11 +105,13 @@ namespace Native {
     theorem NativeCode::time_by({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, account: Each(n.how)(most, Account(p, n.routine, n.code))): n.time_le(p, most) { n.code_time_by(account) }
 
     // ## Counting up
-    // `n - i` is how many rounds are left of `for i in n`.
-    theorem up_starts(n: u64): (n - 0).toNat() <= n.toNat() { by omega }
+    // `n - i` is how many rounds are left of a loop that counts `i` up to `n`. The difference is
+    // one of natural numbers: that of two words is large where `i` starts above `n`.
+    theorem up_starts(i, n: u64): n.toNat() - i.toNat() <= n.toNat() { by omega }
 
-    theorem up_goes_on(i, n: u64, below: i < n): (n - (i + 1)).toNat() < (n - i).toNat() { by omega }
+    theorem up_goes_on(i, n: u64, below: i < n): n.toNat() - (i + 1).toNat() < n.toNat() - i.toNat() { by omega }
 
     // What the code tests is a bit.
+    // workaround: [[omega-closes-arbitrary-goal-by-contradiction]]. `up_goes_on` could take the bit.
     theorem is_below({ a, b: u64 }, on: a.unsigned_lt_bit(b) = true): a < b { le_of_leb(_, _, on) }
 }

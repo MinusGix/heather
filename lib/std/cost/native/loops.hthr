@@ -50,82 +50,28 @@ namespace Native {
 
     theorem every(us: List<Ty>): ∀ P: Vals(us) → Sort, Every(us)(P) → ∀ v: Vals(us), P(v) {
         match us {
+            // workaround: [[unit-argument-of-a-type-compared-as-written]]. This is `h`.
             Nil => λ P h v => along(P, Refl(), h),
             Cons(_, _) with (rest) => λ P h v => rest(λ w => P((v.fst, w)), h(v.fst), v.snd),
         }
     }
 
     // ## What one says of a loop
+    // It makes at most `most` rounds, and from each state at most `left`. That a loop ends is
+    // known from its test alone, so nothing else is asked about its rounds.
     inductive Progress(us: List<Ty>): Sort(1) {
-        // The loop makes at most `most` rounds, and from each state at most `left`.
-        rounds(most: ℕ, left: Over(us, ℕ)),
-        // The same where this needs something that every round keeps.
-        rounds_while(holds: Over(us, Sort), most: ℕ, left: Over(us, ℕ))
+        rounds(most: ℕ, left: Over(us, ℕ))
     }
 
     fn Progress::most({ us: List<Ty> }, p: Progress(us)) → ℕ {
         match p {
             rounds(most, _) => most,
-            rounds_while(_, most, _) => most,
         }
     }
 
     fn Progress::left({ us: List<Ty> }, p: Progress(us)) → Vals(us) → ℕ {
         match p {
             rounds(_, f) => at(us)(f),
-            rounds_while(_, _, f) => at(us)(f),
-        }
-    }
-
-    fn Progress::Holds({ us: List<Ty> }, p: Progress(us)) → Vals(us) → Sort {
-        match p {
-            rounds(_, _) => λ _ => Unit,
-            rounds_while(holds, _, _) => at(us)(holds),
-        }
-    }
-
-    // To show at the start of the loop.
-    fn Progress::Starts({ us: List<Ty> }, p: Progress(us), s: Vals(us)) → Sort {
-        match p {
-            rounds(n, f) => at(us)(f)(s) <= n,
-            rounds_while(holds, n, f) => at(us)(holds)(s) ∧ at(us)(f)(s) <= n,
-        }
-    }
-
-    // To show of a round, where one may use what every round keeps.
-    fn Progress::Round({ us: List<Ty> }, p: Progress(us), s: Vals(us), K: Sort) → Sort {
-        match p {
-            rounds(_, _) => K,
-            rounds_while(holds, _, _) => at(us)(holds)(s) → K,
-        }
-    }
-
-    // To show where a round goes on.
-    fn Progress::GoesOn({ us: List<Ty> }, p: Progress(us), s, t: Vals(us)) → Sort {
-        match p {
-            rounds(_, f) => at(us)(f)(t) < at(us)(f)(s),
-            rounds_while(holds, _, f) => at(us)(holds)(t) ∧ at(us)(f)(t) < at(us)(f)(s),
-        }
-    }
-
-    theorem Progress::starts({ us: List<Ty> }, p: Progress(us), s: Vals(us)): p.Starts(s) → p.Holds()(s) ∧ p.left()(s) <= p.most() {
-        match p {
-            rounds(_, _) => λ few => ⟨(), few⟩,
-            rounds_while(_, _, _) => λ h => h,
-        }
-    }
-
-    theorem Progress::round({ us: List<Ty> }, p: Progress(us), s: Vals(us), K: Sort): p.Round(s, K) → p.Holds()(s) → K {
-        match p {
-            rounds(_, _) => λ k _ => k,
-            rounds_while(_, _, _) => λ k => k,
-        }
-    }
-
-    theorem Progress::goes_on({ us: List<Ty> }, p: Progress(us), s, t: Vals(us)): p.GoesOn(s, t) → p.Holds()(t) ∧ p.left()(t) < p.left()(s) {
-        match p {
-            rounds(_, _) => λ fewer => ⟨(), fewer⟩,
-            rounds_while(_, _, _) => λ h => h,
         }
     }
 
@@ -161,7 +107,7 @@ namespace Native {
     // A round either leaves the loop, or makes progress.
     fn Advances(outs: Ways(), us: List<Ty>, p: Progress(us), s: Vals(us), Q: Left(outs) → Sort, x: Or<Vals(us), Left(outs)>) → Sort {
         match x {
-            Inl(t) => p.GoesOn(s, t),
+            Inl(t) => p.left()(t) < p.left()(s),
             Inr(y) => Q(y),
         }
     }
@@ -197,7 +143,7 @@ namespace Native {
                 })
             },
             repeat(outs, ts, us, start, _) with (body) => λ K m e Q => {
-                m.fst.Starts(read(us, e)(start)) ∧ Every(us)(λ s => m.fst.Round(s, body(K, m.snd, push_vals(us)(ts, e, s), Advances(outs, us, m.fst, s, Q))))
+                m.fst.left()(read(us, e)(start)) <= m.fst.most() ∧ Every(us)(λ s => body(K, m.snd, push_vals(us)(ts, e, s), Advances(outs, us, m.fst, s, Q)))
             },
             call(outs, ts, f, xs, ls) => λ K m e Q => ∀ x: Left(f.ways), ∀ h: D(f, read(f.params, e)(xs), x), clock(f, read(f.params, e)(xs), x, h) <= m.fst ∧ Q(route(outs, f.ways)(ls, x)),
         }
