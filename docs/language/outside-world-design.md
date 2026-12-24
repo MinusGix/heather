@@ -411,7 +411,8 @@ server's round, or the evaluation of one line in a shell, is an ordinary functio
 
 **Perhaps `Run` isn't needed for most of this** ([question 150](../questions.md)). While building the library I didn't use it once. A server's loop is a `for` over what comes in, and everything that comes in
 has an end in Heather. That is no lie, because the theorem about `main` (§7) speaks of the first `n` calls, for every `n`. A server that has run for a year has made some number of calls. Take the input that
-gives the answers of that year and then ends: `main` made the same calls with it. So whatever is proved for inputs that end holds at every moment of a run without one.
+gives the answers of that year and then ends: `main` made the same calls with it. So what is proved about the calls
+of `main`, for every input that ends, holds at every moment of a run without an end: nothing is confirmed that isn't in the log, and what was written begins what should be written. It says nothing about the exit status, and there is none.
 
 What is left is a loop that only writes, as in `yes | head`. It would need the same for writing: an output that fails after some number of writes. Nobody has written that yet.
 
@@ -430,7 +431,7 @@ The compiler's theorem has to be stated per system call too, and not per round.
 
 **1. What does lending a part mean?** The usual rule works without saying anything, and a type may replace it (§6). *Open:* how one writes the replacement.
 
-**2. How do failures work?** The point is that one can't miss one. There are three parts, all in the sketch:
+**2. How do failures work?** The point is that one can't miss one. There are three parts, all built:
 
 *A file isn't something you can `Write` to.* It has only `attempt`, which says whether it worked. So `greet(&mut file, name)` doesn't check
 ([`unheard.hthr`](../../examples/world/unheard.hthr)). You have to say what should happen if it fails:
@@ -596,8 +597,14 @@ answers that it got. So what is needed from the processor's side is the list of 
 
 **5. The start.** At the entry RSP points to the number of arguments, and their addresses follow. Each ends with a zero byte, and the first one is the name of the program, which `main` doesn't get.
 `input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
+A write to a pipe that nobody reads any more ends the process with SIGPIPE. For the theorem that is a run that isn't over. If the program should get an error instead, the start has to ignore that signal (`rt_sigaction`, 13).
 
-**6. What these programs need from the compiler besides:** a part of a buffer without a copy (`drop(t, n)`, for the rest after a short write), a buffer with room at its end (`Buffered` holds at most 4096 bytes, by `Buffered::fits`), and, until
-ownership is there, a check that no old value of a file is used.
+**6. What these programs need from the compiler besides:**
+
+- a part of a buffer without a copy: `drop(t, n)`, for the rest after a short write;
+- a buffer with room at its end: `Buffered` holds at most 4096 bytes, by `Buffered::fits`;
+- memory that grows, for `Lines`, since a line can have any length ([memory](../native/memory-design.md));
+- a piece that `read` gave is gone after the next `read`, as its buffer is used again. What a program keeps of it has to be a copy;
+- until ownership is there, a check that no old value of a file is used.
 
 **An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`.

@@ -103,7 +103,7 @@ Read: [programs that may never end](language/outside-world-design.md#9-programs-
 
 A server's loop is `for request in &mut input { … }`, an ordinary function, although nobody knows when the requests end. This is honest because the theorem about `main` speaks of the first `n` system calls,
 for every `n`. After a year, a server has made some number of calls. Take the input that gives the answers of that year and then ends: `main` makes the same calls with it.
-So whatever is proved for every input that ends holds at every moment of a run without an end.
+So what is proved about the calls of `main`, for every input that ends, holds at every moment of a run without an end.
 
 - (a) This way. `Run` (question 67) is only for a `while` that waits for nothing, and there `yes | head` needs a word about an output that fails some day. *Recommended.* The library is written like this, and all seven programs are ordinary functions.
 - (b) `Run` for every program that may not end. Then a loop over a terminal has another type than a loop over a file, and so has everything that calls it.
