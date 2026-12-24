@@ -51,3 +51,6 @@ fn set_first(p: &mut ℕ × Bool) → ℕ {
     p.fst = 0;
     old
 }
+
+// A test on a side stands for what it says, as in `∧`.
+theorem tested(P: Sort, a, b: Bool, h: P × a): a × P { (h.snd, h.fst) }
