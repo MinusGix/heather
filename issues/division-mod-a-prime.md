@@ -39,6 +39,9 @@ theorem product<K: Field>(x, y: K, hx: ¬(x ≈ 0), hy: ¬(y ≈ 0)): (x * y)⁻
 
 With `hxy: ¬(x * y ≈ 0)` in scope `ring` proves it. `register positivity` could accept theorems that end in `¬(… ≈ 0)`.
 
+`Field` is a class of its own next to `OrderedField`, and neither extends the other. The inverse of a real number is computed from its distance to zero, which `x < 0 ∨ 0 < x`
+contains and `¬(x ≈ 0)` doesn't. Whether the name and the place are right is question 183 in [questions](../docs/questions.md).
+
 ## Done when
 
 `local` and `product` check, and a theorem can say `x / y` for `x, y: Mod(p)` with `h: Prime(p)` in scope.

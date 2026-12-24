@@ -1,5 +1,5 @@
 ---
-title: `match` asks for arms that the indices rule out
+title: `match` asks for arms that an index such as `Cons(x, xs)` rules out
 status: open
 labels: [elaborator,inductives]
 area: language
@@ -18,6 +18,9 @@ inductive Le2: List<ℕ> → List<ℕ> → Sort {
 
 theorem no(x: ℕ, xs: List<ℕ>, h: Le2(Cons(x, xs), Nil)): 0 = 1 { match h { N => ?a, C(_, _, _, _, _) => ?b } }
 ```
+
+An index that is a plain constructor already rules arms out: with `inductive Of: Tag → Sort { OA: Of(A), OB(n: ℕ): Of(B) }`, a match on `h: Of(B)`
+needs only the arm for `OB`. Here the index has parts, and it doesn't work.
 
 Neither constructor can give `h`, but both arms are wanted ("missing arm" without them), and what they are given doesn't say that `Cons(x, xs)` would have to be `Nil`. Transitivity needs exactly this: after a `match` on `Le(xs, ys)`, the second proof has an index that is a `Cons`.
 
