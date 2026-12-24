@@ -279,4 +279,41 @@ namespace Native {
             }
         }
     }
+
+    // # What stays true
+    // More outcomes of the routines are more outcomes of their entrances.
+    theorem through_within(D, E: Does(), w: (f: Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → E(f, v, x), e: Entrance, v: Vals(Entrance::params(e)), x: Left(ways_out(e.ways)), h: Through(D, e)(v)(x)): Through(E, e)(v)(x) {
+        let r = h.proof;
+        ⟨h.witness, ThroughAs::mk(r.there, w(Entrance::inside(e), _, h.witness, r.runs), r.long, r.is_)⟩
+    }
+
+    theorem opens_within(D, E: Does(), w: (f: Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → E(f, v, x), f: Routine, v: Vals(f.params), x: Left(f.ways)): Opens(D, f, v, x) → Opens(E, f, v, x) {
+        have by_types: (e: Entrance) → (b: List<Ty>) → (u: Ways()) → (p: Option<Entrance::params(e) == b>) → (q: Option<ways_out(e.ways) == u>) → (v: Vals(b)) → (x: Left(u)) → moved_through(D, e, b, u, p, q)(v)(x) → moved_through(E, e, b, u, p, q)(v)(x) := |e, b, u, p, q| match p {
+            None => |_, _, no| no,
+            Some(p) => match q {
+                None => |_, _, no| no,
+                Some(q) => J(|b: List<Ty>, p: Entrance::params(e) == b| (v: Vals(b)) → (x: Left(u)) → moved_through(D, e, b, u, Some(p), Some(q))(v)(x) → moved_through(E, e, b, u, Some(p), Some(q))(v)(x), J(|u: Ways(), q: ways_out(e.ways) == u| (v: Vals(Entrance::params(e))) → (x: Left(u)) → moved_through(D, e, Entrance::params(e), u, Some(Refl()), Some(q))(v)(x) → moved_through(E, e, Entrance::params(e), u, Some(Refl()), Some(q))(v)(x), through_within(D, E, w, e), q), p)
+            }
+        };
+        have by_name: (o: Option<Entrance>) → opens_as(D, o, f)(v)(x) → opens_as(E, o, f)(v)(x) := |o| match o {
+            None => |no| no,
+            Some(e) => by_types(e, f.params, f.ways, _, _, v, x)
+        };
+        by_name(entrance_of(f))
+    }
+
+    theorem opens_one_way(D: Does(), one: (f: Routine) → (v: Vals(f.params)) → (x, y: Left(f.ways)) → D(f, v, x) → D(f, v, y) → x == y, f: Routine, v: Vals(f.params), x, y: Left(f.ways)): Opens(D, f, v, x) → Opens(D, f, v, y) → x == y {
+        have by_types: (e: Entrance) → (b: List<Ty>) → (u: Ways()) → (p: Option<Entrance::params(e) == b>) → (q: Option<ways_out(e.ways) == u>) → (v: Vals(b)) → (x, y: Left(u)) → moved_through(D, e, b, u, p, q)(v)(x) → moved_through(D, e, b, u, p, q)(v)(y) → x == y := |e, b, u, p, q| match p {
+            None => |_, _, _, no, _| false_elim(no),
+            Some(p) => match q {
+                None => |_, _, _, no, _| false_elim(no),
+                Some(q) => J(|b: List<Ty>, p: Entrance::params(e) == b| (v: Vals(b)) → (x, y: Left(u)) → moved_through(D, e, b, u, Some(p), Some(q))(v)(x) → moved_through(D, e, b, u, Some(p), Some(q))(v)(y) → x == y, J(|u: Ways(), q: ways_out(e.ways) == u| (v: Vals(Entrance::params(e))) → (x, y: Left(u)) → moved_through(D, e, Entrance::params(e), u, Some(Refl()), Some(q))(v)(x) → moved_through(D, e, Entrance::params(e), u, Some(Refl()), Some(q))(v)(y) → x == y, |v, x, y, h, g| chain(flip(h.proof.is_), chain(cong(outcome_out(v.fst, v.snd.fst, e.ways), h.witness, g.witness, one(Entrance::inside(e), _, h.witness, g.witness, h.proof.runs, g.proof.runs)), g.proof.is_)), q), p)
+            }
+        };
+        have by_name: (o: Option<Entrance>) → opens_as(D, o, f)(v)(x) → opens_as(D, o, f)(v)(y) → x == y := |o| match o {
+            None => |no, _| false_elim(no),
+            Some(e) => by_types(e, f.params, f.ways, _, _, v, x, y)
+        };
+        by_name(entrance_of(f))
+    }
 }

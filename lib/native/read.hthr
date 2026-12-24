@@ -199,9 +199,39 @@ namespace Native {
         }
     }
 
+    // What an entrance gives back has no buffer in it.
+    theorem small_way_out(us: List<Ty>): (v: Vals(way_out(us))) → small_all(way_out(us))(v) {
+        match us {
+            Nil => |_| (),
+            Cons(u, _) with (ih) => match u {
+                buffer(_) => |_| ((), ()),
+                word(_) => |v| ((), ih(v.snd)),
+                bit => |v| ((), ih(v.snd)),
+                thing(_) => |v| ((), ih(v.snd)),
+                owning(_) => |v| ((), ih(v.snd)),
+                lanes(_, _) => |v| ((), ih(v.snd))
+            }
+        }
+    }
+
+    theorem small_ways_out(ways: Ways()): (x: Left(ways_out(ways))) → small_left(ways_out(ways))(x) {
+        match ways {
+            Nil => |_| (),
+            Cons(us, rest) with (ih) => |x: Or<Vals(way_out(us)), Left(ways_out(rest))>| match x {
+                Inl(v) => small_way_out(us)(v),
+                Inr(y) => ih(y)
+            }
+        }
+    }
+
+    theorem small_opens(D: Does(), f: Routine, v: Vals(f.params), x: Left(f.ways), h: Opens(D, f, v, x)): small_left(f.ways)(x) { opens_each(D, |f, _, x| small_left(f.ways)(x), |e, _, _, _, x, _| small_ways_out(e.ways)(x), f)(v, x, h) }
+
     theorem small_once(D: Does(), keeps: Keeps(D), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways), h: small_all(f.params)(v)): RunsOnce(D, f, body, v, x) → small_left(f.ways)(x) {
         match body {
-            None => small_gives(f, v, x, _, h, Refl()),
+            None => |r| match r {
+                Inl(gives) => small_gives(f, v, x, _, h, Refl())(gives),
+                Inr(opens) => small_opens(D, f, v, x, opens.snd)
+            },
             Some(c) => small_goes(D, keeps, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, small_start(f.params, v, h))
         }
     }
