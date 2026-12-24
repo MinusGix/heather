@@ -116,7 +116,7 @@ impl Elab<'_, '_> {
     }
 
     /// The two parts of `A ∧ B`, and the function that joins their proofs.
-    fn both(&self, t: Local) -> Option<(S, [Local; 2])> {
+    pub(super) fn both(&self, t: Local) -> Option<(S, [Local; 2])> {
         let (S::Global(id, levels), args) = self.a.head_args(t) else { return None };
         if self.module.library("std::core::logic", "And") != Some(id) { return None }
         let make = self.module.families.get(&id)?.constructor().ok()?;

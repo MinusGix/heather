@@ -73,6 +73,23 @@ namespace Lanes {
 
     theorem map({ n: Nat }, w: Nat, f: Bits(w) → Bits(w), x: Bits(n), j: Nat, h: Lt(j, n / w)): Bits::lane(mapLanes(w, f, x), w, j) == f(Bits::lane(x, w, j)) { of(n, w, |i| f(Bits::lane(x, w, i)), j, h) }
 
+    theorem xor({ n: Nat }, x, y: Bits(n), w, j: Nat): Bits::lane(x ⊕ y, w, j) == Bits::lane(x, w, j) ⊕ Bits::lane(y, w, j) {
+        BitVec::ext_bit_at(w, _, _, λ b h => chain(lane_bit(x ⊕ y, w, j, b, h), chain(BitVec::bit_at_bxor(n, x, y, w * j + b), flip(chain(BitVec::bit_at_bxor(w, _, _, b), eq_congr(cong_fn(Bool::xor, lane_bit(x, w, j, b, h)), lane_bit(y, w, j, b, h)))))))
+    }
+
+    // PXOR goes by lanes of 64 bits, and that makes no difference.
+    theorem zip_xor(x, y: Bits(128)): zipLanes(64, λ a b => a ⊕ b, x, y) == x ⊕ y {
+        BitVec::ext_bit_at(128, _, _, λ i h => {
+            let j := std::num::nat::div(i, 64);
+            let b := std::num::nat::mod(i, 64);
+            have parts: std::num::nat::mul(j, 64) + b = i := std::num::nat::div_mul_add_mod(i, 64);
+            have there: Lt(j, 128 / 64) := by omega;
+            have inside: Lt(b, 64) := by omega;
+            have place: i = std::num::nat::mul(64, j) + b := by omega;
+            chain(cong_fn(Bits::bit(_), place), chain(chain(bit_of(128, 64, λ i => Bits::lane(x, 64, i) ⊕ Bits::lane(y, 64, i), j, b, there, inside), chain(cong_fn(λ z => Bits::bit(z, b), flip(xor(x, y, 64, j))), lane_bit(x ⊕ y, 64, j, b, inside))), cong_fn(Bits::bit(x ⊕ y), flip(place))))
+        })
+    }
+
     // A lane of a lane that is `h` times as wide.
     theorem inner({ n: Nat }, x: Bits(n), m, w, h, i, j: Nat, wide: m == w * h, g: Lt(j, h)): Bits::lane(Bits::lane(x, m, i), w, j) == Bits::lane(x, w, h * i + j) {
         BitVec::ext_bit_at(w, _, _, |b, l| {
