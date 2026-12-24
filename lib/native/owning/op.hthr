@@ -202,10 +202,11 @@ namespace Native {
         // Something lies at this place, and `P` holds of it. All owners together aren't a place.
         fn Is(o: Thing, p: Place(), P: Thing → Sort) → Sort { Pair<p == Some(Nil) → Empty, Exists<Thing>(|t| Pair<thing_at(o, p) == Some(t), P(t)>)> }
 
+        // An owned pointer leads nowhere, or to a block with at least one cell.
         fn Pointer(t: Thing) → Sort {
             match t {
                 empty => Unit,
-                node(_) => Unit,
+                node(cells) => Option::IsSome(cell_at(cells)(0)),
                 _ => Empty
             }
         }

@@ -1,0 +1,42 @@
+import std::data::list::annotate;
+import std::algebra::bound;
+import std::finite;
+
+// `∀ i < n, P` is `∀ i: _, i < n → P`, and `∃ i < n, P` is `∃ i: _, i < n ∧ P`.
+theorem all(f, g: ℕ → ℕ, n: ℕ, h: ∀ i < n, f(i) = g(i)): ∀ i: ℕ, i < n → f(i) = g(i) { h }
+
+theorem all_back(f, g: ℕ → ℕ, n: ℕ, h: ∀ i: ℕ, i < n → f(i) = g(i)): ∀ i < n, f(i) = g(i) { λ i inside => h(i, inside) }
+
+theorem some(n: ℕ): ∃ i < n + 1, i * i = 0 { ⟨0, by omega, Refl()⟩ }
+
+theorem some_back(n: ℕ, h: ∃ i <= n, i = 3): ∃ i: ℕ, i <= n ∧ i = 3 { h }
+
+// The variable has the type of its bound.
+theorem in_field<K: OrderedField>(x: K, h: ∀ e <= x, e < x + 1): x < x + 1 { h(x, K.le_refl(x)) }
+
+theorem near<K: OrderedField>(f: ℕ → K, h: ∀ n < 3, |f(n)| <= 1): |f(2)| <= 1 { h(2, by omega) }
+
+// What comes after it knows that `i` is inside, and can have ranges of its own.
+theorem elements(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 1, g: 0 < len(xs)): xs[0] = 1 { h(0, g) }
+
+theorem triangle(p: ℕ → Bool, h: ∀ i < 5, ∀ j <= i, p(i) → p(j), g: p(4)): p(2) { h(4, by omega, 2, by omega, g) }
+
+// `∈` takes its type from the set or the list.
+theorem members(xs: List<ℕ>, h: ∀ x ∈ xs, x < 3, x: ℕ, inside: x ∈ xs): x < 3 { h(x, inside) }
+
+theorem one_of(xs: List<ℕ>, x: ℕ, inside: x ∈ xs): ∃ y ∈ xs, y = x { ⟨x, inside, Refl()⟩ }
+
+struct Set<A> {
+    holds: A → Bool
+}
+
+fn Set::has as ∈<A>(s: Set<A>, a: A) → Bool { s.holds(a) }
+
+fn Set::within as ⊆<A>(s, t: Set<A>) → Sort { ∀ a ∈ s, a ∈ t }
+
+theorem Set::trans<A>(s, t, u: Set<A>, h: s ⊆ t, g: t ⊆ u): s ⊆ u { λ a x => g(a, h(a, x)) }
+
+struct Bounded<K: OrderedField>(f: ℕ → K, n: ℕ) {
+    small: ∀ i < n, f(i) <= 1,
+    reached: ∃ i < n, f(i) ≈ 1
+}

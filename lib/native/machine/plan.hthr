@@ -184,11 +184,12 @@ namespace Native {
 
     // Nothing that is needed is only here.
     fn free(hs: Know(), needs: Needs(), p: Nat) → Bool {
+        let all := hs;
         match hs {
             Nil => true,
             Cons(h, _) with (rest) => and_then(rest, match h.snd {
                 imm(_) => true,
-                at_(k) => way(same(h.fst, p), way(within(k, needs), match find_first(places(hs, Arg::at_(k)), λ q => Bool::not(same(q, p))) {
+                at_(k) => way(same(h.fst, p), way(within(k, needs), match find_first(places(all, Arg::at_(k)), λ q => Bool::not(same(q, p))) {
                     None => false,
                     Some(_) => true
                 }, true), true)

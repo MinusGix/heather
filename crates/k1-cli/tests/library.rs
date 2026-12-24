@@ -172,10 +172,11 @@ fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &[], A
 fn category_theory_in_the_small_kernel() { check("category", &["std/category"], &[], ALL_STEPS) }
 
 /// `std/cost/native` is about the code that the compiler makes, and
-/// `lib/native` isn't checked here either.
+/// `lib/native` isn't checked here either. The last three are imports, which the
+/// rest of `std` checks.
 #[test]
 fn costs_in_the_small_kernel() {
-    let others: Vec<_> = MATHEMATICS.into_iter().chain(["std/cost/native"]).collect();
+    let others: Vec<_> = MATHEMATICS.into_iter().chain(["std/cost/native", "std/data", "std/finite", "std/graph"]).collect();
     check("cost", &["std/cost"], &others, 20_000_000)
 }
 

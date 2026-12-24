@@ -3,6 +3,7 @@
 // `Path(g, a, via, b)` says that the nodes in `via`, one after the other, lead from
 // `a` to `b`. The last one is `b`, and the empty list stays at `a`.
 export import self::graph;
+import std::core::loop;
 import std::core::relation::transition;
 import std::tactic::ground;
 
@@ -16,7 +17,7 @@ fn Path<V: Compare>(g: Graph<V>, a: V, via: List<V>, b: V) → Sort {
 fn Reaches<V: Compare>(g: Graph<V>, a, b: V) → Sort { ∃ via: List<V>, Path(g, a, via, b) }
 
 namespace Path<V: Compare> {
-    theorem join(g: Graph<V>, a, b, c: V, xs, ys: List<V>): Path(g, a, xs, b) → Path(g, b, ys, c) → Path(g, a, append(xs, ys), c) {
+    theorem join(g: Graph<V>, a, b, c: V, xs, ys: List<V>): Path(g, a, xs, b) → Path(g, b, ys, c) → Path(g, a, xs ++ ys, c) {
         match xs generalizing (a) {
             Nil => λ p q => {
                 have same: a = b := p;
@@ -27,8 +28,8 @@ namespace Path<V: Compare> {
         }
     }
 
-    // A path through `append(xs, ys)` goes through `xs`, and then through `ys`.
-    theorem split(g: Graph<V>, a, c: V, xs, ys: List<V>): Path(g, a, append(xs, ys), c) → (∃ b: V, Path(g, a, xs, b) ∧ Path(g, b, ys, c)) {
+    // A path through `xs ++ ys` goes through `xs`, and then through `ys`.
+    theorem split(g: Graph<V>, a, c: V, xs, ys: List<V>): Path(g, a, xs ++ ys, c) → (∃ b: V, Path(g, a, xs, b) ∧ Path(g, b, ys, c)) {
         match xs generalizing (a) {
             Nil => λ p => ⟨a, Refl(), p⟩,
             Cons(x, _) with (ih) => λ p => {
@@ -45,7 +46,7 @@ namespace Path<V: Compare> {
             Cons(y, _) with (ih) => λ p x m => match m {
                 Inl(e) => {
                     rw(e);
-                    (g.ends(p.left)).right
+                    g.ends(p.left).right
                 },
                 Inr(m) => ih(y, p.right, x, m),
             }
@@ -55,10 +56,10 @@ namespace Path<V: Compare> {
     // Turned around, the nodes come in the other order, and `a` is the last.
     theorem reverse(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → Reaches(g.reverse(), b, a) {
         match via generalizing (a) {
-            Nil => λ p => ⟨Nil, sym(_, _, p)⟩,
+            Nil => λ p => ⟨Nil, flip(p)⟩,
             Cons(x, _) with (ih) => λ p => {
                 let ⟨back, rest⟩ := ih(x, p.right);
-                ⟨append(back, [a]), join(g.reverse(), b, x, a, back, [a], rest, ⟨trans(_, _, _, g.edge_reverse(x, a), p.left), Refl()⟩)⟩
+                ⟨back ++ [a], join(g.reverse(), b, x, a, back, [a], rest, ⟨chain(g.edge_reverse(x, a), p.left), Refl()⟩)⟩
             }
         }
     }
@@ -67,7 +68,7 @@ namespace Path<V: Compare> {
 // Paths without detours.
 namespace Path<V: Compare> {
     // A path through `x` is one to `x` and one from there on.
-    theorem part_at(g: Graph<V>, a, b, x: V, via: List<V>): Path(g, a, via, b) → Mem(x, via) → (∃ xs, ys: List<V>, via = append(xs, [x, ..ys]) ∧ Path(g, a, append(xs, [x]), x) ∧ Path(g, x, ys, b)) {
+    theorem part_at(g: Graph<V>, a, b, x: V, via: List<V>): Path(g, a, via, b) → Mem(x, via) → (∃ xs, ys: List<V>, via = xs ++ [x, ..ys] ∧ Path(g, a, xs ++ [x], x) ∧ Path(g, x, ys, b)) {
         match via generalizing (a) {
             Nil => λ _ none => match none {},
             Cons(y, t) with (ih) => λ p m => match m {
@@ -94,14 +95,14 @@ namespace Path<V: Compare> {
                     Inr(m) => Inr(from(y, m)),
                 };
                 if back: [x, ..ws].has(a) = true {
-                    let ⟨xs, ys, all, _, short⟩ := part_at(g, a, b, a, [x, ..ws], ⟨p.left, rest⟩, (List::has_iff_mem(_, a)).mp(back));
+                    let ⟨xs, ys, all, _, short⟩ := part_at(g, a, b, a, [x, ..ws], ⟨p.left, rest⟩, List::has_iff_mem(_, a).mp(back));
                     rw(all) in once;
                     ⟨ys, short, List::nodup_later(xs, [a, ..ys], once), λ y m => within(y, {
                         rw(all);
                         mem_append_r(y, xs, [a, ..ys], Inr(m))
                     })⟩
                 } else {
-                    ⟨[x, ..ws], ⟨p.left, rest⟩, ⟨λ again => back((List::has_iff_mem(_, a)).mpr(again)), once⟩, within⟩
+                    ⟨[x, ..ws], ⟨p.left, rest⟩, ⟨λ again => back(List::has_iff_mem(_, a).mpr(again)), once⟩, within⟩
                 }
             }
         }
@@ -116,7 +117,7 @@ namespace Reaches<V: Compare> {
     theorem trans({ g: Graph<V> }, { a, b, c: V }, h: Reaches(g, a, b), k: Reaches(g, b, c)): Reaches(g, a, c) {
         let ⟨xs, p⟩ := h;
         let ⟨ys, q⟩ := k;
-        ⟨append(xs, ys), Path::join(g, a, b, c, xs, ys, p, q)⟩
+        ⟨xs ++ ys, Path::join(g, a, b, c, xs, ys, p, q)⟩
     }
 
     theorem reverse({ g: Graph<V> }, { a, b: V }, h: Reaches(g, a, b)): Reaches(g.reverse(), b, a) {

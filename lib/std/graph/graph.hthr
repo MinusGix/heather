@@ -8,6 +8,7 @@
 // A path is given by the nodes it visits after the first one. So `Path(g, a, via, b)`
 // is a claim about a list, and the empty list goes from `a` to `a`.
 export import std::finite;
+import std::core::loop;
 import std::tactic::ground;
 
 struct Graph<V: Compare> {
@@ -60,7 +61,7 @@ namespace Graph<V: Compare> {
         by ground(ends(g, a := b, b := a))
     }
 
-    theorem reverse_reverse(g: Graph<V>): g.reverse().reverse() = g { ext(Refl(), λ a b => trans(_, _, _, edge_reverse(g.reverse(), a, b), edge_reverse(g, b, a))) }
+    theorem reverse_reverse(g: Graph<V>): g.reverse().reverse() = g { ext(Refl(), λ a b => chain(edge_reverse(g.reverse(), a, b), edge_reverse(g, b, a))) }
 
     // The part of the graph on the nodes in `s`.
     fn keep(g: Graph<V>, s: FinSet<V>) → Graph<V> { of(g.nodes & s, g.edge) }

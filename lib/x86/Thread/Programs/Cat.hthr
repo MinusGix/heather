@@ -1,0 +1,514 @@
+// `cat`: the program as one writes it in Heather, its machine code, and the proof that they ask Linux for the
+// same. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::core::result::{ Result };
+import std::data::list::list;
+import std::num;
+import std::tactic::ground;
+import std::world;
+import std::world::error::{ Error };
+import std::world::linux::{ File, Folder };
+import std::world::read::{ copy };
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Asking;
+import x86::Thread::Asm;
+import x86::Thread::Conversation;
+import x86::Thread::Exchanges;
+import x86::Thread::Image;
+import x86::Thread::Exchanges::{ Reads };
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+import x86::Thread::Placed;
+import x86::Thread::Programs::Cat::Calls;
+import x86::Thread::Programs::Cat::Code;
+import x86::Thread::Programs::Cat::Rounds;
+import x86::Thread::Programs::Cat::Loop;
+import x86::Thread::Start;
+import x86::Thread::Tree;
+import x86::Thread::Tree::{ Linear, Rights };
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::WholeRun;
+
+namespace Cat {
+    fn complain<E: Write>(errors: &mut E, name: Text, why: Error) {
+        errors.write(b"cat: ");
+        errors.write(name);
+        errors.write(b": ");
+        errors.write(why.text);
+        errors.write(b"\n");
+    }
+
+    // What went wrong on the way, if something did.
+    fn show<R: Fetch, D: Files<R>, O: Write>(disk: &mut D, file: R, out: &mut O) → Option<Error> {
+        let mut input := Input::new(file);
+        copy(&mut input, &mut out);
+        disk.close(input.inner);
+        input.trouble
+    }
+
+    // Whether it went well.
+    fn one<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: &mut D, name: Text, out: &mut O, errors: &mut E) → Bool {
+        let trouble: Option<Error> := match disk.open(name) {
+            Ok(file) => show(&mut disk, file, &mut out),
+            Err(why) => Some(why)
+        };
+        match trouble {
+            None => true,
+            Some(why) => {
+                complain(&mut errors, name, why);
+                false
+            }
+        }
+    }
+
+    // One that can't be read doesn't stop it.
+    fn cat<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Bool {
+        let mut fine := true;
+        for name in names {
+            if ! one(&mut disk, name, &mut out, &mut errors) {
+                fine := false;
+            }
+        }
+        fine
+    }
+
+    fn main<R: Fetch, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → u8 { if cat(&mut disk, args, &mut out, &mut errors) { 0 } else { 1 } }
+
+    // `main` with what is around it, as in `std::world::run`. What `cat` writes comes in large pieces already, so
+    // there is no buffer here. The status isn't 0 if something couldn't be written.
+    fn start<R: Fetch, D: Files<R>, O: Attempts, E: Attempts>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → u8 {
+        let mut writes := Careful::new(out);
+        let mut says := Careful::new(errors);
+        let status := main(args, &mut writes, &mut says, &mut disk);
+        out := writes.inner;
+        errors := says.inner;
+        match writes.trouble {
+            None => status,
+            Some(_) => worse(status)
+        }
+    }
+
+    // # What it asks for
+    // All that this program asks of each thing, if Linux gives these answers. At last it ends with its status.
+    fn requests(args: List<Text>, answers: About → List<Linux::Reply>) → About → List<Linux::Request> {
+        let mut out := File { raw: Counted { raw: Out::output(answers(About::output)), sent: b"" } };
+        let mut errors := File { raw: Counted { raw: Out::errors(answers(About::errors)), sent: b"" } };
+        let mut disk := Folder { raw: Shelf::new(answers(About::disk), λ j => answers(About::file(3 + j))) };
+        let status := start(args, &mut out, &mut errors, &mut disk);
+        World::each([Linux::Request::exit(bv(status.toNat(), 64))], disk.raw.thing.asked, Nil, λ n => match n {
+            0 => Nil,
+            1 => out.raw.raw.thing.asked,
+            2 => errors.raw.raw.thing.asked,
+            Succ(Succ(Succ(j))) => disk.raw.asked(j)
+        })
+    }
+
+    fn plan(args: List<Text>) → World::Plan { World::Plan { asks: requests(args), last: About::process } }
+
+    // # One name
+    // With the things that are values here.
+    theorem complain_is(errors: Pen, name: Text, why: Error): complain(errors, name, why) = Told::write_all(errors, complaint(name, Some(why))) { Refl() }
+
+    fn shelf(answers: List<Linux::Reply>, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>) → Folder<Shelf> { Folder { raw: Shelf { thing: Thing { answers: answers, asked: before }, files: files, count: count, asked: asked } } }
+
+    fn told(trouble: Option<Error>, name: Text, disk: Folder<Shelf>, out, errors: Pen) → Pair<Bool, Pair<Folder<Shelf>, Pair<Pen, Pen>>> { (! troubled(trouble, false), (disk, (out, Told::write_all(errors, complaint(name, trouble))))) }
+
+    // After one name.
+    fn after(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, out, errors: Pen) → Pair<Bool, Pair<Folder<Shelf>, Pair<Pen, Pen>>> {
+        match o.got {
+            Ok(number) => {
+                let (pieces, last) := Reading::all(Input::new(Reading::file(number, count, files(count), Nil)));
+                told(last.trouble, name, Folder { raw: Shelf::close(Shelf::left(o, before, files, Succ(count), asked), last.inner.raw) }, Told::write_all(out, pieces), errors)
+            },
+            Err(why) => told(Some(why), name, Folder { raw: Shelf::left(o, before, files, count, asked) }, out, errors)
+        }
+    }
+
+    fn lent(got: Pair<Result<OpenFile, Error>, Shelf>) → Pair<Result<File<OpenFile>, Error>, Folder<Shelf>> { (File::of(got.fst), Folder { raw: got.snd }) }
+
+    // `one`, behind the call that opens the file.
+    fn behind(name: Text, out, errors: Pen, got: Pair<Result<File<OpenFile>, Error>, Folder<Shelf>>) → Pair<Bool, Pair<Folder<Shelf>, Pair<Pen, Pen>>> {
+        match got {
+            (Ok(file), disk) => {
+                let last := drained(Input::new(file));
+                told(last.trouble, name, Folder::close(disk, last.inner), (copy(Input::new(file), out)).snd, errors)
+            },
+            (Err(why), disk) => told(Some(why), name, disk, out, errors)
+        }
+    }
+
+    // `one` and `complain`, behind the call that opens the file.
+    fn shows<R: Fetch, D: Files<R>, O: Write>(got: Pair<Result<R, Error>, D>, out: O) → Pair<Option<Error>, Pair<D, O>> {
+        match got {
+            (Ok(file), disk) => show(disk, file, out),
+            (Err(why), disk) => (Some(why), (disk, out))
+        }
+    }
+
+    fn complains<D, O, E: Write>(name: Text, errors: E, got: Pair<Option<Error>, Pair<D, O>>) → Pair<Bool, Pair<D, Pair<O, E>>> {
+        match got {
+            (None, (disk, out)) => (true, (disk, (out, errors))),
+            (Some(why), (disk, out)) => (false, (disk, (out, complain(errors, name, why))))
+        }
+    }
+
+    theorem one_step<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: D, name: Text, out: O, errors: E): one(disk, name, out, errors) = complains(name, errors, shows(D.open(disk, name), out)) {
+        by ground(one, shows, complains)
+    }
+
+    theorem complains_is(name: Text, errors: Pen, got: Pair<Option<Error>, Pair<Folder<Shelf>, Pen>>): complains(name, errors, got) = told(got.fst, name, got.snd.fst, got.snd.snd, errors) {
+        match got {
+            (None, _) => Refl(),
+            (Some(_), _) => Refl()
+        }
+    }
+
+    theorem one_opens(disk: Folder<Shelf>, name: Text, out, errors: Pen): one<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors) = behind(name, out, errors, Folder::open(disk, name)) {
+        have all: (got: Pair<Result<File<OpenFile>, Error>, Folder<Shelf>>) → complains(name, errors, shows(got, out)) = behind(name, out, errors, got) := λ got => match got {
+            (Ok(file), disk) => complains_is(name, errors, show(disk, file, out)),
+            (Err(why), disk) => Refl()
+        };
+        chain(one_step<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors), all(Folder::open(disk, name)))
+    }
+
+    theorem behind_is(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, out, errors: Pen): behind(name, out, errors, lent(Shelf::opened(o, before, files, count, asked))) = after(o, before, files, count, asked, name, out, errors) {
+        match o {
+            Opens::mk(_, got, _) => match got {
+                Ok(number) => {
+                    let from := Input::new(Reading::file(number, count, files(count), Nil));
+                    let last := drained(from);
+                    map_eq(λ(out: Pen) => told(last.trouble, name, Folder { raw: Shelf::close(Shelf::left(o, before, files, Succ(count), asked), last.inner.raw) }, out, errors), _, _, Told::copies(from, out))
+                },
+                Err(_) => Refl()
+            }
+        }
+    }
+
+    theorem one_is(answers: List<Linux::Reply>, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, out, errors: Pen): one(shelf(answers, before, files, count, asked), name, out, errors) = after(Opens::of(name, answers), before, files, count, asked, name, out, errors) {
+        have opens: Folder::open(shelf(answers, before, files, count, asked), name) = lent(Shelf::opened(Opens::of(name, answers), before, files, count, asked)) := map_eq(lent, _, _, Shelf::opens(name, answers, before, files, count, asked));
+        have first: one(shelf(answers, before, files, count, asked), name, out, errors) = behind(name, out, errors, Folder::open(shelf(answers, before, files, count, asked), name)) := one_opens(shelf(answers, before, files, count, asked), name, out, errors);
+        chain(first, chain(map_eq(behind(name, out, errors), _, _, opens), behind_is(Opens::of(name, answers), before, files, count, asked, name, out, errors)))
+    }
+
+    // # All names
+    // What each thing was asked so far.
+    struct Asked {
+        disk: List<Linux::Request>,
+        out: List<Linux::Request>,
+        errors: List<Linux::Request>,
+        file: Nat → List<Linux::Request>,
+    }
+
+    // And with what is left.
+    fn Asked::with_all(a: Asked, l: Left) → About → List<Linux::Request> { (Left { disk: a.disk ++ l.disk, out: a.out ++ l.out, errors: a.errors ++ l.errors, file: λ j => a.file(j) ++ l.file(j), status: l.status }).things }
+
+    theorem looking_on(a: Asked, o: Opens, l: Left, i: About): (a.with_all(Left::looking(o, l)))(i) = ((Asked { disk: a.disk ++ o.asks, out: a.out, errors: a.errors, file: a.file }).with_all(l))(i) {
+        match i {
+            process => Refl(),
+            disk => flip(append_assoc(a.disk, o.asks, l.disk)),
+            clock => Refl(),
+            file(_) => Refl()
+        }
+    }
+
+    theorem telling_on(a: Asked, s: Now, name: Text, trouble: Option<Error>, l: Left, i: About): (a.with_all(Left::telling(s, name, trouble, l)))(i) = ((Asked { disk: a.disk, out: a.out, errors: a.errors ++ s.errors.asks_all(complaint(name, trouble)), file: a.file }).with_all(l))(i) {
+        match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => flip(append_assoc(a.errors, s.errors.asks_all(complaint(name, trouble)), l.errors)),
+                Succ(Succ(Succ(_))) => Refl()
+            }
+        }
+    }
+
+    fn part(j, count: Nat, asks: List<Linux::Request>) → List<Linux::Request> { if beq(j, count) { asks } else { Nil } }
+
+    theorem part_on(before, asks: List<Linux::Request>, later: Nat → List<Linux::Request>, j, count: Nat, none: later(count) = Nil): before ++ (if beq(j, count) { asks } else { later(j) }) = (before ++ part(j, count, asks)) ++ later(j) {
+        match here: beq(j, count) {
+            true => {
+                have none: later(j) = Nil := chain(map_eq(later, _, _, same_sound(j, count, here)), none);
+                rw(none);
+                flip(append_nil(_))
+            },
+            false => {
+                rw(append_nil(before));
+                Refl()
+            }
+        }
+    }
+
+    theorem showing_on(a: Asked, s: Now, number: Bits(64), r: Reads, l: Left, none: l.file(s.count) = Nil, i: About): (a.with_all(Left::showing(s, number, r, l)))(i) = ((Asked { disk: a.disk, out: a.out ++ s.out.asks_all(r.pieces), errors: a.errors, file: λ j => a.file(j) ++ part(j, s.count, r.asks ++ [Linux::Request::close(number)]) }).with_all(l))(i) {
+        match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => flip(append_assoc(a.out, s.out.asks_all(r.pieces), l.out)),
+                2 => Refl(),
+                Succ(Succ(Succ(j))) => part_on(a.file(j), r.asks ++ [Linux::Request::close(number)], l.file, j, s.count, none)
+            }
+        }
+    }
+
+    // Where `cat` is between two names.
+    fn now(disk: Shelf, out, errors: Pen, fine: Bool) → Now { Now { disk: disk.thing.answers, out: Told::state(out), errors: Told::state(errors), count: disk.count, bad: ! fine } }
+
+    fn so_far(disk: Shelf, out, errors: Pen) → Asked { Asked { disk: disk.thing.asked, out: Told::calls(out), errors: Told::calls(errors), file: disk.asked } }
+
+    // All that it asks, if these names are still to come.
+    fn in_all(names: List<Text>, disk: Shelf, out, errors: Pen, fine: Bool) → About → List<Linux::Request> { (so_far(disk, out, errors)).with_all(left(disk.files, names)(now(disk, out, errors, fine))) }
+
+    theorem bad_is(trouble: Option<Error>, fine: Bool): (! (if ! (! troubled(trouble, false)) { false } else { fine })) = troubled(trouble, ! fine) {
+        match trouble {
+            None => Refl(),
+            Some(_) => Refl()
+        }
+    }
+
+    theorem same_six<A, B, C, D, E, F, X>(f: A → B → C → D → E → F → X, { a, a': A }, { b, b': B }, { c, c': C }, { d, d': D }, { e, e': E }, { g, g': F }, one: a = a', two: b = b', three: c = c', four: d = d', five: e = e', six: g = g'): f(a, b, c, d, e, g) = f(a', b', c', d', e', g') { by rw(one, two, three, four, five, six) }
+
+    theorem same_four<A, B, C, D, X>(f: A → B → C → D → X, { a, a': A }, { b, b': B }, { c, c': C }, { d, d': D }, one: a = a', two: b = b', three: c = c', four: d = d'): f(a, b, c, d) = f(a', b', c', d') { by rw(one, two, three, four) }
+
+    // After one name it is the same, and the next names are to come.
+    fn Goes_on(names: List<Text>, i: About, all: List<Linux::Request>, fine: Bool, got: Pair<Bool, Pair<Folder<Shelf>, Pair<Pen, Pen>>>) → Sort { (in_all(names, got.snd.fst.raw, got.snd.snd.fst, got.snd.snd.snd, if ! got.fst { false } else { fine }))(i) = all }
+
+    theorem one_goes_on(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, names: List<Text>, out, errors: Pen, fine: Bool, answers: List<Linux::Reply>, i: About): {
+        let s := now((shelf(answers, before, files, count, asked)).raw, out, errors, fine);
+        let a := so_far((shelf(answers, before, files, count, asked)).raw, out, errors);
+        Goes_on(names, i, (a.with_all(Left::looking(o, Left::from(files, name, o.got, s.looked(o), left(files, names)))))(i), fine, after(o, before, files, count, asked, name, out, errors))
+    } {
+        let s := now((shelf(answers, before, files, count, asked)).raw, out, errors, fine);
+        let a := so_far((shelf(answers, before, files, count, asked)).raw, out, errors);
+        // The same, from what each part is then.
+        let ends := λ(count: Nat, disk: List<Linux::Reply>, asks: List<Linux::Request>, file: Nat → List<Linux::Request>, to: Sink, wrote: List<Linux::Request>, says: Sink, said: List<Linux::Request>, bad: Bool) => ((Asked { disk: asks, out: wrote, errors: said, file: file }).with_all(left(files, names)(Now { disk: disk, out: to, errors: says, count: count, bad: bad })))(i);
+        match o {
+            Opens::mk(asks, got, rest) => match got {
+                Err(why) => {
+                    let o := Opens { asks: asks, got: Err(why), left: rest };
+                    let more := left(files, names)((s.looked(o)).told(name, Some(why)));
+                    let ts := complaint(name, Some(why));
+                    have wrote := Told::writes_all(errors, ts);
+                    have plan := chain(looking_on(a, o, Left::telling(s.looked(o), name, Some(why), more), i), telling_on(Asked { disk: before ++ asks, out: a.out, errors: a.errors, file: a.file }, s.looked(o), name, Some(why), more, i));
+                    have does: ends(count, rest, before ++ asks, asked, Told::state(out), Told::calls(out), Told::state(Told::write_all(errors, ts)), Told::calls(Told::write_all(errors, ts)), true) = ends(count, rest, before ++ asks, asked, Told::state(out), Told::calls(out), (Told::state(errors)).after_all(ts), Told::calls(errors) ++ (Told::state(errors)).asks_all(ts), true) := by rw(wrote.sink, wrote.asked);
+                    chain(does, flip(plan))
+                },
+                Ok(number) => {
+                    let o := Opens { asks: asks, got: Ok(number), left: rest };
+                    let r := Reads::of(number, files(count));
+                    let s1 := s.looked(o);
+                    let s2 := s1.shown(r);
+                    let s3 := s2.told(name, r.trouble);
+                    let more := left(files, names)(s3);
+                    let read := Reading::all(Input::new(Reading::file(number, count, files(count), Nil)));
+                    have came := Reading::reads(number, count, files(count), Nil);
+                    let ts := complaint(name, r.trouble);
+                    have shown := Told::writes_all(out, r.pieces);
+                    have said := Told::writes_all(errors, ts);
+                    let close := [Linux::Request::close(number)];
+                    have none: more.file(count) = Nil := left_none(files, names, s3, count, le_refl(Succ(count)));
+                    have plan := chain(looking_on(a, o, Left::showing(s1, number, r, Left::telling(s2, name, r.trouble, more)), i), chain(showing_on(Asked { disk: before ++ asks, out: a.out, errors: a.errors, file: a.file }, s1, number, r, Left::telling(s2, name, r.trouble, more), none, i), telling_on(Asked { disk: before ++ asks, out: a.out ++ s1.out.asks_all(r.pieces), errors: a.errors, file: λ j => a.file(j) ++ part(j, count, r.asks ++ close) }, s2, name, r.trouble, more, i)));
+                    let made := λ(pieces: List<Text>, trouble: Option<Error>, file: List<Linux::Request>, number: Bits(64), place: Nat, bad: Bool) => ends(Succ(count), rest, before ++ asks, λ j => asked(j) ++ part(j, place, file ++ [Linux::Request::close(number)]), Told::state(Told::write_all(out, pieces)), Told::calls(Told::write_all(out, pieces)), Told::state(Told::write_all(errors, complaint(name, trouble))), Told::calls(Told::write_all(errors, complaint(name, trouble))), bad);
+                    let last := read.snd;
+                    have asks': last.inner.raw.input.thing.asked = r.asks := came.asked;
+                    let bad := ! (if ! (! troubled(last.trouble, false)) { false } else { fine });
+                    let raw := last.inner.raw;
+                    have does: made(read.fst, last.trouble, raw.input.thing.asked, raw.input.number, raw.place, bad) = made(r.pieces, r.trouble, r.asks, number, count, troubled(r.trouble, ! fine)) := same_six(made, came.pieces, came.trouble, asks', came.number, came.place, chain(bad_is(last.trouble, fine), map_eq(λ(t: Option<Error>) => troubled(t, ! fine), _, _, came.trouble)));
+                    have writes := same_four(λ(to: Sink, wrote: List<Linux::Request>, says: Sink, told: List<Linux::Request>) => ends(Succ(count), rest, before ++ asks, λ j => asked(j) ++ part(j, count, r.asks ++ close), to, wrote, says, told, troubled(r.trouble, ! fine)), shown.sink, shown.asked, said.sink, said.asked);
+                    chain(does, chain(writes, flip(plan)))
+                }
+            }
+        }
+    }
+
+    // A round of the loop in `cat`.
+    theorem round(names: List<Text>, name: Text, disk: Folder<Shelf>, out, errors: Pen, fine: Bool, i: About): Goes_on(names, i, (in_all(Cons(name, names), disk.raw, out, errors, fine))(i), fine, one<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors)) {
+        match disk {
+            Folder::mk(raw) => match raw {
+                Shelf::mk(thing, files, count, asked) => match thing {
+                    Thing::mk(answers, before) => eq_subst_l(λ(got: Pair<Bool, Pair<Folder<Shelf>, Pair<Pen, Pen>>>) => Goes_on(names, i, (in_all(Cons(name, names), Shelf { thing: Thing { answers: answers, asked: before }, files: files, count: count, asked: asked }, out, errors, fine))(i), fine, got), one_is(answers, before, files, count, asked, name, out, errors), one_goes_on(Opens::of(name, answers), before, files, count, asked, name, names, out, errors, fine, answers, i))
+                }
+            }
+        }
+    }
+
+    // For a claim about `cat`: `what` looks at the names that are still to come and at all the rest, and no name
+    // changes it.
+    fn behind_one<D, O, E, B>(what: D → O → E → Bool → B, fine: Bool, got: Pair<Bool, Pair<D, Pair<O, E>>>) → B { what(got.snd.fst, got.snd.snd.fst, got.snd.snd.snd, if ! got.fst { false } else { fine }) }
+
+    theorem cat_same<R: Fetch, D: Files<R>, O: Write, E: Write, B>(what: List<Text> → D → O → E → Bool → B, round: ∀ name: Text, ∀ rest: List<Text>, ∀ disk: D, ∀ out: O, ∀ errors: E, ∀ fine: Bool, behind_one(what(rest), fine, one(disk, name, out, errors)) = what(Cons(name, rest), disk, out, errors, fine), names: List<Text>, disk: D, out: O, errors: E): {
+        let all := what(names, disk, out, errors, true);
+        let fine := cat(&mut disk, names, &mut out, &mut errors);
+        what(Nil, disk, out, errors, fine) = all
+    } {
+        Loop::each_same(cat::loop<R, D, O, E>, Refl(), λ names now => match now {
+            (disk, out, errors, fine) => what(names, disk, out, errors, fine)
+        }, λ name rest now => match now {
+            (disk, out, errors, fine) => by ground(round(name, rest, disk, out, errors, fine), behind_one)
+        }, names, (disk, (out, (errors, true))))
+    }
+
+    // All that it asks is the same from the first name to the last.
+    theorem cat_asks(names: List<Text>, disk: Folder<Shelf>, out, errors: Pen, i: About): {
+        let all := (in_all(names, disk.raw, out, errors, true))(i);
+        let fine := cat<File<OpenFile>, Folder<Shelf>, Pen, Pen>(&mut disk, names, &mut out, &mut errors);
+        (in_all(Nil, disk.raw, out, errors, fine))(i) = all
+    } { cat_same<File<OpenFile>, Folder<Shelf>, Pen, Pen, List<Linux::Request>>(λ names disk out errors fine => (in_all(names, disk.raw, out, errors, fine))(i), λ name rest disk out errors fine => round(rest, name, disk, out, errors, fine, i), names, disk, out, errors) }
+
+    // # The whole program
+    fn status_of(fine: Bool, trouble: Option<Error>) → u8 {
+        match trouble {
+            None => if fine { 0 } else { 1 },
+            Some(_) => worse(if fine { 0 } else { 1 })
+        }
+    }
+
+    theorem status_is(fine: Bool, trouble: Option<Error>): bv((status_of(fine, trouble)).toNat(), 64) = bit(! fine) | bit(Told::troubled(trouble)) {
+        match fine {
+            true => match trouble {
+                None => Refl(),
+                Some(_) => Refl()
+            },
+            false => match trouble {
+                None => Refl(),
+                Some(_) => Refl()
+            }
+        }
+    }
+
+    theorem start_does<R: Fetch, D: Files<R>, O: Attempts, E: Attempts>(args: List<Text>, out: O, errors: E, disk: D): start(args, out, errors, disk) = {
+        let (fine, (disk, (out, errors))) := cat(disk, args, Careful::new(out), Careful::new(errors));
+        (status_of(fine, out.trouble), (out.inner, (errors.inner, disk)))
+    } { by ground(start, main, status_of) }
+
+    // Behind the last name.
+    fn at_the_end(fine: Bool, disk: Shelf, out, errors: Pen) → About → List<Linux::Request> {
+        World::each([Linux::Request::exit(bv((status_of(fine, out.trouble)).toNat(), 64))], disk.thing.asked, Nil, λ n => match n {
+            0 => Nil,
+            1 => Told::calls(out),
+            2 => Told::calls(errors),
+            Succ(Succ(Succ(j))) => disk.asked(j)
+        })
+    }
+
+    theorem end_is(fine: Bool, disk: Shelf, out, errors: Pen, i: About): (at_the_end(fine, disk, out, errors))(i) = (in_all(Nil, disk, out, errors, fine))(i) {
+        match i {
+            process => map_eq(λ(x: Bits(64)) => [Linux::Request::exit(x)], _, _, status_is(fine, out.trouble)),
+            disk => flip(append_nil(_)),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => flip(append_nil(_)),
+                2 => flip(append_nil(_)),
+                Succ(Succ(Succ(_))) => flip(append_nil(_))
+            }
+        }
+    }
+
+    // In front of the first one.
+    theorem start_is(args: List<Text>, answers: About → List<Linux::Reply>, i: About): (in_all(args, Shelf::new(answers(About::disk), λ j => answers(About::file(3 + j))), Told::new(Out::output(answers(About::output))), Told::new(Out::errors(answers(About::errors))), true))(i) = (asks_of(args, answers))(i) {
+        match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                Succ(Succ(Succ(_))) => Refl()
+            }
+        }
+    }
+
+    // It asks for what the machine code asks for.
+    theorem same(args: List<Text>, answers: About → List<Linux::Reply>, i: About): (requests(args, answers))(i) = (asks_of(args, answers))(i) {
+        let mut out := Told::new(Out::output(answers(About::output)));
+        let mut errors := Told::new(Out::errors(answers(About::errors)));
+        let mut disk := Folder { raw: Shelf::new(answers(About::disk), λ j => answers(About::file(3 + j))) };
+        have all := cat_asks(args, disk, out, errors, i);
+        let fine := cat<File<OpenFile>, Folder<Shelf>, Pen, Pen>(&mut disk, args, &mut out, &mut errors);
+        have ran: (requests(args, answers))(i) = (at_the_end(fine, disk.raw, out, errors))(i) := {
+            rw(requests, start_does);
+            Refl()
+        };
+        chain(ran, chain(end_is(fine, disk.raw, out, errors, i), chain(all, start_is(args, answers, i))))
+    }
+
+    // # As a program
+    // One part, with the code and then the texts, right after the headers of the file. What it reads goes to the 4096
+    // bytes below the stack.
+    fn program → Executable {
+        Executable {
+            image: Image { entry: 0x4000B0, parts: [Part { start: 0x4000B0, use: Use::run, bytes: Code::bytes(code) ++ texts }] },
+            features: features,
+            room: 4096
+        }
+    }
+
+    // Its addresses are far below 2^47.
+    theorem all_low(n: Nat, few: n < 1000): Bits::toNat(bv(0x4000B0, 64) + bv(n, 64)) < pow(2, 47) {
+        have sum: bv(0x4000B0, 64) + bv(n, 64) = bv(0x4000B0 + n, 64) := flip(BitVec::ofNat_add(64, 0x4000B0, n));
+        have less: 0x4000B0 + n < 140737488355328 := by omega;
+        have same: Bits::toNat(bv(0x4000B0 + n, 64)) = 0x4000B0 + n := BitVec::toNat_ofNat(64, 0x4000B0 + n, by omega);
+        rw(sum, same);
+        less
+    }
+
+    theorem not_at_zero(stack: Stack, enough: 4096 <= stack.below): ¬(Rights::Readable(stack.given, bv(0, 64))) {
+        λ reads => match reads {
+            Inl(h) => {
+                have low: stack.low + stack.below <= 0 := le_of_leb(_, _, (Bool::and_true_split(_, _, h)).left);
+                false_elim(by omega)
+            },
+            Inr(no) => impossible_ft(no)
+        }
+    }
+
+    theorem whole(args: List<Text>, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v)): Whole(program.rights(stack), stack.given, v.rip, plan(args), v.gpr.rsp, v.mem) {
+        have few: 4096 <= program.room := le_refl(4096);
+        Whole(program = begins.code(Refl(), code, right, texts, Inl(Refl())), low = λ n few => eq_subst_l(λ(a: Linear) => Bits::toNat(a + bv(n, 64)) < pow(2, 47), begins.entry, all_low(n, few)), room = begins.room(4096, few), texts = begins.after_code_stays(4096, few, Refl(), code, texts, Inl(Refl())), finds = begins.given_finds(4096, few), nowhere = not_at_zero(stack, begins.enough), last = Refl())
+    }
+
+    // **On the full machine:** Linux started the program with these arguments. Then its calls are those that `main`
+    // makes, for each output, each file and the disk in the same order, and then the end with its status.
+    theorem on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, cat: Process(n, cfg, program, command), { calls: History }, { u: Nat }, did: cat.Did(calls, u)): cat.Next(World::Planned(plan(command.args)), calls, u) {
+        cat.follows_plan(Refl(), plan(command.args), λ stack v begins answers => {
+            have args: Linux::Addresses(stack.given, v.mem, v.gpr.rsp + bv(16, 64), command.args) := eq_subst_r(λ(a: Linear) => Linux::Addresses(stack.given, v.mem, a, command.args), Linear::plus_plus(v.gpr.rsp, 8, 8), begins.words.snd);
+            works(own := program.rights(stack), plan(command.args), command.args, answers, v, flip(Linear::plus_zero(v.rip)), whole(command.args, begins), args, same(command.args, answers))
+        }, did)
+    }
+
+    // # For example
+    fn says(x: Bits(64), t: Text) → Linux::Reply { Linux::Reply { word: x, bytes: t } }
+
+    // `cat roses lilies`, where Linux takes 4 bytes of the first text, is interrupted, and takes the rest. There is no
+    // file with the second name.
+    fn poem → About → List<Linux::Reply> {
+        World::each(Nil, [says(3, b""), says(-2, b"")], Nil, λ n => match n {
+            1 => [says(4, b""), says(-4, b""), says(3, b"")],
+            2 => [says(5, b""), says(6, b""), says(2, b""), says(12, b""), says(1, b"")],
+            3 => [says(7, b"Roses.\n"), says(0, b""), says(0, b"")],
+            _ => Nil
+        })
+    }
+
+    theorem poem_asks: {
+        let asked := requests([b"roses", b"lilies"], poem);
+        let write := λ(number: Bits(64), t: Text) => Linux::Request::write(number, t);
+        asked(About::disk) = [Opens::open(b"roses"), Opens::open(b"lilies")]
+            ∧ asked(About::file(3)) = [Linux::Request::read(3, 4096), Linux::Request::read(3, 4096), Linux::Request::close(3)]
+            ∧ asked(About::output) = [write(1, b"Roses.\n"), write(1, b"s.\n"), write(1, b"s.\n")]
+            ∧ asked(About::errors) = [write(2, b"cat: "), write(2, b"lilies"), write(2, b": "), write(2, b"no such file"), write(2, b"\n")]
+            ∧ asked(About::process) = [Linux::Request::exit(1)]
+    } { ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩ }
+}
