@@ -10,7 +10,7 @@
 //! Everything here is untrusted: the kernel checks that proof.
 use super::*;
 use crate::solve::Node as N;
-use crate::side::{Table, Walks};
+use crate::side::{Seen, Table, Walks};
 use heather_k1::hash::{HashMap, HashSet};
 use std::collections::VecDeque;
 
@@ -224,7 +224,6 @@ impl Elab<'_, '_> {
         self.synchronized()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
         self.a.levels.raise((crate::CERTIFICATE_GAS as usize).saturating_sub(self.a.levels.fuel));
-        self.a.share_from_here();
         let mut ground = Ground::new(self, listed, d)?;
         let result = run(&mut ground);
         for l in std::mem::take(&mut ground.loose_levels) { ground.el.a.levels.settle(l)?; }
@@ -505,7 +504,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(f)
     }
 
-    /// Terms made before sharing began can have several copies.
+    /// The same term with one ID for each universe, however it was written.
     fn copy(&mut self, x: Local) -> Result<Local> {
         if let Some(&y) = self.copies.get(&x) { return Ok(y) }
         self.el.a.tick(0)?;

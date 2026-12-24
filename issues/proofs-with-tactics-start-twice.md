@@ -25,3 +25,14 @@ before the first start. Things to watch:
   (`MISSING_ARITHMETIC`), so that choice needs another source.
 - Preparing copies declarations that the thread hasn't copied yet. It should still happen only for a declaration that
   has a tactic, and not before its imports are loaded (`settled`).
+
+## Log
+
+- 2026-12-23: A theorem or function whose source shows a tactic now starts with the tactics' environment
+  (`Module::begins_with_tactics` in `crates/elab-v2-arena/src/omega.rs`), and a tactic gives up at once if an import is
+  still to come. Checking `std/analysis/calculus/derivative.hthr` again takes 22% fewer instructions, a cold check of std
+  and x86 1.3% fewer steps of the elaborator.
+
+  These still start twice: proofs that name `linarith` or `linarith_chain`, since how the first start fails picks the
+  order of `Nat`; and those that need the environment without naming a tactic, such as a loop's proofs, a default
+  argument with a tactic, or a condition about numbers. A module without `std::num` keeps the old way too.
