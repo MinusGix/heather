@@ -1,8 +1,8 @@
 # Operations on places
 
-Status: **built, but for one line, 2026-12-24.** This is what the [ownership design](../language/ownership-k1-design.md) adds to the compiler's language, which reader, optimizer, machine code and ownership share.
+Status: **built, 2026-12-24.** This is what the [ownership design](../language/ownership-k1-design.md) adds to the compiler's language, which reader, optimizer, machine code and ownership share.
 The types are in [`value.hthr`](../../lib/native/value.hthr), the operations in [`owning/op.hthr`](../../lib/native/owning/op.hthr), and two small routines with all of them in [`owning/examples/operations.hthr`](../../lib/native/owning/examples/operations.hthr).
-What is missing is the constructor `owning(o: Owning::Op)` in [`op.hthr`](../../lib/native/op.hthr), so code can't have them yet.
+[`op.hthr`](../../lib/native/op.hthr) takes them in with the constructor `owning(o: Owning::Op)`, and [`coded.hthr`](../../lib/native/owning/examples/coded.hthr) is `*x := *x + 1; *x` as the compiler's code. The reader doesn't make such code yet, and machine code refuses it.
 
 The three answers below are about an older table. [What changed since](#what-changed-after-the-answers) is short.
 

@@ -149,6 +149,13 @@ forms = ["heapsort"]
 why = """The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster."""
 instructions = 220.01
 
+[kruskal]
+asks = "A whole algorithm: a sort, a union-find, and a buffer that nobody gets back"
+item = "road"
+forms = ["kruskal", "kruskal_lists"]
+why = """As fast as gcc within the noise, with 140 instructions more for a road. The heap has the most, 197 of the 350, and tests `2 * i + 1 < m` in three parts, as in heapsort. The walks to the root have 71, with two tests for places and one that ends the walk, which C does without. 30 of the 64 in the loop save words around its two calls. The first form is a list of roads, which the reader can't take yet, and gives back three words, and C can receive two."""
+instructions = 350.11
+
 [merge]
 asks = "Three buffers, and two places that move by turns"
 item = "word"
