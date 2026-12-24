@@ -1,0 +1,75 @@
+// How long insertion sort takes after the optimizer.
+//
+// The reader's code takes at most `(13 * n + 8) * n + 1` operations (examples.hthr). The
+// optimizer's code takes at most `(9 * n + 8) * n + 1`: it computes `i - k` and loads each of
+// the two bytes once, where the program asks for them twice. Its inner loop is
+//
+//     to, k := to, 0
+//     repeat
+//         a := k < i
+//         if a
+//             d := i - k;  x := to[d];  e := d - 1;  y := to[e];  b := x < y
+//             if b { to[d] := y;  to[e] := x;  k := k + 1 }  or else leave with to
+//         or else leave with to
+//
+// The optimizer runs whenever something here is compared with its code. That is too much for
+// the elaborator, so the kernel does it once for each of the two theorems with `Refl()`.
+import self::bill;
+import self::function;
+import self::loops;
+import self::time;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import std::word;
+import native::code::{ Native::Code, Native::Does };
+import native::examples::sort;
+import native::native;
+import native::op;
+import native::optimize::program;
+import native::optimize::standard;
+import native::optimize::tools;
+import native::program;
+import native::scope;
+import native::table;
+import native::value;
+
+namespace Native {
+    fn NativeCode::better({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Body(n.routine) { Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code) }
+
+    fn sort_says(n: u64) → Pair<Progress([Ty::word(Width::w64), Ty::buffer(Width::w8)]), Pair<Progress([Ty::buffer(Width::w8), Ty::word(Width::w64)]), End>> {
+        (rounds(n.toNat(), λ i _ => (n - i).toNat()), (rounds(n.toNat(), λ _ k => (n - k).toNat()), done))
+    }
+
+    // What has to be shown for that, where `i` and `k` are below something.
+    fn Starts(n: u64) → Sort { (n - 0).toNat() <= n.toNat() }
+
+    fn GoesOn(i, n: u64) → Sort { (n - (i + 1)).toNat() < (n - i).toNat() }
+
+    fn InnerShown(n, i: u64, to: List<u8>, k: u64) → Sort {
+        let swap = (word_at(to, (i - k).toNat())).unsigned_lt_bit(word_at(to, (i - k - 1).toNat()));
+        (k.unsigned_lt_bit(i) = true → (swap = true → GoesOn(k, n)) ∧ (swap = false → GoesOn(i, n))) ∧ (k.unsigned_lt_bit(i) = false → GoesOn(i, n))
+    }
+
+    fn SortShown(n: u64) → Sort { Starts(n) ∧ (∀ i: u64, ∀ to: List<u8>, (i.unsigned_lt_bit(n) = true → Starts(n) ∧ (∀ to: List<u8>, ∀ k: u64, InnerShown(n, i, to, k))) ∧ (i.unsigned_lt_bit(n) = false → Unit)) }
+
+    theorem sort_shown(n: u64): SortShown(n) {
+        ⟨up_starts(n), λ i _ => ⟨λ outer => {
+            let next := up_goes_on(i, n, is_below(outer));
+            ⟨up_starts(n), λ _ k => ⟨λ inner => ⟨λ _ => up_goes_on(k, n, lt_trans(_, _, _, is_below(inner), is_below(outer))), λ _ => next⟩, λ _ => next⟩⟩
+        }, λ _ => ()⟩⟩
+    }
+
+    theorem sort_shown_is(D: Does(), clock: Clock(D), xs: List<u8>, n: u64):
+        SortShown(n) = Ensures(D, clock, sort_native.routine.ways, Table::of_list(sort_native.routine.params), sort_native.better())(End, sort_says(n), start(sort_native.routine.params, (xs, (n, ()))), λ _ => Unit)
+    {
+        Refl()
+    }
+
+    theorem sort_bound_is(n: u64): dearest_way(operations, sort_native.routine.ways, Table::of_list(sort_native.routine.params), sort_native.better())(sort_says(n)) = (9 * n.toNat() + 8) * n.toNat() + 1 { Refl() }
+
+    theorem sort_better_time: sort_native.code_time_le(operations, sort_native.better(), λ xs n _ => (9 * n.toNat() + 8) * n.toNat() + 1) {
+        sort_native.code_time_by(λ xs _ n _ _ => Account::written_out(sort_says(n), λ D clock => sort_shown_is(D, clock, xs, n), sort_bound_is(n), sort_shown(n)))
+    }
+}
