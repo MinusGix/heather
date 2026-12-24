@@ -70,6 +70,8 @@ started) or **discuss**.
 | `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
 | `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
 | `λ => e` for a function of `Unit` | done | |
+| `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
+| The body of `∑ i < n` knows that `i < n` | done. Whether `∑ i < len(xs), xs[i]` should write its own `else 0` is a question for Minus | [[sum-body-knows-its-range]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
@@ -87,7 +89,7 @@ started) or **discuss**.
 | `linarith` for any ordered ring, using what is in scope and `linarith(h, g)` | done | [[ring-for-any-class]] |
 | `linarith` for a plain `Order`, without `+` | done | [[ring-for-any-class]] |
 | Theorems that find their arguments and proofs in scope | done, see [the design](../language/proofs-from-scope-design.md); used in `derivative.hthr` | [[proofs-from-the-context]] |
-| `rw(h); p` in any goal, and along `≈` with `register rw` | done. Used in `std/algebra`; the other uses of `J` go folder by folder, see [the spelling pass](spelling-pass.md#not-in-the-pass) | [[rewrite-on-any-goal]] |
+| `rw(h); p` in any goal, and along `≈` with `register rw` | done. Used in `std/algebra`; each part of a call changes along the `≈` of its own type, and `by rw(h)` closes `x ≈ y`; the other uses of `J` go folder by folder, see [the spelling pass](spelling-pass.md#not-in-the-pass) | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
 
 ### Classes and arguments
