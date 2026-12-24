@@ -16,9 +16,7 @@ impl Resolver for CliResolver {
             let cache = proj.target().join("cache");
             return Ok((roots, Some(cache)));
         }
-        let start = dir.ancestors().find(|d| library::is_library(d)).unwrap_or(&dir);
-        let roots = Roots::new(start, &library::find())?;
-        Ok((roots, None))
+        Ok((project::alone(&dir)?, None))
     }
 
     fn library_dir(&self) -> Option<PathBuf> {
