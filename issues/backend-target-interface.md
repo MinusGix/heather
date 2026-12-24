@@ -26,6 +26,10 @@ appear in many files.
    the return address in a register, flags that are set only on request, and a register that is
    always zero.
 
+A first answer to 1 and 3 is in [the ARM design](../docs/native/arm-design.md#what-is-the-same-for-both-processors):
+`Shown` and `Written` in `lib/native/machine/laid.hthr` are most of that record already. The largest
+change for ARM is the return address, which `frame` and `called` expect on the stack.
+
 Writing the ARM backend is not part of this. [[arm64-hol-observation-replay]] is about its model.
 CakeML's backend is organised this way.
 

@@ -1,0 +1,62 @@
+// SHA-256: put one block into the state. `w` holds the 16 words of the block, and
+// has room for the 64 that are made of them.
+import std::word;
+import std::data::bitvec::rotate;
+import std::data::list::buffer;
+
+fn choice(e, f, g: u32) → u32 { (e & f) ⊕ (e.complement() & g) }
+
+fn majority(a, b, c: u32) → u32 { (a & b) ⊕ (a & c) ⊕ (b & c) }
+
+fn big_0(x: u32) → u32 { x.rotr(2) ⊕ x.rotr(13) ⊕ x.rotr(22) }
+
+fn big_1(x: u32) → u32 { x.rotr(6) ⊕ x.rotr(11) ⊕ x.rotr(25) }
+
+fn small_0(x: u32) → u32 { x.rotr(7) ⊕ x.rotr(18) ⊕ (x >> 3) }
+
+fn small_1(x: u32) → u32 { x.rotr(17) ⊕ x.rotr(19) ⊕ (x >> 10) }
+
+fn schedule(words: List<u32>, room: 64 <= len(words)) → List<u32> {
+    let mut w = Buffer::mk(words, room);
+    for i in (48: u64) {
+        w[i + 16] := small_1(w[i + 14]) + w[i + 9] + small_0(w[i + 1]) + w[i];
+    }
+    w.items
+}
+
+fn sha256_block(state, words, ks: List<u32>, p: 8 <= len(state), room: 64 <= len(words), q: 64 <= len(ks)) → List<u32> {
+    let mut w = Buffer::mk(words, room);
+    for i in (48: u64) {
+        w[i + 16] := small_1(w[i + 14]) + w[i + 9] + small_0(w[i + 1]) + w[i];
+    }
+    let mut s = Buffer::mk(state, p);
+    let mut a = s[0];
+    let mut b = s[1];
+    let mut c = s[2];
+    let mut d = s[3];
+    let mut e = s[4];
+    let mut f = s[5];
+    let mut g = s[6];
+    let mut h = s[7];
+    for i in (64: u64) {
+        let t = h + big_1(e) + choice(e, f, g) + ks[i] + w[i];
+        let u = big_0(a) + majority(a, b, c);
+        h := g;
+        g := f;
+        f := e;
+        e := d + t;
+        d := c;
+        c := b;
+        b := a;
+        a := t + u;
+    }
+    s[0] := s[0] + a;
+    s[1] := s[1] + b;
+    s[2] := s[2] + c;
+    s[3] := s[3] + d;
+    s[4] := s[4] + e;
+    s[5] := s[5] + f;
+    s[6] := s[6] + g;
+    s[7] := s[7] + h;
+    s.items
+}
