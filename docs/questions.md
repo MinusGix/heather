@@ -80,6 +80,33 @@ Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 
 ## Needs some thought
 
+### 100. May the kernel remember a type by only the variables that its term mentions?
+
+An `if` with a `let` in it doubles the kernel's work each time:
+
+```heather
+if x == 0 { let u = t * 2; t := u + t; }
+if x == 1 { let u = t * 2; t := u + t; }      // 12 of these check at once, 20 run out of steps
+```
+
+The `let` becomes a function around the rest of the block, with a new variable. The kernel remembers the type of a term together with *all* variables around it. So inside each `let` it works out the old `t` again, which has such a block in it, and so on.
+It could remember the type with only the variables that the term mentions. It does so already for a term that mentions none.
+
+**What makes it right.** The type of a term depends on the variables that it mentions, on those that their types mention, and so on. A key must fix all of them:
+
+```text
+n: Nat, v: Vec(n)                    v : Vec(n)       the type of v mentions n, and the term v doesn't
+```
+
+A key that says "the variable one step out" isn't enough: in another place that is another variable, with another type. This kernel gives each variable a number that it never uses again, and its type stays with the number. So a key with the *numbers* of the mentioned variables fixes their types, and all that those mention.
+This is the sentence to prove or to test before it is built. A test would let the kernel work out every remembered type again and compare.
+
+**What it costs:** for each term, which variables it mentions, and a longer key at each lookup. **What it doesn't bring:** the small kernel, which checks the library a second time, remembers less and still runs out of steps here.
+
+*The other way* is that the elaborator writes blocks so that everything in them is at one depth. That makes proofs longer, and the small kernel gave up on eight more theorems when the previous toolchain did it.
+
+**Recommended:** yes, with the test. [Details](../issues/block-values-under-binders.md). Until then, functions with many such `if`s don't check.
+
 ### 111. May `attempt` change what it is lent?
 
 `h.attempt(λ => …)` is agreed: run a piece, and if there is no memory, get `None`. The piece only reads what is outside. The new form may change it:
