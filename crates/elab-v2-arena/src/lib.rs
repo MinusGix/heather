@@ -1241,8 +1241,9 @@ impl<'a> Elab<'a, '_> {
     /// Whether this is a number of a type that something else has to tell.
     /// It is one of `Nat` if nothing does.
     fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
-        let others = self.has_declared() || self.module.library(operators::HOME, "Operator::Literal").is_some();
-        if !others || !self.only_numbers(i) { return Ok(false) }
+        // Looking for a name imports it, so that comes last.
+        let others = |el: &Self| el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some();
+        if !self.only_numbers(i) || !others(self) { return Ok(false) }
         let t = self.a.whnf(self.module, t, d)?;
         Ok(self.a.open_head(t))
     }
