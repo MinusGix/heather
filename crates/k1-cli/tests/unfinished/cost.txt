@@ -1,4 +1,4 @@
-# std::cost: most rest on seven equations that Heather writes for functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md). The others are examples that count in unary
+# std::cost: most rest on eight equations that Heather writes for functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md). The others are examples that count in unary
 std::cost::binary_counter::count_to::loop_eq
 std::cost::binary_counter::count_to_cost
 std::cost::binary_counter::count_to_eight
@@ -21,6 +21,13 @@ std::cost::growth::starts_for_100
 # std::cost::kruskal: a union-find is a structure that holds lists, and one example counts in unary (issues/small-kernel-opens-structures-first.md)
 std::cost::kruskal::UnionFind::follows_union
 std::cost::kruskal::towns_cost
+std::cost::lower_bound::at_most_64_questions
+std::cost::lower_bound::eleven
+std::cost::lower_bound::lower_bound::loop
+std::cost::lower_bound::lower_bound::loop_eq
+std::cost::lower_bound::lower_bound_cost
+std::cost::lower_bound::lower_bound_finds
+std::cost::lower_bound::lower_bound_questions
 std::cost::merge_sort::by_age
 std::cost::merge_sort::merge#agrees
 std::cost::merge_sort::merge_alike

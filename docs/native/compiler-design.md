@@ -155,10 +155,10 @@ The operators come from small classes ([operators.hthr](../../lib/std/num/operat
 instance says, so neither the reader nor a proof meets the class. A user's own type can have the same operators, numbers, `xs[i]` and `for`.
 
 *The third* has two halves. The operator classes are the first: a program over any type that has them. The second is
-one proof for all of them. [`NatArith`](../../lib/std/num/bounded.hthr) describes that: a type that maps into `Nat`, with
-operations that are right when the result fits. It is still a record that callers pass by hand. We looked at making it
-the class behind `+`, and it is the wrong home: its operations take a proof that the result fits, and `+` on words
-has none and wraps. It should become a class again for *proofs* about such types, when the first library needs it.
+one proof for all of them. [`Natural<N>`](../../lib/std/num/natural.hthr) is that: a type that maps into `Nat`, with the
+operators, and laws that say what they do to the number. `+` on words takes no proof that the result fits, and wraps. The law says so: the
+sum is the remainder by the limit of the type, and `Nat` has the limit 0, where the remainder is the number itself. [Binary search](../library/cost-design.md#one-program-for-every-kind-of-number)
+is the first program over it, and gives the same machine code at `u64` as the one written for `u64`.
 
 *Large numbers* keep a small value in the word itself, with a one-bit tag, and only otherwise
 point to memory. They need multiplication and division that change method with size. Their rules

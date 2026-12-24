@@ -266,7 +266,7 @@ This answers question 190: running time is about the compiled program, and **a t
 
 **Decided** (Minus, 2026-12-24, questions 194 to 199). Two separate things: "Yeah two separate things. The third kind it lists is also interesting", which is a theorem about every method, such as `search_needs` in [methods.hthr](../../lib/std/cost/methods.hthr).
 
-- *Growth (195)* stays open: "Unsure. Hah. If our algorithms abstract over number kind (which I've considered) then they at least get `Nat` as the idealized consideration." So a program over any kind of number has two theorems: on `u64` a number, and on ℕ how it grows, where nothing is ever full. Until then a theorem says the number.
+- *Growth (195)* stays open: "Unsure. Hah. If our algorithms abstract over number kind (which I've considered) then they at least get `Nat` as the idealized consideration." So a program over any kind of number has two theorems: on `u64` a number, and on ℕ how it grows, where nothing is ever full. [Binary search is the first](#one-program-for-every-kind-of-number). For the others a theorem says the number.
 - *An addition in ℕ (196):* "Depends on cost model, your choice on the standard complexity model and in compiled code it be its own thing." The standard model for a method counts it as 1, as textbooks do for numbers that fit in a word, and says so. In compiled code it is a loop with its own theorem.
 - *The rest* as recommended.
 
@@ -414,6 +414,52 @@ Nothing waits for this until programs with a heap are compiled. The heap's own s
 - *(b)* Nothing for the call. Then a function that only calls itself, a million times, takes no time.
 
 After the optimizer there may be no call left, and the time is another one. Work that is done at the same time needs two numbers, all of it and the longest chain. That comes with threads, and isn't decided here.
+
+### One program for every kind of number
+
+[`lower_bound`](../../lib/std/cost/lower_bound.hthr) is binary search, written once for any kind of number `N`. It finds the first place in a sorted list whose element doesn't go before `key`:
+
+```heather
+fn lower_bound<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs: List<A>, n: N, key: A, fits: n.toNat() <= len(xs)) → N {
+    let mut lo: N = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if before.call((xs[m], key)) { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+```
+
+All three things come out of it:
+
+| Lend it | With `N` | What one gets |
+| --- | --- | --- |
+| the comparison of two words | `u64` | [the same object file](../../crates/k1-cli/tests/objects.rs) as from the search written for `u64`, byte for byte, and [the same bound](../../lib/std/cost/native/lower_bound.hthr) on its time, `9 * (log₂ n + 1) + 3` |
+| a comparison that counts | ℕ | at most `log₂ n + 1` questions for each `n`, so it is `O(log n)`, and here that says something. The same theorem at `u64` says "at most 64" |
+| anything that compares | any `N` | one proof that it finds the place |
+
+**What a kind of number is.** `Natural<N>` ([natural.hthr](../../lib/std/num/natural.hthr)) has the operations, `toNat` and one more number, `limit`: 2⁶⁴ for `u64`, and 0 for ℕ. A word is the remainder by its limit, and `n % 0` is `n`. So one law is true of both:
+`(x + y).toNat() = (x.toNat() + y.toNat()) % N.limit`. `omega` knows this, and works with an `N` as with a word. `Fits<N>(n)` says that `N` has the number `n`.
+
+**What it costs:**
+
+- *The program* has a longer first line, and `0` has to say that it is an `N`.
+- *The proof* has one theorem more, `middle`: what is true of `lo + (hi - lo) / 2` as a number in ℕ. All that follows is about ℕ, and doesn't know that there are words. Without `middle` it works too, but `omega` then takes three times as long as with words, since each fact has the case "or there is a limit".
+- *The caller* on words needs an operation that remembers nothing, four lines. A function can't be lent to compiled code yet.
+- *Compiling* takes no longer: 4.4 seconds and 3.7.
+
+**Where it wouldn't help.** `checksum` adds up words and *wants* them to wrap. A hash or a random number is about 64 bits, and means nothing in ℕ. Such a program has one kind of number.
+
+What a kind of number must have showed on the way: the numbers up to 255. In a word of one bit, 2 is 0, and then the middle of 0 and 1 is outside of the list.
+
+**203. Which programs should be written like this?**
+
+- *(a)* Those that count places or rounds: searches, heaps, union-find, hash tables and vectors. *Recommended.* Binary search exists twice today, on ℕ for the proof and on words for the code, and nothing says that the two do the same.
+- *(b)* Everything that works on numbers. Then arithmetic on words has a parameter that is always `u64`.
+- *(c)* None but this one. ℕ for theorems, words for code.
+
+With (a), the next step is small: [binary_search.hthr](../../lib/std/cost/binary_search.hthr) and [the search in the compiler's examples](../../lib/native/examples/buffers.hthr) go, and this one takes their place.
 
 ## 1. The problem
 
@@ -713,13 +759,15 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
 - **Compiled programs.** [What isn't there yet](#how-it-is-made): loops that count down or in other steps, machine code, and a model of a processor.
 - **The rules of functions that call themselves** are written by hand (question 192).
-- **More of the small kernel.** 32 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
+- **More of the small kernel.** 39 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
 
 ## Questions for Minus
 
 **190.** Running time is about the compiled program, for a model that the theorem names (answered, 2026-12-24).
 
-**194 to 199** are new: whether a guard and the complexity of a method are [two things](#a-guard-and-the-complexity-of-a-method), and [five decisions](#decisions-for-the-abstract-model) about what the abstract model counts.
+**194 to 199** are answered: a guard and the complexity of a method are [two things](#a-guard-and-the-complexity-of-a-method), and there are [five decisions](#decisions-for-the-abstract-model) about what the abstract model counts.
+
+**203** is new: [which programs are written for every kind of number](#one-program-for-every-kind-of-number).
 
 191 is gone with it: a plain `sort(xs)` needs nothing handed in.
 

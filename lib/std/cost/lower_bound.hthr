@@ -11,9 +11,10 @@
 //                                                  no n is too large (`lower_bound_questions`)
 //     any N, and any `before`                      it finds the place (`lower_bound_finds`)
 //
-// What does that cost in the program? Only its first line is longer than in the one for `u64`. In
-// the proof, one theorem deals with the kind of number: `middle`, below. It says in numbers of ℕ
-// what is true of the place in the middle. All that follows is about ℕ.
+// What does that cost? In the program the first line is longer than in one for `u64`, and `0` has
+// to say that it is an `N`. In the proof, one theorem deals with the kind of number: `middle`,
+// below. It says in numbers of ℕ what is true of the place in the middle. All that follows is
+// about ℕ.
 import self::binary_search;
 import self::growth;
 import self::log2;
@@ -21,6 +22,7 @@ import self::operation;
 import self::run;
 import std::algebra;
 import std::core;
+import std::core::keeps;
 import std::core::loop;
 import std::data::bitvec::natural;
 import std::data::list::facts;
@@ -125,34 +127,32 @@ theorem lower_bound_finds<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(
     let place := (lower_bound(before, xs, n, key, fits)).fst.toNat();
     Between(less, xs, key, n.toNat(), place, place)
 } {
+    have start: Between(less, xs, key, n.toNat(), (N.of(0)).toNat(), n.toNat()) := {
+        rw((by omega: (N.of(0)).toNat() = 0));
+        Between::all(less, xs, key, n.toNat())
+    };
     rw(lower_bound);
-    apply Loop::repeat_rule(
-        lower_bound::loop(before, xs, n, key, fits), Refl(),
-        λ now => match now {
-            (asked, (lo, hi)) => Answers(asked, less) ∧ Between(less, xs, key, n.toNat(), lo.toNat(), hi.toNat())
-        },
-        λ end => Between(less, xs, key, n.toNat(), end.snd.fst.toNat(), end.snd.fst.toNat())
+    // while lo < hi && hi <= n
+    apply Loop::keeps(
+        lower_bound::loop(before, xs, n, key, fits), λ now => Answers(now.fst, less) ∧ Between(less, xs, key, n.toNat(), now.snd.fst.toNat(), now.snd.snd.toNat()), _,
+        Q = λ end => Between(less, xs, key, n.toNat(), end.snd.fst.toNat(), end.snd.fst.toNat()), start = ⟨answers, start⟩
     );
-    ?keeps := λ now on so_far => {
+    ?round := λ now more so_far => {
         let (asked, (lo, hi)) := now;
         let ⟨answers, known⟩ := so_far;
         let ⟨agree, after⟩ := Answers::next(answers, _);
-        let mid := middle(lo, hi, on.left);
+        let mid := middle(lo, hi, more.left);
         let here := at_nth(xs, (lo + (hi - lo) / 2).toNat(), _);
         apply either_branch(_, λ(then: Sigma(λ(_: F) => Sigma(λ(_: N) => N))) => Answers(then.fst, less) ∧ Between(less, xs, key, n.toNat(), then.snd.fst.toNat(), then.snd.snd.toNat()));
         ?yes := λ yes => ⟨after, Between::above(order, sorted, known, mid, here, chain(flip(agree), yes))⟩;
         ?no := λ no => ⟨after, Between::below(order, sorted, known, mid, here, chain(flip(agree), no))⟩;
     };
-    ?done := λ now over so_far => {
+    ?end := λ now over so_far => {
         let (asked, (lo, hi)) := now;
         let known := so_far.right;
         have met: hi.toNat() = lo.toNat() := if more: lo < hi { false_elim(over(⟨more, known.inside⟩)) } else { le_antisym(_, _, by omega, known.order) };
         rw(met) in known;
         known
-    };
-    ?start := {
-        rw((by omega: (N.of(0)).toNat() = 0));
-        ⟨answers, Between::all(less, xs, key, n.toNat())⟩
     };
 }
 
@@ -172,25 +172,25 @@ theorem lower_bound_cost<N: Natural, A, F: Operation<Pair<A, A>, Bool>, K: Order
 } {
     // What was spent and what the rest may cost are together at most what it may cost at the start.
     let most := spent(before) + K.of_nat(width(n.toNat())) * price;
+    have start: spent(before) + K.of_nat(width(n.toNat() - (N.of(0)).toNat())) * price <= most := {
+        rw((by omega: n.toNat() - (N.of(0)).toNat() = n.toNat()));
+        K.le_refl(_)
+    };
     rw(lower_bound);
-    apply Loop::repeat_rule(
-        lower_bound::loop(before, xs, n, key, fits), Refl(),
-        λ now => spent(now.fst) + K.of_nat(width(now.snd.snd.toNat() - now.snd.fst.toNat())) * price <= most,
-        λ end => spent(end.fst) <= most
+    // while lo < hi && hi <= n
+    apply Loop::keeps(
+        lower_bound::loop(before, xs, n, key, fits), λ now => spent(now.fst) + K.of_nat(width(now.snd.snd.toNat() - now.snd.fst.toNat())) * price <= most, _,
+        Q = λ end => spent(end.fst) <= most, start = start
     );
-    ?keeps := λ now on so_far => {
+    ?round := λ now more so_far => {
         let (asked, (lo, hi)) := now;
-        let mid := middle(lo, hi, on.left);
+        let mid := middle(lo, hi, more.left);
         have some: 0 < hi.toNat() - lo.toNat() := by omega;
         apply either_branch(_, λ(then: Sigma(λ(_: F) => Sigma(λ(_: N) => N))) => spent(then.fst) + K.of_nat(width(then.snd.snd.toNat() - then.snd.fst.toNat())) * price <= most);
         ?yes := λ _ => by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.above));
         ?no := λ _ => by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.below));
     };
-    ?done := λ now over so_far => by linarith(so_far, K.mul_nonneg(K.of_nat_nonneg(width(now.snd.snd.toNat() - now.snd.fst.toNat())), nonneg));
-    ?start := {
-        rw((by omega: n.toNat() - (N.of(0)).toNat() = n.toNat()));
-        K.le_refl(_)
-    };
+    ?end := λ now over so_far => by linarith(so_far, K.mul_nonneg(K.of_nat_nonneg(width(now.snd.snd.toNat() - now.snd.fst.toNat())), nonneg));
 }
 
 // An operation that counts its calls. The width of `n` is `log₂ n + 1`.
