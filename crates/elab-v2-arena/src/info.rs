@@ -1,12 +1,11 @@
-//! On-demand info tree: records expected types (goals), inferred types, and
-//! block statement scopes during elaboration of a single declaration.
+//! What an editor shows at a place in a declaration: the types that parts of it
+//! were checked against, the types that were found for them, and what is in
+//! scope between the statements of a block.
 //!
-//! Off unless a driver enables [`Module::set_recording_info`]. When off, every
-//! site checks a single `bool` (`self.module.record_info`), allocates nothing,
-//! and spends zero fuel. When on, raw arena handles are buffered on `Elab`
-//! (rolled back automatically by `undoing`) and spelled via `format_local` /
-//! `format_context_entries` inside `Drop for Elab` before the declaration's
-//! solver arena is reset — on both success and failure.
+//! Nothing is recorded unless [`Module::set_recording_info`] asks for it. Then
+//! `Elab` keeps terms of its arena, `undoing` forgets those of a failed attempt,
+//! and `run_and_harvest` prints them before the arena is reset, also if the
+//! declaration failed.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -48,7 +47,7 @@ pub struct TypeAt<'a> {
     pub expected: Option<&'a str>,
 }
 
-/// Raw unshelled note recorded while elaborating; spelled before arena reset.
+/// An item whose terms are not printed yet.
 pub(super) struct RawNote {
     kind: InfoKind,
     span: s::Span,

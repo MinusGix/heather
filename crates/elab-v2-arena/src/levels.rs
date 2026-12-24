@@ -20,6 +20,7 @@ pub(super) struct Levels {
     given: usize,
     spent: u64,
     trail: Vec<u16>,
+    pub stop: Option<Stop>,
 }
 struct Slot {
     site: Option<Span>,
@@ -194,10 +195,10 @@ impl Levels {
     }
     #[inline]
     pub fn charge(&mut self, n: usize) -> Result<()> {
-        if (self.fuel & 0x3FF) == 0 && heather_k1::cancel::stopped() {
-            return Err("cancelled".into());
-        }
-        self.fuel = self.fuel.checked_sub(n).ok_or("fuel")?;
+        let left = self.fuel.checked_sub(n).ok_or("fuel")?;
+        // Look about once in 1024 steps.
+        if (left ^ self.fuel) >> 10 != 0 && self.stop.as_ref().is_some_and(Stop::asked) { return Err("fuel".into()) }
+        self.fuel = left;
         Ok(())
     }
     fn width(&self, a: u32) -> usize {

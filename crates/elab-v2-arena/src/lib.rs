@@ -39,6 +39,8 @@ mod notation;
 mod registrations;
 mod hydration;
 mod info;
+mod stop;
+pub use stop::Stop;
 pub use hydration::{BlockForm, Form, Imports};
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
@@ -98,9 +100,6 @@ impl Error {
     fn wants_more(&self) -> bool { [tactics::SYNC, hooks::SYNC, omega::MISSING_ARITHMETIC, hydration::VACANT].contains(&&*self.message) }
 
     fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
-        if e == k::Error::Cancelled {
-            return Box::new("cancelled".into());
-        }
         let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
         // A limit decides nothing, so do not call the declaration rejected.
         let shown = (resource && message.starts_with("K1 ")).then(|| {
@@ -136,7 +135,7 @@ impl From<&'static str> for Error {
     fn from(message: &'static str) -> Self {
         Self {
             span: Span { start: 0, end: 0 },
-            resource: matches!(message, "fuel" | "depth" | "cancelled" | "arena overflow" | "meta overflow"
+            resource: matches!(message, "fuel" | "depth" | "arena overflow" | "meta overflow"
                 | "level overflow" | "expression overflow" | "index overflow"),
             message: message.into(),
             shown: None,
@@ -319,6 +318,7 @@ pub struct Module {
     // Record on-demand editor info (goals, types, block scopes). Off by default.
     record_info: bool,
     info: std::cell::RefCell<Vec<InfoItem>>,
+    stop: Option<Stop>,
     steps: u64,
     /// Whether the type expected of a call fills holes before its arguments
     /// are checked. See [Self::retry_forward].
@@ -388,6 +388,7 @@ impl Module {
             format_on_demand: false,
             record_info: false,
             info: Default::default(),
+            stop: None,
             steps: 0,
             forward: false,
             presumed: std::cell::Cell::new(false),
@@ -442,6 +443,9 @@ impl Module {
         *ast = tree.into_owned();
         result
     }
+
+    /// Make what comes next run out of steps as soon as this asks for it.
+    pub fn stop_when(&mut self, stop: Option<Stop>) { self.stop = stop; }
 
     pub fn set_format_on_demand(&mut self, on: bool) { self.format_on_demand = on; }
 
@@ -507,6 +511,7 @@ impl Module {
         self.grind.begin(ast, self.count);
         let roots = ast.roots.clone();
         let mut scratch = self.scratch.take().unwrap_or_default();
+        scratch.arena.levels.stop = self.stop.clone().filter(|_| !self.importing);
         // A file can introduce prerequisites before its first omega proof.
         // Stage their IDs too: switching arenas after publication is unsafe.
         if self.auto_intern && self.is_empty()
@@ -644,7 +649,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
-        if self.forward || original.message == "cancelled" || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        if self.forward || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
         self.forward = true;
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
@@ -659,7 +664,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
-        if !self.presumed.get() || original.message == "cancelled" || matches!(ast[root].kind.item, Item::Namespace(..))
+        if !self.presumed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
             || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
         self.certain = true;
         let result = self.item(ast, root, accept, scratch)
