@@ -151,17 +151,19 @@ impl Needs {
         if uses("ground") { Module::ground_names().for_each(&mut add); }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
+        if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Format(..)))
+            || ast.syntax.iter().any(|s| matches!(s, s::Surface::Generate(_) | s::Surface::GeneratorCall(_))) && mentioned.contains("show") { Module::format_names().for_each(&mut add); }
         // `positivity` asks `linarith`.
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
         if uses("abel") || uses("ring") { Module::sum_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
         let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
-        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
+        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff"), ("×", "Pair")] {
             if tokens.contains(op) { add(class); }
         }
         // `∃ i < n, P` is `∃ i: _, i < n ∧ P`.
-        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Binary(s::Binary::Conj, ..))) { add("And"); }
+        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Within(_))) { add("And"); }
         let known = |op: &&str| !view.designations(op).is_empty();
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();

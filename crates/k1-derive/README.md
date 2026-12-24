@@ -51,6 +51,11 @@ isn't. `DecEq::of` in `lib/std/core/equality.hthr` makes the instance from both.
 unfolds it. A field can have any type that isn't a function and doesn't mention another field. Where the
 type has to be computed to see that, `derive_ext_arena` needs the declarations before it (`prefix`).
 
+## A text
+
+`generate show(T);` isn't made here. [derive_show.rs](../elab-v2-arena/src/derive_show.rs) writes the instance as text, and
+it is read like any other declaration.
+
 ## Using the crate
 
 `derive_decidable_eq_arena` and `derive_ext_arena` take an arena with the checked declarations, and the
@@ -58,5 +63,5 @@ block of the type (`ArenaTarget`). They check what they made, publish it, and gi
 If something fails, nothing is left in the arena. `derive_ext` does the same with the reference kernel. The tests in
 [replay.rs](tests/replay.rs) have both kernels check what was made.
 
-A stored module has a row for each request, in the table `derive::decidable_eq` or `derive::ext`, with
+A stored module has a row for each request, in the table `derive::decidable_eq`, `derive::ext` or `derive::show`, with
 `target_type_hash` of the block. The elaborator compares the two when it opens the module.

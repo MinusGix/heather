@@ -2,6 +2,7 @@
 // them, loops, and what `omega` knows about them.
 export import std::core;
 export import std::core::loop;
+export import std::core::keeps;
 export import std::core::range;
 export import std::num::nat;
 export import std::num::operators;

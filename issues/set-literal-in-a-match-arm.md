@@ -41,3 +41,7 @@ theorem more(m: Multiset<ℕ>): Multiset::of([1]) + m = [1] + m { Refl() }      
 ## Done when
 
 The four examples check, and these places are written that way.
+
+## Log
+
+- 2026-12-24: The four examples check, for any type with an instance of `Operator::FromList`. In an arm, the instance inside of `FinSet<ℕ>` wasn't found yet, and the solver could fill a hole twice. A literal now waits for its type like a number does, so `Some([1])` works, and in `[1] + m` the other operand decides. Tests: `crates/k1-cli/tests/sets.hthr`. Left: the places in `lib/`.

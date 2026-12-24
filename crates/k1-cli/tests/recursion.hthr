@@ -3,6 +3,7 @@ import std::core;
 import std::num;
 import std::data;
 import std::word;
+import std::tactic::ground;
 
 // On a part of a parameter. The `match` can stand anywhere in the body, and the
 // function computes as if it were the whole one.
@@ -185,3 +186,31 @@ fn mirrored(t: Tree) → ℕ → ℕ {
 }
 
 theorem mirrored_ex: mirrored(Node(Leaf, 5, Leaf), 1) = 7 { Refl() }
+
+// A proof can split on what the function gives for the rest, and call itself with what it
+// learns there. `more` is about `sum_all(rest)`, as the call wants it.
+fn sum_all(xs: List<Option<ℕ>>) → Option<ℕ> {
+    match xs {
+        Nil => Some(0),
+        Cons(x, rest) => match x {
+            None => None,
+            Some(n) => match sum_all(rest) {
+                Some(m) => Some(n + m),
+                None => None,
+            },
+        },
+    }
+}
+
+theorem sum_all_proves(P: List<Option<ℕ>> → ℕ → Sort, nil: ∀ n: ℕ, P([], n), cons: ∀ x: Option<ℕ>, ∀ rest: List<Option<ℕ>>, ∀ m: ℕ, ∀ n: ℕ, P(rest, m) → P(Cons(x, rest), n), xs: List<Option<ℕ>>, n: ℕ, same: sum_all(xs) = Some(n)): P(xs, n) {
+    match xs {
+        Nil => nil(n),
+        Cons(x, rest) => match more: sum_all(rest) {
+            Some(m) => cons(x, rest, m, n, sum_all_proves(P, nil, cons, rest, m, more)),
+            None => match x {
+                Some(_) => by ground(same, sum_all, more),
+                None => by ground(same, sum_all),
+            },
+        },
+    }
+}

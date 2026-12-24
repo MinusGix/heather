@@ -616,12 +616,16 @@ impl<'a> Printer<'a> {
                 _ if let Some(Surface::Goal(_, name)) = self.notes.extra.get(&id) => { self.text("?"); self.name(*name); }
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
+                Format(values, end) => {
+                    for &(text, value) in values { todo.extend([S(self.ast[text]), E(value)]); }
+                    todo.push(S(self.ast[*end]));
+                }
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::DotHole(_))) => self.text("·"),
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::QuestionHole(_))) => self.text("?"),
                 Hole(None) => self.text("_"),
                 Hole(Some(n)) => { self.text("?"); self.name(*n); }
                 InferredSort => self.text("Sort(_)"),
-                Ranged(_) => self.text("_"),
+                Ranged(_) | Within(_) => self.text("_"),
                 Known(_) => self.text("_"),
                 Sort(None) => self.text("Sort"),
                 Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
@@ -700,15 +704,13 @@ impl<'a> Printer<'a> {
                         Surface::Index(_) => todo.extend([first, S("["), E(args[1].kind.value), S("]")]),
                         Surface::Each(_, all) => {
                             let Lambda(_, inner) = &self.ast[args[0].kind.value].kind else { unreachable!() };
-                            let (test, body) = match &self.ast[*inner].kind {
-                                Binary(_, test, body) => (*test, *body),
-                                Call(_, family) => {
-                                    let Lambda(params, body) = &self.ast[family[0].kind.value].kind else { unreachable!() };
-                                    (params[0].kind.ty, *body)
-                                }
+                            let family = match &self.ast[*inner].kind {
+                                Within(family) => *family,
+                                Call(_, family) => family[0].kind.value,
                                 _ => unreachable!(),
                             };
-                            todo.extend([S(if *all { "∀ " } else { "∃ " }), E(test), S(", "), E(body)]);
+                            let Lambda(params, body) = &self.ast[family].kind else { unreachable!() };
+                            todo.extend([S(if *all { "∀ " } else { "∃ " }), E(params[0].kind.ty), S(", "), E(*body)]);
                         }
                         Surface::Over(_, op) => {
                             let Project(from, _) = &self.ast[*f].kind else { unreachable!() };
@@ -742,7 +744,7 @@ impl<'a> Printer<'a> {
                 }
                 Call(f, args) if let Path(path) = &self.ast[*f].kind
                     && let [op] = path.as_slice()
-                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "∈" | "∪" | "∩" | "∖" | "⊆") =>
+                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "×" | "∈" | "∪" | "∩" | "∖" | "⊆") =>
                 {
                     let op = self.ast[op.kind];
                     let x = E(args[0].kind.value);
@@ -968,6 +970,12 @@ pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<St
             flat.push((start, end));
         }
         crate::wrap::Wrap::new(&ast, tokens, &mut layout, &mut at, flat, width, pack).run();
+    }
+    // A value in `f"…{x}…"` stays on its line.
+    let mut values = 0;
+    for (token, style) in tokens.iter().zip(&mut layout) {
+        if values > 0 { style.lines = 0; }
+        match token.kind { Kind::FormatStart => values += 1, Kind::FormatEnd => values -= 1, _ => {} }
     }
     let mut out = String::with_capacity(source.len());
     for (i, (&token, style)) in tokens.iter().zip(layout).enumerate() {
@@ -1229,6 +1237,9 @@ fn space_between(source: &str, a: Token, b: Token) -> bool {
     let separated = a.span.end != b.span.start;
     match (a.kind, b.kind) {
         // Adjacency disambiguates generics, shifts, ranges and bind arrows.
+        // `{{` is a brace in the text.
+        (FormatStart | FormatMiddle, LBrace) => true,
+        (FormatStart | FormatMiddle, _) | (_, FormatMiddle | FormatEnd) => false,
         (Then | Compose, _) | (_, Then | Compose) => true,
         (_, Lt) | (Lt, Minus) | (Gt, Gt) | (Dot, Dot) | (Pipe, Minus) => separated,
         (Question, Ident) => false,

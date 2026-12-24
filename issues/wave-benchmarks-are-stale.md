@@ -1,10 +1,10 @@
 ---
 title: The Wave 7 to 10 benchmarks no longer run
-status: open
+status: closed
 labels: [perf]
 area: infrastructure
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 `wave7_bench` to `wave10_bench` in `crates/k1-corpus/tests` are ignored, so no
@@ -18,3 +18,7 @@ suite runs them. All four fail:
 
 Either update them or delete them. `crates/k1-bench` has the current
 measurements.
+
+## Log
+
+- 2026-12-24: Deleted, with the five cache programs in tests/support that nothing called. scripts/perf measures cold, warm and edited checks.

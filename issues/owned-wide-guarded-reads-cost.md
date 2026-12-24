@@ -17,8 +17,8 @@ fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs)) → u64 {
     else if xs[0] == 60 { 0 } else if xs[1] == 61 { 1 } …      // 16 such tests
     else { 99 }
 }
-fn f_native → Native(f) { by read }
-theorem f_compiles: (Native::compile_native(f_native)).ok = true { Refl() }
+fn f::native → Native(f) { by read }
+theorem f_compiles: (Native::compile_native(f::native)).ok = true { Refl() }
 ```
 
 ```text

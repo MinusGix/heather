@@ -12,10 +12,10 @@ milestone: [nc-optimizer]
 
 ```
 lib/std/cost/native/optimized.hthr:67:139: error: elaboration exceeded its limit (fuel). Split the declaration into smaller steps
-        … Table::of_list(sort_native.routine.params), sort_native.better())(End, sort_says(n), …
+        … Table::of_list(sort::native.routine.params), sort::native.better())(End, sort_says(n), …
 ```
 
-`sort_shown_is` and `sort_bound_is` both stop at `sort_native.better()`, so it is the optimizer that takes more steps, and not the statement. This stops `scripts/test` at the
+`sort_shown_is` and `sort_bound_is` both stop at `sort::native.better()`, so it is the optimizer that takes more steps, and not the statement. This stops `scripts/test` at the
 library check.
 
 **Where it comes from.** Two merges that are fine alone. The files of `lib/std/cost` at 6a0da8430, put into each of these:
@@ -34,4 +34,4 @@ It wasn't seen, since no branch had both. Between a3fddfee1 and 833385cbd, 4dc75
 
 ## Log
 
-- 2026-12-24: - 2026-12-24: Settled for this theorem. `sort_better_time` is `sort_native.code_time_counted(Refl())` now, and the two theorems that ran out of steps are gone: they had what is left to prove written out by hand. Only the bound is written down, and the kernel compares it with the one that it computes from the code. It checks on 03619d23d with the newer optimizer, in 2 seconds. When the optimizer gets better the bound changes, and then the check says so.
+- 2026-12-24: - 2026-12-24: Settled for this theorem. `sort_better_time` is `sort::native.code_time_counted(Refl())` now, and the two theorems that ran out of steps are gone: they had what is left to prove written out by hand. Only the bound is written down, and the kernel compares it with the one that it computes from the code. It checks on 03619d23d with the newer optimizer, in 2 seconds. When the optimizer gets better the bound changes, and then the check says so.

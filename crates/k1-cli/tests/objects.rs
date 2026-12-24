@@ -387,8 +387,8 @@ fn the_header_fits_the_code() {
 /// tested, too. The last two functions have something that isn't tested.
 const TESTED: &str = "import std::data::list::buffer;
 fn even(n: u64) → Bool { n % 2 == 0 }
-fn even_native → Native(even) { by read }
-register native even_native;
+fn even::native → Native(even) { by read }
+register native even::native;
 fn joined(xs: List<u8>, ys: List<u32>, i, j: u64, a: i.toNat() < len(xs), b: j.toNat() < len(ys)) → u64 { xs[i].resize(64) * 1000 + ys[j].resize(64) }
 fn halved(n: u64, h: even(n) == true) → u64 { if even(n / 2) { n / 2 } else { n / 2 + 1 } }
 fn fibonacci(n, one: u64, h: one == 1) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1, one, h) + fibonacci(n - 2, one, h) } }
@@ -568,24 +568,24 @@ fn below(n: u64, h: 1 <= rank(n < 5)) → u64 { n }
 /// call the same ones, and one of those is exported, too.
 const HELPER: &str = "
 fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
-fn mix_native → Native(mix) { by read }
-register native mix_native;
+fn mix::native → Native(mix) { by read }
+register native mix::native;
 fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
-fn twice_native → Native(twice) { by read }
-register native twice_native;
+fn twice::native → Native(twice) { by read }
+register native twice::native;
 ";
 const OTHER: &str = "
 fn stir(a, b: u64) → u64 { a - b }
-fn mix_native → Native(stir) { by read }
-register native mix_native;
+fn mix::native → Native(stir) { by read }
+register native mix::native;
 ";
 const CALLS: &str = "import helper;
 import other;
 fn both(n: u64) → u64 { mix(stir(n, 3), 3) }
 fn four(a, b: u64) → u64 { twice(mix(a, b), twice(b, a)) }
 fn fibonacci(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1) + fibonacci(n - 2) } }
-fn fibonacci_native → Native(fibonacci) { by read }
-register native fibonacci_native;
+fn fibonacci::native → Native(fibonacci) { by read }
+register native fibonacci::native;
 fn far(n, m: u64) → u64 { mix(fibonacci(n), fibonacci(m)) }
 ";
 const CALLS_CALLER: &str = r#"
@@ -619,7 +619,7 @@ fn a_file_has_each_function_once() {
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let proof = at.read("proof.hthr");
     let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
-    assert_eq!(parts, ["helper::mix_native", "other::mix_native", "calls::fibonacci_native", "both_native", "helper::twice_native", "four_native", "far_native"].map(|n| format!("Native::part({n})")));
+    assert_eq!(parts, ["helper::mix::native", "other::mix::native", "calls::fibonacci::native", "both::native", "helper::twice::native", "four::native", "far::native"].map(|n| format!("Native::part({n})")));
     // A debugger can name the others, too.
     assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
@@ -672,6 +672,28 @@ int main(void) {
         uint32_t product = 1;
         for (uint64_t k = 0; k < 8; k++) { shorts[count + k] |= 1; product = (uint16_t)(product * (uint16_t)((uint32_t)shorts[count + k] * factor)); }
         CHECK(products(shorts, 8 + count, factor, count) == product);
+
+        /* Answers to tests, for close and equal values too, and for ones with the top bit. */
+        uint8_t *text = room(32 + count);
+        uint32_t *us = room(64), *vs = room(64), *few = room(16), letters = 0, less = 0;
+        uint16_t *as = room(48), *bs = room(48), sum16 = 0;
+        uint64_t sign = 0;
+        for (uint64_t k = 0; k < 32; k++) { if (text[count + k] & 1) text[count + k] = (uint8_t)(94 + (text[count + k] >> 1) % 32); letters |= (uint32_t)(text[count + k] >= 97 && text[count + k] <= 122) << k; }
+        CHECK(small_letters(text, 32 + count, count) == letters);
+        for (uint64_t k = 0; k < 16; k++) { uint64_t r = next_word(); if (r & 1) vs[k] = us[k] + (uint32_t)(r >> 1) % 3 - 1; if (r % 5 == 0) vs[k] = 7; less |= (uint32_t)(us[k] < vs[k] || vs[k] == 7) << k; }
+        CHECK(less_or_seven(us, 16, vs, 16) == less);
+        for (uint64_t k = 0; k < 4; k++) { uint64_t r = next_word(); if (r % 3 == 0) few[k] = 0; if (r % 3 == 1) few[k] = x + (uint32_t)(r >> 8) % 3 - 1; sign |= (uint64_t)(((int32_t)x < (int32_t)few[k]) != (few[k] != 0)) << k; }
+        CHECK(less_with_sign(few, 4, x) == sign);
+        bool far = false;
+        for (uint64_t k = 0; k < 24; k++) {
+            bs[k] = (uint16_t)(as[k] + (n % 3 ? 0 : 990 + n / 3 % 20));
+            if (k == n % 31) bs[k] = (uint16_t)next_word();
+            if (n % 4 == 0) as[k] = 3;
+            far |= as[k] != bs[k] && ((uint16_t)(as[k] + 100) < bs[k] || (uint16_t)(bs[k] - as[k]) > 1000) && as[k] != 3;
+        }
+        CHECK(any_far(as, 24, bs, 24) == far);
+        for (uint64_t k = 0; k < 8; k++) sum16 += (uint16_t)(((uint32_t)as[k] * as[k] - 3) * (uint16_t)(factor + 1) + (uint16_t)~as[k]);
+        CHECK(polynomial(as, 24, factor) == sum16);
     }
     /* Two GiB that nobody writes to, but for the last page. */
     uint64_t n = 268435455, *far = mmap(NULL, 8 * (n + 513), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -685,7 +707,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
@@ -696,13 +718,13 @@ fn lanes_give_what_c_gives_one_by_one() {
 /// stack, from C, between our own functions, and in a loop.
 const MANY: &str = r#"
 fn eight(a: u8, b: u16, c: u32, d: u64, e: u8, f: u64, g: u16, h: Bool) → u64 { if h { d - f + a.resize(64) + b.resize(64) + c.resize(64) + e.resize(64) + g.resize(64) } else { g.resize(64) } }
-fn eight_native → Native(eight) { by read }
-register native eight_native;
+fn eight::native → Native(eight) { by read }
+register native eight::native;
 
 // Its own arguments on the stack go to those of the function that it calls, in another order.
 fn turned(a, b, c, d, e, f, g, h, i: u64) → u64 { let x := eight(i.resize(8), h.resize(16), g.resize(32), f, e.resize(8), d, c.resize(16), b < a); x + eight(1, 2, 3, i, 5, h, 7, true) * i + g }
-fn turned_native → Native(turned) { by read }
-register native turned_native;
+fn turned::native → Native(turned) { by read }
+register native turned::native;
 
 // Four buffers, so the last one and more are on the stack. The tests of the preconditions
 // find them there.
@@ -782,29 +804,29 @@ const RESULTS: &str = r#"
 struct Ten { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64 }
 
 fn spread(x, y: u64) → Ten { Ten::mk(x, y, x + y, x - y, x * y, x ⊕ y, x + 1, y + 1, x + x, y + y) }
-fn spread_native → Native(spread) { by read }
-register native spread_native;
+fn spread::native → Native(spread) { by read }
+register native spread::native;
 
 fn gather(x, y: u64) → u64 { let t := spread(x, y); t.a + 2 * t.b + 3 * t.c + 4 * t.d + 5 * t.e + 6 * t.f + 7 * t.g + 8 * t.h + 9 * t.i + 10 * t.j }
 
 // With two ways to return, register rax says which one it was.
 inductive Parts { all(t: Ten, k: u64), one(x: u8), none }
 fn parts(x, y: u64) → Parts { if x < y { Parts::all(spread(x, y), x) } else { if x == y { Parts::none } else { Parts::one(x.resize(8)) } } }
-fn parts_native → Native(parts) { by read }
-register native parts_native;
+fn parts::native → Native(parts) { by read }
+register native parts::native;
 fn part(x, y: u64) → u64 { match parts(x, y) { all(t, k) => t.a - t.b + t.c * t.d + t.e - t.f + t.g * t.h - t.i + t.j * k, one(x) => x.resize(64), none => 7 } }
 
 // Seven arguments and ten words of results: both are in the caller's first slots.
 fn shifted(a, b, c, d, e, f, g: u64) → Ten { Ten::mk(g, a, b, c, d, e, f, a + g, b ⊕ f, c - e) }
-fn shifted_native → Native(shifted) { by read }
-register native shifted_native;
+fn shifted::native → Native(shifted) { by read }
+register native shifted::native;
 fn round_of(a, b, c, d, e, f, g: u64) → u64 { let t := shifted(a, b, c, d, e, f, g); let u := shifted(t.j, t.i, t.h, t.g, t.f, t.e, t.d); t.a + 3 * u.a - t.b * u.b + t.c * u.c - u.d + 5 * u.e + u.f * t.f - u.g + 7 * u.h + t.i * u.i - 11 * u.j }
 
 // Five buffers come back, in another order.
 struct Five { a: List<u8>, b: List<u8>, c: List<u8>, d: List<u8>, e: List<u8> }
 fn moved(a, b, c, d, e: List<u8>) → Five { Five::mk(e, c, a, b, d) }
-fn moved_native → Native(moved) { by read }
-register native moved_native;
+fn moved::native → Native(moved) { by read }
+register native moved::native;
 fn read_moved(a, b, c, d, e: List<u8>, i: u64, ha: i.toNat() < len(a), hb: i.toNat() < len(b), hc: i.toNat() < len(c), hd: i.toNat() < len(d), he: i.toNat() < len(e)) → u8 {
     let m := moved(a, b, c, d, e);
     let n := moved(m.a, m.b, m.c, m.d, m.e);
@@ -926,8 +948,8 @@ fn down(xs: List<u64>, n: u64) → List<u64> decreases n.toNat() {
 fn small → List<u8> { [5, 6, 255] }
 fn or_small(xs: List<u8>, b: Bool) → List<u8> { if b { small() } else { xs } }
 fn at(i: u64) → u8 { if h: i.toNat() < 3 { small()[i] } else { 0 } }
-fn at_native → Native(at) { by read }
-register native at_native;
+fn at::native → Native(at) { by read }
+register native at::native;
 fn odds → List<u16> { [1, 3, 5, 7, 65535] }
 fn odd(i: u64, h: at(i) == 6) → u16 { if h: i.toNat() < 5 { odds()[i] } else { 0 } }
 "#;
@@ -1014,7 +1036,7 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
     ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at::native → Native(at) { by read }\nregister native at::native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
     ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    let a := if h: 0 < len(xs) { xs[0] } else { 0 };\n    if h: 0 < len(zs) { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
@@ -1170,7 +1192,7 @@ fn a_program_reads_its_input_to_the_end() {
 #[test]
 fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
-    let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again_native → Native(again) { by read }\nregister native again_native;\n";
+    let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
         ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
