@@ -109,15 +109,15 @@ namespace Native {
                 };
                 have parts: mul(j, w) + b = i := std::num::nat::div_mul_add_mod(i, w);
                 have inside: b < w := std::num::nat::mod_lt(i, w, some);
-                have place: i = w * j + b := chain(flip(parts), cong_fn(λ(k: Nat) => k + b, std::num::nat::mul_comm(j, w)));
+                have place: i = w * j + b := Eq::trans(parts, cong_fn(λ(k: Nat) => k + b, std::num::nat::mul_comm(j, w)));
                 have there: j < h := std::num::nat::div_lt_of_lt_mul(i, w, h, eq_subst_r(λ(n: Nat) => i < n, size, less));
-                chain(cong_fn(Bits::bit(x), place), chain(flip(Lanes::lane_bit(x, w, j, b, inside)), chain(cong_fn(λ(z: Bits(w)) => Bits::bit(z, b), each_(j, there)), chain(Lanes::lane_bit(y, w, j, b, inside), cong_fn(Bits::bit(y), flip(place))))))
+                Eq::trans(cong_fn(Bits::bit(x), place), Eq::trans(Lanes::lane_bit(x, w, j, b, inside), Eq::trans(cong_fn(λ(z: Bits(w)) => Bits::bit(z, b), each_(j, there)), Eq::trans(Lanes::lane_bit(y, w, j, b, inside), cong_fn(Bits::bit(y), place)))))
             })
         }
 
         // A part of a register that was made lane by lane is made of the lanes that it has.
         theorem part_of(w, h, g: Nat, size: g = mul(w, h), some: 0 < w, i: Nat, inside: i < 128 / g, f, f': Nat → Bits(w), same_: ∀ j: Nat, j < h → f(h * i + j) = f'(j)): Bits::lane(Bits::ofLanes(128, w, f), g, i) = Bits::ofLanes(g, w, f') {
-            have lanes_: h = g / w := eq_subst_l(λ(g: Nat) => h = g / w, size, flip((std::num::nat::div_mod_unique(mul(w, h), w, h, 0, by ring, some)).left));
+            have lanes_: h = g / w := eq_subst_l(λ(g: Nat) => h = g / w, size, (std::num::nat::div_mod_unique(mul(w, h), w, h, 0, by ring, some)).left);
             by_lanes(w, h, size, _, _, λ j less => {
                 have there: h * i + j < 128 / w := {
                     let all := mul(div(128, g), g);
@@ -126,13 +126,13 @@ namespace Native {
                     have lanes_there: mul(w, Succ(h * i + j)) <= mul(w, h * i + h) := std::num::nat::mul_le_mono_l(w, Succ(h * i + j), h * i + h, by omega);
                     have whole_: mul(w, h * i + h) = mul(Succ(i), g) := {
                         have one: mul(w, h * i + h) = mul(w, h * i) + mul(w, h) := mul_add_distr(w, h * i, h);
-                        have two: mul(w, h * i) = mul(i, g) := chain(flip(mul_assoc(w, h, i)), chain(cong_fn(λ(k: Nat) => mul(k, i), flip(size)), std::num::nat::mul_comm(g, i)));
+                        have two: mul(w, h * i) = mul(i, g) := Eq::trans(mul_assoc(w, h, i), cong_fn(λ(k: Nat) => mul(k, i), size.symm).trans(std::num::nat::mul_comm(g, i)));
                         have next: mul(Succ(i), g) = g + mul(i, g) := Refl();
                         by omega
                     };
                     std::num::nat::le_div_of_mul_le(128, w, Succ(h * i + j), some, by omega)
                 };
-                chain(Lanes::inner(_, g, w, h, i, j, size, less), chain(x86::Thread::LaneBits::Lanes::of(128, w, f, h * i + j, there), chain(same_(j, less), flip(x86::Thread::LaneBits::Lanes::of(g, w, f', j, eq_subst_r(λ(m: Nat) => j < m, lanes_, less))))))
+                Eq::trans(Lanes::inner(_, g, w, h, i, j, size, less), Eq::trans(x86::Thread::LaneBits::Lanes::of(128, w, f, h * i + j, there), Eq::trans(same_(j, less), x86::Thread::LaneBits::Lanes::of(g, w, f', j, eq_subst_r(λ(m: Nat) => j < m, lanes_, less)))))
             })
         }
 
@@ -140,12 +140,12 @@ namespace Native {
 
         theorem part_zip(w, g: Nat, some: 0 < w, ok: fills(w, g) = true, f, f': Bits(w) → Bits(w) → Bits(w), same_: ∀ a, b: Bits(w), f(a, b) = f'(a, b), x, y: Bits(128), i: Nat, inside: i < 128 / g): Bits::lane(Lanes::zipLanes(w, f, x, y), g, i) = Lanes::zipLanes(w, f', Bits::lane(x, g, i), Bits::lane(y, g, i)) {
             let size := fills_is(w, g, ok);
-            part_of(w, div(g, w), g, size, some, i, inside, _, _, λ j less => chain(same_(_, _), cong_args(f', flip(Lanes::inner(x, g, w, div(g, w), i, j, size, less)), flip(Lanes::inner(y, g, w, div(g, w), i, j, size, less)))))
+            part_of(w, div(g, w), g, size, some, i, inside, _, _, λ j less => same_(_, _).trans(cong_args(f', Lanes::inner(x, g, w, div(g, w), i, j, size, less).symm, Lanes::inner(y, g, w, div(g, w), i, j, size, less).symm)))
         }
 
         theorem part_map(w, g: Nat, some: 0 < w, ok: fills(w, g) = true, f: Bits(w) → Bits(w), x: Bits(128), i: Nat, inside: i < 128 / g): Bits::lane(Lanes::mapLanes(w, f, x), g, i) = Lanes::mapLanes(w, f, Bits::lane(x, g, i)) {
             let size := fills_is(w, g, ok);
-            part_of(w, div(g, w), g, size, some, i, inside, _, _, λ j less => cong_fn(f, flip(Lanes::inner(x, g, w, div(g, w), i, j, size, less))))
+            part_of(w, div(g, w), g, size, some, i, inside, _, _, λ j less => cong_fn(f, Lanes::inner(x, g, w, div(g, w), i, j, size, less)))
         }
 
         // PAND, POR and PXOR do the same to a part of any size.
@@ -210,7 +210,7 @@ namespace Native {
 
         // In each half it is lane `k` of that half.
         theorem taken_half(which: Nat, v: Bits(128), i, j, k: Nat, there: taken_from(which, 2 * i + j) = 2 * i + k, here: taken_from(which, j) = k, less: k < 2): taken(which, v, 2 * i + j) = taken(which, Bits::lane(v, 64, i), j) {
-            chain(taken_is(which, v, 2 * i + j, 2 * i + k, there), chain(flip(Lanes::inner(v, 64, 32, 2, i, k, Refl(), less)), flip(taken_is(which, Bits::lane(v, 64, i), j, k, here))))
+            taken_is(which, v, 2 * i + j, 2 * i + k, there).trans(Eq::trans(Lanes::inner(v, 64, 32, 2, i, k, Refl(), less), taken_is(which, Bits::lane(v, 64, i), j, k, here).symm))
         }
 
         theorem two_by_two(P: Nat → Nat → Sort, i: Nat, less: i < 2, lower: Pair<P(0)(0), P(0)(1)>, upper: Pair<P(1)(0), P(1)(1)>): ∀ j: Nat, j < 2 → P(i)(j) {
@@ -259,12 +259,12 @@ namespace Native {
 
         theorem part_value_right(g, takes, k: Nat, t: Step, real: step_ok(takes, k, t) = true, ok: in_parts(g, t) = true, i: Nat, inside: i < 128 / g, value: Input → Bits(128), part: Input → Bits(g), same_: ∀ x: Input, Bits::lane(value(x), g, i) = part(x)): Bits::lane(step_value(t, value), g, i) = part_value(g, t, part) {
             match t generalizing (real, ok) {
-                step_two(o, x, y) => chain(part_two_right(g, o, (both_true(_, _, real)).fst, ok, value(x), value(y), i, inside), cong_args(part_two(g, o), same_(x), same_(y))),
+                step_two(o, x, y) => part_two_right(g, o, (both_true(_, _, real)).fst, ok, value(x), value(y), i, inside).trans(cong_args(part_two(g, o), same_(x), same_(y))),
                 step_turn(which, x) => {
                     let t := both_true(_, _, ok);
                     have halves: g = 64 := same_sound(g, 64, t.fst);
                     let turn := λ(g: Nat) => (part: Input → Bits(g)) → (i < 128 / g) → (∀ x: Input, Bits::lane(value(x), g, i) = part(x)) → Bits::lane(ShuffleOp::apply(BitVec::ofNat(which), value(x), ShuffleOp::pshufd), g, i) = ShuffleOp::apply(BitVec::ofNat(which), part(x), ShuffleOp::pshufd);
-                    have right: turn(64) := λ part inside same_ => chain(turn_right(which, t.snd, value(x))(i, inside), cong_fn(λ(v: Bits(64)) => ShuffleOp::apply(BitVec::ofNat(which), v, ShuffleOp::pshufd), same_(x)));
+                    have right: turn(64) := λ part inside same_ => turn_right(which, t.snd, value(x))(i, inside).trans(cong_fn(λ(v: Bits(64)) => ShuffleOp::apply(BitVec::ofNat(which), v, ShuffleOp::pshufd), same_(x)));
                     eq_subst_l(turn, halves, right)(part, inside, same_)
                 }
             }

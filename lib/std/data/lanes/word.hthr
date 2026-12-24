@@ -62,7 +62,7 @@ namespace Loop {
     {
         let xs_ := Gives::load(n, m, xs, one := λ i h => lt_of_lt_of_le(_, _, _, h, p), many := λ i there => le_trans(_, _, _, there, p));
         let ys_ := Gives::load(n, m, ys, one := λ i h => lt_of_lt_of_le(_, _, _, h, q), many := λ i there => le_trans(_, _, _, there, q));
-        chain(count_same(_, _, Refl(), Refl(), λ i total h => cong_args(λ g g' => op(total, f(at(xs, i, g), at(ys, i, g'))), le_unique(_, _, _, _), le_unique(_, _, _, _)), start), count_widened(some, fits, Widened::add(Gives::both(f, xs_, ys_), start)))
+        count_same(_, _, Refl(), Refl(), λ i total h => cong_args(λ g g' => op(total, f(at(xs, i, g), at(ys, i, g'))), le_unique(_, _, _, _), le_unique(_, _, _, _)), start).trans(count_widened(some, fits, Widened::add(Gives::both(f, xs_, ys_), start)))
     }
 
     theorem each_in_groups<A, B>(n, g: Nat, some: 0 < n * g, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
@@ -87,8 +87,8 @@ namespace Lanes {
     theorem change_gives<A>(n, m: Nat, value: (i: Nat) → i < m → A → A): GivesNew(n, m, value, change(n, m, value)) {
         λ b i j there h less => {
             let now := present(n, b, i, there);
-            have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) := at_of_nth(_, _, _, _, chain(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less), at_nth(b.items, i + j, _)));
-            chain(nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less), binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
+            have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) := at_of_nth(_, _, _, _, nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
+            nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less).trans(binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
         }
     }
 }
@@ -98,7 +98,7 @@ namespace Loop {
     theorem change_in_lanes<A>(n, m: Nat, some: 0 < n, out: Buffer(A, m), value: (i: Nat) → i < m → A → A, { here, there: ∀ i: Nat, i < m → i < m }, fits: m < pow(2, 64)):
         Loop::run(Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, here(i, h))), there(i, h))), (0, out)) = Lanes::write_by(n, m, some, fits, value, Lanes::change(n, m, value), out)
     {
-        chain(count_same(_, _, Refl(), Refl(), λ i out h => binary(λ g h' => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, g)), h'), _, _, _, _, le_unique(_, _, _, h), le_unique(_, _, _, h)), out), count_widened(some, fits, Widened::change(value, Lanes::change_gives(n, m, value), out)))
+        count_same(_, _, Refl(), Refl(), λ i out h => binary(λ g h' => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, g)), h'), _, _, _, _, le_unique(_, _, _, h), le_unique(_, _, _, h)), out).trans(count_widened(some, fits, Widened::change(value, Lanes::change_gives(n, m, value), out)))
     }
 
     // `out[i] := value(i)`

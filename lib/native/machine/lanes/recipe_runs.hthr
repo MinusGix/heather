@@ -127,16 +127,16 @@ namespace Native {
                     let e := made.before;
                     let old1 := λ(q: Nat)(j: Nat) => way(same(j, i), step_value(t, input_value(u(q), old(q))), old(q)(j));
                     have next: Cooking(have_, takes, d, count, Succ(i), u, old1, s1) := Cooking::mk(
-                        λ q less j there => chain(same_both(e, low_more(low(j, there), base_after(d, count, i))(q, less)), h.given_(q, less, j, there)),
+                        λ q less j there => same_both(e, low_more(low(j, there), base_after(d, count, i))(q, less)).trans(h.given_(q, less, j, there)),
                         λ q less j under => match e_: same(j, i) {
                             true => {
                                 have here: j = i := same_sound(j, i, e_);
-                                eq_subst_l(λ(j: Nat) => both_at(s1.at, step_base(d, count, j) + 2 * q) = step_value(t, input_value(u(q), old(q))), here, chain(made_at(r, q, less), step_gives(h, t, now.fst, q, less)))
+                                eq_subst_l(λ(j: Nat) => both_at(s1.at, step_base(d, count, j) + 2 * q) = step_value(t, input_value(u(q), old(q))), here, made_at(r, q, less).trans(step_gives(h, t, now.fst, q, less)))
                             },
                             false => {
-                                have other: j = i → Empty := λ p => impossible_tf(chain(flip(chain(cong_fn(λ(k: Nat) => same(j, k), flip(p)), same_self(j))), e_));
+                                have other: j = i → Empty := λ p => impossible_tf(cong_fn(λ(k: Nat) => same(j, k), p.symm).trans(same_self(j)).symm.trans(e_));
                                 have earlier: j < i := by omega;
-                                chain(same_both(e, step_before(d, count, i, j, q, earlier, less)), h.steps(q, less, j, earlier))
+                                same_both(e, step_before(d, count, i, j, q, earlier, less)).trans(h.steps(q, less, j, earlier))
                             }
                         }
                     );

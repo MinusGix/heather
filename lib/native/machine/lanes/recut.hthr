@@ -28,13 +28,13 @@ namespace Native {
 
         // Both halves of a lane of 32 bits.
         theorem both_filled(r: Bits(128), i: Nat, { c: Bool }, first_: Bits::lane(r, 16, 2 * i + 0) = Packed::filled(16, c), second_: Bits::lane(r, 16, 2 * i + 1) = Packed::filled(16, c)): Bits::lane(r, 32, i) = Packed::filled(32, c) {
-            chain(two_halves_16(Bits::lane(r, 32, i)), chain(cong_args(pair_of(32), chain(Lanes::inner(r, 32, 16, 2, i, 0, Refl(), by omega), first_), chain(Lanes::inner(r, 32, 16, 2, i, 1, Refl(), by omega), second_)), pair_filled(Width::w16, Refl(), c)))
+            two_halves_16(Bits::lane(r, 32, i)).trans(cong_args(pair_of(32), Lanes::inner(r, 32, 16, 2, i, 0, Refl(), by omega).trans(first_), Lanes::inner(r, 32, 16, 2, i, 1, Refl(), by omega).trans(second_)).trans(pair_filled(Width::w16, Refl(), c)))
         }
 
         theorem half_of_long(a: Bits(128), j: Nat, { c: Bool }, h: Bits::lane(a, 64, j) = Packed::filled(64, c)): Pair<Bits::lane(a, 32, 2 * j + 0) = Packed::filled(32, c), Bits::lane(a, 32, 2 * j + 1) = Packed::filled(32, c)> {
             (
-                chain(flip(Lanes::inner(a, 64, 32, 2, j, 0, Refl(), by omega)), chain(cong_fn(λ(x: Bits(64)) => Bits::lane(x, 32, 0), h), (half_filled(c)).fst)),
-                chain(flip(Lanes::inner(a, 64, 32, 2, j, 1, Refl(), by omega)), chain(cong_fn(λ(x: Bits(64)) => Bits::lane(x, 32, 1), h), (half_filled(c)).snd))
+                Eq::trans(Lanes::inner(a, 64, 32, 2, j, 0, Refl(), by omega), cong_fn(λ(x: Bits(64)) => Bits::lane(x, 32, 0), h).trans((half_filled(c)).fst)),
+                Lanes::inner(a, 64, 32, 2, j, 1, Refl(), by omega).symm.trans(cong_fn(λ(x: Bits(64)) => Bits::lane(x, 32, 1), h).trans((half_filled(c)).snd))
             )
         }
 
@@ -67,7 +67,7 @@ namespace Native {
 
         // Each answer next to itself.
         theorem beside_itself(half: Half, w: Width, h: has_wider(w) = true, a: Bits(128), j: Nat, less: j < lanes_in(wider(w)), { c: Bool }, e: Bits::lane(a, bits(w), start_of(half, lanes_in(wider(w))) + j) = Packed::filled(bits(w), c)): Bits::lane(two_value(VecTwo::two_mixed(half, lane_of(w)), a, a), bits(wider(w)), j) = Packed::filled(bits(wider(w)), c) {
-            chain(pair_lane(half, w, h, a, a, j, less), chain(cong_args(pair_of(bits(wider(w))), e, e), pair_filled(w, h, c)))
+            pair_lane(half, w, h, a, a, j, less).trans(cong_args(pair_of(bits(wider(w))), e, e).trans(pair_filled(w, h, c)))
         }
 
         // ## All registers
@@ -79,9 +79,9 @@ namespace Native {
                 let p := lanes_in(wider(w));
                 let i := start_of(half_at(q), p) + j;
                 have inside: i < lanes_in(w) := eq_subst_r(λ(m: Nat) => i < m, two_of_each(w, h), start_in(q, p, j, below));
-                have here: mul(k, lanes_in(w)) + i = mul(q, p) + j := chain(cong_fn(λ(m: Nat) => mul(k, m) + i, two_of_each(w, h)), same_lane(p, q, j));
+                have here: mul(k, lanes_in(w)) + i = mul(q, p) + j := cong_fn(λ(m: Nat) => mul(k, m) + i, two_of_each(w, h)).trans(same_lane(p, q, j));
                 have small: mul(k, lanes_in(w)) + i < n := eq_subst_l(λ(m: Nat) => m < n, here, there_);
-                chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, bits(wider(w)), j), made_at(r, q, less)), beside_itself(half_at(q), w, h, _, j, below, chain(g(k, half_less(q, count, less))(i, inside, small), cong_fn(Packed::filled(bits(w)), same_place(x, here, small, there_)))))
+                cong_fn(λ(z: Bits(128)) => Bits::lane(z, bits(wider(w)), j), made_at(r, q, less)).trans(beside_itself(half_at(q), w, h, _, j, below, g(k, half_less(q, count, less))(i, inside, small).trans(cong_fn(Packed::filled(bits(w)), same_place(x, here, small, there_)))))
             }
         }
 
@@ -238,7 +238,7 @@ namespace Native {
                         have not_: leb(steps(w), steps(to)) = false := e;
                         have less: steps(to) < steps(w) := match lt_or_ge(steps(to), steps(w)) {
                             Inl(lower) => lower,
-                            Inr(past) => impossible_tf(chain(flip(leb_true(_, _, past)), not_))
+                            Inr(past) => impossible_tf(Eq::trans(leb_true(_, _, past), not_))
                         };
                         eq_subst_l(λ(c: Cut) => Recut(_, own, f, Packed::filled, _, x, to, d, c, s), way_false(leb(steps(w), steps(to)), down_, up_, e), eq_subst_r(λ(v: Width) => Recut(_, own, f, Packed::filled, _, x, v, d, cut_up(sub(steps(w), steps(to)))(w)(a)(count)(d), s), widened_to(w, to, less), cut_up_right(f, sub(steps(w), steps(to)))(w, a, count, d, s, less_than_all(w, to), low, all, h)))
                     }
@@ -277,7 +277,7 @@ namespace Native {
         }
 
         theorem fitted({ own: Rights }, f: Frame(own), { m: Nat }, { x: Lanes<Bool, m> }, w, to: Width, a: Registers, d: Nat, s: Mach, low: Low(a, registers_for(m, w), d), from_: mul(registers_for(m, w), lanes_in(w)) = m, into: mul(registers_for(m, to), lanes_in(to)) = m, h: ShowsMasks(m, bits(w), lanes_in(w), registers_for(m, w), x, a, s)): Fitted(own, f, m, x, to, d, recut(w, to, a, registers_for(m, w), d), s) {
-            let r := recut_right(f, w, to, a, registers_for(m, w), d, s, low, le_of_eq_nat(_, _, flip(from_)), h);
+            let r := recut_right(f, w, to, a, registers_for(m, w), d, s, low, le_of_eq_nat(_, _, from_.symm), h);
             have few: registers_for(m, to) <= (recut(w, to, a, registers_for(m, w), d)).count := as_few(m, _, to, into, r.all);
             Fitted::mk(r.made, λ q less => r.shows(q, lt_of_lt_of_le(_, _, _, less, few)), λ q less => r.low(q, lt_of_lt_of_le(_, _, _, less, few)))
         }
@@ -297,7 +297,7 @@ namespace Native {
                 have up: mul(Succ(q), lanes_in(w)) <= mul(registers_for(m, w), lanes_in(w)) := mul_le_mono_r(lanes_in(w), Succ(q), registers_for(m, w), less);
                 have next_: mul(Succ(q), lanes_in(w)) = lanes_in(w) + mul(q, lanes_in(w)) := Refl();
                 have inside: mul(q, lanes_in(w)) + j < m := by omega;
-                chain(nth_map_some(x.items, mask_of(bits(w)), mul(q, lanes_in(w)) + j, _, at_nth(x.items, _, _)), cong_fn(λ v => Some(v), chain(mask_filled(w, _), flip(h(q, less)(j, small, inside)))))
+                nth_map_some(x.items, mask_of(bits(w)), mul(q, lanes_in(w)) + j, _, at_nth(x.items, _, _)).trans(cong_fn(λ v => Some(v), mask_filled(w, _).trans(h(q, less)(j, small, inside).symm)))
             }
         }
     }

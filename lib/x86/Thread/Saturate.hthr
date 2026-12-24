@@ -26,12 +26,12 @@ namespace Saturate {
         let m := pow(2, Succ(k));
         have small: Bits::toNat(x) < m := BitVec::toNat_lt_pow(x);
         match e: BitVec::sign_bit(x) {
-            false => chain(cong_fn(BitVec::of_int(Succ(k)), BitVec::toInt_eq_of_sign_false(Succ(k), x, e)), chain(ByteTotals::of_int_of_nat(Succ(k), Bits::toNat(x)), BitVec::ofNat_toNat(x))),
+            false => cong_fn(BitVec::of_int(Succ(k)), BitVec::toInt_eq_of_sign_false(Succ(k), x, e)).trans(ByteTotals::of_int_of_nat(Succ(k), Bits::toNat(x)).trans(BitVec::ofNat_toNat(x))),
             true => {
                 let n := sub(m, Succ(Bits::toNat(x)));
                 have less: n < m := by omega;
-                have number: Bits::toInt(x) = NegSucc(n) := chain(BitVec::toInt_eq_of_sign_true(Succ(k), x, e), chain(bv_sub_negative(_, _, small), cong_fn(negOfNat, (by omega: sub(m, Bits::toNat(x)) = Succ(n)))));
-                chain(cong_fn(BitVec::of_int(Succ(k)), number), chain(cong_fn(λ(r: Int) => bv(natAbs(r), Succ(k)), rest_of_negative(n, m, less)), chain(cong_fn(λ(v: Nat) => bv(v, Succ(k)), (by omega: sub(m, Succ(n)) = Bits::toNat(x))), BitVec::ofNat_toNat(x))))
+                have number: Bits::toInt(x) = NegSucc(n) := BitVec::toInt_eq_of_sign_true(Succ(k), x, e).trans(bv_sub_negative(_, _, small).trans(cong_fn(negOfNat, (by omega: sub(m, Bits::toNat(x)) = Succ(n)))));
+                cong_fn(BitVec::of_int(Succ(k)), number).trans(cong_fn(λ(r: Int) => bv(natAbs(r), Succ(k)), rest_of_negative(n, m, less)).trans(cong_fn(λ(v: Nat) => bv(v, Succ(k)), (by omega: sub(m, Succ(n)) = Bits::toNat(x))).trans(BitVec::ofNat_toNat(x))))
             }
         }
     }
@@ -50,11 +50,11 @@ namespace Saturate {
     }
 
     theorem clamp_inside(low, high, v: Int, up: iLe(low, v), down: iLe(v, high)): Lanes::clamp(low, high, v) = v {
-        chain(cong_fn(λ(b: Bool) => if ! b { low } else if blt(high, v) { high } else { v }, ble_of_le(low, v, up)), cong_fn(λ(b: Bool) => if ! b { high } else { v }, ble_of_le(v, high, down)))
+        cong_fn(λ(b: Bool) => if ! b { low } else if blt(high, v) { high } else { v }, ble_of_le(low, v, up)).trans(cong_fn(λ(b: Bool) => if ! b { high } else { v }, ble_of_le(v, high, down)))
     }
 
     // `high` is what the model computes for the greatest value.
     theorem stays(k: Nat, x: Bits(Succ(k)), high: Int, is_: high = OfNat(ones(k))): BitVec::of_int(Succ(k), Lanes::clamp(int_neg(OfNat(bv_limit(k))), high, Bits::toInt(x))) = x {
-        chain(cong_fn(BitVec::of_int(Succ(k)), clamp_inside(_, _, _, BitVec::toInt_ge(k, x), eq_subst_l(λ(h: Int) => iLe(BitVec::toInt(x), h), is_, word_upper(BitVec::toInt(x), k, BitVec::toInt_lt(k, x))))), of_int_toInt(k, x))
+        cong_fn(BitVec::of_int(Succ(k)), clamp_inside(_, _, _, BitVec::toInt_ge(k, x), eq_subst_l(λ(h: Int) => iLe(BitVec::toInt(x), h), is_, word_upper(BitVec::toInt(x), k, BitVec::toInt_lt(k, x))))).trans(of_int_toInt(k, x))
     }
 }

@@ -13,7 +13,7 @@ namespace Native {
         // Values of a type with a few constructors are compared by their numbers.
         fn same_lane_ty<K>(number: K → Nat, back: Nat → K, right: (k: K) → back(number(k)) == k, a, b: K) → Option<a == b> {
             match eq_dec(number(a), number(b)) {
-                Inl(p) => Some(chain(flip(right(a)), chain(mapped(back, p), right(b)))),
+                Inl(p) => Some(right(a).symm.trans(mapped(back, p).trans(right(b)))),
                 Inr(_) => None
             }
         }
@@ -265,7 +265,7 @@ namespace Native {
                 None => None,
                 Some(p) => match same_with(LaneOp::shift_lanes(l), q, r) {
                     None => None,
-                    Some(e) => Some(chain(mapped(|k| LaneOp::shift_lanes(k, c, v), p), e))
+                    Some(e) => Some(mapped(|k| LaneOp::shift_lanes(k, c, v), p).trans(e))
                 }
             }
         }

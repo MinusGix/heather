@@ -27,35 +27,35 @@ namespace Native {
 
         theorem packed_is(size: PackSize, a, b: Bits(128)): two_value(VecTwo::two_packed(Sign::signed, size), a, b) = Shuffle::packBlock(Sign::signed, size, a, b) {
             let f := λ(x, y: Bits(128)) => Shuffle::packBlock(Sign::signed, size, x, y);
-            chain(flip(Lanes::only(Lanes::zipLanes(128, f, a, b))), chain(Lanes::zip(128, f, a, b, 0, by omega), cong_args(f, Lanes::only(a), Lanes::only(b))))
+            Lanes::only(Lanes::zipLanes(128, f, a, b)).symm.trans(Lanes::zip(128, f, a, b, 0, by omega).trans(cong_args(f, Lanes::only(a), Lanes::only(b))))
         }
 
         theorem low_piece(hi, lo: Bits(128), w, j: Nat, inside: w * j + w <= 128): Bits::lane(BitVec::append(hi, lo), w, j) = Bits::lane(lo, w, j) {
-            BitVec::ext_bit_at(w, _, _, λ b less => chain(Lanes::lane_bit(BitVec::append(hi, lo), w, j, b, less), chain(Bits::append_low(hi, lo, w * j + b, by omega), flip(Lanes::lane_bit(lo, w, j, b, less)))))
+            BitVec::ext_bit_at(w, _, _, λ b less => Lanes::lane_bit(BitVec::append(hi, lo), w, j, b, less).trans(Bits::append_low(hi, lo, w * j + b, by omega).trans(Lanes::lane_bit(lo, w, j, b, less).symm)))
         }
 
         theorem high_piece(hi, lo: Bits(128), w, i, j: Nat, at_: w * i = 128 + w * j, inside: w * j + w <= 128): Bits::lane(BitVec::append(hi, lo), w, i) = Bits::lane(hi, w, j) {
-            BitVec::ext_bit_at(w, _, _, λ b less => chain(Lanes::lane_bit(BitVec::append(hi, lo), w, i, b, less), chain(cong_fn(Bits::bit(BitVec::append(hi, lo)), (by omega: w * i + b = 128 + (w * j + b))), chain(Bits::append_high(hi, lo, w * j + b, by omega, by omega), flip(Lanes::lane_bit(hi, w, j, b, less))))))
+            BitVec::ext_bit_at(w, _, _, λ b less => Eq::trans(Lanes::lane_bit(BitVec::append(hi, lo), w, i, b, less), cong_fn(Bits::bit(BitVec::append(hi, lo)), (by omega: w * i + b = 128 + (w * j + b))).trans(Bits::append_high(hi, lo, w * j + b, by omega, by omega).trans(Lanes::lane_bit(hi, w, j, b, less).symm))))
         }
 
         // What is left of a lane of the two registers, seen as one after the other.
         fn packed_to(size: PackSize, x: Bits(wide_bits(size))) → Bits(narrow_bits(size)) { Sign::saturate(narrow_bits(size), Bits::toInt(x), Sign::signed) }
 
         theorem packed_lane(size: PackSize, a, b: Bits(128), i: Nat, less: i < 128 / narrow_bits(size)): Bits::lane(two_value(VecTwo::two_packed(Sign::signed, size), a, b), narrow_bits(size), i) = packed_to(size, Bits::lane(BitVec::append(b, a), wide_bits(size), i)) {
-            chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, narrow_bits(size), i), packed_is(size, a, b)), x86::Thread::LaneBits::Lanes::of(128, narrow_bits(size), λ i => packed_to(size, Bits::lane(BitVec::append(b, a), wide_bits(size), i)), i, less))
+            Eq::trans(cong_fn(λ(z: Bits(128)) => Bits::lane(z, narrow_bits(size), i), packed_is(size, a, b)), x86::Thread::LaneBits::Lanes::of(128, narrow_bits(size), λ i => packed_to(size, Bits::lane(BitVec::append(b, a), wide_bits(size), i)), i, less))
         }
 
         theorem packs_low(size: PackSize, a, b: Bits(128), j: Nat, less: j < packs(size)): Bits::lane(two_value(VecTwo::two_packed(Sign::signed, size), a, b), narrow_bits(size), j) = packed_to(size, Bits::lane(a, wide_bits(size), j)) {
             match size {
-                wb => chain(packed_lane(PackSize::wb, a, b, j, lt_of_lt_of_le(j, 8, 16, less, le_of_leb(_, _, Refl()))), cong_fn(packed_to(PackSize::wb), low_piece(b, a, 16, j, by omega))),
-                dw => chain(packed_lane(PackSize::dw, a, b, j, lt_of_lt_of_le(j, 4, 8, less, le_of_leb(_, _, Refl()))), cong_fn(packed_to(PackSize::dw), low_piece(b, a, 32, j, by omega)))
+                wb => Eq::trans(packed_lane(PackSize::wb, a, b, j, lt_of_lt_of_le(j, 8, 16, less, le_of_leb(_, _, Refl()))), cong_fn(packed_to(PackSize::wb), low_piece(b, a, 16, j, by omega))),
+                dw => packed_lane(PackSize::dw, a, b, j, lt_of_lt_of_le(j, 4, 8, less, le_of_leb(_, _, Refl()))).trans(cong_fn(packed_to(PackSize::dw), low_piece(b, a, 32, j, by omega)))
             }
         }
 
         theorem packs_high(size: PackSize, a, b: Bits(128), i, j: Nat, at_: i = packs(size) + j, less: j < packs(size)): Bits::lane(two_value(VecTwo::two_packed(Sign::signed, size), a, b), narrow_bits(size), i) = packed_to(size, Bits::lane(b, wide_bits(size), j)) {
             match size {
-                wb => chain(packed_lane(PackSize::wb, a, b, i, (by omega: i < 16)), cong_fn(packed_to(PackSize::wb), high_piece(b, a, 16, i, j, by omega, by omega))),
-                dw => chain(packed_lane(PackSize::dw, a, b, i, (by omega: i < 8)), cong_fn(packed_to(PackSize::dw), high_piece(b, a, 32, i, j, by omega, by omega)))
+                wb => Eq::trans(packed_lane(PackSize::wb, a, b, i, (by omega: i < 16)), cong_fn(packed_to(PackSize::wb), high_piece(b, a, 16, i, j, by omega, by omega))),
+                dw => packed_lane(PackSize::dw, a, b, i, (by omega: i < 8)).trans(cong_fn(packed_to(PackSize::dw), high_piece(b, a, 32, i, j, by omega, by omega)))
             }
         }
 
@@ -100,10 +100,10 @@ namespace Native {
 
         // PACK looks at each lane alone.
         theorem packs_each<A>(size: PackSize, f: A → Bits(wide_bits(size)), g: A → Bits(narrow_bits(size)), h: ∀ c: A, packed_to(size, f(c)) = g(c)): Packs(_, size, _, _, f, g, packs(size)) {
-            Packs::mk(λ a b j less c e => chain(packs_low(size, a, b, j, less), chain(cong_fn(packed_to(size), e), h(c))), λ a b i j at_ less c e => chain(packs_high(size, a, b, i, j, at_, less), chain(cong_fn(packed_to(size), e), h(c))))
+            Packs::mk(λ a b j less c e => packs_low(size, a, b, j, less).trans(Eq::trans(cong_fn(packed_to(size), e), h(c))), λ a b i j at_ less c e => packs_high(size, a, b, i, j, at_, less).trans(cong_fn(packed_to(size), e).trans(h(c))))
         }
 
-        theorem same_place<A>({ n: Nat }, x: Lanes<A, n>, { i, j: Nat }, e: i = j, a: i < n, b: j < n): x.lane(i, a) = x.lane(j, b) { at_of_nth(x.items, i, _, _, chain(cong_fn(nth(x.items), e), at_nth(x.items, j, _))) }
+        theorem same_place<A>({ n: Nat }, x: Lanes<A, n>, { i, j: Nat }, e: i = j, a: i < n, b: j < n): x.lane(i, a) = x.lane(j, b) { at_of_nth(x.items, i, _, _, Eq::trans(cong_fn(nth(x.items), e), at_nth(x.items, j, _))) }
 
         // **Two registers become one,** and every lane is still there.
         theorem narrow_shows<A>(size: PackSize, { wide, narrow, p: Nat }, { f: A → Bits(wide) }, { g: A → Bits(narrow) }, packs_: Packs(_, size, _, _, f, g, p), { n: Nat }, x: Lanes<A, n>, a: Registers, count, d: Nat, s: Mach, low: Low(a, count, d), all: n <= mul(count, p), h: Draws(n, wide, p, count, f, x, a, s)): Draws(n, narrow, p + p, half_of(count), g, x, from_(d), run_all(narrow_code(size, a, count, d))(s)) {
@@ -119,16 +119,16 @@ namespace Native {
                 eq_subst_l(λ(z: Bits(128)) => Bits::lane(z, narrow, j) = g(x.lane(mul(q, p + p) + j, inside)), made, match lt_or_ge(j, p) {
                     Inl(lower) => {
                         have here: mul(2 * q, p) + j < n := eq_subst_r(λ(k: Nat) => k < n, place_low(q, p, j), inside);
-                        packs_.low_(_, _, j, lower, _, chain(h(2 * q, there)(j, lower, here), cong_fn(f, same_place(x, flip(place_low(q, p, j)), here, inside))))
+                        packs_.low_(_, _, j, lower, _, h(2 * q, there)(j, lower, here).trans(cong_fn(f, same_place(x, place_low(q, p, j).symm, here, inside))))
                     },
                     Inr(upper) => {
                         let i := sub(j, p);
                         have split: j = p + i := by omega;
-                        have place: mul(q, p + p) + j = mul(2 * q + 1, p) + i := chain(cong_fn(λ(k: Nat) => mul(q, p + p) + k, split), place_high(q, p, i));
+                        have place: mul(q, p + p) + j = mul(2 * q + 1, p) + i := cong_fn(λ(k: Nat) => mul(q, p + p) + k, split).trans(place_high(q, p, i));
                         have here: mul(2 * q + 1, p) + i < n := eq_subst_r(λ(k: Nat) => k < n, place, inside);
                         have other: 2 * q + 1 < count := has_it(2 * q + 1, p, i, count, n, here, all);
                         have few: i < p := by omega;
-                        eq_subst_l(λ(r: Nat) => Bits::lane(two_value(o, both_at(s.at, register(a, 2 * q)), both_at(s.at, register(a, r))), narrow, j) = g(x.lane(mul(q, p + p) + j, inside)), partner_is(count, q, other), packs_.high_(_, _, j, i, split, few, _, chain(h(2 * q + 1, other)(i, few, here), cong_fn(f, same_place(x, flip(place), here, inside)))))
+                        eq_subst_l(λ(r: Nat) => Bits::lane(two_value(o, both_at(s.at, register(a, 2 * q)), both_at(s.at, register(a, r))), narrow, j) = g(x.lane(mul(q, p + p) + j, inside)), partner_is(count, q, other), packs_.high_(_, _, j, i, split, few, _, h(2 * q + 1, other)(i, few, here).trans(cong_fn(f, same_place(x, place.symm, here, inside)))))
                     }
                 })
             }
@@ -156,17 +156,17 @@ namespace Native {
         }
 
         theorem sign_is({ n: Nat }, { x: Lanes<Bool, n> }, { q: Nat }, { v: Bits(128) }, h: Masks(8, x, mul(q, 16), 16, v), i: Nat, less: i < 16, inside: mul(q, 16) + i < n): Bits::bit(byte_signs(v), i) = Lanes::passes(x, mul(q, 16) + i) {
-            chain(Packed::signs_of(8, v, i, by omega, less), chain(cong_fn(λ(y: Bits(8)) => Bits::msb(y), h(i, less, inside)), chain(top_bit(_), flip(Lanes::passes::of_lane(x, _, inside)))))
+            Eq::trans(Packed::signs_of(8, v, i, by omega, less), cong_fn(λ(y: Bits(8)) => Bits::msb(y), h(i, less, inside)).trans(top_bit(_).trans(Lanes::passes::of_lane(x, _, inside).symm)))
         }
 
         theorem part_full({ n: Nat }, { x: Lanes<Bool, n> }, { q: Nat }, { v: Bits(128) }, h: Masks(8, x, mul(q, 16), 16, v), full: mul(q, 16) + 16 <= n): Part(n, x, q, byte_signs(v)) { Part::mk(λ i less => sign_is(h, i, less, by omega), λ i past less => Packed::signs_none(8, v, i, less, past)) }
 
         theorem part_cut({ n: Nat }, { x: Lanes<Bool, n> }, { q: Nat }, { v: Bits(128) }, h: Masks(8, x, mul(q, 16), 16, v), k: Nat, is_: k = sub(n, mul(q, 16)), few: k <= 16): Part(n, x, q, BitVec::band(byte_signs(v), BitVec::low_mask(k))) {
-            have cut: ∀ i: Nat, i < 64 → Bits::bit(BitVec::band(byte_signs(v), BitVec::low_mask(k)), i) = Bool::and(Bits::bit(byte_signs(v), i), leb(Succ(i), k)) := λ i less => chain(BitVec::bit_at_band(64, _, _, i), cong_fn(Bool::and(Bits::bit(byte_signs(v), i)), BitVec::bit_at_low_mask(64, k, i, less)));
-            have none: ∀ i: Nat, i < 64 → k <= i → Bits::bit(BitVec::band(byte_signs(v), BitVec::low_mask(k)), i) = false := λ i less past => chain(cut(i, less), chain(cong_fn(Bool::and(Bits::bit(byte_signs(v), i)), leb_false(Succ(i), k, by omega)), Bool::and_false_r(_)));
+            have cut: ∀ i: Nat, i < 64 → Bits::bit(BitVec::band(byte_signs(v), BitVec::low_mask(k)), i) = Bool::and(Bits::bit(byte_signs(v), i), leb(Succ(i), k)) := λ i less => Eq::trans(BitVec::bit_at_band(64, _, _, i), cong_fn(Bool::and(Bits::bit(byte_signs(v), i)), BitVec::bit_at_low_mask(64, k, i, less)));
+            have none: ∀ i: Nat, i < 64 → k <= i → Bits::bit(BitVec::band(byte_signs(v), BitVec::low_mask(k)), i) = false := λ i less past => cut(i, less).trans(cong_fn(Bool::and(Bits::bit(byte_signs(v), i)), leb_false(Succ(i), k, by omega)).trans(Bool::and_false_r(_)));
             Part::mk(λ i less => match lt_or_ge(i, k) {
-                Inl(under) => chain(cut(i, by omega), chain(cong_fn(Bool::and(Bits::bit(byte_signs(v), i)), leb_true(Succ(i), k, under)), chain(Bool::and_true_r(_), sign_is(h, i, less, by omega)))),
-                Inr(past) => chain(none(i, by omega, past), flip(Lanes::passes::past(x, _, by omega)))
+                Inl(under) => cut(i, by omega).trans(Eq::trans(cong_fn(Bool::and(Bits::bit(byte_signs(v), i)), leb_true(Succ(i), k, under)), Bool::and_true_r(_).trans(sign_is(h, i, less, by omega)))),
+                Inr(past) => Eq::trans(none(i, by omega, past), Lanes::passes::past(x, _, by omega))
             }, λ i past less => none(i, less, by omega))
         }
 
@@ -185,16 +185,16 @@ namespace Native {
             have or_: ∀ i: Nat, Bits::bit(BitVec::bor(v, BitVec::shift_left(u, c)), i) = Bool::or(Bits::bit(v, i), Bits::bit(BitVec::shift_left(u, c), i)) := λ i => BitVec::bit_at_bor(64, _, _, i);
             have up: ∀ j: Nat, c + j < 64 → Bits::bit(BitVec::shift_left(u, c), c + j) = Bits::bit(u, j) := λ j => BitVec::bit_at_shift_left_add(64, u, c, j);
             So_far::mk(λ i less small => match lt_or_ge(i, c) {
-                Inl(old) => chain(or_(i), chain(cong_args(Bool::or, h.low(i, old, small), BitVec::bit_at_shift_left_lt(64, u, c, i)(small, old)), Bool::or_false_r(_))),
+                Inl(old) => or_(i).trans(Eq::trans(cong_args(Bool::or, h.low(i, old, small), BitVec::bit_at_shift_left_lt(64, u, c, i)(small, old)), Bool::or_false_r(_))),
                 Inr(new) => {
                     let j := sub(i, c);
                     have split: i = c + j := by omega;
-                    chain(or_(i), chain(cong_args(Bool::or, h.high(i, new, small), chain(cong_fn(Bits::bit(BitVec::shift_left(u, c)), split), up(j, by omega))), chain(g.low(j, by omega), cong_fn(Lanes::passes(x), flip(split)))))
+                    Eq::trans(or_(i), Eq::trans(cong_args(Bool::or, h.high(i, new, small), cong_fn(Bits::bit(BitVec::shift_left(u, c)), split).trans(up(j, by omega))), Eq::trans(g.low(j, by omega), cong_fn(Lanes::passes(x), split))))
                 }
             }, λ i past small => {
                 let j := sub(i, c);
                 have split: i = c + j := by omega;
-                chain(or_(i), cong_args(Bool::or, h.high(i, by omega, small), chain(cong_fn(Bits::bit(BitVec::shift_left(u, c)), split), chain(up(j, by omega), g.high(j, by omega, by omega)))))
+                or_(i).trans(cong_args(Bool::or, h.high(i, by omega, small), cong_fn(Bits::bit(BitVec::shift_left(u, c)), split).trans(up(j, by omega).trans(g.high(j, by omega, by omega)))))
             })
         }
 
@@ -216,10 +216,10 @@ namespace Native {
         theorem so_far_all({ n: Nat }, { x: Lanes<Bool, n> }, { q: Nat }, { v: Bits(64) }, h: So_far(n, x, q, v), w: Width, all: n <= mul(q, 16)): low_part(w, v) = Lanes::bits(x) {
             BitVec::ext_bit_at(bits(w), _, _, λ i less => {
                 have small: i < 64 := lt_of_lt_of_le(i, bits(w), 64, less, no_more_than(w));
-                chain(low_bit(w, v, i, less), chain(match lt_or_ge(i, mul(q, 16)) {
+                Eq::trans(low_bit(w, v, i, less), Eq::trans(match lt_or_ge(i, mul(q, 16)) {
                     Inl(under) => h.low(i, under, small),
-                    Inr(past) => chain(h.high(i, past, small), flip(Lanes::passes::past(x, i, by omega)))
-                }, flip(Lanes::bits_at(x, i, less))))
+                    Inr(past) => h.high(i, past, small).trans(Lanes::passes::past(x, i, by omega).symm)
+                }, Lanes::bits_at(x, i, less)))
             })
         }
 
@@ -257,8 +257,8 @@ namespace Native {
                     let o := WordOp::alu(AluOp::and, Size::b64, Arg::at_(d), Arg::imm(BitVec::low_mask(k)));
                     let made := made_then(made_signs(f, d, d + 1, by omega, r, s), made_def(f, d + 1, d + 2, by omega, o, t, ()));
                     let P := λ(b: Bool) => Gets(own, f, d, d + 2, way(b, d, d + 1), way(b, [WordIns::vector(VecIns::vec_signs(d, r))], [WordIns::vector(VecIns::vec_signs(d, r)), WordIns::def(d + 1, o)]), s, λ v => Part(n, x, q, v));
-                    have value: (Mach::set(t, d + 1, op_value(o, t))).at(d + 1) = BitVec::band(signs, BitVec::low_mask(k)) := chain(put_same(t.at, d + 1, _), cong_fn(λ(v: Bits(64)) => BitVec::band(v, BitVec::low_mask(k)), first_));
-                    eq_subst_l(P, e, Gets::mk(made, (by omega: d + 1 < d + 2), eq_subst_l(λ(v: Bits(64)) => Part(n, x, q, v), value, part_cut(h, k, cong_fn(sub(n), flip(twice)), by omega))))
+                    have value: (Mach::set(t, d + 1, op_value(o, t))).at(d + 1) = BitVec::band(signs, BitVec::low_mask(k)) := Eq::trans(put_same(t.at, d + 1, _), cong_fn(λ(v: Bits(64)) => BitVec::band(v, BitVec::low_mask(k)), first_));
+                    eq_subst_l(P, e, Gets::mk(made, (by omega: d + 1 < d + 2), eq_subst_l(λ(v: Bits(64)) => Part(n, x, q, v), value, part_cut(h, k, cong_fn(sub(n), twice), by omega))))
                 }
             }
         }
@@ -275,7 +275,7 @@ namespace Native {
 
         theorem up_to_48(q: Nat, few: q < 4, x: Arg, s: Mach): op_value(WordOp::shift(ShiftOp::shl, Size::b64, x, BitVec::ofNat(16 * q)), s) = BitVec::shift_left(arg_value(s, x), mul(q, 16)) {
             let a := arg_value(s, x);
-            chain(cong_fn(λ(c: Nat) => ShiftOp::apply(a, c, ShiftOp::shl), count_kept(q, few)), shift_same(Shift::left, a, mul(q, 16), by omega))
+            Eq::trans(cong_fn(λ(c: Nat) => ShiftOp::apply(a, c, ShiftOp::shl), count_kept(q, few)), shift_same(Shift::left, a, mul(q, 16), by omega))
         }
 
         theorem masks_later({ n, m, d: Nat }, { x: Lanes<Bool, n> }, { a: Registers }, { s, t: Mach }, h: ShowsMasks(n, 8, 16, m, x, a, s), e: Before(d, s, t), low: Low(a, m, d)): ShowsMasks(n, 8, 16, m, x, a, t) { λ q less => eq_subst_l(λ(v: Bits(128)) => Masks(8, x, mul(q, 16), 16, v), same_both(e, low(q, less)), h(q, less)) }
@@ -294,9 +294,9 @@ namespace Native {
                     let one := made_def(f, d + 2, d + 3, by omega, o1, s1, ());
                     let two := made_def(f, d + 3, d + 4, by omega, o2, s2, ());
                     let three := made_then(part.made, made_then(one, two));
-                    have old_: s2.at(acc) = s.at(acc) := chain(put_other(s1.at, d + 2, acc, _, above(acc, d + 2, by omega)), part.made.before.words(acc, old));
-                    have new: s2.at(d + 2) = BitVec::shift_left(s1.at(from), mul(q, 16)) := chain(put_same(s1.at, d + 2, _), up_to_48(q, by omega, Arg::at_(from), s1));
-                    have sum: s3.at(d + 3) = BitVec::bor(s.at(acc), BitVec::shift_left(s1.at(from), mul(q, 16))) := chain(put_same(s2.at, d + 3, _), cong_args(λ(u, v: Bits(64)) => BitVec::bor(u, v), old_, new));
+                    have old_: s2.at(acc) = s.at(acc) := Eq::trans(put_other(s1.at, d + 2, acc, _, above(acc, d + 2, by omega)), part.made.before.words(acc, old));
+                    have new: s2.at(d + 2) = BitVec::shift_left(s1.at(from), mul(q, 16)) := put_same(s1.at, d + 2, _).trans(up_to_48(q, by omega, Arg::at_(from), s1));
+                    have sum: s3.at(d + 3) = BitVec::bor(s.at(acc), BitVec::shift_left(s1.at(from), mul(q, 16))) := put_same(s2.at, d + 3, _).trans(cong_args(λ(u, v: Bits(64)) => BitVec::bor(u, v), old_, new));
                     have now: So_far(n, x, Succ(q), s3.at(d + 3)) := eq_subst_l(λ(v: Bits(64)) => So_far(n, x, Succ(q), v), sum, so_far_next(h, part.value));
                     let back := run_append(part_code(n, register(a, q), q, d), [WordIns::def(d + 2, o1), WordIns::def(d + 3, o2)])(s);
                     have before: Before(d, s, s3) := eq_subst_r(λ(t: Mach) => Before(d, s, t), back, three.before);

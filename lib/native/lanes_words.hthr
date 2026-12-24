@@ -104,7 +104,7 @@ namespace Native {
         fn long_times({ u, v: Width }, x: BitVec(bits(u)), y: BitVec(bits(v))) → BitVec(64) { BitVec::mul(BitVec::resize(x, 64), BitVec::resize(y, 64)) }
 
         theorem long_times_low(u, v: Width, h: leb(bits(u), 32) == true, g: leb(bits(v), 32) == true, x: BitVec(bits(u)), y: BitVec(bits(v))): long_times(x, y) == low_times(BitVec::resize(x, 64), BitVec::resize(y, 64)) {
-            flip(cong_args(|a, b: BitVec(64)| BitVec::mul(a, b), half_is_all(u, h, x), half_is_all(v, g, y)))
+            cong_args(|a, b: BitVec(64)| BitVec::mul(a, b), half_is_all(u, h, x), half_is_all(v, g, y))
         }
 
         // ## Shifts
@@ -135,7 +135,7 @@ namespace Native {
         }
 
         // In two steps.
-        theorem resized_by(n, m, k: Nat, fits: n <= m, x: BitVec(n)): resized(k, x) == resized(k, resized(m, x)) { flip(BitVec::resize_widened(n, m, fits, x, k)) }
+        theorem resized_by(n, m, k: Nat, fits: n <= m, x: BitVec(n)): resized(k, x) == resized(k, resized(m, x)) { BitVec::resize_widened(n, m, fits, x, k) }
 
         // The sign goes to the bits above it when it is turned over and taken off again.
         fn sign_at(v: Width, m: Nat) → BitVec(m) { BitVec::ofNat(pow(2, bits(v) - 1)) }
@@ -230,7 +230,7 @@ namespace Native {
         theorem all_asked(w: Width, xs: List<Bool>): xs == map(map(xs, one_or_zero(w)), is_one(w)) {
             match xs {
                 Nil => Refl(),
-                Cons(b, _) with (ih) => cong_args(|a: Bool, ys: List<Bool>| Cons(a, ys), flip(asked_word(w, b)), ih)
+                Cons(b, _) with (ih) => cong_args(|a: Bool, ys: List<Bool>| Cons(a, ys), asked_word(w, b), ih)
             }
         }
     }
