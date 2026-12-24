@@ -1,5 +1,5 @@
 //! cargo run --release -p heather-k1-modules --example hydration -- 10000
-use heather_k1_modules::{build, build_file};
+use heather_k1_modules::{build, build_file, files, open, open_files};
 use std::{fs, path::Path, time::Instant};
 
 fn main() {
@@ -37,7 +37,9 @@ fn main() {
     }
     // Measure the pinned session last, so its index allocations cannot
     // affect the RSS samples for the publish-on-edit path.
-    let warm = run(3);
+    let last = "import facade; fn client3 -> Nat { unused0 }";
+    let sources = if size == "std" { files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap() } else { vec![] };
+    let warm = if size == "std" { open_files(&dir, &sources) } else { open(&dir, &[("facade", &facade), ("client", last)]) }.unwrap();
     assert!(warm.checked.is_empty());
     warm.with_client(&name, |client| {
         let mut samples = vec![];

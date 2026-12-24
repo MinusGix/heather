@@ -67,9 +67,18 @@ static uint8_t *room(uint64_t n) {
     if (p == MAP_FAILED || mprotect(p + 4096, 4096, PROT_NONE)) return NULL;
     return p + 4096 - n;
 }
+/* Nobody may call a C function while the direction flag is set. Ours clear it, and leave it so. */
+static uint8_t careless(const uint8_t *xs, uint64_t n, uint64_t *flags) {
+    uint64_t total;
+    __asm__ volatile("leaq -128(%%rsp), %%rsp\n\tstd\n\tcall *%[f]\n\tpushfq\n\tpopq %[flags]\n\tcld\n\tleaq 128(%%rsp), %%rsp"
+        : "=a"(total), [flags] "=&r"(*flags), "+D"(xs), "+S"(n) : [f] "r"(sum)
+        : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc",
+          "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
+    return (uint8_t)total;
+}
 
 int main(void) {
-    uint64_t n = 0;
+    uint64_t n = 0, flags;
     CHECK(sum(NULL, 0) == 0);
     CHECK(memchr(NULL, 0, 0, 7).way == memchr_None);
     CHECK(memcmp(NULL, 0, NULL, 0, 0) == memcmp_same);
@@ -92,6 +101,7 @@ int main(void) {
             total += xs[i];
         }
         CHECK(sum(xs, n) == total);
+        CHECK(careless(xs, n, &flags) == total && !(flags & 0x400));
 
         for (at = 0; at < count && xs[at] != c; at++) {}
         struct memchr_result found = memchr(xs, n, count, c), same = wide(xs, n, count, 0xabcdef0123456700u | c);
@@ -135,7 +145,9 @@ fn a_c_program_links_and_calls_proved_code() {
     let names = at.symbols("found.o");
     let (shared, inside): (Vec<_>, Vec<_>) = names.iter().partition(|name| name.starts_with('T'));
     assert_eq!(shared, ["T lower_bound", "T memchr", "T memcmp", "T sum"]);
-    let known: Vec<_> = ["lower_bound", "memchr", "memcmp"].iter().flat_map(|f| ["", "::preconditions"].map(|part| format!("t native::examples::buffers::{f}{part}"))).collect();
+    // What C calls is the start of each function. The rest, and the tests, have names for people.
+    let known: Vec<_> = ["lower_bound", "lower_bound::preconditions", "memchr", "memchr::preconditions", "memcmp", "memcmp::preconditions", "sum"]
+        .iter().map(|f| format!("t native::examples::buffers::{f}")).collect();
     assert_eq!(inside, known.iter().collect::<Vec<_>>());
 
     // Anyone can check the proof again. It holds for these bytes only.
@@ -340,6 +352,10 @@ fn doubled(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNa
 struct Digit { value: u64, small: value < 10 }
 fn digit(d: Digit, low: d.value < 5) → u64 { d.value }
 fn listed(xs: List<u8>, h: xs == [1, 2]) → u64 { 7 }
+struct Rows<m: Nat, n: Nat, K> { items: List<K>, full: len(items) == m * n }
+fn entry(R: Rows<2, 3, u32>, i: u64, inside: i.toNat() < len(R.items)) → u32 { R.items[i] }
+struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }
+fn known(k: Known) → u64 { k.value }
 ";
 const TESTED_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
@@ -363,6 +379,14 @@ int main(void) {
     STOPS(joined(NULL, 0, NULL, 0, 0, 0));
     CHECK(halved(8) == 4 && halved(10) == 6);
     STOPS(halved(9));
+    /* A struct with a proof inside is made of words that any caller can pass. */
+    CHECK(digit(4) == 4);
+    STOPS(digit(5));
+    STOPS(digit(12));
+    const uint32_t rows[6] = {1, 2, 3, 4, 5, 6};
+    CHECK(entry(rows, 6, 5) == 6);
+    STOPS(entry(rows, 6, 6));
+    STOPS(entry(rows, 5, 1));
     CHECK(fibonacci(20, 1) == 6765);
     STOPS(fibonacci(20, 2));
     /* Nothing is written before the test. */
@@ -410,10 +434,13 @@ int main(void) {
 fn preconditions_are_tested_before_anything_else() {
     let at = Place::new("tested");
     at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
-    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "doubled", "digit", "listed"].map(|name| ["--export", name]).concat();
+    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "doubled", "digit", "listed", "entry", "known"].map(|name| ["--export", name]).concat();
     let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
-    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5 (not tested: ", "xs_length is 0; h: xs == [1, 2] (not tested: this proposition has no `Decide` instance",
-        "c: 3 <= len(ys); to has no byte in common with xs or ys\n"] {
+    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: what is passed for d is of type Digit; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2] (not tested: this proposition has no `Decide` instance",
+        "c: 3 <= len(ys); to has no byte in common with xs or ys\n",
+        "\n  entry: what is passed for R is of type Rows<2, 3, u32>; inside: i.toNat() < len(R.items)\n",
+        // One proof of two isn't enough, and the output names the other.
+        "; what is passed for k is of type Known (not tested: the field `all`: this proposition has no `Decide` instance"] {
         assert!(said.contains(part), "{part}\n{said}");
     }
     at.write("caller.c", TESTED_CALLER);
@@ -530,7 +557,7 @@ fn a_file_has_each_function_once() {
     let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
     assert_eq!(parts, ["helper::mix_native", "other::mix_native", "calls::fibonacci_native", "both_native", "helper::twice_native", "four_native", "far_native"].map(|n| format!("Native::part({n})")));
     // A debugger can name the others, too.
-    assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
+    assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t calls::both", "t calls::far", "t calls::fibonacci", "t calls::four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
     assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
@@ -742,6 +769,10 @@ fn wrong_requests_are_refused() {
     }
     let (good, said) = at.heather(&["build", "axiom.hthr", "--export", "inc", "--obj", "f.o"]);
     assert!(!good && said.contains("axiom.hthr has the axiom `trusted`"), "{said}");
+    // It shows every error, and counts no file that isn't there.
+    at.write("wrong.hthr", &format!("{IMPORTS}fn inc(x: u8) → u8 {{ true }}\nfn dec(x: u8) → u8 {{ false }}\n"));
+    let (good, said) = at.heather(&["build", "wrong.hthr", "--export", "inc", "--obj", "f.o"]);
+    assert!(!good && said.matches(": error: ").count() == 2 && said.trim_end().ends_with("\n2 errors in 1 file"), "{said}");
     // A precondition may mention a `spec fn`.
     let (good, said) = at.heather(&["build", "f.hthr", "--export", "small", "--obj", "small.o"]);
     assert!(good, "{said}");

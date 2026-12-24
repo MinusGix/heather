@@ -104,19 +104,19 @@ namespace Sha2 {
 // # Four at a time
 namespace Sha2 {
     // Four of the sixteen words of a block.
-    fn four_from<A>(block: Lanes(16, A), i: Nat, there: i + 4 <= 16 := by omega) → Lanes(4, A) {
+    fn four_from<A>(block: Lanes<A, 16>, i: Nat, there: i + 4 <= 16 := by omega) → Lanes<A, 4> {
         have all: len(block.items) = 16 := block.full;
         Lanes::load(block.items, i, 4, by omega)
     }
 
     // What the two oldest vectors give to the next one. SHA256MSG1 is this function.
-    fn from_older(p: Sha2, a, b: Lanes(4, BitVec(width(p)))) → Lanes(4, BitVec(width(p))) {
+    fn from_older(p: Sha2, a, b: Lanes<BitVec(width(p)), 4>) → Lanes<BitVec(width(p)), 4> {
         let small := Sha2Counts::small(p.small0);
         Lanes::four(BitVec::add(a.lane(0), small(a.lane(1))), BitVec::add(a.lane(1), small(a.lane(2))), BitVec::add(a.lane(2), small(a.lane(3))), BitVec::add(a.lane(3), small(b.lane(0))))
     }
 
     // What the newest one gives. The last two words need the first two. SHA256MSG2 is this function.
-    fn from_newest(p: Sha2, sum, d: Lanes(4, BitVec(width(p)))) → Lanes(4, BitVec(width(p))) {
+    fn from_newest(p: Sha2, sum, d: Lanes<BitVec(width(p)), 4>) → Lanes<BitVec(width(p)), 4> {
         let small := Sha2Counts::small(p.small1);
         let first := BitVec::add(sum.lane(0), small(d.lane(2)));
         let second := BitVec::add(sum.lane(1), small(d.lane(3)));
@@ -124,12 +124,12 @@ namespace Sha2 {
     }
 
     // The words from seven back to four back.
-    fn between(p: Sha2, c, d: Lanes(4, BitVec(width(p)))) → Lanes(4, BitVec(width(p))) { Lanes::four(c.lane(1), c.lane(2), c.lane(3), d.lane(0)) }
+    fn between(p: Sha2, c, d: Lanes<BitVec(width(p)), 4>) → Lanes<BitVec(width(p)), 4> { Lanes::four(c.lane(1), c.lane(2), c.lane(3), d.lane(0)) }
 
-    fn next_four(p: Sha2, a, b, c, d: Lanes(4, BitVec(width(p)))) → Lanes(4, BitVec(width(p))) { from_newest(p, Lanes::both(BitVec::add, from_older(p, a, b), between(p, c, d)), d) }
+    fn next_four(p: Sha2, a, b, c, d: Lanes<BitVec(width(p)), 4>) → Lanes<BitVec(width(p)), 4> { from_newest(p, Lanes::both(BitVec::add, from_older(p, a, b), between(p, c, d)), d) }
 
     // The vector has the four words from number `t` on.
-    fn HasWords(p: Sha2, block: List<BitVec(width(p))>, t: Nat, x: Lanes(4, BitVec(width(p)))) → Sort { ∀ j: Nat, ∀ less: j < 4, x.lane(j, less) = scheduled(p, block, t + j) }
+    fn HasWords(p: Sha2, block: List<BitVec(width(p))>, t: Nat, x: Lanes<BitVec(width(p)), 4>) → Sort { ∀ j: Nat, ∀ less: j < 4, x.lane(j, less) = scheduled(p, block, t + j) }
 
     theorem word_made(p: Sha2, block: List<BitVec(width(p))>, t: Nat, { x0, x1, x9, x14: BitVec(width(p)) }, oldest: x0 = scheduled(p, block, t + 0), next: x1 = scheduled(p, block, t + 1), ninth: x9 = scheduled(p, block, t + 9), last: x14 = scheduled(p, block, t + 14)):
         BitVec::add(BitVec::add(BitVec::add(x0, Sha2Counts::small(p.small0, x1)), x9), Sha2Counts::small(p.small1, x14)) = scheduled(p, block, t + 16)
@@ -139,7 +139,7 @@ namespace Sha2 {
 
     theorem renumbered(p: Sha2, block: List<BitVec(width(p))>, { x: BitVec(width(p)) }, { i, k: Nat }, h: x = scheduled(p, block, i), e: i = k): x = scheduled(p, block, k) { chain(h, cong_fn(scheduled(p, block), e)) }
 
-    theorem next_four_is(p: Sha2, block: List<BitVec(width(p))>, t: Nat, a, b, c, d: Lanes(4, BitVec(width(p))), h0: HasWords(p, block, t, a), h1: HasWords(p, block, t + 4, b), h2: HasWords(p, block, t + 8, c), h3: HasWords(p, block, t + 12, d)): HasWords(p, block, t + 16, next_four(p, a, b, c, d)) {
+    theorem next_four_is(p: Sha2, block: List<BitVec(width(p))>, t: Nat, a, b, c, d: Lanes<BitVec(width(p)), 4>, h0: HasWords(p, block, t, a), h1: HasWords(p, block, t + 4, b), h2: HasWords(p, block, t + 8, c), h3: HasWords(p, block, t + 12, d)): HasWords(p, block, t + 16, next_four(p, a, b, c, d)) {
         let W := scheduled(p, block);
         let new := next_four(p, a, b, c, d);
         have first: new.lane(0) = W(t + 0 + 16) := word_made(p, block, t + 0, renumbered(p, block, h0(0, _), by omega), renumbered(p, block, h0(1, _), by omega), renumbered(p, block, h2(1, _), by omega), renumbered(p, block, h3(2, _), by omega));
@@ -155,7 +155,7 @@ namespace Sha2 {
         }
     }
 
-    theorem first_words(p: Sha2, block: Lanes(16, BitVec(width(p))), i: Nat, there: i + 4 <= 16): HasWords(p, block.items, i, four_from(block, i, there)) {
+    theorem first_words(p: Sha2, block: Lanes<BitVec(width(p)), 16>, i: Nat, there: i + 4 <= 16): HasWords(p, block.items, i, four_from(block, i, there)) {
         have all: len(block.items) = 16 := block.full;
         have inside: i + 4 <= len(block.items) := by omega;
         λ j less => at_of_nth(_, j, _, _, chain(Lanes::nth_load(block.items, i, 4, inside, j, less), scheduled_first(p, block.items, block.full, i + j, by omega)))

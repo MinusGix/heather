@@ -371,15 +371,6 @@ namespace Places {
 
         fn all_homes(p: Nat → Bool, js: List<Nat>) → Bool { all_of(js, p) }
 
-        // What goes along has no turn, and takes none.
-        fn takes_turn(way: Way) → Bool {
-            match way {
-                along => false,
-                behind => false,
-                _ => true
-            }
-        }
-
         fn lend_use(way: Way) → Use { on_side(takes_turn(way), use_of(kind_of(way)), Use::none) }
 
         fn after_op(k: Nat, t: Rows(), o: Op) → Rows() {
@@ -436,16 +427,16 @@ namespace Places {
             }
         }
 
-        // A row at the start of a loop may say `writes` of what only reads, and not the other way.
+        // A row at the start of a loop may say `reads` of what may write, and not the other way.
         fn le_kind(a, b: Kind) → Bool {
             match a {
                 none => true,
-                reads => match b {
+                writes => match b {
                     none => false,
                     _ => true
                 },
-                writes => match b {
-                    writes => true,
+                reads => match b {
+                    reads => true,
                     _ => false
                 }
             }
@@ -722,10 +713,10 @@ namespace Places {
 
         // The references that the routine uses: what is passed, and those that are lent and not only
         // go along.
-        fn sent_regs(c: Call, open: Nat → Bool) → List<Nat> { append(c.passed, lent_open(c.lent)(open)) }
+        fn sent_regs(c: Call, how: Nat → Way) → List<Nat> { append(c.passed, lent_open(c.lent)(|j| takes_turn(how(j)))) }
 
         // They come after the owners from which something is lent, so that those are used last.
-        fn turns(k: Nat, t: Rows(), c: Call, open: Nat → Bool) → List<Nat> { append(lent_owners(k, t, c)(k), each(up(k), sent_regs(c, open))) }
+        fn turns(k: Nat, t: Rows(), c: Call, how: Nat → Way) → List<Nat> { append(lent_owners(k, t, c)(k), each(up(k), sent_regs(c, how))) }
 
         // ### Two places that may be the same memory
         // That is allowed if both are lent for reading. Two names of the routine may be the same
@@ -762,10 +753,10 @@ namespace Places {
         fn after_routine(k: Nat, t: Rows(), c: Call, end, v: Rows()) → Rows() { give_back(k, t, c, end, c.back)(put_each(k, homes_of(k, t, c), left_in(k, t, c, end), v)(count(c)), Nil) }
 
         // What is lent to go along may be written to. That ends each `&` that isn't apart from it.
-        fn along_regs(c: Call, open: Nat → Bool) → List<Nat> { lent_open(c.lent)(|j| Bool::not(open(j))) }
+        fn along_regs(c: Call, how: Nat → Way) → List<Nat> { lent_open(c.lent)(|j| writes_along(how(j))) }
 
-        fn use_sent(k: Nat, t: Rows(), c: Call, open: Nat → Bool) → Rows() { use_all(k, use_of, use_all(k, along_of, t, each(up(k), along_regs(c, open))), turns(k, t, c, open)) }
+        fn use_sent(k: Nat, t: Rows(), c: Call, how: Nat → Way) → Rows() { use_all(k, use_of, use_all(k, along_of, t, each(up(k), along_regs(c, how))), turns(k, t, c, how)) }
 
-        fn after_call(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows()) → Rows() { after_routine(k, t, c, believed(k, t, c, end), dim_all(k, t, c, steady, use_sent(k, t, c, open))(count(c))) }
+        fn after_call(k: Nat, t: Rows(), c: Call, how: Nat → Way, steady: Nat → Bool, end: Rows()) → Rows() { after_routine(k, t, c, believed(k, t, c, end), dim_all(k, t, c, steady, use_sent(k, t, c, how))(count(c))) }
     }
 }

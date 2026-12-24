@@ -94,7 +94,7 @@ namespace Sha256 {
     fn block_bytes(m: Bytewise, la: Linear) → List<Byte> { BigEndian::bytes(m, la, 64) }
 
     // Its sixteen words, as the standard reads them.
-    fn block(m: Bytewise, la: Linear) → std::data::lanes::core::Lanes(16, Bits(32)) { std::data::lanes::core::Lanes::mk(Sha2::words(spec, block_bytes(m, la)), Sha2::words_sixteen(block_bytes(m, la), BigEndian::len_bytes(m, la, 64))) }
+    fn block(m: Bytewise, la: Linear) → std::data::lanes::core::Lanes<Bits(32), 16> { std::data::lanes::core::Lanes::mk(Sha2::words(spec, block_bytes(m, la)), Sha2::words_sixteen(block_bytes(m, la), BigEndian::len_bytes(m, la, 64))) }
 
     theorem block_word(m: Bytewise, la: Linear, i: Nat, h: i < 16): nth((block(m, la)).items, i) = Some(word_at(m, la + bv(4 * i, 64))) {
         chain(cong_fn(λ ws => nth(ws, i), Sha2::words_whole(block_bytes(m, la), 16, BigEndian::len_bytes(m, la, 64))), nth_map_some(_, Sha2::word_of, i, _, piece_there(m, 4, 16, la, i, h)))

@@ -165,7 +165,7 @@ namespace Sha256 {
     // The four of them, one after the other. `k` is what XMM0 has.
     fn next_words(a, b, c, d, k: Bits(128)) → Bits(128) { scheduled(ScheduleStep::msg2, sum(scheduled(ScheduleStep::msg1, a, b, k), one_down(d, c)), d, k) }
 
-    theorem next_words_are({ a, b, c, d, k: Bits(128) }, { x, y, z, u: std::data::lanes::core::Lanes(4, Bits(32)) }, p: holds(a, x), q: holds(b, y), r: holds(c, z), s: holds(d, u)): holds(next_words(a, b, c, d, k), std::crypto::sha2_schedule::Sha2::next_four(spec, x, y, z, u)) {
+    theorem next_words_are({ a, b, c, d, k: Bits(128) }, { x, y, z, u: std::data::lanes::core::Lanes<Bits(32), 4> }, p: holds(a, x), q: holds(b, y), r: holds(c, z), s: holds(d, u)): holds(next_words(a, b, c, d, k), std::crypto::sha2_schedule::Sha2::next_four(spec, x, y, z, u)) {
         msg2(Quad::sum(msg1(p, q), palignr(r, s)), s)
     }
 }

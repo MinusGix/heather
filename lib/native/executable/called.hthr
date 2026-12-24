@@ -48,6 +48,7 @@ import native::machine::shows;
 import native::machine::slots;
 import native::machine::words;
 import native::machine::x86;
+import native::object::direction;
 import native::object::exported;
 import native::object::placed;
 import self::arguments;
@@ -96,14 +97,14 @@ namespace Elf {
         gives: Native::ForEach(6, λ i => s.at(Native::nth_place([4, 3, 2, 1, 5, 6])(i)) = Native::word_at(ws, i))
     }
 
-    fn first_size(ws: List<Bits(64)>) → Nat { Native::code_size(ins_lines(give_words(ws))) }
+    fn first_size(ws: List<Bits(64)>) → Nat { Native::code_size(first_lines(ws)) }
 
     theorem whole_size(n, m, k: Nat): n + (5 + m) + k = n + (5 + m + k) { by omega }
 
     // Where the call goes to: `start` bytes after all of this code.
     theorem up_to_call({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under: Nat }, g: Native::Routine, few: Native::args_count(g) <= 6, { x: View }, h: Ready(own, tables, base, buffers, under, call_slots(facts, tables, g), x), ws: List<Bits(64)>, size, start: Nat, la: Linear, at_: x.rip = la, there: Native::Lines(own, la, start_lines(ws, home, size, start)), low: Native::Low(Native::after_bytes(Native::after_bytes(la, Native::code_size(start_lines(ws, home, size, start))), start)), Q: Views, then: (s: Native::Mach) → (w: View) → AtCall(own, h.outer, x.mem, ws, s, w) → Native::Lines(own, Native::after_bytes(Native::after_bytes(la, first_size(ws)), 5), after_call(home, size)) → Eventually(own, Q, View::called(w, Native::after_bytes(Native::after_bytes(la, first_size(ws)), 5), Native::after_bytes(Native::after_bytes(la, Native::code_size(start_lines(ws, home, size, start))), start)))): Eventually(own, Q, x) {
         let f := h.outer;
-        let first := ins_lines(give_words(ws));
+        let first := first_lines(ws);
         let last := after_call(home, size);
         let n := first_size(ws);
         let goal := n + (5 + Native::code_size(last)) + start;
@@ -115,10 +116,15 @@ namespace Elf {
         have goes: Native::after_bytes(la, goal) = to := chain(flip(Native::after_two(la, _, start)), map_eq(λ(k: Nat) => Native::after_bytes(Native::after_bytes(la, k), start), _, _, flip(sized)));
         let s := Native::after_all(give_words(ws))(seen(x));
         have runs: Native::Runs_(own, f, give_words(ws), seen(x)) := Native::Runs_::mk(Refl(), ((), ((), ((), ((), ((), ((), ())))))));
-        Eventually::then(ins_run(f, give_words(ws))(la, seen(x), x, runs, seen_holds(h), at_, one.fst), λ w g_ => {
+        let y := Native::upwards(x, Native::after_bytes(la, 1));
+        let has := seen_holds(h);
+        have now: Native::Holds(own, f, seen(x), y) := Native::Holds::mk(has.regs, has.sp, has.slots, has.mem, has.kept, has.row);
+        let parts := Native::lines_append(own, la, Native::clear_lines, ins_lines(give_words(ws)), one.fst);
+        Native::clear_first(own, h.sound, Q, x, la, at_, parts.fst, Eventually::then(ins_run(f, give_words(ws))(Native::after_bytes(la, 1), seen(x), y, runs, now, Refl(), parts.snd), λ w g_ => {
+            have here: w.rip = Native::after_bytes(la, n) := chain(g_.snd, Native::after_two(la, 1, _));
             have room: Rights::Writes(own, Range::mk(View::down(w), 8)) := λ a in_ => h.stack(a, Native::slot_inside(h.inner, facts.slots, Native::return_slot(facts.slots, ((facts.layout(tables)).conv(g)).over), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_there(facts, g, few, h, w, g_.fst.sp), in_)));
-            Native::call_on(h.sound, w, Native::after_bytes(la, n), by_, to, g_.snd, two.fst, chain(Native::jump_there(la, n, 5, goal), goes), low, room, then(s, w, AtCall::mk(g_.fst, Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), two.snd))
-        })
+            Native::call_on(h.sound, w, Native::after_bytes(la, n), by_, to, here, two.fst, chain(Native::jump_there(la, n, 5, goal), goes), low, room, then(s, w, AtCall::mk(g_.fst, Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), two.snd))
+        }))
     }
 
     // ## The whole of it
