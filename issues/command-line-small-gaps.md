@@ -27,3 +27,7 @@ nothing better is there.
 
 The code is `crates/k1-cli/src/args.rs`, `watch.rs`, `lib.rs`, and `nearest` for the hints. The bigger gaps are in
 [[cli-frontend-redesign]].
+
+## Log
+
+- 2026-12-24: `--profile` and `--wire-out` replace a source file if they get one: [[output-option-overwrites-a-source-file]].

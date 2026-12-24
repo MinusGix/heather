@@ -76,9 +76,8 @@ pub fn range(source: &str, span: Span) -> Value {
 
 /// Convert an LSP UTF-16 `(line, character)` position to a UTF-8 byte offset.
 pub fn byte_at(source: &str, target_line: u32, target_char: u32) -> usize {
-    let mut line = 0u32;
     let mut offset = 0usize;
-    for chunk in source.split_inclusive('\n') {
+    for (line, chunk) in (0u32..).zip(source.split_inclusive('\n')) {
         if line == target_line {
             let content = chunk.strip_suffix('\n').unwrap_or(chunk);
             let content = content.strip_suffix('\r').unwrap_or(content);
@@ -92,7 +91,6 @@ pub fn byte_at(source: &str, target_line: u32, target_char: u32) -> usize {
             return offset + content.len();
         }
         offset += chunk.len();
-        line += 1;
     }
     source.len()
 }

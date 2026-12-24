@@ -47,3 +47,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/rewrite-ev
 ## From the audit of 2026-12-24
 
 - The audit counts `rewrite(…)` 3,286 times in 399 files, `in :=` 889 times and `at :=` 69 times. `in`, `≈`, goals that aren't equations and the statement form work today. Choosing several places, `at := [0, 2]`, doesn't.
+
+## Log
+
+- 2026-12-24: A `λ` that is applied hides what `rw` looks for: `h: f(b) = c ⊢ (|x: ℕ| f(x) + 1)(b) = c + 1` with `rw(h)` says "rw found no `f(b)` in the goal". Such goals come from every lemma that takes a predicate, as the rules for loops do. The second point under Wanted would cover it. A beta step alone is enough here.

@@ -469,7 +469,7 @@ the most common reason that isn't about specifications, with 401 functions. Now 
 **What it doesn't do yet:**
 
 - A match whose arms are given something else that depends on what is matched on
-  ([issue](../../issues/native-reader-dependent-arms.md)). 11 functions of `lib/std` do that.
+  ([issue](../../issues/native-reader-dependent-arms.md)). 12 functions of `lib/std` do that, all for proofs.
 - Two functions that call each other. Nobody has tried it.
 - Leave two loops at once with a value from the inner one, unless the source names the `Loop`s
   ([shapes.hthr](../../lib/native/examples/shapes.hthr)). `while` and `for` can't say it.
@@ -1282,8 +1282,8 @@ arguments. Then the theorem says only that some number is enough. The header has
 | `memcmp` | 158 | 5.3 |
 | `lower_bound` | 451 | 19 |
 
-A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. The reader's limit comes first
-for long chains of operations: [about 55 in a row](../../issues/native-reader-long-functions.md), or 1,000 bytes. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
+A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. A long
+row of operations is dearer, at about a million steps for each, so [about 100 of them](../../issues/native-reader-long-functions.md) fit. The reader itself takes 500. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
 A build of the last four functions takes 7 seconds. The compiler runs for 1.6 of them each time, and it runs twice. Most of the rest is
 [loading `lib/native`](../../issues/many-imports-rescope-names.md).
 

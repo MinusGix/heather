@@ -127,6 +127,22 @@ fn fill_twice(xs: List<u8>, n, m: u64, same: n.toNat() == m.toNat(), room: n.toN
 
 fn fill_twice_native → Native(fill_twice) { by read }
 
+// A store right after a loop, and what the loop gave beside the buffer.
+fn mark_end(xs: List<u8>, n: u64, room: n.toNat() < len(xs)) → List<u8> {
+    let mut to = Buffer::mk(xs, room);
+    let mut j = 0;
+    while j < n {
+        to[j] := 0;
+        j := j + 1;
+    }
+    if j < n {
+        to[j] := 1;
+    }
+    to.items
+}
+
+fn mark_end_native → Native(mark_end) { by read }
+
 // ## Once each
 theorem sum_once: Native::counts(sum_native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
@@ -147,3 +163,5 @@ theorem raise_once: Native::counts(raise_native()) = Native::Counts::mk(1, 0, 2,
 theorem trade_first_once: Native::counts(trade_first_native()) = Native::Counts::mk(0, 2, 0, 0) { Refl() }
 
 theorem fill_twice_once: Native::counts(fill_twice_native()) = Native::Counts::mk(2, 0, 3, 2) { Refl() }
+
+theorem mark_end_once: Native::counts(mark_end_native()) = Native::Counts::mk(1, 0, 2, 2) { Refl() }
