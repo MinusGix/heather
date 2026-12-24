@@ -11,7 +11,9 @@ fn insertion_sort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u3
             a[j] := a[j - 1];
             j := j - 1;
         }
-        if j < n { a[j] := x; }
+        if j < n {
+            a[j] := x;
+        }
     }
     a.items
 }

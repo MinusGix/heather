@@ -69,7 +69,7 @@ static void timed(double ms) {
         run();
         uint64_t before = chain(), begin = ticks(), limit = (uint64_t)(ms * 1e-3 * 2.1e9);
         int n = 0;
-        while (n < MOST && (n < 4 || ticks() - begin < limit)) {
+        while (n < MOST && (n < 2 || ticks() - begin < limit)) {
             reset();
             uint64_t t = ticks();
             run();

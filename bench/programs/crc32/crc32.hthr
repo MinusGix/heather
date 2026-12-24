@@ -7,7 +7,9 @@ fn crc_step(c: u32) → u32 { if c & 1 == 0 { c >> 1 } else { (c >> 1) ⊕ 0xedb
 
 fn crc_entry(k: Nat) → u32 {
     let mut c = BitVec::ofNat(k);
-    for _ in 8 { c := crc_step(c); }
+    for _ in 8 {
+        c := crc_step(c);
+    }
     c
 }
 
@@ -15,14 +17,18 @@ fn crc_table → List<u32> { map(range(256), crc_entry) }
 
 fn crc32(xs: List<u8>) → u32 {
     let mut crc: u32 = BitVec::all_ones();
-    for x in xs { crc := (crc >> 8) ⊕ crc_table()[crc.resize(8) ⊕ x]; }
+    for x in xs {
+        crc := (crc >> 8) ⊕ crc_table()[crc.resize(8) ⊕ x];
+    }
     crc.complement()
 }
 
 // The same with a table that the caller has.
 fn crc32_lent(table: List<u32>, xs: List<u8>, full: 256 <= len(table)) → u32 {
     let mut crc: u32 = BitVec::all_ones();
-    for x in xs { crc := (crc >> 8) ⊕ table[crc.resize(8) ⊕ x]; }
+    for x in xs {
+        crc := (crc >> 8) ⊕ table[crc.resize(8) ⊕ x];
+    }
     crc.complement()
 }
 

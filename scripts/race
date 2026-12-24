@@ -3,14 +3,14 @@
 
     scripts/race                   compile, check, count and time everything, then write bench/results
     scripts/race sum crc32         only these programs, printed and not written
-    scripts/race --check           only compile, and compare the answers with C's
+    scripts/race --check           only what compiled in the last full run: does it still, and are the answers C's?
     scripts/race --with if=DIR     also race other machine code: DIR/<program>.s for each program that has one,
-                                   and DIR/<program>.h if our compiler refuses the program
+                                   and DIR/../<program>.h if our compiler refuses the program
     scripts/race --rounds N        take turns N times (3)
 
 bench/README.md says how to read the results, and how to add a program.
 """
-import argparse, concurrent.futures as futures, datetime, hashlib, html, json, os, re, shutil, subprocess, sys, tomllib
+import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, subprocess, sys, time, tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,7 +54,7 @@ def build_forms(programs):
     # Loading the compiler takes longer than running it, so several functions are built at
     # once. One that is refused stops the others, so those that we expect to be go alone.
     good = [f for f in todo if f not in refused]
-    groups = [g for g in (good[i::JOBS] for i in range(JOBS)) if g] + [[f] for f in todo if f in refused]
+    groups = [g for g in (good[i::2] for i in range(2)) if g] + [[f] for f in todo if f in refused]
 
     def build(group):
         place = OUT / "projects" / group[0]
@@ -86,7 +86,7 @@ def cut(obj, name):
     return text.read_bytes()[int(at[0], 16):][:int(at[1], 16)].hex()
 
 
-def executables(name, about, forms, also):
+def executables(name, about, forms, also, peers):
     """One executable for each version: {version: (path, the function's symbol)}."""
     source, place = BENCH / "programs" / name, OUT / "bin" / name
     place.mkdir(parents=True, exist_ok=True)
@@ -111,13 +111,15 @@ def executables(name, about, forms, also):
         ours("heather", f".globl {form}\n.type {form}, @function\n.p2align 6\n{form}:\n{lines}\n.size {form}, .-{form}\n", forms[form]["header"])
     for label, folder in also.items():
         if (folder / f"{name}.s").exists():
-            header = folder / f"{name}.h"
+            header = folder.parent / f"{name}.h"
             ours(label, (folder / f"{name}.s").read_text(), header.read_text() if header.exists() else forms[form]["header"])
     for version, flags in ("gcc", ["-O2"]), ("gccv", ["-O3", "-march=native"]):
-        sh("gcc", *flags, *C, "-c", source / f"{name}.c", "-o", place / f"{version}.o")
-        link(version, place / f"{version}.o")
-    sh("rustc", "--edition=2021", "-O", "-Cpanic=abort", "-Crelocation-model=static", "--crate-type=staticlib", source / f"{name}.rs", "-o", place / "rust.a")
-    link("rust", place / "rust.a")
+        if version in peers:
+            sh("gcc", *flags, *C, "-c", source / f"{name}.c", "-o", place / f"{version}.o")
+            link(version, place / f"{version}.o")
+    if "rust" in peers:
+        sh("rustc", "--edition=2021", "-O", "-Cpanic=abort", "-Crelocation-model=static", "--crate-type=staticlib", source / f"{name}.rs", "-o", place / "rust.a")
+        link("rust", place / "rust.a")
     return made, form
 
 
@@ -159,7 +161,7 @@ def quiet():
     """The processor that did the least in the last tenth of a second."""
     def busy(): return [sum(map(int, l.split()[1:4])) for l in Path("/proc/stat").read_text().splitlines() if re.match(r"cpu\d", l)]
     was = busy()
-    __import__("time").sleep(0.1)
+    time.sleep(0.1)
     return min((b - a, i) for i, (a, b) in enumerate(zip(was, busy())))[1]
 
 
@@ -171,16 +173,23 @@ def main():
     args.add_argument("--rounds", type=int, default=3)
     args.add_argument("--ms", type=int, default=30)
     args = args.parse_args()
+    # Two runs at once would disturb each other.
+    OUT.mkdir(parents=True, exist_ok=True)
+    lock = open(OUT / "lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     programs = tomllib.loads((BENCH / "programs.toml").read_text())
     if wrong := [p for p in args.programs if p not in programs]: sys.exit(f"no program is called {', '.join(wrong)}")
     chosen = {p: a for p, a in programs.items() if not args.programs or p in args.programs}
     also = {k: Path(v).resolve() for k, v in (a.split("=", 1) for a in args.also)}
+    if args.check:
+        before = json.loads((RESULTS / "results.json").read_text())["programs"]
+        chosen = {p: {**a, "forms": [before[p]["form"]]} for p, a in chosen.items() if before.get(p, {}).get("form")}
     if "HEATHER" not in os.environ: subprocess.run(["cargo", "build", "--release", "-q", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
     forms = build_forms(chosen)
-    built = dict(zip(chosen, parallel(lambda p: executables(p, chosen[p], forms, also), chosen)))
+    built = dict(zip(chosen, parallel(lambda p: executables(p, chosen[p], forms, also, ["gcc"] if args.check else ["gcc", "gccv", "rust"]), chosen)))
 
     # Is it right?
-    wrong = []
+    wrong = [f"{p} compiled in the last run, and doesn't now: {forms[a['forms'][0]]['said']}" for p, a in chosen.items() if args.check and not built[p][1]]
     for p, (versions, _) in built.items():
         said = dict(zip(versions, parallel(lambda v: sh(versions[v][0], "check"), versions)))
         wrong += [f"{p}: {NAMES.get(v, v)} and gcc -O2 don't give the same answers" for v in versions if said[v] != said["gcc"]]
@@ -201,7 +210,7 @@ def main():
 
     found = {}
     for p in chosen:
-        found[p] = {"form": built[p][1], "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
+        found[p] = {"form": built[p][1], "code": digest(forms[built[p][1]]["code"]) if built[p][1] else None, "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
         for v in built[p][0]:
             c, t = counts[p, v], times[p, v]
             sizes = [{"size": r[0][0], "cycles": min(x[1] for x in r), "worst": max(x[1] for x in r), "half": min(x[2] for x in r)} for r in zip(*t)]
@@ -216,14 +225,11 @@ def code_size(version):
 
 
 def show(found):
-    print(f"\n{'':16}{'size':>9}  " + "".join(f"{v:>16}" for v in ("Heather", "gcc -O2", "gcc -O3 native", "rustc -O")) + "   cycles for an item (worst round)")
+    print("\nCycles for an item at each size, and the worst round in brackets.")
     for p, f in found.items():
-        for i, s in enumerate(f["versions"]["gcc"]["sizes"]):
-            row = ""
-            for v in [*NAMES, *(v for v in f["versions"] if v not in NAMES)]:
-                row += f"{f['versions'][v]['sizes'][i]['cycles']:9.2f} {'(%.2f)' % f['versions'][v]['sizes'][i]['worst']:>6}" if v in f["versions"] else f"{'-':>16}"
-            print(f"{p if i == 0 else '':16}{s['size']:9}  {row}")
-        print(f"{'':16}{'counted':>9}  " + "".join(f"{f['versions'][v]['instructions']:9.2f} {'':6}" if v in f["versions"] else f"{'-':>16}" for v in [*NAMES, *(v for v in f["versions"] if v not in NAMES)]))
+        print(f"\n{p:22}" + "".join(f"{s['size']:>19,}" for s in f["versions"]["gcc"]["sizes"]) + "   instructions")
+        for v, r in f["versions"].items():
+            print(f"  {NAMES.get(v, v):20}" + "".join(f"{s['cycles']:10.2f} {'(%.2f)' % s['worst']:>8}" for s in r["sizes"]) + f"{r['instructions']:15.2f}")
 
 
 # ## The pages in bench/results
@@ -238,12 +244,12 @@ def write(programs, found):
              "compilers": f"{sh('gcc', '--version').splitlines()[0]}, {sh('rustc', '--version').strip()}"}
     compiled = {p: f for p, f in found.items() if "heather" in f["versions"]}
     slower = {p: speed(f, "heather") / speed(f, "gcc") for p, f in compiled.items()}
-    middle = 2 ** (sum(__import__("math").log2(r) for r in slower.values()) / len(slower))
+    middle = 2 ** (sum(math.log2(r) for r in slower.values()) / len(slower)) if slower else 0
     facts = f"{about['date']}, commit {about['commit']}  \n{about['processor']}  \n{about['compilers']}\n"
     rows = []
     for p, f in found.items():
         cells = [f"{speed(f, v):.2f}" if v in f["versions"] else "" for v in NAMES]
-        reason = programs[p].get("why", "").split(". ")[0].rstrip(".") if p in compiled else "**refused**: " + first(f["refused"])
+        reason = ("" if p in compiled else "**refused**: ") + programs[p].get("why", "nobody has looked into this one yet").split(". ")[0].rstrip(".")
         rows.append(f"| [{p}]({p}.md) | {programs[p]['item']} | {' | '.join(cells)} | {'**%.1f**' % slower[p] if p in slower else ''} | {reason} |")
     (RESULTS / "README.md").write_text(f"""# Heather's compiler next to C and Rust
 
@@ -269,21 +275,17 @@ The numbers are cycles for one item, with data that fits in the first cache. A p
 def speed(f, version): return f["versions"][version]["sizes"][0]["cycles"]
 
 
-def first(refused): return next(iter(refused.values())).splitlines()[0].split(": this is ")[-1][:120]
-
-
 def page(name, about, f, facts):
     source, versions, form = BENCH / "programs" / name, f["versions"], f["form"]
     out = [f"# {name}: {about['asks'][0].lower() + about['asks'][1:]}\n", facts]
-    if form:
-        code = digest([text for _, text, _ in versions["heather"]["counts"]["listing"]])
-        out.append(about.get("why", "Nobody has looked into this one yet.") + ("" if about.get("code") == code or "why" not in about else f"\n\n(This was written for other machine code than today's, which is `{code}`.)") + "\n")
+    old = "why" in about and about.get("code") != f["code"]
+    out.append(about.get("why", "Nobody has looked into this one yet.") + (" **This was written for older machine code.**" if old else "") + "\n")
     out.append(f"Cycles for one {about['item']}: the best round, and the worst in brackets.\n\n| size | " + " | ".join(NAMES[v] for v in versions) + " |\n|--:|" + "--:|" * len(versions))
     for i, s in enumerate(versions["gcc"]["sizes"]):
         out.append(f"| {s['size']:,} | " + " | ".join(f"{r['sizes'][i]['cycles']:.2f} ({r['sizes'][i]['worst']:.2f})" for r in versions.values()) + " |")
     out.append("| instructions | " + " | ".join(f"{r['instructions']:.2f}" for r in versions.values()) + " |")
     out.append("| bytes of code | " + " | ".join(str(r["bytes"]) for r in versions.values()) + " |\n")
-    for refused, said in f["refused"].items(): out.append(f"The compiler refuses `{refused}`:\n\n```\n{said}\n```\n")
+    for refused, said in f["refused"].items(): out.append(f"The compiler refuses `{refused}`:\n\n```\n{said.split(chr(10) + 'exports = ')[0]}\n```\n")
     out.append(f"## Heather{f', `{form}` is measured' if len(about['forms']) > 1 and form else ''}\n\n```heather\n{(source / f'{name}.hthr').read_text()}```\n")
     out.append(f"## C\n\n```c\n{(source / f'{name}.c').read_text()}```\n")
     sides = [(NAMES[v], listing(versions[v]["counts"])) for v in ("heather", "gcc") if v in versions]
@@ -291,7 +293,7 @@ def page(name, about, f, facts):
     rows = max(len(s[1]) for s in sides)
     lines = ["".join(h.ljust(wide) for h, _ in sides).rstrip()] + ["".join((s[i] if i < len(s) else "").ljust(wide) for _, s in sides).rstrip() for i in range(rows)]
     out.append("## Machine code\n\nIn front of each instruction is how often it runs for one " + about["item"] + ". A dot stands for a few times in all, and nothing for never.\n\n```\n" + "\n".join(lines) + "\n```\n")
-    if form: out.append(f"The code for `why` is `{code}`.\n")
+    if form: out.append(f"`code` in bench/programs.toml is `{f['code']}` for this machine code.\n")
     return "\n".join(out)
 
 

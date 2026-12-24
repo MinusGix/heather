@@ -5,120 +5,157 @@
 # forms: the Heather functions, the one that we would like to write first. The
 #        first that compiles is measured, and what the compiler said about the
 #        others is listed
-# why:   what makes the difference, written for the machine code with this `code`.
-#        If the code has changed since, the page says so
+# why:   what makes the difference, or why nothing compiles. It was written for the
+#        machine code with this `code`. If that has changed since, the page says so
 
 [sum]
 asks = "One loop and one running total"
 item = "word"
 forms = ["sum"]
+why = """The loop is there twice: once for the index and once for the total. Each round also copies the index, and clears the upper half of a word that is clear already. gcc's vectors bring another 2.5 times."""
+code = "b22c0b43b615a0e7"
 
 [dot]
 asks = "Two lists in step, and a multiplication"
 item = "word"
 forms = ["dot"]
+why = """The loop is there twice, and each round copies the index and clears two words that are clear already. With both repaired it takes 1.07 cycles."""
+code = "127720a3e21138b9"
 
 [prefix_sums]
 asks = "A total that is also stored in each round"
 item = "word"
 forms = ["prefix_sums"]
+why = """The compiler needs the buffer and the total from one loop, and makes two loops. The second would need the buffer as it was. The reader's branch has repaired this."""
 
 [copy_bytes]
 asks = "Is a loop recognised as a copy?"
 item = "byte"
 forms = ["copy_bytes"]
+why = """One byte goes over in each round, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same."""
+code = "a31420021ba46d30"
 
 [reverse]
 asks = "Two places that move towards each other"
 item = "word"
 forms = ["reverse"]
+why = """As fast as gcc -O2, although the place on the right is computed anew in each round. Vectors make it 2.4 to 6.5 times as fast."""
+code = "07ea85623efdd531"
 
 [find_byte]
 asks = "A loop with two ways out"
 item = "byte"
 forms = ["find_byte"]
+why = """The loop is there twice, and each test is made twice: `i < n && …` becomes a 0 or a 1, and then a second test asks which. The byte before the answer needs 36 instructions, and gcc needs 5."""
+code = "6727151226673927"
 
 [count_bits]
 asks = "An instruction that not every processor has"
 item = "word"
 forms = ["count_bits", "count_bits_by_hand"]
+why = """The compiler refuses `popcount`, so the bits are counted with masks and a multiplication, in two loops. The instruction `popcnt` would take 1.2 cycles for a word."""
+code = "9493bd71d0edb345"
 
 [fnv1a]
 asks = "A chain in which each round waits for the last"
 item = "byte"
 forms = ["fnv1a"]
+why = """The loop is there twice. Otherwise each byte waits for the multiplication before it, and there is nothing to win but the loop."""
+code = "8ebd301775a3f294"
 
 [crc32]
 asks = "A table of constants, and a load that waits for another"
 item = "byte"
 forms = ["crc32", "crc32_lent"]
+why = """As fast as gcc, since each byte waits for the load before it. The table comes from the caller, because the compiler refuses a table of constants."""
+code = "7965c463abeca065"
 
 [sha256_block]
 asks = "Eight values that change places, rotations, and too few registers"
 item = "byte"
 forms = ["sha256_block"]
+why = """Eight values change places in each round, and each gets a loop of its own, so the function becomes too long. The reader's branch has repaired this. The constants come from the caller, since tables are refused too."""
 
 [lower_bound]
 asks = "Branches that nobody can predict"
 item = "search"
 forms = ["lower_bound"]
+why = """The loop is there three times, for a function that returns one word. Each round divides by 2 with `div`, makes its test with 0s and 1s, and loads and compares the middle twice."""
+code = "6c26b3c5c5d845ce"
 
 [hash_probe]
 asks = "Multiply, mask, and load from memory that isn't in the cache"
 item = "lookup"
 forms = ["hash_probe"]
+why = """The loop is there twice, for the place and for the number of tries. Most of the time goes into jumps that nobody can predict, so it costs only 16% more than gcc."""
+code = "2210c24cb82824cf"
 
 [parse_decimal]
 asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
+why = """The loop is there twice. In each round the digit is loaded three or four times, and the test, which has five parts joined with `&&` and `||`, passes from one part to the next as a 0 or a 1."""
+code = "396c71c70895e2ef"
 
 [utf8_valid]
 asks = "Many tests in a row"
 item = "byte"
 forms = ["utf8_valid"]
+why = """Two loops, and each loads four bytes, with a test for each, before it asks whether the first is a letter by itself. gcc asks that first, and needs 7 instructions for a byte where we need 150."""
+code = "4d7af4c8fe3b6683"
 
 [base64]
 asks = "Bytes cut into pieces, and four stores in a round"
 item = "byte"
 forms = ["base64", "base64_lent"]
+why = """The table of letters is refused. The second form borrows the letters, and there the test `i.toNat() + 2 < len(xs)` is a sum that can't be read."""
 
 [bubble_pass]
 asks = "A swap that happens half of the time"
 item = "word"
 forms = ["bubble_pass", "bubble_pass_always"]
+why = """This is the form that stores both words in every round. The form with an `if` around the stores is refused. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay."""
+code = "501d7f600b760f30"
 
 [insertion_sort]
 asks = "A short loop inside a loop, on one buffer"
 item = "word"
 forms = ["insertion_sort"]
+why = """A store right after the inner loop can't be read."""
 
 [quicksort]
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
+why = """A function that calls itself can't be compiled here yet. The machine code for calls is ready on another branch."""
 
 [merge]
 asks = "Three buffers, and two places that move by turns"
 item = "word"
 forms = ["merge"]
+why = """The buffer goes from one loop to the function that copies the rest, and that can't be read."""
 
 [sieve]
 asks = "Stores with a stride, in a loop inside a loop"
 item = "byte"
 forms = ["sieve"]
+why = """A store right after the inner loop can't be read."""
 
 [matmul]
 asks = "Three loops, and places that are computed from two counters"
 item = "product"
 forms = ["matmul_32", "row_by_column"]
+why = """Only the inner loop compiles, and the two around it are in C. The loop is there twice, and each round multiplies twice to find its places. gcc uses vectors even with -O2, since it knows that there are 32 rounds."""
+code = "4ec04673b4566642"
 
 [levenshtein]
 asks = "Choosing the least of three, and a row that is read and written"
 item = "entry"
 forms = ["levenshtein"]
+why = """The row has one word more than the string, and a test against `Succ(len(ys))` can't be read. After that comes a store right after a loop."""
 
 [add_big]
 asks = "A carry from one word to the next"
 item = "word"
 forms = ["add_big", "add_big_to"]
+why = """The compiler needs the buffer and the carry from one loop, and makes two. The reader's branch has repaired this, and then C can't take the three words that come back. The second form has a store right after a loop."""

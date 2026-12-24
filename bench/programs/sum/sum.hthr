@@ -3,7 +3,9 @@ import std::word;
 
 fn sum(xs: List<u32>) → u64 {
     let mut total = 0;
-    for x in xs { total := total + x.resize(64); }
+    for x in xs {
+        total := total + x.resize(64);
+    }
     total
 }
 

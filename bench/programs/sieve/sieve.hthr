@@ -12,7 +12,9 @@ fn sieve(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → List<u8> {
                 a[j] := 1;
                 j := j + i;
             }
-            if j < n { a[j] := 1; }
+            if j < n {
+                a[j] := 1;
+            }
         }
         i := i + 1;
     }

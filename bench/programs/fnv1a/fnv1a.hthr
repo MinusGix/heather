@@ -3,7 +3,9 @@ import std::word;
 
 fn fnv1a(xs: List<u8>) → u64 {
     let mut h = 0xcbf29ce484222325;
-    for x in xs { h := (h ⊕ x.resize(64)) * 0x100000001b3; }
+    for x in xs {
+        h := (h ⊕ x.resize(64)) * 0x100000001b3;
+    }
     h
 }
 

@@ -4,7 +4,9 @@ import std::data::bitvec::count;
 
 fn count_bits(xs: List<u64>) → u64 {
     let mut total = 0;
-    for x in xs { total := total + x.popcount(); }
+    for x in xs {
+        total := total + x.popcount();
+    }
     total
 }
 
@@ -28,6 +30,8 @@ fn ones(x: u64) → u64 {
 
 fn count_bits_by_hand(xs: List<u64>) → u64 {
     let mut total = 0;
-    for x in xs { total := total + ones(x); }
+    for x in xs {
+        total := total + ones(x);
+    }
     total
 }

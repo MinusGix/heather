@@ -4,7 +4,9 @@ import std::data::list::buffer;
 
 fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u8> {
     let mut out = Buffer::mk(to, room);
-    for i in n { out[i] := from[i]; }
+    for i in n {
+        out[i] := from[i];
+    }
     out.items
 }
 
