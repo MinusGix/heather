@@ -32,9 +32,6 @@ namespace Native {
             }
         }
 
-        // How many facts deep something is told backwards.
-        fn deep → Nat { 3 }
-
         // The code of one side. It is written when the side is reached.
         fn Side(p: Property, os: Ways()) → Sort { (ts: Scope()) → Graph(p) → Code(os, ts) }
 

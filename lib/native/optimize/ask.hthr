@@ -224,20 +224,6 @@ namespace Native {
         }
 
         // ## All of them true
-        fn is_true(b: Option<Bool>) → Bool {
-            match b {
-                None => false,
-                Some(b) => b
-            }
-        }
-
-        theorem is_true_right(o: Option<Bool>, b: Bool): is_true(o) == true → Agrees(o, b) → b == true {
-            match o {
-                None => |q, _| impossible_ft(q),
-                Some(_) => |q, a| chain(a, q)
-            }
-        }
-
         fn all_known(p: Property, n: Nat) → Answers(p, tests(n)) → Bool {
             match n {
                 Zero => |_| true,

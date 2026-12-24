@@ -577,6 +577,46 @@ For the thread that owns `lib/native/machine`, for step 7. The issue is [linux-s
 The operation takes the first answer, and the calls made so far are a list too. A routine then *is* a function of all its arguments, and `Answers` can stay as it is.
 If no answer is left, the routine stops there. That is what makes the next point simple.
 
+*Answer from the machine code side (2026-12-24, nothing of it is built):* **a list without a register fits.** Three things make it so, and one changes:
+
+- *No words.* A type whose values take no words needs no place, so plans, slots and frames stay as they are. The state that the proofs carry gets one field for it, which every instruction but a system call leaves alone.
+- *Old values are refused.* Each thing is treated like a buffer, with a version. A call makes a new version, as a store does. Code that uses `out` as it was before the call is refused, as for an old buffer. So the last point of 6 comes with this.
+- *One list for each thing*, and not one for all. `out` and `disk` are separate values, so each has its own answers and its own calls so far. A run gives both lists: each call says which thing it belongs to. The order
+  between two things isn't in this theorem, which is what section 6 says of them.
+- **Changed: when no answer is left, the meaning goes on.** If the routine had no value there, `Answers` would say nothing about such a run, and that is the run of point 3. So the operation gives a fixed answer when the list is empty,
+  and `Answers` says: the routine comes back with its value, *or* it is at a system call whose thing has no answer left, and the calls made so far begin those in its value. Lists of calls only grow, so the second half stays true for a
+  routine that calls this one.
+
+For example, `out.send_all(b"Hello!\n")` with the answers `[3, -4]`: the run writes `Hello!\n`, then `lo!\n`, a signal comes, and it is at the third call. The value has at least the calls `[Hello!\n, lo!\n, lo!\n, …]`. The two that were made begin
+it, and the third is the one that the processor is about to make. Point 3 is then `Answers` for `main` with the first `n` answers of a run.
+
+So `Answers` doesn't stay word for word: it gets the lists before and after, and the second way to finish. Routines without such an argument keep today's statement as a special case.
+Two more things for whoever builds on it. The new contents of a buffer come with the answer, and are laid over the old ones, so its length stays. And `SYSCALL` isn't an instruction that a thread runs in `lib/x86/Thread`: the run stops in front of
+it and goes on behind it with the answer. That can be said beside `Eventually`, without a change there. The registers are one more `Convention`: R10 in the fourth place, and RCX and R11 not kept.
+
+**The form that we want from `lib/x86/Thread/Outside.hthr`**, for whoever proves the calls of a run. It is `Eventually` with a world beside the thread: `left`, the answers that are still to come for each thing, and
+`calls`, those made so far.
+
+```heather
+inductive Goes(own: Rights, Q, Stopped: World → Views): World → View → Sort(1) {
+    // The thread gets there by itself, and the world stays.
+    runs(o, v, h: Eventually(own, λ w => Goes(own, Q, Stopped)(o, w), v)),
+    ends(o, v, h: Q(o, v)),
+    // It is at SYSCALL, and an answer is left. For every RCX, R11 and flags, it goes on behind the instruction.
+    answered(o, v, which: Nat, at_: AtCall(own, v), some: next(o, which) = Some(a), h: (u: Undefined) → Goes(own, Q, Stopped)(after(o, which, v, a), behind(v, a, u))),
+    // It is at SYSCALL, and none is left.
+    waits(o, v, which: Nat, at_: AtCall(own, v), none: next(o, which) = None, h: Stopped(o, v))
+}
+```
+
+The names are only a sketch, and it needn't be one inductive type if two are easier. What counts for us:
+
+1. `Eventually` goes in as it is, so that the theorems for each instruction and for calls between routines stay.
+2. There is a `then`: if `Q` holds after the first part and the second part starts from there, both go together, with the *same* `Stopped`. That is how code after a system call is joined, and how a routine is called.
+3. `Stopped` can be weakened, since a caller knows less about where a callee stopped.
+4. An answer is the word in RAX and, for a call that fills a buffer, the bytes of that buffer. `after` writes these bytes and nothing else, and needs that the thread may write there.
+5. Which thing a call belongs to is said by the code, and not found out from the number in RDI.
+
 **3. A theorem for a run that isn't over.** `Answers` says what holds when a routine comes back, and `main` may never do that. For every `n`: the first `n` calls of the run are those that the meaning makes with the `n`
 answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pretend.hthr) shows the lists for one small program.
 

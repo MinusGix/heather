@@ -10,6 +10,7 @@ import self::buffers;
 import self::crc32;
 import self::division;
 import self::loops;
+import self::proved;
 import self::sort;
 
 namespace Native {
@@ -143,5 +144,16 @@ namespace Native {
         theorem weekday_multiplies: (after(divisions, weekday_native), after(divisions, thousands_native)) == ((0, 0), (0, 0)) { Refl() }
 
         theorem swapped_loads: (before(loads, swapped_native), after(loads, swapped_native)) == ((4, 0), (2, 0)) { Refl() }
+
+        // `x & 255` is `x`, since the source proves that `x < 256`.
+        theorem low_byte_is_free: (before(work, low_byte_native), after(work, low_byte_native)) == ((3, 0), (0, 0)) { Refl() }
+
+        // The write is at a place that the source proves to be another one, so nothing is read
+        // again after it.
+        theorem kept_loads_once: (before(loads, kept_native), after(loads, kept_native)) == ((2, 0), (1, 0)) { Refl() }
+
+        // The source proves that it doesn't divide by 0. So the division is before the loop, and
+        // nothing tests for 0.
+        theorem scaled_down_divides_once: after(divisions, scaled_down_native) == (1, 0) { chain(Refl(), Refl()) }
     }
 }
