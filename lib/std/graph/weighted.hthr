@@ -1,0 +1,53 @@
+// Graphs whose edges cost something. `Distance(g, a, b, d)` says that `d` is the least cost of
+// a path from `a` to `b`. `shortest.hthr` has an algorithm that finds it.
+export import self::path;
+import std::tactic::ground;
+
+// `weight(a, b)` counts only where there is an edge from `a` to `b`.
+struct Weighted<V: Compare> {
+    graph: Graph<V>,
+    weight: V → V → ℕ,
+}
+
+// The weights along the path from `a` through `via`, added up.
+fn Weighted::cost<V: Compare>(g: Weighted<V>, a: V, via: List<V>) → ℕ {
+    match via generalizing (a) {
+        Nil => 0,
+        Cons(x, _) with (rest) => g.weight(a, x) + rest(x)
+    }
+}
+
+// Some path from `a` to `b` costs `d`.
+fn Costs<V: Compare>(g: Weighted<V>, a, b: V, d: ℕ) → Sort { ∃ via: List<V>, Path(g.graph, a, via, b) ∧ g.cost(a, via) = d }
+
+// And none costs less.
+fn Distance<V: Compare>(g: Weighted<V>, a, b: V, d: ℕ) → Sort { Costs(g, a, b, d) ∧ (∀ c: ℕ, Costs(g, a, b, c) → d <= c) }
+
+theorem Weighted::cost_append<V: Compare>(g: Weighted<V>, a, b: V, xs, ys: List<V>): Path(g.graph, a, xs, b) → g.cost(a, append(xs, ys)) = g.cost(a, xs) + g.cost(b, ys) {
+    match xs generalizing (a) {
+        Nil => λ p => by ground(Weighted::cost, append, p),
+        Cons(x, _) with (ih) => λ p => by ground(Weighted::cost, append, ih(x, p.right))
+    }
+}
+
+namespace Costs<V: Compare> {
+    theorem refl(g: Weighted<V>, a: V): Costs(g, a, a, 0) { ⟨Nil, Refl(), Refl()⟩ }
+
+    theorem edge(g: Weighted<V>, { a, b: V }, h: g.graph.edge(a, b) = true): Costs(g, a, b, g.weight(a, b)) { ⟨[b], ⟨h, Refl()⟩, by omega⟩ }
+
+    theorem trans({ g: Weighted<V> }, { a, b, c: V }, { d, e: ℕ }, h: Costs(g, a, b, d), k: Costs(g, b, c, e)): Costs(g, a, c, d + e) {
+        let ⟨xs, p, first⟩ := h;
+        let ⟨ys, q, second⟩ := k;
+        ⟨append(xs, ys), Path::join(g.graph, a, b, c, xs, ys, p, q), by rw(g.cost_append(a, b, xs, ys, p), first, second)⟩
+    }
+}
+
+namespace Distance<V: Compare> {
+    theorem unique({ g: Weighted<V> }, { a, b: V }, { d, e: ℕ }, h: Distance(g, a, b, d), k: Distance(g, a, b, e)): d = e { by ground(h.right(e, k.left), k.right(d, h.left)) }
+
+    theorem refl(g: Weighted<V>, a: V): Distance(g, a, a, 0) { ⟨Costs::refl(g, a), λ c _ => by omega⟩ }
+
+    theorem triangle({ g: Weighted<V> }, { a, b, c: V }, { x, y, z: ℕ }, h: Distance(g, a, b, x), k: Distance(g, b, c, y), all: Distance(g, a, c, z)): z <= x + y {
+        all.right(x + y, Costs::trans(h.left, k.left))
+    }
+}
