@@ -1039,10 +1039,21 @@ Cycles for a step of `interpreter` in the race, and for a byte of `json_scan`, w
 
 ### Which functions are routines
 
-A function that another one calls is written into it. That is the fastest, and the graph then knows what the caller knows. Two kinds of functions need a routine of their own, and `heather build` finds them itself ([routines.rs](../../crates/k1-cli/src/build/native/routines.rs)):
+A function that another one calls is written into it. That is the fastest, and the graph then knows what the caller knows. But the kernel runs the compiler for the proof about each routine, which takes time, and one proof may take 100 million steps. So some functions need a routine of their own, and `heather build` finds them itself ([routines.rs](../../crates/k1-cli/src/build/native/routines.rs)):
 
-- **One that calls itself.** It can't be written into anything.
-- **One that is too much.** The kernel runs the compiler for the proof about each routine, and one proof may take 100 million steps. If all in one takes more, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
+1. **One that calls itself.** It can't be written into anything.
+2. **One that is too much.** If all in one takes more than 100 million steps, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
+3. **One that makes the proof much smaller.** If a routine takes more than half of that, the build tries the same with one function cut out, or two if the first didn't help. It stays out if the largest proof then takes at most two thirds.
+   What is called in a loop is only tried if it has a loop itself.
+
+The third rule is about time, and about room: a proof just below the limit is too much after the next small change. It never asks how fast the code is, but it has two reasons to think that a call costs little: what takes a third of the steps is large, and what has a loop runs for a while. This is what it does in the race:
+
+| | Largest proof, in million steps | Cycles for an item | |
+| --- | --- | --- | --- |
+| `json_scan` without `word_end` | 95 → 58 | 4.6 → 4.7 | cut out |
+| `heapsort` without `sink` | 55 → 11 | the same | cut out |
+| `lz4` without `part` | 56 → 49 | 3.1 → 3.7 | not worth it |
+| `utf8_valid` without `width` | 51 → 18 | 1.7 → 8.0 | `width` has no loop, and there would be a call for each byte |
 
 What was chosen goes into a module, as if somebody had written it: `fn f::native → Native(f) { by read }` and `register native f::native` for each. So there is nothing new in any proof, and a bad choice makes slow code, or none. A file from `--proof` has these lines in it. `--report` names the routines with the reason:
 
@@ -1050,9 +1061,9 @@ What was chosen goes into a module, as if somebody had written it: `fn f::native
 sort is a routine of its own, since `kruskal_lists` with it would be too much for one proof
 ```
 
-In the race seven programs had such lines, and none has them now. Three of them, `lz4`, `json_scan` and `heapsort`, are one routine each. In `quicksort` and `queens` the function that calls itself is one. `radix_sort` and `kruskal` have one because of their size.
+**The next build takes what this one has found out.** It is in the cache, in one small file for each program. It holds for the same text of all functions that the exported ones reach, without comments and spaces, and for the same compiler. So a change in a theorem or in another function keeps it. If a choice doesn't work any more, the build starts from nothing. So the file can be wrong or missing without harm.
 
-*What it costs:* a build that finds out that a function is too much has run the compiler up to the limit, some seconds for each choice, and does so again in each build.
+*What it costs:* a first build tries, and each try costs about as much as the kernel's part of a build. `json_scan` takes twice as long the first time as after that. The same after each change of its code.
 
 *Not done:* the report doesn't say what a call saves and fetches. A function of the library that calls itself has a routine if its module isn't one that the compiler is made of. For the others the lines are needed.
 

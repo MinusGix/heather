@@ -1,24 +1,42 @@
 //! Which functions become routines of their own.
 //!
 //! A function that another one calls is written into it. That is the fastest, but the kernel runs the
-//! compiler for the proof about each routine, and may take so many steps and no more. So if a function is
-//! too much for one proof, the largest one that it calls outside of all loops becomes a routine. A
-//! function that calls itself always does, since it can't be written into anything.
+//! compiler for the proof about each routine, may take so many steps and no more, and takes its time.
+//! So there are three reasons for a routine:
+//!
+//! - A function calls itself. It can't be written into anything.
+//! - A function is too much for one proof. Then the largest one that it calls becomes a routine, outside of
+//!   loops if there is one.
+//! - A function takes more than half of what one proof may take, and with another one cut out the largest
+//!   proof takes at most two thirds. What helps less isn't cut out, since code without the call is faster.
+//!   And what is called in a loop is only cut out if it has a loop itself, so that a call is little beside
+//!   it. Without that, `utf8_valid` in the race takes five times as long, with a call for each byte.
 //!
 //! What is chosen here goes into a module, with the two lines for each that somebody could have
 //! written: `fn f::native → Native(f) { by read }` and `register native f::native`. So nothing here has to
-//! be right: a bad choice makes slow code, or none.
+//! be right: a bad choice makes slow code, or none. That's also why the next build may simply take what
+//! the last one has found out.
 use super::*;
 use heather_syntax_v2::{Expr, Span, Stmt};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The module with the native code of what was chosen.
 pub(super) const MODULE: &str = "chosen_routines";
 
-/// Why a function has no code.
+/// From here on a proof is so much that a smaller one is looked for.
+const MUCH: u64 = STEPS / 2;
+/// How many functions are tried for that. Each one costs as much as a build.
+const TRIED: usize = 2;
+
+/// Why another choice could be better.
 #[derive(Clone)]
 pub(super) enum Stuck {
     /// The proof about the code of this one takes too many steps.
     TooLarge(String),
+    /// It takes this many, which is much.
+    Much(String, u64),
+    /// What is being tried doesn't make the proof much smaller.
+    NoHelp,
     /// This function calls itself, and one in this file calls it.
     CallsItself(String, String),
 }
@@ -27,6 +45,19 @@ pub(super) enum Stuck {
 #[derive(Clone)]
 pub(super) struct Chosen { pub path: String, pub why: String }
 
+/// What a build knows of its routines.
+#[derive(Clone, Default)]
+pub(super) struct Choice {
+    pub chosen: Vec<Chosen>,
+    /// What can't be a routine, or doesn't help.
+    useless: Vec<String>,
+    /// The newest one, and if it's only there for a smaller proof, the function that this is about with its steps.
+    newest: Option<String>,
+    trial: Option<(String, u64)>,
+    /// The last build has found that nothing is better.
+    settled: bool,
+}
+
 /// The import line for the module, and the module itself for a proof that has to stand alone.
 pub(super) fn import() -> String { format!("import {MODULE};\n") }
 
@@ -34,36 +65,100 @@ pub(super) fn declarations(chosen: &[Chosen]) -> String {
     chosen.iter().map(|Chosen { path: f, .. }| format!("fn {f}::native → Native({f}) {{ by read }}\n\nregister native {f}::native;\n\n")).collect()
 }
 
-/// Try, and where a function has no code choose one more routine, until there is code or nothing to choose.
-pub(super) fn choosing<T>(questions: impl Fn(&[Chosen]) -> Result<Questions, String>, attempt: impl Fn(&Questions) -> Result<T, String>) -> Result<T, String> {
-    let (mut chosen, mut useless, mut newest): (Vec<Chosen>, Vec<String>, Option<String>) = Default::default();
+/// Try, and choose other routines as long as something says that this could be better. `memory` is for what
+/// was found out.
+pub(super) fn choosing<T>(memory: &Path, questions: impl Fn(&Choice) -> Result<Questions, String>, attempt: impl Fn(&Questions) -> Result<T, String>) -> Result<T, String> {
+    let mut q = questions(&Choice::default())?;
+    let memory = Memory::of(memory, &q);
+    let mut choice = memory.read().unwrap_or_default();
+    if !choice.chosen.is_empty() { q = questions(&choice)? }
+    q.choice.settled = choice.settled;
     let mut last: Option<(String, Stuck)> = None;
     loop {
-        let q = questions(&chosen)?;
-        let why = match attempt(&q) { Ok(made) => return Ok(made), Err(why) => why };
-        match (q.stuck.take(), newest.take()) {
-            (Some(stuck), _) => last = Some((why.clone(), stuck)),
+        let why = match attempt(&q) {
+            Ok(made) => {
+                if last.is_some() { memory.write(&choice) }
+                return Ok(made)
+            }
+            Err(why) => why,
+        };
+        let (stuck, newest, trial) = (q.stuck.take(), choice.newest.take(), choice.trial.take());
+        match (stuck, newest) {
+            // It isn't as it was.
+            _ if choice.settled => choice = Choice::default(),
             // The reader can't make code for the newest one by itself, for example since it takes a `Nat`.
-            (None, Some(bad)) if !q.opened.get() => { chosen.retain(|f| f.path != bad); useless.push(bad) }
+            (None, Some(bad)) if !q.opened.get() => choice.refuse(bad),
+            (Some(Stuck::NoHelp), Some(bad)) => choice.refuse(bad),
+            (Some(Stuck::TooLarge(_)), Some(bad)) if trial.is_some() => choice.refuse(bad),
+            (Some(stuck), _) => last = Some((why, stuck)),
             _ => return Err(why),
         }
-        let Some((why, stuck)) = &last else { return Err(why) };
-        let all = Functions::of(&q);
-        let own: Vec<_> = chosen.iter().map(|c| c.path.clone()).collect();
-        let Some(next) = all.choices(stuck, &own).into_iter().find(|f| !useless.contains(f)) else { return Err(why.clone()) };
-        let why = match stuck {
-            Stuck::CallsItself(..) => "it calls itself".into(),
-            Stuck::TooLarge(whole) => format!("`{}` with it would be too much for one proof", short(whole)),
-        };
-        chosen.push(Chosen { path: next.clone(), why });
-        let order = all.in_order(&chosen.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
-        chosen.sort_by_key(|c| order.iter().position(|path| *path == c.path));
-        newest = Some(next);
+        if let Some((why, stuck)) = &last {
+            match Functions::of(&q).next(stuck, &choice) {
+                Some(next) => choice = next,
+                // Then it stays as much as it is.
+                None if matches!(stuck, Stuck::Much(..)) => {}
+                None => return Err(why.clone()),
+            }
+        }
+        q = questions(&choice)?;
     }
 }
 
-/// A function of the program, with the size of its source and what it calls.
-struct Function { path: String, file: String, size: usize, calls: Vec<Call> }
+impl Choice {
+    fn refuse(&mut self, bad: String) {
+        self.chosen.retain(|f| f.path != bad);
+        self.useless.push(bad)
+    }
+}
+
+impl Questions {
+    /// Whether another choice could be better, now that the kernel has compiled this one.
+    pub fn better(&self, path: &str, steps: u64) -> Option<Stuck> {
+        let choice = &self.choice;
+        if choice.settled { return None }
+        if let Some((whole, before)) = &choice.trial && (path == whole || choice.newest.as_deref() == Some(path)) && steps * 3 > before * 2 { return Some(Stuck::NoHelp) }
+        let much = Stuck::Much(path.to_owned(), steps);
+        (steps > MUCH && Functions::of(self).next(&much, choice).is_some()).then_some(much)
+    }
+}
+
+/// What the last build of the same functions has found out, in one file for each program.
+struct Memory { file: PathBuf, key: String }
+
+impl Memory {
+    fn of(dir: &Path, q: &Questions) -> Self {
+        let hash = |of: &dyn Fn(&mut DefaultHasher)| { let mut h = DefaultHasher::new(); of(&mut h); format!("{:016x}", h.finish()) };
+        let file = hash(&|h| (&q.exports, q.files.iter().find(|f| f.name == q.modules[0]).map(|f| &f.path)).hash(h));
+        let all = Functions::of(q);
+        let key = hash(&|h| {
+            q.rules.hash(h);
+            for file in all.compiler(q) { file.text.hash(h) }
+            for from in q.exports.iter().filter_map(|path| all.at(path)) {
+                for at in std::iter::once(from).chain(all.reached(from, &[]).into_iter().map(|f| f.0)) { (&all.0[at].path, &all.0[at].source).hash(h) }
+            }
+        });
+        Self { file: dir.join("routines").join(file), key }
+    }
+
+    fn read(&self) -> Option<Choice> {
+        let text = fs::read_to_string(&self.file).ok()?;
+        let mut lines = text.lines();
+        if lines.next() != Some(&self.key) { return None }
+        let chosen = lines.map(|line| line.split_once('\t').map(|(path, why)| Chosen { path: path.into(), why: why.into() })).collect::<Option<_>>()?;
+        Some(Choice { chosen, settled: true, ..Choice::default() })
+    }
+
+    /// Failing to write it is no reason to fail a build.
+    fn write(&self, choice: &Choice) {
+        let text: String = std::iter::once(self.key.clone()).chain(choice.chosen.iter().map(|c| format!("{}\t{}", c.path, c.why))).map(|line| line + "\n").collect();
+        let new = self.file.with_extension(std::process::id().to_string());
+        let _ = fs::create_dir_all(self.file.parent().unwrap()).and_then(|()| fs::write(&new, text)).and_then(|()| fs::rename(&new, &self.file));
+    }
+}
+
+/// A function of the program, with its source but for comments and spaces, the size of that, whether it has a loop, and what it calls.
+struct Function { path: String, file: String, source: String, size: usize, has_loop: bool, calls: Vec<Call> }
 
 /// A call as it is written, such as `Pages::take`, and in how many loops it is.
 struct Call { name: String, loops: usize }
@@ -72,18 +167,24 @@ struct Call { name: String, loops: usize }
 pub(super) struct Functions(Vec<Function>, Vec<usize>);
 
 impl Functions {
-    /// Those of a program: of its files, and of the library's that the compiler isn't made of.
-    fn of(q: &Questions) -> Self {
-        let mut compiler: HashSet<&str> = HashSet::default();
+    /// The files that the compiler is made of.
+    fn compiler<'a>(&self, q: &'a Questions) -> Vec<&'a files::Source> {
+        let mut seen: HashSet<&str> = HashSet::default();
         let mut open: Vec<&str> = q.compiler.iter().map(String::as_str).collect();
         while let Some(name) = open.pop() {
-            if !compiler.insert(name) { continue }
+            if !seen.insert(name) { continue }
             if let Some(file) = q.files.iter().find(|f| f.name == name) { open.extend(file.imports.iter().map(String::as_str)) }
         }
+        q.files.iter().filter(|f| seen.contains(f.name.as_str())).collect()
+    }
+
+    /// Those of a program: of its files, and of the library's that the compiler isn't made of.
+    fn of(q: &Questions) -> Self {
+        let compiler: HashSet<&str> = Self(vec![], vec![]).compiler(q).iter().map(|f| f.name.as_str()).collect();
         let (mut all, mut registered) = (Vec::new(), Vec::new());
         for file in q.files.iter().filter(|f| !compiler.contains(f.name.as_str()) && f.name != QUESTIONS && f.name != MODULE) {
             let ast = parse_file(&file.text);
-            functions(&ast, &ast.roots, "", &mut |id, name| all.push(Function::of(&ast, id, file.name.clone(), &name)));
+            functions(&ast, &ast.roots, "", &mut |id, name| all.push(Function::of(&ast, id, file, &name)));
             registered.extend(ast.decls.iter().filter_map(|d| match &d.kind.item {
                 Item::Register(_, path) => path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::").strip_suffix("::native").map(|name| (file.name.clone(), name.to_owned())),
                 _ => None,
@@ -129,19 +230,38 @@ impl Functions {
     /// With all that it calls.
     fn whole_size(&self, at: usize, own: &[String]) -> usize { self.0[at].size + self.reached(at, own).iter().map(|f| self.0[f.0].size).sum::<usize>() }
 
-    /// What could become a routine, the best first: what is in the fewest loops, since a call costs
-    /// something, and then the largest.
-    fn choices(&self, stuck: &Stuck, own: &[String]) -> Vec<String> {
-        let found = match stuck {
-            Stuck::CallsItself(name, file) => self.called(name, file).into_iter().filter(|f| !self.1.contains(f)).collect(),
-            Stuck::TooLarge(from) => {
-                let Some(from) = self.at(from) else { return vec![] };
-                let mut all = self.reached(from, own);
-                all.sort_by_key(|&(at, loops)| (loops, std::cmp::Reverse(self.whole_size(at, own))));
-                all.into_iter().map(|f| f.0).collect::<Vec<_>>()
-            }
+    /// With one more routine, if there is one to try.
+    fn next(&self, stuck: &Stuck, choice: &Choice) -> Option<Choice> {
+        let own: Vec<_> = choice.chosen.iter().map(|c| c.path.clone()).collect();
+        let free = |f: &usize| !own.contains(&self.0[*f].path) && !choice.useless.contains(&self.0[*f].path);
+        let (found, why, trial) = match stuck {
+            Stuck::NoHelp => return None,
+            Stuck::CallsItself(name, file) => (self.called(name, file).filter(|f| !self.1.contains(f) && free(f)), "it calls itself".into(), None),
+            Stuck::TooLarge(whole) => (self.parts(whole, &own).into_iter().map(|f| f.0).find(free), format!("`{}` with it would be too much for one proof", short(whole)), None),
+            Stuck::Much(whole, steps) => (
+                self.parts(whole, &own).into_iter().filter(|&(at, loops)| loops == 0 || self.loops(at)).map(|f| f.0).take(TRIED).find(free),
+                format!("the proof about `{}` with it takes {} million steps, and one may take {}", short(whole), steps / 1_000_000, STEPS / 1_000_000),
+                Some((whole.clone(), *steps)),
+            ),
         };
-        found.into_iter().map(|f| self.0[f].path.clone()).filter(|path| !own.contains(path)).collect()
+        let path = self.0[found?].path.clone();
+        let mut next = Choice { newest: Some(path.clone()), trial, ..choice.clone() };
+        next.chosen.push(Chosen { path, why });
+        let order = self.in_order(&next.chosen.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
+        next.chosen.sort_by_key(|c| order.iter().position(|path| *path == c.path));
+        Some(next)
+    }
+
+    /// Whether it has a loop, or something that it calls.
+    fn loops(&self, at: usize) -> bool { self.0[at].has_loop || self.reached(at, &[]).iter().any(|f| self.0[f.0].has_loop) }
+
+    /// What a function calls and in how many loops, the best first: what is in the fewest, since a call costs
+    /// something, and then the largest.
+    fn parts(&self, from: &str, own: &[String]) -> Vec<(usize, usize)> {
+        let Some(from) = self.at(from) else { return vec![] };
+        let mut all = self.reached(from, own);
+        all.sort_by_key(|&(at, loops)| (loops, std::cmp::Reverse(self.whole_size(at, own))));
+        all
     }
 
     /// What another one calls comes first, as its code has to be there by then.
@@ -160,7 +280,7 @@ impl Functions {
 }
 
 impl Function {
-    fn of(ast: &Ast<'_>, id: DeclId, file: String, name: &str) -> Self {
+    fn of(ast: &Ast<'_>, id: DeclId, file: &files::Source, name: &str) -> Self {
         let whole = ast[id].span;
         let inside = |s: Span, of: Span| of.start <= s.start && s.end <= of.end;
         let rounds: Vec<Span> = ast.stmts.iter().filter(|s| inside(s.span, whole)).filter_map(|s| match s.kind { Stmt::While(..) | Stmt::For { .. } => Some(s.span), _ => None }).collect();
@@ -175,7 +295,8 @@ impl Function {
             };
             calls.push(Call { name, loops: rounds.iter().filter(|r| inside(e.span, **r)).count() });
         }
-        Self { path: format!("{file}::{name}"), file, size, calls }
+        let source = file.text[whole.start as usize..whole.end as usize].lines().flat_map(|line| line.split("//").next().unwrap().split_whitespace()).collect::<Vec<_>>().join(" ");
+        Self { path: format!("{}::{name}", file.name), file: file.name.clone(), source, size, has_loop: !rounds.is_empty(), calls }
     }
 }
 

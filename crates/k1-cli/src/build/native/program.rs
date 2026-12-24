@@ -119,8 +119,8 @@ pub(crate) fn there(source: &str) -> bool {
 /// Compile `main` with all that it calls, and have the kernel check the proof about it.
 pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
-    let questions = |chosen: &[routines::Chosen]| Questions::new(roots, exports, keep_proof, &PROGRAM, None, chosen);
-    routines::choosing(questions, |questions| questions.ask(workspace, |client| {
+    let questions = |choice: &Choice| Questions::new(roots, exports, keep_proof, &PROGRAM, None, choice);
+    routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
         let (function, shape) = questions.main(client, main, &questions.modules[0], &mut code)?;
