@@ -3,14 +3,16 @@
 //! writes a Heather module that says what the file is, and the kernel checks
 //! it. The C header is the one output that no proof is about.
 use super::*;
-use heather_k1::Fuel;
+use heather_k1::{Decl, Fuel};
 use heather_k1_modules::{Build, Elaborated};
 
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
 /// What one proof by evaluation may take. The elaborator has the same limit.
 const STEPS: u64 = 100_000_000;
-/// The module with the proof. No file of a project has a space in its name.
+/// The module that questions are asked in, and the one with the proof. No file
+/// of a project has a space in its name.
+const QUESTIONS: &str = "the questions";
 const PROOF: &str = "the proof";
 
 /// The modules that the proof is written with.
@@ -40,7 +42,7 @@ struct Compiled<'a> {
 
 /// Compile the functions and check the proof about the file. Returns the
 /// object file, the header and the proof.
-pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], names: &[&str]) -> Result<Output, String> {
+pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], names: &[&str], keep_proof: bool) -> Result<Output, String> {
     let library = LIBRARY.iter()
         .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
         .collect::<Result<Vec<_>, _>>()?;
@@ -59,6 +61,7 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
         if !files[at].name.split("::").all(valid) {
             let name = format!("file{at}");
             if files.iter().any(|f| f.name == name) { return Err(format!("{}: rename this file, so that a module can import it", entry.display())) }
+            if keep_proof { return Err(format!("{}: --proof needs a file inside the import root, so that the proof can import it", entry.display())) }
             files[at].name = name;
         }
         own_names.push((path, files[at].name.clone()));
@@ -74,15 +77,19 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
     imports.insert(0, "native::native".into());
 
     // First let the kernel work out what the bytes are.
-    files.push(files::Source { path: PROOF.into(), text: head.clone(), name: PROOF.into(), imports });
+    files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports });
     let built = workspace.build(&files)?;
-    let (functions, object) = built.with_client(PROOF, |client| {
+    let (functions, object) = built.with_client(QUESTIONS, |client| {
         let mut functions = Vec::new();
         for ((export, module), &name) in exports.iter().zip(&modules).zip(names) {
             let refuse = |why: &str| io::Error::other((export.refuse)(&format!("cannot compile {}: {why}", export.name)));
             let path = format!("{module}::{}", export.name);
             let source = format!("{head}namespace Trial {{\n    fn code → Native({path}) {{ by read }}\n    fn outcome → Nat {{ Native::outcome(code) }}\n}}\n");
             let mut trial = client.elaborate(&source).map_err(|e| refuse(&e.to_string()))?;
+            // issues/native-reader-long-functions.md
+            if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
+                return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
+            }
             let bytes = text(&mut trial, 1).map_err(|e| refuse(&e))?;
             let (wrote, code) = match &bytes[..] {
                 [1, n, rest @ ..] => rest.split_at(*n as usize),
@@ -106,10 +113,11 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
 
     // Then have it check that they are, and what follows from that.
     let proof = proof(&head, &functions, &object);
-    files.last_mut().unwrap().text.clone_from(&proof);
+    let last = files.last_mut().unwrap();
+    (last.path, last.name, last.text) = (PROOF.into(), PROOF.into(), proof.clone());
     let checked: Build = workspace.build(&files).map_err(|e| {
         match functions.iter().zip(exports).find(|(f, _)| e.contains(&format!("theorem {}_code", f.name))) {
-            Some((f, export)) if e.contains("limit") => (export.refuse)(&format!("cannot compile {}: {}", export.name, too_long(f.code.len()))),
+            Some((f, export)) if e.contains("ran out of steps") => (export.refuse)(&format!("cannot compile {}: {}", export.name, too_long(&format!("this one with {} bytes of code", f.code.len())))),
             _ => format!("the kernel doesn't accept the proof about this file, which is a mistake in Heather:\n{e}"),
         }
     })?;
@@ -121,19 +129,22 @@ pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: S
 
 /// What was made, and what someone who uses it can rely on.
 pub(super) fn report(names: &[&str]) -> String {
-    let these = if names.len() == 1 { "the function in the object file does what the one in Heather" } else { "the functions in the object file do what the ones in Heather" };
-    format!("{TARGET}\nProved: {these} says, for all arguments. The header isn't proved, and\ndocs/trust-base.md lists what is assumed about the linker and the caller.")
+    let these = if names.len() == 1 { "the function in the object file does what the one in Heather says" } else { "the functions in the object file do what the ones in Heather say" };
+    format!("{TARGET}\nProved: {these}, for all arguments. The header isn't proved, and\ndocs/trust-base.md lists what is assumed about the linker and the caller.")
 }
 
 fn refuse_text<'a>(refuse: &'a dyn Fn(&str) -> io::Error) -> impl Fn(String) -> io::Error + 'a { move |why| refuse(&why) }
 
-fn too_long(bytes: usize) -> String {
-    format!("the kernel has to run the compiler for the proof, and its {bytes} bytes of code take more than the {} million steps that one proof may take.\nSplit the function into shorter ones", STEPS / 1_000_000)
+fn too_long(what: &str) -> String {
+    format!("the kernel has to run the compiler for the proof, and {what} takes more than the {} million steps that one proof may take.\nSplit the function into shorter ones", STEPS / 1_000_000)
 }
 
 /// The bytes that a number stands for. It starts with a 1 for those that begin with zeros.
 fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> {
-    let value = trial.value(i, &mut Fuel::new(STEPS)).map_err(|_| "the kernel has to run the compiler, and that takes more than the steps that one proof may take.\nSplit the function into shorter ones".to_owned())?;
+    let value = trial.value(i, &mut Fuel::new(STEPS)).map_err(|e| match e {
+        heather_k1::Error::Fuel => too_long("this one"),
+        e => format!("the kernel can't run the compiler on it ({e:?})"),
+    })?;
     let words = match &*value {
         &Node::NatLit(n) => vec![n],
         Node::NatBig(words) => words.clone(),
@@ -218,7 +229,8 @@ fn source_of(source: &str, name: &str) -> Option<(String, Vec<(String, String)>)
     let signature = source.get(ast[id].span.start as usize..ast[*body].span.start as usize)?;
     let params = h.params.iter().map(|p| {
         let name = ast[p.kind.name.kind].to_owned();
-        let text = format!("{name}: {}", source.get(ast[p.kind.ty].span.start as usize..ast[p.kind.ty].span.end as usize).unwrap_or(""));
+        let ty = source.get(ast[p.kind.ty].span.start as usize..ast[p.kind.ty].span.end as usize).unwrap_or("");
+        let text = format!("{name}: {}", ty.split_whitespace().collect::<Vec<_>>().join(" "));
         (name, text)
     }).collect();
     Some((signature.trim_end().trim_end_matches('{').split_whitespace().collect::<Vec<_>>().join(" "), params))
@@ -226,11 +238,11 @@ fn source_of(source: &str, name: &str) -> Option<(String, Vec<(String, String)>)
 
 // ## The proof
 
-/// Bytes as Heather writes them.
+/// Bytes as Heather writes them. A long string would be a term that is nested
+/// as deeply as it has bytes, so there are lines of them.
 fn literal(bytes: &[u8]) -> String {
-    let mut out = String::from("b\"");
-    for b in bytes { out += &format!("\\x{b:02x}") }
-    out + "\""
+    let lines: Vec<String> = bytes.chunks(32).map(|line| format!("b\"{}\"", line.iter().map(|b| format!("\\x{b:02x}")).collect::<String>())).collect();
+    format!("Elf::lines([\n        {}\n    ])", lines.join(",\n        "))
 }
 
 fn list(functions: &[Compiled<'_>]) -> String {
@@ -241,13 +253,13 @@ fn list(functions: &[Compiled<'_>]) -> String {
 fn proof(head: &str, functions: &[Compiled<'_>], object: &[u8]) -> String {
     let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{head}\nnamespace Proof {{\n");
     for f in functions {
-        out += &format!("    // `{0}` in the compiler's language, and its machine code.\n    fn {1} → Native({0}) {{ by read }}\n\n    theorem {1}_code: Native::bytes_for({1}) = Some({2}) {{ chain(Refl(), Refl()) }}\n\n", f.path, f.name, literal(&f.code));
+        out += &format!("    // `{0}` in the compiler's language, and its machine code.\n    fn {1}_native → Native({0}) {{ by read }}\n\n    theorem {1}_code: Native::bytes_for({1}_native) = Some({2}) {{ chain(Refl(), Refl()) }}\n\n", f.path, f.name, literal(&f.code));
     }
-    out += &format!("    fn functions → List<Elf::Function> {{ {} }}\n\n    // The object file.\n    fn file → List<Elf::Byte> {{ {} }}\n\n    theorem written: Elf::object(functions) = Some(file) {{ chain(Refl(), Refl()) }}\n", list(functions), literal(object));
+    out += &format!("    fn functions → List<Elf::Function> {{ {} }}\n\n    // The object file.\n    fn file → List<Elf::Byte> {{ {} }}\n\n    theorem written: Elf::object(functions) = Some(file) {{ Elf::is_file_sound(Elf::object(functions), file, chain(Refl(), Refl())) }}\n", list(functions), literal(object));
     for (i, f) in functions.iter().enumerate() {
         let place = format!("{}Inl(Refl()){}", "Inr(".repeat(i), ")".repeat(i));
-        let program = format!("Native::Program::with_native(Native::Program::empty(), {})", f.name);
-        out += &format!("\n    // Whoever links and loads the file and calls `{0}` gets what `{1}` returns.\n    theorem {0}_exported: Elf::Exported(file, b\"{0}\", {0}) {{ Elf::exported(written, {place}, {0}, {0}_code, {program}, Native::link({0}, {program}, Refl(), ())) }}\n", f.name, f.path);
+        let program = format!("Native::Program::with_native(Native::Program::empty(), {}_native)", f.name);
+        out += &format!("\n    // Whoever links and loads the file and calls `{0}` gets what `{1}` returns.\n    theorem {0}_exported: Elf::Exported(file, b\"{0}\", {0}_native) {{ Elf::exported(written, {place}, {0}_native, {0}_code, {program}, Native::link({0}_native, {program}, Refl(), ())) }}\n", f.name, f.path);
     }
     out + "}\n"
 }
@@ -356,6 +368,10 @@ impl Compiled<'_> {
         let asked: Vec<_> = self.params.iter().filter(|p| p.passed.is_empty()).map(|p| p.text.as_str()).collect();
         if !asked.is_empty() { notes.push(format!("The caller has to make sure of this, since C passes no proofs: {}.", asked.join(", "))) }
         if !changed.is_empty() && buffers > 1 { notes.push(format!("Changes {}, which must not overlap any other buffer here.", changed.join(", "))) }
+        // Lending gives the new value back as a part of the result.
+        for p in self.params.iter().filter(|p| p.text.contains(": &mut ")) {
+            notes.push(format!("{} is passed by value. Its new value is returned, after any other result.", p.name));
+        }
         if self.ways.len() > 1 {
             let ways: Vec<_> = self.ways.iter().enumerate().map(|(i, w)| format!("{i} is {}{}", w.0, if w.1.is_empty() { "" } else { ", with a value" })).collect();
             notes.push(format!("{}: {}.", if own.is_empty() { "Returns the number of a constructor" } else { "`way` is the number of a constructor" }, ways.join("; ")));
@@ -363,7 +379,7 @@ impl Compiled<'_> {
         if LIBC.split_whitespace().any(|name| name == self.name) {
             notes.push(format!("The C library has another `{}`. In a program with this one, nothing can use that one, and\n * the program needs -fno-builtin.", self.name))
         }
-        let notes: String = notes.iter().map(|n| format!(" * {}\n", n.replace("*/", "* /"))).collect();
+        let notes: String = notes.iter().map(|n| format!(" * {}\n", n.replace("*/", "* /").replace("/*", "/ *"))).collect();
         let args = if args.is_empty() { "void".into() } else { args.join(", ") };
         format!("\n/*\n{notes} */\n{own}{result} {}({args});\n", self.name)
     }

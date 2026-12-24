@@ -7,6 +7,7 @@ import self::native;
 import self::forms;
 import self::machine::compiled;
 import self::object::exported;
+import self::object::outcome;
 import self::examples::buffers;
 import self::examples::calls;
 import self::examples::crc32;

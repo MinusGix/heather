@@ -229,7 +229,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         for (Export { refuse, .. }, name) in exports.iter().zip(&names) {
             if let Some(why) = native::bad_name(name) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         }
-        let made = native::build(workspace, roots, exports, &names)?;
+        let made = native::build(workspace, roots, exports, &names, out.proof.is_some())?;
         let mut staged = vec![Stage::write(out.obj, &made.object)?];
         for (path, text) in [(out.header, made.header), (out.proof, made.proof)] {
             if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }
@@ -249,6 +249,12 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         }))
     }
     let program = Program::new(workspace, &files, exports)?;
+    let why = match (numbers, out.asks_for_c()) {
+        (Some(i), _) => format!("{} works with Nat, which has no code of its own yet", exports[i].name),
+        (_, Some(option)) => format!("{option} asks for C"),
+        // Nothing goes through C without one of these reasons.
+        _ => return Err("the types of these functions aren't known".into()),
+    };
     let generated = program.c(&names, false).map_err(|e| {
         // One at a time, to say which one can't be compiled.
         let alone = |i: &usize| program.c_of(&program.functions[*i..=*i], &names[*i..=*i], false).is_err();
@@ -275,10 +281,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     }
     staged.push(object);
     publish(staged)?;
-    println!("Nothing is proved about this object file: {}, so it went through C.", match numbers {
-        Some(i) => format!("{} works with Nat, which has no code of its own yet", exports[i].name),
-        None => format!("{} asks for C", out.asks_for_c().unwrap_or("this")),
-    });
+    println!("Nothing is proved about this object file: {why}, so it went through C.");
     println!("wrote {} (export {})", written.join(", "), names.join(", "));
     Ok(())
 }

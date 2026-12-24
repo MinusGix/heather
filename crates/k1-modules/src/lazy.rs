@@ -633,8 +633,8 @@ impl Elaborated<'_> {
     pub fn import(&self, id: u32) -> Option<&Symbol> { self.imports.get(id as usize) }
 
     /// What declaration `i` computes to, as far as its outermost constructor.
-    pub fn value(&mut self, i: usize, fuel: &mut k::Fuel) -> Result<Expr> {
-        self.module.evaluate((self.imports.len() + i) as u32, fuel).map_err(invalid)
+    pub fn value(&mut self, i: usize, fuel: &mut k::Fuel) -> k::Result<Expr> {
+        self.module.evaluate((self.imports.len() + i) as u32, fuel)
     }
 }
 

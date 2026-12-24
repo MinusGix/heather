@@ -121,15 +121,103 @@ fn a_c_program_links_and_calls_proved_code() {
     // Anyone can check the proof again. It holds for these bytes only.
     assert!(at.ok(&["check", "--deny-axioms", "found.hthr"]).contains("found.hthr: checked "));
     let proof = at.read("found.hthr");
-    let object: String = fs::read(at.0.join("found.o")).unwrap().iter().map(|b| format!("\\x{b:02x}")).collect();
-    assert!(proof.contains(&format!("fn file → List<Elf::Byte> {{ b\"{object}\" }}")));
-    let start = proof.find("fn file").unwrap();
+    let (start, end) = (proof.find("fn file").unwrap(), proof.find("theorem written").unwrap());
+    let bytes: Vec<_> = proof[start..end].match_indices("\\x").map(|(i, _)| start + i + 2).collect();
+    let object: Vec<_> = bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
+    assert_eq!(object, fs::read(at.0.join("found.o")).unwrap());
     // The first symbol's value: `sum` would start one byte later.
-    let (byte, value) = (start + proof[start..].find("b\"").unwrap() + 2 + 4 * (384 + 24 + 8), "\\x00");
-    assert_eq!(&proof[byte..byte + 4], value);
-    at.write("wrong.hthr", &format!("{}\\x01{}", &proof[..byte], &proof[byte + 4..]));
+    let byte = bytes[384 + 24 + 8];
+    assert_eq!(&proof[byte..byte + 2], "00");
+    at.write("wrong.hthr", &format!("{}01{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
     assert!(!good && said.contains("theorem written: "), "{said}");
+}
+
+/// One function for each form that a header can have.
+const SHAPES: &str = r#"import std::data::list::buffer;
+
+inductive Found { nothing, small(value: u8), flagged(yes: Bool), large(value: u32) }
+
+fn sort_of(x: u32, b: Bool) → Found {
+    if x == 0 { Found::nothing } else {
+        if x < 256 { Found::small(x.resize(8)) } else { if b { Found::flagged(x < 1000) } else { Found::large(x) } }
+    }
+}
+
+fn halves(x: u16) → Pair<u8, u32> { (x.resize(8), x.resize(32) + 65536) }
+fn same_bits(a, b: Bool, x, y: u16) → Bool { if a { b } else { x == y } }
+fn six(a: u8, b: u16, c: u32, d: u64, e: u8, f: u64) → u64 { d - f + a.resize(64) + b.resize(64) + c.resize(64) + e.resize(64) }
+fn count_down(x: &mut u64, y: u8) { x := x - y.resize(64); }
+fn taken(x: &mut u64, y: u8) → u8 {
+    x := x + 1;
+    y
+}
+fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u16> {
+    let mut out = Buffer::mk(to, room);
+    for i in n {
+        out[i] := from[i];
+    }
+    out.items
+}
+"#;
+const SHAPES_CALLER: &str = r#"
+#define _DEFAULT_SOURCE
+#include "shapes.h"
+#include <stdio.h>
+#define CHECK(x) do { if (!(x)) { printf("%s\n", #x); return 1; } } while (0)
+
+int main(void) {
+    struct sort_of_result r = sort_of(0, 1);
+    CHECK(r.way == 0);
+    r = sort_of(200, 1);
+    CHECK(r.way == 1 && r.value.way1 == 200);
+    r = sort_of(999, 1);
+    CHECK(r.way == 2 && r.value.way2 == true);
+    r = sort_of(1000, 1);
+    CHECK(r.way == 2 && r.value.way2 == false);
+    r = sort_of(4000000000u, 0);
+    CHECK(r.way == 3 && r.value.way3 == 4000000000u);
+
+    struct halves_result h = halves(0xabcd);
+    CHECK(h.first == 0xcd && h.second == 0x1abcd);
+    CHECK(same_bits(1, 0, 3, 3) == false && same_bits(1, 1, 3, 4) == true);
+    CHECK(same_bits(0, 0, 3, 3) == true && same_bits(0, 1, 3, 4) == false);
+    CHECK(six(1, 20, 300, 5000000000u, 4, 1000000000u) == 4000000325u);
+    CHECK(count_down(3, 5) == UINT64_MAX - 1);
+    struct taken_result t = taken(41, 7);
+    CHECK(t.first == 7 && t.second == 42);
+
+    const uint16_t from[4] = {1, 2, 65535, 4};
+    uint16_t to[5] = {9, 9, 9, 9, 9};
+    struct copied_result c = copied(from, 4, to, 5, 3);
+    CHECK(c.items == to && c.length == 5);
+    CHECK(to[0] == 1 && to[1] == 2 && to[2] == 65535 && to[3] == 9 && to[4] == 9);
+    c = copied(NULL, 0, NULL, 0, 0);
+    CHECK(c.items == NULL && c.length == 0);
+    return 0;
+}
+"#;
+
+#[test]
+fn the_header_fits_the_code() {
+    let at = Place::new("shapes");
+    at.write("shapes.hthr", &format!("{IMPORTS}{SHAPES}"));
+    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
+    let header = at.read("shapes.h");
+    for part in ["1 is small, with a value; 2 is flagged", "The caller has to make sure of this, since C passes no proofs: room: n.toNat() <= len(to),",
+        "Changes to, which must not overlap", "const uint16_t *from", "x is passed by value"] {
+        assert!(header.contains(part), "{part}\n{header}");
+    }
+    at.write("caller.c", SHAPES_CALLER);
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "shapes.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+    // A header that C++ reads, too.
+    at.write("caller.cc", "#include \"shapes.h\"\nint main() { return count_down(5, 5) != 0; }\n");
+    at.run("c++", &["-Wall", "-Wextra", "-Werror", "caller.cc", "shapes.o", "-o", "caller"]);
+    at.run("./caller", &[]);
 }
 
 /// Functions that have no object file, and what the message says. The first
@@ -140,17 +228,19 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
+    ("fn f(x, y: u64) → u64 { LONG }", "it is too long"),
 ];
 const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
 
 #[test]
 fn a_function_without_code_is_refused_with_the_reason() {
     let at = Place::new("refused");
+    let long = (0..60).map(|i| format!("(x * {i} + y)")).collect::<Vec<_>>().join(" ⊕ ");
     std::thread::scope(|scope| for (i, (source, why)) in REFUSED.iter().enumerate() {
-        let at = &at;
+        let (at, long) = (&at, &long);
         scope.spawn(move || {
             let (file, object) = (format!("f{i}.hthr"), format!("f{i}.o"));
-            at.write(&file, &format!("{IMPORTS}{source}\n"));
+            at.write(&file, &format!("{IMPORTS}{}\n", source.replace("LONG", &long)));
             let (good, said) = at.heather(&["build", &file, "--export", "f", "--obj", &object]);
             assert!(!good && said.starts_with(&format!("{file}: cannot compile f: ")) && said.contains(why), "{source}\n{said}");
             assert!(!at.0.join(object).exists());

@@ -1,9 +1,12 @@
-// What `heather build --proved` asks the kernel to work out before it writes a file and its
-// proof. Nothing rests on the answers: they are only what the proof is then tried with.
+// What `heather build` asks the kernel to work out before it writes a file and its proof.
+// Nothing rests on those answers: they are only what the proof is then tried with.
 import std::core;
-import std::core::loop;
+import std::core::loop::{ map_eq };
+import std::core::logic;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::tactic::ground;
 import x86::Base::Prelude;
 import x86::Std::List;
 import native::table;
@@ -82,11 +85,52 @@ namespace Native {
 }
 
 namespace Elf {
+    // Bytes that are written in lines, for `heather build`. One long string would be a term
+    // that is nested as deeply as it has bytes, and there is a limit to that.
+    fn lines(each: List<List<Byte>>) → List<Byte> {
+        match each {
+            Nil => Nil,
+            Cons(line, _) with (more) => append(line, more)
+        }
+    }
+
     // The file as a number, or 0 if `object` refuses the functions.
     fn file_outcome(fs: List<Function>) → Nat {
         match object(fs) {
             None => 0,
             Some(file) => 1 * Native::as_number(file)(1)
+        }
+    }
+
+    // ## Two long files
+    // `Refl()` goes one level deeper for each byte. This test doesn't.
+    theorem same_name_sound(xs: List<Byte>): (ys: List<Byte>) → same_name(xs)(ys) = true → xs = ys {
+        match xs {
+            Nil => λ ys => match ys {
+                Nil => λ _ => Refl(),
+                Cons(_, _) => λ h => by ground(h)
+            },
+            Cons(x, xs) with (ih) => λ ys => match ys {
+                Nil => λ h => by ground(h),
+                Cons(y, ys) => λ h => {
+                    let b := both(same(BitVec::toNat(x), BitVec::toNat(y)), same_name(xs)(ys), h);
+                    cong_args(λ(b: Byte)(bs: List<Byte>) => Cons(b, bs), BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
+                }
+            }
+        }
+    }
+
+    fn is_file(made: Option<List<Byte>>, file: List<Byte>) → Bool {
+        match made {
+            None => false,
+            Some(bytes) => same_name(bytes)(file)
+        }
+    }
+
+    theorem is_file_sound(made: Option<List<Byte>>, file: List<Byte>): is_file(made, file) = true → made = Some(file) {
+        match made {
+            None => λ h => by ground(h),
+            Some(bytes) => λ h => map_eq(λ(bs: List<Byte>) => Some(bs), _, _, same_name_sound(bytes, file, h))
         }
     }
 }
