@@ -1,20 +1,20 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 16:25 UTC, commit f5219e863 with changes  
+2026-12-24 16:35 UTC, commit e9e690d24 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-As fast as gcc, since each byte waits for the load before it. The table is computed in the source, stands in front of the code, and is found once, before the loop.
+As fast as gcc, since each byte waits for the load before it. The table is computed in the source, stands in front of the code, and is found once, before the loop. **This was written for older machine code, with 10.03 instructions.**
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.77 (7.80) | 7.85 (7.92) | 7.50 (7.85) | 7.85 (7.92) |
-| 524,288 | 7.69 (7.95) | 7.98 (8.32) | 7.84 (8.03) | 7.76 (8.15) |
-| 16,777,216 | 8.03 (8.18) | 8.22 (8.42) | 8.03 (8.33) | 7.99 (8.23) |
-| instructions | 10.04 | 9.03 | 9.03 | 6.55 |
-| bytes of code | 1100 | 51 | 51 | 132 |
+| 16,384 | 7.18 (7.84) | 7.42 (7.85) | 7.35 (7.85) | 7.44 (7.86) |
+| 524,288 | 7.92 (8.08) | 7.92 (8.08) | 7.94 (8.07) | 6.78 (7.95) |
+| 16,777,216 | 8.07 (8.34) | 8.03 (8.10) | 8.04 (8.24) | 8.08 (8.31) |
+| instructions | 9.03 | 9.03 | 9.03 | 6.55 |
+| bytes of code | 1091 | 51 | 51 | 132 |
 
 ## Heather, `crc32` is measured
 
@@ -450,7 +450,7 @@ L4:
           push rdi
           ficom WORD PTR [rdi+rdi*4+0x67]
           fldenv [rbx]
-          cs jp 402509 <crc32+0x3>
+          cs jp 402509 <crc32+0x49>
           mov bl,0xb8
           rex.WX (bad)
           (bad)
@@ -462,20 +462,18 @@ L4:
           or al,0xc3
           sbb ebx,edi
           add eax,0x2ef8d5a
-          sub eax,0xf9058d48
-          sti
-          (bad)
-          (bad)
+          .byte 0x2d
+a call starts here:
+       ·  lea rax,[rip+0xfffffffffffffbf9]
        ·  mov ecx,0x0
        ·  mov edx,0xffffffff
        ·  cmp rcx,rsi
        ·  jae L6
 L5:
     1.00  movzx r8d,BYTE PTR [rdi+rcx*1]
-    1.00  mov r9,rdx
-    1.00  xor r9d,r8d
-    1.00  movzx r9d,r9b
-    1.00  mov r8d,DWORD PTR [rax+r9*4]
+    1.00  xor r8d,edx
+    1.00  movzx r8d,r8b
+    1.00  mov r8d,DWORD PTR [rax+r8*4]
     1.00  add rcx,0x1
     1.00  shr edx,0x8
     1.00  xor edx,r8d
@@ -485,10 +483,8 @@ L6:
        ·  not edx
        ·  mov rax,rdx
        ·  ret
-a call starts here:
-       ·  cld
-       ·  jmp <crc32.before+0x400>
-          nop DWORD PTR [rax+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax]
 ```
 
-`instructions` in bench/programs.toml is 10.04 for this machine code.
+`instructions` in bench/programs.toml is 9.03 for this machine code.

@@ -78,7 +78,7 @@ namespace Native {
             tests: List<Nat>
         }
 
-        // Worth computing before a loop: a word that takes an instruction, or the place of a table. A constant or a test is
+        // Worth computing before a loop: a word that takes an instruction, lanes, or the place of a table. A constant or a test is
         // found too, since others need it, but isn't kept in a register for that.
         fn moves_out(o: Op) → Bool {
             match o {
@@ -98,6 +98,11 @@ namespace Native {
                 bit_of_word(_) => true,
                 word_of_bit(_) => true,
                 select(_) => true,
+                lanes(_, o) => match o {
+                    // The buffer may change.
+                    load_lanes(_) => false,
+                    _ => true
+                },
                 _ => false
             }
         }

@@ -1,6 +1,6 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-24 16:25 UTC, commit f5219e863 with changes  
+2026-12-24 16:35 UTC, commit e9e690d24 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,10 +10,10 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 64 | 43.91 (47.74) | 41.98 (44.62) | 41.25 (45.31) | 49.65 (50.93) |
-| 1,024 | 300.10 (440.66) | 269.67 (315.04) | 265.92 (331.25) | 372.70 (384.66) |
-| instructions | 138.48 | 136.55 | 136.55 | 107.39 |
-| bytes of code | 164 | 81 | 81 | 84 |
+| 64 | 46.85 (46.92) | 42.42 (44.13) | 41.70 (44.50) | 52.00 (52.32) |
+| 1,024 | 267.46 (272.27) | 265.26 (266.01) | 266.09 (267.63) | 372.19 (392.92) |
+| instructions | 138.47 | 136.55 | 136.55 | 107.39 |
+| bytes of code | 163 | 81 | 81 | 84 |
 
 ## Heather
 
@@ -110,13 +110,12 @@ L8:
     0.02  setbe al
     0.02  ret
 a call starts here:
-    0.02  cld
     0.02  call L8
     0.02  cmp eax,0x0
     0.02  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          xchg ax,ax
+          nop DWORD PTR [rax]
 ```
 
-`instructions` in bench/programs.toml is 138.48 for this machine code.
+`instructions` in bench/programs.toml is 138.47 for this machine code.

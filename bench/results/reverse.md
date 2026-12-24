@@ -1,6 +1,6 @@
 # reverse: two places that move towards each other
 
-2026-12-24 16:25 UTC, commit f5219e863 with changes  
+2026-12-24 16:35 UTC, commit e9e690d24 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.95 (0.98) | 0.98 (1.05) | 0.14 (0.15) | 0.97 (0.98) |
-| 131,072 | 1.03 (1.04) | 1.04 (1.16) | 0.24 (0.24) | 1.04 (1.13) |
-| 4,194,304 | 1.17 (1.42) | 1.21 (2.73) | 0.49 (0.82) | 1.15 (1.27) |
-| instructions | 4.57 | 4.03 | 0.68 | 5.03 |
-| bytes of code | 95 | 48 | 414 | 76 |
+| 4,096 | 0.90 (0.99) | 0.99 (1.02) | 0.14 (0.15) | 0.90 (1.01) |
+| 131,072 | 1.00 (1.04) | 0.99 (1.12) | 0.23 (0.24) | 1.03 (1.10) |
+| 4,194,304 | 1.09 (1.15) | 1.08 (1.15) | 0.48 (0.53) | 1.16 (2.82) |
+| instructions | 4.56 | 4.03 | 0.68 | 5.03 |
+| bytes of code | 94 | 48 | 414 | 76 |
 
 ## Heather
 
@@ -83,12 +83,11 @@ L4:
        ·  setbe al
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L4
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 4.57 for this machine code.
+`instructions` in bench/programs.toml is 4.56 for this machine code.

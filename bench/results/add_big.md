@@ -1,6 +1,6 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 16:25 UTC, commit f5219e863 with changes  
+2026-12-24 16:35 UTC, commit e9e690d24 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 3.81 (4.00) | 3.66 (3.99) | 3.85 (4.01) | 3.49 (3.51) |
-| 65,536 | 3.90 (4.06) | 3.78 (3.90) | 3.86 (3.92) | 3.39 (3.43) |
-| 1,048,576 | 4.31 (5.41) | 4.39 (12.95) | 4.25 (16.15) | 3.61 (3.76) |
-| instructions | 16.30 | 12.02 | 12.02 | 5.05 |
-| bytes of code | 495 | 67 | 67 | 91 |
+| 1,024 | 3.68 (4.00) | 3.76 (4.01) | 3.76 (3.95) | 3.48 (3.49) |
+| 65,536 | 3.92 (4.18) | 3.64 (3.92) | 3.86 (4.00) | 3.40 (3.41) |
+| 1,048,576 | 4.30 (6.41) | 6.16 (11.86) | 5.26 (14.60) | 3.45 (3.73) |
+| instructions | 16.29 | 12.02 | 12.02 | 5.05 |
+| bytes of code | 494 | 67 | 67 | 91 |
 
 The compiler refuses `add_big`:
 
@@ -96,17 +96,17 @@ L2:                                            1.00  xor r9d,r9d
     1.00  mov r10,QWORD PTR [rdx+rax*8]        1.00  add rcx,QWORD PTR [rdi+r8*8]
     1.00  mov r11,QWORD PTR [r8+rax*8]         1.00  setb r9b
     1.00  add r10,r11                          1.00  add rcx,rax
-    1.00  mov r15,r10                          1.00  setb al
-    1.00  add r15,r9                           1.00  mov QWORD PTR [rdi+r8*8],rcx
-    1.00  mov QWORD PTR [rdi+rax*8],r15        1.00  add r8,0x1
-    1.00  mov r9d,0x0                          1.00  movzx eax,al
-    1.00  cmp r10,r11                          1.00  or rax,r9
-    1.00  setb r9b                             1.00  cmp rdx,r8
-    1.00  mov r11d,0x0                         1.00  jne L1
-    1.00  cmp r15,r10                             ·  ret
-    1.00  setb r11b                                  nop DWORD PTR [rax+0x0]
-    1.00  or r9,r11                        L2:
-    1.00  add rax,0x1                                xor eax,eax
+    1.00  add r9,r10                           1.00  setb al
+    1.00  mov QWORD PTR [rdi+rax*8],r9         1.00  mov QWORD PTR [rdi+r8*8],rcx
+    1.00  mov r15d,0x0                         1.00  add r8,0x1
+    1.00  cmp r10,r11                          1.00  movzx eax,al
+    1.00  setb r15b                            1.00  or rax,r9
+    1.00  mov r11d,0x0                         1.00  cmp rdx,r8
+    1.00  cmp r9,r10                           1.00  jne L1
+    1.00  setb r11b                               ·  ret
+    1.00  or r15,r11                                 nop DWORD PTR [rax+0x0]
+    1.00  add rax,0x1                      L2:
+    1.00  mov r9,r15                                 xor eax,eax
     1.00  cmp rax,rcx                                ret
     1.00  jb L2                                      cs nop WORD PTR [rax+rax*1+0x0]
 L3:                                                  nop DWORD PTR [rax]
@@ -220,7 +220,6 @@ L16:
        ·  add rsp,0x10
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L7
        ·  cmp eax,0x0
        ·  jne L17
@@ -230,7 +229,7 @@ L17:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 16.30 for this machine code.
+`instructions` in bench/programs.toml is 16.29 for this machine code.

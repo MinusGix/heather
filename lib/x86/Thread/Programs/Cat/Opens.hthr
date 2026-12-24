@@ -65,7 +65,7 @@ namespace Cat {
     // Whether there is a file now. If so, R10 has its number, and otherwise R9 says why not.
     inductive Opened(base: Linear, k: Held, got: Result<Bits(64), Error>, w: View) {
         file(is: got = Ok(w.gpr.r10), rip: w.rip = base + bv(74, 64), same: held(w) = k),
-        none(is: got = Err(Error { number: Bits::toNat(w.gpr.r9) }), rip: w.rip = base + bv(188, 64), same: held(w) = k),
+        none(is: got = Err(Error { number: w.gpr.r9 }), rip: w.rip = base + bv(188, 64), same: held(w) = k),
     }
 
     // It asks for the name in RBX.
@@ -87,8 +87,8 @@ namespace Cat {
     // What the answer in RAX means.
     inductive Found(base: Linear, k: Held, x: Bits(64), w: View) {
         again(signal: x = BitVec::neg(bv(4, 64)), rip: w.rip = base + bv(31, 64), same: held(w) = k),
-        file(is: Answer::of(x) = Answer::did(Bits::toNat(x)), rip: w.rip = base + bv(74, 64), number: w.gpr.r10 = x, same: held(w) = k),
-        none(is: Answer::of(x) = Answer::failed(Error { number: Bits::toNat(BitVec::neg(x)) }), rip: w.rip = base + bv(188, 64), why: w.gpr.r9 = BitVec::neg(x), same: held(w) = k),
+        file(is: Answer::of(x) = Answer::did(x), rip: w.rip = base + bv(74, 64), number: w.gpr.r10 = x, same: held(w) = k),
+        none(is: Answer::of(x) = Answer::failed(Error { number: BitVec::neg(x) }), rip: w.rip = base + bv(188, 64), why: w.gpr.r9 = BitVec::neg(x), same: held(w) = k),
     }
 
     theorem finds({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(51, 64)): Eventually(mine(own), Found(base, held(v), v.gpr.rax), v) {
@@ -117,29 +117,29 @@ namespace Cat {
         }
     }
 
-    theorem numbers_file(n: Numbers, t: List<Byte>, a: Linux::Reply, k: Nat, h: Answer::of(a.word) = Answer::did(k)): n.after(Linux::Request::open(t), a) = numbers(n, Ok(a.word)) {
-        map_eq(λ(answer: Answer<Nat>) => match answer {
+    theorem numbers_file(n: Numbers, t: List<Byte>, a: Linux::Reply, k: Bits(64), h: Answer::of(a.word) = Answer::did(k)): n.after(Linux::Request::open(t), a) = numbers(n, Ok(a.word)) {
+        map_eq(λ(answer: Answer<Bits(64)>) => match answer {
             Answer::did(_) => numbers(n, Ok(a.word)),
             _ => n
         }, _, _, h)
     }
 
     theorem numbers_signal(n: Numbers, t: List<Byte>, a: Linux::Reply, h: Answer::of(a.word) = Answer::interrupted): n.after(Linux::Request::open(t), a) = n {
-        map_eq(λ(answer: Answer<Nat>) => match answer {
+        map_eq(λ(answer: Answer<Bits(64)>) => match answer {
             Answer::did(_) => numbers(n, Ok(a.word)),
             _ => n
         }, _, _, h)
     }
 
     theorem numbers_none(n: Numbers, t: List<Byte>, a: Linux::Reply, why: Error, h: Answer::of(a.word) = Answer::failed(why)): n.after(Linux::Request::open(t), a) = n {
-        map_eq(λ(answer: Answer<Nat>) => match answer {
+        map_eq(λ(answer: Answer<Bits(64)>) => match answer {
             Answer::did(_) => numbers(n, Ok(a.word)),
             _ => n
         }, _, _, h)
     }
 
-    theorem fresh_file(n: Numbers, t: List<Byte>, a: Linux::Reply, k: Nat, h: Answer::of(a.word) = Answer::did(k), free: n.Free(Linux::Request::open(t), a)): Fresh(n, Ok(a.word)) {
-        eq_subst_r(λ(answer: Answer<Nat>) => match answer {
+    theorem fresh_file(n: Numbers, t: List<Byte>, a: Linux::Reply, k: Bits(64), h: Answer::of(a.word) = Answer::did(k), free: n.Free(Linux::Request::open(t), a)): Fresh(n, Ok(a.word)) {
+        eq_subst_r(λ(answer: Answer<Bits(64)>) => match answer {
             Answer::did(_) => n.file(a.word) = None,
             _ => Unit
         }, h, free)
@@ -196,7 +196,7 @@ namespace Cat {
                         rw(Opens::of_failed(name, x, left, _, failed)) in owes;
                         rw(Opens::of_failed(name, x, left, _, failed));
                         have is: (o.thing(About::disk)).answers = Cons(x, left) := eq_subst_r(λ(a: Linux::Reply) => (o.thing(About::disk)).answers = Cons(a, left), one, is);
-                        have way: Opened(base, k, Err(Error::mk(Bits::toNat(BitVec::neg(x.word)))), w2) := Opened::none(map_eq(λ(x: Bits(64)) => Err(Error::mk(Bits::toNat(x))), _, _, flip(why)), rip, same);
+                        have way: Opened(base, k, Err(Error::mk(BitVec::neg(x.word))), w2) := Opened::none(map_eq(λ(x: Bits(64)) => Err(Error::mk(x)), _, _, flip(why)), rip, same);
                         Proceeds::ends(o1, w2, Looked(way = way, only = World::Only::one(o, About::disk, _, x, left, is, numbers_none(o.numbers, _, x, _, failed)), fresh = (), owes = owes.asks(About::disk, _, _, places(_, _), other)))
                     }
                 })

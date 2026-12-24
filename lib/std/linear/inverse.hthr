@@ -1,0 +1,143 @@
+// The inverse of a square matrix, or a `y` that shows that there is none.
+export import self::solve;
+export import self::unknowns;
+import std::algebra::ring;
+import std::core;
+import std::core::relation::props;
+
+// `x` as the last column.
+fn Matrix::with_column<K>({ n, p: ℕ }, X: Matrix<K, n, p>, x: Vector<K, n>) → Matrix<K, n, Succ(p)> {
+    Matrix {
+        entry: λ i j => {
+            let column: ℕ → K := if j = p { λ i => x.entry(i, 0) } else { λ i => X.entry(i, j) };
+            column(i)
+        }
+    }
+}
+
+// `solve` for several right sides at once, the columns of `B`.
+fn solve_all<K: CommRing + DecidableField>({ m, n: ℕ }, p: ℕ, A: Matrix<K, m, n>, B: Matrix<K, m, p>) →
+    (∃ X: Matrix<K, n, p>, A * X ≈ B) ∨ (∃ y: Vector<K, m>, Aᵀ * y ≈ 0 ∧ ∃ j: ℕ, ∃ inside: j < p, B.column(j).dot(y) ≈ 1)
+{
+    match p generalizing (B) {
+        0 => Inl(⟨0, λ i j row column => false_elim(by omega)⟩),
+        k + 1 with (before) => match solve(A, B.column(k)) {
+            none(y, gone, one) => Inr(⟨y, gone, k, by omega, one⟩),
+            solution(x, right) => match before(Matrix { entry: B.entry }) {
+                Inr(⟨y, gone, j, inside, one⟩) => Inr(⟨y, gone, j, by omega, one⟩),
+                Inl(⟨X, others⟩) => Inl(⟨X.with_column(x), λ i j row column => if last: j = k {
+                    rw(Matrix::mul, Matrix::with_column, Condition::taken(last), last);
+                    right(i, 0, row, by omega)
+                } else {
+                    rw(Matrix::mul, Matrix::with_column, Condition::skipped(last));
+                    others(i, j, row, by omega)
+                }⟩),
+            },
+        },
+    }
+}
+
+// # The inverse
+
+theorem Matrix::dot_unit<K: CommRing>({ n: ℕ }, y: Vector<K, n>, j: ℕ, inside: j < n): ((Matrix::identity<K, n>).column(j)).dot(y) ≈ y[j] {
+    calc {
+        ((Matrix::identity<K, n>).column(j)).dot(y) ≈ y.dot((Matrix::identity<K, n>).column(j)) := Matrix::dot_comm,
+        ≈ y[j] * 1 := Matrix::dot_single(y, j, 1, inside),
+        ≈ y[j] := K.mul_one,
+    }
+}
+
+theorem only_zero<K: CommRing>(collapse: (1: K) ≈ 0, x: K): x ≈ 0 {
+    calc {
+        x ≈ x * 1 := by ring,
+        ≈ x * 0 := K.mul_congr(K.refl(x), collapse),
+        ≈ 0 := by ring,
+    }
+}
+
+// If `A * B` is the identity, `B * A` is, too.
+theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<K, n, n>, right: A * B ≈ Matrix::identity): B * A ≈ Matrix::identity {
+    match solve_all(n, B, Matrix::identity) {
+        // Then `C` is `A`, since `A * (B * C)` is both.
+        Inl(⟨C, inverse⟩) => {
+            have same: A * (B * C) ≈ C := {
+                rw(-Matrix::mul_assoc(A, B, C), right, Matrix::identity_mul);
+                Matrix::setoid.refl
+            };
+            rw(inverse, Matrix::mul_identity) in same;
+            rw(same);
+            inverse
+        },
+        // The equations `B * z ≈ 0` have an answer with a 1 in it: `y` shows that row `j` follows from the others. But `A * (B * z)` is `z`.
+        Inr(⟨y, gone, j, inside, one⟩) => match n generalizing (A, B, right, y, gone, j, inside, one) {
+            0 => false_elim(by omega),
+            k + 1 => {
+                have y_j: y[j] ≈ 1 := K.trans(K.symm(Matrix::dot_unit(y, j, inside)), one);
+                have ⟨z, few, l, here, one⟩ := B.without_row(j).more_unknowns(by omega);
+                have others: (∀ i: ℕ, ∀ row: i < Succ(k), ¬(i = j) → (B * z)[i] ≈ 0) := λ i row other => B.other_rows(j, z, inside, few, i, row, other);
+                have at_j: (B * z)[j] ≈ 0 := calc {
+                    (B * z)[j] ≈ (B * z)[j] * y[j] := by ring(y_j),
+                    ≈ (B * z).dot(y) := K.symm(K.sum_single(j, inside, λ i row other => by ring(others(i, row, other)))),
+                    ≈ z.dot(Bᵀ * y) := Matrix::dot_transpose(B, z, y),
+                    ≈ 0 := K.sum_zero(Succ(k), λ i row => by ring(gone(i, 0, row, by omega))),
+                };
+                have all: B * z ≈ 0 := Vector::ext(λ i row => if same: i = j {
+                    rw(same);
+                    at_j
+                } else { others(i, row, same) });
+                have nothing: z ≈ 0 := B.zero_of_left_inverse(A, right, z, all);
+                have collapse: (1: K) ≈ 0 := K.trans(K.symm(one), nothing(l, 0, here, by omega));
+                λ i j row column => K.trans(only_zero(collapse, _), K.symm(only_zero(collapse, _)))
+            },
+        },
+    }
+}
+
+inductive Inverse<K: CommRing, n: ℕ>(A: Matrix<K, n, n>) {
+    found(B: Matrix<K, n, n>, right: A * B ≈ Matrix::identity, left: B * A ≈ Matrix::identity),
+    // `y[i]` times row `i`, all added up, is 0, and `y` isn't.
+    none(y: Vector<K, n>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1),
+}
+
+fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>) → Inverse<K, n>(A) {
+    match solve_all(n, A, Matrix::identity) {
+        Inl(⟨B, right⟩) => Inverse::found(B, right, A.other_side(B, right)),
+        Inr(⟨y, gone, j, inside, one⟩) => Inverse::none(y, gone, j, inside, K.trans(K.symm(Matrix::dot_unit(y, j, inside)), one)),
+    }
+}
+
+// If there is a `y` like this, an inverse would make 1 and 0 the same.
+theorem Inverse::none_is_right<K: CommRing>({ n: ℕ }, A, B: Matrix<K, n, n>, y: Vector<K, n>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1, right: A * B ≈ Matrix::identity): (1: K) ≈ 0 {
+    Solved::none_is_right(A, (Matrix::identity<K, n>).column(j), y, gone, K.trans(Matrix::dot_unit(y, j, inside), one), B.column(j), Vector::ext(λ i row => right(i, j, row, inside)))
+}
+
+// With an inverse, `A * x ≈ b` has one solution, and here it is.
+theorem Matrix::solution_iff<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<K, n, n>, inverse: A * B ≈ Matrix::identity, x, b: Vector<K, n>): A * x ≈ b ↔ x ≈ B * b {
+    ⟨
+        λ solves => calc {
+            x ≈ Matrix::identity * x := Matrix::setoid.symm(Matrix::identity_mul(x)),
+            ≈ B * A * x := by rw(A.other_side(B, inverse)),
+            ≈ B * (A * x) := Matrix::mul_assoc(B, A, x),
+            ≈ B * b := by rw(solves),
+        },
+        λ is => calc {
+            A * x ≈ A * (B * b) := by rw(is),
+            ≈ A * B * b := Matrix::setoid.symm(Matrix::mul_assoc(A, B, b)),
+            ≈ Matrix::identity * b := by rw(inverse),
+            ≈ b := Matrix::identity_mul(b),
+        }
+    ⟩
+}
+
+// # An example
+
+fn Inverse::is<K: CommRing>({ n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, n, n> }, s: Inverse<K, n>(A), B: Matrix<K, n, n>) → Bool {
+    match s {
+        found(C, _, _) => or_bit(Matrix::same_or_not(test, C, B)),
+        none(_, _, _, _, _) => false,
+    }
+}
+
+fn Matrix::example_inverse → Inverse<Rat, 3>(Matrix::of([[2, 1, 0], [1, 3, 1], [0, 1, 4]])) { Matrix::inverse(_) }
+
+theorem Matrix::example_inverse_is: Matrix::example_inverse.is(Matrix::of([[11 / 18, -2 / 9, 1 / 18], [-2 / 9, 4 / 9, -1 / 9], [1 / 18, -1 / 9, 5 / 18]])) = true { Refl() }

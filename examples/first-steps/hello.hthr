@@ -1,0 +1,6 @@
+import std::std;
+import std::world::output;
+
+fn main(out: &mut Output) {
+    let _ := out.send(b"Hello!\n");
+}

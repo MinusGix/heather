@@ -18,6 +18,15 @@ For machine code. Nobody chooses where a loop starts, and it can matter more tha
 
 The numbers are cycles for a word, on an Intel Xeon (family 6, model 207), in one run of three rounds. With 131,072 words and more the rows are within 11% of each other. gcc's code takes 3.02.
 
+`parse_decimal` does the same in the first cache, where the processor learns the digits of all 600 numbers by heart. Two versions of its code, before and after a change of the compiler, in cycles for a number:
+
+| | +0 | +8 | +16 | +24 | +32 | +40 | +48 | +56 | mean |
+| --- | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| 170.6 instructions | 31.7 | 30.9 | 49.4 | 41.8 | 48.0 | 42.1 | 32.4 | 32.7 | 38.6 |
+| 159.8 instructions | 38.6 | 31.1 | 41.7 | 33.5 | 48.2 | 42.5 | 43.9 | 31.4 | 38.9 |
+
+At +0, where `scripts/race` looks, the change seems to cost 22%. It costs nothing. With 20,000 numbers and more, the rows are within 15% of each other.
+
 Why isn't known. The jumps of `merge` can't be predicted, so where they and their targets lie in the processor's tables could matter, and that would not be repaired by starting loops at a
 multiple of 16 or 32. So measure first, with counters for wrong guesses if the machine has them.
 

@@ -45,7 +45,7 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         &flags,
         &["--report", "--json"],
         &[
-            "--export", "--obj", "--header", "--proof", "--root", "--cache", "--without",
+            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache", "--without",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
@@ -57,11 +57,18 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         (_, _, Some(name)) => Reporting::One(name),
         _ => Reporting::Short,
     };
-    // Without a file, build what the project lists.
+    // What is said about an object file or about a program makes no sense for the other.
+    let only = |options: &[&str], needs: &str| match options.iter().find(|option| args.has(option)) {
+        Some(option) => Err(format!("{option} is for {needs}")),
+        None => Ok(()),
+    };
+    let object = || only(&["--obj", "--header", "--report"], "an object file, and no function is exported. Name one with --export");
+    let program = || only(&["--out"], "a program, which `fn main` becomes if nothing is exported");
+    // Without a file, build what the project has.
     if args.paths.is_empty() && args.get("--root").is_none() {
         let project = project::current().map_err(|e| if e == project::NO_PROJECT {
             format!("{e}
-To compile a function of a file that is in no project, see `heather build --help`.")
+To compile a file that is in no project, name it: `heather build file.hthr`. `heather build --help` says more.")
         } else { e })?;
         let roots = project.roots()?;
         let mut exports = Vec::new();
@@ -69,27 +76,79 @@ To compile a function of a file that is in no project, see `heather build --help
         if args.exports.is_empty() {
             for text in &project.exports { exports.push(Export::named(&text.text, &roots, Box::new(|m| project.refuse(text, m)))?) }
         }
-        if exports.is_empty() {
-            return Err(format!("{} lists no functions to build. Name them there, and `heather build` compiles them for C:\n\n[build]\nexports = [\"main::sum\"]",
-                files::label(&project.dir.join(project::FILE))))
+        let main = project.src().join("main.hthr");
+        let has_main = args.exports.is_empty() && has_main(&main);
+        if exports.is_empty() && !has_main {
+            return Err(format!("this project has nothing to build. For a program, write `fn main` in src/main.hthr:\n\nimport std::std;\nimport std::world::output;\n\nfn main(out: &mut Output) {{ let _ := out.send(b\"Hello!\\n\"); }}\n
+To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]", files::label(&project.dir.join(project::FILE))))
+        }
+        if exports.is_empty() { object()? }
+        if !has_main { program()? }
+        if has_main && !exports.is_empty() && args.has("--proof") {
+            return Err("this project has a program and functions for C, and --proof takes one of them. Name src/main.hthr for the program, or a function with --export".into())
         }
         let target = project.target();
         fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", files::label(&target)))?;
-        let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
-        let (obj, header) = (made("o"), made("h"));
-        let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report, without: args.get("--without") };
-        return build(&Workspace::new(args.get("--cache").map(Path::new), Some(target.join("cache")))?, &roots, &exports, &out)
+        let workspace = Workspace::new(args.get("--cache").map(Path::new), Some(target.join("cache")))?;
+        if !exports.is_empty() {
+            let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
+            let (obj, header) = (made("o"), made("h"));
+            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report, without: args.get("--without") };
+            build(&workspace, &roots, &exports, &out)?;
+        }
+        if has_main {
+            let file = files::label(&target.join(&project.name));
+            build_program(&workspace, &roots, &main_of(&main), args.get("--out").unwrap_or(&file), args.get("--proof"))?
+        }
+        return Ok(())
     }
     let path = args.one()?;
-    let obj = args.get("--obj").ok_or("missing --obj")?;
-    if args.exports.is_empty() {
-        return Err("missing --export".into());
-    }
     let work = project::work(&args)?;
+    let (roots, workspace) = (&work[0].roots, Workspace::new(args.get("--cache").map(Path::new), work[0].cache())?);
+    if args.exports.is_empty() {
+        let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        if !native::program::there(&source) { return Err(format!("{path} has no `fn main`, which would become a program. To compile other functions for C, name them with --export")) }
+        object()?;
+        // In a project beside all else that is built, and otherwise in this folder.
+        let stem = Path::new(path).file_stem().unwrap_or_default().to_string_lossy();
+        let file = match &work[0].project {
+            Some(project) => {
+                fs::create_dir_all(project.target()).map_err(|e| format!("{}: {e}", files::label(&project.target())))?;
+                files::label(&project.target().join(if stem == "main" { &project.name } else { &*stem }))
+            }
+            None => stem.into(),
+        };
+        return build_program(&workspace, roots, &main_of(Path::new(path)), args.get("--out").unwrap_or(&file), args.get("--proof"))
+    }
+    program()?;
+    let obj = args.get("--obj").ok_or("missing --obj")?;
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
     let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report, without: args.get("--without") };
-    build(&Workspace::new(args.get("--cache").map(Path::new), work[0].cache())?, &work[0].roots, &exports, &out)
+    build(&workspace, roots, &exports, &out)
+}
+
+/// Whether a file is there and has a `main`.
+fn has_main(path: &Path) -> bool { fs::read_to_string(path).is_ok_and(|source| native::program::there(&source)) }
+
+/// The function that a program starts with.
+pub(super) fn main_of(path: &Path) -> Export<'static> {
+    let label = files::label(path);
+    Export { entry: path.into(), name: "main", prefix: "", refuse: Box::new(move |message: &str| format!("{label}: {message}")) }
+}
+
+fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, out: &str, proof: Option<&str>) -> Result<(), String> {
+    let written: Vec<_> = [Some(out), proof].into_iter().flatten().collect();
+    check_targets(&written, &files::discover_all(&[main.entry.as_path()], roots.clone())?)?;
+    let made = native::program::make(workspace, roots, main, proof.is_some())?;
+    let program = Stage::write(out, &made.file)?;
+    #[cfg(unix)]
+    fs::set_permissions(program.file(), std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| format!("{out}: {e}"))?;
+    let mut staged = vec![program];
+    if let Some(proof) = proof { staged.push(Stage::write(proof, made.proof.as_bytes())?) }
+    publish(staged)?;
+    println!("{}\nwrote {}", native::program::report(), written.join(", "));
+    Ok(())
 }
 
 struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a>, without: Option<&'a str> }
@@ -102,12 +161,8 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     let mut entries: Vec<_> = exports.iter().map(|export| export.entry.as_path()).collect();
     entries.dedup();
     let files = files::discover_all(&entries, roots.clone())?;
-    let mut targets = HashSet::default();
     let written: Vec<_> = [Some(out.obj), out.header, out.proof].into_iter().flatten().collect();
-    for out in &written {
-        check_output(out, files.iter().map(|f| f.path.as_path()))?;
-        check_target(out, &mut targets)?;
-    }
+    check_targets(&written, &files)?;
     let mut names = Vec::new();
     for Export { name, refuse, .. } in exports {
         let short = native::short(name);
@@ -142,6 +197,15 @@ fn publish(staged: Vec<Stage<'_>>) -> Result<(), String> {
         fs::rename(stage.file(), stage.out).map_err(|e| format!("{}: {e}", stage.out))?;
     }
     Ok(())
+}
+
+/// None of them is a source, and no two are the same file.
+fn check_targets(written: &[&str], sources: &[files::Source]) -> Result<(), String> {
+    let mut targets = HashSet::default();
+    written.iter().try_for_each(|out| {
+        check_output(out, sources.iter().map(|f| f.path.as_path()))?;
+        check_target(out, &mut targets)
+    })
 }
 
 fn check_target(out: &str, targets: &mut HashSet<PathBuf>) -> Result<(), String> {

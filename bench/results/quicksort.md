@@ -1,20 +1,20 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 16:25 UTC, commit f5219e863 with changes  
+2026-12-24 16:35 UTC, commit e9e690d24 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof. **This was written for older machine code, with 160.26 instructions.**
+One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 160.54 (180.71) | 151.68 (169.76) | 149.57 (149.92) | 136.00 (150.63) |
-| 131,072 | 245.72 (286.77) | 238.89 (267.05) | 217.00 (218.21) | 201.41 (259.67) |
-| 1,048,576 | 278.90 (335.61) | 268.72 (314.01) | 256.74 (260.60) | 236.38 (307.18) |
+| 4,096 | 150.89 (152.25) | 149.56 (169.63) | 142.64 (169.61) | 137.53 (138.78) |
+| 131,072 | 214.05 (219.79) | 222.56 (263.41) | 218.08 (265.92) | 199.61 (201.55) |
+| 1,048,576 | 254.22 (278.43) | 263.42 (317.78) | 254.91 (263.70) | 238.93 (249.23) |
 | instructions | 117.23 | 89.41 | 90.86 | 94.60 |
-| bytes of code | 559 | 10 | 134 | 5 |
+| bytes of code | 558 | 10 | 134 | 5 |
 
 ## Heather
 
@@ -281,12 +281,11 @@ L16:
        ·  add rsp,0x8
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L7
        ·  cmp eax,0x0
        ·  jne L14
           ud2
-          nop
+          xchg ax,ax
 ```
 
 `instructions` in bench/programs.toml is 117.23 for this machine code.

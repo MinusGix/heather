@@ -1,6 +1,6 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 16:25 UTC, commit f5219e863 with changes  
+2026-12-24 16:35 UTC, commit e9e690d24 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.08 (2.21) | 1.96 (1.97) | 1.96 (2.13) | 1.26 (1.33) |
-| 131,072 | 2.07 (2.95) | 1.96 (2.62) | 1.96 (2.79) | 1.31 (2.22) |
-| 4,194,304 | 2.58 (4.03) | 2.58 (4.07) | 2.57 (3.25) | 2.04 (2.83) |
+| 4,096 | 2.02 (2.08) | 1.96 (1.97) | 1.97 (2.17) | 1.26 (1.29) |
+| 131,072 | 2.06 (2.07) | 1.96 (1.96) | 1.96 (2.67) | 1.28 (1.67) |
+| 4,194,304 | 2.63 (2.69) | 2.69 (2.90) | 2.79 (2.96) | 1.95 (2.18) |
 | instructions | 13.17 | 12.35 | 12.35 | 9.04 |
-| bytes of code | 525 | 161 | 161 | 178 |
+| bytes of code | 524 | 161 | 161 | 178 |
 
 ## Heather, `base64` is measured
 
@@ -239,7 +239,6 @@ L8:
 L9:
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L6
        ·  cmp eax,0x0
        ·  jne L10
@@ -249,7 +248,7 @@ L10:
        ·  cmp eax,0x0
        ·  jne L3
           ud2
-          nop DWORD PTR [rax]
+          nop DWORD PTR [rax+0x0]
 ```
 
 `instructions` in bench/programs.toml is 13.17 for this machine code.

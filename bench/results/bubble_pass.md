@@ -1,6 +1,6 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-24 16:25 UTC, commit f5219e863 with changes  
+2026-12-24 16:35 UTC, commit e9e690d24 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.67 (1.80) | 1.24 (1.28) | 1.26 (1.27) | 4.92 (5.83) |
-| 131,072 | 1.63 (2.33) | 1.16 (1.79) | 1.16 (1.28) | 4.88 (5.88) |
-| 2,097,152 | 6.54 (7.64) | 6.00 (6.52) | 5.17 (6.80) | 6.59 (8.11) |
+| 4,096 | 1.68 (1.74) | 1.21 (1.27) | 1.27 (1.27) | 4.92 (4.93) |
+| 131,072 | 1.62 (1.64) | 1.16 (1.21) | 1.16 (1.20) | 4.90 (4.92) |
+| 2,097,152 | 6.59 (7.26) | 6.21 (6.86) | 5.25 (6.88) | 6.79 (7.20) |
 | instructions | 11.95 | 8.93 | 8.93 | 8.47 |
-| bytes of code | 138 | 40 | 40 | 136 |
+| bytes of code | 137 | 40 | 40 | 136 |
 
 ## Heather, `bubble_pass` is measured
 
@@ -110,12 +110,11 @@ L5:
        ·  and eax,r11d
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L5
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
 `instructions` in bench/programs.toml is 11.95 for this machine code.

@@ -1,6 +1,6 @@
 # copy: the library's own copy
 
-2026-12-24 16:25 UTC, commit f5219e863 with changes  
+2026-12-24 16:35 UTC, commit e9e690d24 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -12,9 +12,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 |--:|--:|--:|--:|--:|
 | 16,384 | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
 | 524,288 | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) |
-| 16,777,216 | 0.25 (0.44) | 0.25 (0.46) | 0.25 (0.55) | 0.26 (0.27) |
-| instructions | 1.12 | 0.09 | 0.09 | 0.09 |
-| bytes of code | 128 | 5 | 5 | 12 |
+| 16,777,216 | 0.24 (0.25) | 0.24 (0.27) | 0.25 (0.27) | 0.25 (0.27) |
+| instructions | 1.11 | 0.09 | 0.09 | 0.09 |
+| bytes of code | 127 | 5 | 5 | 12 |
 
 ## Heather
 
@@ -86,11 +86,11 @@ L6:
 L7:
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L4
        ·  cmp eax,0x0
        ·  jne L3
           ud2
+          nop
 ```
 
-`instructions` in bench/programs.toml is 1.12 for this machine code.
+`instructions` in bench/programs.toml is 1.11 for this machine code.

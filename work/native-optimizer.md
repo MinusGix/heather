@@ -15,7 +15,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Checked in full on 5d9edc4bb, with master db6b9db4a: 1186 tests passed and none failed, and all of `lib/` from an empty cache with `--deny-axioms`.
 - One spelling for sums (4dc75db8f to 7ed45848e), merged with `claude/next` 553a992c1 and later: all of `lib/native` checks with `--deny-axioms`, 27,614 declarations. The race's 24 programs give C's answers. `objects`, `native_read`, `division`, `calls`, `words`, `race` and `optimizer_grows_in_line` pass, 31 tests. No full suite of its own.
 - Divisions of `u64` by constants, the cost as a time, and the report, merged with `claude/next` 8eb67b815: all of `lib/native` checks with `--deny-axioms`, 30,783 declarations. 39 tests of k1-cli and k1-bench pass, and one fails that fails on `claude/next` too ([[second-row-sketch-far-is-32-bits]]). No full suite of its own.
-- [What each rule promises and brings](../bench/results/gains.md), measured with the rule off and on. No rule makes a program of the race measurably slower.
+- [What each rule promises and brings](../bench/results/gains.md), measured with the rule off and on.
 - The report in three forms, merged with `claude/next` d3c3597ee and later: all of `lib/native` checks with `--deny-axioms`, 33,086 declarations. 59 tests of k1-cli and k1-bench pass, and clippy. The race's instruction counts didn't change. `library` fails for `std` there, about `std::memory::heap::in_place`, which this branch doesn't touch. No full suite of its own.
 
 ## Remaining
@@ -30,14 +30,13 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - `x * 10 + (y - 48)` again and again takes four times the steps that it took before sums had one spelling, for a tenth less code.
 - `a || b` with a dear `b` gets slower where nobody can guess `a`, but `a || b` is easy to guess, unless the source says `Native::unguessable(a)`.
 - Nothing says that a mark had no effect, since an arm has a load.
-- For machine code: the moves in a round of SHA-256 ([[native-moves-in-sha256-rounds]]).
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
 
 ## Decision
-Questions 300 to 305 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
+Questions 300 to 306 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-A short design for rules on whole functions ([[matrices-with-a-known-shape]]), with a sorted list and `contains` as the first example. Then overwritten stores past labels and loops. The processor model has another owner, and what a small trial of it gave is in [[optimizer-infers-from-a-processor-model]].
+[Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) are designed, and the first step is the reader's. Meanwhile: the places in a heap ([[optimizer-places-in-a-heap]]), and overwritten stores past labels and loops. The processor model has another owner, and what a small trial of it gave is in [[optimizer-infers-from-a-processor-model]].
 
 ## Handoff
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `choose` what makes a choice of an `if`, `standard` and its neighbours the rules, `missing` the report.

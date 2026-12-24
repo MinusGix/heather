@@ -410,8 +410,8 @@ namespace Native {
         }, _, _, stand.input)
     }
 
-    // The bytes that Linux laid over the buffer are what `buffer_filled` says.
-    theorem filled_at(bytes: List<Byte>, n, k: Nat, h: k < n): word_at(buffer_filled(bytes, n), k) = List::getD(bytes, k, BitVec::ofNat(0)) {
+    // The bytes that Linux laid over the buffer are what `Linux::in_buffer` says.
+    theorem filled_at(bytes: List<Byte>, n, k: Nat, h: k < n): word_at(Linux::in_buffer(bytes, n), k) = List::getD(bytes, k, BitVec::ofNat(0)) {
         match n generalizing (bytes, k, h) {
             Zero => false_elim(below_zero(k, h)),
             Succ(n) with (rest) => match bytes {
@@ -427,8 +427,8 @@ namespace Native {
         }
     }
 
-    theorem lies_filled(m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(8)>, bytes: List<Byte>, h: Lies(Width::w8, m, r, p, xs)): Lies(Width::w8, Linux::overlay(m, p, len(xs), bytes), r, p, buffer_filled(bytes, len(xs))) {
-        have long := buffer_filled_length(bytes, len(xs));
+    theorem lies_filled(m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(8)>, bytes: List<Byte>, h: Lies(Width::w8, m, r, p, xs)): Lies(Width::w8, Linux::overlay(m, p, len(xs), bytes), r, p, Linux::in_buffer(bytes, len(xs))) {
+        have long := Linux::in_buffer_length(bytes, len(xs));
         Lies::mk(eq_subst_l(λ(n: Nat) => 1 * n < pow(2, 64), long, h.small), λ i low => h.inside(i, eq_subst_r(λ(n: Nat) => i < n, long, low)), λ i low => {
             have small: i < len(xs) := eq_subst_r(λ(n: Nat) => i < n, long, low);
             let a := BitVec::add(p, BitVec::ofNat(i));
@@ -479,10 +479,10 @@ namespace Native {
             let bytes' := ((Thing::ask(vs.fst, r)).fst).bytes;
             have thing' := chain(map_eq(λ(m: Memory) => m.world.thing(About::input), _, _, mem), chain(asked_thing(Lent::input, o, r), map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_)));
             have start: x.gpr.rsi = t.at(3) := flip(same_(3, Refl()));
-            have long: t.at(2) = BitVec::ofNat(len(buffer_filled(bytes', n))) := chain(same_(2, Refl()), chain(chain(rdx, buf.size), map_eq(λ(n: Nat) => BitVec::ofNat(n), _, _, flip(buffer_filled_length(bytes', n)))));
+            have long: t.at(2) = BitVec::ofNat(len(Linux::in_buffer(bytes', n))) := chain(same_(2, Refl()), chain(chain(rdx, buf.size), map_eq(λ(n: Nat) => BitVec::ofNat(n), _, _, flip(Linux::in_buffer_length(bytes', n)))));
             have bytes_: bytes = bytes' := map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).bytes, _, _, thing_);
             have memory: Linux::overlay(x.mem, x.gpr.rsi, n, bytes') = t.mem.bytes := flip(chain(map_eq(λ(m: Memory) => m.bytes, _, _, mem), chain(laid(bytes), map_eq(λ(b: List<Byte>) => Linux::overlay(x.mem, x.gpr.rsi, n, b), _, _, bytes_))));
-            have shown: Lies(Width::w8, t.mem.bytes, A.at_(first_own), t.at(3), buffer_filled(bytes', n)) := eq_subst_r(λ(m: Bytewise) => Lies(Width::w8, m, A.at_(first_own), t.at(3), buffer_filled(bytes', n)), memory, eq_subst_r(λ(p: Bits(64)) => Lies(Width::w8, Linux::overlay(x.mem, x.gpr.rsi, n, bytes'), A.at_(first_own), p, buffer_filled(bytes', n)), start, lies_filled(x.mem, _, _, xs, bytes', lies)));
+            have shown: Lies(Width::w8, t.mem.bytes, A.at_(first_own), t.at(3), Linux::in_buffer(bytes', n)) := eq_subst_r(λ(m: Bytewise) => Lies(Width::w8, m, A.at_(first_own), t.at(3), Linux::in_buffer(bytes', n)), memory, eq_subst_r(λ(p: Bits(64)) => Lies(Width::w8, Linux::overlay(x.mem, x.gpr.rsi, n, bytes'), A.at_(first_own), p, Linux::in_buffer(bytes', n)), start, lies_filled(x.mem, _, _, xs, bytes', lies)));
             (chain(word, map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, thing_)), ((Refl(), thing'), (BufShows::mk(long, shown), ())))
         })
     }
