@@ -22,7 +22,7 @@ theorem Undirected::back<V: Compare>({ g: Graph<V> }, h: Undirected(g), { a, b: 
 // `h` has the nodes of `g` and some of its edges, and still connects the same nodes.
 struct Spanning<V: Compare>(h, g: Graph<V>) {
     nodes: h.nodes = g.nodes,
-    edges: ∀ a, b: V, h.edge(a, b) = true → g.edge(a, b) = true,
+    edges: ∀ a, b: V, h.edge(a, b) → g.edge(a, b),
     connects: ∀ a, b: V, Reaches(g, a, b) ↔ Reaches(h, a, b),
 }
 

@@ -25,7 +25,7 @@ The order is by how much all 23 programs gain together. "1.3 times" means 1.3 ti
 
 Close behind: [saving registers before a loop, not in it](../issues/native-registers-saved-in-loops.md), for machine code. SHA-256 gains 1.1 to 1.2 times and `matmul` 1.1.
 
-**The cheapest are 6 and 9.** A shift for `/ 2` is one rule. Vectors and `rep movsb` need instructions that [our view of the processor](../issues/x86-view-more-instructions.md) doesn't have yet.
+**The cheapest are 6 and 9.** A shift for `/ 2` is one rule. For 3, a program that is [written with `Lanes`](../docs/native/vectors-in-the-source.md) has vectors now, as [`checksum`](programs/checksum/checksum.hthr) shows. What is left is that the compiler finds them in a plain loop.
 
 ## One example: `lower_bound`
 

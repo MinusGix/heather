@@ -1,5 +1,5 @@
-// Loops with vector registers, written in the compiler's word code, and what the plan makes of them. Nobody
-// reads such code off a function yet (`docs/native/vectors-in-the-source.md`).
+// Loops with vector registers, written in the compiler's word code, and what the plan makes of them. Functions
+// that become such code are in `lanes.hthr`.
 //
 // A plan that passes is right (`assign_right`). That the code is short says that it is a good one: a routine
 // whose plan is refused keeps every value on the stack.

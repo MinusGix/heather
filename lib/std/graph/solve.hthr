@@ -83,33 +83,40 @@ namespace Domain<L: Domain> {
 }
 
 namespace FinSet<A: Compare> {
+    // `Monotone(f)` and `Domain` speak of `<=`, which is `⊆` for sets. Only they need it.
+    // What is said about sets alone says `⊆`.
+    instance Operator::Order<FinSet<A>> {
+        le := FinSet::le,
+        lt := λ s t => s ⊆ t ∧ ¬(t ⊆ s),
+    }
+
     instance Domain<FinSet<A>> {
         le_refl := FinSet::le_refl,
         le_trans := λ s t u h g => FinSet::le_trans(h, g),
         le_decide := λ s t => FinSet::le_test,
     }
 
-    // The least `s` with `s = f(s)`, for a monotone `f` with `f(u) <= u`.
-    fn least(f: FinSet<A> → FinSet<A>, u: FinSet<A>) → FinSet<A> { Domain::solve(f, u.size(), FinSet::empty) }
+    // The least `s` with `s = f(s)`, for a monotone `f` with `f(u) ⊆ u`.
+    fn least(f: FinSet<A> → FinSet<A>, u: FinSet<A>) → FinSet<A> { Domain::solve(f, u.size(), []) }
 
-    theorem least_keeps(f: FinSet<A> → FinSet<A>, u: FinSet<A>, P: FinSet<A> → Sort, start: P(FinSet::empty), step: ∀ s: FinSet<A>, P(s) → P(f(s))): P(least(f, u)) {
-        Domain::solve_keeps(f, P, step, u.size(), FinSet::empty, start)
+    theorem least_keeps(f: FinSet<A> → FinSet<A>, u: FinSet<A>, P: FinSet<A> → Sort, start: P([]), step: ∀ s: FinSet<A>, P(s) → P(f(s))): P(least(f, u)) {
+        Domain::solve_keeps(f, P, step, u.size(), [], start)
     }
 
-    theorem least_le({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), u: FinSet<A>, { p: FinSet<A> }, h: f(p) <= p): least(f, u) <= p {
+    theorem least_le({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), u: FinSet<A>, { p: FinSet<A> }, h: f(p) ⊆ p): least(f, u) ⊆ p {
         Domain::solve_le(mono, h, u.size(), FinSet::empty_le(p))
     }
 
     // Below `u`, a larger set leaves fewer elements of `u` out.
-    theorem left_lt({ u, s, t: FinSet<A> }, inside: t <= u, h: s <= t, more: ¬(t <= s)): (u - t).size() < (u - s).size() {
+    theorem left_lt({ u, s, t: FinSet<A> }, inside: t ⊆ u, h: s ⊆ t, more: ¬(t ⊆ s)): (u ∖ t).size() < (u ∖ s).size() {
         size_lt(
             λ a m => by ground(has_diff(u, t, a), has_diff(u, s, a), h(a)),
             λ back => more(λ a m => by ground(back(a), has_diff(u, t, a), has_diff(u, s, a), inside(a))),
         )
     }
 
-    theorem least_eq({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), { u: FinSet<A> }, inside: f(u) <= u): f(least(f, u)) = least(f, u) {
-        let both := Domain::solve_fixed(mono, inside, λ s => (u - s).size(), λ s t => left_lt, u.size(), empty, empty_le(u), empty_le(_), size_le(diff_le(u, _)));
+    theorem least_eq({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), { u: FinSet<A> }, inside: f(u) ⊆ u): f(least(f, u)) = least(f, u) {
+        let both := Domain::solve_fixed(mono, inside, λ s => (u ∖ s).size(), λ s t => left_lt, u.size(), [], empty_le(u), empty_le(_), size_le(diff_le(u, _)));
         le_antisymm(both.left, both.right)
     }
 }

@@ -1,0 +1,29 @@
+// For loops over lanes that are written by hand.
+//
+// Such a loop has a total so far, and some of the list is left. A round moves items from one to the other, so
+// both together stay the same. This is the invariant: `take_lanes` keeps it for a round with `n` items, and
+// `take_one` for one item. At the end nothing is left.
+import std::algebra::algebra;
+import std::core::loop;
+import std::word;
+import super::list::loop;
+import super::list::total;
+import self::core;
+
+namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
+    // The total of the items from place `i` on.
+    fn left(xs: List<A>, i: Nat) → A { total(laws, drop(xs, i)) }
+
+    theorem none_left(xs: List<A>, i: Nat, over: ¬(i < len(xs))): left(laws, xs, i) = laws.laws.monoid.unit { cong_fn(total(laws), drop_all(xs, i, over)) }
+
+    theorem take_one(xs: List<A>, i: Nat, h: i < len(xs), sum: A): op(op(sum, at(xs, i, h)), left(laws, xs, Succ(i))) = op(sum, left(laws, xs, i)) {
+        chain(laws.laws.monoid.assoc(_, _, _), cong_fn(op(sum), flip(cong_fn(total(laws), drop_here(xs, i, h)))))
+    }
+
+    theorem take_lanes({ n: Nat }, sums: Lanes<A, n>, xs: List<A>, i: Nat, there: i + n <= len(xs)):
+        op(Lanes::together(op, laws.laws.monoid.unit, Lanes::both(op, sums, Lanes::load(xs, i, n, there))), left(laws, xs, i + n)) = op(Lanes::together(op, laws.laws.monoid.unit, sums), left(laws, xs, i))
+    {
+        let b := Lanes::load(xs, i, n, there);
+        chain(cong_fn(λ s => op(s, left(laws, xs, i + n)), of_pairwise(laws, sums.items, b.items, chain(sums.full, flip(b.full)))), chain(laws.laws.monoid.assoc(_, _, _), cong_fn(op(total(laws, sums.items)), chain(cong_fn(λ ys => op(total(laws, b.items), total(laws, ys)), flip(drop_drop(xs, i, n))), chain(flip(of_append(laws, b.items, drop(drop(xs, i), n))), cong_fn(total(laws), take_append_drop(drop(xs, i), n)))))))
+    }
+}

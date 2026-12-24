@@ -1,5 +1,6 @@
 //! Calls to the function that is being defined by a measure.
 use super::super::*;
+use super::NOT_SMALLER;
 
 /// The function being defined by a measure, while its body is elaborated.
 #[derive(Clone, Copy)]
@@ -13,6 +14,11 @@ impl Elab<'_, '_> {
     /// Whether this local stands for the function being defined.
     pub(in crate) fn is_callback(&self, sym: SymId, level: usize) -> bool {
         self.measured.is_some_and(|m| m.header.name.kind == sym) && self.facts.contains(&level)
+    }
+
+    /// Whether the function being defined has this name, and nothing hides it.
+    pub(in crate) fn is_callback_name(&self, sym: SymId) -> bool {
+        self.local(sym).is_some_and(|(i, _)| self.is_callback(sym, self.ctx.len() - 1 - i))
     }
 
     /// Call the function that is being defined, and prove that the measure
@@ -42,9 +48,7 @@ impl Elab<'_, '_> {
         let Pi(goal, cod) = self.a.get(ty) else { return Err("expected function".into()) };
         let goal = self.a.zonk(goal)?;
         let proof = self.decrease(goal, d).map_err(|mut e| {
-            if e.message.starts_with("omega:") {
-                e.message = format!("decreases proof failed for `{name}`: {}", e.message);
-            }
+            if !e.is_resource_error() && !e.wants_more() { e.message = format!("{NOT_SMALLER} for `{name}`: {}", e.message); }
             e.at(span)
         })?;
         x = self.a.put(App(x, proof))?;

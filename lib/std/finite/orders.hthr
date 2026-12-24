@@ -234,5 +234,5 @@ namespace List<A: Compare> {
     // `if xs = ys` is the usual one, with the test of `A`.
     fn tests → DecEq<A> { DecEq { eq_dec: λ x y => A.eq_decide(x, y).dec, eq_bit: A.is_eq, eq_reflects: λ x y => A.eq_decide(x, y).reflects } }
 
-    inst fn comparable → Compare<List<A>> { Compare::testing(Compare::of(compare), λ xs ys => @list_decide(A, tests, xs, ys)) }
+    inst fn comparable → Compare<List<A>> { Compare::testing(Compare::of(compare), λ xs ys => @DecEq::decides(List<A>, @list_dec_eq(A, tests), xs, ys)) }
 }

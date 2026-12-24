@@ -45,6 +45,7 @@ import self::names;
 import self::chosen;
 import self::part_of_buffer;
 import self::counted;
+import self::lanes::chosen::{ Native::Spread::lanes_right };
 
 namespace Native {
     theorem buffer_known(next: Nat, now: Versions(), d: Desc, is_: is_buffer(d) = true, old: NotOld(next, now, d)): (buf_of(d)).area < next {
@@ -155,7 +156,8 @@ namespace Native {
             suffix(w) => {
                 let b := both_true(_, _, ok);
                 suffix_right(A, who, next, n, now, _, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd)
-            }
+            },
+            lanes(m, o) => Spread::lanes_right(A, who, next, n, now, m, o, v, at_, s, h, fine, ok)
         }
     }
 }
