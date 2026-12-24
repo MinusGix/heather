@@ -280,7 +280,7 @@
           "name": "keyword.operator.logical.heather"
         },
         {
-          "match": "<=|>=|==|!=|≠|≤|≥|≈|≡|∈|∉|⊆|<|>|=",
+          "match": "<=|>=|==|!=|≠|≤|≥|≈|∣|≡|∈|∉|⊆|<|>|=",
           "name": "keyword.operator.comparison.heather"
         },
         {
