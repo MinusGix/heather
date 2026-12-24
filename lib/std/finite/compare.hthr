@@ -73,11 +73,11 @@ namespace Compare<A: Compare> {
 
     // What the tests say, as facts for `ground`: `by ground(A.eq_bit(x, y))` knows
     // in each branch of `if x = y` whether they are equal.
-    theorem eq_bit(x, y: A): (is_eq(x, y) = true → x = y) ∧ (is_eq(x, y) = false → ¬(x = y)) {
+    theorem eq_bit(x, y: A): (is_eq(x, y) → x = y) ∧ (is_eq(x, y) = false → ¬(x = y)) {
         ⟨A.eq_decide(x, y).reflects.left, A.eq_decide(x, y).reflects.right⟩
     }
 
-    theorem le_bit(x, y: A): (is_le(x, y) = true → x <= y) ∧ (is_le(x, y) = false → y < x) {
+    theorem le_bit(x, y: A): (is_le(x, y) → x <= y) ∧ (is_le(x, y) = false → y < x) {
         ⟨A.le_decide(x, y).reflects.left, λ e => lt_of_not_le(A.le_decide(x, y).reflects.right(e))⟩
     }
 }

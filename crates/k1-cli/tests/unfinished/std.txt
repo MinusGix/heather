@@ -364,7 +364,9 @@ std::graph::examples::before_the_body
 std::graph::examples::circle
 std::graph::examples::depths
 std::graph::examples::dominators
+std::graph::examples::edges
 std::graph::examples::end_from_start
+std::graph::examples::entries
 std::graph::examples::from_three
 std::graph::examples::has_cycles
 std::graph::examples::in_the_inner_loop
@@ -381,6 +383,7 @@ std::graph::examples::roads_both_ways
 std::graph::examples::roads_cost
 std::graph::examples::roads_kept
 std::graph::examples::still_a_circle
+std::graph::examples::tasks
 std::graph::examples::way_from_1_to_3
 std::graph::flow::Flow::after_le
 std::graph::flow::Flow::along_le
@@ -425,7 +428,6 @@ std::graph::reach::Graph::after_le
 std::graph::reach::Graph::after_mono
 std::graph::reach::Graph::has_after
 std::graph::reach::Graph::has_reach
-std::graph::reach::Graph::reach_eq
 std::graph::search::Led::earlier
 std::graph::shortest::Dijkstra::get_relax
 std::graph::shortest::Dijkstra::relax_new
