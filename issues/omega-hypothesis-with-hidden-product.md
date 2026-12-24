@@ -1,6 +1,6 @@
 ---
 title: omega runs out of fuel when a hypothesis has a product behind a definition
-status: open
+status: closed
 labels: [tactics]
 area: tactics
 created: 2026-12-24
@@ -21,6 +21,9 @@ product.
 The file avoids it by stating the hypothesis as `λ(h: x < 64 * len(ws)) => …`, so that the
 other form is never in scope. `bit_tree.hthr` proves the inequality before the other fact is
 there.
+
+Closed by 316999d8e: `omega` reads what reduction makes of `64 * n` as the product again. The
+example passes, and the two files are as before.
 
 Done when `h: x < (level(ws, above)).room()` gives `x / 64 < len(ws)` by `omega`, or at least
 doesn't keep it from using the other hypotheses.
