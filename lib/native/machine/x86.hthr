@@ -156,9 +156,9 @@ namespace Native {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, extend_plain(sign, from, d, l), s, _, at_, h, there, λ v h => extend_does(h, sign, from, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
             },
-            sum(d, l, a) => {
+            address(d, r) => {
                 let ok := both_true(_, _, fine.fst);
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => sum_does(h, d, l, a, reg_ok(d, ok.fst), reg_ok(l, ok.snd)))
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => address_does(h, d, r, reg_ok(d, ok.fst), ref_is_ok(r, ok.snd)))
             },
             load(size, d, r) => {
                 let ok := both_true(_, _, fine.fst);

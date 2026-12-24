@@ -302,6 +302,7 @@ namespace Native {
 
     theorem few_operands(o: WordOp): len(op_args(o)) <= 4 {
         match o {
+            address(r) => few_index(r.base, r.index),
             load(_, r) => few_index(r.base, r.index),
             _ => le_of_leb(_, _, Refl())
         }
@@ -323,6 +324,7 @@ namespace Native {
 
     theorem regs_emit(o: WordOp): emit_ok(in_regs(o), 0) = true {
         match o {
+            address(r) => index_reg(r.index, 1),
             load(_, r) => index_reg(r.index, 1),
             _ => Refl()
         }
@@ -339,6 +341,7 @@ namespace Native {
             flag(_, _) => both_hold(_, _, both_hold(_, _, two, Refl()), Refl()),
             choose(_, _, _) => both_hold(_, _, both_hold(_, _, three, one), Refl()),
             extend(_, _, _) => both_hold(_, _, reg_in(m, 0, Refl()), Refl()),
+            address(r) => both_hold(_, _, index_reg_ok(r.index, 1, Refl()), Refl()),
             load(_, r) => both_hold(_, _, index_reg_ok(r.index, 1, Refl()), Refl()),
             _ => Refl()
         }

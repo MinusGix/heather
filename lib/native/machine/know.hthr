@@ -393,7 +393,7 @@ namespace Native {
             shift(_, _, _, _) => (),
             shift_by(_, _, _, _) => (),
             extend(_, _, _) => (),
-            sum(_, _) => ()
+            address(_) => ()
         }
     }
 

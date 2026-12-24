@@ -95,7 +95,9 @@ namespace Native {
         // Memory at a register plus a scaled other one, with a distance.
         fn scaled(g, i: Gpr, s: Scale, d: Bits(64)) → Address { Address::mk(seg_by(g), AddrOrigin::regs(Some(g), Some(Index::mk(i, s))), d, Size16Up::b64) }
 
-        theorem scaled_address({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::address(scaled(g, i, s, d)), v, Q) { flat_address(scaled(g, i, s, d), v, Q, seg_flat(g), bind(Act::bind(Act::gpr(g), λ x => Act::bind(Act::gpr(i), λ y => Act::pure(BitVec::add(x, Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(_, d), h))))))))) }
+        theorem scaled_offset({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::offset(scaled(g, i, s, d)), v, Q) { bind(Act::bind(Act::gpr(g), λ x => Act::bind(Act::gpr(i), λ y => Act::pure(BitVec::add(x, Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(_, d), h)))))))) }
+
+        theorem scaled_address({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::address(scaled(g, i, s, d)), v, Q) { flat_address(scaled(g, i, s, d), v, Q, seg_flat(g), scaled_offset(g, i, s, d, x, y, v, Q, is_x, is_y, h)) }
     }
 
     // One instruction whose lines are at `la`: what it does, then on to the next line.

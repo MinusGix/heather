@@ -83,7 +83,8 @@ namespace Native {
         // By a constant, or by what is in register 1.
         shift(o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>),
         extend(sign: Sign, from: Size32Down, d, l: Nat),
-        sum(d, l: Nat, a: Bits(64)),
+        // `lea`: the address itself, and nothing is read there.
+        address(d: Nat, r: Ref),
         load(size: Size, d: Nat, r: Ref),
         store(size: Size, r: Ref, l: Nat),
         // Register 0 with the word at `l`. The first result goes to register 0, and the
@@ -149,7 +150,7 @@ namespace Native {
             choose(t, d, l) => Mach::set(s, d, way(test_holds(t, s), s.at(l), s.at(d))),
             shift(o, size, d, k) => over(s, size, d, ShiftOp::apply(Act::low(size, s.at(d)), shift_count(size, s, k), o)),
             extend(sign, from, d, l) => Mach::set(s, d, Sign::extend(64, Act::low(Size32Down::size(from), s.at(l)), sign)),
-            sum(d, l, a) => Mach::set(s, d, BitVec::add(s.at(l), a)),
+            address(d, r) => Mach::set(s, d, ref_address(s, r)),
             load(size, d, r) => Mach::set(s, d, Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), ref_address(s, r)))),
             store(size, r, l) => Mach::mk(s.at, Memory::write(s.mem, Size::bytes(size), ref_address(s, r), Act::low(size, s.at(l)))),
             pair(k, l) => paired(k, Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l)), readied(k, s))
@@ -212,7 +213,7 @@ namespace Native {
             choose(t, d, l) => and_then(test_ok(n, t), and_then(is_reg(d), in_frame(n, l))),
             shift(_, _, d, _) => is_reg(d),
             extend(_, _, d, l) => and_then(is_reg(d), in_frame(n, l)),
-            sum(d, l, _) => and_then(is_reg(d), is_reg(l)),
+            address(d, r) => and_then(is_reg(d), ref_ok(r)),
             load(_, d, r) => and_then(is_reg(d), ref_ok(r)),
             store(_, r, l) => and_then(is_reg(l), ref_ok(r)),
             pair(_, l) => and_then(in_frame(n, l), Bool::not(same(l, 2)))
@@ -394,7 +395,7 @@ namespace Native {
             choose(t, d, l) => [compare_code(t), Instr::move(Move::cmovcc(t.cond, Size16Up::b64, Ndd::inPlace(reg(d)), place_operand(Size::b64, l)))],
             shift(o, size, d, k) => [Instr::shift(x86::Syntax::General::Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), count_of(k), FlagEffect::set))],
             extend(sign, from, d, l) => [extend_code(sign, from, d, l)],
-            sum(d, l, a) => [Instr::move(Move::lea(Size16Up::b64, reg(d), Does::near(reg(l), a)))],
+            address(d, r) => [Instr::move(Move::lea(Size16Up::b64, reg(d), ref_of(r)))],
             load(size, d, r) => [load_code(size, d, ref_of(r))],
             store(size, r, l) => [Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), RegImm::reg(at_reg(size, l)))))],
             pair(k, l) => pair_code(k, l)
@@ -464,8 +465,6 @@ namespace Native {
 
     theorem negate_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set)), ins_after(Ins::negate(size, d), s)) { λ u => Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, λ w g => ((), set_flags(g, _))))))))) }
 
-    theorem sum_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d, l: Nat, a: Bits(64), below_: d < 15, below_l: l < 15): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), Does::near(reg(l), a))), ins_after(Ins::sum(d, l, a), s)) { λ u => Does::bind(_, _, v, _, Does::near_offset(reg(l), a, s.at(l), v, _, holds_reg(h, l, below_l), write_reg(h, Size::b64, d, below_, _, _, λ w g => g))) }
-
     theorem count_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, k: Option<Bits(8)>, Q: Nat → View → Sort, then: Q(shift_count(size, s, k), v)): Does(own, Act::count(count_of(k)), v, λ c w => Q(Bits::field(c, 0, Scalar::countBits(size)), w)) {
         match k generalizing (then) {
             Some(k) => ((), then),
@@ -531,6 +530,15 @@ namespace Native {
             Ref::mk(b, i, d) => match i generalizing (in_, then) {
                 None => Does::near_address(reg(b), d, s.at(b), v, Q, holds_reg(h, b, in_.fst), eq_subst_r(λ(a: Linear) => Q(BitVec::add(a, d), v), Linear::plus_zero(s.at(b)), then)),
                 Some(i) => Does::scaled_address(reg(b), reg(i.fst), i.snd, d, s.at(b), s.at(i.fst), v, Q, holds_reg(h, b, in_.fst), holds_reg(h, i.fst, in_.snd), then)
+            }
+        }
+    }
+
+    theorem address_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, r: Ref, below_: d < 15, in_: RefIn(r)): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), ref_of(r))), ins_after(Ins::address(d, r), s)) {
+        match r generalizing (in_) {
+            Ref::mk(b, i, a) => match i generalizing (in_) {
+                None => λ u => Does::bind(_, _, v, _, Does::near_offset(reg(b), a, s.at(b), v, _, holds_reg(h, b, in_.fst), eq_subst_r(λ(x: Linear) => Does(own, Act::writeGpr(Size::b64, reg(d), BitVec::add(x, a)), v, λ _ w => Holds(own, f, Mach::set(s, d, ref_address(s, Ref::mk(b, None, a))), w)), Linear::plus_zero(s.at(b)), write_reg(h, Size::b64, d, below_, _, _, λ w g => g)))),
+                Some(i) => λ u => Does::bind(_, _, v, _, Does::scaled_offset(reg(b), reg(i.fst), i.snd, a, s.at(b), s.at(i.fst), v, _, holds_reg(h, b, in_.fst), holds_reg(h, i.fst, in_.snd), write_reg(h, Size::b64, d, below_, _, _, λ w g => g)))
             }
         }
     }

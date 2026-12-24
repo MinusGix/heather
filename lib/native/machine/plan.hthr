@@ -64,7 +64,7 @@ namespace Native {
             shift(_, _, _, _) => [Want::own],
             shift_by(_, _, _, _) => [Want::own, Want::count],
             extend(_, _, _) => [Want::anywhere],
-            sum(_, _) => [Want::in_reg],
+            address(_) => [Want::in_reg, Want::in_reg],
             load(_, _) => [Want::in_reg, Want::in_reg]
         }
     }
