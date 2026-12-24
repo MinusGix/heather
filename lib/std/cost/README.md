@@ -72,7 +72,6 @@ theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 
 | --- | --- |
 | [native/examples](native/examples.hthr) | `memcpy`, `memchr`, binary search and insertion sort. Start here |
 | [native/sieve](native/sieve.hthr) | a program from the race, with its text, its code and its time in one file |
-| [native/optimized](native/optimized.hthr) | insertion sort after the optimizer |
 | [native/time](native/time.hthr) | the time of a run |
 | [native/loops](native/loops.hthr) | what one says of the loops, and what has to be shown for it |
 | [native/bill](native/bill.hthr) | the dearest way through the code, computed |

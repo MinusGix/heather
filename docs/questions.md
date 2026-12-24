@@ -7,19 +7,9 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 99. Two lines for ownership in a file of the optimizer
-
-The ownership session may only change the files that you allowed. Its next step gives the compiler's language the operations on places, such as "write through this reference". The file
-[straight.hthr](../lib/native/optimize/straight.hthr) lists which operations may be done early, before anybody knows that they are needed, and it ends in "everything else: yes". A write through a reference that isn't there may not be. So it needs two lines more there, which say no.
-
-- (a) Yes, it may add them. *Recommended.*
-- (b) No.
-
-Waits: the second half of [part 3](language/ownership-k1-design.md), which is finished and lies ready.
-
 ### Answered on 24 December
 
-190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+Nothing waits at the moment. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory).
 
 ### Needs some thought, and holds up little
