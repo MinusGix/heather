@@ -85,3 +85,51 @@ namespace Lanes {
         First::skip(m, test, n * k, le_trans(_, _, _, Nat::mul_le(le_refl(n), found.within), Nat::mul_div_le(m, n)), so_far(k, le_refl(k)))
     }
 }
+
+// # As a processor counts
+namespace Lanes {
+    // Goes on by `n` places until a block has one that passes, and looks for it one by one from there.
+    fn first_by(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), test: (i: Nat) → i < m → Bool, block: (i: Nat) → i + n <= m → Lanes(n, Bool)) → Nat {
+        let mut i: u64 = 0;
+        while i.toNat() + n <= m && ! any(block(i.toNat(), by omega)) decreases m - i.toNat() {
+            i := i + BitVec::ofNat(n);
+        }
+        while i.toNat() < m && ! test(i.toNat(), by omega) decreases m - i.toNat() {
+            i := i + 1;
+        }
+        i.toNat()
+    }
+
+    // No place before `i` passes.
+    fn NoneBefore(m: Nat, test: (i: Nat) → i < m → Bool, i: Nat) → Sort { i <= m ∧ (∀ k: Nat, ∀ h: k < m, k < i → test(k, h) = false) }
+
+    theorem rest_searched(m: Nat, fits: m < pow(2, 64), test: (i: Nat) → i < m → Bool, i: u64, h: NoneBefore(m, test, i.toNat())): First(m, test, 0, (Loop::run(first_by::loop2(m, fits, test), i)).toNat()) {
+        apply Loop::repeat_rule(first_by::loop2(m, fits, test), Refl(), λ i => NoneBefore(m, test, i.toNat()), λ i => First(m, test, 0, i.toNat()), start = h);
+        ?keeps := λ i more so_far => {
+            have inside: i.toNat() < m := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
+            have next: (i + 1).toNat() = Succ(i.toNat()) := by omega;
+            ⟨by omega, λ k h less => if same: k = i.toNat() {
+                chain(First::same_test(m, test, same, h, _), data_flip_yes(_, Condition::also_right(_, _, more)))
+            } else { so_far.right(k, h, by omega) }⟩
+        };
+        ?done := λ i stop so_far => First(from = by omega, within = so_far.left, before = λ k h _ less => so_far.right(k, h, less), here = λ h => {
+            have ⟨h', no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide(), h));
+            chain(First::same_test(m, test, Refl(), h, _), data_flip_no(_, no))
+        });
+    }
+
+    theorem first_by_same(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { test: (i: Nat) → i < m → Bool }, { block: (i: Nat) → i + n <= m → Lanes(n, Bool) }, gives: Gives(n, m, test, block)): first_by(n, m, some, fits, test, block) = first_from(m, test, 0) {
+        have low: 0 <= m := by omega;
+        let i := Loop::run(first_by::loop(n, m, some, fits, block), 0);
+        have skipped: NoneBefore(m, test, i.toNat()) := {
+            apply Loop::repeat_rule(first_by::loop(n, m, some, fits, block), Refl(), λ i => NoneBefore(m, test, i.toNat()), λ i => NoneBefore(m, test, i.toNat()), start = ⟨low, λ k h less => false_elim(by omega)⟩);
+            ?keeps := λ i more so_far => {
+                have there: i.toNat() + n <= m := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
+                have next: (i + BitVec::ofNat(n)).toNat() = i.toNat() + n := by omega;
+                ⟨by omega, λ k h less => if early: k < i.toNat() { so_far.right(k, h, early) } else { none_in_block(gives, i.toNat(), _, data_flip_yes(_, Condition::also_right(_, _, more)), k, h, by omega, by omega) }⟩
+            };
+            ?done := λ i stop so_far => so_far;
+        };
+        First::unique(m, test, rest_searched(m, fits, test, i, skipped), First::of_loop(m, test, 0, low))
+    }
+}

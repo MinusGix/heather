@@ -97,6 +97,8 @@ namespace Lanes({ n: Nat }) {
         })), len_list_of(n, value)))
     }
 
+    theorem of_lanes<A>(x: Lanes(n, A)): of(n, λ j h => x.lane(j, h)) = x { of_is(_, _, λ j h => at_nth(x.items, j, _)) }
+
     theorem of_all<A>(x: A): of(n, λ _ _ => x) = all(n, x) { of_is(_, _, λ j h => nth_replicate(x, n, j, h)) }
 
     theorem of_each<A, B>(f: A → B, x: (j: Nat) → j < n → A): of(n, λ j h => f(x(j, h))) = each(f, of(n, x)) { of_is(_, _, λ j h => nth_map_some(_, f, j, _, nth_list_of(n, x, j, h))) }
