@@ -15,4 +15,4 @@ Build a language server on today's checker. Make one editor easy to set up from 
 Another session is designing the server, so ask for its branch first. Until it lands, the useful experiment is the information itself: check `examples/first-steps/hole.hthr`, compare what `?goal` prints with what a reader needs at the cursor, and time a second check of a file that imports `std::std`.
 
 ## Handoff
-See [[lsp-from-the-meta-layer]], [[vscode-lsp-client]] and [[web-infoview-goals-at-cursor]]. `editors/zed/README.md` still describes the removed server. The old one is `git show legacy-final-2026-12:crates/lsp/src/main.rs`, and `crates/lsp/tests/protocol.rs` in the same tag is a good list of what it could answer.
+See [[lsp-from-the-meta-layer]] and [[vscode-lsp-client]]. `editors/zed/README.md` still describes the removed server. The old one is `git show legacy-final-2026-12:crates/lsp/src/main.rs`, and `crates/lsp/tests/protocol.rs` in the same tag is a good list of what it could answer.
