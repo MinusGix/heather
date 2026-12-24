@@ -602,6 +602,36 @@ namespace Eager {
         }
     }
 
+    // ## String instructions
+    fn copyString(sz: Size, t: Times) → Eager(Unit) {
+        |s| match s {
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') => {
+                let n = Act::span(sz, Act::times(t, rcx'));
+                Result::mk((), State::mk(rax', Act::timesLeft(t, rcx'), rdx', rbx', rsp', rbp', rsi' + bv(n, 64), rdi' + bv(n, 64), r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', Bytewise::spread(mem', rdi', n, |d| mem'(rsi' + d)), vec', kept'), [Need::holds(! flags'.df), Need::writes(rdi', n), Need::reads(rsi', n), Need::holds(ble(n, Bits::toNat(rdi' - rsi')) && ble(n, Bits::toNat(rsi' - rdi')))])
+            }
+        }
+    }
+
+    fn fillString(sz: Size, t: Times) → Eager(Unit) {
+        |s| match s {
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') => {
+                let n = Act::span(sz, Act::times(t, rcx'));
+                Result::mk((), State::mk(rax', Act::timesLeft(t, rcx'), rdx', rbx', rsp', rbp', rsi', rdi' + bv(n, 64), r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', Bytewise::spread(mem', rdi', n, Act::tiled(sz, Act::low(sz, rax'))), vec', kept'), [Need::holds(! flags'.df), Need::writes(rdi', n)])
+            }
+        }
+    }
+
+    fn string(s: StringInstr) → Eager(Unit) {
+        match s.addressSize {
+            b64 => match s.op {
+                movs(seg, t) => if Act::flat(seg) { copyString(s.size, t) } else { never(()) },
+                stos(t) => fillString(s.size, t),
+                _ => never(())
+            },
+            _ => never(())
+        }
+    }
+
     // What the instruction does once the instruction pointer has moved past it.
     fn run(u: Undefined, i: Instr) → Eager(Unit) {
         match i {
@@ -613,6 +643,7 @@ namespace Eager {
             branch(i) => branch(i),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
+            string(i) => string(i),
             _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }
     }
@@ -1266,6 +1297,34 @@ namespace Mirrors {
         }
     }
 
+    theorem copyString(sz: Size, t: Times): Mirrors(_, Eager::copyString(sz, t), Act::copyString(sz, t)) {
+        Mirrors(at = |s| match s {
+            State::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) => Refl()
+        })
+    }
+
+    theorem fillString(sz: Size, t: Times): Mirrors(_, Eager::fillString(sz, t), Act::fillString(sz, t)) {
+        Mirrors(at = |s| match s {
+            State::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) => Refl()
+        })
+    }
+
+    theorem string(s: StringInstr): Mirrors(_, Eager::string(s), Act::string(s)) {
+        match s {
+            StringInstr::mk(op, sz, width) => match width {
+                b64 => match op {
+                    movs(seg, t) => match Bool::decide(Act::flat(seg)) {
+                        Inl(e) => eq_subst_r(|b: Bool| Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), flip(e), copyString(sz, t)),
+                        Inr(e) => eq_subst_r(|b: Bool| Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), flip(e), never(()))
+                    },
+                    stos(t) => fillString(sz, t),
+                    _ => never(())
+                },
+                _ => never(())
+            }
+        }
+    }
+
     theorem run(u: Undefined, i: Instr): Mirrors(_, Eager::run(u, i), Act::run(u, i)) {
         match i {
             move(i) => move(u, i),
@@ -1276,6 +1335,7 @@ namespace Mirrors {
             branch(i) => branch(i),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
+            string(i) => string(i),
             _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }
     }

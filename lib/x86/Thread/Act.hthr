@@ -711,6 +711,7 @@ namespace Act {
             branch(i) => branch(i),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
+            string(i) => string(i),
             // Families that are described by recipes only. One without a recipe is never done.
             _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }

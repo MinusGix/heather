@@ -645,6 +645,7 @@ namespace Again {
             flag(x) => described(FlagInstr::recipe(x), fits, saves),
             stack(_) => impossible_ft(saves),
             branch(_) => impossible_ft(saves),
+            string(_) => impossible_ft(saves),
             _ => dispatched(Instr::unit(i), Instr::recipe(i), fits, saves)
         }
     }

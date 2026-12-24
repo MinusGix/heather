@@ -138,10 +138,10 @@ namespace Follows {
         }
     }
 
-    theorem run_instr(cx: Running, user: InUser(cx.env.start), i: Instr, v: View, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::run(i), |u| Act::run(u, i)) {
+    theorem run_instr(cx: Running, user: InUser(cx.env.start), i: Instr, v: View, whole: Instr::resumes(i) == false, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::run(i), |u| Act::run(u, i)) {
         let rest = |r: Regs| Sem::bind(Sem::when(! Instr::isBranchTarget(r, i), ControlFlow::checkEndbranch), |_| Instr::dispatch(i));
         let long = |u: Undefined| Act::bind(Act::pure(()), |_| Act::run(u, i));
-        have each: (r: Regs) → From(cx, false, true, v, rest(r), |u| Act::run(u, i)) = |r| covered_from(cx := cx, a := false, b := true, v, rest(r), long, |u| Act::run(u, i), |u| covers(long(u)(v), Act::run(u, i)(v), Refl(), Refl(), |met| met), step(cx := cx, a := false, b := false, c := true, Sem::when(! Instr::isBranchTarget(r, i), ControlFlow::checkEndbranch), |_| Instr::dispatch(i), Act::pure(()), |_, u| Act::run(u, i), v, no_endbranch(cx, user, ! Instr::isBranchTarget(r, i))(v), run(cx, i, v, keeps)));
+        have each: (r: Regs) → From(cx, false, true, v, rest(r), |u| Act::run(u, i)) = |r| covered_from(cx := cx, a := false, b := true, v, rest(r), long, |u| Act::run(u, i), |u| covers(long(u)(v), Act::run(u, i)(v), Refl(), Refl(), |met| met), step(cx := cx, a := false, b := false, c := true, Sem::when(! Instr::isBranchTarget(r, i), ControlFlow::checkEndbranch), |_| Instr::dispatch(i), Act::pure(()), |_, u| Act::run(u, i), v, no_endbranch(cx, user, ! Instr::isBranchTarget(r, i))(v), run(cx, i, v, whole, keeps)));
         |p, s, m, w, same, clean| each(p)(p, s, m, w, same, clean)
     }
 
@@ -167,11 +167,11 @@ namespace Follows {
     // User code is not run step by step.
     theorem no_step(cx: Running, { b: Bool }, i: Instr, q: Regs): Follows(cx, b, b, Cycle::singleStep(i, Regs::asUser(q)), |_| Act::pure(())) { nothing(cx, b := b, Cycle::singleStep(i, Regs::asUser(q)), |_, _| Refl()) }
 
-    theorem with_traps(cx: Running, user: InUser(cx.env.start), i: Instr, q: Regs, v: View, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::runWithTraps(Regs::asUser(q), i), |u| Act::run(u, i)) {
+    theorem with_traps(cx: Running, user: InUser(cx.env.start), i: Instr, q: Regs, v: View, whole: Instr::resumes(i) == false, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::runWithTraps(Regs::asUser(q), i), |u| Act::run(u, i)) {
         let code = Instr::runWithTraps(Regs::asUser(q), i);
         let watch = Breakpoint::watchingAccesses(Instr::trapChoice(i), Instr::run(i));
         let tail = |u: Undefined| Act::bind(Act::run(u, i), |_| Act::pure(()));
         let long = |u: Undefined| Act::bind(Act::pure(()), |_| tail(u));
-        covered_from(cx := cx, a := false, b := true, v, code, long, |u| Act::run(u, i), |u| covers(long(u)(v), Act::run(u, i)(v), Refl(), Refl(), |met| each_nil((Act::run(u, i)(v)).needs, met)), step(cx := cx, a := false, b := false, c := true, Sem::modifyRegs(begin), |_| Sem::bind(watch, |_| Cycle::singleStep(i, Regs::asUser(q))), Act::pure(()), |_, u| tail(u), v, begins(cx)(v), known_from(cx, watch, Cycle::singleStep(i, Regs::asUser(q)), |u| Act::run(u, i), v, unwatched(cx, a := false, b := true, Instr::trapChoice(i), Instr::run(i), v, |u| Act::run(u, i), run_instr(cx, user, i, v, keeps)), no_step(cx, b := true, i, q))))
+        covered_from(cx := cx, a := false, b := true, v, code, long, |u| Act::run(u, i), |u| covers(long(u)(v), Act::run(u, i)(v), Refl(), Refl(), |met| each_nil((Act::run(u, i)(v)).needs, met)), step(cx := cx, a := false, b := false, c := true, Sem::modifyRegs(begin), |_| Sem::bind(watch, |_| Cycle::singleStep(i, Regs::asUser(q))), Act::pure(()), |_, u| tail(u), v, begins(cx)(v), known_from(cx, watch, Cycle::singleStep(i, Regs::asUser(q)), |u| Act::run(u, i), v, unwatched(cx, a := false, b := true, Instr::trapChoice(i), Instr::run(i), v, |u| Act::run(u, i), run_instr(cx, user, i, v, whole, keeps)), no_step(cx, b := true, i, q))))
     }
 }
