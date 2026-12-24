@@ -91,7 +91,7 @@ fn project(entry: &str) -> Vec<u8> {
         }
     } else {
         assert_eq!(ports, [("bitvec_concat", 2), ("bitvec_loop", 2)]);
-        assert_eq!(decls.len(), 96);
+        assert_eq!(decls.len(), 97);
         let text = &sources.last().unwrap().text;
         for form in ["decreases n", "= measured_eq("] {
             assert!(text.contains(form), "lost coverage of {form}");
