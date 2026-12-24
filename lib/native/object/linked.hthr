@@ -162,9 +162,12 @@ namespace Elf {
         }
     }
 
-    theorem can_be_linked({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), la: Linear, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Linked(file, rights_at(la, code), address_in(la, symbols_of(fs))) {
+    // Wherever the code is in memory, that is what a linker could have made of the file.
+    fn linked_there({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), { own: Rights }, la: Linear, loaded: Loaded(own, la, code)) → Linked(file, own, address_in(la, symbols_of(fs))) {
         let w := when_written(_, _, _, written);
         let differ := (can_write_parts(code, inside, fs, w.fst)).differ;
-        Linked::mk(object_of(code, inside, fs), object_reads(code, inside, fs, file, written), λ _ => la, λ k s is_ use_ => eq_subst_l(λ(b: List<u8>) => Loaded(rights_at(la, code), la, b), code_section(code, _, _, k)(s, is_, use_), loaded_at(la, code, room)), λ y in_ => address_of(la, symbols_of(fs))(differ, y, in_))
+        Linked::mk(object_of(code, inside, fs), object_reads(code, inside, fs, file, written), λ _ => la, λ k s is_ use_ => eq_subst_l(λ(b: List<u8>) => Loaded(own, la, b), code_section(code, _, _, k)(s, is_, use_), loaded), λ y in_ => address_of(la, symbols_of(fs))(differ, y, in_))
     }
+
+    theorem can_be_linked({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), la: Linear, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Linked(file, rights_at(la, code), address_in(la, symbols_of(fs))) { linked_there(written, la, loaded_at(la, code, room)) }
 }
