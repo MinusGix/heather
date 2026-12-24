@@ -11,6 +11,8 @@ use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::Duration};
 pub mod editor;
+mod failures;
+pub use failures::{Failures, failures};
 pub mod files;
 mod folder;
 pub use folder::folder;
@@ -128,6 +130,7 @@ fn rejected(e: heather_elab_v2_arena::Error) -> io::Error { refuse(e.span, e.to_
 
 // Callers print the result as is, with the location first when there is one.
 fn render(name: &str, e: io::Error, project: &Project<'_>) -> io::Error {
+    if e.get_ref().is_some_and(|e| e.is::<Placed>()) { return e }
     let at = |unit: &Unit<'_>, r: &Refusal| files::diagnostic(&unit.label, unit.source, r.span, &r.message);
     let message = match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
         Some(r) => at(&project[name], r),
@@ -288,7 +291,7 @@ impl<'a> Unit<'a> {
         if let Some(e) = ast.errors.first() {
             return Err(refuse(e.span, e.describe(source)))
         }
-        if let Some((span, message)) = ast.unread() { return Err(refuse(span, message)) }
+        if let Some((span, message)) = ast.unread().into_iter().next() { return Err(refuse(span, message)) }
         let mut import_spans = Vec::new();
         let mut imports = Vec::new();
         let mut filters = Vec::new();
@@ -818,6 +821,8 @@ struct File<'a> {
     library: bool,
     source: &'a str,
     imports: Vec<String>,
+    /// Imports that lead nowhere.
+    refused: &'a [(s::Span, String)],
     unit: OnceLock<Unit<'a>>,
 }
 
@@ -825,6 +830,7 @@ impl<'a> File<'a> {
     fn parse(&self) -> Result<&Unit<'a>> {
         if let Some(unit) = self.unit.get() { return Ok(unit) }
         let _phase = trace::phase("parse");
+        if let Some((span, message)) = self.refused.first() { return Err(invalid_at(&self.label, self.source, *span, message)) }
         let mut unit = parse_unit(&self.label, self.source)?;
         unit.imports.clone_from(&self.imports);
         Ok(self.unit.get_or_init(|| unit))
@@ -837,7 +843,7 @@ impl<'a> std::ops::Index<&str> for Project<'a> {
 impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
     fn from_iter<T: IntoIterator<Item = (String, Unit<'a>)>>(units: T) -> Self {
         Self(units.into_iter().map(|(name, unit)| {
-            (name, File { label: unit.label.clone(), library: false, source: unit.source, imports: unit.imports.clone(), unit: unit.into() })
+            (name, File { label: unit.label.clone(), library: false, source: unit.source, imports: unit.imports.clone(), refused: &[], unit: unit.into() })
         }).collect())
     }
 }
@@ -1090,13 +1096,22 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
     Ok((seg, checked))
 }
 
+/// An error that has its place already. See [render].
+#[derive(Debug)]
+struct Placed(String);
+impl std::fmt::Display for Placed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
+}
+impl std::error::Error for Placed {}
+
+fn invalid_at(label: &str, source: &str, span: s::Span, message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, Placed(files::diagnostic(label, source, span, message)))
+}
+
 fn parse_unit<'a>(label: &str, source: &'a str) -> Result<Unit<'a>> {
-    let mut unit = Unit::parse(source).map_err(|e| {
-        let message = match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
-            Some(r) => files::diagnostic(label, source, r.span, &r.message),
-            None => format!("{label}: error: {e}"),
-        };
-        io::Error::new(e.kind(), message)
+    let mut unit = Unit::parse(source).map_err(|e| match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
+        Some(r) => invalid_at(label, source, r.span, &r.message),
+        None => io::Error::new(e.kind(), Placed(format!("{label}: error: {e}"))),
     })?;
     unit.label = label.to_owned();
     Ok(unit)
@@ -1107,10 +1122,10 @@ pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
     let mut project = Project(BTreeMap::new());
     for &(name, source) in sources {
         let imports = parse_unit(name, source)?.imports;
-        let file = File { label: name.to_owned(), library: false, source, imports, unit: OnceLock::new() };
+        let file = File { label: name.to_owned(), library: false, source, imports, refused: &[], unit: OnceLock::new() };
         if project.0.insert(name.into(), file).is_some() { return Err(invalid(("duplicate", name))) }
     }
-    build_project(cache.into(), &project, true)
+    build_project(cache.into(), &project, true, false)
 }
 
 /// Build the reachable flat and nominal declarations with persistent K1DB segments.
@@ -1150,21 +1165,22 @@ pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
     files.len() - offers.len()
 }
 
-/// Build a source snapshot that was already discovered.
+/// Build a source snapshot that was already discovered. An error has every
+/// error of these files in it. See [failures].
 pub fn build_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> {
-    build_project(caches.into(), &project(files)?, true)
+    build_project(caches.into(), &project(files)?, true, true)
 }
 
 /// As `build_files`, but `modules` leaves out those that an earlier check
 /// found correct, unless a changed one needs their declarations.
 pub fn check_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> {
-    build_project(caches.into(), &project(files)?, false)
+    build_project(caches.into(), &project(files)?, false, true)
 }
 
 fn project(files: &[files::Source]) -> Result<Project<'_>> {
     let mut project = Project(BTreeMap::new());
     for file in files {
-        let entry = File { label: files::label(&file.path), library: file.library, source: &file.text, imports: file.imports.clone(), unit: OnceLock::new() };
+        let entry = File { label: files::label(&file.path), library: file.library, source: &file.text, imports: file.imports.clone(), refused: &file.refused, unit: OnceLock::new() };
         if project.0.insert(file.name.clone(), entry).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
         }
@@ -1172,7 +1188,7 @@ fn project(files: &[files::Source]) -> Result<Project<'_>> {
     Ok(project)
 }
 
-fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result<Build> {
+fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool, every: bool) -> Result<Build> {
     let mut pending = BTreeMap::new();
     let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut ready = Vec::new();
@@ -1199,8 +1215,8 @@ fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result
     let blocked: Vec<_> = pending.iter().filter(|(_, n)| **n > 0).collect();
     if !blocked.is_empty() { return Err(invalid(("import cycle blocks", blocked))) }
     let folders = folder::Folders::open(caches)?;
-    // A text with a receipt was parsed before. All others are parsed first,
-    // since no module is checked while one doesn't parse.
+    // A text with a receipt was parsed before. All others are parsed first, on
+    // all cores, since a module needs the texts of its imports.
     let files: Vec<_> = project.0.iter().collect();
     let read = schedule::map(&files, |(name, file)| {
         let _job = trace::job("parse", || (*name).clone());
@@ -1208,7 +1224,8 @@ fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result
         let text = digest(file.source.as_bytes());
         let old = if trace::rechecks(name) { None } else { Receipt::read(&folders.of(file).receipts, name) }.filter(|old| old.text == text);
         drop(reading);
-        if all || old.is_none() { file.parse()?; }
+        // A worker of `schedule::run` finds an error here once more.
+        if all || old.is_none() { file.parse().map(drop).or_else(|e| if every { Ok(()) } else { Err(e) })?; }
         Ok((name.as_str(), (text, old)))
     });
     let mut receipts = HashMap::default();
@@ -1224,7 +1241,7 @@ fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result
         let first = result.batches.iter().flatten().find_map(|name| failed.iter().position(|(n, _)| n == name));
         return Err(failed.swap_remove(first.unwrap()).1)
     }
-    schedule::run(&mut result, project, &folders, receipts, all)?;
+    schedule::run(&mut result, project, &folders, receipts, all, every)?;
     result._folders = Some(folders);
     Ok(result)
 }

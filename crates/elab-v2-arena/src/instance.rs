@@ -709,7 +709,7 @@ impl<'a> Search<'a> {
         }
         let start = self.start();
         path.push((key[0], weight, ty));
-        let found = self.first(module, a, ty, &self.candidates(module, a, ty, key), path, failed);
+        let found = self.first(module, a, ty, &self.candidates(module, a, ty, key.clone()), path, failed);
         path.pop();
         let (found, local_cycle) = found?;
         if let Some(x) = found { return Ok(x) }
@@ -718,6 +718,7 @@ impl<'a> Search<'a> {
         } else if let Some(mk) = memo_key && start.is_none() {
             failed.insert(mk);
         }
+        module.missing.no_instance(&key);
         Err(NONE.into())
     }
 

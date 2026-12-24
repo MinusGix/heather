@@ -1,17 +1,17 @@
 # reverse: two places that move towards each other
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-As fast as gcc -O2, although the place on the right is computed anew in each round. Vectors make it 2.4 to 6.5 times as fast. **This was written for older machine code.**
+As fast as gcc -O2, although the place on the right is computed anew in each round, and gcc steps two pointers. Vectors make it 2.4 to 6.5 times as fast.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.99 (0.99) | 0.98 (0.99) | 0.15 (0.15) | 0.99 (0.99) |
-| 131,072 | 1.04 (1.04) | 1.04 (1.04) | 0.24 (0.24) | 1.04 (1.04) |
+| 4,096 | 0.99 (0.99) | 0.95 (0.99) | 0.15 (0.15) | 0.95 (0.99) |
+| 131,072 | 1.04 (1.04) | 1.04 (1.04) | 0.24 (0.24) | 1.02 (1.04) |
 | 4,194,304 | 1.14 (1.14) | 1.14 (1.14) | 0.50 (0.51) | 1.14 (1.15) |
 | instructions | 4.56 | 4.03 | 0.68 | 5.03 |
 | bytes of code | 94 | 48 | 414 | 76 |
@@ -90,4 +90,4 @@ a call starts here:
           xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `defaa8d0b0d9e3d8` for this machine code.
+`instructions` in bench/programs.toml is 4.56 for this machine code.

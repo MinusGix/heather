@@ -284,6 +284,83 @@ namespace Native {
                 }
             }
 
+            // ## Tests with tests
+            rule theorem and_true(a: Bool): Bool::and(a, true) == a {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem and_false(a: Bool): Bool::and(a, false) == false {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem or_true(a: Bool): Bool::or(a, true) == true {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem or_false(a: Bool): Bool::or(a, false) == a {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem not_not(a: Bool): Bool::not(Bool::not(a)) == a {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            // What is left of `if a { b } else { c }` if `b` is true, or `c`.
+            rule theorem or_else(a, b: Bool): Bool::or(a, Bool::and(Bool::not(a), b)) == Bool::or(a, b) {
+                match a {
+                    _ => match b {
+                        _ => Refl()
+                    }
+                }
+            }
+
+            rule theorem and_or_not(a, b: Bool): Bool::or(Bool::and(a, b), Bool::not(a)) == Bool::or(b, Bool::not(a)) {
+                match a {
+                    _ => match b {
+                        _ => Refl()
+                    }
+                }
+            }
+
+            // ## Choices
+            rule theorem choose_same(w: Width, c: Bool, x: BitVec(bits(w))): Bool::select(c, x, x) == x {
+                match c {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem choose_not(w: Width, c: Bool, x, y: BitVec(bits(w))): Bool::select(Bool::not(c), x, y) == Bool::select(c, y, x) {
+                match c {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem choose_one(w: Width, c: Bool): Bool::select(c, BitVec::one(), BitVec::zero()) == word_of::<bits(w)>(c) {
+                match c {
+                    _ => match w {
+                        _ => Refl()
+                    }
+                }
+            }
+
+            rule theorem choose_zero(w: Width, c: Bool): Bool::select(c, BitVec::zero(), BitVec::one()) == word_of::<bits(w)>(Bool::not(c)) {
+                match c {
+                    _ => match w {
+                        _ => Refl()
+                    }
+                }
+            }
+
             // Steps that keep a value below another.
             rule theorem next_at_most(w: Width, x, z: BitVec(bits(w)), h: x < z): BitVec::unsigned_le_bit(x + 1, z) == true { leb_true(_, _, next_low(bits(w), x, z, h)) }
 

@@ -832,6 +832,46 @@ Where the part is too large for that, single jumps can still go past the label. 
 gets this little as its own code. So in `while i < n && xs[i] < 10 { … }` each test that fails leaves the loop directly, however long the loop is. `leading_number` in the examples shows it.
 A bit that is known is written as a constant from then on, and its test isn't computed again.
 
+### A choice in place of a jump
+
+A processor guesses where a jump goes, and goes on before the test is done. A wrong guess costs about 15 cycles. Where a test only decides which of two words goes on, the code can compute both and take one of them without a jump:
+
+```rust
+fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }     // cmp, cmovb
+fn carry(a, b: u64) → u64 { if a + b < a { 1 } else { 0 } }   // cmp, setb
+```
+
+[choose.hthr](../../lib/native/optimize/choose.hthr) does this before the walk, and [straight.hthr](../../lib/native/optimize/straight.hthr) has the proof. *Straight* code only has operations that are always allowed, and then goes to a label. It can be
+written anywhere, whether the old program came there or not. If both arms of a test are straight and go to the same label, both are written, and each value that differs is chosen. The result is straight again, so tests inside tests and tests one after the
+other need nothing of their own. `Op::select` chooses between two words. For bits it is made of `and`, `or` and `not`, and the rules then find, for example, that `if c { true } else { b }` is `c || b`.
+
+**Which tests become a choice is a guess about the data**, and the compiler doesn't see the data. It goes by two things that it does see:
+
+1. **The arms are cheap**: their operations and the values to choose cost at most 4 together. That is about what a jump costs that is guessed wrong once in four times.
+2. **The chosen word doesn't steer.** A word steers if a later jump depends on it, or if it says from where a word is loaded, also in the next round of a loop. With a jump, the processor guesses the test and has the next word on its way. With a choice, the
+   load waits for the test, and the next test for the load.
+
+A load, a division and a store never move out of their arm, since they may not be allowed there.
+
+The guess was measured on the race, with the choices that it refuses written [by hand](../../bench/what-if/steers). Cycles for an item, with data in the first cache:
+
+| | a jump | a choice | what the compiler does |
+| --- | --: | --: | --- |
+| `add_big`, where the carry is random | 14.2 | 4.0 | choice. `gcc -O2` needs 4.0 |
+| `levenshtein` | 7.4 | 4.5 | choice. gcc makes the same two and needs 6.4, since its `cmovbe` takes a cycle longer than our `cmovb` |
+| `merge` of 4,096 words, which the processor can learn | 2.7 | 10.4 | jump, since the word steers |
+| `merge` of 131,072 words, which it can't | 11.2 | 11.0 | jump |
+| `lower_bound`, a random search | 193 | 50 | jump, and here that is wrong |
+
+So 2 is right for programs that go forward, where a wrong choice costs four times the time and the best one wins nothing. In a binary search nobody can guess the test, and a choice would be four times as fast. gcc and rustc make a jump there too. The program
+doesn't show the difference, so the programmer has to say it. Today that is `Bool::select(c, x, y)`, which is always a choice. It doesn't help in this very loop, since `omega` can't look into it. Question 305 is about a better way.
+
+*What it doesn't do:* what a test says is forgotten in arms that became a choice. In `if x < 100 { (x + y) & 255 } else { 0 }` the walk could use `x < 100`, and after the choice it can't
+([issue](../../issues/optimizer-choice-forgets-the-test.md)).
+
+*What it costs:* the pass goes through the program once, and through a loop twice, since what steers in one round comes from the round before. That is 2 to 7% more steps for the optimizer on `sum`, `crc32` and `sort`, and under 1% of a whole compile.
+Rows of 8, 16, 32 and 64 choices take 0.10, 0.20, 0.41 and 0.81 million steps.
+
 ### What it does to the examples
 
 Operations without the constants, which are mostly part of an instruction. The first number is outside the loops, the second one inside.
@@ -913,8 +953,12 @@ This uses the rounds that may stand before a loop. The plan only guesses their n
 
 **Stepping along a line is built** (strength reduction, [steps.hthr](../../lib/native/optimize/steps.hthr)). If `k` goes up by a constant in each round, so does `k * 32 + j`. The plan finds such lines and has the loop
 carry them. Nothing says how they step: three rules bring constants to the outside, so the graph finds out that `(k + 1) * 32 + j` is `(k * 32 + j) + 32`, and that this is cheaper. It costs a register, so
-the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eight values are kept. In the race's `matmul` there are more, so the line stays
-as it was. It would pay there too, if the machine stage saved a register around the loop and not in each round.
+the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eleven values are kept, of
+15 registers. It was eight at first, since the machine stage saved a register in each round. Now it saves them once, before the outermost loop, so the inner loop of the race's `matmul` steps along its column: 10 instructions
+for a product and not 12, and 1.4 cycles and not 2.0. No other program of the race changes with it. *Later:* a test that asks the line and not the counter, `line < 1024` for `k < 32`. Then the counter can go, which by hand brings `matmul` to 1.2.
+
+*Pointers aren't needed for this.* An address takes a start and an index for free. The one exception is a stored word that the next round reads: there an index costs four cycles, but one `lea` in the round is as good as a pointer
+that the loop carries. So that is for the machine stage ([issue](../../issues/native-stored-word-read-next-round.md)).
 
 **What holds in every round is built** ([holding.hthr](../../lib/native/optimize/holding.hthr)). `lower_bound` has `hi <= n` as a test in its loop. It holds at the start, and each round keeps it, so it is gone from the new loop.
 Three steps do this:
@@ -1018,7 +1062,7 @@ as "a loop with two exits".
 | Layout, `place` | a tree → pieces in [any order](#the-order-of-the-pieces) → lines, with jumps | the processor is at an address of label `l` | `order_right`, `laid_runs` |
 | Frame and return | the flow → a routine that can be called | the caller finds its registers and stack again | `whole_runs` |
 | Calls | one routine → a program of routines | a call instruction does what the caller's proof assumes of it | `calls_run`, `serves_to` |
-| Encoding | lines → bytes | every 64-bit processor reads the bytes as these instructions | `lines_decode` |
+| Encoding | lines → bytes | every processor of the target reads the bytes as these instructions | `lines_decode` |
 
 Each stage may refuse (`ok = false`), and the theorem holds whenever it doesn't. So a choice that comes from a guess needs no
 proof. It is tried, and the test is an ordinary function that the kernel evaluates.
@@ -1583,7 +1627,8 @@ x86-64-v1**. That is what every 64-bit processor of AMD and Intel has, from the 
 | x86-64-v4 | 2017 (Intel), 2022 (AMD) | 512-bit vectors, on some processors only |
 
 That nothing needs more than the target isn't a promise but a test: `well_encoded` asks for each line whether its bytes are ones that a processor with the base and no single
-feature more can read. The theorem holds for every processor, so it doesn't mention the target. For a newer level it would have to say what the processor has.
+feature more can read. The model has `cmov` as a feature with a name, so the target lists it (`Target::features`), though each 64-bit processor has it. `Lines` says that the bytes are these instructions on each processor with the features that the
+thread may use, and whoever loads the code says that those of the target are among them (`Loaded`). A newer level is a longer list.
 A command that compiles has to print `Target::assumed`, one line that names the level. The rest is in [an issue](../../issues/native-processor-levels.md).
 
 ### The processor model
@@ -2202,6 +2247,10 @@ Mine first where I have a preference.
 303. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Built as recommended,* by the machine stage when it puts [the pieces in order](#the-order-of-the-pieces): it is about where code stands and not about what is computed.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
     back, and give users no switch for them now.
+
+305. **How does a programmer say that nobody can guess a test?** In `lower_bound` the compiler makes a jump, and [a choice would be four times as fast](#a-choice-in-place-of-a-jump) for random searches. *Recommended:* a mark on the test, such as
+    `if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }`. It means nothing, so `if`, `omega` and all proofs stay as they are, and only the optimizer reads it. It says something about the data, which is what the programmer knows, and not which
+    instruction to use. The other ways: `Bool::select` everywhere, which hides the test from proofs, or the compiler recognises that a loop halves something, which is a guess about a guess.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.

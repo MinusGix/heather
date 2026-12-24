@@ -1,17 +1,17 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The inner loop has 12 instructions, and gcc's 8. Two of the four are a test of `j <= i`, which is always true and only there for the proof. The others are a copy and a jump back. **This was written for older machine code.**
+The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone. gcc steps a pointer where we have an index.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 64 | 48.56 (48.98) | 43.31 (44.74) | 43.36 (45.48) | 51.81 (52.18) |
-| 1,024 | 272.88 (276.25) | 266.18 (266.64) | 266.18 (266.62) | 372.13 (373.85) |
+| 64 | 45.76 (50.22) | 43.10 (44.79) | 43.45 (44.57) | 51.19 (53.68) |
+| 1,024 | 272.39 (273.15) | 265.88 (266.63) | 260.39 (277.49) | 367.24 (372.96) |
 | instructions | 139.45 | 136.55 | 136.55 | 107.39 |
 | bytes of code | 145 | 81 | 81 | 84 |
 
@@ -115,4 +115,4 @@ a call starts here:
           nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `3a5d65b44b6c3c5c` for this machine code.
+`instructions` in bench/programs.toml is 139.45 for this machine code.

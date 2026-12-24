@@ -1,18 +1,18 @@
 # sieve: stores with a stride, in a loop inside a loop
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The step of the inner loop is tested in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds. **This was written for older machine code.**
+The step of the inner loop is tested in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The number to store is written anew in each round. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 2.60 (2.61) | 1.78 (1.78) | 1.77 (1.77) | 1.84 (1.84) |
-| 524,288 | 4.07 (4.17) | 3.47 (3.47) | 3.47 (3.47) | 3.47 (3.47) |
-| 16,777,216 | 12.42 (13.05) | 12.03 (12.69) | 12.11 (12.32) | 12.05 (12.39) |
+| 16,384 | 2.60 (2.81) | 1.78 (1.78) | 1.65 (1.77) | 1.81 (1.84) |
+| 524,288 | 4.07 (4.92) | 3.43 (3.47) | 3.43 (3.47) | 3.43 (3.47) |
+| 16,777,216 | 12.73 (13.00) | 12.21 (13.00) | 12.07 (12.66) | 12.01 (12.24) |
 | instructions | 13.95 | 5.90 | 5.93 | 8.93 |
 | bytes of code | 457 | 78 | 152 | 159 |
 
@@ -197,4 +197,4 @@ a call starts here:
           nop DWORD PTR [rax+0x0]
 ```
 
-`code` in bench/programs.toml is `8813569d8e831ddf` for this machine code.
+`instructions` in bench/programs.toml is 13.95 for this machine code.

@@ -96,7 +96,7 @@ impl Module {
         let rows: &[&str] = match token {
             "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /", "as ⁻¹", "as *"], "⁻" => &["as ⁻¹"], "%" => &["as %"],
             "<" | ">" => &["as <"], "<=" | ">=" | "≤" | "≥" => &["as <="], "≈" => &["as ≈"], "0" => &["as 0"], "1" => &["as 1"],
-            "^" => &["as ^"], "∑" => &["as ∑"], "∏" => &["as ∏"], "|" => &["as |_| <="], "++" => &["as ++"],
+            "^" => &["as ^"], "∑" => &["as ∑"], "∏" => &["as ∏"], "|" => &["as |_| <=", "as ∣"], "++" => &["as ++"], "∣" => &["as ∣"], "ᵀ" => &["as ᵀ"],
             _ if token.starts_with(|c: char| c.is_ascii_digit()) => &["as 2"],
             _ => &[],
         };
@@ -289,7 +289,7 @@ impl Elab<'_, '_> {
     pub(super) fn meaning_of(&mut self, op: &str, carrier: E, d: usize) -> Result<Option<Meaning>> {
         let mut found = self.declared_by(op, carrier)?;
         if found.as_ref().is_some_and(|m| !m.is_instance()) { return Ok(found) }
-        let (class, method) = operators::meaning(op);
+        let Some((class, method)) = operators::meaning(op) else { return Ok(found) };
         if let Some((instance, class, by)) = self.operator_instance_from(class, &[carrier])? {
             let (f, ty) = self.project(instance, class, method)?;
             let usual = Meaning::from((self.opened(f, d)?, ty), by);
@@ -453,7 +453,7 @@ pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
     Some(match op {
         NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0), NUMERAL => (NUMERAL, 1),
         "+" => ("+", 2), "-" => ("-", 2), "*" => ("*", 2), "/" => ("/", 2), "%" => ("%", 2),
-        "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2),
+        "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2), "∣" => ("∣", 2),
         // The number, and the proof that it has an inverse.
         INVERSE => (INVERSE, 2),
         _ => return None,
