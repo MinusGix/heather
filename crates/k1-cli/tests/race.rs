@@ -1,5 +1,4 @@
-//! The programs of `bench` that compiled in the last run of `scripts/race` still
-//! compile, and give the answers of the same programs in C.
+//! All programs of `bench` compile, and give the answers of the same programs in C.
 use std::process::Command;
 
 #[test]

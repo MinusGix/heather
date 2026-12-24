@@ -225,7 +225,9 @@ def main():
     also = {k: Path(v).resolve() for k, v in (a.split("=", 1) for a in args.also)}
     if args.check:
         before = json.loads((RESULTS / "results.json").read_text())["programs"]
-        chosen = {p: {**a, "forms": [before[p]["form"]]} for p, a in chosen.items() if before.get(p, {}).get("form")}
+        # Every program has to compile, also one that is new or was refused in the last run. And not in a worse form than then.
+        form = {p: before.get(p, {}).get("form") for p in chosen}
+        chosen = {p: {**a, "forms": [form[p]] if form[p] else a["forms"]} for p, a in chosen.items()}
     if "HEATHER" not in os.environ: subprocess.run(["cargo", "build", "--release", "-q", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
     forms = build_forms(chosen)
     if args.report: return report(chosen, forms)
@@ -233,7 +235,7 @@ def main():
     built = dict(zip(chosen, parallel(lambda p: executables(p, chosen[p], forms, also, ["gcc"] if args.check else ["gcc", "gccv", "rust"]), chosen)))
 
     # Is it right?
-    wrong = [f"{p} compiled in the last run, and doesn't now: {forms[a['forms'][0]]['said']}" for p, a in chosen.items() if args.check and not built[p][1]]
+    wrong = [f"{p} doesn't compile{', and did in the last run' if form[p] else ''}: {forms[a['forms'][0]]['said']}" for p, a in chosen.items() if args.check and not built[p][1]]
     for p, (versions, _) in built.items():
         said = {v: {sh(moved(versions[v][0], far), "check") for far in PLACES} for v in versions}
         wrong += [f"{p}: {NAMES.get(v, v)} and gcc -O2 don't give the same answers" for v in versions if said[v] != said["gcc"] or len(said[v]) > 1]

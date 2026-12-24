@@ -799,8 +799,8 @@ namespace Places {
                 Inl(p) => along(|x: Name| g.use_(x) == true, is_new(x, i, e, p), a(mapped(usable, R).symm.trans(along(|i: Nat| usable(row_at(v, i)) == true, p, h)))),
                 Inr(p) => b(x, is_old(x, i, e, p.fst), read_use(k, t, x, i, e).trans(E.use_old(i, p.fst, h)))
             }, |x, y, i, j, e, f, h, l| match E.which(i, h) {
-                Inl(p) => along(|x: Name| Mild(pair_of(v, i, j).to, g.know(x, y)), is_new(x, i, e, p), along(|i: Nat| Mild(pair_of(v, i, j).to, g.know(Name::reg(d), y)), p, match E.which(j, l) {
-                    Inl(q) => along(|y: Name| Mild(pair_of(v, t.size, j).to, g.know(Name::reg(d), y)), is_new(y, j, f, q), along(|j: Nat| Mild(pair_of(v, t.size, j).to, g.know(Name::reg(d), Name::reg(d))), q, along(|s: Says| Mild(s.to, g.know(Name::reg(d), Name::reg(d))), E.own.symm, itself_))),
+                Inl(p) => along(|x: Name| Mild(pair_of(v, i, j).to, g.know(x, y)), is_new(x, i, e, p), along(|i: Nat| Mild(pair_of(v, i, j).to, g.know(Name::reg(d), y)), p.symm, match E.which(j, l) {
+                    Inl(q) => along(|y: Name| Mild(pair_of(v, t.size, j).to, g.know(Name::reg(d), y)), is_new(y, j, f, q), along(|j: Nat| Mild(pair_of(v, t.size, j).to, g.know(Name::reg(d), Name::reg(d))), q.symm, along(|s: Says| Mild(s.to, g.know(Name::reg(d), Name::reg(d))), E.own.symm, itself_))),
                     Inr(q) => along(|s: Says| Mild(s.to, g.know(Name::reg(d), y)), E.to(j, q.fst, l).symm, row(y, j, f, q.fst, q.snd))
                 })),
                 Inr(p) => match E.which(j, l) {

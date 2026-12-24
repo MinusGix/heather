@@ -25,3 +25,7 @@ A file that has theorems about its own functions *and* about their compiled byte
 ## Done when
 
 The theorem checks with both imports. `omega` could unfold an instance until it finds an operation that it knows.
+
+## Log
+
+- 2026-12-24: The smallest import that does it is `x86::Std::BitVec`. It hits `-` and `%`, too: `common(b, a % b)` with `decreases b.toNat()` and `b != 0` fails, so a recursive function on words can't stand in a file that imports the compiler. `lib/native/examples/again.hthr` has only functions for this reason.
