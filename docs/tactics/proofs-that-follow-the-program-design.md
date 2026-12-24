@@ -264,7 +264,7 @@ Union-find. `Walk` says that the walk is still below the same top, and that the 
 }
 ```
 
-The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) ( lines), [search.hthr](../../examples/loops-sketch/search.hthr) () and [root.hthr](../../examples/loops-sketch/root.hthr) ().
+The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (17 lines with its statement), [search.hthr](../../examples/loops-sketch/search.hthr) (21) and [root.hthr](../../examples/loops-sketch/root.hthr) (18).
 
 - `checksum` shows what the direction does. The proof before it began with the *second* loop, because the first had to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it. [The program in the race](../../bench/programs/checksum/checksum.hthr) has this proof now.
 - It also shows what the *facts* do. Minus about the older proof: "The proof feels overly complex and indirect, should take some lessons from the cat code. the `let laws: CommMonoid` ... why does that have to be defined at all, etc. Wonky." The laws, `flip`, `chain` and `rw(next)` were there because the library's facts were equations about `left`. Now they say what a round needs: [`sum_start`, `sum_next` and `sum_end`](../../lib/std/data/list/sum_loop.hthr) take `so_far` and give the same claim after the round. So **a fact for a loop should have the form of its `start`, `round` or `end`**, and the arithmetic in it (`next = i + 1`) should be a default.
