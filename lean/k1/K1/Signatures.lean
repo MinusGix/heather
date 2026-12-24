@@ -1,7 +1,7 @@
-import K1.Admit
+import K1.Structures
 
 /-! Valid signatures: each entry is checked against the earlier ones. A signature can have
-definitions, axioms with a value in the model, and inductive blocks. In all of them no
+definitions, axioms with a value in the model, inductive blocks and structures with η. In all of them no
 closed term has an empty type. -/
 
 namespace K1.Model
@@ -91,6 +91,11 @@ inductive SigValid (v : Nat → Nat) : Nat → Signature → Globals → Prop wh
   | ind {n k : Nat} {d : Signature} {g : Globals} {b : IndBlock} :
       SigValid v n d g → IndChecked v d n k b →
       SigValid v (n + (b.added n k).count) (d.extend n (b.added n k)) (indGlobals v g n k b)
+  /-- The same for a structure with η. -/
+  | struct {n k : Nat} {d : Signature} {g : Globals} {b : IndBlock} {m : IndDecl} {c : CtorDecl} :
+      SigValid v n d g → IndChecked v d n k b → Shape b m c →
+      SigValid v (n + (b.structAdded n k).count) (d.extend n (b.structAdded n k))
+        (structGlobals v g n k b)
 
 variable {n : Nat}
 
@@ -122,6 +127,7 @@ private theorem valid_extension (h : SigValid ν n D γ) :
     intro δ _
     exact ⟨fun hi => (by cases hi.1), nofun, fun _ => nofun⟩
   | ind _ check ih => exact fun δ agree => ind_valid ih check agree
+  | struct _ check shape ih => exact fun δ agree => struct_valid ih check shape agree
   | @of_schematic n k d g ty e _ scheme ih =>
     intro δ agree
     have old : ∀ j, j < n → g j = δ j := by
