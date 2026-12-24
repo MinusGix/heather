@@ -1027,7 +1027,7 @@ processors in the tables, and the counts are what this stage makes of the operat
 | divide | a latency of 17 to 102 | takes `rax` and `rdx`, and one or two instructions before it. 8 and 16 bits take two more |
 | a value more than fit in registers | 2 for each use, times the rounds of the loop | |
 
-**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 places. Nothing here
+**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 places ([how a program gets them](vectors-in-the-source.md), a proposal). Nothing here
 depends on there being only one row.
 
 ## 11. The machine underneath
