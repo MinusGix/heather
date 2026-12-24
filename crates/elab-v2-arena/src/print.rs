@@ -121,7 +121,7 @@ impl Elab<'_, '_> {
 
     /// The same, after the steps that are plain to see.
     pub(super) fn format_plain(&mut self, t: E, depth: usize) -> String {
-        let t = self.a.plain(self.module, t, 0).unwrap_or(t);
+        let t = self.a.stated(self.module, t, 0).and_then(|t| self.a.plain(self.module, t, 0)).unwrap_or(t);
         self.format_local(t, depth)
     }
 

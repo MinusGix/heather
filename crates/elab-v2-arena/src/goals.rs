@@ -80,7 +80,9 @@ impl Elab<'_, '_> {
     /// Prove one goal with this.
     fn goal_by(&mut self, g: &Goal, body: Index, d: usize) -> Result<()> {
         ensure(g.left.ctx.len() == self.ctx.len(), "a goal under a binder")?;
-        let ty = self.a.zonk(g.left.ty)?;
+        // An instance can say what the goal is, or fill a hole in it.
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        let ty = self.a.stated(self.module, g.left.ty, d)?;
         let ty = self.a.beta(ty)?;
         let proof = self.while_waiting(false, |el| el.check(body, ty, d))?;
         self.equate(g.left.hole, proof).map_err(|e| e.at(self.ast[body].span))
@@ -123,7 +125,7 @@ impl Elab<'_, '_> {
         };
         let mut all = String::new();
         for g in open {
-            let ty = self.a.zonk(g.left.ty)?;
+            let ty = self.a.stated(self.module, g.left.ty, 0)?;
             let ty = self.format_local(ty, self.ctx.len());
             text += &format!("\n  ?{}: {ty}", g.name.as_deref().unwrap_or("_"));
             all += &ty;

@@ -1575,6 +1575,8 @@ impl<'a> Elab<'a, '_> {
                 if rank == 0 { break; }
             }
             if leave && best.0 >= 2 { return Ok(()) }
+            // An instance can say what a lambda takes, or what was missing.
+            if matches!(best.0, 3 | 4) && !self.pending.is_empty() && self.resolve_known()? { continue }
             let Late { source, ty, hole, depth, proof, failed } = self.late.remove(best.1);
             let unknown = self.a.unsolved(ty)?;
             if let Some((e, before)) = failed && unknown >= before {
@@ -1784,7 +1786,7 @@ impl<'a> Elab<'a, '_> {
                 // A name for a function type, as `Deriv(d, f, p)`.
                 || self.a.whnf(self.module, t, d).is_ok_and(|t| matches!(self.a.get(t), Pi(..))) => {
                 let start = self.ctx.len();
-                let mut goal = t;
+                let mut goal = self.a.said(self.module, t, d)?;
                 for p in ps {
                     let head = self.a.whnf(self.module, goal, d)?;
                     let Pi(dom, cod) = self.a.get(head) else { return Err("expected function".into()) };

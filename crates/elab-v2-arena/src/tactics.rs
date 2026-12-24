@@ -85,6 +85,8 @@ impl Elab<'_, '_> {
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let (instances, types) = self.set_aside(goal)?;
+        // An instance can fill what is open in the goal.
+        if !self.pending.is_empty() && self.a.unsolved(goal)? != 0 { self.resolve()?; }
         let result = self.run_alone(name, args, goal, d);
         self.pending.splice(0..0, instances);
         self.inferred.splice(0..0, types);
@@ -211,6 +213,7 @@ impl Elab<'_, '_> {
             _ => return Err(err("expected one tactic call in by block")),
         };
         if self.steps(h, args).is_some() { return self.check(call, goal, d) }
+        let goal = self.a.said(self.module, goal, d)?;
         let X::Path(p) = &self.ast[h].kind else { return Err(err("expected tactic name")) };
         let [n] = p.as_slice() else { return Err(err("expected one tactic call in by block")) };
         let name = self.ast[n.kind];
