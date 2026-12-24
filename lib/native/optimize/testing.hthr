@@ -22,8 +22,6 @@ import self::emit;
 namespace Native {
     namespace Optimize {
         namespace Graph {
-            fn known_bit(p: Property, G: Graph(p), n: Nat) → Option<Bool> { p.only(Ty::bit, known_of(p, Ty::bit, Table::get(G.classes, root(p, G, n)))) }
-
             fn all_known_true(p: Property, G: Graph(p), ns: List<Nat>) → Bool {
                 match ns {
                     Nil => true,

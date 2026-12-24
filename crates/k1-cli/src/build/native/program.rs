@@ -88,7 +88,7 @@ pub(crate) fn there(source: &str) -> bool {
 /// Compile `main` with all that it calls, and have the kernel check the proof about it.
 pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
-    let questions = Questions::new(roots, exports, keep_proof, &PROGRAM)?;
+    let questions = Questions::new(roots, exports, keep_proof, &PROGRAM, None)?;
     questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
@@ -97,7 +97,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
         questions.compile_all(client, exports, &functions, &mut code)?;
         let [function] = &functions;
         let names: Vec<_> = shape.lent.iter().map(|k| k.written()).collect();
-        let definitions = format!("{RULES}\n{}    // The program: all its routines, and what `main` is lent.
+        let definitions = format!("{rules}\n{}    // The program: all its routines, and what `main` is lent.
     fn whole → Native::Standalone {{
         Native::Standalone {{
             parts: Native::routines(all),
@@ -107,7 +107,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             lent: [{}],
             status: {},
         }}
-    }}\n\n", routines(&functions, &code), shape.room(), names.join(", "), shape.status);
+    }}\n\n", routines(&functions, &code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
         let mut trial = client.elaborate(&questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {

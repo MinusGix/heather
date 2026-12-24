@@ -618,6 +618,52 @@ rule theorem div_power(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), p: popc
 - a variable isn't a word or a bit, or a condition isn't a test that a program could make
 - no width fulfills the conditions
 
+### Rules on whole functions
+
+*A design, not built.* A small trial of the reader's part worked (below).
+
+```rust
+rule theorem contains_sorted_is(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs), s: Sorted(xs)):
+    contains(xs, n, c, fits) = contains_sorted(xs, n, c, fits)
+```
+
+Whoever writes `contains(xs, n, c, fits)` where a proof of `Sorted(xs)` is known gets the binary search. Without one, the list is gone through. The function in the source stays the same, and so does what it returns. It is the same for [a matrix that is known to be diagonal](../../issues/matrices-with-a-known-shape.md).
+
+**Most of it is there.** The reader has equations `e == e2`: "read `e2` in place of `e`", a theorem with `register native` ([section 7](#7-reading-a-function)). It tries them before it opens the function `e`, which is the only moment when one can still see that a loop is a search. What is missing is a condition that is a proposition. Today the reader refuses
+a function if such a rule could fit and nobody says what `s` is, with a proof in scope as well as without.
+
+**Who does what:**
+
+| Who | What |
+| --- | --- |
+| **`rule theorem`** | One word for both kinds. If the left side is an operation on words, it goes to the optimizer as today. If it is a call of a function, it is an equation for the reader. A theorem that is neither is refused where it stands, as today |
+| **The reader** | At a call it looks at the rules for this function, before opening it. It puts in what the call gives, and asks for each condition that is left. If one isn't found, the rule doesn't apply, and that isn't an error. It writes down each rule that it used, and each that lacked a condition, for the report |
+| **The search for a proof** | First what is in scope: hypotheses, and what a test on the way says. Then instances, so that `IsDiagonal::mul` gives a proof for `A * B`. For comparisons of numbers `omega`, with a limit. No general search |
+| **The optimizer** | Nothing. It gets the code of the right side, and works on it as on any other |
+| **The report** | "did": the rule, with its place. "would help": the rule and the condition in the source's words. Such a line comes first, before all that saves some cycles in a round: it changes how the time grows with the size |
+
+**The trial.** `Kind::Plain` in the reader's `forms.rs` is a parameter that the call gives. If it doesn't, the trial looks through the context for something of that type, and otherwise leaves the rule out. Those are 20 lines. With `Sorted(xs)` among the parameters, `known` was read as the binary search, and `unknown` beside it as the walk, each with its proof. This is the reader's file, so its
+session builds it. It should also write down the rules that lacked something, since only the reader knows them: a list of the rule's name, the condition and the place, beside the code that `by read` gives.
+
+**Two rules that fit.** *The costs can't decide this today.* Both forms of `contains` have one loop, and a round of the search costs more than one of the walk. So by the cost of a round, the slower one wins. What counts is how often the loop runs, and that needs the bounds that [the costs](../library/cost-design.md) prove, such as `log2(n)` and `n`. So for now:
+
+1. Whoever writes the rule says with it that the right side is better when the conditions hold. The compiler believes that. It is the only thing it believes, and nothing about what the program returns depends on it.
+2. If several rules fit, the one with the most conditions is taken, since it knows more. `diagonal` is better than `upper triangular` that way only if its rule asks for more, so a library can also write `rule(before = mul_triangular) theorem …`.
+3. If neither decides, the last one that is declared is taken, and the report names both.
+
+When both sides have a proved bound, that comes first (question 306).
+
+**Where it ends:** a rule isn't tried on the code that it gave itself, or `A * B * C` could be turned around forever. And a rule for a function needs `=`. For matrices this waits for [one type kept as it is in memory](../library/matrices-design.md#one-type-kept-as-it-is-in-memory).
+
+**Where the proof gets lost:** a function with `register native` is compiled once, for all its callers, with what its own parameters say. A caller that knows more doesn't help it. The report shows that inside of the callee: "would help, if `Sorted(xs)` is known". Then one adds the parameter. The other way is a second copy of the callee for this caller, which the compiler could make later.
+
+**The order of work:**
+
+1. The reader: conditions that are propositions, from the context and from instances, and a rule that lacks one is left out. `Sorted` and `contains` as the example, with the proof of the equation.
+2. `rule theorem` for a call on the left. Then `register native` for equations goes away, as it says the same.
+3. The list of what was used and what was missing, and the report prints it.
+4. The order of two rules, once there are two.
+
 ### Small pieces
 
 **Built**, as in the sketch: nobody writes a whole pass. There are three small kinds of piece ([pieces.hthr](../../lib/native/optimize/pieces.hthr)).
@@ -776,8 +822,8 @@ The report shows where the compiler succeeds and where it falters. It has three 
 ```text
                   a round          what saved most                                                                         left in a round
 lower_bound       9 → 7            `(hi - lo) / 2` is `(hi - lo) >> 1` (line 9), and 1 smaller                             1 load, 2 tests
-insertion_sort    9 → 5            `v10 <= v3` always holds                                                                1 load, 1 store, 2 tests
-partition         12 → 10          `lo <= i && i <= j && j < hi -…` has a jump for each part (line 13)                     2 loads, 2 stores, 4 tests
+insertion_sort    9 → 5            `j <= i` always holds (line 10)                                                         1 load, 1 store, 2 tests
+partition         12 → 8           `i <= j` always holds (line 13), and 1 smaller                                          2 loads, 2 stores, 2 tests
 ```
 
 A round is the dearest way through a round of the innermost loop, counted in operations, before the optimizer and after. `--report=NAME` prints all about one function:
@@ -805,6 +851,15 @@ And `--report --json` prints the long form of every function for a script, and n
 **What comes first.** Nobody knows how many rounds a loop makes, so a deeper loop comes first, and in the same loop the larger gain, by [the prices](../../lib/native/optimize/price.hthr) that the optimizer chooses by. *The gain is that of the use, and not of the rule:* the price of the operation less that of the rule's
 new side, where whatever is computed from constants costs nothing. So `x % 10` as `x - x / 10 * 10` saves nothing, and the product in place of its division saves 20. *Where this is wrong:* a price is about one operation. It doesn't know what runs side by side, or that a load is far away. So the report says "about".
 
+**Do the promises hold?** `scripts/race --gains` leaves out each rule in turn, `heather build --without=RULE`, and measures ([gains.md](../../bench/results/gains.md)). Of 86 pairs of a program and a rule it uses, 57 have the same code without the rule, since another rule does the same or the value isn't needed. For the other 29:
+
+- *The prices are right about dear operations.* They promise 24 cycles for a division by 2, and 16 are saved.
+- *They promise too much for cheap ones.* 2 to 5 cycles in `base64` and `add_big` don't show on the clock, since the processor does them side by side.
+- *They don't see simpler tests.* Where they promise nothing, two rules about tests save about 2 cycles each in a round of `utf8_valid`.
+- *One rule costs something.* [`add_add` makes `heapsort` slower](../../issues/optimizer-places-in-a-heap.md), by 0.6 cycles for a round.
+
+The page's column for the model is one number for a round, so a better model can fill it.
+
 **What is said, and how it knows:**
 
 - **Each use of a rule.** The graph writes it down: the name, the operation before, the form that it got and the operations that this brought. That is a list beside the classes, and nothing that is proved is about it. The report goes the way of the optimizer once more ([through.hthr](../../lib/native/optimize/through.hthr)) and
@@ -821,7 +876,8 @@ All of it is a function on code, so examples state it ([steps](../../lib/native/
 **A rule has the name of its theorem.** `by rules` writes it into the rules, so nobody states it, and code can ask for it too. The name isn't a part of any proof.
 
 **The place is found from the words.** The code has no positions, and giving it some would mean that every pass has to keep them. But the words of the report are an expression again. So `heather build` looks for one like it in the
-function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none.
+function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none. The body counts, and not the signature: a precondition isn't computed. `v1` is a parameter by its number, and `v7` can't be one unless it changes, so `v1 <= v7` is `lo <= i` and not `i <= j`. A value of a loop or a label also has the number of the part of the code that brings it, as in `v8_3`. So a name that one line finds is right in every other line, and `v8 == 0` is `j == 0`, though the source has `j > 0`. Where two names fit equally well, as in a sum, the line keeps `v8`. *Not solved:* the code of a function
+that is read in place is looked for in the caller, so the place can be one that looks alike there.
 
 The same comparison says what the report's `v5` is there, so a line with a place has the names of the source.
 
@@ -1124,6 +1180,11 @@ with "and the facts hold" added to the relation. A loop without facts is the cas
 
 Whether a round keeps a fact is a question about its steps, so rules answer it, for example `x + 1 <= z` if `x < z`, and `x + ((y - x) >> k) <= z` if `x < y` and `y <= z`, for the middle in a binary search. Anyone can add
 such rules. [loops.hthr](../../lib/native/examples/loops.hthr) has `both_ends`, where two places come closer to each other, and `wanders`, where the guess holds at the start only and the test stays.
+
+*What it needs to know of sums:* `partition` in `quicksort` steps `i` and `j`, and its loop tests `lo <= i && i <= j && j < hi - 1`. The first two always hold. For that, `i <= j` has to give `i + 1 <= j + 1`, where neither wraps around (rules such as `at_most_sums`). That `i` can grow follows from `i <= j` and from what bounds `j`, which comes later. So when more is known
+of a word, the tests that it is in and whose answer is known say what follows for their other side ([tell.hthr](../../lib/native/optimize/tell.hthr)). Tests against constants have no such side, so a long row of them costs nothing more. `quicksort` went from 156 to 117 instructions for a word.
+
+**A part of a test that is the same in each round** is tested once, before the loop. In `16 <= n && i <= n - 16` that is the first part.
 
 *What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each.
 
@@ -2590,6 +2651,8 @@ Mine first where I have a preference.
 
 305. **How does a programmer say that nobody can guess a test?** *Built as recommended,* `if Native::unguessable(xs[m] < c) { … }`: see [a choice in place of a jump](#a-choice-in-place-of-a-jump). Minus agreed on 24 December 2026, and wants the compiler to find
     this out by itself as well, [from a model of the processor](../../issues/optimizer-infers-from-a-processor-model.md).
+306. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Recommended:* the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
+    proved bound: the cost of a round alone would choose the walk over the binary search.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.

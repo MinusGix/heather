@@ -282,8 +282,8 @@ namespace Native {
             }
 
             // ## Going through the code
-            fn comes_in(us: List<Ty>, to: Table<Nat>, G: Graph(facts())) → Pair<Table<Nat>, Graph(facts())> {
-                let A = Graph::incoming(facts(), us)(to.size, G);
+            fn comes_in(part: Nat, us: List<Ty>, to: Table<Nat>, G: Graph(facts())) → Pair<Table<Nat>, Graph(facts())> {
+                let A = Graph::incoming(facts(), us)(bound_in(part, to.size), G);
                 (Table::push_all(A.ns)(to), A.graph)
             }
 
@@ -302,13 +302,21 @@ namespace Native {
                 last: List<Nat>
             }
 
+            // What is said of a loop: about its rounds, and about what is computed once before it. And the graph
+            // for the body.
+            struct Entering {
+                inside: List<Hint>,
+                once: List<Hint>,
+                graph: Graph(facts())
+            }
+
             // What there is to say about a stretch and about a loop: `found` could be before it, `plan`
             // says what becomes of it, `known` are the tests that hold at the start of each round, and
             // `inner` has the graph there. That gives the lines, and the graph for the body. `turn` is about
             // a test, with how the plan writes it, its place and its two arms.
             struct Say {
                 stretch: Graph(facts()) → Stretch → List<Hint>,
-                around: (us: Scope()) → (vs: List<Ty>) → (found: List<Early>) → Plan → (to: Table<Nat>) → Graph(facts()) → (known: List<Nat>) → (inner: Pair<Table<Nat>, Graph(facts())>) → Pair<List<Hint>, Graph(facts())>,
+                around: (us: Scope()) → (vs: List<Ty>) → (found: List<Early>) → Plan → (to: Table<Nat>) → Graph(facts()) → (known: List<Nat>) → (inner: Pair<Table<Nat>, Graph(facts())>) → Entering,
                 turn: Graph(facts()) → Marks() → (how: Apart) → (outs: Ways()) → (us: Scope()) → (k, n: Nat) → (yes, no: Code(outs, us)) → List<Hint>
             }
 
@@ -380,6 +388,21 @@ namespace Native {
                 }
             }
 
+            // A value that isn't in scope yet is from here on.
+            fn at_hand_now(m: Nat, c: Class(facts())) → Class(facts()) {
+                match c.held {
+                    Some(_) => c,
+                    None => Graph::held_at(facts(), m, c)
+                }
+            }
+
+            fn all_at_hand(to: Table<Nat>, part: Nat, G: Graph(facts())) → Graph(facts()) {
+                match to.size {
+                    Zero => G,
+                    Succ(k) with (ih) => Graph::edit(facts(), ih, Graph::root(facts(), ih, number_in(to, k)), at_hand_now(bound_in(part, k)))
+                }
+            }
+
             // The tests of which the optimizer finds that they hold in each round. It is the same search.
             fn known_there(t: Tools(facts()), w: Worker(facts()), outs: Ways(), us: Scope(), vs: List<Ty>, start: List<Nat>, body: Code(Cons(vs, outs), Table::push_all(vs)(us)), plan: Plan, to: Table<Nat>, G: Graph(facts())) → Facts(facts(), vs) {
                 let trial = walk(facts(), t, w, Cons(vs, outs), Table::push_all(vs)(us), body)(Plan::quick(Plan::first(plan)));
@@ -405,7 +428,7 @@ namespace Native {
                     block(_, _, vs, _, _) with (first, then) => |here, plan, to, G, s| match Plan::is_inline(plan) {
                         true => first(first_part(here) with { labels = Cons(Label::mk(Nil, Some(|ns, G| then(second_part(here), Plan::second(plan), Table::push_all(ns)(to), G, no_stretch()))), here.labels) }, Plan::first(plan), to, G, s),
                         false => {
-                            let inner = comes_in(vs, to, G);
+                            let inner = comes_in(here.path, vs, to, G);
                             let z = then(second_part(here), Plan::second(plan), inner.fst, inner.snd, no_stretch());
                             let y = first(first_part(here) with { labels = Cons(Label::mk(z.rounds, None), here.labels) }, Plan::first(plan), to, G, s);
                             Seen::mk(append(y.hints, z.hints), y.rounds)
@@ -415,13 +438,14 @@ namespace Native {
                         let k = here.loops;
                         let ns = args(vs, us, to)(start);
                         let F = known_there(t, w, outs, us, vs, ns, body, plan, to, G);
-                        let A = Graph::incoming(facts(), vs)(to.size, G);
+                        let A = Graph::incoming(facts(), vs)(bound_in(here.path, to.size), G);
                         let B = F.place(A.ns, A.graph);
-                        let inner = (Table::push_all(A.ns)(to), Graph::tell_true(facts(), t, w.again, B.ns)(B.graph));
+                        // What the code had before the loop is computed there, if a round needs it.
+                        let inner = (Table::push_all(A.ns)(to), all_at_hand(to, here.path, Graph::tell_true(facts(), t, w.again, B.ns)(B.graph)));
                         let a = say.around(us, vs, (same_each_round(_, us, vs, body)).found, plan, to, G, B.ns, inner);
-                        let y = rest(here with { loops = Succ(k), labels = Cons(Label::mk(only(k), None), here.labels) }, Plan::first(plan), inner.fst, a.snd, no_stretch());
+                        let y = rest(second_part(here) with { loops = Succ(k), labels = Cons(Label::mk(only(k), None), here.labels) }, Plan::first(plan), inner.fst, a.graph, no_stretch());
                         let later = outside(k)(y.rounds);
-                        Seen::mk(append(in_these(later, say.stretch(G, s with { last = ns })), and_later(k, later, append(in_these(y.rounds, a.fst), without_only_end(k, y.hints)))), later)
+                        Seen::mk(append(in_these(later, append(say.stretch(G, s with { last = ns }), a.once)), and_later(k, later, append(in_these(y.rounds, a.inside), without_only_end(k, y.hints)))), later)
                     },
                     call(outs, us, f, xs, ls) => |here, _, to, G, s| seen(at_labels(outs, f.ways)(ls, here.labels), say.stretch(G, s with { last = args(f.params, us, to)(xs) }))
                 }
@@ -429,7 +453,7 @@ namespace Native {
 
             // Everything that `say` has to say about this code.
             fn all_seen(say: Say, t: Tools(facts()), f: Routine, c: Code(f.ways, Table::of_list(f.params)), plan: Plan) → List<Hint> {
-                let start = comes_in(f.params, Table::empty(), Graph::empty(facts()));
+                let start = comes_in(0, f.params, Table::empty(), Graph::empty(facts()));
                 (in_code(say, t, worker(facts(), t, steps_deep()), _, _, c)(Around::mk(0, Nil, 1, Nil), plan, start.fst, start.snd, no_stretch())).hints
             }
         }

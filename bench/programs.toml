@@ -174,8 +174,8 @@ instructions = 139.45
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
-why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof."""
-instructions = 160.26
+why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop."""
+instructions = 113.23
 
 [heapsort]
 asks = "Places that double in each round, so no test may wrap"
