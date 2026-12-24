@@ -603,7 +603,8 @@ benefit are available.
 
 *2026-12-24, for the rules at `da43266103b9`.* Nearly all of the library uses data types,
 so a proof that K1 is safe has to cover them. This was the plan for a Lean theorem in
-[`lean/k1`](../../lean/k1/README.md), and all its steps are done (`consistent` in `Signatures.lean`):
+[`lean/k1`](../../lean/k1/README.md), and all its steps are done (`consistent` in `Signatures.lean`,
+and `Checked.empty_needs` in `Finite.lean` for what the kernel checks):
 
 > Take any list of declarations that follow the rules, with inductive blocks and
 > coinductive records, without axioms, and with universes up to 3. No closed term has type
@@ -686,8 +687,15 @@ one needs a value for the families, and that value should be the set of trees, w
 fields. A first model breaks the circle: each family is the largest set of the universe below
 (`low_valid`). It shows that the fields are small, because their sizes don't depend on the families.
 
-**Step 5, done** (`Model`, `Signatures`). Data types extend `SigValid`, like definitions do. An example has the
-polymorphic identity, `List.{u}`, the natural numbers, a structure and a record in one signature.
+**Step 5, done** (`Model`, `Signatures`). Data types extend `SigValid`, like definitions do.
+
+**Then: one check covers all levels** (`Natural`, `Once`, `Finite`, 1,370 lines). The kernel checks a declaration once, with
+level parameters, and step 5 asks for a check at every instance in use. The one check gives the others, because
+all generated types and reductions commute with putting in levels. The theorem is now about `Checked`, which
+uses the kernel's own rules without a bound: *if the kernel accepts a proof of `Empty`, then that proof needs
+`Sort u` for some `u ≥ 3`*. An example has the polymorphic identity, `List.{u}`, the natural numbers, a structure and a
+record in one development, each with one check. While a block is checked, only its families are there, in the theorem and in the kernels. Until
+2026-12-24 the kernels already had earlier constructors and projections, and η of the structure.
 
 **One rule was wrong in one kernel.** `Projₐ p z (Corec p' S g z' w)` reduces to a term with the field's domains
 and indices in it. `crates/k1` took these at the *levels* of the projection and the *parameters* of the
@@ -709,12 +717,6 @@ may only use those, for example all levels up to 2.
   and data types there is a second project, probably larger than this one. The library
   writes nothing above `Sort(1)`. I didn't measure which levels its generic definitions are
   used at.
-- **That one check covers all levels.** The kernel checks a declaration once, with level parameters.
-  The theorem asks for the typing at each instance in use. That typing survives putting in
-  levels is proved for the rules (`HasType.substLevel`), but not yet put together with `SigValid`.
-- **That the kernel checks the same thing.** While it checks a later constructor, the kernel already
-  has the earlier ones in its environment. In the theorem, only the families are there. The scope check
-  rules out any mention of them, so this should make no difference. That's from reading.
 - **That K isn't provable.** In sets, any two proofs of an equality are equal.
 - **That checking always ends**, or that reduction preserves types.
 - **That the Rust kernels follow the rules.** `CheckSound` has a checker in Lean for the core. It

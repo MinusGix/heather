@@ -1,11 +1,11 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 55 modules
-use only Lean and Std. The audit lists all 1,500 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 58 modules
+use only Lean and Std. The audit lists all 1,619 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
-{ echo 'import K1.Signatures'
+{ echo 'import K1.Finite'
   echo 'import K1.Generated'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
@@ -29,7 +29,7 @@ lake clean && lake build
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); n=ns $2; sub(/.*_root_\./, "", n); print "#print axioms " n}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -57,7 +57,7 @@ import K1.GpdRawOpen
 import K1.GpdRawRelease
 import K1.CheckSound
 import K1.Generated
-import K1.Signatures
+import K1.Finite
 open Lean
 set_option maxHeartbeats 0
 run_cmd do
@@ -146,22 +146,23 @@ J whose path computes to the loop slot. All three cases remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,500 public theorems are checked without admitted proofs or project axioms.
+All 1,619 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | None | 56 | 37 | 6 | 0 | 0 | 4 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
-| `propext` | 24 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 1,154 | 235 | 13 | 134 | 89 | 584 | 19 |
+| `propext` | 27 | 3 | 2 | 0 | 0 | 5 | 0 |
+| `propext`, `Quot.sound` | 1,255 | 235 | 13 | 134 | 89 | 584 | 19 |
 | `propext`, `Classical.choice` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Classical.choice`, `Quot.sound` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `propext`, `Classical.choice`, `Quot.sound` | 241 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,500 | 296 | 26 | 135 | 90 | 593 | 23 |
+| `propext`, `Classical.choice`, `Quot.sound` | 256 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Total | 1,619 | 296 | 26 | 135 | 90 | 593 | 23 |
 
-On 2026-12-24 the consistency proof got [data types](#data-types), in ten new modules. Both audits above
-passed with Lean 4.19.0, over 14,420 declarations in 55 modules. `K1.Sets`, `K1.Model` and the new modules
+On 2026-12-24 the consistency proof got [data types](#data-types), in ten new modules, and three more
+connect it with [what the kernel checks](#one-check-for-all-levels). Both audits above
+passed with Lean 4.19.0, over 14,898 declarations in 58 modules. `K1.Sets`, `K1.Model` and the new modules
 use choice. The 1,137 public theorems and 8,409 declarations in the 36 Gpd*, Raw* and Nominal modules don't.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
@@ -3976,9 +3977,32 @@ proves semantic formation at a rank ≤ 3, membership and δ agreement for
 every list, even across different environments. Lookup still checks arity
 and validity. The example installs the polymorphic identity at all levels up to 2 with one proof.
 
-Semantic schemes referencing earlier globals, schematic axioms and opaque
-proofs, and validation of Rust tables remain open. The per-instance rule
-remains available.
+A definition that mentions earlier globals, an opaque proof and a data type go through
+[`Once`](#one-check-for-all-levels). Schematic axioms and validation of Rust tables remain open.
+
+### One check for all levels
+
+`Checked n D` (`Finite.lean`) says what the kernel accepts, in the kernel's own rules (`K1.HasType`): `n`
+globals, each checked once with its level parameters `0 … k-1` after the earlier ones. `Checked.empty_needs`
+is the theorem about it. If a closed `e : Empty` exists in `D`, then
+
+* for every bound `top` that is large enough, `e` is a proof in the bounded rules, and
+* no such bound is 2 or less.
+
+So a proof of false needs `Sort u` with `u ≥ 3` as a term, in its own typing, in that of a declaration, or
+at an instance of one that it uses. Three steps lead there.
+
+* `Natural`: the types and reductions that a data type adds commute with putting in levels
+  (`Signature.Natural`). That gives `LevelSubst` for all signatures that a development builds.
+* `Once`: a bounded check with level parameters, read at the values of the levels `ls`, gives the check at the
+  instance `ls` (`IndOnce.checked`, `CoIndOnce.checked`, `Once.valid`). So `SigValid` follows from one check of
+  each declaration.
+* `Finite`: a derivation is finite, so it has a highest `Sort` and uses finitely many instances (`Ev`,
+  `ev_typed`). Going from the last declaration to the first collects the instances of the whole development
+  (`Checked.bounded`).
+
+An example has the polymorphic identity, `List.{u}`, the natural numbers, a structure and a record, with one check for
+each.
 
 ### Syntactic level substitution
 
@@ -3992,9 +4016,9 @@ substituted body. When D has no arities these lookup premises are vacuous.
 Under these hypotheses `Step.substLevel`, `Conv.substLevel` and
 `HasType.substLevel` transport the unrestricted K1 judgments from D to E,
 mapping every context entry, term and type by `Expr.substLevel σ`.
-This covers β and δ, the J telescope and all conversion edges. It gives
-no preservation claim for the valuation-bounded `K1.Model` judgments.
-Deriving the lookup laws for concrete global tables remains separate.
+This covers β and δ, the J telescope and all conversion edges. `K1.Model.HasType.substLevel`
+in `Once.lean` does the same for the bounded judgments, and `lift` has the lookup laws for the signature
+of any development.
 
 ### Local rules and interpretation
 
