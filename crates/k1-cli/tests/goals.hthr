@@ -281,3 +281,9 @@ theorem Few::known_by_items(m, n: Few, h: m.items = n.items): m = n {
     };
     fields(n.items, h, n.few)
 }
+
+// `rw` changes each place, also where a definition with a type argument is used twice.
+theorem rw_everywhere<A>(x: A, xs, ys: List<A>, h: append(xs, xs) = ys): append(append(xs, xs), [x]) = append(append(xs, xs), [x]) ∧ len(append(xs, xs)) = len(ys) {
+    rw(h);
+    ⟨(Refl(): append(ys, [x]) = append(ys, [x])), Refl()⟩
+}

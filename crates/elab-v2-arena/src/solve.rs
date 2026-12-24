@@ -1428,10 +1428,18 @@ impl Arena {
             let (l, r) = (self.get(x), self.get(y));
             if l == r || !seen.insert((x, y)) { continue; }
             self.tick(0)?;
-            if seen.len() > VISITS || l.children().len() == 0
-                || std::mem::discriminant(&l) != std::mem::discriminant(&r)
-            {
-                return Ok(false);
+            if seen.len() > VISITS || std::mem::discriminant(&l) != std::mem::discriminant(&r) { return Ok(false) }
+            // Each use of a name finds its universes by itself, so equal ones differ in ID.
+            let levels = match (l, r) {
+                (Global(i, a), Global(j, b)) | (Rec(i, a), Rec(j, b)) if i == j => self.levels.agree(a, b),
+                _ if l.level().is_some() => self.levels.agree_one(l.level().unwrap(), r.level().unwrap()),
+                _ if l.children().len() == 0 => return Ok(false),
+                _ => Ok(()),
+            };
+            match levels {
+                Ok(()) => {}
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => return Ok(false),
             }
             // The last child is usually what differs, so look there first.
             todo.extend(l.children().zip(r.children()));
