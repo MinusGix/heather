@@ -6,6 +6,13 @@ fn Void → Sort { Empty }
 // Infer the result type from the goal.
 theorem false_elim<P>(h: Void): P { ElimEmpty(|e: Empty| P, h) }
 
+// An equation the other way round, and two of them as one. With a proof `h` whose type is
+// known, `h.symm` and `h.trans(g)` say the same. These are for a proof that only its goal
+// tells apart, such as `Eq::symm(f(_))`.
+theorem Eq::symm<A>({ a, b: A }, h: a = b): b = a { J(λ x e => x = a, Refl(), h) }
+
+theorem Eq::trans<A>({ a, b, c: A }, h: a = b, g: b = c): a = c { J(λ x e => a = x, h, g) }
+
 // ---------------------------------------------------------------------------
 // Negation. A `fn` into `Type`, not a declaration: `¬P` is `P → Void` and
 // wants to stay definitionally so, so that a proof of `¬P` is *applied* like

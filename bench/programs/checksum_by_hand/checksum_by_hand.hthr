@@ -28,6 +28,7 @@ fn checksum_by_hand(xs: List<u32>) → u32 {
     total
 }
 
+// # It is the plain loop
 // Both add up the list. What is there so far, with what is left, is always all of it.
 theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
     Loop::keeps(one_by_one::loop, λ done total => total = ∑ x ∈ done, x, (xs, 0), Q = λ total => total = ∑ x ∈ xs, x, round = λ done x total so_far => {

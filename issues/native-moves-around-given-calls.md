@@ -45,4 +45,4 @@ None of this matters for the speed, next to a system call. It matters because th
 5. `mov edi,0` and `mov eax,0` in the code of `read` have 5 bytes, and `xor` has 2. They are written by hand in `machine/given`, for all numbers alike.
 
 ## Done when
-The loop has no move that brings a word back to where it was, and jumps that fit are short.
+The loop has no move that brings a word back to where it was, and jumps that fit [are short](native-short-jumps.md).
