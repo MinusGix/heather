@@ -32,3 +32,13 @@ allows fewer steps, when there is a hole, and in the kernel when there is none.
 
 Wish: the default arguments of a statement are found before its proof is looked at. The
 goal should show `log(10)`, and the first theorem should take as long as the second.
+
+The proof that is found has no names a reader knows, and the printed statement shows it:
+
+```
+log(2, OrderedRing::of_nat_pos(#512(2, Succ(0), |h| #511(1 + Succ(0), …))))
+```
+
+So a library theorem can't say `log(2)`: `std_reads_back` in `crates/k1-modules/tests/read_back.rs`
+reads each printed statement again. `log_of_two` in `lib/std/analysis/functions/approx/log.hthr` exists
+for that reason. A printed call could leave out an argument that the default would find again.

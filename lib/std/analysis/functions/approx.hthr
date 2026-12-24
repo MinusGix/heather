@@ -4,7 +4,10 @@
 export import self::rational_points;
 export import self::sqrt;
 import std::num::rat::round;
+// workaround: [[power-on-nat-leaves-a-universe]]. `2 ^ n` on ℕ needs the instance.
+import std::algebra::ring::naturals;
 import self::rounded_series;
+import self::rounded_squares;
 
 class Approx(x: CReal) {
     at: ℕ → Rat,
@@ -106,7 +109,15 @@ fn Approx::short({ x: CReal }, way: Approx(x)) → Approx(x) {
 
 // If `f` changes at most `2^k` times as fast as its argument, `k` more binary places of `x`
 // are enough, and then what `f` does at a rational number.
-fn Approx::through({ x: CReal }, { f: CReal → CReal }, way: Approx(x), at_rat: ∀ q: Rat, Approx(f(ofRat(q))), k: ℕ, steep: ∀ q: Rat, ∀ n: ℕ, |x - ofRat(q)| <= ofRat(inv_pow2(n + k)) → |f(x) - f(ofRat(q))| <= ofRat(inv_pow2(n))) → Approx(f(x)) {
+fn Approx::through(
+    { x: CReal },
+    { f: CReal → CReal },
+    way: Approx(x),
+    at_rat: ∀ q: Rat, Approx(f(ofRat(q))),
+    k: ℕ,
+    steep: ∀ q: Rat, ∀ n: ℕ, |x - ofRat(q)| <= ofRat(inv_pow2(n + k)) → |f(x) - f(ofRat(q))| <= ofRat(inv_pow2(n)),
+) → Approx(f(x))
+{
     let input := short(way);
     Approx {
         at: λ n => at_rat(input.at(n + 1 + k)).at(n + 1),
@@ -114,13 +125,15 @@ fn Approx::through({ x: CReal }, { f: CReal → CReal }, way: Approx(x), at_rat:
     }
 }
 
-fn Approx::of_digits({ x: CReal }, digits: ∀ n: ℕ, ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n))) → Approx(x) { Approx { at: λ n => digits(n).witness, near: λ n => digits(n).proof } }
+fn Approx::of_digits({ x: CReal }, digits: ∀ n: ℕ, Digits(x, n)) → Approx(x) { Approx { at: λ n => digits(n).value, near: λ n => digits(n).near } }
+
+fn Approx::digits({ x: CReal }, way: Approx(x), n: ℕ) → Digits(x, n) { Digits { value: way.at(n), near: way.near(n) } }
 
 // The sum of a series, computed with `extra` more places than wanted. If the errors of the
 // rounded terms were too large after all, the exact partial sum is the answer.
 fn Approx::series({ x: CReal }, s: Series, extra: ℕ, h: x ≈ series_real(s)) → Approx(x) {
     let slow := of_real(series_real(s), h);
-    of_digits(λ n => RoundedSum::pick(RoundedSum::of(s, n + width(n) + extra), h, ⟨slow.at(n), slow.near(n)⟩))
+    of_digits(λ n => RoundedSum::pick(RoundedSum::of(s, n + width(n) + extra), h, slow.digits(n)))
 }
 
 // The terms of `exp(q)` first grow, up to `4^|q|`.
@@ -152,6 +165,13 @@ theorem ofRat::le_ceil(q: Rat): ofRat(q) <= CReal::field.of_nat(abs_ceil(q)) {
 
 theorem CReal::pow2_le_one(n: ℕ): ofRat(inv_pow2(n)) <= 1 { by linarith(ofRat::le(inv_pow2_le_one(n)), ofRat::one) }
 
+theorem exp::of_half(q: Rat): exp(ofRat(q * inv_pow2(1))) * exp(ofRat(q * inv_pow2(1))) ≈ exp(ofRat(q)) {
+    let h := ofRat(q * inv_pow2(1));
+    have two: 2 * ofRat(inv_pow2(1)) ≈ 1 := CReal::field.trans(CReal::halves_succ(0), ofRat::one);
+    have whole: h + h ≈ ofRat(q) := by ring(ofRat::mul(q, inv_pow2(1)), two);
+    CReal::field.trans(CReal::field.symm(add(h, h)), congr(whole))
+}
+
 namespace Approx {
     // A natural number that `x` and whatever is within `1` of it stay below.
     fn size({ x: CReal }, way: Approx(x)) → ℕ { Succ(Succ(abs_ceil(way.at(0)))) }
@@ -161,9 +181,27 @@ namespace Approx {
         way.near(0).below(CReal::pow2_le_one(0), h, ofRat::le_ceil(way.at(0)), CReal::field.of_nat_succ(n), CReal::field.of_nat_succ(Succ(n)))
     }
 
+    // `exp(q)` with `p` places after the point, from `exp(q / 2^k)`.
+    fn exp_rounded(k, p: ℕ) → ∀ q: Rat, Rounded(exp(ofRat(q)), p) {
+        match k {
+            0 => λ q => Rounded::of_digits(series(exp_series(q), extra_places(q), exp::at_rat(q)).digits(p)),
+            j + 1 with (half) => λ q => half(q * inv_pow2(1)).square.of_same(exp::of_half(q)),
+        }
+    }
+
+    // Up to `8`, the series alone is as fast. Above that it starts with ever larger terms.
+    fn exp_rat(q: Rat) → Approx(exp(ofRat(q))) {
+        let direct := series(exp_series(q), extra_places(q), exp::at_rat(q));
+        let k := width(quot(ldiv(abs_ceil(q), 8)));
+        match k {
+            0 => direct,
+            Succ(_) => of_digits(λ n => exp_rounded(k, n + k + k + extra_places(q), q).digits(direct.digits(n))),
+        }
+    }
+
     inst fn exp({ x: CReal }, inst wx: Approx(x)) → Approx(exp(x)) {
         let m := size(wx);
-        through(f = exp, wx, λ q => series(exp_series(q), extra_places(q), exp::at_rat(q)), m + m, λ q n h => {
+        through(f = exp, wx, exp_rat, m + m, λ q n h => {
             have close: |x - ofRat(q)| <= 1 := by linarith(h, CReal::pow2_le_one(n + (m + m)));
             have few: |exp(x) - exp(ofRat(q))| <= 4 ^ m * ofRat(inv_pow2(n + (m + m))) := exp::steady(below_size(wx, by linarith(CReal::field.zero_lt_one)), below_size(wx, close), h);
             Halving::scale(few, CReal::pow2_add(n, m + m), CReal::pow_four(m))
@@ -186,8 +224,16 @@ theorem Rat::abs_near({ x, e: CReal }, { q: Rat }, hx: 0 <= x, h: |x - ofRat(q)|
     }
 }
 
-// `r` is the root of `a` rounded down to a multiple of `e`, and `x` is almost `a`.
-theorem sqrt::rounded<K: OrderedField>({ s, x, a, r, e: K }, hs: 0 <= s, square: s * s ≈ x, hr: 0 <= r, he: 0 < e, low: r * r <= a, high: a <= (r + e) * (r + e), near: |x - a| <= e * e): |s - r| <= e + e {
+// `r` is the root of `a`, and at most `e` too small.
+struct RootBelow<K: OrderedField>(a, r, e: K) {
+    nonneg: 0 <= r,
+    low: r * r <= a,
+    high: a <= (r + e) * (r + e),
+}
+
+// If `x` is almost `a`, then its root `s` is almost `r`.
+theorem sqrt::rounded<K: OrderedField>({ s, x, a, r, e: K }, hs: 0 <= s, square: s * s ≈ x, he: 0 < e, root: RootBelow(a, r, e), near: |x - a| <= e * e): |s - r| <= e + e {
+    let ⟨hr, low, high⟩ := root;
     have re: 0 <= r * e := K.mul_nonneg(hr, K.le_of_lt(he));
     have se: 0 <= s * e := K.mul_nonneg(hs, K.le_of_lt(he));
     have ee: 0 <= e * e := K.square_nonneg(e);
@@ -196,14 +242,17 @@ theorem sqrt::rounded<K: OrderedField>({ s, x, a, r, e: K }, hs: 0 <= s, square:
     by linarith
 }
 
-// The three facts about `root_floor`, as real numbers.
-theorem ofRat::root_floor(q: Rat, n: ℕ): 0 <= ofRat(root_floor(q, n)) ∧ ofRat(root_floor(q, n)) * ofRat(root_floor(q, n)) <= ofRat(rabs(q)) ∧ ofRat(rabs(q)) <= (ofRat(root_floor(q, n)) + ofRat(inv_pow2(n))) * (ofRat(root_floor(q, n)) + ofRat(inv_pow2(n))) {
+theorem ofRat::root_floor(q: Rat, n: ℕ): RootBelow(ofRat(rabs(q)), ofRat(root_floor(q, n)), ofRat(inv_pow2(n))) {
     let K := CReal::field;
     let r := std::num::rat::root_floor(q, n);
     let e := inv_pow2(n);
     have ⟨low, high⟩ := root_floor_spec(q, n);
     have sum: ofRat((r + e) * (r + e)) ≈ (ofRat(r) + ofRat(e)) * (ofRat(r) + ofRat(e)) := K.trans(mul(r + e, r + e), K.mul_congr(add(r, e), add(r, e)));
-    ⟨Order::le_congr(le(root_floor_nonneg(q, n)), zero, K.refl(_)), Order::le_congr(le(low), mul(r, r), K.refl(_)), Order::le_congr(Order::le_of_lt(lt(high)), K.refl(_), sum)⟩
+    RootBelow {
+        nonneg: Order::le_congr(le(root_floor_nonneg(q, n)), zero, K.refl(_)),
+        low: Order::le_congr(le(low), mul(r, r), K.refl(_)),
+        high: Order::le_congr(Order::le_of_lt(lt(high)), K.refl(_), sum),
+    }
 }
 
 inst fn Approx::sqrt({ x: CReal }, { h: 0 <= x }, inst wx: Approx(x)) → Approx(sqrt(x, h)) {
@@ -211,9 +260,8 @@ inst fn Approx::sqrt({ x: CReal }, { h: 0 <= x }, inst wx: Approx(x)) → Approx
         at: λ n => root_floor(wx.at((n + 1) + (n + 1)), n + 1),
         near: λ n => {
             let q := wx.at((n + 1) + (n + 1));
-            have ⟨positive, low, high⟩ := ofRat::root_floor(q, n + 1);
             have close: |x - ofRat(q)| <= ofRat(inv_pow2(n + 1)) * ofRat(inv_pow2(n + 1)) := wx.near((n + 1) + (n + 1)).congr(CReal::field.refl(_), CReal::pow2_add(n + 1, n + 1));
-            sqrt::rounded(sqrt::nonneg(h), sqrt::square(h), positive, CReal::pow2_pos(n + 1), low, high, Rat::abs_near(h, close)).congr(CReal::field.refl(_), CReal::halves(n))
+            sqrt::rounded(sqrt::nonneg(h), sqrt::square(h), CReal::pow2_pos(n + 1), ofRat::root_floor(q, n + 1), Rat::abs_near(h, close)).congr(CReal::field.refl(_), CReal::halves(n))
         },
     }
 }
@@ -267,18 +315,18 @@ theorem doubled::reaches(n: ℕ): n <= doubled(width(n)) {
     by omega
 }
 
-// A step that squares the error, repeated from an error of at most `1/2`. This is how `pi`
+// A step that doubles the number of places, repeated from the first one. This is how `pi`
 // and `log` are computed.
-fn Approx::steps({ x: CReal }, start: ∃ p: Rat, |x - ofRat(p)| <= ofRat(inv_pow2(1)), next: ∀ p: Rat, ∀ n: ℕ, 0 < n → |x - ofRat(p)| <= ofRat(inv_pow2(n)) → ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n + n)), k: ℕ) → ∃ p: Rat, |x - ofRat(p)| <= ofRat(inv_pow2(doubled(k))) {
+fn Approx::steps({ x: CReal }, start: Digits(x, 1), next: ∀ n: ℕ, 0 < n → Digits(x, n) → Digits(x, n + n), k: ℕ) → Digits(x, doubled(k)) {
     match k {
         0 => start,
-        j + 1 with (last) => next(last.witness, doubled(j), doubled::pos(j), last.proof),
+        j + 1 with (last) => next(doubled(j), doubled::pos(j), last),
     }
 }
 
-fn Approx::squaring({ x: CReal }, start: ∃ p: Rat, |x - ofRat(p)| <= ofRat(inv_pow2(1)), next: ∀ p: Rat, ∀ n: ℕ, 0 < n → |x - ofRat(p)| <= ofRat(inv_pow2(n)) → ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n + n))) → Approx(x) {
+fn Approx::doubling({ x: CReal }, start: Digits(x, 1), next: ∀ n: ℕ, 0 < n → Digits(x, n) → Digits(x, n + n)) → Approx(x) {
     of_digits(λ n => {
-        have ⟨p, near⟩ := steps(start, next, width(n));
-        ⟨p, near.wider(ofRat::le(inv_pow2_antitone(n, doubled(width(n)), doubled::reaches(n))))⟩
+        let last := steps(start, next, width(n));
+        Digits { value: last.value, near: last.near.wider(ofRat::le(inv_pow2_antitone(n, doubled(width(n)), doubled::reaches(n)))) }
     })
 }

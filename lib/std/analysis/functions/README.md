@@ -18,7 +18,8 @@ laws are proved there. `CReal` is one, and only the digits need it. `x ≈ y` sa
 are equal, since a number has many sequences that approach it.
 
 [series](series.hthr) has the sums of `c(n) * x^n / n!` that `exp`, `sin` and `cos` come from, and [limit](limit.hthr)
-the derivative of a limit. [rational_points](rational_points.hthr) and [rounded_series](rounded_series.hthr) are for the digits.
+the derivative of a limit. [rational_points](rational_points.hthr), [rounded_series](rounded_series.hthr) and
+[rounded_squares](rounded_squares.hthr) are for the digits.
 
 ## An example of each
 
@@ -84,5 +85,5 @@ theorem e_or_pi: power<CReal>(pi, exp(1), pi::pos) < exp(pi) { approx::lt(Refl()
 `approx(x, n)` works for whatever is made of rational numbers, `+ - * /`, `exp`, `log`, `sqrt`, `sin`, `cos`,
 `pi`, `power`, `max` and `cabs`. Its theorem is `approx::near(x, n): |x - ofRat(approx(x, n))| <= ofRat(inv_pow2(n))`.
 
-A thousand binary places of `pi` are no trouble in a proof. Large arguments such as `exp(100)` still are
+A thousand binary places of `pi` are no trouble in a proof, and neither is `exp(100)`. `sin(100)` still is
 ([issue](../../../../issues/interval-log-and-reduction.md)).

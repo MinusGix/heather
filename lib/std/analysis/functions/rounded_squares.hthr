@@ -1,0 +1,111 @@
+// Squaring again and again with rounded numbers: `exp(q)` is the square of `exp(q / 2)`,
+// and near `0` the series of `exp` needs few terms.
+export import std::num::creal::approx;
+import std::num::rat::round;
+
+// The number `x` up to `off` multiples of `1/2^p`. `count` is a whole number.
+struct Rounded(x: CReal, p: ℕ) {
+    count: Rat,
+    off: ℕ,
+    near: |x - ofRat(count) * ofRat(inv_pow2(p))| <= CReal::field.of_nat(off) * ofRat(inv_pow2(p)),
+}
+
+// `x` is near `v * u`, and `w` is `v * v * u` rounded. Then `x * x` is near `w * u`, since
+// `x * x - (v * u) * (v * u)` is `(x - v * u) * (x + v * u)`.
+theorem Bound::rounded_square<K: OrderedField>(
+    { x, u, v, w, o, m, b, e: K },
+    hu: 0 <= u,
+    near: |x - v * u| <= o * u,
+    size: |v| <= m,
+    new: |v * v * u - w| <= 1,
+    grown: o * (m + m + o) * u <= b,
+    total: e ≈ b + 1,
+): |x * x - w * u| <= e * u
+{
+    have unit: |u| <= u := by linarith;
+    have sum: |x + v * u| <= (m + m + o) * u := by linarith(near, size.mul(unit));
+    have change: |(x - v * u) * (x + v * u)| <= b * u := by linarith(near.mul(sum), K.mul_le(grown, hu));
+    have rounded: |(v * v * u - w) * u| <= 1 * u := new.mul(unit);
+    have same: e * u ≈ b * u + u := by ring(total);
+    by linarith(change, rounded, same)
+}
+
+namespace ofRat {
+    theorem abs_ceil_near(q: Rat): |ofRat(q)| <= CReal::field.of_nat(abs_ceil(q)) {
+        have whole: |q| <= Rat::of_nat(abs_ceil(q)) := Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(q));
+        ⟨by linarith(le(whole.left), neg(Rat::of_nat(abs_ceil(q))), of_nat(abs_ceil(q))), by linarith(le(whole.right), of_nat(abs_ceil(q)))⟩
+    }
+
+    // `q` rounded to a whole number.
+    theorem floor_near(q: Rat): |ofRat(q) - ofRat(Rat::round(q, 0))| <= 1 { by linarith(near(Rat::round_near(q, 0)), one) }
+}
+
+// The algebra of the theorems below. Big letters are the images of rational numbers.
+namespace Bound<K: OrderedField>({ x, a, b, c, d, e, o, s, u, v, w: K }) {
+    theorem whole_square(near: |a - w| <= 1, ha: a ≈ b * u, hb: b ≈ v * v): |v * v * u - w| <= 1 { by linarith(near, (by ring(ha, hb): a ≈ v * v * u)) }
+
+    theorem scaled_near(near: |x - v * u| <= o * u, hw: w ≈ v * u, ha: a ≈ b * u, hb: b ≈ o, small: a <= e): |x - w| <= e {
+        by linarith(near, hw, small, (by ring(ha, hb): a ≈ o * u))
+    }
+
+    theorem moved(near: |x - w| <= e, h: x ≈ a): |a - w| <= e { by linarith }
+
+    theorem twice_rounded(near: |x - a| <= u, new: |a - b| <= u, hb: b ≈ v * u): |x - v * u| <= 2 * u { by linarith }
+
+    theorem grown_error(small: a <= e, ha: a ≈ b * u, hb: b ≈ v * c, hc: c ≈ d + v, hd: d ≈ w + w, hv: v ≈ o, hw: w ≈ s): o * (s + s + o) * u <= e {
+        by linarith(small, (by ring(ha, hb, hc, hd, hv, hw): a ≈ o * (s + s + o) * u))
+    }
+}
+
+// What squaring does to the error, computed with rational numbers.
+fn grown_error(off, size: ℕ, u: Rat) → Rat { Rat::of_nat(off) * (Rat::of_nat(size) + Rat::of_nat(size) + Rat::of_nat(off)) * u }
+
+theorem grown_error::le_ceil(off, size: ℕ, u: Rat):
+    CReal::field.of_nat(off) * (CReal::field.of_nat(size) + CReal::field.of_nat(size) + CReal::field.of_nat(off)) * ofRat(u) <= CReal::field.of_nat(abs_ceil(grown_error(off, size, u)))
+{
+    let o := Rat::of_nat(off);
+    let s := Rat::of_nat(size);
+    Bound::grown_error(ofRat::abs_ceil_near(grown_error(off, size, u)).right, ofRat::mul(o * (s + s + o), u), ofRat::mul(o, s + s + o), ofRat::add(s + s, o), ofRat::add(s, s), ofRat::of_nat(off), ofRat::of_nat(size))
+}
+
+theorem ofRat::square_near(v, u: Rat): |ofRat(v) * ofRat(v) * ofRat(u) - ofRat(Rat::round(v * v * u, 0))| <= 1 {
+    Bound::whole_square(floor_near(v * v * u), mul(v * v, u), mul(v, v))
+}
+
+theorem ofRat::near_scaled({ x: CReal }, { v, u, e: Rat }, { o: ℕ }, near: |x - ofRat(v) * ofRat(u)| <= CReal::field.of_nat(o) * ofRat(u), small: ofRat(Rat::of_nat(o) * u) <= ofRat(e)): |x - ofRat(v * u)| <= ofRat(e) {
+    Bound::scaled_near(near, mul(v, u), mul(Rat::of_nat(o), u), of_nat(o), small)
+}
+
+namespace Rounded({ x, y: CReal }, { p: ℕ }) {
+    fn of_same(b: Rounded(x, p), h: x ≈ y) → Rounded(y, p) { Rounded { count: b.count, off: b.off, near: Bound::moved(b.near, h) } }
+
+    fn of_digits(d: Digits(x, p)) → Rounded(x, p) {
+        let count := ofInt(iquot(Rat::round_step(d.value, p)));
+        Rounded { count: count, off: 2, near: Bound::twice_rounded(d.near, ofRat::near(Rat::round_near(d.value, p)), ofRat::mul(count, inv_pow2(p))) }
+    }
+
+    // `n` places of `x`, if the error is known to be small enough.
+    fn digits({ n: ℕ }, b: Rounded(x, p), slow: Digits(x, n)) → Digits(x, n) {
+        match rle_dec(Rat::of_nat(b.off) * inv_pow2(p), inv_pow2(n)) {
+            Inl(small) => Digits { value: b.count * inv_pow2(p), near: ofRat::near_scaled(b.near, ofRat::le(small)) },
+            Inr(_) => slow,
+        }
+    }
+
+    fn square(b: Rounded(x, p)) → Rounded(x * x, p) {
+        let u := inv_pow2(p);
+        let grown := abs_ceil(grown_error(b.off, abs_ceil(b.count), u));
+        Rounded {
+            count: Rat::round(b.count * b.count * u, 0),
+            off: Succ(grown),
+            near: Bound::rounded_square(
+                Order::le_of_lt(CReal::pow2_pos(p)),
+                b.near,
+                ofRat::abs_ceil_near(b.count),
+                ofRat::square_near(b.count, u),
+                grown_error::le_ceil(_, _, _),
+                CReal::field.of_nat_succ(grown),
+            ),
+        }
+    }
+}
