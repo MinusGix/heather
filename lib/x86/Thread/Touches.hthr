@@ -188,7 +188,7 @@ namespace Vecs {
 
     theorem apart_from(vecs: List<Nat>, n, k: Nat, h: among(vecs, n) == true, g: among(vecs, k) == false): beq(k, n) == false {
         have either: (b: Bool) → beq(k, n) == b → b == false = |b| match b {
-            true => |e| impossible_tf(h.symm.trans(Eq::trans(map_eq(among(vecs), _, _, same_sound(_, _, e)), g))),
+            true => |e| impossible_tf(h.symm.trans(Eq::trans(map_eq(among(vecs), _, _, same_sound(_, _, e).symm), g))),
             false => |_| Refl()
         };
         either(beq(k, n), Refl())

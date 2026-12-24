@@ -222,7 +222,7 @@ namespace Places {
         theorem once_put(e: Near, ys: List<Near>): Once(ys) → Once(put_in(e, |ys| ys, ys)) {
             match ys {
                 Nil => |_| ((), ()),
-                Cons(y, ys) with (ih) => |g| side_when(leb(Succ(e.who), y.who), Once, |q| (older_put(y.who, e, le_of_leb(_, _, q), ys, g.fst), ih(g.snd)), |q| side_when(same(e.who, y.who), Once, |p| (along(|w: Nat| Older(w, ys), same_sound(_, _, p), g.fst), g.snd), |p| {
+                Cons(y, ys) with (ih) => |g| side_when(leb(Succ(e.who), y.who), Once, |q| (older_put(y.who, e, le_of_leb(_, _, q), ys, g.fst), ih(g.snd)), |q| side_when(same(e.who, y.who), Once, |p| (along(|w: Nat| Older(w, ys), same_sound(_, _, p).symm, g.fst), g.snd), |p| {
                     let less = not_below(_, _, q, ne_of_same(_, _, p));
                     ((less, older_still(_, _, less, ys, g.fst)), g)
                 }))
@@ -1666,7 +1666,7 @@ namespace Places {
                     },
                     Inr(no) => {
                         let one = ih.trans(side_false(_, _, _, not_same(_, _, no)));
-                        side_when(same(e.who, j), |ys: List<Near>| about(ys, n) == about(Cons(e, xs), n), |q| one.trans(mapped(|s: Says| either(s, about(xs, n)), of_other(e, n, along(|m: Nat| same(m, n) == false, same_sound(_, _, q), not_same(_, _, no)))).symm), |_| mapped(either(of_name(e, n)), one)).trans(side_false(_, _, _, not_same(_, _, no)).symm)
+                        side_when(same(e.who, j), |ys: List<Near>| about(ys, n) == about(Cons(e, xs), n), |q| one.trans(mapped(|s: Says| either(s, about(xs, n)), of_other(e, n, along(|m: Nat| same(m, n) == false, same_sound(_, _, q).symm, not_same(_, _, no)))).symm), |_| mapped(either(of_name(e, n)), one)).trans(side_false(_, _, _, not_same(_, _, no)).symm)
                     }
                 }
             }

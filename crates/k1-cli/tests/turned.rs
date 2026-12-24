@@ -14,6 +14,9 @@ const REFUSED: &[(&str, &str)] = &[
     ("theorem t(x, y, z: ℕ, h: x = y): z = x { h }", "expected: z == x\n   found: x == y"),
     // One side is open, so it isn't turned.
     ("theorem t(x, y: ℕ, h: x = y): ∃ n: ℕ, y = n ∧ n = n { ⟨_, h, Refl()⟩ }", "   found: x == y"),
+    // The goal says first what `_` is, for a theorem in this file and for an imported one.
+    ("theorem here(a, b: ℕ, h: same(a, b) = true): a = b { same_sound(_, _, h) }\ntheorem t(x, y: ℕ, h: same(x, y) = true): y = x { here(_, _, h) }", "expected: same(y, x) == true\n   found: same(x, y) == true"),
+    ("theorem t(x, y: ℕ, h: same(x, y) = true): y = x { same_sound(_, _, h) }", "expected: same(y, x) == true\n   found: same(x, y) == true"),
     // `rw` and other relations have a direction.
     ("theorem t(x, y: ℕ, h: x = y): y = 1 { rw(h); ?goal }", "rw found no `x` in the goal"),
     ("theorem t(x, y: ℕ, h: x < y): y < x { h }", "expected: y < x\n   found: x < y"),

@@ -919,3 +919,6 @@ theorem second_is: second([5, 6], by decide, by decide) = 1 { Refl() }
 
 // A function's arguments can be given by their names, like those of a theorem.
 theorem by_their_names: over(b = 1, a = 2) = 21 { Refl() }
+
+// An imported theorem has the names of its parameters too.
+theorem from_afar(a, b, c: ℕ, h: a <= b, g: b <= c): a <= c { std::num::nat::le_trans(m = b, n = a, k = c, q = g, p = h) }

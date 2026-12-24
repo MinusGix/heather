@@ -180,8 +180,8 @@ namespace Places {
                     reg(b) => |h| {
                         let e: n(a) == after_(b) = same_eq(_, _, h);
                         match eq_dec(d, b) {
-                            Inl(p) => false_elim(N.fresh(a, e.trans(Eq::trans(mapped(after_, p), N.at_)))),
-                            Inr(no) => same_yes(b, a, once(a, b, e.trans(N.rest(b, no)), |z| some(Eq::trans(e, z))))
+                            Inl(p) => false_elim(N.fresh(a, e.trans(Eq::trans(mapped(after_, p.symm), N.at_)))),
+                            Inr(no) => same_yes(b, a, once(a, b, e.trans(N.rest(b, no)), |z| some(Eq::trans(e.symm, z))))
                         }
                     },
                     root(_) => |h| impossible_ft(h)
