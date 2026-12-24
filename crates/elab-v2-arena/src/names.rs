@@ -25,7 +25,6 @@ pub(super) struct Names {
     pub demand: Option<hydration::Demand>,
     // The module that is speaking, unless it is the last one in `origins`.
     current: Option<Box<str>>,
-    visiting: bool,
     short: HashMap<[u8; 12], u32>,
     long: HashMap<Box<str>, u32>,
     // Open names with several imported origins, sorted by slot.
@@ -93,7 +92,7 @@ impl Names {
 
     /// A local declaration takes precedence over any import of that name.
     pub fn insert(&mut self, name: &str, id: u32) {
-        if !self.visiting && let Some(access) = self.demand.as_ref().and_then(|d| d.access(id)) {
+        if let Some(access) = self.demand.as_ref().and_then(|d| d.access(id)) {
             match access {
                 Access::Open => self.admit(name, id),
                 other => self.hide(name, id, other),
@@ -164,22 +163,6 @@ impl Names {
     /// The module that expects imports starts its own slots.
     pub fn begin(&mut self, first: u32) {
         if let Some(name) = self.current.take() { self.origins.push((first, name)) }
-    }
-
-    /// See the imports as another module does, until [Self::leave].
-    pub fn visit(&mut self, module: &str, scope: impl Fn(u32) -> Access) -> Option<Box<str>> {
-        self.visiting = true;
-        self.rescope(scope);
-        self.current.replace(module.into())
-    }
-
-    pub fn leave(&mut self, current: Option<Box<str>>) {
-        self.visiting = false;
-        self.current = current;
-        if let Some(d) = self.demand.take() {
-            self.rescope(|id| d.access(id).unwrap_or(Access::Open));
-            self.demand = Some(d);
-        }
     }
 
     /// A declaration of another module, if it is loaded.
@@ -382,8 +365,24 @@ impl Module {
         self.names.get(key).or_else(|| self.lookup(key))
     }
 
+    /// The record and the position of the field that a projection gives.
+    pub(super) fn projection(&self, id: u32) -> Option<(u32, usize)> {
+        let &(family, _) = self.observations.get(&id)?;
+        // A record has its constructor before the projections.
+        Some((family, (id - family - if self.families[&family].co { 1 } else { 2 }) as usize))
+    }
+
+    /// The name that a stored module has for this slot.
     pub(super) fn global_name(&self, id: u32) -> String {
-        self.names.name(id).map_or_else(|| format!("#{id}"), str::to_owned)
+        if let Some(name) = self.names.name(id) { return name.to_owned() }
+        // Projections and recursors are written in other ways, so no scope has them.
+        let part = if let Some((family, field)) = self.projection(id) {
+            let family = &self.families[&family];
+            Some((family, family.projections[field].as_str()))
+        } else {
+            self.recursors.get(&id).map(|of| &self.families[of]).map(|family| (family, if family.co { "corec" } else { "rec" }))
+        };
+        part.map_or_else(|| format!("#{id}"), |(family, name)| format!("{}::{name}", family.owner))
     }
 
     /// The shortest spelling that resolves to this slot here.
