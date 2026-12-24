@@ -1,6 +1,6 @@
 # Matrices
 
-A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in three trials in
+A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in four trials in
 [matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
 tried it. **Planned** means that nobody has. The trials go when the library has what they show.
 
@@ -106,19 +106,34 @@ Matrices of size `n × n` are a `Semiring` themselves (checked), so `A + B`, `A 
 
 ## Elimination
 
-Planned, for step 3. The answer to `A * x ≈ b` proves itself, whichever it is:
+Checked, in the [fourth trial](matrices/4-solve.hthr). `solve` answers every system `A * x ≈ b`, for all sizes and over every field whose zero can be tested. It
+never gives up, and the answer proves itself, whichever it is:
 
 ```heather
 inductive Solution<m: ℕ, n: ℕ, K: Field>(A: Matrix<m, n, K>, b: Vector<m, K>) {
     solved(x: Vector<n, K>, right: A * x ≈ b),
-    none(y: Vector<m, K>, left: Aᵀ * y ≈ 0, apart: ¬(dot(y, b) ≈ 0)),
+    none(y: Vector<m, K>, orthogonal: Aᵀ * y ≈ 0, apart: ¬(dot(b, y) ≈ 0)),
 }
+
+fn solve<K: Field>(test: ∀ x: K, x ≈ 0 ∨ ¬(x ≈ 0), { m: ℕ }, n: ℕ) → (A: Matrix<m, n, K>) → (b: Vector<m, K>) → Solution<m, n, K>(A, b)
 ```
 
-The second case says why there is no solution. If `A * x ≈ b`, then `dot(y, b) ≈ dot(y, A * x) ≈ dot(Aᵀ * y, x) ≈ 0`, which is `dot_transpose`. Elimination finds such a `y` by doing to a unit
-matrix what it does to the rows of `A`.
+The second case says why there is no solution. If `A * x ≈ b`, then `dot(b, y) ≈ dot(A * x, y) ≈ dot(x, Aᵀ * y) ≈ 0`, which is `dot_transpose` (`none_is_right`).
 
-The rational numbers and `Mod(p)` can use it. Real numbers can't, since nothing decides whether one is zero. `Rat` is only an `OrderedField` today, so it needs an instance of `Field`.
+The recursion is on the columns. A row `p` whose first number isn't 0 is subtracted from all rows, `c(i)` times from row `i`, and the other columns are a system with one unknown
+less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows of `A` by one theorem about sums, `sum_back`, which serves the first column, the others and `b`.
+
+Mod 7 it finds `x = 2, y = 1` for `2x + y = 5, x + 3y = 5`, and for `2x + y = 5, 4x + 2y = 1` the reason `(5, 1)`: five times the first row and once the second are 0 on the left and 5
+on the right. Both are `Refl()`.
+
+What has to happen before it goes into the library:
+
+- **Rows after each step.** The system with one unknown less is a function that asks the one before it several times, so the work multiplies with each column. A system with 6
+  unknowns computes in the kernel, and one with 8 runs out of steps (tried). Keeping each step as rows should repair it, as it did for the powers above. Planned.
+- **A test for zero.** `test` is an argument now. `Mod(p)` has one in `Mod::decide`. A class for it is better, so that one writes `solve(A, b)`. Planned.
+- **`Field<Rat>`.** `Rat` is only an `OrderedField` today. Real numbers can't be used, since nothing decides whether one is zero.
+
+The rank and the determinant don't fall out of this: `solve` doesn't return the steps that it took.
 
 ## What is missing in the language
 
