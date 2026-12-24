@@ -145,7 +145,6 @@ namespace Pages({ count: u64 }) {
             }⟩
         }
     }
-
 }
 
 // Where the search ends.

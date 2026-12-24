@@ -34,7 +34,6 @@ import self::taking;
 import self::adding;
 import self::giving;
 
-
 // # The first page
 struct Began(h: Growing, ps: List<Piece>, after: Growing) {
     held: Held(after.space.words, after.long.toNat(), ps),
@@ -424,7 +423,7 @@ theorem Place::word({ h: Growing }, { ps: List<Piece> }, { b, i: u64 }, { ws: Li
 struct Wrote_word(ps: List<Piece>, b: Nat, ys: List<u64>, after: Growing) {
     qs: List<Piece>,
     held: Held(after.space.words, after.long.toNat(), qs),
-    blocks: ∀ c: Nat, look(qs)(c) = (look(ps).with(b, Some(ys)))(c)
+    blocks: ∀ c: Nat, look(qs)(c) = (look(ps).with (b, Some(ys)))(c)
 }
 
 // One word in the words of the heap.
@@ -466,7 +465,7 @@ theorem piece_wrote(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.lon
                 }
             }))
         },
-        blocks: λ d => eq_subst_l(λ(b: Nat) => look(replace(ps, j, q))(d) = (look(ps).with(b, Some(ys)))(d), b_is, look_changed(ps, held.order, j, p, q, at, Refl(), Refl(), c.toNat(), State::block_low(p.heap, _, ws, had), Some(ys), State::store_right(p.heap, c.toNat(), ws, ys, had, same_long), d))
+        blocks: λ d => eq_subst_l(λ(b: Nat) => look(replace(ps, j, q))(d) = (look(ps).with (b, Some(ys)))(d), b_is, look_changed(ps, held.order, j, p, q, at, Refl(), Refl(), c.toNat(), State::block_low(p.heap, _, ws, had), Some(ys), State::store_right(p.heap, c.toNat(), ws, ys, had, same_long), d))
     }
 }
 
@@ -516,7 +515,7 @@ fn Out_of_memory(h: Growing, n: u64) → Sort { ∃ ps: List<Piece>, ∃ holds: 
 // That is why `s` can't give all of this. It could give all but the last block.
 fn Growing::Short(s: Growing, all: List<Ask>) → Sort { ∃ log: List<Ask>, ∃ n: u64, ∃ h: Growing, all = Cons(Ask::took(n.toNat()), log) ∧ Became(s, log, h) ∧ Out_of_memory(h, n) }
 
-theorem same_with({ as_, bs: Contents }, b: Nat, now: Option<List<u64>>, same_: ∀ c: Nat, as_(c) = bs(c), c: Nat): (as_.with(b, now))(c) = (bs.with(b, now))(c) { cong(λ(o: Option<List<u64>>) => if same(c, b) { now } else { o }, _, _, same_(c)) }
+theorem same_with({ as_, bs: Contents }, b: Nat, now: Option<List<u64>>, same_: ∀ c: Nat, as_(c) = bs(c), c: Nat): (as_.with (b, now))(c) = (bs.with (b, now))(c) { cong(λ(o: Option<List<u64>>) => if same(c, b) { now } else { o }, _, _, same_(c)) }
 
 // Whoever has a block has pieces.
 theorem Has_pieces::held({ h: Growing }, { ps: List<Piece> }, holds: Has_pieces(h, ps), { b: Nat }, { ws: List<u64> }, had: look(ps)(b) = Some(ws)): Held(h.space.words, h.long.toNat(), ps) {

@@ -20,7 +20,6 @@ import std::memory::memory::growing;
 import self::pieces;
 import self::held;
 
-
 // Nothing changed.
 struct Untouched(h, after: Growing) {
     words: after.space.words = h.space.words,
@@ -168,7 +167,7 @@ struct Block(ps: List<Piece>, n: Nat, b: u64, after: Growing) {
     found: List<u64>,
     size: len(found) = n,
     free: look(ps)(b.toNat()) = None,
-    blocks: ∀ c: Nat, look(qs)(c) = (look(ps).with(b.toNat(), Some(found)))(c)
+    blocks: ∀ c: Nat, look(qs)(c) = (look(ps).with (b.toNat(), Some(found)))(c)
 }
 
 fn Gave::block({ h: Growing }, { ps: List<Piece> }, { i: Nat }, { p: Piece }, { n: Nat }, { b: u64 }, { after: Growing }, order: InOrder(ps), at: nth(ps, i) = Some(p), g: Gave(h, ps, i, p, n, b, after)) → Block(ps, n, b, after) {
@@ -251,7 +250,7 @@ fn any_next(n, i, k: u64, g: Growing, found: Bool, b: u64) → So_far {
 // One round of `take_any`.
 fn any_round(n, i, k: u64, g: Growing, found: Bool, b: u64) → So_far {
     let next := any_next(n, i, k, g, found, b);
-    if !found { (next.fst, (next.snd.fst, next.snd.snd)) } else { (g, (found, b)) }
+    if ! found { (next.fst, (next.snd.fst, next.snd.snd)) } else { (g, (found, b)) }
 }
 
 theorem any_round_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h, ps), n, k, i: u64, size: k.toNat() = len(ps), low: i < k, g: Growing, found: Bool, b: u64, so_far: TookAny(h, ps, n.toNat(), i.toNat(), g, found, b)): TookAny(h, ps, n.toNat(), Succ(i.toNat()), (any_round(n, i, k, g, found, b)).fst, (any_round(n, i, k, g, found, b)).snd.fst, (any_round(n, i, k, g, found, b)).snd.snd) {

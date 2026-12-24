@@ -21,13 +21,11 @@ import self::pieces;
 import self::held;
 import self::taking;
 
-
-
 // The block at `b` is gone, and all others are as before.
 struct Without(ps: List<Piece>, b: Nat, after: Growing) {
     qs: List<Piece>,
     held: Held(after.space.words, after.long.toNat(), qs),
-    blocks: ∀ c: Nat, look(qs)(c) = (look(ps).with(b, None))(c)
+    blocks: ∀ c: Nat, look(qs)(c) = (look(ps).with (b, None))(c)
 }
 
 theorem Growing::give_piece_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), i: Nat, p: Piece, at: nth(ps, i) = Some(p), start: u64, is: start.toNat() = p.start, fits: p.start + p.size <= h.long.toNat(), c, n: u64, ws: List<u64>, had: p.heap.block(c.toNat()) = Some(ws), size_is: len(ws) = n.toNat(), t: PieceThere(start, p.count, h.long)): Without(ps, p.start + c.toNat(), Growing::give_piece(h, start, p.count, c, n, t)) {
@@ -83,7 +81,7 @@ fn Given_back(h: Growing, ps: List<Piece>, b: Nat, at, k: Nat, after: Growing, f
 // One round of `give`.
 fn give_round(k, b, n, i: u64, g: Growing, found: Bool) → Sigma(λ(_: Growing) => Bool) {
     let next := Growing::give_if(g, found, k - 1 - i, b, n);
-    if !found { (next.fst, next.snd) } else { (g, found) }
+    if ! found { (next.fst, next.snd) } else { (g, found) }
 }
 
 theorem give_round_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), k: u64, size: k.toNat() = len(ps), b, n: u64, ws: List<u64>, had: look(ps)(b.toNat()) = Some(ws), size_is: len(ws) = n.toNat(), f: Its_piece(ps, b.toNat()), i: u64, low: i < k, g: Growing, found: Bool, so_far: Given_back(h, ps, b.toNat(), f.i, i.toNat(), g, found)): Given_back(h, ps, b.toNat(), f.i, Succ(i.toNat()), (give_round(k, b, n, i, g, found)).fst, (give_round(k, b, n, i, g, found)).snd) {

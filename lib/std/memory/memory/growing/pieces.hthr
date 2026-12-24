@@ -127,7 +127,7 @@ theorem choose_other<A>({ d, c: Nat }, x, y: A, not: ¬(d = c)): (if same(d, c) 
 
 // # One of them changes
 // One block of piece `i` is another one now, or a new one, or gone. The other pieces are as before.
-theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: nth(ps, i) = Some(p), start: q.start = p.start, count: q.count = p.count, c: Nat, low: c < p.size, now: Option<List<u64>>, right: ∀ d: Nat, q.heap.block(d) = (if same(d, c) { now } else { p.heap.block(d) }), b: Nat): look(replace(ps, i, q))(b) = (look(ps).with(p.start + c, now))(b) {
+theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: nth(ps, i) = Some(p), start: q.start = p.start, count: q.count = p.count, c: Nat, low: c < p.size, now: Option<List<u64>>, right: ∀ d: Nat, q.heap.block(d) = (if same(d, c) { now } else { p.heap.block(d) }), b: Nat): look(replace(ps, i, q))(b) = (look(ps).with (p.start + c, now))(b) {
     match ps generalizing (order, i, at) {
         Nil => nil_nth(at),
         Cons(r, rest) with (ih) => match i generalizing (at) {
@@ -140,7 +140,7 @@ theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, a
                         trans(_, _, _, here, trans(_, _, _, right(b - p.start), match eq_dec(b, p.start + c) {
                             Inl(same) => {
                                 rw(choose_here(now, p.heap.block(b - p.start), (by omega: b - p.start = c)));
-                                sym(_, _, trans(_, _, _, cong(look(Cons(p, rest)).with(p.start + c, now), _, _, same), Contents::here(_, _, now)))
+                                sym(_, _, trans(_, _, _, cong(look(Cons(p, rest)).with (p.start + c, now), _, _, same), Contents::here(_, _, now)))
                             },
                             Inr(not) => {
                                 have other: ¬(b - p.start = c) := λ is => not(by omega);

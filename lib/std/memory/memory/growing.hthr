@@ -265,7 +265,7 @@ namespace Growing {
         let mut found := false;
         let mut b: u64 := 0;
         for i in k {
-            if !found {
+            if ! found {
                 match self.take_in(k - 1 - i, n) {
                     None => {},
                     Some(at) => {
@@ -290,7 +290,7 @@ namespace Growing {
         let k := self.pieces();
         let mut found := false;
         for i in k {
-            if !found {
+            if ! found {
                 self.give_if(&mut found, k - 1 - i, b, n);
             }
         }
@@ -383,7 +383,7 @@ namespace Growing {
         let mut size := larger(larger(self.long >> 9, 16), least);
         let mut done := false;
         for i in tries {
-            if !done && least < size {
+            if ! done && least < size {
                 self.try_size(&mut size, &mut done, least);
             }
         }

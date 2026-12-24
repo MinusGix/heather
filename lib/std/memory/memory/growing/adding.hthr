@@ -437,7 +437,7 @@ theorem Growing::try_size_right(h, g: Growing, ps: List<Piece>, held: Held(h.spa
 // One round of `add_large`.
 fn size_round(least: u64, g: Growing, size: u64, done: Bool) → Sigma(λ(_: Growing) => Sigma(λ(_: u64) => Bool)) {
     let next := Growing::try_size(g, size, done, least);
-    if !done && least < size { (next.fst, (next.snd.fst, next.snd.snd)) } else { (g, (size, done)) }
+    if ! done && least < size { (next.fst, (next.snd.fst, next.snd.snd)) } else { (g, (size, done)) }
 }
 
 theorem size_round_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), least: u64, some: 1 <= least, room: len(ps) < 255, g: Growing, size: u64, done: Bool, so_far: TryLarge(h, ps, least, g, done)): TryLarge(h, ps, least, (size_round(least, g, size, done)).fst, (size_round(least, g, size, done)).snd.snd) {
