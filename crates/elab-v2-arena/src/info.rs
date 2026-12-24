@@ -19,6 +19,9 @@ pub enum InfoKind {
     /// From `span.start` to `span.end` the block's context is `context`
     /// (between statements; combines with the enclosing `Expected` goal).
     Scope,
+    /// The name after a dot is this method, or a field of this type. `ty` is
+    /// what the declaration is called.
+    Member(u32),
 }
 
 /// One spelled fact about a UTF-8 byte span of the declaration.
@@ -99,6 +102,11 @@ impl Elab<'_, '_> {
         });
     }
 
+    #[cold]
+    pub(super) fn note_member(&mut self, span: s::Span, id: u32) {
+        self.notes.push(RawNote { kind: InfoKind::Member(id), span, ty: None, ctx: Vec::new(), lets: Vec::new() });
+    }
+
     /// Record parameter types on their header names and the full Pi-closed
     /// declaration type on `h.name.span`.
     #[cold]
@@ -161,12 +169,15 @@ impl Elab<'_, '_> {
         for note in notes {
             *self.ctx = note.ctx;
             self.lets = note.lets;
-            let ty = note.ty.map(|t| {
-                let t = self.a.beta(t).unwrap_or(t);
-                self.format_local(t, self.ctx.len())
-            });
+            let ty = match note.kind {
+                InfoKind::Member(id) => Some(self.module.global_name(id)),
+                _ => note.ty.map(|t| {
+                    let t = self.a.beta(t).unwrap_or(t);
+                    self.format_local(t, self.ctx.len())
+                }),
+            };
             let context = match note.kind {
-                InfoKind::Inferred => Vec::new(),
+                InfoKind::Inferred | InfoKind::Member(_) => Vec::new(),
                 InfoKind::Expected | InfoKind::Scope => {
                     let goal_ref = ty.as_deref().unwrap_or("");
                     self.format_context_entries(goal_ref)
@@ -221,6 +232,15 @@ pub fn goal_at(items: &[InfoItem], pos: u32) -> Option<GoalAt<'_>> {
         span: expected.span,
         goal: expected.ty.as_deref()?,
         context: &scope.unwrap_or(expected).context[..],
+    })
+}
+
+/// What the member at UTF-8 byte offset `pos` is, or whose field, and the name
+/// of that.
+pub fn member_at(items: &[InfoItem], pos: u32) -> Option<(u32, &str)> {
+    items.iter().find_map(|item| match item.kind {
+        InfoKind::Member(id) if item.span.start <= pos && pos <= item.span.end => Some((id, item.ty.as_deref()?)),
+        _ => None,
     })
 }
 

@@ -78,7 +78,7 @@ pub fn complete(
     }
 
     // Current-file declarations: prefer live parse, merge `last_good_decls` for half-typed buffers.
-    let mut local_decls = collect_decls(source);
+    let mut local_decls = collect_decls(source).to_vec();
     if local_decls.is_empty() && !last_good_decls.is_empty() {
         local_decls = last_good_decls.to_vec();
     } else if !last_good_decls.is_empty() {
@@ -109,8 +109,8 @@ pub fn complete(
             }
         }
         for src in upstream {
-            for d in collect_decls(&src.text) {
-                if matches_owner(&d, &owner) && starts_with_ci(&d.name, &prefix) {
+            for d in collect_decls(&src.text).iter() {
+                if matches_owner(d, &owner) && starts_with_ci(&d.name, &prefix) {
                     insert_candidate(&mut out, Candidate {
                         label: d.name.clone(),
                         kind: symbol_kind_to_completion_kind(d.kind),
@@ -124,8 +124,8 @@ pub fn complete(
         // Also search unimported project & library modules for `owner::member` with auto-import!
         if out.is_empty() {
             for (mod_name, text) in unimported_modules(current_path, &imported_modules, open_docs, workspace_roots, library_dir) {
-                for d in collect_decls(&text) {
-                    if matches_owner(&d, &owner) && starts_with_ci(&d.name, &prefix) {
+                for d in collect_decls(&text).iter() {
+                    if matches_owner(d, &owner) && starts_with_ci(&d.name, &prefix) {
                         insert_candidate(&mut out, Candidate {
                             label: d.name.clone(),
                             kind: symbol_kind_to_completion_kind(d.kind),
@@ -162,8 +162,8 @@ pub fn complete(
             }
         }
         for src in upstream {
-            for d in collect_decls(&src.text) {
-                if is_dot_member(&d, &owner) && starts_with_ci(&d.name, &prefix) {
+            for d in collect_decls(&src.text).iter() {
+                if is_dot_member(d, &owner) && starts_with_ci(&d.name, &prefix) {
                     insert_candidate(&mut out, Candidate {
                         label: d.name.clone(),
                         kind: symbol_kind_to_completion_kind(d.kind),
@@ -202,8 +202,8 @@ pub fn complete(
             }
         }
         for src in upstream {
-            for d in collect_decls(&src.text) {
-                if matches_owner(&d, owner) && starts_with_ci(&d.name, prefix) {
+            for d in collect_decls(&src.text).iter() {
+                if matches_owner(d, owner) && starts_with_ci(&d.name, prefix) {
                     insert_candidate(&mut out, Candidate {
                         label: d.name.clone(),
                         kind: symbol_kind_to_completion_kind(d.kind),
@@ -256,7 +256,7 @@ pub fn complete(
         }
     }
     for src in upstream {
-        for d in collect_decls(&src.text) {
+        for d in collect_decls(&src.text).iter() {
             if d.kind != 8 && starts_with_ci(&d.name, prefix) {
                 insert_candidate(&mut out, Candidate {
                     label: d.name.clone(),
@@ -273,7 +273,7 @@ pub fn complete(
     // triggered once the user has typed at least 1 character (avoids huge unfiltered lists).
     if !prefix.is_empty() {
         for (mod_name, text) in unimported_modules(current_path, &imported_modules, open_docs, workspace_roots, library_dir) {
-            for d in collect_decls(&text) {
+            for d in collect_decls(&text).iter() {
                 if d.kind == 8 {
                     continue;
                 }

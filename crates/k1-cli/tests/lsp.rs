@@ -1306,3 +1306,50 @@ fn nothing_is_left_behind_unless_a_cache_is_named() {
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&temp);
 }
+
+#[test]
+fn definitions_follow_the_elaborator_and_not_the_spelling() {
+    let dir = temp_dir("meaning");
+    // Two imports have a `size`, and only one of them is in scope.
+    let files = [
+        ("first", "struct Box { size: Nat }\nfn size(n: Nat) -> Nat { n }\nfn Box::twice(b: Box) -> Nat { b.size + b.size }\n"),
+        ("second", "// The one that is meant.\nfn size(n: Nat) -> Nat { Succ(n) }\ninductive Way { Up, Down }\n"),
+    ];
+    for (name, text) in files { fs::write(dir.join(format!("{name}.hthr")), text).unwrap(); }
+    let main = "\
+import first::{Box, Box::twice};
+import second;
+import std::core::logic;
+fn a -> Nat { size(1) }
+fn b(x: Box) -> Nat { x.size + x.twice() }
+fn c(w: Way) -> Nat { match w { Up => 0, Down => 1 } }
+theorem d({ P, Q: Sort }, h: P ∧ Q): P { h.left }
+";
+    let uri = uri_of(&dir.join("main.hthr"));
+    let mut client = LspClient::start_in(&dir);
+    client.open(&uri, main);
+    assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+    let place = |needle: &str, skip: usize| {
+        let byte = main.find(needle).unwrap() + skip;
+        let line = main[..byte].matches('\n').count();
+        let start = main[..byte].rfind('\n').map_or(0, |i| i + 1);
+        at(&uri, line as u32, main[start..byte].encode_utf16().count() as u32)
+    };
+    let cases = [
+        ("size(1)", 1, "second.hthr", 1, 3),
+        ("x.size", 3, "first.hthr", 0, 13),
+        ("x.twice", 3, "first.hthr", 2, 8),
+        ("Down =>", 1, "second.hthr", 2, 20),
+        ("h.left", 3, "logic.hthr", 37, 4),
+    ];
+    for (id, (needle, skip, file, line, character)) in (10..).zip(cases) {
+        let found = client.request(id, "textDocument/definition", place(needle, skip));
+        assert!(found["uri"].as_str().is_some_and(|uri| uri.ends_with(file)), "{needle}: {found}");
+        assert_eq!(found["range"]["start"], json!({ "line": line, "character": character }), "{needle}: {found}");
+    }
+    // The comment comes from the same declaration.
+    let hover = client.request(30, "textDocument/hover", place("size(1)", 1));
+    assert!(hover["contents"]["value"].as_str().unwrap().contains("The one that is meant."), "{hover}");
+    client.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

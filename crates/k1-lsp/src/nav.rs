@@ -3,13 +3,15 @@
 //! (`textDocument/definition`), and find references (`textDocument/references`).
 use crate::hover::path_at;
 use crate::protocol::{path_from_uri, range, uri_from_path};
-use heather_elab_v2_arena::{InfoItem, type_at};
-use heather_k1_modules::files;
+use heather_elab_v2_arena::{InfoItem, member_at};
+use heather_k1_modules::{Symbol, editor::EditorSession};
 use heather_syntax_v2::{Ast, DeclId, Expr, ExprId, Header, Item, Kind, PatId, Pattern, Span, Stmt, Surface, parse_file};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 // LSP SymbolKind constants.
 const SK_MODULE: u8 = 2;
@@ -34,12 +36,45 @@ pub struct DeclEntry {
     pub name_span: Span,
 }
 
-/// Extract all declarations, constructors, and fields from `source` in source order.
-pub fn collect_decls(source: &str) -> Vec<DeclEntry> {
+type Tables = BTreeMap<(usize, u64), Arc<Vec<DeclEntry>>>;
+
+/// All declarations, constructors and fields of a text, in its order. The last
+/// answers are kept, because completion looks through every file there is.
+pub fn collect_decls(source: &str) -> Arc<Vec<DeclEntry>> {
+    static KNOWN: Mutex<Tables> = Mutex::new(Tables::new());
+    let hash = (source.len(), BuildHasherDefault::<DefaultHasher>::default().hash_one(source));
+    if let Some(found) = KNOWN.lock().unwrap().get(&hash) { return found.clone() }
     let ast = parse_file(source);
     let mut out = Vec::new();
     collect_decls_in(&ast, &ast.roots, "", &mut out);
+    let out = Arc::new(out);
+    let mut known = KNOWN.lock().unwrap();
+    if known.len() >= 8192 { known.clear(); }
+    known.insert(hash, out.clone());
     out
+}
+
+/// The declaration that a module gives a name. A constructor is there under
+/// its own name and under that of its type.
+fn declared(source: &str, name: &str) -> Option<DeclEntry> {
+    let decls = collect_decls(source);
+    let bare = |d: &DeclEntry| {
+        let scope = d.qualified.strip_suffix(&d.name)?.strip_suffix("::")?.strip_suffix(d.owner.as_deref()?)?;
+        Some(format!("{scope}{}", d.name))
+    };
+    decls.iter().find(|d| d.qualified == name)
+        .or_else(|| decls.iter().find(|d| d.kind == SK_CONSTRUCTOR && bare(d).as_deref() == Some(name)))
+        .cloned()
+}
+
+/// A file as the last check left it.
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    pub path: &'a Path,
+    pub source: &'a str,
+    /// What the declaration at the cursor says about its parts.
+    pub items: &'a [InfoItem],
+    pub session: &'a EditorSession,
 }
 
 fn header_qualifier(ast: &Ast<'_>, h: &Header) -> String {
@@ -387,7 +422,7 @@ pub fn workspace_symbols(
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_owned();
-        for decl in collect_decls(&text) {
+        for decl in collect_decls(&text).iter().cloned() {
             let lower_name = decl.name.to_ascii_lowercase();
             let lower_qual = decl.qualified.to_ascii_lowercase();
             let rank = if needle.is_empty() {
@@ -419,9 +454,9 @@ pub fn workspace_symbols(
     matches.into_iter().map(|(_, _, _, _, _, v)| v).collect()
 }
 
-/// Resolved target of an identifier at a cursor, used by both `definition` and `references`.
+/// What an identifier at a cursor means, for `definition`, `references` and hover.
 #[derive(Clone, Debug)]
-enum Target {
+pub enum Target {
     File(PathBuf),
     Local {
         decl_span: Span,
@@ -432,23 +467,25 @@ enum Target {
         path: PathBuf,
         source: String,
         def_span: Span,
+        /// Where the declaration starts, below its comment.
+        start: u32,
         qualified: String,
         short: String,
+        kind: u8,
     },
 }
 
+impl Target {
+    fn global(path: &Path, source: &str, decl: DeclEntry) -> Self {
+        Self::Global { path: path.to_owned(), source: source.to_owned(), def_span: decl.name_span, start: decl.full_span.start,
+            qualified: decl.qualified, short: decl.name, kind: decl.kind }
+    }
+}
+
 /// Go to definition (`textDocument/definition`).
-pub fn definition(
-    current_path: &Path,
-    source: &str,
-    pos: u32,
-    items: &[InfoItem],
-    upstream: &[files::Source],
-    imports: &[(String, Span, PathBuf)],
-) -> Value {
-    let Some(target) = resolve_target(current_path, source, pos, items, upstream, imports) else {
-        return Value::Null;
-    };
+pub fn definition(view: View<'_>, pos: u32) -> Value {
+    let Some(target) = resolve_target(view, pos) else { return Value::Null };
+    let (current_path, source) = (view.path, view.source);
     match target {
         Target::File(path) => json!({
             "uri": uri_from_path(&path),
@@ -466,21 +503,9 @@ pub fn definition(
 }
 
 /// Find references (`textDocument/references`), deterministic sorted locations.
-#[allow(clippy::too_many_arguments)]
-pub fn references(
-    current_path: &Path,
-    source: &str,
-    pos: u32,
-    include_declaration: bool,
-    items: &[InfoItem],
-    upstream: &[files::Source],
-    imports: &[(String, Span, PathBuf)],
-    open_docs: &BTreeMap<PathBuf, String>,
-    workspace_roots: &[PathBuf],
-) -> Vec<Value> {
-    let Some(target) = resolve_target(current_path, source, pos, items, upstream, imports) else {
-        return Vec::new();
-    };
+pub fn references(view: View<'_>, pos: u32, include_declaration: bool, open_docs: &BTreeMap<PathBuf, String>, workspace_roots: &[PathBuf]) -> Vec<Value> {
+    let Some(target) = resolve_target(view, pos) else { return Vec::new() };
+    let (current_path, source) = (view.path, view.source);
 
     match target {
         Target::File(_) => Vec::new(),
@@ -537,7 +562,7 @@ pub fn references(
                 // Check if another file shadows `short` with its own top-level decl.
                 let other_decl_spans: BTreeSet<(u32, u32)> = if !is_def_file {
                     collect_decls(&text)
-                        .into_iter()
+                        .iter()
                         .filter(|d| d.name == short)
                         .map(|d| (d.name_span.start, d.name_span.end))
                         .collect()
@@ -593,136 +618,63 @@ fn file_mentions_import(ast: &Ast<'_>, stem: &str) -> bool {
     false
 }
 
-fn resolve_target(
-    current_path: &Path,
-    source: &str,
-    pos: u32,
-    items: &[InfoItem],
-    upstream: &[files::Source],
-    imports: &[(String, Span, PathBuf)],
-) -> Option<Target> {
+pub fn resolve_target(view: View<'_>, pos: u32) -> Option<Target> {
+    let View { path: current_path, source, items, session } = view;
     let ast = parse_file(source);
-
-    // 1. Cursor on an `import` line (either module path -> file, or selective name -> decl).
-    for (mod_name, imp_span, imp_path) in imports {
-        if imp_span.start <= pos && pos <= imp_span.end {
-            // Check selective import names `import m::{foo, bar};`.
-            for (decl_id, names) in &ast.selections {
-                if ast[*decl_id].span == *imp_span {
-                    for name in names {
-                        if name.span.start <= pos && pos <= name.span.end {
-                            let wanted = ast[name.kind];
-                            if let Some(src) = upstream.iter().find(|s| s.name == *mod_name)
-                                && let Some(decl) = find_decl_in_source(&src.text, wanted, None)
-                            {
-                                return Some(Target::Global {
-                                    path: src.path.clone(),
-                                    source: src.text.clone(),
-                                    def_span: decl.name_span,
-                                    qualified: decl.qualified,
-                                    short: decl.name,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-            return Some(Target::File(imp_path.clone()));
+    let module = |name: &str| session.upstream_sources().iter().find(|src| src.name == name);
+    let namespace = enclosing_namespace(&ast, pos).unwrap_or_default();
+    let elsewhere = |found: Symbol| {
+        let src = module(&found.module)?;
+        Some(Target::global(&src.path, &src.text, declared(&src.text, &found.name)?))
+    };
+    let here = |name: &str| {
+        let mut scope = namespace.as_str();
+        loop {
+            if let Some(decl) = declared(source, &format!("{scope}{name}")) { return Some(decl) }
+            let outer = scope.strip_suffix("::")?;
+            scope = &scope[..outer.rfind("::").map_or(0, |i| i + 2)];
         }
+    };
+
+    // An import names a file, or some of its declarations.
+    let imports = session.direct_import_targets();
+    if let Some((name, span, path)) = imports.iter().find(|(_, span, _)| span.start <= pos && pos <= span.end) {
+        let chosen = ast.selections.iter().filter(|(id, _)| ast[*id].span == *span).flat_map(|(_, names)| names)
+            .find(|name| name.span.start <= pos && pos <= name.span.end);
+        if let Some(chosen) = chosen && let Some(src) = module(name) && let Some(decl) = declared(&src.text, ast[chosen.kind]) {
+            return Some(Target::global(&src.path, &src.text, decl))
+        }
+        return Some(Target::File(path.clone()))
     }
 
-    // 2. Field/method access after a dot (`receiver.member`).
-    if let Some((dot_pos, member)) = dot_member_at(source, pos) {
-        let receiver_type = dot_pos
-            .checked_sub(1)
-            .and_then(|before| type_at(items, before))
-            .and_then(|t| t.inferred.or(t.expected))
-            .and_then(type_head_name);
-        if let Some(owner) = receiver_type.as_deref() {
-            if let Some(decl) = find_member_in_source(source, owner, &member) {
-                return Some(Target::Global {
-                    path: current_path.to_path_buf(),
-                    source: source.to_owned(),
-                    def_span: decl.name_span,
-                    qualified: decl.qualified,
-                    short: decl.name,
-                });
-            }
-            for src in upstream {
-                if let Some(decl) = find_member_in_source(&src.text, owner, &member) {
-                    return Some(Target::Global {
-                        path: src.path.clone(),
-                        source: src.text.clone(),
-                        def_span: decl.name_span,
-                        qualified: decl.qualified,
-                        short: decl.name,
-                    });
-                }
-            }
-        }
+    // The elaborator knows the type of a receiver, and so what `member` is.
+    if let Some(member) = dot_member_at(source, pos) {
+        let (id, name) = member_at(items, pos)?;
+        let owner = match session.slot(id) {
+            Some(found) => elsewhere(found)?,
+            None => Target::global(current_path, source, declared(source, name)?),
+        };
+        let Target::Global { path, source, qualified, short, .. } = &owner else { return None };
+        let field = declared(source, &format!("{qualified}::{member}")).filter(|_| *short != member);
+        return Some(field.map_or_else(|| owner.clone(), |decl| Target::global(path, source, decl)))
     }
 
     let full = path_at(source, pos)?;
-    let short = full.rsplit("::").next().unwrap_or(&full);
-
-    // 3. Bare name -> check local binders in the enclosing declaration first.
-    if !full.contains("::")
-        && let Some((decl_span, def_span)) = find_local_binder(&ast, pos, short)
-    {
-        return Some(Target::Local {
-            decl_span,
-            def_span,
-            name: short.to_owned(),
-        });
+    let own = here(&full);
+    // A pattern binds a name, unless it is that of a constructor.
+    let constructs = |target: &Target| matches!(target, Target::Global { kind: SK_CONSTRUCTOR, .. });
+    if !full.contains("::") && let Some((decl_span, def_span)) = find_local_binder(&ast, pos, &full) {
+        let own = own.map(|decl| Target::global(current_path, source, decl));
+        let named = own.or_else(|| elsewhere(session.imported(&full, &namespace)?)).filter(constructs);
+        // `Nat` is built in, so nothing declares this constructor.
+        if full == "Zero" { return named }
+        return named.or(Some(Target::Local { decl_span, def_span, name: full }))
     }
-
-    // 4. Module-qualified path (e.g. `std::core::bool::not` or `helper::magic`).
-    if full.contains("::") {
-        for src in upstream {
-            let prefix = format!("{}::", src.name);
-            if let Some(rest) = full.strip_prefix(&prefix)
-                && let Some(decl) = find_decl_in_source(&src.text, rest, None)
-            {
-                return Some(Target::Global {
-                    path: src.path.clone(),
-                    source: src.text.clone(),
-                    def_span: decl.name_span,
-                    qualified: decl.qualified,
-                    short: decl.name,
-                });
-            }
-        }
-    }
-
-    // 5. Current file declarations (exact qualified match or bare name match).
-    let enclosing_ns = enclosing_namespace(&ast, pos);
-    if let Some(decl) = find_decl_in_source(source, &full, enclosing_ns.as_deref()) {
-        return Some(Target::Global {
-            path: current_path.to_path_buf(),
-            source: source.to_owned(),
-            def_span: decl.name_span,
-            qualified: decl.qualified,
-            short: decl.name,
-        });
-    }
-
-    // 6. Imported upstream files (including `lib/`).
-    for src in upstream {
-        if let Some(decl) = find_decl_in_source(&src.text, &full, None) {
-            return Some(Target::Global {
-                path: src.path.clone(),
-                source: src.text.clone(),
-                def_span: decl.name_span,
-                qualified: decl.qualified,
-                short: decl.name,
-            });
-        }
-    }
-
-    None
+    if let Some(decl) = own { return Some(Target::global(current_path, source, decl)) }
+    elsewhere(session.imported(&full, &namespace)?)
 }
 
-fn dot_member_at(source: &str, pos: u32) -> Option<(u32, String)> {
+fn dot_member_at(source: &str, pos: u32) -> Option<String> {
     let idx = (pos as usize).min(source.len());
     let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
     let mut start = idx;
@@ -749,61 +701,19 @@ fn dot_member_at(source: &str, pos: u32) -> Option<(u32, String)> {
     }
     let before = source[..start].trim_end();
     if before.ends_with('.') && !before.ends_with("..") {
-        let dot_pos = (before.len() - 1) as u32;
-        Some((dot_pos, member.to_owned()))
+        Some(member.to_owned())
     } else {
         None
     }
 }
 
-/// Extract the leading nominal type name from a printed type such as
-/// `Option<Nat>`, `std::core::option::Option<A>`, or `Point`.
+/// The last part of the type constructor of a printed type such as
+/// `Option<Nat>` or `std::core::option::Option<A>`.
 pub fn type_head_name(ty: &str) -> Option<String> {
     let s = ty.trim();
-    let end = s
-        .find(|c: char| !c.is_alphanumeric() && c != '_' && c != ':')
-        .unwrap_or(s.len());
-    let head = s[..end].trim_matches(':');
-    let short = head.rsplit("::").next()?;
+    let end = s.find(|c: char| !c.is_alphanumeric() && c != '_' && c != ':').unwrap_or(s.len());
+    let short = s[..end].trim_matches(':').rsplit("::").next()?;
     (!short.is_empty()).then(|| short.to_owned())
-}
-
-fn find_member_in_source(source: &str, owner: &str, member: &str) -> Option<DeclEntry> {
-    let decls = collect_decls(source);
-    let wanted_qual = format!("{owner}::{member}");
-    decls
-        .into_iter()
-        .find(|d| {
-            d.name == member
-                && (d.owner.as_deref() == Some(owner)
-                    || d.qualified == wanted_qual
-                    || d.qualified.ends_with(&format!("::{wanted_qual}")))
-        })
-}
-
-fn find_decl_in_source(source: &str, target: &str, enclosing_ns: Option<&str>) -> Option<DeclEntry> {
-    let decls = collect_decls(source);
-    // 1. Exact qualified match inside the enclosing namespace first.
-    if let Some(ns) = enclosing_ns {
-        let in_ns = format!("{ns}{target}");
-        if let Some(d) = decls.iter().find(|d| d.qualified == in_ns) {
-            return Some(d.clone());
-        }
-    }
-    // 2. Exact qualified match at top level.
-    if let Some(d) = decls.iter().find(|d| d.qualified == target) {
-        return Some(d.clone());
-    }
-    // 3. Suffix match for `NS::name` or bare name match.
-    let short = target.rsplit("::").next().unwrap_or(target);
-    if target.contains("::") {
-        if let Some(d) = decls.iter().find(|d| d.qualified.ends_with(&format!("::{target}"))) {
-            return Some(d.clone());
-        }
-    } else if let Some(d) = decls.iter().find(|d| d.name == short) {
-        return Some(d.clone());
-    }
-    None
 }
 
 fn enclosing_namespace(ast: &Ast<'_>, pos: u32) -> Option<String> {

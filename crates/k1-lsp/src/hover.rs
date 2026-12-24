@@ -1,10 +1,9 @@
 //! Hover (`textDocument/hover`), goal queries (`heather/goal`), and doc comment extraction.
+use crate::nav::{Target, View, resolve_target};
 use crate::protocol::range;
 use heather_elab_v2_arena::{InfoItem, goal_at, type_at};
-use heather_k1_modules::files;
-use heather_syntax_v2::{Ast, Item, Span, parse_file};
+use heather_syntax_v2::Span;
 use serde_json::{Value, json};
-use std::path::PathBuf;
 
 /// Format hypotheses and the goal turnstile (`x : Nat\n⊢ x == x`).
 pub fn render_goal(context: &[(String, String)], goal: &str) -> String {
@@ -44,15 +43,10 @@ pub fn goal_response(source: &str, items: &[InfoItem], pos: u32) -> Value {
 /// - inferred/expected type at cursor,
 /// - leading `//` documentation comment for the hovered declaration/symbol,
 /// - current proof goal and context when inside a checked proof expression.
-pub fn hover_response(
-    source: &str,
-    items: &[InfoItem],
-    upstream: &[files::Source],
-    imports: &[(String, Span, PathBuf)],
-    pos: u32,
-) -> Value {
+pub fn hover_response(view: View<'_>, pos: u32) -> Value {
+    let View { source, items, session, .. } = view;
     // 1. Hovering an `import` line shows the resolved module and file path.
-    for (mod_name, span, path) in imports {
+    for (mod_name, span, path) in &session.direct_import_targets() {
         if span.start <= pos && pos <= span.end {
             let md = format!("```heather\nimport {mod_name};\n```\nResolved to `{}`", path.display());
             return json!({
@@ -64,10 +58,10 @@ pub fn hover_response(
 
     let ty = type_at(items, pos);
     let goal = goal_at(items, pos);
-    let hovered_name = path_at(source, pos);
-    let doc = hovered_name
-        .as_deref()
-        .and_then(|name| find_doc_comment(name, source, upstream));
+    let doc = match resolve_target(view, pos) {
+        Some(Target::Global { source, start, .. }) => leading_comment(&source, start as usize),
+        _ => None,
+    };
 
     if ty.is_none() && goal.is_none() && doc.is_none() {
         return Value::Null;
@@ -151,66 +145,6 @@ pub fn path_at(source: &str, pos: u32) -> Option<String> {
     (!slice.is_empty()).then(|| slice.to_owned())
 }
 
-/// Find the leading `//` documentation comment immediately above the declaration
-/// named `target` in the current buffer or any imported upstream file.
-pub fn find_doc_comment(target: &str, current: &str, upstream: &[files::Source]) -> Option<String> {
-    if let Some(doc) = doc_comment_in_source(current, target) {
-        return Some(doc);
-    }
-    for src in upstream {
-        if let Some(doc) = doc_comment_in_source(&src.text, target) {
-            return Some(doc);
-        }
-    }
-    None
-}
-
-fn doc_comment_in_source(source: &str, target: &str) -> Option<String> {
-    let ast = parse_file(source);
-    let short = target.rsplit("::").next().unwrap_or(target);
-    let decl_span = find_decl_span(&ast, &ast.roots, "", target, short)?;
-    leading_comment(source, decl_span.start as usize)
-}
-
-fn find_decl_span(
-    ast: &Ast<'_>,
-    roots: &[heather_syntax_v2::DeclId],
-    scope: &str,
-    full_target: &str,
-    short_target: &str,
-) -> Option<Span> {
-    for &id in roots {
-        let decl = &ast[id];
-        match &decl.kind.item {
-            Item::Namespace(ns, children) => {
-                let next_scope = format!("{scope}{}::", ast[ns.kind]);
-                if let Some(sp) = find_decl_span(ast, children, &next_scope, full_target, short_target) {
-                    return Some(sp);
-                }
-            }
-            Item::Mutual(ids) => {
-                if let Some(sp) = find_decl_span(ast, ids, scope, full_target, short_target) {
-                    return Some(sp);
-                }
-            }
-            Item::Fn(h, ..)
-            | Item::Theorem(h, ..)
-            | Item::Axiom(h, ..)
-            | Item::Inductive(h, ..)
-            | Item::Struct(h, ..)
-            | Item::Coinductive(h, ..) => {
-                let name = ast[h.name.kind];
-                let qualified = format!("{scope}{name}");
-                if qualified == full_target || name == short_target {
-                    return Some(decl.span);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Extract contiguous `//` comment lines immediately preceding byte offset `decl_start`.
 pub fn leading_comment(source: &str, decl_start: usize) -> Option<String> {
     let start = decl_start.min(source.len());
@@ -242,7 +176,7 @@ mod tests {
     fn extracts_leading_doc_comments() {
         let src = "// Adds two numbers.\n// Always terminates.\nfn add(a, b: Nat) -> Nat { a }\n";
         assert_eq!(
-            doc_comment_in_source(src, "add").as_deref(),
+            leading_comment(src, src.find("fn add").unwrap()).as_deref(),
             Some("Adds two numbers.\nAlways terminates.")
         );
     }
@@ -250,7 +184,7 @@ mod tests {
     #[test]
     fn ignores_detached_comments_separated_by_blank_line() {
         let src = "// File header.\n\nfn add(a, b: Nat) -> Nat { a }\n";
-        assert_eq!(doc_comment_in_source(src, "add"), None);
+        assert_eq!(leading_comment(src, src.find("fn add").unwrap()), None);
     }
 
     #[test]

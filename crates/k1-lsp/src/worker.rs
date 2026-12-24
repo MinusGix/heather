@@ -11,7 +11,7 @@ use crate::Resolver;
 use crate::actions::{code_actions, format_document};
 use crate::complete::complete;
 use crate::hover::{goal_response, hover_response};
-use crate::nav::{DeclEntry, collect_decls, definition, document_symbols, extract_workspace_roots, references, workspace_symbols};
+use crate::nav::{DeclEntry, View, collect_decls, definition, document_symbols, extract_workspace_roots, references, workspace_symbols};
 use crate::protocol::{byte_at, hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
 use heather_k1::nesting;
 use heather_k1_modules::Hash;
@@ -471,7 +471,7 @@ impl<'env, W: Write> Worker<'_, 'env, W> {
         doc.upstream = result.upstream;
         doc.unused_imports.clone_from(&result.unused_imports);
         let text = doc.text.clone();
-        if parse_file(&text).errors.is_empty() { doc.last_good = collect_decls(&text); }
+        if parse_file(&text).errors.is_empty() { doc.last_good = collect_decls(&text).to_vec(); }
         self.publish_diagnostics(&job.uri, &text, &result.diagnostics, &result.unused_imports)
     }
 
@@ -616,15 +616,15 @@ impl Question {
             method => {
                 let Some(byte) = place("/params/position") else { return (Value::Null, self.session) };
                 let items = self.session.info_at(&text, byte, stop);
-                let imports = self.session.direct_import_targets();
                 let upstream = self.session.upstream_sources();
+                let view = View { path: &self.path, source: &text, items: &items, session: &self.session };
                 match method {
-                    "textDocument/hover" => hover_response(&text, &items, upstream, &imports, byte),
+                    "textDocument/hover" => hover_response(view, byte),
                     "heather/goal" => goal_response(&text, &items, byte),
-                    "textDocument/definition" => definition(&self.path, &text, byte, &items, upstream, &imports),
+                    "textDocument/definition" => definition(view, byte),
                     "textDocument/references" => {
                         let declared = self.request.pointer("/params/context/includeDeclaration").and_then(Value::as_bool).unwrap_or(true);
-                        Value::Array(references(&self.path, &text, byte, declared, &items, upstream, &imports, &self.open, &self.roots))
+                        Value::Array(references(view, byte, declared, &self.open, &self.roots))
                     }
                     _ => Value::Array(complete(&self.path, &text, byte, &items, &self.last_good, upstream, &self.open, &self.roots, self.library.as_deref())),
                 }

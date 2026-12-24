@@ -233,6 +233,21 @@ impl EditorSession {
         }).collect()
     }
 
+    /// The import with this number in the elaborator.
+    pub fn slot(&self, id: u32) -> Option<Symbol> { self.upstream.as_ref()?.slots.get(id as usize).copied() }
+
+    /// The import that a name means in a namespace of the last checked text, by
+    /// the rules of the elaborator: which imports are in scope, and from where.
+    pub fn imported(&self, name: &str, namespace: &str) -> Option<Symbol> {
+        let module = self.state.as_ref()?.checkpoints.first()?.module.lock().unwrap();
+        let mut scope = namespace;
+        loop {
+            if let Some(id) = module.lookup(&format!("{scope}{name}")) { return self.slot(id) }
+            let outer = scope.strip_suffix("::")?;
+            scope = &scope[..outer.rfind("::").map_or(0, |i| i + 2)];
+        }
+    }
+
     /// What the declaration at a byte of the text says about its parts: goals,
     /// types and what is in scope. Just that one is elaborated again, from the
     /// checkpoint before it.
@@ -242,7 +257,8 @@ impl EditorSession {
         let mut roots = std::mem::take(&mut ast.roots);
         roots.retain(|&r| !matches!(ast[leaf(&ast, r).1].kind.item, Item::Import(_)));
         let Some(k) = roots.iter().position(|&r| ast[r].span.start <= pos && pos <= ast[r].span.end) else { return Arc::default() };
-        let hash = digest(text[ast[roots[k]].span].as_bytes());
+        // What is before it can change what it says.
+        let hash = digest(&text.as_bytes()[..ast[roots[k]].span.end as usize]);
         if let Some((at, old, items)) = &self.info && *at == k && *old == hash { return items.clone() }
         let (Some(state), Some(upstream)) = (&self.state, &self.upstream) else { return Arc::default() };
         let infos: Vec<_> = roots[..=k].iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
