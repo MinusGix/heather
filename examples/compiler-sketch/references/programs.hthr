@@ -538,16 +538,78 @@ namespace Places {
         theorem no_mut_of_param(): verdict(readers(), Program::mk(Signature::mk(1, Nil, [Way::read], plain(1, 0), plain(1, 0), false), Body::code(0, lend(1, 0)))) == Answer::no(Why::constant(Name::root(0))) { Refl() }
 
         // let d = &mut **slot; let y = &*slot; *d = 5; **y;
-        // The reference in `slot` is still the same, but the number behind it isn't.
-        theorem no_look_at_mut(): passes(2, [lend(1, 0), lend(2, 1), store_ref(1, 2), load_ref(3, 1), share(4, 1), let_(5, 5), store(3, 5)]) == Answer::no(Why::holds_mut(Name::reg(1))) { Refl() }
+        // The reference in `slot` is still the same, but the number behind it isn't. So the write ends `y`.
+        fn in_slot(rest: List<Code>) → Answer { passes(2, append([let_(5, 5), lend(1, 0), lend(2, 1), store_ref(1, 2)], rest)) }
 
-        theorem no_look_at_owner(): passes(2, [lend(1, 0), lend(2, 1), store_ref(1, 2), look(3, 0)]) == Answer::no(Why::holds_mut(Name::root(0))) { Refl() }
+        theorem writes_behind_reader(): in_slot([load_ref(3, 1), share(4, 1), store(3, 5), load_ref(6, 4)]) == Answer::no(Why::ended(4)) { Refl() }
 
-        // fn peek<T>(x: &mut T) → &T { &*x }    peek(&mut slot)
-        // For `T = &mut u64` it would give out just such an `&`. The routine doesn't know of the `&mut`.
+        // The same with `slot` itself: let y = &slot; **slot = 5; **y;
+        theorem writes_behind_owner(): in_slot([look(4, 0), lend(1, 0), load_ref(3, 1), store(3, 5), load_ref(6, 4)]) == Answer::no(Why::ended(4)) { Refl() }
+
+        // let y = &slot; let a = &**y; let b = &**y; *a; *b; *a; **slot = 5;
+        // What one gets to through an `&` is an `&` too, so one may have two of them.
+        theorem reads_behind(): in_slot([look(4, 0), load_ref(6, 4), load_ref(7, 4), load(8, 6), load(8, 7), load(8, 6), load_ref(9, 4), load(8, 9), lend(1, 0), load_ref(3, 1), store(3, 5)]) == Answer::fine { Refl() }
+
+        theorem no_write_behind(): in_slot([look(4, 0), load_ref(6, 4), store(6, 5)]) == Answer::no(Why::constant(Name::reg(6))) { Refl() }
+
+        // `a` holds an `&mut` to `b`, and `b` one to `c`. Two steps behind `&a` lies `c`.
+        // let d = &mut ***a; let y = &a; *d = 5; y;
+        theorem writes_far_behind(): passes(3, [let_(9, 5), lend(0, 0), lend(1, 1), lend(2, 2), store_ref(1, 2), store_ref(0, 1), load_ref(5, 0), load_ref(6, 5), look(4, 0), store(6, 9), load_ref(7, 4)]) == Answer::no(Why::ended(4)) { Refl() }
+
+        // Two slots, with an `&mut` to `c` and one to `d`. Writing to `d` leaves the `&` to the first alone.
+        theorem writes_behind_other(): passes(4, [let_(9, 5), lend(0, 0), lend(1, 1), lend(2, 2), lend(3, 3), store_ref(0, 2), store_ref(1, 3), load_ref(5, 1), look(4, 0), store(5, 9), load_ref(7, 4), load(8, 7)]) == Answer::fine { Refl() }
+
+        // struct Look { it: &Iter }    The `&` is stored itself. Then what holds it may not be used.
+        // let d = &mut **slot; look = &slot; *d = 5; *look;
+        theorem writes_behind_stored(): passes(3, [let_(9, 5), lend(0, 0), lend(1, 1), store_ref(0, 1), load_ref(5, 0), look(4, 0), lend(3, 2), store_ref(3, 4), store(5, 9), load_ref(7, 3), load_ref(8, 7)]) == Answer::no(Why::ended(7)) { Refl() }
+
+        // fn peek<T>(x: &mut T) → &T { &*x }
+        // For `T = &mut u64` the routine doesn't know of the `&mut`. It needn't: the caller does.
+        // let y = peek(&mut slot); **y;    and with a write to the number in between
         fn peek() → Program { routine(library0(), 2, Nil, [Way::write, Way::along], holding(Kind::none, iter_starts()), one_after([lend(1, 0), share(2, 1)])) }
 
-        theorem no_look_by_call(): check(append(library(), [peek()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0, 1], Nil, [(4, 2)])]))) == Answer::no(Why::asks(Call::mk(6, [0, 1], Nil, Nil, [(4, 2)]))) { Refl() }
+        fn peeks(rest: List<Code>) → Answer { check(append(library(), [peek()]), 2, plain(2, 1), one_after(append(iter_start(), append([let_(5, 5), call(6, [0, 1], Nil, [(4, 2)])], rest)))) }
+
+        theorem peek_right(): passes_check(table_of(append(library(), [peek()])), peek()) == true { Refl() }
+
+        theorem looks_by_call(): (peeks([load_ref(6, 4), load(7, 6)]), peeks([lend(0, 0), load_ref(3, 0), store(3, 5), load_ref(6, 4)])) == (Answer::fine, Answer::no(Why::ended(4))) { Refl() }
+
+        // ### Methods with `&self`, on an iterator
+        // struct Iter { at: &mut List, left: u64 }. The fields are the owners 0 and 1, and the list is 2. It
+        // lies behind an `&`, so nobody writes there.
+        fn behind(d, j: Nat) → Code { Code::op(Op::lend(d, j, Way::behind)) }
+
+        // fn left(it: &Iter) → u64 { it.left }
+        fn left() → Program { routine(library0(), 3, Nil, [Way::read, Way::read, Way::behind], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([look(1, 1), load(2, 1)])) }
+
+        // fn first(it: &Iter) → &{it.at} u64 { &(*it.at)[0] }
+        fn first() → Program { routine(library0(), 3, Nil, [Way::read, Way::read, Way::behind], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([look(1, 0), load_ref(2, 1), let_(3, 0), step(4, 2, 3)])) }
+
+        fn methods() → List<Program> { append(library(), [left(), first()]) }
+
+        // let mut it = xs.iter_mut();    The registers 0, 1 and 2 have what is lent for it.
+        fn counted(rest: List<Code>) → Answer { check(methods(), 3, plain(3, 1), one_after(append([lend(0, 0), lend(1, 2), store_ref(0, 1)], rest))) }
+
+        fn next_(d: Nat) → List<Code> { [lend(0, 0), lend(1, 1), along_(2, 2), call(5, [0, 1, 2], Nil, [(d, 4)])] }
+
+        fn look_with(routine, d: Nat) → List<Code> { [look(0, 0), look(1, 1), behind(2, 2), call(routine, [0, 1, 2], Nil, [(d, 4)])] }
+
+        theorem methods_right(): Bool::and(passes_check(table_of(methods()), left()), passes_check(table_of(methods()), first())) == true { Refl() }
+
+        // let a = it.next(); let n = it.left(); *a = 5; let b = it.next(); *b = 5; *a = 5;
+        theorem asks_between(): counted(append(next_(6), append(look_with(6, 9), append([let_(10, 5), store(6, 10)], append(next_(7), [store(7, 10), store(6, 10)]))))) == Answer::fine { Refl() }
+
+        // let a = it.next(); let z = it.first(); *a = 5; *z; *z;    `a` isn't what comes next.
+        theorem looks_ahead(): counted(append(next_(6), append(look_with(7, 9), [let_(10, 5), store(6, 10), load(11, 9), load(11, 9)]))) == Answer::fine { Refl() }
+
+        // let z = it.first(); let a = it.next(); *z;    `next` gives out an `&mut` to it.
+        theorem next_ends_look(): counted(append(look_with(7, 9), append(next_(6), [load(11, 9)]))) == Answer::no(Why::ended(9)) { Refl() }
+
+        // let l = &it; it.next(); l.left();
+        theorem next_ends_reader(): counted(append([look(8, 1)], append(next_(6), [load(11, 8)]))) == Answer::no(Why::ended(8)) { Refl() }
+
+        // fn first(it: &Iter) → &mut{it.at} u64 { &mut (*it.at)[0] }
+        theorem no_mut_from_look(): verdict(library0(), Program::mk(Signature::mk(3, Nil, [Way::read, Way::read, Way::behind], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), false), Body::code(0, one_after([look(1, 0), load_ref(2, 1), same_(3, 2)])))) == Answer::no(Why::constant(Name::reg(2))) { Refl() }
 
         // let r = if c { &mut a } else { &mut b }; let z = *r; *z = 5;    One of them holds an `&`.
         fn out_of_two(i: Nat) → Answer { passes(3, [lend(1, i), look(2, 2), store_ref(1, 2), Code::branch(0, lend(3, 0), lend(3, 1)), load_ref(4, 3), let_(5, 5), store(4, 5)]) }

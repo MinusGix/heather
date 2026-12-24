@@ -64,6 +64,132 @@ It is built and proved for [merge sort](../lib/std/cost/merge_sort.hthr), binary
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
+### 400 to 407. How library code is written
+
+You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December, and said what looks wonky. Most of it is the same in many files, so each question here is about one spelling for all of `lib/std`. "Today" is
+what the library has now. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts, and [this file](library/matrices/5-after.hthr) is matrix.hthr with the recommended answers to 400 to 404. It isn't checked yet.
+
+Waits: the repair of `lib/std/linear`, and then of the files under "Worth reading". Nothing in `lib/` is rewritten before you answer.
+
+#### 407. Saying that a test comes out true
+
+Two things look alike. A *proposition* is something that one proves, such as `a < b`. A *test* computes `true` or `false`, such as `g.edge(a, b)`: is there an edge from `a` to `b` in the graph `g`?
+A theorem speaks about propositions, so a test needs `= true` behind it. You asked why it isn't `s.Has(a)`. The rule of 16 August only says that a relation in a statement is a proposition. It doesn't say how to write that for a test.
+
+```heather
+// today
+theorem ends(g: Graph<V>, { a, b: V }, h: g.edge(a, b) = true): g.nodes.has(a) = true ∧ g.nodes.has(b) = true
+theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) = true ↔ (∀ a: A, s.has(a) = true → p(a) = true)
+
+// (a) a test, where a proposition is expected, says that it is true
+theorem ends(g: Graph<V>, { a, b: V }, h: g.edge(a, b)): a ∈ g.nodes ∧ b ∈ g.nodes
+theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) ↔ (∀ a ∈ s, p(a))
+
+// (b) each test gets a proposition beside it, with a capital letter
+theorem ends(g: Graph<V>, { a, b: V }, h: g.Edge(a, b)): a ∈ g.nodes ∧ b ∈ g.nodes
+theorem all_iff(s: FinSet<A>, p: A → Bool): s.All(p) ↔ (∀ a ∈ s, p(a) = true)
+```
+
+- (a) *Recommended.* `if g.edge(a, b) { … }` reads a test like this already, and Lean does it in statements too. `g.edge(a, b)` is then short for `g.edge(a, b) = true`, so no proof changes. Where a proposition exists, one writes that: `a <= b`, `a ∈ s`, and `∧` instead of `&&`. Sets need no `s.Has(a)`, because `s.has(a)` says it.
+- (b) Two names for each test, and a proof that they agree. `p(a)` keeps its `= true`, since `p` can be any function.
+- (c) `= true` stays.
+
+The library has `= true` 1,970 times, and about 840 of them are such tests. [The issue](../issues/bool-as-proposition.md) sorts the rest.
+
+#### 400. Where a type says its size
+
+You decided `Matrix<K, m, n>`: first what is in it, then the sizes, all in `<…>`. Three other types have a size, and each writes it in its own way:
+
+```heather
+Buffer<A>(n)       Buffer<A, n>       // a list with room for at most `n` items
+Lanes(4, u32)      Lanes<u32, 4>      // four numbers side by side, which the processor adds at once
+Vector<A>(n)       Vector<A, n>       // a list of exactly `n` items
+// today           (a)
+```
+
+- (a) All like `Matrix`. Round brackets are then for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`: "the way from `s` to `a` in `g` has length `d`". *Recommended.*
+- (b) Only `Matrix` and its vectors.
+
+There are two types named `Buffer`, and [the older one](../lib/std/data/list/buffer.hthr) writes `Buffer(A, n)`. It would follow too.
+
+#### 401. Is there a `()` after a proof?
+
+You decided that a call has its `()`: `xs.len()`, `it.next()`. A field has none: `pair.fst`. The third kind is a theorem that takes a proof and gives another. Below, `hg` says that `q` is the derivative of `g`, and `hg.neg` then says that `-q` is the derivative of `-g`.
+
+```heather
+theorem sub(…, hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, f - g, p - q) { hf.add(hg.neg) }      // (a), and today
+theorem sub(…, hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, f - g, p - q) { hf.add(hg.neg()) }    // (b)
+```
+
+You chose `hg.neg` on 23 December. Does that still hold, now that a call has its `()`?
+
+- (a) Yes. Nothing runs in a proof, so there is nothing to call. The checker refuses `xs.len` and `hg.neg()`, and says how to write them. *Recommended.*
+- (b) No. Then there is one rule: only fields go without `()`.
+
+#### 402. A function without parameters
+
+`Vec::new` is the empty list that can grow. It takes nothing, so `()` would hold nothing. The library has both: 221 such functions are declared without `()`, and 496 with.
+
+```heather
+let mut v := Vec::new;       // (a)
+let mut v := Vec::new();     // (b)
+```
+
+- (a) Without. It is the same value each time, like `π` or `Matrix::identity`. I would also call it `Vec::empty`, as in `TreeMap::empty`, since `new` sounds as if something happens. *Recommended.*
+- (b) With, as in Rust.
+
+#### 403. Which functions go behind the dot?
+
+You want `row.len()` and not `len(row)`. The same question comes up for every function on lists. This is from `merge_sort.hthr`, the length of the first half:
+
+```heather
+len(take(xs, len(xs) / 2))        // today: read it from the inside out
+xs.take(xs.len() / 2).len()       // (a): read it from left to right
+```
+
+- (a) Behind the dot goes what is about one thing: `xs.len()`, `xs.map(f)`, `rows.width()`. In front stays what treats two things alike, `gcd(a, b)`, `max(a, b)`, `dot(x, y)`, and what makes something new, `range(n)`, `Matrix::of(rows)`. *Recommended.*
+- (b) Everything goes behind the dot, `a.gcd(b)` too.
+
+#### 404. An item that may not be there
+
+`rows[i]` is item `i` of the list, and it needs a proof that the list is that long. You wrote it for `Matrix::of`, which makes a matrix from lists of numbers. But a matrix there is a function that answers for *every* `i` and `j`, also outside, where it says 0. So there is no proof.
+
+```heather
+or_pad(nth(or_pad(nth(rows, i), Nil), j), 0)        // today
+rows.get(i).unwrap_or([]).get(j).unwrap_or(0)       // (a)
+rows.get_or(i, []).get_or(j, 0)                     // (b)
+```
+
+`get` gives `Some(row)`, or `None` if the list is too short, and `unwrap_or` says what to take for `None`.
+
+- (a) The two steps. `Vec`, `Buffer` and the maps have a `get` like this. `nth` and `or_pad` go. *Recommended.*
+- (b) One function for both steps. It is shorter, and one name more.
+
+#### 405. "For all `i` below `n`"
+
+A sum says it in a short form, `∑ i < n, f(i)`. A statement can't:
+
+```heather
+∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, A[i, j] ≈ B[i, j]       // today: all entries are the same
+∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]                                // (a)
+```
+
+- (a) Yes, also with `<=`, and `∃ i < n, …` for "there is an `i` below `n`". To the checker it is the same statement, so no proof changes. *Recommended.* [The issue](../issues/bounded-forall.md).
+- (b) No.
+
+#### 406. Turning an equation around
+
+Take `h: a = b` and `g: b = c`. Turning `h` around gives `b = a`. Joining the two gives `a = c`. The library has several names for each:
+
+```heather
+sym(_, _, h)    flip(h)    data_sym(…)       h.symm            // b = a
+trans(_, _, _, h, g)       chain(h, g)       h.trans(g)        // a = c
+// today                                     (a)
+```
+
+- (a) `h.symm` and `h.trans(g)`. For `=` the checker has to learn it, which is a small change. With three or more steps one writes a `calc`. *Recommended.* If 401 is (b), it is `h.symm()`.
+- (b) `flip(h)` and `chain(h, g)`, which work today. The other names go.
+
 ### Needs some thought, and holds up little
 
 #### 111. May `attempt` change what it is lent?
@@ -89,7 +215,7 @@ Waits: nothing before the compiler's part of the memory work.
 - (a) Refuse a trait on a reference if one of its methods writes. *Recommended for the start.*
 - (b) Every generic function carries along what may be changed.
 
-You said that this needs thought. Nothing will be built that depends on it. [The question in the design](language/ownership-k1-design.md#questions).
+You said that this needs thought. Nothing will be built that depends on it. [The question in the design](language/ownership-k1-design.md#12-the-order-of-work-and-the-questions).
 
 #### 67. What does a program without an end mean?
 
@@ -179,8 +305,8 @@ A program can run out of memory, and Heather says so in its theorems. [The desig
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
-| **121** | A server has a fixed room of 1 MiB, and its hash table asks for 80 KiB. Is the room one piece of memory, or a number of pages? In one piece there can be holes: 20 pages are free, and no 20 in a row | A number of pages. For a large block, Linux moves free pages to addresses side by side, so there are no holes | Step 7 of the memory design |
+| **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size. When the memory is nearly full, `remove` can be refused, since moving needs room too | |
+| **121** | A server has a fixed room of 1 MiB, and its hash table asks for 80 KiB. Is the room one piece of memory, or a number of pages? In one piece there can be holes: 20 pages are free, and no 20 in a row | A number of pages. For a large block, Linux moves free pages to addresses side by side, so there are no holes. The heap is [written this way](../lib/std/memory/README.md#the-heap) for now, and it can be undone | Step 7 of the memory design |
 
 ### Mathematics
 

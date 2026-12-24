@@ -92,3 +92,20 @@ theorem sum_least(n: Nat, f, g: Nat → Nat, less: ∀ i: Nat, i < n → f(i) <=
         }
     }
 }
+
+theorem nothing_more(n: Nat): n + 0 = n { by omega }
+
+// What comes after `n` doesn't count.
+theorem sum_rest(n: Nat, f: Nat → Nat): ∀ m: Nat, (∀ j: Nat, n <= j → j < n + m → f(j) = 0) → sum(n + m, f) = sum(n, f) {
+    λ m => match m {
+        Zero => λ _ => cong(λ(k: Nat) => sum(k, f), _, _, nothing_more(n)),
+        Succ(m) with (ih) => λ none => {
+            have next: n + Succ(m) = Succ(n + m) := by omega;
+            have last: f(n + m) = 0 := none(n + m, by omega, by omega);
+            have rest: sum(n + m, f) = sum(n, f) := ih(λ j from to => none(j, from, by omega));
+            rw(next);
+            have all: f(n + m) + sum(n + m, f) = sum(n, f) := by omega;
+            all
+        }
+    }
+}

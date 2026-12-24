@@ -1,6 +1,6 @@
 ---
 title: omega doesn't know that a number is its quotient and its remainder
-status: open
+status: closed
 labels: [omega,tactics,proofs]
 area: tactics
 milestone: [tac-arith]
@@ -27,3 +27,7 @@ fact `2 * (x / 2) + x % 2 = x` as a hypothesis it finds the proof. It finds `(64
 ## Done when
 
 `zero` checks, and so does `theorem rest(i, j: ℕ, h: j < 64): (64 * i + j) % 64 = j { by omega }`. The calls of `place_parts` in `bit_levels.hthr` are gone.
+
+## Log
+
+- 2026-12-24: The fact about `mod(n, d)` in `std::num::facts` now has `div(n, d) * d + mod(n, d) = n` too, and `std::core` brings these facts along. `place_parts` and its 14 calls are gone from `bit_levels.hthr`, and `place_word`, `place_bit` and `same_place` are `by omega`. std and x86 take as many steps as before.

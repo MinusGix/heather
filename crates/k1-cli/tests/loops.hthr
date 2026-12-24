@@ -3,6 +3,8 @@
 import std::core;
 import std::core::source;
 import std::data::list::core;
+import std::data::list::buffer;
+import std::word;
 
 // A `for` over a number, with two variables and a test in the body.
 fn weigh(n: Nat, b: Bool) → Nat {
@@ -298,4 +300,28 @@ fn added(xs: List<Nat>) → Nat {
 theorem total_of_adds(xs: List<Nat>): (total_of(xs)).fst = added(xs) {
     have same: (total_of(xs)).fst + 0 = 0 + added(xs) := Loop::each_same(total_of::loop, Refl(), λ rest now => match now { (sum, _) => sum + added(rest) }, λ x rest now => match now { (sum, _) => add_assoc(sum, x, added(rest)) }, xs, (0, 0));
     by omega
+}
+
+// `omega` proves something about what the loops leave. The kernel doesn't have to
+// run 32 * 32 rounds for that. There is one name for a loop, also in a proof.
+struct Long {
+    items: List<u32>,
+    full: 1000 <= len(items),
+}
+
+fn copied(to, a: List<u32>, r: 1024 <= len(to), p: 1024 <= len(a)) → Long {
+    let mut out: Buffer(u32, 1024) := Buffer::mk(to, r);
+    for i in (32: u64) {
+        for j in (32: u64) { out[i * 32 + j] := a[i * 32 + j]; }
+    }
+    Long { items: out.items, full: { have h: 1024 <= len(out.items) := out.room; by omega } }
+}
+
+theorem long_enough(n: Nat, h: 1024 <= n): 1000 <= n { by omega }
+
+// The length that `_` stands for is found without computing it.
+fn copied_again(to, a: List<u32>, r: 1024 <= len(to), p: 1024 <= len(a)) → Long {
+    let mut out: Buffer(u32, 1024) := Buffer::mk(to, r);
+    for i in (1024: u64) { out[i] := a[i]; }
+    Long { items: out.items, full: long_enough(_, out.room) }
 }

@@ -13,6 +13,8 @@ import self::rules_right;
 import self::table;
 import self::table_right;
 import self::calls_right;
+import self::behind;
+import self::behind_right;
 import self::check;
 import self::named_right;
 
@@ -707,6 +709,23 @@ namespace Places {
             (Goes::mk(Fine::mk(F.good, F.alone, F.nameless, below, once), steady_self(k, t.rows)), says_weaker(k, t.rows, F.nameless, now(u), f, what(k, t), weaker_self(f), equal_less(now(u), f, what(k, t), |x, a| mapped(f.use_, names(x, a)), |x, y, a, b| chain(mapped(|x: Name| f.know(x, name_there(now(u), y)), names(x, a)), mapped(f.know(name_there(now(t), x)), names(y, b))), |_, _| Refl(), |x, z, a| mapped(|x: Name| f.not_from(x, z), names(x, a)))))
         }
 
+        // # Before a write
+        struct Ahead(k: Nat, t: Known, rs: List<Nat>) {
+            goes: Goes(k, t, ahead(k, t, rs)),
+            less: Weaker(what(k, ahead(k, t, rs)), what(k, t)),
+            looks: Ended_looks(k, t.rows, each(|r| up(k, now(t)(r)), rs), (ahead(k, t, rs)).rows)
+        }
+
+        theorem ahead_right({ k: Nat }, { t: Known }, F: Fine(k, t), rs: List<Nat>): Ahead(k, t, rs) {
+            let u = ahead(k, t, rs);
+            let L = ended_looks(k, t.rows, each(|r| up(k, now(t)(r)), rs));
+            let Q = fewer_blinded(F.good, L.blinded);
+            let S = steady_same(Q.size, Q.was, |i, j, _, _, h, g| Q.near(i, j, h, g), |i, _, h| Q.from(i, h));
+            let alone: Alone(k, u.rows) = |i, a, h| chain(Q.near(i, i, h, h), F.alone(i, a, Q.was(i, h)));
+            let W = fewer_weaker(Q);
+            Ahead::mk(Goes::mk(Fine::mk(Q.good, alone, still_nameless(F, S), |r| along(|n: Nat| up(k, now(t)(r)) < n, flip(Q.size), F.below(r)), F.once), S), says_weaker(k, u.rows, still_nameless(F, S), now(t), facts(k, t.rows), what(k, t), W, equal_less(now(t), facts(k, t.rows), what(k, t), |_, _| Refl(), |_, _, _, _| Refl(), |_, _| Refl(), |_, _, _| Refl())), L)
+        }
+
         // # Any code
         // An exit that some run may take is in order.
         fn Exit(k: Nat, t: Known, o: Option<Known>) → Sort {
@@ -852,8 +871,14 @@ namespace Places {
         theorem flow_fine(G: Nat → Signature, ends: (i: Nat) → Fine((G(i)).count, (G(i)).finish), k: Nat, firm: Nat → Bool, ways: Nat → Way, c: Code): (t: Known) → Fine(k, t) → Exits(k, t, flow(G, k, firm, ways, c)(t)) {
             match c {
                 skip => |_, F| (goes_self(F), |_| ()),
-                op(o) => |t, F| unless_fine(k, t, _, _, |h| (do_op_right(F, ways, o, h)).goes),
-                call(c) => |t, F| unless_fine(k, t, _, _, |h| (do_call_right(F, G(c.routine), ends(c.routine), firm, ways, c, h)).goes),
+                op(o) => |t, F| {
+                    let A = ahead_right(F, written(o));
+                    unless_fine(k, t, _, _, |h| goes_past(A.goes, (do_op_right(A.goes.fine, ways, o, h)).goes))
+                },
+                call(c) => |t, F| {
+                    let A = ahead_right(F, loose_lent(G(c.routine), c));
+                    unless_fine(k, t, _, _, |h| goes_past(A.goes, (do_call_right(A.goes.fine, G(c.routine), ends(c.routine), firm, ways, c, h)).goes))
+                },
                 seq(_, _) with (first, then) => |t, F| then_fine(F, _, _, then, first(t, F)),
                 branch(_, _, _) with (yes, no) => |t, F| ways_fine(F, _, _, yes(t, F), no(t, F)),
                 block(_) with (body) => |t, F| closed_fine(F, _, body(t, F)),

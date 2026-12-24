@@ -16,4 +16,4 @@ Elimination in the library, with a class for the test for zero and `Field<Rat>`.
 Minus reads `lib/std/linear/matrix.hthr` first, and the others are written like it. Then elimination, as in the design.
 
 ## Handoff
-See [[finite-linear-algebra]]. The design lists what the language lacks. The most important is [[rw-between-two-types]]. Questions 233 to 235 are for Minus, and the file follows what they recommend.
+See [[finite-linear-algebra]]. The design lists what the language lacks. The most important is [[rw-between-two-types]]. Questions 234 and 235 are for Minus, and the file follows what they recommend.

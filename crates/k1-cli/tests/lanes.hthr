@@ -100,6 +100,36 @@ theorem masked_block(m, i: Nat, key: u32, there: i + 4 <= m, now: Lanes(4, u32))
     chain(Lanes::of_both(BitVec::word_xor(32), _, λ _ _ => key), eq_congr(cong_fn(Lanes::both(BitVec::word_xor(32)), Lanes::of_lanes(now)), Lanes::of_all(key)))
 }
 
+// # Two things in one loop
+// `Widened::both` finds the two bodies, and each part finds its operation and its laws.
+fn moments(xs: List<u64>) → u64 {
+    let mut total = 0;
+    let mut squares = 0;
+    for x in xs {
+        total := total + x;
+        squares := squares + x * x;
+    }
+    squares - total
+}
+
+fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → Pair<Buffer(u8, m), u8> {
+    let mut out = out;
+    let mut check = 0;
+    for i in m {
+        out[i] := xs[i];
+        check := check ⊕ xs[i];
+    }
+    (out, check)
+}
+
+theorem copied_found(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Sigma(λ(_: Buffer(u8, m)) => u8), Loop::run(copied::loop(m, xs, out, p), (0, (out, 0))) = fast {
+    ⟨_, Loop::count_widened(by omega, fits, Widened::both(Widened::write(Gives::of(16, m, _), out), Widened::add(Gives::of(16, m, _), 0)))⟩
+}
+
+theorem moments_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: Sigma(λ(_: u64) => u64), Loop::run(moments::loop, (xs, (0, 0))) = fast {
+    ⟨_, Loop::each_widened(by omega, xs, fits, Widened::both(Widened::add(Gives::of(4, _, _), 0), Widened::add(Gives::of(4, _, _), 0)))⟩
+}
+
 // # Loops that search
 fn find_byte(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u64 {
     let mut i = 0;

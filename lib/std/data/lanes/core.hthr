@@ -129,6 +129,9 @@ namespace Gives<A>(n, m: Nat) {
     theorem load(xs: List<A>, { one: ∀ i: Nat, i < m → i < len(xs) }, { many: ∀ i: Nat, i + n <= m → i + n <= len(xs) }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, many(i, there))) {
         λ i j there h less => chain(Lanes::nth_load(xs, i, n, many(i, there), j, less), at_nth(xs, i + j, one(i + j, h)))
     }
+
+    // The same, where the plain loop says how it reads and nobody says how a block does.
+    theorem read(xs: List<A>, within: m <= len(xs) := by omega, { one: ∀ i: Nat, i < m → i < len(xs) }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, le_trans(_, _, _, there, within))) { load(n, m, xs) }
 }
 
 namespace Gives({ n, m: Nat }) {

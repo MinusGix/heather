@@ -87,6 +87,7 @@ pub const CASES: &[Case] = &[
         join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = |s| a.f{i}(by ground(s))")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
+    Case { import: "std/tactic/arith/ring.hthr", ..case("ring, large numbers", 100, |n| format!("theorem t(k: Nat): (k + {n}) * (k + {n}) == k * k + {} * k + {} {{ by ring }}", 2 * n, n * n)) },
     // In the second sum each unknown comes before all the others.
     Case { import: "std/tactic/arith/ring.hthr", ..case("ring, many unknowns", 4, |n| format!("theorem t<K: CommRing>({}: K): {} ≈ {} {{ by ring }}",
         join(n, ", ", |i| format!("x{i}")), join(n, " + ", |i| format!("x{i}")), join(n, " + ", |i| format!("x{}", n - 1 - i)))) },
@@ -118,7 +119,7 @@ theorem t: below(from(0, {n})) == true {{ Refl() }}")) },
     Case { import: "std/data/list/list.hthr", ..case("list literal", 50, |n| format!("fn xs → List<Nat> {{ [{}] }}", join(n, ", ", |i| i.to_string()))) },
     // Each reads the variable that the one before may have changed.
     Case { import: "std/core/bool.hthr", ..case("ifs that change it", 10, |n| format!("fn f(b: Bool, x: Nat) → Nat {{ let mut t = x; {} t }}", join(n, " ", |_| "if b { t := Succ(t); }".into()))) },
-    Case { import: "std/core/bool.hthr", issue: Some(("block-values-under-binders", &[0, 1, 2])), ..case("lets in ifs", 3, |n| format!("fn f(b: Bool, x: Nat) → Nat {{ let mut t = x; {} t }}",
+    Case { import: "std/core/bool.hthr", issue: Some(("block-values-under-binders", &[1, 2])), ..case("lets in ifs", 3, |n| format!("fn f(b: Bool, x: Nat) → Nat {{ let mut t = x; {} t }}",
         join(n, " ", |_| "if b { let u = Succ(t); t := Succ(u); }".into()))) },
     Case { import: "std/core/loop.hthr", ..case("statements in a loop", 10, |n| format!("fn sum(xs: List<Nat>) → Nat {{ let mut s := 0; for x in xs {{ {} }} s }}", join(n, " ", |_| "s := Succ(s);".into()))) },
 ];
