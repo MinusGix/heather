@@ -13,7 +13,6 @@ says what the elaborator missed, and not what the reader should do.
 
 | Written | Printed | Should say |
 |---|---|---|
-| `fn g(xs: Lst<Nat>) → …` | `unexpected primitive arguments` | unknown name `Lst` |
 | `fn f(n: Nat) → Nat { f(n + 1) }` | `unknown name `f`` | the call doesn't go down, and which `decreases` was tried |
 | `f(n, 1, 2)` for a function of two | `expected function` | `f` takes 2 arguments, and 3 were given |
 | `f(n)` for a function of two | `expected Nat, found Nat -> Nat` | `b` is missing |
@@ -55,3 +54,4 @@ Each line prints what the last column asks for, with a test in
 
 - 2026-12-24: `no instance` names the class and the type: "no instance of `Write<F>`". Still open: which condition of an instance failed, as in "because it needs `S<Bool>`".
 - 2026-12-24: Two more. `(by omega, h)` for `0 < 1 ∧ n = 3` prints "tactic needs an expected type", and should say that a proof of `∧` is written `⟨by omega, h⟩`. `count::loop(n, a, b)`, where the loop reads only `n`, prints "expected function", like the third row. An error behind a hole is [[hole-hides-another-error]], and an equation without parentheses [[equation-where-the-parser-stops]].
+- 2026-12-24: `Lst<Nat>` says "unknown name `Lst`", as every unknown name with arguments does now. `instance Add<Point>` without the import still says `unexpected primitive arguments`, because `Add` is also a built-in name.

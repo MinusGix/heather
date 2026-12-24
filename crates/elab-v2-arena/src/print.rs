@@ -103,7 +103,7 @@ impl Elab<'_, '_> {
         let known = depth.min(self.ctx.len());
         let mut names = self.context_names(known);
         names.extend((known..depth).map(|i| format!("@{}", depth - 1 - i)));
-        let text = self.format_named(t, names, LENGTH);
+        let text = self.format_in(t, names, known, LENGTH);
         let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if let Some((i, _)) = line.char_indices().nth(200) { line.truncate(i); line.push('…'); }
         line
@@ -111,7 +111,7 @@ impl Elab<'_, '_> {
     /// A term over the first `depth` entries of the context.
     pub(super) fn format_local(&mut self, t: E, depth: usize) -> String {
         let names = self.context_names(depth);
-        self.format_named(t, names, LENGTH)
+        self.format_in(t, names, depth, LENGTH)
     }
 
     /// The same, after the steps that are plain to see.
@@ -128,11 +128,15 @@ impl Elab<'_, '_> {
     }
 
     /// The same, with these names for the context, innermost last.
-    pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String {
+    pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String { self.format_in(t, names, 0, length) }
+
+    /// The first `known` of the names are those of the context.
+    fn format_in(&mut self, t: E, names: Vec<String>, known: usize, length: usize) -> String {
         let t = self.a.zonk(t).unwrap_or(t);
         let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
+        let types = self.ctx.iter().take(known).map(|x| x.1).enumerate().collect();
         let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
-        printer.message = true;
+        (printer.message, printer.types) = (true, types);
         printer.show(t, length)
     }
 
@@ -213,7 +217,7 @@ pub(super) struct Printer<'a> {
     ast: Option<&'a s::Ast<'a>>,
     /// Names of the variables in scope, innermost last.
     scope: Vec<String>,
-    /// The types of those that the printer brought in, by their place there.
+    /// The types of those where they are known, by their place there.
     types: HashMap<usize, E>,
     signatures: HashMap<u32, Rc<Signature>>,
     names: HashMap<u32, Option<Rc<str>>>,
@@ -331,7 +335,7 @@ impl<'a> Printer<'a> {
             Sigma(a, b) => return self.sigma(t, a, b),
             Lam(_, body) => {
                 if self.message && let Some((op, _)) = self.calculated(body) && !matches!(op, "0" | "1") && self.mentions(body, 0) && self.by_points(body) {
-                    self.scope.push("_".into());
+                    self.unnamed(None);
                     let text = self.pointwise(body);
                     self.scope.pop();
                     return text
@@ -409,7 +413,7 @@ impl<'a> Printer<'a> {
     fn bind(&mut self, hint: Option<String>, ty: E, used: bool) -> String {
         if !used {
             // It is never printed, but keeps its place.
-            self.scope.push("_".into());
+            self.unnamed(Some(ty));
             return "_".into();
         }
         let given = hint.is_some();
@@ -440,6 +444,13 @@ impl<'a> Printer<'a> {
         name
     }
 
+    /// The same for one that has no name.
+    fn unnamed(&mut self, ty: Option<E>) {
+        let at = self.scope.len();
+        if let Some(ty) = ty { self.types.insert(at, ty); } else { self.types.remove(&at); }
+        self.scope.push("_".into());
+    }
+
     fn mentions(&self, t: E, i: u32) -> bool {
         let (mut todo, mut seen) = (vec![(t, i)], HashSet::default());
         while let Some((t, i)) = todo.pop() {
@@ -459,7 +470,7 @@ impl<'a> Printer<'a> {
         if !self.mentions(b, 0) {
             if let (Id(carrier, x, y), Empty(0)) = (self.a.get(a), self.a.get(b)) { return self.equation(carrier, x, y, "!=") }
             let left = self.term(a, IFF + 1, false);
-            self.scope.push("_".into());
+            self.unnamed(None);
             let right = self.term(b, ARROW, false);
             self.scope.pop();
             return (ARROW, format!("{left} -> {right}"));
@@ -478,7 +489,7 @@ impl<'a> Printer<'a> {
         {
             let Pi(p, _) = self.a.get(a) else { unreachable!() };
             let left = self.term(p, IFF + 1, false);
-            self.scope.push("_".into());
+            self.unnamed(None);
             let right = self.term(q, IFF + 1, false);
             self.scope.pop();
             return (IFF, format!("{left} ↔ {right}"));
@@ -592,7 +603,7 @@ impl<'a> Printer<'a> {
                 (ATOM, self.applied(name, &args.iter().map(|&x| (x, false)).collect::<Vec<_>>()))
             }
             Global(id, ls) => {
-                if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)) { return found }
+                if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)).or_else(|| self.array(id, &args)) { return found }
                 if let [p] = args[..] && self.is(id, "std::core::logic", "Not") { 
                     let text = self.term(p, COMPARE + 1, false);
                     // `¬¬P` needs no brackets.
@@ -696,7 +707,7 @@ impl<'a> Printer<'a> {
                 let types = types.join(", ");
                 // Without `::` the parser takes only a list of plain types.
                 let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>".contains(c);
-                let open = if types.replace(" -> ", "").replace(", ", "").chars().all(plain) { "<" } else { "::<" };
+                let open = if types.replace(" -> ", "").replace(", ", "").replace("; ", "").chars().all(plain) { "<" } else { "::<" };
                 self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
             }
         }
@@ -979,9 +990,9 @@ impl<'a> Printer<'a> {
         operands.into_iter().any(|x| self.type_name(x).is_some_and(|name| !matches!(self.a.head_of(carrier), Global(id, _) if id == name)))
     }
 
-    /// The name of a type that a variable or a call has, such as `Byte`.
-    fn type_name(&mut self, x: E) -> Option<u32> {
-        let ty = match self.a.head_args(x) {
+    /// The type of a variable or a call, as it was written.
+    fn plain_type(&mut self, x: E) -> Option<E> {
+        Some(match self.a.head_args(x) {
             (Var(i), args) if args.is_empty() => *self.types.get(&self.scope.len().checked_sub(i as usize + 1)?)?,
             (Global(id, _), args) => {
                 let signature = self.signature(id)?;
@@ -989,7 +1000,12 @@ impl<'a> Printer<'a> {
                 signature.result
             }
             _ => return None,
-        };
+        })
+    }
+
+    /// The name of a type that a variable or a call has, such as `Byte`.
+    fn type_name(&mut self, x: E) -> Option<u32> {
+        let ty = self.plain_type(x)?;
         match self.a.head_of(ty) { Global(id, _) if self.m.names_type(id) => Some(id), _ => None }
     }
 
@@ -1007,11 +1023,35 @@ impl<'a> Printer<'a> {
         Some(format!("{x}.{method}()"))
     }
 
-    /// `xs[i]`. Its proof is found again, unless it is one that has a name.
+    /// Whether this is a proof from what is in scope that `xs[i]` doesn't find.
+    /// It takes the oldest that says it.
+    fn is_later(&mut self, proof: E) -> bool {
+        let (Var(i), given) = self.a.head_args(proof) else { return false };
+        // What a function in scope gives.
+        if !given.is_empty() { return true }
+        let Some(own) = self.scope.len().checked_sub(i as usize + 1) else { return true };
+        if self.scope[own].ends_with('✝') { return true }
+        let Some(&ty) = self.types.get(&own) else { return false };
+        (0..own).any(|at| !self.scope[at].ends_with('✝')
+            && self.types.get(&at).is_some_and(|&x| self.a.shift(x, (own - at) as u32) == Ok(ty)))
+    }
+
+    /// Whether `xs[i]` would have another type than this term. An instance is
+    /// for the lowest universe, and `xs: List<Byte>` has no `BitVec(8)`.
+    fn has_other_items(&mut self, t: E, xs: E) -> bool {
+        let (Global(_, ls), given) = self.a.head_args(t) else { return true };
+        if self.a.levels.args(ls).to_vec().into_iter().any(|l| self.a.levels.tactic_level(l).is_ok_and(|l| l != k::LevelExpr::zero())) { return true }
+        let Some(ty) = self.plain_type(xs) else { return false };
+        let of = self.a.head_args(ty).1;
+        of.iter().any(|&x| matches!(self.a.head_of(x), Global(id, _) if self.m.names_type(id)
+            && !given.iter().any(|&y| matches!(self.a.head_of(y), Global(other, _) if other == id))))
+    }
+
+    /// `xs[i]`, if reading that gives the same term.
     fn element(&mut self, t: E) -> Option<(u8, String)> {
         let ("[]", given) = self.meant(t)? else { return None };
         let [xs, i, proof] = given[..] else { return None };
-        if self.full || matches!(self.a.head_of(proof), Var(_)) { return None }
+        if self.full || self.is_later(proof) || self.has_other_items(t, xs) { return None }
         let i = self.position(i).unwrap_or(i);
         let xs = self.term(xs, ATOM, false);
         // `A[i, j]` is `A[(i, j)]`.
@@ -1028,13 +1068,13 @@ impl<'a> Printer<'a> {
     fn joined(&mut self, t: E) -> Option<(u8, String)> {
         let (Global(id, _), args) = self.a.head_args(t) else { return None };
         let [x, next] = args[..] else { return None };
-        let Lam(_, y) = self.a.get(next) else { return None };
+        let Lam(claim, y) = self.a.get(next) else { return None };
         if !self.mentions(y, 0) { return None }
         let (op, _) = [("&&", "Condition::also"), ("||", "Condition::unless")].into_iter().find(|x| self.is(id, "std::core::condition", x.1))?;
         if self.m.designated(if op == "&&" { &Binary::And } else { &Binary::Or }).is_some() || self.full { return None }
         let (own, l, r) = powers(op);
         let x = self.condition(x, l);
-        self.scope.push("_".into());
+        self.unnamed(Some(claim));
         let y = self.condition(y, r);
         self.scope.pop();
         Some((own, format!("{x} {op} {y}")))
@@ -1263,6 +1303,14 @@ impl<'a> Printer<'a> {
         Some((ATOM, format!("[{}]", parts.join(", "))))
     }
 
+    /// `[A; n]` stands for `Array<A, n>`, whatever `Array` means here.
+    fn array(&mut self, id: u32, args: &[E]) -> Option<(u8, String)> {
+        let &[item, length] = args else { return None };
+        if self.full || !self.is(id, "std::data::vec::array", "Array") { return None }
+        if self.m.spelling(id, "Array", self.scope.iter().any(|x| **x == *"Array")) != "Array" { return None }
+        Some((ATOM, format!("[{}; {}]", self.term(item, 0, true), self.term(length, 0, true))))
+    }
+
     // Choices
 
     fn redex(&mut self, t: E, args: &[E], known: bool) -> (u8, String) {
@@ -1275,7 +1323,7 @@ impl<'a> Printer<'a> {
                 return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
             }
             let value = self.term(value, 0, false);
-            self.scope.push("_".into());
+            self.unnamed(None);
             let body = self.term(body, 0, known);
             self.scope.pop();
             return (0, format!("{{ let _ = {value}; {body} }}"));
@@ -1289,7 +1337,8 @@ impl<'a> Printer<'a> {
             if let Triv(_) = self.a.get(before) {
                 values.push(last);
                 let lets: String = values.into_iter().map(|x| format!("let _ = {}; ", self.term(x, 0, false))).collect();
-                self.scope.extend(["_".into(), "_".into()]);
+                self.unnamed(None);
+                self.unnamed(None);
                 let body = self.term(body, 0, known);
                 self.scope.truncate(self.scope.len() - 2);
                 return (0, format!("{{ {lets}{body} }}"));

@@ -20,7 +20,7 @@ export import self::algebra::bound;
 export import self::num::int::ring;
 export import self::num::rat::field;
 import self::data::vec::sorting;
-import self::data::vec::vector;
+import self::data::vec::array;
 
 // These compute: the sum of the first four naturals, and the second derivative
 // at zero of `exp(2 * x) * exp(3 * x)`.
@@ -34,4 +34,4 @@ theorem finite_index_sum(n: Nat): over(Nat::semiring.same, add, AddCommMonoid::m
 
 // Sorting the entries of a fixed-length vector preserves a commutative fold,
 // including multiplicities when the comparison has ties.
-theorem sorted_vector_fold<A>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), order: A → A → Sort, d: DecidableRel<A>(order), n: Nat, v: Vector<A>(n)): rel(MonoidRel::fold(rel, op, c.monoid, v.value), MonoidRel::fold(rel, op, c.monoid, insertion_sort(order, d, v.value))) { fold_perm(rel, op, c, v.value, insertion_sort(order, d, v.value), insertion_sort_perm(order, d, v.value)) }
+theorem sorted_vector_fold<A>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), order: A → A → Sort, d: DecidableRel<A>(order), n: Nat, v: [A; n]): rel(MonoidRel::fold(rel, op, c.monoid, v.value), MonoidRel::fold(rel, op, c.monoid, insertion_sort(order, d, v.value))) { fold_perm(rel, op, c, v.value, insertion_sort(order, d, v.value), insertion_sort_perm(order, d, v.value)) }

@@ -492,7 +492,9 @@ impl Elab<'_, '_> {
                         .."tactic requires expected type".into()
                     }).at(head_span));
                 } else {
-                    ensure(!named && types.is_empty(), "unexpected primitive arguments")?;
+                    // For a name that nothing has, as in `Lst<Nat>`, the name is wrong and not what it is given.
+                    let known = primitive::is_builtin(&name) || matches!(&*name, "Refl" | "SRefl");
+                    ensure(!known || !named && types.is_empty(), "unexpected primitive arguments")?;
                     return self.primitive(&name, args, levels, d)
                         .map_err(|e| e.at(head_span));
                 }
