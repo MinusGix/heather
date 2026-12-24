@@ -87,6 +87,9 @@ pub const CASES: &[Case] = &[
         join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = |s| a.f{i}(by ground(s))")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
+    // In the second sum each unknown comes before all the others.
+    Case { import: "std/tactic/arith/ring.hthr", ..case("ring, many unknowns", 4, |n| format!("theorem t<K: CommRing>({}: K): {} ≈ {} {{ by ring }}",
+        join(n, ", ", |i| format!("x{i}")), join(n, " + ", |i| format!("x{i}")), join(n, " + ", |i| format!("x{}", n - 1 - i)))) },
     Case { import: "std/order.hthr", ..case("calc", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ calc {{ {} }} }}",
         join(n, ", ", |i| format!("h{i}: a({i}) == a({})", i + 1)),
         join(n, ", ", |i| match i { 0 => "a(0) == a(1) := h0".into(), _ => format!("== a({}) := h{i}", i + 1) }))) },

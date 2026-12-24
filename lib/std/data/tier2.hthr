@@ -54,7 +54,6 @@ export import self::hash::triangular_probe;
 export import self::uf::equalities;
 export import self::uf::union_find;
 export import self::vec::view;
-export import self::tree::wbtree;
 export import self::hash::xor_filter;
 
 // Closed computations exercise the shared representations across modules.
