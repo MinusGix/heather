@@ -32,6 +32,10 @@ A yes takes the recommendation. The link has the reasons.
 | **270** | ARM: on x86, the view that one thread has is proved from a machine with several processors. May it be an assumption on ARM at first? | Yes. A model with several processors comes with threads | Step 2 of ARM |
 | **271** | May `lib/arm64` be under BSD 3-Clause? It would be a rewriting of Sequent's model, arm64-hol. The licence says nothing about patents | Yes. The models under Apache-2.0 lack division, and have no recorded answers of a processor | Step 2 of ARM |
 | **272** | May a test be started by hand on GitHub's ARM machines? They cost nothing for a public repository | Yes. It is the only real ARM processor that we can reach | |
+| **190** | May a program be lent what its cost counts, as in `merge_sort(&mut before, xs)`? A proof lends a counter, so "at most `n * ⌈log₂ n⌉` comparisons" is about the function that one runs. Loops are counted without any change to the program. [The design](library/cost-design.md) compares this with four other ways | Yes | |
+| **191** | Does such a function also get a plain version, `sort(xs)`, that lends an ordinary comparison? [Example](library/cost-design.md#questions-for-minus) | Yes, for the few functions where the number of calls matters | |
+| **192** | Should Heather make the induction rule of a function that calls itself, so that a proof only says what happens on each way through the body? By hand the two rules are a quarter of [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) | Yes | |
+| **193** | Is `⌈log₂ n⌉` written like that, or `n.log2_up()` as now? | As now, until `⌊x⌋` and `⌈x⌉` exist for the reals. Then all of them together | |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
@@ -39,6 +43,7 @@ A yes takes the recommendation. The link has the reasons.
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
 | **201** | `heather check` can wait forever when several threads check one file. The [repair](../issues/check-hangs-when-a-namespace-shares-a-type.md#repair) is three lines in `crates/k1-modules`. May the session for finite things make it? | Yes, or the next one that works there. With it 0 of 8 checks hang, before 7 of 8 | Three notes in `lib/std/finite` that go around it |
 | **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
+| **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
 | **170** | How does a loop that copies bytes become `rep movsb`? It is 7 to 55 times as fast. The compiler can recognise the loop, or the library has a function `copy` that becomes this instruction | The function. A loop that looks a little different would lose the speed without a word. Recognising loops can come later, as a rule that reports what it missed | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 
@@ -120,7 +125,7 @@ Files that show the style of new library code. The others will be written like t
   [its README](../lib/std/number/README.md) with an example of each part
 - [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
 - [vec.hthr](https://github.com/MinusGix/heather/blob/claude/memory-model/lib/std/memory/vec.hthr): the list that grows, as programs will use it
-- [sums.hthr](https://github.com/MinusGix/heather/blob/claude/costs/lib/std/cost/sums.hthr): how long programs take
+- [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
 - [multiset.hthr](https://github.com/MinusGix/heather/blob/claude/finite/lib/std/finite/multiset.hthr): finite things
 
 ## For later

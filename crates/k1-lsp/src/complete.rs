@@ -474,7 +474,7 @@ fn discover_candidate_modules(
         } else {
             root.clone()
         };
-        let files = collect_workspace_files(&BTreeMap::new(), &[base.clone()]);
+        let files = collect_workspace_files(&BTreeMap::new(), std::slice::from_ref(&base));
         for f in files {
             if f == current_path {
                 continue;

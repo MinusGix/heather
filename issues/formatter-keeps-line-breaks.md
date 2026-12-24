@@ -5,7 +5,7 @@ labels: [tooling,syntax]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 `heather fmt` used to join every declaration's header and every expression onto
@@ -24,3 +24,7 @@ There is no width limit. `crates/syntax-v2/examples/wrap.rs` tries one, and can
 break a file that has no line breaks yet.
 
 Tracked in `docs/library/surface-plan.md`.
+
+## Log
+
+- 2026-12-24: Some breaks are kept with the wrong indentation: [[fmt-moves-lines-to-the-left]].

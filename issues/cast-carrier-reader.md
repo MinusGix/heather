@@ -42,3 +42,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/cast-carri
 ## From the audit of 2026-12-24
 
 - `reflect(h)`, which turned a computed answer into the claim it stands for, was used 14 times in 3 files. It is a small part of the same need.
+
+## Log
+
+- 2026-12-24: `ring` and `linarith` read `K.of_nat(m + n)` and `K.of_nat(Succ(m))` by now. `K.of_nat(m * n)` is missing, which is a small bug of its own: [[ring-of-nat-of-a-product]].
