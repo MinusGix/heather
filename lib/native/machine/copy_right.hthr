@@ -97,7 +97,7 @@ namespace Native {
     theorem first_of_range(p: Linear, n, m: Nat, le: n <= m, a: Linear, h: Range::Has(Range::mk(p, n), a)): Range::Has(Range::mk(p, m), a) { lt_of_lt_of_le(_, _, _, h, le) }
 
     // ## The bytes
-    theorem place_of_item(p: Bits(64), i: Nat): BitVec::add(p, BitVec::ofNat(1 * i)) = BitVec::add(p, BitVec::ofNat(i)) { map_eq(λ(n: Nat) => BitVec::add(p, BitVec::ofNat(n)), _, _, (by omega: 1 * i = i)) }
+    theorem place_of_item(p: BitVec(64), i: Nat): BitVec::add(p, BitVec::ofNat(1 * i)) = BitVec::add(p, BitVec::ofNat(i)) { map_eq(λ(n: Nat) => BitVec::add(p, BitVec::ofNat(n)), _, _, (by omega: 1 * i = i)) }
 
     theorem item_byte(m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(8)>, h: Lies(Width::w8, m, r, p, xs), i: Nat, low: i < len(xs)): m(BitVec::add(p, BitVec::ofNat(i))) = word_at(xs, i) { chain(map_eq(m, _, _, flip(place_of_item(p, i))), chain(flip(byte_word(m, _)), h.words(i, low))) }
 
