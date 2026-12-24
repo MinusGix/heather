@@ -101,7 +101,7 @@ namespace Native {
         fn plan(self: Standalone, main: self.Main) → World::Plan { main_plan(self.lent, self.status, main) }
 
         // The file works, whatever Linux answers and whatever arguments it gets.
-        theorem works(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, command: Command): self.file.Works(command, λ answers o => World::Within(self.plan(main), answers, World::all_asked(o))) {
+        theorem works(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, command: Command): self.file.Works(command, About::together, λ answers o => World::Within(self.plan(main), answers, World::all_asked(o))) {
             let t := all_of_it(_, _, _, _, ok);
             let conv := usual_convention;
             main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, self.room, self.lent, self.status, t.snd.snd.fst, main, λ o xs long => native_answers(self.target, self.rules, self.parts, self.routine, does.there, self.below, t.fst, t.snd.fst, Refl(), _, _, does.returns(o, xs, long)), λ answers o => World::Within(self.plan(main), answers, World::all_asked(o)), λ answers => fits_main(self.lent, self.status, main, _, t.snd.snd.snd, answers), command)

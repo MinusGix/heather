@@ -110,7 +110,7 @@ namespace Cat {
         }, two = {
             rw(same);
             h.two
-        }, count = {
+        }, sorts = chain(map_eq(λ(n: Numbers) => n.sorts, _, _, same), h.sorts), count = {
             rw(same);
             h.count
         }, others = λ j from => chain(only.others(About::file(3 + j), Refl()), h.others(j, from)))
@@ -137,7 +137,7 @@ namespace Cat {
         }, two = {
             rw(same);
             opened_other(o.numbers, number, bv(2, 64), h.two, fresh)
-        }, count = {
+        }, sorts = chain(map_eq(λ(n: Numbers) => n.sorts, _, _, same), h.sorts), count = {
             rw(same);
             map_eq(λ(n: Nat) => Succ(n), _, _, h.count)
         }, number = {
@@ -260,7 +260,7 @@ namespace Cat {
     // What `cat` asks of each thing, for these names.
     fn asks_of(names: List<List<Byte>>, answers: About → List<Linux::Reply>) → About → List<Linux::Request> { (left(λ j => answers(About::file(3 + j)), names)(Now::first(answers))).things }
 
-    theorem Stand::first(answers: About → List<Linux::Reply>): Stand(λ j => answers(About::file(3 + j)), Now::first(answers), World::start(answers)) { Stand(disk = Refl(), out = Refl(), errors = Refl(), out_number = Refl(), errors_number = Refl(), one = Refl(), two = Refl(), count = Refl(), others = λ _ _ => Refl()) }
+    theorem Stand::first(answers: About → List<Linux::Reply>): Stand(λ j => answers(About::file(3 + j)), Now::first(answers), World::start(About::apart, answers)) { Stand(disk = Refl(), out = Refl(), errors = Refl(), out_number = Refl(), errors_number = Refl(), one = Refl(), two = Refl(), sorts = Refl(), count = Refl(), others = λ _ _ => Refl()) }
 
     fn held_from(rbx: Bits(64), mem: Bytewise, rbp, rsp, r12, r14, r15: Bits(64)) → Held { Held { rbx: rbx, rbp: rbp, rsp: rsp, r12: r12, r14: r14, r15: r15, mem: mem } }
 
@@ -269,12 +269,12 @@ namespace Cat {
         Refl()
     }
 
-    theorem works({ own, given: Rights }, { base: Linear }, plan: World::Plan, names: List<List<Byte>>, answers: About → List<Linux::Reply>, v: View, rip: v.rip = base + bv(0, 64), c: Whole(own, given, base, plan, v.gpr.rsp, v.mem), args: Linux::Addresses(given, v.mem, v.gpr.rsp + bv(16, 64), names), is: (i: About) → plan.asks(answers, i) = (asks_of(names, answers))(i)): Proceeds(mine(own), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), World::start(answers), v) {
+    theorem works({ own, given: Rights }, { base: Linear }, plan: World::Plan, names: List<List<Byte>>, answers: About → List<Linux::Reply>, v: View, rip: v.rip = base + bv(0, 64), c: Whole(own, given, base, plan, v.gpr.rsp, v.mem), args: Linux::Addresses(given, v.mem, v.gpr.rsp + bv(16, 64), names), is: (i: About) → plan.asks(answers, i) = (asks_of(names, answers))(i)): Proceeds(mine(own), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), World::start(About::apart, answers), v) {
         let s := Now::first(answers);
         Proceeds::runs(_, v, Starts_with(base, v), starts_with(c.program, v, rip), λ w h => {
             have same: held(w) = s.held(w.gpr.rbx, v.gpr.rsp + bv(16, 64), v.gpr.rsp, w.mem) := same_held(w.gpr.rbx, w.mem, h.rbp, h.rsp, h.r12, h.r14, h.r15);
-            have round: Round(base, plan, answers, λ j => answers(About::file(3 + j)), v.gpr.rsp, v.mem, s, v.gpr.rsp + bv(16, 64), left(λ j => answers(About::file(3 + j)), names)(s), World::start(answers), w) := Round(rip = h.rip, mid = Mid(same = same, only = eq_subst_l(λ(m: Bytewise) => Range::Only(under(v.gpr.rsp), v.mem, m), h.mem, Range::Only::none(under(v.gpr.rsp), v.mem)), stand = Stand::first(answers), owes = (World::Owes::begins(plan, answers)).as (is)));
-            names_run(c, names, v.gpr.rsp + bv(16, 64), args, s, World::start(answers), w, round)
+            have round: Round(base, plan, answers, λ j => answers(About::file(3 + j)), v.gpr.rsp, v.mem, s, v.gpr.rsp + bv(16, 64), left(λ j => answers(About::file(3 + j)), names)(s), World::start(About::apart, answers), w) := Round(rip = h.rip, mid = Mid(same = same, only = eq_subst_l(λ(m: Bytewise) => Range::Only(under(v.gpr.rsp), v.mem, m), h.mem, Range::Only::none(under(v.gpr.rsp), v.mem)), stand = Stand::first(answers), owes = (eq_subst_r(λ(sorts: Option<Nat> → About) => World::Owes(plan, answers, World::start(sorts, answers), plan.asks(answers)), c.sorts, World::Owes::begins(plan, answers))).as (is)));
+            names_run(c, names, v.gpr.rsp + bv(16, 64), args, s, World::start(About::apart, answers), w, round)
         })
     }
 }

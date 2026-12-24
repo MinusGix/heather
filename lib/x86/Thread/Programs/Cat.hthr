@@ -117,7 +117,7 @@ namespace Cat {
         })
     }
 
-    fn plan(args: List<Text>) → World::Plan { World::Plan { asks: requests(args), last: About::process } }
+    fn plan(args: List<Text>) → World::Plan { World::Plan { asks: requests(args), last: About::process, sorts: About::apart } }
 
     // # One name
     // A round of the loop. It says whether it went well.
@@ -501,7 +501,7 @@ namespace Cat {
 
     theorem whole(args: List<Text>, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v)): Whole(program.rights(stack), stack.given, v.rip, plan(args), v.gpr.rsp, v.mem) {
         have few: 4096 <= program.room := le_refl(4096);
-        Whole(program = begins.code(Refl(), code, right, texts, Inl(Refl())), low = λ n few => eq_subst_l(λ(a: Linear) => Bits::toNat(a + bv(n, 64)) < pow(2, 47), begins.entry, all_low(n, few)), room = begins.room(4096, few), texts = begins.after_code_stays(4096, few, Refl(), code, texts, Inl(Refl())), finds = begins.given_finds(4096, few), nowhere = not_at_zero(stack, begins.enough), last = Refl())
+        Whole(program = begins.code(Refl(), code, right, texts, Inl(Refl())), low = λ n few => eq_subst_l(λ(a: Linear) => Bits::toNat(a + bv(n, 64)) < pow(2, 47), begins.entry, all_low(n, few)), room = begins.room(4096, few), texts = begins.after_code_stays(4096, few, Refl(), code, texts, Inl(Refl())), finds = begins.given_finds(4096, few), nowhere = not_at_zero(stack, begins.enough), last = Refl(), sorts = Refl())
     }
 
     // **On the full machine:** Linux started the program with these arguments. Then its calls are those that `main`

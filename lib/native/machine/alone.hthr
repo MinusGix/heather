@@ -71,7 +71,7 @@ namespace Native {
     }
 
     // Nobody is there to ask.
-    fn nobody → World { World::start(λ _ => Nil) }
+    fn nobody → World { World::start(About::together, λ _ => Nil) }
 
     fn bare(m: Bytewise) → Memory { Memory::mk(m, nobody) }
 
