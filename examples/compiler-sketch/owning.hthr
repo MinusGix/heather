@@ -75,7 +75,17 @@ namespace Native {
     }
 
     // What a program is lent from outside isn't in this sketch: no program here asks for anything.
-    fn no_thing → Thing { Thing::mk(Nil, Nil) }
+    fn no_thing(k: Lent) → Lent::Val(k) {
+        let nothing := Thing::mk(Nil, Nil);
+        match k {
+            memory => std::memory::space::Space::mk(Nil, nothing),
+            output => nothing,
+            input => nothing,
+            errors => nothing,
+            disk => nothing,
+            clock => nothing
+        }
+    }
 
     // Several words side by side aren't here either.
     fn empty_lane(k: LaneTy) → In_lane(k) {
@@ -95,7 +105,7 @@ namespace Native {
             bit => same(c, 1),
             buffer(w) => words(bits(w), or_nil(mem(c))),
             owning(k) => nothing_owned(k),
-            thing(_) => no_thing(),
+            thing(k) => no_thing(k),
             lanes(n, k) => empty_lanes(n, k)
         }
     }
@@ -987,7 +997,7 @@ namespace Native {
             word(_) => |v, _, c, _| c == BitVec::toNat(v),
             bit => |v, _, c, _| c == of_bit(v),
             owning(k) => |v, _, _, _| v == nothing_owned(k),
-            thing(_) => |v, _, _, _| v == no_thing(),
+            thing(k) => |v, _, _, _| v == no_thing(k),
             lanes(n, k) => |v, _, _, _| v == empty_lanes(n, k),
             buffer(_) => |v, h, c, mem| match h {
                 is_(_) => mem(c) == Some(contents(v)),
