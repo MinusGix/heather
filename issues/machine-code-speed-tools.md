@@ -26,17 +26,26 @@ ticks a byte and GCC's 0.63, a search in a table 800 a call and GCC's 144.
 
 ## What should happen
 
-- A script that runs the routines of `lib/native/examples` next to GCC's and Clang's, and keeps the
-  numbers, so that a change for the worse is seen.
-- A command, or the same script, that shows where the time goes in one routine. `llvm-mca` does much
-  of this for a plain listing.
+- Done: `scripts/race` runs 23 programs next to GCC's and Rust's code, keeps the numbers, and names each program whose instructions
+  got more or fewer ([bench](../bench/README.md)). Clang isn't in it.
+- Partly done: each program's page has our machine code next to GCC's, and how often each instruction runs. Which chain of instructions
+  makes a loop slow is still found by hand. `llvm-mca` does much of this for a plain listing.
 - The compiler is to choose by a model of the processor (`docs/native/compiler-design.md` §10). The
   same model should explain its choice.
 
 An exact simulator is worth it only if the first two are not enough.
 
-`docs/native/native-benchmarking.md`, `regex-benchmarks.md` and `git-packs.md` still tell the reader to run
-`scripts/bench-*`, which are gone.
+`docs/native/regex-benchmarks.md` and `git-packs.md` still tell the reader to run `scripts/bench-*`, which are gone.
+
+## What the race found
+
+[What would help most](../bench/what-would-help.md) has ten changes in order. The issues behind it:
+
+- for the reader, [[native-reader-one-loop-for-all-values]], [[native-reader-store-after-loop]] and [[native-reader-sums-in-tests]]
+- for the optimizer, [[native-race-for-the-optimizer]]
+- for machine code and object files, [[native-registers-saved-in-loops]] and [[native-tables-and-bit-counts]]
+- for the language and its tactics, since the programs have theorems, [[decreases-two-calls-after-a-loop]], [[omega-cost-after-earlier-loops]], [[loop-proofs-over-words]]
+  and [[fmt-for-in-parenthesis]]
 
 Worth reusing: `git show legacy-final-2026-12:crates/linked/benches/baseline.tsv` (the record),
 `legacy-final-2026-12:crates/cli/src/perf_obj.rs`, `perf_sim.rs` and
