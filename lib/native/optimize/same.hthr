@@ -212,6 +212,35 @@ namespace Native {
             }
         }
 
+        fn same_items({ n: Nat }, xs, ys: List<BitVec(n)>) → Option<xs == ys> {
+            match xs {
+                Nil => match ys {
+                    Nil => Some(Refl()),
+                    Cons(_, _) => None
+                },
+                Cons(x, xs) => match ys {
+                    Nil => None,
+                    Cons(y, ys) => match BitVec::eq_dec(x, y) {
+                        Inl(p) => match same_items(xs, ys) {
+                            None => None,
+                            Some(q) => Some(cong_args(|x: BitVec(n), xs: List<BitVec(n)>| Cons(x, xs), p, q))
+                        },
+                        Inr(_) => None
+                    }
+                }
+            }
+        }
+
+        fn same_table(v, w: Width, xs: List<BitVec(bits(v))>, ys: List<BitVec(bits(w))>, p: Option<v == w>) → Option<Op::data(v, xs) == Op::data(w, ys)> {
+            match p {
+                None => None,
+                Some(p) => J(|w: Width, _: v == w| (ys: List<BitVec(bits(w))>) → Option<Op::data(v, xs) == Op::data(w, ys)>, |ys| match same_items(xs, ys) {
+                    None => None,
+                    Some(q) => Some(mapped(|ys: List<BitVec(bits(v))>| Op::data(v, ys), q))
+                }, p)(ys)
+            }
+        }
+
         fn same_with<A, B>(make: A → B → Op, { a, c: A }, { b, d: B }, p: Option<a == c>, q: Option<b == d>) → Option<make(a, b) == make(c, d)> {
             match p {
                 None => None,
@@ -231,7 +260,6 @@ namespace Native {
 
         fn widths(a, b: Width) → Option<a == b> { same_kind(width_number, width_back, width_right, a, b) }
 
-        // Tables of constants aren't compared.
         fn same_op(a, b: Op) → Option<a == b> {
             match a {
                 // `same_width` gives a proof that computes, which the values are carried along.
@@ -243,7 +271,10 @@ namespace Native {
                     flag(y) => same_one(Op::flag, same_bit(x, y)),
                     _ => None
                 },
-                data(_, _) => None,
+                data(v, xs) => match b {
+                    data(w, ys) => same_table(v, w, xs, ys, same_width(v, w)),
+                    _ => None
+                },
                 arith(k, v) => match b {
                     arith(l, w) => same_with(Op::arith, same_kind(arith_number, arith_back, arith_right, k, l), widths(v, w)),
                     _ => None

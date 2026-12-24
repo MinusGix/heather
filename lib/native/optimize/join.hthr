@@ -56,7 +56,6 @@ namespace Native {
         // computed again somewhere else.
         fn in_order(o: Op) → Bool {
             match o {
-                data(_, _) => true,
                 load(_) => true,
                 store(_) => true,
                 size(_) => true,

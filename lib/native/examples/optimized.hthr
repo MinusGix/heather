@@ -50,6 +50,13 @@ namespace Native {
             }
         }
 
+        fn tables(o: Op) → Bool {
+            match o {
+                data(_, _) => true,
+                _ => false
+            }
+        }
+
         fn loads(o: Op) → Bool {
             match o {
                 load(_) => true,
@@ -77,6 +84,9 @@ namespace Native {
         theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 36), (0, 8)) { Refl() }
 
         theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 9), (1, 10)) { Refl() }
+
+        // The place of its table is computed once, and not in each round.
+        theorem crc32_finds_its_table_once: (before(tables, crc_native), after(tables, crc_native)) == ((0, 1), (1, 0)) { Refl() }
 
         theorem sort_less: (before(work, sort_native), after(work, sort_native)) == ((0, 56), (0, 12)) { Refl() }
 

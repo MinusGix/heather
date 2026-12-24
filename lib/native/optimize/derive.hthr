@@ -421,7 +421,7 @@ namespace Native {
                 load(_) => |a| leb(Succ(a.snd.fst.hi), a.fst.least),
                 store(_) => |a| leb(Succ(a.snd.fst.hi), a.fst.least),
                 size(_) => |_| false,
-                data(_, _) => |_| false,
+                data(_, xs) => |_| leb(Succ(len(xs)), pow(2, 64)),
                 _ => |_| true
             }
         }
@@ -477,7 +477,7 @@ namespace Native {
                 load(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 store(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 size(_) => |_, _, _, t| impossible_ft(t),
-                data(_, _) => |_, _, _, t| impossible_ft(t),
+                data(_, _) => |_, _, _, t| yes_le(_, _, t),
                 _ => |_, _, _, _| ()
             }
         }

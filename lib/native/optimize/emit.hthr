@@ -24,10 +24,12 @@ import self::grow;
 namespace Native {
     namespace Optimize {
         // ## Writing a value out
+        // A table isn't one of these: its place is computed, and stays in a register.
         fn is_constant(o: Op) → Bool {
-            match takes(o) {
-                Nil => true,
-                Cons(_, _) => false
+            match o {
+                word(_, _) => true,
+                flag(_) => true,
+                _ => false
             }
         }
 
