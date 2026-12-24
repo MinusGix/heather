@@ -114,42 +114,69 @@ namespace List<A> {
 }
 
 // # What the heap writes
-// The words behind the table are the same.
-struct Kept(count: u64, s, after: Pages(count)) {
+// The words from `end` on are the same.
+struct Kept(count: u64, end: Nat, s, after: Pages(count)) {
     long: len(after.words) = len(s.words),
-    words: ∀ i: Nat, table_end(count.toNat()) <= i → nth(after.words, i) = nth(s.words, i)
+    words: ∀ i: Nat, end <= i → nth(after.words, i) = nth(s.words, i)
 }
 
 theorem not_here({ i, at, end: Nat }, low: at < end, far: end <= i, same: i = at): Empty { by omega }
 
 namespace Pages({ count: u64 }) {
-    theorem kept_none(s: Pages(count)): Kept(count, s, s) { Kept::mk(Refl(), λ _ _ => Refl()) }
+    // So it is with all but the bits for pages that are elsewhere.
+    fn KeptBehind(s, after: Pages(count)) → Type { Kept(count, table_end(count.toNat()), s, after) }
 
-    theorem kept_both({ s, t, u: Pages(count) }, a: Kept(count, s, t), b: Kept(count, t, u)): Kept(count, s, u) { Kept::mk(trans(_, _, _, b.long, a.long), λ i far => trans(_, _, _, b.words(i, far), a.words(i, far))) }
+    theorem kept_none(s: Pages(count), end: Nat): Kept(count, end, s, s) { Kept::mk(Refl(), λ _ _ => Refl()) }
 
-    theorem put_kept(s: Pages(count), i, b: u64, on: Bool, h: i.toNat() < 512 * count.toNat(), at: Nat, is: i.toNat() = at, low: at < table_end(count.toNat())): Kept(count, s, Pages::put(s, i, b, on, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, trans(_, _, _, same, is)))) }
+    theorem kept_both({ end: Nat }, { s, t, u: Pages(count) }, a: Kept(count, end, s, t), b: Kept(count, end, t, u)): Kept(count, end, s, u) { Kept::mk(trans(_, _, _, b.long, a.long), λ i far => trans(_, _, _, b.words(i, far), a.words(i, far))) }
 
-    theorem put_page_kept(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): Kept(count, s, Pages::put_page(s, set, p, on, h, k)) { s.put_kept(_, p, on, _, _, s.page_row(set, p, h, k), set_in(count.toNat(), _, p.toNat(), set.toNat(), s.region.rows_is(), s.region.in_rows(p.toNat(), k), h)) }
+    theorem kept_less({ end, to: Nat }, { s, t: Pages(count) }, a: Kept(count, end, s, t), more: end <= to): Kept(count, to, s, t) { Kept::mk(a.long, λ i far => a.words(i, le_trans(_, _, _, more, far))) }
 
-    theorem put_used_kept(s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat()): Kept(count, s, Pages::put_used(s, b, on, k)) { s.put_kept(_, b, on, _, _, used_at(b), used_in(count.toNat(), b.toNat(), k)) }
+    theorem put_kept(s: Pages(count), i, b: u64, on: Bool, h: i.toNat() < 512 * count.toNat(), at, end: Nat, is: i.toNat() = at, low: at < end): Kept(count, end, s, Pages::put(s, i, b, on, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, trans(_, _, _, same, is)))) }
 
-    theorem settle_kept(s: Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count): Kept(count, s, Pages::settle(s, c, p, h, k)) { kept_both(s.put_page_kept(0, p, _, _, k), Pages::put_page_kept(_, c + 1, p, _, _, k)) }
+    theorem set_kept(s: Pages(count), i, x: u64, h: i.toNat() < 512 * count.toNat(), at, end: Nat, is: i.toNat() = at, low: at < end): Kept(count, end, s, Pages::set(s, i, x, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, trans(_, _, _, same, is)))) }
 
-    theorem mark_kept(s: Pages(count), c, b: u64, on: Bool, h: c.toNat() < 17, k: b.toNat() < 512 * count.toNat()): Kept(count, s, Pages::mark(s, c, b, on, h, k)) { kept_both(s.put_used_kept(b, on, k), Pages::settle_kept(_, c, b >> 9, h, _)) }
+    theorem put_row_kept(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count): KeptBehind(s, Pages::put_row(s, set, p, now, h, k)) {
+        have row: KeptBehind(s, s.with_row(set, p, now, h, k)) := s.set_kept(_, now, _, _, _, s.page_row(set, p, h, k), set_in(count.toNat(), _, p.toNat(), set.toNat(), s.region.rows_is(), s.region.in_rows(p.toNat(), k), h));
+        have r_low: p.toNat() / 64 < 64 * (((count.toNat() + 63) / 64 + 63) / 64) := eq_subst_r(λ(n: Nat) => p.toNat() / 64 < 64 * n, s.region.tops_is(), s.region.top_covers(p.toNat(), s.region.in_rows(p.toNat(), k)));
+        kept_both(row, Pages::put_kept(_, _, p >> 6, now != 0, _, _, _, s.page_top(set, p, h, k), top_set_in(count.toNat(), p.toNat() / 64, set.toNat(), r_low, h)))
+    }
 
-    theorem take_at_kept(s: Pages(count), n: u64, place: Option<u64>): Kept(count, s, (s.take_at(n, place)).snd) {
+    theorem put_page_kept(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): KeptBehind(s, Pages::put_page(s, set, p, on, h, k)) { s.put_page_rule(set, p, on, h, k, λ after => s.KeptBehind(after), s.put_row_kept(set, p, _, h, k), λ _ => s.kept_none(_)) }
+
+    theorem put_used_kept(s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat()): KeptBehind(s, Pages::put_used(s, b, on, k)) { s.put_kept(_, b, on, _, _, _, used_at(b), used_in(count.toNat(), b.toNat(), k)) }
+
+    theorem settle_kept(s: Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count): KeptBehind(s, Pages::settle(s, c, p, h, k)) { kept_both(s.put_page_kept(0, p, _, _, k), Pages::put_page_kept(_, c + 1, p, _, _, k)) }
+
+    theorem mark_kept(s: Pages(count), c, b: u64, on: Bool, h: c.toNat() < 17, k: b.toNat() < 512 * count.toNat()): KeptBehind(s, Pages::mark(s, c, b, on, h, k)) { kept_both(s.put_used_kept(b, on, k), Pages::settle_kept(_, c, b >> 9, h, _)) }
+
+    theorem take_at_kept(s: Pages(count), n: u64, place: Option<u64>): KeptBehind(s, (s.take_at(n, place)).snd) {
         match place {
-            None => s.kept_none(),
-            Some(b) => if b >> 9 < count { s.mark_kept(class_of(n), b, true, class_small(n), _) } else { s.kept_none() }
+            None => s.kept_none(_),
+            Some(b) => if b >> 9 < count { s.mark_kept(class_of(n), b, true, class_small(n), _) } else { s.kept_none(_) }
         }
     }
 
     // Neither of the two writes to a block.
-    theorem take_kept(s: Pages(count), n: u64): Kept(count, s, (Pages::take(s, n)).snd) {
-        if n <= 512 { s.take_at_kept(n, _) } else { s.kept_none() }
+    theorem take_kept(s: Pages(count), n: u64): KeptBehind(s, (Pages::take(s, n)).snd) {
+        if n <= 512 { s.take_at_kept(n, _) } else { s.kept_none(_) }
     }
 
-    theorem give_kept(s: Pages(count), b, n: u64): Kept(count, s, Pages::give(s, b, n)) {
-        if b >> 9 < count { s.mark_kept(class_of(n), b, false, class_small(n), _) } else { s.kept_none() }
+    theorem give_kept(s: Pages(count), b, n: u64): KeptBehind(s, Pages::give(s, b, n)) {
+        if b >> 9 < count { s.mark_kept(class_of(n), b, false, class_small(n), _) } else { s.kept_none(_) }
+    }
+}
+
+// What is right about the table stays right if the table stays.
+theorem Right::stays({ count: u64 }, { s: Pages(count) }, { first: Nat }, { live: Blocks() }, r: Right(count, s, first, live), after: Pages(count), same: ∀ i, k: Nat, i < table_end(count.toNat()) → after.has(i, k) = s.has(i, k)): Right(count, after, first, live) {
+    have sets: (∀ set, p: Nat, set < 18 → p < 64 * (rows(count)).toNat() → after.in_set(set, p) = s.in_set(set, p)) := λ set p small low => same(_, _, set_in(count.toNat(), _, p, set, s.region.rows_is(), low, small));
+    Right {
+        used: λ x low => trans(_, _, _, same(_, _, used_in(count.toNat(), x, low)), r.used(x, low)),
+        free: λ p low => trans(_, _, _, sets(0, p, by omega, s.region.in_rows(p, low)), r.free(p, low)),
+        open: λ c p small low => trans(_, _, _, sets(c + 1, p, by omega, s.region.in_rows(p, low)), r.open(c, p, small, low)),
+        past: λ set p small high low => trans(_, _, _, sets(set, p, small, low), r.past(set, p, small, high, low)),
+        starts: λ c j low small => trans(_, _, _, same(_, _, starts_in(count.toNat(), c, j, low, small)), r.starts(c, j, low, small)),
+        above: r.above.stays(sets, λ set q small low => same(_, _, top_set_in(count.toNat(), q, set, eq_subst_r(λ(n: Nat) => q < 64 * n, s.region.tops_is(), low), small))),
+        lie: r.lie
     }
 }

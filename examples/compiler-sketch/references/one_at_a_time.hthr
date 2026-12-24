@@ -16,6 +16,8 @@ import self::table_right;
 import self::calls_right;
 import self::turns_right;
 import self::call_turns_right;
+import self::behind;
+import self::behind_right;
 import self::check;
 import self::named_right;
 import self::flow_right;
@@ -79,6 +81,7 @@ namespace Places {
         // Behind a step `y` may still be used. So it stays for all that the step used.
         struct Still_there(k: Nat, t: Known, y: Nat, Used: Nat → Use → Sort) {
             named: now(t)(y) == 0 → Empty,
+            mine: is_mine(reg_row(k, t, y)) == true,
             stays_: (x: Nat) → (u: Use) → Used(x, u) → hits(u, kind_now(k, t, y)) == true → Stays_on(k, t, y, x)
         }
 
@@ -159,7 +162,7 @@ namespace Places {
             let q = now(t)(y);
             let mine_: is_mine(row_at(after_op(k, t.rows, o2), up(k, q))) == true = along(|r: Nat| is_mine(row_at(after_op(k, t.rows, o2), up(k, r))) == true, K.name_, two.snd);
             let kept = op_keeps(k, f, after(k, f, o2), kinds(k, t.rows), kinds(k, after_op(k, t.rows, o2)), T, o2, Name::reg(q), K.other, along(|z: Name| (next_turn(k, f, after(k, f, o2), kinds(k, t.rows), kinds(k, after_op(k, t.rows, o2)), T, o2)).mine(z) == true, is_reg_name(k, q), R.mine(_, mine_)));
-            Still_there::mk(|z| two.fst(chain(K.name_, z)), |x, u, used_, hit| kept.stays_(now(t)(x), u, uses_named(now(t), _, kinds(k, t.rows), o, x, u, used_), hit))
+            Still_there::mk(|z| two.fst(chain(K.name_, z)), kept.before, |x, u, used_, hit| kept.stays_(now(t)(x), u, uses_named(now(t), _, kinds(k, t.rows), o, x, u, used_), hit))
         }
 
         // ## A call
@@ -306,7 +309,8 @@ namespace Places {
             let S = used_call(k, f, kind, T, c2, open);
             let mine_: is_mine(row_at(v, up(k, n(y)))) == true = along(|r: Nat| is_mine(row_at(v, up(k, r))) == true, same_, two.snd);
             let all = call_keeps(k, f, S, c2, facts(count(c2), ours), U, q, not_new, along(|z: Name| (returned_turn(k, f, S, c2, facts(count(c2), ours), U)).mine(z) == true, is_reg_name(k, n(y)), A.mine(_, mine_)));
-            Still_there::mk(|z| two.fst(chain(same_, z)), |x, u, used_, hit| (call_uses(k, f, kind, T, c2, open, q, all)).stays_(n(x), u, match used_ {
+            let kept = call_uses(k, f, kind, T, c2, open, q, all);
+            Still_there::mk(|z| two.fst(chain(same_, z)), kept.before, |x, u, used_, hit| kept.stays_(n(x), u, match used_ {
                 Inl(p) => {
                     let ⟨j, is_, as_⟩ = p;
                     Inl(⟨j, (arg_there_(n, c.passed, j, x, is_), as_)⟩)
@@ -434,15 +438,96 @@ namespace Places {
             }
         }
 
-        theorem step_stays(G: Nat → Signature, ends: (i: Nat) → Fine((G(i)).count, (G(i)).finish), k: Nat, t: Known, F: Fine(k, t), c: Code, firm: Nat → Bool, ways: Nat → Way, v: Known, xs: List<Option<Known>>, y: Nat, other: makes_new(c, y) == false, may: is_ended(k, v, y) == None): flow(G, k, firm, ways, c)(t) == Found::ok(Some(v), xs) → Still_there(k, t, y, Uses(G, kinds_now(k, t), c)) {
+        // ## Before a write
+        // Only turns end there. So who stays for whom, and what each name is, are the same.
+        theorem same_kinds({ t, v: Rows() }, { Hit: Nat → Sort }, B: Blinded(t, v, Hit), k: Nat, x: Name): kinds(k, v)(x) == kinds(k, t)(x) {
+            let go: (o: Option<Nat>) → from_arg(o, Kind::none, |i| kind_in(row_at(v, i))) == from_arg(o, Kind::none, |i| kind_in(row_at(t, i))) = |o| match o {
+                None => Refl(),
+                Some(i) => (B.rows(i)).dim.kind
+            };
+            go(number(k, x))
+        }
+
+        theorem same_pairs({ t, v: Rows() }, { Hit: Nat → Sort }, B: Blinded(t, v, Hit), i, j: Nat): pair_of(v, i, j) == pair_of(t, i, j) { mapped(|xs: List<Near>| about(xs, j), (B.rows(i)).dim.near) }
+
+        theorem same_facts({ t, v: Rows() }, { Hit: Nat → Sort }, B: Blinded(t, v, Hit), k, a, b: Nat): (facts(k, v)).know(Name::reg(a), Name::reg(b)) == (facts(k, t)).know(Name::reg(a), Name::reg(b)) {
+            let i = up(k, a);
+            let j = up(k, b);
+            chain(mapped(|c: Bool| on_side(c, (pair_of(v, i, j)).to, Know::nothing), chain(mapped(|c: Bool| Bool::and(c, there(row_at(v, j))), (B.rows(i)).there_), mapped(Bool::and(there(row_at(t, i))), (B.rows(j)).there_))), mapped(|s: Says| on_side(two_there(t, i, j), s.to, Know::nothing), same_pairs(B, i, j)))
+        }
+
+        theorem stays_same(f, g: Facts, free, late: Name → Name → Bool, a, b: Nat, { x, y: Kind }, kind: x == y, one: g.know(Name::reg(a), Name::reg(b)) == f.know(Name::reg(a), Name::reg(b)), two: g.know(Name::reg(b), Name::reg(a)) == f.know(Name::reg(b), Name::reg(a)), up_: late(Name::reg(b), Name::reg(a)) == free(Name::reg(b), Name::reg(a)), down_: late(Name::reg(a), Name::reg(b)) == free(Name::reg(a), Name::reg(b))): stays(g, late, Name::reg(a), Name::reg(b), x) == stays(f, free, Name::reg(a), Name::reg(b), y) {
+            let of_ = |k, l: Know, x: Kind, u, d: Bool| Bool::or(same_name(Name::reg(a), Name::reg(b)), Bool::or(Bool::and(is_apart(k), is_apart(l)), Bool::and(Bool::not(only_reads(x)), Bool::and(Bool::not(u), d))));
+            let k = f.know(Name::reg(a), Name::reg(b));
+            let l = f.know(Name::reg(b), Name::reg(a));
+            chain(mapped(|c: Know| of_(c, g.know(Name::reg(b), Name::reg(a)), x, late(Name::reg(b), Name::reg(a)), late(Name::reg(a), Name::reg(b))), one), chain(mapped(|c: Know| of_(k, c, x, late(Name::reg(b), Name::reg(a)), late(Name::reg(a), Name::reg(b))), two), chain(mapped(|c: Kind| of_(k, l, c, late(Name::reg(b), Name::reg(a)), late(Name::reg(a), Name::reg(b))), kind), chain(mapped(|c: Bool| of_(k, l, y, c, late(Name::reg(a), Name::reg(b))), up_), mapped(|c: Bool| of_(k, l, y, free(Name::reg(b), Name::reg(a)), c), down_)))))
+        }
+
+        theorem uses_same(G: Nat → Signature, { kind, late: Name → Kind }, same_: (x: Name) → late(x) == kind(x), c: Code, x: Nat, u: Use): Uses(G, kind, c, x, u) → Uses(G, late, c, x, u) {
+            let use_: (f: Kind → Use) → u == f(kind(Name::reg(x))) → u == f(late(Name::reg(x))) = |f, h| chain(h, mapped(f, flip(same_(Name::reg(x)))));
+            match c {
+                op(o) => match o {
+                    store_ref(_, z) => |h| match h {
+                        Inl(h) => Inl(h),
+                        Inr(h) => Inr((h.fst, chain(h.snd, mapped(use_of, flip(same_(Name::reg(z)))))))
+                    },
+                    word(_, _, _) => |h| h,
+                    lend(_, _, _) => |h| h,
+                    same(_, _, _) => |h| h,
+                    step(_, _, _, _, _) => |h| h,
+                    full(_, _) => |h| h,
+                    filled(_, _) => |h| h,
+                    load_word(_, _) => |h| h,
+                    load_ref(_, _, _) => |h| h,
+                    store_word(_, _) => |h| h
+                },
+                call(c) => |h| match h {
+                    Inl(h) => Inl(⟨h.witness, (h.proof.fst, use_(use_of, h.proof.snd))⟩),
+                    Inr(h) => Inr(⟨h.witness, (h.proof.fst, use_(|a| on_side(open_in(G(c.routine))(h.witness), use_of(a), along_of(a)), h.proof.snd))⟩)
+                },
+                _ => |h| h
+            }
+        }
+
+        theorem stays_ahead({ k: Nat }, { t: Known }, F: Fine(k, t), rs: List<Nat>, G: Nat → Signature, c: Code, y: Nat, S: Still_there(k, ahead(k, t, rs), y, Uses(G, kinds_now(k, ahead(k, t, rs)), c))): Still_there(k, t, y, Uses(G, kinds_now(k, t), c)) {
+            let v = ahead(k, t, rs);
+            let B = (ahead_right(F, rs)).looks.blinded;
+            let kind_: (x: Name) → kinds_now(k, v)(x) == kinds_now(k, t)(x) = |x| same_kinds(B, k, name_there(now(t), x));
+            let free_: (a, b: Nat) → (turn_of(k, v.rows)).free(Name::reg(a), Name::reg(b)) == (turn_of(k, t.rows)).free(Name::reg(a), Name::reg(b)) = |a, b| mapped(|s: Says| Bool::not(s.up), same_pairs(B, up(k, a), up(k, b)));
+            Still_there::mk(S.named, (B.rows(up(k, now(t)(y)))).dim.mine(S.mine), |x, u, used_, hit| {
+                let a = now(t)(y);
+                let b = now(t)(x);
+                chain(flip(stays_same(facts(k, t.rows), facts(k, v.rows), (turn_of(k, t.rows)).free, (turn_of(k, v.rows)).free, a, b, kind_(Name::reg(y)), same_facts(B, k, a, b), same_facts(B, k, b, a), free_(b, a), free_(a, b))), S.stays_(x, u, uses_same(G, kind_, c, x, u)(used_), chain(mapped(hits(u), kind_(Name::reg(y))), hit)))
+            })
+        }
+
+        // The places that a step writes to, as far as the check knows them.
+        fn step_writes(G: Nat → Signature, c: Code) → List<Nat> {
+            match c {
+                op(o) => written(o),
+                call(c) => loose_lent(G(c.routine), c),
+                _ => Nil
+            }
+        }
+
+        // `y` may still be used behind the step, and wasn't ended before it either.
+        struct Stays_there(G: Nat → Signature, k: Nat, t: Known, y: Nat, c: Code) {
+            there_: Still_there(k, t, y, Uses(G, kinds_now(k, t), c)),
+            looks: is_mine(reg_row(k, ahead(k, t, step_writes(G, c)), y)) == true
+        }
+
+        theorem step_stays(G: Nat → Signature, ends: (i: Nat) → Fine((G(i)).count, (G(i)).finish), k: Nat, t: Known, F: Fine(k, t), c: Code, firm: Nat → Bool, ways: Nat → Way, v: Known, xs: List<Option<Known>>, y: Nat, other: makes_new(c, y) == false, may: is_ended(k, v, y) == None): flow(G, k, firm, ways, c)(t) == Found::ok(Some(v), xs) → Stays_there(G, k, t, y, c) {
             match c generalizing (other) {
                 op(o) => |checks| {
                     let two = not_refused(_, _, v, xs, checks);
-                    op_stays(F, ways, o, two.fst, y, other, along(|v: Known| is_ended(k, v, y) == None, flip(two.snd), may))
+                    let still = op_stays((ahead_right(F, written(o))).goes.fine, ways, o, two.fst, y, other, along(|v: Known| is_ended(k, v, y) == None, flip(two.snd), may));
+                    Stays_there::mk(stays_ahead(F, written(o), G, Code::op(o), y, still), still.mine)
                 },
                 call(c) => |checks| {
                     let two = not_refused(_, _, v, xs, checks);
-                    call_stays(F, firm, ways, G(c.routine), ends(c.routine), c, two.fst, y, other, along(|v: Known| is_ended(k, v, y) == None, flip(two.snd), may))
+                    let rs = loose_lent(G(c.routine), c);
+                    let still = call_stays((ahead_right(F, rs)).goes.fine, firm, ways, G(c.routine), ends(c.routine), c, two.fst, y, other, along(|v: Known| is_ended(k, v, y) == None, flip(two.snd), may));
+                    Stays_there::mk(stays_ahead(F, rs, G, Code::call(c), y, still), still.mine)
                 },
                 _ => impossible_tf(other)
             }
@@ -451,7 +536,7 @@ namespace Places {
         theorem use_ends(G: Nat → Signature, ends: (i: Nat) → Fine((G(i)).count, (G(i)).finish), k: Nat, t: Known, F: Fine(k, t), x, y: Nat, W: Goes_with(k, t, x, y)): Ends(G, k, t, x, y) {
             |c, firm, ways, v, xs, checks, u, used_, hit, other, may| {
                 let still = step_stays(G, ends, k, t, F, c, firm, ways, v, xs, y, other, may, checks);
-                no_stay(F, W, still.named, still.stays_(x, u, used_, hit))
+                no_stay(F, W, still.there_.named, still.there_.stays_(x, u, used_, hit))
             }
         }
 

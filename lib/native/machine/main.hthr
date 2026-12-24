@@ -75,6 +75,7 @@ import self::place;
 import self::program;
 import self::room;
 import self::routine;
+import self::row;
 import self::select;
 import self::shows;
 import self::waits;
@@ -362,6 +363,13 @@ namespace Native {
 
     // **From the first instruction on the program asks for what the routine says, and then for
     // its end.** It gets to each call, whatever the answers are.
+    theorem word_from({ P: Sort }, { a, b, c: Bits(64) }, same_: a = b, h: P ∨ b = c): P ∨ a = c {
+        match h {
+            Inl(p) => Inl(p),
+            Inr(e) => Inr(chain(same_, e))
+        }
+    }
+
     theorem main_walks({ own: Rights }, { o: Layout }, { base, la: Linear }, { below, name, room: Nat }, { ks: List<Lent> }, { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, main_routine(name, room, ks), below, by_, v), b: RoomFor(own, room, below + Succ(o.slots(main_routine(name, room, ks))), o.conv(main_routine(name, room, ks)), v), fixed: changing((o.sums(main_routine(name, room, ks))).wrote)(0) = false, world: World, stand: Standing(world), after: Vals(lent_types(ks)), serves: (xs: List<BitVec(8)>) → len(xs) = room → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, room, ks))), main_routine(name, room, ks), main_given(room, ks, xs, world), Inl(after)), Stopped: World → Sort, fits: Fits(ks, changing((o.sums(main_routine(name, room, ks))).wrote), after, world, Stopped)): Proceeds(own, λ _ _ => Empty, Stopped, world, v) {
         let f := main_routine(name, room, ks);
         let may := changing((o.sums(f)).wrote);
@@ -378,13 +386,15 @@ namespace Native {
             have away: Range::Has(Range::mk(View::down(v), 8), constant_at(base, i)) → Empty := λ bad => code_fixed(own, h.sound, base, o.constants, h.code, constant_at(base, i), Range::at(base, len(o.constants), i, small), push(_, bad));
             chain(Bytewise::write_out(v.mem, 8, View::down(v), back, constant_at(base, i), leb_false(_, _, not_has(_, 8, away))), text_is(v.mem, o.constants)(base, h.text, i, small))
         };
-        have arrived: Arrived(own, fr, n, may, A, to, back, reg_words(x.gpr), x) := Arrived::mk(Refl(), down, reg_words_right(x.gpr), Refl(), h.back, chain(map_eq(λ(a: Linear) => Bytewise::word(x.mem, 64, 8, a), _, _, down), Bytewise::word_kept(v.mem, View::down(v), back)), stocked);
-        have given: GivenInside(A, n, o.conv(f), f.params, main_given(room, ks, xs, world), entered(fr, reg_words(x.gpr), Memory::mk(x.mem, world))) := main_finds(fr, A, room, ks, n, o.conv(f), reg_words(x.gpr), Memory::mk(x.mem, world), v.gpr.rsp, Refl(), (passed_is(room, v, b.passed)).left, (passed_is(room, v, b.passed)).right, b.places, small_room(_, _, b.small));
+        let words_ := with_row(reg_words(x.gpr), x);
+        have low: ((l: Nat) → l < 15 → words_(l) = reg_words(x.gpr)(l)) := λ l small => below_row(reg_words(x.gpr), x, l, small);
+        have arrived: Arrived(own, fr, n, may, A, to, back, words_, x) := Arrived::mk(Refl(), down, row_there(reg_words(x.gpr), x), λ l small => chain(reg_words_right(x.gpr, l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(low(l, small)))), Refl(), h.back, chain(map_eq(λ(a: Linear) => Bytewise::word(x.mem, 64, 8, a), _, _, down), Bytewise::word_kept(v.mem, View::down(v), back)), stocked);
+        have given: GivenInside(A, n, o.conv(f), f.params, main_given(room, ks, xs, world), entered(fr, words_, Memory::mk(x.mem, world))) := main_finds(fr, A, room, ks, n, o.conv(f), words_, Memory::mk(x.mem, world), v.gpr.rsp, Refl(), word_from(low(4, le_of_leb(_, _, Refl())), (passed_is(room, v, b.passed)).left), word_from(low(3, le_of_leb(_, _, Refl())), (passed_is(room, v, b.passed)).right), b.places, small_room(_, _, b.small));
         have slots: fr.slots = all_slots(n, o.conv(f)) := chain((by omega: Succ(n) = Succ(n) + 0), map_eq(λ(k: Nat) => Succ(n) + k, _, _, flip(h.plain)));
-        let walk := serves(xs, bytes_count(x.mem, v.gpr.rsp, room), fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, reg_words(x.gpr), world, x, arrived, given);
+        let walk := serves(xs, bytes_count(x.mem, v.gpr.rsp, room), fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, world, x, arrived, given);
         Proceeds::runs(world, v, λ w => x = w, call_steps(h.sound, λ w => x = w, v, la, by_, to, h.at_, h.call, h.goes, h.low, push, Refl()), λ w is_ => J(λ(w: View)(_: x = w) => Proceeds(own, λ _ _ => Empty, Stopped, world, w), {
             // The rest of the way, with the world that the routine leaves.
-            let Q := λ(p: World)(w: View) => Exists<Mach>(λ t => Pair<t.mem.world = p, Exists<Nat>(λ l => Came(own, fr, n, may, A, few_of(f.params), o.conv(f), f.ways, (o.sums(f)).back, Inl(after), entered(fr, reg_words(x.gpr), Memory::mk(x.mem, world)), back, w, l, t))>);
+            let Q := λ(p: World)(w: View) => Exists<Mach>(λ t => Pair<t.mem.world = p, Exists<Nat>(λ l => Came(own, fr, n, may, A, few_of(f.params), o.conv(f), f.ways, (o.sums(f)).back, Inl(after), entered(fr, words_, Memory::mk(x.mem, world)), back, w, l, t))>);
             have ended: (p: World) → (w: View) → Q(p)(w) → Pair<Ended(ks, may, after, world, p), w.rip = back> := λ p w g => match g {
                 ⟨t, g⟩ => match g.snd {
                     ⟨l, c⟩ => (eq_subst_l(λ(p: World) => Ended(ks, may, after, world, p), flip(g.fst), Ended::mk(way_lent(_, ks, after, _, l, _, c.results), c.mem.things, c.mem.others)), c.home.rip)

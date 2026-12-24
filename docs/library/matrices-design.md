@@ -2,7 +2,8 @@
 
 A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in four trials in
 [matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
-tried it. **Planned** means that nobody has. The trials go when the library has what they show.
+tried it. **Planned** means that nobody has. The trials go when the library has what they show. A [fifth one](matrices/5-after.hthr) is only about how the file reads,
+and isn't checked yet ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
 
 ## What one writes
 
@@ -63,8 +64,8 @@ to show each time that places are different. Only `Rows` does that, once, in `se
 | `A` with `n + m` rows in place of `m + n` | the same function | the proofs have to be changed |
 
 What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
-and `entry` is only for definitions. Until `A[i, j]` can be written, there is `A.at(i, j)`. It demands the same, but the proofs stay in its term, so inside of a sum it
-has to be `entry`: the terms of a sum are a function of `k` alone.
+and `entry` is only for definitions. `matrix.hthr` still has `A.at(i, j)` from before `A[i, j]` could be written. It demands the same, but the proofs stay in its term, so
+inside of a sum it has to be `entry`: the terms of a sum are a function of `k` alone.
 
 ## Vectors
 
@@ -143,7 +144,7 @@ In the order in which I would like them. I leave all of them to whoever has the 
 
 1. [[rw-between-two-types]]: `rw(h)` with `h: A ≈ B` in `A * C`. **Done**, also for `rw(Matrix::mul_assoc)` without arguments. It needs
    `register rw Matrix::mul_congr;`.
-2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, and goals that show them. **Done**. `A[i, j]` is `A[(i, j)]` until question 233 is decided. It is written like that in `crates/k1-cli/tests/matrices.hthr`. The goal shows an entry as `A.entry(i, j)`.
+2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them. **Done**, and written like that in `crates/k1-cli/tests/matrices.hthr`. The goal shows an entry as `A.entry(i, j)`.
 3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. **Done.** For `∑ i < len(xs), xs[i]` the message says what to write.
 4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`. **Done.**
 5. [[calc-along-an-instance-of-setoid]]: `calc` doesn't chain `A ≈ B ≈ C` for matrices, though it does for numbers.
@@ -159,4 +160,4 @@ The first file does without them, with `A.mul(B)` and `A.transpose`. When the sy
   `Rows<1, n.toNat(), u32>`, whose size is only known when it runs. C passes a pointer and a length, and the size of the matrix is listed under "Assumed about the caller". For now, the proof that the
   result is long enough has to be a theorem of its own ([[publishing-a-function-with-loops-panics]]). The theorem that connects `matmul_32` with `R.matrix.mul(S.matrix)` is planned.
 
-Questions 233 to 235 in [questions.md](../questions.md) are about this page.
+An entry is written `A[i, j]` (Minus, 2026-12-24). Questions 234 and 235 in [questions.md](../questions.md) are about this page.

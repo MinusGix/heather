@@ -46,7 +46,7 @@ namespace Places {
             reg(r) => |h| along(|v: Cell| Points(v, p), flip(a.regs_(r)), h),
             root(_) => |h| {
                 let ⟨c, under, is_⟩ = h;
-                ⟨c, (under, chain(a.tree_(c), is_))⟩
+                ⟨c, (under, along(|v: Cell| Points(v, p), flip(a.tree_(c)), is_))⟩
             }
         }
     }
@@ -95,10 +95,10 @@ namespace Places {
             full(d, r, b, p, s, at_, is_) => Also::mk(_, Does::full(d, r, b, p, t, chain(flip(a.regs_(r)), at_), along(|c: Cell| Fullness(c)(b), a.tree_(p), is_)), alike_set(a, d, _)),
             filled(d, r, b, s, is_) => Also::mk(_, Does::filled(d, r, b, t, along(|c: Cell| Filled(c)(b), a.regs_(r), is_)), alike_set(a, d, _)),
             load_word(d, r, n, p, s, at_, is_) => Also::mk(_, Does::load_word(d, r, n, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_)), alike_set(a, d, _)),
-            load_ref(d, r, p, q, s, at_, is_, far, far_) => Also::mk(_, Does::load_ref(d, r, p, q, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_), far, alike_far(alike_set(a, d, _), far, _, far_)), alike_set(a, d, _)),
+            load_ref(d, r, p, v, s, at_, is_, place, far, far_) => Also::mk(_, Does::load_ref(d, r, p, v, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_), place, far, |q, h| alike_far(alike_set(a, d, v), far, q, far_(q, h))), alike_set(a, d, _)),
             load_none(d, r, p, s, at_, is_, far) => Also::mk(_, Does::load_none(d, r, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_), far), alike_set(a, d, _)),
             store_word(r, x, n, p, s, at_, is_, over) => Also::mk(_, Does::store_word(r, x, n, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _)),
-            store_ref(r, x, p, q, s, at_, is_, over) => Also::mk(_, Does::store_ref(r, x, p, q, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _)),
+            store_ref(r, x, p, v, s, at_, is_, place, over) => Also::mk(_, Does::store_ref(r, x, p, v, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), place, along(Plain, a.tree_(p), over)), alike_put(a, p, _)),
             store_none(r, x, p, s, at_, is_, over) => Also::mk(_, Does::store_none(r, x, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _))
         }
     }
@@ -129,6 +129,7 @@ namespace Places {
     theorem code_alike(L: Language(State), S: Alike_steps(L), c: Code): Runs_alike(Runs(L, c)) {
         match c {
             skip => |_, s, t, a, u, h| Also::mk(t, (h.fst, Refl()), along(|s: State| Alike(s, t), h.snd, a)),
+            only(_) => |_, s, t, a, u, h| Also::mk(t, (h.fst, Refl()), along(|s: State| Alike(s, t), h.snd, a)),
             op(o) => |_, s, t, a, u, h| {
                 let U = S.op(o)(s, t, a, u, h.snd);
                 Also::mk(U.end, (h.fst, U.does), U.alike)
@@ -258,10 +259,12 @@ namespace Places {
         }
     }
 
+    theorem into_part_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), n: Nat, q: Path(), a, m: Nat): into_part(n, ps, q, a, m) == into_part(n, qs, q, a, m) { mapped(on_side(same(m, 0), Cell::part(q, a, m)), chain(mapped(|v: Cell| or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)), mapped(|o: Option<Path()>| or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q)))) }
+
     theorem into_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), n: Nat, v: Cell): into(n, ps, v) == into(n, qs, v) {
         match v {
             ref(p) => mapped(inner_ref, inner_alike(h, n, p)),
-            part(q, a, m) => inner_part_alike(h, n, q, a, m),
+            part(q, a, m) => into_part_alike(h, n, q, a, m),
             _ => Refl()
         }
     }
@@ -269,7 +272,7 @@ namespace Places {
     theorem outward_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), v: Cell): outward(ps, v) == outward(qs, v) {
         match v {
             ref(p) => mapped(|p: Path()| Cell::ref(p), outer_alike(h, p)),
-            part(q, a, m) => mapped(|q: Path()| Cell::part(q, a, m), outer_alike(h, q)),
+            part(q, a, m) => mapped(|p: Path()| on_side(same(m, 0), Cell::part(q, a, m), Cell::part(p, a, m)), outer_alike(h, q)),
             _ => Refl()
         }
     }
@@ -277,7 +280,7 @@ namespace Places {
     theorem covered_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), n: Nat, v: Cell): Covered(n, ps, v) → Covered(n, qs, v) {
         match v {
             ref(p) => |c| ⟨c.witness, chain(flip(inner_alike(h, n, p)), c.proof)⟩,
-            part(_, _, _) => |c| ⟨c.witness, (c.proof.fst, chain(flip(h(c.witness)), c.proof.snd))⟩,
+            part(q, a, m) => |c, e| c(chain(into_part_alike(h, n, q, a, m), e)),
             none => |c| c,
             num(_) => |c| c,
             node(_) => |c| c
@@ -314,7 +317,7 @@ namespace Places {
         let n = count(c);
         let places: ((j, b: Nat) → arg(c.lent, j) == Some(b) → Lent_as(c, j, s.regs(b))) → (j, b: Nat) → arg(c.lent, j) == Some(b) → Lent_as(c, j, t.regs(b)) = |l, j, b, is_| along(Lent_as(c, j), a.regs_(b), l(j, b, is_));
         match empty {
-            false => |l| Lends::mk(places(l.places), |r, b, is_, part_| l.slices(r, b, is_, along(A_part, flip(a.regs_(b)), part_))),
+            false => |l| Lends::mk(places(l.places)),
             true => |fit| Fit::mk(places(fit.places), |r, b, is_| covered_alike(h, n, _, along(Covered(n, spots(s, c)), a.regs_(b), fit.passed(r, b, is_))), |q, in_| covered_alike(h, n, _, along(Covered(n, spots(s, c)), chain(mapped(s.tree, outer_alike(h, q)), a.tree_(_)), fit.stored(q, Ours::mk(in_.j, in_.rest, in_.low, in_.is_, chain(was_lent_alike(h, q), in_.lent))))))
         }
     }
@@ -356,7 +359,7 @@ namespace Places {
     theorem empty_is(c: Cell, b: Nat): Filled(c)(b) → same(b, 0) == true → c == Cell::num(0) {
         match c {
             none => |h, _| false_elim(h),
-            part(_, _, _) => |h, _| false_elim(h),
+            part(_, _, _) => |h, e| impossible_ft(chain(mapped(|b: Nat| same(b, 0), flip(h)), e)),
             num(_) => |h, _| mapped(|n: Nat| Cell::num(n), h.fst),
             ref(_) => |h, e| impossible_ft(chain(mapped(|b: Nat| same(b, 0), flip(h)), e)),
             node(_) => |h, _| false_elim(h)

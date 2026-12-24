@@ -157,7 +157,8 @@ namespace Native {
                     shift(k, _) => between(match k {
                         left => b" << ",
                         right => b" >> ",
-                        signed_right => b" >>s "
+                        signed_right => b" >>s ",
+                        rotate_right => b" >>> "
                     }, xs),
                     divide(k, _) => between(match k {
                         quotient => b" / ",

@@ -45,6 +45,7 @@ import native::outside;
 import self::given;
 import self::convention;
 import self::frame;
+import self::row;
 import self::shows;
 import self::landed;
 import self::across;
@@ -306,12 +307,14 @@ namespace Native {
 
     theorem inside_same(p: Nat, small: p < 15): seen_inside(0, p) = p { way_false(_, _, _, leb_false(15, p, small)) }
 
-    theorem came_home({ own: Rights }, f: Frame(own), to: Linear, v, z: View, g: Gprs, m: Memory, came: native::machine::called::Native::Back(v, z, to), regs: v.gpr = g, mem_: v.mem = m.bytes, sp: v.gpr.rsp = slot_at(f, 0), kept: v.kept = f.kept): Home(own, f, 0, entered(f, reg_words(g), m), to, z) {
+    theorem after_reg({ own: Rights }, f: Frame(own), g: Gprs, v: View, m: Memory, l: Nat, below: l < 15): (entered(f, with_row(reg_words(g), v), m)).at(l) = reg_words(g)(l) { chain(entered_reg(f, with_row(reg_words(g), v), m, l, below), below_row(reg_words(g), v, l, below)) }
+
+    theorem came_home({ own: Rights }, f: Frame(own), to: Linear, v, z: View, g: Gprs, m: Memory, came: native::machine::called::Native::Back(v, z, to), regs: v.gpr = g, mem_: v.mem = m.bytes, sp: v.gpr.rsp = slot_at(f, 0), kept: v.kept = f.kept): Home(own, f, 0, entered(f, with_row(reg_words(g), v), m), to, z) {
         have mem: z.mem = m.bytes := chain(came.mem, mem_);
         have all: all_regs(z.gpr) = all_regs(g) := chain(came.regs, map_eq(all_regs, _, _, regs));
-        have each: ((l: Nat) → l < 15 → nth(all_regs(z.gpr), l) = Some((entered(f, reg_words(g), m)).at(l))) := λ l below => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, all), chain(reg_words_right(g, l, below), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(entered_reg(f, reg_words(g), m, l, below)))));
+        have each: ((l: Nat) → l < 15 → nth(all_regs(z.gpr), l) = Some((entered(f, with_row(reg_words(g), v), m)).at(l))) := λ l below => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, all), chain(reg_words_right(g, l, below), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(after_reg(f, g, v, m, l, below)))));
         have above: z.gpr.rsp = slot_at(f, 1) := chain(came.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, 0)));
-        Home::mk(came.rip, above, each, λ j below => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(entered_slot(f, reg_words(g), m, j))), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, mem), chain(came.kept, kept))
+        Home::mk(came.rip, above, each, λ j below => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(entered_slot(f, with_row(reg_words(g), v), m, j, below))), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, mem), chain(came.kept, kept), row_seen(row_same(row_there(reg_words(g), v), λ p big => entered_wide(f, with_row(reg_words(g), v), m, p, big)), came.vec))
     }
 
     // The view behind the SYSCALL. `there` is where the return is.
@@ -338,12 +341,12 @@ namespace Native {
     }
 
     // What its caller finds.
-    theorem call_came(own: Rights, f: Frame(own), c: Given, A: Areas(own, f, changing((Given::summary(c)).wrote)), vs: Vals(Given::params(c)), x: View, o: World, call: Linux::Service, k: Lent, now: CallFacts(own, f, c, A, vs, x, o, call, k), to: Linear, regs: Nat → Bits(64), reg: (l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l), z: View, u: Spoilt, home: Home(own, f, 0, entered(f, reg_words(after_call_regs(x.gpr, Given::file(c), Given::call(c), reply_of(c, vs, k, o), u)), Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o))), to, z)): Came(own, f, 0, changing((Given::summary(c)).wrote), A, few_of(Given::params(c)), Given::convention(c), Given::ways(c), (Given::summary(c)).back, Given::does(c)(vs), entered(f, regs, Memory::mk(x.mem, o)), to, z, 0, entered(f, reg_words(after_call_regs(x.gpr, Given::file(c), Given::call(c), reply_of(c, vs, k, o), u)), Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o)))) {
+    theorem call_came(own: Rights, f: Frame(own), c: Given, A: Areas(own, f, changing((Given::summary(c)).wrote)), vs: Vals(Given::params(c)), x: View, o: World, call: Linux::Service, k: Lent, now: CallFacts(own, f, c, A, vs, x, o, call, k), to: Linear, regs: Nat → Bits(64), reg: (l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l), v, z: View, u: Spoilt, home: Home(own, f, 0, entered(f, with_row(reg_words(after_call_regs(x.gpr, Given::file(c), Given::call(c), reply_of(c, vs, k, o), u)), v), Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o))), to, z)): Came(own, f, 0, changing((Given::summary(c)).wrote), A, few_of(Given::params(c)), Given::convention(c), Given::ways(c), (Given::summary(c)).back, Given::does(c)(vs), entered(f, regs, Memory::mk(x.mem, o)), to, z, 0, entered(f, with_row(reg_words(after_call_regs(x.gpr, Given::file(c), Given::call(c), reply_of(c, vs, k, o), u)), v), Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o)))) {
         let a := reply_of(c, vs, k, o);
         let g := after_call_regs(x.gpr, Given::file(c), Given::call(c), a, u);
         let s := entered(f, regs, Memory::mk(x.mem, o));
-        let t := entered(f, reg_words(g), Memory::mk(mem_after(call, c, x, a.bytes), world_after(c, vs, k, o)));
-        have same_: ((l: Nat) → untouched(l) = true → t.at(l) = reg_words(x.gpr)(l)) := λ l h => chain(entered_reg(f, reg_words(g), Memory::mk(mem_after(call, c, x, a.bytes), world_after(c, vs, k, o)), l, le_of_leb(_, _, both_of(l, h))), untouched_there(x.gpr, Given::file(c), Given::call(c), a, u, l, h));
+        let t := entered(f, with_row(reg_words(g), v), Memory::mk(mem_after(call, c, x, a.bytes), world_after(c, vs, k, o)));
+        have same_: ((l: Nat) → untouched(l) = true → t.at(l) = reg_words(x.gpr)(l)) := λ l h => chain(after_reg(f, g, v, Memory::mk(mem_after(call, c, x, a.bytes), world_after(c, vs, k, o)), l, le_of_leb(_, _, both_of(l, h))), untouched_there(x.gpr, Given::file(c), Given::call(c), a, u, l, h));
         have kept: ((p: Nat) → untouched(p) = true → t.at(seen_inside(0, p)) = s.at(seen_inside(0, p))) := λ p h => {
             have small := le_of_leb(_, _, both_of(p, h));
             eq_subst_l(λ(p: Nat) => t.at(p) = s.at(p), inside_same(p, small), chain(same_(p, h), chain(reg(p, small), flip(entered_reg(f, regs, Memory::mk(x.mem, o), p, small)))))
@@ -374,7 +377,7 @@ namespace Native {
                     let b := call_behind(own, f, c, A, vs, x, o, call, k, now, own_, to, there, w, at_call, arr.sp, arr.kept, arr.back, reply_of(c, vs, k, o), u);
                     Walk::on_its_own(world_after(c, vs, k, o), v, _, back_some(v, to), ret_runs(f, 0, own_, to, arr.to_low, v, _, b.rip, code.ret, b.sp, b.back), λ z came => {
                         let home' := came_home(f, to, v, z, _, Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o)), came, b.regs, b.mem, b.sp, b.kept);
-                        Walk::there(world_after(c, vs, k, o), z, ⟨_, (Refl(), ⟨0, call_came(own, f, c, A, vs, x, o, call, k, now, to, regs, reg, z, u, home')⟩)⟩)
+                        Walk::there(world_after(c, vs, k, o), z, ⟨_, (Refl(), ⟨0, call_came(own, f, c, A, vs, x, o, call, k, now, to, regs, reg, v, z, u, home')⟩)⟩)
                     })
                 })
             })
