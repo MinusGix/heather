@@ -454,7 +454,7 @@ The operation can also depend on an argument, such as `x & y` or `x | y` after a
 for i in m.toNat() { out[i] := out[i] ⊕ key; }
 ```
 
-There is one equation for all such loops ([vectors.hthr](../../lib/native/vectors.hthr)). It asks for two instances:
+There is one equation for all loops that count with a number, and one for those that count with a word, `for i in m` ([vectors.hthr](../../lib/native/vectors.hthr)). Both ask for two instances:
 
 | The equation asks for | Found | Says |
 | --- | --- | --- |
@@ -475,7 +475,7 @@ A search for an instance that finds two, or takes too many steps, counts as "non
 
 *Decided against:* instances only for what the processor can do. Then the library would have the list of instructions a second time, and each new instruction would have to be written down in both places.
 
-The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md): a loop that counts with a word (`for i in n` with `n: u64`), and `total + x.resize(64)`.
+The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md), first of all `total + x.resize(64)`.
 
 **What the source proves is said in the code.** A proof has no register, so nothing of it was left for the optimizer. But often it is the reason why shorter code is right. Here is a function that adds two bytes, and
 looks at the length of a buffer:

@@ -563,7 +563,7 @@ error: there is no instance of `Lanes::Round<Buffer<u64>(m)>(4, m, |n, x, h| Buf
 
 **All of this is built (2026-12-24).** `Round`, `Block` and `There` are in the library, and so is the class that says how many lanes: `Lanes::Count<S> { count: Nat, some: 0 < count }`, with 32 for `u8`, 8 for `u32` and 4 for `u64`. That is two registers. The smallest counts if a loop changes several things. A faster processor would be another instance.
 
-One equation is enough, not two, since a loop over a list is read as one over its places before that. It is in [vectors.hthr](../../lib/native/vectors.hthr), and a file has it with `import native::vectors;`.
+A loop over a list needs no equation of its own, since it is read as one over its places before that. There is one for loops that count with a number and one for `for i in n` with a word `n`. Both are in [vectors.hthr](../../lib/native/vectors.hthr), and a file has them with `import native::vectors;`.
 
 | Loop, with that import | Today |
 | --- | --- |
@@ -571,10 +571,11 @@ One equation is enough, not two, since a loop over a list is read as one over it
 | `for i in m.toNat() { out[i] := out[i] ⊕ key; }` | the same with loads and stores |
 | the copy with its checksum, above | 32 bytes in a round |
 | `total := total + k * x` for 32 bits, `total := total + x.resize(64)` | one by one. The parts are found, but the compiler has no such operation on lanes. The report says so |
-| `for i in n { … }` where `n` is a `u64` | one by one. That is a loop of another kind, `Loop::count_by`, which has no equation yet |
+| all of these with `for i in n`, where `n` is a `u64` | the same |
+| `total := c[i] + (total + a[i] * b[i])` for 16 bits | the same: it adds `a[i] * b[i] + c[i]` |
 | `h := (h ⊕ x) * 16777619` | one by one, and it can't be otherwise |
 
-[The design](compiler-design.md#7-reading-a-function) follows the second one through the reader. What is missing in the fourth and fifth row is [an issue](../../issues/native-plain-loops-in-lanes.md).
+[The design](compiler-design.md#7-reading-a-function) follows the second one through the reader. What is missing in the fourth row is [an issue](../../issues/native-plain-loops-in-lanes.md).
 
 A search is an equation of its own, `Loop::search_in_lanes`, and a `while` that also writes has to wait: its test and its body are one expression.
 

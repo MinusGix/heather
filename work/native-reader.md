@@ -30,7 +30,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 None is open.
 
 ## Resume
-[[native-plain-loops-in-lanes]], first the equation for `Loop::count_by`. The [second answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) has a table of what works.
+[[native-reader-sums-as-places]]: `xs[i + 1]` has no code yet. Then [[native-plain-loops-in-lanes]], first `resize` on lanes, together with the instructions. The [second answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) has a table of what works.
 
 ## Handoff
 - [read.rs](../crates/elab-v2-arena/src/tactics/read.rs) makes code and proof together. `read/view.rs` says what an expression is (`View`, and `Run` for what has to run), `choice.rs` holds choices as a number and fields, `terms.rs` keeps scopes as balanced trees, `native.rs` does whole functions, calls and recursion, and `blame.rs` next to it finds the place in the source.

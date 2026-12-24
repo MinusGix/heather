@@ -2,9 +2,9 @@
 //
 //     import native::vectors;
 //
-// A program with this import has its loops read by the equation below, where that is possible: on the
-// left is the loop that counts, on the right the same loop with `c.count` places in a round and the
-// rest one by one. `r` is found from the loop's own operations (`std::data::lanes::parts`). If there is
+// A program with this import has its loops read by the equations below, where that is possible: on the
+// left is a loop that counts, with a number or with a word, on the right the same loop with `c.count`
+// places in a round and the rest one by one. `r` is found from the loop's own operations (`std::data::lanes::parts`). If there is
 // none, or no instruction does one of the operations with all lanes, the loop stays as it is, and
 // `heather build --report` says why.
 import std::data::lanes;
@@ -32,4 +32,14 @@ namespace Native {
     }
 
     register native count_in_lanes;
+
+    // The same where the loop counts with a word: `for i in m` for `m: u64`.
+    theorem word_in_lanes<S>(inst c: Lanes::Count<S>, w: Width, x: BitVec(bits(w)), { body: (i: BitVec(bits(w))) → S → BitVec::toNat(i) < BitVec::toNat(x) → S }, { s: S },
+        inst r: Lanes::Round(c.count, BitVec::toNat(x), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < BitVec::toNat(x), Lanes::word_number(x, i, h), h)), s)):
+        Loop::run(Loop::count_by(BitVec::op_count(), x, body), (BitVec::ofNat(0), s)) == r.body.run(c.some, word_small(w, x, BitVec::toNat(x), Refl()))
+    {
+        chain(Loop::word_is_count(x, body, s), Loop::count_widened(c.some, word_small(w, x, BitVec::toNat(x), Refl()), r.body))
+    }
+
+    register native word_in_lanes;
 }

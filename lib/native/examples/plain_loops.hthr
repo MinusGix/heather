@@ -42,6 +42,60 @@ fn copied(m: u64, xs: List<u8>, p: m.toNat() <= len(xs), out: Buffer(u8, m.toNat
 
 fn copied::native → Native(copied) { by read }
 
+// Loops that count with a word, which is how most are written.
+fn differences(m: u64, xs, ys: List<u32>, p: m.toNat() <= len(xs), q: m.toNat() <= len(ys)) → u32 {
+    let mut total = 0;
+    for i in m {
+        total := total + (xs[i] ⊕ ys[i]);
+    }
+    total
+}
+
+fn differences::native → Native(differences) { by read }
+
+fn keyed(m: u64, key: u8, out: Buffer(u8, m.toNat())) → Buffer(u8, m.toNat()) {
+    let mut out = out;
+    for i in m {
+        out[i] := out[i] ⊕ key;
+    }
+    out
+}
+
+fn keyed::native → Native(keyed) { by read }
+
+// More than one term is added, and `total` needn't be the first.
+fn terms(m: u64, a, b, c: List<u16>, p: m.toNat() <= len(a), q: m.toNat() <= len(b), r: m.toNat() <= len(c)) → u16 {
+    let mut total = 0;
+    for i in m {
+        total := c[i] + (total + a[i] * b[i]);
+    }
+    total
+}
+
+fn terms::native → Native(terms) { by read }
+
+// This is no total: what was added before counts twice in each round.
+fn doubled(xs: List<u32>) → u32 {
+    let mut total = 0;
+    for x in xs {
+        total := total + total + x;
+    }
+    total
+}
+
+fn doubled::native → Native(doubled) { by read }
+
+// The word for the number of the round is the one that the loop counts with. There are no lanes for it yet.
+fn places(m: u64, out: Buffer(u32, m.toNat())) → Buffer(u32, m.toNat()) {
+    let mut out = out;
+    for i in m.toNat() {
+        out[i] := BitVec::ofNat(i);
+    }
+    out
+}
+
+fn places::native → Native(places) { by read }
+
 // SSE2 has no product of two words of 32 bits in all lanes.
 fn scaled(k: u32, xs: List<u32>) → u32 {
     let mut total = 0;
@@ -70,6 +124,16 @@ namespace Native {
     theorem masked_in_lanes: counts(masked::native).loops = 2 { Refl() }
 
     theorem copied_in_lanes: counts(copied::native).loops = 2 { Refl() }
+
+    theorem differences_in_lanes: counts(differences::native).loops = 2 { Refl() }
+
+    theorem keyed_in_lanes: counts(keyed::native).loops = 2 { Refl() }
+
+    theorem terms_in_lanes: counts(terms::native).loops = 2 { Refl() }
+
+    theorem doubled_stays: counts(doubled::native).loops = 1 { Refl() }
+
+    theorem places_stays: counts(places::native).loops = 1 { Refl() }
 
     theorem scaled_stays: counts(scaled::native).loops = 1 { Refl() }
 
