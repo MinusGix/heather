@@ -6,6 +6,7 @@ import native::program;
 import native::examples::buffers;
 import native::examples::buffers::{ sum };
 import native::examples::division;
+import native::examples::sort;
 import native::examples::calls;
 import native::examples::calls::{ twice };
 import native::examples::recursion;
@@ -51,6 +52,11 @@ namespace Native {
 
     // The arm that doesn't store still has the buffer that it was given.
     theorem first_or_clear_compiles: (compile_native(Target::usual, usual_rules, [part(first_or_clear_native)])).ok = true { Refl() }
+
+    // Without the optimizer these take more steps than the kernel allows for one theorem.
+    theorem lower_bound_compiles: (compile_native(Target::usual, usual_rules, [part(lower_bound_native)])).ok = true { Refl() }
+
+    theorem sort_compiles: (compile_native(Target::usual, usual_rules, [part(sort_native)])).ok = true { Refl() }
 
     // Narrow words, and several divisions. `divided_often` compiles as well, but takes
     // more steps than the kernel allows for one theorem.

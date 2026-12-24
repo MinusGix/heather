@@ -21,9 +21,9 @@ import self::rounds;
 
 namespace Native {
     namespace Optimize {
-        // How often a routine goes through the optimizer. What the first round makes shorter
-        // lets the second one see more.
-        fn usual_rounds → Nat { 2 }
+        // How often a routine goes through the optimizer. A second time is allowed, and changed
+        // none of the examples.
+        fn usual_rounds → Nat { 1 }
 
         fn improved_code(t: Tools(facts()), f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)) { improved(facts(), t, usual_rounds, f.ways, f.params) }
 

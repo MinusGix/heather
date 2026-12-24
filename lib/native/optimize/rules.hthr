@@ -45,15 +45,6 @@ namespace Native {
             }
         }
 
-        // These divide without a test, as the word that they divide by isn't zero.
-        theorem divide_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), BitVec::udiv(x, y)) { (h, Refl()) }
-
-        register native divide_known;
-
-        theorem remainder_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), BitVec::urem(x, y)) { (h, Refl()) }
-
-        register native remainder_known;
-
         inductive Refusal {
             // A side has a test with two arms, or a loop.
             turns,

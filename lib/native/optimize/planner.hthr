@@ -71,44 +71,47 @@ namespace Native {
             jumps: List<Nat>,
             // How many operations it is.
             size: Nat,
+            // Whether it has a test before any loop.
+            tests: Bool,
             plan: Plan
         }
 
-        fn noted_set(k: Nat, xs: List<Nat>, rest: Notes) → Notes { Notes::mk(Places::merge(Places::all_of(xs))(Places::below(k, rest.live)), rest.jumps, rest.size + 1, Plan::step(rest.plan)) }
+        fn noted_set(k: Nat, xs: List<Nat>, rest: Notes) → Notes { Notes::mk(Places::merge(Places::all_of(xs))(Places::below(k, rest.live)), rest.jumps, rest.size + 1, rest.tests, Plan::step(rest.plan)) }
 
-        fn noted_branch(c: Nat, yes, no: Notes) → Notes { Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(yes.jumps)(no.jumps), yes.size + no.size + 1, Plan::sides(Places::shared(yes.live)(no.live), yes.plan, no.plan)) }
+        fn noted_branch(c: Nat, yes, no: Notes) → Notes { Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(yes.jumps)(no.jumps), yes.size + no.size + 1, true, Plan::sides(Places::shared(yes.live)(no.live), yes.plan, no.plan)) }
 
         // A label goes away if there is one jump, or if the code behind it is this small for
-        // each other jump.
-        fn small_enough → Nat { 8 }
+        // each other jump. When a jump brings a constant, a test behind the label often goes
+        // away with it. Without a test it is a copy that saves a jump and nothing else.
+        fn small_enough(tests: Bool) → Nat { one_of(tests, 8, 2) }
 
-        fn goes_inline(jumps, size: Nat) → Bool { leb(std::num::nat::mul(size, sub(jumps, 1)), small_enough()) }
+        fn goes_inline(jumps: Nat, then: Notes) → Bool { leb(std::num::nat::mul(then.size, sub(jumps, 1)), small_enough(then.tests)) }
 
         fn noted_block(k: Nat, first, then: Notes) → Notes {
             let n = first_count(first.jumps);
             let live = Places::below(k, then.live);
             let all = Places::merge(first.live)(live);
             let jumps = other_counts(first.jumps);
-            match goes_inline(n, then.size) {
-                true => Notes::mk(all, added(jumps)(times(n, then.jumps)), first.size + std::num::nat::mul(n, then.size), Plan::inline(first.plan, then.plan)),
-                false => Notes::mk(all, added(jumps)(then.jumps), first.size + then.size, Plan::label(Places::shared(first.live)(live), first.plan, then.plan))
+            match goes_inline(n, then) {
+                true => Notes::mk(all, added(jumps)(times(n, then.jumps)), first.size + std::num::nat::mul(n, then.size), Bool::or(first.tests, then.tests), Plan::inline(first.plan, then.plan)),
+                false => Notes::mk(all, added(jumps)(then.jumps), first.size + then.size, Bool::or(first.tests, then.tests), Plan::label(Places::shared(first.live)(live), first.plan, then.plan))
             }
         }
 
         // A loop of which no round leads to another is one round.
         fn noted_loop(k: Nat, us: List<Ty>, starts: List<Nat>, body: Notes) → Notes {
             let outer = Places::below(k, body.live);
-            Notes::mk(Places::merge(Places::all_of(starts))(outer), other_counts(body.jumps), body.size, Plan::loop(us, outer, no_more(us), one_of(same(first_count(body.jumps), 0), 1, 0), 0, body.plan))
+            Notes::mk(Places::merge(Places::all_of(starts))(outer), other_counts(body.jumps), body.size, false, Plan::loop(us, outer, no_more(us), one_of(same(first_count(body.jumps), 0), 1, 0), 0, body.plan))
         }
 
         fn noted(outs: Ways(), us: Scope(), c: Code(outs, us)) → Notes {
             match c {
-                jump(outs, us, vs, l, xs) => Notes::mk(Places::all_of(numbers(us, vs)(xs)), one_jump(outs, vs, l), 0, Plan::simple),
+                jump(outs, us, vs, l, xs) => Notes::mk(Places::all_of(numbers(us, vs)(xs)), one_jump(outs, vs, l), 0, false, Plan::simple),
                 set(_, us, o, xs, _) with (rest) => noted_set(us.size, numbers(us, takes(o))(xs), rest),
                 branch(_, _, c, _, _) with (yes, no) => noted_branch(c.n, yes, no),
                 block(_, us, _, _, _) with (first, then) => noted_block(us.size, first, then),
                 repeat(_, us, vs, start, _) with (body) => noted_loop(us.size, vs, numbers(us, vs)(start), body),
-                call(outs, us, f, xs, ls) => Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, Plan::simple)
+                call(outs, us, f, xs, ls) => Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, Plan::simple)
             }
         }
 
