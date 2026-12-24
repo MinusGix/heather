@@ -197,6 +197,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   without `= true` too. The signs there are `∧`, `∨` and `¬`. `&&`, `||` and `!` are for tests, and refused in a statement.
 - `A × B` is the type of the pair `(a, b)`, and `A × B × C` is `A × (B × C)`, as `(a, b, c)` is `(a, (b, c))`. It binds more tightly than `→` and `=`. `Pair<A, B>` is the same type, and
   goals show `A × B`.
+- A parameter can have a symbol: with `op as ⋄: A → A → A`, `x ⋄ y` is `op(x, y)` in this declaration, and goals print it so. `⋄` binds
+  like `+`. A parameter can also have an operator that classes have, for the type of its values: `rel as ≈: A → A → Sort` or `add as +: A → A → A`.
+  It works for a theorem, a function, a class, a type and a namespace. In an editor, type `\op`.
 - `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as
   `fn has as ∈(s: FinSet<A>, a: A) → Bool`. So `a ∈ s` is `s.has(a)`: a test in a program, and in a statement that it is true. `rw`, `ground` and theorems see the call. `∩` and `∖`
   bind tighter than `∪`. For a list, `x ∈ xs` is `Mem(x, xs)` from `std::data::list::annotate`. In an editor that uses `heather lsp`, type `\in`, `\cup`, `\cap`, `\setminus` or `\subseteq`.

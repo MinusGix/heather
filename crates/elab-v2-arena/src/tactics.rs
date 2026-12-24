@@ -517,7 +517,10 @@ impl Elab<'_, '_> {
     pub(super) fn format_context(&mut self, goal: &str) -> String {
         self.format_context_entries(goal)
             .into_iter()
-            .map(|(name, ty)| format!("  {name}: {ty}"))
+            .map(|(name, ty)| match self.signs.iter().find(|s| self.ctx.get(s.1).and_then(|x| x.0).is_some_and(|n| *self.ast[n] == *name)) {
+                Some(s) => format!("  {name} as {}: {ty}", super::declared::spelled(s.0)),
+                None => format!("  {name}: {ty}"),
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }

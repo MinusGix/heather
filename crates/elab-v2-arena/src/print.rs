@@ -39,7 +39,7 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "|" => 6,
         "&" => 8,
         "<<" | ">>" => 9,
-        "+" | "-" => 10,
+        "+" | "-" | declared::DIAMOND => 10,
         "*" | "/" | "%" => 11,
         // `-x ^ 2` is `-(x ^ 2)`.
         "^" => return (12, PREFIX + 1, 12),
@@ -140,9 +140,18 @@ impl Elab<'_, '_> {
         let t = self.a.zonk(t).unwrap_or(t);
         let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
         let types = self.ctx.iter().take(known).map(|x| x.1).enumerate().collect();
+        let signs = self.signs_shown();
         let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
-        (printer.message, printer.types) = (true, types);
+        (printer.message, printer.types, printer.signs) = (true, types, signs);
         printer.show(t, length)
+    }
+
+    /// Where the context has the parameters that have a symbol.
+    fn signs_shown(&self) -> HashMap<usize, &'static str> {
+        self.signs.iter().filter_map(|&(sign, at)| {
+            let name = self.ctx.get(at)?.0?;
+            Some((self.ctx.len() - 1 - self.local(name)?.0, sign))
+        }).collect()
     }
 
     /// Two terms that differ. Where their texts don't, a hidden argument does,
@@ -233,6 +242,8 @@ pub(super) struct Printer<'a> {
     scope: Vec<String>,
     /// The types of those where they are known, by their place there.
     types: HashMap<usize, E>,
+    /// The symbols of parameters, by their place there.
+    signs: HashMap<usize, &'static str>,
     signatures: HashMap<u32, Rc<Signature>>,
     names: HashMap<u32, Option<Rc<str>>>,
     decide: Option<Option<u32>>,
@@ -254,7 +265,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -749,6 +760,14 @@ impl<'a> Printer<'a> {
             _ => {
                 let mut head = t;
                 while let App(f, _) = self.a.get(head) { head = f; }
+                if !self.full && let Var(i) = self.a.get(head) && let Some(sign) = self.scope.len().checked_sub(i as usize + 1).and_then(|at| self.signs.get(&at).copied()) {
+                    if let [x] = args[..] && sign == declared::NEGATE { return (PREFIX, format!("-{}", self.term(x, PREFIX, true))) }
+                    if let [x, y] = args[..] {
+                        let (own, l, r) = powers(sign);
+                        let (x, y) = (self.term(x, l, true), self.term(y, r, true));
+                        return (own, format!("{x} {sign} {y}"))
+                    }
+                }
                 let head = self.term(head, ATOM, false);
                 // The proof that a measure goes down isn't written either.
                 let (head, args) = match self.a.itself.as_ref().filter(|_| !self.full).and_then(|own| own.written(self.a, &head, &args)) {

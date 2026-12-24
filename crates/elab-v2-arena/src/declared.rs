@@ -17,6 +17,8 @@ pub(super) const NEGATE: &str = "unary -";
 /// `of_nat as 2: Nat → A` gives every numeral from 2 up its meaning.
 pub(super) const NUMERAL: &str = "2";
 pub(super) const INVERSE: &str = "⁻¹";
+/// The symbol for an operation that is a parameter. The parser makes `x ⋄ y` a call of it.
+pub(super) const DIAMOND: &str = "⋄";
 
 /// An operation with its type.
 pub(super) struct Meaning {
@@ -112,7 +114,7 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
-    pub(super) fn has_declared(&self) -> bool { !self.symbols.is_empty() || self.module.declares_operators() }
+    pub(super) fn has_declared(&self) -> bool { !self.symbols.is_empty() || !self.signs.is_empty() || self.module.declares_operators() }
 
     /// Note that a field of the class being declared gives an operator its
     /// meaning, once the field is in the context.
@@ -124,6 +126,59 @@ impl Elab<'_, '_> {
         let at = self.ctx.len() - 1;
         let one = matches!(self.a.get(self.ctx[at].1), Pi(_, rest) if !matches!(self.a.get(rest), Pi(..)));
         self.symbols.push((if op == "-" && one { NEGATE } else { op }.into(), at));
+    }
+
+    /// Note that the parameter which has just come into the context is written
+    /// `op as ⋄: A → A → A`, or with an operator.
+    pub(super) fn declare_sign_of(&mut self, name: s::Name) -> Result<()> {
+        // The next word is `as` then. A file has many notes, and hardly any of them are about parameters.
+        let after = self.ast.tokens.partition_point(|t| t.span.start < name.span.end);
+        if !self.ast.tokens.get(after).is_some_and(|t| t.kind == Kind::Ident && t.span.end - t.span.start == 2) { return Ok(()) }
+        let Some(sign) = self.ast.syntax.iter().find_map(|note| match note {
+            s::Surface::Alias(n, op) if n.span == name.span => Some(*op),
+            _ => None,
+        }) else { return Ok(()) };
+        let (at, op) = (self.ctx.len() - 1, self.ast[sign.kind]);
+        let mut domains = vec![];
+        let mut ty = self.ctx[at].1;
+        while let Pi(domain, rest) = { let t = self.a.whnf(self.module, ty, 0)?; self.a.get(t) } { domains.push(domain); ty = rest; }
+        let refuse = |why: String| Err(tactics::err(why).at(sign.span));
+        if op == DIAMOND {
+            if domains.len() != 2 { return refuse(format!("`{DIAMOND}` stands between two values, and `{}` takes {}", self.ast[name.kind], domains.len())) }
+            self.signs.push((DIAMOND, at));
+            return Ok(())
+        }
+        let (op, takes) = match shown(if op == "-" && domains.len() == 1 { NEGATE } else { op }) {
+            Some(("-", 1)) => (NEGATE, 1),
+            Some((op, 2)) if op != INVERSE => (op, 2),
+            _ => return refuse(format!("a parameter can't be written `{op}`. It can be `{DIAMOND}`, or an operator such as `+` or `<`")),
+        };
+        if domains.len() != takes { return refuse(format!("`{op}` takes {takes} values, and `{}` takes {}", self.ast[name.kind], domains.len())) }
+        if let [x, y] = domains[..] {
+            let x = self.a.shift(x, 1)?;
+            if !self.a.equal_within(self.module, x, y) { return refuse(format!("`{op}` joins two values of one type, and those of `{}` have two. Write `as {DIAMOND}`", self.ast[name.kind])) }
+        }
+        self.signs.push((op, at));
+        Ok(())
+    }
+
+    /// The parameter that is this operator for values of a type.
+    fn declared_parameter(&mut self, op: &str, carrier: E) -> Result<Option<Meaning>> {
+        for i in (0..self.signs.len()).rev() {
+            let (sign, at) = self.signs[i];
+            if sign != op || at >= self.ctx.len() { continue }
+            // A match can have moved it.
+            let Some((i, ty)) = self.ctx[at].0.and_then(|name| self.local(name)) else { continue };
+            let ty = self.a.shift(ty, i as u32 + 1)?;
+            let head = self.a.whnf(self.module, ty, 0)?;
+            let Pi(domain, _) = self.a.get(head) else { continue };
+            match self.a.attempt(self.module, domain, carrier, false) {
+                Ok(()) => return Ok(Some(Meaning { f: self.a.put(Var(i as u32))?, ty: head, field: None, by: vec![] })),
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(None)
     }
 
     /// Whether this call was written `x ≈ y`.
@@ -142,6 +197,7 @@ impl Elab<'_, '_> {
         if !self.has_declared() { return Ok(None) }
         let carrier = self.a.zonk(carrier)?;
         if !self.a.is_ground(carrier) { return Ok(None) }
+        if let Some(found) = self.declared_parameter(op, carrier)? { return Ok(Some(found)) }
         // The class being declared is for its first parameter.
         if let Some(&(_, at)) = self.symbols.iter().find(|s| s.0 == op)
             && self.a.get(carrier) == Var(self.ctx.len() as u32 - 1)

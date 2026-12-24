@@ -1146,6 +1146,8 @@ struct Elab<'a, 'b> {
     // The operators that the class being declared gives a meaning to, with the
     // context positions of their fields. Its later fields can use them.
     symbols: Vec<(String, usize)>,
+    /// The parameters written `op as ⋄`, or with an operator, by context position.
+    signs: Vec<(&'static str, usize)>,
     // What decides the types of names bound to numbers.
     guessed: Vec<guess::Guess>,
     /// The next term to check is an argument, and what it leaves open can wait
@@ -1170,6 +1172,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ast, module, a, ctx, children,
             splits: vec![],
             symbols: vec![],
+            signs: vec![],
             notes: vec![],
             block_end: 0,
             function: None,
@@ -1247,6 +1250,7 @@ impl<'a> Elab<'a, '_> {
                 self.locals.push(self.ctx.len())
             }
             self.ctx.push((name, a));
+            self.declare_sign_of(p.kind.name)?;
             level = self.a.levels.max(level, l)?;
         }
         Ok(level)
