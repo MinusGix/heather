@@ -38,6 +38,7 @@ import x86::Thread::View;
 import x86::Thread::View::{ View };
 import x86::Thread::Programs::Memchr;
 import x86::Thread::Programs::Memcpy;
+import x86::Thread::Programs::RepMovs;
 
 namespace Wrong {
     // Only the return address may be read.
@@ -95,5 +96,14 @@ namespace Wrong {
         let path = claim(own, bv(0x1000, 64), before(0), given, Refl())(|_| Undefined::zeros);
         let done = (path.fst(Refl())).snd.snd;
         impossible_ft(chain(flip(different), map_eq(|x: Bits(64)| beq(x, bv(0x3000, 64)), _, _, done.result)))
+    }
+
+    // A call with DF set, so that string instructions go down.
+    fn downwards → View { (before(0)) with { flags = (before(0)).flags with { df = true } } }
+
+    // `memcpy` by REP MOVSB, without the assumption that DF is clear.
+    theorem no_direction(claim: (own: Rights, base: Linear, v: View) → Called(own, v) → v.gpr.rdx == bv(0, 64) → v.rip == base → Program::Leads(own, base, RepMovs::code, [], RepMovs::Done(v), 0, v)): Empty {
+        let path = claim(own, bv(0x1000, 64), downwards, Called(readable = (called(0)).readable, lands = (called(0)).lands), Refl(), Refl())(|_| Undefined::zeros);
+        impossible_ft(path.fst)
     }
 }
