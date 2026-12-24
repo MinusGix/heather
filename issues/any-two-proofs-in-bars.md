@@ -31,6 +31,21 @@ same bound, and each of these places needs `K.trans(K.same_of_eq(Refl()), h)` in
 In `compare_heads` of `crates/elab-v2-arena/src/solve.rs`, before the heads are compared: if one side is `MkSquash` or `ElimSquash`, or a variable whose type is `∥_∥`,
 the two count as equal. That is 12 lines in a scratch build, not on any branch. All such detours in the trial went away, also those for `ring`.
 
+```rust
+let barred = |s: &mut Self, x: Node| -> Result<bool> {
+    Ok(match x {
+        MkSquash(..) | ElimSquash(..) => true,
+        Var(i) if let Some(at) = s.scope.len().checked_sub(i as usize + 1) => {
+            let ty = s.scope[at];
+            let ty = s.whnf(module, ty, d)?;
+            matches!(s.get(ty), Squash(_))
+        }
+        _ => false,
+    })
+};
+if barred(self, pair.0)? || barred(self, pair.1)? { return Ok(None) }
+```
+
 It isn't finished. In a variant of the trial, where a vector is a matrix with one column, the changed elaborator once accepted a term that the kernel then refused ("type mismatch" at the whole
 declaration). I didn't find the reason. Perhaps an open hole on one side was skipped, which has to be filled all the same.
 
