@@ -16,7 +16,7 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 
 ## Remaining
 - No locked forms, AVX-512, x87, FS or GS. [[x86-view-more-instructions]] has the list.
-- The compiler doesn't choose any of the new instructions yet. [How a program gets vectors](../docs/native/vectors-in-the-source.md) has the plan. Its library part is done (`lib/std/data/lanes.hthr`, `lib/std/crypto/sha2_lanes.hthr`), with the equations for the reader (`lib/std/data/lanes/word.hthr`). Next is a second row of registers in `lib/native/machine`, together with the machine-code session.
+- The compiler doesn't choose any of the new instructions yet. [How a program gets vectors](../docs/native/vectors-in-the-source.md) has the plan. Its library part is done (`lib/std/data/lanes.hthr`, `lib/std/crypto/sha2_lanes.hthr`), with the equations for the reader (`lib/std/data/lanes/word.hthr`). Next is [a second row of registers](../docs/native/vectors-in-the-source.md#the-second-row-of-registers) in `lib/native/machine`. The design has five steps, and the first can start when the machine-code session has merged its things from outside. A trial against the compiler's own states (`examples/compiler-sketch/second_row.hthr`) and one program by hand (`Programs/SumLanes.hthr`) are proved.
 - A proof can't change how floating point rounds, or say which floating-point flags were raised.
 - If a proof compares two long vector values in the wrong form, the kernel computes them bit by bit and runs out of steps ([[k1-projection-against-a-slice]]). Stating the fact for any function avoids it.
 

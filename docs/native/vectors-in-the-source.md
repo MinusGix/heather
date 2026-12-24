@@ -374,6 +374,20 @@ A `while` such as in `memchr` is the harder half. Its test, its step and its sta
 - **Look for `op` before you look for its laws.** The elaborator didn't. With `op` left out, the search took the first instance for `u64`, which is `+`, and `h ⊕ x` ended in a bare `type mismatch`. It works now for the nine loops in [`lanes.hthr`](../../crates/k1-cli/tests/lanes.hthr), and `mixed` gets the sentence with its name.
 - In `Loop::count_in_lanes` a block is a rule for each lane, `Lanes::of(32, λ j => value(i + j))`. `Lanes::of_both`, `of_each`, `of_all` and `of_load` turn it into operations, from the outside in. They have the same shape as your forms for words.
 
+*All equations, for the reader.* The plain loop is on the left of each. `n` is how many go at once, and `fits` says that the list or the count is below 2^64. The [tests](../../crates/k1-cli/tests/lanes.hthr) use each one as below, with a loop that somebody would write.
+
+| Loop in the source | Used as | Needs a law |
+| --- | --- | --- |
+| `for x in xs { total := op(total, f(x)); }` | `Loop::each_in_lanes(n, some, xs, start, fits)` | `CommMonoid(op)` |
+| `for i in m { total := op(total, value(i)); }` | `Loop::count_in_lanes(n, m, some, start, fits)` | `CommMonoid(op)` |
+| the first one, with `g` neighbours added up in each round | `Loop::each_in_groups(n, g, some, xs, start, fits)` | `CommMonoid(op)` |
+| `for i in m { out[i] := value(i); }` | `Loop::write_in_lanes(n, m, some, out, fits)` | no |
+| `for i in m { out[i] := value(i, out[i]); }` | `Loop::change_in_lanes(n, m, some, out, value, fits)`. `value` has to be given | no |
+| `while i < m && test(i) { i := i + 1; }`, with a word `i` | `Loop::search_in_lanes(n, some, start, fits)` | no |
+
+`some` is `0 < n`, and for groups `0 < n * g`. The first three are in [`word`](../../lib/std/data/lanes/word.hthr), the next two in [`write`](../../lib/std/data/lanes/write.hthr), and the last in [`first`](../../lib/std/data/lanes/first.hthr).
+A block on the right is `Lanes::of(n, λ j => …)`, except for the first and the third, which read the list. `of_both`, `of_each`, `of_all`, `of_load`, `of_load_at` and `of_lanes` take it apart.
+
 **Optimizer.** The equation is used when the loop is read, before you see it. A loop that becomes a plain sum only by your work is missed, for instance when a check goes away or a routine is placed inside. The same theorem could be yours, about `Code`, with one round there for 32 here.
 I would begin with the reader, and see in the output which loops are missed.
 *Does your theorem about loops allow 32 rounds for one, or does each round need its partner?*
