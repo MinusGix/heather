@@ -22,7 +22,7 @@ impl Arena {
             let (l, r) = (self.get(self.solved(x)), self.get(self.solved(y)));
             // Mostly a hole was just filled with the other side. If the two are
             // written the same, there is nothing to choose, nor in their parts.
-            let same = same || self.alike(x, y)?;
+            let same = same || self.zonk(x)? == self.zonk(y)? || self.alike(x, y)?;
             if std::mem::discriminant(&l) == std::mem::discriminant(&r) {
                 todo.extend(l.children().zip(r.children()).map(|(l, r)| (l, r, same)));
             }
