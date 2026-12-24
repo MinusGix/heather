@@ -408,6 +408,7 @@ private theorem interpretConv (t : Conv bare G A x y) :
   · intros; rename_i a b c d e f; intro o; exact Link.j e.2.2 e.1 f.1 o
   · intros; intro _origin; rename_i a b c
     intro k ρ n R h; exact Link.nat a.1 b.1 c.1 h
+  · intros; exact (Bare.struct (by assumption)).elim
 
 theorem fundamentalConv (c : Conv bare G A x y) : Related G A x y :=
   (interpretConv c).1
@@ -426,15 +427,8 @@ theorem pathCoherence : PathCoherence := by
 theorem consistent : ¬ HasType bare [] x (.Empty u) :=
   fun t => (fundamental t).consistent
 
-theorem consistent_no_globals {D : Signature}
-    (ng : ∀ i, D.arity i = none) : ¬ HasType D [] x (.Empty u) := by
-  intro t
-  have zero : LevelSubst D bare (fun _ => .zero) := {
-    valid := fun _ => by simp [Valid, Level.Canonical, Level.zero, Level.constant]
-    inst := fun i => by have e := i.1; rw [ng] at e; contradiction
-    typeAt := fun i => by have e := i.1; rw [ng] at e; contradiction
-    bodyAt := fun i _ => by have e := i.1; rw [ng] at e; contradiction
-  }
-  exact consistent (u := u.subst (fun _ => .zero)) (t.substLevel zero)
+theorem consistent_no_globals {D : Signature} [Bare D]
+    (ng : ∀ i, D.arity i = none) : ¬ HasType D [] x (.Empty u) :=
+  fun t => consistent (u := u.subst (fun _ => .zero)) (t.substLevel (zeroLevels ng))
 
 end K1.Raw

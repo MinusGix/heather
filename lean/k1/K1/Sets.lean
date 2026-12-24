@@ -55,6 +55,13 @@ private theorem Mem.congr_right.{u} {x y z : PSet.{u}} (h : Equiv y z) (hm : Mem
   cases z with | mk _ B =>
   let ⟨a, ha⟩ := hm; let ⟨b, hb⟩ := h.1 a; exact ⟨b, Equiv.trans ha hb⟩
 
+private theorem mem_irrefl.{u} (p : PSet.{u}) : ∀ q, Equiv q p → ¬ Mem q p := by
+  induction p with
+  | mk α A ih =>
+    intro q e m
+    obtain ⟨a, ha⟩ := m
+    exact ih a q ha (Mem.congr_right (Equiv.trans (Equiv.symm e) ha) ⟨a, ha⟩)
+
 /-- Universe lifting of `PSet.{u}` into `PSet.{max u v}`. -/
 def ulift.{u, v} : PSet.{u} → PSet.{max u v}
   | .mk α A => .mk (ULift.{v, u} α) (fun a => (A a.down).ulift)
@@ -219,10 +226,23 @@ theorem ULevel_sub {l1 l2 : Nat} (h12 : l1 ≤ l2) (h2 : l2 ≤ 3) {x : ZFSet.{4
                   | exact U1_sub_U2 (U0_sub_U1 hx) | exact U2_sub_U3 (U1_sub_U2 hx)
                   | exact U2_sub_U3 (U1_sub_U2 (U0_sub_U1 hx))
 
+theorem mem_irrefl.{u} (x : ZFSet.{u}) : ¬ x ∈' x :=
+  Quotient.inductionOn x fun p => PSet.mem_irrefl p p (PSet.Equiv.refl p)
+
 theorem ULevel_succ_mem {l : Nat} (hl : l ≤ 2) : ULevel l ∈' ULevel (l + 1) := by
   have hn : l ≤ 2 := hl
   have hcases : l = 0 ∨ l = 1 ∨ l = 2 := by omega
   rcases hcases with h | h | h <;> simp [ULevel, h, U0_mem_U1, U1_mem_U2, U2_mem_U3]
+
+theorem ULevel_mem_lt {l k : Nat} (hl : l ≤ 3) (h : ULevel l ∈' ULevel k) : l < k :=
+  Nat.lt_of_not_le fun le => mem_irrefl _ (ULevel_sub le hl h)
+
+theorem ULevel_inj {l k : Nat} (hl : l ≤ 3) (hk : k ≤ 3) (h : ULevel l = ULevel k) : l = k := by
+  have low {l k : Nat} (hk : k ≤ 3) (h : ULevel l = ULevel k) : ¬ l < k := fun lt =>
+    mem_irrefl (ULevel l) (Eq.mpr (congrArg (_ ∈' ·) h) (ULevel_sub (Nat.succ_le_of_lt lt) hk
+      (ULevel_succ_mem (by omega))))
+  have := low hk h; have := low hl h.symm
+  omega
 
 -- ============================================================================
 -- Section 2: Set-Theoretic Type & Term Formers and Universe Closure
@@ -307,7 +327,7 @@ private theorem ulift_pair2.{u, v} (a b : ZFSet.{u}) :
 
 noncomputable def singleton.{u} (a : ZFSet.{u}) : ZFSet.{u} := pair2 a a
 
-private theorem mem_singleton.{u} {z a : ZFSet.{u}} : z ∈' singleton a ↔ z = a := by
+theorem mem_singleton.{u} {z a : ZFSet.{u}} : z ∈' singleton a ↔ z = a := by
   simp [singleton, mem_pair2]
 
 private theorem ulift_singleton.{u, v} (a : ZFSet.{u}) :
@@ -324,7 +344,7 @@ private theorem ulift_pairSet.{u, v} (a b : ZFSet.{u}) :
     (ulift.{u, v} (pairSet a b)) = pairSet ((ulift.{u, v} a)) ((ulift.{u, v} b)) := by
   simp [pairSet, ulift_pair2, ulift_singleton]
 
-private theorem pairSet_inj.{u} {a b c d : ZFSet.{u}} (h : pairSet a b = pairSet c d) :
+theorem pairSet_inj.{u} {a b c d : ZFSet.{u}} (h : pairSet a b = pairSet c d) :
     a = c ∧ b = d := by
   have h1 : singleton a ∈' pairSet c d := h ▸ mem_pair2.mpr (Or.inl rfl)
   have h2 : pair2 a b ∈' pairSet c d := h ▸ mem_pair2.mpr (Or.inr rfl)
@@ -423,10 +443,10 @@ theorem sigmaSet_congr.{u} {A1 A2 : ZFSet.{u}} {B1 B2 : ZFSet.{u} → ZFSet.{u}}
 noncomputable def lamSet.{u} (A : ZFSet.{u}) (g : ZFSet.{u} → ZFSet.{u}) : ZFSet.{u} :=
   image A (fun a => pairSet a (g a))
 
-private theorem mem_lamSet.{u} {A : ZFSet.{u}} {g : ZFSet.{u} → ZFSet.{u}} {z : ZFSet.{u}} :
+theorem mem_lamSet.{u} {A : ZFSet.{u}} {g : ZFSet.{u} → ZFSet.{u}} {z : ZFSet.{u}} :
     z ∈' lamSet A g ↔ ∃ a, a ∈' A ∧ z = pairSet a (g a) := mem_image
 
-private theorem lamSet_congr.{u} {A1 A2 : ZFSet.{u}} {g1 g2 : ZFSet.{u} → ZFSet.{u}}
+theorem lamSet_congr.{u} {A1 A2 : ZFSet.{u}} {g1 g2 : ZFSet.{u} → ZFSet.{u}}
     (hA : A1 = A2) (hg : ∀ a, a ∈' A1 → g1 a = g2 a) : lamSet A1 g1 = lamSet A2 g2 := by
   subst hA; apply ext; intro z; simp only [mem_lamSet]
   exact ⟨fun ⟨a, ha, h⟩ => ⟨a, ha, by rw [h, hg a ha]⟩,
@@ -437,7 +457,7 @@ noncomputable def piSet.{u} (A : ZFSet.{u}) (B : ZFSet.{u} → ZFSet.{u}) : ZFSe
   collect ((e : ElemRep A) → ElemRep (B (repVal A e)))
     (fun fn => collect (ElemRep A) (fun e => pairSet (repVal A e) (repVal _ (fn e))))
 
-private theorem mem_piSet.{u} {A : ZFSet.{u}} {B : ZFSet.{u} → ZFSet.{u}} {f : ZFSet.{u}} :
+theorem mem_piSet.{u} {A : ZFSet.{u}} {B : ZFSet.{u} → ZFSet.{u}} {f : ZFSet.{u}} :
     f ∈' piSet A B ↔ ∃ g : ZFSet.{u} → ZFSet.{u}, (∀ a, a ∈' A → g a ∈' B a) ∧ f = lamSet A g := by
   simp only [piSet, mem_collect]
   constructor
@@ -540,7 +560,7 @@ private theorem ulift_natSet.{u, v} : (ulift.{u, v} (natSet.{u})) = natSet.{max 
 noncomputable def toNatSet.{u} (x : ZFSet.{u}) : Nat :=
   if h : ∃ n : Nat, x = natOfNat n then Classical.choose h else 0
 
-private theorem toNatSet_natOfNat.{u} (n : Nat) : toNatSet (natOfNat.{u} n) = n := by
+theorem toNatSet_natOfNat.{u} (n : Nat) : toNatSet (natOfNat.{u} n) = n := by
   have hex : ∃ k : Nat, natOfNat.{u} n = natOfNat k := ⟨n, rfl⟩
   simp only [toNatSet, hex, ↓reduceDIte]
   exact (natOfNat_inj (Classical.choose_spec hex)).symm
@@ -1062,7 +1082,7 @@ private theorem ulift_of_sub.{u, v} {x : ZFSet.{max u v}} {y : ZFSet.{u}}
     obtain ⟨e, rfl⟩ := mem_collect.mp hw
     exact e.2
 
-private theorem sub_mem_ULevel {l : Nat} (hl : l ≤ 3) {x y : ZFSet.{4}} (hy : y ∈' ULevel l)
+theorem sub_mem_ULevel {l : Nat} (hl : l ≤ 3) {x y : ZFSet.{4}} (hy : y ∈' ULevel l)
     (h : ∀ z, z ∈' x → z ∈' y) : x ∈' ULevel l := by
   have hcases : l = 0 ∨ l = 1 ∨ l = 2 ∨ l = 3 := by omega
   rcases hcases with e | e | e | e <;> simp only [ULevel, e] at hy ⊢
@@ -1071,12 +1091,12 @@ private theorem sub_mem_ULevel {l : Nat} (hl : l ≤ 3) {x y : ZFSet.{4}} (hy : 
   · obtain ⟨y, rfl⟩ := mem_U2.mp hy; exact mem_U2.mpr (ulift_of_sub.{2,4} h)
   · obtain ⟨y, rfl⟩ := mem_U3.mp hy; exact mem_U3.mpr (ulift_of_sub.{3,4} h)
 
-private theorem piSet_retype.{u} {A f : ZFSet.{u}} {B C : ZFSet.{u} → ZFSet.{u}}
+theorem piSet_retype.{u} {A f : ZFSet.{u}} {B C : ZFSet.{u} → ZFSet.{u}}
     (hf : f ∈' piSet A B) (h : ∀ a, a ∈' A → appSet f a ∈' C a) : f ∈' piSet A C := by
   obtain ⟨g, _, rfl⟩ := mem_piSet.mp hf
   exact lamSet_mem_piSet fun a ha => by simpa only [appSet_lamSet ha] using h a ha
 
-/-- A function knows its domain. So a typed β redex needs no premise about the λ's domain. -/
+/-- A function knows its domain. -/
 theorem piSet_domain.{u} {A A' f : ZFSet.{u}} {B B' : ZFSet.{u} → ZFSet.{u}}
     (h : f ∈' piSet A B) (h' : f ∈' piSet A' B') : A = A' := by
   have sub {A A' : ZFSet.{u}} {g g' : ZFSet.{u} → ZFSet.{u}} (e : lamSet A g = lamSet A' g')
@@ -1086,6 +1106,11 @@ theorem piSet_domain.{u} {A A' f : ZFSet.{u}} {B B' : ZFSet.{u} → ZFSet.{u}}
   obtain ⟨g, _, rfl⟩ := mem_piSet.mp h
   obtain ⟨g', _, e⟩ := mem_piSet.mp h'
   exact ext fun a => ⟨sub e a, sub e.symm a⟩
+
+/-- So a typed β redex needs no premise about the domain that the λ names. -/
+theorem lamSet_domain.{u} {A A' : ZFSet.{u}} {B g : ZFSet.{u} → ZFSet.{u}}
+    (h : lamSet A g ∈' piSet A' B) : A' = A :=
+  piSet_domain h (lamSet_mem_piSet (B := fun a => singleton (g a)) fun _ _ => mem_singleton.mpr rfl)
 
 variable {A A' z x : ZFSet.{4}} {B o : ZFSet.{4} → ZFSet.{4}} {t : ZFSet.{4} → ZFSet.{4} → ZFSet.{4}}
 
@@ -1125,6 +1150,9 @@ theorem tree_inv {a f : ZFSet.{4}} (h : pairSet a f ∈' treeSet A B o t z) :
   | sup ha hf kids =>
     obtain ⟨rfl, rfl⟩ := pairSet_inj e
     exact ⟨ha, rfl, piSet_retype hf fun b hb => mem_treeSet.mpr (kids b hb)⟩
+
+theorem tree_node (h : x ∈' treeSet A B o t z) : ∃ a f, x = pairSet a f := by
+  cases mem_treeSet.mp h with | sup => exact ⟨_, _, rfl⟩
 
 theorem tree_index_unique {z' : ZFSet.{4}} (h : x ∈' treeSet A B o t z)
     (h' : x ∈' treeSet A B o t z') : z = z' := by
@@ -1241,13 +1269,14 @@ theorem record_observe {z x : ZFSet.{4}} (hx : x ∈' recordSet O B t z) :
   exact appSet_mem (at' (n+1)) hb
 
 /-- `Corec` and its computation rules. The states `S` may live in any universe. -/
-theorem record_corec (S : ZFSet.{4} → ZFSet.{4}) (out : ZFSet.{4} → ZFSet.{4} → ZFSet.{4})
+theorem record_corec (out : ZFSet.{4} → ZFSet.{4} → ZFSet.{4})
     (next : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) :
     ∃ go : ZFSet.{4} → ZFSet.{4} → ZFSet.{4},
       (∀ z w, appSet (go z w) (natOfNat 0) = out z w) ∧
       (∀ z w b, b ∈' B z → childSet (go z w) b = go (t z b) (next z w b)) ∧
-      ((∀ z w, w ∈' S z → out z w ∈' O z ∧ ∀ b, b ∈' B z → next z w b ∈' S (t z b)) →
-        ∀ z w, w ∈' S z → go z w ∈' recordSet O B t z) := by
+      ∀ S : ZFSet.{4} → ZFSet.{4},
+        (∀ z w, w ∈' S z → out z w ∈' O z ∧ ∀ b, b ∈' B z → next z w b ∈' S (t z b)) →
+        ∀ z w, w ∈' S z → go z w ∈' recordSet O B t z := by
   let run : Nat → ZFSet.{4} → ZFSet.{4} → ZFSet.{4} :=
     Nat.rec out fun _ prev z w => lamSet (B z) fun b => prev (t z b) (next z w b)
   let go := fun z w => lamSet natSet fun i => run (toNatSet i) z w
@@ -1255,7 +1284,7 @@ theorem record_corec (S : ZFSet.{4} → ZFSet.{4}) (out : ZFSet.{4} → ZFSet.{4
     unfold go
     rw [appSet_lamSet (mem_natSet.mpr ⟨n, rfl⟩), toNatSet_natOfNat]
   refine ⟨go, fun z w => atNat z w 0, fun z w b hb => lamSet_congr rfl fun i hi => ?_,
-    fun h z w hw => lamSet_mem_piSet fun i _ => ?_⟩
+    fun S h z w hw => lamSet_mem_piSet fun i _ => ?_⟩
   · obtain ⟨n, rfl⟩ := mem_natSet.mp hi
     rw [toNatSet_natOfNat]
     exact (congrArg (appSet · b) (atNat z w (n+1))).trans (appSet_lamSet hb)

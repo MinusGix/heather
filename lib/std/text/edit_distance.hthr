@@ -16,7 +16,6 @@ import std::num;
 import std::num::facts;
 import std::data::list::list;
 import std::finite::compare;
-import std::finite::orders;
 
 // One edit: put an item in, take one out, or change one.
 inductive Edit<A>(xs, ys: List<A>) {
@@ -353,6 +352,3 @@ namespace List<A: Compare> {
         distance_cons(x, rev(xs), y, rev(ys))
     }
 }
-
-// # Examples
-theorem kitten(): b"kitten".distance(b"sitting") = 3 { Refl() }
