@@ -605,8 +605,28 @@ scaled:
 [`missing.hthr`](../../lib/native/optimize/missing.hthr) goes through the finished code once more with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each
 loop which operations stay in it since they may not be allowed before it. It is a function on code like the rest, so [an example](../../lib/native/examples/missing.hthr) can state what it says. Normal builds don't pay for it.
 
-What it doesn't have yet: the names of a loop's values (they are `v5`), the place in the source, and the name of the rule. And today the fact has to come from a test in the program. That a *proof* in the source counts
-too is [question 301](#19-open-questions).
+What it doesn't have yet: the names of a loop's values (they are `v5`), the place in the source, and the name of the rule.
+
+**What the source proves counts too.** The operation `known(b)` takes a bit. Its condition is that the bit is `true`, and on the machine it is nothing. In a program, `proved(h)` writes it:
+
+```rust
+fn low_byte(x: u64, h: x < 256) → u64 { if Native::proved(h) { x & 255 } else { 0 } }
+```
+
+Nothing is left of this but `x`: the test is `true`, and after it the graph knows `x < 256`, as in the arm of a test. `h` can be a proof of anything that can be decided on words, bits and lengths.
+[proved.hthr](../../lib/native/examples/proved.hthr) has two more uses:
+
+- `i < j` is proved, so a write at `i` leaves what was read at `j`, and it isn't loaded again.
+- A divisor is proved not to be 0. So the division moves out of the loop, where it wouldn't be allowed otherwise.
+
+*What came out more general:* every operation of the old program has a condition, and the program meets it. So the walk learns from all of them, with one theorem: after `xs[i]` it is known that `i` is below the length, and
+after `x / y` that `y` isn't 0. `known` is the operation that has only a condition. For another kind of knowledge than ranges, this is one more function of its `Derivation`, `needs`.
+
+*How facts stay.* A `known` is written before the graph learns it, since its test is only `true` from then on. The thin pass keeps it until the last round, and leaves it out of the final code, together with what only it uses.
+The planner doesn't count it either.
+
+*For the reader:* the source above has to name the fact. What is wanted is that every hypothesis counts. For each `h: P` that is in scope and can be read as a test, the reader would add
+`set(Op::known, b, …)` and not use the result. The optimizer is ready for that, since a fact that nobody uses costs no code.
 
 ### Why an e-graph
 
@@ -1819,9 +1839,9 @@ Mine first where I have a preference.
 
 300. **Do we add an operation for the high half of a product?** `x / 10` on `u32` is a multiplication and a shift today, and on `u64` it stays a `div`, which takes several times as long: the product needs 128 bits. *Recommended:* yes,
     `Op::high_product(w64)`. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width, and `mul` gives that half anyway. It needs one case in the machine stage.
-301. **How does a fact that is proved in the source reach the optimizer?** With `fn low(x: u64, h: x < 256) → u64 { x & 255 }`, the reader drops `h`, and the `& 255` stays. *Recommended:* an operation `known(b)` that takes a bit and gives
-    nothing. Its condition is that the bit is `true`, which `h` proves, and on the machine it is nothing. The optimizer learns `b` there as after a test. The proofs that places are apart, from the
-    [operations on places](place-operations.md), could come in the same way. It touches the reader and the operations.
+301. **How does a fact that is proved in the source reach the optimizer?** *Built as recommended,* on the side of the operations and the optimizer: `known(b)`, whose condition is that `b` is `true`, and which is no code ([section 9](#finding-facts)).
+    A program says `if proved(h) { x & 255 } else { 0 }`. *Still open, for the reader:* that hypotheses count by themselves, as in `fn low(x: u64, h: x < 256) → u64 { x & 255 }`. *Recommended:* the reader adds a `known` for each hypothesis in
+    scope that it can read as a test. The proofs that places are apart, from the [operations on places](place-operations.md), can come in the same way.
 302. **Is every `rule theorem` in an imported file used?** Today yes, so importing a library can change what a function compiles to, and never what it returns. *Recommended:* keep that. The other way is a list in `heather.toml`, which people would forget.
 303. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Recommended:* the machine stage, when it puts blocks in order: it is about where code stands and not about what is computed.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is

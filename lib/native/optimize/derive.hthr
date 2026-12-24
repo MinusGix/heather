@@ -190,7 +190,8 @@ namespace Native {
                 bit_of_word(_) => |_| None,
                 load(w) => |_| Range::all(bits(w)),
                 store(_) => |a| a.fst,
-                size(_) => |a| sized(a.fst)
+                size(_) => |a| sized(a.fst),
+                known => |_| Some(true)
             }
         }
 
@@ -213,7 +214,8 @@ namespace Native {
                 bit_of_word(_) => |_, _, _, _| (),
                 load(w) => |_, _, _, _| all_right(bits(w), _),
                 store(_) => |a, v, i, _| carry(|n: Nat| Pair<a.fst.least <= n, at_most_some(n, a.fst.most)>, _, _, flip(length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst)), i.fst),
-                size(_) => |a, v, i, f| sized_right(a.fst, _, i.fst.fst, i.fst.snd, f)
+                size(_) => |a, v, i, f| sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
+                known => |_, _, _, _| Refl()
             }
         }
 
@@ -422,6 +424,7 @@ namespace Native {
                 store(_) => |a| leb(Succ(a.snd.fst.hi), a.fst.least),
                 size(_) => |_| false,
                 data(_, xs) => |_| leb(Succ(len(xs)), pow(2, 64)),
+                known => |a| is_true(a.fst),
                 _ => |_| true
             }
         }
@@ -478,7 +481,66 @@ namespace Native {
                 store(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 size(_) => |_, _, _, t| impossible_ft(t),
                 data(_, _) => |_, _, _, t| yes_le(_, _, t),
+                known => |a, v, i, t| is_true_right(a.fst, v.fst)(t, i.fst),
                 _ => |_, _, _, _| ()
+            }
+        }
+
+        // ## What a condition says
+        // The index is below the length.
+        fn index_below(most: Option<Nat>, i: Range) → Range {
+            match most {
+                None => i,
+                Some(m) => Range::mk(i.lo, sub(m, 1))
+            }
+        }
+
+        theorem below_most(i, n, m: Nat, a: i < n, b: n <= m): i <= sub(m, 1) { by omega }
+
+        theorem index_below_right(most: Option<Nat>, r: Range, i, n: Nat, j: Within(r, i), low: i < n): at_most_some(n, most) → Within(index_below(most, r), i) {
+            match most {
+                None => |_| j,
+                Some(m) => |k| (j.fst, below_most(i, n, m, low, k))
+            }
+        }
+
+        // The old program did it, so its condition is true. What are the arguments like then?
+        fn needed(o: Op) → Each(facts(), takes(o)) → Each(facts(), takes(o)) {
+            match o {
+                shift(_, w) => |a| (a.fst, (Range::mk(0, sub(bits(w), 1)), ())),
+                divide(_, w) => |a| (a.fst, (Range::mk(1, sub(pow(2, bits(w)), 1)), ())),
+                bit_of_word(w) => |a| (a.fst, (Range::mk(0, sub(bits(w), 1)), ())),
+                load(_) => |a| (Length::mk(Succ(a.snd.fst.lo), None), (index_below(a.fst.most, a.snd.fst), ())),
+                store(_) => |a| (Length::mk(Succ(a.snd.fst.lo), None), (index_below(a.fst.most, a.snd.fst), (a.snd.snd.fst, ()))),
+                size(_) => |_| (Length::mk(0, Some(sub(pow(2, 64), 1))), ()),
+                known => |_| (Some(true), ()),
+                _ => |a| a
+            }
+        }
+
+        theorem in_word_below(w: Width, y: BitVec(bits(w)), h: in_word(y)): Within(Range::mk(0, sub(bits(w), 1)), y.toNat()) {
+            (nonneg(_), below_most(_, _, _, carry(|n: Nat| y.toNat() < n, _, _, width_word(w), yes_le(_, _, h)), le_refl(_)))
+        }
+
+        theorem divisor_not_zero(k: Divide, n: Nat, x, y: BitVec(n)): divides(k, x, y) → Within(Range::mk(1, sub(pow(2, n), 1)), y.toNat()) {
+            match k {
+                quotient => |h| (not_zero(n, y, h), top_right(n, y)),
+                remainder => |h| (not_zero(n, y, h), top_right(n, y)),
+                signed_quotient => |h| (not_zero(n, y, h.fst), top_right(n, y)),
+                signed_remainder => |h| (not_zero(n, y, h.fst), top_right(n, y))
+            }
+        }
+
+        theorem needed_right(o: Op): (k: Each(facts(), takes(o))) → (v: Vals(takes(o))) → EachIs(facts(), takes(o), k, v) → Fine(o)(v) → EachIs(facts(), takes(o), needed(o)(k), v) {
+            match o {
+                shift(_, w) => |_, v, i, f| (i.fst, (in_word_below(w, v.snd.fst, f), ())),
+                divide(k, w) => |_, v, i, f| (i.fst, (divisor_not_zero(k, bits(w), v.fst, v.snd.fst)(f), ())),
+                bit_of_word(w) => |_, v, i, f| (i.fst, (in_word_below(w, v.snd.fst, f), ())),
+                load(_) => |a, v, i, f| ((le_trans(_, _, _, nat_lift_le(_, _, i.snd.fst.fst), f), ()), (index_below_right(a.fst.most, a.snd.fst, _, _, i.snd.fst, f)(i.fst.snd), ())),
+                store(_) => |a, v, i, f| ((le_trans(_, _, _, nat_lift_le(_, _, i.snd.fst.fst), f), ()), (index_below_right(a.fst.most, a.snd.fst, _, _, i.snd.fst, f)(i.fst.snd), (i.snd.snd.fst, ()))),
+                size(_) => |_, _, _, f| ((nonneg(_), below_most(_, _, _, f, le_refl(_))), ()),
+                known => |_, _, _, f| (f, ()),
+                _ => |_, _, i, _| i
             }
         }
 
@@ -498,6 +560,6 @@ namespace Native {
             }
         }
 
-        fn deriving() → Derivation(facts()) { Derivation::mk(|o, k| exact_or(o, all_only(facts(), takes(o))(k), derived(o)(k)), |o, k, v, i, f| exact_or_right(o, _, _, v, derived_right(o)(k, v, i, f))(all_only_right(facts(), takes(o))(k, v, i)), |o, k, r| told(o)(k, r), |o, k, r, v, i, j| told_right(o)(k, r, v, i, j), |o, k| may_do(o)(k), |o, k, v, i, t| may_do_right(o)(k, v, i, t)) }
+        fn deriving() → Derivation(facts()) { Derivation::mk(|o, k| exact_or(o, all_only(facts(), takes(o))(k), derived(o)(k)), |o, k, v, i, f| exact_or_right(o, _, _, v, derived_right(o)(k, v, i, f))(all_only_right(facts(), takes(o))(k, v, i)), |o, k, r| told(o)(k, r), |o, k, r, v, i, j| told_right(o)(k, r, v, i, j), |o, k| may_do(o)(k), |o, k, v, i, t| may_do_right(o)(k, v, i, t), |o, k| needed(o)(k), |o, k, v, i, f| needed_right(o)(k, v, i, f)) }
     }
 }
