@@ -88,3 +88,20 @@ theorem counted(s: FinSet<ℕ>, h: 2 ∈ s, g: 3 ∉ s): count(s) = 1 { if 2 ∈
 fn power_test(x, y: ℕ) → Decide<x ^ 2 = y> { Decide::of(eq_dec(x ^ 2, y)) }
 
 fn all_test(p: Decide<∀ x: ℕ, x ^ 2 = x>) → Bool { p.bit }
+
+// A list that a program declares itself has the literals too.
+namespace Own {
+    inductive List<A> {
+        Nil,
+        Cons(x: A, xs: List<A>)
+    }
+
+    fn copied<A>(xs: List<A>) → List<A> {
+        match xs {
+            Nil => Nil,
+            Cons(x, rest) with (more) => Cons(x, more)
+        }
+    }
+
+    fn two → List<ℕ> { [1, 2] }
+}

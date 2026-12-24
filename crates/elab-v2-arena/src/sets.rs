@@ -45,12 +45,17 @@ impl Elab<'_, '_> {
     pub(super) fn from_listed(&mut self, i: Index, t: E, d: usize) -> Result<Option<E>> {
         if !self.only_listed(i) { return Ok(None) }
         if let Some(w) = self.notated(i) { return self.notation(i, w, Some(t), d).map(|x| Some(x.0)) }
+        if self.module.library(LIST, "Operator::FromList").is_none() { return Ok(None) }
         let list = self.module.library(LIST, "List");
         let found = self.a.expose(self.module, t, &|id| Some(id) == list, d)?;
         match self.a.head_of(found) { Global(id, _) if Some(id) != list => {}, _ => return Ok(None) }
-        let sort = self.a.put(Sort(0))?;
-        let item = self.implicit(sort)?;
-        let Some(class) = self.instance_in(LIST, "FromList", &[t, item])? else { return Ok(None) };
+        // Without an instance, nothing is left of the search.
+        let class = self.tried(|el| {
+            let sort = el.a.put(Sort(0))?;
+            let item = el.implicit(sort)?;
+            el.instance_in(LIST, "FromList", &[t, item])?.ok_or_else(|| "no instance of `FromList`".into())
+        })?;
+        let Ok(class) = class else { return Ok(None) };
         let make = self.revealed(class, "from_list", d)?;
         let ty = self.neutral_type(make, d)?;
         let ty = self.a.whnf(self.module, ty, d)?;
