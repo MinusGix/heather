@@ -25,3 +25,7 @@ So a message about such a statement would show that too. While a proof is being 
 **Done when** an argument with a default is left out of the text when the default finds it again, and a statement with `x.lane(0)` reads back.
 
 [[import-fails-if-a-statement-has-a-found-proof]] is about the same statements.
+
+## Log
+
+- 2026-12-24: `A.at(0, 3)` for a matrix is such a statement too: `std_reads_back` failed for two examples in `lib/std/linear/matrix.hthr`, which now show the whole table with `A.rows` instead. With `Operator::Index` this doesn't happen, since `get` can leave the proof out of the term: `x[2]` for a vector is `x.entry(2, 0)`.

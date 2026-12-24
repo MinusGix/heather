@@ -48,6 +48,8 @@ The check that should notice, `scripts/check-tree-sitter`, can't pass: it ends w
 Known from before: `export import m;` and list patterns such as `[a, b, ..rest]` were
 missing already in the old grammar.
 
+Signs that came in since: `∣` (as strong as `<`), and `λ => e` without a parameter. The TextMate grammar has the first.
+
 Notation is changing now ([the plan](../docs/library/surface-plan.md)), so the test is
 worth more than one more update by hand.
 

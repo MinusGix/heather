@@ -59,7 +59,7 @@ when a closed example computes. In a proof, `of(xs)` stays as it is, and `count_
 The proof that the list is in order is hidden (`∥…∥`), so it never stands in the way of an equation.
 
 `<=` on sets is inclusion, so a set of sets has no order to be sorted by. `s.subsets()` is therefore a list. With `⊆` for
-inclusion (question 200), `<=` would be free for it.
+inclusion (agreed, not built yet), `<=` would be free for it.
 
 ## What this should replace
 

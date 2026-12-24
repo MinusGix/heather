@@ -11,6 +11,7 @@ pub mod complete;
 pub mod hover;
 pub mod nav;
 pub mod protocol;
+pub mod signs;
 pub mod supervisor;
 pub mod worker;
 

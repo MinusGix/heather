@@ -487,3 +487,38 @@ fn an_open_file_keeps_its_folder_in_the_cache() {
     lock().try_lock().unwrap();
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// The reader of machine code finds its errors in functions above. They stay in
+/// their place when the text changes there, or in front.
+#[test]
+fn an_error_can_be_in_another_declaration() { heather_k1::nesting::deep(errors_elsewhere) }
+
+fn errors_elsewhere() {
+    let dir = temp_dir("elsewhere");
+    let (cache, path) = (dir.join("cache"), dir.join("main.hthr"));
+    let text = "\
+import native::native;
+import native::forms;
+
+fn first(x: BitVec(64)) → BitVec(64) { x }
+
+fn counts(n: Nat) → Nat { n }
+
+fn code → Native(counts) { by read }
+
+theorem last: 1 == 1 { Refl() }
+";
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let (overlays, skip) = (BTreeMap::new(), BTreeSet::new());
+    let mut session = EditorSession::default();
+    let edits = [("", ""), ("theorem last", "// Nothing.\ntheorem last"), ("counts(n: Nat) → Nat {", "counts(n:   Nat)   → Nat {"), ("fn first", "\n\nfn first"), ("BitVec(64) { x }", "BitVec(64) { x + 0 }")];
+    for (from, to) in edits {
+        let text = text.replacen(from, to, 1);
+        let found = session.check(&cache, &path, &text, &roots, &overlays, &skip, &CheckControl::default(), &mut |_| {}).diagnostics;
+        let [error] = &found[..] else { panic!("{found:?}") };
+        assert!(error.message.contains("`read` can't make code for `Nat`"), "{}", error.message);
+        assert!(text[error.span.start as usize..].starts_with("Nat {"), "{to:?}: {:?}", &text[error.span.start as usize..]);
+        assert_eq!(found, check_document(&cache, &path, &text, &roots, &overlays, &skip, &mut |_| {}).diagnostics);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

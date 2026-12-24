@@ -2,6 +2,8 @@ use heather_k1::hash::{HashMap, HashSet};
 use super::{Module, Result, ensure};
 use Node::*;
 
+pub(crate) const UNSOLVED: &str = "unsolved implicit";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExprId(u32);
 impl ExprId {
@@ -214,6 +216,10 @@ macro_rules! nodes {
             pub fn level(self) -> Option<u32> {
                 match self { $($level(l) => Some(l),)* _ => None }
             }
+            /// The same with another level, if it has one.
+            pub fn leveled(self, to: u32) -> Self {
+                match self { $($level(_) => $level(to),)* other => other }
+            }
             #[inline]
             pub fn map(self, mut f: impl FnMut(ExprId, u32) -> Result<ExprId>) -> Result<Self> {
                 Ok(match self {
@@ -360,6 +366,10 @@ pub(super) struct Arena {
     patient: bool,
     /// Do so in the next attempt before trying anything else.
     pub(super) expectant: bool,
+    /// Whether the declaration has a `let`.
+    pub(super) has_lets: bool,
+    /// If a hole sees a variable and also gets it as an argument, take the argument.
+    presuming: bool,
     /// Comparing the sides of a proof by evaluation. Its calls are there to be
     /// evaluated, so little is spent on whether their arguments are equal.
     pub(super) proving: bool,
@@ -568,6 +578,7 @@ impl Arena {
         self.leaves.clear();
         self.questions.clear();
         self.stated = 0;
+        self.has_lets = false;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);
@@ -639,7 +650,7 @@ impl Arena {
             "blocked conversion",
         )?;
         if self.slots.len() != self.trail.len() {
-            let e = Box::<super::Error>::from("unsolved implicit");
+            let e = Box::<super::Error>::from(UNSOLVED);
             let site = self.slots.iter().find(|s| s.solution.is_none()).and_then(|s| s.site);
             return Err(if let Some(span) = site { e.at(span) } else { e });
         }
@@ -1000,15 +1011,17 @@ impl Arena {
     /// Whether a variable is written in a term. What a hole could mention
     /// doesn't count.
     pub(super) fn mentions(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
-        if self.about[x.index()].loose <= index { return Ok(false) }
-        self.tick(d)?;
-        if matches!(self.head_of(x), Meta(_)) { return Ok(false) }
-        let mut found = self.get(x) == Var(index);
-        self.get(x).map(|child, bind| {
-            found = found || self.mentions(child, index + bind, d + 1)?;
-            Ok(child)
-        })?;
-        Ok(found)
+        // A term can have the same part many times.
+        let mut seen = heather_k1::hash::HashSet::default();
+        let mut todo = vec![(x, index)];
+        while let Some((x, index)) = todo.pop() {
+            if self.about[x.index()].loose <= index { continue }
+            self.tick(d)?;
+            if self.get(x) == Var(index) { return Ok(true) }
+            if matches!(self.head_of(x), Meta(_)) || !seen.insert((x, index)) { continue }
+            self.get(x).map(|child, bind| { todo.push((child, index + bind)); Ok(child) })?;
+        }
+        Ok(false)
     }
 
     /// Whether the type of a later argument mentions the one before `rest`.
@@ -1081,6 +1094,8 @@ impl Arena {
                     own
                 }
             };
+            // The last arguments come first here.
+            let i = if self.presuming && vars.lookup(i).is_some() { ASIDE + vars.len } else { i };
             if !vars.push(i) {
                 return Ok(false);
             }
@@ -1694,6 +1709,30 @@ impl Arena {
         }
         Ok(false)
     }
+    /// Fill holes such as `?k` in `?k(x) = read(x, y)`, where `x` is a variable
+    /// that `?k` can also see. This takes `λ x. read(x, y)`. It is a guess, since
+    /// `λ _. read(x, y)` fits too. Tells whether it filled any.
+    pub(super) fn presume_functions(&mut self, module: &Module) -> Result<bool> {
+        let from = self.trail.len();
+        for j in 0..self.waiting.len() {
+            if !self.waiting[j].active { continue }
+            let mark = self.mark();
+            let (x, y) = (self.zonk(self.waiting[j].lhs)?, self.zonk(self.waiting[j].rhs)?);
+            let (x, y) = if self.is_flex(x) { (x, y) } else { (y, x) };
+            if !self.is_flex(x) || self.is_flex(y) { continue }
+            self.presuming = true;
+            let filled = self.assign(module, x, y);
+            self.presuming = false;
+            match filled {
+                Ok(true) => { self.waiting[j].active = false; self.retired.push(j) }
+                Err(e) if e.is_resource_error() => return Err(e),
+                _ => self.rollback(mark),
+            }
+        }
+        if self.trail.len() == from { return Ok(false) }
+        self.wake(module, from).map(|()| true)
+    }
+
     /// Nothing else will fill the holes that equations still wait for, so
     /// compare each one now.
     pub(super) fn match_waiting(&mut self, module: &Module) -> Result<()> {

@@ -209,6 +209,18 @@ struct Problem<'a> {
     module: &'a super::super::Module,
     fields: [Option<u32>; 2],
     cases: usize,
+    how: How,
+}
+
+/// What to try. Each needs more work than the one before it, and most proofs
+/// need none of it.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct How {
+    /// Use every assumption, not only those that share an unknown with the goal.
+    all: bool,
+    /// Compute with large literals, and not only with their order. The small
+    /// kernel counts up to them, so it can't check such a proof.
+    exact: bool,
 }
 
 /// Why a search stopped, with the numbers that fit everything known.
@@ -223,7 +235,7 @@ impl Problem<'_> {
     fn unknown(&mut self, term: E, reduced: Option<E>, literal: Option<Vec<u64>>) -> E {
         let same = |u: &Unknown| u.term == term || reduced.is_some() && u.reduced == reduced || literal.is_some() && u.literal == literal;
         let i = self.unknowns.iter().position(same)
-            .or_else(|| if literal.is_none() { self.convertible(&term) } else { None })
+            .or_else(|| if literal.is_none() { self.convertible(&term).or_else(|| self.convertible(reduced.as_ref()?)) } else { None })
             .unwrap_or_else(|| {
                 self.unknowns.push(Unknown { term, reduced, literal });
                 self.unknowns.len() - 1
@@ -235,8 +247,8 @@ impl Problem<'_> {
     fn convertible(&self, t: &E) -> Option<usize> {
         let Const(head, _) = **t.spine().0 else { return None };
         let close = |t: &E| bind(self.domains, t.clone(), true);
-        self.unknowns.iter().position(|u| constant(&u.term) == Some(head) && u.literal.is_none()
-            && self.env.def_eq(self.universes, &close(&u.term), &close(t), 100_000) == Ok(true))
+        self.unknowns.iter().position(|u| u.literal.is_none() && std::iter::once(&u.term).chain(&u.reduced).any(|x| constant(x) == Some(head)
+            && self.env.def_eq(self.universes, &close(x), &close(t), 100_000) == Ok(true)))
     }
 
     /// A theorem about this term, applied to it.
@@ -334,6 +346,41 @@ impl Problem<'_> {
             proof = J(Lam(Nat.expr(), Lam(same, goal).expr()).expr(), proof, v.proof.clone()).expr();
         }
         Ok(proof)
+    }
+
+    /// Whether `t` can be `x` if the unknowns have these values. The search
+    /// takes a product, quotient or remainder for a number of its own.
+    fn fits(&self, t: &E, x: i128, values: &[(usize, i128)]) -> Result<bool> {
+        let mut t = t.clone();
+        let [div, rem] = ["div", "mod"].map(|name| self.module.library("std::num::nat", name));
+        let of = |t: &E, id| self.signature.pair(t, id).map(|(a, b)| (self.valued_at(a, values), self.valued_at(b, values)));
+        for _ in 0..NAMES {
+            if let Some(factors) = of(&t, Some(self.signature.mul)) {
+                return Ok(match factors {
+                    (Some(a), Some(b)) => a.checked_mul(b) == Some(x),
+                    (Some(a), None) | (None, Some(a)) => x == 0 || a != 0 && x % a == 0,
+                    (None, None) => true,
+                })
+            }
+            if let Some((a, b)) = of(&t, div) { return Ok(a.zip(b).is_none_or(|(a, b)| x == a.checked_div(b).unwrap_or(0))) }
+            if let Some((a, b)) = of(&t, rem) { return Ok(a.zip(b).is_none_or(|(a, b)| x == a.checked_rem(b).unwrap_or(a))) }
+            match unfolded(self.env, &t)? { Some(next) => t = next, None => break }
+        }
+        Ok(true)
+    }
+
+    fn valued_at(&self, t: &E, values: &[(usize, i128)]) -> Option<i128> {
+        if let Some(&(_, x)) = values.iter().find(|(i, _)| self.unknowns[*i].term == *t) { return Some(x) }
+        match &**t {
+            Zero => Some(0),
+            NatLit(n) => Some((*n).into()),
+            Succ(x) => self.valued_at(x, values)?.checked_add(1),
+            _ => {
+                let of = |id| self.signature.pair(t, Some(id)).and_then(|(a, b)| self.valued_at(a, values).zip(self.valued_at(b, values)));
+                if let Some((a, b)) = of(self.signature.add) { return a.checked_add(b) }
+                of(self.signature.mul).and_then(|(a, b)| a.checked_mul(b))
+            }
+        }
     }
 
     /// Whether this is arithmetic or a term that a theorem is about, maybe
@@ -565,7 +612,8 @@ impl Problem<'_> {
         for (i, x) in known.iter().enumerate() { telescope.push(numbered(&x.claim, &used, i)?) }
         let goal = numbered(goal, &used, known.len())?;
         let plain = telescope.iter().map(|t| self.plain(t)).collect::<k::Result<Vec<_>>>()?;
-        match self.laws.prove(&plain, &self.plain(&goal)?, GAS) {
+        let plain_goal = self.plain(&goal)?;
+        match if self.how.exact { self.laws.prove_large(&plain, &plain_goal, GAS) } else { self.laws.prove(&plain, &plain_goal, GAS) } {
             Ok(k::Decl::Def { body, .. }) => {
                 let mut args = used.iter().map(|&i| up(&self.unknowns[i].term, under)).collect::<k::Result<Vec<_>>>()?;
                 args.extend(known.iter().map(|x| x.proof.clone()));
@@ -692,16 +740,24 @@ impl Elab<'_, '_> {
     }
 
     fn with_facts(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E]) -> Result<E> {
-        let mut unread = false;
-        let found = self.with_assumptions(goal, rules, signature, domains, false, &mut unread);
+        let (mut how, mut more) = (How::default(), How::default());
+        let mut found = self.with_assumptions(goal, rules, signature, domains, how, &mut more);
         // A fact can link the others to the goal, and numbers that break them
-        // are no counterexample.
-        if unread && found.is_err() { self.with_assumptions(goal, rules, signature, domains, true, &mut unread) } else { found }
+        // are no counterexample. Neither are numbers for which a literal would
+        // have another value.
+        if more.all && found.is_err() {
+            how.all = true;
+            found = self.with_assumptions(goal, rules, signature, domains, how, &mut more);
+        }
+        if more.exact && found.is_err() {
+            how.exact = true;
+            found = self.with_assumptions(goal, rules, signature, domains, how, &mut more);
+        }
+        found
     }
 
-    /// Use the assumptions that share an unknown with the goal, or `all`.
-    /// `unread` says whether numbers fit, but not all assumptions were used.
-    fn with_assumptions(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], all: bool, unread: &mut bool) -> Result<E> {
+    /// `more` says what else could help if this fails.
+    fn with_assumptions(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], how: How, more: &mut How) -> Result<E> {
         let compare = self.module.library("std::num::nat", "le_of_leb");
         let [large_power, power_gap] = ["large_power", "power_gap"].map(|n| self.module.library("std::num::facts", &format!("Nat::{n}")));
         let pow = self.module.library("std::num::nat", "pow");
@@ -717,7 +773,7 @@ impl Elab<'_, '_> {
                 .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i)).map(|(id, _)| id)
         }));
         let mut p = Problem { laws, env, signature, rules, domains, universes: el.a.levels.tactic_params(),
-            unknowns: vec![], values: vec![], module: el.module, fields, cases: 0 };
+            unknowns: vec![], values: vec![], module: el.module, fields, cases: 0, how };
         let Some(wanted) = p.relation(goal, el)? else {
             return Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"))
         };
@@ -733,7 +789,7 @@ impl Elab<'_, '_> {
         let (mut known, mut choices) = (vec![], vec![]);
         let (mut live, mut next) = (vec![], 0);
         mentioned(&wanted, &mut live);
-        let all = all || never(&wanted);
+        let all = how.all || never(&wanted);
         for _ in 0..ROUNDS {
             let before = (live.len(), assumed.len());
             assumed.retain_mut(|r| {
@@ -766,8 +822,14 @@ impl Elab<'_, '_> {
         most = p.values.iter().fold(most, |most, v| most.max(v.value));
         let j = u64::from((8 * most).ilog2());
         let mut last: Option<(Vec<u64>, E, E)> = None;
+        more.exact = p.unknowns.iter().any(|u| u.literal.is_some());
         for (n, i) in large {
             let (here, term) = (Const(FIRST - i as u32, vec![]).expr(), p.unknowns[i].term.clone());
+            if how.exact && n.len() <= 2 {
+                let value = if let [n] = n[..] { NatLit(n) } else { NatBig(n) }.expr();
+                known.push(Known { claim: Id(Nat.expr(), here, value).expr(), proof: Refl(Nat.expr(), term).expr() });
+                continue
+            }
             let sum = |x: Option<&E>, k: u64| match x {
                 Some(x) => Const(signature.add, vec![]).expr().apps([NatLit(k).expr(), x.clone()]),
                 None => NatLit(k).expr(),
@@ -795,10 +857,16 @@ impl Elab<'_, '_> {
             Ok(proof) => Ok(proof),
             Err(Failure::Other(e)) => Err(e),
             Err(Failure::Fits(values)) => {
-                *unread = !assumed.is_empty();
+                more.all = !assumed.is_empty();
+                let goal = el.tactic_term(goal);
+                let mut wrong = vec![];
+                for &(i, x) in &values {
+                    let term = &p.unknowns[i].term;
+                    if !p.fits(term, x, &values)? { wrong.push(el.tactic_term(term)) }
+                }
+                if !wrong.is_empty() { return Err(err(format!("omega: unproved: {goal}. It can't work out {} from the other numbers", wrong.join(", ")))) }
                 let values = values.iter().filter(|(i, _)| p.unknowns[*i].literal.is_none())
                     .map(|(i, x)| format!("{} = {x}", el.tactic_term(&p.unknowns[*i].term))).collect::<Vec<_>>().join(", ");
-                let goal = el.tactic_term(goal);
                 Err(if values.is_empty() { err(format!("omega: unproved: {goal}")) }
                     else { err(format!("omega: counterexample to {goal} [{values}]")) })
             }

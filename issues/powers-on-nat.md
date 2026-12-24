@@ -1,5 +1,5 @@
 ---
-title: ring and omega on Nat don't know that 2 ^ (k + 1) is 2 * 2 ^ k
+title: omega on Nat doesn't know that 2 ^ (k + 1) is 2 * 2 ^ k
 status: open
 labels: [tactics,arith,omega]
 area: tactics
@@ -38,3 +38,7 @@ theorem e(k, n: ℕ, h: n < 2 ^ Succ(k)): n < 2 * 2 ^ k { by omega }            
 - `register omega` works for a theorem about `^`, or says that it can't.
 
 `omega` that knows `0 < 2 ^ k` would be the next wish: the false counterexample above has `2 ^ k = 0`.
+
+## Log
+
+- 2026-12-24: `ring` reads `x ^ n` on ℕ now, for a number `n` and for sums with `Succ` or `+`, so `b` checks. `c` and `d` are what is left, and they are `omega`'s.

@@ -1,5 +1,5 @@
 import self::hgrind_core;
-import std::data::uf::diseq;
+import std::data::uf::backtrack;
 
 // The direction of the justification is independent of path traversal.
 fn forest_direction(e: ProofEdge, a, b: Nat, forward: Bool) → Bool {

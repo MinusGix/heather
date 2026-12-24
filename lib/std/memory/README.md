@@ -51,41 +51,95 @@ So where the entries are follows from which entries there are. Nothing remembers
 `import std::memory::heap;` is where compiled programs will get their blocks from. It is a program in Heather too, over a piece of memory that somebody hands to it. Nobody has to know it to use a `Vec`.
 
 ```heather
-let mut h := Pages::new(words, room, region);   // 3 pages of 512 words, whatever is in them
+let mut h := Room::mk(Pages::new(words, room, region), Alone::mk());   // 4 pages of 512 words
 let a := h.take(3);       // Some(512)
 let b := h.take(3);       // Some(515)
 h.give(515, 3);           // with the size that it was asked for
 let c := h.take(3);       // Some(515) again
-let d := h.take(513);     // None: a block has at most a page
+let d := h.take(700);     // Some(1024): two pages
 ```
 
 ```
-page     0       1                 2
-         table   aaabbb...         .........
-                 blocks of 3       free: any size can have it
+page     0       1                 2          3
+         table   aaaccc...         dddddddddd ddd......
+                 blocks of 3       one block of 700
 ```
 
-Sizes are rounded up to one of 17 classes, and a page has blocks of one class. When all of them are given back, the page is free for any class.
+Sizes are rounded up to one of 17 classes, and a page has blocks of one class. When all of them are given back, the page is free for any class. More than 512 words are whole pages.
+
+**What if two pages are free, but not side by side?** Then somebody has to put them there. That is a `Mover`, the second part of the heap:
+
+| | |
+| --- | --- |
+| On Linux | `mremap` gives a page another address, and what it holds goes along. The assumption is one sentence in [mover.hthr](heap/mover.hthr). The calls themselves aren't written yet |
+| `Alone` | for a heap that has nothing but its own memory. It moves nothing, so such a block is refused |
+
+With a mover for as many pages as the heap has, only the number of free pages counts. It doesn't matter where they are.
 
 | | |
 | --- | --- |
 | `take_right`, `give_right` | a new block has no word in common with the others, or the heap is full. Nobody else's block changes |
 | `new_right` | a new heap is right whatever its memory held |
+| `Whole` | the same for blocks of any size, and what is elsewhere |
 | `heap(count)` | it keeps the promises of `Heap`, which programs rely on |
 | `limit(count)`, `new_pages` | how many pages are always enough for a list of requests |
 | `take_same` | which block one gets depends only on what is in use |
 | `pages_less` | a program that never holds more doesn't need more pages. [One run says less](../../../docs/native/ran-out.md#a-box-that-nobody-uses) |
 
-[pages.hthr](heap/pages.hthr) is the whole program, some 150 lines, and says what it costs. [contract.hthr](heap/contract.hthr) has the promises, [state.hthr](heap/state.hthr) and [limit.hthr](heap/limit.hthr) keep them, and [examples.hthr](heap/examples.hthr) runs it.
-A whole program on it is `six_runs` in [memory.hthr](../../../examples/compiler-sketch/memory.hthr).
+[pages.hthr](heap/pages.hthr) and [room.hthr](heap/room.hthr) are the program, and say what it costs. [contract.hthr](heap/contract.hthr) has the promises, [state.hthr](heap/state.hthr) and [limit.hthr](heap/limit.hthr) keep them, and [examples.hthr](heap/examples.hthr) runs it.
 
-**What it can't do yet:** blocks of more than a page ([question 121](../../../docs/native/memory-design.md#16-questions-for-minus)), and [finding a page quickly](../../../issues/heap-looks-at-every-page.md) when there are very many. It can't ask Linux for more memory either.
+The next section has a program on it. Another one is `six_runs` in [memory.hthr](../../../examples/compiler-sketch/memory.hthr).
+
+To find a page, it looks at 2 words of the table for up to 16 MiB, and at 65 for 1 GiB ([how long that takes](../../../issues/heap-looks-at-every-page.md)).
+
+**What it can't do yet:** ask Linux for more memory.
+
+## A server in 1 MiB
+
+`import std::memory::store;` has a program on the heap: a server that keeps numbers under keys. All of its memory is one piece, 256 pages of 4096 bytes.
+
+```heather
+fn Store::answer(self: &mut Store(H, s0), r: Request) → Reply {
+    match r {
+        get(k) => done(self.get(k)),
+        set(k, v) => self.set(k, v),
+        remove(k) => done(self.remove(k))
+    }
+}
+
+// Gives `k` the value `v`. The table grows if it must. If it can't, the answer is `busy`,
+// and nothing has changed.
+fn Store::set(self: &mut Store(H, s0), k, v: u64) → Reply {
+    if room: self.has_room(k) = true { done(self.put(k, v, room)) } else { self.set_larger(k, v) }
+}
+```
+
+The table is one block of the heap. For a new key without room it takes a block twice as large, moves its entries there, and gives the old block back. If the heap has no such block, the reply is `busy`, and the server goes on. `server_right` in [fixed.hthr](store/fixed.hthr) says what one can rely on, for any list of requests:
+
+- Each reply is what a finite map would give, one request after the other.
+- `busy` comes only for a new key, and only when the table has 6144 entries or more. Changing a key that is there, reading and removing always work.
+- At the end the heap has every block back.
+
+**Why 6144?** The table grows from 21 words to 42, 84 and so on. For the step to 43,008 words both blocks have to be there, 42 pages and 84, and with the small blocks from the beginning the heap needs 130. It has 251 beside its own table. So this step never fails, and then there is room for 6144 entries. The next step would need 84 pages and 168, and 252 is one too many.
+
+This holds if somebody can put pages side by side, as on Linux. Without that it would depend on where the free pages are.
+
+| | |
+| --- | --- |
+| [rows.hthr](store/rows.hthr) | a slot as three words: which home, the key and the value |
+| [steps.hthr](store/steps.hthr), [table.hthr](store/table.hthr) | the loops, on words alone |
+| [means.hthr](store/means.hthr), [moving.hthr](store/moving.hthr) | they do what `Table` does, so its finite map carries over |
+| [store.hthr](store/store.hthr), [growing.hthr](store/growing.hthr) | the table on a heap, for any heap that keeps the promises of `Heap` |
+| [server.hthr](store/server.hthr), [fixed.hthr](store/fixed.hthr) | the server, and the 1 MiB |
+| [examples.hthr](store/examples.hthr) | the server on a heap of two pages, where the fourth key is refused, and of three, where it isn't |
+
+**What it can't do yet:** run. `heather build` can't make machine code of it, since the program is written with lists for the words of a block. Reading a block in place needs the lending that is [being designed](../../../docs/language/ownership-k1-design.md). It never shrinks, which would be [a choice of its own](../../../docs/native/memory-design.md).
 
 ## What isn't proved
 
 - **How long a search is.** It goes on until it finds the key or a place where the key would have to be. With a good hash that is a few slots. Nothing here says how good the hash is.
 - **That nobody makes it slow.** The hash has no seed. Somebody who can choose the keys can choose many with the same home, and then each search goes over all of them. For such keys take a tree, which only needs `Compare`.
-- **Everything twice.** Heather has a fast kernel and a small one that checks it. The small one gets 5 million steps for each theorem, and some of them don't finish: 71 about the hash tables ([why](../../../issues/small-kernel-opens-structures-first.md)) and 134 about the heap ([why](../../../issues/small-kernel-opens-numbers-under-succ.md)). Those rest on the fast kernel alone.
+- **Everything twice.** Heather has a fast kernel and a small one that checks it. The small one gets 5 million steps for each theorem, and some of them don't finish: 71 about the hash tables ([why](../../../issues/small-kernel-opens-structures-first.md)) and 378 about the heap and the server on it ([why](../../../issues/small-kernel-opens-numbers-under-succ.md)). Those rest on the fast kernel alone.
 - **Anything about bytes.** That a `Vec` is a pointer, a length and room, and that `push` moves it when it is full, is step 4 of the [order of work](../../../docs/native/memory-design.md#15-the-order-of-work).
 
 ## Around it

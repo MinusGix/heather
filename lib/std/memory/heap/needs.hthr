@@ -3,7 +3,8 @@
 // Count for each class the most blocks that were held at one time. They need so many pages of
 // their class, and the pages of all classes together are the need. If there are as many free
 // pages, no request is refused, in whatever order the requests come, and wherever the blocks
-// that are in use lie.
+// that are in use lie. This is for requests of at most a page. `many.hthr` makes such a list of
+// any other.
 import std::word;
 import std::num;
 import std::memory::lists;
@@ -55,17 +56,6 @@ fn pages_for(c, n: Nat) → Nat { (n + (per_page(c) - 1)) / per_page(c) }
 
 // What the requests need, if `free(c)` blocks of class `c` can be had without a new page.
 fn new_pages(free: Nat → Nat, log: List<Ask>) → Nat { sum(17, λ c => pages_for(c, most(log, c) - free(c))) }
-
-// Is there a request for more than a page?
-fn large(log: List<Ask>) → Bool {
-    match log {
-        Nil => false,
-        Cons(a, _) with (before) => match a {
-            took(n) => ! leb(n, 512) || before,
-            gave(_) => before
-        }
-    }
-}
 
 // Six blocks of 4 words, held at one time, need a page. So do 128 of them, and 129 need two.
 theorem some_needs: [pages_for(class_for(4), 6), pages_for(class_for(4), 128), pages_for(class_for(4), 129)] = [1, 1, 2] { Refl() }
@@ -124,23 +114,6 @@ theorem new_pages_longer(free: Nat → Nat, log, more: List<Ask>): new_pages(fre
     match more {
         Nil => le_refl(_),
         Cons(a, more) with (ih) => le_trans(_, _, _, ih, new_pages_more(free, a, append(more, log)))
-    }
-}
-
-theorem or_on(b: Bool): (b || true) = true {
-    match b {
-        true => Refl(),
-        false => Refl()
-    }
-}
-
-theorem large_longer(log, more: List<Ask>, is: large(log) = true): large(append(more, log)) = true {
-    match more {
-        Nil => is,
-        Cons(a, more) with (ih) => match a {
-            took(n) => trans(_, _, _, cong(λ(b: Bool) => ! leb(n, 512) || b, _, _, ih), or_on(_)),
-            gave(_) => ih
-        }
     }
 }
 

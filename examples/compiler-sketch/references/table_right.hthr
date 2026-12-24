@@ -1,5 +1,5 @@
 // Why the short table is right: after each operation, and where two ways meet, it says no more
-// than the rules allow. The theorems to look at are `short_right`, `ways_right`, `still_weaker` (for
+// than the rules allow. The theorems to look at are `short_right`, `ways_right`, `thinned` (for
 // loops) and `one_or_apart`.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
@@ -7,6 +7,7 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
+import self::every;
 import self::rules;
 import self::rules_right;
 import self::table;
@@ -703,22 +704,34 @@ namespace Places {
 
         theorem read_use(k: Nat, t: Rows(), x: Name, i: Nat, e: number(k, x) == Some(i)): (facts(k, t)).use_(x) == usable(row_at(t, i)) { mapped(|o: Option<Nat>| from_arg(o, false, |i| usable(row_at(t, i))), e) }
 
-        // Entry by entry.
-        theorem facts_weaker(k: Nat, t: Rows(), g: Facts, use_: (x: Name) → (i: Nat) → number(k, x) == Some(i) → usable(row_at(t, i)) == true → g.use_(x) == true, know: (x, y: Name) → (i, j: Nat) → number(k, x) == Some(i) → number(k, y) == Some(j) → Here(row_at(t, i)) → Here(row_at(t, j)) → Mild(pair_of(t, i, j).to, g.know(x, y)), split: (i, j: Nat) → i < k → j < k → Here(row_at(t, i)) → Here(row_at(t, j)) → pair_of(t, i, j).both == false → g.split(i, j) == true, from: (x: Name) → (i: Nat) → number(k, x) == Some(i) → Here(row_at(t, i)) → (z: Source) → missing(from_of(row_at(t, i)), z) == true → g.not_from(x, z) == true): Weaker(facts(k, t), g) {
-            Weaker::mk(|x, h| from_yes(number(k, x), _, h, _, use_(x)), |x, y, p, q, h| by_arg(number(k, x), |a: Know| Fact(a, p, q), Know::nothing, |i| from_arg(number(k, y), Know::nothing, |j| on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing)), |_| (), |i, e| by_arg(number(k, y), |a: Know| Fact(a, p, q), Know::nothing, |j| on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing), |_| (), |j, f| side_when(two_there(t, i, j), |a: Know| Fact(a, p, q), |b| {
+        // Entry by entry, for one name and then for all.
+        theorem facts_use(k: Nat, t: Rows(), x: Name, P: Sort, go: (i: Nat) → number(k, x) == Some(i) → usable(row_at(t, i)) == true → P): (facts(k, t)).use_(x) == true → P { |h| from_yes(number(k, x), _, h, _, go) }
+
+        theorem facts_know(k: Nat, t: Rows(), x, y: Name, b: Know, go: (i, j: Nat) → number(k, x) == Some(i) → number(k, y) == Some(j) → Here(row_at(t, i)) → Here(row_at(t, j)) → Mild(pair_of(t, i, j).to, b)): Mild((facts(k, t)).know(x, y), b) {
+            |p, q, h| by_arg(number(k, x), |a: Know| Fact(a, p, q), Know::nothing, |i| from_arg(number(k, y), Know::nothing, |j| on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing)), |_| (), |i, e| by_arg(number(k, y), |a: Know| Fact(a, p, q), Know::nothing, |j| on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing), |_| (), |j, f| side_when(two_there(t, i, j), |a: Know| Fact(a, p, q), |b| {
                 let two = and_parts_(_, _, b);
-                know(x, y, i, j, e, f, there_here(_)(two.fst), there_here(_)(two.snd))(p, q)(h)
-            }, |_| ()))), |i, j, h| {
+                go(i, j, e, f, there_here(_)(two.fst), there_here(_)(two.snd))(p, q)(h)
+            }, |_| ())))
+        }
+
+        theorem facts_split(k: Nat, t: Rows(), i, j: Nat, P: Sort, go: i < k → j < k → Here(row_at(t, i)) → Here(row_at(t, j)) → pair_of(t, i, j).both == false → P): (facts(k, t)).split(i, j) == true → P {
+            |h| {
                 let low = and_parts_(_, _, h);
                 let owners = and_parts_(_, _, low.fst);
                 let a = and_parts_(_, _, low.snd);
                 let two = and_parts_(_, _, a.fst);
-                split(i, j, le_of_leb(_, _, owners.fst), le_of_leb(_, _, owners.snd), there_here(_)(two.fst), there_here(_)(two.snd), not_not(_)(a.snd))
-            }, |x, z, h| from_yes(number(k, x), _, h, _, |i, e, h| {
-                let two = and_parts_(_, _, h);
-                from(x, i, e, there_here(_)(two.fst), z, two.snd)
-            }))
+                go(le_of_leb(_, _, owners.fst), le_of_leb(_, _, owners.snd), there_here(_)(two.fst), there_here(_)(two.snd), not_not(_)(a.snd))
+            }
         }
+
+        theorem facts_from(k: Nat, t: Rows(), x: Name, z: Source, P: Sort, go: (i: Nat) → number(k, x) == Some(i) → Here(row_at(t, i)) → missing(from_of(row_at(t, i)), z) == true → P): (facts(k, t)).not_from(x, z) == true → P {
+            |h| from_yes(number(k, x), _, h, _, |i, e, h| {
+                let two = and_parts_(_, _, h);
+                go(i, e, there_here(_)(two.fst), two.snd)
+            })
+        }
+
+        theorem facts_weaker(k: Nat, t: Rows(), g: Facts, use_: (x: Name) → (i: Nat) → number(k, x) == Some(i) → usable(row_at(t, i)) == true → g.use_(x) == true, know: (x, y: Name) → (i, j: Nat) → number(k, x) == Some(i) → number(k, y) == Some(j) → Here(row_at(t, i)) → Here(row_at(t, j)) → Mild(pair_of(t, i, j).to, g.know(x, y)), split: (i, j: Nat) → i < k → j < k → Here(row_at(t, i)) → Here(row_at(t, j)) → pair_of(t, i, j).both == false → g.split(i, j) == true, from: (x: Name) → (i: Nat) → number(k, x) == Some(i) → Here(row_at(t, i)) → (z: Source) → missing(from_of(row_at(t, i)), z) == true → g.not_from(x, z) == true): Weaker(facts(k, t), g) { Weaker::mk(|x| facts_use(k, t, x, _, use_(x)), |x, y| facts_know(k, t, x, y, _, know(x, y)), |i, j| facts_split(k, t, i, j, _, split(i, j)), |x, z| facts_from(k, t, x, z, _, |i, e, h| from(x, i, e, h, z))) }
 
         // What `enter` does to each row.
         struct Entered(k: Nat, t: Rows(), uses: Use, use_, mine: Bool, of_: Kind, xs: List<Near>, from: List<Source>, v: Rows()) {
@@ -813,13 +826,6 @@ namespace Places {
             match xs {
                 Nil => Empty,
                 Cons(x, _) with (ih) => Or<x == j, ih>
-            }
-        }
-
-        fn has(xs: List<Nat>, n: Nat) → Bool {
-            match xs {
-                Nil => false,
-                Cons(x, _) with (ih) => Bool::or(same(x, n), ih)
             }
         }
 
@@ -1610,7 +1616,7 @@ namespace Places {
             let f = facts(k, t);
             let js = homes(k, near_of(row_at(t, up(k, r))));
             let v = use_one(k, t, up(k, r), Use::read);
-            let a_ = kind_all(t, js);
+            let a_ = seen_as(kind_in(row_at(t, up(k, r))), kind_all(t, js));
             let U = used_right(k, t, up(k, r), Use::read, G, h);
             let u = every(k, |j| Bool::or(not_in(f, r, j), f.use_(Name::root(j))));
             let row = |y: Name| meet_all(k, |j| on_side(not_in(f, r, j), Know::apart, f.know(Name::root(j), y)));
@@ -2418,7 +2424,7 @@ namespace Places {
                 word(d, _, _) => t.size == up(k, d),
                 lend(d, j, _) => Pair<t.size == up(k, d), j < k>,
                 same(d, r, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
-                step(d, r, _, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
+                step(d, r, _, _, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 full(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 filled(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 load_word(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
@@ -2435,7 +2441,7 @@ namespace Places {
                 filled(d, _) => ((entered_right(k, t, Use::none, true, true, Kind::none, Nil, Nil, G)).good, word_right_(k, t, facts(k, t), d, G, fits.fst, weaker_self(facts(k, t)))),
                 lend(d, j, way) => ((entered_right(k, t, lend_use(way), true, takes_turn(way), kind_of(way), cells(k, j, near_of(row_at(t, j))), [Source::own(j)], G)).good, lend_right_(k, t, d, j, way, G, fits.fst, fits.snd)),
                 same(d, r, _) => ((entered_right(k, t, _, _, _, _, _, _, G)).good, below_right_(k, t, d, r, _, Nil, G, fits.fst, fits.snd)),
-                step(d, r, _, far) => ((entered_right(k, t, _, _, _, _, _, _, G)).good, below_right_(k, t, d, r, _, far, G, fits.fst, fits.snd)),
+                step(d, r, _, _, far) => ((entered_right(k, t, _, _, _, _, _, _, G)).good, below_right_(k, t, d, r, _, far, G, fits.fst, fits.snd)),
                 full(d, r) => {
                     let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
                     ((entered_right(k, _, Use::none, true, true, Kind::none, Nil, Nil, U.good)).good, word_right_(k, _, facts(k, t), d, U.good, chain(U.size, fits.fst), used_weaker(U)))
@@ -2584,45 +2590,17 @@ namespace Places {
             }
         }
 
-        theorem still_row(k, old, n: Nat, t, u: Rows(), m: Nat): still(k, old, n, t, u)(m) == true → (i: Nat) → i < m → row_still(n, compares(k, old, i), row_at(t, i), row_at(u, i)) == true {
-            match m {
-                Zero => |_, i, low| false_elim(below_zero(i, low)),
-                Succ(m) with (ih) => |h, i, low| {
+        theorem still_row(k, old, n: Nat, t, u: Rows(), xs: List<Nat>): still(k, old, n, t, u, xs) == true → (i: Nat) → Listed(xs, i) → row_still(n, compares(k, old, i), row_at(t, i), row_at(u, i)) == true {
+            match xs {
+                Nil => |_, _, l| false_elim(l),
+                Cons(x, _) with (ih) => |h, i, l| {
                     let two = on_both(_, _)(h);
-                    match same_or_less(i, m, low) {
-                        Inl(less) => ih(two.snd, i, less),
-                        Inr(e) => along(|i: Nat| row_still(n, compares(k, old, i), row_at(t, i), row_at(u, i)) == true, flip(e), two.fst)
+                    match l {
+                        Inl(e) => along(|i: Nat| row_still(n, compares(k, old, i), row_at(t, i), row_at(u, i)) == true, e, two.fst),
+                        Inr(l) => ih(two.snd, i, l)
                     }
                 }
             }
-        }
-
-        // `t` is the table at the start and `u` the one at the end. If neither of two names is an
-        // owner, what they have to do with each other can't have changed, and nothing compares it.
-        theorem still_weaker(k, old: Nat, t, u: Rows(), A: Good(k, t), B: Good(k, u), h: still(k, old, t.size, t, u)(t.size) == true, steady: (i, j: Nat) → i < old → j < old → k <= i → k <= j → Here(row_at(t, i)) → Here(row_at(t, j)) → Here(row_at(u, i)) → Here(row_at(u, j)) → pair_of(u, i, j) == pair_of(t, i, j), taken: (i: Nat) → i < old → k <= i → Here(row_at(t, i)) → Here(row_at(u, i)) → from_of(row_at(u, i)) == from_of(row_at(t, i))): Weaker(facts(k, t), facts(k, u)) {
-            let rows: (i: Nat) → Here(row_at(t, i)) → Stayed(t.size, compares(k, old, i), row_at(t, i), row_at(u, i)) = |i, a| row_stayed(_, _, _, _)(still_row(k, old, t.size, t, u, t.size)(h, i, here_below(t, i, a)));
-            let owner_says: (i, j: Nat) → compares(k, old, i) == true → Here(row_at(t, i)) → Here(row_at(t, j)) → Allowed(pair_of(t, i, j), pair_of(u, i, j)) = |i, j, low, a, b| (rows(i, a)).says(low, j, here_below(t, j, b), a);
-            let which: (i: Nat) → Or<compares(k, old, i) == true, Pair<i < old, k <= i>> = |i| match below_or_ge(i, k) {
-                Inl(low) => Inl(or_left_(_, _, leb_true(_, _, low))),
-                Inr(over) => match below_or_ge(i, old) {
-                    Inl(low) => Inr((low, over)),
-                    Inr(late) => Inl(or_right_(_, _, leb_true(old, i, late)))
-                }
-            };
-            facts_weaker(k, t, facts(k, u), |x, i, e, a| chain(read_use(k, u, x, i, e), (rows(i, used_here(_)(a))).use_(a)), |x, y, i, j, e, f, a, b| {
-                let c = (rows(i, a)).here_(a);
-                let d = (rows(j, b)).here_(b);
-                along(Mild(pair_of(t, i, j).to), flip(read_pair(k, u, x, y, i, j, e, f, c, d)), mild_le(_, _, match which(i) {
-                    Inl(yes) => (owner_says(i, j, yes, a, b)).to,
-                    Inr(p) => match which(j) {
-                        Inl(yes) => along(|s: Know| le_know(s, pair_of(u, i, j).to) == true, pair_back(A, j, i, b, a), along(|s: Know| le_know(pair_of(t, j, i).back, s) == true, pair_back(B, j, i, d, c), (owner_says(j, i, yes, b, a)).back)),
-                        Inr(q) => along(|s: Says| le_know(pair_of(t, i, j).to, s.to) == true, flip(steady(i, j, p.fst, q.fst, p.snd, q.snd, a, b, c, d)), le_same(_))
-                    }
-                }))
-            }, |i, j, low, low2, a, b, no| and_true(_, _, and_true(_, _, leb_true(_, _, low), leb_true(_, _, low2)), and_true(_, _, and_true(_, _, here_there(_, (rows(i, a)).here_(a)), here_there(_, (rows(j, b)).here_(b))), mapped(Bool::not, not_true(_, |yes| false_elim(impossible_tf(chain(flip((owner_says(i, j, or_left_(_, _, leb_true(_, _, low)), a, b)).both(yes)), no))))))), |x, i, e, a, z, m| chain(read_from(k, u, x, i, e, z), and_true(_, _, here_there(_, (rows(i, a)).here_(a)), match which(i) {
-                Inl(yes) => (rows(i, a)).from(yes, a, z, m),
-                Inr(p) => along(|xs: List<Source>| missing(xs, z) == true, flip(taken(i, p.fst, p.snd, a, (rows(i, a)).here_(a))), m)
-            })))
         }
 
         // ## The start of a function
@@ -2675,10 +2653,11 @@ namespace Places {
             itself_: (i: Nat) → t.size <= i → k <= i → Here(row_at(u, i)) → pair_of(u, i, i) == itself()
         }
 
-        struct Thin(t, a, b: Rows(), m: Nat, v: Rows()) {
+        // The rows of the names in `xs`, and no others.
+        struct Thin(t, a, b: Rows(), xs: List<Nat>, v: Rows()) {
             size: v.size == t.size,
-            less: (i: Nat) → i < m → row_at(v, i) == lessen(lessen(row_at(t, i), row_at(a, i)), row_at(b, i)),
-            rest: (i: Nat) → m <= i → row_at(v, i) == row_at(t, i)
+            less: (i: Nat) → Listed(xs, i) → row_at(v, i) == lessen(lessen(row_at(t, i), row_at(a, i)), row_at(b, i)),
+            rest: (i: Nat) → Here(row_at(v, i)) → Listed(xs, i)
         }
 
         theorem succ_le(i, n: Nat, h: Succ(i) <= n): i <= n { by omega }
@@ -2761,28 +2740,6 @@ namespace Places {
             }
         }
 
-        theorem nothing_lost(r, p, q: Row): Bool::or(loses(r, p), loses(r, q)) == false → r == lessen(lessen(r, p), q) {
-            let same_: (a, b: Bool) → le_bit(a, b) == true → a == Bool::and(a, b) = |a, b| match a {
-                true => |h| flip(h),
-                false => |_| Refl()
-            };
-            let one: (r, q: Row) → loses(r, q) == false → r == lessen(r, q) = |r, q| match r {
-                gone(_) => |_| Refl(),
-                here(v, w, a, near, from) => match q {
-                    gone(_) => |h| impossible_tf(h),
-                    here(u, m, b, _, _) => |h| {
-                        let one = and_parts_(_, _, not_false(_, h));
-                        let two = and_parts_(_, _, one.snd);
-                        chain(mapped(|v: Bool| Row::here(v, w, a, near, from), same_(v, u)(one.fst)), chain(mapped(|w: Bool| Row::here(Bool::and(v, u), w, a, near, from), same_(w, m)(two.fst)), mapped(|a: Kind| Row::here(Bool::and(v, u), Bool::and(w, m), a, near, from), kind_kept(a, b, two.snd))))
-                    }
-                }
-            };
-            |h| {
-                let two = or_no(_, _)(h);
-                chain(one(r, q)(two.snd), mapped(|r: Row| lessen(r, q), one(r, p)(two.fst)))
-            }
-        }
-
         struct Lessened(r, q, v: Row) {
             here_: Here(v) → Here(r),
             there_: Here(v) → Here(q),
@@ -2804,21 +2761,63 @@ namespace Places {
             }
         }
 
-        theorem thinned(t, a, b: Rows(), m: Nat): m <= t.size → Thin(t, a, b, m, thin(t, a, b)(m)) {
-            match m {
-                Zero => |_| Thin::mk(Refl(), |i, h| false_elim(below_zero(i, h)), |_, _| Refl()),
-                Succ(i) with (ih) => |le| {
-                    let T = ih(succ_le(i, _, le));
-                    let v = thin(t, a, b)(i);
+        // Whoever isn't in the list is gone.
+        theorem all_gone(t: Rows(), r: Row, i: Nat, no: Here(r) → Empty): Here(row_at(Every::same(t, r), i)) → Empty {
+            let one: (o: Option<Row>) → Here(row_of(Every::instead(r, o), i)) → Empty = |o| match o {
+                None => |h| h,
+                Some(_) => no
+            };
+            |h| one(_)(along(|o: Option<Row>| Here(row_of(o, i)), Every::same_found(t, r, i), h))
+        }
+
+        theorem thinned(t, a, b: Rows(), xs: List<Nat>): ((i: Nat) → Listed(xs, i) → i < t.size) → Thin(t, a, b, xs, thin(t, a, b, xs)) {
+            match xs {
+                Nil => |_| Thin::mk(Refl(), |_, l| false_elim(l), |i, h| all_gone(t, Row::gone(0), i, |h| h)(h)),
+                Cons(i, xs) with (ih) => |below| {
+                    let T = ih(|j, l| below(j, Inr(l)));
+                    let v = thin(t, a, b, xs);
                     let R = lessen(lessen(row_at(t, i), row_at(a, i)), row_at(b, i));
-                    let low: i < v.size = along(|n: Nat| i < n, flip(T.size), succ_lt(i, _, le));
-                    side_when(Bool::or(loses(row_at(t, i), row_at(a, i)), loses(row_at(t, i), row_at(b, i))), |v: Rows()| Thin(t, a, b, Succ(i), v), |_| Thin::mk(T.size, |j, h| match same_or_less(j, i, h) {
-                        Inl(less) => chain(put_other(v, i, R, j, low, |p| less_ne(j, i, less, flip(p))), T.less(j, less)),
-                        Inr(e) => along(|j: Nat| row_at(Native::Table::put(v, i, R), j) == lessen(lessen(row_at(t, j), row_at(a, j)), row_at(b, j)), flip(e), put_same(v, i, R, low))
-                    }, |j, h| chain(put_other(v, i, R, j, low, succ_ne(i, j, h)), T.rest(j, succ_le(i, j, h)))), |q| Thin::mk(T.size, |j, h| match same_or_less(j, i, h) {
-                        Inl(less) => T.less(j, less),
-                        Inr(e) => along(|j: Nat| row_at(v, j) == lessen(lessen(row_at(t, j), row_at(a, j)), row_at(b, j)), flip(e), chain(T.rest(i, le_same_(i)), nothing_lost(_, _, _)(q)))
-                    }, |j, h| T.rest(j, succ_le(i, j, h))))
+                    let low: i < v.size = along(|n: Nat| i < n, flip(T.size), below(i, Inl(Refl())));
+                    Thin::mk(T.size, |j, l| match eq_dec(i, j) {
+                        Inl(e) => along(|j: Nat| row_at(Native::Table::put(v, i, R), j) == lessen(lessen(row_at(t, j), row_at(a, j)), row_at(b, j)), e, put_same(v, i, R, low)),
+                        Inr(no) => chain(put_other(v, i, R, j, low, no), T.less(j, match l {
+                            Inl(e) => false_elim(no(e)),
+                            Inr(l) => l
+                        }))
+                    }, |j, h| match eq_dec(i, j) {
+                        Inl(e) => Inl(e),
+                        Inr(no) => Inr(T.rest(j, along(Here, put_other(v, i, R, j, low, no), h)))
+                    })
+                }
+            }
+        }
+
+        theorem owners_listed(k: Nat, more: List<Nat>, j: Nat): j < k → Listed(and_owners(k, more), j) {
+            match k {
+                Zero => |h| false_elim(below_zero(j, h)),
+                Succ(i) with (ih) => |h| match same_or_less(j, i, h) {
+                    Inl(less) => Inr(ih(less)),
+                    Inr(e) => Inl(flip(e))
+                }
+            }
+        }
+
+        theorem also_listed(k: Nat, more: List<Nat>, j: Nat, h: Listed(more, j)): Listed(and_owners(k, more), j) {
+            match k {
+                Zero => h,
+                Succ(_) with (ih) => Inr(ih)
+            }
+        }
+
+        // The names that are listed have a number in the table.
+        fn All_below(xs: List<Nat>, n: Nat) → Sort { (i: Nat) → Listed(xs, i) → i < n }
+
+        theorem owners_below(k, n: Nat, more: List<Nat>, big: k <= n, h: All_below(more, n)): All_below(and_owners(k, more), n) {
+            match k generalizing (big) {
+                Zero => h,
+                Succ(j) with (ih) => |i, l| match l {
+                    Inl(e) => along(|i: Nat| i < n, e, big),
+                    Inr(l) => ih(succ_le(j, n, big))(i, l)
                 }
             }
         }
@@ -2986,19 +2985,18 @@ namespace Places {
 
         fn Alone(k: Nat, t: Rows()) → Sort { (i: Nat) → k <= i → Here(row_at(t, i)) → pair_of(t, i, i) == itself() }
 
-        theorem thin_good(k: Nat, t, a, b: Rows(), G: Good(k, t), A: Good(k, a), B: Good(k, b)): Good(k, thin(t, a, b)(t.size)) {
-            let v = thin(t, a, b)(t.size);
-            let T = thinned(t, a, b, t.size)(le_same_(_));
-            let below: (i: Nat) → Here(row_at(v, i)) → i < t.size = |i, h| along(|n: Nat| i < n, T.size, here_below(v, i, h));
+        theorem thin_good(k: Nat, t, a, b: Rows(), live: List<Nat>, G: Good(k, t), A: Good(k, a), B: Good(k, b), low: All_below(and_owners(k, live), t.size)): Good(k, thin(t, a, b, and_owners(k, live))) {
+            let v = thin(t, a, b, and_owners(k, live));
+            let T = thinned(t, a, b, and_owners(k, live))(low);
             let one = |i: Nat| lessened(row_at(t, i), row_at(a, i));
             let two = |i: Nat| lessened(lessen(row_at(t, i), row_at(a, i)), row_at(b, i));
-            let was: (i: Nat) → Here(row_at(v, i)) → Here(row_at(t, i)) = |i, h| (one(i)).here_((two(i)).here_(along(Here, T.less(i, below(i, h)), h)));
+            let was: (i: Nat) → Here(row_at(v, i)) → Here(row_at(t, i)) = |i, h| (one(i)).here_((two(i)).here_(along(Here, T.less(i, T.rest(i, h)), h)));
             let near: (i, j: Nat) → Here(row_at(v, i)) → pair_of(v, i, j) == pair_of(t, i, j) = |i, j, h| {
-                let e = T.less(i, below(i, h));
+                let e = T.less(i, T.rest(i, h));
                 let g = along(Here, e, h);
                 mapped(|xs: List<Near>| about(xs, j), chain(mapped(near_of, e), chain((two(i)).near(g), (one(i)).near((two(i)).here_(g)))))
             };
-            Good::mk(|j, low| along(Here, flip(T.less(j, here_below(t, j, G.owners(j, low)))), (two(j)).back((one(j)).back(G.owners(j, low), A.owners(j, low)), B.owners(j, low))), |i, j, no, h, g| chain(near(i, j, h), chain(G.paired(i, j, no, was(i, h), was(j, g)), flip(mapped(flipped, near(j, i, g))))), |i, n, over| nothing_said(v, i, n, |h| chain(near(i, n, h), G.fresh(i, n, along(|m: Nat| m <= n, T.size, over)))), |i, h| along(OfItself, flip(near(i, i, h)), G.self_(i, was(i, h))))
+            Good::mk(|j, low| along(Here, flip(T.less(j, owners_listed(k, live, j)(low))), (two(j)).back((one(j)).back(G.owners(j, low), A.owners(j, low)), B.owners(j, low))), |i, j, no, h, g| chain(near(i, j, h), chain(G.paired(i, j, no, was(i, h), was(j, g)), flip(mapped(flipped, near(j, i, g))))), |i, n, over| nothing_said(v, i, n, |h| chain(near(i, n, h), G.fresh(i, n, along(|m: Nat| m <= n, T.size, over)))), |i, h| along(OfItself, flip(near(i, i, h)), G.self_(i, was(i, h))))
         }
 
         // The old names, for one of the two ways.
@@ -3029,17 +3027,18 @@ namespace Places {
             over: Over(v, a, k)
         }
 
-        theorem old_right(k: Nat, t, a, b: Rows(), G: Good(k, t), A: Good(k, a), B: Good(k, b), S: Steady(k, t, a), Q: Steady(k, t, b)): Old_names(k, t, a, b, old_names(k, t, a, b)) {
-            let u = thin(t, a, b)(t.size);
-            let v = old_names(k, t, a, b);
-            let T = thinned(t, a, b, t.size)(le_same_(_));
+        theorem old_right(k: Nat, t, a, b: Rows(), live: List<Nat>, G: Good(k, t), A: Good(k, a), B: Good(k, b), S: Steady(k, t, a), Q: Steady(k, t, b), big: k <= t.size, live_low: All_below(live, t.size)): Old_names(k, t, a, b, old_names(k, t, a, b, live)) {
+            let u = thin(t, a, b, and_owners(k, live));
+            let v = old_names(k, t, a, b, live);
+            let all_low = owners_below(k, t.size, live, big, live_low);
+            let T = thinned(t, a, b, and_owners(k, live))(all_low);
             let one = |i: Nat| lessened(row_at(t, i), row_at(a, i));
             let two = |i: Nat| lessened(lessen(row_at(t, i), row_at(a, i)), row_at(b, i));
-            let is_: (i: Nat) → Here(row_at(u, i)) → row_at(u, i) == lessen(lessen(row_at(t, i), row_at(a, i)), row_at(b, i)) = |i, h| T.less(i, along(|n: Nat| i < n, T.size, here_below(u, i, h)));
+            let is_: (i: Nat) → Here(row_at(u, i)) → row_at(u, i) == lessen(lessen(row_at(t, i), row_at(a, i)), row_at(b, i)) = |i, h| T.less(i, T.rest(i, h));
             let half: (i: Nat) → Here(row_at(u, i)) → Here(lessen(row_at(t, i), row_at(a, i))) = |i, h| (two(i)).here_(along(Here, is_(i, h), h));
             let in_a: (i: Nat) → Here(row_at(u, i)) → Here(row_at(a, i)) = |i, h| (one(i)).there_(half(i, h));
             let in_b: (i: Nat) → Here(row_at(u, i)) → Here(row_at(b, i)) = |i, h| (two(i)).there_(along(Here, is_(i, h), h));
-            let M = met_owners(k, u, a, b, thin_good(k, t, a, b, G, A, B), A, B, in_a, in_b, k)(le_same_(_));
+            let M = met_owners(k, u, a, b, thin_good(k, t, a, b, live, G, A, B, all_low), A, B, in_a, in_b, k)(le_same_(_));
             let uses: (i: Nat) → usable(row_at(v, i)) == true → Pair<usable(row_at(a, i)) == true, usable(row_at(b, i)) == true> = |i, h| {
                 let h: usable(row_at(u, i)) == true = chain(flip(M.use_(i)), h);
                 let c = (two(i)).use_(chain(flip(mapped(usable, is_(i, used_here(_)(h)))), h));
@@ -3222,9 +3221,9 @@ namespace Places {
         }
 
         // The table behind two ways says no more than either of them, with its names.
-        theorem ways_right(k: Nat, t, a, b: Rows(), rs: List<Pair<Nat, Nat>>, G: Good(k, t), A: Good(k, a), B: Good(k, b), S: Steady(k, t, a), Q: Steady(k, t, b), alone: Alone(k, t), big: k <= t.size, fits: Gives(k, a, b, rs)): Met_ways(k, t, a, b, ways_meet(k, t, a, b, rs)) {
-            let O = old_right(k, t, a, b, G, A, B, S, Q);
-            let none: All_given(t.size, Nil, (old_names(k, t, a, b)).size) = |i, over, low| false_elim(not_over(_, _, along(|n: Nat| i < n, O.size, low), over));
+        theorem ways_right(k: Nat, t, a, b: Rows(), live: List<Nat>, rs: List<Pair<Nat, Nat>>, G: Good(k, t), A: Good(k, a), B: Good(k, b), S: Steady(k, t, a), Q: Steady(k, t, b), alone: Alone(k, t), big: k <= t.size, live_low: All_below(live, t.size), fits: Gives(k, a, b, rs)): Met_ways(k, t, a, b, ways_meet(k, t, a, b, live, rs)) {
+            let O = old_right(k, t, a, b, live, G, A, B, S, Q, big, live_low);
+            let none: All_given(t.size, Nil, (old_names(k, t, a, b, live)).size) = |i, over, low| false_elim(not_over(_, _, along(|n: Nat| i < n, O.size, low), over));
             given_right(k, t, a, b, A, B, still_alone(alone, S), still_alone(alone, Q), big, rs)(fits, _, Nil, Nil, O.good, O.steady, O.left, O.right, none, none, |_, h| false_elim(h), |_, h| false_elim(h))
         }
 
@@ -3251,7 +3250,7 @@ namespace Places {
                 filled(_, _) => new_(_, G, _, _, _, _, _, _),
                 lend(_, _, _) => new_(_, G, _, _, _, _, _, _),
                 same(_, _, _) => new_(_, G, _, _, _, _, _, _),
-                step(_, _, _, _) => new_(_, G, _, _, _, _, _, _),
+                step(_, _, _, _, _) => new_(_, G, _, _, _, _, _, _),
                 full(_, r) => {
                     let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
                     steady_past(steady_use(U), new_(_, U.good, _, _, _, _, _, _))

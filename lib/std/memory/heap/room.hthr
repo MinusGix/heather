@@ -1,0 +1,231 @@
+// A heap: it hands out blocks of any size, and takes them back.
+//
+//     let mut h := Room::mk(Pages::new(words, room, region), mover);
+//     h.take(3)            // a block of a page, or a part of one: from `pages`
+//     h.take(700)          // two free pages side by side, or two that are put side by side
+//     h.give(b, 700);      // with the size that it was asked for
+//
+// A block of more than a page takes whole pages. If enough free ones lie side by side, it is
+// there, and nobody has to be asked. If they lie apart, the mover makes a place for them behind
+// the heap and moves them to it, one by one. In the table they are in use, and marked as being
+// elsewhere. When the block is given back, its pages come back to places with a mark. Any will
+// do, since no promise speaks of what a free page holds.
+//
+// So free pages can't be in the wrong places. The heap says no to a large block if there are
+// too few, or if the mover can't have as many pages elsewhere at one time. It counts first, so
+// after a no nothing has been moved. With a mover for as many pages as the heap has, only the
+// number of pages counts (`State::short_of`).
+//
+// Cost: the search for free pages side by side goes over the bits of the free pages, a word for
+// each 64 pages and one step for each hole. Moving is a call to Linux for each page, both ways.
+// On Linux 6.18 that was 3 to 6 µs for a page there and back, several times as much as for a
+// new page from Linux. So it is for the case that there is no other way.
+import std::word;
+import std::num;
+import std::data::bitvec::count;
+import std::memory::lists;
+import self::bits;
+import self::sizes;
+import self::table;
+import self::pages;
+import self::mover;
+
+// How many pages `n` words need. `n` isn't 0.
+fn whole_pages(n: u64) → u64 { ((n - 1) >> 9) + 1 }
+
+theorem goes_up(p, more, count: u64, fits: (512 * count).toNat() = 512 * count.toNat(), low: p < count, small: more.toNat() <= 65): (p + more).toNat() = p.toNat() + more.toNat() {
+    have small: p.toNat() + more.toNat() <= (512 * count).toNat() := {
+        rw(fits);
+        by omega
+    };
+    plus(p, more, 512 * count, _, _, Refl(), Refl(), small)
+}
+
+theorem word_low_six(p: u64): (p & 63).toNat() < 64 {
+    rw(low_six(p));
+    (split_64(p.toNat())).right
+}
+
+theorem rest_and(x: u64, low: x.toNat() < 64): 1 <= (64 - x).toNat() ∧ (64 - x).toNat() <= 65 { ⟨by omega, by omega⟩ }
+
+theorem one_and(x: u64, small: x.toNat() <= 64): 1 <= (1 + x).toNat() ∧ (1 + x).toNat() <= 65 { ⟨by omega, by omega⟩ }
+
+theorem few_zeros(x: u64): (x.ctz()).toNat() <= 64 {
+    rw(BitVec::ctz_toNat(x));
+    BitVec::trailing_zeros_le(64, x)
+}
+
+theorem in_page_start(p, count: u64, fits: (512 * count).toNat() = 512 * count.toNat(), low: p < count): (512 * p).toNat() < 512 * count.toNat() { by omega }
+
+namespace Pages({ count: u64 }) {
+    // # Pages side by side
+    // Which pages are free, from `p` to the end of its word in the table.
+    fn free_word(s: Pages(count), p: u64, k: p < count) → u64 { s.row(0, p >> 6, by omega, s.region.row_of(p, k)) >>(p & 63) }
+
+    // How many of them are free, one after the other.
+    fn free_from(s: Pages(count), p: u64, k: p < count) → u64 { (s.free_word(p, k)).complement().ctz() }
+
+    // How far it is to the next one that may be free, if `p` isn't.
+    fn step_from(s: Pages(count), p: u64, k: p < count) → u64 {
+        let rest := s.free_word(p, k) >> 1;
+        if rest == 0 { 64 - (p & 63) } else { 1 + rest.ctz() }
+    }
+
+    theorem step_some(s: Pages(count), p: u64, k: p < count): 1 <= (s.step_from(p, k)).toNat() ∧ (s.step_from(p, k)).toNat() <= 65 {
+        have few := few_zeros(s.free_word(p, k) >> 1);
+        have low: (p & 63).toNat() < 64 := word_low_six(p);
+        have both := Condition::either(λ(n: u64) => 1 <= n.toNat() ∧ n.toNat() <= 65, λ(_: s.free_word(p, k) >> 1 == 0) => rest_and(p & 63, low), λ(_: ¬(s.free_word(p, k) >> 1 == 0)) => one_and((s.free_word(p, k) >> 1).ctz(), few));
+        both
+    }
+
+    theorem steps_on(s: Pages(count), p: u64, k: p < count): p.toNat() < (p + s.step_from(p, k)).toNat() {
+        have ⟨some, small⟩ := s.step_some(p, k);
+        have up: (p + s.step_from(p, k)).toNat() = p.toNat() + (s.step_from(p, k)).toNat() := goes_up(p, s.step_from(p, k), count, s.region.fits, k, small);
+        by omega
+    }
+
+    // `k` free pages side by side, or at least somewhere: the search only looks for the first
+    // place where they are.
+    fn run(s: Pages(count), k: u64) → Option<u64> {
+        let mut p: u64 := 0;
+        let mut long: u64 := 0;
+        while p < count && long < k {
+            have low: p < count := by omega;
+            let more := s.free_from(p, low);
+            have few: more.toNat() <= 64 := few_zeros(_);
+            have up: (p + more).toNat() = p.toNat() + more.toNat() := goes_up(p, more, count, s.region.fits, low, by omega);
+            have on: p.toNat() < (p + s.step_from(p, low)).toNat() := s.steps_on(p, low);
+            if more == 0 {
+                long := 0;
+                p := p + s.step_from(p, low);
+            } else {
+                long := long + more;
+                p := p + more;
+            }
+        }
+        if k <= long { Some(p - long) } else { None }
+    }
+
+    // Page `p` becomes a block.
+    fn mark_page(self: &mut Pages(count), p: u64) {
+        if low: p < count {
+            self.mark(16, 512 * p, true, by omega, in_page_start(p, count, self.region.fits, low));
+        }
+    }
+
+    // Each of the `k` pages from `p` on becomes a block of its own, or stops being one.
+    fn take_run(self: &mut Pages(count), p, k: u64) {
+        for i in k {
+            self.mark_page(p + i);
+        }
+    }
+
+    fn give_run(self: &mut Pages(count), p, k: u64) {
+        for i in k {
+            self.give(512 * (p + i), 512);
+        }
+    }
+
+    // # Pages that are elsewhere
+    fn away_word(s: Pages(count), r: u64, k: r < rows(count)) → u64 { s.get(away_at(count, r), s.region.away_in(r, k)) }
+
+    fn some_away(s: Pages(count)) → Option<u64> { first_set(rows(count), λ r low => s.away_word(r, low)) }
+
+    fn put_away(self: &mut Pages(count), p: u64, on: Bool) {
+        if low: p < count {
+            self.put(away_at(count, p >> 6), p, on, self.region.away_in(p >> 6, self.region.row_of(p, low)));
+        }
+    }
+
+    fn count_free(s: Pages(count)) → u64 { count_set(rows(count), λ r low => s.row(0, r, by omega, low)) }
+
+    fn count_away(s: Pages(count)) → u64 { count_set(rows(count), λ r low => s.away_word(r, low)) }
+}
+
+// The pages, and somebody who can move them.
+struct Room<M>(count: u64) {
+    pages: Pages(count),
+    mover: M
+}
+
+namespace Room<M: Mover>({ count: u64 }) {
+    // The page at word `at` is the `i`-th of the place `b` from now on.
+    fn send(self: &mut Room<M>(count), at: Option<u64>, b, i: u64) {
+        match at {
+            None => {},
+            Some(at) => {
+                self.pages.put_away(at >> 9, true);
+                self.mover.out(at >> 9, b, i);
+            }
+        }
+    }
+
+    // `k` free pages go to the place `b`.
+    fn send_out(self: &mut Room<M>(count), b, k: u64) {
+        for i in k {
+            let at := self.pages.take(512);
+            self.send(at, b, i);
+        }
+    }
+
+    // The `i`-th page of the place `b` is page `p` again, and free.
+    fn fetch(self: &mut Room<M>(count), p: Option<u64>, b, i: u64) {
+        match p {
+            None => {},
+            Some(p) => {
+                self.mover.back(b, i, p);
+                self.pages.put_away(p, false);
+                self.pages.give(512 * p, 512);
+            }
+        }
+    }
+
+    // The `k` pages of the place `b` come back, each to a page that is elsewhere. It doesn't
+    // matter which: they are all the same but for what they hold.
+    fn bring_back(self: &mut Room<M>(count), b, k: u64) {
+        for i in k {
+            self.fetch(self.pages.some_away, b, i);
+        }
+    }
+
+    // A block of `k` pages, from pages that lie apart.
+    fn gather(self: &mut Room<M>(count), k: u64) → Option<u64> {
+        if k <= self.pages.count_free() && self.pages.count_away() + k <= M.most {
+            let b := self.mover.place(k);
+            self.send_out(b, k);
+            Some(b)
+        } else { None }
+    }
+
+    // A block of `k` pages: those from `p` on, if they are free.
+    fn take_pages(self: &mut Room<M>(count), p: Option<u64>, k: u64) → Option<u64> {
+        match p {
+            Some(p) => {
+                self.pages.take_run(p, k);
+                Some(512 * p)
+            },
+            None => self.gather(k)
+        }
+    }
+
+    // `n` words that nobody has, or `None`.
+    fn take(self: &mut Room<M>(count), n: u64) → Option<u64> {
+        if n <= 512 { self.pages.take(n) } else {
+            if n <= 512 * count { self.take_pages(self.pages.run(whole_pages(n)), whole_pages(n)) } else { None }
+        }
+    }
+
+    // Give back the `n` words at `b`.
+    fn give(self: &mut Room<M>(count), b, n: u64) {
+        if n <= 512 {
+            self.pages.give(b, n);
+        } else {
+            if b < 512 * count {
+                self.pages.give_run(b >> 9, whole_pages(n));
+            } else {
+                self.bring_back(b, whole_pages(n));
+                self.mover.done(b, whole_pages(n));
+            }
+        }
+    }
+}
