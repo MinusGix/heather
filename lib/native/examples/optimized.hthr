@@ -244,6 +244,12 @@ namespace Native {
         // A store, a step and one test are left, with the 1.
         theorem mark_every_less: (before(work, mark_every_native), after(work, mark_every_native)) == ((3, 7), (3, 3)) { Refl() }
 
+        // ## A test of two parts
+        // One of the jumps is the loop's own test.
+        theorem mixed_outside_jumps: (jumps_before(mixed_outside_native), jumps_after(mixed_outside_native)) == (2, 3) { Refl() }
+
+        theorem outside_jumps: (jumps_before(outside_native), jumps_after(outside_native)) == (2, 2) { Refl() }
+
         // ## Choices without a jump
         theorem smaller_jumps: (jumps_before(smaller_native), jumps_after(smaller_native)) == (1, 0) { Refl() }
 

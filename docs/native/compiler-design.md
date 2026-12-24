@@ -823,6 +823,33 @@ For small functions, the optimizer pays for itself or nearly so, because the sta
 A branch on `a && b` becomes one on `a` and then one on `b`, and the same for `a || b` and `!a`. The side that both lead to is then there twice, so this happens where it is small, which it is in the usual case: a jump out of a loop.
 What tests are made of is in the graph, as with every value. [testing.hthr](../../lib/native/optimize/testing.hthr) has this, and the split of a loop, which is the same step.
 
+**Where that side is large, it gets a label**, and both parts jump there. `if a || b { large } else { … }` is then
+
+```
+  if a → L        if b → L        …
+L: large
+```
+
+This is worth it only if `b` costs something, since a jump more is one more to guess wrong. The rule, for `&&` as for `||`: **the second part gets a jump of its own if what only it needs costs at least 3**, in the prices that everything else goes by. Not counted
+is what the first part needs too, what is used behind the test, and what was computed before the last jump. In `a || b || c` it is enough that one of `b` and `c` costs that much. If the test comes to its label as a value, the jump that brings it knows
+the parts, and says so in the plan. Nothing new had to be proved about programs. The walk goes on as if the program had a block around the test, so the theorems about labels and about tests cover it.
+
+In the race's `parse_decimal`, `total < K || total == K && d < 6` took 15 of 26 instructions for a digit. The second part is needed for the largest numbers only. A digit takes 14 instructions now, and gcc's 16.
+
+*The 3 was measured*, on a loop with such a test in front of a large body. Cycles for a word, where `b` is one comparison and where it is three operations more:
+
+| The data | cheap `b`: computed, jump | dear `b`: computed, jump |
+| --- | --: | --: |
+| `a` is nearly always true | 3.5, 3.5 | 3.5, 3.5 |
+| both are nearly always false | 1.5, 1.2 | 1.9, 1.4 |
+| `a` is random, `b` is never true | 9.0, 7.8 | 9.8, 7.8 |
+| `a` is never true, `b` is random | 9.4, 8.2 | 10.2, 9.3 |
+| each is true for a quarter | 9.2, 7.9 | 10.2, 8.3 |
+| `a` is random, and `b` is true whenever `a` isn't | **3.6, 8.3** | **3.6, 8.5** |
+
+So a jump mostly wins a little, and more the more `b` costs. It loses a lot in the last row, where nobody can guess `a`, though the whole test is easy to guess. For a dear `b` such data gets slower with this rule: 5 cycles for a word here. An example is "a lower case letter, or in this
+table" on ordinary text. The program doesn't show it, so this needs the same word from the programmer as `lower_bound` (question 305). In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
+
 ### Labels
 
 In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
