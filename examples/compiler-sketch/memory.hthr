@@ -20,7 +20,7 @@ inductive Code {
     both(a: Code, b: Code),
     when(test: Vecs() → Bool, a: Code, b: Code),
     times(n: Vecs() → Nat, body: Code),
-    // let mut v = Vec::new(); body
+    // let mut v := Vec::new(); body
     fresh(body: Code)
 }
 
@@ -1707,8 +1707,8 @@ theorem sum_other(free, free2, t, t2, c, c2, g: Nat, was: free2 = free, more: t2
 theorem sum_back(free, free2, t, c, g, g2: Nat, was: free2 = Succ(free), more: g2 = Succ(g), left: free + t = c + g): free2 + t = c + g2 { by omega }
 
 theorem after_yes(z: Sizes, start: Nat → Nat, log: List<Ask>, n: Nat, free, free2: Nat → Nat, room, room2, all: Nat, was: Balance(z, start, log, free, room, all), yes: Yes(z.size(z.of(n)), z.of(n), free, room, free2, room2)): Balance(z, start, Cons(Ask::took(n), log), free2, room2, all) {
-    let k = z.of(n);
-    let there = cut(z, start, log);
+    let k := z.of(n);
+    let there := cut(z, start, log);
     have here: free(k) + took_of(z, log)(k) = there(k) + gave_of(z, log)(k) := was.blocks(k);
     match yes {
         again(some, others, left) => {
@@ -1739,7 +1739,7 @@ theorem after_yes(z: Sizes, start: Nat → Nat, log: List<Ask>, n: Nat, free, fr
 }
 
 theorem after_gave(z: Sizes, start: Nat → Nat, log: List<Ask>, n: Nat, free, free2: Nat → Nat, room, room2, all: Nat, was: Balance(z, start, log, free, room, all), more: free2 = one_more(z.of(n), free), same_room: room2 = room): Balance(z, start, Cons(Ask::gave(n), log), free2, room2, all) {
-    let k = z.of(n);
+    let k := z.of(n);
     have before: room + cost(z, start, log) = all := was.paid;
     Balance::mk(
         each_class(k, λ c => free2(c) + took_of(z, log)(c) = cut(z, start, log)(c) + gave_of(z, Cons(Ask::gave(n), log))(c),
@@ -1784,7 +1784,7 @@ theorem cost_longer(z: Sizes, start: Nat → Nat, l, more: List<Ask>): cost(z, s
 theorem over_all(now, size, sofar, all, here, whole: Nat, left: now + sofar = all, less: now < size, one: here = size + sofar, longer: here <= whole): all < whole { by omega }
 
 theorem classes_short<S>(h: Heap<S>, z: Sizes, k: Classes<S>(h, z), start: Begin<S>, n: Nat, log: List<Ask>, m: Machine<S>, s: Short(h, start, n, log, m)): k.room(start.heap) < cost(z, k.free(start.heap), log) {
-    let free = k.free(start.heap);
+    let free := k.free(start.heap);
     have b: Balance(z, free, s.sofar, k.free(s.heap), k.room(s.heap), k.room(start.heap)) := balanced(h, z, k, start.heap, s.sofar, s.heap, s.heard);
     have ⟨none, less⟩ := k.refused(s.heap, n, s.refused);
     have here: k.free(s.heap)(z.of(n)) + took_of(z, s.sofar)(z.of(n)) = cut(z, free, s.sofar)(z.of(n)) + gave_of(z, s.sofar)(z.of(n)) := b.blocks(z.of(n));
@@ -1827,7 +1827,7 @@ fn pools_yes(z: Sizes, s: Pools, n: Nat, free: Nat → Nat, left: Nat, took: Yes
 fn one_less(k, m: Nat, free: Nat → Nat) → Nat → Nat { λ c => if same(c, k) { m } else { free(c) } }
 
 fn pools_ask(z: Sizes, s: Pools, n, free: Nat) → s.free(z.of(n)) = free → Answer(λ(s: Pools) => s.blocks, PoolsTook(z), PoolsRefused(z), s, n) {
-    let k = z.of(n);
+    let k := z.of(n);
     match free {
         Zero => λ none => match std::num::nat::le_decb(z.size(k), s.left) {
             Inl(fits) => pools_yes(z, s, n, s.free, s.left - z.size(k), Yes::new(none, λ _ => Refl(), by omega)),
@@ -1969,7 +1969,7 @@ struct NewBlock<S>(h: Heap<S>, s: S, b: Nat, after: S) {
 }
 
 theorem new_block<S>(h: Heap<S>, s: S, b: Nat, found: List<Nat>, after: S, free: h.block(s, b) = None, now: (c: Nat) → h.block(after, c) = if same(c, b) { Some(found) } else { h.block(s, c) }): NewBlock(h, s, b, after) {
-    let used = λ(o: Option<List<Nat>>) => match o {
+    let used := λ(o: Option<List<Nat>>) => match o {
         None => false,
         Some(_) => true
     };
