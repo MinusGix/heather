@@ -1,10 +1,8 @@
 # Numbers in ℕ, kept in words
 
-Status: **a proposal, 2026-12-24. Nothing of it is built.** One page, for Minus to decide [question 32](../questions.md).
+Status: **decided, 2026-12-24: we wait.** Nothing of it is built, until a real program asks for it. Minus agreed to the recommendation at the end (it was question 32).
 
-Minus: "Interesting methodology. Feels a bit magic but also is neat and something that is valuable. Though we ideally avoid overrelying on it, idk. And, like where we want that etc, hmmm".
-
-**In short:** a function could use ℕ for its own places and counts, and the compiler would keep them in `u64`, if it can prove that they fit. I recommend to wait with it. It works, but in the programs that we have it saves little.
+**In short:** a function could use ℕ for its own places and counts, and the compiler would keep them in `u64`, if it can prove that they fit. It works, but in the programs that we have it saves little.
 
 ## What it is
 
@@ -108,6 +106,6 @@ What would be left to build: a pass before the reader that finds the variables, 
 
 ## Recommendation
 
-**Not now.** In `lib/` and `examples/` I found two programs that would use it, this search and `wc`, and the rules refuse `wc`. The search compiles on `u64` today, and `N: Natural` gives the same algorithm on ℕ with one proof. I would build it when three programs that we want to compile have a `while` over places in ℕ.
+**Not now,** and so it was decided. In `lib/` and `examples/` I found two programs that would use it, this search and `wc`, and the rules refuse `wc`. The search compiles on `u64` today, and `N: Natural` gives the same algorithm on ℕ with one proof. I would build it when three programs that we want to compile have a `while` over places in ℕ.
 
 If you want it earlier, the smallest step is a `while` with one variable that counts up to a length. That is `for i in len(xs)` with another way to stop.

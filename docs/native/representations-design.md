@@ -131,7 +131,7 @@ while lo < hi && hi <= len(xs) {
 
 **The sum in between never has to fit.** The words compute `lo + (hi - lo) / 2`, and `middle_fits` says that this is `(lo + hi) / 2` whenever `lo <= hi`. So the library says once how the *middle* of two numbers is found, and the program says `(lo + hi) / 2`. This is what a representation can do beyond exchanging `+` for `+`: a larger piece of the program gets its own way.
 
-**Whether the compiler should do this,** and where, is a question of its own: [Numbers in ℕ, kept in words](numbers-in-words.md) has the rules, what would be refused, and what was tried.
+**The compiler doesn't do this for now** (Minus, 2026-12-24). [Numbers in ℕ, kept in words](numbers-in-words.md) has the rules it would need, what would be refused, and what was tried.
 
 **A table in columns.** `Columns { xs: List<u64>, ys: List<u64> }` means a list of `Particle`, one after the other from both lists.
 
@@ -158,4 +158,3 @@ The numbers go on from [section 12 of the compiler's design](compiler-design.md#
     `Vec<Particle>` and `Columns` are two types, each with its one way. So the choice stands where one can see it, in the type of a variable, and never in a function.
 28. **Who may register one for a type that isn't theirs?** *Example:* two libraries both say how `Option<Handle>` is kept, and a program uses both. *Recommended:* only the module that declares one of the types in it, so here the module of `Handle`.
     A second one for the same type is an error.
-32. **May a function use ℕ for its own places and counts, kept in words?** It has moved to [a page of its own](numbers-in-words.md). *Recommended:* not now, and if so, only with its five rules. A number without a reason is refused.
