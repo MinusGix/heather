@@ -39,17 +39,47 @@ In every proof about a loop. The rules in [loop.hthr](../lib/std/core/loop.hthr)
 [root.hthr](../examples/loops-sketch/root.hthr) and [search.hthr](../examples/loops-sketch/search.hthr) the second `λ` of the rule is the claim of the theorem once more, with positions in place of names.
 With `Q` from the goal, `apply Loop::keeps(…)` would have a goal `?end` for what comes after the loop, and a program with two loops would be proved in its own order.
 
-## A way to do it
+## Plan
 
-When the conclusion is `Q(t)`, `Q` is a parameter that nothing else fixes, and `t` isn't a variable of the theorem's own:
+Read in the code on 2026-12-24, and not built. Whoever begins says so here.
 
-1. Find out what `t` is, from the arguments, or as the only term in the goal that fits its form (`Loop::run(_, _)`).
-2. `Q` is the goal with this term replaced by a variable, everywhere.
-3. If it doesn't occur, say so: "`apply Nat::rule`: the goal doesn't mention …".
+**Today.** `with_goals` in `crates/elab-v2-arena/src/goals.rs` checks the call against the goal, and only then looks for what is left out. So the solver gets `?Q(t) = goal` at once. `assign` in `solve.rs` can solve that if `t` is a variable, or a field of one. For any other `t` the equation waits until the end, and then the error is "blocked conversion" at the whole theorem.
 
-`rw` does the second step already, for the left side of an equation. Lean has it as `elab_as_elim`, and Rocq as `elim using`.
+**What is there already.** `set_aside` in `solve.rs` puts a variable in place of a term, everywhere and under binders. It is what makes fields of variables work. `choice_in` in `condition.rs` goes through a goal in the same way to find a test.
 
-The error above should also be at `apply`, and not at the whole theorem.
+**The steps,** all in `apply`, so that no other call changes its meaning:
+
+1. Read the call *without* the goal. Each argument that is missing before the result that `f` declares becomes a goal. This also closes [[apply-leaves-no-goals-if-the-goal-has-an-arrow]].
+2. If the result is `?Q(t₁, …)`, with a parameter of `f` that is still open, and some `tᵢ` isn't a variable: find `tᵢ` in the goal. If it has open parts, as `Loop::run(l, ?s)` has, the match fills them.
+3. `Q` is the goal with a variable in place of `tᵢ`. It is checked as a type, since something in the goal may need that `t` is this very term.
+4. In all other cases compare the result with the goal, as today. If step 1 doesn't fit, try the call as it stands.
+
+**Which one, if several fit?** Not the first that one meets. A program with two loops has the first inside of the second:
+
+```heather
+fn twice(n: ℕ) → ℕ {
+    let mut a := 0;
+    for i in n { a := a + 1; }
+    let mut b := a;
+    for i in n { b := b + 1; }
+    b
+}
+// after rw(twice):   Loop::run(twice::loop(n), (0, Loop::run(twice::loop(n), (0, 0)))) == n + n
+```
+
+Here it is even the same loop. The first loop of the program is the one whose start has no other loop in it, so: **take a match that has no other match inside.** If there are several such, name them and ask for the argument. All places where this one occurs are replaced, also `.fst` and `.snd` of it.
+
+**Messages,** each at `apply`:
+
+- `apply Loop::keeps`: the goal says nothing about `Loop::run(cat::loop, _)`. It has `cat(disk, names, out, errors)`, which `rw(cat)` opens.
+- `apply Loop::keeps`: it could be about `Loop::run(…)` or `Loop::run(…)`. Write which, as `s = …`.
+- If step 3 fails: the goal needs that this is `t`, and the part of the goal that does.
+
+**Tests,** by [how generated terms are tested](../docs/testing-generated-terms.md): `t` closed, with variables, and with open parts. `t` once, twice, under a binder, and not at all. Two loops, one after the other and side by side. A goal with an arrow. A goal where the types depend on `t`. An `apply` that works today, for each kind that the library has.
+
+**The risk** is step 1. The library uses `apply` in many places, and some may lean on the goal to find an argument that isn't a proof. So the goal still has to help in step 4 before anything is reported as missing. One run over the library shows it.
+
+Lean has this as `elab_as_elim`, and Rocq as `elim using`.
 
 ## Done when
 

@@ -184,7 +184,6 @@ std::data::lanes::Bytes::copy_sum::loop_eq
 std::data::lanes::Bytes::copy_sum_by_same
 std::data::lanes::Bytes::copy_until::loop_eq
 std::data::lanes::Bytes::copy_until_by_same
-std::data::lanes::Bytes::find::loop_eq
 std::data::lanes::Bytes::find_by_same
 std::data::lanes::Bytes::mask::loop_eq
 std::data::lanes::Bytes::mask_by_same
@@ -203,7 +202,6 @@ std::data::lanes::first::Lanes::skip::loop_eq
 std::data::lanes::first::Lanes::stops
 std::data::lanes::first::Loop::search_in_lanes
 std::data::lanes::first::Loop::search_on
-std::data::lanes::first::first_from::loop_eq
 std::data::lanes::fold::Lanes::fold_below
 std::data::lanes::fold::Lanes::fold_gathered::loop_eq
 std::data::lanes::fold::Lanes::fold_groups_same
@@ -333,6 +331,7 @@ std::data::uf::explain::UfImage::right_join
 std::data::uf::explain::UfImage::right_push
 std::data::uf::explain::buf_right_union
 # std::finite: an example that computes, and theorems about pairs and sets (issues/small-kernel-opens-structures-first.md)
+std::finite::examples::Heap::items_merge
 std::finite::examples::Tree::map_insert
 std::finite::multiset::Multiset::add_assoc
 std::finite::multiset::Multiset::add_sub
@@ -347,6 +346,7 @@ std::finite::product::List::has_row
 std::graph::component::Graph::acyclic_condensed
 std::graph::component::Graph::edge_condensed
 std::graph::component::Graph::joins_iff
+std::graph::component::Graph::joins_of_edge
 std::graph::component::Graph::to_condensed
 std::graph::dominator_tree::Graph::above_dominator_tree
 std::graph::dominator_tree::Graph::get_dominator_tree
@@ -394,6 +394,7 @@ std::graph::flow::Flow::solve_keeps
 std::graph::flow::Flow::solve_le
 std::graph::flow::Flow::step_mono
 std::graph::graph::Graph::edge_of
+std::graph::graph::Graph::edge_reverse
 std::graph::graph::Graph::ends
 std::graph::graph::Graph::ext
 std::graph::graph::Graph::of
@@ -439,6 +440,14 @@ std::graph::shortest::small_distance
 std::graph::shortest::small_distances
 std::graph::topological::Acyclic::iff_test
 std::graph::ways::Link::ways_right
+# std::linear: three examples that compute, `fast_pow`, where instances of `Semiring` are compared (issues/small-kernel-opens-structures-first.md), and the rule for loops that count with a word, for the same reason as std::data::lanes
+std::linear::inverse::Matrix::example_inverse_is
+std::linear::power::Matrix::example_hundredth
+std::linear::power::Matrix::fast_pow_eq
+std::linear::power::Matrix::pow_fast
+std::linear::rows::Rows::fill_rule
+std::linear::solve::Matrix::hilbert_answer
+std::linear::solve::Matrix::textbook_answer
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
 std::memory::examples::any_order
 std::memory::examples::count_words::loop_eq
@@ -512,6 +521,25 @@ std::memory::heap::examples::three_pages
 std::memory::heap::examples::too_far
 std::memory::heap::examples::two_pages_are
 std::memory::heap::fewer::pages_less
+std::memory::heap::in_place::Pages::copy_words::loop_eq
+std::memory::heap::in_place::Pages::set_word
+std::memory::heap::in_place::Pages::word
+std::memory::heap::in_place::Pages::word_set
+std::memory::heap::in_place::Room::give_small
+std::memory::heap::in_place::State::answer_says
+std::memory::heap::in_place::State::fresh
+std::memory::heap::in_place::State::give_pages
+std::memory::heap::in_place::State::none_far
+std::memory::heap::in_place::State::set_word_is
+std::memory::heap::in_place::State::store_words
+std::memory::heap::in_place::State::take_says
+std::memory::heap::in_place::State::word_is
+std::memory::heap::in_place::State::written_near
+std::memory::heap::in_place::copied_next
+std::memory::heap::in_place::copied_right
+std::memory::heap::in_place::store_here
+std::memory::heap::in_place::store_other
+std::memory::heap::in_place::word_sum
 std::memory::heap::limit::State::gave_tally
 std::memory::heap::limit::State::live_goes
 std::memory::heap::limit::State::new_free
@@ -583,11 +611,6 @@ std::memory::heap::pages::Pages::used_word
 std::memory::heap::pages::in_memory
 std::memory::heap::places::spot_at_some
 std::memory::heap::pretend::goes_along
-std::memory::heap::pretend::$instance
-std::memory::heap::pretend::Shelf::placed
-std::memory::heap::pretend::behind_all
-std::memory::heap::pretend::place_is_word
-std::memory::heap::pretend::place_of_is
 std::memory::heap::right::Pages::both_right
 std::memory::heap::right::Pages::give_right
 std::memory::heap::right::Pages::in_row_is
@@ -935,6 +958,28 @@ std::memory::table::Table::seek_list
 std::memory::table::Table::size_put
 std::memory::table::Table::size_without
 std::memory::table::Table::written
+# std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
+std::memory::vec::examples::after::loop_eq
+std::memory::vec::examples::places_are
+std::memory::vec::examples::six::loop_eq
+std::memory::vec::examples::six_are
+std::memory::vec::examples::three_pages
+std::memory::vec::right::Enough::never_stuck
+std::memory::vec::right::InBlock::pushed
+std::memory::vec::right::Lies::in_place
+std::memory::vec::right::Lies::larger
+std::memory::vec::right::Lies::moved
+std::memory::vec::right::Lies::new
+std::memory::vec::right::Lies::push
+std::memory::vec::right::Pages::copy_none
+std::memory::vec::right::State::put_behind
+std::memory::vec::right::VecAt::moved_new
+std::memory::vec::right::VecAt::moved_on
+std::memory::vec::right::VecAt::next_is
+std::memory::vec::right::new_own
+std::memory::vec::right::new_pages_are
+std::memory::vec::right::pages_grow
+std::memory::vec::right::sixteen_pages
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
 std::number::barrett::barrett_computes
 std::number::chinese::chinese_right
@@ -949,6 +994,7 @@ std::number::euler::euler_pos
 std::number::euler::totient_of_12
 std::number::euler::totient_prime
 std::number::factorization::factors_of_360
+std::number::fractions::Rat::reduced_example
 std::number::gcd::bezout_computes
 std::number::gcd::bezout_eq
 std::number::gcd::gcd_computes
@@ -1163,11 +1209,14 @@ std::world::console::Screen::quiet
 std::world::console::Screen::write_said
 std::world::console::Screen::write_true
 std::world::console::cut_parts
-std::world::error::Error::text
+std::world::error::Error::told
 std::world::error::says_another
 std::world::error::says_missing
 std::world::error::says_number
 std::world::files::Files::found_eq
+std::world::input::$instance
+std::world::input::StandardInput::end
+std::world::input::StandardInput::fewer
 std::world::lines::Lines::come
 std::world::lines::Lines::ends
 std::world::lines::Lines::gather#agrees
@@ -1184,8 +1233,10 @@ std::world::linux::$instance
 std::world::linux::File::reads_apart
 std::world::linux::File::reads_smaller
 std::world::linux::File::send_all#agrees
-std::world::linux::File::send_all_eq
+std::world::linux::File::send_all#step
+std::world::linux::File::send_all_quiet
 std::world::linux::File::sends_all
+std::world::linux::drop_shorter
 std::world::linux::insist_eq
 std::world::main::talk_says
 std::world::main::worse_is_not_zero
@@ -1198,8 +1249,14 @@ std::world::number::number_empty
 std::world::number::number_maybe
 std::world::number::number_of_decimal
 std::world::number::number_seven
+std::world::output::$instance
+std::world::output::Thing::fewer
+std::world::pretend::$instance
+std::world::pretend::calls_so_far
+std::world::pretend::disk_full
 std::world::pretend::in_parts
 std::world::pretend::in_turn
+std::world::pretend::not_believed
 std::world::pretend::past_a_signal
 std::world::pretend::up_to_the_trouble
 std::world::read::Input::tells

@@ -457,11 +457,35 @@ namespace Native {
                 }
             }
 
+            fn is_constant_class(p: Property, c: Option<Class(p)>) → Bool {
+                match c {
+                    None => false,
+                    Some(c) => is_found(p.only(c.ty, c.known))
+                }
+            }
+
+            // The operations of an expression, and whether it is a constant. What is computed from constants
+            // alone is one, and costs nothing.
+            fn operations_in(p: Property, G: Graph(p), vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Nat> → Pair<List<Op>, Bool> {
+                match c {
+                    none => |_| (Nil, true),
+                    var (t, _, x, _) with (rest) => |ns| {
+                        let r = rest(ns);
+                        (r.fst, Bool::and(is_constant_class(p, Table::get(G.classes, root(p, G, var_class(vars, t, x)(ns)))), r.snd))
+                    },
+                    op(o, _, _, _) with (inside, rest) => |ns| {
+                        let a = inside(ns);
+                        let r = rest(ns);
+                        one_of(a.snd, r, (Cons(o, append(a.fst, r.fst)), false))
+                    }
+                }
+            }
+
             // Class `n`, which `f` computes, can also be computed like this.
             fn accept(p: Property, again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node, s: Suggestion) → Graph(p) → Graph(p) {
                 |G| {
                     let m = place(p, make, s.vars, [s.t], s.new)(s.ns, G);
-                    unite(p, again, n, head_or(n, m.ns), use_noted(p, s.by, f, head_or(n, m.ns), m.graph))
+                    unite(p, again, n, head_or(n, m.ns), use_noted(p, s.by, f, head_or(n, m.ns), (operations_in(p, G, s.vars, [s.t], s.new)(s.ns)).fst, m.graph))
                 }
             }
         }
@@ -643,7 +667,7 @@ namespace Native {
                     Some(s) => {
                         let m = place(p, make, s.vars, [s.t], s.new)(s.ns, G);
                         let n = head_or(0, m.ns);
-                        one_of(is_cheaper(less, cost(p, m.graph, root(p, m.graph, n)), way_cost(way(p, m.graph, t.price, Node::mk(o, ns)))), Made::mk(learn_result(p, t, again, o, ns, n, use_noted(p, s.by, Node::mk(o, ns), n, m.graph)), n), other(o, ns, m.graph))
+                        one_of(is_cheaper(less, cost(p, m.graph, root(p, m.graph, n)), way_cost(way(p, m.graph, t.price, Node::mk(o, ns)))), Made::mk(learn_result(p, t, again, o, ns, n, use_noted(p, s.by, Node::mk(o, ns), n, (operations_in(p, G, s.vars, [s.t], s.new)(s.ns)).fst, m.graph)), n), other(o, ns, m.graph))
                     }
                 }
             }

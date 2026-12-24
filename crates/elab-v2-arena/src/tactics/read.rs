@@ -17,12 +17,13 @@ use std::rc::Rc;
 mod choice;
 mod forms;
 mod guard;
+mod lanes;
 mod native;
 mod rule;
 mod terms;
 mod view;
 use forms::{Reason, Rule, Same};
-use terms::{Exp, Fun, Scope, Spot, Src, Terms, Ty, Width};
+use terms::{Exp, Fun, Lent, Scope, Spot, Src, Terms, Ty, Width};
 use view::{Callee, Cases, Run, View};
 
 /// What a value is known by, whatever the context.
@@ -101,6 +102,8 @@ struct Reader<'e, 'a, 'b> {
     recursion: Option<native::Recursion>,
     /// How a choice of each type is held.
     choices_kept: HashMap<Local, Option<Rc<choice::Kept>>>,
+    /// The functions that are done to all lanes at once, when they are asked for.
+    lane_functions: Option<Rc<Vec<lanes::Done>>>,
     /// For messages: the function that `read` was called for, and what is read.
     root: Option<u32>,
     spot: Option<Rc<Spot>>,
@@ -111,6 +114,10 @@ struct Reader<'e, 'a, 'b> {
     word: u32,
     lanes: u32,
     to_nat: u32,
+    /// The types of what a program is lent, where they are in scope.
+    lent: [(Option<u32>, Lent); 4],
+    /// The type inside of them.
+    thing: Option<u32>,
     /// `false_elim`, which is a theorem and so has no definition to open.
     no_case: u32,
 }
@@ -161,8 +168,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mut t = Terms::new(el, d)?;
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
+        let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input)]
+            .map(|(home, name, k)| (t.el.module.library(home, name), k));
+        let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, no_case };
+            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -241,6 +251,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             // They fill one vector register or more.
             match (self.machine(args[0])?, self.literal(args[1])?) {
                 (Some(Ty::Word(w)), Some(n)) if n > 0 && n % (128 / w.bits()) == 0 => Some(Ty::Lanes(n, w)),
+                (Some(Ty::Bit), Some(n)) if n > 0 => Some(Ty::Answers(n)),
                 _ => None,
             }
         } else { None })
@@ -288,12 +299,29 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(Some(out))
     }
 
+    /// Which thing a value of this type is, if it is what a program is lent.
+    fn lent(&mut self, ty: Local) -> Result<Option<Ty>> {
+        let ty = self.t.whnf(ty)?;
+        let N::Global(id, _) = self.t.el.a.get(ty) else { return Ok(None) };
+        Ok(self.lent.iter().find(|l| l.0 == Some(id)).map(|l| Ty::Thing(l.1)))
+    }
+
+    /// Whether this is the type of all of these things. It doesn't say which one it is.
+    fn is_thing(&mut self, ty: Local) -> Result<bool> {
+        let ty = self.t.whnf(ty)?;
+        Ok(matches!(self.t.el.a.get(ty), N::Global(id, _) if self.thing == Some(id)))
+    }
+
     /// The parts of a value that are there at run time.
     fn parts(&mut self, ty: Local, x: Local) -> Result<Vec<(Local, Ty)>> {
         if let Some(t) = self.machine(ty)? { return Ok(vec![(x, t)]) }
         if let Some(kept) = self.kept(ty)? { return self.kept_parts(&kept, x) }
         let mut out = vec![];
-        for (x, ty) in self.fields(ty, x)?.unwrap_or_default() { out.extend(self.parts(ty, x)?); }
+        // The thing comes first, and its type doesn't say which one it is.
+        let mut lent = self.lent(ty)?;
+        for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
+            match lent.take() { Some(t) => out.push((x, t)), None => out.extend(self.parts(ty, x)?) }
+        }
         Ok(out)
     }
 
@@ -310,7 +338,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// The first part of a type that may say something at run time. With `held`,
     /// parts that a register or buffer holds don't count.
     fn speaks(&mut self, ty: Local, held: bool) -> Result<Option<Local>> {
-        if self.machine(ty)?.is_some() { return Ok(if held { None } else { Some(ty) }) }
+        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(if held { None } else { Some(ty) }) }
         // An order between words or other numbers comes down to one of `Nat`.
         let orders: Vec<u32> = self.t.el.orders();
         let ty = self.t.el.a.expose(self.t.el.module, ty, &|id| orders.contains(&id), self.t.d)?;
@@ -422,9 +450,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             // Its fields are looked up as fields of what it is held as.
             let x = self.held(key)?;
             let mut from = 0;
+            let mut lent = self.lent(ty)?;
             for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
-                let count = self.parts(ty, x)?.len();
-                if count > 0 { self.hold(x, ty, &at[from..from + count])?; }
+                // The type of the thing itself says nothing.
+                let count = if lent.take().is_some() { let key = self.key(x)?; self.note(key, Held { term: key, at: vec![at[0]] }); 1 } else {
+                    let count = self.parts(ty, x)?.len();
+                    if count > 0 { self.hold(x, ty, &at[from..from + count])?; }
+                    count
+                };
                 from += count;
             }
         }
@@ -472,7 +505,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         if e.args.iter().chain([&e.head]).any(|s| self.t.is_open(s)) { return Ok(None) }
         let Some(t) = self.machine(ty)? else { return Ok(None) };
         // Lanes come from a word or a buffer, which can be the constant.
-        if matches!(t, Ty::Lanes(..)) { return Ok(None) }
+        if t.has_lanes() { return Ok(None) }
         let x = self.t.whole(e)?;
         if !self.t.el.a.is_closed(x) { return Ok(None) }
         let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
@@ -501,16 +534,16 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     fn constant_of(&mut self, x: Local, t: Ty, line: &mut Line) -> Result<Held> {
-        let (rule, args) = match t {
-            Ty::Bit => ("Form::flag", vec![x]),
-            Ty::Word(w) => ("Form::word", vec![self.t.width(w)?, x]),
+        let (op, rule, args) = match t {
+            Ty::Bit => ("Op::flag", "Form::flag", vec![x]),
+            Ty::Word(w) => ("Op::word", "Form::word", vec![self.t.width(w)?, x]),
             Ty::Buffer(w) => {
                 let small = self.small_data()?;
-                ("Form::data", vec![self.t.width(w)?, x, small])
+                ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
-            Ty::Lanes(..) => return self.refuse(x, "this puts lanes together one by one, and there is no operation for that. Use `Lanes::all` for one word in every lane, or `Lanes::load` for words of a buffer"),
+            Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
+            Ty::Lanes(..) | Ty::Answers(_) => return self.refuse(x, "this puts lanes together one by one, and there is no operation for that. Use `Lanes::all` for one word in every lane, or `Lanes::load` for words of a buffer"),
         };
-        let op = match t { Ty::Bit => "Op::flag", Ty::Word(_) => "Op::word", _ => "Op::data" };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
         let proof = self.t.call(rule, &args)?;
         let proof = self.t.name(proof)?;
@@ -566,7 +599,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     // `true`, or a list or word whose parts are written out.
                     let args = fields.iter().map(|f| self.t.term(f)).collect::<Result<Vec<_>>>()?;
                     let x = self.t.apply(x, &args)?;
-                    if self.t.el.a.is_closed(x) || matches!(t, Ty::Lanes(..)) { return self.constant_of(x, t, line) }
+                    if self.t.el.a.is_closed(x) || t.has_lanes() { return self.constant_of(x, t, line) }
                     return self.refuse(x, "this builds a buffer or word one piece at a time")
                 }
                 let N::Global(id, ls) = self.t.el.a.get(head) else {
@@ -1140,14 +1173,25 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok((self.held(held.term)?, held.at))
     }
 
+    /// The thing `t`, taken out of what was lent.
+    fn thing_of(&mut self, f: &Src, t: Ty, line: &mut Line) -> Result<(Local, Vec<(usize, Ty)>)> {
+        match self.view(Exp { head: f.clone(), args: vec![] }, line)? {
+            View::Held(held) if held.at.len() == 1 && held.at[0].1 == t => Ok((self.held(held.term)?, held.at)),
+            other => { let x = self.view_term(&other)?; self.refuse(x, "what a program is lent can only come from outside") }
+        }
+    }
+
     /// A constructor with its run-time fields in scope.
     fn made(&mut self, id: u32, ls: u32, head: Local, params: Vec<Local>, fields: &[Src], line: &mut Line) -> Result<(Local, Vec<(usize, Ty)>)> {
+        let family = self.t.put(N::Global(self.t.el.module.built_by(id).unwrap(), ls))?;
+        let family = self.t.apply(family, &params)?;
+        let mut lent = self.lent(family)?;
         let (mut x, mut at, mut inputs) = (self.t.apply(head, &params)?, vec![], params);
         for f in fields {
             let rest = self.t.el.a.fields(self.t.el.module, id, ls, &inputs)?;
             let N::Pi(dom, _) = self.t.el.a.get(rest) else { return Err(err("missing field")) };
             let dom = self.t.copy(dom)?;
-            let (arg, more) = self.field_value(f, dom, line)?;
+            let (arg, more) = match lent.take() { Some(t) => self.thing_of(f, t, line)?, None => self.field_value(f, dom, line)? };
             at.extend(more);
             x = self.t.apply(x, &[arg])?;
             inputs.push(arg);

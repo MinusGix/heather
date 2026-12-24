@@ -1,8 +1,32 @@
-//! `heather run` compiles one function, calls it and prints the answer.
+//! `heather run` starts the program that a file has, or compiles one function, calls it and prints the answer.
 mod start;
 
-use super::{Workspace, build::{Export, native::{self, Argument, Compiled, Proofs, Type}}, project};
+use super::{Workspace, build::{Export, main_of, native::{self, Argument, Compiled, Proofs, Type, program}}, project};
+use heather_k1_modules::files::label;
 use start::Answer;
+use std::{fs, path::PathBuf};
+
+/// Start the program of a file, or of this project. It has this terminal, and its status is ours.
+pub fn program(file: Option<&str>) -> Result<(), String> {
+    let (work, file) = match file {
+        Some(file) => {
+            let paths = super::Args::parse(&[file], &[], &[])?;
+            (project::work(&paths)?.pop().ok_or("expected one file")?, PathBuf::from(file))
+        }
+        None => {
+            let project = project::current().map_err(|e| if e == project::NO_PROJECT { format!("{e}\nTo run a file that is in no project, name it: `heather run file.hthr`.") } else { e })?;
+            let (roots, file) = (project.roots()?, project.src().join("main.hthr"));
+            (project::Work { project: Some(project), roots, files: vec![] }, file)
+        }
+    };
+    let main = main_of(&file);
+    let source = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", label(&file)))?;
+    if !program::there(&source) {
+        return Err((main.refuse)("this file has no `fn main`, so there is no program to start.\nTo call another function, name it, as in `heather run main::sum 10,20,12`"))
+    }
+    let made = program::make(&Workspace::new(None, work.cache())?, &work.roots, &main, false)?;
+    start::program(&made.file)
+}
 
 pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
     let refuse = |message: &str| message.to_owned();

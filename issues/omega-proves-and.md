@@ -19,7 +19,7 @@ theorem t(i, m: ℕ, h: i < m): i < m ∧ 0 < m { by omega }
 With `⟨by omega, by omega⟩` it checks. As a hypothesis, `∧` works already.
 
 It matters where `omega` runs by itself: in `p: i < m ∧ j < n := by omega`, and in the bound of `xs[i]`. A type with two numbers as
-its position, such as a matrix, has such a bound. `instance Operator::Index<Matrix<m, n, K>, Pair<ℕ, ℕ>, K>` can be declared today, and each use of
+its position, such as a matrix, has such a bound. `instance Operator::Index<Matrix<K, m, n>, Pair<ℕ, ℕ>, K>` can be declared today, and each use of
 `A[(i, j)]` is refused for this reason alone.
 
 The toolchain before K1 could do it, and `∨`, `→` and `↔` too: [[omega-goal-connectives]].
