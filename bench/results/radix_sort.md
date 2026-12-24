@@ -1,7 +1,7 @@
 # radix_sort: counting, places that come from the data, and two buffers that change roles
 
-2026-12-24 20:02 UTC, commit fdc6c4a4b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 21:04 UTC, commit 63513ff0a  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The count of the shift isn't kept in `rcx`, the only register that a shift takes it from. So seven of 18 instructions in the last loop move words out of its way and back. [Without them](../what-if/shift/radix_sort.s) we are faster than gcc -O2: 16.1 cycles. [Issue](../../issues/native-shift-count-stays-in-rcx.md).
@@ -10,11 +10,11 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 22.22 (22.04–22.29) | 17.23 (17.04–17.53) | 13.90 (13.87–13.94) | 12.23 (12.14–12.65) |
-| 131,072 | 23.33 (23.24–23.49) | 19.98 (19.55–20.36) | 17.81 (17.68–17.86) | 15.60 (15.25–16.01) |
-| 1,048,576 | 32.44 (29.17–33.23) | 31.64 (30.33–35.06) | 30.41 (28.82–32.08) | 25.89 (24.09–28.42) |
-| instructions | 142.33 | 90.64 | 74.18 | 66.75 |
-| bytes of code | 1450 | 90 | 114 | 977 |
+| 4,096 | 22.36 (21.89–22.68) | 17.05 (16.49–17.81) | 14.66 (13.84–15.20) | 12.82 (12.12–13.52) |
+| 131,072 | 22.61 (22.09–22.92) | 19.45 (18.55–19.76) | 17.58 (17.32–17.97) | 15.76 (15.59–19.91) |
+| 1,048,576 | 25.47 (24.59–26.36) | 24.85 (23.87–34.80) | 25.01 (24.39–32.56) | 21.39 (19.98–27.65) |
+| instructions | 142.33 | 90.64 | 74.32 | 66.75 |
+| bytes of code | 1489 | 90 | 114 | 977 |
 
 ## Heather
 
@@ -102,38 +102,77 @@ void radix_sort(uint32_t *xs, uint32_t *other, uint32_t *places, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                     gcc -O2
-L1:                                                ·  push r12
-       ·  sub rsp,0x20                             ·  mov r8,rcx
-       ·  mov eax,0x0                              ·  mov r12,rdx
-       ·  mov QWORD PTR [rsp],rsi                  ·  xor ecx,ecx
-       ·  cmp rax,0x100                            ·  push rbp
-       ·  jae L3                                   ·  mov rbp,rsi
-L2:                                                ·  mov rsi,rdi
-    1.00  mov DWORD PTR [r8+rax*4],0x0             ·  push rbx
-    1.00  add rax,0x1                              ·  mov rbx,rdi
-    1.00  cmp rax,0x100                            ·  mov rdi,rbp
-    1.00  jb L2                                    ·  call <pass>
-L3:                                                ·  mov rdx,r12
-       ·  mov eax,DWORD PTR [rsp+0x28]             ·  mov rsi,rbp
-       ·  cmp rax,0x20                             ·  mov rdi,rbx
-       ·  jae L6                                   ·  mov ecx,0x8
-       ·  mov eax,DWORD PTR [rsp+0x30]             ·  call <pass>
-       ·  mov ecx,0x0                              ·  mov rdx,r12
-       ·  mov rsi,QWORD PTR [rsp+0x28]             ·  mov rsi,rbx
-       ·  mov r10d,ecx                             ·  mov rdi,rbp
-       ·  cmp r10,rax                              ·  mov ecx,0x10
-       ·  jae L5                                   ·  call <pass>
-L4:                                                ·  mov rdx,r12
-    4.00  mov r10d,DWORD PTR [rdx+r10*4]           ·  mov rsi,rbp
-    4.00  mov r11,rcx                              ·  mov rdi,rbx
-    4.00  mov rcx,rsi                              ·  mov ecx,0x18
-    4.00  shr r10d,cl                              ·  pop rbx
-    4.00  mov rcx,r11                              ·  pop rbp
-    4.00  movzx r10d,r10b                          ·  pop r12
-    4.00  mov r11d,DWORD PTR [r8+r10*4]            ·  jmp <pass>
-    4.00  add r11d,0x1                                nop WORD PTR [rax+rax*1+0x0]
-    4.00  mov DWORD PTR [r8+r10*4],r11d        90.61  in pass
+Heather                                      gcc -O2
+          int3                                      ·  push r12
+          int3                                      ·  mov r8,rcx
+          int3                                      ·  mov r12,rdx
+          int3                                      ·  xor ecx,ecx
+          int3                                      ·  push rbp
+          int3                                      ·  mov rbp,rsi
+          int3                                      ·  mov rsi,rdi
+          int3                                      ·  push rbx
+          int3                                      ·  mov rbx,rdi
+          int3                                      ·  mov rdi,rbp
+          int3                                      ·  call <pass>
+          int3                                      ·  mov rdx,r12
+          int3                                      ·  mov rsi,rbp
+          int3                                      ·  mov rdi,rbx
+          int3                                      ·  mov ecx,0x8
+          int3                                      ·  call <pass>
+          int3                                      ·  mov rdx,r12
+          int3                                      ·  mov rsi,rbx
+          int3                                      ·  mov rdi,rbp
+          int3                                      ·  mov ecx,0x10
+          int3                                      ·  call <pass>
+          int3                                      ·  mov rdx,r12
+          int3                                      ·  mov rsi,rbp
+          int3                                      ·  mov rdi,rbx
+          int3                                      ·  mov ecx,0x18
+          int3                                      ·  pop rbx
+          int3                                      ·  pop rbp
+          int3                                      ·  pop r12
+          int3                                      ·  jmp <pass>
+          int3                                         nop WORD PTR [rax+rax*1+0x0]
+          int3                                  90.61  in pass
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+L1:
+       ·  sub rsp,0x20
+       ·  mov eax,0x0
+       ·  mov QWORD PTR [rsp],rsi
+       ·  cmp rax,0x100
+       ·  jae L3
+L2:
+    1.00  mov DWORD PTR [r8+rax*4],0x0
+    1.00  add rax,0x1
+    1.00  cmp rax,0x100
+    1.00  jb L2
+L3:
+       ·  mov eax,DWORD PTR [rsp+0x28]
+       ·  cmp rax,0x20
+       ·  jae L6
+       ·  mov eax,DWORD PTR [rsp+0x30]
+       ·  mov ecx,0x0
+       ·  mov rsi,QWORD PTR [rsp+0x28]
+       ·  mov r10d,ecx
+       ·  cmp r10,rax
+       ·  jae L5
+L4:
+    4.00  mov r10d,DWORD PTR [rdx+r10*4]
+    4.00  mov r11,rcx
+    4.00  mov rcx,rsi
+    4.00  shr r10d,cl
+    4.00  mov rcx,r11
+    4.00  movzx r10d,r10b
+    4.00  mov r11d,DWORD PTR [r8+r10*4]
+    4.00  add r11d,0x1
+    4.00  mov DWORD PTR [r8+r10*4],r11d
     4.00  add ecx,0x1
     4.00  mov r10d,ecx
     4.00  cmp r10,rax
@@ -487,7 +526,8 @@ L35:
        ·  cmp eax,0x0
        ·  jne L21
           ud2
-          nop WORD PTR [rax+rax*1+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
 `instructions` in bench/programs.toml is 142.33 for this machine code.

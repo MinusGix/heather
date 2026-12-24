@@ -1,7 +1,7 @@
 # queens: a function that calls itself in a loop
 
-2026-12-24 20:02 UTC, commit fdc6c4a4b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 21:04 UTC, commit 63513ff0a  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One queen after the other is tried with a call, where gcc has a loop. So we make twice as many calls, and each saves and fetches up to eight words. [A loop around the recursion](../../issues/loop-around-a-call-of-the-function-itself.md) is refused today. [A jump for the last call](../../issues/optimizer-last-call-is-a-jump.md) takes 9.3 cycles by hand, in place of 12.8.
@@ -10,9 +10,9 @@ Cycles for one queen: the middle of four places for the code, and from the best 
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 8 | 13.34 (11.70–15.48) | 7.50 (7.47–7.54) | 4.49 (4.43–4.50) | 7.74 (7.59–8.24) |
-| 10 | 26.71 (25.14–28.90) | 21.03 (20.63–21.13) | 16.09 (15.53–16.77) | 21.11 (20.32–22.03) |
-| 12 | 29.38 (28.33–32.60) | 24.14 (24.07–24.25) | 19.90 (19.02–20.14) | 24.98 (24.20–25.46) |
+| 8 | 12.70 (11.36–14.86) | 7.46 (7.27–7.54) | 4.50 (4.44–4.50) | 7.72 (7.32–8.20) |
+| 10 | 26.69 (25.02–32.18) | 20.93 (20.49–22.53) | 16.25 (15.94–16.70) | 21.30 (20.66–22.31) |
+| 12 | 29.01 (28.28–37.09) | 24.18 (24.07–29.45) | 19.80 (19.46–19.97) | 24.82 (24.31–25.39) |
 | instructions | 60.94 | 48.57 | 28.93 | 48.82 |
 | bytes of code | 293 | 27 | 114 | 26 |
 
