@@ -168,7 +168,7 @@ theorem ProofTree::cites_more<R>(t: ProofTree<R>, { given: List<UfEdge<R>> }, e:
 }
 
 theorem List::read_new<A>(xs: List<A>, i: ℕ, x, other: A, inside: i < len(xs)): Option::unwrap_or(nth(update(xs, i, λ _ => x), i), other) = x {
-    rw(nth_update_here(xs, i, λ _ => x, list_at(xs, i, inside), at_nth(xs, i, inside)));
+    rw(nth_update_here(xs, i, λ _ => x, at(xs, i, inside), at_nth(xs, i, inside)));
     Refl()
 }
 

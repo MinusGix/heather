@@ -69,16 +69,17 @@ namespace Operator {
         steps: (i, n: A) → number(i) < number(n) → number(next(i)) == number(i) + 1,
     }
 
-    // `xs[i]`. The proof that `i` is in range is found with `omega`.
+    // `xs[i]`. `omega` finds that `i` is in range. The proof is in bars, so `xs[i]` is one term, whatever
+    // proves it.
     class Index<C: Sort, I: Sort, A: Sort>: Sort(1) {
         within: C → I → Sort,
-        get: (xs: C) → (i: I) → within(xs, i) → A,
+        get: (xs: C) → (i: I) → ∥within(xs, i)∥ → A,
     }
 
     // `xs[i] := v`.
     class Store<C: Sort, I: Sort, A: Sort>: Sort(1) {
         room: C → I → Sort,
-        put: (xs: C) → (i: I) → A → room(xs, i) → C,
+        put: (xs: C) → (i: I) → A → ∥room(xs, i)∥ → C,
     }
 
     inst fn nat_add → Add<Nat> { Add::mk(λ x y => x + y) }

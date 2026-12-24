@@ -227,12 +227,4 @@ theorem wrap_advance(h, i, c, r, s, t: Nat, a: h < c, b: i + 1 < c, w0: WrapFact
 
 theorem wrap_add_step(h, i, c: Nat, a: h < c, b: i + 1 < c): wrap_add(wrap_add(h, 1, c), i, c) == wrap_add(h, i + 1, c) { wrap_advance(h, i, c, wrap_add(h, 1, c), wrap_add(wrap_add(h, 1, c), i, c), wrap_add(h, i + 1, c), a, b, wrapped(h, 1, c), wrapped(wrap_add(h, 1, c), i, c), wrapped(h, i + 1, c)) }
 
-theorem list_at_squashed_of_nth<A>(xs: List<A>, i: Nat, h: IndexBound(i, len(xs)), v: A, e: nth(xs, i) == Some(v)): at_squashed(xs, i, h) == v { at_of_nth(xs, i, h.below, v, e) }
-
-theorem list_nth_of_at_squashed<A>(xs: List<A>, i: Nat, h: IndexBound(i, len(xs))): nth(xs, i) == Some(at_squashed(xs, i, h)) { at_nth(xs, i, h.below) }
-
-theorem list_at_squashed_update_same<A>(xs: List<A>, i: Nat, v: A, u: IndexBound(i, len(update(xs, i, |x: A| v))), h: IndexBound(i, len(xs))): at_squashed(update(xs, i, |x: A| v), i, u) == v { at_update_same(xs, i, |x: A| v, u.below, h.below) }
-
-theorem list_at_squashed_update_other<A>(xs: List<A>, i, k: Nat, v: A, ne: (k == i) → False, u: IndexBound(k, len(update(xs, i, |x: A| v))), h: IndexBound(k, len(xs))): at_squashed(update(xs, i, |x: A| v), k, u) == at_squashed(xs, k, h) { at_update_other(xs, i, |x: A| v, k, u.below, h.below, ne) }
-
 fn RingValid(c, h, n: Nat) → Sort { Pair<(0 < c) → h < c, Pair<(c == 0) → h == 0, n <= c>> }

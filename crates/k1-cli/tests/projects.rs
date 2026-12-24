@@ -117,7 +117,8 @@ fn a_new_project_checks_runs_and_builds() {
     }
     home.ok("hello", &["check"]);
 
-    assert!(home.ok("hello/src", &["build"]).contains("Proved: "));
+    let said = home.ok("hello/src", &["build", "--timings"]);
+    for part in ["Proved: ", " s  open the library", " s  question check the proof"] { assert!(said.contains(part), "{part}: {said}"); }
     assert_eq!(home.names("hello/target"), ["cache", "hello.h", "hello.o"]);
     // The project keeps its own modules, and all projects share the library's.
     let receipts = heather_k1_modules::folder(&home.0.join("hello/target/cache")).join("receipts");

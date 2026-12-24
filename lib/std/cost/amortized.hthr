@@ -25,14 +25,12 @@
 //     cost + φ(after)  <=  price + φ(before)
 //
 // then the sum of the costs is at most the sum of the prices, and what `φ` was at
-// the start. In a program, `spent(s)` is what has been spent up to state `s`, and
-// the same line says that `spent(s) + φ(s)` grows by the price at most. The two
-// theorems on loops take that sum as one function, `paid`.
-//
-// `growing_vector.hthr` and `binary_counter.hthr` use them.
+// the start. `growing_vector.hthr` uses this for a loop, and `binary_counter.hthr` for a sum.
+import self::rounds;
 import self::sums;
 import std::algebra;
 import std::core;
+import std::core::loop;
 import std::data::list::list;
 import std::num;
 
@@ -50,33 +48,34 @@ namespace OrderedRing<K: OrderedRing> {
     }
 }
 
-// `for x in xs`, where a round costs `price` at most.
-theorem Loop::each_amortized<X, S, K: OrderedRing>(
-    { body: X → S → S }, l: Loop<Pair<List<X>, S>, S>, same: l = Loop::each(body), paid: S → K, price: K,
-    each: ∀ x: X, ∀ s: S, paid(body(x, s)) <= paid(s) + price,
+// `for x in xs`, where a round in state `s` costs `price(s)`, and pays `most` out of what is `saved`.
+theorem Loop::each_amortized<X, S>(
+    { body: X → S → S }, l: Loop<Pair<List<X>, S>, S>, same: l = Loop::each(body), price, saved: S → ℕ, most: ℕ,
+    each: ∀ x: X, ∀ s: S, price(s) + saved(body(x, s)) <= saved(s) + most,
     xs: List<X>, s: S
-): paid(Loop::run(l, (xs, s))) <= paid(s) + K.of_nat(len(xs)) * price
+): Loop::work(l, λ now => price(now.snd), (xs, s)) + saved(Loop::run(l, (xs, s))) <= saved(s) + len(xs) * most
 {
-    let most = paid(s) + K.of_nat(len(xs)) * price;
-    let all := Loop::each_rule(l, same, λ rest s => paid(s) + K.of_nat(len(rest)) * price <= most, λ x rest s so_far => {
-        have one_more: K.of_nat(len(Cons(x, rest))) ≈ K.of_nat(len(rest)) + 1 := by ring;
-        by linarith(each(x, s), so_far, K.mul_congr(one_more, K.refl(price)))
-    }, xs, s, K.le_refl(_));
-    by linarith(all)
-}
-
-// `for i in n`, where round `i` costs `price(i)` at most.
-theorem Loop::count_amortized<S, K: OrderedRing>(
-    { n: ℕ }, { body: ∀ i: ℕ, S → i < n → S }, l: Loop<Pair<ℕ, S>, S>, same: l = Loop::count(n, body), paid: S → K, price: ℕ → K,
-    each: ∀ i: ℕ, ∀ s: S, ∀ h: i < n, paid(body(i, s, h)) <= paid(s) + price(i),
-    s: S
-): paid(Loop::run(l, (0, s))) <= paid(s) + ∑ i < n, price(i)
-{
-    Loop::count_rule(l, same, λ i t => paid(t) <= paid(s) + ∑ j < i, price(j), λ i t h so_far => by linarith(each(i, t, h), so_far), s, by linarith)
-}
-
-// A bound on `n` calls, for an operation that counts from 0. This is it in `ℕ`.
-theorem Counting::amortized<K: OrderedRing>({ calls, saved, before, n: ℕ }, cost: K.of_nat(calls) + K.of_nat(saved) * 1 <= K.of_nat(0) + K.of_nat(before) * 1 + K.of_nat(n) * (2 * 1)): calls + saved <= before + 2 * n {
-    let whole := K.le_of_of_nat(m := calls + saved, n := before + (n + n), by linarith(cost, K.of_nat_add(calls, saved), K.of_nat_add(before, n + n), K.of_nat_add(n, n)));
-    by omega
+    let all := saved(s) + len(xs) * most;
+    let watch := λ(now: Pair<List<X>, S>) => λ(spent: ℕ) => spent + price(now.snd);
+    rw(same);
+    let kept := Loop::watched_rule(
+        Loop::each(body), watch, λ now spent => spent + saved(now.snd) + len(now.fst) * most <= all, λ end spent => spent + saved(end) <= all,
+        λ now spent so_far => match now {
+            (rest, s) => match rest {
+                Nil => {
+                    have before: spent + saved(s) + 0 * most <= all := so_far;
+                    (by omega: spent + saved(s) <= all)
+                },
+                Cons(x, more) => {
+                    have paid := each(x, s);
+                    have before: spent + saved(s) + Succ(len(more)) * most <= all := so_far;
+                    have one_more: Succ(len(more)) * most = most + len(more) * most := by ring;
+                    (by omega: spent + price(s) + saved(body(x, s)) + len(more) * most <= all)
+                },
+            },
+        },
+        (xs, s), 0, by omega
+    );
+    rw(Loop::watched_result(Loop::each(body), watch, (xs, s), 0)) in kept;
+    kept
 }

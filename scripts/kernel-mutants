@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = [f"crates/k1/src/{f}.rs" for f in "check reduce nominal level expr lib".split()] + \
-        [f"crates/k1-arena/src/{f}.rs" for f in "judge value calls check nominal convert fast words nat slots".split()]
+        [f"crates/k1-arena/src/{f}.rs" for f in "arena judge value calls check nominal convert fast words nat slots".split()]
 # These only count work or keep the time down.
 COST = re.compile(r"\.(tick|charge|enter|leave|spend|truncate)\(")
 CONDITION = re.compile(r"^(\s*(?:\} else )?if )(.*?)( \{)(?=\s*$| return (?:Err|Ok\(false\)))")
@@ -36,6 +36,9 @@ COMPARE = [(" == ", " != "), (" != ", " == "), (" < ", " <= "), (" <= ", " < "),
 SAME = "crates/k1/src/check.rs"
 PARTS = "todo.extend(xs.into_iter().zip(ys));"
 REST = "if x != y { return Ok(false); }"
+KEY = "self.vm.env_from(n.innermost())?"
+BITS = "free |= child.free >> tag.binds(i) | child.free & FAR;"
+BIT = "1 << a[0].min(63)"
 def without(kind, part):
     return f"todo.extend(xs.into_iter().zip(ys).enumerate().filter(|(i, _)| !(matches!(x, {kind}(..)) && *i == {part - 1})).map(|p| p.1));"
 def unless(pattern):
@@ -52,6 +55,22 @@ CHOSEN = [(SAME, *c) for c in [
     ("`same` skips the universes of a constant", REST, unless("(Const(i, _), Const(j, _)) if i == j")),
     ("`same` says yes at its limit", "Ok(todo.is_empty())", "Ok(true)"),
     ("`same` trusts the hash", "let mut todo = vec![(a.clone(), b.clone())];", "if true { return Ok(true); } let mut todo = vec![(a.clone(), b.clone())];"),
+]] + [(f"crates/k1-arena/src/{file}.rs", *c) for file, *c in [
+    # From where on the type of an open term is remembered.
+    ("judge", "a type is remembered from one variable too far out", KEY, "self.vm.env_from(n.innermost() + 1).unwrap_or(self.vm.root(0))"),
+    ("judge", "a type is remembered from one variable too far in", KEY, "self.vm.env_from(n.innermost().saturating_sub(1))?"),
+    ("judge", "a type is remembered from the outermost variable", KEY, "self.vm.env_from(n.loose_bvars - 1)?"),
+    ("value", "a type is remembered by the place of the variable, and survives it", "map(|l| l.env).ok_or(Error::Unbound(i))",
+        "map(|_| N(self.ctx.len() as u32 - i)).ok_or(Error::Unbound(i))"),
+    ("value", "a new variable gets the environment of one that went away", "let env = self.vm.extend(below, x)?;",
+        "let env = match self.vm.envs[below.0 as usize].first { N(0) => self.vm.extend(below, x)?, n => { self.vm.envs[n.0 as usize].t = x; n } };"),
+    # Which variables a term mentions.
+    *(("arena", f"a node forgets the variables of part {i + 1}", BITS, f"if i != {i} {{ {BITS} }}") for i in range(4)),
+    ("arena", "a binder doesn't move the variables", BITS, "free |= child.free;"),
+    ("arena", "a node moves the variables where nothing is bound", BITS, "free |= child.free >> 1 | child.free & FAR;"),
+    ("arena", "a binder forgets the far variables", BITS, "free |= child.free >> tag.binds(i);"),
+    ("arena", "a variable from 64 on takes the bit of a near one", BIT, "1 << (a[0] & 63)"),
+    ("arena", "a variable from 64 on has no bit", BIT, "1u64.checked_shl(a[0]).unwrap_or(0)"),
 ]]
 
 def chosen(file):
@@ -96,6 +115,7 @@ STAGES = [["-p", "heather-k1-arena", "--lib", "--test", "rules"],
           ["-p", "heather-k1-arena", "--tests", "--", "--skip", "random_"],
           ["-p", "heather-k1-arena", "--test", "agree"]]
 SMALL = [["-p", "heather-k1"]]
+FULL = "the disk is full"
 LIBRARY = ["-p", "heather-k1-corpus", "--test", "damage"]
 
 def run(copy, stages):
@@ -103,6 +123,7 @@ def run(copy, stages):
     env = dict(os.environ, RUST_TEST_THREADS="2", CARGO_BUILD_JOBS="2", CARGO_PROFILE_DEV_DEBUG="0", CARGO_TARGET_DIR=str(copy / "target"))
     for args in stages:
         done = subprocess.run(["timeout", "-k", "5", "600", "scripts/test", *args], cwd=copy, env=env, capture_output=True, text=True)
+        if "No space left on device" in done.stderr + done.stdout: return False, FULL
         if "error: could not compile" in done.stderr + done.stdout: return None, ""
         if done.returncode:
             failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", done.stdout, re.M)))
@@ -160,6 +181,9 @@ def main():
             try:
                 ok, why = run(copy, (SMALL if "/k1/" in file and stages[0] != LIBRARY else []) + stages)
             finally: path.write_text(source)
+            if why == FULL:
+                broken.append(FULL)
+                return
             result = {None: "invalid", True: "MISSED", False: "caught"}[ok]
             with lock:
                 count.setdefault(file, {}).setdefault(result, 0)

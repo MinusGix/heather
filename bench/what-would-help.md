@@ -23,8 +23,8 @@ This is where I had to write something else than I wanted to. The last column sa
 | What I wanted to write | In | What Heather says | What I wrote instead | |
 | --- | --- | --- | --- | --- |
 | A loop over the free places, with a call of the function itself inside | `queens` | [the equation `place_eq` can't be proved](../issues/loop-around-a-call-of-the-function-itself.md) | the loop as a second call | every search is like this, and it costs time |
-| One loop that reads a part, tests it, and goes on or gives up | `lz4` | nothing, it [needs more than 8 GiB](../issues/loop-ends-through-three-ifs.md) | a function for one part, and a test that `i` has moved | every decoder is like this |
-| A loop with two tests, `at < n && 0 < left` | `interpreter` | [fuel is used up after 58 s](../issues/loop-ends-through-three-ifs.md) | `decreases left.toNat()` | easy, if one knows it |
+| One loop that reads a part, tests it, and goes on or gives up | `lz4` | [nothing shows that this loop ends: fuel](../issues/loop-ends-through-three-ifs.md), after 75 s | a function for one part, and a test that `i` has moved | every decoder is like this |
+| A loop with two tests, `at < n && 0 < left` | `interpreter` | [elaboration exceeded its limit (fuel)](../issues/loop-with-two-tests-and-many-arms.md), after 45 s | `decreases left.toNat()` | easy, if one knows it |
 | Small functions, and no word about machine code | `lz4`, `json_scan`, `radix_sort` | [the proof takes more than 100 million steps](../issues/optimizer-chooses-what-is-a-routine.md) | two lines that make a routine of a function | which function is a guess |
 | A buffer and a number as the result | `lz4` | [its result takes 4 words, and C can receive two](../issues/native-results-of-three-words.md) | only the buffer | C needs the length |
 | `match what { 0 => …, 1 => …, _ => … }` on a byte | `interpreter` | [numeric pattern requires Nat](../issues/decimals-suffixes-and-word-patterns.md) | `if what == 0 { … } else if …` | more to write |

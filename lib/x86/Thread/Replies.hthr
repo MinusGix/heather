@@ -48,15 +48,15 @@ namespace Linux {
         }
     }
 
-    theorem same_name(m, m': Bytewise, start: Linear, most: Nat, same: (k: Nat) → k < 1 + List::length(name(m', start, most)) → m(start + bv(k, 64)) = m'(start + bv(k, 64))): name(m, start, most) = name(m', start, most) {
+    theorem same_name(m, m': Bytewise, start: Linear, most: Nat, same: (k: Nat) → k < few(most, List::length(name(m', start, most))) → m(start + bv(k, 64)) = m'(start + bv(k, 64))): name(m, start, most) = name(m', start, most) {
         match most generalizing (start, same) {
             Zero => Refl(),
             Succ(most) with (rest) => {
-                have first: m(start) = m'(start) := eq_subst_r(λ(a: Linear) => m(a) = m'(a), Linear::plus_zero(start), same(0, zero_below(_)));
+                have first: m(start) = m'(start) := eq_subst_r(λ(a: Linear) => m(a) = m'(a), Linear::plus_zero(start), same(0, few_has(Succ(most), _, 0, zero_below(_), zero_below(_))));
                 rw(name) in same;
                 rw(name, first);
                 if ends: beq(m'(start), bv(0, 8)) { Refl() } else {
-                    have more: name(m, start + bv(1, 64), most) = name(m', start + bv(1, 64), most) := rest(start + bv(1, 64), λ k small => eq_subst_l(λ(a: Linear) => m(a) = m'(a), Linear::plus_plus(start, 1, k), same(Succ(k), up_below(_, _, small))));
+                    have more: name(m, start + bv(1, 64), most) = name(m', start + bv(1, 64), most) := rest(start + bv(1, 64), λ k small => eq_subst_l(λ(a: Linear) => m(a) = m'(a), Linear::plus_plus(start, 1, k), same(Succ(k), few_has(Succ(most), _, _, up_below(_, _, (few_within(most, _, k, small)).left), up_below(_, _, (few_within(most, _, k, small)).right)))));
                     map_eq(Cons(m'(start)), _, _, more)
                 }
             }

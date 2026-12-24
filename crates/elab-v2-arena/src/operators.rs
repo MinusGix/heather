@@ -555,30 +555,53 @@ impl Elab<'_, '_> {
         self.a.beta(x)
     }
 
-    /// A proof that there is such a place. It becomes a part of the value, and
-    /// goals show it, so a hypothesis that says this comes before `omega`. It
-    /// is the one that `xs.at(i)` finds for an argument that is left out: the
-    /// oldest, so that one that is added later changes nothing. A place in a
-    /// matrix is two numbers, and each half of `i < m ∧ j < n` has its own proof.
+    /// A proof in bars that there is such a place. A hypothesis that says this,
+    /// with or without bars, is a shorter term than what `omega` finds.
     fn inside(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
         let mut bound = self.a.zonk(bound)?;
         if matches!(self.ast[i].kind, X::Tuple(_)) { bound = self.a.plain(self.module, bound, d)?; }
-        if let Some((_, [p, q])) = self.both_parts(bound, d)? {
-            let (left, right) = (self.inside(p, i, d)?, self.inside(q, i, d)?);
-            return Ok(self.known_call("std::core::logic", "And::mk", &[(left, p), (right, q)])?.0)
-        }
-        if self.a.unsolved(bound)? == 0 {
-            for depth in 1..=self.ctx.len() {
-                if self.renamed(depth) { continue }
-                let ty = self.ctx[depth - 1].1;
-                let k = (self.ctx.len() - depth) as u32;
-                if !self.same_relation(ty, bound) || self.a.unsolved(ty)? != 0 { continue }
-                let ty = self.a.shift(ty, k + 1)?;
-                let ty = self.a.zonk(ty)?;
-                if ty == bound || self.peeked(|el| Ok(el.equate(ty, bound).is_ok()))? { return self.a.put(Var(k)) }
+        match self.known_place(bound)? {
+            Some((proof, true)) => Ok(proof),
+            Some((proof, false)) => self.a.put(MkSquash(bound, proof)),
+            None => {
+                let proof = self.inside_without_bars(bound, i, d)?;
+                self.a.put(MkSquash(bound, proof))
             }
         }
+    }
+
+    /// The same without bars. A place in a matrix is two numbers, and each half of
+    /// `i < m ∧ j < n` has its own proof.
+    fn inside_without_bars(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
+        if let Some((_, [p, q])) = self.both_parts(bound, d)? {
+            let (left, right) = (self.inside_without_bars(p, i, d)?, self.inside_without_bars(q, i, d)?);
+            return Ok(self.known_call("std::core::logic", "And::mk", &[(left, p), (right, q)])?.0)
+        }
+        match self.known_place(bound)? {
+            Some((proof, false)) => return Ok(proof),
+            Some((proof, true)) => {
+                let barred = self.a.put(Squash(bound))?;
+                if let Some(proof) = self.across_bars((proof, barred), bound, d)? { return Ok(proof) }
+            }
+            None => {}
+        }
         self.in_range(bound, i, d)
+    }
+
+    /// A hypothesis that says this, and whether it says so in bars.
+    fn known_place(&mut self, bound: E) -> Result<Option<(E, bool)>> {
+        if self.a.unsolved(bound)? != 0 { return Ok(None) }
+        for depth in 1..=self.ctx.len() {
+            if self.renamed(depth) { continue }
+            let ty = self.ctx[depth - 1].1;
+            let k = (self.ctx.len() - depth) as u32;
+            let (ty, barred) = if let Squash(claim) = self.a.get(self.a.solved(ty)) { (claim, true) } else { (ty, false) };
+            if !self.same_relation(ty, bound) || self.a.unsolved(ty)? != 0 { continue }
+            let ty = self.a.shift(ty, k + 1)?;
+            let ty = self.a.zonk(ty)?;
+            if ty == bound || self.peeked(|el| Ok(el.equate(ty, bound).is_ok()))? { return Ok(Some((self.a.put(Var(k))?, barred))) }
+        }
+        Ok(None)
     }
 
     fn in_range(&mut self, bound: E, i: Index, d: usize) -> Result<E> {

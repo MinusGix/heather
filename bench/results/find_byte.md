@@ -1,18 +1,18 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
+2026-12-24 20:02 UTC, commit fdc6c4a4b  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, with two tests in a round, as the source has them. gcc makes no vectors for it. `find_in_lanes` has them.
 
-Cycles for one byte: the best round, and the worst in brackets.
+Cycles for one byte: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.99 (1.01) | 1.01 (1.01) | 1.01 (1.01) | 1.01 (1.01) |
-| 524,288 | 0.99 (1.00) | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) |
-| 16,777,216 | 1.33 (2.62) | 1.22 (2.60) | 2.29 (2.65) | 2.25 (2.65) |
+| 16,384 | 0.99 (0.98–1.01) | 1.01 (0.99–1.01) | 1.00 (0.99–1.01) | 1.00 (0.99–1.01) |
+| 524,288 | 1.00 (1.00–1.00) | 1.00 (0.99–1.00) | 1.00 (1.00–1.00) | 1.00 (1.00–1.00) |
+| 16,777,216 | 2.09 (1.18–2.20) | 2.18 (2.00–2.37) | 1.66 (1.11–2.18) | 2.15 (1.63–2.30) |
 | instructions | 6.03 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 69 | 34 | 33 | 33 |
 

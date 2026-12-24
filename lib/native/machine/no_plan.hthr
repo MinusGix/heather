@@ -242,7 +242,7 @@ namespace Native {
         usual_cases(Fits, λ f => way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))).trans(leb_true(_, _, enough_with_way(_, _, _, enough_results(args_count(f), f.ways)))), λ c => match c {
             Given::asks(k) => match k {
                 LinuxCall::write(_) => Refl(),
-                LinuxCall::receive => Refl()
+                _ => Refl()
             },
             Given::copy => Refl()
         }, f)
@@ -256,7 +256,7 @@ namespace Native {
         }, λ c => match c {
             Given::asks(k) => match k {
                 LinuxCall::write(_) => λ _ => Refl(),
-                LinuxCall::receive => λ _ => Refl()
+                _ => λ _ => Refl()
             },
             Given::copy => λ _ => Refl()
         }, f)(over)))
