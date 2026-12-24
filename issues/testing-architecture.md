@@ -19,7 +19,7 @@ Today `scripts/test` runs everything, or what you name yourself. What the old se
 - The run of everything on master each night, with a search for the commit that broke it
   ([[sentinel-seed-follows-master]]).
 - A table of how long each test took in earlier runs, so that one that became slow was noticed.
-  Today each run prints times for each program and forgets them.
+  Today each run prints times for each program, and `target/test-times.json` keeps only the last, to plan the next run.
 
 `CLAUDE.md` says today that one full run is the rule and that a slow test shows a problem to fix, not a test to skip.
 So choosing tests is for the time while you work, never for the last check before a merge.

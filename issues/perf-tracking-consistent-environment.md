@@ -34,4 +34,9 @@ commit …".
 
 Lesson: a limit of 1.25 times in seconds gave between 0 and 9 false alarms in nine runs of the same program.
 
+Also gone: a test that counted what the cache does. The old `scripts/bench-modules` made twenty edits to a small project, undid some, and compared the
+number of modules checked, read and written with fixed numbers. Counts never vary, so they can be a test.
+`crates/k1-corpus/tests/growth.rs` does this for the steps of single files, and `only_what_changed_is_opened` in
+`crates/k1-modules/tests/receipts.rs` for one edit. A list of edits with their expected hits and misses beside it would notice when an edit starts to recheck more.
+
 The text before the move to K1: `git show legacy-final-2026-12:issues/perf-tracking-consistent-environment.md`.

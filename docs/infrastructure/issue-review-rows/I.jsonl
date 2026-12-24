@@ -133,3 +133,11 @@
 {"slug": "proof-benchmark", "group": "I", "decision": "keep", "reason": "Still true: statements with holes, judged by the kernel", "lost": false, "minus": false}
 {"slug": "trace-test-races-on-the-global-switch", "group": "I", "decision": "keep", "reason": "Looked: neither test takes a lock yet", "lost": false, "minus": false}
 {"slug": "wave-benchmarks-are-stale", "group": "I", "decision": "keep", "reason": "Looked: the four tests are still ignored", "lost": false, "minus": false}
+{"slug": "function-calls-itself-by-full-name", "group": "I", "decision": "new", "reason": "Tried: Nat::tri(k) and k.tri() are unknown inside fn Nat::tri", "lost": true, "minus": false}
+{"slug": "declarations-in-any-order", "group": "I", "decision": "new", "reason": "Built in the old checker on a decided design; now unknown name, and import cycle", "lost": true, "minus": true}
+{"slug": "check-worker-threads", "group": "I", "decision": "new", "reason": "No option or variable; one use of grind makes the whole file use one thread", "lost": true, "minus": false}
+{"slug": "heather-verify", "group": "I", "decision": "new", "reason": "Decided on 2026-12-18 and planned stronger; only two commands by hand today", "lost": true, "minus": false}
+{"slug": "command-line-small-gaps", "group": "I", "decision": "new", "reason": "Tried each one; most are an hour's work", "lost": true, "minus": false}
+{"slug": "docs-links-and-commands", "group": "I", "decision": "new", "reason": "Counted: 720 broken links in docs/, and 200 uses of removed commands", "lost": true, "minus": false}
+{"slug": "suite-and-ci-miss-files", "group": "I", "decision": "new", "reason": "Read both files and ran the format check on what is left out", "lost": true, "minus": false}
+{"slug": "k1-legacy-scripts", "group": "I", "decision": "rewrite", "reason": "Ran them in a copy of the repository: 54 of the 78 old files don't work or serve one that doesn't", "lost": true, "minus": false}

@@ -7,10 +7,22 @@ updated: 2026-12-23
 milestone: [none]
 ---
 
-Neither editor grammar knows the language of today. `lib/` begins 2028 lines with
-`namespace`, 740 with `struct` and 143 with `inst`. `tree-sitter-heather/grammar.js` (Zed)
-has none of `namespace`, `struct`, `mutual` and `register` as a word, and the TextMate
-grammar in `editors/vscode` doesn't have `struct`. Both still have `datarepr` and `meta`, and the TextMate one
+Neither editor grammar knows the language of today. `lib/` has 1,013 files, and each of these words is missing from
+`tree-sitter-heather/grammar.js`, its `syntax-inventory.json`, and Zed's `highlights.scm`:
+
+| Word | Files in `lib/` that use it |
+| --- | --- |
+| `namespace` | 602 |
+| `Sort` | 423 |
+| `generalizing` | 313 |
+| `struct` | 247 |
+| `inst` | 63 |
+| `register` | 57 |
+| `implicit`, `laid`, `owned` | 28, 22, 10 |
+| `where`, `tactics`, `coinductive`, `var`, `const`, `corec`, `mutual`, `pub`, `derive` | few or none, but `crates/syntax-v2/src/lex.rs` or `parser.rs` has them |
+
+The TextMate grammar in `editors/vscode` lacks all of them too, except that it colours the name after `namespace` in some places.
+Zed's `outline.scm` doesn't list `struct`, `coinductive` or `namespace`. Both still have `datarepr` and `meta`, and the TextMate one
 `runtime` and `// expect-error`, which are gone.
 
 ```heather
@@ -37,6 +49,8 @@ missing already in the old grammar.
 
 Notation is changing now ([the plan](../docs/library/surface-plan.md)), so the test is
 worth more than one more update by hand.
+
+`scripts/check-tree-sitter-inventory.js` compares the words with the parser. It stops at once, because it opens `crates/syntax/src/parser.rs`. Pointing it to `crates/syntax-v2/src/lex.rs` and `parser.rs` is a small first step, before the list is written by the crate. `editors/zed/extension.toml` also names a commit of the grammar that is months old, and starts `heather-lsp`, which is gone.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/tree-sitter-grammar-drift.md`.
 

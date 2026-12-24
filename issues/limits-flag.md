@@ -31,6 +31,7 @@ rows up to there.
 - At a limit, a message with its name, its size and the declaration, and an exit status of its own.
 - `--timings` and `--profile` write what they have when the run is stopped.
 - Too little memory for the first thread is an error message, not a panic.
+- For each declaration the timings also say by how much the memory grew. The old table had that, and it's what finds the one that eats the machine.
 - `scripts/capped` can then go.
 
 How it was done: a soft CPU limit two seconds under the hard one, so that SIGXCPU arrives first

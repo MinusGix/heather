@@ -21,7 +21,11 @@ With an issue of its own:
 - the axioms behind a theorem: [[axioms-behind-a-theorem]]
 - expected refusals in a file: [[failing-blocks-in-language]]
 - limits on memory and time: [[limits-flag]]
-- lints that repair a file, `fix`: [[lint-mechanical-fix-mode]]
+- how many threads: [[check-worker-threads]]
+- a check that trusts no cache: [[heather-verify]]
+- colour: [[diagnostic-source-syntax-highlighting]]
+- small things such as `--root=lib`: [[command-line-small-gaps]]
+- lints that repair a file, `fix`: [[lint-roadmap]]
 - searching the library: [[lemma-search]]
 - a counterexample to a statement: [[heather-disprove]]
 
@@ -29,11 +33,10 @@ Without one, to be done here if someone misses them:
 - **A record of each run.** `heather show run:last` printed the last run again in full, so that a long
   output could be cut on the screen and nothing was lost. `show run:last#d3` was one error.
 - **All goals of a file**, `heather goals`. Today `?goal` is an error, and only the first one is shown.
-- **A check that trusts no cache** in a project. Today you delete `target/cache`.
 - **What an import is for**, `heather explain-import`: which names each import supplies, and whether it can go.
 - **What can be shortened**, `heather probe`: it tried tactics on written proofs and
   replaced those that one step can do.
-- **Colour** in a terminal.
+- `--format short`, one line for each error, and `--max-output`.
 - `heather help --json`, so that a program can learn the options.
 
 Decided by Minus on 2026-12-11 and still a good guide: a terminal changes only colours, never the

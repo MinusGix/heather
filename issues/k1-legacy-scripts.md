@@ -8,32 +8,48 @@ created: 2026-12-21
 updated: 2026-12-24
 ---
 
-Someone who reads the name of a script in `scripts/` expects it to work. These build a removed crate or call a removed
-command, for example `scripts/showcase docs/showcase/calc_parser.hthr`.
+Someone who reads the name of a script in `scripts/` expects it to work. Of 78 files there that are older than K1, 54 don't work, or only
+serve one that doesn't. Each program was started on 2026-12-24 in a copy of the repository without a compiler, or read where starting it would
+have built something. Example: `scripts/lib-closures` ends with `FileNotFoundError: crates/cli/tests/library.rs`.
 
-**Delete, their subject is gone** (look at each once more before deleting):
-`affected-targets.mjs` and its test (but see [[testing-architecture]]), `run-test-targets.mjs` and
-`test-target-runner.test.mjs`, `check-elab-test-families.mjs`, `lib-closures`, `lexer-probes`, `linked`, `linked-cache`,
-`bytes-level-compare*`, `bytes-level-crosscheck`, `measure-x86-conv-miss`, `relational-context-demo`,
-`k0-owned-concrete-verify`, `k0-owned-optimized-verify`, `k0-bytes-level-verify`, `warm-release-cache`.
+## Port, the need is alive
 
-**Port, the need is alive:**
+| Script | What stops it | Needed for |
+| --- | --- | --- |
+| `sentinel` | builds `heather-cli`; `--limits`, `--cache-dir`; reads `crates/cache/src/module_image.rs` | the nightly run ([[sentinel-seed-follows-master]]) |
+| `package-release` | builds `heather-cli`, copies a cache made by `warm-release-cache` | [[releases-to-download]] |
+| `web-build` | builds `heather-web`, then `heather web-bundle` | [[wasm-build]] |
+| `check-tree-sitter`, `check-tree-sitter-inventory.js` | tests `heather-syntax`; opens `crates/syntax/src/parser.rs` | [[tree-sitter-grammar-drift]] |
+| `showcase` | builds `heather-cli` | [[k1-legacy-examples-and-web]] |
+| `export-recheck` | tests `heather-export` | [[export-ndjson-third-party-kernels]] |
+| `fmt` | builds `heather-cli` | one line: `heather fmt --check` or `--write`. Or delete it |
+| `float-conformance/run`, `gen_probes.py`, `probes_header.txt` | `heather eval … --limits … -L lib`, old module names. The C programs and the other two Python files need no Heather | [[float-conformance-vectors]]; needs [[heather-eval]] |
+| `sha2-vectors` | runs, but writes a file with old imports into `lib/_tests`, a folder that is gone | [[sha2-specification]] |
+| `p3109-tables` | writes the same old kind of file | the tables for P3109 floats |
+| `lrat-probes` | imports `lib/std/tactic/lrat.hthr`, calls the removed `heather sat` | measuring `bv_decide`, if wanted |
 
-| Script | Needed for |
-| --- | --- |
-| `sentinel` | the nightly run ([[sentinel-seed-follows-master]]) |
-| `package-release` | releases ([[releases-to-download]]) |
-| `web-build` | the page ([[wasm-build]]) |
-| `check-tree-sitter`, `zed-dev-extension` | colours in editors ([[tree-sitter-grammar-drift]]) |
-| `showcase` | the programs in `docs/showcase` ([[k1-legacy-examples-and-web]]) |
-| `export-recheck` | proofs checked by other kernels ([[export-ndjson-third-party-kernels]]) |
-| `k0-5-verify` | the machine code certificates of K0.5, if still wanted |
-| `test-census` | what tests assert ([[refusal-tests-pin-their-reason]]) |
+## Ask first
 
-`fmt` calls the old command and can become one line with `heather fmt --check`, or go.
+- `k0-5-verify`, `k0-bytes-level-verify`: replay certificates of machine code in K0 with `export-k0`, from `lib` files that are gone. The two kernels and
+  `k0-crosscheck` are there still.
+- `hol-import/` (12 files): makes models of processors from HOL4. The x86 model comes from Rattle now. It is only useful for ARM
+  ([[arm64-hol-observation-replay]]), and it writes the old syntax.
 
-Done since the first version of this issue: `scripts/perf` works on K1, `scripts/bench` and `.heather/config.toml` are gone,
-a project has its own cache, and `lib/` passes `heather fmt --check`.
+## Delete
+
+Their subject is gone. The tag has them.
+- For the old test runner: `run-test-targets.mjs`, `test-target-runner.test.mjs`, `affected-targets.mjs`, `affected-targets.test.mjs`
+  (it passes, but its lists are of old crates, see [[testing-architecture]]), `check-elab-test-families.mjs`.
+- For assembly linked into the old program: `linked`, `linked-cache`, `lexer-probes`, `bytes-level-compare`, its three helpers, `bytes-level-crosscheck`.
+- For the old compiler's own programs: `owned-pin/` (5 files), `k0-owned-concrete-verify`, `k0-owned-optimized-verify`, `measure-x86-conv-miss`.
+- `lib-closures`, `relational-context-demo`, `warm-release-cache` (a first check takes seconds), and `__pycache__/lrat-probescpython-313.pyc`,
+  a compiled file that is in the repository by accident.
+
+## Works, leave it
+
+`capped`, `codegen-units`, `drop-mk`, `issue` and its tests, `k0-crosscheck`, `k1-migrate.py`, `lib-paths`, `library`, `master-status`, `perf`, `plan-digest`,
+`rattle-import/`, `rustc-wrapper`, `session-start`, `signature-census`, `surface`, `test` and its tests, `test-census`, `zed-dev-extension` (the
+extension it builds asks for the removed `heather-lsp`), `import-llvm-sched` (its readers are gone, [[machine-code-speed-tools]]).
 
 ## Done when
 

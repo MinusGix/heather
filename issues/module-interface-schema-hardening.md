@@ -34,6 +34,11 @@ transparent body, an instance, an operator, a registered rule, a tactic) and loo
 checked again. `crates/k1-modules/tests/project.rs` has some of these.
 Receipts say what is stored: `crates/k1-modules/src/receipt.rs`.
 
+Tried on 2026-12-24: a copy of the program with one changed message, a different build then, took the stored result of the first one (`1 hits, 0 misses`).
+The key has a second copy in words, in `crates/k1-modules/README.md`, which still says `elab53`.
+Reusable: `git show legacy-final-2026-12:crates/cache/build.rs` did the hashing, in about 30 lines. It also kept results of up to four kernels side by side for a week, so changing branches didn't
+start from nothing. Segments are named by content, so only the receipts would need this.
+
 The text before the move to K1: `git show legacy-final-2026-12:issues/module-interface-schema-hardening.md`.
 
 ## From merged issues

@@ -34,8 +34,13 @@ something needs all day. Then types, a jump to the definition, completion and th
 outline. A design is being written on the branch `claude/editor`
 (`docs/infrastructure/editor-design.md`): one command `heather lsp`, a child process
 under a memory limit, and copies of the module's state so that an edit rechecks little.
-It also lists what in `crates/k1-modules` can be used: `Client::check` checks edits of
-one file and publishes nothing, but stops at the first error ([[check-reports-every-error]]).
+It also lists what in `crates/k1-modules` can be used: `Client::check` (`lazy.rs`) checks edits of
+one file and publishes nothing. What it can't do yet:
+- go on after an error ([[check-reports-every-error]]). On any error it also loads all imports and starts over, so a wrong edit is slower than a right one;
+- a file that has `export import` ("expected non-exporting client");
+- an edit of the import list ("imports changed");
+- unsaved text of a second file.
+`heather watch` could use it before there is a server. Today it starts a new process for each save.
 
 Things that the old one taught:
 - Print goals and types only when asked. Printing them all while checking cost half
@@ -56,6 +61,8 @@ Clients: [[vscode-lsp-client]]; `editors/zed` still tries to start `heather-lsp`
 
 In one editor, a wrong proof is underlined while you type, and the goal at the cursor
 is shown beside the text without a `?goal`.
+
+What a server should answer, as tests: `git show legacy-final-2026-12:crates/lsp/tests/protocol.rs`. Completion (`completions.rs`) also worked in a file that didn't parse yet, and the help on an import (`import_hover.rs`) and the removal of unused ones (`code_actions.rs`) needed to know what a file uses from each import, which is [[lint-roadmap]].
 
 ## From merged issues
 
