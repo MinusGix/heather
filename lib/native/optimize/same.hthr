@@ -303,6 +303,10 @@ namespace Native {
                 store_lanes(v) => match b {
                     store_lanes(w) => same_one(LaneOp::store_lanes, widths(v, w)),
                     _ => None
+                },
+                pair_lanes(v) => match b {
+                    pair_lanes(w) => same_one(LaneOp::pair_lanes, widths(v, w)),
+                    _ => None
                 }
             }
         }
@@ -421,7 +425,8 @@ namespace Native {
                 invert_lanes => 70,
                 any_lane => 71,
                 lane_bits(w) => 72 + width_number(w),
-                store_lanes(w) => 76 + width_number(w)
+                store_lanes(w) => 76 + width_number(w),
+                pair_lanes(w) => 84 + width_number(w)
             }
         }
 

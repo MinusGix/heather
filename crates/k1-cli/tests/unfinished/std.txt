@@ -123,6 +123,7 @@ std::data::lanes::Words::sum_by_same
 std::data::lanes::Words::sums_body
 std::data::lanes::Words::sums_by_same
 std::data::lanes::first::Loop::search_in_lanes
+std::data::lanes::fold::Lanes::fold_gathered::loop_eq
 std::data::lanes::rounds::Lanes::rounds_while::loop_eq
 std::data::lanes::rounds::Loop::count_in_rounds
 std::data::lanes::rounds::Loop::count_widened
@@ -134,10 +135,6 @@ std::data::lanes::word::Loop::each_in_lanes
 std::data::lanes::word::Loop::write_in_lanes
 std::data::lanes::write::Lanes::write::loop2_eq
 std::data::lanes::write::Lanes::write::loop_eq
-std::data::lanes::write::Lanes::write_same
-std::data::list::loop::each_from
-std::data::list::loop::each_step
-std::data::list::loop::each_until_from
 std::data::list::window::window_window
 std::data::map::examples::entries
 std::data::map::examples::found
@@ -174,6 +171,7 @@ std::data::uf::cc::examples::before_closing
 std::data::uf::cc::examples::not_from_one
 std::data::uf::constraints::Constraints::join_ok
 std::data::uf::constraints::Constraints::joined
+std::data::uf::constraints::Watched::joined
 std::data::uf::examples::apart
 std::data::uf::examples::because
 std::data::uf::examples::follows
@@ -483,6 +481,7 @@ std::memory::store::store::Store::counts_removed
 std::memory::store::store::Store::get_right
 std::memory::store::store::Store::room_says
 std::memory::store::table::Rows::pour::loop_eq
+std::memory::store::table::Rows::remove_there
 std::memory::store::table::not_home
 # std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::vec::examples::after::loop_eq
@@ -520,7 +519,6 @@ std::number::limbs::mul_25519
 std::number::limbs::mul_25519_fits
 std::number::limbs::mul_25519_le
 std::number::limbs::push_limb_value
-std::number::limbs::scale_limbs_value
 std::number::montgomery::redc_example
 std::number::order::order_of_two
 std::number::prime::least_factor_computes
@@ -610,15 +608,12 @@ std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
 std::text::edit_distance::List::distance_after
-std::text::edit_row::EditRow::distance
 std::text::edit_row::EditRow::distance::loop
-std::text::edit_row::EditRow::distance::loop2_eq
 std::text::edit_row::EditRow::distance::loop3
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
 std::text::edit_row_is::EditRow::cost_is
-std::text::edit_row_is::EditRow::distance_is
 std::text::edit_row_is::EditRow::fill
 std::text::edit_row_is::EditRow::fill_round
 std::text::edit_row_is::EditRow::first_between

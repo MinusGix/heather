@@ -1,6 +1,6 @@
 # xor_into: two buffers, and a store in each round
 
-2026-12-24 21:21 UTC, commit 54c0c4de3  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.06 (0.06) | 1.05 (1.17) | 0.04 (0.04) | 0.06 (0.06) |
-| 524,288 | 0.09 (0.10) | 1.14 (1.46) | 0.07 (0.08) | 0.09 (0.09) |
-| 16,777,216 | 0.24 (0.31) | 2.12 (2.21) | 0.24 (0.25) | 0.25 (0.30) |
+| 16,384 | 0.06 (0.06) | 1.13 (1.13) | 0.04 (0.04) | 0.06 (0.06) |
+| 524,288 | 0.09 (0.09) | 1.12 (1.12) | 0.07 (0.07) | 0.09 (0.09) |
+| 16,777,216 | 0.24 (0.27) | 2.22 (2.60) | 0.25 (0.28) | 0.25 (0.28) |
 | instructions | 0.49 | 5.02 | 0.24 | 0.39 |
 | bytes of code | 330 | 33 | 447 | 147 |
 

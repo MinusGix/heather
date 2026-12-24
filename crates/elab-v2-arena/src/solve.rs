@@ -1615,7 +1615,7 @@ impl Arena {
         equal
     }
 
-    fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let rest = self.allot(super::calls::TRIAL);
         let result = f(self);
         self.give_back(rest);

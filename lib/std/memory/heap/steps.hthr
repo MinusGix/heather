@@ -211,7 +211,7 @@ namespace Looked({ count: u64 }, { s: Pages(count) }, { p, n: Nat }) {
 theorem sum_below(x, y, z, count: u64, fits: (512 * count).toNat() = 512 * count.toNat(), low: z < count, less: x.toNat() <= z.toNat(), small: y.toNat() <= 64): (x + y).toNat() = x.toNat() + y.toNat() { goes_up(x, y, count, fits, by omega, by omega) }
 
 namespace Pages({ count: u64 }) {
-    fn LookedAt(s: Pages(count), q: Sigma(λ(_: u64) => u64)) → Type { Looked(count, s, q.fst.toNat(), q.snd.toNat()) }
+    fn LookedAt(s: Pages(count), q: (p: u64, long: u64)) → Type { Looked(count, s, q.p.toNat(), q.long.toNat()) }
 
     theorem look_round(s: Pages(count), { live: Blocks() }, r: Right(count, s, table_pages(count.toNat()), live), p, n: u64, low: p < count, so_far: Looked(count, s, p.toNat(), n.toNat())): s.LookedAt(if s.free_from(p, low) == 0 { (p + s.step_from(p, low), 0) } else { (p + s.free_from(p, low), n + s.free_from(p, low)) }) {
         have few: (s.free_from(p, low)).toNat() <= 64 := few_zeros(_);
@@ -228,7 +228,7 @@ namespace Pages({ count: u64 }) {
         if s.free_from(p, low) == 0 { Looked::none(past) } else { eq_subst_l(λ(a: Nat) => Looked(count, s, a, (n + s.free_from(p, low)).toNat()), on, eq_subst_l(λ(b: Nat) => Looked(count, s, p.toNat() + (s.free_from(p, low)).toNat(), b), more, next)) }
     }
 
-    theorem looked(s: Pages(count), { live: Blocks() }, r: Right(count, s, table_pages(count.toNat()), live), k: u64): s.LookedAt(Loop::run(Pages::run::loop(s, k), (0, 0))) { Loop::repeat_rule(Pages::run::loop(s, k), Refl(), λ q => s.LookedAt(q), λ q => s.LookedAt(q), λ q _ so_far => s.look_round(r, q.fst, q.snd, _, so_far), λ _ _ so_far => so_far, (0, 0), Looked::none(by omega)) }
+    theorem looked(s: Pages(count), { live: Blocks() }, r: Right(count, s, table_pages(count.toNat()), live), k: u64): s.LookedAt(Loop::run(Pages::run::loop(s, k), (0, 0))) { Loop::repeat_rule(Pages::run::loop(s, k), Refl(), λ q => s.LookedAt(q), λ q => s.LookedAt(q), λ q _ so_far => s.look_round(r, q.p, q.long, _, so_far), λ _ _ so_far => so_far, (0, 0), Looked::none(by omega)) }
 
     fn GoodRun(s: Pages(count), live: Blocks(), k: Nat, r: Option<u64>) → Type {
         match r {

@@ -57,6 +57,7 @@ pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
 mod missing;
 mod names;
+mod named;
 pub use names::Access;
 use heather_trace as trace;
 use heather_k1::hash::HashMap;
@@ -86,6 +87,8 @@ pub struct Error {
     resource: bool,
     /// Text for the reader in place of `message`, naming the terms involved.
     shown: Option<Box<str>>,
+    /// Whether it is about what a declaration states. See [Module::stating].
+    stating: bool,
 }
 const HOLE: &str = "unsolved hole `";
 const REJECTED: &str = "K1 rejected declaration";
@@ -159,6 +162,7 @@ impl From<&'static str> for Error {
                 | "level overflow" | "expression overflow" | "index overflow"),
             message: message.into(),
             shown: None,
+            stating: false,
         }
     }
 }
@@ -362,13 +366,15 @@ pub struct Module {
     steps: u64,
     /// Whether the type expected of a call fills holes before its arguments
     /// are checked. See [Self::retry_forward].
-    forward: bool,
+    forward: std::cell::Cell<bool>,
     /// Whether a hole was filled by taking the arguments of two calls as equal,
     /// and whether that is allowed. See [Self::retry_certain].
     presumed: std::cell::Cell<bool>,
     /// Whether a default ran a tactic, which the source here doesn't mention.
     asked: std::cell::Cell<bool>,
     certain: std::cell::Cell<bool>,
+    /// Whether another try is for the statement too. See [Self::stating].
+    restate: bool,
     /// How the declaration that is being made calls itself, if not in the arms
     /// of a `match` that is its whole body.
     plan: Option<recursion::Plan>,
@@ -449,10 +455,11 @@ impl Module {
             info: Default::default(),
             stop: None,
             steps: 0,
-            forward: false,
+            forward: Default::default(),
             presumed: std::cell::Cell::new(false),
             asked: std::cell::Cell::new(false),
             certain: Default::default(),
+            restate: false,
             plan: None,
             dry: false,
             blamed: Default::default(),
@@ -728,16 +735,19 @@ impl Module {
     /// Arguments are checked from left to right, and what is expected of a
     /// call comes last. If that leaves a hole or meets a type that isn't known
     /// yet, start with what is expected instead.
+    ///
+    /// Several threads can check a module, and all but one take a theorem as it is
+    /// stated. So whatever can be stated gets this second try, with a proof or without.
     #[cold]
     fn retry_forward(
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
-        if self.forward || original.is_lost() || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
-        self.forward = true;
+        if self.forward.get() || original.is_lost() || !original.stating && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        (*self.forward.get_mut(), self.restate) = (true, original.stating);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
-        self.forward = false;
+        (*self.forward.get_mut(), self.restate) = (false, false);
         result.map_err(|_| original)
     }
 
@@ -750,10 +760,10 @@ impl Module {
     ) -> Result<()> {
         if !self.presumed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
             || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
-        self.certain.set(true);
+        (*self.certain.get_mut(), self.restate) = (true, original.stating);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
-        self.certain.set(false);
+        (*self.certain.get_mut(), self.restate) = (false, false);
         // If a hole has no other answer than the guess that the kernel refused,
         // the hole is what to look at.
         result.map_err(|again| if original.message == REJECTED && again.is_hole() { again } else { original })
@@ -781,6 +791,18 @@ impl Module {
             Some(_) => Box::new(Error { message: rejected.message, ..*found }),
             None => rejected,
         })
+    }
+
+    /// Elaborate what a declaration states. Another try is for its proof, so the
+    /// statement is read as it was the first time, unless that is what failed.
+    /// It could be written differently otherwise, depending on the proof, and
+    /// whoever takes the theorem as stated knows nothing of that.
+    fn stating<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        let ways = [&self.forward, &self.certain];
+        let set = ways.map(|way| way.replace(self.restate && way.get()));
+        let result = read();
+        for (way, set) in ways.into_iter().zip(set) { way.set(set); }
+        result.map_err(|e| Box::new(Error { stating: true, ..*e }))
     }
 
     /// Whether a `?` was found in this declaration.
@@ -857,17 +879,21 @@ impl Module {
         el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;
         let function = matches!(item, Item::Fn(..));
-        let defaults = el.header(h, function && !instance)?;
+        let module = el.module;
+        let defaults = module.stating(|| el.header(h, function && !instance))?;
         let (ty, body, lends, key, mut found) = el.run_and_harvest(|el| {
-            let mut ty = if function { el.ty(t, 0)?.0 } else { el.claimed(t, &h.params)? };
             let lends = if function { Lends::of(ast, &h.params, t) } else { None };
-            if let Some(lends) = &lends {
-                ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
-                el.own = Some((h.name.kind, lends.clone()));
-            }
-            if !function { el.settle_statement()?; }
-            if !el.unfilled.is_empty() { el.fill_statement()?; }
-            el.a.finish_statement(el.module)?;
+            let ty = module.stating(|| {
+                let mut ty = if function { el.ty(t, 0)?.0 } else { el.claimed(t, &h.params)? };
+                if let Some(lends) = &lends {
+                    ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
+                    el.own = Some((h.name.kind, lends.clone()));
+                }
+                if !function { el.settle_statement()?; }
+                if !el.unfilled.is_empty() { el.fill_statement()?; }
+                el.a.finish_statement(module)?;
+                Ok(ty)
+            })?;
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
             el.proving = matches!(item, Item::Theorem(..));
@@ -1020,12 +1046,8 @@ impl Module {
             self.grind.publish(self.db.get_mut(), id, ty);
         }
         if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
-        let modes: Vec<_> =
-            if instance || matches!(item, Item::Theorem(..)) || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
-                h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
-            } else {
-                vec![]
-            };
+        // An axiom can be a theorem that another thread proves, so it has what a theorem has.
+        let modes = decreases::modes(ast, h, !function || instance);
         if let Some(key) = key {
             self.add_instance(key, id, modes.iter().map(|p|p.mode).collect());
         }
@@ -1094,6 +1116,8 @@ struct Elab<'a, 'b> {
     function: Option<(&'a s::Header, Index)>,
     /// The parameter for whose constructors the body is elaborated.
     cases: Option<recursion::Cases>,
+    /// The parts of a pattern `(errors: e, out: o)`, in the order of the type.
+    ordered: HashMap<s::PatId, std::rc::Rc<[s::PatId]>>,
     /// The declaration that is being made: its name, and what it is once its type is known.
     naming: Option<(SymId, &'static str)>,
     // Whether it calls itself on parts of parts.
@@ -1188,6 +1212,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             block_end: 0,
             function: None,
             cases: None,
+            ordered: HashMap::default(),
             naming: None,
             deep: false,
             recursive_defaults: &[],
@@ -1358,6 +1383,53 @@ impl<'a> Elab<'a, '_> {
     /// what `_` is.
     fn component_of(&mut self, i: Index, (t, rest): (E, E), d: usize) -> Result<E> {
         if matches!(self.ast[i].kind, X::Hole(None)) || self.a.unsolved(t)? != 0 { self.argument(i, (t, rest.into()), d) } else { self.check(i, t, d) }
+    }
+
+    fn check_tuple(&mut self, i: Index, xs: &[Index], t: E, d: usize, body: bool) -> Result<E> {
+        let mut t = t;
+        if let Some(names) = self.ast.labels_of(i) {
+            if let Some((own, plain)) = self.a.part_names(self.module, t)? {
+                let found: Vec<_> = names.iter().map(|n| self.ast[n.kind]).collect();
+                if found != own { return Err(self.other_names(&found.join(", "), &own.join(", ")).at(self.ast[i].span)) }
+                t = plain;
+            } else {
+                let goal = self.a.whnf(self.module, t, d)?;
+                if self.library_pair(goal)?.is_none() { return self.check_inferred(i, t, d, body) }
+            }
+        }
+        let mut goal = self.a.built(self.module, t, d)?;
+        // `(a, b, c)` is `(a, (b, c))`.
+        if xs.len() > 2 {
+            if self.library_pair(goal)?.is_none() { return self.check_inferred(i, t, d, body) }
+            return self.tuple(i, xs, t, d);
+        }
+        if self.guessing && self.a.open_head(goal) && let Some(pair) = self.module.known("Pair") {
+            let (mut pair, mut ty) = self.global(pair, None)?;
+            while let Pi(a, b) = self.a.get(ty) {
+                let x = self.implicit(a)?;
+                pair = self.a.put(App(pair, x))?;
+                ty = self.a.sub(b, x)?;
+            }
+            self.equate(goal, pair)?;
+            goal = pair;
+        }
+        if let Some((make, first)) = self.library_pair(goal)? {
+            let Pi(a, rest) = self.a.get(first) else { return Err("expected a pair".into()) };
+            let x = self.component_of(xs[0], (a, rest), d + 1)?;
+            let rest = self.a.supply(self.module, rest, x)?;
+            let Pi(b, last) = self.a.get(rest) else { return Err("expected a pair".into()) };
+            let y = self.component_of(xs[1], (b, last), d + 1)?;
+            return self.a.apply(make, &[x, y]);
+        }
+        let Sigma(a, b) = self.a.get(goal) else {
+            // The type of an argument can become known later.
+            if self.waiting && self.a.open_head(goal) { return Err("expected Sigma or Pair".into()) }
+            return self.check_inferred(i, t, d, body)
+        };
+        let x = self.component_of(xs[0], (a, b), d + 1)?;
+        let b = self.a.supply(self.module, b, x)?;
+        let y = self.component_of(xs[1], (b, t), d + 1)?;
+        self.a.put(Pair(t, x, y))
     }
 
     /// `(a, b, c)` as a value of `t`, which has to be `A × (B × C)`.
@@ -1709,42 +1781,7 @@ impl<'a> Elab<'a, '_> {
                 let goal = self.a.whnf(self.module, t, d)?;
                 if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
             }
-            // `(a, b, c)` is `(a, (b, c))`.
-            X::Tuple(xs) if xs.len() > 2 => {
-                let goal = self.a.built(self.module, t, d)?;
-                if self.library_pair(goal)?.is_none() { return self.check_inferred(i, t, d, body) }
-                return self.tuple(i, xs, t, d);
-            }
-            X::Tuple(xs) if xs.len() == 2 => {
-                let mut goal = self.a.built(self.module, t, d)?;
-                if self.guessing && self.a.open_head(goal) && let Some(pair) = self.module.known("Pair") {
-                    let (mut pair, mut ty) = self.global(pair, None)?;
-                    while let Pi(a, b) = self.a.get(ty) {
-                        let x = self.implicit(a)?;
-                        pair = self.a.put(App(pair, x))?;
-                        ty = self.a.sub(b, x)?;
-                    }
-                    self.equate(goal, pair)?;
-                    goal = pair;
-                }
-                if let Some((make, first)) = self.library_pair(goal)? {
-                    let Pi(a, rest) = self.a.get(first) else { return Err("expected a pair".into()) };
-                    let x = self.component_of(xs[0], (a, rest), d + 1)?;
-                    let rest = self.a.supply(self.module, rest, x)?;
-                    let Pi(b, last) = self.a.get(rest) else { return Err("expected a pair".into()) };
-                    let y = self.component_of(xs[1], (b, last), d + 1)?;
-                    return self.a.apply(make, &[x, y]);
-                }
-                let Sigma(a, b) = self.a.get(goal) else {
-                    // The type of an argument can become known later.
-                    if self.waiting && self.a.open_head(goal) { return Err("expected Sigma or Pair".into()) }
-                    return self.check_inferred(i, t, d, body)
-                };
-                let x = self.component_of(xs[0], (a, b), d + 1)?;
-                let b = self.a.supply(self.module, b, x)?;
-                let y = self.component_of(xs[1], (b, t), d + 1)?;
-                return self.a.put(Pair(t, x, y));
-            }
+            X::Tuple(xs) if xs.len() > 1 => return self.check_tuple(i, xs, t, d, body),
             X::Call(h, args) if !args.is_empty() && self.unbound(*h, "AnonCtor") => return self.anonymous(args, t, d),
             X::Call(h, args) if matches!(self.ast[*h].kind, X::Hole(None)) && args.iter().any(|a| a.kind.name.is_some()) =>
                 return self.expected_record(args, t, d + 1),
@@ -1922,7 +1959,7 @@ impl<'a> Elab<'a, '_> {
 
     /// Infer what this is, and compare it with what is expected.
     fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
+        if self.module.forward.get() && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
         let (x, u) = self.with_rest(i, t, found, d)?;
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
@@ -1947,7 +1984,12 @@ impl<'a> Elab<'a, '_> {
         }
         // It may need the operations that instances supply.
         if !self.pending.is_empty() { self.resolve_known()?; }
-        let mut comparison = self.equate(u, t);
+        self.same_names(u, t).map_err(|e| e.at(self.ast[i].span))?;
+        let told = !self.pending.is_empty() && self.tried(|el| {
+            ensure(el.instances_of_sides(u, t)?, "nothing new")?;
+            el.equate(u, t)
+        })?.is_ok();
+        let mut comparison = if told { Ok(()) } else { self.equate(u, t) };
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
@@ -1972,6 +2014,23 @@ impl<'a> Elab<'a, '_> {
             comparison.map_err(|e| self.mismatch(e, t, u))?;
         }
         Ok(x)
+    }
+
+    /// Find the instances that one side of an equation tells and the other needs. In
+    /// `fold(op, xs) == fold_by(op, laws.unit, xs)`, the left side says what `op` is, and only
+    /// its laws say what `laws.unit` is. Without them the right side would be unfolded.
+    /// Whether there were any.
+    fn instances_of_sides(&mut self, u: E, t: E) -> Result<bool> {
+        let (u, t) = (self.a.solved(u), self.a.solved(t));
+        let (Id(_, a, b), Id(_, x, y)) = (self.a.get(u), self.a.get(t)) else { return Ok(false) };
+        for (a, x) in [(a, x), (b, y)] {
+            if self.a.unsolved(a)? + self.a.unsolved(x)? == 0 { continue }
+            self.a.scope = self.ctx.iter().map(|&(_, ty)| ty).collect();
+            let compared = self.a.within(|solver| solver.attempt(self.module, a, x, true));
+            self.a.scope.clear();
+            if compared.is_ok() && self.resolve_known()? { return Ok(true) }
+        }
+        Ok(false)
     }
 
     /// `_(first = x, second = y)`, a value of the record that is expected here.
@@ -2172,6 +2231,7 @@ impl<'a> Elab<'a, '_> {
                 (Sort(l), Sort(self.a.levels.add(l, 1)?))
             }
             X::Tuple(xs) if xs.is_empty() => (Triv(0), Unit(0)),
+            X::Tuple(xs) if let Some(names) = self.ast.labels_of(i) => return self.named_tuple(xs, names, d),
             X::Tuple(xs) if xs.len() == 2 => {
                 let (x, a) = self.infer(xs[0], d)?;
                 let (y, b) = self.infer(xs[1], d)?;

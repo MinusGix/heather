@@ -1,10 +1,11 @@
 # A race against C and Rust
 
-How fast is the code from Heather's compiler, and what makes the difference? Twenty-seven small programs are written in Heather, C and Rust, and each
+How fast is the code from Heather's compiler, and what makes the difference? Thirty small programs are written in Heather, C and Rust, and each
 asks a compiler one question. `scripts/race` compiles them, checks that all versions give the same answers, and measures them.
 
 - [The last full run](results/README.md): a table, and a page for each program with its source, our machine code next to gcc's, and the reason for the difference
 - [What would help most](what-would-help.md): the changes to the compiler, in order
+- [A model of the processor](clock/README.md), which says why a program is as fast as it is, and [how far it is off](clock/results.md)
 - [Each full run](results/history.md) since the first, with the programs whose machine code got shorter, or longer (in bold)
 
 ## Running it
@@ -20,6 +21,8 @@ This takes one to two minutes, about two more after a change of the compiler or 
 | `scripts/race sum crc32` | only these programs, and only printed |
 | `scripts/race --check` | does everything that compiled in the last full run still compile, and are the answers those of C? `scripts/test` runs this |
 | `scripts/race --with branch=bench/what-if/branch` | also machine code that somebody wrote by hand, or that another version of the compiler made |
+| `scripts/race --report` | what the optimizer says of each program: operations in a round, what saved most, what is left |
+| `scripts/race --gains` | what each rule of the optimizer promises, and what it brings, with the rule off and on. Written to [gains.md](results/gains.md), in about ten minutes |
 | `scripts/race --rounds 9 --ms 100 sum` | more patience |
 
 It uses the compiler in [lib/native](../lib/native) and nothing else. C is here only to compare with.
@@ -33,7 +36,7 @@ in the second, and in neither.
 | --- | --- |
 | Heather | our compiler, with the first form of the program that it accepts |
 | gcc -O2 | a good compiler without tricks. This is what we compare with |
-| gcc -O3 -march=native | the same with vectors and all that this processor has. The distance to `-O2` is what vectors would bring |
+| gcc -O3 -march=native | the same with vectors and all that this processor has. This is the second mark. The distance to `-O2` is what vectors would bring |
 | rustc -O | Rust as one writes it, with its tests of places |
 
 On a page, the number in front of an instruction says how often it runs for one item. **These counts are exact, and the times aren't.** The machine is shared, so a difference below

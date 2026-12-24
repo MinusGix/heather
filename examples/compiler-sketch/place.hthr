@@ -1,0 +1,57 @@
+// A place in a list: an index that is inside, as a type of its own. A sketch, for a talk with Minus on 24 December 2026.
+//
+// The type will be called `Index(xs)` (Minus, the same day).
+//
+// Open: what happens to a place when the list changes (`after_push` carries one over by hand), and one type for all that has `xs[i]`.
+import std::std;
+import std::word;
+import std::finite::compare;
+
+struct Place<A>(xs: List<A>) {
+    at: ℕ,
+    inside: at < len(xs)
+}
+
+fn Place::get<A>({ xs: List<A> }, p: Place(xs)) → A { at(xs, p.at, p.inside) }
+
+fn find<A: Compare>(xs: List<A>, x: A) → Option<Place(xs)> {
+    for i in len(xs) {
+        if xs[i] = x {
+            return Some(Place { at: i, inside: by omega });
+        }
+    }
+    None
+}
+
+// Between two items, or at an end: one more than there are places.
+struct Gap<A>(xs: List<A>) {
+    at: ℕ,
+    inside: at <= len(xs)
+}
+
+// It always fits in a word, if the list does. Nobody has to say it for each index.
+theorem Place::fits<A>({ xs: List<A> }, p: Place(xs), small: Fits<u64>(len(xs))): Fits<u64>(p.at) {
+    have inside := p.inside;
+    by omega
+}
+
+theorem Gap::fits<A>({ xs: List<A> }, g: Gap(xs), small: len(xs) + 1 < 2 ^ 64): g.at < 2 ^ 64 {
+    have inside := g.inside;
+    by omega
+}
+
+// After a push, a place is still a place.
+fn Place::after_push<A>({ xs: List<A> }, p: Place(xs), x: A) → Place(xs ++ [x]) {
+    Place {
+        at: p.at, inside: {
+            have inside := p.inside;
+            rw(len_append);
+            by omega
+        }
+    }
+}
+
+theorem found: match find([4, 7, 9], 7) {
+    Some(p) => p.at = 1,
+    None => 0 = 1
+} { Refl() }

@@ -262,7 +262,7 @@ This answers question 190: running time is about the compiled program, and **a t
 | Counts | operations. All memory is equally far away | cycles, on one described processor |
 | Changes with | the source, and the compiler's reader | the compiler, the target, the processor |
 | Good for | "did somebody make this quadratic?" | "is this faster?", and what the optimizer goes by. The default |
-| Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | no. The [model of the old compiler](../native/performance-models-design.md) comes back |
+| Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | only for one loop, as [`Processor`](../../lib/std/cost/processor.hthr). It isn't a `CostModel` yet: [what is missing](../native/processor-model-design.md#what-a-theorem-can-say) |
 
 **Decided** (Minus, 2026-12-24, questions 194 to 199). Two separate things: "Yeah two separate things. The third kind it lists is also interesting", which is a theorem about every method, such as `search_needs` in [methods.hthr](../../lib/std/cost/methods.hthr).
 
@@ -484,6 +484,8 @@ What is in the way, one thing for each oddity of the file:
 
 - **`Natural` is good:** "being generic over numbers is fine! […] effectively a possibly bounded natural type is neat. Whether to use it literally everywhere is a more complex question". So an algorithm that is used on words *and* where its growth matters takes an `N: Natural`, as this search does. Others say `ℕ` or `u64`.
 - **ℕ that the compiler keeps in a word** is the other way, "but that is also troublesome". The trouble is in the numbers in between: `lo` and `hi` are at most `len(xs)`, but `lo + hi` need not fit in a word. If it is built, a program never becomes slower in silence: it is refused, with the sum that may not fit.
+  Minus, later that day: "Feels a bit magic but also is neat and something that is valuable. Though we ideally avoid overrelying on it". So it is planned small: for the variables inside a
+  function, and only counts and places; signatures and fields say their type; the report shows what was done and why; and the library doesn't rely on it.
 - **`Operation` is a good class with an odd name,** and it doesn't belong into a search. It is what Rust calls `FnMut`: something that one can call, and that may remember something. `Callable<X, Y>` says that.
 
 **203. Which programs should be written like this?** *Answered on 2026-12-24: where it helps, and not everywhere. See above. What follows is the question as it was.*

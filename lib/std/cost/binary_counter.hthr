@@ -123,10 +123,10 @@ theorem increment_cost<F: Operation<Bool, Bool>, K: OrderedRing>({ spent: F → 
 
 theorem number_count_to<F: Operation<Bool, Bool>>(flips: Flips::<F>(), flip: F, n: ℕ): number(count_to(flip, n).fst) = n {
     Loop::count_rule(
-        count_to::loop(n), Refl(), λ i s => number(s.1) = i,
+        count_to::loop(n), Refl(), λ i s => number(s.bits) = i,
         λ i s h so_far => {
-            let next := number_increment(flips, s.0, s.1);
-            (by omega: number(increment(s.0, s.1).fst) = Succ(i))
+            let next := number_increment(flips, s.flip, s.bits);
+            (by omega: number(increment(s.flip, s.bits).fst) = Succ(i))
         },
         (flip, Nil), Refl()
     )
@@ -138,8 +138,8 @@ theorem count_to_cost<F: Operation<Bool, Bool>, K: OrderedRing>({ spent: F → K
     spent(flip) + K.of_nat(ones(bits)) * price <= was + K.of_nat(0) * price + K.of_nat(n) * (2 * price)
 } {
     let all := Loop::count_amortized(
-        count_to::loop(n), Refl(), λ s => spent(s.0) + K.of_nat(ones(s.1)) * price, λ _ => 2 * price,
-        λ i s h => increment_cost(meter, flips, s.0, s.1),
+        count_to::loop(n), Refl(), λ s => spent(s.flip) + K.of_nat(ones(s.bits)) * price, λ _ => 2 * price,
+        λ i s h => increment_cost(meter, flips, s.flip, s.bits),
         (flip, Nil)
     );
     K.le_trans(all, by linarith(K.sum_const(n, 2 * price)))

@@ -95,16 +95,6 @@ namespace Native {
         }
 
         // ## Does one lane pass?
-        theorem join_code_made({ own: Rights }, f: Frame(own), a: Registers, count: Nat): (q, acc, d: Nat) → (s: Mach) → Made(own, f, d, join_code(a, count)(q)(acc)(d), d + 2 * count, s) {
-            match count {
-                Zero => λ q acc d s => made_more(made_nothing(f, d, s), by omega),
-                Succ(count) with (ih) => λ q acc d s => {
-                    let o := VecOp::vec_two(joined_to(), acc, register(a, q));
-                    made_more(made_then(made_one(f, d, d + 2, le_refl(_), o, s, Refl()), ih(Succ(q), d, d + 2, put_both(s, d, vec_value(o, s)))), by omega)
-                }
-            }
-        }
-
         // The low half of the word is 0 only if all of it is, since there are 16 bits.
         theorem small_test(a: Bits(128)): BitVec::eq_bit(low_part(Width::w32, byte_signs(a)), low_part(Width::w32, BitVec::ofNat(0))) = BitVec::eq_bit(byte_signs(a), bv(0, 64)) {
             let v := byte_signs(a);
@@ -134,12 +124,12 @@ namespace Native {
 
         theorem any_right({ own: Rights }, f: Frame(own), w: Width, { n: Nat }, { x: Lanes<Bool, n> }, a: Registers, more, p, d: Nat, s: Mach, h: ShowsMasks(n, bits(w), p, Succ(more), x, a, s), whole: mul(Succ(more), p) = n, full: mul(bytes_of(w), p) = 16, room: p <= 128 / bits(w), low: Low(a, Succ(more), d)): Asks(own, f, d, d + 2 * more, Lanes::any(x), any_code(a, more, d), s) {
             let e := d + 2 * more;
-            let code := join_code(a, more)(1)(register(a, 0))(d);
+            let code := join_code(joined_to(), a, more)(1)(register(a, 0))(d);
             let last := WordIns::vector(VecIns::vec_signs(e, join_place(more)(register(a, 0))(d)));
             let t := run_all(code)(s);
             let v := byte_signs(joined(a, more, d, s));
             let u := run_all([last])(t);
-            have made: Made(own, f, d, append(code, [last]), e + 1, s) := made_then(join_code_made(f, a, more)(1, register(a, 0), d, s), made_signs(f, e, e + 1, by omega, join_place(more)(register(a, 0))(d), t));
+            have made: Made(own, f, d, append(code, [last]), e + 1, s) := made_then(join_code_made(f, joined_to(), Refl(), a, more)(1, register(a, 0), d, s), made_signs(f, e, e + 1, by omega, join_place(more)(register(a, 0))(d), t));
             have there: u.at(e) = v := put_same(t.at, e, v);
             let asks := λ(v: Bits(64)) => λ(c: Cond) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, v), Act::low(Size::b32, BitVec::ofNat(0)))(no_flags()), c);
             have none: asks(v)(Cond::equal) = Bool::not(Lanes::any(x)) := compare_right(Native::Compare::equal, Width::w32, v, BitVec::ofNat(0)).trans(small_test(joined(a, more, d, s)).trans(none_code_shows(w, a, more, p, d, s, h, whole, full, room, low)));

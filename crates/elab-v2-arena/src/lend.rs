@@ -757,7 +757,8 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// A field of a value. One that was just put in comes out as it is.
-    fn part(&mut self, (x, ty): (E, E), field: &str, d: usize) -> Result<(E, E)> {
+    pub(super) fn part(&mut self, (x, ty): (E, E), field: &str, d: usize) -> Result<(E, E)> {
+        if let Some(found) = self.named_part(x, ty, field, d)? { return Ok(found) }
         let ty = self.a.whnf(self.module, ty, d)?;
         if let Sigma(a, b) = self.a.get(ty) {
             let fst = if let Pair(_, x, _) = self.a.get(x) { x } else { self.a.put(Fst(x))? };
@@ -778,6 +779,10 @@ impl<'a> Elab<'a, '_> {
     fn with_part(&mut self, (x, ty): (E, E), fields: &[String], new: E, d: usize) -> Result<E> {
         let Some((field, inner)) = fields.split_first() else { return Ok(new) };
         self.a.tick(d)?;
+        if let Some((names, ty)) = self.a.part_names(self.module, ty)? && let Some(i) = names.iter().position(|n| n == field) {
+            let path: Vec<_> = named::steps(i, names.len()).map(str::to_owned).chain(inner.iter().cloned()).collect();
+            return self.with_part((x, ty), &path, new, d + 1)
+        }
         let ty = self.a.whnf(self.module, ty, d)?;
         let old = self.part((x, ty), field, d)?;
         let new = self.with_part(old, inner, new, d + 1)?;
@@ -944,17 +949,18 @@ impl<'a> Elab<'a, '_> {
     pub(super) fn gathered(&mut self, answer: E, goal: E, end: &Ending, d: usize) -> Result<E> {
         if let Some(stays) = &end.stays {
             let slots = &end.slots[..end.count];
-            let mut x = self.pack(slots)?.0;
-            if end.answers {
-                let ty = self.staying(stays)?;
-                x = self.a.put(Pair(ty, answer, x))?;
-            }
+            let ty = self.staying(stays)?;
+            let x = if end.answers {
+                let x = self.pack(slots)?.0;
+                self.a.put(Pair(ty, answer, x))?
+            } else { self.pack_as(slots, ty)? };
             return self.stayed(stays, slots, x, d)
         }
         if end.count == 0 { return if end.answers { Ok(answer) } else { self.a.put(Triv(0)) } }
         if end.inside {
-            let values = self.pack(&end.slots[..end.count])?.0;
-            if !end.answers { return Ok(values) }
+            let slots = &end.slots[..end.count];
+            if !end.answers { return self.pack_as(slots, goal) }
+            let values = self.pack(slots)?.0;
             let goal = self.a.whnf(self.module, goal, d)?;
             return self.a.put(Pair(goal, answer, values))
         }
@@ -983,7 +989,7 @@ impl<'a> Elab<'a, '_> {
 
     /// The pair that these are the two parts of. A body that ends with a call
     /// that lends returns what the call does, and goals show it that way.
-    fn halves(&mut self, x: E, y: E) -> Result<Option<E>> {
+    pub(super) fn halves(&mut self, x: E, y: E) -> Result<Option<E>> {
         let ((Global(i, _), xs), (Global(j, _), ys)) = (self.a.head_args(x), self.a.head_args(y)) else { return Ok(None) };
         let (Some(&of), Some(&same)) = (xs.last(), ys.last()) else { return Ok(None) };
         let pair = i.checked_sub(2).and_then(|id| self.module.families.get(&id))
@@ -1012,13 +1018,13 @@ impl<'a> Elab<'a, '_> {
             return Err(tactics::err(format!("this gives a value and also changes `{}`. Write the type of the value, as in `let r: T = …`",
                 self.ast[x])).at(self.ast[i].span))
         };
-        let state = self.pack(&inner)?.1;
-        let state = self.a.shift(state, 1)?;
+        let joined = self.pack(&inner)?.1;
+        let state = self.a.shift(joined, 1)?;
         let whole = self.a.put(Sigma(ty, state))?;
         let end = Ending { count: inner.len(), slots: inner.clone(), answers: true, inside: true, stays: None };
         let x = self.ending(at, whole, &end, d)?;
         let rest = self.a.put(Snd(x))?;
-        self.unpack(rest, &inner, slots)?;
+        self.unpack((rest, joined), &inner, slots)?;
         Ok(Some((self.a.put(Fst(x))?, ty)))
     }
 

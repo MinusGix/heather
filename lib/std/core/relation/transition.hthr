@@ -487,7 +487,7 @@ theorem StarDiagram::backward<A, B, I>(S: A → A → Sort, T: B → B → Sort,
 // What is reached going down from an accessible index is accessible.
 theorem Acc::down<I>(lt: I → I → Sort, n: Nat): (index, i: I) → StarN<I>(lt, n, index, i) → Acc(lt, i) → Acc(lt, index) {
     match n {
-        Zero => λ index i same acc => j(rel_symm(same), λ x _ => Acc(lt, x), acc),
+        Zero => λ index i same acc => j(same.symm, λ x _ => Acc(lt, x), acc),
         Succ(_) with (ih) => λ index i run acc => Acc::below(ih(run.witness, i, run.proof.right, acc), index, run.proof.left),
     }
 }
@@ -513,7 +513,7 @@ theorem Acc::plus<I>(lt: I → I → Sort, i: I, acc: Acc(lt, i)): Acc(λ x y =>
             let m = last.witness;
             let at_m = ih(m, last.proof.right);
             match Star::cases<I>(lt, index, m, last.proof.left) {
-                Inl(same) => j(rel_symm(same), λ x _ => Acc(λ x2 y2 => Plus<I>(lt, x2, y2), x), at_m),
+                Inl(same) => j(same.symm, λ x _ => Acc(λ x2 y2 => Plus<I>(lt, x2, y2), x), at_m),
                 Inr(closer) => Acc::below(at_m, index, closer),
             }
         }),
@@ -533,7 +533,7 @@ theorem WellFounded::empty<I>(): WellFounded<I>(λ x y => Void) { λ i => AccInt
 theorem WellFounded::nat_pred(): WellFounded<Nat>(λ index i => Succ(index) = i) {
     λ n => match n {
         Zero => AccIntro(0, λ j next => false_elim(succ_ne_zero(j, next))),
-        Succ(k) with (ih) => AccIntro(Succ(k), λ i next => j(rel_symm(succ_inj(i, k, next)), λ x _ => Acc<Nat>(λ j2 i2 => Succ(j2) = i2, x), ih)),
+        Succ(k) with (ih) => AccIntro(Succ(k), λ i next => j(succ_inj(i, k, next).symm, λ x _ => Acc<Nat>(λ j2 i2 => Succ(j2) = i2, x), ih)),
     }
 }
 

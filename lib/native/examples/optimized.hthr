@@ -315,6 +315,11 @@ namespace Native {
 
         theorem divided_always_jumps: (jumps_before(divided_always::native), jumps_after(divided_always::native)) == (1, 0) { Refl() }
 
+        // Three tests that keep a loop going, and the two that always hold are gone. The words are compared too.
+        theorem count_below_tests: (before(compares, count_below::native), after(compares, count_below::native)) == ((0, 4), (0, 2)) { Refl() }
+
+        theorem every_sixteenth_tests: (before(compares, every_sixteenth::native), after(compares, every_sixteenth::native)) == ((0, 2), (1, 1)) { Refl() }
+
         // ## Bits that change places
         theorem turned_less: (before(work, turned::native), after(work, turned::native)) == ((3, 0), (1, 0)) { Refl() }
 

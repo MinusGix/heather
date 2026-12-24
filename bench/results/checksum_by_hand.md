@@ -1,6 +1,6 @@
 # checksum_by_hand: does the library's loop cost anything?
 
-2026-12-24 21:21 UTC, commit 54c0c4de3  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.14 (0.15) | 0.94 (1.00) | 0.15 (0.15) | 0.17 (0.17) |
-| 131,072 | 0.16 (0.18) | 0.92 (1.17) | 0.12 (0.12) | 0.17 (0.17) |
-| 4,194,304 | 0.51 (0.59) | 1.13 (1.99) | 0.44 (0.53) | 0.53 (0.63) |
+| 4,096 | 0.15 (0.15) | 1.01 (1.03) | 0.15 (0.15) | 0.18 (0.18) |
+| 131,072 | 0.17 (0.17) | 1.00 (1.00) | 0.12 (0.13) | 0.17 (0.17) |
+| 4,194,304 | 0.56 (0.59) | 1.21 (2.82) | 0.46 (0.53) | 0.54 (0.56) |
 | instructions | 0.91 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 190 | 35 | 246 | 116 |
 
@@ -59,7 +59,7 @@ theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
 }
 
 // workaround: [[inferred-word-type-is-a-type-mismatch]]. That is why the facts about sums say `<u32>`.
-theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = ∑ x ∈ xs, x {
+theorem checksum_by_hand_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
     let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
 
@@ -81,7 +81,7 @@ theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum
         end = λ now over so_far => List::sum_end<u32>(so_far))
 }
 
-theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
 ```
 
 ## C
