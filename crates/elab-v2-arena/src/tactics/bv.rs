@@ -178,6 +178,11 @@ const LIBRARY: &[&str] = &[
     "Bool", "BitVec",
 ];
 
+impl crate::Module {
+    /// What `bv_decide` takes from the library, for a driver that loads on demand.
+    pub fn bv_names() -> impl Iterator<Item = &'static str> { LIBRARY.iter().chain(OPS.iter().chain(NAMED).map(|(name, _)| name)).copied() }
+}
+
 impl Elab<'_, '_> {
     pub(super) fn bv_decide(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let mut facts = vec![];
@@ -204,8 +209,7 @@ impl<'e, 'a, 'b> Front<'e, 'a, 'b> {
         let missing = "bv_decide needs `import std::tactic::bv_decide;`";
         // Look every name up first. A compact import loads what was missing and
         // tries again, so asking for one at a time would repeat all the work.
-        let names = || LIBRARY.iter().chain(OPS.iter().chain(NAMED).map(|(name, _)| name));
-        if names().filter(|name| el.module.known(name).is_none()).count() > 0 { return Err(err(missing)) }
+        if crate::Module::bv_names().filter(|name| el.module.known(name).is_none()).count() > 0 { return Err(err(missing)) }
         let boolean = el.module.known("Bool").ok_or_else(|| err(missing))?;
         let family = &el.module.families[&boolean];
         let mut ops: HashMap<u32, Op> = HashMap::default();

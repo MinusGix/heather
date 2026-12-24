@@ -59,6 +59,8 @@ pub struct Form {
     pub generic: usize,
     pub lends: Option<Lends>,
     pub instance: bool,
+    /// Whether it is `priv`.
+    pub private: bool,
     /// The tactics that prove parameters which a call leaves out. All of the
     /// parameters are listed then.
     pub tactics: Vec<(usize, String)>,
@@ -68,7 +70,7 @@ pub struct Form {
 
 /// The same for a nominal declaration, and its names.
 #[derive(Debug, Clone)]
-pub struct BlockForm(Vec<MemberForm>);
+pub struct BlockForm { members: Vec<MemberForm>, private: bool }
 
 #[derive(Debug, Clone)]
 struct MemberForm {
@@ -143,7 +145,7 @@ impl BlockForm {
                 _ => unreachable!(),
             }
             Some(form)
-        }).collect::<Option<_>>().map(Self)
+        }).collect::<Option<_>>().map(|members| Self { members, private: Module::modifier(ast, id) == Some("priv") })
     }
 }
 
@@ -265,6 +267,7 @@ impl Module {
                 m.defaults.insert(id, defaults);
             }
             m.register(name, id, modes);
+            if form.private { m.private.insert(id); }
             if let Some(symbol) = &form.notation { m.import_notation(symbol, id); }
             if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }
             Ok(())
@@ -285,8 +288,9 @@ impl Module {
                     drop(checking);
                     let mut ctor = range.start + b.members.len() as u32;
                     let mut members = vec![];
-                    ensure(form.0.len() == b.members.len(), "import block")?;
-                    for (f, decl) in form.0.iter().zip(&b.members) {
+                    ensure(form.members.len() == b.members.len(), "import block")?;
+                    if form.private { m.private.extend(range.clone()); }
+                    for (f, decl) in form.members.iter().zip(&b.members) {
                         ensure(f.ctors.len() == decl.ctors.len(), "import constructors")?;
                         let params = f.expanded(b.params.len())?;
                         let ty = m.db.borrow().decl_type(ctor).ok();
@@ -309,13 +313,13 @@ impl Module {
                             operators: f.operators.iter().map(|(op, i)| (m.field_operator(op, &decl.ctors[0].fields[*i]).0.to_owned(), *i)).collect(),
                         });
                     }
-                    let lends = form.0.iter().flat_map(|f| f.lends.iter().cloned()).collect();
+                    let lends = form.members.iter().flat_map(|f| f.lends.iter().cloned()).collect();
                     m.register_block(range, b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
                 }
                 Checked::Coind(b) => {
                     let _kernel = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_coind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
-                    let [f] = form.0.as_slice() else { return Err("import block".into()) };
+                    let [f] = form.members.as_slice() else { return Err("import block".into()) };
                     let params = f.expanded(b.params.len())?;
                     m.register_coind(range, b, Member {
                         name: f.name.clone(), class: false, parents: vec![], projections: f.projections.clone(),
@@ -356,7 +360,8 @@ impl Module {
         if !self.families.get(&class).is_some_and(|f| f.projections.iter().any(|p| p == method)) {
             return Err("unknown designation method".into());
         }
-        self.links.insert(row.op.clone(), (class, method.into()));
+        let (op, _) = Self::linked_operator(row).ok_or("unknown designation")?;
+        self.links.insert(op.into(), (class, method.into()));
         Ok(())
     }
 

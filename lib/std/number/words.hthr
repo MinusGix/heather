@@ -195,7 +195,7 @@ theorem Word::scale({ w: ℕ }, x: BitVec(w), v, m, k: ℕ, wide: w <= v, fits: 
 // Dividing a word by a constant.
 theorem Word::div_by_constant({ w: ℕ }, x: BitVec(w), v, d: ℕ, pos: 0 < d, wide: w <= v, fits: x.toNat() * reciprocal(d, w).fst < 2 ^ v): (x.resize(v) * BitVec::ofNat(reciprocal(d, w).fst) >> reciprocal(d, w).snd).toNat() = x.toNat() / d {
     rw(Word::scale(x, v, reciprocal(d, w).fst, reciprocal(d, w).snd, wide, fits));
-    div_by_constant(d, pos, Word::below(w, x))
+    std::number::reciprocal::div_by_constant(d, pos, Word::below(w, x))
 }
 
 theorem u32_div_ten(x: u32): (x.as_u64() * 0xCCCCCCCD >> 35).as_u32() = x / 10 {

@@ -33,6 +33,7 @@ impl Certificates {
             let mut ast = parse_file(&file.text);
             ast.roots.drain(..file.imports.len());
             let (start, mut batch) = (module.len(), vec![]);
+            module.enter(&file.name);
             module.extend_with(&ast, |d| batch.push(d)).unwrap_or_else(|e| panic!("{}: {}", file.name, e.message));
             decls.extend(module.reference_batch(start, &batch).unwrap());
         }

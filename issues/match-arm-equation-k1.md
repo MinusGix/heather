@@ -90,6 +90,7 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
   In the first branch the goal is still `(if m <= n { 1 } else { 2 }) == 1`. `rw(Condition::taken(k));` takes the step, if the `if` is written
   in the goal. If it is inside a function such as `xs.insert(x)`, one needs a theorem for each branch first
   (`insert_le` and `insert_gt` in `lib/std/finite/sorted.hthr`).
+- 2026-12-24: `match f(n) generalizing (h) { … }` changes neither the goal nor `h`: only a variable is replaced. Where `h: P(f(n))` says what `f` gave, one needs a theorem about any value first. In `lib/std/data/tree/balanced.hthr` these are `popped_node` and `balanced_followed_by`, and `first_of` and `followed_by` are functions of their own only for that.
 - 2026-12-24: `match h: c as M { … }` was accepted, and `h` was dropped. It is an error now ([[unread-syntax-to-restore]]). Without `as M`, the message is still that `h` is unknown.
 - 2026-12-24: **Done.** `match h: e { … }` and `if let h: p = e { … } else { … }` name the equation, and an arm has the value replaced in the goal and in every fact, with or without the name. The five programs, the six lemmas about `min` and `max`, and both arms of `count` (`match-eq-false-arm-kernel-rejects`) are in `crates/k1-cli/tests/matches.hthr`. `find_round` in the compiler sketch decides by itself.
   - The `else` of an `if let` gets `h: o = None`, or one equation for each constructor that is left. That says more than `¬ ∃ x, o = Some(x)`, and nested patterns compose.
