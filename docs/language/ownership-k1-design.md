@@ -533,6 +533,27 @@ Neither half has to be written. The check finds both, with two things in its tab
 - **A field that is lent has a name of its own.** `next` gets `it.at` as one owner and the list as another. So `it.at := rest` replaces everything that was known of `it.at`, and the old value is forgotten. For the caller nothing changes: `it` may lie in a list, `its[i].next()`, and the check still knows that what two different cells hold is apart.
 - **A result says which names it comes from.** `a` comes from what `it.at` held, and so does the new `it.at`. The table of `next` says that these two are apart. The caller puts its own names there. On the second call, `b` comes from the new `it.at`, and `a` is apart from that.
 
+### A method, and the fields that it leaves alone
+
+```heather
+struct Shop { customers, products, orders, …: Table, count: u64 }
+
+fn add_customer(self: &mut Shop) { self.count += 1;  … self.customers.spot(…) … }
+
+let o := self.orders.spot(r.order);
+self.add_customer();
+o.fill();                              // still good
+```
+
+Rust refuses this: the call lends all of `self`, and that ends `o`. Here the call lends `customers` and `count`, because the code of `add_customer` touches nothing else. **That needs no new rule.** A struct goes in as its fields already, like the iterator above, and a field that the code never touches needn't go in. Which ones it touches is read off the code, and so is in which of them it moves something.
+
+- `o` stays, since `orders` wasn't lent. A place in `customers` ends, and so does one that points to `count`, which is written.
+- If a method calls another one with `self`, it touches what that one touches. If it hands on `self` as a whole, as in `swap(self, other)`, it touches everything.
+- **What it costs:** a change in the body of `add_customer` can now make a caller fail, which is why Rust doesn't do it. Inside a project the message can say so: "`add_customer` touches `orders`, in line 12". For an exported method I would do as with "moves nothing": the caller only counts on what the signature states, `fn add_customer(self: &mut{customers, count} Shop)`, and without that all of `self` is lent.
+- **On the machine** the prototype passes one address for each field that is lent. All fields lie at a fixed distance from `self`, so one address is enough. That is a step for the compiler, and isn't proved here.
+
+*Checked:* `other_field_stays`, `found_in_code`. *Refused:* `its_field_ends`, `written_field_ends`.
+
 ### Everything else is a proposition
 
 "These two are apart", "this function moves nothing": neither is a word of the language. Anybody can state and prove them, and the check writes the proof where it can.
@@ -921,7 +942,7 @@ p.fill();
 ```
 
 **The check accepts it as written.** `spot` may move the table that it is lent, and it is lent only `self.customers`. So it spoils what lies there and nothing in the other four fields. Reading another table in between is fine. Reading `self.customers` itself before `c.fill()` ends `c` (`reads_too_early`). The import doesn't do it. *Checked,* with lists for tables: `five_at_once`. A second `self.customers.spot(…)` before `c.fill()` spoils `c`
-(`not_two_in_one`), and so does lending all of `self` to something that may move (`not_the_whole`).
+(`not_two_in_one`), and so does lending all of `self` to something that may move (`not_the_whole`). A method on `self` lends only the fields that it touches ([§6](#a-method-and-the-fields-that-it-leaves-alone)).
 
 **The signature** has to say only where the place is:
 

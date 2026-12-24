@@ -779,6 +779,106 @@ namespace Places {
         // Something that may move all of `shop`.
         theorem not_the_whole(): tries_shop(append(five_spots(), append([spot_in(12, 0)], five_fills()))) == Answer::no(Why::ended(6)) { Refl() }
 
+        // # A method on `&mut self`, and the fields that it leaves alone
+        // A struct goes in as its fields, each an owner. The method is written for all of them, and a call
+        // lends those that its code touches. Nobody writes that down: `touched` reads it off the code.
+        fn touched(c: Code) → List<Nat> {
+            match c {
+                op(o) => match o {
+                    lend(_, j, _) => [j],
+                    _ => Nil
+                },
+                seq(_, _) with (a, b) => append(a, b),
+                branch(_, _, _) with (a, b) => append(a, b),
+                block(_) with (ih) => ih,
+                repeat(_) with (ih) => ih,
+                _ => Nil
+            }
+        }
+
+        // Those of the first `k` that are in `xs`, in order.
+        fn fields_in(k: Nat, xs: List<Nat>) → List<Nat> {
+            match k {
+                Zero => Nil,
+                Succ(j) with (ih) => append(ih, on_side(among(j, xs), [j], Nil))
+            }
+        }
+
+        fn place_in(xs: List<Nat>, j: Nat) → Nat {
+            match xs {
+                Nil => 0,
+                Cons(x, _) with (ih) => on_side(same(x, j), 0, Succ(ih))
+            }
+        }
+
+        // The same code, with these owners only.
+        // Each constructor has an arm: issues/arm-of-recursion-sees-the-first-argument.md
+        fn only_these(js: List<Nat>, c: Code) → Code {
+            match c {
+                op(o) => match o {
+                    lend(d, j, way) => Code::op(Op::lend(d, place_in(js, j), way)),
+                    _ => Code::op(o)
+                },
+                call(d) => Code::call(d),
+                leave(l) => Code::leave(l),
+                only(keep) => Code::only(keep),
+                seq(_, _) with (a, b) => Code::seq(a, b),
+                branch(r, _, _) with (a, b) => Code::branch(r, a, b),
+                block(_) with (ih) => Code::block(ih),
+                repeat(_) with (ih) => Code::repeat(ih),
+                skip => Code::skip
+            }
+        }
+
+        fn numbers_to(n: Nat) → List<Nat> {
+            match n {
+                Zero => Nil,
+                Succ(j) with (ih) => append(ih, [j])
+            }
+        }
+
+        fn only_at(j: Nat) → List<Bool> {
+            match j {
+                Zero => [true],
+                Succ(_) with (ih) => Cons(false, ih)
+            }
+        }
+
+        // In which of its fields does it move nothing? One asks the check, for each alone.
+        fn moves_nothing(rs: List<Program>, n: Nat, start: Known, c: Code) → List<Bool> { each(|j| passes_check(table_of(rs), routine(rs, n, only_at(j), Nil, start, c)), numbers_to(n)) }
+
+        // A method on a struct with `k` fields, which has `words` numbers as its other arguments.
+        fn method(rs: List<Program>, k, words: Nat, c: Code) → Program {
+            let js = fields_in(k, touched(c));
+            let n = len(js);
+            let c = only_these(js, c);
+            routine(rs, n, moves_nothing(rs, n, plain(n, words), c), Nil, plain(n, words), c)
+        }
+
+        // fn add_customer(self: &mut Shop) { self.count += 1; self.customers.spot(); }
+        // `customers` is the field 0, and `count` the field 3.
+        fn add_customer() → Code { one_after([lend(1, 3), load(2, 1), plus_one(2, 2), store(1, 2), lend(3, 0), spot_in(4, 3)]) }
+
+        fn with_method() → List<Program> { append(with_spot(), [method(with_spot(), 5, 0, add_customer())]) }
+
+        theorem method_passes(): passes_check(table_of(with_method()), method(with_spot(), 5, 0, add_customer())) == true { Refl() }
+
+        // It moves things in `customers` only. At a call the fields of `shop` are in the registers 1 to 5.
+        theorem found_in_code(): (fields_in(5, touched(add_customer())), moves_nothing(with_spot(), 2, plain(2, 0), only_these([0, 3], add_customer()))) == ([0, 3], [false, true]) { Refl() }
+
+        fn add_call() → Code { call(7, each(|j| Succ(j), fields_in(5, touched(add_customer()))), Nil, Nil) }
+
+        fn shop_with(c: List<Code>) → Answer { check(with_method(), 1, plain(1, 0), one_after(append(fields(), c))) }
+
+        // let o = shop.orders.spot(); shop.add_customer(); *o = 7;
+        theorem other_field_stays(): shop_with([let_(12, 7), spot_in(6, 2), add_call(), store(6, 12)]) == Answer::fine { Refl() }
+
+        // let c = shop.customers.spot(); shop.add_customer(); *c = 7;
+        theorem its_field_ends(): shop_with([let_(12, 7), spot_in(6, 1), add_call(), store(6, 12)]) == Answer::no(Why::ended(6)) { Refl() }
+
+        // let n = &mut shop.count; shop.add_customer(); *n = 7;
+        theorem written_field_ends(): shop_with([let_(12, 7), same_(6, 4), add_call(), store(6, 12)]) == Answer::no(Why::ended(6)) { Refl() }
+
         // `it` holds a place in `xs`, and only `it` is lent. The routine couldn't say what that place is.
         fn one_iter() → Program { routine(library0(), 1, Nil, Nil, begins(1, [(0, Nil)], Nil), Code::skip) }
 
