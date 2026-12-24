@@ -1,0 +1,460 @@
+// The second entrance of a routine: two instructions that turn the number of a word into its address,
+// and a jump into the routine. `entrance_serves` says that a call through it does what `Through` says.
+//
+// The routine doesn't know that it works on memory that Linux gave while the program ran. For it that is
+// a buffer like any other. So inside it the thread may use one range more than the program had at its
+// start, and it is just that buffer (`Walk::on_part`).
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::word;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::window;
+import std::memory::lists;
+import std::memory::middle;
+import std::memory::space;
+import std::world::thing;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::General;
+import x86::Syntax::General::{ Move };
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Follow;
+import x86::Thread::Inside;
+import x86::Thread::Linux;
+import x86::Thread::More;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Ranges;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::WideMemory;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::op::{ Native::or_zero };
+import native::code;
+import native::outside;
+import native::entrance;
+import native::entrance::{ Native::plain };
+import self::convention;
+import self::does;
+import self::does::{ Native::Does };
+import self::encoded;
+import self::facts;
+import self::frame;
+import self::given_right;
+import self::row;
+import self::shows;
+import self::landed;
+import self::names;
+import self::renamed;
+import self::laid;
+import self::place;
+import self::parts;
+import self::routine;
+import self::called;
+import self::finished;
+import self::called_back;
+import self::callee;
+import self::callee::{ Native::nowhere };
+import self::one_area;
+import self::offsets;
+import self::select;
+import self::arrives;
+import self::target;
+import self::x86;
+
+namespace Native {
+    // ## One range more
+    theorem or_false(a: Bool): (a || false) = a {
+        match a {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    theorem middle_in(c, b, d: Bool, h: (c || b) = true): ((c || d) || b) = true { by ground(h) }
+
+    theorem middle_last(c, b, d: Bool, h: d = true): ((c || d) || b) = true { by ground(h) }
+
+    theorem or_moves(a, b, c, d: Bool, h: a = true → (c || b) = true, x: (a || d) = true): ((c || d) || b) = true {
+        match a generalizing (h, x) {
+            true => middle_in(c, b, d, h(Refl())),
+            false => middle_last(c, b, d, x)
+        }
+    }
+
+    theorem or_rest(a, b: Bool, no: a = false, h: (a || b) = true): b = true { by ground(no, h) }
+
+    theorem or_first(a, b: Bool, no: b = false, h: (a || b) = true): a = true { by ground(no, h) }
+
+    // The range that comes first may as well come last.
+    theorem range_last({ own: Rights }, r: Range, more: List<Range>): Rights::Within((own.with_range(r)).having(more), (own.having(more)).with_range(r)) {
+        match more {
+            Nil => Rights::within_self(_),
+            Cons(q, _) with (ih) => Rights::Within::mk(ih.reads, λ a w => or_moves(_, _, _, _, ih.writes(a), w), ih.code, ih.features)
+        }
+    }
+
+    // Linux has given all of `r`.
+    fn All_came(o: World, r: Range) → Sort { (a: Linear) → Range::Has(r, a) → Came_later(o, a) }
+
+    theorem came_writes({ own: Rights }, more: List<Range>, a: Linear, h: List::any(more, λ r => Linux::Fills::within(r.start, r.size, a)) = true): (own.having(more)).writes(a) = true {
+        match more generalizing (h) {
+            Nil => false_elim(impossible_ft(h)),
+            Cons(r, rest) with (ih) => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
+                Inl(yes) => Rights::or_right(_, _, yes),
+                Inr(no) => Rights::or_left(_, _, ih(or_rest(_, _, no, h)))
+            }
+        }
+    }
+
+    // What the thread may do with this one range more, it may do since Linux gave that.
+    theorem part_within({ own: Rights }, r: Range, o: World, came: All_came(o, r)): Rights::Within(o.may(own.with_range(r)), o.may(own)) {
+        let last := range_last(own := own, r, o.given);
+        Rights::Within::mk(last.reads, λ a w => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
+            Inl(yes) => came_writes(o.given, a, came(a, le_of_leb(_, _, yes))),
+            Inr(no) => or_first(_, _, no, last.writes(a, w))
+        }, last.code, last.features)
+    }
+
+    // What goes well with this range goes well without saying so.
+    theorem Walk::on_part({ own: Rights }, r: Range, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, h: Walk(own.with_range(r), asks, Q, o, v), came: All_came(o, r)): Walk(own, asks, Q, o, v) {
+        match h generalizing (came) {
+            there(o, v, h) => Walk::there(o, v, h),
+            by_itself(o, v, K, some, gets, _) with (later) => Walk::by_itself(o, v, K, some, Eventually::with_more(part_within(r, o, came), gets), λ w k => later(w, k)(came)),
+            asks_for(o, v, i, may, call, back, about, stays, _) with (later) => Walk::asks_for(o, v, i, may, Linux::Asks::with_more(part_within(r, o, came), call), back, about, stays, λ u => later(u)(λ a in_ => Came_later::still(o, i, _, a, came(a, in_))))
+        }
+    }
+
+    // ## What the routine finds
+    theorem part_sound({ own: Rights }, r: Range, sound: Rights::Sound(own), low: (a: Linear) → Range::Has(r, a) → Bits::toNat(a) < pow(2, 47), clear: (a: Linear) → Range::Has(r, a) → own.code(a) = None): Rights::Sound(own.with_range(r)) {
+        Rights::Sound(low = λ la owned => match owned {
+            Inl(readable) => match readable {
+                Inl(reads) => sound.low(la, Inl(Inl(reads))),
+                Inr(writes) => match bool_dec(Linux::Fills::within(r.start, r.size, la)) {
+                    Inl(yes) => low(la, le_of_leb(_, _, yes)),
+                    Inr(no) => sound.low(la, Inl(Inr(or_first(_, _, no, writes))))
+                }
+            },
+            Inr(code) => sound.low(la, Inr(code))
+        }, fixedCode = λ la writes => match bool_dec(Linux::Fills::within(r.start, r.size, la)) {
+            Inl(yes) => clear(la, le_of_leb(_, _, yes)),
+            Inr(no) => sound.fixedCode(la, or_first(_, _, no, writes))
+        })
+    }
+
+    // It has the same part of the stack.
+    fn part_frame({ own: Rights }, f: Frame(own), r: Range, sound: Rights::Sound(own.with_range(r))) → Frame(own.with_range(r)) { Frame::mk(sound, f.offers, f.low, f.under, f.sp, f.starts, f.slots, λ a in_ => Rights::or_left(_, _, f.writes(a, in_)), f.small, f.kept, f.asks, f.down) }
+
+    theorem read_more({ own: Rights }, f: Frame(own), r: Range, sound: Rights::Sound(own.with_range(r)), q: Range, h: CanRead(f, q)): CanRead(part_frame(f, r, sound), q) { (λ a in_ => Within::readable(Rights::within_more(Rights::within_self(own), r), a, h.fst(a, in_)), h.snd) }
+
+    // Its buffer is this range. No memory comes while it runs, since it can't ask for any.
+    fn part_area(all, r: Range) → Nat → Range {
+        λ i => match i {
+            Zero => all,
+            Succ(i) => way(same(Succ(i), first_own), r, nowhere)
+        }
+    }
+
+    fn part_areas({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), grows: Grows(A.at_), r: Range, inside: Range::Inside(r, later_range), sound: Rights::Sound(own.with_range(r)), may': Nat → Bool, no: may'(0) = false) → Areas(own.with_range(r), part_frame(f, r, sound), may') {
+        let far := A.clear(grows);
+        let g := part_frame(f, r, sound);
+        have mine: CanWrite(g, r) := (λ a in_ => Rights::or_right(_, _, leb_true(_, _, in_)), λ a on_stack in_ => far.frame(a, on_stack, inside(a, in_)));
+        have none_read: CanRead(g, nowhere) := (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad));
+        have none_write: CanWrite(g, nowhere) := (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad));
+        Areas::mk(part_area(A.at_(0), r), λ i j other can => match i generalizing (other, can) {
+            Zero => impossible_ft(chain(flip(no), can)),
+            Succ(i) => match j generalizing (other) {
+                Zero => buffer_or_none(λ(q: Range) => Range::Apart(q, A.at_(0)), r, _, same(Succ(i), first_own), λ a in_ bad => far.areas(0)(a, bad, inside(a, in_)), λ a in_ _ => not_nowhere(a, in_)),
+                Succ(j) => one_apart(r, _, _, same(Succ(i), first_own), same(Succ(j), first_own), not_nowhere, not_nowhere, both_first(Succ(i), Succ(j), other))
+            }
+        }, λ i => match i {
+            Zero => read_more(f, r, sound, _, A.reads(0)),
+            Succ(i) => buffer_or_none(λ(q: Range) => CanRead(g, q), r, _, same(Succ(i), first_own), (λ a in_ => Inr(mine.fst(a, in_)), mine.snd), none_read)
+        }, λ i can => match i generalizing (can) {
+            Zero => impossible_ft(chain(flip(no), can)),
+            Succ(i) => buffer_or_none(λ(q: Range) => CanWrite(g, q), r, _, same(Succ(i), first_own), mine, none_write)
+        }, A.constants, A.few, A.full, λ a in_ writes => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
+            Inl(yes) => far.areas(0)(a, in_, inside(a, le_of_leb(_, _, yes))),
+            Inr(none) => A.fixed(a, in_, or_first(_, _, none, writes))
+        }, λ grows => false_elim(nowhere_grows(grows)))
+    }
+
+    // ## The part of the memory
+    theorem part_long(ws: List<u64>, start, n: Nat, there: start + n <= len(ws)): len(window(ws, start, start + n)) = n { Offsets::part_length(ws, start, n, there) }
+
+    theorem part_small(ws, xs: List<u64>, start, n: Nat, long: len(xs) = n, there: start + n <= len(ws), h: bytes_of(Width::w64) * len(ws) < pow(2, 64)): bytes_of(Width::w64) * len(xs) < pow(2, 64) { eq_subst_l(λ(k: Nat) => 8 * k < pow(2, 64), long, Offsets::fewer(start, n, len(ws), there, h)) }
+
+    // Where the word with this number is.
+    fn part_start(start: Nat) → Linear { BitVec::add(later_start, BitVec::ofNat(8 * start)) }
+
+    fn the_part(start, n: Nat) → Range { Range::mk(part_start(start), 8 * n) }
+
+    fn all_words(ws: List<u64>) → Range { Range::mk(later_start, 8 * len(ws)) }
+
+    theorem small_space: 8 * Space::most < pow(2, 60) { le_of_leb(_, _, Refl()) }
+
+    theorem word_there(start, i: Nat): BitVec::add(part_start(start), BitVec::ofNat(8 * i)) = BitVec::add(later_start, BitVec::ofNat(8 * (start + i))) { chain(Linear::plus_plus(later_start, 8 * start, 8 * i), map_eq(λ(k: Nat) => BitVec::add(later_start, BitVec::ofNat(k)), _, _, Offsets::eight_words(start, i))) }
+
+    // In place, it is a buffer.
+    theorem part_lies(m: Bytewise, ws: List<u64>, start, n: Nat, there: start + n <= len(ws), h: Lies(Width::w64, m, all_words(ws), later_start, ws)): Lies(Width::w64, m, the_part(start, n), part_start(start), window(ws, start, start + n)) {
+        have long: len(window(ws, start, start + n)) = n := part_long(ws, start, n, there);
+        Lies::mk(part_small(ws, _, start, n, long, there, h.small), λ i low => Range::part(part_start(start), 8 * n, 8 * i, 8, Offsets::word_below(i, n, eq_subst_r(λ(k: Nat) => i < k, long, low))), λ i low => {
+            have low: i < n := eq_subst_r(λ(k: Nat) => i < k, long, low);
+            chain(map_eq(λ(a: Linear) => Bytewise::word(m, 64, 8, a), _, _, word_there(start, i)), chain(h.words(start + i, Offsets::start_below(start, n, len(ws), i, there, low)), map_eq(λ(o: Option<u64>) => or_zero(o), _, _, flip(nth_window(ws, Offsets::inside_window(start, i, n, low))))))
+        })
+    }
+
+    // A byte of the word `i` that is in the part.
+    theorem byte_index(start, n, i, all: Nat, there: start + n <= all, few: all <= Space::most, low: i < all, a: Linear, x: Range::Has(Range::mk(BitVec::add(later_start, BitVec::ofNat(8 * i)), 8), a), y: Range::Has(the_part(start, n), a)): start <= i ∧ i < start + n {
+        let ⟨x_low, x_high⟩ := Offsets::offset_in(a, later_start, 8 * i, 8, Offsets::few_bytes(i, 1, all, Space::most, Offsets::next_low(low), few, small_space), x);
+        let ⟨y_low, y_high⟩ := Offsets::offset_in(a, later_start, 8 * start, 8 * n, Offsets::few_bytes(start, n, all, Space::most, there, few, small_space), y);
+        Offsets::word_index(i, start, n, Bits::toNat(BitVec::sub(a, later_start)), x_low, x_high, y_low, y_high)
+    }
+
+    // A buffer of `n` words in room for `n` words begins where the room begins.
+    theorem begins_there(m: Bytewise, r: Range, n: Nat, size: r.size = 8 * n, some: 0 < n, few: n <= Space::most, p: Bits(64), xs: List<u64>, long: len(xs) = n, h: Lies(Width::w64, m, r, p, xs)): p = r.start {
+        have in_: ∀ i: Nat, i < n → ∀ j: Nat, j < 8 → Bits::toNat(BitVec::sub(BitVec::add(BitVec::add(p, BitVec::ofNat(8 * i)), BitVec::ofNat(j)), r.start)) < 8 * n := λ i low j small => eq_subst_r(λ(k: Nat) => Bits::toNat(BitVec::sub(BitVec::add(BitVec::add(p, BitVec::ofNat(8 * i)), BitVec::ofNat(j)), r.start)) < k, size, h.inside(i, eq_subst_l(λ(k: Nat) => i < k, long, low), _, Range::at(BitVec::add(p, BitVec::ofNat(8 * i)), 8, j, small)));
+        have first: Bits::toNat(BitVec::sub(p, r.start)) < 8 * n := eq_subst_r(λ(a: Linear) => Bits::toNat(BitVec::sub(a, r.start)) < 8 * n, chain(Linear::plus_zero(_), Linear::plus_zero(p)), in_(0, some, 0, le_of_leb(1, 8, Refl())));
+        have last: Bits::toNat(BitVec::sub(BitVec::add(p, BitVec::ofNat(8 * Offsets::past(n, 1) + 7)), r.start)) < 8 * n := eq_subst_r(λ(a: Linear) => Bits::toNat(BitVec::sub(a, r.start)) < 8 * n, Linear::plus_plus(p, 8 * Offsets::past(n, 1), 7), in_(_, Offsets::last_low(n, some), 7, le_of_leb(8, 8, Refl())));
+        Offsets::no_slack(p, r.start, n, some, Offsets::few_words(n, n, 0, Space::most, le_refl(_), few, small_space), first, last)
+    }
+
+    // What the routine left in the part, and all that was there before around it.
+    theorem whole_lies(m, m': Bytewise, ws: List<u64>, start, n: Nat, there: start + n <= len(ws), few: len(ws) <= Space::most, h: Lies(Width::w64, m, all_words(ws), later_start, ws), p: Bits(64), xs: List<u64>, long: len(xs) = n, now: Lies(Width::w64, m', the_part(start, n), p, xs), same_: ∀ a: Linear, Range::Has(later_range, a) → (Range::Has(the_part(start, n), a) → Empty) → m'(a) = m(a)): Lies(Width::w64, m', all_words(put_window(ws, start, xs)), later_start, put_window(ws, start, xs)) {
+        let ys := put_window(ws, start, xs);
+        have size: len(ys) = len(ws) := Offsets::put_length(ws, start, xs, long, there);
+        have begins: start <= len(ws) := Offsets::start_low(there);
+        have around: ∀ i: Nat, i < len(ws) → (start <= i ∧ i < start + n → Empty) → Bytewise::word(m', 64, 8, BitVec::add(later_start, BitVec::ofNat(8 * i))) = word_at(ws, i) := λ i low out => chain(Bytewise::same_word(m', m, 64, 8, _, λ a in_ => same_(a, words_inside(few, a, h.inside(i, low, a, in_)), λ bad => out(byte_index(start, n, i, len(ws), there, few, low, a, in_, bad)))), h.words(i, low));
+        Lies::mk(eq_subst_l(λ(k: Nat) => 8 * k < pow(2, 64), size, h.small), λ i low => Range::part(later_start, 8 * len(ys), 8 * i, 8, Offsets::word_below(i, len(ys), low)), λ i low => {
+            have low: i < len(ws) := eq_subst_r(λ(k: Nat) => i < k, size, low);
+            let is_ := λ(x: u64) => Bytewise::word(m', 64, 8, BitVec::add(later_start, BitVec::ofNat(8 * i))) = x;
+            match lt_or_ge(i, start) {
+                Inl(lower) => eq_subst_l(is_, map_eq(λ(o: Option<u64>) => or_zero(o), _, _, nth_put_window_before(ws, start, xs, i, begins, lower)), around(i, low, λ both => Offsets::not_there(both, Inl(lower)))),
+                Inr(upper) => match lt_or_ge(i, start + n) {
+                    Inl(to) => {
+                        let j := Offsets::past(i, start);
+                        have split: i = start + j := Offsets::past_is(i, start, upper);
+                        have small: j < len(xs) := eq_subst_l(λ(k: Nat) => j < k, long, Offsets::past_low(i, start, n, upper, to));
+                        have begin_: p = part_start(start) := begins_there(m', the_part(start, n), n, Refl(), Offsets::some_words(j, n, eq_subst_r(λ(k: Nat) => j < k, long, small)), Offsets::fewer_words(there, few), p, xs, long, now);
+                        have at_: BitVec::add(later_start, BitVec::ofNat(8 * i)) = BitVec::add(p, BitVec::ofNat(8 * j)) := chain(map_eq(λ(k: Nat) => BitVec::add(later_start, BitVec::ofNat(8 * k)), _, _, split), chain(flip(word_there(start, j)), map_eq(λ(q: Linear) => BitVec::add(q, BitVec::ofNat(8 * j)), _, _, flip(begin_))));
+                        have value: word_at(ys, i) = word_at(xs, j) := map_eq(λ(o: Option<u64>) => or_zero(o), _, _, chain(map_eq(λ(k: Nat) => nth(ys, k), _, _, split), nth_put_window(ws, start, xs, j, begins, small)));
+                        chain(map_eq(λ(a: Linear) => Bytewise::word(m', 64, 8, a), _, _, at_), chain(now.words(j, small), flip(value)))
+                    },
+                    Inr(behind) => eq_subst_l(is_, map_eq(λ(o: Option<u64>) => or_zero(o), _, _, nth_put_window_after(ws, start, xs, i, begins, eq_subst_l(λ(k: Nat) => start + k <= i, long, behind))), around(i, low, λ both => Offsets::not_there(both, Inr(behind))))
+                }
+            }
+        })
+    }
+
+    // ## The code
+    // The address of the first word there can be, and the one of the word that the caller means.
+    fn first_there → Instr { Asm::movImm(Size::b64, Gpr::r11, 0x10_0000_0000) }
+
+    fn from_number → Instr { Instr::move(Move::lea(Size16Up::b64, Gpr::rdi, Does::scaled(Gpr::r11, Gpr::rdi, Scale::x8, BitVec::ofNat(0)))) }
+
+    fn entrance_code → List<Instr> { [first_there, from_number] }
+
+    // The jump goes so far on.
+    fn entrance_lines(by_: Bits(64)) → List<AsmLine> { append(lines_of(entrance_code), [jmp_line(by_)]) }
+
+    fn turned_regs(g: Gprs, address: Linear) → Gprs { g with { r11 = later_start, rdi = address } }
+
+    // Where the thread is then, and what it has. Only these two registers have changed.
+    struct Turned(x, w: View, there, address: Linear) {
+        rip: w.rip = there,
+        gpr: w.gpr = turned_regs(x.gpr, address),
+        mem: w.mem = x.mem,
+        kept: w.kept = x.kept,
+        vec: w.vec = x.vec,
+        up: w.flags.df = x.flags.df
+    }
+
+    theorem turned_address(start: Bits(64)): BitVec::add(BitVec::add(later_start, Act::scaled(start, Scale::x8)), BitVec::ofNat(0)) = part_start(Bits::toNat(start)) { chain(BitVec::add_zero(_), map_eq(λ(x: Bits(64)) => BitVec::add(later_start, x), _, _, scaled_is(Width::w64, start))) }
+
+    // All but the registers and the place of the thread.
+    struct Same_rest(x, w: View) {
+        mem: w.mem = x.mem,
+        kept: w.kept = x.kept,
+        vec: w.vec = x.vec,
+        up: w.flags.df = x.flags.df
+    }
+
+    theorem Same_rest::then({ x, y, z: View }, h: Same_rest(x, y), g: Same_rest(y, z)): Same_rest(x, z) { Same_rest::mk(chain(g.mem, h.mem), chain(g.kept, h.kept), chain(g.vec, h.vec), chain(g.up, h.up)) }
+
+    // The registers are these now.
+    struct Now_has(g: Gprs, x, w: View) {
+        gpr: w.gpr = g,
+        rest: Same_rest(x, w)
+    }
+
+    theorem turned({ own: Rights }, sound: Rights::Sound(own), x: View, la, by_, to: Linear, at_: x.rip = la, there: Lines(own, la, entrance_lines(by_)), goes: BitVec::add(past_lines(la, entrance_lines(by_)), by_) = to, low: Low(to)): Eventually(own, λ w => Turned(x, w, to, part_start(Bits::toNat(x.gpr.rdi))), x) {
+        let two := lines_append(own, la, lines_of(entrance_code), [jmp_line(by_)], there);
+        let one := two_parts(own, la, [first_there], [from_number], two.fst);
+        let next := past_lines(la, lines_of(entrance_code));
+        have jump: Lines(own, next, [jmp_line(by_)]) := eq_subst_l(λ(a: Linear) => Lines(own, a, [jmp_line(by_)]), past_size(la, lines_of(entrance_code)), two.snd);
+        let P1 := λ(w: View) => Now_has(x.gpr with { r11 = later_start }, x, w);
+        Eventually::then(line_does(own, sound, P1, x, la, _, first_there, Refl(), at_, one.fst, λ u => ((), Now_has::mk(Refl(), Same_rest::mk(Refl(), Refl(), Refl(), Refl())))), λ y h => {
+            let P2 := λ(w: View) => Now_has(y.gpr with { rdi = BitVec::add(BitVec::add(y.gpr.r11, Act::scaled(y.gpr.rdi, Scale::x8)), BitVec::ofNat(0)) }, y, w);
+            Eventually::then(line_does(own, sound, P2, y, _, _, from_number, Refl(), h.snd, one.snd, λ u => Does::bind(_, _, _, _, Does::scaled_offset(Gpr::r11, Gpr::rdi, Scale::x8, BitVec::ofNat(0), y.gpr.r11, y.gpr.rdi, _, _, Refl(), Refl(), ((), Now_has::mk(Refl(), Same_rest::mk(Refl(), Refl(), Refl(), Refl())))))), λ z e => {
+                have rest: Same_rest(x, z) := h.fst.rest.then(e.fst.rest);
+                have address: z.gpr = turned_regs(x.gpr, part_start(Bits::toNat(x.gpr.rdi))) := chain(e.fst.gpr, chain(map_eq(λ(g: Gprs) => (g with { rdi = BitVec::add(BitVec::add(g.r11, Act::scaled(g.rdi, Scale::x8)), BitVec::ofNat(0)) }), _, _, h.fst.gpr), map_eq(turned_regs(x.gpr), _, _, turned_address(x.gpr.rdi))));
+                have goes_on: BitVec::add(past_line(z.rip, (jmp_line(by_)).bytes), by_) = to := chain(map_eq(λ(a: Linear) => BitVec::add(past_line(a, (jmp_line(by_)).bytes), by_), _, _, e.snd), goes);
+                step_lines(own, sound, _, z, next, _, Asm::jmp(by_), e.snd, jump, λ u => ((low_at(_, _, goes_on, low), ()), Eventually::now(_, Turned::mk(goes_on, address, rest.mem, rest.kept, rest.vec, rest.up))))
+            })
+        })
+    }
+
+    // ## What it gets
+    // The two registers that the entrance changes aren't this one.
+    struct Spared(p: Nat) {
+        rdi: same(p, 4) = false,
+        r11: same(p, 8) = false
+    }
+
+    theorem same_words(g: Gprs, address: Linear, l: Nat, small: l < 15, h: Spared(l)): reg_words(turned_regs(g, address))(l) = reg_words(g)(l) {
+        have all: ForEach(15, λ l => same(l, 4) = false → same(l, 8) = false → reg_words(turned_regs(g, address))(l) = reg_words(g)(l)) := (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ no _ => impossible_tf(no), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ no => impossible_tf(no), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), ())))))))))))))));
+        for_each(15, λ l => same(l, 4) = false → same(l, 8) = false → reg_words(turned_regs(g, address))(l) = reg_words(g)(l), all, l, small)(h.rdi, h.r11)
+    }
+
+    // The words of the thread at the routine.
+    fn words_at(w: View) → Nat → Bits(64) { with_row(reg_words(w.gpr), w) }
+
+    theorem stack_index(n, over, t, p: Nat, is_: p = 15 + t, small: p < 15 + over): t + Succ(n) < Succ(n) + over { by omega }
+
+    theorem over_index(p, t, n: Nat, is_: p = 15 + t): p + Succ(n) = 15 + (t + Succ(n)) { by omega }
+
+    // Every other word of the arguments and of the kept registers is the same.
+    theorem same_place({ own: Rights }, f: Frame(own), r: Range, sound: Rights::Sound(own.with_range(r)), n: Nat, v: Convention, slots: f.slots = all_slots(n, v), regs: Nat → Bits(64), x, w: View, address: Linear, had: ∀ l: Nat, l < 15 → nth(all_regs(x.gpr), l) = Some(regs(l)), gpr: w.gpr = turned_regs(x.gpr, address), mem: w.mem = x.mem, o, o': World, p: Nat, small: p < 15 + v.over, h: Spared(p)): (entered(part_frame(f, r, sound), words_at(w), Memory::mk(w.mem, o'))).at(seen_inside(n, p)) = (entered(f, regs, Memory::mk(x.mem, o))).at(seen_inside(n, p)) {
+        let g := part_frame(f, r, sound);
+        match lt_or_ge(p, 15) {
+            Inl(lower) => {
+                have low: p < 15 := lower;
+                have here: seen_inside(n, p) = p := way_false(_, _, _, leb_false(15, p, low));
+                have old: reg_words(x.gpr)(p) = regs(p) := some_same(_, _, chain(flip(reg_words_right(x.gpr, p, low)), had(p, low)));
+                have word_: words_at(w)(p) = regs(p) := chain(below_row(reg_words(w.gpr), w, p, low), chain(map_eq(λ(g: Gprs) => reg_words(g)(p), _, _, gpr), chain(same_words(x.gpr, address, p, low, h), old)));
+                eq_subst_l(λ(q: Nat) => (entered(g, words_at(w), Memory::mk(w.mem, o'))).at(q) = (entered(f, regs, Memory::mk(x.mem, o))).at(q), here, chain(entered_reg(g, words_at(w), Memory::mk(w.mem, o'), p, low), chain(word_, flip(entered_reg(f, regs, Memory::mk(x.mem, o), p, low)))))
+            },
+            Inr(upper) => {
+                have high: 15 <= p := upper;
+                let t := Offsets::past(p, 15);
+                have split: p = 15 + t := Offsets::past_is(p, 15, high);
+                let j := t + Succ(n);
+                have here: seen_inside(n, p) = 15 + j := chain(way_true(_, _, _, leb_true(_, _, high)), over_index(p, t, n, split));
+                have few: j < f.slots := eq_subst_l(λ(k: Nat) => j < k, slots, stack_index(n, v.over, t, p, split, small));
+                {
+                    have now: (entered(g, words_at(w), Memory::mk(w.mem, o'))).at(15 + j) = Bytewise::word(w.mem, 64, 8, slot_at(f, j)) := entered_slot(g, words_at(w), Memory::mk(w.mem, o'), j, few);
+                    have then_: (entered(f, regs, Memory::mk(x.mem, o))).at(15 + j) = Bytewise::word(x.mem, 64, 8, slot_at(f, j)) := entered_slot(f, regs, Memory::mk(x.mem, o), j, few);
+                    eq_subst_l(λ(q: Nat) => (entered(g, words_at(w), Memory::mk(w.mem, o'))).at(q) = (entered(f, regs, Memory::mk(x.mem, o))).at(q), here, chain(now, chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(then_))))
+                }
+            }
+        }
+    }
+
+    theorem after_none_of(k: Nat): k + 0 = k { by omega }
+
+    // Words don't lie anywhere, so only the places matter.
+    theorem plain_there(area, area': Nat → Range, us: List<Ty>, plain_: all_plain(us) = true): (vs: Vals(us)) → (b, b': Nat) → (areas, areas': List<Nat>) → (s, s': Mach) → (∀ j: Nat, s'.at(b' + j) = s.at(b + j)) → ParamsAt(area, us)(vs)(b)(areas)(s) → ParamsAt(area', us)(vs)(b')(areas')(s') {
+        match us generalizing (plain_) {
+            Nil => λ _ _ _ _ _ _ _ _ _ => (),
+            Cons(u, us) with (ih) => {
+                have two := Bool::and_true_split(_, _, plain_);
+                have here: plain(u) = true := two.left;
+                have more: all_plain(us) = true := two.right;
+                λ vs b b' areas areas' s s' same_ h => {
+                    have first: s'.at(b') = s.at(b) := chain(map_eq(s'.at, _, _, flip(after_none_of(b'))), chain(same_(0), map_eq(s.at, _, _, after_none_of(b))));
+                    have next: ∀ k: Nat, ∀ j: Nat, s'.at((b' + k) + j) = s.at((b + k) + j) := λ k j => chain(map_eq(s'.at, _, _, flip(add_assoc_r(b', k, j))), chain(same_(k + j), map_eq(s.at, _, _, add_assoc_r(b, k, j))));
+                    match u generalizing (vs, h, here) {
+                        word(w) => (chain(map_eq(λ(x: Bits(64)) => low_part(w, x), _, _, first), h.fst), ih(more)(vs.snd, _, _, _, _, s, s', next(1), h.snd)),
+                        bit => (chain(first, h.fst), ih(more)(vs.snd, _, _, _, _, s, s', next(1), h.snd)),
+                        buffer(_) => impossible_ft(here),
+                        thing(_) => impossible_ft(here),
+                        owning(_) => impossible_ft(here),
+                        lanes(_, _) => impossible_ft(here)
+                    }
+                }
+            }
+        }
+    }
+
+    // ## The conventions
+    // What the entrance needs of the routine behind it. The compiler tests this.
+    struct Enters(v: Convention) {
+        regs: of_regs(v) = true,
+        first: nth_place(v.args)(0) = 4,
+        more: (j: Nat) → Spared(nth_place(v.args)(Succ(j))),
+        kept: (i: Nat) → Spared(nth_place(v.kept)(i))
+    }
+
+    // The words of the arguments, one after another, behind the address to return to and the
+    // registers that are kept.
+    fn arg_words({ own: Rights }, f: Frame(own), n: Nat, v: Convention, regs: Nat → Bits(64), m: Memory) → Mach { first_words(append((from_inside(n, v)).kept, (from_inside(n, v)).args), entered(f, regs, m)) }
+
+    theorem arg_word({ own: Rights }, f: Frame(own), n: Nat, v: Convention, regs: Nat → Bits(64), m: Memory, j: Nat): (arg_words(f, n, v, regs, m)).at(Succ(len(v.kept)) + j) = (entered(f, regs, m)).at(seen_inside(n, nth_place(v.args)(j))) { map_eq((entered(f, regs, m)).at, _, _, argument_inside(n, v, j)) }
+
+    theorem small_arg(v: Convention, h: Enters(v), j: Nat): nth_place(v.args)(j) < 15 + v.over { nth_given(v.over, v.args, (both_true(_, _, h.regs)).fst, j) }
+
+    theorem one_and(b, j: Nat): (b + 1) + j = b + Succ(j) { by omega }
+
+    theorem two_and(b, j: Nat): (b + 2) + j = b + Succ(Succ(j)) { by omega }
+
+    theorem two_ones(b, j: Nat): (((b + 0) + 1) + 1) + j = b + Succ(Succ(j)) { by omega }
+
+    theorem one_more(b: Nat): (b + 0) + 1 = b + Succ(0) { by omega }
+
+    theorem one_is(b: Nat): b + 1 = b + Succ(0) { by omega }
+
+    // The routine gets the part as a buffer, and the words after it.
+    theorem given_inside({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), r: Range, sound: Rights::Sound(own.with_range(r)), { may': Nat → Bool }, B: Areas(own.with_range(r), part_frame(f, r, sound), may'), buffer: B.at_(first_own) = r, e: Entrance, fine: Entrance::fine(e) = true, n: Nat, v: Convention, h: Enters(v), slots: f.slots = all_slots(n, v), regs: Nat → Bits(64), x, w: View, o: World, turned_: w.gpr = turned_regs(x.gpr, part_start(Bits::toNat(x.gpr.rdi))), mem: w.mem = x.mem, had: ∀ l: Nat, l < 15 → nth(all_regs(x.gpr), l) = Some(regs(l)), vs: Vals(Entrance::params(e)), there: Space::Has(vs.fst, vs.snd.fst, vs.snd.snd.fst), r_is: r = the_part((vs.snd.fst: u64).toNat(), (vs.snd.snd.fst: u64).toNat()), given: GivenInside(A, n, v, Entrance::params(e), vs, entered(f, regs, Memory::mk(x.mem, o)))): GivenInside(B, n, v, (Entrance::inside(e)).params, (Space::part(vs.fst, vs.snd.fst, vs.snd.snd.fst), vs.snd.snd.snd), entered(part_frame(f, r, sound), words_at(w), Memory::mk(w.mem, o))) {
+        let b := Succ(len(v.kept));
+        let g := part_frame(f, r, sound);
+        let s := arg_words(f, n, v, regs, Memory::mk(x.mem, o));
+        let s' := arg_words(g, n, v, words_at(w), Memory::mk(w.mem, o));
+        let start: u64 := vs.snd.fst;
+        let count: u64 := vs.snd.snd.fst;
+        let space: Space := vs.fst;
+        have lies: SpaceLies(A.at_, space, Memory::mk(x.mem, o)) := given.fst.snd;
+        have start_: s.at(b + 0) = start := given.snd.fst;
+        have count_: s.at((b + 0) + 1) = count := given.snd.snd.fst;
+        have same_: ∀ j: Nat, s'.at(b + Succ(j)) = s.at(b + Succ(j)) := λ j => chain(arg_word(g, n, v, words_at(w), Memory::mk(w.mem, o), Succ(j)), chain(same_place(f, r, sound, n, v, slots, regs, x, w, _, had, turned_, mem, o, o, _, small_arg(v, h, Succ(j)), h.more(j)), flip(arg_word(f, n, v, regs, Memory::mk(x.mem, o), Succ(j)))));
+        have rdi: x.gpr.rdi = start := {
+            have four: (4: Nat) < 15 := le_of_leb(5, 15, Refl());
+            have at_four: (entered(f, regs, Memory::mk(x.mem, o))).at(seen_inside(n, 4)) = regs(4) := entered_reg(f, regs, Memory::mk(x.mem, o), 4, four);
+            have word_: s.at(b + 0) = regs(4) := chain(arg_word(f, n, v, regs, Memory::mk(x.mem, o), 0), chain(map_eq(λ(p: Nat) => (entered(f, regs, Memory::mk(x.mem, o))).at(seen_inside(n, p)), _, _, h.first), at_four));
+            chain(some_same(_, _, had(4, four)), chain(flip(word_), start_))
+        };
+        have address: s'.at(b + 0) = part_start(start.toNat()) := {
+            have four: (4: Nat) < 15 := le_of_leb(5, 15, Refl());
+            have at_four: (entered(g, words_at(w), Memory::mk(w.mem, o))).at(seen_inside(n, 4)) = words_at(w)(4) := entered_reg(g, words_at(w), Memory::mk(w.mem, o), 4, four);
+            have value: words_at(w)(4) = part_start(Bits::toNat(x.gpr.rdi)) := chain(below_row(reg_words(w.gpr), w, 4, four), map_eq(λ(g: Gprs) => reg_words(g)(4), _, _, turned_));
+            chain(arg_word(g, n, v, words_at(w), Memory::mk(w.mem, o), 0), chain(map_eq(λ(p: Nat) => (entered(g, words_at(w), Memory::mk(w.mem, o))).at(seen_inside(n, p)), _, _, h.first), chain(at_four, chain(value, map_eq(λ(y: Bits(64)) => part_start(Bits::toNat(y)), _, _, rdi)))))
+        };
+        have size: s'.at(b + 1) = BitVec::ofNat(len(Space::part(space, start, count))) := chain(map_eq(s'.at, _, _, one_is(b)), chain(same_(0), chain(map_eq(s.at, _, _, flip(one_more(b))), chain(count_, chain(flip(BitVec::ofNat_toNat(count)), map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, flip(Space::part_len(space, start, count, there))))))));
+        have in_place: Lies(Width::w64, w.mem, B.at_(first_own), s'.at(b), Space::part(space, start, count)) := {
+            have old: Lies(Width::w64, x.mem, the_part(start.toNat(), count.toNat()), part_start(start.toNat()), window(space.words, start.toNat(), start.toNat() + count.toNat())) := part_lies(x.mem, space.words, start.toNat(), count.toNat(), there, lies.there);
+            have now: Lies(Width::w64, w.mem, r, part_start(start.toNat()), window(space.words, start.toNat(), start.toNat() + count.toNat())) := eq_subst_l(λ(m: Bytewise) => Lies(Width::w64, m, r, part_start(start.toNat()), window(space.words, start.toNat(), start.toNat() + count.toNat())), mem, eq_subst_l(λ(q: Range) => Lies(Width::w64, x.mem, q, part_start(start.toNat()), window(space.words, start.toNat(), start.toNat() + count.toNat())), r_is, old));
+            eq_subst_l(λ(q: Range) => Lies(Width::w64, w.mem, q, s'.at(b), Space::part(space, start, count)), buffer, eq_subst_l(λ(p: Bits(64)) => Lies(Width::w64, w.mem, r, p, Space::part(space, start, count)), chain(map_eq(s'.at, _, _, flip(after_none_of(b))), address), now))
+        };
+        have plain_: all_plain(e.rest) = true := (Bool::and_true_split(_, _, fine)).left;
+        (BufShows::mk(size, in_place), plain_there(A.at_, B.at_, e.rest, plain_)(vs.snd.snd.snd, ((b + 0) + 1) + 1, b + 2, _, _, s, s', λ j => chain(map_eq(s'.at, _, _, two_and(b, j)), chain(same_(Succ(j)), map_eq(s.at, _, _, flip(two_ones(b, j))))), given.snd.snd.snd))
+    }
+}

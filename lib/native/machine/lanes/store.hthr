@@ -132,7 +132,7 @@ namespace Native {
 
         // Only this buffer changed, and the routine may write to it.
         theorem wrote_lanes({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, a: Nat, ws: List<Nat>, can: may(who(a)) = true, others: ∀ j: Nat, j < next → within(j, ws) = false → same(who(a), who(j)) = false, m, m': Memory, world: m'.world = m.world, out_: ∀ la: Linear, (Range::Has(A.at_(who(a)), la) → Empty) → m'.bytes(la) = m.bytes(la)): Wrote(own, f, may, A, who, next, ws, m, m') {
-            have kept: ∀ k: Lent, Kept_thing(A.at_, k, m, m') := λ k => Kept_thing::mk(cong_fn(λ(w: World) => w.thing(Lent::about(k)), world), λ _ grows la in_ => out_(la, λ bad => (A.clear(grows)).fst(who(a), la, bad, in_)), λ la had => eq_subst_r(λ(w: World) => Came_later(w, la), world, had));
+            have kept: ∀ k: Lent, Kept_thing(A.at_, k, m, m') := λ k => Kept_thing::mk(cong_fn(λ(w: World) => w.thing(Lent::about(k)), world), λ _ grows la in_ => out_(la, λ bad => (A.clear(grows)).areas(who(a), la, bad, in_)), λ la had => eq_subst_r(λ(w: World) => Came_later(w, la), world, had));
             Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ i _ => cong_fn(λ(w: World) => w.thing(i), world)))
         }
 

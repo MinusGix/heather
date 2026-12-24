@@ -352,7 +352,7 @@ namespace Native {
             have small := le_of_leb(_, _, both_of(p, h));
             eq_subst_l(λ(p: Nat) => t.at(p) = s.at(p), inside_same(p, small), chain(same_(p, h), chain(reg(p, small), flip(entered_reg(f, regs, Memory::mk(x.mem, o), p, small)))))
         };
-        Came::mk(home, now.who, now.told, now.results(t, Refl(), same_, Refl()), λ many => impossible_ft(chain(flip(now.once), many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ b no _ => now.mem(a.word, a.bytes, b, no), λ j no => Kept_thing::mk(other_things(k, o, _, j, now.others(j, no)), λ _ grows b in_ => now.mem(a.word, a.bytes, b, λ i _ bad => (A.clear(grows)).fst(i, b, bad, in_)), λ b had => Came_later::still(o, _, _, b, had)), unlent_things(k, o, _)))
+        Came::mk(home, now.who, now.told, now.results(t, Refl(), same_, Refl()), λ many => impossible_ft(chain(flip(now.once), many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ b no _ => now.mem(a.word, a.bytes, b, no), λ j no => Kept_thing::mk(other_things(k, o, _, j, now.others(j, no)), λ _ grows b in_ => now.mem(a.word, a.bytes, b, λ i _ bad => (A.clear(grows)).areas(i, b, bad, in_)), λ b had => Came_later::still(o, _, _, b, had)), unlent_things(k, o, _)))
     }
 
     theorem own_slots(c: LinuxCall): 0 < all_slots(0, LinuxCall::convention(c)) {

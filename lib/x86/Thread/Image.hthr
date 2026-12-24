@@ -238,6 +238,20 @@ theorem Parts::before(parts: List<Part>, end, a: Nat, x: Pair<Use, Byte>, all: L
     }
 }
 
+// There is no code behind the last part.
+theorem Image::code_before(image: Image, stack: Stack, features: List<Feature>, end: Nat, all: List::all(image.parts, λ p => ble(p.start + List::length(p.bytes), end)) = true, la: Linear, behind: end <= Bits::toNat(la)): (image.rights(stack, features)).code(la) = None {
+    match there: image.at(la) {
+        None => {
+            rw(Image::rights, there);
+            match Stack::covers(stack, la) {
+                true => Refl(),
+                false => Refl()
+            }
+        },
+        Some(x) => false_elim(crossed(behind, Parts::before(image.parts, end, _, x, all, there)))
+    }
+}
+
 theorem Image::apart(image: Image, stack: Stack, ends: image.ends_by(stack.low) = true): image.Apart(stack) {
     λ la on => {
         let ⟨after, _⟩ := Bool::and_true_split(_, _, on);

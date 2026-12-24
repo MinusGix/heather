@@ -302,7 +302,7 @@ namespace Native {
     theorem written_there({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, a: Nat, ws: List<Nat>, can: may(who(a)) = true, others: (j: Nat) → j < next → within(j, ws) = false → same(who(a), who(j)) = false, m: Memory, w: Width, p: Bits(64), k: Nat, v: BitVec(bits(w)), in_: Range::Inside(element(w, p, k), A.at_(who(a)))): Wrote(own, f, may, A, who, next, ws, m, Memory::write(m, bytes_of(w), (element(w, p, k)).start, v)) {
         have out_: ((la: Linear) → (Range::Has(A.at_(who(a)), la) → Empty) → Bytewise::write(m.bytes, bytes_of(w), (element(w, p, k)).start, v)(la) = m.bytes(la)) := λ la out => Bytewise::write_out(m.bytes, bytes_of(w), (element(w, p, k)).start, v, la, not_true(_, λ yes => out(in_(la, le_of_leb(_, _, yes)))));
         let m' := Memory::write(m, bytes_of(w), (element(w, p, k)).start, v);
-        have kept: ((k: Lent) → Kept_thing(A.at_, k, m, m')) := λ _ => Kept_thing::mk(Refl(), λ _ grows la in_ => out_(la, λ bad => (A.clear(grows)).fst(who(a), la, bad, in_)), λ _ had => had);
+        have kept: ((k: Lent) → Kept_thing(A.at_, k, m, m')) := λ _ => Kept_thing::mk(Refl(), λ _ grows la in_ => out_(la, λ bad => (A.clear(grows)).areas(who(a), la, bad, in_)), λ _ had => had);
         Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ _ _ => Refl()))
     }
 
