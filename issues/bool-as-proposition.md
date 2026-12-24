@@ -16,7 +16,7 @@ theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) = true ↔ (∀ a: A, s.h
 ```
 
 Minus, 24 December 2026: "I'm unsure on `s.has(a) = true`, why not `s.Has(a)`? Or are we standardizing on a particular setup?", and "ideally we would rarely have to think of the distinction
-for these obviously decidable props". Question 407 in `docs/questions.md` asks which way.
+for these obviously decidable props". Minus agreed to the proposal below the same day: "sounds good!"
 
 ## Proposal
 

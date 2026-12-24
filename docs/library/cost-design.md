@@ -20,6 +20,94 @@ Status: built 2026-12-24, in [lib/std/cost](../../lib/std/cost/README.md). What 
 | [Euclid's algorithm](../../lib/std/cost/euclid.hthr) | at most as many rounds as the two numbers have binary digits together |
 | [union-find](../../lib/std/cost/union_find.hthr) | `find` climbs at most `log₂ n` steps |
 
+## One example, from beginning to end
+
+This is about computational complexity: "binary search asks at most `log₂ n + 1` questions". Everything here is in [binary_search.hthr](../../lib/std/cost/binary_search.hthr), and proved.
+
+**1. The program that everybody would write.** `search(xs, key)` says where `key` belongs in a sorted list. `low` is where the part begins that is left, and `size` is how long it is.
+The proofs that each place is inside are left out here:
+
+```heather
+fn search_from(xs: List<ℕ>, key, low, size: ℕ) → ℕ {
+    match size {
+        0 => low,
+        more + 1 => {
+            let half = more / 2;
+            let middle = low + half;
+            if xs[middle] < key { search_from(xs, key, middle + 1, more - half) } else { search_from(xs, key, low, half) }
+        },
+    }
+}
+```
+
+**2. Why one can't just count its comparisons.** One would like to write `cost(search) <= …`. But a function in Heather is what it returns, and nothing else. A search that asks each question twice returns the same, so it is *equal* to this one, and `cost` would have to give both the same number (§1 below has the proof).
+The number of questions has to be something that the program *does*, so that one can see it from outside.
+
+**3. The one change.** `xs[middle] < key` is asked of somebody, who is handed in:
+
+```heather
+if before.call((xs[middle], key)) { … } else { … }
+```
+
+`before: &mut F` is lent to the search. `before.call((a, b))` answers whether `a` goes before `b`, and may change `before`. Rust's `sort_by(|a, b| …)` is the same idea. `F` is any type that can answer, an `Operation`.
+
+**4. Who is handed in.** There are two for everyday use:
+
+| | What it holds | What a call does |
+| --- | --- | --- |
+| `Plain { does: f }` | a function | answers `f(a, b)`, and stays as it is |
+| `Counting { does: other, calls: 0 }` | another operation, and a number | passes the question on to `other`, and adds 1 to the number |
+
+A program hands in the first. Whoever wants to know how many questions there were hands in the second:
+
+```heather
+let mut before = Counting { does: Plain { does: less }, calls: 0 };
+let place = search(&mut before, [2, 3, 5, 7, 11, 13, 17, 19], 11);
+place             // 4
+before.calls      // 3
+```
+
+**5. What happens.** The search asks, and the counter goes up. The search knows nothing of it:
+
+| Left | Question | Answer | `before.calls` |
+| --- | --- | --- | ---: |
+| 2 3 5 7 11 13 17 19 | is 7 before 11? | yes | 1 |
+| 11 13 17 19 | is 13 before 11? | no | 2 |
+| 11 | is 11 before 11? | no | 3 |
+| nothing | | it belongs at place 4 | 3 |
+
+**6. The theorem for every list.** `n.log2() + 1` is the number of binary digits of `n`, `width(n)`. For the counter it says
+
+```heather
+before.calls <= width(len(xs))        // 8 numbers: at most 4. A million: at most 20
+```
+
+It is proved for *everything* that can be handed in, with a price for each question. `spent` reads off how much it has used so far, and `meter` is the proof that one call uses at most `price`:
+
+```heather
+theorem search_cost(meter: Meter(spent, λ _ => price), …): {
+    let was = before;
+    let _ = search(&mut before, xs, key);
+    spent(before) <= spent(was) + width(len(xs)) * price
+}
+```
+
+With a counter, `spent` is `calls` and the price is 1. With a clock, `spent` is the time, and the price is the longest that a question takes.
+
+**7. The proof,** in one sentence: a question costs at most `price`, then at most half is left, and half of a number has one binary digit less.
+
+**8. Why this is about the program that one runs.** It is one function, `search`, for both. It can't find out what it was handed, so it asks the same questions. For merge sort that is a theorem too: with a counter around it, it returns the same list (`merge_sort_counted`).
+
+**9. What it can't see.** Only what is handed in is counted. If the search also copied the list each time, `calls` wouldn't show it. Rounds of a `while` can be counted without handing in anything (§3), and what the machine does needs the compiler's own language (§6).
+
+**The other ways, for this example:**
+
+| | One would write | The weak point |
+| --- | --- | --- |
+| §4, a second function | `search::cost(xs, key)`, made by Heather from the text of `search`. The program in step 1 stays as it is | the theorem is about `search::cost`. That it counts what `search` does is a matter of trust in whoever makes it. As a tool that writes step 3 from step 1, with a proof that they belong together, it would be good to have |
+| §5, steps in the type | `fn search(…) → Steps<ℕ>`, and `step(1);` before each question | whoever calls it has `Steps` in the type too, so there are two versions of everything |
+| §6, count the machine's work | `Cost(model, code(search), …) <= 9 * width(n) + 4`, say | the numbers change with every compiler. It sees everything, and isn't built |
+
 ## 1. The problem
 
 ```heather
@@ -340,12 +428,6 @@ fn sort(xs: List<ℕ>) → List<ℕ> {
 - (a) Both, and the plain one is made like this. All that is proved about `merge_sort` holds for it. *Recommended,* for the few functions where the number of calls matters.
 - (b) Only the plain one, with the lent form in a file for proofs. Then nobody can lend a comparison of their own, such as one that reads a file.
 
-**192. Should Heather make the rule of a function that calls itself?** For `merge` it would be `merge::rule`: "to show `Run` of every call, show it of each way through the body, and assume it of the calls inside". By hand it is a quarter of `merge_sort.hthr`, and every such function needs one.
+**192. Should Heather make the rule of a function that calls itself?** "Probably" (Minus, 2026-12-24). The previous toolchain had it as `f::induct` and `induct f(x)`, with [a design](../tactics/functional-induction-design.md). For `merge` it says: "to show something of every call, show it of each way through the body, and assume it of the calls inside". By hand it is a quarter of `merge_sort.hthr`.
 
-- (a) Yes, with `f_eq`, which is made already. *Recommended.* It helps every proof about a recursive program, not only those about cost.
-- (b) No, write it where it's needed.
-
-**193. Shall `⌈log₂ n⌉` be written like that?** Today it is `n.log2_up()`, and `n.log2()` for `⌊log₂ n⌋`.
-
-- (a) Names for now, and brackets for rounding once the reals have a floor, so that `⌊x⌋`, `⌈x⌉` and `⌈log₂ n⌉` come together. *Recommended.*
-- (b) `⌈log₂ n⌉` now, for ℕ only.
+**193.** `n.log2_up()` stays, until `⌊x⌋`, `⌈x⌉` and `⌈log₂ n⌉` can come together with the reals (agreed, 2026-12-24).

@@ -1,6 +1,6 @@
 ---
 title: Make equality orientation matter only at explicit elimination boundaries
-status: closed
+status: open
 labels: [frontend,proofs,elaboration,ergonomics,research,design]
 area: language
 created: 2026-08-19
@@ -46,3 +46,6 @@ convention in the meantime ([[let-else-sugar]]).
 ## Log
 
 - 2026-12-24: Closed: merged into [[special-forms-as-declarations]]. It gives `sym(h)` its short form, which is most of this
+- 2026-12-24: Open again. Minus: "I have considered making so `a = b` and `b = a` are just automatically converted between, but its more complexity." The proposal is the second candidate above: where a whole
+  equation is expected, both types are known and the straight way fails, the elaborator tries `h.symm` and writes it into the proof. `rw(h)` keeps its direction, and the kernel stays as it is. First count how many of the
+  1,610 lines in `lib/std` with `flip`, `sym` or `symm` get shorter. Question 408 in `docs/questions.md`.
