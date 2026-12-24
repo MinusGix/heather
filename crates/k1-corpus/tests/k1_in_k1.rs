@@ -539,12 +539,12 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
         "Bool::and_assoc", "Bool::and_true_l", "Bool::and_true_r", "Bool::and_comm",
     ]));
     run("option", &core("option", &[
-        "Option", "Option::map", "Option::and_then", "Option::unwrap_or",
+        "Option", "Option::map", "Option::bind", "Option::unwrap_or",
         "Option::unwrap_or_some", "Option::unwrap_or_of_some", "Option::unwrap_or_of_none",
     ]));
     run("pair", include_str!("../../../lib/std/core/pair.hthr"));
     run("result", &format!("{}\n{}", core("logic", &["Bind", "Pointed"]), core("result", &[
-        "Result", "Result::map", "Result::and_then", "Result::map_err", "Result::unwrap_or",
+        "Result", "Result::map", "Result::bind", "Result::map_err", "Result::unwrap_or",
         "Result::fold", "Result::fold_ok", "Result::fold_err", "bind_result", "pointed_result",
     ])));
     let list = [

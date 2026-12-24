@@ -201,13 +201,13 @@ fn decreases_rejects_non_decreasing_calls_atomically() {
 
 #[test]
 fn decreases_rejects_unsupported_forms() {
-    // Non-Nat measure.
+    // A type in place of a value.
     let src = "fn bad_m(n: Nat) -> Nat decreases Nat { n }";
     let parsed = parse_file(src);
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let mut m = Module::default();
     let err = m.extend(&parsed).unwrap_err();
-    assert!(err.message.contains("Nat"), "{}", err.message);
+    assert_eq!(err.message, "this can't be what gets smaller: `Nat` is a type, and a value has to get smaller. Write the one that does at each call, as in `decreases n`");
     assert!(m.lookup("bad_m").is_none());
     assert!(m.is_empty());
 

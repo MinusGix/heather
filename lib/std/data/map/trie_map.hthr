@@ -87,7 +87,7 @@ namespace TrieMap<K: Route, V: Type> {
 
     // The keys that both have, with `f` of the two values.
     fn intersect_with<W, X>(m: TrieMap<K, V>, n: TrieMap<K, W>, f: V → W → X) → TrieMap<K, X> {
-        join(m, n, λ v w => v.and_then(λ x => w.map(f(x))), Alone::goes(_, λ v => by ground()), Alone::goes(_, λ _ => Refl()))
+        join(m, n, λ v w => v.bind(λ x => w.map(f(x))), Alone::goes(_, λ v => by ground()), Alone::goes(_, λ _ => Refl()))
     }
 
     // The entries of `m` whose keys `n` has too.
@@ -122,7 +122,7 @@ namespace TrieMap<K: Route, V: Type> {
 
     theorem get_remove(m: TrieMap<K, V>, k, a: K): m.remove(k).get(a) = (if a = k { None } else { m.get(a) }) { get_put(m, k, None, a) }
 
-    theorem get_change<W>(m: TrieMap<K, V>, f: K → V → Option<W>, a: K): change(m, f).get(a) = m.get(a).and_then(f(a)) {
+    theorem get_change<W>(m: TrieMap<K, V>, f: K → V → Option<W>, a: K): change(m, f).get(a) = m.get(a).bind(f(a)) {
         Trie::value_at_change(f, Trie::in_place_recover(m.in_place), a)
     }
 
@@ -142,8 +142,8 @@ namespace TrieMap<K: Route, V: Type> {
         Trie::value_at_join(λ v w => v.merge_with(w, f), Refl(), _, _, a)
     }
 
-    theorem get_intersect_with<W, X>(m: TrieMap<K, V>, n: TrieMap<K, W>, f: V → W → X, a: K): m.intersect_with(n, f).get(a) = m.get(a).and_then(λ v => n.get(a).map(f(v))) {
-        Trie::value_at_join(λ v w => v.and_then(λ x => w.map(f(x))), Refl(), _, _, a)
+    theorem get_intersect_with<W, X>(m: TrieMap<K, V>, n: TrieMap<K, W>, f: V → W → X, a: K): m.intersect_with(n, f).get(a) = m.get(a).bind(λ v => n.get(a).map(f(v))) {
+        Trie::value_at_join(λ v w => v.bind(λ x => w.map(f(x))), Refl(), _, _, a)
     }
 
     theorem get_intersect<W>(m: TrieMap<K, V>, n: TrieMap<K, W>, a: K): m.intersect(n).get(a) = (if n.get(a).is_some() { m.get(a) } else { None }) {

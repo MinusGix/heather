@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Say whether master passes its tests, from the records of scripts/sentinel.
+"""Say whether master passes its tests, from the records of scripts/sentinel and
+of GitHub's runs.
 
     scripts/master-status             fetch the published record and show it
     scripts/master-status --cached    fetch it at most once an hour
@@ -15,12 +16,15 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "sentinel"
 REF = "refs/remotes/origin/claude/sentinel-status"
 # Failures that someone reproduced on master by hand, until the next full run.
 BY_HAND = ROOT / "docs" / "infrastructure" / "master-failures.json"
+# GitHub's runs of these on master. It shows them to anyone who asks.
+RUNS = {"web.yml": "GitHub's run of the tests", "nightly.yml": "The nightly run (Lean, broken kernels)"}
 FULL = re.compile(r"== suite: (\d+) passed, (\d+) failed, \d+ ignored ==")
 
 
@@ -32,6 +36,30 @@ def git(*args, timeout=5):
         return None
 
 
+def ask(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"}), timeout=5) as answer:
+        return json.load(answer)
+
+
+def fetch_runs():
+    """The last run of each that ended, and which of its jobs failed."""
+    if not (repo := re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", git("remote", "get-url", "origin") or "")):
+        return
+    runs = {}
+    for file in RUNS:
+        try:
+            found = ask(f"https://api.github.com/repos/{repo[1]}/actions/workflows/{file}/runs?branch=master&status=completed&per_page=10")
+            run = next((run for run in found["workflow_runs"] if run["conclusion"] not in ("cancelled", "skipped")), None)
+            if run:
+                bad = [] if run["conclusion"] == "success" else [
+                    job["name"] for job in ask(run["jobs_url"] + "?per_page=100")["jobs"] if job["conclusion"] not in ("success", "skipped")]
+                runs[file] = dict(commit=run["head_sha"], date=run["run_started_at"], conclusion=run["conclusion"], failed=bad, url=run["html_url"])
+        except (OSError, ValueError, KeyError):
+            pass  # Offline, or a file that master doesn't have.
+    if runs:
+        (OUT / "runs.json").write_text(json.dumps(runs))
+
+
 def fetch(at_most_hourly):
     asked = OUT / "asked"
     if at_most_hourly and asked.exists() and time.time() - asked.stat().st_mtime < 3600:
@@ -40,6 +68,7 @@ def fetch(at_most_hourly):
     asked.touch()
     git("-c", "core.sshCommand=ssh -oBatchMode=yes", "fetch", "--quiet", "origin",
         f"+refs/heads/claude/sentinel-status:{REF}", timeout=5 if at_most_hourly else 30)
+    fetch_runs()
 
 
 def records():
@@ -72,7 +101,15 @@ def failing(record):
         yield from (f"  {target}" for target in record.get("failed_targets", []))
 
 
-def report(records, by_hand, failed_here, commits_since, now):
+def on_github(runs, now):
+    for file, run in runs.items():
+        if run["conclusion"] == "success":
+            yield f"{RUNS[file]} passed on master at {where(run, now)}."
+        else:
+            yield f"🔴 {RUNS[file]} failed on master at {where(run, now)}: {', '.join(run['failed']) or run['conclusion']}. {run['url']}"
+
+
+def report(records, runs, by_hand, failed_here, commits_since, now):
     latest = max(records, key=lambda r: r["date"], default=None)
     full = max((r for r in records if FULL.fullmatch(r.get("suite") or "")), key=lambda r: r["date"], default=None)
     lines = []
@@ -87,20 +124,25 @@ def report(records, by_hand, failed_here, commits_since, now):
             lines.append(f"All {passed} tests passed on master at {where(full, now)}.")
             if full.get("lints") == "FAILED":
                 lines += ["## 🔴 CLIPPY COMPLAINS ON MASTER", *failing(full)]
-        if count := commits_since(full["commit"]):
-            lines.append(f"Not checked yet: {count} newer commits of master.")
     if latest is not full:
         if latest.get("state") == "running":
             lines.append(f"⚠ A check of {where(latest, now)} began and has no result yet.")
         else:
             lines.append(f"⚠ The check of {where(latest, now)} ended early: {latest.get('reason')}")
             lines += failing(latest)
+    lines += on_github(runs, now)
+    # GitHub runs the same tests. Where all passed there, that counts like a record.
+    green = max((r for r in (full, runs.get("web.yml")) if r and r.get("conclusion", "success") == "success"), key=lambda r: r["date"], default=None)
+    if green and (count := commits_since(green["commit"])):
+        lines.append(f"Not checked yet: {count} newer commits of master.")
     for r in by_hand:
         if r["date"] > (full or {}).get("date", ""):
             lines.append(f"Reproduced by hand on master, {r['failed']} failures at {where(r, now)}: {r['summary']}")
     on_list = {f["test"] for r in (full, latest) if r for f in r.get("failures", [])}
     for test in failed_here:
-        if test in on_list:
+        if green and green is not full:
+            lines.append(f"Failed here, but not on master at {green['commit'][:12]}: {test}")
+        elif test in on_list:
             lines.append(f"Failed here, and on master too: {test}")
         elif full and (full.get("lints") if test == "lints" else "failures" in full or not failed):
             lines.append(f"Failed here, but not on master at {full['commit'][:12]}: {test}")
@@ -116,7 +158,11 @@ def main():
     parser.add_argument("tests", nargs="*", metavar="TEST", help="tests that failed here")
     args = parser.parse_args()
     fetch(args.cached)
-    print("\n".join(report(records(), json.loads(BY_HAND.read_text()), args.tests,
+    try:
+        runs = json.loads((OUT / "runs.json").read_text())
+    except (OSError, ValueError):
+        runs = {}
+    print("\n".join(report(records(), runs, json.loads(BY_HAND.read_text()), args.tests,
                            lambda commit: int(git("rev-list", "--count", "--first-parent", f"{commit}..origin/master") or 0),
                            dt.datetime.now(dt.timezone.utc))))
 

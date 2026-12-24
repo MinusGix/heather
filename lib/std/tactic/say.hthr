@@ -1,0 +1,24 @@
+// What a refusal says.
+import std::data::list::core;
+import std::text::string;
+
+// `P`. If nothing proves it, the message is `why`, with the values of that call:
+//
+//     fn half(n: Nat, h: OrSay(n % 2 = 0, (n, " has to be even")) := by compute) → Nat { n / 2 }
+//
+// So `half(7)` says that 7 has to be even, and `half(2 * k)` says it of `2 * k`. Nothing
+// is known of `k` there, so a message should say what is needed, and not what is wrong.
+//
+// `why` can be a string, a pair, a list, or a `Part`. Anything else is shown as the
+// number that it computes to, or as it was written. Three pieces are a pair in a pair:
+// `("row ", (n, " is missing"))`.
+fn OrSay<A: Sort>(P: Sort, why: A) → Sort { P }
+
+// A piece of the message of a solver, which knows its unknowns by their place in a list.
+// `entry(xs, i)` shows what was written for unknown `i`.
+inductive Part<A> {
+    text(words: String),
+    number(n: Nat),
+    entry(xs: List<A>, i: Nat),
+    term(x: A)
+}

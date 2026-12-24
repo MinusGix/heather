@@ -91,11 +91,27 @@ is shown until the next full run of `master`.
 
 ## 4. GitHub
 
-`.github/workflows/web.yml` runs `scripts/test`
+`.github/workflows/web.yml` does what `scripts/test` does
 after a push to `master` or `claude/next`, unless it changed only `issues/` or `work/`.
+Several machines share the work:
+
+| Job | What it does |
+| --- | --- |
+| `library` | `scripts/test --library`: the scripts' own tests, and all of `lib/` from nothing. The others take over the checked modules |
+| `lints` | `scripts/test --lints` |
+| `small-kernel`, `programs`, `race`, `cli`, `rest` | `scripts/test --part PART`. `PARTS` in `scripts/run-test-binaries` says which file is where, and one that isn't named there is in `rest` |
+| `result` | Prints the counts of all parts together and what failed |
+
 `claude/next` is where finished branches are tested together before they go to `master`. A run that has started
 ends, and of the pushes that come meanwhile the newest is next. It uses the newest stable
-Rust, so a new lint can turn it red without a change here. It doesn't write the record of §3.
+Rust, so a new lint can turn it red without a change here. It doesn't write the record of §3,
+but `scripts/master-status` asks GitHub how the last run on `master` ended, and shows that too.
+
+`.github/workflows/nightly.yml` has what takes too long for each push: the checker in Lean over all
+of `std`, mistakes in the small kernel that a test has to notice (`scripts/kernel-mutants --kind chosen`),
+and damaged declarations, other ones in each run (`scripts/kernel-damage`). It starts by hand, and at the
+top of the file is what it needs to start each night. If a part fails on `master`, `scripts/master-status`
+names it, and so does the end of every `scripts/test`.
 
 ## 5. Before a branch is merged
 
