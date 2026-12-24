@@ -162,6 +162,10 @@ fn DivModEquation(a, b: Int, s: IntDivMod) → Sort {
 
 fn iDivides(d, n: Int) → Sort { imod(n, d) == OfNat(0) }
 
+instance Divisibility<Int> {
+    divides := iDivides,
+}
+
 fn ishr(a: Int, k: Nat) → Int {
     match a {
         OfNat(n) => OfNat(shr(n, k)),

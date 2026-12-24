@@ -41,7 +41,7 @@ namespace Invertible {
         Coprime::of(λ d left right => {
             have ⟨s, hs⟩ := Divides::to_int(left);
             have ⟨t, ht⟩ := Divides::to_int(right);
-            have all: Divides(d, 1) := Divides::of_int(s * b - t * k, by ring(hs, ht, hk));
+            have all: d ∣ 1 := Divides::of_int(s * b - t * k, by ring(hs, ht, hk));
             Divides::antisymm(all, Divides::one(d))
         })
     }
@@ -58,7 +58,7 @@ theorem Mod::mul_inverse({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)
 namespace Prime {
     theorem invertible({ p: ℕ }, h: Prime(p), { x: Mod(p) }, g: ¬(x = 0)): Invertible(x) {
         have same: Mod::of_nat(x.remainder) = x := Mod::of_nat_remainder(h.pos, x);
-        have apart: ¬Divides(p, x.remainder) := λ divides => g(?zero);
+        have apart: ¬(p ∣ x.remainder) := λ divides => g(?zero);
         rw(-same);
         Coprime::invertible(Coprime::symm(h.coprime(apart)));
         ?zero := {

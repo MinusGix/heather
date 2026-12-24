@@ -24,7 +24,7 @@ theorem totient_pos({ n: ℕ }, pos: 0 < n): 0 < totient(n) {
     have one: Mem(1 % n, coprimes(n)) := (mem_coprimes(n, 1 % n)).mpr(⟨mod_lt(1, n, pos), ?coprime⟩);
     len_pos_of_mem(_, _, one);
     ?coprime := Coprime::of(λ d left right => {
-        have all: Divides(d, 1) := Divides::of_mod(right, left);
+        have all: d ∣ 1 := Divides::of_mod(right, left);
         Divides::antisymm(all, Divides::one(d))
     });
 }

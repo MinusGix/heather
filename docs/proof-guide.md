@@ -156,6 +156,13 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
+- `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
+  U+2223, not the `|` of the keyboard. In an editor that uses `heather lsp`, type `\dvd`. It binds like `=` and `<`:
+  `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and
+  `if d ∣ n { … }` works. `omega` reads it for a known `d`, and proves `2 ∣ n → 3 ∣ n → 6 ∣ n`
+  if the file imports `std::num::facts`.
+- `λ => e` is a function whose argument is `Unit`, short for `λ(_: Unit) => e`. For another argument that isn't used,
+  write `λ _ => e`.
 - `f * g`, `c * f`, `-f`, `f ^ 2` and `g ∘ f` are functions if `f` and `g` are: `f * g` is
   `λ x => f(x) * g(x)`, the same term. Goals show such a function as `f * g`.
 - A proof that is in scope can be left out: `K.sub_pos` instead of `K.sub_pos(h)`, or

@@ -57,7 +57,7 @@ theorem pow_order({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): x ^ 
 
 // If `x ^ k = 1`, then the remainder of `k` by the order is a smaller such number, so it
 // is `0`.
-theorem order_divides({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k: ℕ): x ^ k = 1 ↔ Divides(order(x), k) {
+theorem order_divides({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k: ℕ): x ^ k = 1 ↔ order(x) ∣ k {
     let d := order(x);
     have one: x ^ d = 1 := pow_order(pos, h);
     ⟨λ same => ?divides, λ g => ?power⟩;
@@ -82,7 +82,7 @@ theorem order_divides({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k
     };
 }
 
-theorem order_divides_totient({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): Divides(order(x), totient(n)) {
+theorem order_divides_totient({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): order(x) ∣ totient(n) {
     (order_divides(pos, h, totient(n))).mp(euler(h))
 }
 

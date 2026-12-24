@@ -35,6 +35,17 @@ const REFUSED: &[(&str, &str)] = &[
         "`∑` needs a type with an instance of `Semiring`, and `K` has none here\n"),
     ("theorem t(x: Rat): x ⊕ 3 = x { Refl() }",
         "`⊕` has no meaning on `Rat`. Give it one with an instance of `Operator::Bits`"),
+    // `d ∣ n`, and `λ => e`.
+    ("theorem t(d, n: ℕ, h: d | n): 0 = 0 { Refl() }",
+        ":2:23: error: `|` joins bits, and `Nat` has none. For \"divides\" write `∣` (U+2223)\n"),
+    ("theorem t(x, y: Rat, h: x ∣ y): 0 = 0 { Refl() }",
+        ":2:25: error: `∣` has no meaning on `Rat`. Give it one with an instance of `Divisibility` from `std::num::nat`\n"),
+    ("theorem t(d, n: ℕ, h: d ∣ n): n ∣ d { ?goal }",
+        "goal: n ∣ d\n"),
+    ("theorem t(d, n: ℕ, h: d ∣ n): n ∣ d { h }",
+        "expected: n ∣ d\n   found: d ∣ n\n"),
+    ("fn f() → ℕ → ℕ { λ => 5 }",
+        ":2:18: error: `λ =>` makes a function of `Unit`, and this one takes a `Nat`. If the argument isn't used, write `λ _ =>`\n"),
     // A symbol belongs to one function, of the right shape.
     ("fn add as +(a, b: Bool) → Bool { a }",
         ":2:11: error: a function can't be written as `+`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++` or `|_| <=`\n"),

@@ -36,7 +36,7 @@ impl<'a> Wrap<'a> {
                 Expr::Binary(op, l, _) => loose[index(ast[*l].span.end)] = match op {
                     Binary::Arrow => 1,
                     Binary::Iff | Binary::Or | Binary::And | Binary::Disj | Binary::Conj => 2,
-                    Binary::Eq | Binary::Ne | Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => 3,
+                    Binary::Eq | Binary::Ne | Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge | Binary::Divides => 3,
                     _ => 0,
                 },
                 Expr::Lambda(_, body) => {

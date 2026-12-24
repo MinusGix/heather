@@ -824,7 +824,7 @@ fn operator(op: Binary) -> &'static str {
     use Binary::*;
     match op {
         Arrow => " -> ", Iff => " ↔ ", Or => " || ", And => " && ", Disj => " ∨ ", Conj => " ∧ ",
-        Eq => " == ", Ne => " != ", Lt => " < ", Le => " <= ", Gt => " > ", Ge => " >= ",
+        Eq => " == ", Ne => " != ", Lt => " < ", Le => " <= ", Gt => " > ", Ge => " >= ", Divides => " ∣ ",
         Add => " + ", Sub => " - ", Mul => " * ", Div => " / ", Rem => " % ",
         Then => " ≫ ", Compose => " ∘ ",
     }
