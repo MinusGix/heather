@@ -25,6 +25,7 @@ import native::machine::target;
 import native::machine::arrives;
 import native::machine::compiled;
 import native::machine::main;
+import native::machine::room;
 import native::machine::names;
 import native::machine::parts;
 
@@ -35,7 +36,7 @@ fn hello(out: &mut Output) {
 fn hello_native → Native(hello) { by read }
 
 namespace Native {
-    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(hello_native), part(write_native)], name: hello_native.routine.name, buffer: 0, lent: [Lent::output], status: false } }
+    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(hello_native), part(write_native)], name: hello_native.routine.name, room: Room::none, lent: [Lent::output], status: false } }
 
     theorem hello_ok: hello_program.ok = true { Refl() }
 

@@ -1,0 +1,44 @@
+// Prints the primes below 500. The list of them grows, and nothing here says where it lies.
+//
+//   primes/on_heap   what the compiler will write for it one day: the same with the memory at hand
+//   primes/right     the two do the same, whatever is in the memory
+//   primes/file      the program that Linux starts
+//
+// docs/native/program-memory.md follows it all the way.
+import std::std;
+import std::word;
+import std::memory::vec;
+import std::world::output;
+
+fn Output::digit(self: &mut Output, d: u64) {
+    let _: u64 := if d = 0 { self.write(b"0") } else if d = 1 { self.write(b"1") } else if d = 2 { self.write(b"2") } else if d = 3 { self.write(b"3") } else if d = 4 { self.write(b"4") } else if d = 5 { self.write(b"5") } else if d = 6 { self.write(b"6") } else if d = 7 { self.write(b"7") } else if d = 8 { self.write(b"8") } else { self.write(b"9") };
+}
+
+// A number below 1000, and a new line.
+fn Output::number(self: &mut Output, n: u64) {
+    if 100 <= n {
+        self.digit(n / 100);
+    }
+    if 10 <= n {
+        self.digit(n / 10 % 10);
+    }
+    self.digit(n % 10);
+    let _ := self.write(b"\n");
+}
+
+fn divided(primes: Vec<u64>, n: u64) → Bool { list_any_bit(primes.items, λ p => n % p == 0) }
+
+// Each prime below `limit`, found by dividing by those before it.
+fn print_primes(out: &mut Output, limit: u64) {
+    let mut primes: Vec<u64> := Vec::new;
+    for n in limit {
+        if 2 <= n && ! divided(primes, n) {
+            primes.push(n);
+            out.number(n);
+        }
+    }
+}
+
+fn main(out: &mut Output) {
+    print_primes(&mut out, 500);
+}

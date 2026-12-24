@@ -1,0 +1,69 @@
+// Machine code for the heap, and for a list on it. The number of pages is an argument, so a
+// program has these once, however large its memory is.
+//
+// `mark` is what `take` and `give` have in common. Each theorem `calls_…` tells the reader to call
+// the routine where the source has the function.
+import std::word;
+import std::num;
+import std::memory::lists;
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::heap::pages;
+import std::memory::vec::at;
+import self::native::{ Native };
+import self::native;
+import self::forms;
+
+fn heap_mark(count: u64, h: &mut Pages(count), c, b: u64, on: Bool, small: c.toNat() < 17, k: b.toNat() < 512 * count.toNat()) {
+    h.mark(c, b, on, small, k);
+}
+
+fn heap_mark_native → Native(heap_mark) { by read }
+
+register native heap_mark_native;
+
+theorem calls_mark(count: u64, h: Pages(count), c, b: u64, on: Bool, small: c.toNat() < 17, k: b.toNat() < 512 * count.toNat()): Pages::mark(h, c, b, on, small, k) = heap_mark(count, h, c, b, on, small, k) { Refl() }
+
+register native calls_mark;
+
+fn heap_take(count: u64, h: &mut Pages(count), n: u64) → Option<u64> { h.take(n) }
+
+fn heap_take_native → Native(heap_take) { by read }
+
+register native heap_take_native;
+
+theorem calls_take(count: u64, h: Pages(count), n: u64): Pages::take(h, n) = heap_take(count, h, n) { Refl() }
+
+register native calls_take;
+
+fn heap_give(count: u64, h: &mut Pages(count), b, n: u64) {
+    h.give(b, n);
+}
+
+fn heap_give_native → Native(heap_give) { by read }
+
+register native heap_give_native;
+
+theorem calls_give(count: u64, h: Pages(count), b, n: u64): Pages::give(h, b, n) = heap_give(count, h, b, n) { Refl() }
+
+register native calls_give;
+
+fn new_heap(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count)) → Pages(count) { Pages::new(mem, room, region) }
+
+fn new_heap_native → Native(new_heap) { by read }
+
+register native new_heap_native;
+
+theorem calls_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count)): Pages::new(mem, room, region) = new_heap(count, mem, room, region) { Refl() }
+
+register native calls_new;
+
+fn heap_push(count: u64, v: &mut VecAt, h: &mut Pages(count), x: u64) → Bool { v.push(&mut h, x) }
+
+fn heap_push_native → Native(heap_push) { by read }
+
+register native heap_push_native;
+
+theorem calls_push(count: u64, v: VecAt, h: Pages(count), x: u64): VecAt::push(v, h, x) = heap_push(count, v, h, x) { Refl() }
+
+register native calls_push;
