@@ -87,7 +87,8 @@ namespace Native {
                         place => |p, c| c == as_cell(p),
                         look => |p, c| c == as_cell(p),
                         owners => |_, _| Unit
-                    }
+                    },
+                    lanes(n, k) => |v, c| c == Places::Cell::num(number(Ty::lanes(n, k))(v))
                 }
             }
 
