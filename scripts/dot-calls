@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write `List::len(xs)` as `xs.len`, after `rename` has moved `len` to `List::len`.
+"""Write `List::len(xs)` as `xs.len()`, after `rename` has moved `len` to `List::len`.
 
     RULES="len==List::len nth==List::get append==List::append"
     cargo run --release -p heather-syntax-v2 --example rename -- --root lib $RULES
@@ -170,7 +170,7 @@ def rewritten(text, rules, more):
             alone = BEFORE.search(view[:start]) and AFTER.match(view[end + 1:])
             call = both if alone else f"({both})"
         else:
-            call = f"{x if is_chain(seen) else f'({x})'}.{name}" + (f"({rest})" if rest else "")
+            call = f"{x if is_chain(seen) else f'({x})'}.{name}({rest})"
         text = text[:start] + call + text[end + 1:]
         code = code[:start] + (" " * len(call) if in_comment else blanked(call)[0]) + code[end + 1:]
         if in_comment: comments[comments.index(in_comment)] = (in_comment[0], in_comment[1] + len(call) - (end + 1 - start))
