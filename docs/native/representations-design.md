@@ -63,6 +63,40 @@ words for registers and bytes for memory, and offsets and padding stay in the la
 **Addresses.** `find` returns a number here. What it points to, and who may use it, belongs to [ownership](../language/ownership-k1-design.md). The [tagged pointers of section 6](compiler-design.md#6-the-intermediate-language) also need a fact about all
 addresses, such as "below 2^47". That fact would be a parameter of the `Represented`.
 
+## Wider: from the type down to the hardware
+
+*A direction, 2026-12-24. Nothing of it is built or checked, apart from the sketch of `Vec`.* Minus, about [a `Vec` as Rust has it](../../examples/compiler-sketch/raw_vec.hthr): "Some abstraction over raw pointers is fine. Effectively some types could have special ways they compile too, like data representation IR could be a whole thing? which can reason ever closer to actual hardware".
+
+**`Vec` is the same question as `Option<Handle>`,** one step further. How is a list that grows kept? As a block, a length and its room. How is a block kept? As an address. So there is a ladder, and on each step one speaks of what matters there:
+
+| What one sees | What one can say there |
+| --- | --- |
+| `Vec<Particle>`: a list of items | what `push` gives |
+| a block, a length, room | that a loop asks for memory once |
+| words, and which of them stand together | that `x` of all particles lies in one row, so sixteen of them are added in a round |
+| bytes at addresses | alignment, cache lines, what C sees |
+
+A proof stays on the highest step on which its claim can be said. The compiler knows the lowest ones: words, and *an owned block* as its abstraction over raw pointers. What is between them is library.
+
+**The law has to be a little weaker than `back`.** Two vectors with the same items and different room are the same list. So it is not "put it into words and get it back", but "each kept value means one value":
+
+```heather
+struct KeptAs(A, R: Sort) {
+    means: R → A,                  // a block with 3 of 8 places used means a list of 3
+    good: R → Sort,                // which `R` are allowed: `len <= room`, the first `len` places are written
+}
+```
+
+And an operation is kept by another one if the square closes: `means(raw_push(r, x)) = push(means(r), x)`, for every good `r`, and the result is good again. `Represented` is the case where there is also a `put`. Steps compose, since `means` are functions.
+
+**Three examples have to fit before anything is built.** If one law covers them, it is the right one:
+
+1. `Option<Handle>` in one word, with 0 for `None`. No memory, and `put` exists.
+2. `Vec<A>` as block, length and room. Many kept values for one list, and an owner inside.
+3. `Vec<Particle>` in columns, one block for each field. The program says `∑ p ∈ ps, p.x`, and the loop goes into the vector registers.
+
+**What to beware of:** a language of layouts that wants to describe everything. A description is worth having only for what comes up again and again, such as fields side by side, columns, a free value for `None`, or bits packed into a word. Each is a function in the library that gives a `KeptAs` with its proof. For all else one writes `means` by hand.
+
 ## In steps
 
 1. `Represented`, a table `register represented`, and the reader takes `put` for results. The header gets a pointer type if the library says so. Test: `find` from C.
