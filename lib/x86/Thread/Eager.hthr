@@ -26,6 +26,7 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
+import x86::Thread::Made;
 import x86::Thread::Recipe;
 import x86::Thread::Tree;
 import x86::Thread::View;
@@ -298,7 +299,8 @@ namespace Eager {
             regMem(_, x) => readRegMem(x),
             count(c) => count(c),
             update(_, t) => update(t, x),
-            bitAt(sz, a) => bind(readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x))))
+            bitAt(sz, a) => bind(readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
+            made(_, _, f) => pure(Made::by (f, x))
         }
     }
 
@@ -704,7 +706,8 @@ namespace Mirrors {
             regMem(_, x) => readRegMem(x),
             count(c) => count(c),
             update(_, t) => update(t, x),
-            bitAt(sz, a) => bind(readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x))))
+            bitAt(sz, a) => bind(readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
+            made(_, _, f) => pure(Made::by (f, x))
         }
     }
 

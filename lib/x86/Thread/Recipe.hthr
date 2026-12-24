@@ -21,6 +21,8 @@ import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
+import x86::Thread::Carry;
+import x86::Thread::Made;
 
 // A step that gives a value to the steps after it.
 inductive Ask {
@@ -33,7 +35,9 @@ inductive Ask {
     // Change an operand, and give its old value.
     update(sz: Size, x: RegMem(sz)),
     // One bit of the bit string at an address.
-    bitAt(sz: Size, a: Address)
+    bitAt(sz: Size, a: Address),
+    // A value that a function makes, and that stays folded for the steps after it.
+    made(widths: List<Nat>, n: Nat, f: Words(widths) → Bits(n))
 }
 
 // A step that only changes something.
@@ -61,6 +65,7 @@ namespace Ask {
         match a {
             update(sz, _) => Bits(Size::bits(sz)) → Bits(Size::bits(sz)),
             bitAt(_, _) => Bits(64),
+            made(widths, _, _) => Words(widths),
             _ => Unit
         }
     }
@@ -74,7 +79,8 @@ namespace Ask {
             regMem(sz, _) => Bits(Size::bits(sz)),
             count(_) => Bits(8),
             update(sz, _) => Bits(Size::bits(sz)),
-            bitAt(_, _) => Bool
+            bitAt(_, _) => Bool,
+            made(_, n, _) => Bits(n)
         }
     }
 }
@@ -259,6 +265,8 @@ namespace Recipe {
 
     fn update({ rest: List<Step> }, { sz: Size }, x: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), next: Bits(Size::bits(sz)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::update(sz, x)), rest)) { Recipe::ask(Ask::update(sz, x), rest, f, next) }
 
+    fn made({ rest: List<Step> }, { widths: List<Nat> }, { n: Nat }, f: Words(widths) → Bits(n), x: Words(widths), next: Bits(n) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::made(widths, n, f)), rest)) { Recipe::ask(Ask::made(widths, n, f), rest, x, next) }
+
     fn setReg({ rest: List<Step> }, { sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz)), next: Recipe(rest)) → Recipe(Cons(Step::tell(Tell::reg(sz, r)), rest)) { Recipe::tell(Tell::reg(sz, r), rest, x, next, Refl()) }
 
     fn set({ rest: List<Step> }, sz: Size, g: Gpr, x: Bits(Size::bits(sz)), next: Recipe(rest)) → Recipe(Cons(Step::tell(Tell::reg(sz, Reg::low(sz, g))), rest)) { setReg(Reg::low(sz, g), x, next) }
@@ -381,10 +389,7 @@ namespace Arithmetic {
             },
             mulx(size, high, low, src) => {
                 let sz = Size32Up::size(size);
-                Recipe::told(Recipe::low(sz, Gpr::rdx, |a| Recipe::regMem(src, |b| {
-                    let product = Sign::product(Sign::unsigned, a, b);
-                    Recipe::set(sz, low, Bits::slice(product, 0, Size::bits(sz)), Recipe::set(sz, high, Bits::slice(product, Size::bits(sz), Size::bits(sz)), Recipe::done))
-                })))
+                Recipe::told(Recipe::low(sz, Gpr::rdx, |a| Recipe::regMem(src, |b| Recipe::made(Product::lowOf(Size::bits(sz)), (a, (b, ())), |x| Recipe::made(Product::highOf(Size::bits(sz)), (a, (b, ())), |y| Recipe::set(sz, low, x, Recipe::set(sz, high, y, Recipe::done)))))))
             },
             _ => None
         }

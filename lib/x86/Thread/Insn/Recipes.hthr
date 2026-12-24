@@ -59,6 +59,7 @@ import x86::Thread::Insn::Common;
 import x86::Thread::Words;
 import x86::Insn::General::Exchange;
 import x86::Insn::System::FlagInstr;
+import x86::Thread::Made;
 import x86::Thread::Recipe;
 import x86::Thread::Recipe::{ Ask, Step };
 import x86::Thread::Insn::BitString;
@@ -81,7 +82,8 @@ namespace Ask {
             regMem(_, x) => RegMem::read(x),
             count(c) => ShiftCount::read(c),
             update(_, t) => RmwDest::modify(RegMem::rmwDest(Lock::unlocked, t), x),
-            bitAt(sz, a) => BitOps::readBit(x, RegMem::mem::<sz>(a))
+            bitAt(sz, a) => BitOps::readBit(x, RegMem::mem::<sz>(a)),
+            made(_, _, f) => Sem::pure(f(x))
         }
     }
 }
@@ -120,6 +122,8 @@ namespace Recipe {
 }
 
 namespace Follows {
+    theorem made({ widths: List<Nat> }, { n: Nat }, cx: Running, b: Bool, f: Words(widths) → Bits(n), x: Words(widths)): Follows(cx, b, b, Sem::pure(f(x)), |_| Act::pure(Made::by (f, x))) { eq_subst_r(|y: Bits(n)| Follows(cx, b, b, Sem::pure(f(x)), |_| Act::pure(y)), flip(Made::is(f, x)), pure(cx := cx, b := b, f(x))) }
+
     theorem asked(cx: Running, a: Ask, x: Ask::In(a), stored: Bool, early: (stored && Ask::faults(a)) == false): Follows(cx, stored, stored || Ask::stores(a), Ask::model(a, x), |_| Act::asked(a, x)) {
         match stored generalizing (early) {
             true => match a generalizing (x, early) {
@@ -128,6 +132,7 @@ namespace Follows {
                 reg(_, r) => read_reg(cx := cx, b := true, r),
                 regImm(_, x) => read_reg_imm(cx, x),
                 count(c) => count(cx, c),
+                made(_, _, f) => made(cx, true, f, x),
                 _ => impossible_tf(early)
             },
             false => match a generalizing (x, early) {
@@ -138,7 +143,8 @@ namespace Follows {
                 regMem(_, x) => read_reg_mem(cx, x),
                 count(c) => count(cx, c),
                 update(_, t) => modify(cx, t, x),
-                bitAt(sz, a) => read_bit(cx, sz, a, x)
+                bitAt(sz, a) => read_bit(cx, sz, a, x),
+                made(_, _, f) => made(cx, false, f, x)
             }
         }
     }

@@ -30,6 +30,7 @@ import x86::Thread::Pieces;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::Act;
+import x86::Thread::Made;
 import x86::Thread::Recipe;
 
 // The outcome, but for the flags.
@@ -180,7 +181,8 @@ namespace Blind {
             regMem(_, x) => readRegMem(x),
             count(c) => count(c),
             update(_, t) => update(t, x),
-            bitAt(sz, a) => bind(Act::readMem(sz, BitString::word(sz, x, a)), |w| Act::pure(Bits::bit(w, BitString::place(sz, x))), readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x))))
+            bitAt(sz, a) => bind(Act::readMem(sz, BitString::word(sz, x, a)), |w| Act::pure(Bits::bit(w, BitString::place(sz, x))), readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
+            made(_, _, f) => pure(Made::by(f, x))
         }
     }
 
