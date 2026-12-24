@@ -54,7 +54,7 @@ namespace Native {
                 ours: List<Nat>,
                 lent: List<Nat>,
                 places: Nat → Where,
-                // The newest of each thing that the routine is lent from outside.
+                // The newest of each thing that the routine is lent from outside, by its number in the old code.
                 things: List<Pair<Lent, Nat>>,
                 // The blocks and things that aren't ours any more, each with the value that changed it or got it.
                 spent: List<Pair<Nat, Nat>>,
@@ -294,16 +294,20 @@ namespace Native {
                 }
             }
 
+            fn found_both(a, b: Found) → Found {
+                match a {
+                    no(w) => Found::no(w),
+                    ok(a) => match b {
+                        no(w) => Found::no(w),
+                        ok(b) => Found::ok(append(a, b))
+                    }
+                }
+            }
+
             fn find_all(now: Now, ns: List<Nat>) → Found {
                 match ns {
                     Nil => Found::ok(Nil),
-                    Cons(n, _) with (ih) => match find_one(now, n) {
-                        no(w) => Found::no(w),
-                        ok(a) => match ih {
-                            no(w) => Found::no(w),
-                            ok(b) => Found::ok(append(a, b))
-                        }
-                    }
+                    Cons(n, _) with (ih) => found_both(find_one(now, n), ih)
                 }
             }
 
@@ -359,16 +363,34 @@ namespace Native {
                 }
             }
 
-            fn newest(things: List<Pair<Lent, Nat>>, k: Lent) → Nat {
+            fn newest(things: List<Pair<Lent, Nat>>, k: Lent) → Option<Nat> {
                 match things {
-                    Nil => 0,
-                    Cons(t, _) with (ih) => on_side(Option::is_some(Lent::same_(t.fst, k)), t.snd, ih)
+                    Nil => None,
+                    Cons(t, _) with (ih) => on_side(Option::is_some(Lent::same_(t.fst, k)), Some(t.snd), ih)
+                }
+            }
+
+            // The number in the new code. If the routine that was called ran out, it returned the things in `back`.
+            fn thing_now(now: Now, back: List<Pair<Lent, Nat>>, k: Lent) → Found {
+                match newest(back, k) {
+                    Some(m) => Found::ok([m]),
+                    None => match newest(now.things, k) {
+                        Some(n) => find_one(now, n),
+                        None => Found::no(Refused::not_yet)
+                    }
+                }
+            }
+
+            fn things_now(now: Now, back: List<Pair<Lent, Nat>>, ks: List<Lent>) → Found {
+                match ks {
+                    Nil => Found::ok(Nil),
+                    Cons(k, _) with (ih) => found_both(thing_now(now, back, k), ih)
                 }
             }
 
             // The way out when there is no memory left. It is behind all other labels. Nothing is given back: today
-            // the program ends there.
-            fn leave_ran_out(ls: List<Label>, up: Nat, mine: List<Lent>, now: Now) → Raw { Raw::jump(up + len(ls), append(now.heap, map(mine, newest(now.things)))) }
+            // the program ends there. If the program has dropped its output, there is none to return.
+            fn leave_ran_out(ls: List<Label>, mine: List<Lent>, back: List<Pair<Lent, Nat>>, now: Now) → Out { with_found(things_now(now, back, mine), |ns| Out::ok(Raw::jump(len(ls), append(now.heap, ns)))) }
 
             // ## New values
             // Values of these types come next, in both codes: from number `n` on in the old one.
@@ -382,7 +404,7 @@ namespace Native {
                                 block(_) => now_with(now, now.size + 2, now.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(now.size, now.size + 1))),
                                 _ => one
                             },
-                            thing(k) => Now::mk(one.size, one.heap, Cons(n, now.ours), one.lent, one.places, Cons((k, now.size), now.things), now.spent, now.at),
+                            thing(k) => Now::mk(one.size, one.heap, Cons(n, now.ours), one.lent, one.places, Cons((k, n), now.things), now.spent, now.at),
                             _ => one
                         })
                     }
@@ -422,7 +444,7 @@ namespace Native {
                         let size = now.size;
                         let next = new_heap(C, now_with(now, size + 3, now.heap, now.ours, now.places), 0);
                         let after = now_with(next, next.size, next.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(size + 2, size)));
-                        on_code(more(after), |more| Raw::set(sum_, [x(0), x(1)], call_then(take_routine(C), heap_and(C, now, [x(0), x(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(size + 1, more, leave_ran_out(ls, 0, mine, after)))))
+                        both(more(after), leave_ran_out(ls, mine, Nil, after), |more, out| Raw::set(sum_, [x(0), x(1)], call_then(take_routine(C), heap_and(C, now, [x(0), x(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(size + 1, more, out))))
                     }),
                     write_block(w) => args(w, |x| hand_on([Places::at_or(xs, 0)(0)])(now, |now| {
                         let next = new_heap(C, now, 0);
@@ -450,10 +472,11 @@ namespace Native {
                 }
             }
 
-            fn things_back(ks: List<Lent>) → Nat → List<Pair<Lent, Nat>> → List<Pair<Lent, Nat>> {
+            // These things, with the numbers from `n` on.
+            fn numbered(ks: List<Lent>) → Nat → List<Pair<Lent, Nat>> {
                 match ks {
-                    Nil => |_, old| old,
-                    Cons(k, _) with (ih) => |n, old| Cons((k, n), ih(Succ(n), old))
+                    Nil => |_| Nil,
+                    Cons(k, _) with (ih) => |n| Cons((k, n), ih(Succ(n)))
                 }
             }
 
@@ -466,10 +489,9 @@ namespace Native {
                         let call_ = Raw::call(routine_with(C, f), heap_and(C, now, ns), Outline::from_on(0, Succ(len(f.ways))));
                         let theirs = things_of(f.params);
                         let next = new_heap(C, now, len(theirs));
-                        let after = Now::mk(next.size, next.heap, now.ours, now.lent, now.places, things_back(theirs)(now.size + len(C.moving), now.things), now.spent, now.at);
                         match first_gone(read, append(now.ours, now.lent)) {
                             Some(v) => Out::no(gone_(now, v)),
-                            None => on_code(ways_back(C, ls, true, f.ways)(to, len(f.ways), now, Out::ok(call_)), |c| Raw::block(ran_out(C, f.params), c, leave_ran_out(ls, 0, mine, after)))
+                            None => both(ways_back(C, ls, true, f.ways)(to, len(f.ways), now, Out::ok(call_)), leave_ran_out(ls, mine, numbered(theirs)(now.size + len(C.moving)), next), Raw::block(ran_out(C, f.params)))
                         }
                     }))
                 }

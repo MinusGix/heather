@@ -129,6 +129,16 @@ namespace Native {
             // Two of them, and nobody could say which one is the newest.
             theorem two_outputs: refused(Native::Routine::mk(107, [T, T], [[T]]), Raw::jump(0, [0]), InHeap::Refused::two_of_a_kind) { Refl() }
 
+            // Prints 7 and drops the output. Then it asks for memory. If there is none, it would have to return an output, and it
+            // has only the one from before. 0: the output, 1: the number
+            fn drop_output(more: List<Pair<Native::Op, List<Nat>>>) → Raw { Raw::block([], Raw::block([T], Raw::call(number::native.routine, [0, 1], [0]), Raw::jump(0, [])), steps(more, Raw::jump(0, [1]))) }
+
+            fn drops_is → Native::Routine { Native::Routine::mk(107, [T, W], [[W]]) }
+
+            theorem dropped_output: refused(drops_is, drop_output([new_(1, 1)]), InHeap::Refused::gone(0, 2, 2)) { Refl() }
+
+            theorem dropped_and_done: taken(drops_is, drop_output(Nil)) { Refl() }
+
             // # Not built yet
             // A block of words of 32 bits.
             theorem other_words: refused(one_word, steps([let_(1), (Native::Op::owning(Op::take_block(Width::w32)), [0, 0])], Raw::jump(0, [0])), InHeap::Refused::not_yet) { Refl() }

@@ -56,6 +56,8 @@ theorem one_changed(cs, bs: Native::Owning::InHeap::Contents, same_: ∀ c: ℕ,
 // How many words are asked for.
 theorem sum_fits(a, b: u64, over: ¬(a + b < a)): (a + b).toNat() = a.toNat() + b.toNat() { by omega }
 
+theorem below_words(n: u64): n.toNat() < pow(2, 64) { by omega }
+
 theorem sum_over(a, b: u64, over: a + b < a): pow(2, 64) <= a.toNat() + b.toNat() { by omega }
 
 theorem is_zero(n: u64, none: n.toNat() = 0): n = 0 { BitVec::toNat_inj(_, _, none) }
@@ -84,7 +86,7 @@ theorem take_answered<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, 
 {
     match r generalizing (does_, says) {
         None => Inr(⟨Native::Owning::InHeap::Took_none::mk(0, after, ⟨fits, HasBlocks::mk(h.log, h.cs, says.now, h.same_)⟩, does_), Inr(⟨h.log, h.cs, says.now, eq_subst_r(λ(n: ℕ) => M.Short(s, Cons(Ask::took(n), h.log)), sum, says.why)⟩)⟩),
-        Some(at_) => Inl(Native::Owning::InHeap::Took::mk(at_, after, says.found, trans(_, _, _, says.long, sum), trans(_, _, _, sym(_, _, h.same_(at_.toNat())), says.free), ⟨fits, HasBlocks::changed(h.same_, says.now)⟩, does_))
+        Some(at_) => Inl(Native::Owning::InHeap::Took::mk(at_, after, says.found, trans(_, _, _, says.long, sum), eq_subst_r(λ(n: ℕ) => n < pow(2, 64), sum, below_words(a + b)), trans(_, _, _, sym(_, _, h.same_(at_.toNat())), says.free), ⟨fits, HasBlocks::changed(h.same_, says.now)⟩, does_))
     }
 }
 

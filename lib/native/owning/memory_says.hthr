@@ -168,6 +168,8 @@ namespace Native {
                 after: X,
                 found: List<u64>,
                 long: len(found) == both_(a, b),
+                // So its size is a word.
+                fits: both_(a, b) < pow(2, 64),
                 free: bs(BitVec::toNat(at_)) == None,
                 now: H.Holds(after, with_block(bs, BitVec::toNat(at_), Some(found))),
                 does_: Heap_does(D, H.steady, H.moving, take_routine(C), m, [word_value(a), word_value(b)], [bit_value(true), word_value(at_)], after)
