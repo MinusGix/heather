@@ -1,17 +1,20 @@
-// The system calls, as routines whose code isn't made by the compiler.
+// Routines whose code isn't made by the compiler: the system calls, and `copied`.
 //
-// A program calls them like its own routines. What they return is said here, for all programs. It is
-// what `Thing::ask` says: the next answer from the list, and the thing afterwards. The code of each
-// is written by hand (`machine/given`), and `machine/given_right` proves that it does this.
+// A program calls them like its own routines. What they return is said here, for all programs. For a
+// system call it is what `Thing::ask` says: the next answer from the list, and the thing afterwards.
+// The code of each is written by hand (`machine/given`). `machine/given_right` and
+// `machine/copy_right` prove that it does this.
 //
-//   Given    the calls that there are
-//   given    what a routine returns, if it is one of these. The name and the types have to be right
+//   LinuxCall   the system calls that there are
+//   Given       the routines that there are
+//   given       what a routine returns, if it is one of these. The name and the types have to be right
 //
 // docs/native/compiler-design.md, section 10, "System calls", explains it.
 import std::core;
 import std::core::loop;
 import std::data::bitvec::core;
 import std::data::list::list;
+import std::data::list::copied;
 import std::num::nat;
 import std::world::thing;
 import self::table;
@@ -65,69 +68,155 @@ namespace Native {
         }
     }
 
-    inductive Given {
+    // The system calls.
+    inductive LinuxCall {
         // `out.send(text)`
         write(to: Sink),
         // `input.receive()`, into a buffer that the program has
         receive
     }
 
-    namespace Given {
-        // The other routines have the digests of their names, which are far larger.
-        fn name(c: Given) → Nat {
-            match c {
-                write(k) => Sink::file(k),
+    namespace LinuxCall {
+        fn name(k: LinuxCall) → Nat {
+            match k {
+                write(to) => Sink::file(to),
                 receive => 3
             }
         }
 
-        fn named(n: Nat) → Option<Given> {
-            match n {
-                1 => Some(Given::write(Sink::output)),
-                2 => Some(Given::write(Sink::errors)),
-                3 => Some(Given::receive),
-                _ => None
-            }
-        }
-
-        // All of them.
-        fn all → List<Given> { [Given::write(Sink::output), Given::write(Sink::errors), Given::receive] }
-
-        fn params(c: Given) → List<Ty> {
-            match c {
-                write(k) => [Ty::thing(Sink::lent(k)), Ty::buffer(Width::w8)],
+        fn params(k: LinuxCall) → List<Ty> {
+            match k {
+                write(to) => [Ty::thing(Sink::lent(to)), Ty::buffer(Width::w8)],
                 receive => [Ty::thing(Lent::input), Ty::buffer(Width::w8)]
             }
         }
 
         // First what a function returns, and then what its `&mut` arguments are afterwards.
+        fn ways(k: LinuxCall) → Ways() {
+            match k {
+                write(to) => [[Ty::word(Width::w64), Ty::thing(Sink::lent(to))]],
+                receive => [[Ty::word(Width::w64), Ty::thing(Lent::input), Ty::buffer(Width::w8)]]
+            }
+        }
+
+        // What Linux is asked. It fills all of the buffer, if it wants to.
+        fn request(k: LinuxCall) → Vals(params(k)) → Linux::Request {
+            match k {
+                write(to) => |v| Linux::Request::write(BitVec::ofNat(Sink::file(to)), v.snd.fst),
+                receive => |v| Linux::Request::read(BitVec::ofNat(0), len(v.snd.fst))
+            }
+        }
+
+        fn does(k: LinuxCall) → Vals(params(k)) → Left(ways(k)) {
+            match k {
+                write(to) => |v| {
+                    let got = Thing::ask(v.fst, request(LinuxCall::write(to))(v));
+                    Inl((got.fst.word, (got.snd, ())))
+                },
+                receive => |v| {
+                    let got = Thing::ask(v.fst, request(LinuxCall::receive)(v));
+                    Inl((got.fst.word, (got.snd, (buffer_filled(got.fst.bytes, len(v.snd.fst)), ()))))
+                }
+            }
+        }
+    }
+
+    inductive Given {
+        asks(k: LinuxCall),
+        // `copied(to, from)` on bytes. `to` is changed in its place.
+        copy
+    }
+
+    namespace Given {
+        // The other routines have the digests of their names, which are far larger.
+        fn name(c: Given) → Nat {
+            match c {
+                asks(k) => LinuxCall::name(k),
+                copy => 4
+            }
+        }
+
+        fn named(n: Nat) → Option<Given> {
+            match n {
+                1 => Some(Given::asks(LinuxCall::write(Sink::output))),
+                2 => Some(Given::asks(LinuxCall::write(Sink::errors))),
+                3 => Some(Given::asks(LinuxCall::receive)),
+                4 => Some(Given::copy),
+                _ => None
+            }
+        }
+
+        // What a debugger shows. No function in C has such a name, so tools don't mix them up.
+        fn label(c: Given) → List<u8> {
+            match c {
+                asks(k) => match k {
+                    LinuxCall::write(_) => b"Native::Given::write",
+                    LinuxCall::receive => b"Native::Given::read"
+                },
+                copy => b"Native::Given::copy"
+            }
+        }
+
+        fn listed(c: Option<Given>, rest: List<Given>) → List<Given> {
+            match c {
+                None => rest,
+                Some(c) => Cons(c, rest)
+            }
+        }
+
+        // Those with these numbers.
+        fn numbered(ns: List<Nat>) → List<Given> {
+            match ns {
+                Nil => Nil,
+                Cons(n, _) with (rest) => listed(named(n), rest)
+            }
+        }
+
+        // All of them.
+        fn all → List<Given> { [Given::asks(LinuxCall::write(Sink::output)), Given::asks(LinuxCall::write(Sink::errors)), Given::asks(LinuxCall::receive), Given::copy] }
+
+        fn params(c: Given) → List<Ty> {
+            match c {
+                asks(k) => LinuxCall::params(k),
+                copy => [Ty::buffer(Width::w8), Ty::buffer(Width::w8)]
+            }
+        }
+
         fn ways(c: Given) → Ways() {
             match c {
-                write(k) => [[Ty::word(Width::w64), Ty::thing(Sink::lent(k))]],
-                receive => [[Ty::word(Width::w64), Ty::thing(Lent::input), Ty::buffer(Width::w8)]]
+                asks(k) => LinuxCall::ways(k),
+                copy => [[Ty::buffer(Width::w8)]]
             }
         }
 
         fn routine(c: Given) → Routine { Routine::mk(name(c), params(c), ways(c)) }
 
-        // What Linux is asked. It fills all of the buffer, if it wants to.
-        fn request(c: Given) → Vals(params(c)) → Linux::Request {
+        fn does(c: Given) → Vals(params(c)) → Left(ways(c)) {
             match c {
-                write(k) => |v| Linux::Request::write(BitVec::ofNat(Sink::file(k)), v.snd.fst),
-                receive => |v| Linux::Request::read(BitVec::ofNat(0), len(v.snd.fst))
+                asks(k) => LinuxCall::does(k),
+                copy => |v| Inl((copied(v.fst, v.snd.fst), ()))
             }
         }
 
-        fn does(c: Given) → Vals(params(c)) → Left(ways(c)) {
+        // Whether it asks the world outside the program.
+        fn asking(c: Given) → Bool {
             match c {
-                write(k) => |v| {
-                    let got = Thing::ask(v.fst, request(Given::write(k))(v));
-                    Inl((got.fst.word, (got.snd, ())))
+                asks(_) => true,
+                copy => false
+            }
+        }
+
+        // What holds of each of them.
+        theorem each.[u](P: Given → Sort(u), output: P(Given::asks(LinuxCall::write(Sink::output))), errors: P(Given::asks(LinuxCall::write(Sink::errors))), receive_: P(Given::asks(LinuxCall::receive)), copy_: P(Given::copy), c: Given): P(c) {
+            match c {
+                asks(k) => match k {
+                    LinuxCall::write(to) => match to {
+                        Sink::output => output,
+                        Sink::errors => errors
+                    },
+                    LinuxCall::receive => receive_
                 },
-                receive => |v| {
-                    let got = Thing::ask(v.fst, request(Given::receive)(v));
-                    Inl((got.fst.word, (got.snd, (buffer_filled(got.fst.bytes, len(v.snd.fst)), ()))))
-                }
+                copy => copy_
             }
         }
     }
@@ -142,7 +231,7 @@ namespace Native {
         }
     }
 
-    // `f` as one of these calls, if it has the types of this one.
+    // `f` as one of these routines, if it has the types of this one.
     fn given_as(c: Option<Given>, f: Routine) → Option<Vals(f.params) → Left(f.ways)> {
         match c {
             None => None,
@@ -168,15 +257,7 @@ namespace Native {
     }
 
     // Each of them is what its own routine does.
-    theorem given_self(c: Given): given(Given::routine(c)) == Some(Given::does(c)) {
-        match c {
-            write(k) => match k {
-                Sink::output => Refl(),
-                Sink::errors => Refl()
-            },
-            receive => Refl()
-        }
-    }
+    theorem given_self(c: Given): given(Given::routine(c)) == Some(Given::does(c)) { Given::each(|c| given(Given::routine(c)) == Some(Given::does(c)), Refl(), Refl(), Refl(), Refl(), c) }
 
     // ## Which one it is
     struct Meant {
@@ -206,6 +287,7 @@ namespace Native {
             1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
             2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
             3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
             _ => Option::none_ne_some(c, h)(_)
         }
     }

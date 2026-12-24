@@ -60,6 +60,25 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 | [euclid](euclid.hthr) | at most as many rounds as both numbers have binary digits together |
 | [union_find](union_find.hthr) | `find` of [std::data::uf](../data/uf/union_find.hthr) climbs at most `log₂ n` steps |
 
+## Running time
+
+A trial ([what it says](../../../docs/library/cost-design.md#what-the-trial-says)). It counts the operations of the code that the compiler makes, so nothing is lent and any function that `by read` can read will do, as long as it calls no other one.
+
+```heather
+theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
+```
+
+| File | |
+| --- | --- |
+| [native/examples](native/examples.hthr) | `memcpy`, `memchr`, binary search and insertion sort. Start here |
+| [native/sieve](native/sieve.hthr) | a program from the race, with its text, its code and its time in one file |
+| [native/optimized](native/optimized.hthr) | insertion sort after the optimizer |
+| [native/time](native/time.hthr) | the time of a run |
+| [native/loops](native/loops.hthr) | what one says of the loops, and what has to be shown for it |
+| [native/bill](native/bill.hthr) | the dearest way through the code, computed |
+| [native/bound](native/bound.hthr) | no run takes longer than that |
+| [native/function](native/function.hthr) | the same for a function and its arguments, and what a proof is made of |
+
 ## The tools
 
 | File | |
