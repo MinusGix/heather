@@ -61,6 +61,23 @@ namespace Native {
         }
     }
 
+    // Some arguments have proofs inside, such as a struct with a field `low: n < 10`. `open`
+    // has a bit for each argument that is passed. If it is true, whatever the caller passes
+    // is a value of the function's type, so nothing is assumed there.
+    fn Open({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → List<Bool> → Sort {
+        match how {
+            takes(T, us, put, _, _, _, _) with (rest) => |open| match open {
+                Nil => (x: T) → small_all(us)(put(x)) → rest(x)(Nil),
+                Cons(b, open) => match b {
+                    true => Pair<(v: Vals(us)) → Exists<T>(|x| put(x) == v), (x: T) → small_all(us)(put(x)) → rest(x)(open)>,
+                    false => (x: T) → small_all(us)(put(x)) → rest(x)(open)
+                }
+            },
+            knows(T, _, _, _, _) with (rest) => |open| (x: T) → rest(x)(open),
+            gives(_, _, _) => |_| Unit
+        }
+    }
+
     // ## The guard
     // A routine that takes what `f` takes, and answers yes or no.
     fn guard_of(name: Nat, f: Routine) → Routine { Routine::mk(name, f.params, [[Ty::bit]]) }
@@ -77,7 +94,9 @@ namespace Native {
         right: (p: Program()) → p(guard_of(name, n.routine)) == Some(code) → needs(p) → (v: Vals(n.routine.params)) → small_all(n.routine.params)(v) → Returns(p)(guard_of(name, n.routine), v, answered(asks(v))),
         tested: List<Bool>,
         yes: Implements(n.how)(f, |v, _| asks(v) == true),
-        no: Fails(n.how)(tested, |v| asks(v) == false)
+        no: Fails(n.how)(tested, |v| asks(v) == false),
+        open: List<Bool>,
+        any: Open(n.how)(open)
     }
 
     // How `read` puts the answer of several tests together.

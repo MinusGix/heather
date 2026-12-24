@@ -271,6 +271,7 @@ fn product(x, y: u32) → u32 { x * y }
 fn both(x, y: u64) → Pair<u64, u64> { (x + y, x - y) }
 fn next(x: u8, up: Bool) → Option<u8> { if up { Some(x + 1) } else { None } }
 fn at(xs: List<u64>, i: u64, h: i.toNat() < len(xs)) → u64 { xs[i] }
+fn known(xs: List<u64>, h: xs == [1]) → u64 { 1 }
 fn same(xs: List<u16>) → List<u16> { xs }
 fn seven() → u64 { 7 }
 ");
@@ -290,6 +291,7 @@ fn seven() → u64 { 7 }
         (&["more::next", "255", "false"], "None\n"),
         (&["more::same", "1,2,65535"], "[1, 2, 65535]\n"),
         (&["more::seven"], "7\n"),
+        (&["more::at", "1,2", "1"], "2\n"),
     ] {
         assert_eq!(run(args), answer, "{args:?}");
     }
@@ -299,7 +301,8 @@ fn seven() → u64 { 7 }
         (&["more::product", "1", "4294967296"], "`4294967296` is not a number up to 4294967295, which more::product takes as argument 2."),
         (&["main::smu", "1"], "Did you mean `main::sum`?"),
         (&["main::total", "1"], "Use a loop"),
-        (&["more::at", "1,2", "1"], "more::at needs a proof, `h: i.toNat() < len(xs)`"),
+        (&["more::at", "1,2", "2"], "more::at stopped, because `h: i.toNat() < len(xs)` does not hold for these arguments."),
+        (&["more::known", "1,2"], "more::known needs a proof, `h: xs == [1]`. The command line has no way to give one, and the code can't test it."),
     ] {
         home.refuses("hello", &[&["run"], args].concat(), &[says]);
     }

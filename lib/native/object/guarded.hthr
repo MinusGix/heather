@@ -63,6 +63,9 @@ namespace Native {
         }
     }
 
+    // The routine that tests the preconditions.
+    fn guard_part({ A: Sort }, { f: A }, { n: NativeCode(A, f) }, g: GuardCode(A, f, n)) → Part { Part::mk(guard_of(g.name, n.routine), g.code) }
+
     // `parts` are the function's routine and what it calls, and `asking` the guard's.
     fn guarded_code_for(parts: List<Part>, f: Routine, asking: List<Part>, g: Routine) → Option<CodeFor> {
         let c := compile_native(Target::usual, parts);

@@ -205,7 +205,7 @@ fn the_header_fits_the_code() {
     let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
-    for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", "  - room: n.toNat() <= len(to)\n",
+    for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
         "  - to and the other buffers don't overlap\n", "  - to points to to_length items that can be read and written, or to_length is 0\n", "const uint16_t *from", "x is passed by value"] {
         assert!(header.contains(part), "{part}\n{header}");
     }
@@ -218,6 +218,76 @@ fn the_header_fits_the_code() {
     at.write("caller.cc", "#include \"shapes.h\"\nint main() { return count_down(5, 5) != 0; }\n");
     at.run("c++", &["-Wall", "-Wextra", "-Werror", "caller.cc", "shapes.o", "-o", "caller"]);
     at.run("./caller", &[]);
+}
+
+/// Preconditions that are tested: with all six registers in use, in a function that calls
+/// itself, with a call of another function, and one after another. The last two functions have
+/// something that isn't tested.
+const TESTED: &str = "import std::data::list::buffer;
+fn even(n: u64) → Bool { n % 2 == 0 }
+fn even_native → Native(even) { by read }
+register native even_native;
+fn joined(xs: List<u8>, ys: List<u32>, i, j: u64, a: i.toNat() < len(xs), b: j.toNat() < len(ys)) → u64 { xs[i].resize(64) * 1000 + ys[j].resize(64) }
+fn halved(n: u64, h: even(n) == true) → u64 { if even(n / 2) { n / 2 } else { n / 2 + 1 } }
+fn fibonacci(n, one: u64, h: one == 1) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1, one, h) + fibonacci(n - 2, one, h) } }
+fn filled(xs: List<u8>, n: u64, c: u8, room: n.toNat() <= len(xs)) → List<u8> {
+    let mut out = Buffer::mk(xs, room);
+    for i in n { out[i] := c; }
+    out.items
+}
+struct Digit { value: u64, small: value < 10 }
+fn digit(d: Digit, low: d.value < 5) → u64 { d.value }
+fn listed(xs: List<u8>, h: xs == [1, 2]) → u64 { 7 }
+";
+const TESTED_CALLER: &str = r#"
+#define _DEFAULT_SOURCE
+#include "tested.h"
+#include <signal.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#define CHECK(x) do { if (!(x)) { printf("%s\n", #x); return 1; } } while (0)
+/* The call ends the program, with an illegal instruction. */
+#define STOPS(x) do { int how; pid_t p = fork(); if (!p) { (void)(x); _exit(0); } \
+    CHECK(waitpid(p, &how, 0) == p); if (!(WIFSIGNALED(how) && WTERMSIG(how) == SIGILL)) { printf("%s goes on\n", #x); return 1; } } while (0)
+
+int main(void) {
+    const uint8_t xs[3] = {1, 2, 3};
+    const uint32_t ys[2] = {40, 50};
+    CHECK(joined(xs, 3, ys, 2, 2, 1) == 3050);
+    STOPS(joined(xs, 3, ys, 2, 3, 1));
+    STOPS(joined(xs, 3, ys, 2, 2, 2));
+    STOPS(joined(NULL, 0, NULL, 0, 0, 0));
+    CHECK(halved(8) == 4 && halved(10) == 6);
+    STOPS(halved(9));
+    CHECK(fibonacci(20, 1) == 6765);
+    STOPS(fibonacci(20, 2));
+    /* Nothing is written before the test. */
+    uint8_t *shared = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    CHECK(shared != MAP_FAILED);
+    STOPS(filled(shared, 4, 5, 9));
+    CHECK(shared[0] == 0 && shared[4] == 0);
+    filled(shared, 4, 4, 9);
+    CHECK(shared[0] == 9 && shared[3] == 9 && shared[4] == 0);
+    return 0;
+}
+"#;
+
+#[test]
+fn preconditions_are_tested_before_anything_else() {
+    let at = Place::new("tested");
+    at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
+    let exports = ["joined", "halved", "fibonacci", "filled", "digit", "listed"].map(|name| ["--export", name]).concat();
+    let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
+    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2]\n"] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+    at.write("caller.c", TESTED_CALLER);
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "tested.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
 }
 
 /// Two files have native code of the same name, and a file calls both.

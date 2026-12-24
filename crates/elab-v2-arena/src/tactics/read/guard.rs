@@ -8,11 +8,22 @@ use native::Made;
 #[derive(Clone, Copy)]
 struct Test { param: usize, claim: Local, decision: Local, bit: Local }
 
+/// What is proved about the arguments, one after another.
+#[derive(Clone, Copy)]
+enum About<'t> {
+    /// The answer is yes if all preconditions hold.
+    Yes(&'t [Test]),
+    /// The answer is no if a tested one doesn't.
+    No(&'t [Test]),
+    /// Whatever is passed for these is a value of the parameter's type.
+    Open(&'t [bool]),
+}
+
 impl Elab<'_, '_> {
     /// A term of type `GuardCode(a, f, n)`. A precondition is tested if it has a
     /// `Decide` instance that can be read as code.
     pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], d: usize) -> Result<Local> {
-        let mut tests = Reader::new(self, d)?.tests(a)?;
+        let (mut tests, open) = Reader::new(self, d)?.tests(a)?;
         let read = |el: &mut Self, tests: &[Test]| el.reading(d, |reader| reader.asking(a, f, tests));
         let made = match self.tried(|el| read(el, &tests))? {
             Ok(made) => made,
@@ -23,14 +34,15 @@ impl Elab<'_, '_> {
                 read(self, &tests)?
             }
         };
-        Reader::new(self, d)?.guarded([a, f, n], &tests, made)
+        Reader::new(self, d)?.guarded([a, f, n], &tests, &open, made)
     }
 }
 
 impl Reader<'_, '_, '_> {
     /// The tests that there are for a function type, over the values that its
-    /// routine takes, one after another.
-    fn tests(&mut self, a: Local) -> Result<Vec<Test>> {
+    /// routine takes, one after another. Also for each argument that is passed
+    /// whether all values are ones of its type.
+    fn tests(&mut self, a: Local) -> Result<(Vec<Test>, Vec<bool>)> {
         let a = self.t.copy(a)?;
         let shape = self.shape(a)?;
         self.t.ctx = shape.us.iter().map(|&u| self.t.val(u)).collect::<Result<_>>()?;
@@ -54,7 +66,8 @@ impl Reader<'_, '_, '_> {
                 None => None,
             });
         }
-        Ok(tests)
+        let open = shape.uses.iter().zip(&args).filter(|(us, _)| !us.is_empty()).map(|(_, x)| x.is_some()).collect();
+        Ok((tests, open))
     }
 
     /// The value of this type that has these parts, if it has no others.
@@ -136,7 +149,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The guard, from the code for the tests.
-    fn guarded(&mut self, [a, f, n]: [Local; 3], tests: &[Test], made: Made) -> Result<Local> {
+    fn guarded(&mut self, [a, f, n]: [Local; 3], tests: &[Test], open: &[bool], made: Made) -> Result<Local> {
         let (a, f, n) = (self.t.copy(a)?, self.t.copy(f)?, self.t.copy(n)?);
         let shape = self.shape(a)?;
         let mut made = [made.name, made.code, made.needs, made.right];
@@ -151,30 +164,37 @@ impl Reader<'_, '_, '_> {
         let asks = self.t.leave(asks)?;
         let right = self.right_for_all(&shape.us, whole, needs, right)?;
 
-        let boolean = self.t.global_id(self.boolean)?;
-        let mut tested = vec![];
-        for (i, _) in shape.uses.iter().enumerate().filter(|(_, us)| us.is_empty()) {
-            let bit = self.t.el.module.families[&self.boolean].two_valued(tests.iter().any(|t| t.param == i));
-            tested.push(self.t.global_id(bit)?);
-        }
-        let tested = self.t.list_of(boolean, &tested)?;
+        let tested: Vec<_> = shape.uses.iter().enumerate().filter(|(_, us)| us.is_empty()).map(|(i, _)| tests.iter().any(|t| t.param == i)).collect();
+        let (tested, bits) = (self.bits(&tested)?, self.bits(open)?);
         let mut fields = vec![a, f, n, name, asks, code, needs, right, tested];
 
-        // The last two are proofs. The constructor says of what.
+        // The constructor says what is left to prove.
         let mut ty = {
             let ty = self.t.el.module.db.borrow().decl_type(self.t.id("GuardCode::mk")).map_err(|_| "invalid guard")?;
             self.t.el.a.import(self.t.el.module, ty, 0, 0)?
         };
         ty = self.t.copy(ty)?;
-        for at in 0..fields.len() + 2 {
-            let N::Pi(goal, rest) = self.t.el.a.get(ty) else { return Err(err("`read`: a guard has two proofs")) };
+        for at in 0.. {
+            let N::Pi(goal, rest) = self.t.el.a.get(ty) else { break };
             ty = rest;
-            if at < 9 { continue }
+            let what = match at {
+                0..9 => continue,
+                9 => About::Yes(tests),
+                10 => About::No(tests),
+                11 => { fields.push(bits); continue }
+                _ => About::Open(open),
+            };
             self.t.ctx.clear();
             let goal = self.over_terms(goal, &fields)?;
-            fields.push(self.answers(&shape.uses, tests, goal, at == 9, &mut vec![], &mut vec![])?);
+            fields.push(self.about(&shape.uses, what, goal, &mut vec![], &mut vec![])?);
         }
         self.t.call("GuardCode::mk", &fields)
+    }
+
+    fn bits(&mut self, bits: &[bool]) -> Result<Local> {
+        let boolean = self.t.global_id(self.boolean)?;
+        let bits = bits.iter().map(|&bit| { let id = self.t.el.module.families[&self.boolean].two_valued(bit); self.t.global_id(id) }).collect::<Result<Vec<_>>>()?;
+        self.t.list_of(boolean, &bits)
     }
 
     /// `right` for all values together, from that for one after another.
@@ -202,29 +222,51 @@ impl Reader<'_, '_, '_> {
         Ok(out)
     }
 
-    /// The proof that the answer is yes if all preconditions hold, or that it is no
-    /// if one doesn't. `given` has the parts of the arguments so far, and `held` the proofs.
-    fn answers(&mut self, uses: &[Vec<Ty>], tests: &[Test], goal: Local, yes: bool, given: &mut Vec<Fun>, held: &mut Vec<Fun>) -> Result<Local> {
+    /// The proof of `goal`, which goes from argument to argument. `given` has the
+    /// parts of the ones so far, and `held` the arguments themselves.
+    fn about(&mut self, uses: &[Vec<Ty>], what: About, goal: Local, given: &mut Vec<Fun>, held: &mut Vec<Fun>) -> Result<Local> {
         let goal = self.t.whnf(goal)?;
         let at = held.len();
         if at == uses.len() {
-            if !yes { return self.t.put(N::Triv(0)) }
+            let About::Yes(tests) = what else { return self.t.put(N::Triv(0)) };
             let given = given.iter().map(|&x| self.t.at(x)).collect::<Result<Vec<_>>>()?;
             return self.all_yes(tests, &given, held)
         }
-        if !yes && let Some(j) = tests.iter().position(|t| t.param == at) {
-            let (_, parts) = self.t.el.a.head_args(goal);
-            let [failed, passed] = parts[..] else { return Err(err("`read`: a tested precondition has two cases")) };
-            let (failed, passed) = (self.t.copy(failed)?, self.t.copy(passed)?);
-            let one = self.one_no(uses, tests, j, failed, given)?;
-            let rest = self.enter(uses, tests, passed, yes, given, held)?;
-            return self.t.call("Pair::mk", &[failed, passed, one, rest])
-        }
-        self.enter(uses, tests, goal, yes, given, held)
+        let two = match what {
+            About::No(tests) => tests.iter().any(|t| t.param == at),
+            About::Open(open) => !uses[at].is_empty() && open[uses[..at].iter().filter(|us| !us.is_empty()).count()],
+            About::Yes(_) => false,
+        };
+        if !two { return self.enter(uses, what, goal, given, held) }
+        let (_, parts) = self.t.el.a.head_args(goal);
+        let [first, rest] = parts[..] else { return Err(err("`read`: a goal about a parameter has two parts")) };
+        let (first, rest) = (self.t.copy(first)?, self.t.copy(rest)?);
+        let one = match what {
+            About::No(tests) => self.one_no(uses, tests, first, given, at)?,
+            _ => self.any_value(&uses[at], first)?,
+        };
+        let more = self.enter(uses, what, rest, given, held)?;
+        self.t.call("Pair::mk", &[first, rest, one, more])
+    }
+
+    /// `(v: Vals(us)) → Exists<T>(|x| put(x) == v)`.
+    fn any_value(&mut self, us: &[Ty], goal: Local) -> Result<Local> {
+        let N::Pi(vals, rest) = self.t.el.a.get(goal) else { return Err(err("`read`: this is about all values")) };
+        self.t.ctx.push(vals);
+        let rest = self.t.whnf(rest)?;
+        let (_, args) = self.t.el.a.head_args(rest);
+        let [ty, holds] = args[..] else { return Err(err("`read`: this says that there is a value")) };
+        let (ty, holds, v) = (self.t.copy(ty)?, self.t.copy(holds)?, self.t.var(0)?);
+        let mut parts = self.unpaired(us, v)?.into_iter();
+        let x = self.rebuilt(ty, &mut parts)?.ok_or_else(|| err("`read`: this type has other parts"))?;
+        let vals = self.t.vals(us)?;
+        let same = self.t.refl(vals, v)?;
+        let out = self.t.call("Exists::mk", &[ty, holds, x, same])?;
+        self.t.leave(out)
     }
 
     /// The same for a goal that begins with the next argument.
-    fn enter(&mut self, uses: &[Vec<Ty>], tests: &[Test], goal: Local, yes: bool, given: &mut Vec<Fun>, held: &mut Vec<Fun>) -> Result<Local> {
+    fn enter(&mut self, uses: &[Vec<Ty>], what: About, goal: Local, given: &mut Vec<Fun>, held: &mut Vec<Fun>) -> Result<Local> {
         let (level, count) = (self.t.level(), given.len());
         let goal = self.t.whnf(goal)?;
         let N::Pi(ty, mut rest) = self.t.el.a.get(goal) else { return Err(err("`read`: this function has another parameter")) };
@@ -240,7 +282,7 @@ impl Reader<'_, '_, '_> {
         let x = { let i = self.t.level() - 1 - level; self.t.var(i)? };
         let x = self.t.name(x)?;
         held.push(x);
-        let mut out = self.answers(uses, tests, rest, yes, given, held)?;
+        let mut out = self.about(uses, what, rest, given, held)?;
         held.pop();
         given.truncate(count);
         while self.t.level() > level { out = self.t.leave(out)?; }
@@ -265,9 +307,9 @@ impl Reader<'_, '_, '_> {
     }
 
     /// `¬T → (v: Vals(…)) → small_all(…)(v) → asks(…) == false`, where `T` is
-    /// the precondition of test `j`, and `v` has the arguments after it.
-    fn one_no(&mut self, uses: &[Vec<Ty>], tests: &[Test], j: usize, goal: Local, given: &[Fun]) -> Result<Local> {
-        let level = self.t.level();
+    /// the precondition at `param`, and `v` has the arguments after it.
+    fn one_no(&mut self, uses: &[Vec<Ty>], tests: &[Test], goal: Local, given: &[Fun], param: usize) -> Result<Local> {
+        let (level, j) = (self.t.level(), tests.iter().position(|t| t.param == param).unwrap());
         let mut rest = goal;
         for _ in 0..3 {
             let goal = self.t.whnf(rest)?;
@@ -277,7 +319,7 @@ impl Reader<'_, '_, '_> {
         }
         let (no, v) = (self.t.var(2)?, self.t.var(1)?);
         let mut given = given.iter().map(|&x| self.t.at(x)).collect::<Result<Vec<_>>>()?;
-        given.extend(self.unpaired(&uses[tests[j].param + 1..].concat(), v)?);
+        given.extend(self.unpaired(&uses[param + 1..].concat(), v)?);
         let given = &given;
         let (claim, decision) = (self.over_terms(tests[j].claim, given)?, self.over_terms(tests[j].decision, given)?);
         let mut out = self.t.call("decide_bit_of_not", &[claim, decision, no])?;

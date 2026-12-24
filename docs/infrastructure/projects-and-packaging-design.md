@@ -190,7 +190,9 @@ cache: 74 hits, 0 misses
 $ heather build
 Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.
 Proved: the function in the object file does what the one in Heather says, for all arguments. The header isn't proved, and
-docs/trust-base.md lists what is assumed about the linker and the caller.
+docs/trust-base.md lists what is assumed about the linker and the system.
+Assumed about the caller:
+  sum: xs points to xs_length items that can be read, or xs_length is 0
 wrote ~/hello/target/hello.o, ~/hello/target/hello.h (export sum)
 $ cd ..
 $ cat main.c

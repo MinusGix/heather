@@ -86,8 +86,9 @@ impl Type {
 
 /// Call the function, and write the result as Heather would.
 fn answer(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<String, String> {
-    if let Some(proof) = compiled.params.iter().find(|p| p.passed.is_empty()) {
-        return Err(format!("{function} needs a proof, `{}`, and the command line has no way to give one.\nWrite a function that takes the other arguments and calls it.", proof.text))
+    if let Some(p) = compiled.params.iter().find(|p| !p.sure) {
+        let what = if p.passed.is_empty() { format!("a proof, `{}`", p.text) } else { format!("`{}`, which has a proof in it", p.text) };
+        return Err(format!("{function} needs {what}. The command line has no way to give one, and the code can't test it.\nWrite a function that takes the other arguments and calls it."))
     }
     let types: Vec<_> = compiled.params.iter().flat_map(|p| &p.passed).collect();
     let wants: Vec<_> = types.iter().map(|t| t.wants()).collect();
@@ -96,6 +97,10 @@ fn answer(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<Stri
         .map(|(i, (ty, text))| ty.argument(text).ok_or_else(|| wrong(function, text, &wants[i], i, args.len())))
         .collect::<Result<Vec<_>, _>>()?;
     let answer = start::call(&compiled.answer.code, &passed).map_err(|e| format!("cannot run {function}: {e}"))?;
+    let Some(answer) = answer else {
+        let tested: Vec<_> = compiled.params.iter().filter(|p| p.passed.is_empty()).map(|p| format!("`{}`", p.text)).collect();
+        return Err(format!("{function} stopped, because {} not hold for these arguments.", match &tested[..] { [one] => format!("{one} does"), all => format!("one of {} does", all.join(", ")) }))
+    };
     let (way, mut words) = answer.words(compiled.ways.len());
     let shown = compiled.ways.get(way).and_then(|(name, types)| {
         let values = types.iter().map(|ty| ty.show(&mut words, &answer)).collect::<Option<Vec<_>>>()?;

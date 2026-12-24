@@ -1,7 +1,7 @@
 //! A program that calls one function and writes back what it got. It is for
 //! Linux on x86-64 and needs no linker and no C library.
 use super::super::build::Scratch;
-use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, process::{Command, Stdio}};
+use std::{fs, io::Write, os::unix::{fs::OpenOptionsExt, process::ExitStatusExt}, process::{Command, Stdio}};
 
 /// What goes in a register. An array goes to memory, and a call gets its
 /// address and its length.
@@ -14,6 +14,8 @@ pub struct Answer { registers: [u64; SAVED.len()], memory: Vec<u8> }
 const CODE: u64 = 0x40_0000;
 const DATA: u64 = 0x1_0000_0000;
 const PAGE: usize = 4096;
+/// How Linux numbers the signal SIGILL.
+const ILLEGAL: i32 = 4;
 /// How x86 numbers rdi, rsi, rdx, rcx, r8 and r9, which carry the arguments,
 /// and rax, rcx, rdx, rsi, rdi, r8, r9, r10 and r11, which a call may change.
 const PASSED: [u8; 6] = [7, 6, 2, 1, 8, 9];
@@ -66,7 +68,9 @@ fn program(code: &[u8], passed: &[u64], memory: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn call(code: &[u8], arguments: &[Argument]) -> Result<Answer, String> {
+/// Call the code. There is no answer if a precondition didn't hold, since that ends the
+/// program with an illegal instruction.
+pub fn call(code: &[u8], arguments: &[Argument]) -> Result<Option<Answer>, String> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the code is for Linux on x86-64, and this is another system".into())
     }
@@ -90,10 +94,11 @@ pub fn call(code: &[u8], arguments: &[Argument]) -> Result<Answer, String> {
     file.write_all(&program(code, &passed, &memory)).map_err(failed)?;
     drop(file);
     let out = Command::new(&path).stdin(Stdio::null()).output().map_err(failed)?;
+    if out.status.signal() == Some(ILLEGAL) { return Ok(None) }
     if !out.status.success() || out.stdout.len() != memory.len() { return Err(format!("it stopped: {}", out.status)) }
     let (registers, _) = out.stdout.as_chunks::<8>();
     let registers = std::array::from_fn(|i| u64::from_le_bytes(registers[i]));
-    Ok(Answer { registers, memory: out.stdout })
+    Ok(Some(Answer { registers, memory: out.stdout }))
 }
 
 impl Answer {

@@ -26,6 +26,7 @@ const PLACES: &[(&str, &[&str])] = &[
 const GUARD: &[(&str, &[&str])] = &[
     ("native::guard", &["GuardCode", "GuardCode::mk", "both_yes", "first_no", "later_no"]),
     ("std::core::bool", &["Bool::and", "decide_bit_of", "decide_bit_of_not"]),
+    ("std::core::logic", &["Exists", "Exists::mk"]),
 ];
 
 /// What the reader uses of the standard library.

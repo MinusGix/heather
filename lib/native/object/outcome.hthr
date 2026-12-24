@@ -24,6 +24,7 @@ import native::machine::program;
 import native::machine::compiled;
 import self::write;
 import self::exported;
+import self::guarded;
 
 namespace Native {
     // ## Why there is no code
@@ -105,17 +106,31 @@ namespace Native {
         }
     }
 
+    // Code for a function, with a guard if there are parts for one.
+    fn whole_code(parts: List<Part>, f: Routine, asking: List<Part>) → Option<CodeFor> {
+        match asking {
+            Nil => code_for(parts, f),
+            Cons(g, _) => guarded_code_for(parts, f, asking, g.f)
+        }
+    }
+
     // For a function that can be compiled: a one, the number of changed buffers, which ones,
     // whether the stack that it needs is always the same, the words of stack for the
-    // functions that it calls, its own words, and the code. Otherwise a zero and the reason.
-    fn outcome(parts: List<Part>, f: Routine) → Nat {
+    // functions that it calls and for the guard, its own words, and the code. Otherwise a zero and the reason.
+    fn outcome(parts: List<Part>, f: Routine, asking: List<Part>) → Nat {
         let c := compile_native(Target::usual, parts);
         let wrote := (c.layout.sums(f)).wrote;
-        let stack := match stack_below(c, parts, f) {
-            None => Cons(BitVec::ofNat(0), Elf::number_bytes(8)(0)),
-            Some(words) => Cons(BitVec::ofNat(1), Elf::number_bytes(8)(words))
-        };
-        1 * as_number(if c.ok { Cons(BitVec::ofNat(1), Cons(BitVec::ofNat(len(wrote)), append(map(wrote, λ i => BitVec::ofNat(i)), append(stack, append(Elf::number_bytes(8)(c.layout.slots(f)), c.bytes))))) } else { Cons(BitVec::ofNat(0), refusal(parts)) })(1)
+        let no := λ(why: List<u8>) => Cons(BitVec::ofNat(0), why);
+        1 * as_number(match whole_code(parts, f, asking) {
+            None => no(if c.ok { append(b"its preconditions can't be tested: ", refusal(asking)) } else { refusal(parts) }),
+            Some(made) => {
+                let stack := match made.stack {
+                    None => Cons(BitVec::ofNat(0), Elf::number_bytes(8)(0)),
+                    Some(words) => Cons(BitVec::ofNat(1), Elf::number_bytes(8)(words))
+                };
+                Cons(BitVec::ofNat(1), Cons(BitVec::ofNat(len(wrote)), append(map(wrote, λ i => BitVec::ofNat(i)), append(stack, append(Elf::number_bytes(8)(c.layout.slots(f)), made.bytes)))))
+            }
+        })(1)
     }
 }
 
