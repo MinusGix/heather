@@ -1891,7 +1891,8 @@ impl Arena {
         let mut early = false;
         if !self.trying && self.flex(a).is_some() != self.flex(b).is_some() {
             let (hole, value) = if self.flex(a).is_some() { (a, original.1) } else { (b, original.0) };
-            let value = self.zonk(value)?;
+            // `(λ x. f(x))(a)` is the call `f(a)`.
+            let value = self.beta(value)?;
             if matches!(self.head_of(value), Global(..)) {
                 let mark = self.mark();
                 let hole = self.zonk(hole)?;
@@ -1929,7 +1930,7 @@ impl Arena {
             // says which methods it has, and simp matches rules by their heads.
             for (hole, value, written) in [(a, b, original.1), (b, a, original.0)] {
                 if self.flex(hole).is_none() { continue }
-                let written = self.zonk(written)?;
+                let written = self.beta(written)?;
                 let named = matches!(self.head_of(written), Global(..));
                 match self.assign(module, hole, if named { written } else { value }) {
                     // Unfolding can drop a variable that the hole must not use.
@@ -2495,6 +2496,29 @@ fn a_hole_that_must_wait_does_not_compute_the_other_side() -> Result<()> {
     a.attempt(&module, f, nothing, true)?;
     assert!(a.levels.steps() - before > 200);
     assert!(a.waiting.iter().all(|w| !w.active));
+    Ok(())
+}
+
+/// `(λ x. down(x))(200)` is a call too, and a hole takes it without computing it.
+#[test]
+fn a_hole_takes_the_call_that_a_lambda_gives() -> Result<()> {
+    let mut module = Module::default();
+    module.extend_with(&heather_syntax_v2::parse_file("fn down(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => down(k) } }"), drop)?;
+    let down = module.names.get("down").unwrap();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(super::GAS as usize);
+    let (nat, x) = (a.put(Nat)?, a.put(Var(0))?);
+    let hole = a.fresh(&[], nat)?;
+    let (down, many) = (a.put(Global(down, 0))?, a.put(Lit(200))?);
+    let (inner, call) = (a.put(App(down, x))?, a.put(App(down, many))?);
+    let function = a.put(Lam(nat, inner))?;
+    let right = a.put(App(function, many))?;
+    let before = a.levels.steps();
+    a.attempt(&module, hole, right, true)?;
+    let steps = a.levels.steps() - before;
+    assert!(steps < 100, "{steps} steps");
+    assert_eq!(a.zonk(hole)?, call);
     Ok(())
 }
 
