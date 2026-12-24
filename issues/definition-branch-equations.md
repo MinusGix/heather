@@ -1,6 +1,6 @@
 ---
 title: Use one branch of a function in a proof without writing it out
-status: open
+status: closed
 labels: [proofs, elaboration, native, lost-in-cutover]
 area: language
 milestone: [lang-proof-modularity]
@@ -38,3 +38,7 @@ The old rules worth keeping: a test on `P` is stated with `P` and `¬P`, not wit
 `use1` can be proved without writing the branch's result, and a function with `decreases` needs one step, not two.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/definition-branch-equations.md`.
+
+## Log
+
+- 2026-12-24: `rw(f)` puts what `f` does in the place of its calls, and `rw(mx, Condition::taken(h)); Refl()` proves `use1`. Calls inside a recursive function stay calls. One with `decreases` changes by its `f_eq`, so `rw(f, Condition::skipped(h))` is enough. `larger_is`, `twice_steps`, `down_steps` and others in crates/k1-cli/tests/goals.hthr test it. The theorems `f::True` do not come back.

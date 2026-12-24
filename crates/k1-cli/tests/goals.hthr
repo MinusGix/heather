@@ -355,3 +355,71 @@ theorem in_a_known_case(f: Nat → Option<Nat>, o: Option<Nat>): (match o {
         },
     }
 }
+
+// # The name of a function
+// `rw(f)` puts what `f` does in the place of its calls, and `h` decides the branch.
+fn larger(a, b: Nat) → Nat { if a <= b { b } else { a } }
+
+theorem larger_is(a, b: Nat, h: a <= b): larger(a, b) + 1 = b + 1 {
+    rw(larger, Condition::taken(h));
+    Refl()
+}
+
+fn twice(n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(n) => Succ(Succ(twice(n))),
+    }
+}
+
+// Its calls of itself stay calls. So the next `rw` can be about one of them.
+theorem twice_steps(n: Nat, P: Nat → Sort, h: P(Succ(Succ(twice(n))))): P(twice(Succ(n))) {
+    rw(twice);
+    h
+}
+
+theorem twice_is(n: Nat): twice(n) = n + n {
+    match n {
+        Zero => Refl(),
+        Succ(n) with (ih) => {
+            rw(twice, ih);
+            by omega
+        },
+    }
+}
+
+theorem twice_of_three(P: Nat → Sort, h: P(Succ(Succ(twice(2))))): P(twice(3)) {
+    rw(twice);
+    h
+}
+
+fn counted(xs: List<Nat>, more: Nat) → Nat {
+    match xs {
+        Nil => more,
+        Cons(_, xs) => counted(xs, more + 1),
+    }
+}
+
+theorem count_steps(x: Nat, xs: List<Nat>, P: Nat → Sort, h: P(counted(xs, 1))): P(counted(Cons(x, xs), 0)) {
+    rw(counted);
+    h
+}
+
+// One with `decreases` changes by its own equation.
+fn down(n: Nat) → Nat decreases n { if h: n = 0 { 0 } else { Succ(down(n - 1)) } }
+
+theorem down_steps(n: Nat, h: ¬(n = 0)): down(n) = Succ(down(n - 1)) {
+    rw(down, Condition::skipped(h));
+    Refl()
+}
+
+// In a hypothesis, and where a class has the function.
+theorem in_a_hypothesis(n: Nat, P: Nat → Sort, h: P(twice(Succ(n)))): P(Succ(Succ(twice(n)))) {
+    rw(twice) in h;
+    h
+}
+
+theorem named_through_an_instance(a: Count, P: Count → Sort, h: P(Count { n: a.n + a.n })): P(double(a)) {
+    rw(double, Count::plus);
+    h
+}

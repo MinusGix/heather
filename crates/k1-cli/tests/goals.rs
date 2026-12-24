@@ -51,6 +51,10 @@ const REFUSED: &[(&str, &[&str])] = &[
         &["expected `match f(x) { … }`, since there is no induction along a function yet and only a variable can follow `induct`, found `induct`"]),
     ("theorem t<K: Ring>(n: Nat, f, g: Nat → K, c: K, h: ∀ i: Nat, f(i) ≈ g(i), p: c ≈ ∑ i < n, g(i)): c ≈ ∑ i < n, f(i) { rw(h); p }",
         &["rw found no `f(_)` in the goal\n", "One is there about the variable of a binder, as in `∑ i < n, f(i)`, and `rw` can't change that. Use the theorem about what binds it, as in `apply K.sum_congr;`"]),
+    // The name of a function, where none of its calls can take a step.
+    ("fn twice(n: Nat) → Nat { match n { Zero => 0, Succ(n) => Succ(Succ(twice(n))) } }
+        theorem t(n: Nat, P: Nat → Sort, h: P(n + n)): P(twice(n)) { rw(twice); h }",
+        &["rw found no `twice(…)` in the goal that can take a step\n", "\n  P(twice(n))\n"]),
     // The class and the type that has no instance.
     ("fn plus_itself<K: Ring>(x: K) → K { x + x }\nfn f(b: Bool) → Bool { plus_itself(b) }", &["error: no instance of `", "<Bool>`"]),
     // A chain of an order has no sums, so the message doesn't mention them.

@@ -40,6 +40,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `positivity`, from what is in scope: `d / (1 - c)` with `h: c < 1`. Where that fails, the message
   says which part it knows too little about. A hypothesis has to come before the `⁻¹` that needs it.
   `K.inv(x, h)` takes a proof of your own. See [the design](language/division-design.md).
+- `match f(x) { … }` in a proof splits on the value of `f(x)`, and the goal says in each arm what
+  it is there. Hypotheses about it change too if you list them: `match f(x) generalizing (h) { … }`.
 - `m + 1` is a pattern for `Succ(m)`, and `m + 2` for `Succ(Succ(m))`. As an expression, `m + 1` is still
   a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
@@ -76,6 +78,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
   `register rw name;`. If `ring` or `linarith` proves the goal, use that.
+- `rw(f); p` with the name of a function puts what `f` does in the place of its calls, and
+  `rw(f, Condition::taken(h))` then takes the branch that `h` decides. If `f` calls itself, a call
+  changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls
+  inside stay calls of `f`. A function with `decreases` changes by its equation `f_eq`.
 - `by rw(h, k)` proves an equation with equations. What a type is called doesn't matter: a fact
   about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
@@ -211,6 +217,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
   | `for i in w`, with a word `w` | `Loop::count_by_rule` | the same: a number, which the word holds |
   | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
+  | `for x in xs` | `Loop::each_same` | nothing: it takes a value of the rest and the state that no round changes, and says that it is the same at the end |
 
 - In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
   `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
@@ -246,7 +253,9 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
-- `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list.
+- `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,
+  and `for x in &mut from` over what something still gives, such as the lines of a file
+  ([std::core::source](../lib/std/core/source.hthr)).
 - `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
   `i < n` in every round, whatever was stored before.
 

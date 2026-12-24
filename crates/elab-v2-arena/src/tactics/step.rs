@@ -25,6 +25,11 @@ struct Rule {
     equation: Option<Local>,
 }
 
+/// Where a rule comes from: what is written, or the equation of a function that
+/// is named there.
+#[derive(Clone, Copy)]
+enum Source { Written(Index), Equation(u32, Index) }
+
 /// The changed term, and why it is related to the one before.
 type Changed = Option<(Local, Local)>;
 
@@ -227,6 +232,28 @@ impl Elab<'_, '_> {
             X::Unary(s::Unary::Neg, i) => (i, true),
             _ => (first.kind.value, false),
         };
+        // A function alone stands for what it does.
+        let i = match self.function_named(i) {
+            Some(id) if !reverse => match self.own_equation(id) {
+                Some(eq) => Source::Equation(eq, i),
+                None => {
+                    let mut next = self.with_body(id, start, d)?;
+                    if next.is_none() {
+                        // An operation of a class may be this function.
+                        let inside = self.opened(start, d)?;
+                        if inside != start { next = self.with_body(id, inside, d)?; }
+                    }
+                    let Some(next) = next else {
+                        let (f, goal) = (self.head_text(i), self.format_local(start, self.ctx.len()));
+                        let place = if given.is_some() { "this hypothesis" } else { "the goal" };
+                        return Err(err(format!("rw found no `{f}(…)` in {place} that can take a step\n  {goal}")).at(first.span))
+                    };
+                    let hole = match given { Some(p) => p, None => self.a.fresh(self.ctx, next)? };
+                    return Ok((next, hole, hole))
+                }
+            },
+            _ => Source::Written(i),
+        };
         let mut rule = self.rule_of(i, goal, reverse, d)?;
         // The name of a statement hides what it says: first as it is written,
         // then without the name.
@@ -301,6 +328,87 @@ impl Elab<'_, '_> {
         Err(err(format!("rw can't change `{from}` to `{to}` in `{stuck}`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`")).at(first.span))
     }
 
+    /// The equation of a function with `decreases`, whose body isn't of use. It
+    /// is published right after the function and what the two agree on.
+    fn own_equation(&self, id: u32) -> Option<u32> {
+        self.module.declared_name(id + 1).filter(|n| n.ends_with("#agrees")).map(|_| id + 2)
+    }
+
+    /// `x` with the body of a function in the place of each call that can take
+    /// a step. A recursive function can if it knows what it takes apart.
+    fn with_body(&mut self, id: u32, x: Local, d: usize) -> Result<Option<Local>> {
+        let mut places = vec![];
+        self.a.places(x, &mut places)?;
+        let mut now = x;
+        for call in places {
+            if !matches!(self.a.head_args(call).0, S::Global(f, _) if f == id) || !self.a.has_part(call, now)? { continue }
+            let mut body = self.a.unfold(self.module, call)?;
+            if let S::ElimNat(m, base, step, n) = self.a.head_args(body).0 {
+                let rest = self.a.head_args(body).1;
+                let arm = match self.a.get(n) {
+                    S::Zero | S::Lit(0) => base,
+                    n @ (S::Succ(_) | S::Lit(_) | S::Big(_)) => {
+                        let n = if let S::Succ(n) = n { n } else { self.a.pred(n)? };
+                        let before = self.a.put(S::ElimNat(m, base, step, n))?;
+                        self.a.apply(step, &[n, before])?
+                    }
+                    _ => continue,
+                };
+                body = self.a.apply(arm, &rest)?;
+                body = self.a.beta(body)?;
+            }
+            let body = self.a.plain(self.module, body, d)?;
+            let body = self.with_calls(id, body, d)?;
+            if body == call || matches!(self.a.get(body), S::Lam(..)) { continue }
+            let rest = self.a.abstracted(now, call)?;
+            now = self.a.sub(rest, body)?;
+        }
+        if now == x { return Ok(None) }
+        self.a.beta(now).map(Some)
+    }
+
+    /// `x` with calls of a function again, where its recursion shows.
+    fn with_calls(&mut self, id: u32, x: Local, d: usize) -> Result<Local> {
+        let mut places = vec![];
+        self.a.places(x, &mut places)?;
+        let mut now = x;
+        for part in places {
+            // Only a match on something that has smaller parts can be a recursion.
+            let recursive = match self.a.head_args(part).0 {
+                S::Rec(rec, _) => self.module.recursors.get(&rec).is_some_and(|of| !self.module.families[of].is_flat()),
+                S::ElimNat(..) => true,
+                _ => false,
+            };
+            if !recursive || !self.a.has_part(part, now)? { continue }
+            let call = self.tried(|el| {
+                let (mut call, mut ty) = el.global(id, None)?;
+                loop {
+                    let inside = el.a.unfold(el.module, call)?;
+                    if !matches!(el.a.get(inside), S::Lam(..)) {
+                        // Part by part, as a match on a number would take its steps.
+                        let ((f, xs), (g, ys)) = (el.a.head_args(inside), el.a.head_args(part));
+                        crate::ensure(xs.len() == ys.len() && std::mem::discriminant(&f) == std::mem::discriminant(&g), "arity")?;
+                        if let (S::Rec(f, _), S::Rec(g, _)) = (f, g) { crate::ensure(f == g, "another match")?; }
+                        let (xs, ys): (Vec<_>, Vec<_>) = (f.children().into_iter().chain(xs).collect(), g.children().into_iter().chain(ys).collect());
+                        for (x, y) in xs.into_iter().zip(ys) { el.equate(x, y)?; }
+                        let call = el.a.zonk(call)?;
+                        crate::ensure(el.a.unsolved(call)? == 0, "unsolved")?;
+                        return Ok(call)
+                    }
+                    ty = el.a.whnf(el.module, ty, d)?;
+                    let S::Pi(dom, rest) = el.a.get(ty) else { return Err("arity".into()) };
+                    let x = el.a.fresh(el.ctx, dom)?;
+                    call = el.a.put(S::App(call, x))?;
+                    ty = el.a.sub(rest, x)?;
+                }
+            })?;
+            let Ok(call) = call else { continue };
+            let rest = self.a.abstracted(now, part)?;
+            now = self.a.sub(rest, call)?;
+        }
+        Ok(now)
+    }
+
     /// `x ≈ y` from `x = y`, if the type has a `≈`.
     fn equation_as_same(&mut self, ty: Local, rule: &Rule) -> Result<Option<Rule>> {
         if self.module.library(CLASSES, "Setoid::same_of_eq").is_none() { return Ok(None) }
@@ -373,7 +481,7 @@ impl Elab<'_, '_> {
 
     /// The goal with one side written out until the rule fits, as in
     /// `card(a) <= n` for a rule about `len(a.elems)`.
-    fn inside_a_side(&mut self, i: Index, goal: Local, reverse: bool, d: usize) -> Result<Option<(Local, Rule)>> {
+    fn inside_a_side(&mut self, i: Source, goal: Local, reverse: bool, d: usize) -> Result<Option<(Local, Rule)>> {
         for side in 0..2 {
             let (mut goal, mut fuel) = (goal, 8);
             loop {
@@ -435,9 +543,11 @@ impl Elab<'_, '_> {
     }
 
     /// The rule, for the first place in the goal that it fits.
-    fn rule_of(&mut self, i: Index, goal: Local, reverse: bool, d: usize) -> Result<Rule> {
-        let span = self.ast[i].span;
-        let (mut proof, mut ty) = self.infer(i, d)?;
+    fn rule_of(&mut self, i: Source, goal: Local, reverse: bool, d: usize) -> Result<Rule> {
+        let (span, (mut proof, mut ty)) = match i {
+            Source::Written(i) => (self.ast[i].span, self.infer(i, d)?),
+            Source::Equation(id, i) => (self.ast[i].span, self.global(id, None)?),
+        };
         self.resolve_known()?;
         let mut general = false;
         loop {
