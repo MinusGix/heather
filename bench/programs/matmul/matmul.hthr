@@ -23,7 +23,7 @@ fn matmul_32(to, a, b: Rows<32, 32, u32>) → Rows<32, 32, u32> {
 }
 
 theorem place_32(i, j: u64, low: i < 32, left: j < 32): (i * 32 + j).toNat() = i.toNat() * 32 + j.toNat() {
-    // Workaround for [[omega-forgets-products-of-its-numbers]]: with 992 in sight, `omega` sees that nothing wraps.
+    // workaround: [[omega-forgets-products-of-its-numbers]]. With 992 in sight, `omega` sees that nothing wraps.
     have small: i.toNat() * 32 <= 992 := by omega;
     by omega
 }
