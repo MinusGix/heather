@@ -870,6 +870,8 @@ Choices: (a) No. `heather build` prints where it can stop, and who cares writes 
 
 *Agreed on 2026-12-23: (a).*
 
+*Again on 2026-12-24,* about [the first program with memory of its own](program-memory.md): "Giving memory at start is useful in some programs as a method, but, why not just as an allocator typeclass? […] we don't want to hackily just assume ahead of time a certain memory allowance, infeasible for practical work even if good as something optional for some specific code." So a fixed room is one instance of the class `Memory`, for programs that choose it. It isn't what a program gets if it says nothing.
+
 Choices: (a) On demand, and a program can choose a fixed room. On demand the theorem is "it stopped because Linux refused, and it needed more than it had". With a fixed room, `needs(…) <= room` can be proved to be enough. (b) Always fixed. That is what CakeML does. *Recommended:* (a). Most programs don't know a good number.
 
 **114. Is the need computed before the optimizer or after it?**

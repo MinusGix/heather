@@ -28,7 +28,7 @@ There are two kinds of access, and they need different things.
    If the elaborator puts `i < n` in scope for the body and the finished body doesn't mention it, this is done.
 2. **The proof is in the term.** `xs[i]` on a list takes it. Then the body is a function of `i` and the proof, and `Semiring::sum`
    doesn't take one. A trial with a second sum for this works, but each theorem about sums is needed twice
-   (`Semiring::sum_below` in the second trial of the design). So for lists this needs a decision. Perhaps such a sum should go over the list, `∑ x ∈ xs, x`.
+   (`Semiring::sum_below` in the second trial of the design, which the sixth replaced: see below). So for lists this needs a decision. Perhaps such a sum should go over the list, `∑ x ∈ xs, x`.
 
 ## Done so far
 
@@ -52,3 +52,7 @@ Minus, 2026-12-24, question 415: what follows `i < n` knows it, after `∀`, `�
 
 Should `∑ i < len(xs), xs[i]` mean just that, `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`? The elaborator knows when it is needed. All theorems about sums fit,
 and under `sum_congr`, `rw(Condition::taken(small))` takes the branch. Against it: goals show an `if` that nobody wrote. The alternative is a sum over the list, `∑ x ∈ xs, x`.
+
+## Log
+
+- 2026-12-24: The second kind of access with one kind of sum: [trial 6](../docs/library/matrices/6-no-junk.hthr) has `K.sum_below(n, f)` with `f: (k: ℕ) → ∥k < n∥ → K`. The proof is in bars, so that no theorem depends on which one it is. `K.sum(n, f)` is `K.sum_below(n, λ k _ => f(k))` (proved there), so there would be one sum and one set of theorems. In place of the `if … else { 0 }` of the open question, `∑ i < len(xs), xs[i]` could then mean just that (not tried). In a scratch build, on no branch, `∑ k < n, …` built the new sum, and `∑ k < n, A[i, k] * B[k, j]` checked with entries that ask for proofs. What it needs from elsewhere: [[any-two-proofs-in-bars]] and [[infer-through-squash-hypothesis]].

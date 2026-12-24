@@ -44,7 +44,7 @@ theorem enough(b: Buffer(u32, 1024)): 1000 <= len(b.items) {
 
 The line that panics takes back a batch after `publish` failed, so there is another error behind it that nobody sees. Taking it back fails too.
 
-It came up with `matmul_32` of `bench/programs` on `Rows<32, 32, u32>`, a matrix with its size in the type ([design](../docs/library/matrices-design.md)).
+It came up with `matmul_32` of `bench/programs` on `Rows<u32, 32, 32>`, a matrix with its size in the type ([design](../docs/library/matrices-design.md)).
 
 ## Done when
 

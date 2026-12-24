@@ -1,7 +1,9 @@
 // The integers are an ordered ring.
 export import std::num::int;
 export import std::algebra::ordered_ring;
+import std::algebra::short;
 export import std::num::operators;
+import std::core::relation::props;
 
 theorem Int::lt_split({ x, y: Int }, h: iLt(x, y), z: Int): iLt(x, z) ∨ iLt(z, y) {
     match ilt_trichotomy(x, z) {
@@ -60,6 +62,8 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
     }
 }
 
+inst fn Int::same_decidable → DecidableRel<Int>(λ x y => x = y) { DecidableRel::mk(λ x y => (Int::eq_decide: Decide<x = y>).dec) }
+
 // `a % b` is never negative, and `b * (a / b) + a % b = a`.
 instance Operator::Div<Int> {
     div := idiv
@@ -68,3 +72,5 @@ instance Operator::Div<Int> {
 instance Operator::Rem<Int> {
     rem := imod
 }
+
+inst fn Int::short → Short<Int> { Short { short: λ x => ⟨x, Refl()⟩ } }

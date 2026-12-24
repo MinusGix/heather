@@ -68,6 +68,8 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(3, x)) }", "Lanes::all(3, x)", "Lanes::all(3, x)", "a vector register holds 16 bytes"),
     ("import std::data::lanes;\nfn f(x: u32, n: Nat) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(n, x)) }", "Lanes::all(n, x)", "Lanes::all(n, x)", "their number has to be known when the code is made"),
     ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::both(λ x y => x * y, Lanes::all::<u32>(4, x), Lanes::all::<u32>(4, 3))) }", "|y: u32, z: u32| y * z", "λ x y => x * y", "no instruction does this with all lanes at once"),
+    ("import std::data::lanes;\nfn f(x: u64) → Bool { Lanes::any(Lanes::each(λ y => y == 3, Lanes::all::<u64>(4, x))) }", "BitVec::eq_bit<64>", "Lanes::any(Lanes::each(λ y => y == 3", "no instruction does this with all lanes at once"),
+    ("import std::data::lanes;\nfn f(x: u8) → Bool { Lanes::any(Lanes::each(λ y => y < 3 || y.popcount() == 1, Lanes::all::<u8>(16, x))) }", "|y: u8| BitVec::popcount(y)", "Lanes::any(Lanes::each(λ y => y < 3", "no instruction does this with all lanes at once"),
     ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 1, Lanes::all(4, x)) }", "|y: u32, z: u32| y + z", "λ x y => x + y, 1", "has to be one that changes nothing"),
     ("import std::data::lanes;\nfn f(x: u32) → u32 { (Lanes::all(4, x)).lane(0, by omega) }", "Lanes::all(4, x)", "(Lanes::all(4, x)).lane", "this takes lanes out one by one"),
     ("import std::data::lanes;\nfn f(a, b: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::four(a, b, b, a)) }", "Lanes::mk([a, b, b, a], Refl(len([a, b, b, a])))", "Lanes::four(a, b, b, a)", "this puts lanes together one by one"),
@@ -86,6 +88,7 @@ const GOALS: &[(&str, &str)] = &[
     ("theorem t: 0 == 0 { by read }", "`read` proves `Native(f)` for a function `f`"),
     ("fn t → Native(|x: BitVec(8)| x) { by read }", "it has no name. Define the function first"),
     ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
+    ("fn again<A>(x: A, n: Nat, f: A → A) → A decreases n { match n { Zero => x, Succ(m) => again(f(x), m, f) } }\nfn f(x: u64, n: u64) → u64 { again(x, n.toNat(), λ x => x + 1) }\nfn t → Native(f) { by read }", "this function calls itself. Read it on its own, and `register native` the result"),
     ("fn IsZero(x: u8) → Sort { x = 0 }\nfn t → Native(IsZero) { by read }", "can't make code for `IsZero`: it takes or gives types, and there are none at run time"),
     ("fn first(A: Type, x: A, y: u8) → u8 { y }\nfn t → Native(first) { by read }", "write one for the type that you want, and let it call `first`"),
 ];
