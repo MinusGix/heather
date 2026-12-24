@@ -338,16 +338,18 @@ To talk about:
 
 | Remark | What to do | State |
 |---|---|---|
-| How are errors done, as in Rust? | `Result` and `?` for what can fail. A write that fails is remembered, and can't be forgotten: question 155 | `?` isn't built, [[question-mark-leaves-early]] |
-| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem: question 156 | [[format-strings]] |
+| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | decided, [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
+| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | approved, [[format-strings]] |
 | `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `if let` | with `?` |
 | `map(files, shown)` | `files.map(shown)` | with the list pass, [[names-into-namespaces]] |
 | `joined` by receiver? | It joins a list of texts. With `map` in front of it, it is `files.flat_map(shown)`. The library has five such functions under four names (`joined` twice, `concat` twice, `list_concat_monoid`): one is enough, `xss.flatten()` | with the list pass |
-| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. Nobody asks for one alone, so they become one value: `Found { name, text, trouble }`. Then there is no `Pair<Text, Result<R, Error>>`, no `.fst`, and `shown`, `trouble` and `well` are gone | today |
+| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | today |
+| What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well), and `cat_tells`, which goes through the answers `Ok(true)`, `Ok(false)` and `Err` and says what each means. The general one gives both | with the new `cat` |
+| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | [[tuples-with-names]] |
+| What if one forgets to close a file? | It is an error, and `defer disk.close(file);` runs at every way out: question 157 | [[defer-and-results-that-nobody-looks-at]] |
 | Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | [[formatter-keeps-line-breaks]] |
-| Some of it should be abstractions | `Found` and `disk.found(names)` carry it. What `cat` does is then three lines | today |
 | `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | [[formatter-keeps-line-breaks]] |
-| Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source | a design with several ways, [[proofs-that-follow-the-program]] |
+| Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source. `follow` is a tactic that opens the program in the goal, and ordinary theorems carry facts through its loops: no second language | a design with several ways, [[proofs-that-follow-the-program]] |
 
 `fn start` goes away when `main` gets its things by the names of its parameters (question 152).
 

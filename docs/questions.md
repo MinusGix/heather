@@ -7,9 +7,27 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
+### 103. May the small kernel see that two terms are written the same?
+
+The small kernel is the short one that one has to trust. To check a proof, it often compares a term with itself, written the same on both sides. Today it mostly evaluates both sides, and for half of the proofs that it doesn't finish, that is where the steps go:
+
+```heather
+theorem t(p: Page, h: 512 <= p.room): 512 <= p.room { h }      // this shape: the same text twice, and both sides are opened down to the numbers
+```
+
+- **What changes:** before it opens two terms, it looks whether they are written the same. It does that already for the arguments of a call, up to 32 parts. Now it would do it for whole terms, up to 4,096 parts. The file gets 6 lines shorter, 2,138 in place of 2,144.
+- **What it brings:** of the proofs of `std`, 611 are left unfinished and not 1,158. Checking `std` with it takes less than half of the time.
+- **What one has to trust:** "a term is equal to itself, and the kernel sees that from the text." If this one function is wrong, the kernel can accept something false. This isn't the shortcut of 101, which guesses that two calls are equal if their arguments are.
+- **What was tried against it:** 600,000 damaged proofs, where the kernel with the change never contradicted the one without it. And 21 mistakes put into the function on purpose, all noticed by the new tests. Only 3 of them were noticed by the tests from before.
+
+- (a) Yes, merge it. *Recommended.*
+- (b) No. The Lean checker covers these proofs some day.
+
+Waits: nothing breaks without it. 547 proofs of `std` rest on the fast kernel alone until then. The branch is `claude/small-kernel-same`.
+
 ### Answered on 24 December
 
-Nothing waits at the moment. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
@@ -137,8 +155,7 @@ A program gets the things outside of it as arguments, and changes them through `
 | **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk`, `clock` and `terminal`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 | **153** | Who closes a file: the file itself, or the disk that it came from? `disk.close(file)` gives it back to the disk. With `file.close()`, whose answer is `Unit`, nothing in the program's meaning says that it was closed: a theorem couldn't ask for it, and a compiler could leave it out | The disk, as `remove` and `rename` do already. It is built so | |
 | **154** | What is the `terminal` that a `main` gets? A program that asks "How old are you?" writes the question and reads the answer. That can be the input and the output, taken as one thing, or `/dev/tty`, the window that the program runs in. With the first, `echo 41 \| ask > note` works, and the question lands in `note`. With the second, `ask` still asks the person | The input and the output. Tests and scripts can then use such a program. `/dev/tty` can come later for passwords, as a file that one opens | The machine side of `terminal`, not the library |
-| **155** | How does a program hear that a write failed? Today `out.write(t)` returns nothing. The first failure is remembered, nothing more is written, and the exit status can't be 0. Whoever has to act at once asks `file.attempt(t)`. In Rust each write returns a `Result`, and one writes `out.write(t)?` | As today for writing: a program that prints can do nothing about it, and here it can't be forgotten. In Rust `println!` panics, and a `BufWriter` that is dropped keeps the error for itself. **For all else as in Rust:** `open`, `copy` and what reads return a `Result`, and `?` passes it on ([needed](../issues/question-mark-leaves-early.md)). [How `cat` looks then](library/cat-after.hthr) | |
-| **156** | May one write [`f"cat: {name}: {why}\n"`](../issues/format-strings.md)? In braces stands any expression whose type can be shown | Yes. It is a text like any other, so the theorem says it in the same words. No second language for widths: `{n.hex(8)}` and not `{n:08x}` | |
+| **157** | What happens to a file that nobody closes? Today nothing notices. [Two rules](../issues/defer-and-results-that-nobody-looks-at.md): what has to be given back can't be dropped, which is an error that names the way out. And `defer disk.close(file);` runs at every way out, also when `?` leaves early | Both. In Rust the file closes by itself, but then the call isn't in the source, and what goes wrong in it is lost. For plain memory "by itself" stays right, since nobody outside can see it | |
 
 ### Memory
 
