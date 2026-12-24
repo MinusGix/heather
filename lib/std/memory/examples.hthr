@@ -22,7 +22,7 @@ fn first_squares(n: Nat) → List<Nat> {
 }
 
 theorem squares_right(n: Nat): squares(n).items = first_squares(n) {
-    Loop::count_rule(squares::loop(n), Refl(), λ i v => v.items = first_squares(i), λ i v _ same => by rw(same), Vec::new, Refl())
+    Loop::count_rule(squares::loop(n), Refl(), λ i v => v.items = first_squares(i), λ i v _ same => by rw(same), Vec::new(), Refl())
 }
 
 // # Counting words
