@@ -1,4 +1,5 @@
 import self::dec;
+import std::data::list::sum;
 
 struct Span {
     base: Nat,
@@ -579,7 +580,7 @@ theorem span_split_has(s: Span, k, x: Nat): span_has(s, x) == either(span_has(sp
 }
 
 // Lay out variable-size pieces using their prefix sums.
-fn span_total(sizes: List<Nat>) → Nat { sum_map(sizes, |n: Nat| n) }
+fn span_total(sizes: List<Nat>) → Nat { sizes.sum(λ n => n) }
 
 fn span_pack(base: Nat, sizes: List<Nat>) → List<Span> {
     match sizes generalizing (base) {
