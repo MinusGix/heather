@@ -1442,13 +1442,13 @@ Functions of 8 to 11 words that call each other in a loop, with arguments that g
 
 #### System calls
 
-*Built for writing (2026-12-24).* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
+*Built for writing and reading (2026-12-24).* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
 
 ```heather
 fn send_all(out: Out, t: List<u8>) → Out   // calls the routine `write`, in a loop
 ```
 
-`write` is a routine like `mix`, but its code isn't compiled. It is written by hand, once, with its own proof (`machine/given_right`):
+`write` is a routine like `mix`, but its code isn't compiled. It is written by hand. One proof does for every call of this shape, two numbers, `syscall` and `ret` (`call_serves` in `machine/given_right`):
 
 ```
 write:  mov  edi, 1        the output. The errors are 2
@@ -1498,8 +1498,38 @@ This goes from `Thing::ask` to the bytes. The two answers and the output after t
 
 *Refused:* a function for C that makes a system call. C would get a number that doesn't depend on the arguments alone, and the statement about such functions has no place for that. An object file tests it for each routine (`asks_nothing`).
 
-**What is left.** `read` doesn't make these calls yet: `out.send(t)` has to become the routine `write`. The routine `read` changes a buffer of its caller, so its summary names that buffer beside the input, and Linux has to leave everything else as it was. The start of a program and its exit are there, by hand, in
-[`Programs/Hello`](../../lib/x86/Thread/Programs/Hello.hthr). Then comes the step from `Walk` to `Proceeds`.
+#### A whole program
+
+*Built (2026-12-24)*, in [`machine/main`](../../lib/native/machine/main.hthr) and [`whole`](../../lib/native/whole.hthr). Linux doesn't call a program. It starts a thread at one address, with the stack full of arguments. So a whole program has a few instructions
+of its own in front:
+
+```
+lea  rsp, [rsp - 4096]     room for a buffer, if the program wants one
+mov  rdi, rsp              where it is
+mov  esi, 4096             and how long
+call main
+mov  eax, 231              the number of `exit_group`
+xor  edi, edi
+syscall
+```
+
+`Standalone` says what such a program is: its routines, which one is `main`, how large its buffer is, and which things of the outside it is lent. `main` is an ordinary function from the things before to the things afterwards. What was in the buffer at first isn't known, so the theorem
+about `main` has to hold for whatever is in it (`Standalone::Does`).
+
+The smallest useful program is a `cat` with one buffer, `Pass::main` of [`Programs/Pass`](../../lib/x86/Thread/Programs/Pass.hthr). [`examples/pass`](../../lib/native/examples/pass.hthr) has it in the compiler's language, and two theorems about it:
+
+```heather
+theorem pass_right: pass_program.Does(leaves_both(Pass::main))      // the program does what the function says
+theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Planned(Pass::plan), calls, u)
+```
+
+The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got. The file has 368 bytes, and on Linux it copied 100,000 random bytes.
+
+*A part of a buffer.* `read` says how many bytes came, and the next `write` sends that many. For that there are two operations, `prefix` (the first `n`) and `suffix` (all but the first `n`). They make no new buffer: the part has the number and the version of the whole one, so a store
+into the whole one makes the part old. Both are allowed only if `n` is at most the length. So `prefix` is no instruction at all, since `n` is the new length, and `suffix` is an addition and a subtraction, with a shift before them if the items are wider than a byte ([`part_of_buffer`](../../lib/native/machine/part_of_buffer.hthr)).
+
+**What is left.** The reader doesn't make these calls yet, so the code of both examples is written by hand ([what it needs](../../issues/native-reader-calls-to-the-outside.md)). The code around a call moves words that could stay where they are
+([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 

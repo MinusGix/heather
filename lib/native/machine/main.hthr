@@ -1,11 +1,12 @@
 // A whole program: Linux starts it, it runs one routine, and then it asks for its end.
 //
 // The routine is lent things of the outside, and gives them back. So it is an ordinary
-// function from the things before to the things afterwards. Here its bytes are put behind a
-// few instructions that call it, and what the program asks Linux for is what the function
-// says, for all answers.
+// function from the things before to the things afterwards. If it wants one, it also gets a
+// buffer on the stack, with unknown bytes in it. Here its bytes are put behind a few
+// instructions that call it, and what the program asks Linux for is what the function says,
+// for all answers.
 //
-//   Whole          the file, and the tests that it has to pass
+//   main_program   the program, and `main_ok` the tests that it has to pass
 //   main_walks     from the first instruction to the end of the program
 //   main_works     the same for a program that Linux starts
 //
