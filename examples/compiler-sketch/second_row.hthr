@@ -29,22 +29,20 @@ import x86::Thread::LaneRegs;
 import x86::Thread::Tree;
 import x86::Thread::TwoWords;
 import native::machine::chosen;
+import native::machine::facts;
 import native::machine::frame;
 import native::machine::ins;
 import native::machine::row;
 import native::machine::shows;
 import native::machine::wide;
 import native::machine::words;
+import native::op;
+import native::value;
 
 namespace Native {
     namespace SecondRow {
         // Register `q` of it has `p` lanes, and its two words are at `places(q)`.
         fn Shows(n, w, p, count: Nat, x: Lanes(n, Bits(w)), places: Nat → Nat, s: Mach) → Sort { ∀ q: Nat, q < count → InLanes(x, mul(q, p), p, both_at(s.at, places(q))) }
-
-        // So "this on each lane" is one instruction for each register, for any number of lanes.
-        theorem both_shows({ n, w, p, count: Nat }, f: Bits(w) → Bits(w) → Bits(w), { x, y: Lanes(n, Bits(w)) }, { xs, ys, zs: Nat → Nat }, { s, t: Mach }, h: Shows(n, w, p, count, x, xs, s), g: Shows(n, w, p, count, y, ys, s), room: p <= 128 / w, done: ∀ q: Nat, q < count → both_at(t.at, zs(q)) = Lanes::zipLanes(w, f, both_at(s.at, xs(q)), both_at(s.at, ys(q)))): Shows(n, w, p, count, Lanes::both(f, x, y), zs, t) {
-            λ q small => InLanes::same(done(q, small), InLanes::both(f, h(q, small), g(q, small), room))
-        }
 
         // One instruction and one register: what the registers show is the operation on each lane.
         fn In(n, w: Nat, x: Lanes(n, Bits(w)), r: Xmm, s: Mach) → Sort { InLanes(x, 0, n, wide_at(s, r)) }
@@ -114,13 +112,6 @@ namespace Native {
         fn both_code(o: VecTwo, a, b, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_two(o, a + 2 * q, b + 2 * q), d, count) }
 
         theorem same_both({ s, t: Mach }, { d, p: Nat }, h: Before(d, s, t), less: Succ(p) < d): both_at(t.at, p) = both_at(s.at, p) { eq_congr(cong_fn(TwoWords::joined, h.words(p, by omega)), h.words(Succ(p), less)) }
-
-        // **An operation on each lane,** with as many instructions as the value has registers.
-        theorem both_code_shows({ n, p: Nat }, op: PackedOp, lane: Size, a, b, d, count: Nat, { x, y: Lanes(n, Bits(Size::bits(lane))) }, { s: Mach }, h: Shows(n, Size::bits(lane), p, count, x, from_(a), s), g: Shows(n, Size::bits(lane), p, count, y, from_(b), s), first: a + 2 * count <= d, second: b + 2 * count <= d, room: p <= 128 / Size::bits(lane)): Shows(n, Size::bits(lane), p, count, Lanes::both(λ a b => PackedOp::apply(a, b, op), x, y), from_(d), run_all(both_code(VecTwo::two_lanes(op, lane), a, b, d, count))(s)) {
-            let o := VecTwo::two_lanes(op, lane);
-            let done := code_fills(λ q => VecOp::vec_two(o, a + 2 * q, b + 2 * q), d, count, λ q less s t e => cong_args(two_value(o), same_both(e, by omega), same_both(e, by omega)), s);
-            both_shows(λ a b => PackedOp::apply(a, b, op), h, g, room, λ q less => made_at(done, q, less))
-        }
 
         // What lies in earlier words stays.
         theorem earlier_shows({ n, w, p, count: Nat }, { x: Lanes(n, Bits(w)) }, { a, d: Nat }, { s, t: Mach }, h: Shows(n, w, p, count, x, from_(a), s), e: Before(d, s, t), first: a + 2 * count <= d): Shows(n, w, p, count, x, from_(a), t) { λ q less => InLanes::same(same_both(e, by omega), h(q, less)) }
@@ -197,5 +188,95 @@ namespace Native {
             have high: InLanes(x, 0 + n, n, y) := InLanes::moved(n, n, h, by omega, λ j less => chain(low_lane(c, w, j, y, a >> c, down, eq_subst_l(λ(c: Nat) => w * j + w <= c, e, lane_ends(w, j, n, less))), Bits::lane_down(a, w, c, n, j, e)));
             InLanes::halved(f, InLanes::fewer(n, h, by omega), eq_subst_r(λ q => InLanes(x, q, n, y), (by omega: n = 0 + n), high), room)
         }
+
+        // ## The operations of the source
+        // The instruction does `f` on each lane of `w` bits.
+        fn Lanewise(o: VecTwo, w: Nat, f: Bits(w) → Bits(w) → Bits(w)) → Sort { ∀ x, y: Bits(128), ∀ j: Nat, j < 128 / w → Bits::lane(two_value(o, x, y), w, j) = f(Bits::lane(x, w, j), Bits::lane(y, w, j)) }
+
+        theorem lanewise(op: PackedOp, lane: Size): Lanewise(VecTwo::two_lanes(op, lane), Size::bits(lane), λ a b => PackedOp::apply(a, b, op)) { λ x y j less => Lanes::zip(Size::bits(lane), λ a b => PackedOp::apply(a, b, op), x, y, j, less) }
+
+        // PAND, POR and PXOR go by lanes of 64 bits, and do the same to those of any other width.
+        fn Bitwise(f: (n: Nat) → Bits(n) → Bits(n) → Bits(n), g: Bool → Bool → Bool) → Sort { ∀ n: Nat, ∀ x, y: Bits(n), ∀ i: Nat, Bits::bit(f(n, x, y), i) = g(Bits::bit(x, i), Bits::bit(y, i)) }
+
+        theorem bitwise_bit({ f: (n: Nat) → Bits(n) → Bits(n) → Bits(n) }, { g: Bool → Bool → Bool }, h: Bitwise(f, g), x, y: Bits(128), i: Nat, less: i < 128): Bits::bit(Lanes::zipLanes(64, f(64), x, y), i) = g(Bits::bit(x, i), Bits::bit(y, i)) {
+            let j := std::num::nat::div(i, 64);
+            let b := std::num::nat::mod(i, 64);
+            have parts: mul(j, 64) + b = i := std::num::nat::div_mul_add_mod(i, 64);
+            have there: j < 128 / 64 := by omega;
+            have inside: b < 64 := by omega;
+            have place: i = mul(64, j) + b := by omega;
+            have lane: ∀ z: Bits(128), Bits::bit(Bits::lane(z, 64, j), b) = Bits::bit(z, i) := λ z => chain(Lanes::lane_bit(z, 64, j, b, inside), cong_fn(Bits::bit(z), flip(place)));
+            chain(cong_fn(Bits::bit(Lanes::zipLanes(64, f(64), x, y)), place), chain(Lanes::bit_of(128, 64, λ i => f(64, Bits::lane(x, 64, i), Bits::lane(y, 64, i)), j, b, there, inside), chain(h(64, _, _, b), cong_args(g, lane(x), lane(y)))))
+        }
+
+        theorem bitwise_lanes({ f: (n: Nat) → Bits(n) → Bits(n) → Bits(n) }, { g: Bool → Bool → Bool }, h: Bitwise(f, g), x, y: Bits(128), w, j: Nat, inside: w * j + w <= 128): Bits::lane(Lanes::zipLanes(64, f(64), x, y), w, j) = f(w, Bits::lane(x, w, j), Bits::lane(y, w, j)) {
+            BitVec::ext_bit_at(w, _, _, λ b less => chain(Lanes::lane_bit(_, w, j, b, less), chain(bitwise_bit(h, x, y, w * j + b, by omega), flip(chain(h(w, _, _, b), cong_args(g, Lanes::lane_bit(x, w, j, b, less), Lanes::lane_bit(y, w, j, b, less)))))))
+        }
+
+        // Which instruction does it on lanes of this width, if one of SSE2 does.
+        fn lane_op(k: Arith, w: Width) → Option<VecTwo> {
+            match k {
+                plus => Some(VecTwo::two_lanes(PackedOp::padd, size_of(w))),
+                minus => Some(VecTwo::two_lanes(PackedOp::psub, size_of(w))),
+                times => match w {
+                    w16 => Some(VecTwo::two_lanes(PackedOp::pmull, Size::b16)),
+                    _ => None
+                },
+                both => Some(VecTwo::two_lanes(PackedOp::pand, Size::b64)),
+                either => Some(VecTwo::two_lanes(PackedOp::por, Size::b64)),
+                differ => Some(VecTwo::two_lanes(PackedOp::pxor, Size::b64))
+            }
+        }
+
+        theorem lane_end(w: Width, j: Nat, less: j < 128 / bits(w)): bits(w) * j + bits(w) <= 128 {
+            match w {
+                w8 => { by omega },
+                w16 => { by omega },
+                w32 => { by omega },
+                w64 => { by omega }
+            }
+        }
+
+        theorem it_is({ o, o': VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, e: Some(o) = Some(o'), h: Lanewise(o, w, f)): Lanewise(o', w, f) { eq_subst_r(λ(o: VecTwo) => Lanewise(o, w, f), Option::some_inj(_, _, e), h) }
+
+        theorem by_width(op: PackedOp, w: Width, f: (n: Nat) → Bits(n) → Bits(n) → Bits(n), same_: ∀ n: Nat, ∀ x, y: Bits(n), PackedOp::apply(x, y, op) = f(n, x, y)): Lanewise(VecTwo::two_lanes(op, size_of(w)), bits(w), f(bits(w))) {
+            match w {
+                w8 => λ x y j less => chain(lanewise(op, Size::b8)(x, y, j, less), same_(_, _, _)),
+                w16 => λ x y j less => chain(lanewise(op, Size::b16)(x, y, j, less), same_(_, _, _)),
+                w32 => λ x y j less => chain(lanewise(op, Size::b32)(x, y, j, less), same_(_, _, _)),
+                w64 => λ x y j less => chain(lanewise(op, Size::b64)(x, y, j, less), same_(_, _, _))
+            }
+        }
+
+        // **It does what the source says,** on each lane.
+        theorem lane_op_right(k: Arith, w: Width): ∀ o: VecTwo, lane_op(k, w) = Some(o) → Lanewise(o, bits(w), λ a b => arith_of(k, a, b)) {
+            match k {
+                plus => λ _ e => it_is(e, by_width(PackedOp::padd, w, λ n => BitVec::add, λ _ _ _ => Refl())),
+                minus => λ _ e => it_is(e, by_width(PackedOp::psub, w, λ n => BitVec::sub, λ _ _ _ => Refl())),
+                times => match w {
+                    w16 => λ _ e => it_is(e, lanewise(PackedOp::pmull, Size::b16)),
+                    w8 => λ _ e => Option::none_ne_some(_, e, _),
+                    w32 => λ _ e => Option::none_ne_some(_, e, _),
+                    w64 => λ _ e => Option::none_ne_some(_, e, _)
+                },
+                both => λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::band, g := Bool::and, λ n x y i => BitVec::bit_at_band(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less))),
+                either => λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::bor, g := Bool::or, λ n x y i => BitVec::bit_at_bor(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less))),
+                differ => λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::bxor, g := Bool::xor, λ n x y i => BitVec::bit_at_bxor(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less)))
+            }
+        }
+
+        theorem lanewise_in({ o: VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), { n, from, p: Nat }, { x, y: Lanes(n, Bits(w)) }, { a, b: Bits(128) }, h: InLanes(x, from, p, a), g: InLanes(y, from, p, b), room: p <= 128 / w): InLanes(Lanes::both(f, x, y), from, p, two_value(o, a, b)) {
+            λ j less => chain(InLanes::both(f, h, g, room)(j, less), cong_fn(λ v => Some(v), chain(Lanes::zip(w, f, a, b, j, by omega), flip(does_(a, b, j, by omega)))))
+        }
+
+        // **An operation on each lane,** with as many instructions as the value has registers.
+        theorem both_code_shows({ o: VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), { n, p: Nat }, a, b, d, count: Nat, { x, y: Lanes(n, Bits(w)) }, { s: Mach }, h: Shows(n, w, p, count, x, from_(a), s), g: Shows(n, w, p, count, y, from_(b), s), first: a + 2 * count <= d, second: b + 2 * count <= d, room: p <= 128 / w): Shows(n, w, p, count, Lanes::both(f, x, y), from_(d), run_all(both_code(o, a, b, d, count))(s)) {
+            let done := code_fills(λ q => VecOp::vec_two(o, a + 2 * q, b + 2 * q), d, count, λ q less s t e => cong_args(two_value(o), same_both(e, by omega), same_both(e, by omega)), s);
+            λ q less => InLanes::same(made_at(done, q, less), lanewise_in(does_, h(q, less), g(q, less), room))
+        }
+
+        // **From the source to word code.** `x + y` on `n` lanes, and the other operations that `lane_op`
+        // has.
+        theorem each_code_shows(k: Arith, w: Width, { o: VecTwo }, chosen: lane_op(k, w) = Some(o), { n, p: Nat }, a, b, d, count: Nat, { x, y: Lanes(n, Bits(bits(w))) }, { s: Mach }, h: Shows(n, bits(w), p, count, x, from_(a), s), g: Shows(n, bits(w), p, count, y, from_(b), s), first: a + 2 * count <= d, second: b + 2 * count <= d, room: p <= 128 / bits(w)): Shows(n, bits(w), p, count, Lanes::both(λ a b => arith_of(k, a, b), x, y), from_(d), run_all(both_code(o, a, b, d, count))(s)) { both_code_shows(lane_op_right(k, w, o, chosen), a, b, d, count, h, g, first, second, room) }
     }
 }
