@@ -183,6 +183,7 @@ impl Elab<'_, '_> {
                 Some((f.owner.clone(), *id, *field))
             }).collect();
         classes.sort();
+        #[allow(clippy::type_complexity)]
         let mut found: Option<(String, (E, E), (u32, usize))> = None;
         for (owner, id, field) in classes {
             let mark = self.a.mark();

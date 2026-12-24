@@ -1,7 +1,7 @@
 ---
 title: Let a library write generators of declarations
 status: open
-labels: [metaprogramming, elaboration, design, lost-in-cutover, ask-minus]
+labels: [metaprogramming, elaboration, design, lost-in-cutover]
 area: heather-in-heather
 milestone: [tac-host-interface]
 created: 2026-07-26
@@ -33,11 +33,17 @@ line of the file instead of at the `generate`.
 - A `let` in a generator is evaluated once. In the old version it was once for each use, and fixing that by hand took one from 8 seconds to 1.
 - Later: a word in front of a declaration (`laid struct P { … }`) that runs a generator on it.
 
-## The question for Minus
+## Decided so far
 
-K1 has no quoted code, which the old generators were built from. How should they be written? *Recommended:* as functions that return `Tac` of a list of declarations. `Tac` is there
-already, `register tactic` accepts a function in it, and the kernel checks what comes out, so nothing new has to be trusted. The two built-in ones then move
-to the library.
+Minus, 2026-12-23: no design yet. It gets a comparison of several ways first, on `claude/tactic-design`. What it has to respect:
+
+- No generated proof text. A high-level form is fine, and it is compiled to the kernel's terms.
+- Tactics are honest computation, without a wall between proofs and programs as in Lean.
+- One should be able to prove things about a tactic, such as that it decides every problem of a kind.
+- Some tactics need more than a certificate that is checked.
+
+The comparison is [Tactics written in Heather](../docs/metaprogramming/tactics-in-heather-design.md) (2026-12-24, question 282). It proposes that the elaborator writes only a description of the type, as data, and that "all cases
+differ" and equality are one theorem and one function on descriptions. `examples/tactics-sketch/shapes.hthr` has both. Also found: [[generate-counts-as-an-axiom]].
 
 Neighbours: [[derive-fintype-for-enums]], [[decidable-equality-for-own-types]].
 

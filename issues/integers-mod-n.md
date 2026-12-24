@@ -29,3 +29,21 @@ Done when Poly1305's field arithmetic is specified over `ZMod`, with no mention 
 exact division is a theorem about words.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/integers-mod-n.md`.
+
+## Log
+
+- 2026-12-24: `Mod(n)` is in [lib/std/number/modular.hthr](../lib/std/number/modular.hthr): a commutative ring for every `n`, also 0,
+  which `ring` and `rw` use, and closed facts are `Refl()`. `Mod::field(h)` gives the field for a prime. Euler, Fermat, the order of an
+  element and RSA are there. Dividing exactly by an odd number is `exact_division` in `reciprocal.hthr`, and
+  multiplication mod `2^130 - 5` and `2^255 - 19` on limbs is in `limbs.hthr`.
+
+  Left: exact division as a theorem over words, `Mod(2^w)` and `BitVec(w)` as the same ring, and Poly1305 itself. For
+  `x / y` mod any prime see [[division-mod-a-prime]].
+- 2026-12-24: What made the proofs in `lib/std/number` longer than they should be, each with its smallest example:
+  in the elaborator [[power-on-nat-leaves-a-universe]], [[replay-refuses-a-local-family]], [[decreases-on-theorems]],
+  [[implicit-arguments-from-the-other-side]], [[implicit-arguments-of-a-structure]], [[impossible-arms-of-indexed-types]],
+  [[instance-from-a-smaller-class]] and [[division-mod-a-prime]]; in the syntax [[have-type-with-two-equalities]],
+  [[binding-patterns-in-more-places]] and [[divides-and-congruence-notation]]; in the tactics [[omega-large-literals]], [[omega-after-destructuring]],
+  [[omega-contradiction-of-other-unknowns]], [[linarith-on-int]], [[ring-powers-with-unknown-exponents]], [[ring-in-given-characteristic]],
+  [[definition-branch-equations]] and [[test-is-true-to-its-claim]].
+  In the small kernel, `ring` on `Mod(n)` is slow: [[small-kernel-opens-structures-first]].

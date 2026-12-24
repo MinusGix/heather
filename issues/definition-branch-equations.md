@@ -41,4 +41,9 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/definition
 
 ## Log
 
+- 2026-12-24: From `lib/std/cost/merge_sort.hthr`. After `rw(merge_eq(Cons(x, more), Cons(y, rest)))` the goal still says `match Cons(x, more) { Nil => …, Cons(head, tail) => match Cons(y, rest) { … } }`, so a reader sees the whole body and not the `if` that is left. `Condition::taken(h)` works on it. For a function with `decreases`, `by ground(log)` and `by ground(log_eq)` don't prove `n < 2 ⊢ log(n) = 0`, and `by grind(log_eq)` says "constant pattern binding every parameter". A branch that uses its test fits neither `Condition::taken` nor a lemma: [[lemma-about-an-if-that-uses-its-test]].
+- 2026-12-24: Ten theorems in `lib/std/number` do nothing else than take one branch: `gcd_step`, `bezout_step`, `prime_factors_none`, `prime_factors_step`,
+  `factor_from_stop`, `factor_from_found`, `factor_from_next`, `sieve_from_nil`, `sieve_from_stop` and `sieve_from_next`. The longest is
+  `chain(factor_from_eq(n, d), chain(Condition::skipped(large), Condition::taken(g)))`. If `omega` decided the tests from what is in scope, no `h` would have to be named, and
+  `omega` itself could prove `f(n) = 2` from `¬(n = 0)` for `fn f(n: ℕ) → ℕ { if n = 0 { 1 } else { 2 } }`. Today it answers with `f(n) = 3`.
 - 2026-12-24: `rw(f)` puts what `f` does in the place of its calls, and `rw(mx, Condition::taken(h)); Refl()` proves `use1`. Calls inside a recursive function stay calls. One with `decreases` changes by its `f_eq`, so `rw(f, Condition::skipped(h))` is enough. `larger_is`, `twice_steps`, `down_steps` and others in crates/k1-cli/tests/goals.hthr test it. The theorems `f::True` do not come back.

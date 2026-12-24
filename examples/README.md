@@ -46,6 +46,9 @@ programs that talk to [the outside world](../docs/language/outside-world-design.
 [`in_place.hthr`](compiler-sketch/in_place.hthr) is the compiler's step that changes a file instead of making a new value.
 [The compiler's design](../docs/native/compiler-design.md) explains the first.
 
+[`tactics-sketch`](tactics-sketch/monoid.hthr) has tactics that are ordinary functions, for equations between products, for membership in lists, and for
+all cases of a type. [The design](../docs/metaprogramming/tactics-in-heather-design.md) compares them with other ways to write tactics.
+
 ## Needing the previous toolchain
 
 These need the tag `legacy-final-2026-12`. None of them checks or builds with

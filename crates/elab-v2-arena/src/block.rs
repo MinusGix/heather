@@ -113,6 +113,10 @@ impl Elab<'_, '_> {
         let (v, ty) = (self.a.zonk(v)?, self.a.zonk(ty)?);
         let goal = goal.map(|t| self.a.shift(t, 1)).transpose()?;
         self.ctx.push((Some(name.kind), ty));
+        if self.module.record_info {
+            self.note_inferred(name.span, ty);
+            self.note_scope(self.ast[ss[0]].span.end, self.block_end);
+        }
         let rest = self.local_block(&ss[1..], tail, goal, &[], d + 1);
         self.ctx.pop();
         let (x, found) = rest?;
@@ -140,6 +144,10 @@ impl Elab<'_, '_> {
                     self.note_guess(id, name.kind, expected.is_some(), value);
                     let id = self.define(name.kind, v, t);
                     if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }
+                    if self.module.record_info {
+                        self.note_inferred(name.span, t);
+                        self.note_scope(stmt.span.end, self.block_end);
+                    }
                 }
                 Stmt::Assign(lhs, rhs) => {
                     let op = self.ast.syntax.iter().find_map(|x| match x { s::Surface::CompoundAssign(at, op) if *at == id => Some(self.ast[op.kind]), _ => None });
@@ -147,6 +155,7 @@ impl Elab<'_, '_> {
                         Some(op) => el.lending(rhs, slots, d, |el, _| el.compound(op, lhs, rhs, ty, d)),
                         None => if let Some(x) = el.telling(lhs, rhs, d)? { Ok(x) } else { el.right_side(rhs, Some(ty), slots, d).map(|v| v.0) },
                     }, slots, d)?;
+                    if self.module.record_info { self.note_scope(stmt.span.end, self.block_end); }
                 }
                 Stmt::Return(_) => return Err(Box::<Error>::from("use a block tail expression instead of return").at(stmt.span)),
                 Stmt::While(cond, body) => {

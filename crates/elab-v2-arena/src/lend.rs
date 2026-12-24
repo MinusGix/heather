@@ -250,7 +250,12 @@ impl<'a> Elab<'a, '_> {
             if let X::Block(ss, tail) = &self.ast[i].kind && !ss.is_empty() {
                 let own: Vec<_> = own.collect();
                 if !own.is_empty() {
-                    return self.local_block(ss, *tail, Some(ty), &own, 1).map(|r| r.0).map_err(|e| e.at(self.ast[i].span));
+                    let span = self.ast[i].span;
+                    let prev = std::mem::replace(&mut self.block_end, span.end);
+                    if self.module.record_info { self.note_expected(span, ty); }
+                    let out = self.local_block(ss, *tail, Some(ty), &own, 1);
+                    self.block_end = prev;
+                    return out.map(|r| r.0).map_err(|e| e.at(span));
                 }
             }
             return self.check_at(i, ty, 0, true)

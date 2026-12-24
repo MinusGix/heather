@@ -55,7 +55,7 @@ if [[ -e "$dev_dir/languages" && ! -L "$dev_dir/languages" ]]; then
 fi
 ln -sfn ../languages "$dev_dir/languages"
 
-# The extension now has a small Rust shim that locates `heather-lsp`. Keep the
+# The extension now has a small Rust shim that locates `heather`. Keep the
 # dev bundle's procedural sources live for the same reason as its queries.
 for path in Cargo.toml src; do
     if [[ -e "$dev_dir/$path" && ! -L "$dev_dir/$path" ]]; then

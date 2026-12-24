@@ -1036,7 +1036,11 @@ fn small_types_with_bounds_are_stated_again() {
     let c = Cache::new();
     let eqv = "class Eqv<A> { same as ≈: A -> A -> Sort, refl: ∀ x: A, x ≈ x }
         theorem kept({ α: Type }, x: α): x == x { Refl() }
-        theorem narrow<K: Eqv>(x: K): x == x { kept(x) }";
+        theorem narrow<K: Eqv>(x: K): x == x { kept(x) }
+        namespace Both<K: Eqv, I> {
+            theorem any(x: K, i: I): i == i { Refl() }
+            theorem second(x: K, i: I): i == i { kept(i) }
+        }";
     let app = "import eqv; import base; theorem wrong<K: Eqv>(x: K): x ≈ x { narrow(x) }";
     let err = build(&c.0, &[("app", app), ("base", "theorem other: 1 == 1 { Refl() }"), ("eqv", eqv)]).unwrap_err();
     assert!(err.to_string().contains("type mismatch"), "{err}");
@@ -1545,6 +1549,30 @@ fn bounds_before_implicit_values_import() {
     let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
     assert_eq!(b.modules["app"].restarts, 0);
     b.verify_project_k1(FUEL).unwrap();
+}
+
+// A function with a measure comes with its form, although two theorems about it
+// follow. One with a loop is elaborated from its source, and its caller doesn't
+// say that this needs the theorems about loops.
+#[test]
+fn measures_and_loops_reach_importers_at_once() {
+    let c = Cache::new();
+    std_project(&c, "client", "import std::core;");
+    fs::write(c.0.join("base.hthr"), "import std::core;
+        class Steps<R> { left: R -> Nat }
+        fn walk<R>(inst steps: Steps<R>, from: R, n: Nat) -> Nat decreases n {
+            match n { Zero => steps.left(from), Succ(k) => walk(from, k) }
+        }
+        fn total(xs: List<Nat>, extra: Nat := 0) -> Nat { let mut n := extra; for x in xs { n := n + x; } n }").unwrap();
+    for (name, src) in [
+        ("walks", "import base; fn far<R: Steps>(from: R) -> Nat { walk(from, 3) }"),
+        ("sums", "import base; import std::core; fn all(xs: List<Nat>) -> Nat { total(xs) }"),
+    ] {
+        let entry = c.0.join(format!("{name}.hthr"));
+        fs::write(&entry, src).unwrap();
+        let b = heather_k1_modules::build_file(&c.0, &entry, Some(&c.0)).unwrap();
+        assert_eq!(b.modules[name].restarts, 0, "{name}");
+    }
 }
 
 // A declaration with a default argument is elaborated from its source, so it

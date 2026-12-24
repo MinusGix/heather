@@ -285,6 +285,7 @@ impl Elab<'_, '_> {
                     && let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field)
                 {
                     ensure(!decorated, "expected global")?;
+                    if self.module.record_info { self.note_member(f.span, id); }
                     self.may_change(whole, id + 2 + i as u32)?;
                     let (x, t) = self.project(class, of, field)?;
                     let t = self.a.whnf(self.module, t, d)?;
@@ -300,12 +301,14 @@ impl Elab<'_, '_> {
                         let family = self.module.families.get(&id).ok_or("unknown receiver")?;
                         if family.projections.iter().any(|s| s == field) {
                             ensure(!decorated, "expected global")?;
+                            if self.module.record_info { self.note_member(f.span, id); }
                             return self.field_call((v, ty), field, args, types, whole, d);
                         }
                         if !family.parents.is_empty()
                             && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
                                 |_, f| f.projections.iter().any(|s| s == field))? {
                             ensure(!decorated, "expected global")?;
+                            if self.module.record_info && let Global(id, _) = self.a.head_of(ty) { self.note_member(f.span, id); }
                             return self.field_call((parent, ty), field, args, types, whole, d);
                         }
                         family.owner.as_str()
@@ -317,6 +320,7 @@ impl Elab<'_, '_> {
                 let key = format!("{owner}::{field}");
                 let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
                     .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
+                if self.module.record_info { self.note_member(f.span, id); }
                 self.may_change(whole, id)?;
                 // `K.f(x)` is `Class::f<K>(x)` when `f` finds the class itself.
                 if bound && self.module.modes.get(&id).is_some_and(|ps| ps.iter().any(|p| p.mode == Mode::Inst)) {
@@ -677,6 +681,7 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Snd(x))?, self.a.sub(b, first)?))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn arrange(
         &mut self,
         (mut x, t): (E, E),

@@ -452,3 +452,42 @@ theorem named_through_an_instance(a: Count, P: Count → Sort, h: P(Count { n: a
     rw(double, Count::plus);
     h
 }
+
+// An arm of a family with an index says what the index is, also in the types of
+// the names that come later.
+inductive Order {
+    one,
+    two
+}
+
+fn amount(o: Order) → Nat {
+    match o {
+        one => 1,
+        two => 2
+    }
+}
+
+inductive Parcel(n: Nat) {
+    parcel
+}
+
+inductive Sent(at: Nat): Order → Sort {
+    known(o: Order, same: amount(o) = amount(o)): Sent(at, o),
+    pair: Sent(at, Order::two),
+}
+
+theorem index_in_a_later_type(
+    P: ∀ n: Nat, Parcel(n) → Nat → Sort,
+    every: ∀ n: Nat, ∀ p: Parcel(n), ∀ at: Nat, P(n, p, at),
+    sent: ∀ at: Nat, ∀ o: Order, Sent(at, o),
+    at: Nat,
+    o: Order,
+    p: Parcel(amount(o)),
+    ok: amount(o) = amount(o),
+): P(amount(o), p, at)
+{
+    match sent(at, o) generalizing (p, ok) {
+        known(o, same) => every(amount(o), p, at),
+        pair => every(_, p, at),
+    }
+}

@@ -1,6 +1,6 @@
 ---
 title: "gcd, Bezout, coprimality, primes and the Chinese remainder theorem"
-status: open
+status: closed
 labels: [stdlib,mathematics,number-theory]
 area: mathematics
 milestone: [math-number-theory]
@@ -32,3 +32,10 @@ Done when a closed `gcd` evaluates by `Refl()`, the inverse of `a` mod `m` is a 
 its law, and the remainder theorem has a computed witness.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/nat-gcd-and-modular-arithmetic.md`.
+
+## Log
+
+- 2026-12-24: All of the scope is in [lib/std/number](../lib/std/number/README.md): `gcd`, `lcm` and `bezout` with their
+  theorems, `Coprime`, `Prime` with a test, unique factorization, and the Chinese remainder theorem for two moduli
+  and for a list, with the number computed. `gcd(1071, 462) = 21` is `Refl()`. `Mod::inverse` is the inverse, with
+  `Mod::mul_inverse` as its law. Fermat's and Euler's theorems are there too.

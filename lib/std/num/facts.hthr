@@ -13,7 +13,13 @@ namespace Nat {
         }
     }
 
-    theorem mod_known(n, d: Nat): And::<mod(n, d) <= n, Or::<d <= 0, mod(n, d) < d>> { ⟨mod_le(n, d), divmod_spec(n, d).right⟩ }
+    // Nothing is taken off by a zero divisor.
+    theorem mod_known(n, d: Nat): mod(n, d) <= n ∧ (d <= 0 ∧ mod(n, d) = n ∨ mod(n, d) < d) {
+        match d {
+            0 => ⟨mod_le(n, 0), Inl(⟨le_refl(0), mod_zero(n)⟩)⟩,
+            c + 1 => ⟨mod_le(n, Succ(c)), Inr(mod_lt(n, Succ(c), by omega))⟩,
+        }
+    }
 
     theorem min_known(a, b: Nat): Or::<And::<a <= b, min(a, b) == a>, And::<b < a, min(a, b) == b>> {
         match nat_le_dec(a, b) {

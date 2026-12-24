@@ -1730,9 +1730,16 @@ impl Elab<'_, '_> {
         {
             changed = self.changed_parameters(h, pos, scrutinee, last.kind.body, matrix.arms)?;
         }
+        // An arm of `Kind(o)` says what `o` is, so what comes after it and is about
+        // `o` changes too.
+        let ty = self.a.whnf(self.module, self.ctx[pos].1, d)?;
+        let (head, args) = self.a.head_args(ty);
+        let count = if let Global(id, _) = head { self.module.families.get(&id).map_or(0, |f| f.indices) } else { 0 };
+        let indices: Vec<_> = args[args.len() - count.min(args.len())..].iter()
+            .filter_map(|&x| if let Var(k) = self.a.get(x) { pos.checked_sub(1 + k as usize) } else { None }).collect();
         for i in 0..end {
             if i == pos { continue }
-            for j in (0..i).filter(|&j| j == pos || j < 64 && changed & 1 << j != 0) {
+            for j in (0..i).filter(|&j| j == pos || j < 64 && changed & 1 << j != 0 || i > pos && indices.contains(&j)) {
                 if self.a.depends_on(self.ctx[i].1, (i - j - 1) as u32, d)? {
                     ensure(i < 64, "too many parameters")?;
                     changed |= 1 << i;
