@@ -152,7 +152,7 @@ whose statement is worth reading is a `have` before the call.
 Write `d / (1 - c)`, and not `K.inv(1 - c, h)` with a proof. Use `by positivity` for
 `0 < a * b` and `0 <= x / 2`, where `linarith` doesn't look into the product.
 Leave out a proof that is in scope when the statement says all there is to
-say, as in `K.half_pos`. Write it when it carries the argument, as in
+say, as in `K.sub_pos`. Write it when it carries the argument, as in
 `K.lt_trans(below, small)`.
 Avoid a one-use helper such as `atanh_split` when a single tactic
 closes the goal. Use the bounds directly on algebraic theorems.

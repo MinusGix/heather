@@ -374,9 +374,8 @@ y h _ _ _ near` becomes `λ x y h _ near`.
 the same thing. The name `Step` is also used in `lib/x86` and in the SAT checker. That
 only matters in a file that imports both.
 
-`h` is there because no absolute value is needed to say that points are near. If session
-2 adds `|x|` for any ordered ring, `near` can be written `|y - x| <= h`. The struct
-doesn't change.
+**Built** in `lib/std/analysis/nearby.hthr`, with `near: |y - x| <= h`. `h` is any bound on the
+distance, since the distance itself would need an absolute value.
 
 ## A derivative that carries its bounds
 

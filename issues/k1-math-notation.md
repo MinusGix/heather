@@ -22,6 +22,6 @@ Design: [class-notation-design.md](../docs/language/class-notation-design.md).
 - [ ] `m + 1` as an expression is `Succ(m)`. Decided, as a round of its own: about eleven old proofs
   spell out the steps of a sum.
 - [ ] `ring` with exponents that are sums of unknowns, `x ^ 5000`, `(x ^ m) ^ n` and `(x * y) ^ n`.
-- [ ] Use it in `lib/std/algebra` and `lib/std/analysis`, together with division, `rw` and method calls. Then `e / 2` replaces `half(e)`.
+- [x] Use it in `lib/std/algebra` and `lib/std/analysis`, together with division, `rw` and method calls. `half` is gone.
 
 Tracked in `docs/library/surface-plan.md`.

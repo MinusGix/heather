@@ -63,10 +63,10 @@ started) or **discuss**.
 | The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
 | `[a] ++ xs` | open | [[list-literal-left-of-append]] |
 | `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
-| `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). The library is converted in one later round | [[k1-math-notation]] |
+| `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
 | `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
-| `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). The library is converted in one later round | [[k1-math-notation]] |
+| `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
@@ -83,7 +83,7 @@ started) or **discuss**.
 | `linarith` for any ordered ring, using what is in scope and `linarith(h, g)` | done | [[ring-for-any-class]] |
 | `linarith` for a plain `Order`, without `+` | done | [[ring-for-any-class]] |
 | Theorems that find their arguments and proofs in scope | done, see [the design](../language/proofs-from-scope-design.md); used in `derivative.hthr` | [[proofs-from-the-context]] |
-| `rw(h); p` in any goal, and along `≈` with `register rw` | done, and the library is converted in one later round | [[rewrite-on-any-goal]] |
+| `rw(h); p` in any goal, and along `≈` with `register rw` | done. Used in `std/algebra`; the other uses of `J` go folder by folder, see [the spelling pass](spelling-pass.md#not-in-the-pass) | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
 
 ### Classes and arguments
@@ -94,14 +94,14 @@ started) or **discuss**.
 | A class's laws can use its own operators, and leave arguments out | done | [[classes-share-parents]] |
 | Two parents share what they have in common | done, by [needing a `Setoid`](algebra-hierarchy-design.md#parts-share-one-) | [[classes-share-parents]] |
 | `OrderedField { zero: …, add: … }` gives the fields of the parents too | done | [[one-algebra-hierarchy]] |
-| `K.half_pos(h)` for a theorem about the class, like a law | done | [[one-algebra-hierarchy]] |
+| `K.le_of_close(h)` for a theorem about the class, like a law | done | [[one-algebra-hierarchy]] |
 | A class bound no longer copies the whole file | next, being looked at with the import work | [[class-bounds-copy-the-file]] |
 | Library theorems over a class bound | done | [[class-bounds-in-the-library]] |
 | `section<K: OrderedField> { … }` shares parameters, and `namespace Bound<K: OrderedRing> { … }` does so under a name | done | [[k1-section-parameters]], [[parameters-on-a-namespace]] |
 | A theorem's name where a `∀` is expected, also when calls leave some of its arguments out | done | |
 | Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | done, see [the design](../language/calls-and-bundles-design.md) | [[method-calls-on-propositions]] |
 | `f * g`, `c * f`, `-f`, `f ^ n` and `g ∘ f` for functions | done, see [the design](../language/calls-and-bundles-design.md#2-operators-on-functions) | [[functions-written-pointwise]] |
-| Structs for arguments that travel together | discuss, with examples | [[structs-for-repeated-arguments]] |
+| Structs for arguments that travel together | begun: two points and their distance are a `Step` in `analysis/nearby.hthr`. The others: discuss, with examples | [[structs-for-repeated-arguments]] |
 
 ### Names
 
@@ -141,7 +141,7 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | Files about `Rat` in `lib/std/num/rat/` | begun, with `rat/field.hthr` |
 | The part of `Semiring` that is only about `+`, and the order apart from the ring | done, [parts share one `≈`](algebra-hierarchy-design.md#parts-share-one-) |
 | The bounds bundled into the derivative | discuss, tried and works |
-| One name for the seven arguments of a step in `Nearby` | discuss |
+| One name for the seven arguments of a step in `Nearby` | done: `Step(d, x, y, h)`, with the points outside |
 | `f * g` for functions | done, [[functions-written-pointwise]] |
 
 ## Order
