@@ -32,4 +32,5 @@ Stores that are overwritten, and then names and places in the report.
 ## Handoff
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `standard` and its neighbours the rules, `missing` the report.
 - `crates/elab-v2-arena/src/tactics/read/rule.rs` makes a rule from a theorem.
+- [[omega-fails-while-an-import-is-asked-for]] is why two small theorems stand in `powers.hthr`.
 - [[wire-writes-equal-terms]] makes `print` hang on files with equal functions, and [[read-two-divisions-of-words]] came up on the way.
