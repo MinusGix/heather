@@ -25,7 +25,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 None is open.
 
 ## Resume
-Answer how a rule can ask for an instance, for vectors (`docs/native/vectors-in-the-source.md`).
+When vectors are decided: a rule that asks for an instance, and one whose pattern has an operation under a `λ`. The [answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) says what was tried. And [question 100](../docs/questions.md#100-may-the-kernel-remember-a-type-by-only-the-variables-that-its-term-mentions), about what the kernel remembers, waits for Minus: without it, functions with many `if`s that have a `let` in them don't check.
 
 ## Handoff
 - [read.rs](../crates/elab-v2-arena/src/tactics/read.rs) makes code and proof together. `read/view.rs` says what an expression is (`View`, and `Run` for what has to run), `choice.rs` holds choices as a number and fields, `terms.rs` keeps scopes as balanced trees, `native.rs` does whole functions, calls and recursion, and `blame.rs` next to it finds the place in the source.
