@@ -27,3 +27,7 @@ What isn't `+`, `*`, `^` or a number should be an unknown, the same term twice b
 
 - The audit counts `ring` 707 times in 71 files, 258 of them with equations, `ring(h)`. On `Nat`, `Int` and words `ring(h)` is refused: "`ring` can use equations for a type with a `CommRing` instance, and there is none here". `examples/first-steps/sums.hthr` needs a helper theorem and a `calc` for what was `ring(k.triangle_closed())`.
 - The old one also read maps between number types (`Rat::ofInt(a + b)`) and cleared denominators.
+
+## Log
+
+- 2026-12-24: Met again in `lib/std/finite/product.hthr`: `len(ys) + len(t) * len(ys) = Succ(len(t)) * len(ys)` is refused, and is proved for variables first (`List::len_pairs`).

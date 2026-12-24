@@ -48,3 +48,7 @@ Old files: `git show legacy-final-2026-12:lib/std/algebra/finite_fold.hthr`,
 linear with no sum lemma of its own.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/finite-maps-and-multisets.md`.
+
+## Log
+
+- 2026-12-24: `lib/std/finite` has multisets, finite sets and finite maps with canonical forms, so equal contents give equal values, and `s.sum(f)` over each of them for any commutative `+`. See its README for how equality was chosen, and for which older files it should replace. Still open here: one interface over `NatMap` and the lists, and `range_perm` from the fold.

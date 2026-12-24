@@ -1,0 +1,75 @@
+// A small program and what this folder says about it. The kernel computes all of it.
+//
+//     0:  i = 0
+//     1:  while i < n {
+//     2:      s = s + i; j = i
+//     3:      while j < n { j = j + 1 }
+//     4:      i = i + 1
+//         }
+//     5:  return s
+import self::live;
+import self::loop;
+import self::component;
+
+fn edges → FinSet<Pair<ℕ, ℕ>> { FinSet::of([(0, 1), (1, 2), (2, 3), (3, 3), (3, 4), (4, 1), (1, 5)]) }
+
+fn graph → Graph<ℕ> { Graph::of(FinSet::of([0, 1, 2, 3, 4, 5]), λ a b => edges.has((a, b))) }
+
+// Which nodes can be reached. The proof is a computation, and what it means is
+// `Reaches`, a claim about paths.
+theorem from_three: graph.reach(3) = FinSet::of([1, 2, 3, 4, 5]) { Refl() }
+
+theorem end_from_start: Reaches(graph, 0, 5) { (graph.has_reach(0, 5)).mp(Refl()) }
+
+theorem no_way_back: ¬Reaches(graph, 5, 0) { λ way => impossible_ft((graph.has_reach(5, 0)).mpr(way)) }
+
+theorem circle: graph.component(3) = FinSet::of([1, 2, 3, 4]) { Refl() }
+
+// Two loops, the one of node 3 inside the one of node 1.
+theorem loop_heads: graph.heads(0) = FinSet::of([1, 3]) { Refl() }
+
+theorem outer: graph.loop(0, 1) = FinSet::of([1, 2, 3, 4]) { Refl() }
+
+theorem inner: graph.loop(0, 3) = FinSet::of([3]) { Refl() }
+
+theorem depths: map([0, 1, 2, 3, 4, 5], graph.depth(0)) = [0, 1, 1, 2, 1, 0] { Refl() }
+
+// The variables of the program, by numbers.
+fn i → ℕ { 0 }
+
+fn j → ℕ { 1 }
+
+fn n → ℕ { 2 }
+
+fn s → ℕ { 3 }
+
+fn code → Code<ℕ, ℕ> {
+    Code {
+        graph: graph,
+        reads: λ a => match a {
+            1 => FinSet::of([i, n]),
+            2 => FinSet::of([s, i]),
+            3 => FinSet::of([j, n]),
+            4 => FinSet::of([i]),
+            5 => FinSet::of([s]),
+            _ => FinSet::empty,
+        },
+        writes: λ a => match a {
+            0 => FinSet::of([i]),
+            2 => FinSet::of([s, j]),
+            3 => FinSet::of([j]),
+            4 => FinSet::of([i]),
+            _ => FinSet::empty,
+        },
+    }
+}
+
+// Before node 2, `j` isn't live, because node 2 writes it and doesn't read it.
+theorem before_the_body: code.live().at(2) = FinSet::of([i, n, s]) { Refl() }
+
+theorem in_the_inner_loop: code.live().at(3) = FinSet::of([i, j, n, s]) { Refl() }
+
+// Nobody has set `n` and `s` before the start, so they are live there.
+theorem at_the_start: code.live().at(0) = FinSet::of([n, s]) { Refl() }
+
+theorem at_the_end: code.live().at(5) = FinSet::of([s]) { Refl() }
