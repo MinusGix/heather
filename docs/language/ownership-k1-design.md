@@ -828,7 +828,7 @@ Each step is useful if the next one never comes.
 The reader has read the operations and asked for two things. Both are right, and they are part of step 2:
 
 - **`nowhere`, a thirteenth operation.** It takes nothing and gives a place where nothing is allowed. In `let mut last: Option<&mut Node> = None;` a loop has to carry *some* place next to the bit that says `None`. On the machine it is 0. In the table it is a name like a number: its row is empty, and it may not be used.
-- **The length of a buffer or slice is a word next to the place,** and no operation that asks `owners`. In `while o < len(to) { out[o] := 7; … }` the name `to` is from before the loop. An operation would ask an old value of `owners`, and the check would refuse it, though the length can't have changed ([issue](../../issues/native-length-of-changed-buffer.md)). A word has no such question. It fits slices too, which are a place, a start and a length.
+- **The length of a buffer or slice is a word next to the place,** and no operation that asks `owners`. In `while o < len(to) { out[o] := 7; … }` the name `to` is from before the loop. An operation would ask an old value of `owners`, and the check would refuse it, though the length can't have changed (the reader's branch has an issue for it, `native-length-of-changed-buffer`). A word has no such question. It fits slices too, which are a place, a start and a length.
 
 Step 2 should start by moving the prototype's `Path`, `Apart` and table over as they are. The proof about calls is the part to keep.
 
