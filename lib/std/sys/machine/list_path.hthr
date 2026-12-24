@@ -367,7 +367,7 @@ theorem PathIn::then_writes<A, V, W>(p: Path<List<A>, V>, q: Path<V, W>, sp: Spa
 
 // A part of a part lies where the outer part does: a field of an element
 // lies in the element's span.
-theorem PathIn::then<A, V, W>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), q: Path<V, W>): PathIn<A, W>(Path::then(p, q), sp) { PathIn::mk(λ xs w => PathIn::then_shape(p, q, sp, pin, xs, w, p.get(xs), Refl()), λ xs w k out => PathIn::then_frame(p, q, sp, pin, xs, w, k, out, p.get(xs), Refl()), λ xs ys len agree => cong_fn(λ(o: Option<V>) => Option::and_then(o, q.get), pin.reads(xs, ys, len, agree)), λ xs ys w len agree k at => PathIn::then_writes(p, q, sp, pin, xs, ys, w, len, agree, k, at, p.get(xs), Refl(), path_sym(pin.reads(xs, ys, len, agree))),) }
+theorem PathIn::then<A, V, W>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), q: Path<V, W>): PathIn<A, W>(Path::then(p, q), sp) { PathIn::mk(λ xs w => PathIn::then_shape(p, q, sp, pin, xs, w, p.get(xs), Refl()), λ xs w k out => PathIn::then_frame(p, q, sp, pin, xs, w, k, out, p.get(xs), Refl()), λ xs ys len agree => cong_fn(λ(o: Option<V>) => Option::bind(o, q.get), pin.reads(xs, ys, len, agree)), λ xs ys w len agree k at => PathIn::then_writes(p, q, sp, pin, xs, ys, w, len, agree, k, at, p.get(xs), Refl(), path_sym(pin.reads(xs, ys, len, agree))),) }
 
 // ---------------------------------------------------------------------------
 // Apart, decided by the spans

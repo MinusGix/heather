@@ -1227,9 +1227,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     && let Some(end) = Self::angles(rest, i, &mut window, None) => through = end + 1,
                 Assign | Define if scoped > 0 => {}
                 // In an else-if chain the nested if replaces one pending block.
-                If if goal && i > 0 && rest[i-1].kind == Else => pending += 1,
-                If if goal => pending += 2,
-                Match | Corec if goal => pending += 1,
+                If if i > 0 && rest[i-1].kind == Else => pending += 1,
+                If => pending += 2,
+                Match | Corec => pending += 1,
                 // A goal cannot end at a comma. In ∃ x: T, { ... } the
                 // block belongs to the existential, even after a proof '='.
                 LBrace if goal && (depth > 0 && pending == 0 || i > 0 && rest[i-1].kind == Comma) => braces = 1,
@@ -1246,7 +1246,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 By if i > 0 && matches!(rest[i-1].kind, Dot | Plus | Comma | LParen) => {}
                 By if matches!(rest[i+1].kind, RParen | Comma | RAngle) => {}
                 Var | Const if i > 0 && rest[i-1].kind == Dot => {}
-                By | If | Match | Corec => return false,
+                By => return false,
                 Assign if depth == 0 && goal => return true,
                 Define if depth == 0 => return true,
                 LBrace => return depth == 0 && goal,
@@ -2119,6 +2119,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     }
                     Question => {
                         self.bump();
+                        self.ast.exits = true;
                         lhs = self.push(start, Expr::Try(lhs));
                         continue;
                     }
@@ -2512,8 +2513,19 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         } else { None };
         self.need(FatArrow, "=>")?;
         // An arm is a single expression, so '=' here cannot start an assignment.
-        let body = self.scoped(Self::type_expr)?;
+        let body = if self.kind() == Return { self.returned()? } else { self.scoped(Self::type_expr)? };
         Ok(self.node(start, Arm { pat, ih, body }))
+    }
+
+    /// `return e` as an arm is `{ return e; }`.
+    fn returned(&mut self) -> Parsed<ExprId> {
+        let start = self.start();
+        self.bump();
+        let value = if matches!(self.kind(), Comma | RBrace) { None } else { Some(self.scoped(Self::type_expr)?) };
+        self.ast.exits = true;
+        self.ast.stmts.push(self.node(start, Stmt::Return(value)));
+        let stmt = StmtId(self.ast.stmts.len() as u32 - 1);
+        Ok(self.push(start, Expr::Block(vec![stmt], None)))
     }
 
     fn pattern_field(&mut self) -> Parsed<PatId> {
@@ -2897,6 +2909,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     self.bump();
                     let value = if matches!(self.kind(), Semi | RBrace) { None } else { Some(self.expr()?) };
                     if self.kind() != RBrace { self.need(Semi, ";")?; }
+                    self.ast.exits = true;
                     Stmt::Return(value)
                 }
                 While => {

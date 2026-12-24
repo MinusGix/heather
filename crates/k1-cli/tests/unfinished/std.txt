@@ -134,6 +134,10 @@ std::data::lanes::word::Loop::each_in_lanes
 std::data::lanes::word::Loop::write_in_lanes
 std::data::lanes::write::Lanes::write::loop2_eq
 std::data::lanes::write::Lanes::write::loop_eq
+std::data::lanes::write::Lanes::write_same
+std::data::list::loop::each_from
+std::data::list::loop::each_step
+std::data::list::loop::each_until_from
 std::data::list::window::window_window
 std::data::map::examples::entries
 std::data::map::examples::found

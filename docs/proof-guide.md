@@ -276,6 +276,30 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 [lending.hthr](../crates/k1-cli/tests/lending.hthr) has each of these with what it computes.
 
+### Leaving early
+
+`import std::core;` is enough for all of these. [leave.hthr](../crates/k1-cli/tests/leave.hthr) has each with what it computes.
+
+- `e?` takes the value out of an `Option` or a `Result`, or leaves the function with the `None` or the `Err`:
+
+  ```heather
+  fn one(disk: &mut Disk, name: ℕ, out: &mut List<ℕ>) → Result<ℕ, ℕ> {
+      let mut file := disk.open(name)?;
+      let copied := copy(&mut file, &mut out);
+      disk.close(file);
+      copied
+  }
+  ```
+
+  The success is written out, `Ok(x)`. A missing value becomes an error with `o.ok_or(e)?`, and an error another one with `r.map_err(f)?`.
+- `return e;` leaves the function, also as an arm: `None => return Err(e),`. In a loop, `break;` ends it and `continue;` goes on with the next round.
+- What was changed through `&mut` stays changed.
+- `e?` has to run whenever its statement does. In the right side of `&&`, in one branch of a value or in a `λ`, name the value first.
+- `if let Err(why) := f(x) { … }` looks at an error without leaving.
+- `let x <- o; …` is `Option::bind(o, λ x => …)`, and the same for `Result` and each type with a `bind`. It is for a block that is one expression:
+  no `&mut` and no loop can stand after it. For `Option` and `Result`, write `?`.
+- **In proofs,** a function without a loop is the `match` that one would write by hand, so `Refl()`, `rw(f)` and `match` see through it.
+
 ### Recursion with a measure, and loops
 
 [recursion.hthr](../examples/first-steps/recursion.hthr) and
@@ -285,8 +309,18 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
   knows how its test came out. `decreases m` is needed only if no simple number goes down.
   These are tried: a part of a parameter, a parameter that is a number, the length of a
-  list, the size of a value, the distance of two numbers, and their sum. The message for a
-  recursion that isn't accepted names what was tried. A theorem can call itself in the same way.
+  list, the size of a value, the distance of two numbers, their sum, and two numbers compared
+  from left to right. The message for a recursion that isn't accepted names what was tried.
+  A theorem can call itself in the same way.
+- `decreases (a, b)` compares from left to right: `a` gets smaller, or it stays the same and
+  `b` does. More than two parts work too. This needs `import std::core;`, and so does the next one.
+- `decreases x` takes a value of any type with an instance of `Descent`
+  (`lib/std/core/relation/descent.hthr`), which has an order and the proof that nothing gets
+  smaller forever. `WellFounded::via(ends, f)` is that proof for "`f(x)` gets smaller", and
+  `Or<A, B>` goes from every `Inr` to any `Inl`. For a work list, where one entry leaves any number
+  of smaller ones, write `decreases Work::mk(todo)` with `import std::data::list::work;`.
+  Where `omega` can't show that a call goes down, put the proof before it with
+  `have h := Work::next(…);`. [descent.hthr](../crates/k1-cli/tests/descent.hthr) has one of each.
 - The name of a function never means another one in its own body: `BitVec::mul` calls the one
   for numbers as `std::num::nat::mul`.
 - Functions that call each other stand next to each other, and so do theorems that use each
@@ -296,11 +330,14 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   ```heather
   fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }
   fn odd(n: Nat) → Bool { match n { Zero => false, Succ(k) => even(k) } }
-  theorem next(n: Nat): even(Succ(n)) = odd(n) { even_eq(Succ(n)) }
+  theorem next(n: Nat): even(Succ(n)) = odd(n) { Refl() }
   ```
 
-  `Refl()` computes `even(4)`, but proves `next` no more than for other functions with a
-  measure. [together.hthr](../crates/k1-cli/tests/together.hthr) has more, with a small parser.
+  `Refl()` proves `next` because every call is on a part of the parameter, or on a part of a
+  part. Functions that go by a number, or that write `decreases`, compute only for known
+  values such as `even(4)`. For the others, `even_eq(Succ(n))` is the step.
+  [together_parts.hthr](../crates/k1-cli/tests/together_parts.hthr) has an example of each
+  form, and [together.hthr](../crates/k1-cli/tests/together.hthr) a small parser.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
@@ -340,6 +377,10 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   `Loop::each_rule` is about the rest of the list in place of the elements that are done.
 - For two loops that write a matrix, row after row, `Rows::fill_rule` in `std::linear::rows` takes the matrix, where an entry
   belongs, and that each value is the entry.
+- A loop with `return` or `e?` in it gives `Stay(state)` or `Leave(result)`, and the function matches on that. With `break` alone it gives the state.
+  In `f::loop_eq` the round stands in `Leaving::then(round, λ next => …)`, which computes once the round is known, so
+  `if h: x = c { … } else { … }` or a `match` takes the step. The rules have `until` in their names, `Loop::repeat_until_rule`,
+  `Loop::count_until_rule`, `Loop::count_by_until_rule` and `Loop::each_until_rule`. They take one more thing, `Q`: what is true of the result, however the loop ends.
 - In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
   `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
   `while test decreases m { … }`. `m` can be a word, and so can the `m` of a function.
