@@ -117,7 +117,7 @@ impl Module {
             forward: self.forward,
             presumed: self.presumed.clone(),
             asked: self.asked.clone(),
-            certain: self.certain,
+            certain: self.certain.clone(),
             plan: self.plan,
             dry: self.dry,
             blamed: Default::default(),

@@ -365,7 +365,7 @@ pub struct Module {
     presumed: std::cell::Cell<bool>,
     /// Whether a default ran a tactic, which the source here doesn't mention.
     asked: std::cell::Cell<bool>,
-    certain: bool,
+    certain: std::cell::Cell<bool>,
     /// How the declaration that is being made calls itself, if not in the arms
     /// of a `match` that is its whole body.
     plan: Option<recursion::Plan>,
@@ -446,7 +446,7 @@ impl Module {
             forward: false,
             presumed: std::cell::Cell::new(false),
             asked: std::cell::Cell::new(false),
-            certain: false,
+            certain: Default::default(),
             plan: None,
             dry: false,
             blamed: Default::default(),
@@ -706,10 +706,14 @@ impl Module {
         let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
         started
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
-            .or_else(|e| self.retry_forward(ast, root, accept, scratch, e))
-            .or_else(|e| self.retry_certain(ast, root, accept, scratch, e))
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_forward(ast, root, accept, scratch, e) })
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_certain(ast, root, accept, scratch, e) })
             .or_else(|e| self.explain(ast, root, accept, scratch, e))
     }
+
+    /// Whether `read` refused the function that it is about. The other ways only differ in how the
+    /// declaration here is elaborated, so they must not lead to other code.
+    fn cant_read(&self, e: &Error) -> bool { self.blamed.borrow().as_ref().is_some_and(|b| b.message == e.message) }
 
     /// Arguments are checked from left to right, and what is expected of a
     /// call comes last. If that leaves a hole or meets a type that isn't known
@@ -736,10 +740,10 @@ impl Module {
     ) -> Result<()> {
         if !self.presumed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
             || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
-        self.certain = true;
+        self.certain.set(true);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
-        self.certain = false;
+        self.certain.set(false);
         // If a hole has no other answer than the guess that the kernel refused,
         // the hole is what to look at.
         result.map_err(|again| if original.message == REJECTED && again.is_hole() { again } else { original })
@@ -1380,7 +1384,7 @@ impl<'a> Elab<'a, '_> {
     /// Match the sides noted since `base`, as far as they are still open. Those
     /// for outer calls come last and say more about the holes.
     fn guess(&mut self, base: usize) -> Result<()> {
-        if self.guesses.len() > base && !self.module.certain && !self.module.explaining {
+        if self.guesses.len() > base && !self.module.certain.get() && !self.module.explaining {
             // If this fills only some holes, matching the sides costs more than before.
             let filled = self.tried(|el| {
                 ensure(el.a.presume_functions(el.module)?, "nothing to presume")?;
@@ -1415,7 +1419,7 @@ impl<'a> Elab<'a, '_> {
         if !self.pending.is_empty() { self.resolve_known()?; }
         // Each such proof that is written may cost a declaration's worth.
         self.a.levels.raise(GAS as usize);
-        if !self.module.certain && !self.module.explaining {
+        if !self.module.certain.get() && !self.module.explaining {
             let mark = self.a.mark();
             if self.match_at_once(scope.clone(), x, y).unwrap_or(false) {
                 self.module.presumed.set(true);

@@ -112,6 +112,18 @@ impl Arena {
         self.apply(next, &args).map(Some)
     }
 
+    /// Open the name at the head of `x`, or take the field that it asks for, and no more than that.
+    /// `laws.monoid.unit` is `BitVec::ofNat(0)` then, and not yet what that computes to.
+    pub(super) fn open_once(&mut self, module: &Module, x: E) -> Result<E> {
+        let (Global(id, _), mut args) = self.head_args(x) else { return Ok(x) };
+        let Some(&field) = module.observations.get(&id) else { return self.unfold(module, x) };
+        args.reverse();
+        let Some(value) = self.observe(module, id, field, &mut args, 0)? else { return Ok(x) };
+        args.reverse();
+        let x = self.apply(value, &args)?;
+        self.beta(x)
+    }
+
     // Only a saturated projection can take a corecursor step. Recursive
     // observations return another suspended corecursor at the field's indices.
     fn observe(

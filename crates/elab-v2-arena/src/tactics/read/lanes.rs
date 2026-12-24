@@ -66,7 +66,7 @@ impl Reader<'_, '_, '_> {
                 return Ok(Some((if count == 1 { "Lanes::apart::named_one" } else { "Lanes::apart::named_two" }, vec![], functions)))
             }
             let (head, _) = self.t.el.a.head_args(body);
-            let next = if let N::Global(..) = head { let x = self.t.el.a.unfold(self.t.el.module, body)?; self.t.copy(x)? } else { body };
+            let next = if let N::Global(..) = head { let x = self.t.el.a.open_once(self.t.el.module, body)?; self.t.copy(x)? } else { body };
             let next = if next == body { self.t.whnf(body)? } else { next };
             if next == body { return Ok(None) }
             body = next;

@@ -211,11 +211,14 @@ impl Reader<'_, '_, '_> {
         Ok(Some(found))
     }
 
-    /// An instance of this class, over the variables in scope.
+    /// An instance of this class, over the variables in scope. The answer is the same whichever
+    /// way the declaration around this is elaborated.
     fn instance(&mut self, class: Local) -> Result<Option<Local>> {
         let ctx = self.t.ctx.iter().map(|&ty| (None, ty)).collect();
         let outer = (std::mem::replace(self.t.el.ctx, ctx), std::mem::take(&mut self.t.el.locals));
+        let certain = self.t.el.module.certain.replace(false);
         let found = self.t.el.tried(|el| { let x = el.algebra_instance(class)?; el.a.zonk(x) });
+        self.t.el.module.certain.set(certain);
         (*self.t.el.ctx, self.t.el.locals) = outer;
         let Ok(x) = found? else { return Ok(None) };
         self.t.copy(x).map(Some)
@@ -292,7 +295,7 @@ impl Reader<'_, '_, '_> {
                         return Ok(true)
                     }
                     let y = if matches!(self.t.el.a.head_of(x), N::Global(..)) {
-                        let y = self.t.el.a.unfold(self.t.el.module, x)?;
+                        let y = self.t.el.a.open_once(self.t.el.module, x)?;
                         self.t.copy(y)?
                     } else { x };
                     let y = if y == x { self.t.whnf(x)? } else { y };
@@ -325,7 +328,7 @@ impl Reader<'_, '_, '_> {
                 }
                 return Ok(Some(args))
             }
-            let y = if matches!(self.t.el.a.head_of(body), N::Global(..)) { self.t.el.a.unfold(self.t.el.module, body)? } else { body };
+            let y = if matches!(self.t.el.a.head_of(body), N::Global(..)) { self.t.el.a.open_once(self.t.el.module, body)? } else { body };
             let y = if y == body { self.t.whnf(body)? } else { self.t.copy(y)? };
             if y == body { return Ok(None) }
             body = y;
