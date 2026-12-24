@@ -57,6 +57,7 @@ namespace Native {
         match o generalizing (v, h, fine, ok) {
             word(w, c) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => widened_low(w, c), ()),
             flag(b) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
+            known => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
             data(_, _) => impossible_ft(ok),
             arith(k, w) => match k generalizing (ok) {
                 times => {
