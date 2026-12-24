@@ -1954,6 +1954,8 @@ For Minus. Each works in the recommended way today.
    Someone who wants an answer writes a Heather function that tests and returns `None`, and exports that one. What a message could say is a question for when Heather programs can write one.
 30. **Is a file with an axiom refused as a whole?** *Example:* `parse.hthr` has `axiom fermat: …` for something else and a function `digits`, which doesn't use it. `heather build parse.hthr --export digits` is refused, and so is a file that
    imports `parse.hthr`. *Recommended:* leave it so for now. It is simple, and too strict in the safe direction. Later the kernel could say which axioms a proof uses, and only those would count.
+31. **Is one proof of a struct tested if code can't decide another one?** *Example:* `struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }`, where only `small` can be tested. *Recommended:* no, and the output names
+   `all`. Half of the proofs don't make a `Known`, so the theorem couldn't say what the test is good for. The other way finds some mistakes of a caller, and the assumption stays in the list all the same.
 
 ## 13. Ownership
 

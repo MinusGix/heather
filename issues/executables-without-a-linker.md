@@ -17,7 +17,8 @@ the format for a file with segments, a writer that is proved against it, what is
 1. A command that keeps such a file. Today only `heather run` makes one, for one call with its arguments in it.
 2. The end of a program. The claim stops at the first system call, since nothing says yet what a system call does. [Programs and the outside world](../docs/language/outside-world-design.md) has a model for that. Its theorem about
    all calls of a run needs `Rights::Sound` and what the thread has at its first instruction, which `Started` gives, and that the thread's features allow system calls.
-3. The arguments of the command line, which Linux puts above the stack pointer. `Started` says nothing about them.
+3. The arguments of the command line, which Linux puts above the stack pointer. `Started` says nothing about them. `Linux::Begins` on the branch `claude/outside-world` does (`lib/x86/Thread/Start.hthr`), and there `Started` is
+   proved to follow from it (`Started::of`). So that is the one list of assumptions about the start of a program, and the theorem about a program of one's own should begin there.
 4. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
 
 **Done when** a function such as `fn main → u8` becomes a program that runs without `cc` or `ld`, with a theorem about the whole file up to its end.
