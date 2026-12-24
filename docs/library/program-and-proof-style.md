@@ -110,6 +110,18 @@ let whole = p.emit_copy(layout, known, live, from, to, len, labels).prog;
 is the statement written a third time. With the context a record and the
 call a value this is `cx.emit(call).prog`, or not needed.
 
+**Every condition is met by something real.** Minus, 2026-12-24: "We should strongly avoid conditions that are
+disconnected from what can actually be proven, because that's how we avoid building wrong things." A theorem whose
+conditions nothing meets is proved and says nothing. It happened that day: the theorem on ownership for whole programs asked that a
+routine outside of the program does nothing, and every program that prints has one that does something. So a theorem with conditions of its own has a
+witness beside it: a program or a value as people would write it, with a proof that it meets all of them
+(`lib/native/owning/examples/whole.hthr` is the one for that theorem). Write the witness *first*, with the statement, and the proof afterwards
+([[conditions-that-nothing-meets]]).
+
+**A proof that grows huge lacks a piece.** Minus, the same day: it is "usually a sign of needing more compositional pieces that
+can abstract over all the random tricky obtuse details". Stop and look for the statement that hides them. It is often a
+smaller primitive with a contract, or a view of the same thing in which the details can't be seen.
+
 **A fact that holds by construction is not a lemma.** "An emitter only
 appends" proved once per emitter is a family of lemmas with counted
 lengths. If an emitter returns the code it adds and sequencing appends, it
