@@ -672,6 +672,28 @@ int main(void) {
         uint32_t product = 1;
         for (uint64_t k = 0; k < 8; k++) { shorts[count + k] |= 1; product = (uint16_t)(product * (uint16_t)((uint32_t)shorts[count + k] * factor)); }
         CHECK(products(shorts, 8 + count, factor, count) == product);
+
+        /* Answers to tests, for close and equal values too, and for ones with the top bit. */
+        uint8_t *text = room(32 + count);
+        uint32_t *us = room(64), *vs = room(64), *few = room(16), letters = 0, less = 0;
+        uint16_t *as = room(48), *bs = room(48), sum16 = 0;
+        uint64_t sign = 0;
+        for (uint64_t k = 0; k < 32; k++) { if (text[count + k] & 1) text[count + k] = (uint8_t)(94 + (text[count + k] >> 1) % 32); letters |= (uint32_t)(text[count + k] >= 97 && text[count + k] <= 122) << k; }
+        CHECK(small_letters(text, 32 + count, count) == letters);
+        for (uint64_t k = 0; k < 16; k++) { uint64_t r = next_word(); if (r & 1) vs[k] = us[k] + (uint32_t)(r >> 1) % 3 - 1; if (r % 5 == 0) vs[k] = 7; less |= (uint32_t)(us[k] < vs[k] || vs[k] == 7) << k; }
+        CHECK(less_or_seven(us, 16, vs, 16) == less);
+        for (uint64_t k = 0; k < 4; k++) { uint64_t r = next_word(); if (r % 3 == 0) few[k] = 0; if (r % 3 == 1) few[k] = x + (uint32_t)(r >> 8) % 3 - 1; sign |= (uint64_t)(((int32_t)x < (int32_t)few[k]) != (few[k] != 0)) << k; }
+        CHECK(less_with_sign(few, 4, x) == sign);
+        bool far = false;
+        for (uint64_t k = 0; k < 24; k++) {
+            bs[k] = (uint16_t)(as[k] + (n % 3 ? 0 : 990 + n / 3 % 20));
+            if (k == n % 31) bs[k] = (uint16_t)next_word();
+            if (n % 4 == 0) as[k] = 3;
+            far |= as[k] != bs[k] && ((uint16_t)(as[k] + 100) < bs[k] || (uint16_t)(bs[k] - as[k]) > 1000) && as[k] != 3;
+        }
+        CHECK(any_far(as, 24, bs, 24) == far);
+        for (uint64_t k = 0; k < 8; k++) sum16 += (uint16_t)(((uint32_t)as[k] * as[k] - 3) * (uint16_t)(factor + 1) + (uint16_t)~as[k]);
+        CHECK(polynomial(as, 24, factor) == sum16);
     }
     /* Two GiB that nobody writes to, but for the last page. */
     uint64_t n = 268435455, *far = mmap(NULL, 8 * (n + 513), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -685,7 +707,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);

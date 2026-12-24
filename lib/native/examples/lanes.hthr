@@ -82,3 +82,33 @@ fn over_a_call_native → Native(over_a_call) { by read }
 fn two_gib_along(xs: List<u64>, h: 268435455 + 4 <= len(xs)) → u64 { Lanes::together(λ x y => x + y, 0, Lanes::load(xs, 268435455, 4, h)) }
 
 fn two_gib_along_native → Native(two_gib_along) { by read }
+
+// # Tests
+// A comparison gives `Lanes<Bool, n>`, and `Lanes::bits` a word with a bit for each lane. A function with
+// several operations is done one operation at a time, each with all lanes.
+fn small_letters(xs: List<u8>, i: u64, h: i.toNat() + 32 <= len(xs)) → u32 { Lanes::bits(Lanes::each(λ x => 97 <= x && x <= 122, Lanes::load(xs, i.toNat(), 32, h))) }
+
+fn small_letters_native → Native(small_letters) { by read }
+
+// Sixteen answers from four registers, for words of 32 bits.
+fn less_or_seven(xs, ys: List<u32>, h: 16 <= len(xs), k: 16 <= len(ys)) → u16 { Lanes::bits(Lanes::both(λ x y => x < y || y == 7, Lanes::load(xs, 0, 16, h), Lanes::load(ys, 0, 16, k))) }
+
+fn less_or_seven_native → Native(less_or_seven) { by read }
+
+// Four answers in a word of 64 bits, with the sign.
+fn less_with_sign(xs: List<u32>, x: u32, h: 4 <= len(xs)) → u64 { Lanes::bits(Lanes::each(λ y => Bool::xor(BitVec::signed_lt_bit(x, y), y != 0), Lanes::load(xs, 0, 4, h))) }
+
+fn less_with_sign_native → Native(less_with_sign) { by read }
+
+// `λ x y => …` may use a side twice or not at all.
+fn any_far(xs, ys: List<u16>, h: 24 <= len(xs), k: 24 <= len(ys)) → Bool {
+    let a: Lanes<u16, 24> = Lanes::load(xs, 0, 24, h);
+    let far = Lanes::both(λ x y => ! (x == y) && (x + 100 < y || y - x > 1000), a, Lanes::load(ys, 0, 24, k));
+    Lanes::any(Lanes::both(λ far x => far && x != 3, far, a))
+}
+
+fn any_far_native → Native(any_far) { by read }
+
+fn polynomial(xs: List<u16>, k: u16, h: 8 <= len(xs)) → u16 { Lanes::together(λ x y => x + y, 0, Lanes::each(λ x => (x * x - 3) * (k + 1) + x.complement(), Lanes::load(xs, 0, 8, h))) }
+
+fn polynomial_native → Native(polynomial) { by read }

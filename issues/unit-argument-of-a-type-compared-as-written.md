@@ -1,6 +1,6 @@
 ---
 title: A proof of `P(())` is refused for `P(v)`, though `v: Unit` can only be `()`
-status: open
+status: closed
 labels: [elaborator,ergonomics]
 area: language
 milestone: [none]
@@ -25,3 +25,7 @@ There is one value of `Unit`, and both the kernel and the elaborator know it: `s
 ## Done when
 
 `use` checks.
+
+## Log
+
+- 2026-12-24: Built. The elaborator compares terms without their types, so it can't see that `v` is a `Unit`. It now takes `()` and a value that waits for a variable as the same, as it does with other guesses: the kernel, which knows the type, has the last word, and if it refuses, the declaration is read again without the guess (`crates/elab-v2-arena/src/solve.rs`). The tests are at the end of `crates/k1-cli/tests/calls.hthr`. Every program that writes gets `Ok(_)` with such a value from it, which is how this came up again. `()` is also a pattern for a `Unit` inside another pattern, as in `Ok(()) => …`.

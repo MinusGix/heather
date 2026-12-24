@@ -45,6 +45,26 @@
     "literals": {
       "patterns": [
         {
+          "comment": "f\"…{value}…\". Two braces stand for one.",
+          "begin": "(?<![\\w'])f\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.heather" } },
+          "end": "\"|$",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.heather" } },
+          "name": "string.interpolated.heather",
+          "patterns": [
+            { "include": "#byte-escapes" },
+            { "match": "\\{\\{|\\}\\}", "name": "constant.character.escape.heather" },
+            {
+              "begin": "\\{",
+              "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.heather" } },
+              "end": "\\}|$",
+              "endCaptures": { "0": { "name": "punctuation.section.embedded.end.heather" } },
+              "contentName": "meta.embedded.line.heather",
+              "patterns": [ { "include": "$self" } ]
+            }
+          ]
+        },
+        {
           "begin": "b\"",
           "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.heather" } },
           "end": "\"|$",

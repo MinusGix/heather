@@ -1,0 +1,96 @@
+// Fractions in lowest terms. `Rat` doesn't reduce, so in a long computation the numbers get longer and longer. `x.reduced` is the
+// same number, written as short as possible.
+export import std::num::rat::field;
+import self::coprime;
+import std::num::int::ring;
+import std::core;
+
+// Both sides divided by `g`.
+fn Rat::divided(x: Rat, g: ℕ) → Rat {
+    Rat {
+        num: match x.num {
+            OfNat(n) => OfNat(n / g),
+            NegSucc(n) => -OfNat(Succ(n) / g),
+        },
+        denominator_index: Nat::pred(den(x) / g),
+    }
+}
+
+fn Rat::reduced(x: Rat) → Rat { x.divided(gcd(natAbs(x.num), den(x))) }
+
+theorem Rat::reduced_example: (Rat::mk(-12, 17)).reduced = Rat::mk(-2, 2) { Refl() }
+
+namespace Divides {
+    theorem not_zero({ g, d: ℕ }, r: ℕ, whole: g * r = Succ(d)): Succ(Nat::pred(r)) = r {
+        match r {
+            0 => false_elim(by omega),
+            k + 1 => Refl(),
+        }
+    }
+
+    // A `Rat` stores its denominator minus one.
+    theorem quotient_succ({ g, d: ℕ }, h: g ∣ Succ(d)): Succ(Nat::pred(Succ(d) / g)) = Succ(d) / g { not_zero(_, h.times_quotient) }
+
+    // workaround: [[k1-ring-opaque-atoms]]. `ring` doesn't take `n / g` as an unknown, so this step is about any `q` and `r`.
+    theorem move_factor(q, g, r: ℕ): q * (g * r) = g * q * r { by ring }
+
+    theorem same_fraction({ g, n, d: ℕ }, top: g ∣ n, bottom: g ∣ Succ(d)): (n / g) * Succ(d) = n * Succ(Nat::pred(Succ(d) / g)) {
+        have moved: (n / g) * (g * (Succ(d) / g)) = g * (n / g) * (Succ(d) / g) := move_factor(n / g, g, Succ(d) / g);
+        rw(top.times_quotient, bottom.times_quotient) in moved;
+        rw(bottom.quotient_succ);
+        moved
+    }
+}
+
+// Dividing both sides by a common divisor doesn't change the fraction.
+theorem Rat::divided_same(x: Rat, g: ℕ, top: g ∣ natAbs(x.num), bottom: g ∣ den(x)): x.divided(g) ≈ x {
+    match x {
+        mk(num, d) => match num {
+            OfNat(n) => cong_fn(λ n => OfNat(n), Divides::same_fraction(top, bottom)),
+            NegSucc(n) => {
+                let q := OfNat(Succ(n) / g);
+                let e := OfNat(Succ(Nat::pred(Succ(d) / g)));
+                have same: q * OfNat(Succ(d)) = OfNat(Succ(n)) * e := cong_fn(λ n => OfNat(n), Divides::same_fraction(top, bottom));
+                calc {
+                    -q * OfNat(Succ(d)) = -(q * OfNat(Succ(d))) := by ring,
+                    = -(OfNat(Succ(n)) * e) := by rw(same),
+                    = -OfNat(Succ(n)) * e := by ring,
+                }
+            },
+        },
+    }
+}
+
+theorem Rat::divided_num(x: Rat, g: ℕ): natAbs((x.divided(g)).num) = natAbs(x.num) / g {
+    match x {
+        mk(num, _) => match num {
+            OfNat(_) => Refl(),
+            NegSucc(n) => natAbs_neg(OfNat(Succ(n) / g)),
+        },
+    }
+}
+
+theorem Rat::divided_den(x: Rat, g: ℕ, bottom: g ∣ den(x)): den(x.divided(g)) = den(x) / g { bottom.quotient_succ }
+
+theorem Rat::reduced_same(x: Rat): x.reduced ≈ x {
+    have ⟨top, bottom⟩ := gcd_divides(natAbs(x.num), den(x));
+    x.divided_same(_, top, bottom)
+}
+
+// Nothing divides both sides of the fraction any more.
+theorem Rat::reduced_shortest(x: Rat): Coprime(natAbs(x.reduced.num), den(x.reduced)) {
+    have ⟨_, bottom⟩ := gcd_divides(natAbs(x.num), den(x));
+    rw(Rat::reduced, x.divided_num(_), x.divided_den(_, bottom));
+    Coprime::quotients(by omega)
+}
+
+inst fn Rat::decidable_field → DecidableField<Rat> {
+    DecidableField {
+        one_ne_zero: λ h => by linarith,
+        inverse: λ x => match same_dec(x, rzero()) {
+            Inl(zero) => Inl(zero),
+            Inr(other) => Inr(⟨recip(x), mul_recip(x, other)⟩),
+        },
+        short: λ x => ⟨x.reduced, x.reduced_same⟩,
+    }
+}

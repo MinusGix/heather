@@ -176,7 +176,8 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [one type for a matrix](matrices-design.md#one-type-kept-as-it-is-in-memory). It is a trial, from before that type was decided. Nothing in `lib/std/linear` has changed. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`.
+  [one type for a matrix](matrices-design.md#one-type-kept-as-it-is-in-memory). It is a trial, from before that type was decided. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`. `lib/std/linear` has the order of the parameters, `x.dot(y)`,
+  `A.rows()` and the comments now, and no `K.add_assoc(_, _, _)`. The names of the list functions are left ([[names-into-namespaces]]).
 
 Three pieces of it:
 
@@ -334,22 +335,23 @@ Other things that exist twice are listed in [[classes-made-twice]].
 ## Minus's reading of cat.hthr, 2026-12-24
 
 "Overall this is good, to be clear, it shows the breadth of what we can do but there's also a lot of elegance we can improve upon."
-[As it is](../../examples/world/cat.hthr), and [as it could look](cat-after.hthr), which can't be checked yet.
+[As it is now](../../examples/world/cat.hthr), and [as it could look](cat-after.hthr) once the rest of this table is built.
 
 | Remark | What to do | State |
 |---|---|---|
-| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | decided, [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
+| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | decided, [the design](../language/outside-world-design.md#16-a-write-says-whether-it-worked), [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
 | `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | approved, [[format-strings]] |
-| `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `if let` | with `?` |
-| `map(files, shown)` | `files.map(shown)` | with the list pass, [[names-into-namespaces]] |
-| `joined` by receiver? | It joins a list of texts. With `map` in front of it, it is `files.flat_map(shown)`. The library has five such functions under four names (`joined` twice, `concat` twice, `list_concat_monoid`): one is enough, `xss.flatten()` | with the list pass |
-| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | today |
+| `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `match` | done |
+| `map(files, shown)` | `files.flat_map(λ file => file.text)`. For `map` alone, `files.map(shown)` comes with the list pass, [[names-into-namespaces]] | done |
+| `joined` by receiver? | `xss.flatten` and `xs.flat_map(f)` in `std::data::list::flatten`. The other `joined`, `Regex::concat` and `list_concat_monoid` are gone | done, but for the `concat` in the tactic `omega`, and `lib/native` |
+| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | one value, `Found`, is done. `read_all` and the name `Reading` come with the new `cat` |
 | What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well, "much more elegant"), and `cat_tells`, a `match` on the answer that says what each one means. What all cases share stands above the `match`. "Kinda verbose in the prop statement but also quite elegant for pinning down what each case *means*." | with the new `cat` |
 | "Having to explicitly reproduce errors is kinda eh", and "can we define cat_joins in terms of cat_tells then?" | One full theorem, `cat_tells`, and small ones that follow from it and say only what somebody asks about. No syntax for it | [[theorems-say-what-changes]] |
 | `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | [[tuples-with-names]] |
 | What if one forgets to close a file? | It is an error (agreed), and `defer disk.close(file);` runs at every way out | [[defer-and-results-that-nobody-looks-at]] |
 | Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
 | `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
+| `disk.found(names)` | A function beside a class follows a dot, as its fields do | [[function-beside-a-class-after-a-dot]] |
 | Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source. `follow` is a tactic that opens the program in the goal, and ordinary theorems carry facts through its loops: no second language | a design with several ways, [[proofs-that-follow-the-program]] |
 
 `fn start` goes away when `main` gets its things by the names of its parameters (question 152).

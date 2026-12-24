@@ -8,6 +8,8 @@ import std::data::bitvec::div;
 import std::data::bitvec::count;
 import std::data::bitvec::resize;
 import std::data::bitvec::rotate;
+import std::data::lanes::bits::{ Lanes::bits };
+import std::data::lanes::core::{ Lanes::any, Lanes::each };
 import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::both, Lanes::load, Lanes::nth_load, Lanes::of, Lanes::of_is, Lanes::together };
 import std::data::list::list;
 import std::data::list::words;
@@ -67,7 +69,16 @@ namespace Native {
         // Neighbours in a buffer.
         load_lanes(w: Width),
         // All of them, as one word.
-        fold_lanes(k: Arith, w: Width)
+        fold_lanes(k: Arith, w: Width),
+        // One question to each lane.
+        compare_lanes(k: Compare, w: Width),
+        // On the answers. The first two go lane by lane.
+        logic_lanes(k: Logic),
+        invert_lanes,
+        // Does one lane pass?
+        any_lane,
+        // The answers as the bits of one word, the first lane lowest.
+        lane_bits(w: Width)
     }
 
     inductive Op {
@@ -119,7 +130,12 @@ namespace Native {
             each_lane(_, w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
             every_lane(w) => [Ty::word(w)],
             load_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64)],
-            fold_lanes(_, w) => [Ty::lanes(n, LaneTy::word(w))]
+            fold_lanes(_, w) => [Ty::lanes(n, LaneTy::word(w))],
+            compare_lanes(_, w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
+            logic_lanes(_) => [Ty::lanes(n, LaneTy::bit), Ty::lanes(n, LaneTy::bit)],
+            invert_lanes => [Ty::lanes(n, LaneTy::bit)],
+            any_lane => [Ty::lanes(n, LaneTy::bit)],
+            lane_bits(_) => [Ty::lanes(n, LaneTy::bit)]
         }
     }
 
@@ -128,7 +144,12 @@ namespace Native {
             each_lane(_, w) => Ty::lanes(n, LaneTy::word(w)),
             every_lane(w) => Ty::lanes(n, LaneTy::word(w)),
             load_lanes(w) => Ty::lanes(n, LaneTy::word(w)),
-            fold_lanes(_, w) => Ty::word(w)
+            fold_lanes(_, w) => Ty::word(w),
+            compare_lanes(_, _) => Ty::lanes(n, LaneTy::bit),
+            logic_lanes(_) => Ty::lanes(n, LaneTy::bit),
+            invert_lanes => Ty::lanes(n, LaneTy::bit),
+            any_lane => Ty::bit,
+            lane_bits(w) => Ty::word(w)
         }
     }
 
@@ -281,7 +302,12 @@ namespace Native {
             each_lane(k, _) => |v| Lanes::both(arith_of(k), v.fst, v.snd.fst),
             every_lane(_) => |v| Lanes::all(n, v.fst),
             load_lanes(_) => |v| neighbours(n, v.fst, BitVec::toNat(v.snd.fst)),
-            fold_lanes(k, _) => |v| Lanes::together(arith_of(k), unit_of(k), v.fst)
+            fold_lanes(k, _) => |v| Lanes::together(arith_of(k), unit_of(k), v.fst),
+            compare_lanes(k, _) => |v| Lanes::both(compare_of(k), v.fst, v.snd.fst),
+            logic_lanes(k) => |v| Lanes::both(logic_of(k), v.fst, v.snd.fst),
+            invert_lanes => |v| Lanes::each(Bool::not, v.fst),
+            any_lane => |v| Lanes::any(v.fst),
+            lane_bits(_) => |v| Lanes::bits(v.fst)
         }
     }
 
