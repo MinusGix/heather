@@ -455,6 +455,7 @@ impl<'e, 'a, 'b> Front<'e, 'a, 'b> {
                     let bits = &values[j as usize * stride..][..n as usize];
                     let mut words = vec![0u64; bits.len().div_ceil(64)];
                     for (i, _) in bits.iter().enumerate().filter(|(_, b)| **b) { words[i / 64] |= 1 << (i % 64) }
+                    while words.last() == Some(&0) { words.pop(); }
                     k1_arena::nat::decimal(&words)
                 }
                 (Wire::Spread(k, _), _) => values[k as usize].to_string(),
