@@ -2,7 +2,7 @@
 
 What waits for a decision, and what is worth reading for it.
 
-Answer by number, in any order: "60 yes, 65 delete them, 111 comments: …". Work goes on with the recommendation where that can be undone later.
+Answer by number, in any order: "63 yes, 65 delete them, 111 comments: …". Work goes on with the recommendation where that can be undone later.
 The column "Waits" says what can't.
 
 ## Quick ones
@@ -11,8 +11,6 @@ A yes takes the recommendation. The link has the reasons.
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **60** | Do the arms of a `match` change the hypotheses without being asked? Today one writes `match n generalizing (h)`, and `lib/` has the word on 1,800 lines | Yes | The next work on the language |
-| **62** | How does one write a tactic or a generator in Heather? | As an ordinary function that returns `Tac`. The kernel checks what comes out | Tactics in Heather |
 | **66** | May a file say that something must be refused? `failing "only when both sides compute" { theorem wrong: 1 = 2 { Refl() } }` | Yes, after a check reports every error | |
 | **63** | Does the old theory of the K0 kernel come back? It was 1,773 theorems | No. Prove those facts for K1's own rules | |
 | **64** | Export proofs to Lean soon? | Yes, and Lean before Rocq | |
