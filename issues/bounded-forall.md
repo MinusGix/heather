@@ -28,7 +28,7 @@ same: λ A B => ∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j],
 - `∃ i < n, P` is `∃ i: ℕ, i < n ∧ P`.
 - Goals show it this way.
 
-It goes with `∀ x ∈ xs, P(x)` in [[list-membership-notation]]. Minus is asked in question 405 of `docs/questions.md`.
+It goes with `∀ x ∈ xs, P(x)` in [[list-membership-notation]]. Minus agreed on 24 December 2026.
 
 ## Done when
 
