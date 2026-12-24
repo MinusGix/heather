@@ -380,6 +380,7 @@ namespace Native {
             high_product => Chosen::mk(two, [WordIns::pair(Paired::product, true, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil),
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
+            owning(_) => just(false, Desc::gone, n),
             known => just(true, Desc::known(true), n),
             random => just(is_bit(at_(0)), at_(0), n),
             select(w) => {

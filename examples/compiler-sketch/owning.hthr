@@ -590,6 +590,8 @@ namespace Native {
             // A part of a buffer is a second name for it. This sketch has no such thing.
             prefix(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             suffix(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            // Places have a check of their own, in `lib/native/owning`.
+            owning(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             _ => Effect::mk(None, Nil, [Held::other])
         }
     }
@@ -1493,7 +1495,8 @@ namespace Native {
         stores(w: Width): Kind(may, h, v, Op::store(w)),
         constant(w: Width, xs: List<BitVec(bits(w))>): Kind(may, h, v, Op::data(w, xs)),
         first(w: Width): Kind(may, h, v, Op::prefix(w)),
-        last(w: Width): Kind(may, h, v, Op::suffix(w))
+        last(w: Width): Kind(may, h, v, Op::suffix(w)),
+        places(o: Owning::Op): Kind(may, h, v, Op::owning(o))
     }
 
     theorem kind_of(may: Nat → Bool, h: Held, v: Nat, o: Op): Kind(may, h, v, o) {
@@ -1502,6 +1505,7 @@ namespace Native {
             data(w, xs) => Kind::constant(w, xs),
             prefix(w) => Kind::first(w),
             suffix(w) => Kind::last(w),
+            owning(o) => Kind::places(o),
             _ => Kind::keeps(_, Refl(), Refl(), Refl())
         }
     }
@@ -1550,7 +1554,8 @@ namespace Native {
             stores(wide) => (Refl(), store_step(w, wide, v, b, h, n, link)(ok)),
             constant(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             first(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
+            last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            places(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
         }
     }
 
