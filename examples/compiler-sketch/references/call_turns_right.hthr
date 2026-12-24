@@ -265,7 +265,7 @@ namespace Places {
                     let rest = about(each(|i: Nat| Near::mk(i, says), js), n);
                     chain(B.both(of_name(Near::mk(j, says), n), rest), match eq_dec(j, n) {
                         Inl(q) => chain(mapped(|s: Says| Bool::or(p(s), p(rest)), of_same(Near::mk(j, says), n, q)), chain(mapped(Bool::or(p(says)), ih), chain(or_and(p(says), has(js, n)), mapped(|b: Bool| Bool::and(Bool::or(b, has(js, n)), p(says)), flip(same_yes(_, _, q))))))
-,
+                            ,
                         Inr(no) => chain(mapped(|s: Says| Bool::or(p(s), p(rest)), of_other(Near::mk(j, says), n, not_same(_, _, no))), chain(mapped(|b: Bool| Bool::or(b, p(rest)), B.none), chain(ih, mapped(|b: Bool| Bool::and(Bool::or(b, has(js, n)), p(says)), flip(not_same(_, _, no))))))
                     })
                 }

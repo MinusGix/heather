@@ -353,7 +353,7 @@ namespace Places {
                     let rest = about(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), i);
                     match eq_dec(e.fst, i) {
                         Inl(p) => chain(mapped(|s: Says| either(s, rest), of_same(Near::mk(e.fst, about(near, e.snd)), i, p)), chain(mapped(either(about(near, e.snd)), given_quiet(near, i, gave)(|l| less_ne(i, e.fst, falls_low(gave, i)(e.fst, f.snd, l), flip(p)))), chain(quiet_last(_), mapped(about(near), flip(side_true(_, _, _, same_yes(_, _, p)))))))
-,
+                            ,
                         Inr(no) => chain(mapped(|s: Says| either(s, rest), of_other(Near::mk(e.fst, about(near, e.snd)), i, not_same(_, _, no))), chain(ih(e.fst, f.snd, match h {
                             Inl(p) => false_elim(no(p)),
                             Inr(h) => h
