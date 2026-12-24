@@ -28,10 +28,36 @@ impl Reader<'_, '_, '_> {
         self.t.ctx.truncate(level);
         let Some((name, mids, functions)) = last? else { return Ok(None) };
         let result = if name.ends_with("same_one") || name.ends_with("of_two") && functions.is_empty() { None } else { Some(result) };
-        let found = inputs.iter().copied().chain(mids).chain(result).chain([args[count + 1]]).chain(functions).chain(args[count + 3..].iter().copied());
+        let ways = if name.contains("chosen") { self.both_ways(count, args, &functions[1..])? } else { vec![] };
+        let found = inputs.iter().copied().chain(mids).chain(result).chain([args[count + 1]]).chain(functions).chain(args[count + 3..].iter().copied()).chain(ways);
         let found = found.map(|x| Some(self.t.src(x))).collect();
         let rule = self.named_rule(name)?;
         Ok(Some((rule, found)))
+    }
+
+    /// What a choice has for a yes and for a no, in all lanes, and then why. `ways` are the functions.
+    /// One that gives the same for each lane is that value in all lanes, since there are shorter ways to
+    /// choose between something and 0.
+    fn both_ways(&mut self, count: usize, args: &[Local], ways: &[Local]) -> Result<Vec<Local>> {
+        let (inputs, result, n, lanes) = (&args[..count], args[count], args[count + 1], &args[count + 3..]);
+        let ty = self.t.call("Lanes", &[result, n])?;
+        let (mut values, mut whys) = (vec![], vec![]);
+        for &f in ways {
+            let mut body = f;
+            for _ in 0..count { let N::Lam(_, b) = self.t.el.a.get(body) else { unreachable!() }; body = b; }
+            let (value, why) = if let Some(c) = self.without_inputs(body, count)? {
+                let known = [inputs, &[result, n, c], lanes].concat();
+                (self.t.call("Lanes::all", &[result, n, c])?, self.t.call(if count == 1 { "Lanes::apart::known_of_one" } else { "Lanes::apart::known_of_two" }, &known)?)
+            } else {
+                let all = [inputs, &[result, n, f], lanes].concat();
+                let x = self.t.call(if count == 1 { "Lanes::each" } else { "Lanes::both" }, &all)?;
+                (x, self.t.refl(ty, x)?)
+            };
+            values.push(value);
+            whys.push(why);
+        }
+        values.extend(whys);
+        Ok(values)
     }
 
     /// The equation that does each lane on its own, for a function that no operation does. `args` are
@@ -120,7 +146,17 @@ impl Reader<'_, '_, '_> {
                 functions.truncate(1);
                 return Ok(Some((if count == 1 { "Lanes::apart::named_one" } else { "Lanes::apart::named_two" }, vec![], functions)))
             }
-            let (head, _) = self.t.el.a.head_args(body);
+            let (head, args) = self.t.el.a.head_args(body);
+            // `if c { a } else { b }`, where neither side uses what `c` says.
+            if let N::Rec(id, _) = head && self.t.el.module.recursors[&id] == self.boolean && let [_, no, yes, c] = args[..] {
+                let mut functions = vec![];
+                for x in [c, yes, no] {
+                    let mut f = x;
+                    for (i, &ty) in inputs.iter().enumerate().rev() { let ty = self.t.shift(ty, i)?; f = self.t.lam(ty, f)?; }
+                    functions.push(f);
+                }
+                return Ok(Some((if count == 1 { "Lanes::apart::chosen_one" } else { "Lanes::apart::chosen_two" }, vec![], functions)))
+            }
             let next = if let N::Global(..) = head { let x = self.t.el.a.unfold(self.t.el.module, body)?; self.t.copy(x)? } else { body };
             let next = if next == body { self.t.whnf(body)? } else { next };
             if next == body { return Ok(None) }

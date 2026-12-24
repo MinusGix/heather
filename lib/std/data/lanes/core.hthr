@@ -17,6 +17,9 @@ namespace Lanes {
 
     fn both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>) → Lanes<C, n> { Lanes::mk(pairwise(f, x.items, y.items), chain(len_pairwise(f, x.items, y.items, chain(x.full, flip(y.full))), x.full)) }
 
+    // Lane by lane, the one from `yes` where the answer is yes, and else the one from `no`.
+    fn pick<A>({ n: Nat }, answers: Lanes<Bool, n>, yes, no: Lanes<A, n>) → Lanes<A, n> { both(λ(choose: A → A) b => choose(b), both(λ c a b => Bool::select(c, a, b), answers, yes), no) }
+
     fn all<A>(n: Nat, x: A) → Lanes<A, n> { Lanes::mk(replicate(n, x), len_replicate(n, x)) }
 
     fn four<A>(a, b, c, d: A) → Lanes<A, 4> { Lanes::mk([a, b, c, d], Refl()) }
@@ -49,6 +52,14 @@ fn Lanes::neighbours<A>(n, g: Nat, op: A → A → A, unit: A, x: Lanes<A, n * g
 // Lane by lane, for the lanes that are read out again.
 theorem Lanes::lane_both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>, j: Nat, less: j < n): (Lanes::both(f, x, y)).lane(j, less) = f(x.lane(j, less), y.lane(j, less)) {
     at_of_nth(_, j, _, _, nth_pairwise(f, _, _, j, at_nth(x.items, j, _), at_nth(y.items, j, _)))
+}
+
+theorem Lanes::lane_each<A, B>({ n: Nat }, f: A → B, x: Lanes<A, n>, j: Nat, less: j < n): (Lanes::each(f, x)).lane(j, less) = f(x.lane(j, less)) { at_of_nth(_, j, _, _, nth_map_some(x.items, f, j, _, at_nth(x.items, j, _))) }
+
+theorem Lanes::lane_all<A>(n: Nat, x: A, j: Nat, less: j < n): (Lanes::all(n, x)).lane(j, less) = x { at_of_nth(_, j, _, _, nth_replicate(x, n, j, less)) }
+
+theorem Lanes::lane_pick<A>({ n: Nat }, c: Lanes<Bool, n>, yes, no: Lanes<A, n>, j: Nat, less: j < n): (Lanes::pick(c, yes, no)).lane(j, less) = Bool::select(c.lane(j, less), yes.lane(j, less), no.lane(j, less)) {
+    chain(Lanes::lane_both(_, _, no, j, less), cong_fn(λ(choose: A → A) => choose(no.lane(j, less)), Lanes::lane_both(_, c, yes, j, less)))
 }
 
 // # Values from a rule

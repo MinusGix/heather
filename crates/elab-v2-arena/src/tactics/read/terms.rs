@@ -26,7 +26,7 @@ const PLACES: Listed = &[
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
     ("std::data::lanes::core", &["Lanes", "Lanes::all", "Lanes::each", "Lanes::both", "Lanes::together"]),
     ("std::data::lanes::apart", &["Lanes::apart::same_one", "Lanes::apart::first_of_two", "Lanes::apart::second_of_two", "Lanes::apart::known_of_one", "Lanes::apart::known_of_two",
-        "Lanes::apart::named_one", "Lanes::apart::named_two",
+        "Lanes::apart::named_one", "Lanes::apart::named_two", "Lanes::apart::chosen_one", "Lanes::apart::chosen_two",
         "Lanes::apart::one_of_one", "Lanes::apart::two_of_one", "Lanes::apart::one_of_two", "Lanes::apart::two_of_two",
         "Lanes::apart::each_alone", "Lanes::apart::both_alone", "Lanes::apart::together_alone"]),
     ("native::lanes_forms", &["Form::lanes::made", "Form::answers::made"]),

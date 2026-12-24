@@ -53,6 +53,45 @@ namespace Native {
             }
         }
 
+        // ## A choice
+        // `mask & (a ⊕ b)` is what has to be turned over in `b`.
+        theorem picked_is(w: Width, c: Bool, a, b: BitVec(bits(w))): Bool::select(c, a, b) == BitVec::bxor(BitVec::band(mask_of(bits(w), c), BitVec::bxor(a, b)), b) {
+            match w generalizing (a, b) {
+                _ => match c {
+                    true => by bv_decide,
+                    false => by bv_decide
+                }
+            }
+        }
+
+        theorem picked_or_zero(w: Width, c: Bool, a: BitVec(bits(w))): Bool::select(c, a, BitVec::ofNat(0)) == BitVec::band(mask_of(bits(w), c), a) {
+            match w generalizing (a) {
+                _ => match c {
+                    true => by bv_decide,
+                    false => by bv_decide
+                }
+            }
+        }
+
+        theorem zero_or_picked(w: Width, c: Bool, b: BitVec(bits(w))): Bool::select(c, BitVec::ofNat(0), b) == BitVec::bxor(BitVec::band(mask_of(bits(w), c), b), b) {
+            match w generalizing (b) {
+                _ => match c {
+                    true => by bv_decide,
+                    false => by bv_decide
+                }
+            }
+        }
+
+        theorem picked_answer(c, a, b: Bool): Bool::select(c, a, b) == Bool::or(Bool::and(c, a), Bool::and(Bool::not(c), b)) {
+            match c {
+                false => Refl(),
+                true => match a {
+                    false => Refl(),
+                    true => Refl()
+                }
+            }
+        }
+
         // ## Shifts
         // The word comes last, so that they are functions on a lane.
         fn shifted_left({ n: Nat }, k: Nat, x: BitVec(n)) → BitVec(n) { BitVec::shift_left(x, k) }

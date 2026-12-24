@@ -5,9 +5,9 @@
 import std::core;
 import std::data::bitvec::core;
 import std::data::bitvec::resize::{ BitVec::resize_self };
-import std::data::lanes::apart::{ Lanes::apart::alike_one, Lanes::apart::alike_two, Lanes::apart::first_of_two, Lanes::apart::known_of_two, Lanes::apart::known_with, Lanes::apart::one_of_one, Lanes::apart::one_of_two, Lanes::apart::same_one, Lanes::apart::second_of_two, Lanes::apart::swapped, Lanes::apart::two_of_two, Lanes::apart::with_known };
+import std::data::lanes::apart::{ Lanes::apart::alike_one, Lanes::apart::alike_two, Lanes::apart::first_of_two, Lanes::apart::known_of_two, Lanes::apart::known_with, Lanes::apart::one_of_one, Lanes::apart::one_of_two, Lanes::apart::same_lanes, Lanes::apart::same_one, Lanes::apart::second_of_two, Lanes::apart::swapped, Lanes::apart::two_of_two, Lanes::apart::with_known };
 import std::data::lanes::bits::{ Lanes::bits, Lanes::bits_at, Lanes::passes, Lanes::passes::of_lane };
-import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::any, Lanes::both, Lanes::each, Lanes::lane, Lanes::load, Lanes::same_items, Lanes::together };
+import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::any, Lanes::both, Lanes::each, Lanes::lane, Lanes::lane_all, Lanes::lane_both, Lanes::lane_each, Lanes::lane_pick, Lanes::load, Lanes::pick, Lanes::same_items, Lanes::together };
 import std::data::lanes::write::{ Lanes::put };
 import std::data::list::list;
 import std::data::list::written::{ stored };
@@ -16,7 +16,7 @@ import self::table;
 import self::value;
 import self::op;
 import self::code;
-import self::lanes_words::{ Native::Form::all_asked, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
+import self::lanes_words::{ Native::Form::all_asked, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::picked_answer, Native::Form::picked_is, Native::Form::picked_or_zero, Native::Form::zero_or_picked, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
 import self::read;
 
 namespace Native {
@@ -91,6 +91,26 @@ namespace Native {
             theorem neg(x: Lanes<BitVec(bits(w)), n>): Lanes::each(BitVec::neg, x) == Lanes::both(BitVec::sub, Lanes::all(n, BitVec::ofNat(0)), x) {
                 chain(Lanes::apart::alike_one(_, _, neg_is(w), x), Lanes::apart::known_with(BitVec::sub, BitVec::ofNat(0), x))
             }
+        }
+
+        // ## A choice
+        section(n: Nat, w: Width, c: Lanes<Bool, n>) {
+            // If there is 0 for a no, it is what the mask leaves.
+            theorem lanes::pick_or_zero(x: Lanes<BitVec(bits(w)), n>): Lanes::pick(c, x, Lanes::all(n, BitVec::ofNat(0))) == Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), x) {
+                Lanes::apart::same_lanes(_, _, |j, h| chain(Lanes::lane_pick(c, x, _, j, h), chain(cong_fn(Bool::select(c.lane(j, h), x.lane(j, h)), Lanes::lane_all(n, BitVec::ofNat(0), j, h)), chain(picked_or_zero(w, _, _), flip(chain(Lanes::lane_both(_, _, x, j, h), cong_fn(|m| BitVec::band(m, x.lane(j, h)), Lanes::lane_each(_, c, j, h))))))))
+            }
+
+            theorem lanes::zero_or_pick(y: Lanes<BitVec(bits(w)), n>): Lanes::pick(c, Lanes::all(n, BitVec::ofNat(0)), y) == Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), y), y) {
+                Lanes::apart::same_lanes(_, _, |j, h| chain(Lanes::lane_pick(c, _, y, j, h), chain(cong_fn(|a| Bool::select(c.lane(j, h), a, y.lane(j, h)), Lanes::lane_all(n, BitVec::ofNat(0), j, h)), chain(zero_or_picked(w, _, _), flip(chain(Lanes::lane_both(_, _, y, j, h), cong_fn(|a| BitVec::bxor(a, y.lane(j, h)), chain(Lanes::lane_both(_, _, y, j, h), cong_fn(|m| BitVec::band(m, y.lane(j, h)), Lanes::lane_each(_, c, j, h))))))))))
+            }
+
+            theorem lanes::pick(x, y: Lanes<BitVec(bits(w)), n>): Lanes::pick(c, x, y) == Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), Lanes::both(BitVec::bxor, x, y)), y) {
+                Lanes::apart::same_lanes(_, _, |j, h| chain(Lanes::lane_pick(c, x, y, j, h), chain(picked_is(w, _, _, _), flip(chain(Lanes::lane_both(_, _, y, j, h), cong_fn(|a| BitVec::bxor(a, y.lane(j, h)), chain(Lanes::lane_both(_, _, _, j, h), cong_args(BitVec::band, Lanes::lane_each(_, c, j, h), Lanes::lane_both(_, x, y, j, h)))))))))
+            }
+        }
+
+        theorem answers::pick(n: Nat, c, x, y: Lanes<Bool, n>): Lanes::pick(c, x, y) == Lanes::both(Bool::or, Lanes::both(Bool::and, c, x), Lanes::both(Bool::and, Lanes::each(Bool::not, c), y)) {
+            Lanes::apart::same_lanes(_, _, |j, h| chain(Lanes::lane_pick(c, x, y, j, h), chain(picked_answer(_, _, _), flip(chain(Lanes::lane_both(_, _, _, j, h), cong_args(Bool::or, Lanes::lane_both(_, c, x, j, h), chain(Lanes::lane_both(_, _, y, j, h), cong_fn(|a| Bool::and(a, y.lane(j, h)), Lanes::lane_each(_, c, j, h)))))))))
         }
 
         // ## Longer lanes
@@ -205,6 +225,14 @@ namespace Native {
     register native Form::lanes::complement;
 
     register native Form::lanes::neg;
+
+    register native Form::lanes::pick_or_zero;
+
+    register native Form::lanes::zero_or_pick;
+
+    register native Form::lanes::pick;
+
+    register native Form::answers::pick;
 
     register native Form::lanes::pairs;
 
