@@ -68,8 +68,7 @@ namespace Native {
     // Values of 128 bits. Such a value is two words next to each other, and the number of the first
     // one is its name.
     inductive VecOp {
-        // `op` on each lane.
-        vec_lanes(op: PackedOp, lane: Size, x, y: Nat),
+        vec_two(o: VecTwo, x, y: Nat),
         // Four words of 32 bits, each one of the four in `x`.
         vec_shuffle(x, which: Nat),
         // A word, with zeros above it.
@@ -161,7 +160,7 @@ namespace Native {
 
     fn vec_value(o: VecOp, s: Mach) → Bits(128) {
         match o {
-            vec_lanes(op, lane, x, y) => on_lanes(op, lane, both_at(s.at, x), both_at(s.at, y)),
+            vec_two(o, x, y) => two_value(o, both_at(s.at, x), both_at(s.at, y)),
             vec_shuffle(x, which) => ShuffleOp::apply(BitVec::ofNat(which), both_at(s.at, x), ShuffleOp::pshufd),
             vec_from(x) => Bits::zext(128, arg_value(s, x)),
             vec_load(r) => Bytewise::word(s.mem.bytes, 128, 16, at_address(s, r))

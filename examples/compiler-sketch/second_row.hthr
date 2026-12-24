@@ -37,11 +37,11 @@ namespace Native {
         // One instruction and one register: what the registers show is the operation on each lane.
         fn In(n, w: Nat, x: Lanes(n, Bits(w)), r: Xmm, s: Mach) → Sort { InLanes(x, 0, n, wide_at(s, r)) }
 
-        theorem lanes_shows({ n: Nat }, op: PackedOp, lane: Size, d, l: Xmm, { x, y: Lanes(n, Bits(Size::bits(lane))) }, { s: Mach }, h: In(n, Size::bits(lane), x, d, s), g: In(n, Size::bits(lane), y, l, s), room: n <= 128 / Size::bits(lane)): In(n, Size::bits(lane), Lanes::both(λ a b => PackedOp::apply(a, b, op), x, y), d, ins_after(Ins::wide(Wide::wide_lanes(op, lane, d, l)), s)) {
-            InLanes::same(Wide::both_there(s, wide_place(d), on_lanes(op, lane, wide_at(s, d), wide_at(s, l))), InLanes::both(λ a b => PackedOp::apply(a, b, op), h, g, room))
+        theorem lanes_shows({ n: Nat }, op: PackedOp, lane: Size, d, l: Xmm, { x, y: Lanes(n, Bits(Size::bits(lane))) }, { s: Mach }, h: In(n, Size::bits(lane), x, d, s), g: In(n, Size::bits(lane), y, l, s), room: n <= 128 / Size::bits(lane)): In(n, Size::bits(lane), Lanes::both(λ a b => PackedOp::apply(a, b, op), x, y), d, ins_after(Ins::wide(Wide::wide_two(VecTwo::two_lanes(op, lane), d, l)), s)) {
+            InLanes::same(Wide::both_there(s, wide_place(d), two_value(VecTwo::two_lanes(op, lane), wide_at(s, d), wide_at(s, l))), InLanes::both(λ a b => PackedOp::apply(a, b, op), h, g, room))
         }
 
         // The registers that it doesn't write show what they did.
-        theorem others_show({ n, w: Nat }, op: PackedOp, lane: Size, d, l, r: Xmm, { x: Lanes(n, Bits(w)) }, { s: Mach }, h: In(n, w, x, r, s), apart: Xmm::number(r) = Xmm::number(d) → Empty): In(n, w, x, r, ins_after(Ins::wide(Wide::wide_lanes(op, lane, d, l)), s)) { InLanes::same(Wide::wide_other(s, d, r, _, apart), h) }
+        theorem others_show({ n, w: Nat }, op: PackedOp, lane: Size, d, l, r: Xmm, { x: Lanes(n, Bits(w)) }, { s: Mach }, h: In(n, w, x, r, s), apart: Xmm::number(r) = Xmm::number(d) → Empty): In(n, w, x, r, ins_after(Ins::wide(Wide::wide_two(VecTwo::two_lanes(op, lane), d, l)), s)) { InLanes::same(Wide::wide_other(s, d, r, _, apart), h) }
     }
 }

@@ -508,7 +508,7 @@ namespace Native {
     // The result goes to the register `d`. An operation on lanes writes over its first operand.
     fn vec_code(o: VecOp, at_: Nat → Arg, d: Nat, hs: Know()) → Wided {
         match o {
-            vec_lanes(op, lane, x, y) => Wided::mk(and_then(xmm_with(hs, x, Arg::at_(d)), xmm_with(hs, y, at_(1))), Wide::wide_lanes(op, lane, xmm_at(d), xmm_at(place_of(at_(1))))),
+            vec_two(o, x, y) => Wided::mk(and_then(xmm_with(hs, x, Arg::at_(d)), xmm_with(hs, y, at_(1))), Wide::wide_two(o, xmm_at(d), xmm_at(place_of(at_(1))))),
             vec_shuffle(x, which) => Wided::mk(xmm_with(hs, x, at_(0)), Wide::wide_shuffle(xmm_at(d), xmm_at(place_of(at_(0))), which)),
             vec_from(x) => Wided::mk(and_then(stands_for(hs, x, at_(0)), is_at(at_(0))), Wide::wide_from(xmm_at(d), place_of(at_(0)))),
             vec_load(r) => {
@@ -523,9 +523,9 @@ namespace Native {
     theorem vec_code_right({ own: Rights }, f: Frame(own), o: VecOp, at_: Nat → Arg, d: Nat, hs: Know(), w, s: Mach, reg_: is_xmm(d) = true, ok: (vec_code(o, at_, d, hs)).ok = true, fine: OpFine(f, o, w), k: Known(hs, w, s), mem: s.mem = w.mem): Pair<WideMem(f, (vec_code(o, at_, d, hs)).by_, s), wide_after((vec_code(o, at_, d, hs)).by_, s) = put_both(s, d, vec_value(o, w))> {
         let there := λ(x: Bits(128)) => xmm_put(s, d, x, reg_);
         match o generalizing (ok, fine) {
-            vec_lanes(op, lane, x, y) => {
+            vec_two(o, x, y) => {
                 let b := both_true(_, _, ok);
-                ((), chain(there(_), cong_fn(put_both(s, d), cong_args(on_lanes(op, lane), xmm_with_right(hs, x, Arg::at_(d), w, s, k, b.fst), xmm_with_right(hs, y, at_(1), w, s, k, b.snd)))))
+                ((), chain(there(_), cong_fn(put_both(s, d), cong_args(two_value(o), xmm_with_right(hs, x, Arg::at_(d), w, s, k, b.fst), xmm_with_right(hs, y, at_(1), w, s, k, b.snd)))))
             },
             vec_shuffle(x, which) => ((), chain(there(_), cong_fn(λ x => put_both(s, d, ShuffleOp::apply(BitVec::ofNat(which), x, ShuffleOp::pshufd)), xmm_with_right(hs, x, at_(0), w, s, k, ok)))),
             vec_from(x) => {

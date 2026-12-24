@@ -150,11 +150,6 @@ namespace Native {
             Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_row(h, l, _, Does::bind(_, _, v, _, reads_row(h, d, _, Does::bind(_, _, v, _, reads_row(h, d, _, Does::bind(_, _, v, _, ((), writes_row(h, d, _, _, λ w g => eq_subst_r(λ x => Holds(own, f, put_both(s, wide_place(d), x), w), same_(_, _), g))))))))))))
         }
 
-        // PADDB, PADDW, PADDD, PADDQ, PSUB, PAND, POR, PXOR, PMIN, PMAX, PMULLW and so on.
-        theorem lanes_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, op: PackedOp, lane: Size, d, l: Xmm):
-            Does(own, Act::run(u, Asm::simd(op, lane, d, l)), v, λ _ w => Holds(own, f, put_both(s, wide_place(d), Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op), both_at(s.at, wide_place(d)), both_at(s.at, wide_place(l)))), w))
-        { two_does(h, sse, u, d, l, lane, |_, _| Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op))) }
-
         // ## To the stack and back
         // Two slots next to each other hold a register, with the same two words. So where a value of 128 bits
         // is, is said in the same way for a register and for the stack.
@@ -211,10 +206,20 @@ namespace Native {
             λ u => Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_row(h, l, _, writes_row(h, d, _, _, λ _ g => g)))))
         }
 
-        theorem shuffle_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d, l: Xmm, which: Nat): InsDoes(f, v, wide_code(Wide::wide_shuffle(d, l, which)), wide_after(Wide::wide_shuffle(d, l, which), s)) {
-            let F: VecFn := λ _ _ _ x => ShuffleOp::apply(BitVec::ofNat(which), x, ShuffleOp::pshufd);
-            have same_: ∀ D, L: Bits(128), Made::by (Operands::applied(F, 128, 128), (D, (D, (L, ())))) = F(128, D, D, L) := λ D L => Operands::applied_is(F, D, D, L);
-            λ u => Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_row(h, l, _, Does::bind(_, _, v, _, reads_row(h, d, _, Does::bind(_, _, v, _, reads_row(h, d, _, Does::bind(_, _, v, _, ((), writes_row(h, d, _, _, λ w g => eq_subst_r(λ x => Holds(own, f, put_both(s, wide_place(d), x), w), same_(_, _), g))))))))))))
+        // An instruction with one operand has the old value of `d` in place of the first one.
+        theorem shuffle_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d, l: Xmm, which: Nat): InsDoes(f, v, wide_code(Wide::wide_shuffle(d, l, which)), wide_after(Wide::wide_shuffle(d, l, which), s)) { λ u => two_does(h, sse, u, d, l, Size::b32, λ _ _ _ x => ShuffleOp::apply(BitVec::ofNat(which), x, ShuffleOp::pshufd)) }
+
+        // Every operation on two values.
+        theorem two_code_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), o: VecTwo, d, l: Xmm): InsDoes(f, v, two_code(o, d, l), wide_after(Wide::wide_two(o, d, l), s)) {
+            match o {
+                two_lanes(op, lane) => λ u => two_does(h, sse, u, d, l, lane, two_fn(VecTwo::two_lanes(op, lane))),
+                two_equal(lane) => λ u => two_does(h, sse, u, d, l, lane, two_fn(VecTwo::two_equal(lane))),
+                two_greater(lane) => λ u => two_does(h, sse, u, d, l, lane, two_fn(VecTwo::two_greater(lane))),
+                two_mixed(half, lane) => λ u => two_does(h, sse, u, d, l, Lane::size(lane), two_fn(VecTwo::two_mixed(half, lane))),
+                two_packed(sign, size) => λ u => two_does(h, sse, u, d, l, PackSize::narrow(size), two_fn(VecTwo::two_packed(sign, size))),
+                two_distance => λ u => two_does(h, sse, u, d, l, Size::b64, two_fn(VecTwo::two_distance)),
+                two_shifted(op, lane, count) => λ u => two_does(h, sse, u, d, d, Size16Up::size(lane), λ _ _ _ x => Lanes::mapLanes(Size16Up::bits(lane), |a| ShiftOp::apply(a, Bits::toNat(count), op), x))
+            }
         }
 
         theorem from_word_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d: Xmm, l: Nat, below_: l < 15): InsDoes(f, v, wide_code(Wide::wide_from(d, l)), wide_after(Wide::wide_from(d, l), s)) {
@@ -253,7 +258,7 @@ namespace Native {
 
         theorem wide_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), w: Wide, ok: wide_ok(f.slots, w) = true, can: WideMem(f, w, s)): InsDoes(f, v, wide_code(w), wide_after(w, s)) {
             match w generalizing (ok, can) {
-                wide_lanes(op, lane, d, l) => λ u => lanes_does(h, sse, u, op, lane, d, l),
+                wide_two(o, d, l) => two_code_does(h, sse, o, d, l),
                 wide_copy(d, l) => copy_does(h, sse, d, l),
                 wide_shuffle(d, l, which) => shuffle_does(h, sse, d, l, which),
                 wide_from(d, l) => from_word_does(h, sse, d, l, reg_ok(l, ok)),
@@ -269,7 +274,7 @@ namespace Native {
         // None changes what the outside will answer.
         theorem same_world(w: Wide, s: Mach): (wide_after(w, s)).mem.world = s.mem.world {
             match w {
-                wide_lanes(_, _, _, _) => Refl(),
+                wide_two(_, _, _) => Refl(),
                 wide_copy(_, _) => Refl(),
                 wide_shuffle(_, _, _) => Refl(),
                 wide_from(_, _) => Refl(),
@@ -282,9 +287,21 @@ namespace Native {
             }
         }
 
+        theorem two_plain(o: VecTwo, d, l: Xmm): Instr::branches(two_code(o, d, l)) = false {
+            match o {
+                two_lanes(_, _) => Refl(),
+                two_equal(_) => Refl(),
+                two_greater(_) => Refl(),
+                two_mixed(_, _) => Refl(),
+                two_packed(_, _) => Refl(),
+                two_distance => Refl(),
+                two_shifted(_, _, _) => Refl()
+            }
+        }
+
         theorem wide_plain(w: Wide): Instr::branches(wide_code(w)) = false {
             match w {
-                wide_lanes(_, _, _, _) => Refl(),
+                wide_two(o, d, l) => two_plain(o, d, l),
                 wide_copy(_, _) => Refl(),
                 wide_shuffle(_, _, _) => Refl(),
                 wide_from(_, _) => Refl(),

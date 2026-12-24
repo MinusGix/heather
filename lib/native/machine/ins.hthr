@@ -11,10 +11,12 @@ import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Size;
+import x86::Arith::Shuffle;
 import x86::Encode::Encoder;
 import x86::Encode::Portable;
 import x86::Insn::General::Arithmetic;
 import x86::Insn::General::Shift;
+import x86::Insn::Simd::VecOperand;
 import x86::State::Control;
 import x86::State::Mode;
 import x86::State::Regs;
@@ -64,10 +66,27 @@ namespace Native {
         far: Bits(64)
     }
 
+    // Operations on two values of 128 bits.
+    inductive VecTwo {
+        // Lane by lane. The ones on single bits, such as PAND, only exist with lanes of 64 bits.
+        two_lanes(op: PackedOp, lane: Size),
+        // Each lane becomes all ones or zero. The second one looks at the sign.
+        two_equal(lane: Size),
+        two_greater(lane: Size),
+        // The lanes of the low or the high halves in turn, one from each value.
+        two_mixed(half: Half, lane: Lane),
+        // Every lane becomes half as wide, or the nearest number that fits.
+        two_packed(sign: Sign, size: PackSize),
+        // How far the bytes are from each other, added up in each half.
+        two_distance,
+        // The first value shifted by a constant. The second one doesn't matter.
+        two_shifted(op: ShiftOp, lane: Size16Up, count: Bits(8))
+    }
+
     // On the vector registers. Each is 128 bits, which are two words of the state (`row.hthr`).
     inductive Wide {
-        // `op` on each lane of `d` and `l`, with the results in `d`.
-        wide_lanes(op: PackedOp, lane: Size, d, l: Xmm),
+        // The result goes to `d`, which has the first value.
+        wide_two(o: VecTwo, d, l: Xmm),
         wide_copy(d, l: Xmm),
         // Four words of 32 bits, each one of the four in `l`.
         wide_shuffle(d, l: Xmm, which: Nat),
@@ -163,14 +182,27 @@ namespace Native {
 
     fn wide_at(s: Mach, x: Xmm) → Bits(128) { both_at(s.at, wide_place(x)) }
 
-    fn on_lanes(op: PackedOp, lane: Size, x, y: Bits(128)) → Bits(128) { Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op), x, y) }
+    // As the processor's rules say it, for a register of any width.
+    fn two_fn(o: VecTwo) → VecFn {
+        match o {
+            two_lanes(op, lane) => |_, _| Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op)),
+            two_equal(lane) => |_, _| Lanes::zipLanes(Size::bits(lane), |a, b| Packed::filled(Size::bits(lane), IntPredicate::holds(a, b, IntPredicate::equal))),
+            two_greater(lane) => |_, _| Lanes::zipLanes(Size::bits(lane), |a, b| Packed::filled(Size::bits(lane), IntPredicate::holds(a, b, IntPredicate::greater))),
+            two_mixed(half, lane) => |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, Lane::bits(lane))),
+            two_packed(sign, size) => |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::packBlock(sign, size)),
+            two_distance => |_, _| Lanes::zipLanes(64, Packed::byteDistance(64)),
+            two_shifted(op, lane, count) => |_, _, a, _| Lanes::mapLanes(Size16Up::bits(lane), |a| ShiftOp::apply(a, Bits::toNat(count), op), a)
+        }
+    }
+
+    fn two_value(o: VecTwo, x, y: Bits(128)) → Bits(128) { two_fn(o)(128, x, x, y) }
 
     // The highest bit of each byte.
     fn byte_signs(x: Bits(128)) → Bits(64) { Packed::signBits(8, x) }
 
     fn wide_after(w: Wide, s: Mach) → Mach {
         match w {
-            wide_lanes(op, lane, d, l) => put_both(s, wide_place(d), on_lanes(op, lane, wide_at(s, d), wide_at(s, l))),
+            wide_two(o, d, l) => put_both(s, wide_place(d), two_value(o, wide_at(s, d), wide_at(s, l))),
             wide_copy(d, l) => put_both(s, wide_place(d), wide_at(s, l)),
             wide_shuffle(d, l, which) => put_both(s, wide_place(d), ShuffleOp::apply(BitVec::ofNat(which), wide_at(s, l), ShuffleOp::pshufd)),
             wide_from(d, l) => put_both(s, wide_place(d), Bits::zext(128, s.at(l))),
@@ -453,9 +485,21 @@ namespace Native {
         }
     }
 
+    fn two_code(o: VecTwo, d, l: Xmm) → Instr {
+        match o {
+            two_lanes(op, lane) => Asm::simd(op, lane, d, l),
+            two_equal(lane) => Asm::pcmpeq(lane, d, l),
+            two_greater(lane) => Asm::pcmpgt(lane, d, l),
+            two_mixed(half, lane) => Asm::punpck(half, lane, d, l),
+            two_packed(sign, size) => Asm::pack(sign, size, d, l),
+            two_distance => Asm::psadbw(d, l),
+            two_shifted(op, lane, count) => Asm::pshift(op, lane, d, count)
+        }
+    }
+
     fn wide_code(w: Wide) → Instr {
         match w {
-            wide_lanes(op, lane, d, l) => Asm::simd(op, lane, d, l),
+            wide_two(o, d, l) => two_code(o, d, l),
             wide_copy(d, l) => Asm::movdqa(d, l),
             wide_shuffle(d, l, which) => Asm::pshufd(d, l, which),
             wide_from(d, l) => Instr::simdMove(SimdMove::movFromInt(Encoding::legacy, Size16Up::b64, Xmm::reg(d), GprMem::reg(reg(l)))),
