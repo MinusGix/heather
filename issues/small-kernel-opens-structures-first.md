@@ -89,3 +89,4 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   theorems about `f.graph(nodes)` for `g.spanning_forest()`, which unfolds to it, and a graph is a structure of sets of pairs. The theorem about lists that they rest on, `Link::take_least`, finishes. Two things helped:
   - The first version sorted the edges as a finite set of `(cost, (a, b))`. That one line, `Weighted::links`, didn't finish with 100 million steps, and it does now that the edges are sorted by a relation on them.
   - `Link::swap` gives a structure that holds proofs. As a `fn` it was opened, and `take_least` didn't finish. As a `theorem` it isn't, and it does.
+- 2026-12-24: The growth test has `signs of quotients` (`0 < e / 2 / 2 / …` over any `OrderedField`) under this issue now: twice the size takes 6.2 times the steps. Before, the largest size stopped at the limit of 10 million, which hid it. I haven't looked whether structures are the reason.

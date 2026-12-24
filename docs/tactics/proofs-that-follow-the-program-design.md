@@ -85,7 +85,7 @@ The step can't repair the second by itself, and I take a rule from it: **a proof
 
 ## 3. The theorems
 
-**Built**, in [`lib/std/core/keeps.hthr`](../../lib/std/core/keeps.hthr). One theorem is for all loops:
+**Built**, in [`lib/std/loop.hthr`](../../lib/std/loop.hthr). One theorem is for all loops:
 
 ```heather
 Loop::keeps(length::loop, λ done out => out = len(done), (xs, 0), Q = λ out => out = len(xs), round = …)
@@ -264,10 +264,10 @@ Union-find. `Walk` says that the walk is still below the same top, and that the 
 }
 ```
 
-The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (16 lines), [search.hthr](../../examples/loops-sketch/search.hthr) (19) and [root.hthr](../../examples/loops-sketch/root.hthr) (13).
+The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (17 lines with its statement), [search.hthr](../../examples/loops-sketch/search.hthr) (21) and [root.hthr](../../examples/loops-sketch/root.hthr) (18).
 
 - `checksum` shows what the direction does. The proof before it began with the *second* loop, because the first had to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it. [The program in the race](../../bench/programs/checksum/checksum.hthr) has this proof now.
-- It also shows what the *facts* do. Minus about the older proof: "The proof feels overly complex and indirect. The `let laws: CommMonoid` … why does that have to be defined at all, etc. Wonky." The laws, `flip`, `chain` and `rw(next)` were there because the library's facts were equations about `left`. Now they say what a round needs: [`sum_start`, `sum_next` and `sum_end`](../../lib/std/data/list/sum_loop.hthr) take `so_far` and give the same claim after the round. So **a fact for a loop should have the form of its `start`, `round` or `end`**, and the arithmetic in it (`next = i + 1`) should be a default.
+- It also shows what the *facts* do. Minus about the older proof: "The proof feels overly complex and indirect, should take some lessons from the cat code. the `let laws: CommMonoid` ... why does that have to be defined at all, etc. Wonky." The laws, `flip`, `chain` and `rw(next)` were there because the library's facts were equations about `left`. Now they say what a round needs: [`sum_start`, `sum_next` and `sum_end`](../../lib/std/data/list/sum_loop.hthr) take `so_far` and give the same claim after the round. So **a fact for a loop should have the form of its `start`, `round` or `end`**, and the arithmetic in it (`next = i + 1`) should be a default.
 - `cat` got a little *longer* than [it is today](../../examples/world/cat.hthr): 11 lines for 10, and 829 characters for 625. It says forwards what it does, but the state is written as a tuple three times, and the laws of `++` are called by name.
   So the direction alone doesn't answer Minus. The names and the way in which `one_does` is used do.
 - In the two others, the `if` had to be a theorem that is told what to prove (`Bool::either`), and its test came back as `leb(Succ(…), …) = true`.
@@ -277,7 +277,7 @@ The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hth
 | **One reads** | The same story as in A, with positions in place of names |
 | **If a step fails** | The right line, and a state that one has to decode |
 | **Underneath** | As in A |
-| **It costs** | Nothing in the checker. The theorems go into `lib/std/core/loop.hthr`, and what adds up over `++` gets its lemma |
+| **It costs** | Nothing in the checker. The theorems are in `lib/std/loop.hthr`, and what adds up over `++` gets its lemma |
 
 ### Way C: everything in the program
 
@@ -423,7 +423,7 @@ Each is useful without the ones after it.
 
 | | Piece | What it does | Touches |
 | --- | --- | --- | --- |
-| 1 | **The theorems.** Built | `Loop::keeps` for every loop, `Loop::reads` and `List::through`, in [`lib/std/core/keeps.hthr`](../../lib/std/core/keeps.hthr). New proofs go forwards | the library |
+| 1 | **The theorems.** Built | `Loop::keeps` for every loop, `Loop::reads` and `List::through`, in [`lib/std/loop.hthr`](../../lib/std/loop.hthr). New proofs go forwards | the library |
 | 1b | **A goal says what an instance says,** and not `….Round(…)`. [Issue](../../issues/goal-is-a-field-of-a-known-instance.md) | goals of `Loop::keeps`, and of every class that has a claim as a field | `goals.rs` |
 | 2 | **`apply` sees what the goal says about a value.** If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. Without it one writes the goal down once more. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `apply` |
 | 2b | **`apply` for a goal with an arrow.** Today it leaves no goals if what is to be proved is itself `A → B`. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `apply` |

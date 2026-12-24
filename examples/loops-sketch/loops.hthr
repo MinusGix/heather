@@ -1,4 +1,4 @@
-// What the programs beside this file need besides `Loop::keeps` and `Loop::reads` of std::core::keeps: an `if` in a program,
+// What the programs beside this file need besides `Loop::keeps` and `Loop::reads` of std::loop: an `if` in a program,
 // and what a loop keeps as a value that functions build.
 // docs/tactics/proofs-that-follow-the-program-design.md compares the ways to write such proofs.
 import std::world;

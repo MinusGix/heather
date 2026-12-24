@@ -11,52 +11,8 @@ fn one_by_one(xs: List<u32>) → u32 {
     total
 }
 
-// Sixteen totals side by side, and then what is left one by one.
-fn checksum(xs: List<u32>) → u32 {
-    let n: u64 = BitVec::ofNat(len(xs));
-    let mut totals: Lanes<u32, 16> = Lanes::all(16, 0);
-    let mut i: u64 = 0;
-    while i.toNat() + 16 <= n.toNat() {
-        totals := Lanes::both(λ a b => a + b, totals, Lanes::load(xs, i.toNat(), 16, by omega));
-        i := i + 16;
-    }
-    let mut total = Lanes::together(λ a b => a + b, 0, totals);
-    while i < n {
-        total := total + xs[i];
-        i := i + 1;
-    }
-    total
-}
+// Sixteen totals side by side, and then what is left one by one. The library has this loop, for every operation that
+// may take its words in any order.
+fn checksum(xs: List<u32>, fits: len(xs) < 2 ^ 64) → u32 { Lanes::each_by(16, by omega, λ a b => a + b, 0, λ x => x, xs, 0, fits) }
 
-// Both add up the list. What is there so far, with what is left, is always all of it.
-theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
-    Loop::keeps(one_by_one::loop, λ done total => total = ∑ x ∈ done, x, (xs, 0), Q = λ total => total = ∑ x ∈ xs, x, round = λ done x total so_far => {
-        rw(so_far);
-        flip(List::sum_last<u32>(done, x))
-    })
-}
-
-// workaround: [[inferred-word-type-is-a-type-mismatch]]. That is why the facts about sums say `<u32>`.
-theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) = ∑ x ∈ xs, x {
-    let all := ∑ x ∈ xs, x;
-    let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
-
-    // while i + 16 <= n
-    have by_sixteen := Loop::keeps(checksum::loop(xs), λ now => now.fst.sum() + left(now.snd) = all, (Lanes::all(16, 0), 0), Q = λ now => now.fst.sum() + left(now.snd) = all,
-        start = Lanes::sum_start<u32>(),
-        round = λ now more so_far => {
-            have step: (now.snd + 16).toNat() = now.snd.toNat() + 16 := by omega;
-            Lanes::sum_next<u32>(so_far, step)
-        });
-
-    // while i < n
-    Loop::keeps(checksum::loop2(xs), λ now => now.snd + left(now.fst) = all, _, Q = λ end => end.snd = all,
-        start = by_sixteen,
-        round = λ now more so_far => {
-            have step: (now.fst + 1).toNat() = now.fst.toNat() + 1 := by omega;
-            List::sum_next<u32>(so_far, step)
-        },
-        end = λ now over so_far => List::sum_end<u32>(so_far))
-}
-
-theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) = one_by_one(xs) { chain(checksum_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs, fits) = one_by_one(xs) { flip(Loop::each_in_lanes(16, by omega, xs, 0, fits)) }

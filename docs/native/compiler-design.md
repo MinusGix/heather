@@ -1959,7 +1959,11 @@ This list was written before the optimizer, from the code that the reader gave. 
   right or made wider.
 - *Keep each buffer in one line of stores.* Every store must go to the newest version. Moving a load from before a store to after it is refused here, even if the indices differ, until
   the optimizer has rewritten it to read the new buffer.
-- *Don't choose places.* Fewer values that live at the same time is the most useful thing an optimizer can do for this stage. More than about 13 in a loop go to the stack.
+- *Don't sort operands for my sake.* `a + b` and `b + a` cost the same: the result goes over the one that isn't needed later. A comparison may have its constant on either side.
+- *Leave a product with a constant as one operation.* 3, 5 and 9 become an address with 2 cycles, and the others an `imul` with 3. Shifts and sums in place of one `imul` pay only for a
+  power of two, and for a constant next to one.
+- *Code after a loop may stand in the branch that leaves it.* It doesn't count as code of the loop.
+- *Don't choose places.* Fewer values that live at the same time is the most useful thing an optimizer can do for this stage. There are 15 registers. A word that the loop only passes on waits on the stack and costs nothing in a round, and from the 16th that a round uses, each use costs.
 
 **Costs for the choice of a form**, until the model does it. The unit is one simple instruction. Latencies are the range over the seven
 processors in the tables, and the counts are what this stage makes of the operation:
@@ -1970,7 +1974,7 @@ processors in the tables, and the counts are what this stage makes of the operat
 | compare | 1 with the branch or choice that uses it, 3 when kept as a value | |
 | `size`, `resize` to a smaller width, a constant, a bit that is known | 0 | |
 | `resize` to a larger width | 0 or 1 | nothing if the bits above are [clear already](#clearing-what-is-clear): after a load, an operation on 32 bits, or a shift to the right |
-| multiply | 1, with a latency of 3 or 4 | |
+| multiply | 1, with a latency of 3 or 4 | by 3, 5 or 9 it is 2 cycles, or 1 on some processors |
 | `high_product` | 1 to 3, with a latency of 3 or 4 | takes `rax` and `rdx`, so often a move before it and one after |
 | shift by a variable | 2 | the count must be in `rcx` |
 | load | 1, with a latency of 4 or 5 | |

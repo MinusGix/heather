@@ -47,7 +47,7 @@ matter for point 3.
 | Purpose | small and easy to audit | fast |
 | Size, without tests and command-line tools | 2,366 lines of Rust | 5,827 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
-| Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
+| Shortcuts | [one](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
 
 Neither uses `unsafe` Rust or any outside library.
 
@@ -109,7 +109,7 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
    a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
    types and reductions on three examples. The rest is reading and other tests.
    A declaration that the [checker in Lean](../lean/k1/README.md#a-checker-that-runs) accepts doesn't need this step:
-   that checker is proved to follow the rules. It accepts 20,414 of the 20,498 declarations of `std`, and 20,300 of them
+   that checker is proved to follow the rules. It accepts 20,444 of the 20,498 declarations of `std`, and 20,388 of them
    use nothing that it hasn't accepted. The others need [more time than we gave it](../issues/k1-lean-checker-too-slow.md). It refused none.
 2. **Universes from `Sort(3)` on** are left out. Nothing in `lib/` needs them. The test `the_library_needs_no_sort_3`
    starts from every declaration (43,189 on 2026-12-24) and follows each generic definition to the levels it is used at. The highest
@@ -222,6 +222,24 @@ what you trust, and every one belongs in this table.
    [proof of `False`](../issues/fold-probe-nested-probe-variable-collision.md).
 4. It goes in this table in the same change, with a test that tries to misuse it.
 5. The small kernel doesn't get it.
+
+### The shortcut in the small kernel
+
+Two terms that are written the same are equal. The small kernel says so without
+evaluating them. The rule behind it is that a term is equal to itself. It needs no
+type and no other rule, and the kernel only compares what it has already typed in
+one context, so the same text means the same there.
+
+It is the function `same` in `crates/k1/src/check.rs`, about 20 lines. If it took two different
+terms for the same, the kernel would accept a false proof, so you do trust it. A
+"no" decides nothing. The hashes in it are there for speed: two numbers with the same
+hash can be found in a few seconds, so equal hashes never decide either. The tests in
+`crates/k1/src/tests.rs` give every kind of term the same hash and change one part at a time.
+
+**After a change to `crates/k1`,** two scripts test it beyond the ordinary tests. `scripts/kernel-damage --base COMMIT`
+damages the library in many places and compares what the kernel says with and without the change.
+`scripts/kernel-mutants --kind chosen` puts 21 mistakes into `same`, one at a time, and fails if the tests
+don't notice one.
 
 ### How fast arithmetic is checked
 

@@ -157,6 +157,92 @@ namespace Native {
         }
     }
 
+    // ## A comparison with the operands turned around
+    // The processor compares with a constant only if it is the second operand.
+    fn turned_cond(k: Compare) → Cond {
+        match k {
+            equal => Cond::equal,
+            below => Cond::above,
+            at_most => Cond::aboveOrEqual,
+            signed_below => Cond::greater
+        }
+    }
+
+    theorem turned_equal8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::equal) = BitVec::eq_bit(a, b) { by bv_decide }
+
+    theorem turned_equal16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::equal) = BitVec::eq_bit(a, b) { by bv_decide }
+
+    theorem turned_equal32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::equal) = BitVec::eq_bit(a, b) { by bv_decide }
+
+    theorem turned_equal64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::equal) = BitVec::eq_bit(a, b) { by bv_decide }
+
+    theorem turned_below8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::above) = BitVec::unsigned_lt_bit(a, b) { by bv_decide }
+
+    theorem turned_below16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::above) = BitVec::unsigned_lt_bit(a, b) { by bv_decide }
+
+    theorem turned_below32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::above) = BitVec::unsigned_lt_bit(a, b) { by bv_decide }
+
+    theorem turned_below64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::above) = BitVec::unsigned_lt_bit(a, b) { by bv_decide }
+
+    theorem turned_at_most8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::aboveOrEqual) = BitVec::unsigned_le_bit(a, b) { by bv_decide }
+
+    theorem turned_at_most16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::aboveOrEqual) = BitVec::unsigned_le_bit(a, b) { by bv_decide }
+
+    theorem turned_at_most32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::aboveOrEqual) = BitVec::unsigned_le_bit(a, b) { by bv_decide }
+
+    theorem turned_at_most64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::aboveOrEqual) = BitVec::unsigned_le_bit(a, b) { by bv_decide }
+
+    theorem turned_signed_below8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::greater) = BitVec::signed_lt_bit(a, b) { by bv_decide }
+
+    theorem turned_signed_below16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::greater) = BitVec::signed_lt_bit(a, b) { by bv_decide }
+
+    theorem turned_signed_below32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::greater) = BitVec::signed_lt_bit(a, b) { by bv_decide }
+
+    theorem turned_signed_below64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(b, a)(no_flags()), Cond::greater) = BitVec::signed_lt_bit(a, b) { by bv_decide }
+
+    theorem turned_compare(k: Compare, w: Width, a, b: Bits(64)): Cond::holds(Scalar::compareFlags(Act::low(size_of(w), b), Act::low(size_of(w), a))(no_flags()), turned_cond(k)) = compare_of(k, low_part(w, a), low_part(w, b)) {
+        match k {
+            equal => match w {
+                w8 => turned_equal8(_, _),
+                w16 => turned_equal16(_, _),
+                w32 => turned_equal32(_, _),
+                w64 => turned_equal64(_, _)
+            },
+            below => match w {
+                w8 => turned_below8(_, _),
+                w16 => turned_below16(_, _),
+                w32 => turned_below32(_, _),
+                w64 => turned_below64(_, _)
+            },
+            at_most => match w {
+                w8 => turned_at_most8(_, _),
+                w16 => turned_at_most16(_, _),
+                w32 => turned_at_most32(_, _),
+                w64 => turned_at_most64(_, _)
+            },
+            signed_below => match w {
+                w8 => turned_signed_below8(_, _),
+                w16 => turned_signed_below16(_, _),
+                w32 => turned_signed_below32(_, _),
+                w64 => turned_signed_below64(_, _)
+            }
+        }
+    }
+
+    fn compare_ask(k: Compare, w: Width, x, y: Arg) → Ask {
+        match x {
+            at_(_) => Ask::mk(cond_of(k), size_of(w), x, y),
+            imm(_) => Ask::mk(turned_cond(k), size_of(w), y, x)
+        }
+    }
+
+    theorem compare_ask_right(k: Compare, w: Width, x, y: Arg, s: Mach): ask_holds(compare_ask(k, w, x, y), s) = compare_of(k, low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y))) {
+        match x {
+            at_(_) => compare_right(k, w, _, _),
+            imm(_) => turned_compare(k, w, _, _)
+        }
+    }
+
     // ## Arithmetic
     fn plain(k: Arith) → Bool {
         match k {

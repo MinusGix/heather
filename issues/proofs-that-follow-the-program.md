@@ -111,7 +111,7 @@ The theorem that covers `cat`, where a file depends on the disk after the files 
 
 ### What is there
 
-- **The theorems** ([keeps.hthr](../lib/std/core/keeps.hthr)): `Loop::keeps` is one theorem for every loop, `Loop::reads` is the one for `cat`. The four programs, [the first steps](../examples/first-steps/loops.hthr) and the [proof guide](../docs/proof-guide.md) use them.
+- **The theorems** ([loop.hthr](../lib/std/loop.hthr)): `Loop::keeps` is one theorem for every loop, `Loop::reads` is the one for `cat`. The four programs, [the first steps](../examples/first-steps/loops.hthr) and the [proof guide](../docs/proof-guide.md) use them.
 - **Found on the way:** [[goal-is-a-field-of-a-known-instance]] is in the way of everyone who uses `Loop::keeps`. [[lambda-is-checked-before-the-instance-that-gives-its-type]] and [[instance-that-determines-an-argument-comes-late]] cost an argument each.
 - **Next** is `apply`: [[apply-finds-what-the-goal-says-about-a-value]], so that nobody writes `Q = …`.
 
