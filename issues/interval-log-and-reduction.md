@@ -29,12 +29,9 @@ How far it gets in one proof by `Refl()`:
 | --- | --- |
 | `exp(1)`, `pi`, `sqrt(2)` | 1000 |
 | `log(3)` | 1000, if the proof of `0 < 3` has a name ([[default-argument-open-while-proving]]) |
-| `log(1000)` | 300 |
-| `exp(20)` | 300 |
-| `exp(100)` | 100 |
-| `exp(exp(exp(1)))` | 200 |
-| `sin(50)` | 50 |
-| `sin(100)` | not 20. The argument should be reduced first, see below |
+| `exp(20)`, `exp(100)`, `sin(100)`, `log(1000)`, `exp(exp(exp(1)))` | 300 |
+| `sin(1000000)` | 100 |
+| `exp(1000)` | not 100 |
 
 What is missing for daily use: `<=` where both sides are equal, a relation with a variable in
 an interval, and a tactic that finds the inequality to compute inside a larger goal.
@@ -57,10 +54,9 @@ an interval, and a tactic that finds the inequality to compute inside a larger g
 
 ## Never written
 
-- **Reduce the arguments of `sin` and `cos`,** as `exp(a) = exp(a / 2^k)^(2^k)` does for `exp`
-  ([rounded_squares.hthr](../lib/std/analysis/functions/rounded_squares.hthr)). Either by
-  multiples of `pi / 2`, since `pi` has digits and `sin::period` is proved, or by
-  `cos(2x) = 1 - 2 * sin(x)^2`, with a pair of rounded numbers. The terms of the series for
-  `sin(100)` get as large as `2^140`.
+- **`exp(1000)`.** `exp(q)` is computed as `exp(q / 2^k)^(2^k)`, and `sin` and `cos` by the formulas
+  for twice an angle ([rounded_numbers.hthr](../lib/std/analysis/functions/rounded_numbers.hthr)). An
+  error in `q` grows by the factor `exp(q)`, so the program adds `4 * |q|` binary places to what was
+  asked for. Half of them are for an inexact `q`, also where it is a rational number.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/interval-log-and-reduction.md`.

@@ -7,7 +7,7 @@ import std::num::rat::round;
 // workaround: [[power-on-nat-leaves-a-universe]]. `2 ^ n` on ℕ needs the instance.
 import std::algebra::ring::naturals;
 import self::rounded_series;
-import self::rounded_squares;
+import self::rounded_numbers;
 
 class Approx(x: CReal) {
     at: ℕ → Rat,
@@ -165,11 +165,31 @@ theorem ofRat::le_ceil(q: Rat): ofRat(q) <= CReal::field.of_nat(abs_ceil(q)) {
 
 theorem CReal::pow2_le_one(n: ℕ): ofRat(inv_pow2(n)) <= 1 { by linarith(ofRat::le(inv_pow2_le_one(n)), ofRat::one) }
 
-theorem exp::of_half(q: Rat): exp(ofRat(q * inv_pow2(1))) * exp(ofRat(q * inv_pow2(1))) ≈ exp(ofRat(q)) {
-    let h := ofRat(q * inv_pow2(1));
+theorem ofRat::twice_half(q: Rat): ofRat(q * inv_pow2(1)) + ofRat(q * inv_pow2(1)) ≈ ofRat(q) {
     have two: 2 * ofRat(inv_pow2(1)) ≈ 1 := CReal::field.trans(CReal::halves_succ(0), ofRat::one);
-    have whole: h + h ≈ ofRat(q) := by ring(ofRat::mul(q, inv_pow2(1)), two);
-    CReal::field.trans(CReal::field.symm(add(h, h)), congr(whole))
+    by ring(mul(q, inv_pow2(1)), two)
+}
+
+theorem sin::twice<K: OrderedField + Archimedean + CauchyComplete>(x: K): sin(x) * cos(x) + sin(x) * cos(x) ≈ sin(x + x) { by linarith(add(x, x)) }
+
+theorem cos::twice<K: OrderedField + Archimedean + CauchyComplete>(x: K): 1 + -(sin(x) * sin(x) + sin(x) * sin(x)) ≈ cos(x + x) {
+    by linarith(add(x, x), sin_sq_add_cos_sq(x))
+}
+
+// `sin(x)` and `cos(x)`, a point on the circle.
+struct Circle(x: CReal, p: ℕ) {
+    sine: Rounded(sin(x), p),
+    cosine: Rounded(cos(x), p),
+}
+
+namespace Circle({ x, y: CReal }, { p: ℕ }) {
+    fn of_same(c: Circle(x, p), h: x ≈ y) → Circle(y, p) { Circle { sine: c.sine.of_same(sin::congr(h)), cosine: c.cosine.of_same(cos::congr(h)) } }
+
+    fn double(c: Circle(x, p)) → Circle(x + x, p) {
+        let product := c.sine.mul(c.cosine);
+        let square := c.sine.mul(c.sine);
+        Circle { sine: product.add(product).of_same(sin::twice(x)), cosine: Rounded::one.add(square.add(square).neg).of_same(cos::twice(x)) }
+    }
 }
 
 namespace Approx {
@@ -181,27 +201,49 @@ namespace Approx {
         way.near(0).below(CReal::pow2_le_one(0), h, ofRat::le_ceil(way.at(0)), CReal::field.of_nat_succ(n), CReal::field.of_nat_succ(Succ(n)))
     }
 
-    // `exp(q)` with `p` places after the point, from `exp(q / 2^k)`.
-    fn exp_rounded(k, p: ℕ) → ∀ q: Rat, Rounded(exp(ofRat(q)), p) {
+    // Where `|q|` is above `8`, the series starts with ever larger terms. Then `q` is halved
+    // this many times first. Below, the series alone is as fast.
+    fn halvings(q: Rat) → ℕ { width(quot(ldiv(abs_ceil(q), 8))) }
+
+    fn by_halving({ x: CReal }, k: ℕ, direct: Approx(x), rounded: ∀ p: ℕ, Rounded(x, p), extra: ℕ) → Approx(x) {
         match k {
-            0 => λ q => Rounded::of_digits(series(exp_series(q), extra_places(q), exp::at_rat(q)).digits(p)),
-            j + 1 with (half) => λ q => half(q * inv_pow2(1)).square.of_same(exp::of_half(q)),
+            0 => direct,
+            Succ(_) => of_digits(λ n => rounded(n + extra).digits(direct.digits(n))),
         }
     }
 
-    // Up to `8`, the series alone is as fast. Above that it starts with ever larger terms.
-    fn exp_rat(q: Rat) → Approx(exp(ofRat(q))) {
-        let direct := series(exp_series(q), extra_places(q), exp::at_rat(q));
-        let k := width(quot(ldiv(abs_ceil(q), 8)));
+    fn exp_series_at(q: Rat) → Approx(exp(ofRat(q))) { series(exp_series(q), extra_places(q), exp::at_rat(q)) }
+
+    fn exp_rounded(k, p: ℕ) → ∀ q: Rat, Rounded(exp(ofRat(q)), p) {
         match k {
-            0 => direct,
-            Succ(_) => of_digits(λ n => exp_rounded(k, n + k + k + extra_places(q), q).digits(direct.digits(n))),
+            0 => λ q => Rounded::of_digits(exp_series_at(q).digits(p)),
+            j + 1 with (half) => λ q => {
+                let root := half(q * inv_pow2(1));
+                root.mul(root).of_same(CReal::field.trans(CReal::field.symm(exp::add(_, _)), exp::congr(ofRat::twice_half(q))))
+            },
         }
     }
+
+    fn exp_at(q: Rat) → Approx(exp(ofRat(q))) { by_halving(halvings(q), exp_series_at(q), λ p => exp_rounded(halvings(q), p, q), halvings(q) + halvings(q) + extra_places(q)) }
+
+    fn sin_series_at(q: Rat) → Approx(sin(ofRat(q))) { series(sin_series(q), extra_places(q), sin::at_rat(q)) }
+
+    fn cos_series_at(q: Rat) → Approx(cos(ofRat(q))) { series(cos_series(q), extra_places(q), cos::at_rat(q)) }
+
+    fn circle(k, p: ℕ) → ∀ q: Rat, Circle(ofRat(q), p) {
+        match k {
+            0 => λ q => Circle { sine: Rounded::of_digits(sin_series_at(q).digits(p)), cosine: Rounded::of_digits(cos_series_at(q).digits(p)) },
+            j + 1 with (half) => λ q => half(q * inv_pow2(1)).double.of_same(ofRat::twice_half(q)),
+        }
+    }
+
+    fn sin_at(q: Rat) → Approx(sin(ofRat(q))) { by_halving(halvings(q), sin_series_at(q), λ p => circle(halvings(q), p, q).sine, halvings(q) + halvings(q) + 4) }
+
+    fn cos_at(q: Rat) → Approx(cos(ofRat(q))) { by_halving(halvings(q), cos_series_at(q), λ p => circle(halvings(q), p, q).cosine, halvings(q) + halvings(q) + 4) }
 
     inst fn exp({ x: CReal }, inst wx: Approx(x)) → Approx(exp(x)) {
         let m := size(wx);
-        through(f = exp, wx, exp_rat, m + m, λ q n h => {
+        through(f = exp, wx, exp_at, m + m, λ q n h => {
             have close: |x - ofRat(q)| <= 1 := by linarith(h, CReal::pow2_le_one(n + (m + m)));
             have few: |exp(x) - exp(ofRat(q))| <= 4 ^ m * ofRat(inv_pow2(n + (m + m))) := exp::steady(below_size(wx, by linarith(CReal::field.zero_lt_one)), below_size(wx, close), h);
             Halving::scale(few, CReal::pow2_add(n, m + m), CReal::pow_four(m))
@@ -209,11 +251,11 @@ namespace Approx {
     }
 
     inst fn sin({ x: CReal }, inst wx: Approx(x)) → Approx(sin(x)) {
-        through(f = sin, wx, λ q => series(sin_series(q), extra_places(q), sin::at_rat(q)), 0, λ q n h => sin::steady(h).wider(ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
+        through(f = sin, wx, sin_at, 0, λ q n h => sin::steady(h).wider(ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
     }
 
     inst fn cos({ x: CReal }, inst wx: Approx(x)) → Approx(cos(x)) {
-        through(f = cos, wx, λ q => series(cos_series(q), extra_places(q), cos::at_rat(q)), 0, λ q n h => cos::steady(h).wider(ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
+        through(f = cos, wx, cos_at, 0, λ q n h => cos::steady(h).wider(ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
     }
 }
 
