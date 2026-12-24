@@ -13,16 +13,18 @@ fn complain<E: Write>(errors: &mut E, name: Text, why: Error) {
     errors.write(b"\n");
 }
 
-fn show<R: Fetch, O: Write>(file: R, out: &mut O) → Option<Error> {
+// What went wrong on the way, if something did.
+fn show<R: Fetch, D: Files<R>, O: Write>(disk: &mut D, file: R, out: &mut O) → Option<Error> {
     let mut input := Input::new(file);
     copy(&mut input, &mut out);
-    input.close
+    disk.close(input.inner);
+    input.trouble
 }
 
 // Whether it went well.
 fn one<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: &mut D, name: Text, out: &mut O, errors: &mut E) → Bool {
     let trouble: Option<Error> := match disk.open(name) {
-        Ok(file) => show(file, &mut out),
+        Ok(file) => show(&mut disk, file, &mut out),
         Err(why) => Some(why),
     };
     match trouble {
@@ -80,13 +82,10 @@ fn well<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Bool {
     }
 }
 
-theorem show_adds<R: Fetch, O: Writes>(file: R, out: O): {
-    let was := out.text;
-    let _ := show(file, &mut out);
-    out.text = was ++ contents(Input::new(file))
-} { copy_adds(Input::new(file), out) }
-
-theorem show_says<R: Fetch, O: Write>(file: R, out: O): show(file, &mut out) = (drained(Input::new(file))).trouble { Refl() }
+theorem show_is<R: Fetch, D: Files<R>, O: Write>(disk: D, file: R, out: O): show(disk, file, out) = {
+    let read := drained(Input::new(file));
+    (read.trouble, (D.close(disk, read.inner), (copy(Input::new(file), out)).snd))
+} { Refl() }
 
 theorem complain_adds<E: Writes>(errors: E, name: Text, why: Error): {
     let was := errors.text;
@@ -98,10 +97,10 @@ theorem one_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, name: Tex
     let shows := out.text;
     let says := errors.text;
     let mut then := disk;
-    let file := (name, then.open(name));
+    let file := (name, Files::gives(&mut then, name));
     let fine := one(&mut disk, name, &mut out, &mut errors);
     disk = then ∧ out.text = shows ++ shown(file) ∧ errors.text = says ++ complaint(file) ∧ fine = well(file)
-} { by ground(one, well, shown, trouble, complaint, show_adds<R, O>(_, _), show_says<R, O>(_, _), complain_adds<E>(_, _, _), append_nil) }
+} { by ground(one, Files::gives, well, shown, trouble, complaint, show_is<R, D, O>(_, _, _), copy_adds<Input<R>, O>(_, _), complain_adds<E>(_, _, _), append_nil) }
 
 theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: List<Text>, out: O, errors: E): {
     let shows := out.text;
@@ -140,7 +139,7 @@ theorem shows_whole<R: Fetches>(file: Pair<Text, Result<R, Error>>, h: well(file
     match file {
         (_, Err(_)) => Refl(),
         (_, Ok(file)) => {
-            have fine: (drained(Input::new(file))).close = None := by ground(h, well, trouble, Input::close);
+            have fine: (drained(Input::new(file))).trouble = None := by ground(h, well, trouble);
             Input::reads_all(file, fine)
         },
     }

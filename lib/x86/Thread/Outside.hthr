@@ -121,7 +121,6 @@ namespace In {
 
 instance Receive<In> {
     receive := In::receive,
-    close := λ _ => (),
     left := In::left,
     less := In::fewer
 }

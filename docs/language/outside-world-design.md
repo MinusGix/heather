@@ -455,7 +455,7 @@ match out.close.finish {
 
 So "I thought it was written" isn't possible. Whoever wants the proof `whole` has to be in the first case. Dropping `out` without a word is refused only by the used-once condition (§6), which isn't built.
 
-*Reading* has three answers: a piece, the end, or a failure. `Input::new(file)` makes a `Read` of it, for which both of the last two are the end. `input.close` then says whether there was trouble.
+*Reading* has three answers: a piece, the end, or a failure. `Input::new(file)` makes a `Read` of it, for which both of the last two are the end. `input.trouble` then says whether there was any.
 Around `main` that happens by itself, and the exit status can't be 0 then.
 
 **3. What may a program assume about files?** Nothing by default. The list grows only when a theorem needs something (§7).
@@ -547,11 +547,12 @@ If the status is 0, then `found` has exactly the lines with the word. Pieces tha
 - **Linux's calls are apart from files.** The sketch had `attempt` at the bottom. Now `File` makes that out of `send`, which may take only a part or be interrupted. That is the one place where a program tries again.
 - **Replacing a file is a thing of its own** (`Drafts`). Opening a file for writing makes it empty first, so it can't be half written only if the new text goes somewhere else. What a name has held is a list of texts.
 - **How long something took is a claim about two things**, a clock and a file. So one thing has to hold both (`Beside`), as for the order of two outputs. A program doesn't notice.
+- **A file is given back to the disk that it came from:** `disk.close(file)`. At first a file closed itself, by a function to `Unit`. Such a function says nothing, so no theorem could tell a program that closes its files from one that doesn't, and a compiler could have left the call out ([question 153](../questions.md)).
 - **`Run` wasn't needed** ([question 150](../questions.md), §9).
 - **`Ignore` and `Undisturbed` aren't there**, since no program asked for them.
 
 **What isn't there yet:** adding to a file, reading from the middle, folders, `stat`, the environment, waiting, sockets. Without `stat`, `cat` can't refuse an output that is also one of its inputs, as GNU's does.
-`input.close` closes a file, and nothing stops a program from forgetting it. That is for the used-once condition (§6).
+`disk.close(file)` closes a file, and nothing stops a program from forgetting it. That is for the used-once condition (§6).
 
 **The old models** in `lib/std/sys/os/linux` are built around one `Io` world and trees of requests, on the x86 model that `lib/x86` replaced. Worth keeping when that model goes:
 
@@ -691,7 +692,7 @@ A call that Linux starts again by itself, as after a stop and `fg`, counts as on
 | --- | --- | --- |
 | `Send::send(file, t)` | `write` (1) | |
 | `Receive::receive(file)` | `read` (0) into a buffer that is used again | The text is the first `n` bytes, if `n` isn't more than there was room for. Otherwise `Error::impossible` |
-| `Receive::close(file)` | `close` (3) | Never a second time, whatever it answers: the number may belong to another file by then |
+| `Open::close(disk, file)` | `close` (3) | Never a second time, whatever it answers: the number may belong to another file by then |
 | `Open::open(disk, name)` | `openat` (257) with `AT_FDCWD` and `O_RDONLY \| O_CLOEXEC` | The name needs a zero byte at its end. A name with one inside fails without a call |
 | `Rename::create(disk, name)` | `openat` with `O_WRONLY \| O_CREAT \| O_EXCL \| O_CLOEXEC` | A new name in the same folder, and another one if it exists |
 | `Rename::sync(disk, file)` | `fsync` (74) | |

@@ -108,7 +108,6 @@ fn Givers::receive(self: &mut Givers) → Answer<Text> {
 
 instance Receive<Givers> {
     receive := Givers::receive,
-    close := λ _ => (),
     left := λ file => len(file.answers),
     less := λ _ => by ground(Givers::receive, Received::Less, len)
 }
@@ -152,7 +151,7 @@ fn read(answers: List<Answer<Text>>) → Pair<Text, Option<Error>> {
     let mut input := Input::new(File { raw: Givers { answers: answers } });
     let mut all := b"";
     copy(&mut input, &mut all);
-    (all, input.close)
+    (all, input.trouble)
 }
 
 theorem past_a_signal: read([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = (b"Hello", None) { Refl() }

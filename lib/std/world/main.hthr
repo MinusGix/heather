@@ -35,7 +35,7 @@ fn run<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>
     let mut input := Input::new(input);
     let mut writes := writer(out);
     let status := program.main(&mut input, &mut writes, &mut others);
-    let status := match input.close {
+    let status := match input.trouble {
         None => status,
         Some(_) => worse(status),
     };
@@ -63,7 +63,7 @@ theorem zero_says<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<
     let mut after := others;
     let said := program.main(&mut from, &mut writes, &mut after);
     let status := run(program, input, &mut out, &mut others);
-    status = 0 → said = 0 ∧ from.close = None ∧ W.text(out) = writes.close.text
+    status = 0 → said = 0 ∧ from.trouble = None ∧ W.text(out) = writes.close.text
 } {
     rw(run);
     match program.main(Input::new(input), writer(out), others) {
@@ -72,7 +72,7 @@ theorem zero_says<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<
                 (writes, _) => {
                     match writes.close.finish {
                         failed(_, _, _) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
-                        complete(_, whole) => match from.close {
+                        complete(_, whole) => match from.trouble {
                             Some(_) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
                             None => λ zero => ⟨zero, Refl(), whole⟩,
                         },

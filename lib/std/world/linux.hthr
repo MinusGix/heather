@@ -288,8 +288,6 @@ fn Received::Less<F>(left: F → Nat, from: F, got: Pair<Answer<Text>, F>) → S
 class Receive<F> {
     // It asks for as much as there is room for. No bytes mean the end.
     receive: &mut F → Answer<Text>,
-    // Whatever `close` answers, the number is free again.
-    close: F → Unit,
     left: F → Nat,
     less: ∀ file: F, Received::Less(left, file, receive(file)),
 }
@@ -374,7 +372,6 @@ instance<F: Receive> Fetch<File<F>> {
         let (got, raw) := receive_some(file.raw);
         (got, File { raw: raw })
     },
-    close := λ file => F.close(file.raw),
     left := λ file => F.left(file.raw),
     less := λ file => {
         have less := receives_less(file.raw);
@@ -402,6 +399,8 @@ instance<F: Gives> Fetches<File<F>> {
 // Nothing is assumed about what a name gives. Whoever wants to know opens it and looks.
 class Open<D, F> {
     open: &mut D → Text → Answer<F>,
+    // Whatever `close` answers, the number is free again.
+    close: &mut D → F → Unit,
     signals: D → Nat,
     less: ∀ disk: D, ∀ name: Text, Answer::Less(signals, disk, open(disk, name)),
 }
@@ -424,7 +423,14 @@ fn Folder::got<D, F>(self: &mut Folder<D>, answer: Pair<Result<F, Error>, D>) �
 
 fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw)) }
 
-instance<F, D: Open<F>> Files<Folder<D>, File<F>> { open := Folder::open }
+fn Folder::close<F, D: Open<F>>(self: &mut Folder<D>, file: File<F>) {
+    self.raw.close(file.raw);
+}
+
+instance<F, D: Open<F>> Files<Folder<D>, File<F>> {
+    open := Folder::open,
+    close := Folder::close
+}
 
 // # Replacing a file
 class Rename<D, F> {

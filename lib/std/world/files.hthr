@@ -1,6 +1,6 @@
 // Files with names.
 //
-//   Files      open one to read it
+//   Files      open one to read it, and close it again
 //
 // What a file will give isn't known before it is opened. A theorem about a program speaks
 // about what each `open` found.
@@ -15,15 +15,29 @@ import std::tactic::ground;
 // `R` is an opened file.
 class Files<D, R> {
     open: &mut D → Text → Result<R, Error>,
+    // Gives it back. What goes wrong then is of no use to a reader.
+    close: &mut D → R → Unit,
 }
 
 namespace Files {
-    // What each of these names gives, one after the other.
-    fn found<D, R>(inst disk: Files<D, R>, d: &mut D, names: List<Text>) → List<Pair<Text, Result<R, Error>>> decreases len(names) {
+    // What a name gives, if the file is opened, read to its end and closed.
+    fn gives<D, R: Fetch>(inst disk: Files<D, R>, d: &mut D, name: Text) → Result<R, Error> {
+        let file := disk.open(&mut d, name);
+        match file {
+            Ok(file) => {
+                disk.close(&mut d, (drained(Input::new(file))).inner);
+            },
+            Err(_) => {},
+        }
+        file
+    }
+
+    // The same for each of these names, one after the other.
+    fn found<D, R: Fetch>(inst disk: Files<D, R>, d: &mut D, names: List<Text>) → List<Pair<Text, Result<R, Error>>> decreases len(names) {
         match names {
             Nil => Nil,
             Cons(name, rest) => {
-                let file := disk.open(&mut d, name);
+                let file := gives(&mut d, name);
                 Cons((name, file), found(&mut d, rest))
             },
         }
@@ -63,7 +77,6 @@ theorem taken_comes(t: Text): Got::Comes(λ t => t, t, taken(t)) {
 
 instance Fetch<Text> {
     fetch := taken,
-    close := λ _ => (),
     left := λ t => len(t),
     less := taken_less
 }
@@ -91,4 +104,7 @@ namespace Disk {
     }
 }
 
-instance Files<Disk, Text> { open := Disk::open }
+instance Files<Disk, Text> {
+    open := Disk::open,
+    close := λ disk _ => disk
+}

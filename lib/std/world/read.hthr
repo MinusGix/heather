@@ -121,8 +121,6 @@ fn Got::Less<R>(left: R → Nat, from: R, got: Pair<Got, R>) → Sort {
 
 class Fetch<R> {
     fetch: &mut R → Got,
-    // Gives it back. What goes wrong then is of no use to a reader.
-    close: R → Unit,
     left: R → Nat,
     less: ∀ from: R, Got::Less(left, from, fetch(from)),
 }
@@ -145,6 +143,7 @@ class Fetches<R: Fetch> {
 struct Input<R> {
     inner: R,
     stopped: Bool,
+    // What went wrong on the way. Look at it when the reading is over.
     trouble: Option<Error>,
 }
 
@@ -166,12 +165,6 @@ namespace Input {
                 },
             }
         }
-    }
-
-    // Ends the reading, and says what went wrong on the way.
-    fn close<R: Fetch>(self: Input<R>) → Option<Error> {
-        let _ := R.close(self.inner);
-        self.trouble
     }
 
     fn left<R: Fetch>(self: Input<R>) → Nat { self.inner.left }
@@ -214,8 +207,7 @@ theorem Input::tells<R: Fetches>(from: Input<R>): Input::Tells(from) {
 
 theorem Input::reads<R: Fetches>(file: R): Arrived(contents(Input::new(file)), R.rest(file), (drained(Input::new(file))).trouble) { Input::tells(Input::new(file), Refl(), Refl()) }
 
-theorem Input::reads_all<R: Fetches>(from: R, fine: (drained(Input::new(from))).close = None): contents(Input::new(from)) = R.rest(from) {
-    have fine: (drained(Input::new(from))).trouble = None := fine;
+theorem Input::reads_all<R: Fetches>(from: R, fine: (drained(Input::new(from))).trouble = None): contents(Input::new(from)) = R.rest(from) {
     let reads := Input::reads(from);
     rw(fine) in reads;
     reads
