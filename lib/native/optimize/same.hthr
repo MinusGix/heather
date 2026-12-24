@@ -100,7 +100,8 @@ namespace Native {
             match k {
                 left => 0,
                 right => 1,
-                signed_right => 2
+                signed_right => 2,
+                rotate_right => 3
             }
         }
 
@@ -108,7 +109,8 @@ namespace Native {
             match n {
                 0 => Shift::left,
                 1 => Shift::right,
-                _ => Shift::signed_right
+                2 => Shift::signed_right,
+                _ => Shift::rotate_right
             }
         }
 

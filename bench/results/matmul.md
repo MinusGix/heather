@@ -1,6 +1,6 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
+2026-12-24 11:13 UTC, commit 50e2567f4  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one product: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 1.38 (1.64) | 0.77 (0.77) | 0.31 (0.31) | 0.67 (0.67) |
+| 1,024 | 1.36 (1.36) | 0.77 (0.77) | 0.30 (0.31) | 0.66 (0.67) |
 | instructions | 10.35 | 4.08 | 0.92 | 2.53 |
-| bytes of code | 586 | 151 | 131 | 2189 |
+| bytes of code | 589 | 151 | 131 | 2189 |
 
 ## Heather, `matmul_32` is measured
 
@@ -140,92 +140,102 @@ L8:
        ·  mov rax,r11
        ·  ret
 L9:
-       ·  sub rsp,0x20
+       ·  sub rsp,0x10
        ·  mov rax,rsi
        ·  shl rax,0x2
+       ·  cmp rax,0x0
+       ·  jne L10
+          mov QWORD PTR [rsp],r9
+          mov rax,rsi
+          mov r10,rdi
+          mov r11,r8
+          jmp L14
+L10:
        ·  mov r10,rcx
        ·  shl r10,0x2
-       ·  mov r11d,0x0
-       ·  cmp rax,0x0
-       ·  sete r11b
-       ·  mov QWORD PTR [rsp+0x8],r15
-       ·  mov r15d,0x0
        ·  cmp r10,0x0
-       ·  sete r15b
-       ·  or r11d,r15d
-       ·  mov r15,rdx
-       ·  sub r15,rdi
-       ·  mov QWORD PTR [rsp+0x10],r14
-       ·  mov r14,rdi
-       ·  sub r14,rdx
-       ·  mov QWORD PTR [rsp+0x18],r13
-       ·  mov r13d,0x0
-       ·  cmp rax,r15
-       ·  setbe r13b
-       ·  mov r15d,0x0
-       ·  cmp r10,r14
-       ·  setbe r15b
-       ·  and r13d,r15d
-       ·  or r11d,r13d
-       ·  cmp r11b,0x0
-       ·  je L11
-       ·  mov r10,r9
-       ·  shl r10,0x2
-       ·  mov r11d,0x0
-       ·  cmp rax,0x0
-       ·  sete r11b
-       ·  mov r13d,0x0
-       ·  cmp r10,0x0
-       ·  sete r13b
-       ·  or r11d,r13d
-       ·  mov r13,r8
-       ·  sub r13,rdi
-       ·  mov r14,rdi
-       ·  sub r14,r8
-       ·  mov r15d,0x0
-       ·  cmp rax,r13
-       ·  setbe r15b
-       ·  mov eax,0x0
-       ·  cmp r10,r14
-       ·  setbe al
-       ·  and r15d,eax
-       ·  or r11d,r15d
-       ·  cmp r11b,0x0
-       ·  je L10
-       ·  mov eax,0x1
-       ·  mov r13,QWORD PTR [rsp+0x18]
-       ·  mov r14,QWORD PTR [rsp+0x10]
-       ·  mov r15,QWORD PTR [rsp+0x8]
-       ·  jmp L12
-L10:
-          mov eax,0x0
-          cmp r10,0x0
-          sete al
-          mov r13,QWORD PTR [rsp+0x18]
-          mov r14,QWORD PTR [rsp+0x10]
-          mov r15,QWORD PTR [rsp+0x8]
-          jmp L12
+       ·  jne L11
+          mov QWORD PTR [rsp],r9
+          mov rax,rsi
+          mov r10,rdi
+          mov r11,r8
+          jmp L14
 L11:
-          mov eax,0x0
-          cmp r10,0x0
-          sete al
-          mov r13,QWORD PTR [rsp+0x18]
-          mov r14,QWORD PTR [rsp+0x10]
-          mov r15,QWORD PTR [rsp+0x8]
+       ·  mov r11,rdx
+       ·  sub r11,rdi
+       ·  cmp rax,r11
+       ·  ja L13
+       ·  mov rax,rdi
+       ·  sub rax,rdx
+       ·  cmp r10,rax
+       ·  ja L12
+       ·  mov QWORD PTR [rsp],r9
+       ·  mov rax,rsi
+       ·  mov r10,rdi
+       ·  mov r11,r8
+       ·  jmp L14
 L12:
-       ·  add rsp,0x20
+          mov eax,0x0
+          jmp L18
+L13:
+          mov eax,0x0
+          jmp L18
+L14:
+       ·  shl rsi,0x2
+       ·  cmp rsi,0x0
+       ·  je L17
+       ·  shl r9,0x2
+       ·  cmp r9,0x0
+       ·  je L17
+       ·  mov QWORD PTR [rsp+0x8],r15
+       ·  mov r15,r8
+       ·  sub r15,r10
+       ·  cmp rsi,r15
+       ·  ja L16
+       ·  sub r10,r8
+       ·  cmp r9,r10
+       ·  ja L15
+       ·  mov r15,QWORD PTR [rsp+0x8]
+       ·  jmp L17
+L15:
+          mov esi,0x0
+          mov r8,r11
+          mov r9,QWORD PTR [rsp]
+          mov r15,QWORD PTR [rsp+0x8]
+          mov r10,rsi
+          mov rsi,rax
+          mov rax,r10
+          jmp L18
+L16:
+          mov esi,0x0
+          mov r8,r11
+          mov r9,QWORD PTR [rsp]
+          mov r15,QWORD PTR [rsp+0x8]
+          mov r10,rsi
+          mov rsi,rax
+          mov rax,r10
+          jmp L18
+L17:
+       ·  mov esi,0x1
+       ·  mov r8,r11
+       ·  mov r9,QWORD PTR [rsp]
+       ·  mov r10,rsi
+       ·  mov rsi,rax
+       ·  mov rax,r10
+L18:
+       ·  add rsp,0x10
        ·  ret
 a call starts here:
        ·  call L9
        ·  cmp eax,0x0
-       ·  jne L13
+       ·  jne L19
           ud2
-L13:
+L19:
        ·  call L8
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax]
 ```
 
 `instructions` in bench/programs.toml is 10.35 for this machine code.

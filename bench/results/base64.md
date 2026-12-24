@@ -1,6 +1,6 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
+2026-12-24 11:13 UTC, commit 50e2567f4  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.08 (2.08) | 1.97 (1.97) | 1.96 (1.97) | 1.30 (1.31) |
-| 131,072 | 2.07 (2.07) | 1.96 (1.96) | 1.96 (1.96) | 1.31 (1.31) |
-| 4,194,304 | 2.22 (2.48) | 2.16 (2.72) | 2.16 (2.65) | 1.39 (2.04) |
-| instructions | 13.21 | 12.35 | 12.35 | 9.04 |
-| bytes of code | 581 | 161 | 161 | 178 |
+| 4,096 | 2.08 (2.08) | 1.94 (1.97) | 1.92 (1.97) | 1.27 (1.31) |
+| 131,072 | 2.04 (2.07) | 1.96 (1.96) | 1.94 (1.96) | 1.29 (1.31) |
+| 4,194,304 | 2.25 (2.47) | 2.59 (2.67) | 2.32 (2.70) | 1.59 (2.70) |
+| instructions | 13.17 | 12.35 | 12.35 | 9.04 |
+| bytes of code | 530 | 161 | 161 | 178 |
 
 ## Heather, `base64` is measured
 
@@ -219,52 +219,39 @@ L5:
        ·  add rsp,0x20
        ·  ret
 L6:
-       ·  sub rsp,0x10
-       ·  mov eax,0x0
        ·  cmp rsi,0x0
-       ·  sete al
-       ·  mov r10d,0x0
+       ·  je L8
        ·  cmp rcx,0x0
-       ·  sete r10b
-       ·  or eax,r10d
-       ·  mov r10,rdx
-       ·  sub r10,rdi
-       ·  mov r11,rdi
-       ·  sub r11,rdx
-       ·  mov QWORD PTR [rsp+0x8],r15
-       ·  mov r15d,0x0
-       ·  cmp rsi,r10
-       ·  setbe r15b
-       ·  mov r10d,0x0
-       ·  cmp rcx,r11
-       ·  setbe r10b
-       ·  and r15d,r10d
-       ·  or eax,r15d
-       ·  cmp al,0x0
-       ·  je L7
-       ·  mov eax,0x1
-       ·  mov r15,QWORD PTR [rsp+0x8]
-       ·  jmp L8
+       ·  je L8
+       ·  mov rax,rdx
+       ·  sub rax,rdi
+       ·  cmp rsi,rax
+       ·  ja L7
+       ·  mov rax,rdi
+       ·  sub rax,rdx
+       ·  cmp rcx,rax
+       ·  jbe L8
+          mov eax,0x0
+          jmp L9
 L7:
           mov eax,0x0
-          cmp rcx,0x0
-          sete al
-          mov r15,QWORD PTR [rsp+0x8]
+          jmp L9
 L8:
-       ·  add rsp,0x10
+       ·  mov eax,0x1
+L9:
        ·  ret
 a call starts here:
        ·  call L6
        ·  cmp eax,0x0
-       ·  jne L9
+       ·  jne L10
           ud2
-L9:
+L10:
        ·  call L1
        ·  cmp eax,0x0
        ·  jne L3
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop
+          nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 13.21 for this machine code.
+`instructions` in bench/programs.toml is 13.17 for this machine code.
