@@ -1,6 +1,6 @@
 # checksum: what do the vector registers bring?
 
-2026-12-24 17:54 UTC, commit d2c0962bf with changes  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.15 (0.16) | 1.02 (1.02) | 0.15 (0.15) | 0.18 (0.18) |
-| 131,072 | 0.17 (0.17) | 1.00 (1.00) | 0.13 (0.13) | 0.17 (0.18) |
-| 4,194,304 | 0.53 (0.61) | 1.24 (2.19) | 0.49 (0.54) | 0.49 (0.65) |
+| 4,096 | 0.15 (0.16) | 0.97 (1.02) | 0.15 (0.15) | 0.18 (0.18) |
+| 131,072 | 0.17 (0.17) | 0.91 (1.00) | 0.13 (0.13) | 0.17 (0.17) |
+| 4,194,304 | 0.47 (0.56) | 1.19 (2.82) | 0.49 (0.56) | 0.50 (0.56) |
 | instructions | 0.99 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 196 | 35 | 246 | 116 |
 

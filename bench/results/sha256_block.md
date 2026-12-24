@@ -1,6 +1,6 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 17:54 UTC, commit d2c0962bf with changes  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 13.25 (13.27) | 11.43 (11.49) | 11.82 (11.83) | 12.71 (12.75) |
-| 8,192 | 13.85 (14.00) | 11.82 (11.95) | 12.02 (12.06) | 13.11 (13.28) |
-| 262,144 | 14.05 (15.02) | 12.20 (12.78) | 12.34 (12.49) | 13.82 (13.87) |
+| 256 | 13.16 (13.25) | 11.48 (11.49) | 11.83 (11.83) | 12.71 (12.72) |
+| 8,192 | 13.67 (13.85) | 11.35 (11.90) | 12.00 (12.19) | 13.18 (13.35) |
+| 262,144 | 13.97 (14.08) | 12.10 (12.29) | 12.35 (12.43) | 13.85 (14.03) |
 | instructions | 70.19 | 61.50 | 50.38 | 62.38 |
 | bytes of code | 1112 | 568 | 527 | 493 |
 
