@@ -79,6 +79,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         PriorityQueue::get_first TreeMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
+    ("std", "std::text", "Utf8::decode_iff Utf8::encode_injective Utf8::valid_iff Utf8::valid_up_to_is Regex::utf8_string"),
 ];
 
 fn check(name: &str, paths: &[&str], skip: &[&str], steps: u64, slow: usize) {

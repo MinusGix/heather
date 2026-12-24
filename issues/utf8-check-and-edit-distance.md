@@ -19,9 +19,13 @@ C-like code. Neither has a place in the plan for the new compiler, and no other 
 
 ## Today
 
-The library has the decoder (`lib/std/text/utf8.hthr`) and nothing on edit distance. The old examples don't check.
+**UTF-8 is done** ([utf8_check.hthr](../lib/std/text/utf8_check.hthr), 2026-12-24), as part 1 below asks. `Utf8::valid_iff` says that the loop says yes exactly if the first `n` bytes are a text, and
+`Utf8::valid_up_to_is` that the other loop finds the place up to which they are. The race's program ([utf8_valid](../bench/programs/utf8_valid/utf8_valid.hthr)) is the same loop, and has a theorem that says so. What is
+missing there is the link from the machine code to the function: the program is compiled, and no theorem mentions both.
 
-I tried a UTF-8 check as a table of nine states on 2026-12-24. The function is right on examples by `Refl()`, and `by read`
+The library has nothing on edit distance. The old examples don't check.
+
+Before that, I tried a UTF-8 check as a table of nine states on 2026-12-24. The function is right on examples by `Refl()`, and `by read`
 makes code for the step and for the loop within 3 seconds:
 
 ```heather
@@ -35,14 +39,14 @@ declaration`. The step alone, about 25 comparisons, is too large ([[self-hosted-
 
 ## What should happen
 
-1. The theorem about UTF-8, for the function above. This needs no compiler: `valid(xs) = true` exactly when the decoder gives a text.
+1. ~~The theorem about UTF-8. This needs no compiler: `valid(xs) = true` exactly when the decoder gives a text.~~ Done.
 2. Edit distance in `lib/std/text`: the definition, and that it is the smallest number of edits. The old proof was
    about 240 lines and uses only lists and numbers.
 3. Myers' method with its theorem. Compiled, it needs a count of bits ([[verified-lowering-instruction-coverage]]) and a
    table of 256 words that it fills.
 4. Both as functions that C can call, next to the usual C versions in speed ([[machine-code-speed-tools]]).
 
-1 and 2 can be done now, by different people. What the old UTF-8 proof read like, and why, is in [[utf8-example-elegance]].
+2 can be done now. What the old UTF-8 proof read like, and why, is in [[utf8-example-elegance]].
 
 ## Worth reusing
 
