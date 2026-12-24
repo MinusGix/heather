@@ -48,13 +48,6 @@ import self::counted;
 import self::lanes::chosen::{ Native::Spread::lanes_right };
 
 namespace Native {
-    theorem buffer_known(next: Nat, now: Versions(), d: Desc, is_: is_buffer(d) = true, old: NotOld(next, now, d)): (buf_of(d)).area < next {
-        match d generalizing (is_, old) {
-            buffer(_) => old.snd,
-            _ => impossible_ft(is_)
-        }
-    }
-
     // ## Products
     theorem product_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, w: Width, x, y: Arg, s: Mach, by_: Option<Scale>, is_: multiple_of(y) = by_): ChosenRight(own, f, may, A, who, next, n, now, multiply_by(ok, w, x, y, n, by_), Ty::word(w), BitVec::mul(low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y))), s) {
         match by_ generalizing (is_) {
@@ -94,7 +87,7 @@ namespace Native {
             },
             compare(k, w) => {
                 let b := both_true(_, _, ok);
-                no_code(A, who, next, n, now, _, _, Ty::bit, _, s, λ at' g => chain(compare_right(k, w, _, _), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => compare_of(k, x, y), word_stays(A, who, next, n, w, _, _, s, h.fst, b.fst)(at', g), word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', g))), ())
+                no_code(A, who, next, n, now, _, _, Ty::bit, _, s, λ at' g => chain(compare_ask_right(k, w, word_arg(at_(0)), word_arg(at_(1)), _), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => compare_of(k, x, y), word_stays(A, who, next, n, w, _, _, s, h.fst, b.fst)(at', g), word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', g))), ())
             },
             shift(k, w) => {
                 let b := both_true(_, _, ok);
@@ -157,7 +150,7 @@ namespace Native {
                 let b := both_true(_, _, ok);
                 suffix_right(A, who, next, n, now, _, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd)
             },
-            lanes(m, o) => Spread::lanes_right(A, who, next, n, now, m, o, v, at_, s, h, fine, ok)
+            lanes(m, o) => Spread::lanes_right(A, who, next, n, now, stores, m, o, v, at_, s, h, olds, fine, ok)
         }
     }
 }

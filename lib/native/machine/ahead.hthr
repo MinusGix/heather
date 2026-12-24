@@ -62,6 +62,10 @@ namespace Native {
         match o {
             load(_) => λ xs => Spot::mk(xs.fst.n, xs.snd.fst.n),
             store(_) => λ xs => Spot::mk(xs.fst.n, xs.snd.fst.n),
+            lanes(_, o) => match o {
+                store_lanes(_) => λ xs => Spot::mk(xs.fst.n, xs.snd.fst.n),
+                _ => λ _ => Spot::mk(0, 0)
+            },
             _ => λ _ => Spot::mk(0, 0)
         }
     }
@@ -164,6 +168,10 @@ namespace Native {
     fn is_put(o: Op) → Bool {
         match o {
             store(_) => true,
+            lanes(_, o) => match o {
+                store_lanes(_) => true,
+                _ => false
+            },
             _ => false
         }
     }

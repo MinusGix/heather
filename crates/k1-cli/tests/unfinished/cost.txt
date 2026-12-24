@@ -1,34 +1,16 @@
-# std::cost: most rest on seven equations that Heather writes for functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md). The others are examples that count in unary
-std::cost::binary_counter::count_to::loop_eq
-std::cost::binary_counter::count_to_cost
+# std::cost: examples that count in unary, and four that are or rest on equations that Heather writes for functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md)
 std::cost::binary_counter::count_to_eight
-std::cost::binary_counter::count_to_flips
-std::cost::binary_search::search_from#agrees
-std::cost::binary_search::search_from_cost
-std::cost::binary_search::search_from_eq
 std::cost::binary_search::search_from_place
 std::cost::euclid::euclid_computes
-std::cost::growing_vector::larger::loop_eq
-std::cost::growing_vector::larger_cost
-std::cost::growing_vector::larger_places
-std::cost::growing_vector::make_room_cost
 std::cost::growing_vector::nine_pushes
 std::cost::growing_vector::push_all::loop_eq
 std::cost::growing_vector::push_all_copies
-std::cost::growing_vector::push_all_cost
-std::cost::growing_vector::push_cost
 std::cost::growth::starts_for_100
 # std::cost::kruskal: a union-find is a structure that holds lists, and one example counts in unary (issues/small-kernel-opens-structures-first.md)
-std::cost::kruskal::UnionFind::follows_union
 std::cost::kruskal::towns_cost
 std::cost::merge_sort::by_age
-std::cost::merge_sort::merge#agrees
-std::cost::merge_sort::merge_alike
-std::cost::merge_sort::merge_eq
-std::cost::merge_sort::merge_rule
 std::cost::merge_sort::merge_sort#agrees
 std::cost::merge_sort::merge_sort_eq
 std::cost::merge_sort::ten_cards
-std::cost::methods::search_from_is
 std::cost::recurrence::the_table
 std::cost::union_find::UnionFind::eight_elements

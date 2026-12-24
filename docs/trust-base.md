@@ -47,7 +47,7 @@ matter for point 3.
 | Purpose | small and easy to audit | fast |
 | Size, without tests and command-line tools | 2,366 lines of Rust | 5,827 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
-| Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
+| Shortcuts | [one](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
 
 Neither uses `unsafe` Rust or any outside library.
 
@@ -223,6 +223,24 @@ what you trust, and every one belongs in this table.
 4. It goes in this table in the same change, with a test that tries to misuse it.
 5. The small kernel doesn't get it.
 
+### The shortcut in the small kernel
+
+Two terms that are written the same are equal. The small kernel says so without
+evaluating them. The rule behind it is that a term is equal to itself. It needs no
+type and no other rule, and the kernel only compares what it has already typed in
+one context, so the same text means the same there.
+
+It is the function `same` in `crates/k1/src/check.rs`, about 20 lines. If it took two different
+terms for the same, the kernel would accept a false proof, so you do trust it. A
+"no" decides nothing. The hashes in it are there for speed: two numbers with the same
+hash can be found in a few seconds, so equal hashes never decide either. The tests in
+`crates/k1/src/tests.rs` give every kind of term the same hash and change one part at a time.
+
+**After a change to `crates/k1`,** two scripts test it beyond the ordinary tests. `scripts/kernel-damage --base COMMIT`
+damages the library in many places and compares what the kernel says with and without the change.
+`scripts/kernel-mutants --kind chosen` puts 21 mistakes into `same`, one at a time, and fails if the tests
+don't notice one.
+
 ### How fast arithmetic is checked
 
 When you define a function, the kernel looks at its shape. If it could be one of the
@@ -317,7 +335,7 @@ plain C. It is there to check these assumptions.
 file, the program gets to the system call that writes the function's result, or it stops because a precondition doesn't hold. It uses no axioms. Instead of a linker, a caller and a header, it rests on these:
 
 - **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr). Linux puts each segment in memory at its address
-  and with its rights, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
+  and with its rights, fills it up with zeros if it is larger there than in the file, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
 - **There is enough stack.** The theorem names the number of words, except for functions that call themselves.
 - **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest.
 

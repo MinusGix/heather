@@ -141,7 +141,12 @@ namespace Elf {
         reads: read_program(file) = Some(call_of(code, start, g, vs))
     }
 
-    theorem first_low(entry: Nat, d, t: Segment, h: can_start(Program::mk(entry, [d, t])) = true): len(d.content) < pow(2, 64) { word_room(d.address, len(d.content), well_low(before_segments(2), d.address, len(d.content), 0, (both(_, _, (can_start_parts(Program::mk(entry, [d, t]), h)).placed)).fst)) }
+    theorem first_low(entry: Nat, d, t: Segment, h: can_start(Program::mk(entry, [d, t])) = true): len(d.content) < pow(2, 64) {
+        let at_ := d.stored.place_of(before_segments(2));
+        have placed: well_placed(at_, d.address, (d.stored).size, 0) = true := (both(_, _, (can_store_parts((Program::mk(entry, [d, t])).written, h)).placed)).fst;
+        rw(stored_size(d)) in placed;
+        word_room(d.address, len(d.content), well_low(at_, d.address, len(d.content), 0, placed))
+    }
 
     theorem is_written(code: List<u8>, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params), start: Nat, file: List<u8>, written: call_file(code, start, o, g, vs) = Some(file)): Written(code, o, g, vs, start, file) {
         let p := call_of(code, start, g, vs);
