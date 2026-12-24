@@ -2,7 +2,7 @@
 //! with the fast one (docs/trust-base.md).
 use heather_k1::{Decl, wire};
 use heather_k1_modules::{Build, build_files, files};
-use std::{collections::BTreeSet, fs, path::{Path, PathBuf}, process::Command};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::Write, path::{Path, PathBuf}, process::Command};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -28,11 +28,47 @@ fn build(paths: &[&str], skip: &[&str]) -> Build {
     build_files(&Path::new(ROOT).join("target/k1-cache"), &sources).unwrap()
 }
 
-/// Replay these modules. `slow` proofs, and no more, may need over `steps`
-/// steps or too deep a term. Those rest on the fast kernel alone.
-fn replay(name: &str, build: &Build, steps: u64, slow: usize) {
+/// The proofs that the small kernel may leave unfinished, by name. They rest on
+/// the fast kernel alone. unfinished/README.md says how to change a list.
+struct List { path: PathBuf, reasons: BTreeMap<String, String>, names: BTreeSet<String> }
+
+impl List {
+    fn of(name: &str) -> Self {
+        let path = Path::new(ROOT).join(format!("crates/k1-cli/tests/unfinished/{name}.txt"));
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        let (reasons, names): (Vec<_>, Vec<_>) = text.lines().filter(|line| !line.is_empty()).partition(|line| line.starts_with('#'));
+        let reasons = reasons.iter().map(|line| {
+            let (area, why) = line.trim_start_matches(['#', ' ']).split_once(": ").unwrap_or_else(|| panic!("{path:?}: a reason is `# area: why`, not `{line}`"));
+            (area.to_owned(), why.to_owned())
+        }).collect();
+        Self { path, reasons, names: names.into_iter().map(str::to_owned).collect() }
+    }
+
+    /// The closest area around this name that has a reason.
+    fn area(&self, name: &str) -> Option<&str> {
+        self.reasons.keys().rev().find(|area| name.strip_prefix(*area).is_some_and(|rest| rest.starts_with("::"))).map(String::as_str)
+    }
+
+    /// Each reason stands in front of the names of its area.
+    fn write(&self) {
+        let used: BTreeSet<_> = self.names.iter().filter_map(|name| self.area(name)).collect();
+        let mut lines: BTreeMap<&str, String> = self.names.iter().map(|name| (name.as_str(), name.clone())).collect();
+        lines.extend(self.reasons.iter().filter(|(area, _)| used.contains(area.as_str())).map(|(area, why)| (area.as_str(), format!("# {area}: {why}"))));
+        fs::write(&self.path, lines.into_values().map(|line| line + "\n").collect::<String>()).unwrap();
+    }
+}
+
+/// Replay these modules. Each declaration has this many steps. What needs more,
+/// or too deep a term, has to be on the list, if there is one. The modules that
+/// were left out can still be here as imports, and have a test of their own.
+fn replay(name: &str, build: &Build, skip: &[&str], steps: u64) {
     let linked = build.link(build.batches.iter().flatten().map(String::as_str)).unwrap();
     assert!(!linked.decls.iter().any(|d| matches!(d, Decl::Axiom { .. })), "{name} has an axiom");
+    let mut list = List::of(name);
+    // The list has what comes close to the limit too. So a proof isn't on it
+    // today and off it tomorrow, when it takes a few steps more or less.
+    let write = std::env::var_os("UNFINISHED").is_some() && list.path.exists();
+    let steps = if write { steps / 5 * 4 } else { steps };
     let path = std::env::temp_dir().join(format!("heather-library-{}-{name}.k1", std::process::id()));
     fs::write(&path, wire::encode(&linked.decls).unwrap()).unwrap();
     let out = Command::new(binary()).arg("replay").arg(&path)
@@ -40,12 +76,32 @@ fn replay(name: &str, build: &Build, steps: u64, slow: usize) {
     fs::remove_file(&path).unwrap();
     let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
     assert!(out.status.success(), "{name}: {text}");
-    let list = text.split("\"unfinished\":[").nth(1).unwrap().split(']').next().unwrap();
-    let unfinished: Vec<_> = list.split(", ").filter(|id| !id.is_empty())
-        .map(|id| linked.symbols[id.parse::<usize>().unwrap()]).map(|s| format!("{}::{}", s.module, s.name)).collect();
-    eprintln!("{name}: {} declarations, unfinished: {unfinished:#?}", linked.decls.len());
     assert!(text.contains(&format!("\"entries\":{},\"axioms\":0,", linked.symbols.len())), "{text}");
-    assert!(unfinished.len() <= slow, "{name}: {} unfinished, at most {slow} expected", unfinished.len());
+    let ids = text.split("\"unfinished\":[").nth(1).unwrap().split(']').next().unwrap();
+    let skip: Vec<_> = skip.iter().map(|path| path.replace('/', "::")).collect();
+    let skipped = |module: &str| skip.iter().any(|s| module.strip_prefix(s.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with("::")));
+    let all: BTreeSet<_> = linked.symbols.iter().map(|s| format!("{}::{}", s.module, s.name)).collect();
+    let unfinished: BTreeSet<_> = ids.split(", ").filter(|id| !id.is_empty()).map(|id| linked.symbols[id.parse::<usize>().unwrap()])
+        .filter(|s| !skipped(&s.module)).map(|s| format!("{}::{}", s.module, s.name)).collect();
+    let new: Vec<_> = unfinished.difference(&list.names).cloned().collect();
+    let (absent, there): (Vec<_>, Vec<_>) = list.names.iter().partition(|name| !all.contains(*name));
+    let done = there.iter().filter(|name| !unfinished.contains(**name)).count();
+    let counts = format!("{name}: {} declarations, {} unfinished of {} on the list, {} new, {} that don't exist any more",
+        linked.decls.len(), unfinished.len(), list.names.len(), new.len(), absent.len());
+    eprintln!("{counts}");
+    let how = format!("UNFINISHED=write scripts/test -p heather-k1-cli --test library {name}");
+    if write {
+        list.names = unfinished;
+        list.write();
+    } else {
+        // Written like this, it is shown for a test that passes too.
+        if !absent.is_empty() || done * 10 > there.len() { writeln!(std::io::stderr(), "== {counts}. `{how}` tidies up ==").unwrap(); }
+        let advice = if list.path.exists() { format!("If it has to be so, or they are new, run `{how}`. The commit says why") }
+            else { "Nothing else here is unfinished, so there is no list for it".into() };
+        assert!(new.is_empty(), "{name}: the small kernel doesn't finish these in {steps} steps:\n  {}\nDid your change make them more expensive? {advice}.", new.join("\n  "));
+    }
+    let unexplained: Vec<_> = list.names.iter().filter(|name| list.area(name).is_none()).map(String::as_str).collect();
+    assert!(unexplained.is_empty(), "{:?} has no reason for these. Write a line `# area: why` for their module:\n  {}", list.path, unexplained.join("\n  "));
 }
 
 /// Results that others build on, by group and area. A library still checks
@@ -90,7 +146,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         List::distance_way List::distance_least List::distance_symm List::distance_triangle List::distance_end EditRow::distance_is"),
 ];
 
-fn check(name: &str, paths: &[&str], skip: &[&str], steps: u64, slow: usize) {
+fn check(name: &str, paths: &[&str], skip: &[&str], steps: u64) {
     heather_k1::nesting::deep(|| {
         let build = build(paths, skip);
         for (_, area, names) in RESULTS.iter().filter(|(group, ..)| *group == name) {
@@ -99,7 +155,7 @@ fn check(name: &str, paths: &[&str], skip: &[&str], steps: u64, slow: usize) {
             let missing: Vec<_> = names.split_whitespace().filter(|name| !proved.contains(name)).collect();
             assert!(missing.is_empty(), "{area} no longer proves {missing:?}");
         }
-        replay(name, &build, steps, slow);
+        replay(name, &build, skip, steps);
     })
 }
 
@@ -108,58 +164,25 @@ const MATHEMATICS: [&str; 9] = ["std/algebra", "std/analysis", "std/codata", "st
 const ALL_STEPS: u64 = 100_000_000;
 
 #[test]
-fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &[], ALL_STEPS, 0) }
+fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &[], ALL_STEPS) }
 
 /// Its records carry the proofs of their laws, which the small kernel checks
 /// one record after another. So this runs beside the rest.
 #[test]
-fn category_theory_in_the_small_kernel() { check("category", &["std/category"], &[], ALL_STEPS, 0) }
-
-/// Most of the unfinished ones rest on seven equations that Heather writes for
-/// functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md).
-/// The others are examples that count in unary.
-#[test]
-fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &[], 20_000_000, 29) }
+fn category_theory_in_the_small_kernel() { check("category", &["std/category"], &[], ALL_STEPS) }
 
 #[test]
-fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS, 0) }
+fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &MATHEMATICS, 20_000_000) }
+
+#[test]
+fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS) }
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
-/// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 1122: 40 compute
-/// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
-/// `std/finite` and `std/graph` it is 71, besides two algorithms named below: 21
-/// compute examples, and the others are about pairs, sets and tables. In `std/memory` it is 71 about its hash
-/// tables, which are structures that hold finite maps. With 20 times the
-/// steps, 36 of what were 79 finish, and 26 of the hash tables. The trees, tries,
-/// heaps and union-find in `std/data` have 54 for the same reasons, of which 7
-/// of the 8 for `BitTree` and `Eytzinger` finished with 20 times the steps, and
-/// Fenwick trees and windows 12 more. The values of classes, the pairs that
-/// stay apart and congruence closure on top of the union-find have 34, of which
-/// 11 finish with 20 times the steps. Dijkstra's algorithm and `lower` in the
-/// priority queue have 11. Kruskal's algorithm has 19: 5 examples, and theorems that
-/// compare graphs, of which 5 don't finish with 20 times the steps. The UTF-8 check has 28 and the edit
-/// distance 24. Of the first 20 of those, 16 don't finish with 20 times the steps either,
-/// among them the program with one row: sums of words are counted in unary
-/// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 38, and 4
-/// in `std/core/source`: texts, a `match` on error numbers, and equations of loops
-/// (issues/small-kernel-repeats-shared-terms.md). `std/data/lanes`, and SHA-2 by
-/// four, have 72: loops that count with a word, and what is proved of them. That such a
-/// loop ends is a fact about words below 2^64, and each loop carries a copy of its proof
-/// (issues/proofs-in-definitions-as-theorems.md).
-/// AES and GCM have 92: the examples of the standards, facts about all 256 bytes,
-/// words of 128 bits, and what is proved with them.
-/// The heap in `std/memory`
-/// has 265, and the hash table on its blocks 111: they compute with words, and more
-/// steps help few of them. When the heap had 134, one more
-/// case in the small kernel would have left 92 of those
-/// (issues/small-kernel-opens-numbers-under-succ.md). Two of them, `same::second_part` and
-/// `examples::three`, are here since `*` on `ℕ` computes
-/// (issues/small-kernel-compares-equal-spellings-by-unfolding.md).
+/// one counts in unary. A few steps are enough to tell which they are.
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 1123)
+    check("std", &["std"], &done, 5_000_000)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it

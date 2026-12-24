@@ -70,8 +70,10 @@ the kernel written in Heather, with no axioms** and nothing left over.
 
 Proofs about machine words are too slow for it. `heather replay` lists each proof it
 couldn't finish, and everything that rests on one, then fails. `--partial` accepts
-that result. In the rest of `std` the test allows 424 declarations to stay
-unfinished after 5 million steps each. The ones that no limit finishes rest on the
+that result. In the rest of `std` some don't finish in the 5 million steps that the
+test gives each. Their names are in
+[crates/k1-cli/tests/unfinished](../crates/k1-cli/tests/unfinished/README.md), with a
+reason for each area. The ones that no limit finishes rest on the
 fast kernel alone. So do the libraries outside `std` that work on words, `native` and
 `x86`, which this test leaves out.
 
