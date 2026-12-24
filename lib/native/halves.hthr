@@ -274,7 +274,7 @@ namespace Native {
             match below_or_ge(h, g) {
                 Inl(less) => chain(mapped(over, leb_true(Succ(h), g, less)), flip(leb_true(a, b, digits_below(p, h, g, l, m, a, b, less, hl, ha, hb)))),
                 Inr(rest) => chain(mapped(over, leb_false(Succ(h), g, by omega)), match below_or_ge(g, h) {
-                    Inl(more) => chain(mapped(even, same_no(h, g, more)), flip(leb_false(a, b, digits_above(p, h, g, l, m, a, b, more, hm, ha, hb)))),
+                    Inl(above) => chain(mapped(even, same_no(h, g, above)), flip(leb_false(a, b, digits_above(p, h, g, l, m, a, b, above, hm, ha, hb)))),
                     Inr(other) => {
                         have is: h == g := by omega;
                         have sides: mul(h, Succ(p)) == mul(g, Succ(p)) := mapped(|n: Nat| mul(n, Succ(p)), is);

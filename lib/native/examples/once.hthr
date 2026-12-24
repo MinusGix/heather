@@ -185,8 +185,8 @@ fn at_three_native → Native(at_three) { by read }
 // ## Once each
 theorem sum_once: Native::counts(sum_native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
-// The loop's end and the two answers of the search.
-theorem lower_bound_once: Native::counts(lower_bound_native) = Native::Counts::mk(1, 0, 3, 0) { Refl() }
+// The loop's end, and which half goes on. A division by 2 needs no test.
+theorem lower_bound_once: Native::counts(lower_bound_native) = Native::Counts::mk(1, 0, 2, 0) { Refl() }
 
 // The inner loop gives back the buffer and an index. It stores twice.
 theorem sort_once: Native::counts(sort_native) = Native::Counts::mk(2, 0, 3, 2) { Refl() }

@@ -1321,8 +1321,10 @@ impl Elab<'_, '_> {
             Var(_) => Ok(false),
             Pi(..) | Sigma(..) | Sort(_) | Unit(_) | Empty(_) | Id(..) | SEq(..) | Squash(_) => Ok(false),
             // A meta or stuck computation may later expose this
-            // constructor. Counting it as a binder would lose a test.
-            _ if builtin || self.module.families.values().any(owns_ctor) =>
+            // constructor. Counting it as a binder would lose a test. A type
+            // that this module can't name doesn't count: it is loaded because
+            // of another one, and then this source is read for that one again.
+            _ if builtin || self.module.families.iter().any(|(&id, family)| owns_ctor(family) && self.module.denotes(&family.owner, id)) =>
                 Err("ambiguous constructor pattern: specify the field type or rename the binder".into()),
             _ => Ok(false),
         }

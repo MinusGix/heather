@@ -1,97 +1,177 @@
-import std::data::store::support;
+// A priority queue: it always knows its smallest item.
+//
+//     let h := MinHeap::of([5, 2, 9]);
+//     h.first()             // Some(2)
+//     h.rest().first()      // Some(5)
+//
+// Inserting an item, removing the smallest and merging two heaps take as many steps as
+// the right edges are long: at most 20 for a million items.
+//
+// The heap carries the proofs that it is in order and that its right edges are short.
+// `items` says what is in it, as a multiset, and the laws say what each operation does
+// to that.
+export import self::leftist;
+import std::core::condition;
+import std::finite::entries;
+import std::finite::multiset;
+import std::tactic::ground;
 
-// Leftist meld. The outer recursion shortens a's right spine. The inner
-// recursion shortens b's right spine while a remains fixed.
-inductive MinHeap {
-    HeapEmpty,
-    HeapNode(rank: Nat, key: Nat, left: MinHeap, right: MinHeap)
+struct MinHeap<A: Compare> {
+    tree: HeapTree<A>,
+    ordered: ∥HeapTree::Ordered(tree)∥,
+    leaning: ∥HeapTree::Leaning(tree)∥,
 }
 
-fn heap_rank(h: MinHeap) → Nat {
-    match h {
-        HeapEmpty => 0,
-        HeapNode(r, x, a, b) => r
+namespace MinHeap<A: Compare> {
+    fn empty → MinHeap<A> { MinHeap { tree: HeapTree::leaf, ordered: Squash::mk(Triv), leaning: Squash::mk(Triv) } }
+
+    fn single(x: A) → MinHeap<A> {
+        MinHeap {
+            tree: HeapTree::node(1, x, HeapTree::leaf, HeapTree::leaf),
+            ordered: Squash::mk(⟨HeapTree::at_most_leaf(x), HeapTree::at_most_leaf(x), Triv, Triv⟩),
+            leaning: Squash::mk(⟨Refl(), le_refl(0), Triv, Triv⟩),
+        }
+    }
+
+    fn merge(h, k: MinHeap<A>) → MinHeap<A> {
+        MinHeap {
+            tree: h.tree.merge(k.tree),
+            ordered: squash_bind(h.ordered, λ a => squash_map(k.ordered, λ b => HeapTree::ordered_merge(a, b))),
+            leaning: squash_bind(h.leaning, λ a => squash_map(k.leaning, λ b => HeapTree::leaning_merge(a, b))),
+        }
+    }
+
+    fn insert(h: MinHeap<A>, x: A) → MinHeap<A> { (single(x)).merge(h) }
+
+    fn first(h: MinHeap<A>) → Option<A> { h.tree.top() }
+
+    // Everything but the first item.
+    fn rest(h: MinHeap<A>) → MinHeap<A> {
+        MinHeap {
+            tree: h.tree.rest(),
+            ordered: squash_map(h.ordered, λ a => HeapTree::ordered_rest(a)),
+            leaning: squash_map(h.leaning, λ a => HeapTree::leaning_rest(a)),
+        }
+    }
+
+    fn size(h: MinHeap<A>) → ℕ { h.tree.size() }
+
+    fn items(h: MinHeap<A>) → Multiset<A> { h.tree.items() }
+}
+
+fn MinHeap::of<A: Compare>(xs: List<A>) → MinHeap<A> {
+    match xs {
+        Nil => MinHeap::empty,
+        Cons(x, _) with (rest) => rest.insert(x)
     }
 }
 
-fn heap_len(h: MinHeap) → Nat {
-    match h {
-        HeapEmpty => 0,
-        HeapNode(r, x, a, b) with (l, u) => Succ(l + u)
+fn Option::before<A>(first: Option<A>, rest: List<A>) → List<A> {
+    match first {
+        None => Nil,
+        Some(x) => Cons(x, rest),
     }
 }
 
-fn heap_node(x: Nat, a, b: MinHeap) → MinHeap { choose(leb(heap_rank(b), heap_rank(a)), HeapNode(Succ(heap_rank(b)), x, a, b), HeapNode(Succ(heap_rank(a)), x, b, a)) }
-
-fn heap_merge(a, b: MinHeap) → MinHeap {
-    match a generalizing (b) {
-        HeapEmpty => b,
-        HeapNode(r, x, l, t) with (il, it) => match b {
-            HeapEmpty => HeapNode(r, x, l, t),
-            HeapNode(s, y, m, u) with (im, iu) => choose(leb(x, y), heap_node(x, l, it(HeapNode(s, y, m, u))), heap_node(y, m, iu)),
-        },
+// The first `n` items, smallest first.
+fn MinHeap::take<A: Compare>(n: ℕ, h: MinHeap<A>) → List<A> {
+    match n generalizing (h) {
+        0 => Nil,
+        _ + 1 with (more) => h.first().before(more(h.rest())),
     }
 }
 
-fn heap_singleton(x: Nat) → MinHeap { HeapNode(1, x, HeapEmpty, HeapEmpty) }
+fn MinHeap::in_order<A: Compare>(h: MinHeap<A>) → List<A> { MinHeap::take(h.size(), h) }
 
-fn heap_push(h: MinHeap, x: Nat) → MinHeap { heap_merge(heap_singleton(x), h) }
+// What is in the heap.
+namespace MinHeap<A: Compare> {
+    theorem items_empty: (empty<A>).items() = Multiset::empty { Refl() }
 
-fn heap_peek_min(h: MinHeap) → Option<Nat> {
-    match h {
-        HeapEmpty => None,
-        HeapNode(r, x, a, b) => Some(x)
+    theorem items_single(x: A): (single(x)).items() = Multiset::single(x) { Multiset::ext(λ a => trans(_, _, _, HeapTree::count_node(1, x, HeapTree::leaf, HeapTree::leaf, a), by ground(Multiset::count_single(x, a)))) }
+
+    theorem items_merge(h, k: MinHeap<A>): h.merge(k).items() = h.items() + k.items() {
+        Multiset::ext(λ a => trans(_, _, _, HeapTree::count_merge(h.tree, k.tree, a), sym(_, _, Multiset::count_add(h.items(), k.items(), a))))
+    }
+
+    theorem items_insert(h: MinHeap<A>, x: A): h.insert(x).items() = Multiset::single(x) + h.items() { trans(_, _, _, items_merge(single(x), h), by rw(items_single(x))) }
+
+    theorem items_of(xs: List<A>): (of(xs)).items() = Multiset::of(xs) {
+        match xs {
+            Nil => Refl(),
+            Cons(x, t) with (ih) => trans(_, _, _, items_insert(of(t), x), by rw(ih, Multiset::of_cons(x, t))),
+        }
+    }
+
+    theorem size_items(h: MinHeap<A>): h.items().size() = h.size() { HeapTree::size_items(h.tree) }
+}
+
+// The first item is the smallest, and the rest is the rest.
+namespace MinHeap<A: Compare> {
+    theorem first_none({ h: MinHeap<A> }, none: h.first() = None): h.items() = Multiset::empty { HeapTree::items_of_none(none) }
+
+    theorem items_rest({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): h.items() = Multiset::single(x) + h.rest().items() {
+        have parts: (∀ a: A, h.items().count(a) = (if a = x { 1 } else { 0 }) + h.rest().items().count(a)) := λ a => HeapTree::count_rest(first, a);
+        Multiset::ext(λ a => {
+            rw(Multiset::count_add(Multiset::single(x), h.rest().items(), a), Multiset::count_single(x, a));
+            parts(a)
+        })
+    }
+
+    theorem size_rest({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): h.size() = h.rest().size() + 1 { HeapTree::size_rest(t := h.tree, first) }
+
+    theorem first_least({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x), a: A, there: 0 < h.items().count(a)): x <= a {
+        Squash::recover_with(squash_map(h.ordered, λ o => HeapTree::top_least(t := h.tree, o, first, a, there)), (A.le_decide(x, a)).dec)
+    }
+
+    theorem has_first({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): 0 < h.items().count(x) {
+        rw(items_rest(first), Multiset::count_add(Multiset::single(x), h.rest().items(), x), Multiset::count_single(x, x));
+        by ground(A.eq_bit(x, x))
     }
 }
 
-fn heap_pop_min(h: MinHeap) → MinHeap {
-    match h {
-        HeapEmpty => HeapEmpty,
-        HeapNode(r, x, a, b) => heap_merge(a, b)
+// Taking out every item sorts them.
+namespace MinHeap<A: Compare> {
+    theorem take_succ(n: ℕ, h: MinHeap<A>): take(Succ(n), h) = h.first().before(take(n, h.rest())) { Refl() }
+
+    theorem take_sorts(n: ℕ, h: MinHeap<A>, enough: h.size() <= n): Sorted(take(n, h)) ∧ (∀ a: A, (take(n, h)).count(a) = h.items().count(a)) {
+        match n generalizing (h, enough) {
+            0 => match Option::cases(h.first()) {
+                Inl(none) => ⟨Triv, λ a => by rw(first_none(none))⟩,
+                Inr(⟨x, first⟩) => {
+                    rw(size_rest(first)) in enough;
+                    have none: Empty := by omega;
+                    match none {}
+                },
+            },
+            Succ(m) with (ih) => match Option::cases(h.first()) {
+                Inl(none) => {
+                    rw(take_succ(m, h), none);
+                    ⟨Triv, λ a => by rw(first_none(none))⟩
+                },
+                Inr(⟨x, first⟩) => {
+                    rw(size_rest(first)) in enough;
+                    let ⟨sorted, same⟩ := ih(h.rest(), by omega);
+                    rw(take_succ(m, h), first);
+                    ⟨⟨λ y there => first_least(first, y, {
+                        have more: 0 < h.rest().items().count(y) := by ground(same(y), (List::mem_iff_count(take(m, h.rest()), y)).mp(there));
+                        rw(items_rest(first), Multiset::count_add(Multiset::single(x), h.rest().items(), y));
+                        by omega
+                    }), sorted⟩, λ a => {
+                        rw(items_rest(first), Multiset::count_add(Multiset::single(x), h.rest().items(), a), Multiset::count_single(x, a), -same(a));
+                        Refl()
+                    }⟩
+                },
+            },
+        }
+    }
+
+    theorem in_order_sorts(h: MinHeap<A>): h.in_order() = h.items().elems {
+        let ⟨sorted, same⟩ := take_sorts(h.size(), h, le_refl(h.size()));
+        Sorted::unique(h.in_order(), h.items().elems, sorted, Sorted::recover(h.items().sorted), same)
     }
 }
 
-theorem heap_len_node_case(x: Nat, a, b: MinHeap, c: Bool): heap_len(choose(c, HeapNode(Succ(heap_rank(b)), x, a, b), HeapNode(Succ(heap_rank(a)), x, b, a))) == Succ(heap_len(a) + heap_len(b)) {
-    match c {
-        true => Refl(),
-        false => cong(|n: Nat| Succ(n), heap_len(b) + heap_len(a), heap_len(a) + heap_len(b), add_comm(heap_len(b), heap_len(a)))
-    }
+// So a heap sorts a list.
+theorem MinHeap::in_order_of<A: Compare>(xs: List<A>): (MinHeap::of(xs)).in_order() = xs.sort() {
+    trans(_, _, _, MinHeap::in_order_sorts(MinHeap::of(xs)), by rw(MinHeap::items_of(xs)))
 }
-
-theorem heap_len_node(x: Nat, a, b: MinHeap): heap_len(heap_node(x, a, b)) == Succ(heap_len(a) + heap_len(b)) { heap_len_node_case(x, a, b, leb(heap_rank(b), heap_rank(a))) }
-
-theorem heap_size_pick(c: Bool, a, b: MinHeap, n: Nat, p: heap_len(a) == n, q: heap_len(b) == n): heap_len(choose(c, a, b)) == n {
-    match c {
-        true => p,
-        false => q
-    }
-}
-
-theorem heap_size_law_l(a, b, c, n, m: Nat, p: b == n + m, q: c == Succ(a + b)): c == Succ(a + n) + m { by omega }
-
-theorem heap_size_law_r(a, b, c, n, m: Nat, p: b == n + m, q: c == Succ(a + b)): c == n + Succ(a + m) { by omega }
-
-theorem heap_left_size(x: Nat, l, t: MinHeap, n, m: Nat, p: heap_len(t) == n + m): heap_len(heap_node(x, l, t)) == Succ(heap_len(l) + n) + m { heap_size_law_l(heap_len(l), heap_len(t), heap_len(heap_node(x, l, t)), n, m, p, heap_len_node(x, l, t)) }
-
-theorem heap_right_size(x: Nat, l, t: MinHeap, n, m: Nat, p: heap_len(t) == n + m): heap_len(heap_node(x, l, t)) == n + Succ(heap_len(l) + m) { heap_size_law_r(heap_len(l), heap_len(t), heap_len(heap_node(x, l, t)), n, m, p, heap_len_node(x, l, t)) }
-
-theorem heap_len_merge(a, b: MinHeap): heap_len(heap_merge(a, b)) == heap_len(a) + heap_len(b) {
-    match a generalizing (b) {
-        HeapEmpty => Refl(),
-        HeapNode(r, x, l, t) with (il, it) => match b {
-            HeapEmpty => add_comm(0, heap_len(HeapNode(r, x, l, t))),
-            HeapNode(s, y, m, u) with (im, iu) => heap_size_pick(leb(x, y), heap_node(x, l, heap_merge(t, HeapNode(s, y, m, u))), heap_node(y, m, heap_merge(HeapNode(r, x, l, t), u)), heap_len(HeapNode(r, x, l, t)) + heap_len(HeapNode(s, y, m, u)), heap_left_size(x, l, heap_merge(t, HeapNode(s, y, m, u)), heap_len(t), heap_len(HeapNode(s, y, m, u)), it(HeapNode(s, y, m, u))), heap_right_size(y, m, heap_merge(HeapNode(r, x, l, t), u), heap_len(HeapNode(r, x, l, t)), heap_len(u), iu)),
-        },
-    }
-}
-
-theorem heap_len_push(h: MinHeap, x: Nat): heap_len(heap_push(h, x)) == Succ(heap_len(h)) { heap_len_merge(heap_singleton(x), h) }
-
-theorem heap_len_pop(h: MinHeap): heap_len(heap_pop_min(h)) == Nat::pred(heap_len(h)) {
-    match h {
-        HeapEmpty => Refl(),
-        HeapNode(r, x, a, b) => heap_len_merge(a, b)
-    }
-}
-
-theorem heap_order_example(): heap_peek_min(heap_pop_min(heap_push(heap_push(heap_singleton(5), 1), 3))) == Some(3) { Refl() }

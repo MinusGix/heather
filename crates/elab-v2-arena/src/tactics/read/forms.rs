@@ -155,8 +155,7 @@ impl Reader<'_, '_, '_> {
             if let (Kind::Test { test, want }, None) = (&b.kind, &found[i]) {
                 let env = self.filled(&found[..i]);
                 let x = self.t.term(&Src { x: *test, ..env })?;
-                let x = self.t.whnf(x)?;
-                if self.t.el.a.get(x) != self.t.el.a.get(*want) { return Ok(None) }
+                if self.settled(x, *want)?.is_none() { return Ok(None) }
             }
         }
         Ok(Some(found))
@@ -302,9 +301,14 @@ impl Reader<'_, '_, '_> {
                         let (nat, m) = (self.t.put(N::Nat)?, self.t.term(&Src { x: m, ..here })?);
                         self.t.refl(nat, m)?
                     }
-                    Kind::Test { want, .. } => {
+                    // These compare constants, which can be large. The kernel does that fast.
+                    Kind::Test { want, .. } if rule.sums() => {
                         let ty = self.t.global_id(self.boolean)?;
                         self.t.refl(ty, want)?
+                    }
+                    Kind::Test { test, want } => {
+                        let test = self.t.term(&Src { x: test, ..here })?;
+                        self.settled(test, want)?.ok_or_else(|| err("`read`: a test of a rule came out in another way than before"))?
                     }
                     _ => {
                         // A word that a later premise asks to hold a number.

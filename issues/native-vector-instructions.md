@@ -31,3 +31,7 @@ Order: `memchr` with SSE2, then hash tables, then SHA and AES. How fast it is is
 proved.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/native-vector-instructions.md`.
+
+## Log
+
+- 2026-12-24: The instructions are in the view of one thread since x86-view-more-instructions, so what is left is the compiler. docs/native/vectors-in-the-source.md proposes how a program gets them: a type Lanes(n, A), one equation in the reader that turns a plain loop into one over 32 lanes, and a line in the output for each loop. examples/compiler-sketch/lanes.hthr proves the equation for every width. Question 290 is for Minus.

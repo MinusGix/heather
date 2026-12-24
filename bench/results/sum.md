@@ -1,20 +1,20 @@
 # sum: one loop and one running total
 
-2026-12-24 05:29 UTC, commit b77ae7e51  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Each round copies the index twice and clears the upper half of a word that is clear already, 9 instructions for gcc's 5. gcc's vectors bring another 2.5 times.
+The same loop as gcc's, with two instructions more: a jump back, and one that clears the upper half of a word that is clear already. gcc's vectors bring another 2.5 times.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.36 (1.51) | 1.00 (1.00) | 0.39 (0.39) | 0.37 (0.37) |
-| 131,072 | 1.41 (1.51) | 0.95 (0.98) | 0.37 (0.37) | 0.34 (0.35) |
-| 4,194,304 | 5.19 (7.36) | 1.16 (1.50) | 0.54 (0.65) | 0.81 (0.84) |
-| instructions | 9.02 | 5.02 | 1.23 | 2.32 |
-| bytes of code | 50 | 35 | 297 | 119 |
+| 4,096 | 1.01 (1.01) | 1.00 (1.00) | 0.39 (0.39) | 0.37 (0.37) |
+| 131,072 | 0.98 (0.98) | 0.98 (0.98) | 0.37 (0.37) | 0.35 (0.35) |
+| 4,194,304 | 1.09 (1.10) | 1.06 (1.08) | 0.51 (0.51) | 0.53 (0.56) |
+| instructions | 7.02 | 5.02 | 1.23 | 2.32 |
+| bytes of code | 44 | 35 | 297 | 119 |
 
 ## Heather
 
@@ -58,25 +58,25 @@ uint64_t sum(const uint32_t *xs, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                      gcc -O2
-       ·  mov rax,0x0                               ·  test rsi,rsi
-       ·  mov rcx,0x0                               ·  je L2
-L1:                                                 ·  lea rcx,[rdi+rsi*4]
-    1.00  cmp rax,rsi                               ·  xor eax,eax
-    1.00  jae L2                                    ·  nop DWORD PTR [rax+rax*1+0x0]
-    1.00  mov rdx,rax                        L1:
-    1.00  add rdx,0x1                            1.00  mov edx,DWORD PTR [rdi]
-    1.00  mov eax,DWORD PTR [rdi+rax*4]          1.00  add rdi,0x4
-    1.00  mov eax,eax                            1.00  add rax,rdx
-    1.00  add rcx,rax                            1.00  cmp rdi,rcx
-    1.00  mov rax,rdx                            1.00  jne L1
-    1.00  jmp L1                                    ·  ret
-L2:                                                    nop
-       ·  mov rax,rcx                        L2:
-       ·  ret                                          xor eax,eax
-          cs nop WORD PTR [rax+rax*1+0x0]              ret
-          nop DWORD PTR [rax+0x0]                      cs nop WORD PTR [rax+rax*1+0x0]
-                                                       nop DWORD PTR [rax]
+Heather                                    gcc -O2
+       ·  mov rax,0x0                             ·  test rsi,rsi
+       ·  mov rcx,0x0                             ·  je L2
+L1:                                               ·  lea rcx,[rdi+rsi*4]
+    1.00  cmp rax,rsi                             ·  xor eax,eax
+    1.00  jae L2                                  ·  nop DWORD PTR [rax+rax*1+0x0]
+    1.00  mov edx,DWORD PTR [rdi+rax*4]    L1:
+    1.00  add rax,0x1                          1.00  mov edx,DWORD PTR [rdi]
+    1.00  mov edx,edx                          1.00  add rdi,0x4
+    1.00  add rcx,rdx                          1.00  add rax,rdx
+    1.00  jmp L1                               1.00  cmp rdi,rcx
+L2:                                            1.00  jne L1
+       ·  mov rax,rcx                             ·  ret
+       ·  ret                                        nop
+          nop DWORD PTR [rax+0x0]          L2:
+                                                     xor eax,eax
+                                                     ret
+                                                     cs nop WORD PTR [rax+rax*1+0x0]
+                                                     nop DWORD PTR [rax]
 ```
 
-`code` in bench/programs.toml is `327a6212ac71bbd5` for this machine code.
+`code` in bench/programs.toml is `a196f17f4facb8f9` for this machine code.

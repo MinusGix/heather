@@ -56,7 +56,7 @@ impl Module {
 
     /// The symbol to print for a function.
     pub(super) fn symbol_of(&self, id: u32) -> Option<&'static str> {
-        self.notations.iter().find(|n| n.1 == id && !self.hidden_classes.contains(&id)).map(|n| n.0)
+        self.notations.iter().find(|n| n.1 == id && self.knows(id)).map(|n| n.0)
     }
 }
 
@@ -144,21 +144,34 @@ impl Elab<'_, '_> {
     fn symbol_at(&mut self, symbol: &str, carrier: E, d: usize) -> Result<E> {
         let shown = if symbol == WITHIN { "|x| <= e" } else { symbol };
         let carrier = self.a.zonk(carrier)?;
-        let ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && !self.module.hidden_classes.contains(&n.1)).map(|n| n.1).collect();
-        if ids.is_empty() { return Err(tactics::err(format!("`{shown}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"))) }
+        let ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && self.module.knows(n.1)).map(|n| n.1).collect();
+        if ids.is_empty() {
+            let hidden = self.module.notations.iter().find(|n| n.0 == symbol).and_then(|n| self.module.keeper(n.1));
+            return Err(tactics::err(match hidden {
+                Some(home) => format!("`{shown}` has no meaning here: the function that declares it is private to `{home}`"),
+                None => format!("`{shown}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"),
+            }))
+        }
         let mut needed = None;
         let mut found: Vec<(u32, E)> = vec![];
+        // One about this type alone comes first. What isn't taken leaves nothing
+        // behind, not even the universe that it was tried at.
+        let mut general = vec![];
         for id in ids {
             let mark = self.a.mark();
             let (f, ty) = self.global(id, None)?;
-            if let Pi(sort, rest) = self.a.get(ty) && let Sort(_) = self.a.get(sort) {
-                match self.class_function(f, sort, rest, carrier, d)? {
-                    Ok(f) => { found.push((id, f)); continue }
-                    Err(class) => needed = needed.or(class),
-                }
-            } else if self.is_about(ty, carrier)? { return Ok(f) }
-            // Nothing would solve its universes.
+            if let Pi(sort, _) = self.a.get(ty) && let Sort(_) = self.a.get(sort) { general.push(id); }
+            else if self.is_about(ty, carrier)? { return Ok(f) }
             self.a.rollback(mark);
+        }
+        for id in general {
+            let mark = self.a.mark();
+            let (f, ty) = self.global(id, None)?;
+            let Pi(sort, rest) = self.a.get(ty) else { unreachable!() };
+            match self.class_function(f, sort, rest, carrier, d)? {
+                Ok(f) => found.push((id, f)),
+                Err(class) => { self.a.rollback(mark); needed = needed.or(class); }
+            }
         }
         let ty = |el: &mut Self| el.format_local(carrier, el.ctx.len());
         match found[..] {

@@ -66,7 +66,7 @@ impl Module {
         let classes = operators::OPERATORS.iter().map(|o| o.1).chain(["Literal", "Position", "Index", "Store", "Count"]);
         classes.map(|class| format!("Operator::{class}")).chain([
             "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap",
-            "BitVec::toNat", "BitVec::ofNat", "Word::literal_value",
+            "BitVec::toNat", "BitVec::ofNat", "Word::literal_value", "iLe", "rSame",
         ].map(str::to_owned))
     }
 }
@@ -178,13 +178,13 @@ impl Elab<'_, '_> {
         Ok(h?.0)
     }
 
-    fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
+    pub(super) fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
         let (Global(id, ls), _) = self.a.head_args(bool) else { return Err("expected Bool".into()) };
         let ctor = self.module.families[&id].two_valued(yes);
         self.a.put(Global(ctor, ls))
     }
 
-    fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
+    pub(super) fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
         let value = self.truth(c.bool, yes)?;
         self.a.put(Id(c.bool, c.bit, value))
     }

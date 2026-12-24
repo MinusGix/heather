@@ -71,6 +71,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   it. Import `native::native` and `native::forms`. Their helpers are under `Native::`, so your own
   names stay free. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
+- `rule theorem name(…): left == right { … }` is a theorem that the compiler also uses: it may compute `right` in place of `left`.
+  Import `native::optimize::rules`. See [examples](../lib/native/examples/rules.hthr) and
+  [which theorems can be rules](native/compiler-design.md#rules).
 - `rw(h); p` changes `a` to `b` everywhere in the goal, where `h: a = b` or `h: a ≈ b`, and `p`
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
@@ -209,7 +212,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 - `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
-  knows how its test came out.
+  knows how its test came out. Without `decreases`, a function can call itself only in the
+  arms of a `match` on a parameter, if that is the whole body. Its name never means another
+  function: `BitVec::mul` calls the one for numbers as `std::num::nat::mul`.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
@@ -255,7 +260,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 ```
 
 - `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.toNat()` is the number that a word holds.
-- `+ - * / %`, `-x`, `& | ^`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
+- `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
 - **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
@@ -276,6 +281,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 `Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and
 `Operator::Count` for `for`. The term is what the instance says, with no sign of the class. An operator without one is
 an error that names the class.
+
+A file uses its own instances and those of the modules that it imports, directly or through others, unless they are `priv`.
 
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is

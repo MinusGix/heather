@@ -18,6 +18,7 @@ mod choice;
 mod forms;
 mod guard;
 mod native;
+mod rule;
 mod terms;
 mod view;
 use forms::{Reason, Rule};
@@ -92,6 +93,8 @@ struct Reader<'e, 'a, 'b> {
     natives: HashMap<u32, u32>,
     /// The native functions that were called.
     called: Vec<u32>,
+    /// Tests that are known to come out this way, with the proof.
+    facts: Vec<(Fun, bool, Fun)>,
     /// The function being read, if it calls itself.
     recursion: Option<native::Recursion>,
     /// How a choice of each type is held.
@@ -151,7 +154,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let no_case = t.known("false_elim")?;
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, no_case };
+            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -506,6 +509,21 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn bit(&mut self, b: bool) -> Result<Local> {
         let ctor = self.t.el.module.families[&self.boolean].named_constructor(if b { "true" } else { "false" }).unwrap();
         self.t.global_id(ctor)
+    }
+
+    /// A proof that this test comes out as `want`: it does, or it is a known one.
+    fn settled(&mut self, test: Local, want: Local) -> Result<Option<Local>> {
+        let x = self.t.whnf(test)?;
+        if x == want {
+            let ty = self.t.global_id(self.boolean)?;
+            return Ok(Some(self.t.refl(ty, want)?))
+        }
+        for (fact, is, proof) in self.facts.clone() {
+            if self.bit(is)? != want { continue }
+            let y = self.t.at(fact)?;
+            if self.t.el.a.attempt(self.t.el.module, test, y, false).is_ok() { return Ok(Some(self.t.at(proof)?)) }
+        }
+        Ok(None)
     }
 
     fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, reason: Reason, line: &mut Line) -> Result<Held> {

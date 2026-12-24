@@ -1,20 +1,26 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 05:29 UTC, commit b77ae7e51  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The test of the loop in `partition` has three parts and is made with 0s and 1s, and a register goes to the stack and back in each round.
+The loop of `partition` gives back the buffer and a place, and the reader makes two loops. The second needs the buffer as it was. Recursion itself is fine.
 
 Cycles for one word: the best round, and the worst in brackets.
 
-| size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
-|--:|--:|--:|--:|--:|
-| 4,096 | 187.63 (192.24) | 151.28 (171.17) | 150.56 (170.98) | 138.68 (150.60) |
-| 131,072 | 269.48 (328.72) | 222.63 (257.38) | 216.45 (257.02) | 203.08 (247.57) |
-| 1,048,576 | 316.36 (320.82) | 264.77 (287.76) | 255.25 (296.84) | 238.23 (239.55) |
-| instructions | 246.42 | 89.41 | 90.86 | 94.60 |
-| bytes of code | 529 | 10 | 134 | 5 |
+| size | gcc -O2 | gcc -O3 -march=native | rustc -O |
+|--:|--:|--:|--:|
+| 4,096 | 148.00 (149.61) | 145.88 (150.12) | 136.75 (138.63) |
+| 131,072 | 219.20 (221.09) | 214.06 (217.93) | 199.61 (200.27) |
+| 1,048,576 | 259.82 (261.30) | 249.56 (252.42) | 235.80 (237.48) |
+| instructions | 89.41 | 90.86 | 94.60 |
+| bytes of code | 10 | 134 | 5 |
+
+The compiler refuses `quicksort`:
+
+```
+it calls a function without machine code: it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same
+```
 
 ## Heather
 
@@ -120,159 +126,10 @@ void quicksort(uint32_t *xs, size_t n) { sort(xs, 0, n); }
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                      gcc -O2
-L1:                                                 ·  mov rdx,rsi
-    1.00  sub rsp,0x10                              ·  xor esi,esi
-    1.00  mov rax,rcx                               ·  jmp <sort>
-    1.00  sub rax,0x1                                  nop WORD PTR [rax+rax*1+0x0]
-    1.00  mov r8d,DWORD PTR [rdi+rax*4]         89.39  in sort
-    1.00  mov r9,rdx
-    1.00  mov r10,rdx
-L2:
-    8.82  mov r11,0x0
-    8.82  cmp rdx,r9
-    8.82  setbe r11b
-    8.82  mov QWORD PTR [rsp+0x8],rsi
-    8.82  mov rsi,0x0
-    8.82  cmp r9,r10
-    8.82  setbe sil
-    8.82  and r11d,esi
-    8.82  mov rsi,0x0
-    8.82  cmp r10,rax
-    8.82  setb sil
-    8.82  and r11d,esi
-    8.82  cmp r11b,0x0
-    8.82  je L5
-    7.82  mov esi,DWORD PTR [rdi+r10*4]
-    7.82  cmp esi,r8d
-    7.82  jae L3
-    4.00  mov r11d,DWORD PTR [rdi+r9*4]
-    4.00  mov DWORD PTR [rdi+r10*4],r11d
-    4.00  mov DWORD PTR [rdi+r9*4],esi
-    4.00  add r9,0x1
-    4.00  mov rsi,QWORD PTR [rsp+0x8]
-    4.00  jmp L4
-L3:
-    3.82  mov rsi,QWORD PTR [rsp+0x8]
-L4:
-    7.82  add r10,0x1
-    7.82  jmp L2
-L5:
-    1.00  mov rdx,r9
-    1.00  mov rsi,rdi
-    1.00  mov rdi,QWORD PTR [rsp+0x8]
-    1.00  cmp rdx,rcx
-    1.00  jae L6
-    1.00  mov ecx,DWORD PTR [rsi+rdx*4]
-    1.00  mov DWORD PTR [rsi+rax*4],ecx
-    1.00  mov DWORD PTR [rsi+rdx*4],r8d
-    1.00  mov rax,rsi
-    1.00  mov rcx,rdi
-    1.00  jmp L7
-L6:
-          mov rax,rsi
-          mov rcx,rdi
-L7:
-    1.00  mov rsi,rax
-    1.00  mov rax,rdx
-    1.00  mov rdx,rsi
-    1.00  add rsp,0x10
-    1.00  ret
-L8:
-       ·  mov rax,0x0
-       ·  cmp rdx,rsi
-       ·  setbe al
-       ·  ret
-L9:
-    1.00  sub rsp,0x18
-    1.00  mov rax,0x0
-    1.00  cmp rdx,r8
-    1.00  setbe al
-    1.00  mov r9,0x0
-    1.00  cmp r8,rcx
-    1.00  setb r9b
-    1.00  and eax,r9d
-    1.00  cmp al,0x0
-    1.00  je L12
-    1.00  cmp rdx,r8
-    1.00  jae L10
-    0.44  mov QWORD PTR [rsp],rdx
-    0.44  mov QWORD PTR [rsp+0x8],r8
-    0.44  mov QWORD PTR [rsp+0x10],rcx
-    0.44  mov rcx,r8
-    0.44  call L1
-    0.44  mov rdi,rdx
-    0.44  mov rsi,rcx
-    0.44  mov rdx,QWORD PTR [rsp]
-    0.44  mov r8,QWORD PTR [rsp+0x8]
-    0.44  mov rcx,QWORD PTR [rsp+0x10]
-    0.44  mov QWORD PTR [rsp],r8
-    0.44  mov QWORD PTR [rsp+0x8],rcx
-    0.44  mov rcx,r8
-    0.44  mov r8,rax
-    0.44  call L9
-    0.44  mov r8,QWORD PTR [rsp]
-    0.44  mov rcx,QWORD PTR [rsp+0x8]
-    0.44  jmp L11
-L10:
-    0.56  mov rax,rdi
-    0.56  mov rdx,rsi
-L11:
-    1.00  add r8,0x1
-    1.00  cmp r8,rcx
-    1.00  jae L13
-    0.55  mov QWORD PTR [rsp],r8
-    0.55  mov QWORD PTR [rsp+0x8],rcx
-    0.55  mov rdi,rax
-    0.55  mov rsi,rdx
-    0.55  mov rdx,r8
-    0.55  call L1
-    0.55  mov rdi,rdx
-    0.55  mov rsi,rcx
-    0.55  mov r8,QWORD PTR [rsp]
-    0.55  mov rcx,QWORD PTR [rsp+0x8]
-    0.55  mov rdx,r8
-    0.55  mov r8,rax
-    0.55  call L9
-    0.55  jmp L13
-L12:
-          mov rax,rdi
-          mov rdx,rsi
-L13:
-    1.00  add rsp,0x18
-    1.00  ret
-L14:
-       ·  sub rsp,0x8
-       ·  mov rax,0x0
-       ·  cmp rax,rdx
-       ·  jae L15
-       ·  mov rax,0x0
-       ·  mov QWORD PTR [rsp],rdx
-       ·  mov rdx,rax
-       ·  mov rcx,QWORD PTR [rsp]
-       ·  call L1
-       ·  mov rdi,rdx
-       ·  mov rsi,rcx
-       ·  mov rdx,QWORD PTR [rsp]
-       ·  mov r8,rax
-       ·  mov rax,0x0
-       ·  mov rcx,rdx
-       ·  mov rdx,rax
-       ·  call L9
-       ·  jmp L16
-L15:
-          mov rax,rdi
-          mov rdx,rsi
-L16:
-       ·  add rsp,0x8
-       ·  ret
-a call starts here:
-       ·  call L8
-       ·  cmp eax,0x0
-       ·  jne L14
-          ud2
-          cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax+rax*1+0x0]
+gcc -O2
+       ·  mov rdx,rsi
+       ·  xor esi,esi
+       ·  jmp <sort>
+          nop WORD PTR [rax+rax*1+0x0]
+   89.39  in sort
 ```
-
-`code` in bench/programs.toml is `9082bfb7db4a450a` for this machine code.

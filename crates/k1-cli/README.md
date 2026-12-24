@@ -120,8 +120,12 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - C can't pass proofs. So the code tests the preconditions that it can before anything else, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
   What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both.
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
+- `--missing-facts` also says which facts would have made the code better, for example that `(x + y) & 255` is `x + y`, if `(x + y) <= 255` is known. It names the rules that fit but for a
+  condition that the compiler doesn't know, and work that stays in a loop since it may not be allowed before it. After an `if` that tests a condition, it is known.
+  A name such as `v5` stands for a value of a loop.
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
-  `-fno-builtin`, or choose another name.
-- If one function can't be compiled, nothing is written, and the message names it and says why. A function on `Nat` is refused, since a `Nat` can be larger than any register: use `u64`. Not yet: tables of
-  constants, more than six words of arguments, results that C can't receive in two registers, and very long functions.
+  `-fno-builtin`, or choose another name. In a static program the C library calls the new one too, with its own arguments, and `memcmp` can then crash. So choose
+  another name there.
+- If one function can't be compiled, nothing is written, and the message names it and says why. A function on `Nat` is refused, since a `Nat` can be larger than any register: use `u64`. Not yet: changing a
+  table of constants, a buffer as it was before it changed, results that C can't receive in two registers, and very long functions.

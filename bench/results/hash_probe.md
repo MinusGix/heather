@@ -1,20 +1,20 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 05:29 UTC, commit b77ae7e51  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Three times the instructions of gcc, because the test is made with 0s and 1s, and still as fast. The time goes into jumps that nobody can predict.
+One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict.
 
 Cycles for one lookup: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 42.42 (44.47) | 43.16 (48.93) | 42.44 (47.31) | 46.25 (49.35) |
-| 65,536 | 42.92 (43.30) | 44.63 (48.55) | 43.14 (50.72) | 49.52 (53.91) |
-| 2,097,152 | 68.17 (71.25) | 72.44 (74.26) | 68.83 (72.97) | 72.88 (88.59) |
-| instructions | 58.72 | 18.91 | 18.91 | 22.78 |
-| bytes of code | 150 | 62 | 61 | 78 |
+| 2,048 | 50.43 (54.01) | 43.18 (43.43) | 42.98 (43.36) | 46.55 (46.89) |
+| 65,536 | 56.16 (57.77) | 45.00 (45.43) | 44.91 (45.44) | 47.54 (48.91) |
+| 2,097,152 | 79.18 (80.19) | 60.84 (63.72) | 58.54 (58.87) | 62.46 (73.79) |
+| instructions | 40.81 | 18.91 | 18.91 | 22.78 |
+| bytes of code | 132 | 62 | 61 | 78 |
 
 ## Heather
 
@@ -67,38 +67,38 @@ L1:                                              1.00  movabs rax,0x9e3779b97f4a
 L2:                                              0.84  cmp rdx,rcx
     2.41  mov r8,rsi                             0.84  jne L2
     2.41  and r8,rdx                             0.41  ret
-    2.41  mov r8,QWORD PTR [rdi+r8*8]                  nop DWORD PTR [rax+0x0]
-    2.41  mov r9,0x0                         L1:
-    2.41  cmp rax,rdx                            1.09  cmp rcx,rdx
-    2.41  setb r9b                               1.09  je L3
-    2.41  mov r10,0x0                        L2:
-    2.41  cmp r8,rcx                             1.41  add rax,0x1
-    2.41  setne r10b                             1.41  and rax,rsi
-    2.41  and r9d,r10d                           1.41  mov rcx,QWORD PTR [rdi+rax*8]
-    2.41  mov r10,0x0                            1.41  test rcx,rcx
-    2.41  cmp r8,0x0                             1.41  jne L1
-    2.41  setne r10b                         L3:
-    2.41  and r9d,r10d                           0.59  ret
-    2.41  cmp r9b,0x0                                  xchg ax,ax
-    2.41  je L3
+    2.41  mov r9,QWORD PTR [rdi+r8*8]                  nop DWORD PTR [rax+0x0]
+    2.41  cmp rax,rdx                        L1:
+    2.41  jae L5                                 1.09  cmp rcx,rdx
+    2.41  cmp r9,rcx                             1.09  je L3
+    2.41  jne L3                             L2:
+    0.53  mov rax,r8                             1.41  add rax,0x1
+    0.53  jmp L6                                 1.41  and rax,rsi
+L3:                                              1.41  mov rcx,QWORD PTR [rdi+rax*8]
+    1.88  cmp r9,0x0                             1.41  test rcx,rcx
+    1.88  jne L4                                 1.41  jne L1
+    0.47  mov rax,r8                         L3:
+    0.47  jmp L6                                 0.59  ret
+L4:                                                    xchg ax,ax
     1.41  add rsi,0x1
     1.41  add rax,0x1
     1.41  jmp L2
-L3:
-    1.00  mov rax,rsi
-    1.00  and rax,rdx
+L5:
+          mov rax,r8
+L6:
     1.00  ret
-L4:
+L7:
     1.00  mov rax,0x0
     1.00  cmp rdx,rsi
     1.00  setb al
     1.00  ret
 a call starts here:
-    1.00  call L4
+    1.00  call L7
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
+          xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `8bc0671d8aad762a` for this machine code.
+`code` in bench/programs.toml is `3fe5038c4822c7f0` for this machine code.
