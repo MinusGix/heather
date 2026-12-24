@@ -73,15 +73,17 @@ instance Fetches<Text> {
 }
 
 namespace Disk {
-    fn holds(files: List<Pair<Text, Text>>, name: Text) → Option<Text> {
+    fn find(files: List<Pair<Text, Text>>, name: Text) → Option<Text> {
         match files {
             Nil => None,
-            Cons((other, text), rest) => if other == name { Some(text) } else { holds(rest, name) },
+            Cons((other, text), rest) => if other == name { Some(text) } else { find(rest, name) },
         }
     }
 
+    fn holds(self: Disk, name: Text) → Option<Text> { find(self.files, name) }
+
     fn open(disk: &mut Disk, name: Text) → Result<Text, Error> {
-        match holds(disk.files, name) {
+        match holds(disk, name) {
             Some(text) => Ok(text),
             None => Err(Error::missing),
         }

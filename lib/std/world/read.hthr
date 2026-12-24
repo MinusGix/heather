@@ -94,6 +94,12 @@ theorem copy_adds<R: Read, W: Writes>(from: R, to: W): {
     Refl()
 }
 
+theorem copy_drains<R: Read, W: Write>(from: R, to: W): {
+    let all := drained(from);
+    copy(&mut from, &mut to);
+    from = all
+} { Refl() }
+
 // # Reading that may fail
 inductive Got {
     some(t: Text),

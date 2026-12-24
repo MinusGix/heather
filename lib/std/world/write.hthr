@@ -144,6 +144,14 @@ class Attempts<W: Attempt> {
     },
 }
 
+// In memory nothing goes wrong.
+instance Attempt<Text> { attempt := λ w t => (None, w ++ t) }
+
+instance Attempts<Text> {
+    text := λ w => w,
+    arrives := λ _ _ => Refl()
+}
+
 // Makes a `Write` of something that may fail. After the first trouble it writes no more.
 struct Careful<W: Attempts> {
     inner: W,
@@ -208,26 +216,29 @@ fn Careful::finish<W: Attempts>(self: Careful<W>) → Finished<W>(self.text) {
 
 // # The same program, outside
 // What `main` writes to a terminal or a file: through a buffer, and with an eye on trouble.
-fn outside<W: Attempts>(w: W) → Buffered<Careful<W>> { Buffered::new(Careful::new(w)) }
+fn writer<W: Attempts>(w: W) → Buffered<Careful<W>> { Buffered::new(Careful::new(w)) }
 
-// What a program adds to anything arrives outside: all of it, or a beginning and the trouble.
-theorem adds_outside<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = (outside(w)).text ++ t): {
-    let done := out.close;
-    Arrived(done.inner.text, w.text ++ t, done.trouble)
-} {
-    have all: out.close.text = w.text ++ t := calc {
+theorem writer_text<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = (writer(w)).text ++ t): out.close.text = w.text ++ t {
+    calc {
         out.close.text = out.text := Buffered::close_text(out),
         = (w.text ++ b"") ++ t := adds,
         = w.text ++ t := by rw(append_nil(w.text)),
-    };
-    rw(-all);
+    }
+}
+
+// What a program adds to anything arrives outside: all of it, or a beginning and the trouble.
+theorem writer_adds<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = (writer(w)).text ++ t): {
+    let done := out.close;
+    Arrived(done.inner.text, w.text ++ t, done.trouble)
+} {
+    rw(-writer_text(adds));
     out.close.kept
 }
 
 // So nothing new is said about `greet`.
 theorem greet_arrives<W: Attempts>(w: W, name: Text): {
-    let mut out := outside(w);
+    let mut out := writer(w);
     greet(&mut out, name);
     let done := out.close;
     Arrived(done.inner.text, w.text ++ b"Hello, " ++ name ++ b"!\n", done.trouble)
-} { adds_outside(greet_adds(outside(w), name)) }
+} { writer_adds(greet_adds(writer(w), name)) }

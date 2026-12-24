@@ -31,6 +31,8 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 | [`grep.hthr`](world/grep.hthr) | The lines with a word in them, of a file larger than memory |
 | [`wc.hthr`](world/wc.hthr) | Lines, words and bytes, wherever the input is cut into pieces |
 | [`ask.hthr`](world/ask.hthr) | A question that is asked until the answer is a number |
+| [`copy.hthr`](world/copy.hthr) | A copy that is never half written, and why writing over the old file is no such copy |
+| [`unheard.hthr`](world/unheard.hthr) | Refused: it writes to a file, and nobody would hear that something went wrong |
 
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.
