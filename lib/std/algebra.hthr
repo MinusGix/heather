@@ -20,6 +20,6 @@ export import self::num::rat::field;
 
 // These compute: the sum of the first four naturals, and the second derivative
 // at zero of `exp(2 * x) * exp(3 * x)`.
-theorem sum_first_four: AddCommMonoid::sum(4, λ i => i) = 6 { Refl() }
+theorem sum_first_four: ∑ i < 4, i = 6 { Refl() }
 
 theorem exponential_product: (Hurwitz::exp(OfNat(2)) * Hurwitz::exp(OfNat(3))).coeff(2) = OfNat(25) { Refl() }

@@ -47,11 +47,11 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 Next in line, each when its session says that it is ready:
 
-1. Arguments of a program and its ending when memory runs out (object files): on `claude/style-d71c8c`, in GitHub's next run.
-2. The memory that asks Linux, compiled (memory session), once it has taken 1 along.
-3. `write` with a `Result`, `cat`, and files by name (files session), after a merge of `lines`.
+1. One way to start a program, with arguments, files by name, `write` with a `Result`, and its ending when memory runs out: object files joins `claude/outside-world` with its own work. Arguments and the ending are on `claude/style-d71c8c`.
+2. The memory that asks Linux, compiled (memory session), joined with 1.
+3. `hgrep` in the source, and computed texts such as `f"cat: {name}: {why}\n"` (files session).
 4. `claude/reader`. After it nothing else that changes `tactics/read`, until `Slots<u64, n>` is read as a block.
-5. Vector registers with a product of two short words, and `Lanes::both_by` (instructions session). Then patterns that run.
+5. Patterns that run, on bytes, with a search by vector registers in front (instructions session). Lanes of any width are on `claude/style-d71c8c`.
 6. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
 7. `apply` with values (430) and a pattern in a `λ` (431), then `List::map` and the library folder by folder (editor session, [notes](../../work/library-style.md)).
 8. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).

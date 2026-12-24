@@ -115,3 +115,13 @@ register native insist_loops;
 register native File::send_all_loops;
 
 register native Got::tests;
+
+// # The code of the two outputs
+// A program often writes more than one text. Its code calls these, and they are there once.
+fn Output::write::native → Native(Output::write) { by read }
+
+fn Errors::write::native → Native(Errors::write) { by read }
+
+register native Output::write::native;
+
+register native Errors::write::native;

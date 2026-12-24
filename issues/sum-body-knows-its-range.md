@@ -1,6 +1,6 @@
 ---
 title: In ∑ i < n, f(i) the body should know that i < n
-status: open
+status: closed
 labels: [notation,elaborator]
 area: language
 milestone: [math-finite]
@@ -59,16 +59,12 @@ fn of_list<K: Adds>(xs: List<K>) → K { ∑ i < len(xs), xs[i] }
 theorem total_congr(n: ℕ, { f, g: (i: ℕ) → i < n → K }, h: ∀ i < n, f(i, _) = g(i, _)): ∑ i < n, f(i, _) = ∑ i < n, g(i, _)
 ```
 
-A term that doesn't need the proof ignores it: `∑ i < n, 2 * i` is `total(n, λ i _ => 2 * i)`. For a function that takes `ℕ → K`, as `Semiring::sum` still does, nothing changed. The two kinds can be
+A term that doesn't need the proof ignores it: `∑ i < n, 2 * i` is `total(n, λ i _ => 2 * i)`. The library's `∑` and `∏` are of this kind. For a function that takes `ℕ → K`, nothing changed. The two kinds can be
 there at the same time, for different types. `crates/k1-cli/tests/sums_that_know.hthr` has a small sum of this kind with its theorem.
-
-**For the library's side**, which is the work of the mathematics session:
 
 - Two proofs of `i < n` that are written differently are two different things to the kernel. Two in bars, `∥i < n∥`, are the same. With plain proofs one has to write the same term in both places. That is less
   trouble than it sounds: `by omega` gives the same proof for the same statement in the same scope, and the test checks with `by omega` in all places. The type of the proof is read from
   the declaration, so `f: (i: ℕ) → ∥i < n∥ → K` works in `∑` too, but then `xs[i]` doesn't find `i < n` before [[infer-through-squash-hypothesis]] is there. So plain proofs come first.
-- Not measured: whether everyday sums get longer to prove or slower to check. That needs `Semiring::sum`, `ring/sums.hthr` and `by ring` on the new kind.
-- The message for the old kind still says "Write `if i < len(xs) { … } else { 0 }`". It isn't reached any more once no sum of the library takes `ℕ → K`.
 
 ## The other way that was considered
 
@@ -77,4 +73,26 @@ and under `sum_congr`, `rw(Condition::taken(small))` takes the branch. Against i
 
 ## Log
 
-- 2026-12-24: The second kind of access with one kind of sum: [trial 6](../docs/library/matrices/6-no-junk.hthr) has `K.sum_below(n, f)` with `f: (k: ℕ) → ∥k < n∥ → K`. The proof is in bars, so that no theorem depends on which one it is. `K.sum(n, f)` is `K.sum_below(n, λ k _ => f(k))` (proved there), so there would be one sum and one set of theorems. In place of the `if … else { 0 }` of the open question, `∑ i < len(xs), xs[i]` could then mean just that (not tried). In a scratch build, on no branch, `∑ k < n, …` built the new sum, and `∑ k < n, A[i, k] * B[k, j]` checked with entries that ask for proofs. What it needs from elsewhere: [[any-two-proofs-in-bars]] and [[infer-through-squash-hypothesis]].
+- 2026-12-24: The second kind of access with one kind of sum: a trial (`6-no-junk.hthr` of 3142422f9) has `K.sum_below(n, f)` with `f: (k: ℕ) → ∥k < n∥ → K`. The proof is in bars, so that no theorem depends on which one it is. `K.sum(n, f)` is `K.sum_below(n, λ k _ => f(k))` (proved there), so there would be one sum and one set of theorems. In place of the `if … else { 0 }` of the open question, `∑ i < len(xs), xs[i]` could then mean just that (not tried). In a scratch build, on no branch, `∑ k < n, …` built the new sum, and `∑ k < n, A[i, k] * B[k, j]` checked with entries that ask for proofs. What it needs from elsewhere: [[any-two-proofs-in-bars]] and [[infer-through-squash-hypothesis]].
+- 2026-12-24: **One kind of sum was tried on all of `lib/std`, and nothing speaks against it.** In a scratch build `∑ i < n, t` is `K.sum(n, λ i low => t)`, and there is one definition:
+
+  ```heather
+  fn sum as ∑(n: ℕ, f: (i: ℕ) → i < n → K) → K {
+      match n {
+          0 => 0,
+          m + 1 with (before) => before(λ i low => f(i, wider(low))) + f(m, newest(m))
+      }
+  }
+  ```
+
+  `sum_congr`, `sum_zero`, `sum_add`, `sum_swap`, `sum_first`, `sum_append`, `sum_single`, `sum_pair`, `mul_sum`, `sum_mul` and `sum_cauchy` are stated once, for it: 150 lines, where `sums.hthr` and `below.hthr` have 167 together. All 657 files of `lib/std` check.
+
+  - **Everyday proofs stay as they are.** Outside of the matrices, nine lines changed in six files, and one of them is an import. `binomial.hthr` has 97 lines before and after. What changed is where someone wrote `K.sum_first(m, f)` with an `f: ℕ → K`: now it is `λ i _ => f(i)`, or `_`.
+    A step such as `K.sum_congr(m, λ i _ => …)` and an induction on `n` read as before.
+  - **A few percent slower where a file is about sums, and nothing overall.** Steps of the elaborator: `binomial` +7 %, `difference` +8 %, `cost::sums` +10 %, `cost::growth` +6 %, `hurwitz` and `series` +4 %. The kernel: +1 to 3 %. For all modules together it is -0.2 %.
+    The largest single one is `BigO::sum`, with +30 %. The general theorems themselves cost more to prove, once.
+  - **`∑ k < n, A[i, k] * B[k, j]` and `∑ i < len(xs), xs[i]` work as they stand**, also with the new `Matrix`.
+
+  One thing is left: a statement about any `f: (i: ℕ) → i < n → K` is `K.sum(n, f)`, or `K.sum(n, λ i low => f(i, low) * c)`. `∑ i < n, f(i, _) * c` says the same.
+- 2026-12-24: **It is the library now**, with the language side of bf7bcfdb3: one `∑` and one `∏`, in [sums.hthr](../lib/std/algebra/ring/sums.hthr), for matrices as for everything else. `(A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j]` is `Matrix::mul_at`.
+  `ring/below.hthr` with the second set of theorems is gone. All of `lib` checks: `std`, `native`, `k1` and `x86`.

@@ -221,11 +221,28 @@ std::graph::shortest::small_distance
 std::graph::shortest::small_distances
 std::graph::ways::Link::ways_right
 # std::linear: three examples that compute, `fast_pow`, where instances of `Semiring` are compared (issues/small-kernel-opens-structures-first.md), and the rule for loops that count with a word, for the same reason as std::data::lanes
+std::linear::determinant::Alternating::by_first_column
+std::linear::determinant::Alternating::exchange
+std::linear::determinant::Alternating::unit_row
+std::linear::determinant::Matrix::corner_congr
+std::linear::determinant::Matrix::identity_corner
+std::linear::determinant::RowSum::corner
+std::linear::determinant::det_eliminate
+std::linear::determinant::det_equal
+std::linear::determinant::det_hilbert
 std::linear::inverse::Matrix::example_inverse_is
+std::linear::matrix::Matrix::example_three_steps
 std::linear::power::Matrix::example_hundredth
-std::linear::rows::Rows::fill_rule
+std::linear::power::Matrix::fast_pow_eq
+std::linear::program::Matrix::mul_into::loop2_eq
+std::linear::program::Matrix::mul_into::loop3_eq
+std::linear::program::Matrix::mul_into::loop_eq
+std::linear::program::Matrix::mul_into_right
+std::linear::program::Matrix::sizes
 std::linear::solve::Matrix::hilbert_answer
+std::linear::solve::Matrix::parallel_answer
 std::linear::solve::Matrix::textbook_answer
+std::linear::unknowns::Matrix::more_unknowns
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
 std::memory::examples::count_words::loop_eq
 std::memory::examples::count_words_right

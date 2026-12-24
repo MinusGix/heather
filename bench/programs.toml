@@ -44,6 +44,13 @@ forms = ["xor_into"]
 why = """64 bytes in a round, with the library's loop for writing. gcc has one byte in a round at `-O2`. With `-O3` and AVX2 it is faster by a half while everything is in the cache, and rustc is as fast as Heather. That the two buffers have nothing in common is tested at the start, where C and Rust trust the caller."""
 instructions = 0.49
 
+[dot_in_lanes]
+asks = "A multiplication in the vector registers"
+item = "word"
+forms = ["dot_in_lanes"]
+why = """`dot` with the library's loop over two lists, eight words in a round, and a line of proof. Each half of a register becomes two words of 64 bits, and PMULUDQ multiplies two of them at once. It is twice as fast as the plain loop and as fast as rustc's, which makes nearly the same code. With AVX2 gcc's takes two thirds of the time."""
+instructions = 3.79
+
 [dot]
 asks = "Two lists in step, and a multiplication"
 item = "word"

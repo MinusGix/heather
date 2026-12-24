@@ -19,7 +19,7 @@ namespace Set<A> {
 
     fn of(xs: List<A>) → Set<A> { Set { holds: λ a => Mem(a, xs) } }
 
-    instance Operator::FromList<Set<A>, A> { from_list := of }
+    instance Operator::FromList<Set<A>, A> { from_list := λ xs _ => of(xs) }
 
     // The sign is the call, on both sides of a statement.
     theorem sign_is_call(s: Set<A>, a: A): (a ∈ s) = s.Has(a) { Refl() }
@@ -61,7 +61,7 @@ struct Sack<A> {
     items: List<A>
 }
 
-instance<A> Operator::FromList<Sack<A>, A> { from_list := λ xs => Sack { items: xs } }
+instance<A> Operator::FromList<Sack<A>, A> { from_list := λ xs _ => Sack { items: xs } }
 
 theorem written_out: ([1, 2]: Sack<ℕ>).items = [1, 2] { Refl() }
 
@@ -135,7 +135,7 @@ struct Pile<A: Ranked> {
 }
 
 namespace Pile<A: Ranked> {
-    instance Operator::FromList<Pile<A>, A> { from_list := λ xs => Pile { items: xs } }
+    instance Operator::FromList<Pile<A>, A> { from_list := λ xs _ => Pile { items: xs } }
 
     instance Operator::Add<Pile<A>> { add := λ p q => Pile { items: p.items ++ q.items } }
 }
@@ -197,3 +197,30 @@ namespace Own {
 
     fn two → List<ℕ> { [1, 2] }
 }
+
+// A type can ask for a list of a certain length. How long it is gets counted where the list is written.
+struct Row<A, n: ℕ> {
+    items: List<A>,
+    size: len(items) = n
+}
+
+instance<A, n: ℕ> Operator::FromList<Row<A, n>, A> {
+    fits := λ xs => len(xs) = n,
+    from_list := λ xs size => Row { items: xs, size: size }
+}
+
+fn Row::three → Row<ℕ, 3> { [1, 2, 3] }
+
+fn Row::none → Row<ℕ, 0> { [] }
+
+fn Row::nested → Row<Row<ℕ, 2>, 3> { [[1, 2], [3, 4], [5, 6]] }
+
+// Or it is known from something else.
+fn Row::longer(xs: List<ℕ>, size: len(xs) = 4) → Row<ℕ, 5> { [0, ..xs] }
+
+fn Row::known(n: ℕ, size: n = 2) → Row<ℕ, n> { [1, 2] }
+
+// And the list can say what the size is.
+fn Row::width<A>({ n: ℕ }, r: Row<A, n>) → ℕ { n }
+
+theorem Row::width_is: Row::width<ℕ>([4, 5, 6]) = 3 { Refl() }

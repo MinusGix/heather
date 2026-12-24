@@ -1,16 +1,15 @@
 # Matrices
 
-A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in trials in
-[matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
-tried it. **Planned** means that nobody has. The trials go when the library has what they show. [5-after.hthr](matrices/5-after.hthr) is only about how the file reads,
-and can't be checked yet ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
+The design of [`lib/std/linear`](../../lib/std/linear/README.md). What isn't in the library yet stands in one trial, [4-spaces.hthr](matrices/4-spaces.hthr), and passes `check --deny-axioms`.
+**Checked** means that the library or the trial contains it, or, for something that is refused, that I tried it. **Planned** means that nobody has.
+[5-after.hthr](matrices/5-after.hthr) is only about how a file reads, and can't be checked yet ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
 
 ## What one writes
 
 ```heather
-fn A → Matrix<Int, 2, 3> { Matrix::of([[1, 2, 3], [4, 5, 6]]) }
+fn A → Matrix<Int, 2, 3> { [[1, 2, 3], [4, 5, 6]] }
 
-fn B → Matrix<Int, 3, 2> { Matrix::of([[1, 2], [3, 4], [5, 6]]) }
+fn B → Matrix<Int, 3, 2> { [[1, 2], [3, 4], [5, 6]] }
 
 theorem example: (A * B).rows() = [[22, 28], [49, 64]] { Refl() }
 
@@ -21,164 +20,83 @@ theorem transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: 
 theorem Matrix::dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>): (A * x).dot(y) ≈ x.dot(Aᵀ * y)
 ```
 
-All of this is checked. The first three trials still write `A.mul(B)` and `A.transpose`, since they are older than the symbols
-([what was missing](#what-is-missing-in-the-language)). `Matrix::of` takes both sizes from the rows. A row that is too short is an error there, and so is
-`Matrix<Int, 2, 4>` for `A`.
+All of this is checked. `[[1, 2, 3], [4, 5, 6]]` is a list of lists by itself, and a matrix where a matrix is expected. The same goes for `[5, 6]` and a vector or an array.
+How many numbers there are is checked where they stand: "this list has 2 items, and `[Int; 3]` takes 3". `[0, ..xs]` fits a `Vector<K, 5>` if `omega` proves `len(xs) = 4`.
+
+`A * [5, 6]` doesn't work yet, since `*` takes the second factor for a matrix ([[numbers-in-a-factor-of-another-type]]). One writes `A * ([5, 6]: Vector<Int, 2>)`, or gives the vector a name.
 
 No statement and no proof here has a cast. `B` has `n` rows since `A` has `n` columns, and both say `n`.
 
 ## What a matrix is
 
-There are two views, and a theorem that connects them.
+### One type, kept as it is in memory
+
+One type, for proofs and for programs (Minus, 2026-12-24: "let's standardize on that"). It is kept row after row, as in memory:
 
 ```heather
-// For proofs. Only entries with `i < m` and `j < n` count.
-struct Matrix<K, m: ℕ, n: ℕ> { entry: ℕ → ℕ → K }
+struct Matrix<K, m: ℕ, n: ℕ> { items: [K; m * n] }
 
-// For programs: row after row in one list.
-struct Rows<K, m: ℕ, n: ℕ> { items: List<K>, full: m * n <= len(items) }
+theorem Matrix::build_at: (Matrix::build(f))[i, j] = f(i, j, row, column)
+
+theorem Matrix::ext(same: ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, A[i, j] = B[i, j]): A = B
+
+theorem Matrix::mul_at: (A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j]
 ```
 
-Two matrices are the same, `A ≈ B`, when all entries inside are. A product is `∑ k < n, A[i, k] * B[k, j]`, as in a book.
+It is how `List` works already: a proof sees the list of mathematics, compiled code keeps an address and a length, and there is no second type for programs. Before, a matrix was a function `ℕ → ℕ → K`, and `Rows` was the
+one in memory. What changed:
 
-A program with three loops works on `Rows` (`mul_into` in the [third trial](matrices/3-rows.hthr)), and this is its theorem, checked:
-
-```heather
-theorem Rows::mul_into_right(out, R, S): (Rows::mul_into(out, R, S)).matrix ≈ R.matrix * S.matrix
-```
-
-So whoever proves something writes `Matrix`, and never sees where a number is kept. Whoever writes a program takes `Rows`, and what it does is said with
-`.matrix`. After that, every theorem about `*` holds for the program too.
-
-**Why not one of them alone?** A function is computed again at each use. With `F = [[1, 1], [1, 0]]`, the
-12th power runs out of steps as a function, and the 16th is no trouble if each product is kept as rows (checked). The other way round, a proof about `items[i * n + j]` has
-to show each time that places are different. Only `Rows` does that, once, in `set_entry`.
-
-**Why may `entry` be asked about places outside?** Because our tools want it. A trial without that is the next section. Until the library changes, `A[i, j]` demands
-`i < m ∧ j < n` and leaves the proof out of the term. One writes that, and `entry` is for definitions, and for the few places where the bound isn't known, like
-`∀ j: ℕ, j < n → A.entry(p, j) ≈ 0` ([[bounded-forall]]). So a sum is written `∑ k < n, A[i, k] * B[k, j]`, and `x.dot(y)` is `∑ i < n, x[i] * y[i]`.
-
-## No entries outside
-
-Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times".
-**The next section settles it.** In one block there is nothing outside, and `A[i, j]` asks for the proofs. This section stays for what it found out about proofs in bars. The [sixth trial](matrices/6-no-junk.hthr) does it, from `Matrix::of` to `solve`:
-
-```heather
-struct Matrix<K, m, n> { entry: (i: ℕ) → ∥i < m∥ → (j: ℕ) → ∥j < n∥ → K }
-```
-
-**It works, and it needs three repairs of our tools, of which two are done.** It is the form to compare [the next one](#one-type-kept-as-it-is-in-memory) with. The bars are what was missing in the trial before this one: the kernel treats any two proofs of `∥i < m∥` as the same.
-
-- **One kind of sum is enough.** `K.sum_below(n, f)` hands `∥k < n∥` to `f`. The sum of the library is the same one, for an `f` that doesn't look at the proof (`sum_is_below`).
-- **It computes.** `Matrix::of` gets the bare proof of `i < m` back, since `i < m` can be tested. Products and `solve` for small systems are `Refl()`, as today. A product of lists with 8 or 10 rows takes about twice
-  as long as today, since each step of the sum wraps `f` once more. A sum with a fixed `f` took 1.4 times as long. With 12 rows, both run out of steps.
-- **Sizes.** `A.cast(rows, columns)` changes the proofs and nothing else, so its entries compute. `omega` finds both equations. That is `↑A` below.
-
-What it costs, against the same theorems with today's entries. "Short form" is how the trial reads when the three repairs are there. I made a rough version of them in a scratch build, and it took
-this form, except where a term of a sum is an unknown function `f(k, low)`:
-
-| Lines, characters | Today's entries | Trial, today's tools | Trial, short form |
-| --- | --- | --- | --- |
-| `mul_assoc` | 9, 539 | 9, 933 | 9, 568 |
-| `1 * A` | 14, 381 | 14, 499 | 14, 424 |
-| `beside_assoc` | 23, 536 | 16, 546 | 16, 518 |
-| determinant of a 2 × 2 | 4, 219 | 1, 106 | 1, 106 |
-| one step of elimination (`first_from`) | 25, 1002 | 28, 1233 | 25, 1012 |
-| `solve` | 15, 740 | 15, 730 | 12, 694 |
-| the 47 declarations that both have | 254, 11198 | 261, 13445 | 249, 11959 |
-
-Checking the whole trial takes about 1.7 times as long as the file with today's entries. A part of that is its own sums and lists, which the library would have once. The rest is terms that carry proofs.
-
-The repairs, in the order in which they help:
-
-1. [[any-two-proofs-in-bars]] (done): the elaborator and every tactic take `f(k, p)` and `f(k, q)` for one term.
-2. [[infer-through-squash-hypothesis]] (done): `omega` reads and proves `∥i < n∥`. So `A[i, k]` finds its proofs in a definition.
-3. [[sum-body-knows-its-range]]: `∑ k < n, …` hands its proof on, with the one kind of sum.
-
-Two smaller ones are [[rw-changes-a-proof-in-bars]] (done: `rw(i = j)` takes the proof along) and [[nat-plus-depends-on-imports]]. Before the three, the change would make each definition longer, and it would have to be done twice.
-
-## One type, kept as it is in memory
-
-Minus, 2026-12-24: "having separate `Rows` for matrix in memory is imo wonky. Ideally we'd either have our computational representation the standard version; or we make so `Matrix` compiles sanely in the first place."
-
-**Decided: the first one** (Minus, 2026-12-24: "let's standardize on that"). It is not built or checked yet. `Rows` goes, and so does the matrix that is a function of all numbers.
-
-```heather
-struct Matrix<K, m, n> { items: Array<K, m * n> }
-
-// Each entry is computed once.
-fn Matrix::build(f: ∀ i < m, ∀ j < n, K) → Matrix<K, m, n>
-
-theorem Matrix::build_at(f, i, j): (Matrix::build(f))[i, j] = f(i, j)
-theorem Matrix::ext({ A, B: Matrix<K, m, n> }, same: ∀ i < m, ∀ j < n, A[i, j] = B[i, j]): A = B
-
-fn Matrix::mul as *(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
-    Matrix::build(λ i j => ∑ k < n, A[i, k] * B[k, j])
-}
-```
-
-It is how `List` works already: a proof sees the list of mathematics, compiled code keeps an address and a length, and there is no second type for programs.
-
-| | A function (today) | One block |
+| | A function | One block |
 | --- | --- | --- |
-| Outside | a value that means nothing | nothing is there |
-| `A = B` | can't be proved, even if all entries are the same. So there is `A ≈ B`, and a theorem for each function that it respects `≈` | is proved from the entries. `rw` works everywhere, and one matrix may replace another in a program |
-| `(A * B) * C` | computes entries of `A * B` again at each use, unless someone keeps them | `A * B` is computed once |
-| `(A * B)[i, j]` is the sum | by computing | by `build_at`. So a proof has one more `rw`, or `ground` does it |
-| `i * n + j` | isn't there | is in `build_at` and `ext`, and nowhere else. The two theorems about places are in `Rows` today |
+| Outside | a value that means nothing | nothing is there. `A[i, j]` asks for `i < m ∧ j < n`, and `omega` finds it |
+| `A = B` | can't be proved, even if all entries are the same | follows from the entries. One matrix may replace another in a program |
+| `A * B * C` | computes entries of `A * B` again at each use | `A * B` is computed once |
+| `(A * B)[i, j]` is the sum | by computing | by `Matrix::mul_at`, so a proof has one more `rw` |
+| `i * n + j` | isn't there | is in `build_at` and `ext`, and in the programs |
 | `Aᵀ`, a column | nothing is computed | copies, until a program can look at a part of a matrix in place. A row is a slice of the block |
 
-`≈` stays for a `K` where equal numbers can be written in two ways, such as real numbers.
+**`≈` and `=`.** `A ≈ B` says that the entries are `≈`. The laws are stated with it, since they hold for every `K`, also for fractions and real numbers, where equal numbers can be written in two ways. If `≈` of `K` is `=`, as for
+`ℕ`, `Int`, words and `Mod(n)` (`Discrete<K>`), then `Matrix::eq_of_same` makes `A = B` of it. So `matmul_32(to, a, b) = a * b` is a theorem.
 
-**Why not the second one, a function that the compiler keeps as a table?** Then nobody sees in the source when a matrix is computed: `(A * B)[0, 0]` could be one sum or `m * p` of them. And `A = B` still can't be proved.
+**Why not a function that the compiler keeps as a table?** Then nobody sees in the source when a matrix is computed: `(A * B)[0, 0]` could be one sum or `m * p` of them. And `A = B` still can't be proved.
 
-**How the product runs** is a second function, and a theorem says that it is the same. So there is one `*`, whoever writes it:
+### What it costs
 
-```heather
-rule theorem Matrix::mul_by_loops(A: Matrix<K, m, n>, B: Matrix<K, n, p>): A * B = A.mul_loops(B)
-```
+The same theorems, before and after. A step of the elaborator or the kernel doesn't depend on the machine.
 
-`rule theorem` exists for operations on words ([the compiler's design](../native/compiler-design.md)). For whole functions it is planned there and not built.
+| | Lines, characters | Steps of the elaborator | Steps of the kernel |
+| --- | --- | --- | --- |
+| `mul_assoc` | 9, 539 → 11, 667 | 0.33 → 0.33 million | 15,000 → 34,000 |
+| `matrix.hthr` | 225, 10473 → 254, 13126 | 2.2 → 2.8 million | 0.35 → 0.36 million |
+| `first_from`, one step of elimination | 25, 1031 → 36, 1247 | 0.44 → 4.6 million | 56,000 → 60,000 |
+| `solve` | 17, 846 → 17, 829 | 0.15 → 0.19 million | 41,000 → 96,000 |
+| `solve.hthr` | 206, 8670 → 261, 11676 | 2.0 → 7.9 million | 1.6 → 6.9 million |
+| `find_det`, the determinant by elimination | 17, 645 → 19, 683 | 0.19 → 0.24 million | 106,000 → 55,000 |
+| `determinant.hthr` | 859, 36401 → 804, 36771 | 6.0 → 30 million | 2.3 → 9.7 million |
+
+A product of matrices costs what it did. What costs more is a proof that changes the *place* of an entry, and there are two reasons. Neither is the statement or the idea of a proof:
+
+- **Entries don't compute any more**, so there are more `rw`s, and `rw` is expensive at the places that *don't* fit: with the rule `(x.take(…))[?i]` it opens `(y.times(c))[i]` down to the lists before it says no. In `first_from`
+  that is 69 % of the work, and 40 to 63 % in the three largest proofs about the determinant ([[rw-computes-before-it-says-no]]). This is the weakness to repair.
+- **The kernel computes with `i * n + j`**, and with `/` and `%` in `Matrix::build`. That is why `det_hilbert` and the examples take more steps. `solve` for Hilbert's matrix went up to 18 unknowns before and goes up to 11 now, within the same limit, and mod 7 it is
+  the same. An item of a block is also found by walking through the list, which has `n * n` items and not `n`.
+
+**A row of rows** would cost less: `struct Matrix<K, m, n> { rows: [[K; n]; m] }` has no `i * n + j`, no division, and `A.row(i)` is there without a copy. In a trial, a product with 8 rows took the kernel 9.6 million steps,
+against 23 million with one block and 7.3 million with a function, and `solve` was between them too. If an array of arrays lies in one piece in memory, as it does in C, the machine sees the same numbers in the same order. Only
+the first part of `matrix.hthr` and `program.hthr` would change. One block is what is decided and built.
 
 ## Vectors
 
-Today a vector is a matrix with one column: `Vector<K, n>` is `Matrix<K, n, 1>`, and `x[i]` is its entry (checked). Then `A * x` is the product that we have,
-`(A * B) * x ≈ A * (B * x)` needs no proof of its own, and `(A * x).dot(y) ≈ x.dot(Aᵀ * y)` follows from the theorem about `(A * x)ᵀ` and from `mul_assoc`. Several right
-sides at once are `A * X ≈ B`, and the inverse is one of these.
-
-The price is `A.row(i)` for a row, since `A[i]` with one number is only there for vectors.
-
-**As a type of its own.** Minus, 2026-12-24: "so Vector gets its own linear algebra focused type". The list of `n` items is called `Array<A, n>` from now on, so the name is free. The sixth trial has both forms next to each other, and `solve` with both (the second one only in a scratch file):
+`Vector<K, n> { items: [K; n] }` is a type of its own (Minus, 2026-12-24: "so Vector gets its own linear algebra focused type"). `x.column()` is the same numbers as a matrix with one column, and one theorem connects them:
 
 ```heather
-struct Vector<K, n> { at: (i: ℕ) → ∥i < n∥ → K }           // its own
-fn Vector<K, n: ℕ> → Sort { Matrix<K, n, 1> }              // one column
+theorem Matrix::apply_column(A: Matrix<K, m, n>, x: Vector<K, n>): (A * x).column() ≈ A * x.column()
 ```
 
-Little is needed twice, since `x.column()`, the same numbers as a matrix, leads back to the theorems about matrices. `Matrix::apply_column: (A * x).column() ≈ A * x.column()` holds by computation, and so do
-the entries. That makes these proofs one line each:
+So the theorems about matrices serve vectors too. `A * B * x ≈ A * (B * x)` and `(A * x).dot(y) ≈ x.dot(Aᵀ * y)` come from `mul_assoc` and `transpose_mul`, in three and seven lines.
 
-```heather
-theorem Matrix::apply_apply(A, B, x): A * B * x ≈ A * (B * x) { λ i row => Matrix::mul_assoc(A, B, x.column(), i, row, 0, by omega) }
-
-theorem Matrix::identity_apply(x): Matrix::identity<K, n> * x ≈ x { λ i row => Matrix::identity_mul(x.column(), i, row, 0, by omega) }
-
-theorem Matrix::dot_transpose(A, x, y): (A * x).dot(y) ≈ x.dot(Aᵀ * y) {
-    have same: (A * x.column())ᵀ * y.column() ≈ x.column()ᵀ * (Aᵀ * y.column()) := by rw(Matrix::transpose_mul, Matrix::mul_assoc);
-    same(0, by omega, 0, by omega)
-}
-```
-
-| | Its own | One column |
-| --- | --- | --- |
-| Only there because of the choice | `≈`, `+` and `0`, `x.column()`, `A * x` with `apply_congr`, `apply_apply` and `identity_apply`, `b.take(…)` beside `A.take_row(…)`: 28 lines | `Vector::ext` and the entries as a function: 7 lines |
-| `any_first`, `first_from` and `solve` | 49 lines, 2289 characters | 49 lines, 2485 characters |
-| `x ≈ y` | `λ i row => …` | `Vector::ext(λ i row => …)`, 6 times in `solve` and its lemmas |
-| What `h: x ≈ y` says about entry `i` | `h(i, row)` | `h(i, row, 0, by omega)` |
-| Goals | `x.at(i, row)` | `x.entry(i, row, 0, …)`, with a proof of `0 < 1` |
-
-I recommend the type of its own. The 28 lines are written once, and whoever uses vectors no longer meets the column 0. An `Array<K, n>` becomes
-a vector with `Vector::of`.
+**What is there twice:** `build`, `build_at`, `ext`, `≈`, the test whether two are `≈`, `+` and `0` with their laws, and `short`. That is most of the 94 lines of [vector.hthr](../../lib/std/linear/vector.hthr), but none is longer than ten lines, and no proof has an idea.
+`A * x` with `apply_at` and `apply_congr` are 15 lines more, in [apply.hthr](../../lib/std/linear/apply.hthr). A vector as a matrix with one column would save them, and then `h: x ≈ y` gives an entry as `h(i, row, 0, by omega)`, with a proof of `0 < 1` in each goal.
 
 ## Sizes
 
@@ -188,11 +106,7 @@ a vector with `Vector::of`.
 | `m + 1`, `1 + m` and `Succ(m)` | `1 + m` is `Succ(m)`, and `m + 1` isn't | all three the same, once `m + 1` is read as `Succ(m)` ([[k1-math-notation]], decided) |
 | `m + n` and `n + m`, or `m + (n + p)` and `(m + n) + p` | different | different, and `↑A` goes from one to the other |
 
-For the last row there is `A.resize(n + m, 2)` in the [first trial](matrices/1-function.hthr), and `A.cast(rows, columns)` in the sixth. `omega` proves the sizes equal, and the entries stay the same function: `turned_entry` is `Refl()`. With
-`rw(add_comm(n, m)); A` one gets there too, but the entry of the result doesn't compute.
-
-I propose to write it `↑A`, with the new size taken from the place. That is what [the design for casts](../language/casting-design.md) says of numbers: the step is always
-written, and its target is found. The size is wrong or `omega` proves it, and no kernel has to know that `m + n = n + m`.
+For the last row, `rw(add_comm(n, m)); A` works, but the result doesn't compute. A trial had `A.cast(rows, columns)`, which changes only the proofs and does. I propose to write it `↑A`, with the new size taken from the place. That is what [the design for casts](../language/casting-design.md) says of numbers: the step is always written, and its target is found. The size is wrong or `omega` proves it, and no kernel has to know that `m + n = n + m`.
 
 Blocks need nothing more. `A.beside(B)` has the size `m × (n + p)`, and `(A.beside(B)).beside(C) ≈ A.beside(B.beside(C))` is a split into three cases (checked).
 
@@ -235,10 +149,9 @@ less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows
 I first wanted `Field`, with an instance for `Rat`, and `DecidableRel` for the test. But `Rat` is an `OrderedField`, whose `⁻¹` asks for `x < 0 ∨ 0 < x`, and the one of `Field` asks for `¬(x ≈ 0)`.
 With both instances, `1 / 3` in `Rat` has two meanings, and is refused. A class without a symbol can't collide, and one question is easier to answer than two.
 
-**What it computes.** Each step is kept as rows (`Matrix::kept`), and `Solved::replace` takes the answer back to the matrix that was meant. The rows hold reduced fractions:
+**What it computes.** Each step makes the numbers short (`A.short()`), and `Solved::replace` takes the answer back to the matrix that was meant. For fractions,
 `x.reduced` in [fractions.hthr](../../lib/std/number/fractions.hthr) is `≈ x`, with a numerator and a denominator that are coprime. Without that, every step makes the numbers longer, and 8 unknowns
-were too many for the matrices `1 / (i + j + 1)`. Now 16 work in the kernel, as many as mod 7, and more than that runs out of steps with both. The rows have to be an argument: bound by `let`, they are no better
-than functions ([[let-before-a-matrix-computed-for-each-entry]]).
+were too many for the matrices `1 / (i + j + 1)`. Now 11 work in the kernel, and mod 7 it isn't more.
 
 ## The inverse, and the dimension
 
@@ -276,7 +189,7 @@ apart from 0 (`more_unknowns`), so `f * x = e * (A * x) = 0`, and `f` is no basi
 
 ## The determinant
 
-The [fifth trial](matrices/5-determinant.hthr) has it over any commutative ring, so also for whole numbers and polynomials, without dividing:
+[determinant.hthr](../../lib/std/linear/determinant.hthr) has it over any commutative ring, so also for whole numbers and polynomials, without dividing:
 
 | Name | What it says |
 | --- | --- |
@@ -299,26 +212,44 @@ I took the three laws and not the sum over all permutations, since the laws are 
 
 ## What is missing in the language
 
-In the order in which I would like them. I leave all of them to whoever has the elaborator.
+In the order in which I would like them.
 
 1. [[rw-between-two-types]]: `rw(h)` with `h: A ≈ B` in `A * C`. **Done**, also for `rw(Matrix::mul_assoc)` without arguments. It needs
    `register rw Matrix::mul_congr;`.
-2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them. **Done**, and written like that in `crates/k1-cli/tests/matrices.hthr`. The goal shows an entry as `A.entry(i, j)`.
-3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. **Done.** For `∑ i < len(xs), xs[i]` the message says what to write.
+2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them. **Done**, and written like that in `crates/k1-cli/tests/matrices.hthr`. 
+3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. **Done**, and there is one kind of sum, whose terms always get the proof.
 4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`. **Done.**
-5. [[calc-along-an-instance-of-setoid]]: `calc` chains `A ≈ B ≈ C` for matrices only with an instance that says so (`Matrix::steps`).
-6. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
+5. [[calc-along-an-instance-of-setoid]]: `calc` chains `A ≈ B ≈ C` for matrices. **Done.**
+6. [[any-two-proofs-in-bars]]: `f(k, p)` and `f(k, q)` are the same if `p` and `q` prove the same thing in bars. **Done** for every tactic, and `rw(same)` takes the proof along with the number. Together with [[matrix-index-asks-omega-for-what-is-known]], no proof here has a detour for it any more.
+7. [[rw-computes-before-it-says-no]]: see [what it costs](#what-it-costs).
+8. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
+9. [[numbers-in-a-factor-of-another-type]]: `A * [3, 4]`, where nobody says yet that the list is a vector.
 
 When the symbols came, only the spelling changed: 73 lines by a script, and no proof.
 
 ## Programs
 
-- `mul_into_right` has 35 lines, and two of its three loops only say "everything up to here is written". That is the same for each program that fills a matrix. `Rows::fill_rule` in
-  [rows.hthr](../../lib/std/linear/rows.hthr) says it once. With it, the theorem of a program has two parts: where the place `(i, j)` is, and that the value written there is the entry. For `matmul_32`
-  the first is arithmetic ([[omega-forgets-products-of-its-numbers]]), and the second is the inner loop.
-- The compiler. `matmul_32` of [`bench/programs`](../../bench/programs/matmul/matmul.hthr) takes and returns `Rows<u32, 32, 32>`, with 64-bit words as counters, and so does a sum over
-  `Rows<u32, 1, n.toNat()>`, whose size is only known when it runs. Two theorems meet there. [matmul.hthr](../../bench/programs/matmul/matmul.hthr) proves
-  `(matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix`, and [compiled.hthr](../../bench/programs/matmul/compiled.hthr) proves the same of a call of the machine code. C passes a pointer and a
-  length, and the size of the matrix is listed under "Assumed about the caller", where it was tested before ([[proof-in-an-argument-is-not-tested]]).
+A program works on the same `Matrix`. With words, `a[i, k]` reads and `out[i, j] := total` writes, and `omega` finds that both are inside. The product as a program is in [program.hthr](../../lib/std/linear/program.hthr):
 
-An entry is written `A[i, j]` (Minus, 2026-12-24). Questions 234 to 236 in [questions.md](../questions.md) are about this page.
+```heather
+fn Matrix::mul_into<K: Zero + Add + Mul>({ m, n, p: ℕ }, to: Matrix<K, m, p>, a: Matrix<K, m, n>, b: Matrix<K, n, p>, small: …) → Matrix<K, m, p>
+
+theorem Matrix::mul_into_right<K: Semiring>(…): Matrix::mul_into(to, a, b, small) ≈ a * b
+```
+
+- **The program asks for `0`, `+` and `*`, and the theorem for the laws.** So floating-point numbers can use the program, for which `(x + y) + z = x + (y + z)` is false.
+- **Its proof has two parts**, both for other programs too. `Loop::sum_rule`: a loop that adds up `value(k)` is the sum. `Matrix::fill_rule`: two loops that write `value(i, j)` at `(i, j)` give the matrix with these entries.
+- **It compiles.** [`matmul_32`](../../bench/programs/matmul/matmul.hthr) is `Matrix::mul_into(to, a, b)` for 32 × 32 words, and [compiled.hthr](../../bench/programs/matmul/compiled.hthr) proves the same of its machine code.
+  The sizes have to be written down where it is compiled ([[read-an-array-whose-size-is-a-word]]).
+- **The result is written into `to`**, until a program can ask for memory.
+
+**Planned:** a rule that says "to compute `A * B`, run this", so that programs write `*` too. Everything that it needs is proved:
+
+```heather
+rule theorem Matrix::mul_by_loops(A: Matrix<K, m, n>, B: Matrix<K, n, p>): A * B = A.mul_loops(B)
+```
+
+`rule theorem` exists for operations on words ([the compiler's design](../native/compiler-design.md)). The same way serves matrices with a known shape: `Matrix::mul_diagonal` in [diagonal.hthr](../../lib/std/linear/diagonal.hthr) says
+`A * B ≈ A.scale_rows(B)` if `A` is diagonal, which takes `n` times fewer products. A rule with `=` needs `Discrete<K>`. For fractions, both sides are the same numbers and can be written differently.
+
+Questions 234 to 236 in [questions.md](../questions.md) are about this page.

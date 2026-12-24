@@ -18,11 +18,6 @@ import self::native;
 import self::native::{ Native };
 import self::sending;
 
-// All of a text, in as many calls as Linux wants.
-fn output_all::native → Native(Output::write) { by read }
-
-fn errors_all::native → Native(Errors::write) { by read }
-
 // A number, digit by digit, and what went wrong. The reader takes the equation for one of the two outputs, so that its
 // code is there once.
 fn Output::digits(self: &mut Output, n: u64) → Result<Unit, Error> { write_number(&mut self, n) }
@@ -39,10 +34,6 @@ theorem Errors::says_told(out: Errors, why: Error): write_error(out, why) = Erro
 
 // The number of the file with this name, or why there is none.
 fn number_of::native → Native(StandardDisk::number_of) { by read }
-
-register native output_all::native;
-
-register native errors_all::native;
 
 fn Output::digits::native → Native(Output::digits) { by read }
 

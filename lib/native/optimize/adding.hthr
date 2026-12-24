@@ -828,10 +828,29 @@ namespace Native {
             }
         }
 
-        fn summed_word(name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps))) → Code([[Ty::word(w)]], Table::of_list(ps)) {
-            match kind_among(name, ps, w, c, [Arith::plus, Arith::times, Arith::both, Arith::either, Arith::differ]) {
+        // Most routines never do, and then there is nothing to look for.
+        fn calls_name(name: Nat, os: Ways(), us: Scope(), c: Code(os, us)) → Bool {
+            match c {
+                jump(_, _, _, _, _) => false,
+                set(_, _, _, _, _) with (rest) => rest,
+                branch(_, _, _, _, _) with (yes, no) => one_of(yes, true, no),
+                block(_, _, _, _, _) with (first, then) => one_of(first, true, then),
+                repeat(_, _, _, _, _) with (body) => body,
+                call(_, _, f, _, _) => same(f.name, name)
+            }
+        }
+
+        fn summed_as(o: Option<Arith>, name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps))) → Code([[Ty::word(w)]], Table::of_list(ps)) {
+            match o {
                 None => c,
                 Some(k) => if_regroups(k, name, ps, w, c, regroups(bits(w), k))
+            }
+        }
+
+        fn summed_word(name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps))) → Code([[Ty::word(w)]], Table::of_list(ps)) {
+            match calls_name(name, _, _, c) {
+                false => c,
+                true => summed_as(kind_among(name, ps, w, c, [Arith::plus, Arith::times, Arith::both, Arith::either, Arith::differ]), name, ps, w, c)
             }
         }
 
@@ -868,10 +887,7 @@ namespace Native {
 
         theorem summed_word_goes(D, E: Does(), within: Native::Within(D, E), name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps)), v: Vals(ps), x: Left([[Ty::word(w)]]), rounds: (k: Arith) → Regroups(bits(w), k) → (e: Env(before_loop(ps, w))) → (a, y: BitVec(bits(w))) → Goes(D, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), Inl((y, ()))) → Rounds(SumRound(E, k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))), h: Goes(D, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), x)): Goes(E, [[Ty::word(w)]], Table::of_list(ps), summed_word(name, ps, w, c))(start(ps, v), x) {
             let as_before := goes_within(D, E, within, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), x, h);
-            let go: (o: Option<Arith>) → Goes(E, [[Ty::word(w)]], Table::of_list(ps), match o {
-                None => c,
-                Some(k) => if_regroups(k, name, ps, w, c, regroups(bits(w), k))
-            })(start(ps, v), x) := λ o => match o {
+            let go: (o: Option<Arith>) → Goes(E, [[Ty::word(w)]], Table::of_list(ps), summed_as(o, name, ps, w, c))(start(ps, v), x) := λ o => match o {
                 None => as_before,
                 Some(k) => {
                     let on: (g: Option<Regroups(bits(w), k)>) → Goes(E, [[Ty::word(w)]], Table::of_list(ps), if_regroups(k, name, ps, w, c, g))(start(ps, v), x) := λ g => match g {
@@ -884,7 +900,14 @@ namespace Native {
                     on(_)
                 }
             };
-            go(_)
+            let tested: (b: Bool) → Goes(E, [[Ty::word(w)]], Table::of_list(ps), match b {
+                false => c,
+                true => summed_as(kind_among(name, ps, w, c, [Arith::plus, Arith::times, Arith::both, Arith::either, Arith::differ]), name, ps, w, c)
+            })(start(ps, v), x) := λ b => match b {
+                false => as_before,
+                true => go(_)
+            };
+            tested(_)
         }
 
         theorem summed_to(p: Program(), depth: Nat): SummedTo(p, depth) {

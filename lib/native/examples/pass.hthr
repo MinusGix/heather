@@ -61,7 +61,7 @@ fn pass_with(page: Text, input: Native::Unread, out: Output) → Pair<u8, Pair<N
 fn pass::native → Native(pass_with) { by read }
 
 namespace Native {
-    fn pass_parts → List<Part> { [part(fill::native), part(write::native), part(pass::native)] }
+    fn pass_parts → List<Part> { [part(fill::native), part(write::native), part(Output::write::native), part(pass::native)] }
 
     fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096, false), [Lent::input, Lent::output], true) }
 
@@ -86,7 +86,8 @@ namespace Native {
         let program := program_of(pass_program.parts);
         have fills: LinkedCode(_, _, fill::native, program) := link(fill::native, program, Refl(), Refl());
         have writes: LinkedCode(_, _, write::native, program) := link(write::native, program, Refl(), Refl());
-        have linked: LinkedCode(_, _, pass::native, program) := link(pass::native, program, Refl(), (fills, (writes, ())));
+        have sends: LinkedCode(_, _, Output::write::native, program) := link(Output::write::native, program, Refl(), (writes, ()));
+        have linked: LinkedCode(_, _, pass::native, program) := link(pass::native, program, Refl(), (fills, (sends, ())));
         Standalone::Does::mk(⟨_, Refl()⟩, λ o _ m => along(λ(page: Text) => Returns(program)(pass_program.routine, main_given(pass_program.room, pass_program.lent, m, o), Inl(pass_after(page, o))), m.zeros, runs(pass::native, program, linked)(m.xs, (page_small(m.xs, m.long), ()), input_of(o), ((), ()), output_of(o), ((), ()))))
     }
 

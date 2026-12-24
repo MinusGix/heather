@@ -168,3 +168,25 @@ fn went_well<E>(answer: Pair<Except<Unit, E>, Nat>) → Bool {
 }
 
 theorem went(n: Nat, v: Unit): went_well<Nat>((good(v), n)) = true { Refl() }
+
+// ## What the goal says of a call
+
+// `h` proves `x = y`, and the goal needs it turned round. The goal says what `_` is, and then `h` fits,
+// whatever is called.
+theorem back(a, b: Nat, h: a = b): b <= a { by omega }
+
+fn back_too(a, b: Nat, h: a = b) → (b <= a) { by omega }
+
+theorem of_a_theorem(x, y: Nat, h: x = y): x <= y { back(_, _, h) }
+
+theorem of_a_function(x, y: Nat, h: x = y): x <= y { back_too(_, _, h) }
+
+theorem of_a_hypothesis(x, y: Nat, h: x = y, k: (a, b: Nat) → a = b → b <= a): x <= y { k(_, _, h) }
+
+// `flipped` proves an equation itself, so its result can be turned round as well. Here `h` says what
+// `_` is. One proof can need both.
+theorem flipped(a, b: Nat, h: a + 0 = b): a = b { by omega }
+
+theorem both_ways(x, y: Nat, h: x = y, g: x + 0 = y): x <= y ∧ y = x { ⟨back(_, _, h), flipped(_, _, g)⟩ }
+
+theorem one_in_another(x, y, z: Nat, h: x = y, g: y <= z): x <= z { std::num::nat::le_trans(_, _, _, back(_, _, h), g) }
