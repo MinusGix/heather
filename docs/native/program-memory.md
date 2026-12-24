@@ -49,8 +49,8 @@ If it has run out, the program writes `out of memory` to its errors and ends wit
 
 | | In the source, with proof | Compiled |
 | --- | --- | --- |
-| It asks Linux | yes | yes, with `heather build`. The file has 8,628 bytes and no memory of its own |
-| A fixed room | yes | yes. 6,726 bytes, and 64 KiB of memory |
+| It asks Linux | yes | yes, with `heather build`. The file has 8,805 bytes and no memory of its own |
+| A fixed room | yes | yes. 6,756 bytes, and 64 KiB of memory |
 | An arena | yes | nobody has tried |
 
 This is all that the first one asks for, to print the 95 primes below 500:
@@ -88,7 +88,7 @@ And `print_primes_on` is written from `print_primes`, [30 lines](../../lib/std/m
 | | Piece | Whose |
 | --- | --- | --- |
 | 1 | The reader makes that code from `Vec`: a form for a block whose places aren't written yet | [ownership](push-to-memory.md#2-what-the-reader-needs), and the reader |
-| 2 | The proof of the step: the program after it does what the one before does, or it ran out | [ownership](push-to-memory.md#the-proof-in-pieces) |
+| 2 | The proof of the step: the program after it does what the one before does, or it ran out. It is there for all code but calls | [ownership](push-to-memory.md#the-proof-in-pieces) |
 | 3 | `heather build` calls the step, and lends the memory to a `main` that doesn't ask for one | this page's. It needs 1 |
 
 Nothing more is needed from the machine code.
@@ -114,7 +114,13 @@ The last one comes first. So the list had a block of 4 words, then one of 8, and
 
 *Six questions to the memory are two to Linux.* The first one brings 16 pages, and the other five blocks fit in there too.
 
-These theorems speak of the program with the memory in its hands, `print_primes_on`. In `print_primes` itself nobody can see a memory, so nothing can be said about it there.
+These theorems speak of the program with the memory in its hands, `print_primes_on`. *And in a program that knows of no memory?* `print_primes` has only a `Vec`, and that shows its items and not its room. With a list whose room one can see, a theorem says it there too. The [sketch](../../examples/compiler-sketch/raw_vec.hthr) from ownership has one, and its theorem is short:
+
+```heather
+theorem squares_ask_once(n: ℕ): squares(n).room = n { … }
+```
+
+It ends with the room that it began with, and growing always makes the room larger, so the list never grew. For a program with several lists, or one that gives them away, `Watched` counts all of them.
 
 ## What is proved
 
