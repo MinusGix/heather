@@ -1178,7 +1178,7 @@ round a loop, and two places that change names in every round all pass. `swap` i
 | --- | --- | --- | --- |
 | 1 ✓ | **Move the prototype** as it is | `references_right` and `never_restless` in `lib`, with all programs and all refusals | new files only |
 | 2 ✓ | **What the outline needs from the small language** | `last = None`, handed to a label, has a meaning, and the theorems hold again | `owning/` |
-| 3, but for `op.hthr` | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and short lines in 19 files |
+| 3 ✓ | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and short lines in 19 files |
 | 4 | **The outline of real code** | the programs of §3 that need no slices, as the compiler's code, pass or are refused with the reason | `owning/` |
 | 5 | **The outline is right** | theorem: when a program returns, its outline does too, with the same places | `owning/` |
 | 6 | **Down to addresses** | theorem: the code with loads and stores returns the same, and memory holds what the owners are. For the optimizer it hands on three facts with each load and store: from which others its address is `apart`, that it is a cell of the present memory, and whether it goes through an `&`, so that nothing changes there while the `&` is used ([§8](#8-optimizer-and-machine)) | `owning/`, `value.hthr`, **`op.hthr`** for the second and last time |
@@ -1224,7 +1224,7 @@ the program on values  →  its outline on values  →  its outline on the machi
 
 #### Part 3: what exactly comes into `op.hthr`
 
-**What is in, and what isn't.** The types are in `value.hthr`, with the lines that the other files need for them. The operations, their laws and an example are in `owning/`. The constructor in `op.hthr` is missing, with a dozen more lines in seven files of other threads and a small theorem in `read.hthr`. One of these files, `optimize/straight.hthr`, is newer than the count below.
+**It is in.** The types are in `value.hthr` and the constructor in `op.hthr`. The operations, their laws and the examples are in `owning/`. The other files needed 67 lines in 18 files, and a small theorem in `read.hthr`. One of them, `optimize/straight.hthr`, is newer than the count below.
 
 **A place in the compiler's language is the same thing as in the rules:** the same path of cell numbers, from the same file, [`paths.hthr`](../../lib/native/owning/paths.hthr). So "with the same places" in part 5 is an equation, and nothing has to be translated.
 All owners together are one node, and owner `j` is its cell `j`. Going to a place is then one plain recursion, and [`things.hthr`](../../lib/native/owning/things.hthr) has no case for "which owner". The old `places.hthr` is gone. What it said about ranges is in [`windows.hthr`](../../examples/compiler-sketch/windows.hthr), for the new places.
