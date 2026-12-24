@@ -1,0 +1,364 @@
+// Equalities, and pairs that must stay apart.
+//
+//     let s := Constraints::new(3);
+//     s.keep_apart(0, 2, "r")   // Ok: 0 isn't 2, by "r"
+//     s.join(0, 1, "p")         // Ok, and after it
+//     s.join(1, 2, "q")         // Err: 0 = 1 by "p", and 1 = 2 by "q"
+//
+// An equality that would join such a pair gives a `UfConflict`: the pair, and the
+// equalities that lead from one end to the other. `join_conflict` says that this is
+// right, so nothing can satisfy them all (`UfConflict::refutes`). As long as there is no
+// conflict, the classes themselves satisfy everything: what was joined is equal
+// (`Equalities::given_equal`), and every pair is apart (`stays_apart`).
+//
+// Each class has a list with the pairs that have an end in it. So a new equality looks at
+// one list, and not at all pairs.
+import self::class_values;
+import std::tactic::ground;
+
+// The list of a class of lists. A number outside has none.
+fn ClassValues::items<R, A>(s: ClassValues<R, List<A>>, i: ℕ) → List<A> { Option::unwrap_or(s.get(i), Nil) }
+
+theorem ClassValues::items_empty<R, A>(n, i: ℕ): (ClassValues::of<R, List<A>>(replicate(n, Nil))).items(i) = Nil {
+    trans(_, _, _, cong(λ o => Option::unwrap_or(o, Nil), _, _, ClassValues::get_of<R, List<A>>(replicate(n, Nil), i)), {
+        if inside: i < n {
+            by rw(nth_replicate(Nil<A>, n, i, inside))
+        } else {
+            by rw(nth_past_end(replicate(n, Nil<A>), i, {
+                rw(len_replicate(n, Nil<A>));
+                by omega
+            }))
+        }
+    })
+}
+
+theorem ClassValues::items_set_same<R, A>(s: ClassValues<R, List<A>>, { i, j: ℕ }, v: List<A>, same: s.classes.equal(i, j) = true): s.set(i, v).items(j) = v { cong(λ o => Option::unwrap_or(o, Nil), _, _, s.get_set_same(v, same)) }
+
+theorem ClassValues::items_set_other<R, A>(s: ClassValues<R, List<A>>, { i, j: ℕ }, v: List<A>, in_i: i < s.size(), other: s.classes.equal(i, j) = false): s.set(i, v).items(j) = s.items(j) { cong(λ o => Option::unwrap_or(o, Nil), _, _, s.get_set_other(v, in_i, other)) }
+
+// Every pair is apart, and stands in the lists of both of its ends.
+struct Watched<R, D>(rows: ClassValues<R, List<UfEdge<D>>>, pairs: List<UfEdge<D>>) {
+    inside: ∀ d: UfEdge<D>, Mem(d, pairs) → d.a < rows.size() ∧ d.b < rows.size(),
+    apart: ∀ d: UfEdge<D>, Mem(d, pairs) → rows.classes.equal(d.a, d.b) = false,
+    listed: ∀ d: UfEdge<D>, Mem(d, pairs) → Mem(d, rows.items(d.a)) ∧ Mem(d, rows.items(d.b)),
+    known: ∀ i: ℕ, ∀ d: UfEdge<D>, Mem(d, rows.items(i)) → Mem(d, pairs),
+}
+
+namespace ClassValues<R, D> {
+    // The list of the class of `a` and `b` once they are one.
+    fn both_items(rows: ClassValues<R, List<UfEdge<D>>>, a, b: ℕ) → List<UfEdge<D>> { if rows.classes.equal(a, b) { rows.items(a) } else { rows.items(a) ++ rows.items(b) } }
+
+    fn join_items(rows: ClassValues<R, List<UfEdge<D>>>, a, b: ℕ, reason: R) → ClassValues<R, List<UfEdge<D>>> { rows.join(a, b, reason, rows.both_items(a, b)) }
+
+    fn list_pair(rows: ClassValues<R, List<UfEdge<D>>>, d: UfEdge<D>) → ClassValues<R, List<UfEdge<D>>> { rows.set(d.a, [d, ..rows.items(d.a)]).set(d.b, [d, ..rows.items(d.b)]) }
+
+    theorem items_equal(rows: ClassValues<R, List<UfEdge<D>>>, { i, j: ℕ }, same: rows.classes.equal(i, j) = true): rows.items(i) = rows.items(j) { cong(λ o => Option::unwrap_or(o, Nil), _, _, rows.get_equal(same)) }
+
+    theorem items_join(rows: ClassValues<R, List<UfEdge<D>>>, { a, b: ℕ }, reason: R, in_a: a < rows.size(), in_b: b < rows.size(), i: ℕ): (rows.join_items(a, b, reason)).items(i) = if rows.classes.equal(a, i) || rows.classes.equal(b, i) { rows.both_items(a, b) } else { rows.items(i) } {
+        rw(rows.get_join(reason, rows.both_items(a, b), in_a, in_b, i));
+        match rows.classes.equal(a, i) || rows.classes.equal(b, i) {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    // Joining two classes loses no pair and invents none.
+    theorem mem_both(rows: ClassValues<R, List<UfEdge<D>>>, a, b: ℕ, d: UfEdge<D>): Mem(d, rows.both_items(a, b)) ↔ Mem(d, rows.items(a)) ∨ Mem(d, rows.items(b)) {
+        if one: rows.classes.equal(a, b) {
+            ⟨Inl, λ m => match m {
+                Inl(here) => here,
+                Inr(there) => {
+                    rw(rows.items_equal(one));
+                    there
+                },
+            }⟩
+        } else {
+            mem_append_iff(rows.items(a), rows.items(b), d)
+        }
+    }
+}
+
+namespace Watched<R, D> {
+    theorem joined({ rows: ClassValues<R, List<UfEdge<D>>> }, { pairs: List<UfEdge<D>> }, w: Watched(rows, pairs), { a, b: ℕ }, reason: R, in_a: a < rows.size(), in_b: b < rows.size(), clear: ∀ d: UfEdge<D>, Mem(d, rows.items(a)) → (rows.classes.add(a, b, reason)).equal(d.a, d.b) = false): Watched(rows.join_items(a, b, reason), pairs) {
+        have grows: ∀ i: ℕ, ∀ d: UfEdge<D>, Mem(d, rows.items(i)) → Mem(d, (rows.join_items(a, b, reason)).items(i)) := λ i d m => {
+            rw(rows.items_join(reason, in_a, in_b, i));
+            if with_a: rows.classes.equal(a, i) {
+                rw(-(rows.items_equal(with_a))) in m;
+                (rows.mem_both(a, b, d)).mpr(Inl(m))
+            } else if with_b: rows.classes.equal(b, i) {
+                rw(-(rows.items_equal(with_b))) in m;
+                (rows.mem_both(a, b, d)).mpr(Inr(m))
+            } else {
+                m
+            }
+        };
+        let t := rows.classes.add(a, b, reason);
+        have size: (rows.join_items(a, b, reason)).size() = rows.size() := rows.classes.size_add(a, b, reason);
+        Watched {
+            inside: λ d m => {
+                rw(size);
+                w.inside(d, m)
+            },
+            apart: λ d m => {
+                let ⟨in_x, in_y⟩ := w.inside(d, m);
+                let ⟨here, there⟩ := w.listed(d, m);
+                match uf_cases(t.equal(d.a, d.b)) {
+                    Inr(no) => no,
+                    // Then the pair stands in the list of `a`, which has been looked at.
+                    Inl(yes) => {
+                        let ⟨new_x, new_y⟩ := t.equal_inside(yes);
+                        match (rows.classes.add_joins(reason, in_a, in_b, in_x, in_y)).mp((t.equal_iff(new_x, new_y)).mp(yes)) {
+                            Inl(before) => by ground(w.apart(d, m), (rows.classes.equal_iff(in_x, in_y)).mpr(before)),
+                            Inr(Inl(⟨with_a, _⟩)) => {
+                                rw(rows.items_equal((rows.classes.equal_iff(in_x, in_a)).mpr(with_a))) in here;
+                                clear(d, here)
+                            },
+                            Inr(Inr(⟨_, with_a⟩)) => {
+                                rw(rows.items_equal((rows.classes.equal_iff(in_y, in_a)).mpr(with_a))) in there;
+                                clear(d, there)
+                            },
+                        }
+                    },
+                }
+            },
+            listed: λ d m => {
+                let ⟨here, there⟩ := w.listed(d, m);
+                ⟨grows(d.a, d, here), grows(d.b, d, there)⟩
+            },
+            known: λ i d => {
+                rw(rows.items_join(reason, in_a, in_b, i));
+                match rows.classes.equal(a, i) || rows.classes.equal(b, i) {
+                    true => λ m => match (rows.mem_both(a, b, d)).mp(m) {
+                        Inl(here) => w.known(a, d, here),
+                        Inr(there) => w.known(b, d, there),
+                    },
+                    false => w.known(i, d),
+                }
+            },
+        }
+    }
+
+    theorem empty(n: ℕ): Watched(ClassValues::of<R, List<UfEdge<D>>>(replicate(n, Nil)), Nil) {
+        Watched {
+            inside: λ _ none => match none {},
+            apart: λ _ none => match none {},
+            listed: λ _ none => match none {},
+            known: λ i d => {
+                rw(ClassValues::items_empty<R, UfEdge<D>>(n, i));
+                λ none => none
+            },
+        }
+    }
+
+    // A new pair goes in front of both lists.
+    theorem listed_too({ rows: ClassValues<R, List<UfEdge<D>>> }, { pairs: List<UfEdge<D>> }, w: Watched(rows, pairs), d: UfEdge<D>, in_a: d.a < rows.size(), in_b: d.b < rows.size(), apart: rows.classes.equal(d.a, d.b) = false): Watched(rows.list_pair(d), [d, ..pairs]) {
+        let first := rows.set(d.a, [d, ..rows.items(d.a)]);
+        let new := rows.list_pair(d);
+        // The list of `i` is longer by `d` if `i` is equal to one of the ends.
+        have grown: ∀ i: ℕ, (new.items(i) = if rows.classes.equal(d.a, i) || rows.classes.equal(d.b, i) { [d, ..rows.items(i)] } else { rows.items(i) }) := λ i => {
+            match (uf_cases(rows.classes.equal(d.a, i)), uf_cases(rows.classes.equal(d.b, i))) {
+                (_, Inl(with_b)) => {
+                    rw(first.items_set_same([d, ..rows.items(d.b)], with_b), rows.items_equal(with_b));
+                    by ground(with_b)
+                },
+                (Inl(with_a), Inr(not_b)) => {
+                    rw(first.items_set_other([d, ..rows.items(d.b)], in_b, not_b), rows.items_set_same([d, ..rows.items(d.a)], with_a), rows.items_equal(with_a));
+                    by ground(with_a)
+                },
+                (Inr(not_a), Inr(not_b)) => {
+                    rw(first.items_set_other([d, ..rows.items(d.b)], in_b, not_b), rows.items_set_other([d, ..rows.items(d.a)], in_a, not_a));
+                    by ground(not_a, not_b)
+                },
+            }
+        };
+        have kept: ∀ i: ℕ, ∀ x: UfEdge<D>, Mem(x, rows.items(i)) → Mem(x, new.items(i)) := λ i x m => {
+            rw(grown(i));
+            match rows.classes.equal(d.a, i) || rows.classes.equal(d.b, i) {
+                true => Inr(m),
+                false => m,
+            }
+        };
+        have self_a: rows.classes.equal(d.a, d.a) = true := (rows.classes.equal_iff(in_a, in_a)).mpr(Refl());
+        have self_b: rows.classes.equal(d.b, d.b) = true := (rows.classes.equal_iff(in_b, in_b)).mpr(Refl());
+        Watched {
+            inside: λ x m => match m {
+                Inl(here) => {
+                    rw(here);
+                    ⟨in_a, in_b⟩
+                },
+                Inr(older) => w.inside(x, older),
+            },
+            apart: λ x m => match m {
+                Inl(here) => {
+                    rw(here);
+                    apart
+                },
+                Inr(older) => w.apart(x, older),
+            },
+            listed: λ x m => match m {
+                Inl(here) => {
+                    rw(here, grown(d.a), grown(d.b), self_a, self_b);
+                    by ground()
+                },
+                Inr(older) => ⟨kept(x.a, x, (w.listed(x, older)).left), kept(x.b, x, (w.listed(x, older)).right)⟩,
+            },
+            known: λ i x => {
+                rw(grown(i));
+                match rows.classes.equal(d.a, i) || rows.classes.equal(d.b, i) {
+                    true => λ m => match m {
+                        Inl(here) => Inl(here),
+                        Inr(older) => Inr(w.known(i, x, older)),
+                    },
+                    false => λ m => Inr(w.known(i, x, m)),
+                }
+            },
+        }
+    }
+}
+
+theorem Result::ok_inj<A, E>({ x, y: A }, h: Ok<A, E>(x) = Ok(y)): x = y { cong(λ r => Result::fold(r, λ v => v, λ _ => x), _, _, h) }
+
+theorem Result::err_inj<A, E>({ x, y: E }, h: Err<A, E>(x) = Err(y)): x = y { cong(λ r => Result::fold(r, λ _ => x, λ e => e), _, _, h) }
+
+theorem Result::ok_ne_err<A, E>({ x: A }, { e: E }, h: Ok<A, E>(x) = Err(e)): Empty { by ground(h) }
+
+struct Constraints<R, D> {
+    rows: ClassValues<R, List<UfEdge<D>>>,
+    // The latest first.
+    pairs: List<UfEdge<D>>,
+    right: ∥Watched(rows, pairs)∥,
+}
+
+namespace Constraints<R, D> {
+    // `n` numbers, without equalities and pairs.
+    fn new(n: ℕ) → Constraints<R, D> { Constraints { rows: ClassValues::of(replicate(n, Nil)), pairs: Nil, right: Squash::mk(Watched::empty(n)) } }
+
+    fn size(s: Constraints<R, D>) → ℕ { s.rows.size() }
+
+    // The equalities so far, with their questions and explanations.
+    fn classes(s: Constraints<R, D>) → Equalities<R> { s.rows.classes }
+
+    // Why `a` and `b` are equal, if they are.
+    fn why(s: Equalities<R>, a, b: ℕ) → List<UfStep<R>> { Option::unwrap_or(s.explain(a, b), Nil) }
+
+    fn watch(s: Constraints<R, D>, d: UfEdge<D>, in_a: d.a < s.size(), in_b: d.b < s.size(), apart: s.classes().equal(d.a, d.b) = false) → Constraints<R, D> { Constraints { rows: s.rows.list_pair(d), pairs: [d, ..s.pairs], right: squash_map(s.right, λ w => Watched::listed_too(w, d, in_a, in_b, apart)) } }
+
+    // From now on `a` and `b` must stay apart, which is a conflict if they are equal
+    // already. A number outside is ignored, here and in `join`.
+    fn keep_apart(s: Constraints<R, D>, a, b: ℕ, reason: D) → Result<Constraints<R, D>, UfConflict<R, D>> {
+        let d := UfEdge::mk(a, b, reason);
+        if in_a: a < s.size() {
+            if in_b: b < s.size() {
+                if known: s.classes().equal(a, b) { Err(UfConflict { apart: d, path: why(s.classes(), a, b) }) } else { Ok(s.watch(d, in_a, in_b, known)) }
+            } else { Ok(s) }
+        } else { Ok(s) }
+    }
+
+    // The first pair of a list that the equalities join.
+    fn clash(s: Equalities<R>, pairs: List<UfEdge<D>>) → Option<UfEdge<D>> { find(pairs, λ d => s.equal(d.a, d.b)) }
+
+    fn joined(s: Constraints<R, D>, a, b: ℕ, reason: R, in_a: a < s.size(), in_b: b < s.size(), clear: clash(s.classes().add(a, b, reason), s.rows.items(a)) = None) → Constraints<R, D> {
+        Constraints { rows: s.rows.join_items(a, b, reason), pairs: s.pairs, right: squash_map(s.right, λ w => Watched::joined(w, reason, in_a, in_b, list_find_none(_, _, clear))) }
+    }
+
+    // From now on `a` equals `b`, which is a conflict if that joins a pair.
+    fn join(s: Constraints<R, D>, a, b: ℕ, reason: R) → Result<Constraints<R, D>, UfConflict<R, D>> {
+        if in_a: a < s.size() {
+            if in_b: b < s.size() {
+                let new := s.classes().add(a, b, reason);
+                match h: clash(new, s.rows.items(a)) {
+                    None => Ok(s.joined(a, b, reason, in_a, in_b, h)),
+                    Some(d) => Err(UfConflict { apart: d, path: why(new, d.a, d.b) }),
+                }
+            } else { Ok(s) }
+        } else { Ok(s) }
+    }
+}
+
+namespace Constraints<R, D> {
+    // As long as there is no conflict, every pair is apart. So the classes satisfy all
+    // that was said.
+    theorem stays_apart(s: Constraints<R, D>, d: UfEdge<D>, m: Mem(d, s.pairs)): s.classes().equal(d.a, d.b) = false { Squash::recover(Decide::eq_dec, squash_map(s.right, λ w => w.apart(d, m))) }
+
+    theorem why_right(s: Equalities<R>, { a, b: ℕ }, same: s.equal(a, b) = true): Walk(why(s, a, b), a, b) ∧ ∥OfLinks(why(s, a, b), s.given)∥ {
+        let ⟨path, found⟩ := s.explain_some(same);
+        have is_path: why(s, a, b) = path := by rw(found);
+        rw(is_path);
+        ⟨s.explain_walks(found), s.explain_given(found)⟩
+    }
+
+    theorem keep_apart_ok(s: Constraints<R, D>, { a, b: ℕ }, { reason: D }, { t: Constraints<R, D> }, inside: a < s.size() ∧ b < s.size()): s.keep_apart(a, b, reason) = Ok(t) → t.pairs = [UfEdge::mk(a, b, reason), ..s.pairs] ∧ t.classes() = s.classes() {
+        if in_a: a < s.size() {
+            if in_b: b < s.size() {
+                if known: s.classes().equal(a, b) {
+                    λ no => match Result::ok_ne_err(sym(_, _, no)) {}
+                } else {
+                    λ h => {
+                        rw(-(Result::ok_inj(h)));
+                        ⟨Refl(), Refl()⟩
+                    }
+                }
+            } else {
+                match in_b(inside.right) {}
+            }
+        } else {
+            match in_a(inside.left) {}
+        }
+    }
+
+    // If `a` and `b` were equal already, the conflict says why.
+    theorem keep_apart_conflict(s: Constraints<R, D>, { a, b: ℕ }, { reason: D }, { c: UfConflict<R, D> }): s.keep_apart(a, b, reason) = Err(c) → c.apart = UfEdge::mk(a, b, reason) ∧ Walk(c.path, a, b) ∧ ∥OfLinks(c.path, s.classes().given)∥ {
+        if in_a: a < s.size() {
+            if in_b: b < s.size() {
+                if known: s.classes().equal(a, b) {
+                    λ h => {
+                        rw(-(Result::err_inj(h)));
+                        ⟨Refl(), why_right(s.classes(), known)⟩
+                    }
+                } else { λ no => match Result::ok_ne_err(no) {} }
+            } else { λ no => match Result::ok_ne_err(no) {} }
+        } else { λ no => match Result::ok_ne_err(no) {} }
+    }
+
+    theorem join_ok(s: Constraints<R, D>, { a, b: ℕ }, { reason: R }, { t: Constraints<R, D> }, inside: a < s.size() ∧ b < s.size()): s.join(a, b, reason) = Ok(t) → t.pairs = s.pairs ∧ t.classes() = s.classes().add(a, b, reason) {
+        if in_a: a < s.size() {
+            if in_b: b < s.size() {
+                match clash(s.classes().add(a, b, reason), s.rows.items(a)) {
+                    None => λ h => {
+                        rw(-(Result::ok_inj(h)));
+                        ⟨Refl(), Refl()⟩
+                    },
+                    Some(_) => λ no => match Result::ok_ne_err(sym(_, _, no)) {},
+                }
+            } else {
+                match in_b(inside.right) {}
+            }
+        } else {
+            match in_a(inside.left) {}
+        }
+    }
+
+    // A conflict is about one of the pairs. Its ends are joined by equalities from before
+    // and the new one.
+    theorem join_conflict(s: Constraints<R, D>, { a, b: ℕ }, { reason: R }, { c: UfConflict<R, D> }): s.join(a, b, reason) = Err(c) → Walk(c.path, c.apart.a, c.apart.b) ∧ ∥Mem(c.apart, s.pairs) ∧ OfLinks(c.path, [UfEdge::mk(a, b, reason), ..s.classes().given])∥ {
+        if in_a: a < s.size() {
+            if in_b: b < s.size() {
+                let new := s.classes().add(a, b, reason);
+                match found: clash(new, s.rows.items(a)) {
+                    None => λ no => match Result::ok_ne_err(no) {},
+                    Some(d) => λ h => {
+                        rw(-(Result::err_inj(h)));
+                        let ⟨listed, one⟩ := list_find_sound(_, _, d, found);
+                        let ⟨walk, given⟩ := why_right(new, one);
+                        rw((s.classes().add_adds(reason, in_a, in_b)).left) in given;
+                        ⟨walk, squash_bind(s.right, λ w => squash_map(given, λ links => ⟨w.known(a, d, listed), links⟩))⟩
+                    },
+                }
+            } else { λ no => match Result::ok_ne_err(no) {} }
+        } else { λ no => match Result::ok_ne_err(no) {} }
+    }
+}
+
+// Whatever the numbers stand for: if the equalities of a conflict hold, its pair isn't
+// apart.
+theorem UfConflict::refutes<R, D, A>(c: UfConflict<R, D>, value: ℕ → A, walk: Walk(c.path, c.apart.a, c.apart.b), hold: ∀ s: UfStep<R>, Mem(s, c.path) → value(s.edge.a) = value(s.edge.b), apart: ¬(value(c.apart.a) = value(c.apart.b))): Empty { apart(Walk::values(c.path, value, walk, hold)) }

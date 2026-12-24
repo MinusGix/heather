@@ -31,10 +31,13 @@ namespace Equalities<R> {
 
     fn equal(s: Equalities<R>, a, b: ℕ) → Bool { uf_connected(s.state.forest, a, b) }
 
+    // Numbers are equal if they have one root.
+    fn root(s: Equalities<R>, i: ℕ) → ℕ { uf_find(s.state.forest, i) }
+
     // The equalities that lead from `a` to `b`, if there are any.
     fn explain(s: Equalities<R>, a, b: ℕ) → Option<List<UfStep<R>>> { s.state.explain(a, b) }
 
-    fn link(s: Equalities<R>, a, b: ℕ, reason: R, in_a: a < s.size(), in_b: b < s.size(), known: uf_find(s.state.forest, a) = uf_find(s.state.forest, b) ∨ ¬(uf_find(s.state.forest, a) = uf_find(s.state.forest, b))) → Equalities<R> {
+    fn link(s: Equalities<R>, a, b: ℕ, reason: R, in_a: a < s.size(), in_b: b < s.size(), known: s.root(a) = s.root(b) ∨ ¬(s.root(a) = s.root(b))) → Equalities<R> {
         match known {
             Inl(same) => Equalities { state: s.state, given: [UfEdge::mk(a, b, reason), ..s.given], right: squash_map(s.right, λ r => UfImage::right_known(r, in_a, in_b, same)) },
             Inr(apart) => Equalities {
@@ -61,6 +64,9 @@ namespace Equalities<R> {
 
     // From now on `a` equals `b`. A number outside is ignored.
     fn add(s: Equalities<R>, a, b: ℕ, reason: R) → Equalities<R> { s.add_at(a, b, reason, side(a, s.size()), side(b, s.size())) }
+
+    // One more number, `s.size()`, which equals only itself.
+    fn push(s: Equalities<R>) → Equalities<R> { Equalities { state: s.state.push(), given: s.given, right: squash_map(s.right, λ r => UfImage::right_push(r)) } }
 }
 
 namespace Equalities<R> {
@@ -68,7 +74,7 @@ namespace Equalities<R> {
 
     theorem size_new(n: ℕ): (new<R>(n)).size() = n { Refl() }
 
-    theorem link_adds(s: Equalities<R>, a, b: ℕ, reason: R, in_a: a < s.size(), in_b: b < s.size(), known: uf_find(s.state.forest, a) = uf_find(s.state.forest, b) ∨ ¬(uf_find(s.state.forest, a) = uf_find(s.state.forest, b))): {
+    theorem link_adds(s: Equalities<R>, a, b: ℕ, reason: R, in_a: a < s.size(), in_b: b < s.size(), known: s.root(a) = s.root(b) ∨ ¬(s.root(a) = s.root(b))): {
         let t := s.link(a, b, reason, in_a, in_b, known);
         t.given = [UfEdge::mk(a, b, reason), ..s.given] ∧ t.size() = s.size()
     } {
@@ -94,7 +100,111 @@ namespace Equalities<R> {
     theorem add_adds(s: Equalities<R>, { a, b: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size()): s.add(a, b, reason).given = [UfEdge::mk(a, b, reason), ..s.given] ∧ s.add(a, b, reason).size() = s.size() { add_at_adds(s, reason, in_a, in_b, _, _) }
 
     // Numbers are the same exactly if they have one root.
-    theorem equal_iff(s: Equalities<R>, { a, b: ℕ }, in_a: a < s.size(), in_b: b < s.size()): s.equal(a, b) = true ↔ uf_find(s.state.forest, a) = uf_find(s.state.forest, b) { UnionFind::connected_iff(s.state.forest, in_a, in_b) }
+    theorem equal_iff(s: Equalities<R>, { a, b: ℕ }, in_a: a < s.size(), in_b: b < s.size()): s.equal(a, b) = true ↔ s.root(a) = s.root(b) { UnionFind::connected_iff(s.state.forest, in_a, in_b) }
+
+    // Only numbers inside are equal.
+    theorem equal_inside(s: Equalities<R>, { a, b: ℕ }, h: s.equal(a, b) = true): a < s.size() ∧ b < s.size() { UnionFind::connected_inside(s.state.forest, h) }
+
+    theorem equal_outside(s: Equalities<R>, a: ℕ, { b: ℕ }, outside: s.size() <= b): s.equal(a, b) = false {
+        match uf_cases(s.equal(a, b)) {
+            Inl(yes) => match lt_irrefl(_, lt_of_lt_of_le(_, _, _, (s.equal_inside(yes)).right, outside)) {},
+            Inr(no) => no,
+        }
+    }
+
+    theorem add_at_size(s: Equalities<R>, a, b: ℕ, reason: R, at_a: a < s.size() ∨ s.size() <= a, at_b: b < s.size() ∨ s.size() <= b): s.add_at(a, b, reason, at_a, at_b).size() = s.size() {
+        match (at_a, at_b) {
+            (Inl(in_a), Inl(in_b)) => (link_adds(s, a, b, reason, in_a, in_b, eq_dec(_, _))).right,
+            (Inl(_), Inr(_)) => Refl(),
+            (Inr(_), _) => Refl(),
+        }
+    }
+
+    theorem size_add(s: Equalities<R>, a, b: ℕ, reason: R): s.add(a, b, reason).size() = s.size() { add_at_size(s, a, b, reason, _, _) }
+
+    // What holds for each union-find whose trees are right, and can be decided, holds here.
+    theorem by_right<P>(s: Equalities<R>, h: UfImage::Right(s.size(), s.state, s.given) → P, inst d: Decide<P>): P { Squash::recover(d, squash_map(s.right, h)) }
+
+    theorem root_below(s: Equalities<R>, { i: ℕ }, in_i: i < s.size()): s.root(i) < s.size() { s.by_right(λ r => UnionFind::find_inside(r.made, in_i)) }
+
+    theorem push_root(s: Equalities<R>, { i: ℕ }, in_i: i < s.size()): s.push().root(i) = s.root(i) { s.by_right(λ r => UnionFind::push_finds(r.made, in_i)) }
+
+    theorem push_alone(s: Equalities<R>): s.push().root(s.size()) = s.size() { s.by_right(λ r => UnionFind::push_alone(r.made)) }
+
+    // After `add(a, b, reason)`, two numbers are equal if they were before, or if one
+    // was equal to `a` and the other one to `b`.
+    theorem link_joins(s: Equalities<R>, { a, b, i, j: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size(), known: s.root(a) = s.root(b) ∨ ¬(s.root(a) = s.root(b)), in_i: i < s.size(), in_j: j < s.size()): {
+        let t := s.link(a, b, reason, in_a, in_b, known);
+        t.root(i) = t.root(j) ↔ UnionFind::Together(s.root, a, b, i, j)
+    } {
+        match known {
+            Inl(same) => ⟨Inl, λ h => by ground(UnionFind::Together, h, same)⟩,
+            Inr(_) => ⟨s.by_right(λ r => (UnionFind::union_joins(r.made, in_a, in_b, in_i, in_j)).mp), s.by_right(λ r => (UnionFind::union_joins(r.made, in_a, in_b, in_i, in_j)).mpr)⟩,
+        }
+    }
+
+    // `add` looks first whether the numbers are inside.
+    theorem add_is_link(s: Equalities<R>, { a, b: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size()): {
+        ∃ in_a: a < s.size(), ∃ in_b: b < s.size(), s.add(a, b, reason) = s.link(a, b, reason, in_a, in_b, eq_dec(_, _))
+    } {
+        have at: ∀ i: ℕ, i < s.size() → ∃ h: i < s.size(), side(i, s.size()) = Inl(h) := λ i inside => match side(i, s.size()) {
+            Inl(h) => ⟨h, Refl()⟩,
+            Inr(outside) => match lt_irrefl(_, lt_of_lt_of_le(_, _, _, inside, outside)) {},
+        };
+        let ⟨here, is_a⟩ := at(a, in_a);
+        let ⟨there, is_b⟩ := at(b, in_b);
+        ⟨here, there, trans(_, _, _, cong(λ at_a => s.add_at(a, b, reason, at_a, side(b, s.size())), _, _, is_a), cong(λ at_b => s.add_at(a, b, reason, Inl(here), at_b), _, _, is_b))⟩
+    }
+
+    theorem add_joins(s: Equalities<R>, { a, b, i, j: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size(), in_i: i < s.size(), in_j: j < s.size()): s.add(a, b, reason).root(i) = s.add(a, b, reason).root(j) ↔ UnionFind::Together(s.root, a, b, i, j) {
+        let ⟨here, there, is_link⟩ := s.add_is_link(reason, in_a, in_b);
+        rw(is_link);
+        s.link_joins(reason, here, there, eq_dec(_, _), in_i, in_j)
+    }
+
+    // A number that is in neither class keeps its root.
+    theorem add_elsewhere(s: Equalities<R>, { a, b, i: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size(), in_i: i < s.size(), not_a: ¬(s.root(i) = s.root(a)), not_b: ¬(s.root(i) = s.root(b))): s.add(a, b, reason).root(i) = s.root(i) {
+        let ⟨here, there, is_link⟩ := s.add_is_link(reason, in_a, in_b);
+        rw(is_link);
+        match eq_dec(s.root(a), s.root(b)) as λ known => s.link(a, b, reason, here, there, known).root(i) = s.root(i) {
+            Inl(_) => Refl(),
+            Inr(_) => s.by_right(λ r => UnionFind::union_elsewhere(r.made, in_a, in_b, in_i, not_a, not_b)),
+        }
+    }
+
+    // The logic of `equal_add`, with a number for each root: `x` before, and `y` after.
+    theorem joined_class({ new, left, right: Bool }, { xa, xb, xi, ya, yi: ℕ }, now: new = true ↔ ya = yi, joins: ya = yi ↔ xa = xi ∨ (xa = xa ∧ xi = xb) ∨ (xa = xb ∧ xi = xa), at_a: left = true ↔ xa = xi, at_b: right = true ↔ xb = xi): new = (left || right) { by ground(now, joins, at_a, at_b) }
+
+    // The class of `a` after `add(a, b, reason)`.
+    theorem equal_add(s: Equalities<R>, { a, b: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size(), i: ℕ): s.add(a, b, reason).equal(a, i) = (s.equal(a, i) || s.equal(b, i)) {
+        let t := s.add(a, b, reason);
+        have size: t.size() = s.size() := s.size_add(a, b, reason);
+        have in_t: a < t.size() := {
+            rw(size);
+            in_a
+        };
+        if inside: i < s.size() {
+            have in_new: i < t.size() := {
+                rw(size);
+                inside
+            };
+            joined_class(t.equal_iff(in_t, in_new), s.add_joins(reason, in_a, in_b, in_a, inside), s.equal_iff(in_a, inside), s.equal_iff(in_b, inside))
+        } else {
+            have outside: s.size() <= i := by omega;
+            have out_new: t.size() <= i := {
+                rw(size);
+                outside
+            };
+            rw(t.equal_outside(a, out_new), s.equal_outside(a, outside), s.equal_outside(b, outside));
+            Refl()
+        }
+    }
+
+    // A class that `a` isn't in afterwards keeps its root.
+    theorem add_other(s: Equalities<R>, { a, b, i: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size(), in_i: i < s.size(), other: s.add(a, b, reason).equal(a, i) = false): s.add(a, b, reason).root(i) = s.root(i) {
+        rw(s.equal_add(reason, in_a, in_b, i)) in other;
+        s.add_elsewhere(reason, in_a, in_b, in_i, λ e => by ground(other, (s.equal_iff(in_a, in_i)).mpr(sym(_, _, e))), λ e => by ground(other, (s.equal_iff(in_b, in_i)).mpr(sym(_, _, e))))
+    }
 
     // If two numbers are equal, there is an explanation, and else there is none.
     theorem explain_some(s: Equalities<R>, { a, b: ℕ }, h: s.equal(a, b) = true): ∃ path: List<UfStep<R>>, s.explain(a, b) = Some(path) { ⟨_, UfImage::explain_some(h)⟩ }
@@ -106,6 +216,14 @@ namespace Equalities<R> {
 
     // and has only equalities that were added.
     theorem explain_given(s: Equalities<R>, { a, b: ℕ }, { path: List<UfStep<R>> }, h: s.explain(a, b) = Some(path)): ∥OfLinks(path, s.given)∥ { squash_map(s.right, λ r => (UfImage::explain_right(r, h)).right) }
+
+    // Each equality that was added holds.
+    theorem given_equal(s: Equalities<R>, e: UfEdge<R>, m: Mem(e, s.given)): s.equal(e.a, e.b) = true {
+        s.by_right(λ r => {
+            let ⟨in_a, in_b, same⟩ := r.links(e, m);
+            (s.equal_iff(in_a, in_b)).mpr(same)
+        })
+    }
 
     // Whatever walk there is over them, its ends are equal.
     theorem walk_equal(s: Equalities<R>, path: List<UfStep<R>>, { a, b: ℕ }, in_a: a < s.size(), walk: Walk(path, a, b), given: OfLinks(path, s.given)): s.equal(a, b) = true {

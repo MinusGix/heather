@@ -122,13 +122,15 @@ namespace UnionFind {
 
     fn Together(root: ℕ → ℕ, a, b, i, j: ℕ) → Sort { root(i) = root(j) ∨ (root(i) = root(a) ∧ root(j) = root(b)) ∨ (root(i) = root(b) ∧ root(j) = root(a)) }
 
+    inst fn Together::test({ root: ℕ → ℕ }, { a, b, i, j: ℕ }) → Decide<Together(root, a, b, i, j)> { Decide::or_dec }
+
     theorem together_joined(root: ℕ → ℕ, a, b, i, j: ℕ, same: joined(root, root(a), root(b), i) = joined(root, root(a), root(b), j)): Together(root, a, b, i, j) { by ground(joined, same) }
 
     // After `uf_union(s, a, b)` two elements are together if they were before, or if one
     // was with `a` and the other one with `b`.
     theorem union_joins({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { a, b, i, j: ℕ }, in_a: a < n, in_b: b < n, in_i: i < n, in_j: j < n): uf_find(uf_union(s, a, b), i) = uf_find(uf_union(s, a, b), j) ↔ Together(uf_find(s), a, b, i, j) {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
-        let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(s, made, a, b));
+        let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
         have old: ∀ k: ℕ, k < n → uf_find(s, k) = root(k) := λ k inside => find_root(forest, {
             rw(size);
             inside
@@ -172,7 +174,7 @@ namespace UnionFind {
     // A class that wasn't joined keeps its root.
     theorem union_elsewhere({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { a, b, i: ℕ }, in_a: a < n, in_b: b < n, in_i: i < n, not_a: ¬(uf_find(s, i) = uf_find(s, a)), not_b: ¬(uf_find(s, i) = uf_find(s, b))): uf_find(uf_union(s, a, b), i) = uf_find(s, i) {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
-        let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(s, made, a, b));
+        let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
         let t := uf_union(s, a, b);
         have top: UFRoot(t, uf_find(t, i)) := uf_find_is_root(t, i, forest_t.ranked, {
             rw(size_t);
@@ -187,6 +189,21 @@ namespace UnionFind {
         have before: uf_find(s, uf_find(t, i)) = uf_find(t, i) := uf_walk_fixed(s.n, s.parent, uf_find(t, i), (union_top(forest, a, b, _, top)).snd);
         have together: Together(uf_find(s), a, b, uf_find(t, i), i) := (union_joins(made, in_a, in_b, inside, in_i)).mp(again);
         by ground(Together, together, before, not_a, not_b)
+    }
+
+    // A new element is alone, and the others keep their roots.
+    theorem push_finds({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { i: ℕ }, inside: i < n): uf_find(uf_push(s).fst, i) = uf_find(s, i) {
+        let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
+        rw(-size) in inside;
+        rw(find_root(push_keeps(forest), le_succ_r(_, _, inside)), find_root(forest, inside));
+        grown_old(root, inside)
+    }
+
+    theorem push_alone({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): uf_find(uf_push(s).fst, n) = n {
+        let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
+        rw(-size);
+        rw(find_root(push_keeps(forest), le_refl(Succ(s.n))));
+        grown_new(root, s.n)
     }
 
     // `uf_connected` tells whether there is one root, and never says so of numbers outside.
