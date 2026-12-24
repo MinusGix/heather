@@ -36,8 +36,9 @@ What it covered before the change:
 - Write the probe file in today's syntax and names (`float_add`, `Finite`, binary32 and
   binary64 formats), with `Refl()` as the proof, in a place that the tests check. A closed
   binary64 addition, product, quotient and root each check in under two seconds.
-- Do the large runs through `heather build`, which compiles ordinary functions through C.
-  That tests C code made from the library, not only the kernel's evaluation.
+- For the large runs, compile the library's operations with the new native compiler when it can
+  (`docs/native/compiler-design.md`). Until then, many small files with a `Refl()` proof each
+  do the same more slowly.
 
 Old file: `git show legacy-final-2026-12:lib/_tests/std/num/float/hardware_tests.hthr`.
 Bit patterns are decoded in Python today; [[float-ieee-interchange-encoding]] would replace

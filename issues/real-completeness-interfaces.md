@@ -41,6 +41,9 @@ The previous library had all of this at `CReal`.
 4. The small limit theorems that went with it: `Converges::squeeze`,
    `Converges::eventually_bounded`, `converges_of_cluster`.
 
+`Dyadic` (`lib/std/float/dyadic.hthr`), the exact values of floats, lost its ring and order
+instances in the same way. Give them back with the others.
+
 Check the cost early: a proof by `ring` at `CReal` must not open the definition of the
 product.
 
