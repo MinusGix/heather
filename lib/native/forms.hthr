@@ -103,6 +103,12 @@ namespace Native {
 
         theorem xor(a, b: Bool): Computes(Op::logic(Logic::xor), (a, (b, ())), Bool::xor(a, b)) { ((), Refl()) }
 
+        // Both words are computed, and one is taken without a jump.
+        theorem select(w: Width, c: Bool, x, y: BitVec(bits(w))): Computes(Op::select(w), (c, (x, (y, ()))), Bool::select(c, x, y)) { ((), Refl()) }
+
+        // 1 for a true test, else 0.
+        theorem word_of(w: Width, c: Bool): Computes(Op::word_of_bit(w), (c, ()), Native::word_of::<bits(w)>(c)) { ((), Refl()) }
+
         // ## Numbers that words hold
         theorem limit(w: Width, n: Nat, h: leb(Succ(n), pow(2, bits(w))) == true): BitVec::toNat(BitVec::ofNat(n, n := bits(w))) == n { BitVec::toNat_ofNat(bits(w), n, le_of_leb(Succ(n), pow(2, bits(w)), h)) }
 
@@ -263,6 +269,10 @@ namespace Native {
     register native Form::or;
 
     register native Form::xor;
+
+    register native Form::select;
+
+    register native Form::word_of;
 
     register native Form::length;
 

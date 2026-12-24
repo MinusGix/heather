@@ -97,7 +97,10 @@ namespace Native {
         }
     }
 
+    // The program is in memory from `base` on, and the thread may use what every processor of
+    // the usual target has.
     struct Loaded(own: Rights, base: Linear, bytes: List<Byte>) {
+        offers: Target::Offered(Target::usual, own.features),
         there: Rights::Holds(own, base, bytes),
         low: Low(after_bytes(base, List::length(bytes)))
     }
@@ -245,7 +248,7 @@ namespace Native {
         let both := both_true(_, _, ok);
         let lines := lines_from(o.start, ms)(at_);
         let two := held_parts(own, first, bytes_of_lines(lines))(base, h.there);
-        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, _, _, encoded_program(o.start, ms)(at_), both.snd, two.snd);
+        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, has_target_of(target, own.features, h.offers), _, _, encoded_program(o.start, ms)(at_), both.snd, two.snd);
         have low: Low(after_bytes(base, at_ + code_size(lines))) := low_at(_, _, map_eq(after_bytes(base), _, _, flip(chain(length_append(first, _), map_eq(λ(n: Nat) => at_ + n, _, _, size_bytes(lines))))), h.low);
         λ f c found => {
             have nth_: nth(ms, part_number(parts)(f)) = Some(build(conv, sums, all, plans, Part::mk(f, c))) := nth_map_some(parts, build(conv, sums, all, plans), part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found));

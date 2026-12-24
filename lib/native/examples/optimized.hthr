@@ -8,6 +8,7 @@ import native::optimize::rounds;
 import native::optimize::tools;
 import self::arms;
 import self::buffers;
+import self::choosing;
 import self::crc32;
 import self::division;
 import self::loops;
@@ -59,6 +60,21 @@ namespace Native {
         fn before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, n.code)(false) }
 
         fn after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code))(false) }
+
+        // The tests of a program that are jumps. Each loop has at least one.
+        fn jumps(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+            match c {
+                set(_, _, _, _, _) with (rest) => rest,
+                branch(_, _, _, _, _) with (yes, no) => yes + no + 1,
+                block(_, _, _, _, _) with (first, rest) => first + rest,
+                repeat(_, _, _, _, _) with (body) => body,
+                _ => 0
+            }
+        }
+
+        fn jumps_before({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, n.code) }
+
+        fn jumps_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
 
         // A constant is mostly part of the instruction that uses it.
         fn work(o: Op) → Bool {
@@ -196,7 +212,7 @@ namespace Native {
 
         // The optimizer took a time that grew exponentially with tests inside each other. This one
         // has 21 operations.
-        theorem character_width_less: (before(work, character_width_native), after(work, character_width_native)) == ((21, 0), (18, 0)) { chain(Refl(), Refl()) }
+        theorem character_width_less: (before(work, character_width_native), after(work, character_width_native)) == ((21, 0), (23, 0)) { chain(Refl(), Refl()) }
 
         theorem swapped_less: (before(work, swapped_native), after(work, swapped_native)) == ((8, 0), (6, 0)) { Refl() }
 
@@ -223,5 +239,31 @@ namespace Native {
         // The source proves that it doesn't divide by 0. So the division is before the loop, and
         // nothing tests for 0.
         theorem scaled_down_divides_once: after(divisions, scaled_down_native) == (1, 0) { chain(Refl(), Refl()) }
+
+        // ## Choices without a jump
+        theorem smaller_jumps: (jumps_before(smaller_native), jumps_after(smaller_native)) == (1, 0) { Refl() }
+
+        theorem least_of_three_jumps: (jumps_before(least_of_three_native), jumps_after(least_of_three_native)) == (2, 0) { Refl() }
+
+        theorem distance_jumps: (jumps_before(distance_native), jumps_after(distance_native)) == (1, 0) { Refl() }
+
+        // The sum, a comparison, and the answer as a word.
+        theorem carry_jumps: (jumps_before(carry_native), jumps_after(carry_native)) == (1, 0) { Refl() }
+
+        theorem carry_less: after(work, carry_native) == (3, 0) { Refl() }
+
+        // The loop's own test is still a jump.
+        theorem largest_jumps: (jumps_before(largest_native), jumps_after(largest_native)) == (2, 1) { Refl() }
+
+        // The word decides from where the next round loads, so the jump stays. The loop's test is
+        // there twice now.
+        theorem largest_at_jumps: (jumps_before(largest_at_native), jumps_after(largest_at_native)) == (2, 3) { chain(Refl(), Refl()) }
+
+        theorem lower_bound_jumps: (jumps_before(lower_bound_native), jumps_after(lower_bound_native)) == (2, 2) { chain(Refl(), Refl()) }
+
+        // A division isn't done for nothing, unless the programmer says so.
+        theorem divided_jumps: (jumps_before(divided_native), jumps_after(divided_native)) == (2, 1) { Refl() }
+
+        theorem divided_always_jumps: (jumps_before(divided_always_native), jumps_after(divided_always_native)) == (1, 0) { Refl() }
     }
 }

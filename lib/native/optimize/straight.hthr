@@ -1,0 +1,514 @@
+// Code without turns: operations that are always allowed, and then the innermost label. It can
+// be written anywhere, whether the old program came there or not. So both arms of a test can be
+// done one after the other, and each value is chosen at the end, without a jump.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::read;
+import self::graph;
+import self::find;
+import self::join;
+import self::write;
+import self::places;
+import self::labels;
+import self::derive;
+import self::waiting;
+import self::entering;
+
+namespace Native {
+    namespace Optimize {
+        // ## Places
+        // Where each old value is in the new scope. The first `same` of them are where they were.
+        // Nobody writes those down, since there may be many, and a choice asks for a few.
+        struct Moved {
+            same: Nat,
+            later: Table<Nat>
+        }
+
+        namespace Moved {
+            fn none(n: Nat) → Moved { Moved::mk(n, Table::empty()) }
+
+            fn size(to: Moved) → Nat { to.same + to.later.size }
+
+            fn at(to: Moved, n: Nat) → Nat { one_of(leb(to.same, n), number_in(to.later, sub(n, to.same)), n) }
+
+            fn push(to: Moved, m: Nat) → Moved { Moved::mk(to.same, Table::push(to.later, m)) }
+
+            fn all(to: Moved, ns: List<Nat>) → List<Nat> {
+                match ns {
+                    Nil => Nil,
+                    Cons(n, _) with (ih) => Cons(at(to, n), ih)
+                }
+            }
+
+            theorem at_same(to: Moved, n: Nat, h: n < to.same): at(to, n) == n { mapped(|b: Bool| one_of(b, number_in(to.later, sub(n, to.same)), n), leb_false(to.same, n, h)) }
+
+            theorem at_later(to: Moved, n: Nat, h: to.same <= n): at(to, n) == number_in(to.later, sub(n, to.same)) { mapped(|b: Bool| one_of(b, number_in(to.later, sub(n, to.same)), n), leb_true(to.same, n, h)) }
+
+            theorem one_more(to: Moved, m: Nat): size(push(to, m)) == size(to) + 1 { by omega }
+
+            theorem none_size(n: Nat): size(none(n)) == n { by omega }
+
+            theorem newest(a, b: Nat): sub(a + b, a) == b { by omega }
+
+            theorem push_newest(to: Moved, m: Nat): at(push(to, m), size(to)) == m { chain(at_later(push(to, m), size(to), by omega), chain(mapped(number_in(Table::push(to.later, m)), newest(to.same, to.later.size)), number_of(Table::push(to.later, m), to.later.size, m, Table::get_newest(to.later, m)))) }
+
+            theorem push_older(to: Moved, m, n: Nat, h: n < size(to)): at(push(to, m), n) == at(to, n) {
+                match lt_or_ge(n, to.same) {
+                    Inl(low) => chain(at_same(push(to, m), n, low), flip(at_same(to, n, low))),
+                    Inr(high) => {
+                        have small: sub(n, to.same) < to.later.size = by omega;
+                        chain(at_later(push(to, m), n, high), chain(mapped(|o: Option<Nat>| match o {
+                            None => 0,
+                            Some(m) => m
+                        }, Table::get_older(to.later, m, sub(n, to.same), small)), flip(at_later(to, n, high))))
+                    }
+                }
+            }
+        }
+
+        // Each old value is found in the new scope.
+        struct Found(to: Moved, old, new: Table<Value>) {
+            size: Moved::size(to) == old.size,
+            each: (n: Nat) → (w: Value) → Table::get(old, n) == Some(w) → Table::get(new, Moved::at(to, n)) == Some(w)
+        }
+
+        theorem found_later(to: Moved, old, new, now: Table<Value>, m: Grows(new, now), a: Found(to, old, new)): Found(to, old, now) { Found::mk(a.size, |n, w, q| m(_, w, a.each(n, w, q))) }
+
+        theorem found_push(to: Moved, old, new: Table<Value>, w: Value, m: Nat, a: Found(to, old, new), i: Table::get(new, m) == Some(w)): Found(Moved::push(to, m), Table::push(old, w), new) {
+            Found::mk(chain(Moved::one_more(to, m), mapped(|n: Nat| n + 1, a.size)), |n, u, q| match split(n, old.size, Table::get_below(Table::push(old, w), n, u, q)) {
+                before(low) => chain(mapped(Table::get(new), Moved::push_older(to, m, n, carry(|k: Nat| n < k, old.size, Moved::size(to), flip(a.size), low))), a.each(n, u, chain(flip(Table::get_older(old, w, n, low)), q))),
+                last(e) => {
+                    let is: w == u = Option::some_inj(w, u, chain(flip(Table::get_newest(old, w)), chain(mapped(Table::get(Table::push(old, w)), flip(e)), q)));
+                    chain(mapped(Table::get(new), chain(mapped(Moved::at(Moved::push(to, m)), chain(e, flip(a.size))), Moved::push_newest(to, m))), chain(i, mapped(Some::<Value>, is)))
+                }
+            })
+        }
+
+        theorem found_all(to: Moved, old, new: Table<Value>, a: Found(to, old, new), us: List<Ty>): (ns: List<Nat>) → (v: Vals(us)) → HeldAll(old, us)(ns, v) → HeldAll(new, us)(Moved::all(to, ns), v) {
+            match us {
+                Nil => |ns, _| match ns {
+                    Nil => |h| h,
+                    Cons(_, _) => |h| false_elim(h)
+                },
+                Cons(_, _) with (ih) => |ns| match ns {
+                    Nil => |_, h| false_elim(h),
+                    Cons(n, ns) => |v, h| (a.each(n, _, h.fst), ih(ns, v.snd, h.snd))
+                }
+            }
+        }
+
+        // ## Operations that are always allowed
+        fn always(o: Op) → Bool {
+            match o {
+                shift(_, _) => false,
+                divide(_, _) => false,
+                bit_of_word(_) => false,
+                load(_) => false,
+                store(_) => false,
+                size(_) => false,
+                data(_, _) => false,
+                known => false,
+                _ => true
+            }
+        }
+
+        theorem always_fine(o: Op, h: always(o) == true, v: Vals(takes(o))): Fine(o)(v) {
+            match o generalizing (h, v) {
+                shift(_, _) => impossible_ft(h),
+                divide(_, _) => impossible_ft(h),
+                bit_of_word(_) => impossible_ft(h),
+                load(_) => impossible_ft(h),
+                store(_) => impossible_ft(h),
+                size(_) => impossible_ft(h),
+                data(_, _) => impossible_ft(h),
+                known => impossible_ft(h),
+                _ => ()
+            }
+        }
+
+        // ## Labels
+        // The same label, seen from outside the innermost one. None if it is the innermost.
+        fn Onward(outs: Ways(), us: List<Ty>) → Sort {
+            match outs {
+                Nil => Unit,
+                Cons(_, os) => Option<In<List<Ty>>(os, us)>
+            }
+        }
+
+        fn onward(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Onward(outs, us) {
+            match l {
+                here(_, _) => None,
+                there(_, _, _, x) => Some(x)
+            }
+        }
+
+        // The same values for other types, which are the same.
+        fn SameHeld(us: List<Ty>, v: Vals(us), ws: List<Ty>, w: Vals(ws)) → Sort { (g: Table<Value>) → (ns: List<Nat>) → HeldAll(g, us)(ns, v) → HeldAll(g, ws)(ns, w) }
+
+        fn OnwardIs(outs: Ways(), us: List<Ty>) → Onward(outs, us) → (Vals(us) → Left(outs)) → Sort {
+            match outs {
+                Nil => |_, _| Unit,
+                Cons(o, os) => |x, leaves| match x {
+                    None => (v: Vals(us)) → Exists<Vals(o)>(|w| Pair<leaves(v) == Inl(w), SameHeld(us, v, o, w)>),
+                    Some(l) => (v: Vals(us)) → leaves(v) == Inr(leave(os, us, l)(v))
+                }
+            }
+        }
+
+        theorem onward_is(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): OnwardIs(outs, us)(onward(outs, us, l), leave(outs, us, l)) {
+            match l {
+                here(_, _) => |v| ⟨v, (Refl(), |_, _, h| h)⟩,
+                there(_, _, _, _) => |_| Refl()
+            }
+        }
+
+        fn same_label(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → (ws: List<Ty>) → In<List<Ty>>(outs, ws) → Bool {
+            match l {
+                here(ts, t) => |ws, m| Bool::not(is_found(onward(Cons(t, ts), ws, m))),
+                there(ts, _, u, _) with (ih) => |ws, m| match onward(Cons(u, ts), ws, m) {
+                    None => false,
+                    Some(m) => ih(ws, m)
+                }
+            }
+        }
+
+        // What comes to the second label with some values comes to the first with the same ones.
+        fn SameWays(outs: Ways(), ws: List<Ty>, m: In<List<Ty>>(outs, ws), us: List<Ty>, leaves: Vals(us) → Left(outs)) → Sort { (w: Vals(ws)) → Exists<Vals(us)>(|v| Pair<leave(outs, ws, m)(w) == leaves(v), SameHeld(ws, w, us, v)>) }
+
+        theorem same_label_is(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): (ws: List<Ty>) → (m: In<List<Ty>>(outs, ws)) → same_label(outs, us, l)(ws, m) == true → SameWays(outs, ws, m, us, leave(outs, us, l)) {
+            match l {
+                here(ts, t) => |ws, m| {
+                    let go: (x: Option<In<List<Ty>>(ts, ws)>) → OnwardIs(Cons(t, ts), ws)(x, leave(Cons(t, ts), ws, m)) → Bool::not(is_found(x)) == true → SameWays(Cons(t, ts), ws, m, t, |v| Inl(v)) = |x| match x {
+                        None => |i, _| i,
+                        Some(_) => |_, q| impossible_ft(q)
+                    };
+                    go(_, onward_is(Cons(t, ts), ws, m))
+                },
+                there(ts, t, u, x) with (ih) => |ws, m| {
+                    let go: (y: Option<In<List<Ty>>(ts, ws)>) → OnwardIs(Cons(u, ts), ws)(y, leave(Cons(u, ts), ws, m)) → (match y {
+                        None => false,
+                        Some(m) => same_label(ts, t, x)(ws, m)
+                    }) == true → SameWays(Cons(u, ts), ws, m, t, |v| Inr(leave(ts, t, x)(v))) = |y| match y {
+                        None => |_, q| impossible_ft(q),
+                        Some(m) => |i, q, w| {
+                            let r = ih(ws, m, q)(w);
+                            ⟨r.witness, (chain(i(w), mapped(|z: Left(ts)| Or::Inr::<Vals(u), Left(ts)>(z), r.proof.fst)), r.proof.snd)⟩
+                        }
+                    };
+                    go(_, onward_is(Cons(u, ts), ws, m))
+                }
+            }
+        }
+
+        // ## Code without turns
+        // It goes to `label`. `gives` has the place of each value that was there before, and
+        // `price` is what its operations cost. `write` puts the code before other code.
+        fn Write → Sort { Moved → (os: Ways()) → (ts: Scope()) → ((ts: Scope()) → List<Nat> → Code(os, ts)) → Code(os, ts) }
+
+        record Straight(outs: Ways()) {
+            types: List<Ty>,
+            label: In<List<Ty>>(outs, types),
+            gives: List<Option<Nat>>,
+            price: Nat,
+            write: Write()
+        }
+
+        // What comes after goes out by `r`, wherever the values are by then.
+        fn Next(D: Does(), us: List<Ty>, v: Vals(us), os: Ways(), g: Table<Value>, r: Left(os), then: (ts: Scope()) → List<Nat> → Code(os, ts)) → Sort { (ts: Scope()) → (e: Env(ts)) → (ns: List<Nat>) → Grows(g, e.vals) → HeldAll(e.vals, us)(ns, v) → Ends(D, os, ts, then(ts, ns))(e, |x| x == r) }
+
+        fn Writes(D: Does(), us: List<Ty>, old: Table<Value>, v: Vals(us), write: Write()) → Sort { (to: Moved) → (os: Ways()) → (ts: Scope()) → (then: (ts: Scope()) → List<Nat> → Code(os, ts)) → (e: Env(ts)) → (r: Left(os)) → Found(to, old, e.vals) → Next(D, us, v, os, e.vals, r, then) → Ends(D, os, ts, write(to, os, ts, then))(e, |x| x == r) }
+
+        // With any values there is one way that the old code can go, and the new code brings the
+        // same values along.
+        fn StraightIs(D: Does(), us: Scope(), outs: Ways(), old: Env(us) → Left(outs) → Sort, s: Straight(outs)) → Sort { (d: Env(us)) → Exists<Vals(s.types)>(|v| Pair<(z: Left(outs)) → old(d, z) → z == leave(outs, s.types, s.label)(v), Writes(D, s.types, d.vals, v, s.write)>) }
+
+        theorem next_later(D: Does(), us: List<Ty>, v: Vals(us), os: Ways(), g, h: Table<Value>, r: Left(os), then: (ts: Scope()) → List<Nat> → Code(os, ts), more: Grows(g, h), a: Next(D, us, v, os, g, r, then)): Next(D, us, v, os, h, r, then) { |ts, e, ns, m, i| a(ts, e, ns, |n, w, q| m(n, w, more(n, w, q)), i) }
+
+        // ## A jump
+        fn all_some(ns: List<Nat>) → List<Option<Nat>> {
+            match ns {
+                Nil => Nil,
+                Cons(n, _) with (ih) => Cons(Some(n), ih)
+            }
+        }
+
+        fn straight_jump(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us), ns: List<Nat>) → Straight(outs) { Straight::mk(us, l, all_some(ns), 0, |to, _, ts, then| then(ts, Moved::all(to, ns))) }
+
+        theorem straight_jump_is(D: Does(), us: Scope(), outs: Ways(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)): StraightIs(D, us, outs, |d, z| leave(outs, vs, l)(read(vs, d)(xs)) == z, straight_jump(outs, vs, l, numbers(us, vs)(xs))) { |d| ⟨read(vs, d)(xs), (|_, q| flip(q), |to, _, ts, _, e, _, a, next| next(ts, e, _, grows_self(e.vals), found_all(to, d.vals, e.vals, a, vs)(numbers(us, vs)(xs), read(vs, d)(xs), numbers_are(vs, us, d)(xs))))⟩ }
+
+        // ## An operation
+        // Of the places, those before number `k`.
+        fn earlier(k: Nat, xs: List<Option<Nat>>) → List<Option<Nat>> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => Cons(match x {
+                    None => None,
+                    Some(n) => one_of(leb(k, n), None, Some(n))
+                }, ih)
+            }
+        }
+
+        fn straight_set(outs: Ways(), k: Nat, o: Op, ns: List<Nat>, price: Nat, s: Straight(outs)) → Straight(outs) { Straight::mk(s.types, s.label, earlier(k, s.gives), price + s.price, |to, os, ts, then| set_at(os, ts, o, Moved::all(to, ns), s.write(Moved::push(to, ts.size), os, Table::push(ts, gives(o)), then))) }
+
+        theorem straight_set_is(D: Does(), us: Scope(), o: Op, xs: Places(us, takes(o)), outs: Ways(), price: Nat, fine: always(o) == true, old: Env(Table::push(us, gives(o))) → Left(outs) → Sort, s: Straight(outs), ih: StraightIs(D, Table::push(us, gives(o)), outs, old, s)): StraightIs(D, us, outs, |d, z| Pair<Fine(o)(read(takes(o), d)(xs)), old(push(d, compute(o)(read(takes(o), d)(xs))), z)>, straight_set(outs, us.size, o, numbers(us, takes(o))(xs), price, s)) {
+            |d| {
+                let ns = numbers(us, takes(o))(xs);
+                let v = read(takes(o), d)(xs);
+                let w = Value::mk(gives(o), compute(o)(v));
+                let r = ih(push(d, compute(o)(v)));
+                ⟨r.witness, (|z, q| r.proof.fst(z, q.snd), |to, os, ts, then, e, z, a, next| {
+                    let more = grows_with(e, gives(o), compute(o)(v));
+                    set_ends(D, os, ts, o, _, _, e, |x| x == z, v, found_all(to, d.vals, e.vals, a, takes(o))(ns, v, numbers_are(takes(o), us, d)(xs)), always_fine(o, fine, v), r.proof.snd(_, os, _, then, push(e, compute(o)(v)), z, found_push(to, d.vals, _, w, ts.size, found_later(to, d.vals, _, _, more, a), get_pushed(e, compute(o)(v))), next_later(D, s.types, r.witness, os, _, _, z, then, more, next)))
+                })⟩
+            }
+        }
+
+        // ## A block
+        fn push_numbers(us: List<Ty>) → List<Nat> → Moved → Moved {
+            match us {
+                Nil => |_, to| to,
+                Cons(_, _) with (ih) => |ns, to| match ns {
+                    Nil => ih(Nil, Moved::push(to, 0)),
+                    Cons(n, ns) => ih(ns, Moved::push(to, n))
+                }
+            }
+        }
+
+        theorem found_pushed(new: Table<Value>, us: List<Ty>): (ns: List<Nat>) → (to: Moved) → (ts: Scope()) → (d: Env(ts)) → (v: Vals(us)) → Found(to, d.vals, new) → HeldAll(new, us)(ns, v) → Found(push_numbers(us)(ns, to), push_vals(us)(ts, d, v).vals, new) {
+            match us {
+                Nil => |_, _, _, _, _, a, _| a,
+                Cons(u, us) with (ih) => |ns| match ns {
+                    Nil => |_, _, _, _, _, b| false_elim(b),
+                    Cons(n, ns) => |to, ts, d, v, a, b| ih(ns, Moved::push(to, n), Table::push(ts, u), push(d, v.fst), v.snd, found_push(to, d.vals, new, _, n, a, b.fst), b.snd)
+                }
+            }
+        }
+
+        fn nth_of(xs: List<Option<Nat>>) → Nat → Option<Nat> {
+            match xs {
+                Nil => |_| None,
+                Cons(x, _) with (ih) => |n| match n {
+                    Zero => x,
+                    Succ(n) => ih(n)
+                }
+            }
+        }
+
+        // The place before the block of each value behind it. `came` is what came to the block.
+        fn through(k: Nat, came, xs: List<Option<Nat>>) → List<Option<Nat>> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => Cons(match x {
+                    None => None,
+                    Some(n) => one_of(leb(k, n), nth_of(came)(sub(n, k)), Some(n))
+                }, ih)
+            }
+        }
+
+        fn after_first(outs: Ways(), us: List<Ty>, k: Nat, a: Straight(Cons(us, outs)), b: Straight(outs), on: Option<In<List<Ty>>(outs, a.types)>) → Straight(outs) {
+            match on {
+                None => Straight::mk(b.types, b.label, through(k, a.gives, b.gives), a.price + b.price, |to, os, ts, then| a.write(to, os, ts, |ts, ns| b.write(push_numbers(us)(ns, to), os, ts, then))),
+                Some(l) => Straight::mk(a.types, l, a.gives, a.price, a.write)
+            }
+        }
+
+        fn straight_block(outs: Ways(), us: List<Ty>, k: Nat, a: Straight(Cons(us, outs)), b: Straight(outs)) → Straight(outs) { after_first(outs, us, k, a, b, onward(Cons(us, outs), a.types, a.label)) }
+
+        theorem straight_block_is(D: Does(), us: Scope(), outs: Ways(), vs: List<Ty>, first: Env(us) → Left(Cons(vs, outs)) → Sort, then: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: Straight(Cons(vs, outs)), b: Straight(outs), ia: StraightIs(D, us, Cons(vs, outs), first, a), ib: StraightIs(D, Table::push_all(vs)(us), outs, then, b)): StraightIs(D, us, outs, OldBlock(outs, us, vs, first, then), straight_block(outs, vs, us.size, a, b)) {
+            |d| {
+                let r = ia(d);
+                let go: (on: Option<In<List<Ty>>(outs, a.types)>) → OnwardIs(Cons(vs, outs), a.types)(on, leave(Cons(vs, outs), a.types, a.label)) → {
+                    let s = after_first(outs, vs, us.size, a, b, on);
+                    Exists<Vals(s.types)>(|v| Pair<(z: Left(outs)) → OldBlock(outs, us, vs, first, then)(d, z) → z == leave(outs, s.types, s.label)(v), Writes(D, s.types, d.vals, v, s.write)>)
+                } = |on| match on {
+                    None => |i| {
+                        let w = i(r.witness);
+                        let q = ib(push_vals(vs)(us, d, w.witness));
+                        ⟨q.witness, (|z, was| {
+                            let is: was.witness == Inl(w.witness) = chain(r.proof.fst(was.witness, was.proof.fst), w.proof.fst);
+                            q.proof.fst(z, carry(|x: Or<Vals(vs), Left(outs)>| After(x, |v| then(push_vals(vs)(us, d, v), z), z), was.witness, Inl(w.witness), is, was.proof.snd))
+                        }, |to, os, ts, then, e, z, f, next| r.proof.snd(to, os, ts, _, e, z, f, |ts, e2, ns, more, h| q.proof.snd(_, os, ts, then, e2, z, found_pushed(e2.vals, vs)(ns, to, us, d, w.witness, found_later(to, d.vals, e.vals, e2.vals, more, f), w.proof.snd(e2.vals, ns, h)), next_later(D, b.types, q.witness, os, _, _, z, then, more, next))))⟩
+                    },
+                    Some(l) => |i| ⟨r.witness, (|z, was| {
+                        let is: was.witness == Inr(leave(outs, a.types, l)(r.witness)) = chain(r.proof.fst(was.witness, was.proof.fst), i(r.witness));
+                        flip(carry(|x: Or<Vals(vs), Left(outs)>| After(x, |v| then(push_vals(vs)(us, d, v), z), z), was.witness, Inr(leave(outs, a.types, l)(r.witness)), is, was.proof.snd))
+                    }, r.proof.snd)⟩
+                };
+                go(_, onward_is(Cons(vs, outs), a.types, a.label))
+            }
+        }
+
+        // ## A choice
+        // The value at place `a` if there is a true bit at place `c`, else the one at place `b`.
+        // Buffers can't be chosen without a jump. Nobody asks for that.
+        fn select_one(u: Ty, c, a, b: Nat, os: Ways(), ts: Scope(), then: (ts: Scope()) → Nat → Code(os, ts)) → Code(os, ts) {
+            let k = ts.size;
+            match u {
+                word(w) => set_at(os, ts, Op::select(w), [c, a, b], then(Table::push(ts, Ty::word(w)), k)),
+                bit => set_at(os, ts, Op::logic(Logic::and), [c, a], set_at(os, Table::push(ts, Ty::bit), Op::invert, [c], set_at(os, Table::push(Table::push(ts, Ty::bit), Ty::bit), Op::logic(Logic::and), [k + 1, b], set_at(os, Table::push(Table::push(Table::push(ts, Ty::bit), Ty::bit), Ty::bit), Op::logic(Logic::or), [k, k + 1 + 1], then(Table::push(Table::push(Table::push(Table::push(ts, Ty::bit), Ty::bit), Ty::bit), Ty::bit), k + 1 + 1 + 1))))),
+                _ => branch_at(os, ts, c, then(ts, a), then(ts, b))
+            }
+        }
+
+        // The same place needs no choice.
+        fn choose_one(u: Ty, c, a, b: Nat, os: Ways(), ts: Scope(), then: (ts: Scope()) → Nat → Code(os, ts)) → Code(os, ts) { one_of(same(a, b), then(ts, a), select_one(u, c, a, b, os, ts, then)) }
+
+        // What comes after the choice, wherever the value `v` is by then.
+        fn NextOne(D: Does(), u: Ty, v: Val(u), os: Ways(), g: Table<Value>, r: Left(os), then: (ts: Scope()) → Nat → Code(os, ts)) → Sort { (ts: Scope()) → (e: Env(ts)) → (n: Nat) → Grows(g, e.vals) → Table::get(e.vals, n) == Some(Value::mk(u, v)) → Ends(D, os, ts, then(ts, n))(e, |x| x == r) }
+
+        theorem select_one_ends(D: Does(), u: Ty, c, a, b: Nat, os: Ways(), ts: Scope(), then: (ts: Scope()) → Nat → Code(os, ts), e: Env(ts), r: Left(os), t: Bool, x, y: Val(u), hc: Table::get(e.vals, c) == Some(Value::mk(Ty::bit, t)), ha: Table::get(e.vals, a) == Some(Value::mk(u, x)), hb: Table::get(e.vals, b) == Some(Value::mk(u, y)), next: NextOne(D, u, Bool::select(t, x, y), os, e.vals, r, then)): Ends(D, os, ts, select_one(u, c, a, b, os, ts, then))(e, |x| x == r) {
+            let Q: Left(os) → Sort = |x| x == r;
+            let k = ts.size;
+            match u generalizing (x, y, ha, hb, next) {
+                word(w) => set_ends(D, os, ts, Op::select(w), _, _, e, Q, (t, (x, (y, ()))), (hc, (ha, (hb, ()))), (), next(_, _, k, grows_with(e, Ty::word(w), Bool::select(t, x, y)), get_pushed(e, Bool::select(t, x, y)))),
+                bit => {
+                    let e1 = push(e, Bool::and(t, x));
+                    let e2 = push(e1, Bool::not(t));
+                    let e3 = push(e2, Bool::and(Bool::not(t), y));
+                    let v = Bool::or(Bool::and(t, x), Bool::and(Bool::not(t), y));
+                    let e4 = push(e3, v);
+                    let g1 = grows_with(e, Ty::bit, Bool::and(t, x));
+                    let g2 = grows_with(e1, Ty::bit, Bool::not(t));
+                    let g3 = grows_with(e2, Ty::bit, Bool::and(Bool::not(t), y));
+                    let g4 = grows_with(e3, Ty::bit, v);
+                    let up2 = grows_after(e.vals, e1.vals, e2.vals, g1, g2);
+                    let up3 = grows_after(e.vals, e2.vals, e3.vals, up2, g3);
+                    let is: v == Bool::select(t, x, y) = match t {
+                        true => match x {
+                            _ => match y {
+                                _ => Refl()
+                            }
+                        },
+                        false => match x {
+                            _ => match y {
+                                _ => Refl()
+                            }
+                        }
+                    };
+                    set_ends(D, os, _, Op::logic(Logic::and), _, _, e, Q, (t, (x, ())), (hc, (ha, ())), (), set_ends(D, os, _, Op::invert, _, _, e1, Q, (t, ()), (g1(_, _, hc), ()), (), set_ends(D, os, _, Op::logic(Logic::and), _, _, e2, Q, (Bool::not(t), (y, ())), (get_pushed(e1, Bool::not(t)), (up2(_, _, hb), ())), (), set_ends(D, os, _, Op::logic(Logic::or), _, _, e3, Q, (Bool::and(t, x), (Bool::and(Bool::not(t), y), ())), (g3(_, _, g2(_, _, get_pushed(e, Bool::and(t, x)))), (get_pushed(e2, Bool::and(Bool::not(t), y)), ())), (), next(_, e4, k + 1 + 1 + 1, grows_after(e.vals, e3.vals, e4.vals, up3, g4), carry(|b: Bool| Table::get(e4.vals, k + 1 + 1 + 1) == Some(Value::mk(Ty::bit, b)), v, Bool::select(t, x, y), is, get_pushed(e3, v)))))))
+                },
+                _ => branch_ends(D, os, ts, c, _, _, e, Q, t, hc, match t {
+                    true => next(ts, e, a, grows_self(e.vals), ha),
+                    false => next(ts, e, b, grows_self(e.vals), hb)
+                })
+            }
+        }
+
+        theorem choose_one_ends(D: Does(), u: Ty, c, a, b: Nat, os: Ways(), ts: Scope(), then: (ts: Scope()) → Nat → Code(os, ts), e: Env(ts), r: Left(os), t: Bool, x, y: Val(u), hc: Table::get(e.vals, c) == Some(Value::mk(Ty::bit, t)), ha: Table::get(e.vals, a) == Some(Value::mk(u, x)), hb: Table::get(e.vals, b) == Some(Value::mk(u, y)), next: NextOne(D, u, Bool::select(t, x, y), os, e.vals, r, then)): Ends(D, os, ts, choose_one(u, c, a, b, os, ts, then))(e, |x| x == r) {
+            let Q: Left(os) → Sort = |x| x == r;
+            let go: (s: Bool) → same(a, b) == s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) = |s| match s {
+                true => |q| next(ts, e, a, grows_self(e.vals), match t {
+                    true => ha,
+                    false => chain(mapped(Table::get(e.vals), same_sound(a, b, q)), hb)
+                }),
+                false => |_| select_one_ends(D, u, c, a, b, os, ts, then, e, r, t, x, y, hc, ha, hb, next)
+            };
+            go(_, Refl())
+        }
+
+        fn first_number(ns: List<Nat>) → Nat {
+            match ns {
+                Nil => 0,
+                Cons(n, _) => n
+            }
+        }
+
+        fn rest_numbers(ns: List<Nat>) → List<Nat> {
+            match ns {
+                Nil => Nil,
+                Cons(_, ns) => ns
+            }
+        }
+
+        // The same for each of the values.
+        fn choose_all(us: List<Ty>, c: Nat, os: Ways()) → (xs, ys: List<Nat>) → (ts: Scope()) → ((ts: Scope()) → List<Nat> → Code(os, ts)) → Code(os, ts) {
+            match us {
+                Nil => |_, _, ts, then| then(ts, Nil),
+                Cons(u, _) with (ih) => |xs, ys, ts, then| choose_one(u, c, first_number(xs), first_number(ys), os, ts, |ts, n| ih(rest_numbers(xs), rest_numbers(ys), ts, |ts, ns| then(ts, Cons(n, ns))))
+            }
+        }
+
+        fn chosen_vals(us: List<Ty>, t: Bool) → (x, y: Vals(us)) → Vals(us) {
+            match us {
+                Nil => |_, _| (),
+                Cons(_, _) with (ih) => |x, y| (Bool::select(t, x.fst, y.fst), ih(x.snd, y.snd))
+            }
+        }
+
+        theorem chosen_first(us: List<Ty>): (x, y: Vals(us)) → chosen_vals(us, true)(x, y) == x {
+            match us {
+                Nil => |_, _| Refl(),
+                Cons(u, _) with (ih) => |x, y| mapped(|v| (x.fst, v), ih(x.snd, y.snd))
+            }
+        }
+
+        theorem chosen_second(us: List<Ty>): (x, y: Vals(us)) → chosen_vals(us, false)(x, y) == y {
+            match us {
+                Nil => |_, _| Refl(),
+                Cons(u, _) with (ih) => |x, y| mapped(|v| (y.fst, v), ih(x.snd, y.snd))
+            }
+        }
+
+        theorem held_all_later(us: List<Ty>, g, h: Table<Value>, more: Grows(g, h)): (ns: List<Nat>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(h, us)(ns, v) {
+            match us {
+                Nil => |_, _, a| a,
+                Cons(_, us) with (ih) => |ns| match ns {
+                    Nil => |_, a| a,
+                    Cons(n, ns) => |v, a| (more(_, _, a.fst), ih(ns, v.snd, a.snd))
+                }
+            }
+        }
+
+        theorem choose_all_ends(D: Does(), c: Nat, os: Ways(), r: Left(os), t: Bool, us: List<Ty>): (xs, ys: List<Nat>) → (ts: Scope()) → (then: (ts: Scope()) → List<Nat> → Code(os, ts)) → (e: Env(ts)) → (x, y: Vals(us)) → Table::get(e.vals, c) == Some(Value::mk(Ty::bit, t)) → HeldAll(e.vals, us)(xs, x) → HeldAll(e.vals, us)(ys, y) → Next(D, us, chosen_vals(us, t)(x, y), os, e.vals, r, then) → Ends(D, os, ts, choose_all(us, c, os)(xs, ys, ts, then))(e, |x| x == r) {
+            match us {
+                Nil => |_, _, ts, _, e, _, _, _, _, _, next| next(ts, e, Nil, grows_self(e.vals), ()),
+                Cons(u, us) with (ih) => |xs| match xs {
+                    Nil => |_, _, _, _, _, _, _, a, _, _| false_elim(a),
+                    Cons(n, xs) => |ys| match ys {
+                        Nil => |_, _, _, _, _, _, _, b, _| false_elim(b),
+                        Cons(m, ys) => |ts, then, e, x, y, h, a, b, next| choose_one_ends(D, u, c, n, m, os, ts, _, e, r, t, x.fst, y.fst, h, a.fst, b.fst, |ts, e2, k, more, i| ih(xs, ys, ts, _, e2, x.snd, y.snd, more(_, _, h), held_all_later(us, e.vals, e2.vals, more)(xs, x.snd, a.snd), held_all_later(us, e.vals, e2.vals, more)(ys, y.snd, b.snd), |ts, e3, ns, more3, j| next(ts, e3, Cons(k, ns), |n, w, q| more3(n, w, more(n, w, q)), (more3(_, _, i), j))))
+                    }
+                }
+            }
+        }
+
+        // Both arms one after the other, and then the choice.
+        fn straight_choice(outs: Ways(), c: Nat, a, b: Straight(outs), gives: List<Option<Nat>>, price: Nat) → Straight(outs) { Straight::mk(a.types, a.label, gives, price, |to, os, ts, then| a.write(to, os, ts, |ts, xs| b.write(to, os, ts, |ts, ys| choose_all(a.types, Moved::at(to, c), os)(xs, ys, ts, then)))) }
+
+        theorem straight_choice_is(D: Does(), us: Scope(), outs: Ways(), c: Place(us, Ty::bit), yes, no: Env(us) → Left(outs) → Sort, a, b: Straight(outs), gives: List<Option<Nat>>, price: Nat, same_: same_label(outs, a.types, a.label)(b.types, b.label) == true, ia: StraightIs(D, us, outs, yes, a), ib: StraightIs(D, us, outs, no, b)): StraightIs(D, us, outs, |d, z| Taken(look(d, c), yes(d, z), no(d, z)), straight_choice(outs, c.n, a, b, gives, price)) {
+            |d| {
+                let p = ia(d);
+                let q = ib(d);
+                let w = same_label_is(outs, a.types, a.label)(b.types, b.label, same_)(q.witness);
+                let x = p.witness;
+                let y = w.witness;
+                let go: (t: Bool) → (z: Left(outs)) → Taken(t, yes(d, z), no(d, z)) → z == leave(outs, a.types, a.label)(chosen_vals(a.types, t)(x, y)) = |t| match t {
+                    true => |z, was| chain(p.proof.fst(z, was), mapped(leave(outs, a.types, a.label), flip(chosen_first(a.types)(x, y)))),
+                    false => |z, was| chain(q.proof.fst(z, was), chain(w.proof.fst, mapped(leave(outs, a.types, a.label), flip(chosen_second(a.types)(x, y)))))
+                };
+                ⟨chosen_vals(a.types, look(d, c))(x, y), (go(look(d, c)), |to, os, ts, then, e, z, f, next| p.proof.snd(to, os, ts, _, e, z, f, |ts, e1, xs, m1, hx| q.proof.snd(to, os, ts, _, e1, z, found_later(to, d.vals, _, _, m1, f), |ts, e2, ys, m2, hy| {
+                    let more = grows_after(e.vals, e1.vals, e2.vals, m1, m2);
+                    choose_all_ends(D, _, os, z, look(d, c), a.types)(xs, ys, ts, then, e2, x, y, more(_, _, f.each(c.n, _, look_held(d, c))), held_all_later(a.types, e1.vals, e2.vals, m2)(xs, x, hx), w.proof.snd(e2.vals, ys, hy), next_later(D, a.types, _, os, _, _, z, then, more, next))
+                })))⟩
+            }
+        }
+
+        // ## By itself
+        // The code without turns in place of the old code.
+        fn straight_code(outs: Ways(), us: Scope(), s: Straight(outs)) → Code(outs, us) { s.write(Moved::none(us.size), outs, us, |ts, ns| jump_at(outs, ts, s.types, s.label, ns)) }
+
+        theorem found_self(us: Scope(), d: Env(us)): Found(Moved::none(us.size), d.vals, d.vals) { Found::mk(chain(Moved::none_size(us.size), flip(env_size(d))), |n, w, q| chain(mapped(Table::get(d.vals), Moved::at_same(Moved::none(us.size), n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))), q)) }
+
+        theorem straight_code_goes(D: Does(), us: Scope(), outs: Ways(), old: Env(us) → Left(outs) → Sort, s: Straight(outs), a: StraightIs(D, us, outs, old, s), d: Env(us), z: Left(outs), was: old(d, z)): Goes(D, outs, us, straight_code(outs, us, s))(d, z) {
+            let r = a(d);
+            ends_goes(D, outs, us, _, d, z, r.proof.snd(Moved::none(us.size), outs, us, _, d, z, found_self(us, d), |ts, e, ns, _, h| jump_ends(D, outs, ts, s.types, s.label, ns, e, |x| x == z, r.witness, h, flip(r.proof.fst(z, was)))))
+        }
+    }
+}

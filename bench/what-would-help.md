@@ -5,7 +5,7 @@ Written on 2026-12-24 for commit a1a8ee2d9, with an Intel Xeon (family 6, model 
 **Changes 1 and 2 are done.** The reader reads everything once, a store after a loop, and sums in tests. So 22 of 23 programs compiled and took about 2 times as long as with `gcc -O2`, in the middle. Before that it was 14 programs and 4 times.
 With the changes 4 to 7, 9 and 10 made by hand it was 1.1 to 1.2 times for the 17 programs that compiled with change 1. So nothing in the design stands in the way of code as good as gcc's without vectors.
 
-**Since 2026-12-24 much of this is done.** The optimizer has the shift of 6 and most of 7, and writes the copies of 1 only once, unless they are two loops of their own (`parse_decimal`). Tables (8) are in, and of 9 only the clearing is left. [The last run](results/README.md) shows what each program lacks now.
+**Since 2026-12-24 much of this is done.** The optimizer has the shift of 6 and most of 7, and writes the copies of 1 only once, unless they are two loops of their own (`parse_decimal`). Tables (8) are in, and of 9 only the clearing is left. Choices without a jump (10) are in too. [The last run](results/README.md) shows what each program lacks now.
 With all three together, 24 of 24 programs compile and take 1.6 times as long as with `gcc -O2`, in the middle. The list below is as it was measured before that.
 
 The order is by how much all 23 programs gain together. "1.3 times" means 1.3 times as fast. A range is for the three sizes.
@@ -21,7 +21,7 @@ The order is by how much all 23 programs gain together. "1.3 times" means 1.3 ti
 | 7 | **Test first, compute later**: `a && b` as two jumps, and a value only in the arm that uses it | optimizer | `utf8_valid` 1.4 to 2.3 times, `parse_decimal` 1.7 to 2.0, `find_byte` 1.2 to 1.9. No gain in `lower_bound` and `hash_probe` |
 | 8 | **Tables of constants** | machine code, object files | `crc32` and `base64` compile as written, and SHA-256 needn't borrow its constants. [Issue](../issues/native-tables-and-bit-counts.md) |
 | 9 | **Step the index last, in its own register**, and don't clear what is clear | optimizer, machine code | `dot` 1.7 to 1.9 times, `prefix_sums` 1.4, `sum` 1.2 to 1.3, `copy_bytes` 1.2 |
-| 10 | **Choose between two words without a jump**, if nobody can predict it | optimizer | `add_big` 3.9 to 4.3 times. Probably also `levenshtein` and `merge`, which we can't measure yet |
+| 10, done | **Choose between two words without a jump**, if nobody can predict it | optimizer | `add_big` 3.6 times, `levenshtein` 1.6. `merge` would be up to four times slower, so it keeps its jump, and `lower_bound` up to four times faster, but [only the programmer knows that](../docs/native/compiler-design.md#a-choice-in-place-of-a-jump) |
 
 Close behind: [saving registers before a loop, not in it](../issues/native-registers-saved-in-loops.md), for machine code. SHA-256 gains 1.1 to 1.2 times and `matmul` 1.1.
 

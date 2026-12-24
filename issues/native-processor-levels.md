@@ -5,7 +5,7 @@ labels: [k1,native,machine-code]
 area: heather-in-heather
 milestone: [none]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `compile` in [`lib/native/machine/compiled.hthr`](../lib/native/machine/compiled.hthr) takes a `Target`
@@ -45,9 +45,9 @@ an older processor doesn't stop. It computes something else. So the theorem has 
 
 1. **A target is a set of features**, and a level is a name for a set. The model of the processor already has `Feature`
    ([`lib/x86`](../lib/x86)) and the encoder already takes a list of them (`Portable::baseline(mode, features)`).
-2. **The theorem gets a condition**: the processor has the features. Today `Lines` says that the bytes are read as our
-   instructions by *every* 64-bit processor. It would say so for those that have the features. The view of one thread
-   (`lib/x86/Thread`) has to know which processor it is for, as part of `Rights` or beside it. That is most of the work.
+2. **The theorem gets a condition**: the processor has the features. **Done**, since the model wants `cmov` by name: `Lines` says that the bytes are
+   read as our instructions by each processor that has what the thread may use (`own.features`), and `Loaded` says that the thread may use what
+   `Target::usual` has. A second target has to be a parameter of `Loaded` and `Answers`.
 3. **Choosing instructions** gets the target as a parameter (`select_code`), and each operation with two forms has a proof for both.
    The rest of the compiler doesn't change.
 4. **The test stays**: every line must have bytes that the target's least processor can read, so a form that slips through is refused and not wrong.

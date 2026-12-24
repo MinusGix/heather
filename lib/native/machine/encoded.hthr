@@ -1,4 +1,4 @@
-// Every line of a routine is bytes that every 64-bit processor reads as its
+// Every line of a routine is bytes that every processor of the target reads as its
 // instruction. Nearly all bytes come from the encoder, and its theorem says so. A test
 // looks at those of jumps, calls and the addresses of constants, which we write ourselves.
 // docs/native/compiler-design.md, section 10, explains it.
@@ -214,9 +214,10 @@ namespace Native {
         }
     }
 
-    theorem any_processor(t: Target, cpu: CpuModel, apx: Bool): Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), Target::least(t)) {
+    // What the least processor of the target can read, each processor with its features can.
+    theorem any_processor(t: Target, cpu: CpuModel, apx: Bool, has: CpuModel::HasAll(cpu, Target::features(t))): Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), Target::least(t)) {
         match t {
-            x86_64 => Dialect::Extends::mk(Refl(), λ h => h, λ f h => impossible_ft(h), le_of_leb(0, _, Refl()), λ h => impossible_ft(h))
+            x86_64 => Dialect::Extends::mk(Refl(), λ h => h, has, le_of_leb(0, _, Refl()), λ h => impossible_ft(h))
         }
     }
 
@@ -276,20 +277,36 @@ namespace Native {
         }
     }
 
-    theorem line_decodes(t: Target, l: AsmLine, made: Or<by_hand(l.instr) = true, l.bytes = or_none(encoded(l.instr))>, some: has_bytes(l.bytes) = true, h: line_ok(t, l) = true, cpu: CpuModel, apx: Bool): Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), l.bytes) = Some(l.instr) {
+    theorem line_decodes(t: Target, l: AsmLine, made: Or<by_hand(l.instr) = true, l.bytes = or_none(encoded(l.instr))>, some: has_bytes(l.bytes) = true, h: line_ok(t, l) = true, cpu: CpuModel, apx: Bool, has: CpuModel::HasAll(cpu, Target::features(t)), usual: CpuModel::HasAll(cpu, Target::features(Target::usual))): Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), l.bytes) = Some(l.instr) {
         match made {
-            Inl(hand) => RoundTrip::portableEncodingsDecode(Target::least(t), _, l.instr, l.bytes, any_processor(t, cpu, apx), one_of_right(l.bytes, _, chain(flip(way_true(_, _, _, hand)), h))),
-            Inr(is_) => RoundTrip::encodePortablyDecodes(Target::least(Target::usual), _, l.instr, l.bytes, any_processor(Target::usual, cpu, apx), some_encoded(l.instr, l.bytes, is_, some))
+            Inl(hand) => RoundTrip::portableEncodingsDecode(Target::least(t), _, l.instr, l.bytes, any_processor(t, cpu, apx, has), one_of_right(l.bytes, _, chain(flip(way_true(_, _, _, hand)), h))),
+            Inr(is_) => RoundTrip::encodePortablyDecodes(Target::least(Target::usual), _, l.instr, l.bytes, any_processor(Target::usual, cpu, apx, usual), some_encoded(l.instr, l.bytes, is_, some))
         }
     }
 
-    theorem lines_decode(t: Target, ls: List<AsmLine>, made: From_encoder(ls), h: well_encoded(t, ls) = true): Code::AllRight(ls) {
+    // A processor that offers what a thread may use has what the target has.
+    theorem has_target(t: Target, may: List<Feature>, all: Target::Offered(t, may), cpu: CpuModel, has: CpuModel::HasAll(cpu, may)): CpuModel::HasAll(cpu, Target::features(t)) { λ f is_ => has(f, all(f, is_)) }
+
+    // There is one target. A second one says here why it has what the usual one has.
+    theorem has_usual(t: Target, may: List<Feature>, all: Target::Offered(t, may)): Target::Offered(Target::usual, may) {
+        match t {
+            x86_64 => all
+        }
+    }
+
+    theorem has_target_of(t: Target, may: List<Feature>, all: Target::Offered(Target::usual, may)): Target::Offered(t, may) {
+        match t {
+            x86_64 => all
+        }
+    }
+
+    theorem lines_decode(t: Target, may: List<Feature>, all: Target::Offered(t, may), ls: List<AsmLine>, made: From_encoder(ls), h: well_encoded(t, ls) = true): Code::RightWith(may, ls) {
         match ls generalizing (made, h) {
             Nil => (),
             Cons(l, rest) with (ih) => {
                 let b := both_true(_, _, h);
                 let c := both_true(_, _, b.fst);
-                (AsmLine::Right::mk(some_bytes(l.bytes, c.fst), λ cpu apx => line_decodes(t, l, made.fst, c.fst, c.snd, cpu, apx)), ih(made.snd, b.snd))
+                (AsmLine::RightWith::mk(some_bytes(l.bytes, c.fst), λ cpu apx has => line_decodes(t, l, made.fst, c.fst, c.snd, cpu, apx, has_target(t, may, all, cpu, has), has_target(Target::usual, may, has_usual(t, may, all), cpu, has))), ih(made.snd, b.snd))
             }
         }
     }
@@ -317,5 +334,5 @@ namespace Native {
         }
     }
 
-    theorem code_there(own: Rights, t: Target, la: Linear, ls: List<AsmLine>, made: From_encoder(ls), ok: well_encoded(t, ls) = true, h: Rights::Holds(own, la, bytes_of_lines(ls))): Lines(own, la, ls) { (lines_decode(t, ls, made, ok), lines_from_bytes(own, ls)(la, h)) }
+    theorem code_there(own: Rights, t: Target, all: Target::Offered(t, own.features), la: Linear, ls: List<AsmLine>, made: From_encoder(ls), ok: well_encoded(t, ls) = true, h: Rights::Holds(own, la, bytes_of_lines(ls))): Lines(own, la, ls) { (lines_decode(t, own.features, all, ls, made, ok), lines_from_bytes(own, ls)(la, h)) }
 }
