@@ -18,6 +18,17 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Needs some thought, and holds up little
 
+#### 431. May a `λ` take a pattern?
+
+Many proofs take what they get apart in their first step. In the regex files it is 43 places in 1,200 lines.
+
+```heather
+λ h => { let ⟨u, v, joined, left, right⟩ := h; … }     // today
+λ ⟨u, v, joined, left, right⟩ => …                     // with a pattern
+```
+
+Only patterns that always fit: a pair, a structure, an `∃`, an `∧`. What has several cases stays a `match`. *Recommended.*
+
 #### 111. May `attempt` change what it is lent?
 
 `h.attempt(λ => …)` is agreed: run a piece, and if there is no memory, get `None`. The piece only reads what is outside. The new form may change it:

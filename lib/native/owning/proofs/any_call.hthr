@@ -136,7 +136,7 @@ namespace Native {
                     let goes = sent_in(true, us)(takes, ns);
                     let reads = sent_in(false, us)(takes, ns);
                     let QT = Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e));
-                    have is1: call_with(C, ls, A.mine, f, ns, tos, now1, Some(takes)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans(is);
+                    have is1: call_with(C, ls, A.mine, f, ns, tos, now1, Some(takes)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans((asked_ok(_, _, _, _, d)(is)).fst);
                     let w1 = with_found_ok(_, _, d, is1);
                     let h1 = hand_on_ok(goes)(_, _, d, w1.went);
                     let h = h1.after;
@@ -243,7 +243,7 @@ namespace Native {
                     let goes = sent_in(true, us)(Nil, ns);
                     let QT = Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e));
                     let more = with_found(find_all(now1, ns), |ns| hand_on(goes)(now1, |now| ways_back(C, ls, false, f.ways)(tos, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways)))))));
-                    have is1: on_side(has_no_blocks(f), more, Out::no(Refused::not_yet)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans(is);
+                    have is1: on_side(has_no_blocks(f), more, Out::no(Refused::not_yet)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans((asked_ok(_, _, _, _, d)(is)).fst);
                     have by_side: (b: Bool) → has_no_blocks(f) == b → on_side(b, more, Out::no(Refused::not_yet)) == Out::ok(d) → Ends(D, d, t, QT) = |b| match b {
                         false => |_, no| out_no(no, _),
                         true => |plain, is2| {

@@ -56,6 +56,7 @@ impl Arena {
         let given = fuel.remaining();
         let mut checker = self.checker(params, std::mem::replace(fuel, Fuel::new(0)));
         let result = run(&mut checker);
+        if result.is_ok() && checker.db.doubts.is_some() { checker.recheck_calls(); }
         *fuel = checker.f;
         let used = given - fuel.remaining();
         if let Some(mut count) = checker.count {
