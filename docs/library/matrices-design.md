@@ -159,4 +159,4 @@ The first file does without them, with `A.mul(B)` and `A.transpose`. When the sy
   `Rows<1, n.toNat(), u32>`, whose size is only known when it runs. C passes a pointer and a length, and the size of the matrix is listed under "Assumed about the caller". For now, the proof that the
   result is long enough has to be a theorem of its own ([[publishing-a-function-with-loops-panics]]). The theorem that connects `matmul_32` with `R.matrix.mul(S.matrix)` is planned.
 
-Questions 233 to 235 in [questions.md](../questions.md) are about this page.
+An entry is written `A[i, j]` (Minus, 2026-12-24). Questions 234 and 235 in [questions.md](../questions.md) are about this page.
