@@ -10,6 +10,7 @@ import std::core::loop;
 import std::data::list::list;
 import std::num::nat;
 import std::num::nat::{ sub };
+import std::tactic::bv_decide;
 import x86::Base::Bits;
 import x86::Base::Size;
 import x86::Config::Feature;
@@ -146,5 +147,192 @@ namespace LastText {
         let Inv := Along(own, v, base, e, n, end);
         let Q := Behind(v, base, e, n, end);
         Eventually::loop(own := own, Inv, Q := Q, λ k w h => Eventually::along(own := own, Q := Eventually::Around(Inv, Q, k), flip(h.at_), turn(pr, v, e, n, end, k, h.p, h.flags, h.t, h.long, h.text, h.reads, h.ends)), List::length(t), _, Along(p = p, flags = f, t = t, long = Refl(), text = text, reads = reads, ends = Refl(), at_ = Refl()))
+    }
+
+    // ## All texts
+    // Each text from number `k` on ends within `size` bytes.
+    fn Seen(m: Bytewise, sp: Linear, texts: List<List<Byte>>, k, size: Nat) → Sort { (i: Nat) → (t: List<Byte>) → nth(texts, i) = Some(t) → k <= i → Native::OnStack(m, sp, size, i, t) }
+
+    theorem more_room({ m: Bytewise }, { sp: Linear }, { size, larger, i: Nat }, { t: List<Byte> }, one: Native::OnStack(m, sp, size, i, t), up: size <= larger): Native::OnStack(m, sp, larger, i, t) { Native::OnStack { off: one.off, address: one.address, ends: le_trans(_, _, _, one.ends, up), text: one.text } }
+
+    theorem last_or_later(i, j: Nat, h: i <= j): i = j ∨ Succ(i) <= j { if same: i = j { Inl(same) } else { Inr(by omega) } }
+
+    theorem seen_more({ m: Bytewise }, { sp: Linear }, { texts: List<List<Byte>> }, { i, size, larger: Nat }, { t: List<Byte> }, seen: Seen(m, sp, texts, Succ(i), size), up: size <= larger, there: nth(texts, i) = Some(t), one: Native::OnStack(m, sp, larger, i, t)): Seen(m, sp, texts, i, larger) {
+        λ j u at from => match last_or_later(i, j, from) {
+            Inl(same) => {
+                have is: t = u := lookup_some_injective(_, _, chain(flip(there), chain(map_eq(nth(texts), _, _, same), at)));
+                eq_subst_r(λ(u: List<Byte>) => Native::OnStack(m, sp, larger, j, u), is, eq_subst_r(λ(j: Nat) => Native::OnStack(m, sp, larger, j, t), same, one))
+            },
+            Inr(later) => more_room(seen(j, u, at, later), up)
+        }
+    }
+
+    // What there is to know about the stack before.
+    struct Given(own: Rights, v: View, most: Nat, texts: List<List<Byte>>) {
+        all: Native::AllOnStack(v.mem, v.gpr.rsp, most, texts),
+        reads: Rights::Reads(own, Range::mk(v.gpr.rsp, most)),
+        low: Bits::toNat(v.gpr.rsp) + most <= pow(2, 47)
+    }
+
+    // `k` texts are left, and the others end within `size` bytes.
+    record Left(own: Rights, v: View, base: Linear, most: Nat, texts: List<List<Byte>>, g: Given(own, v, most, texts), place, k: Nat, w: View) {
+        size: Nat,
+        a: Bits(64),
+        flags: Flags,
+        few: k <= List::length(texts),
+        fits: size <= most,
+        list: 8 * List::length(texts) + 8 <= size,
+        seen: Seen(v.mem, v.gpr.rsp, texts, k, size),
+        at_: w = sight(v, base, place, a, bv(0, 64), v.gpr.rsp + bv(size, 64), bv(k, 64), flags)
+    }
+
+    // Where the address of text `i` is.
+    fn slot(sp: Linear, i: Nat) → Linear { Act::moved(sp + Act::scaled(bv(Succ(i), 64), Scale::x8), bv(0, 64)) }
+
+    theorem slot_is(sp: Linear, i: Nat): slot(sp, i) = sp + bv(8 * i + 8, 64) {
+        have eight: bv(8 * Succ(i), 64) = bv(8, 64) * bv(Succ(i), 64) := BitVec::ofNat_mul(64, 8, Succ(i));
+        have up: 8 * Succ(i) = 8 * i + 8 := by omega;
+        map_eq(λ(x: Bits(64)) => sp + x, _, _, chain(Bits::times8(bv(Succ(i), 64)), chain(flip(eight), map_eq(λ(n: Nat) => bv(n, 64), _, _, up))))
+    }
+
+    theorem at_text(v: View, base: Linear, k: Nat, e, n: Bits(64), { p, q: Bits(64) }, f: Flags, same: p = q): sight(v, base, k, p, bv(0, 64), e, n, f) = sight(v, base, k, q, bv(0, 64), e, n, f) { map_eq(λ(p: Bits(64)) => sight(v, base, k, p, bv(0, 64), e, n, f), _, _, same) }
+
+    // The address of text `i`.
+    theorem loads({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, most: Nat, texts: List<List<Byte>>, g: Given(own, v, most, texts), i: Nat, few: Succ(i) <= List::length(texts), t: List<Byte>, there: nth(texts, i) = Some(t), a, e: Bits(64), f: Flags): Eventually(own, λ w => Sigma(λ(f: Flags) => w = sight(v, base, 15, v.gpr.rsp + bv((g.all.each(i, t, there)).off, 64), bv(0, 64), e, bv(Succ(i), 64), f)), sight(v, base, 11, a, bv(0, 64), e, bv(Succ(i), 64), f)) {
+        let one := g.all.each(i, t, there);
+        have whole := g.all.few;
+        have inside: Rights::Reads(own, Range::mk(slot(v.gpr.rsp, i), 8)) := eq_subst_r(λ(p: Linear) => Rights::Reads(own, Range::mk(p, 8)), flip(slot_is(v.gpr.rsp, i)), λ a at => g.reads(a, Range::part(v.gpr.rsp, most, 8 * i + 8, 8, by omega, a, at)));
+        have word: Bytewise::word(v.mem, 64, 8, slot(v.gpr.rsp, i)) = v.gpr.rsp + bv(one.off, 64) := chain(map_eq(λ(p: Linear) => Bytewise::word(v.mem, 64, 8, p), _, _, slot_is(v.gpr.rsp, i)), one.address);
+        Program::run(own := own, base := base, lines := code, pr, [15], _, 11, _, Refl(), λ us => (Rights::reading(slot(v.gpr.rsp, i), 8, inside), (_, at_text(v, base, 15, e, bv(Succ(i), 64), _, word))))
+    }
+
+    // The larger one of two ends.
+    record Larger(v: View, base: Linear, size, end: Nat, a, n: Bits(64), w: View) {
+        to: Nat,
+        flags: Flags,
+        first: size <= to,
+        second: end <= to,
+        one: to = size ∨ to = end,
+        at_: w = sight(v, base, 31, a, bv(0, 64), v.gpr.rsp + bv(to, 64), n, flags)
+    }
+
+    theorem not_below(x, y: Bits(64), s, p, q: Nat, xs: Bits::toNat(x) = s + p, ys: Bits::toNat(y) = s + q, h: Bool::not(Bits::msb(((BitVec::complement(x)) & y) | (((BitVec::complement(x)) | y) & (x - y)))) = true): q <= p {
+        have b: blt(Bits::toNat(x), Bits::toNat(y)) = false := chain(flip(Compare::below64(x, y)), Compare::negated(_, _, h));
+        if low: Bits::toNat(x) < Bits::toNat(y) { impossible_tf(chain(flip(leb_true(_, _, low)), b)) } else { by omega }
+    }
+
+    theorem is_below(x, y: Bits(64), s, p, q: Nat, xs: Bits::toNat(x) = s + p, ys: Bits::toNat(y) = s + q, h: Bool::not(Bits::msb(((BitVec::complement(x)) & y) | (((BitVec::complement(x)) | y) & (x - y)))) = false): p <= q {
+        have b: Bits::toNat(x) < Bits::toNat(y) := le_of_leb(_, _, chain(flip(Compare::below64(x, y)), Compare::negated(_, _, h)));
+        by omega
+    }
+
+    theorem larger({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, size, end: Nat, n: Bits(64), f: Flags, small: Bits::toNat(v.gpr.rsp) + size < pow(2, 64), small': Bits::toNat(v.gpr.rsp) + end < pow(2, 64)): Eventually(own, Larger(v, base, size, end, v.gpr.rsp + bv(end, 64), n), sight(v, base, 23, v.gpr.rsp + bv(end, 64), bv(0, 64), v.gpr.rsp + bv(size, 64), n, f)) {
+        have x := Linear::toNat_plus(v.gpr.rsp, size, small);
+        have y := Linear::toNat_plus(v.gpr.rsp, end, small');
+        Program::run(own := own, base := base, lines := code, pr, [31], _, 23, _, Refl(), λ us => (λ far => Larger(to = size, flags = _, first = le_refl(_), second = not_below(_, _, _, _, _, x, y, far), one = Inl(Refl()), at_ = Refl()), λ near => Larger(to = end, flags = _, first = is_below(_, _, _, _, _, x, y, near), second = le_refl(_), one = Inr(Refl()), at_ = Refl())))
+    }
+
+    theorem dec_is(x: Bits(64)): UnaryOp::apply(Act::low(Size::b64, x), UnaryOp::dec) = x - bv(1, 64) { by bv_decide }
+
+    theorem one_off(x, y: Bits(64)): (x + y) - y = x { by bv_decide }
+
+    theorem one_fewer(k: Nat): UnaryOp::apply(Act::low(Size::b64, bv(Succ(k), 64)), UnaryOp::dec) = bv(k, 64) {
+        have next: bv(k + 1, 64) = bv(k, 64) + bv(1, 64) := BitVec::ofNat_add(64, k, 1);
+        have same: Succ(k) = k + 1 := by omega;
+        chain(dec_is(bv(Succ(k), 64)), chain(map_eq(λ(x: Bits(64)) => x - bv(1, 64), _, _, chain(map_eq(λ(n: Nat) => bv(n, 64), _, _, same), next)), one_off(bv(k, 64), bv(1, 64))))
+    }
+
+    theorem at_count(v: View, base: Linear, k: Nat, a, e: Bits(64), { n, n': Bits(64) }, f: Flags, same: n = n'): sight(v, base, k, a, bv(0, 64), e, n, f) = sight(v, base, k, a, bv(0, 64), e, n', f) { map_eq(λ(n: Bits(64)) => sight(v, base, k, a, bv(0, 64), e, n, f), _, _, same) }
+
+    theorem some_left(k: Nat, h: bv(k, 64) = bv(0, 64) → Empty): 0 < k { match k { Zero => false_elim(h(Refl())), Succ(_) => by omega } }
+
+    fn fewer(k: Nat) → Bits(64) { UnaryOp::apply(Act::low(Size::b64, bv(Succ(k), 64)), UnaryOp::dec) }
+
+    theorem still(k: Nat, h: beq(fewer(k), bv(0, 64)) = false): 0 < k { some_left(k, λ zero => impossible_ft(chain(flip(h), chain(map_eq(λ(x: Bits(64)) => beq(x, bv(0, 64)), _, _, chain(one_fewer(k), zero)), Compare::same_zero(64))))) }
+
+    theorem no_more(k: Nat, few: Succ(k) < pow(2, 64), h: beq(fewer(k), bv(0, 64)) = true): k = 0 {
+        have same: Bits::toNat(fewer(k)) = Bits::toNat(bv(0, 64)) := same_sound(_, _, h);
+        have low: k < pow(2, 64) := by omega;
+        chain(flip(BitVec::toNat_ofNat(64, k, low)), chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, flip(one_fewer(k))), same))
+    }
+
+    // One text less.
+    theorem counts({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, a, e: Bits(64), k: Nat, f: Flags, few: Succ(k) < pow(2, 64)): Eventually(own, λ w => Sigma(λ(f: Flags) => (k = 0 ∧ w = sight(v, base, 36, a, bv(0, 64), e, bv(k, 64), f)) ∨ (0 < k ∧ w = sight(v, base, 11, a, bv(0, 64), e, bv(k, 64), f))), sight(v, base, 31, a, bv(0, 64), e, bv(Succ(k), 64), f)) {
+        Program::run(own := own, base := base, lines := code, pr, [11, 36], _, 31, _, Refl(), λ us => (λ more => (_, Inr(⟨still(k, Compare::negated(_, _, more)), at_count(v, base, 11, a, e, _, one_fewer(k))⟩)), λ done => (_, Inl(⟨no_more(k, few, Compare::negated(_, _, done)), at_count(v, base, 36, a, e, _, one_fewer(k))⟩))))
+    }
+
+    // Text `i` is looked at, and it is one of those behind it afterwards.
+    theorem round({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, most: Nat, texts: List<List<Byte>>, g: Given(own, v, most, texts), i, size: Nat, few: Succ(i) <= List::length(texts), fits: size <= most, list: 8 * List::length(texts) + 8 <= size, seen: Seen(v.mem, v.gpr.rsp, texts, Succ(i), size), a: Bits(64), f: Flags): Eventually(own, λ w => (i = 0 ∧ Left(own, v, base, most, texts, g, 36, i, w)) ∨ (0 < i ∧ Left(own, v, base, most, texts, g, 11, i, w)), sight(v, base, 11, a, bv(0, 64), v.gpr.rsp + bv(size, 64), bv(Succ(i), 64), f)) {
+        let sp := v.gpr.rsp;
+        let e := sp + bv(size, 64);
+        let n := bv(Succ(i), 64);
+        let r := read_index(texts, i, few);
+        let t := r.val;
+        let one := g.all.each(i, t, r.found);
+        let end := one.off + Succ(List::length(t));
+        have low := g.low;
+        have small := g.all.small;
+        have inside: end <= most := one.ends;
+        have count: Succ(i) < pow(2, 64) := by omega;
+        have reads: Rights::Reads(own, Range::mk(sp + bv(one.off, 64), Succ(List::length(t)))) := λ a at => g.reads(a, Range::part(sp, most, one.off, Succ(List::length(t)), inside, a, at));
+        Eventually::then(loads(pr, v, most, texts, g, i, few, t, r.found, a, e, f), λ w h => Eventually::along(flip(h.snd), Eventually::then(along_text(pr, v, e, n, sp + bv(one.off, 64), h.fst, t, one.text, reads), λ w h => {
+            have all_of_it: end <= most := inside;
+            have here: w = sight(v, base, 23, sp + bv(end, 64), bv(0, 64), e, n, h.fst) := chain(h.snd, at_text(v, base, 23, e, n, h.fst, Linear::plus_plus(sp, one.off, Succ(List::length(t)))));
+            Eventually::along(flip(here), Eventually::then(larger(pr, v, size, end, n, h.fst, by omega, by omega), λ w l => Eventually::along(flip(l.at_), Eventually::weaken(counts(pr, v, sp + bv(end, 64), sp + bv(l.to, 64), i, l.flags, count), λ w c => {
+                have fits': l.to <= most := match l.one {
+                    Inl(is) => eq_subst_l(λ(k: Nat) => k <= most, flip(is), fits),
+                    Inr(is) => eq_subst_l(λ(k: Nat) => k <= most, flip(is), all_of_it)
+                };
+                have seen' := seen_more(seen, l.first, r.found, Native::OnStack { off: one.off, address: one.address, ends: l.second, text: one.text });
+                have few': i <= List::length(texts) := by omega;
+                have list' := le_trans(_, _, _, list, l.first);
+                match c.snd {
+                    Inl(end_) => Inl(⟨end_.left, Left(size = l.to, a = _, flags = _, few = few', fits = fits', list = list', seen = seen', at_ = end_.right)⟩),
+                    Inr(on) => Inr(⟨on.left, Left(size = l.to, a = _, flags = _, few = few', fits = fits', list = list', seen = seen', at_ = on.right)⟩)
+                }
+            }))))
+        })))
+    }
+
+    // The thread is behind the code. R8 is where the last text ends, and all of them are within `size` bytes.
+    record Found(v: View, base: Linear, most: Nat, texts: List<List<Byte>>, w: View) {
+        size: Nat,
+        a: Bits(64),
+        flags: Flags,
+        fits: size <= most,
+        all: Native::AllOnStack(v.mem, v.gpr.rsp, size, texts),
+        at_: w = sight(v, base, 36, a, bv(0, 64), v.gpr.rsp + bv(size, 64), bv(0, 64), flags)
+    }
+
+    theorem none_below(h: 0 < 0): Empty { by omega }
+
+    theorem le_zero_n(i: Nat): 0 <= i { by omega }
+
+    theorem found({ own: Rights }, { base: Linear }, { v: View }, { most: Nat }, { texts: List<List<Byte>> }, g: Given(own, v, most, texts), { w: View }, l: Left(own, v, base, most, texts, g, 36, 0, w)): Found(v, base, most, texts, w) { Found(size = l.size, a = l.a, flags = l.flags, fits = l.fits, all = Native::AllOnStack { small: at_most_below(_, _, _, l.fits, g.all.small), count: g.all.count, few: l.list, each: λ i t there => l.seen(i, t, there, le_zero_n(i)) }, at_ = l.at_) }
+
+    theorem list_ends(sp: Linear, n: Nat): end_of_list(sp, bv(n, 64)) = sp + bv(8 * n + 8, 64) { chain(map_eq(λ(x: Bits(64)) => (sp + x) + bv(8, 64), _, _, chain(Bits::times8(bv(n, 64)), flip(BitVec::ofNat_mul(64, 8, n)))), Linear::plus_plus(sp, 8 * n, 8)) }
+
+    theorem not_inside(texts: List<List<Byte>>, i: Nat, t: List<Byte>, there: nth(texts, i) = Some(t), past: List::length(texts) <= i): Empty {
+        have low: i < List::length(texts) := nth_some_below(texts, i, t)(there);
+        by omega
+    }
+
+    // **From its first instruction to the end of the last text.** `texts` has the name of the program, so it isn't empty.
+    theorem finds({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, start: v.rip = base, most, n: Nat, texts: List<List<Byte>>, some: List::length(texts) = Succ(n), g: Given(own, v, most, texts)): Eventually(own, Found(v, base, most, texts), v) {
+        let Inv := λ(k: Nat) => Left(own, v, base, most, texts, g, 11, Succ(k));
+        let Q := Found(v, base, most, texts);
+        have list := g.all.few;
+        have word: Bytewise::word(v.mem, 64, 8, v.gpr.rsp) = bv(Succ(n), 64) := chain(g.all.count, map_eq(λ(n: Nat) => bv(n, 64), _, _, some));
+        have reads: Rights::Reads(own, Range::mk(v.gpr.rsp, 8)) := λ a at => g.reads(a, Range::part(v.gpr.rsp, most, 0, 8, by omega, a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), flip(Linear::plus_zero(v.gpr.rsp)), at)));
+        Eventually::then(first(pr, v, start, reads), λ w h => {
+            have here: w = sight(v, base, 11, v.gpr.rax, bv(0, 64), v.gpr.rsp + bv(8 * Succ(n) + 8, 64), bv(Succ(n), 64), h.fst) := chain(h.snd, chain(map_eq(λ(x: Bits(64)) => sight(v, base, 11, v.gpr.rax, bv(0, 64), end_of_list(v.gpr.rsp, x), x, h.fst), _, _, word), map_eq(λ(e: Bits(64)) => sight(v, base, 11, v.gpr.rax, bv(0, 64), e, bv(Succ(n), 64), h.fst), _, _, list_ends(v.gpr.rsp, Succ(n)))));
+            Eventually::loop(own := own, Inv, Q := Q, λ k w l => Eventually::along(flip(l.at_), Eventually::weaken(round(pr, v, most, texts, g, k, l.size, l.few, l.fits, l.list, l.seen, l.a, l.flags), λ w r => match r {
+                Inl(done) => Eventually::Around::left(found(g, eq_subst_r(λ(k: Nat) => Left(own, v, base, most, texts, g, 36, k, w), done.left, done.right))),
+                Inr(on) => match k generalizing (on) {
+                    Zero => false_elim(none_below(on.left)),
+                    Succ(j) => Eventually::Around::turned(j, std::core::loop::below_next(j), on.right)
+                }
+            })), n, w, Left(size = 8 * Succ(n) + 8, a = _, flags = _, few = by omega, fits = by omega, list = by omega, seen = λ i t there past => false_elim(not_inside(texts, i, t, there, by omega)), at_ = here))
+        })
     }
 }
