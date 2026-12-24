@@ -237,6 +237,7 @@ std::data::lanes::write::Lanes::write::loop_eq
 std::data::lanes::write::Lanes::write_same
 std::data::list::loop::each_from
 std::data::list::loop::each_step
+std::data::list::loop::each_until_from
 std::data::list::window::window_window
 std::data::list::written::Written::of_loop
 std::data::list::written::write_each::loop_eq

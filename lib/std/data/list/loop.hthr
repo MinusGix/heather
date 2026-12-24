@@ -52,7 +52,5 @@ theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → 
 }
 
 theorem Loop::each_until_is_count<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, s: S): Loop::run(Loop::each_until(body, result), (xs, s)) = Loop::run(Loop::count_until(len(xs), λ i s h => body(xs[i], s), result), (0, s)) {
-    have from_start := each_until_from(body, result, xs, 0, s);
-    rw(drop_zero) in from_start;
-    from_start
+    J(λ rest _ => Loop::run(Loop::each_until(body, result), (rest, s)) = Loop::run(Loop::count_until(len(xs), λ i s h => body(xs[i], s), result), (0, s)), each_until_from(body, result, xs, 0, s), drop_zero(xs))
 }
