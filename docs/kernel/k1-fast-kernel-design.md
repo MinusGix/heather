@@ -260,8 +260,9 @@ had its type worked out twice, and one inside of it four times: 20 `if`s with a 
 
 **Why the key says enough.** Two facts about the code, and what follows from them:
 
-1. *A variable stands for one place in one context.* `fresh` gives each variable a number, and never the same one
-   twice. `enter_local` alone adds to the context, each time with a new variable, and it is added and taken away only at
+1. *A variable stands for one place in one context.* `fresh` makes a new cell for each variable, and `extend` gives the
+   same environment only for the same cell on the same environment. So no two variables ever share one. (The number of a
+   variable is new each time, too, but the key doesn't rest on that.) `enter_local` alone adds to the context, each time with a new variable, and it is added and taken away only at
    the inner end. So as long as a variable is in the context, everything outside of it stays as it was, and once it is
    taken away it doesn't come back. An environment is a list from the inside out and never changes either. The
    environment that ends with a variable therefore says which variables are outside of it, in which order.
@@ -294,6 +295,13 @@ x86, k1 and native. Wherever a term comes up in another context, it works the ty
 2026-12-24. The random terms of [`agree.rs`](../../crates/k1-arena/tests/agree.rs) are doubted in the same way, and the
 small kernel has to agree about them. A key by position, a key that is one variable too short, and a term that forgets
 one of its variables are each noticed.
+
+[`contexts.rs`](../../crates/k1-arena/tests/contexts.rs) has the same term in two places where its variables have
+different types, up to 140 binders deep, and claims the wrong type for one of the two. Such a claim is *accepted* when a
+type is remembered from too far out, or outlives its variable. So a mistake here isn't only refused by luck.
+`scripts/kernel-mutants --kind chosen` puts in 14 such mistakes, and a test notices each. `scripts/kernel-damage --fast`
+compares two versions of this kernel on damaged declarations of std. It can't tell anything about the far bits, since the library
+hardly nests so deep.
 
 **Another way** was built at the same time, on `claude/reader`: work out the variables of a term when its type is
 first asked for, and keep them in a table. It needs no memory in the nodes and is exact for more variables. But looking
