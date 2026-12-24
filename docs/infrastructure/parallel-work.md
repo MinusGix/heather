@@ -40,18 +40,24 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `claude/next` on 24 December 17:10 UTC has, among others: ownership with its proof for whole programs but for `swap`, the notation (signs for sets, `∀ i < n`, `h.symm`, `A × B`), format strings, `==` for one's own types, one hierarchy of orders, `[A; n]`, vector registers from source with comparisons, `Loop::keeps`, `solve` and the inverse of a matrix, the report of the optimizer, and `fn main` as a program without C that reads, prints and has a fixed room.
+`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. In the round of 24 December, 20:00 UTC:
 
-Next in line, each when its session says that it is ready:
+- **For everyone:** `h.symm` and `h.trans(g)` in the library, tuples with names, `apply` and `if _` in proofs, ℤ, ℚ and ℝ as signs, `if a < b` for every type with a `Compare`. The checker no longer depends on which thread proves a theorem.
+- **Compiler:** the class `Memory` with three memories, the step for owned blocks with the first pieces of its proof, a program's proof in one piece for each routine, short loops in one line of 64 bytes, and names from the source in the report.
+- **The race:** seven larger programs, and four addresses for each measurement.
 
-1. The pass for `h.symm` and `h.trans(g)` over the library (`scripts/equations`, style thread). Each session runs it on its own branch before it merges the commit, as with `scripts/native-names`.
-2. `claude/early-return`: `e?`, `return`, `break` and `continue`. Then tuples with names, and `write` that returns a `Result` (files session).
-3. `claude/fast-kernel-types` (questions 100 and 104), when the kernels session has reviewed it.
-4. The heap that asks Linux when it needs more, as what `push` uses by default (memory session). Then the class `Memory` with the fixed room and the arena beside it.
-5. `claude/reader`, after it has merged `claude/next`.
-6. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session), with ℤ, ℚ and ℝ as signs (notation).
-7. One binary search for any kind of number, with `Fits` (costs session).
-8. The rest of the spelling pass over `lib/`: `A × B`, `d ∣ a`, no `= true`, `∃` and `∧`. By a script that can run twice, so that each branch runs it too.
+Next in line, each when its session says that it is ready. The first five follow the pass for `h.symm` at the moment ([how](../library/spelling-pass.md)):
+
+1. Files for the compiler, and loops over an input that are left early (files session). Then `write` with a `Result`, and `cat`.
+2. Arguments of a program, and one law for how a value is kept (object files).
+3. `v.at(i)` with `i < n` without bars (issue session). Then the trial for `Index(xs)`.
+4. One binary search for any kind of number, with steps counted from outside (costs session).
+5. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
+6. `claude/reader`, after it has merged `claude/next`.
+7. `claude/fast-kernel-types` (question 100), when the kernels session has reviewed it. Then 104.
+8. The rest of the spelling pass over `lib/`: `A × B`, `d ∣ a`, no `= true`, `∃` and `∧`. By a script that can run twice, so that each branch runs it too (notation).
+
+What the others do now: the optimizer turns tests on one word into a tree, machine code makes the last call a jump, the memory session compiles the memory that asks Linux, ownership goes on with the proof for the heap, the graph session lets Heather find what a loop keeps, and the speed session looks for what tests and builds spend their time on.
 
 ## What starts next
 
