@@ -1,0 +1,42 @@
+// A list of lists as one list.
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace List {
+    // What is in the lists, one after the other.
+    fn flatten<A>(xss: List<List<A>>) → List<A> {
+        match xss {
+            Nil => Nil,
+            Cons(xs, rest) => xs ++ flatten(rest),
+        }
+    }
+
+    // What `f` gives for each element, one after the other.
+    fn flat_map<A, B>(xs: List<A>, f: A → List<B>) → List<B> { flatten(map(xs, f)) }
+
+    theorem flat_map_id<A>(xss: List<List<A>>): xss.flat_map(λ xs => xs) = xss.flatten { cong_fn(flatten<A>, map_id(xss)) }
+
+    theorem flatten_append<A>(xss, yss: List<List<A>>): flatten(xss ++ yss) = flatten(xss) ++ flatten(yss) {
+        match xss {
+            Nil => Refl(),
+            Cons(xs, rest) with (ih) => {
+                have all: xs ++ flatten(rest ++ yss) = (xs ++ flatten(rest)) ++ flatten(yss) := by rw(ih, append_assoc(xs, flatten(rest), flatten(yss)));
+                all
+            },
+        }
+    }
+
+    // One more list behind the others.
+    theorem flatten_snoc<A>(xss: List<List<A>>, last: List<A>): flatten(xss ++ [last]) = flatten(xss) ++ last {
+        have one: flatten([last]) = last := append_nil(last);
+        by rw(flatten_append(xss, [last]), one)
+    }
+
+    // The lists that are kept, one after the other.
+    theorem flatten_filter<A>(xss: List<List<A>>, keep: List<A> → Bool): xss.flat_map(λ xs => if keep(xs) { xs } else { [] }) = (filter(xss, keep)).flatten {
+        match xss {
+            Nil => Refl(),
+            Cons(xs, rest) => by ground(flat_map, flatten, flatten_filter(rest, keep), filter, map),
+        }
+    }
+}

@@ -107,8 +107,6 @@ fn sum_all<A>(op: A → A → A, inst m: Monoid<A>(op), xs: List<A>) → A { mco
 
 fn sum(xs: List<Nat>) → Nat { sum_all(add, xs) }
 
-fn list_concat_monoid<A>(xs: List<List<A>>) → List<A> { sum_all(append<A>, xs) }
-
 fn any_of(xs: List<Bool>) → Bool { sum_all(Bool::or, xs) }
 
 fn all_of(xs: List<Bool>) → Bool { sum_all(Bool::and, xs) }
@@ -124,8 +122,6 @@ theorem sum_single(n: Nat): sum([n]) = n { nat_add_zero(n) }
 theorem all_of_single(b: Bool): all_of([b]) = b { bool_and_true(b) }
 
 theorem any_of_single(b: Bool): any_of([b]) = b { bool_or_false(b) }
-
-theorem concat_single<A>(xs: List<A>): list_concat_monoid([xs]) = xs { append_nil(xs) }
 
 inst fn relid_bool_equivalence() → Equivalence<Bool>(RelId<Bool>) { relid_equivalence<Bool>() }
 
