@@ -26,3 +26,4 @@ six steps, all done, and says what the theorem leaves out.
   `crates/k1` reduced a projection of a `Corec` at the levels of the projection (`8de670922`).
 - 2026-12-24: The first version asked for the checks at every level, which `List.{u}` can't pass at
   `u = 3`. A signature now has a set of instances in use, and an example has `List.{u}` up to 2.
+- 2026-12-24: Closed. What connects this proof with the kernel is [[k1-lean-checker-with-data-types]].
