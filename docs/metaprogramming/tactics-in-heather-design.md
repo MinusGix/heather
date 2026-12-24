@@ -1,7 +1,7 @@
 # Tactics written in Heather
 
 Status: **agreed, 2026-12-24,** and not built yet: nothing in the elaborator or the checker is there for it. Minus chose design 6 after a comparison of several ways, and said yes to 280 to 284.
-[Section 10](#10-what-minus-said-and-what-follows) has the answers and what they add. Question 285 stays open.
+[Section 10](#10-what-minus-said-and-what-follows) has the answers and what they add, and [section 11](#11-the-count) counts what 30 long proofs need. Question 285 stays open.
 
 Code marked *checked* is in [`examples/tactics-sketch`](../../examples/tactics-sketch), without axioms, and `scripts/test` checks it. Code marked *sketch* has never run.
 
@@ -494,7 +494,7 @@ Steps 1 and 2 are small, and show on `monoid` whether this is pleasant to use. T
 ### What would change my mind
 
 - **The reader stays slow.** If a fast loop over instances isn't at least five times faster than instance search now, small goals are better served by Rust.
-- **Few goals fit a small language.** I'd take 30 proofs from `lib/` that have more than ten lines and look what they need. If fewer than half are of a kind that somebody can write down, start with step 7.
+- **Few goals fit a small language.** I'd take 30 proofs from `lib/` that have more than ten lines and look what they need. If fewer than half are of a kind that somebody can write down, start with step 7. *Done: [it is fewer than half](#11-the-count).*
 - **Types with awkward descriptions.** If fields that depend on others, or families like `Vec(n)`, make `Described` hard to use, then functions that return declarations are needed as well.
 - **Proofs inside `solve` slow the kernel down.** In `sets.hthr` they are never evaluated, only carried along. If that changes for large problems, use design 4 for the inner loop, with design 6 around it.
 
@@ -582,7 +582,7 @@ One thing stays outside of all functions: *reading*, that is, how the argument w
 
 - **`ring` is the first test, and not `monoid`.** Its function and theorem are in the library. Only the reading is Rust ([`relation.rs`](../../crates/elab-v2-arena/src/tactics/relation.rs)). If reading by instances is about as fast there, that Rust goes away, and every other solver gets the same reader.
   If it is much slower, we know it before anything is built on it.
-- **Before that, the count:** 30 proofs of `lib/` with more than ten lines. Which need a step, which a solver, and which solver doesn't exist?
+- **Before that, the count:** 30 proofs of `lib/` with more than ten lines. Which need a step, which a solver, and which solver doesn't exist? [Section 11](#11-the-count) has the answer.
 - **Spelling.** The examples here and in `examples/tactics-sketch` get `a * b` and `1` for `M.mul(a, b)` and `M.one`. A class can give its operations these signs (`mul as *: A → A → A`), as the rings in the library do.
 
 ### Compiled answers (question 285)
@@ -596,3 +596,90 @@ Two cases are different:
   proves that its machine code computes it. What one then believes beyond the kernel is that this processor did what its model says, and that nobody changed its memory meanwhile. That is much less than with Lean's `native_decide`, which believes a whole compiler. But it isn't nothing.
 
 If it comes, a theorem that rests on such a run has to say so, as one with an axiom does. To be discussed when a real file is too large for the kernel.
+
+## 11. The count
+
+Do long proofs need solvers for small languages? 30 of them were looked at on 2026-12-24 (commit `b50dc70a`).
+
+**No, fewer than half do.** One of the 30 needs a solver that doesn't exist, and six more would get a little shorter with one. What makes most of them short exists already: **23 of the 30 get shorter with today's Heather.** They are older than the steps
+that they could use.
+
+| What makes it short | Proofs |
+| --- | --- |
+| Steps that exist (`match h: e`, `if`, `rw`, a `match` on two things, `by omega` as an argument) | 16 |
+| A solver that exists (`linarith`, `ground`) | 4 |
+| A lemma that is missing | 2 |
+| A solver that doesn't exist | 1 |
+| Nothing: the proof says what one wants to read, or its shape comes from the statement | 7 |
+
+Without the one that needs a new solver, 504 lines become 367, and 23,958 characters 18,865.
+
+### How they were chosen
+
+List every `theorem` in the `.hthr` files of `lib/std` and `lib/native`, by path and then by line. A proof is as long as the lines between the `{` that ends its statement and the `}` that closes it, without blank lines and lines of only a comment.
+1046 of 15,014 have more than ten. 1046 / 30 is 34, so these are number 34, 68, …, 1020.
+
+For each, the shortest version that I found was put in its place in a copy of `lib/`, checked without axioms, and counted after `heather fmt`. So "10" is a proof that exists, and no guess. The versions aren't in the library.
+
+### The 30
+
+| | Proof | Lines | What makes it short |
+| --- | --- | --- | --- |
+| 1 | `native/machine/called_back` `seen_same` | 11 → 6 | Steps: `if`, and one `rw` for a chain of equations |
+| 2 | `native/machine/flow` `ends_weaken` | 13 | Nothing: one case for each way to go on |
+| 3 | `native/machine/no_plan` `needs_no_plan` | 12 → 10 | Steps: `rw` with conditions that are true. *Statements* would do the rest |
+| 4 | `native/machine/settled` `no_calls` | 17 → 13 | Steps: `match none: calls_in(…)` |
+| 5 | `native/object/placed` `routine_there` | 11 → 10 | Steps. Half of it takes a long `&&` apart: *statements* |
+| 6 | `native/optimize/holding` `tell_true_keeps` | 14 → 10 | A lemma: `Later` after `Later`. Three proofs of the 30 build it by hand |
+| 7 | `native/optimize/tell` `tell_each_keeps` | 11 → 9 | The same lemma |
+| 8 | `native/optimize/walk` `early_is` | 33 → 23 | Steps: `match h: e` in the goal. Before, the statement was written down twice more to split on it |
+| 9 | `std/algebra/finite_fold` `fold_prepend` | 11 → 4 | Steps: induction, and two laws |
+| 10 | `std/analysis/functions/sqrt` `deriv` | 13 | Nothing: which δ to take is the content |
+| 11 | `std/codata/itree/core` `same_trans` | 14 | Nothing: one case for each kind of node |
+| 12 | `std/cost/binary_search` `search_from_place` | 21 | Nothing: it follows the program |
+| 13 | `std/cost/union_find` `new_forest` | 26 → 21 | Steps. *Reads* would know what stands in a new forest |
+| 14 | `std/data/bitvec/single` `first_from_first` | 13 → 7 | `ground` |
+| 15 | `std/data/lanes/fold` `gathered_below` | 19 | Nothing in the proof. `value(i, h)` takes a proof that `i` is in range, so equal places have to be made equal by a lemma |
+| 16 | `std/data/set/bitset` `word_at_or_at_other` | 19 → 9 | Steps: `match (i, ws, k)` |
+| 17 | `std/data/tree/eytzinger` `first_at_least_split` | 13 → 7 | Steps: `if` |
+| 18 | `std/data/uf/classes` `unlink` | 14 → 11 | Steps: `match h: e` |
+| 19 | `std/finite/examples` `items_merge` | 23 → 13 | **A new solver:** *products*, for multisets. Measured with [`monoid.hthr`](../../examples/tactics-sketch/monoid.hthr), and ten lines beside it that say what `+` is there |
+| 20 | `std/float/eft` `eft_guard_minus` | 26 → 14 | `linarith`, which reads `iLe` too |
+| 21 | `std/float/series` `series_tail` | 18 → 9 | `linarith`, which reads `rLe` too, and the triangle inequality |
+| 22 | `std/graph/search` `once` | 11 → 9 | Nothing: it uses `ground` already, and the shorter one has more characters |
+| 23 | `std/memory/heap/right` `both_right` | 30 → 22 | Steps, and one lemma inside of the proof. *Reads* would take away most of the rest |
+| 24 | `std/memory/probing` `probe_at` | 13 → 9 | Steps: `match (xs, i)` |
+| 25 | `std/number/factorization` `product_prime_factors` | 18 → 12 | Steps: `if`, `by omega` |
+| 26 | `std/number/sieve` `mem_sieve_from` | 46 → 31 | Steps: `match (size, xs)`. The last eight lines are for *statements* |
+| 27 | `std/sys/machine/part` `part_frames` | 16 → 10 | Steps, and `by omega` for the bounds. *Reads*, with a range in place of a place |
+| 28 | `std/sys/regalloc` `right_place` | 18 → 13 | Steps: `if` |
+| 29 | `std/tactic/arith/ring` `value_mul` | 12 | Nothing: a `calc` that one wants to read |
+| 30 | `std/text/regex/utf8` `ascii_denotes` | 11 → 6 | `ground`, for `&&` in both directions |
+
+### The solvers that would have a use
+
+| | The small language | What it computes | Of the 30 | Where `lib/` does it by hand |
+| --- | --- | --- | --- | --- |
+| *Statements* | `∧ ∨ → ¬`, `&&` and `\|\|`, `x ∈ xs ++ ys`, `x ∈ filter(xs, p)` | What is left to prove | 26, and a little 3 and 5 | 390 uses of the lemmas that take `&&` apart or put it together, 190 of those for membership |
+| *Reads* | A store with a list of writes to it, and a place | The value at this place. If two places may be equal, a case for each, which `omega` settles | 23, 13, 27 | 280 uses of lemmas like `put_same` and `put_other` |
+| *Products* | Letters, `*` and `1` | The letters, sorted. Without commutativity: in a row | 19 | 920 uses of laws named `…assoc` and `…_comm` |
+
+### What follows
+
+**So long proofs are no reason to build solvers for small languages.** Fewer than half fit, which is the case in which [§9](#what-would-change-my-mind) wanted to start with step 7. I'd change the order like this:
+
+1. **Use what exists.** [Old proofs](../../issues/old-proofs-without-todays-steps.md) are the largest gain, and cost nothing new. With them go three repairs that the count ran into: `ground` [builds a wrong term](../../issues/ground-applies-a-number.md) for functions that return functions,
+   it [doesn't use a premise with a `¬` among its parts](../../issues/ground-premises-that-are-true.md), and a solver that finds nothing [says only "K1 rejected declaration"](../../issues/wrong-refl-in-an-applied-call.md).
+2. **`ring` stays the first test of the reader.** Its reason is another one: Rust goes away, and any library can do the same. The count says nothing against that.
+3. **Step 7 before new solvers.** But no proof of the 30 waits for a *step* that is missing. `Ask<P>` is for tactics that nobody thought of here, and it can wait for one.
+4. **Then the solvers, in this order:** *statements*, *products*, *reads*. For *statements* the first question is whether `ground` with the two repairs is enough, since it does 14, 22 and 30 today. *Products* are nearly there: the function and its theorem are in the sketch.
+   *Reads* would help most in `lib/native` and `lib/std/memory`, but nobody has written that language down yet.
+
+**A search isn't a good solver.** The sketch of `sets` was tried on the end of number 26: six letters, four facts. Each direction of the `↔` alone, with the three facts that it needs, takes milliseconds. Both together need more than the 20 steps that the sketch allows, and with 60 the kernel gave up after 19 seconds.
+`solve` should compute a result in one pass, as `norm` does for `ring`, or search outside of the kernel and give it something short to check. That agrees with §10: first ask what it computes.
+
+### What the count doesn't say
+
+- **Only long proofs were looked at.** The solvers may be worth more in short ones: the last column of the table above counts all of `lib/`. A chain of `assoc` in one line of 200 characters is no long proof by this rule.
+- **One reader, one attempt each.** Somebody else may shorten some of the seven that are left, and those with "nothing" are a judgement.
+- **The lines aren't all alike.** In 2, 6, 7 and 22 the new version has a few more characters than the old one.

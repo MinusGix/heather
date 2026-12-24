@@ -23,9 +23,15 @@ An equation between classes gives such premises every time. `UnionFind::union_jo
 and `ground` could do both cases of `UfImage::right_join` with it. They are written by hand now, in `in_either` and `in_same` of `lib/std/data/uf/explain.hthr`.
 `Trie::Pruned` in `lib/std/data/map/trie.hthr` is written with two arrows in place of a `¬(A ∧ B)` for the same reason.
 
+A premise with a negation in it isn't used either, when it isn't the whole premise:
+
+```heather
+theorem alone(D, S: Sort, no: D → Void, h: (D → Void) → S): S { by ground(no, h) }                      // proved
+theorem part(D, S, R: Sort, r: R, no: D → Void, h: R ∧ (D → Void) → S): S { by ground(r, no, h) }       // can't prove `S`
+```
+
+`mem_strike` in `lib/std/number/sieve.hthr` has this form: `Mem(q, rest) ∧ ¬(p ∣ q) → Mem(q, strike(p, rest))`.
+
 ## Done when
 
-`in_either` and `in_same` are one `by ground` each.
-"""
-python3 - <<'E'
-open('/tmp/claude-0/s/677806841849/scratchpad/maps/t.hthr','w').write("")
+`in_either` and `in_same` are one `by ground` each, and `part` is proved.
