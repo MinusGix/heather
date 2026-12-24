@@ -19,6 +19,8 @@ import self::call_turns_right;
 import self::check;
 import self::named_right;
 import self::flow_right;
+import self::opened_right;
+import self::own_right;
 import self::check_right;
 
 namespace Places {
@@ -335,9 +337,9 @@ namespace Places {
 
         // At its end the routine promises a turn only if it still has it, and says of everything that
         // was taken from something else that it was.
-        struct Turn_kept(k: Nat, p, t: Known) {
-            mine: (x: Name) → is_mine(row_named(k, p, x)) == true → is_mine(row_named(k, t, x)) == true,
-            from_: (x, y: Name) → (x == y → Empty) → is_mine(row_named(k, p, x)) == true → is_mine(row_named(k, p, y)) == true → is_from(k, t, x, y) == true → is_from(k, p, x, y) == true
+        struct Turn_kept(k, h: Nat, p, t: Known) {
+            mine: (x: Name) → is_mine(row_named(k, p, x)) == true → is_mine(row_named(h, t, x)) == true,
+            from_: (x, y: Name) → (x == y → Empty) → is_mine(row_named(k, p, x)) == true → is_mine(row_named(k, p, y)) == true → is_from(h, t, x, y) == true → is_from(k, p, x, y) == true
         }
 
         struct Numbered(k: Nat, p: Known, x: Name) {
@@ -364,21 +366,28 @@ namespace Places {
             }
         }
 
-        theorem finish_turn(g: Signature, E: Fine(g.count, g.finish), t: Known, h: keeps_word(g, t) == true): Turn_kept(g.count, g.finish, t) {
+        // Its own variables change nothing for the names that were there.
+        theorem opened_turn({ n: Nat }, own: Nat, { p: Known }, F: Fine(n, p), x: Name, old: Old_name(n, x)): (turn_now(n + own, opened(n, own, p))).mine(x) == (turn_now(n, p)).mine(x) {
+            let a = old_number(own, F, x, old);
+            chain(from_some(_, false, _, _, a.is_), chain(mapped(is_mine, opened_old(n, own, p.rows, a.i, a.low)), chain(mine_moved(n, own, _), flip(from_some(_, false, _, _, a.was)))))
+        }
+
+        theorem finish_turn(g: Signature, own: Nat, E: Fine(g.count, g.finish), t: Known, word_: keeps_word(g, own, t) == true): Turn_kept(g.count, g.count + own, g.finish, t) {
             let k = g.count;
+            let h = k + own;
             let p = g.finish;
             let n = names_in(k, p);
-            let row = |i: Nat, low: i < n| and_parts_(_, _, every_one(n, |i| Bool::and(le_bit(is_mine(row_named(k, p, name(k, i))), is_mine(row_named(k, t, name(k, i)))), every(n, |j| Bool::or(same(i, j), le_bit(is_from(k, t, name(k, i), name(k, j)), is_from(k, p, name(k, i), name(k, j)))))), (and_parts_(_, _, h)).snd, i, low));
+            let row = |i: Nat, low: i < n| and_parts_(_, _, every_one(n, |i| Bool::and(le_bit(is_mine(row_named(k, p, name(k, i))), is_mine(row_named(h, t, name(k, i)))), every(n, |j| Bool::or(same(i, j), le_bit(is_from(h, t, name(k, i), name(k, j)), is_from(k, p, name(k, i), name(k, j)))))), (and_parts_(_, _, word_)).snd, i, low));
             // A name whose row says `mine` is one of those that were asked about.
             let number_: (x: Name) → is_mine(row_named(k, p, x)) == true → Numbered(k, p, x) = |x, m| numbered_mine(k, p, E.nameless, x, m);
             Turn_kept::mk(|x, m| {
                 let N = number_(x, m);
-                bit_over(_, _, along(|x: Name| le_bit(is_mine(row_named(k, p, x)), is_mine(row_named(k, t, x))) == true, N.that, (row(N.i, N.low)).fst), m)
+                bit_over(_, _, along(|x: Name| le_bit(is_mine(row_named(k, p, x)), is_mine(row_named(h, t, x))) == true, N.that, (row(N.i, N.low)).fst), m)
             }, |x, y, differ, m, l, yes| {
                 let N = number_(x, m);
                 let O = number_(y, l);
-                let one = or_right(_, _, not_true(_, |e| false_elim(differ(chain(flip(N.that), chain(mapped(name(k), same_eq(_, _, e)), O.that))))), every_one(n, |j| Bool::or(same(N.i, j), le_bit(is_from(k, t, name(k, N.i), name(k, j)), is_from(k, p, name(k, N.i), name(k, j)))), (row(N.i, N.low)).snd, O.i, O.low));
-                bit_over(_, _, along(|x: Name| le_bit(is_from(k, t, x, y), is_from(k, p, x, y)) == true, N.that, along(|y: Name| le_bit(is_from(k, t, name(k, N.i), y), is_from(k, p, name(k, N.i), y)) == true, O.that, one)), yes)
+                let one = or_right(_, _, not_true(_, |e| false_elim(differ(chain(flip(N.that), chain(mapped(name(k), same_eq(_, _, e)), O.that))))), every_one(n, |j| Bool::or(same(N.i, j), le_bit(is_from(h, t, name(k, N.i), name(k, j)), is_from(k, p, name(k, N.i), name(k, j)))), (row(N.i, N.low)).snd, O.i, O.low));
+                bit_over(_, _, along(|x: Name| le_bit(is_from(h, t, x, y), is_from(k, p, x, y)) == true, N.that, along(|y: Name| le_bit(is_from(h, t, name(k, N.i), y), is_from(k, p, name(k, N.i), y)) == true, O.that, one)), yes)
             })
         }
 

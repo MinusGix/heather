@@ -31,12 +31,6 @@ inductive Tree<K, V, M> {
     node(size: ℕ, sum: M, left: Tree<K, V, M>, key: K, value: V, right: Tree<K, V, M>),
 }
 
-// workaround: [[nat-times-sealed-in-refl]]. With `2 * n` and `3 * n` here, `Refl()`
-// could not run a program that uses a tree.
-fn Tree::twice(n: ℕ) → ℕ { n + n }
-
-fn Tree::triple(n: ℕ) → ℕ { n + n + n }
-
 namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     // From left to right.
     fn entries(t: Tree<K, V, M>) → List<Pair<K, V>> {
@@ -67,7 +61,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     fn turn_right(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>) → Tree<K, V, M> {
         match l {
             leaf => l.branch(k, v, r),
-            node(_, _, a, i, u, m) => if m.weight() < twice(a.weight()) { a.branch(i, u, m.branch(k, v, r)) } else {
+            node(_, _, a, i, u, m) => if m.weight() < 2 * a.weight() { a.branch(i, u, m.branch(k, v, r)) } else {
                 match m {
                     leaf => l.branch(k, v, r),
                     node(_, _, b, j, w, c) => (a.branch(i, u, b)).branch(j, w, c.branch(k, v, r))
@@ -79,7 +73,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     fn turn_left(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>) → Tree<K, V, M> {
         match r {
             leaf => l.branch(k, v, r),
-            node(_, _, m, i, u, c) => if m.weight() < twice(c.weight()) { (l.branch(k, v, m)).branch(i, u, c) } else {
+            node(_, _, m, i, u, c) => if m.weight() < 2 * c.weight() { (l.branch(k, v, m)).branch(i, u, c) } else {
                 match m {
                     leaf => l.branch(k, v, r),
                     node(_, _, a, j, w, b) => (l.branch(k, v, a)).branch(j, w, b.branch(i, u, c))
@@ -89,8 +83,8 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     }
 
     fn balance(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>) → Tree<K, V, M> {
-        if triple(r.weight()) < l.weight() { l.turn_right(k, v, r) } else {
-            if triple(l.weight()) < r.weight() { l.turn_left(k, v, r) } else { l.branch(k, v, r) }
+        if 3 * r.weight() < l.weight() { l.turn_right(k, v, r) } else {
+            if 3 * l.weight() < r.weight() { l.turn_left(k, v, r) } else { l.branch(k, v, r) }
         }
     }
 }
@@ -139,21 +133,21 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     theorem joined_turn_right(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>, hl: Balanced(l), hr: Balanced(r), heavy: 3 * r.weight() < l.weight(), near: l.weight() <= 3 * r.weight() + 3): Joined(l.turn_right(k, v, r), l, r) {
         match l generalizing (hl, heavy, near) {
             leaf => by ground(weight, size),
-            node(_, _, a, _, _, leaf) => by ground(turn_right, twice, branch, Joined, Balanced, Whole, Near, weight, size),
-            node(_, _, a, _, _, node(_, _, _, _, _, _)) => by ground(turn_right, twice, branch, Joined, Balanced, Whole, Near, weight, size),
+            node(_, _, a, _, _, leaf) => by ground(turn_right, branch, Joined, Balanced, Whole, Near, weight, size),
+            node(_, _, a, _, _, node(_, _, _, _, _, _)) => by ground(turn_right, branch, Joined, Balanced, Whole, Near, weight, size),
         }
     }
 
     theorem joined_turn_left(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>, hl: Balanced(l), hr: Balanced(r), heavy: 3 * l.weight() < r.weight(), near: r.weight() <= 3 * l.weight() + 3): Joined(l.turn_left(k, v, r), l, r) {
         match r generalizing (hr, heavy, near) {
             leaf => by ground(weight, size),
-            node(_, _, leaf, _, _, _) => by ground(turn_left, twice, branch, Joined, Balanced, Whole, Near, weight, size),
-            node(_, _, node(_, _, _, _, _, _), _, _, _) => by ground(turn_left, twice, branch, Joined, Balanced, Whole, Near, weight, size),
+            node(_, _, leaf, _, _, _) => by ground(turn_left, branch, Joined, Balanced, Whole, Near, weight, size),
+            node(_, _, node(_, _, _, _, _, _), _, _, _) => by ground(turn_left, branch, Joined, Balanced, Whole, Near, weight, size),
         }
     }
 
     theorem joined_balance(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>, hl: Balanced(l), hr: Balanced(r), near: Almost(l.weight(), r.weight())): Joined(l.balance(k, v, r), l, r) {
-        by ground(balance, triple, branch, Joined, Balanced, Whole, Near, Almost, joined_turn_left(l, k, v, r, hl, hr), joined_turn_right(l, k, v, r, hl, hr))
+        by ground(balance, branch, Joined, Balanced, Whole, Near, Almost, joined_turn_left(l, k, v, r, hl, hr), joined_turn_right(l, k, v, r, hl, hr))
     }
 }
 

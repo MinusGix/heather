@@ -10,8 +10,10 @@ import self::buffers;
 import self::crc32;
 import self::division;
 import self::loops;
+import self::many;
 import self::proved;
 import self::sort;
+import self::stores;
 
 namespace Native {
     namespace Examples {
@@ -51,6 +53,20 @@ namespace Native {
             }
         }
 
+        fn stores(o: Op) → Bool {
+            match o {
+                store(_) => true,
+                _ => false
+            }
+        }
+
+        fn compares(o: Op) → Bool {
+            match o {
+                compare(_, _) => true,
+                _ => false
+            }
+        }
+
         fn tables(o: Op) → Bool {
             match o {
                 data(_, _) => true,
@@ -82,7 +98,31 @@ namespace Native {
 
         theorem memcpy_less: (before(work, memcpy_native), after(work, memcpy_native)) == ((0, 4), (0, 4)) { Refl() }
 
-        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 8)) { Refl() }
+        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 7)) { Refl() }
+
+        // `hi <= n` holds at the start of every round, so the test is gone.
+        theorem lower_bound_tests: (before(compares, lower_bound_native), after(compares, lower_bound_native)) == ((0, 3), (0, 2)) { Refl() }
+
+        theorem both_ends_tests: (before(compares, both_ends_native), after(compares, both_ends_native)) == ((0, 2), (0, 1)) { Refl() }
+
+        // Here it holds only in the first one.
+        theorem wanders_tests: (before(compares, wanders_native), after(compares, wanders_native)) == ((0, 2), (0, 2)) { Refl() }
+
+        // Nothing goes away here. It is about the time that this takes: `Refl()` has 10 million
+        // steps, and it would need 30 if each test looked at those before it.
+        theorem band_tests: (before(compares, band_native), after(compares, band_native)) == ((24, 0), (24, 0)) { Refl() }
+
+        // Three of the four zeros are overwritten before anyone reads them.
+        theorem filled_stores: (before(stores, filled_native), after(stores, filled_native)) == ((7, 0), (4, 0)) { Refl() }
+
+        // What is read before the second store is at another index.
+        theorem between_stores: (before(stores, between_native), after(stores, between_native)) == ((2, 0), (1, 0)) { Refl() }
+
+        // One in each arm.
+        theorem chosen_stores: (before(stores, chosen_native), after(stores, chosen_native)) == ((3, 0), (2, 0)) { Refl() }
+
+        // The load can be at the same index, so the first store has to stay.
+        theorem seen_stores: (before(stores, seen_native), after(stores, seen_native)) == ((2, 0), (2, 0)) { Refl() }
 
         theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 9), (1, 10)) { Refl() }
 

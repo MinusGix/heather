@@ -1,10 +1,9 @@
-// The system calls of a whole run. A thread may never end: a server goes on for as long as it is asked. So
-// the theorem says of every run what it has asked so far, and that it will ask again.
+// The system calls that a thread makes in a run of the full machine, one after another. A thread may never
+// end: a server goes on for as long as it is asked. So this says of every run which calls it has made so far
+// (`Made`), and which one comes next (`AsksNext`).
 //
-// `Talks` (Thread/Talks) follows the program. `Undisturbed` (Thread/Assumptions) says what the machine must
-// respect, and `Heeds` what the kernel does with a call. This file is ours.
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::core::loop::{ chain, flip };
+// `Undisturbed` (Thread/Assumptions) says what the machine must respect, and `Heeds` what the kernel does
+// with a call. The theorem for a whole program is in Thread/WholeRun. This file is ours.
 import std::num;
 import x86::Base::Lts;
 import x86::Base::Prelude;
@@ -24,7 +23,7 @@ import x86::State::Segment;
 import x86::Std::Fin::{ Fin };
 import x86::Std::List;
 import x86::Thread::Assumptions;
-import x86::Thread::Ends::{ Refused, Views };
+import x86::Thread::Ends::{ Views };
 import x86::Thread::Features;
 import x86::Thread::Machine::Arith;
 import x86::Thread::Machine::Journey;
@@ -192,25 +191,9 @@ namespace Undisturbed {
 
     // What is known of the program after the calls `h`, at time `u`.
     record Now(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel, Says: History → Sight → Sort, State: History → Views, h: History, u: Nat): Sort(1) {
-        said: AsSaid(Says, h),
         view: View,
         at: Stands(n, cfg, own, run, calm, u, view),
         talks: Talks(own, kernel, Says, State, h, view),
-    }
-
-    // Once more, for a program that may go round for ever. Each round makes at least one call.
-    theorem next_call({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { State: History → Views }, sound: Rights::Sound(own), uses: List::contains(own.features, Feature::syscall) = true, round: (h: History, v: View) → State(h, v) → Talks(own, kernel, Says, λ h' w => Pair<State(h', w), List::length(h) < List::length(h')>, h, v), h: History, u: Nat, now: Now(n, cfg, own, run, calm, kernel, Says, State, h, u)): Asks(n, cfg, own, run, calm, kernel, Says, State, h, u) {
-        match speaks(calm, sound, uses, h, now.view, now.talks, u, now.at) {
-            asks(a) => a,
-            ends(r) => {
-                let w := r.back.at;
-                let at := Stands(home = r.back.home, runs = r.back.runs, ready = r.back.ready, shows = Shows(backed = w.backed, regs = w.regs));
-                match speaks_later(calm, u, r.until, r.from, r.safe, speaks(calm, sound, uses, h, w.view, round(h, w.view, w.holds), r.until, at)) {
-                    asks(a) => Asks(next = a.next, view = a.view, entered = a.entered, sight = a.sight, known = a.known, then = λ w s' answers back => Talks::mono(λ _ _ holds => holds.fst, a.then(w, s', answers, back))),
-                    ends(r) => false_elim(lt_irrefl(_, r.back.at.holds.snd))
-                }
-            }
-        }
     }
 
     // A thread that is back has what its view says.
@@ -220,54 +203,29 @@ namespace Undisturbed {
     }
 
     // One more call, and its answer.
-    theorem answered({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { State: History → Views }, heeds: Heeds(n, cfg, own, run, calm, kernel), h: History, u: Nat, said: AsSaid(Says, h), a: Asks(n, cfg, own, run, calm, kernel, Says, State, h, u), y: Nat, k: Home(n), back: GivenBack(n, cfg, own, run, calm, a.next.time, y, k)): Now(n, cfg, own, run, calm, kernel, Says, State, Cons(Answered(asked = Sight::asked(run, a.next.time, a.next.home, a.next.regs), answer = Sight::back(run, y, k)), h), y) {
+    theorem answered({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { State: History → Views }, heeds: Heeds(n, cfg, own, run, calm, kernel), h: History, u: Nat, a: Asks(n, cfg, own, run, calm, kernel, Says, State, h, u), y: Nat, k: Home(n), back: GivenBack(n, cfg, own, run, calm, a.next.time, y, k)): Now(n, cfg, own, run, calm, kernel, Says, State, Cons(Answered(asked = Sight::asked(run, a.next.time, a.next.home, a.next.regs), answer = Sight::back(run, y, k)), h), y) {
         let next := a.next;
         let got := heeds.answers(next.time, next.home, next.regs, a.view, next.call.runs, next.call.asks, a.entered, a.sight, a.known, y, k, back);
         let at := got.snd.snd;
-        Now(said = (next.says, said), view = got.fst, at = at, talks = a.then(got.fst, _, got.snd.fst, back_sight(calm, at, k, back.runs)))
+        Now(view = got.fst, at = at, talks = a.then(got.fst, _, got.snd.fst, back_sight(calm, at, k, back.runs)))
     }
 
     // After every call that was answered, all is as `Says` wants it, and the program goes on.
-    theorem still({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { State: History → Views }, sound: Rights::Sound(own), uses: List::contains(own.features, Feature::syscall) = true, heeds: Heeds(n, cfg, own, run, calm, kernel), round: (h: History, v: View) → State(h, v) → Talks(own, kernel, Says, λ h' w => Pair<State(h', w), List::length(h) < List::length(h')>, h, v), { t: Nat }, start: Now(n, cfg, own, run, calm, kernel, Says, State, Nil, t), { h: History }, { u: Nat }, made: Made(n, cfg, own, run, calm, t, h, u)): Now(n, cfg, own, run, calm, kernel, Says, State, h, u) {
-        match made {
+    // `Holds` says for which histories it does.
+    theorem still({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { State: History → Views }, heeds: Heeds(n, cfg, own, run, calm, kernel), Holds: History → Sort, before: (c: Answered, h: History) → Holds(Cons(c, h)) → Holds(h), asks: (h: History, u: Nat) → Holds(h) → Now(n, cfg, own, run, calm, kernel, Says, State, h, u) → Asks(n, cfg, own, run, calm, kernel, Says, State, h, u), { t: Nat }, start: Now(n, cfg, own, run, calm, kernel, Says, State, Nil, t), { h: History }, { u: Nat }, made: Made(n, cfg, own, run, calm, t, h, u), holds: Holds(h)): Now(n, cfg, own, run, calm, kernel, Says, State, h, u) {
+        match made generalizing (holds) {
             none => start,
             more(h, u, _, x, j, r, call, y, k, back) with (now) => {
-                let a := next_call(calm, sound, uses, round, h, u, now);
+                let ok := before(_, h, holds);
+                let a := asks(h, u, ok, now(ok));
                 let next := a.next;
                 let same := one_call(calm, next.call, call);
                 let Then := λ(x: Nat)(j: Home(n))(r: Regs) => GivenBack(n, cfg, own, run, calm, x, y, k) → Now(n, cfg, own, run, calm, kernel, Says, State, Cons(Answered(asked = Sight::asked(run, x, j, r), answer = Sight::back(run, y, k)), h), y);
-                have there: Then(next.time, next.home, next.regs) := answered(calm, heeds, h, u, now.said, a, y, k);
+                have there: Then(next.time, next.home, next.regs) := answered(calm, heeds, h, u, a, y, k);
                 have time: Then(x, next.home, next.regs) := J(λ(x: Nat) _ => Then(x, next.home, next.regs), there, same.left);
                 have home: Then(x, j, next.regs) := J(λ(j: Home(n)) _ => Then(x, j, next.regs), time, same.right.left);
                 J(λ(r: Regs) _ => Then(x, j, r), home, same.right.right)(back)
             }
         }
     }
-}
-
-// Take a program that talks to the kernel as `Says` allows, from the view that a thread shows at time `t`.
-// Take any run in which the thread is undisturbed and the kernel answers as assumed, and any time `u` when
-// the thread is back from the last of its calls so far. Then each of these calls was allowed by the ones
-// before it, and the thread gets to the next one, which is allowed too.
-//
-// So the first `n` calls of a run are the first `n` that the program makes with the answers it got, for
-// every `n`. A program with an end has `State` empty: its last call is one that is never answered. A server
-// gives a `State` that holds again after each round.
-theorem calls_of_a_run(
-    { n: Nat }, cfg: Config(n), own: Rights,
-    run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)),
-    calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel,
-    heeds: Heeds(n, cfg, own, run, calm, kernel),
-    uses: List::contains(own.features, Feature::syscall) = true, Says: History → Sight → Sort,
-    State: History → Views,
-    round: (h: History, v: View) → State(h, v) → Talks(own, kernel, Says, λ h' w => Pair<State(h', w), List::length(h) < List::length(h')>, h, v),
-    t: Nat, v: View, at: Stands(n, cfg, own, run, calm, t, v),
-    talks: Talks(own, kernel, Says, State, Nil, v), calls: History, u: Nat,
-    made: Made(n, cfg, own, run, calm, t, calls, u),
-):
-    Pair<AsSaid(Says, calls), AsksNext(n, cfg, own, run, calm, Says, calls, u)>
-{
-    have sound: Rights::Sound(own) := at.shows.backed.placed.sound;
-    let now := Undisturbed::still(calm, sound, uses, heeds, round, Undisturbed::Now(said = (), view = v, at = at, talks = talks), made);
-    (now.said, (Undisturbed::next_call(calm, sound, uses, round, calls, u, now)).next)
 }

@@ -162,22 +162,32 @@ impl Pair {
     }
 }
 
+/// `mul` is a name for `*`, and the kernels know the function behind it.
+fn times(module: &Module, small: &Env) -> u32 {
+    let heather_k1::Kind::Def(mut body) = small.decl(module.lookup("mul").unwrap()).unwrap().kind.clone() else { panic!("`mul` isn't a definition") };
+    while let Lam(_, b) = &*body.clone() { body = b.clone() }
+    let Const(id, _) = **body.spine().0 else { panic!("`mul` isn't a name for something: {body:?}") };
+    id
+}
+
 fn damaged_shortcuts(seed: u64, wanted: usize) {
     let (module, decls) = load("std/data/bitvec/core.hthr");
     let mut both = kernels(&decls);
-    for name in ["mul", "pow", "divmod", "BitVec::digit"] {
-        assert!(both.fast.shortcut(module.lookup(name).unwrap()), "`{name}` is slow");
+    let times = times(&module, &both.small);
+    let lookup = |name: &str| if name == "*" { Some(times) } else { module.lookup(name) };
+    for name in ["*", "pow", "divmod", "BitVec::digit"] {
+        assert!(both.fast.shortcut(lookup(name).unwrap()), "`{name}` is slow");
     }
     let mut rng = Rng(seed);
     let (mut kept, mut lost, mut refused) = (0, 0, 0);
-    let groups: [&[&str]; 4] = [&["mul"], &["pow"], &["leb", "quot", "rem", "divmod_step", "divmod"],
+    let groups: [&[&str]; 4] = [&["*"], &["pow"], &["leb", "quot", "rem", "divmod_step", "divmod"],
         &["BitVec::advance_digit", "BitVec::digit"]];
     for round in 0..wanted {
         let group = groups[round % 4];
         let victim = rng.below(group.len());
         let mut ids = HashMap::new();
         let ok = group.iter().enumerate().all(|(i, name)| {
-            let id = module.lookup(name).unwrap_or_else(|| panic!("no `{name}`"));
+            let id = lookup(name).unwrap_or_else(|| panic!("no `{name}`"));
             let entry = both.small.decl(id).unwrap();
             let heather_k1::Kind::Def(body) = &entry.kind else { panic!("`{name}` isn't a definition") };
             let (params, ty, mut body) = (entry.univ_params, relink(&entry.ty, &ids), relink(body, &ids));

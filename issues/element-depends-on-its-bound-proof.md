@@ -29,3 +29,7 @@ instead, which has no proof in it. That reads well too, but `xs[i]` is what one 
 
 `same` checks as written, or `rw(e)` closes it. Two ways: `at` finds its element without looking at the proof, so that both sides compute to the same value, or `rw` and `Refl()` know that
 the element doesn't depend on the proof.
+
+## Log
+
+- 2026-12-24: The search in [eytzinger.hthr](../lib/std/data/tree/eytzinger.hthr) says `at(xs, i, inside)`, and its proof takes the element from `read_index` and rewrites with `at_of_nth(xs, i, _, item, here)`. `nth(xs, i) = Some(xs[i])` isn't provable from `(read_index(xs, i, inside)).found`.

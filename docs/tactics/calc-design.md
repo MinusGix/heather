@@ -172,7 +172,6 @@ A chain often mixes `by ring` and `by omega`. On K1 a declaration with `by ring`
 used other constants for `+`, `*`, `<=` and `<` than one with `by omega`, so the
 two could not be in one proof, and a lemma proved by `ring` could not be used in
 a theorem without `ring`: the error showed the same text twice. `ring` now works
-on the same operations as everything else. `*` and `<=` are sealed for `omega`,
-with a path to the recursive definitions, and the laws that `ring` uses are
-carried along that path. An equation between two fractions computes to one about
-the recursive `*`, so there `ring` carries its result back.
+on the same operations as everything else. There is one `*`, and it computes. Only
+inside its proofs `omega` has a product of its own that doesn't, and it carries the
+finished theorem over to `*`. `<=` is sealed, with a path to the recursive definition.
