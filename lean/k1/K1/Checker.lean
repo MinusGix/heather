@@ -1,4 +1,4 @@
-import K1.Finite
+import K1.Thin
 import Std.Data.DHashMap
 import Std.Data.HashSet
 
@@ -30,6 +30,8 @@ inductive Stop where
 /-- What is known already about the signature `D`. -/
 structure Memo (D : Signature) where
   steps : Nat
+  /-- With this, `short` may answer a question in a smaller context. -/
+  closed : Option (PLift D.Closed) := none
   types : DHashMap (Ctx × Expr) fun k => { A // Direct D k.1 k.2 A } := {}
   heads : DHashMap (Ctx × Expr × Expr) fun k => { t // Conv D k.1 k.2.1 k.2.2 t } := {}
   forced : DHashMap (Ctx × Expr × Expr) fun k => { t // Conv D k.1 k.2.1 k.2.2 t } := {}
@@ -63,6 +65,11 @@ instance (D : Signature) (u : Level) : Decidable (Valid D u) := by
 instance (D : Signature) (i : Nat) (ls : List Level) : Decidable (InstanceOf D i ls) := by
   unfold InstanceOf
   infer_instance
+
+/-- The smaller context for a question about the variables `m`, if there is one. -/
+def short (G : Ctx) (m : Nat) : M D (Option (PLift D.Closed × Thin G m)) := do
+  let some c := (← get).closed | return none
+  return (thin? G m).map (c, ·)
 
 /-! ## One step of computation -/
 
@@ -117,8 +124,12 @@ mutual
 
 partial def infer (G : Ctx) (e : Expr) : M D { A // Direct D G e A } := do
   if let some r := (← get).types.get? (G, e) then return r
-  tick
-  let r ← synthesize G e
+  let r ← if let some (⟨c⟩, t) ← short G e.free then do
+      let ⟨_, h⟩ ← infer t.ctx (t.down e)
+      pure ⟨_, t.typed c h⟩
+    else do
+      tick
+      synthesize G e
   modify fun m => { m with types := m.types.insert (G, e) r }
   return r
 
@@ -258,8 +269,13 @@ partial def settle (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType
 goes, but if that doesn't help, the term keeps it as it was. -/
 partial def force (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
   if let some r := (← get).forced.get? (G, T, e) then return r
-  tick
-  let r ← compute G T e h
+  let r ← if let some (⟨c⟩, t) ← short G (T.free ||| e.free) then do
+      let ⟨h⟩ ← verify t.ctx (t.down e) (t.down T)
+      let ⟨_, p⟩ ← force t.ctx _ _ h
+      pure ⟨_, t.becomes c p⟩
+    else do
+      tick
+      compute G T e h
   modify fun m => { m with forced := m.forced.insert (G, T, e) r }
   return r
 
@@ -320,13 +336,18 @@ partial def compute (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Co
 /-- Unfold definitions too. -/
 partial def whnf (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
   if let some r := (← get).heads.get? (G, T, e) then return r
-  let ⟨t, p⟩ ← force G T e h
-  let r ← match unfold? D t with
-    | none => pure ⟨t, p⟩
-    | some ⟨u, s⟩ => do
-      let ⟨hu⟩ ← verify G u T
-      let ⟨r, q⟩ ← whnf G T u hu
-      pure ⟨r, p.trans (.link p.right (.compute s) q)⟩
+  let r ← if let some (⟨c⟩, t) ← short G (T.free ||| e.free) then do
+      let ⟨h⟩ ← verify t.ctx (t.down e) (t.down T)
+      let ⟨_, p⟩ ← whnf t.ctx _ _ h
+      pure ⟨_, t.becomes c p⟩
+    else do
+      let ⟨t, p⟩ ← force G T e h
+      match unfold? D t with
+      | none => pure ⟨t, p⟩
+      | some ⟨u, s⟩ => do
+        let ⟨hu⟩ ← verify G u T
+        let ⟨r, q⟩ ← whnf G T u hu
+        pure ⟨r, p.trans (.link p.right (.compute s) q)⟩
   modify fun m => { m with heads := m.heads.insert (G, T, e) r }
   return r
 
@@ -345,9 +366,15 @@ partial def same (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D
   if let some p := (← get).same.get? (G, T, a, b) then return p
   if let some ⟨p⟩ := (← get).same.get? (G, T, b, a) then return ⟨p.symm⟩
   if (← get).apart.contains (G, T, a, b) then refuse "different terms"
-  tick
   modify fun m => { m with apart := m.apart.insert (G, T, a, b) }
-  let p ← compare G T a b ha hb
+  let p ← if let some (⟨c⟩, t) ← short G (T.free ||| (a.free ||| b.free)) then do
+      let ⟨ha⟩ ← verify t.ctx (t.down a) (t.down T)
+      let ⟨hb⟩ ← verify t.ctx (t.down b) (t.down T)
+      let ⟨p⟩ ← same t.ctx _ _ _ ha hb
+      pure ⟨t.equal c p⟩
+    else do
+      tick
+      compare G T a b ha hb
   modify fun m => { m with apart := m.apart.erase (G, T, a, b), same := m.same.insert (G, T, a, b) p }
   return p
 
@@ -556,6 +583,17 @@ private def convertAt (D : Signature) (G : Ctx) (T a b : Expr) := yes (D := D) (
 
 private def nothing : Signature :=
   { universes := 0, arity := fun _ => none, typeAt := fun _ _ => .Nat, bodyAt := fun _ _ => none }
+
+/-- The same, with short contexts. -/
+private def shortly {α : Type} (x : M nothing α) : Bool :=
+  (x.run.run { steps := 10000, closed := some ⟨⟨nofun, nofun, nofun, nofun⟩⟩ }).1 matches .ok _
+
+#guard shortly (verify [.Unit .zero, .Nat, .Nat] (.Succ (.Var 2)) .Nat)
+#guard !shortly (verify [.Unit .zero, .Nat, .Nat] (.Succ (.Var 0)) .Nat)
+#guard shortly (sameTerm [.Nat, .Unit .zero, .Id .Nat (.Var 0) .Zero, .Nat] (.Id .Nat (.Var 3) (.NatLit 0)) (.Var 2) (.Var 2))
+-- Variables without a binder.
+#guard !shortly (infer [.Nat] (.App (.Var 0) (.Var 5)))
+#guard !shortly (infer [.Nat, .Nat] (.Var 2))
 
 #guard check nothing [] (.Lam (.Sort .zero) (.Lam (.Var 0) (.Var 0)))
   (.Pi (.Sort .zero) (.Pi (.Var 0) (.Var 1)))

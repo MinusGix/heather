@@ -76,6 +76,15 @@ with
     | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c => max (max a.looseBvars b.looseBvars) c.looseBvars
     | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => a.looseBvars
     | .ElimNat a b c d => max (max (max a.looseBvars b.looseBvars) c.looseBvars) d.looseBvars
+  /-- Bit `i` is set if variable `i` is free. -/
+  @[computed_field] free : Expr → _root_.Nat
+    | .Var a => 1 <<< a
+    | .Const _ _ | .Sort _ | .Unit _ | .Triv _ | .Empty _ | .SEmpty _ | .Nat | .Zero | .NatLit _ => 0
+    | .Pi a b | .Lam a b | .Sigma a b => a.free ||| (b.free >>> 1)
+    | .App a b | .ElimEmpty a b | .Refl a b | .SRefl a b | .ElimSEmpty a b | .MkSquash a b => a.free ||| b.free
+    | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c => a.free ||| (b.free ||| c.free)
+    | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => a.free
+    | .ElimNat a b c d => a.free ||| (b.free ||| (c.free ||| d.free))
   deriving Repr
 
 namespace Expr
@@ -133,7 +142,7 @@ def replace (e : Expr) (args : List Expr) (up cut : _root_.Nat) : Expr :=
       shift (args[args.length - 1 - (i - c)]'(by omega)) c 0
     else .Var (i - args.length + up)) cut e
 
-private theorem mapVars_id (e : Expr) (f : _root_.Nat → _root_.Nat → Expr)
+theorem mapVars_id (e : Expr) (f : _root_.Nat → _root_.Nat → Expr)
     (cut extra : _root_.Nat) (h : ∀ c i, i < c + extra → f c i = .Var i)
     (hs : Scoped (cut + extra) e) : mapVars f cut e = e := by
   induction e generalizing cut <;>

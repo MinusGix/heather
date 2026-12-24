@@ -5,7 +5,7 @@ import K1.Checker
 
 namespace K1.Checker
 open Nominal
-open Model (declare instantiate ClosedAt Domains FieldsTyped IndTyped CoTyped Shape withFamilies coBlock own)
+open Model (declare instantiate ClosedAt Domains FieldsTyped IndTyped CoTyped Shape withFamilies familiesOnly coBlock own)
 
 /-! ## Scopes and positivity -/
 
@@ -103,52 +103,64 @@ def fieldSorts (base : Nat) (us : List Level) (p : Nat) (G : Ctx) (n : Nat) : Li
 structure Budget where
   steps : Nat
 
-def run {α : Type} (budget : Budget) (D : Signature) (x : M D α) : Except Stop α :=
-  (x.run.run { steps := budget.steps }).1
+/-- Whether all globals so far are closed. Without the proof, the checker works too, but slower. -/
+abbrev Tidy (D : Signature) := Option (PLift D.Closed)
 
-def fillInd (budget : Budget) (D : Signature) (n k : Nat) (b : IndBlock) : Except Stop IndBlock := do
-  let params ← run budget D (sorts [] b.tele)
+/-- Where a declaration with `k` level parameters is checked. -/
+def Tidy.params {D : Signature} (c : Tidy D) (k : Nat) : Tidy (D.params k) := c.map fun ⟨c⟩ => ⟨c.params k⟩
+
+/-- The same while the constructors are checked. -/
+def Tidy.families {D : Signature} (c : Tidy D) (n : Nat) (b : IndBlock) (k : Nat) : Tidy (withFamilies D n b k) :=
+  if h : ∀ i < b.members.length, ((familiesOnly b k).ty i (own k)).looseBvars = 0 then
+    c.map fun ⟨c⟩ => ⟨(c.extend (Model.families_natural b k) (n := n) ⟨h, nofun, nofun⟩).usable _⟩
+  else none
+
+def run {α : Type} (budget : Budget) {D : Signature} (c : Tidy D) (x : M D α) : Except Stop α :=
+  (x.run.run { steps := budget.steps, closed := c }).1
+
+def fillInd (budget : Budget) {D : Signature} (c : Tidy D) (n k : Nat) (b : IndBlock) : Except Stop IndBlock := do
+  let params ← run budget c (sorts [] b.tele)
   let G := b.tele.reverse
   let members ← b.members.mapM fun m => do
-    return { m with indices := ← run budget D (sorts G (m.indices.map Prod.fst)) }
+    return { m with indices := ← run budget c (sorts G (m.indices.map Prod.fst)) }
   let b := { params, members }
-  let D' := withFamilies D n b k
+  let c' := c.families n b k
   let members ← members.mapM fun m => do
-    let ctors ← m.ctors.mapM fun c => do
-      return { c with fields := ← run budget D' (fieldSorts n (own k) params.length G params.length (c.fields.map Prod.fst)) }
+    let ctors ← m.ctors.mapM fun d => do
+      return { d with fields := ← run budget c' (fieldSorts n (own k) params.length G params.length (d.fields.map Prod.fst)) }
     return { m with ctors }
   return { params, members }
 
-def fillCo (budget : Budget) (D : Signature) (n k : Nat) (d : CoIndDecl) : Except Stop CoIndDecl := do
-  let params ← run budget D (sorts [] (d.params.map Prod.fst))
-  let indices ← run budget D (sorts (d.params.map Prod.fst).reverse (d.indices.map Prod.fst))
+def fillCo (budget : Budget) {D : Signature} (c : Tidy D) (n k : Nat) (d : CoIndDecl) : Except Stop CoIndDecl := do
+  let params ← run budget c (sorts [] (d.params.map Prod.fst))
+  let indices ← run budget c (sorts (d.params.map Prod.fst).reverse (d.indices.map Prod.fst))
   let d := { d with params, indices }
-  let fields ← d.fields.mapM fun f => run budget (withFamilies D n (coBlock d) k) do
+  let fields ← d.fields.mapM fun f => run budget (c.families n (coBlock d) k) do
     let ⟨u, _⟩ ← formation d.tele.reverse (fieldTy n (own k) params.length (params.length + indices.length) f.1)
     return (f.1, u)
   return { d with fields }
 
-def checkInd (budget : Budget) (D : Signature) (n k : Nat) (b : IndBlock) :
+def checkInd (budget : Budget) {D : Signature} (c : Tidy D) (n k : Nat) (b : IndBlock) :
     Except Stop (PLift (IndTyped (HasType D) (HasType (withFamilies D n b k)) k n (own k) b)) := do
-  let ⟨positive⟩ ← run budget D (need (Positive ⟨n, k⟩ b) "not positive")
-  let ⟨params⟩ ← run budget D (domains [] b.params)
-  let ⟨indices⟩ ← run budget D (all (P := fun m => Domains (HasType D) b.tele.reverse m.indices)
+  let ⟨positive⟩ ← run budget c (need (Positive ⟨n, k⟩ b) "not positive")
+  let ⟨params⟩ ← run budget c (domains [] b.params)
+  let ⟨indices⟩ ← run budget c (all (P := fun m => Domains (HasType D) b.tele.reverse m.indices)
     (fun m => domains _ m.indices) b.members)
-  let ⟨ctors⟩ ← run budget (withFamilies D n b k) (all (P := fun c : Nat × CtorDecl =>
+  let ⟨ctors⟩ ← run budget (c.families n b k) (all (P := fun c : Nat × CtorDecl =>
       FieldsTyped (HasType (withFamilies D n b k)) n (own k) b.params.length (fun G m => ∃ u, HasType (withFamilies D n b k) G
         (apps (.Const (n + c.1) (own k)) (slots m 0 b.params.length ++ c.2.results)) (.Sort u))
         b.tele.reverse b.params.length c.2.fields)
-    (fun c => typedFields n (own k) _ (fun G m => do
-      let ⟨u, h⟩ ← formation G (apps (.Const (n + c.1) (own k)) (slots m 0 b.params.length ++ c.2.results))
+    (fun d => typedFields n (own k) _ (fun G m => do
+      let ⟨u, h⟩ ← formation G (apps (.Const (n + d.1) (own k)) (slots m 0 b.params.length ++ d.2.results))
       return ⟨u, h⟩) _ _ _) b.allCtors)
   return ⟨positive, params, indices, fun h => ctors _ (List.mem_of_getElem? h)⟩
 
-def checkCo (budget : Budget) (D : Signature) (n k : Nat) (d : CoIndDecl) :
+def checkCo (budget : Budget) {D : Signature} (c : Tidy D) (n k : Nat) (d : CoIndDecl) :
     Except Stop (PLift (CoTyped (HasType D) (HasType (withFamilies D n (coBlock d) k)) k n (own k) d)) := do
-  let ⟨positive⟩ ← run budget D (need (CoPositive ⟨n, k⟩ d) "not positive")
-  let ⟨params⟩ ← run budget D (domains [] d.params)
-  let ⟨indices⟩ ← run budget D (domains _ d.indices)
-  let ⟨fields⟩ ← run budget (withFamilies D n (coBlock d) k)
+  let ⟨positive⟩ ← run budget c (need (CoPositive ⟨n, k⟩ d) "not positive")
+  let ⟨params⟩ ← run budget c (domains [] d.params)
+  let ⟨indices⟩ ← run budget c (domains _ d.indices)
+  let ⟨fields⟩ ← run budget (c.families n (coBlock d) k)
     (all (P := fun f : Field => HasType (withFamilies D n (coBlock d) k) d.tele.reverse
       (fieldTy n (own k) d.params.length (d.params.length + d.indices.length) f.1) (.Sort f.2)) (fun _ => verify _ _ _) d.fields)
   return ⟨positive, params, indices, fields⟩
@@ -237,18 +249,43 @@ theorem Dev.good_append {d : Dev} {a : Added} (h : Checked (d.size + a.count) (d
     Dev.Good (d ++ globals a) := by
   rw [Good, append_signature, Array.size_append, globals, Array.size_ofFn]; exact h
 
+/-- Whether everything is still closed with one more declaration. -/
+def Tidy.add {d : Dev} (c : Tidy d.signature) : (x : Decl) → Tidy (d.add x).signature
+  | .defn k t e r => do
+    let ⟨c⟩ ← c
+    if h : t.looseBvars = 0 ∧ e.looseBvars = 0 then
+      return ⟨by rw [Dev.add, push_signature]; exact c.declare h.1 h.2 r⟩
+    else none
+  | .ind k b => do
+    let ⟨c⟩ ← c
+    if h : b.Scoped ∧ (b.added d.size k).Types then
+      return ⟨by rw [Dev.add, append_signature]; exact c.extend (added_natural b _ k) (b.added_closed h.1 h.2)⟩
+    else none
+  | .struct k b => do
+    let ⟨c⟩ ← c
+    if h : (b.structAdded d.size k).Types then
+      return ⟨by rw [Dev.add, append_signature]; exact c.extend (struct_natural b _ k) (b.struct_closed h)⟩
+    else none
+  | .coind k b => do
+    let ⟨c⟩ ← c
+    if h : b.Scoped ∧ (b.added d.size k).Types then
+      return ⟨by rw [Dev.add, append_signature]; exact c.extend (record_natural b _ k) (b.added_closed h.1 h.2)⟩
+    else none
+
+theorem closed_empty : (Dev.signature #[]).Closed := ⟨nofun, nofun, nofun, nofun⟩
+
 /-- Write the missing sorts into a data type. -/
-def Decl.fill (budget : Budget) (d : Dev) : Decl → Except Stop Decl
-  | .ind k b => .ind k <$> fillInd budget (d.signature.params k) d.size k b
-  | .struct k b => .struct k <$> fillInd budget (d.signature.params k) d.size k b
-  | .coind k b => .coind k <$> fillCo budget (d.signature.params k) d.size k b
+def Decl.fill (budget : Budget) (d : Dev) (c : Tidy d.signature) : Decl → Except Stop Decl
+  | .ind k b => .ind k <$> fillInd budget (c.params k) d.size k b
+  | .struct k b => .struct k <$> fillInd budget (c.params k) d.size k b
+  | .coind k b => .coind k <$> fillCo budget (c.params k) d.size k b
   | x => return x
 
 /-- One more declaration. What it returns is the proof. The earlier ones can be checked before or after it. -/
-def accept (budget : Budget) (d : Dev) : (x : Decl) → Except Stop (PLift (d.Good → (d.add x).Good))
+def accept (budget : Budget) (d : Dev) (c : Tidy d.signature) : (x : Decl) → Except Stop (PLift (d.Good → (d.add x).Good))
   | .defn k t e r => do
     let D := d.signature.params k
-    let ⟨p⟩ ← run budget D (α := PLift (ClosedAt D d.size t ∧ ClosedAt D d.size e ∧
+    let ⟨p⟩ ← run budget (c.params k) (α := PLift (ClosedAt D d.size t ∧ ClosedAt D d.size e ∧
         (∃ u, HasType D [] t (.Sort u)) ∧ HasType D [] e t)) do
       let ⟨a⟩ ← need (ClosedAt D d.size t) "scope of the type"
       let ⟨b⟩ ← need (ClosedAt D d.size e) "scope of the value"
@@ -257,14 +294,14 @@ def accept (budget : Budget) (d : Dev) : (x : Decl) → Except Stop (PLift (d.Go
       return ⟨a, b, ⟨u, c⟩, h⟩
     return ⟨fun h => let ⟨a, b, ⟨_, c⟩, e⟩ := p; Dev.good_push (.defn r h a b c e)⟩
   | .ind k b => do
-    let ⟨t⟩ ← checkInd budget (d.signature.params k) d.size k b
+    let ⟨t⟩ ← checkInd budget (c.params k) d.size k b
     return ⟨fun h => Dev.good_append (.ind h t)⟩
   | .struct k b => do
     let some ⟨_, s⟩ := shape b | throw (.refused "not a structure")
-    let ⟨t⟩ ← checkInd budget (d.signature.params k) d.size k b
+    let ⟨t⟩ ← checkInd budget (c.params k) d.size k b
     return ⟨fun h => Dev.good_append (.struct h t s)⟩
   | .coind k b => do
-    let ⟨t⟩ ← checkCo budget (d.signature.params k) d.size k b
+    let ⟨t⟩ ← checkCo budget (c.params k) d.size k b
     return ⟨fun h => Dev.good_append (.coind h t)⟩
 
 /-- So a file is good if each of its declarations was accepted, in whatever order. -/
@@ -281,11 +318,11 @@ theorem good_all (ds : List Decl) (each : ∀ i, (h : i < ds.length) →
 
 /-! ## Examples -/
 
-private def says (ds : List Decl) : Bool := go #[] ds where
-  go (d : Dev) : List Decl → Bool
-    | [] => true
-    | x :: xs => match (do let x ← x.fill ⟨10000⟩ d; let _ ← accept ⟨10000⟩ d x; return x : Except Stop Decl) with
-      | .ok x => go (d.add x) xs
+private def says (ds : List Decl) : Bool := go #[] (some ⟨closed_empty⟩) ds where
+  go (d : Dev) (c : Tidy d.signature) : List Decl → Bool
+    | [] => c.isSome
+    | x :: xs => match (do let x ← x.fill ⟨10000⟩ d c; let _ ← accept ⟨10000⟩ d c x; return x : Except Stop Decl) with
+      | .ok x => go (d.add x) (c.add x) xs
       | .error _ => false
 
 private def plain (ts : List Expr) : List Field := ts.map fun t => (.Plain t, .zero)

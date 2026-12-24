@@ -18,23 +18,24 @@ def main (args : List String) : IO UInt32 := do
   let budget : Budget := ⟨number 0 1000000⟩
   let (part, parts) := (number 1 0, number 2 1)
   let ds ← IO.ofExcept (Read.file (← IO.FS.readBinFile path))
-  let mut dev : Dev := #[]
+  let mut dev : (d : Dev) × Tidy d.signature := ⟨#[], some ⟨closed_empty⟩⟩
   let mut count := 0
   let mut refused := 0
   let mut late := 0
   for d in ds do
     let start ← IO.monoMsNow
-    let filled := d.fill budget dev
+    let filled := d.fill budget dev.1 dev.2
     let d := match filled with | .ok d => d | .error _ => d
     if count % parts = part then
-      let result := do let _ ← filled; accept budget dev d
+      let result := do let _ ← filled; accept budget dev.1 dev.2 d
       match result with
       | .ok ⟨_⟩ => pure ()
-      | .error (.refused why) => refused := refused + 1; say s!"{count} (global {dev.size}) refused: {why}"
-      | .error .late => late := late + 1; say s!"{count} (global {dev.size}) needs more steps"
+      | .error (.refused why) => refused := refused + 1; say s!"{count} (global {dev.1.size}) refused: {why}"
+      | .error .late => late := late + 1; say s!"{count} (global {dev.1.size}) needs more steps"
       let time := (← IO.monoMsNow) - start
-      if time > 5000 then say s!"{count} (global {dev.size}) took {time} ms"
-    dev := dev.add d
+      if time > 5000 then say s!"{count} (global {dev.1.size}) took {time} ms"
+    let tidy := dev.2.add d
+    dev := ⟨dev.1.add d, tidy⟩
     count := count + 1
-  say s!"{count} declarations, {dev.size} globals. Part {part} of {parts}: {refused} refused, {late} not finished, all others accepted"
+  say s!"{count} declarations, {dev.1.size} globals. Part {part} of {parts}: {refused} refused, {late} not finished, all others accepted"
   return if refused + late = 0 then 0 else 1
