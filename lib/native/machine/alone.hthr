@@ -61,8 +61,11 @@ import self::called_back;
 import self::arrives;
 
 namespace Native {
+    // Where a call that is at `la` goes to.
+    fn call_goes(la, by_: Linear) → Linear { BitVec::add(past_lines(la, [call_line(by_)]), by_) }
+
     // What a call does is what the thread does from the routine on.
-    theorem call_on({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, la, by_, to: Linear, at_: v.rip = la, there: Lines(own, la, [call_line(by_)]), goes: BitVec::add(past_lines(la, [call_line(by_)]), by_) = to, low: Low(to), room: Rights::Writes(own, Range::mk(View::down(v), 8)), h: Eventually(own, Q, View::called(v, past_lines(la, [call_line(by_)]), to))): Eventually(own, Q, v) {
+    theorem call_on({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, la, by_, to: Linear, at_: v.rip = la, there: Lines(own, la, [call_line(by_)]), goes: call_goes(la, by_) = to, low: Low(to), room: Rights::Writes(own, Range::mk(View::down(v), 8)), h: Eventually(own, Q, View::called(v, past_lines(la, [call_line(by_)]), to))): Eventually(own, Q, v) {
         let y := View::called(v, past_lines(la, [call_line(by_)]), to);
         Eventually::then(call_steps(sound, λ w => y = w, v, la, by_, to, at_, there, goes, low, room, Refl()), λ w is_ => J(λ(w: View)(_: y = w) => Eventually(own, Q, w), h, is_))
     }
