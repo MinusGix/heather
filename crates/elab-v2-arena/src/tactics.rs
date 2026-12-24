@@ -644,7 +644,9 @@ impl Elab<'_, '_> {
             let ctx = self.domains()?;
             let simp = Simp::in_context(&self.state().env, self.a.levels.tactic_params(), &ctx);
             let found = simp.decide(&goal);
-            if let Ok(proof) = found { return Ok(proof) }
+            if found.is_ok() || self.module.known("Decide").is_none() {
+                return found.map_err(|e| err(format!("decide failed: false or unsupported goal ({e:?})")))
+            }
             let proof = self.proof_by_test(expected, d)?;
             return self.kernel_term(proof)
         }

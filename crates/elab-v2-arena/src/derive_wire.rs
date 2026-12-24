@@ -41,6 +41,7 @@ pub fn payload(block: &k::IndBlock) -> Result<[u8; 32]> {
 
 /// Where the class `DecEq` is, and what goes with it.
 pub(super) const HOME: &str = "std::core::bool";
+const EQUALITY: &str = "std::core::equality";
 
 // The declarations so far. Only field types that have to be computed need them
 // in the reference kernel.
@@ -167,19 +168,19 @@ impl Module {
     /// What the generated comparison of two values takes from the instances in
     /// scope. The new instance needs one for each parameter of the type.
     fn equality(&self, ast: &s::Ast<'_>, target: u32, block: &k::IndBlock, types: Vec<Vec<Option<k::Expr>>>, scratch: &mut Scratch) -> Result<Equality> {
-        let constant = |name| {
-            let id = self.library(HOME, name).ok_or_else(|| tactics::err(format!("this needs `{name}` from `{HOME}`. Add `import std::core;`")))?;
+        let constant = |home, name| {
+            let id = self.library(home, name).ok_or_else(|| tactics::err(format!("this needs `{name}` from `{home}`. Add `import std::core;`")))?;
             ensure(self.arity(id) == 0, "class of small types")?;
             Ok::<_, Box<Error>>(id)
         };
-        let (class, bool) = (constant("DecEq")?, constant("Bool")?);
+        let (class, bool) = (constant(HOME, "DecEq")?, constant(HOME, "Bool")?);
         let position = self.families.get(&class).and_then(|f| f.projections.iter().position(|p| p == "eq_bit"));
         // A record has its constructor before the projections.
         let test = class + 2 + position.ok_or("`DecEq` has no `eq_bit`")? as u32;
         let truth = self.families.get(&bool).ok_or("`Bool` isn't an inductive type")?;
         let class = builder::Class {
-            class, test, cases: constant("DecEq::cases")?, of: constant("DecEq::of")?,
-            bool, yes: truth.two_valued(true), no: truth.two_valued(false), both: constant("Bool::and")?,
+            class, test, cases: constant(EQUALITY, "DecEq::cases")?, of: constant(EQUALITY, "DecEq::of")?,
+            bool, yes: truth.two_valued(true), no: truth.two_valued(false), both: constant(HOME, "Bool::and")?,
         };
         let Scratch { arena, ctx, children, .. } = scratch;
         arena.reset();

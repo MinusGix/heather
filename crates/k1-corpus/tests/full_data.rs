@@ -24,7 +24,7 @@ fn project(bench: bool) {
             || name.starts_with("std::data::")
             || matches!(name, "std::core::fin" | "std::core::fintype" | "std::core::fintype_card" | "std::core::perm")
     };
-    assert_eq!(sources.iter().filter(|s| is_owned(&s.name)).count(), 19);
+    assert_eq!(sources.iter().filter(|s| is_owned(&s.name)).count(), 20);
     let mut counts = (0, 0);
     for file in sources {
         let mut ast = parse_file(&file.text);
@@ -51,7 +51,7 @@ fn project(bench: bool) {
             });
     }
 
-    assert_eq!(counts, (1532, 959));
+    assert_eq!(counts, (1536, 961));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();

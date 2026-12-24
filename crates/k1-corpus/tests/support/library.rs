@@ -13,6 +13,9 @@ pub fn count(ast: &Ast<'_>, counts: &mut (usize, usize)) {
     counts.0 += names.len();
 }
 
+/// `generate decidable_eq(T);`, which is parsed as an axiom with a mark.
+pub fn generated(ast: &Ast<'_>, id: DeclId) -> bool { ast.syntax.contains(&Surface::Generate(id)) }
+
 // A reopened namespace shares its qualified names with earlier blocks.
 pub fn named_items<'a>(ast: &'a Ast<'_>) -> Vec<(String, &'a Item)> {
     fn visit<'a>(ast: &'a Ast<'_>, ids: &[DeclId], prefix: &str, out: &mut Vec<(String, &'a Item)>) {
@@ -24,6 +27,7 @@ pub fn named_items<'a>(ast: &'a Ast<'_>) -> Vec<(String, &'a Item)> {
                     continue;
                 }
                 Item::Import(..) | Item::Register(..) => continue,
+                _ if generated(ast, id) => continue,
                 Item::Theorem(h, ..) | Item::Fn(h, ..) | Item::Inductive(h, ..) | Item::Struct(h, ..) => h,
                 Item::Axiom(..) => panic!("axiom in library"),
                 _ => panic!("unexpected declaration"),

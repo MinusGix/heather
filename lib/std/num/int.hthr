@@ -1,5 +1,6 @@
 import self::nat;
 import std::core::condition;
+import std::core::equality;
 import std::core::relation::laws;
 
 inductive Int {

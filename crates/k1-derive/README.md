@@ -26,7 +26,7 @@ cases : (x y : List A) → (R : Bool → Sort) → (x = y → R true) → (¬(x 
 `test` is the program that one would write by hand: the same constructor, and then field by field, joined
 by `&&`. So it can be compiled, and the kernel evaluates it without looking at a proof. `cases` says that it
 is right. It has the same shape, and after each field it goes on with the proof that this field is equal or
-isn't. `DecEq::of` in `lib/std/core/bool.hthr` makes the instance from both.
+isn't. `DecEq::of` in `lib/std/core/equality.hthr` makes the instance from both.
 
 - **A field** is compared by the `DecEq` instance of its type, which the caller finds and hands over
   (`Compared`). [derive_wire.rs](../elab-v2-arena/src/derive_wire.rs) does that with the search that

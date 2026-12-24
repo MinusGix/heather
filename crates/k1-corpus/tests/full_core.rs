@@ -2,10 +2,12 @@
 
 #[path = "support/arena.rs"]
 pub mod arena;
+#[path = "support/library.rs"]
+pub mod library;
 use heather_k1_modules::files;
 
 use heather_k1::{Decl, Kind, wire};
-use heather_syntax_v2::{Item, parse_file};
+use heather_syntax_v2::{DeclId, Item, parse_file};
 use std::{fs, path::Path};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
@@ -30,8 +32,9 @@ fn project() {
         }
         let mut proofs = 0;
         let before = declarations;
-        for d in &ast.decls {
+        for (i, d) in ast.decls.iter().enumerate() {
             match d.kind.item {
+                _ if library::generated(&ast, DeclId(i as u32)) => {}
                 Item::Axiom(..) => panic!("axiom in {}", file.name),
                 Item::Theorem(..) => proofs += 1,
                 Item::Import(..) | Item::Register(..) | Item::LinkedDesignation(..) => continue,
@@ -63,12 +66,13 @@ fn project() {
             ("std::core::bool", 150, 110),
             ("std::core::clone", 22, 6),
             ("std::core::common", 0, 0),
-            ("std::core::condition", 40, 23),
+            ("std::core::condition", 41, 23),
+            ("std::core::equality", 8, 0),
             ("std::core::erased", 2, 1),
             ("std::core::logic", 67, 50),
             ("std::core::loop", 117, 77),
             ("std::core::option", 29, 16),
-            ("std::core::option_result", 3, 2),
+            ("std::core::option_result", 4, 2),
             ("std::core::pair", 3, 1),
             ("std::core::relation::laws", 9, 0),
             ("std::core::result", 10, 2),
@@ -77,7 +81,7 @@ fn project() {
             ("std::data::list::core", 1, 0),
             ("std::data::store::support", 24, 10),
             ("std::num::nat", 475, 386),
-            ("std::num::sub_repr", 16, 7)
+            ("std::num::sub_repr", 17, 7)
         ]
     );
     eprintln!("{entry}: {loc} lines, {declarations} source declarations, {theorems} theorems");

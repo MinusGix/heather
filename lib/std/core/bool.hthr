@@ -723,36 +723,6 @@ theorem Bool::convoy_false<A>(b: Bool, yes: (b == true) → A, no: (b == false) 
 
 theorem Bool::picked_false<A>(b: Bool, yes, no: A, e: b == false): Bool::select(b, yes, no) == no { by rw(e) }
 
-fn Reflects::cases<P>(bit: Bool, is: Reflects(P, bit), R: Bool → Sort, yes: P → R(true), no: ¬P → R(false)) → R(bit) {
-    match bit {
-        true => yes(is.left(Refl())),
-        false => no(is.right(Refl()))
-    }
-}
-
-/// Compare two values and go on in one of two ways, with the proof. `R` is told
-/// the answer of the test.
-fn DecEq::cases<A>(inst d: DecEq<A>, a, b: A, R: Bool → Sort, yes: a = b → R(true), no: ¬(a = b) → R(false)) → R(d.eq_bit(a, b)) {
-    Reflects::cases(d.eq_bit(a, b), d.eq_reflects(a, b), R, yes, no)
-}
-
-/// The instance for a type that has a test, if one can go on after it in this way.
-fn DecEq::of<A>(test: A → A → Bool, cases: (a, b: A) → (R: Bool → Sort) → (a = b → R(true)) → (¬(a = b) → R(false)) → R(test(a, b))) → DecEq<A> {
-    DecEq::mk(
-        λ a b => cases(a, b, λ _ => Or<a = b, ¬(a = b)>, λ p => Inl(p), λ n => Inr(n)),
-        test,
-        λ a b => cases(a, b, λ bit => Reflects((a = b), bit), λ p => ⟨λ _ => p, λ no => impossible_tf(no)⟩, λ n => ⟨λ yes => impossible_ft(yes), λ _ => n⟩)
-    )
-}
-
-/// Two values are equal if this function gives equal answers for them.
-fn DecEq::along<A, B: DecEq>(f: A → B, inj: (x, y: A) → f(x) = f(y) → x = y) → DecEq<A> {
-    DecEq::of(λ x y => B.eq_bit(f(x), f(y)), λ x y R yes no => DecEq::cases(f(x), f(y), R, λ e => yes(inj(x, y, e)), λ n => no(λ e => n(J(|z: A, q: x = z| f(x) = f(z), Refl(), e)))))
-}
-
-/// `if a = b` for the values of any type that has `DecEq`.
-inst fn DecEq::decides<A: DecEq>(implicit a: A, implicit b: A) → Decide<a = b> { Decide::mk(A.eq_dec(a, b), A.eq_bit(a, b), A.eq_reflects(a, b)) }
-
 inst fn Decide::unit_dec() → Decide<Unit> { Decide::mk(Inl(Triv), true, Bool::is_true_reflects(true)) }
 
 inst fn Decide::void_dec() → Decide<False> { Decide::mk(Inr(|h: False| h), false, Bool::is_true_reflects(false)) }
@@ -762,8 +732,6 @@ inst fn Decide::bool_dec(implicit b: Bool) → Decide<Bool::IsTrue(b)> { Decide:
 inst fn Decide::eq_dec(implicit a: Bool, implicit b: Bool) → Decide::<a == b> { Decide::mk(Bool::eq_dec(a, b), Bool::same(a, b), Bool::same_reflects(a, b)) }
 
 inst fn Decide::le_dec(implicit a: Bool, implicit b: Bool) → Decide<Bool::Le(a, b)> { Decide::mk(Bool::le_dec(a, b), Bool::leb(a, b), Bool::leb_reflects(a, b)) }
-
-inst fn Decide::dec_eq_unit() → DecEq<Unit> { DecEq::of(λ a b => true, λ a b R yes no => yes(Refl())) }
 
 inst fn Decide::dec_eq_bool() → DecEq<Bool> { DecEq::mk<Bool>(Bool::eq_dec, Bool::same, Bool::same_reflects) }
 

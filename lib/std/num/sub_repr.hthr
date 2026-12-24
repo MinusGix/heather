@@ -1,4 +1,4 @@
-import std::core::bool;
+import std::core::equality;
 import std::core::logic;
 
 // Numeric aliases share the core constructors and projections.
