@@ -1,6 +1,6 @@
 // 128 bits as two words of 64, in a register and in memory. This file is ours.
 //
-// `examples/compiler-sketch/second_row.hthr` says what a compiler needs this for.
+// The compiler keeps a register of 128 bits as two words: `lib/native/machine/row.hthr`.
 import std::core::bool::{ impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;

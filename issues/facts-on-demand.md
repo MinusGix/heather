@@ -18,7 +18,7 @@ fn first_two(xs: List<u8>, n: u64, h: n.toNat() <= len(xs)) → u64 {
 ```
 
 Today `xs[1]` is allowed because `omega` runs in the source. The optimizer (`lib/native/optimize`) finds facts for itself: from tests on the way, from ranges, and from rules.
-`heather build --missing-facts` says which fact would have helped. A fact *proved in the source* counts where the program says `proved(h)`. What is missing is that hypotheses count by themselves, and one search for both.
+`heather build --report` says which fact would have helped. A fact *proved in the source* counts where the program says `proved(h)`. What is missing is that hypotheses count by themselves, and one search for both.
 
 The previous toolchain had a first version: a request for a fact, with a list of ways to find it and a limit on the work, and a verified range analysis
 as one of them.

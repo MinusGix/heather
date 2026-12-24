@@ -1,0 +1,64 @@
+// Add up a list of words, where the total is a word like them: sixteen of them in a round, in the vector registers.
+import std::word;
+import std::data::lanes;
+
+// What it stands for.
+fn one_by_one(xs: List<u32>) → u32 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x;
+    }
+    total
+}
+
+// Sixteen totals side by side, and then what is left one by one.
+fn checksum(xs: List<u32>) → u32 {
+    let n: u64 = BitVec::ofNat(len(xs));
+    let mut totals: Lanes<u32, 16> = Lanes::all(16, 0);
+    let mut i: u64 = 0;
+    while i.toNat() + 16 <= n.toNat() {
+        totals := Lanes::both(λ a b => a + b, totals, Lanes::load(xs, i.toNat(), 16, by omega));
+        i := i + 16;
+    }
+    let mut total = Lanes::together(λ a b => a + b, 0, totals);
+    while i < n {
+        total := total + xs[i];
+        i := i + 1;
+    }
+    total
+}
+
+// Both add up the list.
+fn sum(xs: List<u32>) → u32 { foldr(xs, λ a b => a + b, 0) }
+
+theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) == sum(xs) {
+    chain(flip(BitVec::add_zero(one_by_one(xs))), Loop::each_rule(one_by_one::loop, Refl(), λ rest total => total + sum(rest) == sum(xs), λ x rest total before => chain(BitVec::add_assoc(total, x, sum(rest)), before), xs, 0, BitVec::zero_add(sum(xs))))
+}
+
+theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == sum(xs) {
+    let laws: CommMonoid<u32>(λ a b => a + b) := BitVec::add_monoid;
+    let left := CommMonoid::left(laws, xs);
+    let together := λ(totals: Lanes<u32, 16>) => Lanes::together(λ a b => a + b, 0, totals);
+    have rest: ∀ i: u64, ∀ total: u32, total + left(i.toNat()) == sum(xs) → (Loop::run(checksum::loop2(xs), (i, total))).snd == sum(xs) := λ i total start => {
+        apply Loop::repeat_rule(checksum::loop2(xs), Refl(), λ s => s.snd + left(s.fst.toNat()) == sum(xs), λ s => s.snd == sum(xs), start = start);
+        ?keeps := λ s more before => {
+            have next: (s.fst + 1).toNat() == Succ(s.fst.toNat()) := by omega;
+            rw(next);
+            chain(CommMonoid::take_one(laws, xs, s.fst.toNat(), _, s.snd), before)
+        };
+        ?done := λ s over before => {
+            have none: left(s.fst.toNat()) == 0 := CommMonoid::none_left(laws, xs, s.fst.toNat(), by omega);
+            chain(flip(BitVec::add_zero(s.snd)), chain(cong_fn(BitVec::add(s.snd), flip(none)), before))
+        };
+    };
+    apply Loop::repeat_rule(checksum::loop(xs), Refl(), λ s => together(s.fst) + left(s.snd.toNat()) == sum(xs), λ s => (Loop::run(checksum::loop2(xs), (s.snd, together(s.fst)))).snd == sum(xs));
+    ?keeps := λ s more before => {
+        have next: (s.snd + 16).toNat() == s.snd.toNat() + 16 := by omega;
+        rw(next);
+        chain(CommMonoid::take_lanes(laws, s.fst, xs, s.snd.toNat(), _), before)
+    };
+    ?done := λ s _ before => rest(s.snd, together(s.fst), before);
+    ?start := chain(BitVec::zero_add(sum(drop(xs, 0))), cong_fn(sum, drop_zero(xs)));
+}
+
+theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == one_by_one(xs) { chain(checksum_adds(xs, fits), flip(one_by_one_adds(xs))) }

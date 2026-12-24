@@ -5,9 +5,12 @@
 //! function. A name that stands for a value in between counts as that value.
 use heather_syntax_v2::{Ast, Binary, Expr, ExprId, Item, Span, Stmt, Unary, parse_file};
 
-/// The position in the file of the expression that is most like `shown`, or nothing if there
+/// Where a value is computed, and which variable of the source each name like `v5` is there.
+pub(super) struct Place { pub start: u32, pub names: Vec<(String, String)> }
+
+/// The place in the file of the expression that is most like `shown`, or nothing if there
 /// is none, or if two different ones are equally like it. `whole` is the function.
-pub(super) fn find(file: &Ast<'_>, whole: Span, params: &[&str], shown: &str) -> Option<u32> {
+pub(super) fn find(file: &Ast<'_>, whole: Span, params: &[&str], shown: &str) -> Option<Place> {
     let text = format!("fn shown → Nat {{ {shown} }}");
     let ast = parse_file(&text);
     let [id] = ast.roots[..] else { return None };
@@ -32,7 +35,10 @@ pub(super) fn find(file: &Ast<'_>, whole: Span, params: &[&str], shown: &str) ->
             _ => Some((like, at, true)),
         };
     }
-    best.filter(|b| b.2).map(|b| file[b.1].span.start)
+    let (_, at, _) = best.filter(|b| b.2)?;
+    let mut names = vec![];
+    search.names(*old, at, 0, &mut names);
+    Some(Place { start: file[at].span.start, names })
 }
 
 /// An expression as an operation on others, however it is written.
@@ -126,6 +132,22 @@ impl Search<'_, '_, '_> {
                 all(&mut ys.iter().copied()).max(turned)
             }
             _ => None,
+        }
+    }
+
+    /// The variables of the source that stand where the text has `v5`. The two are alike.
+    fn names(&self, old: ExprId, at: ExprId, depth: usize, found: &mut Vec<(String, String)>) {
+        if depth > 40 { return }
+        match (shape(self.shown, old), shape(self.file, at)) {
+            (Shape::Name(v), Shape::Name(name)) if !self.params.contains(&v) => if v != name && !found.iter().any(|f| f.0 == v) { found.push((v.to_owned(), name.to_owned())) },
+            (_, Shape::Name(name)) => if let Some((value, false)) = self.stands_for(name, at) { self.names(old, value, depth + 1, found) },
+            (Shape::Made(_, xs), Shape::Made(_, mut ys)) => {
+                let alike = |ys: &[ExprId]| xs.iter().zip(ys).try_fold(0, |n, (&x, &y)| Some(n + self.like(x, y, depth + 1)?));
+                let turned: Vec<_> = ys.iter().rev().copied().collect();
+                if alike(&turned) > alike(&ys) { ys = turned }
+                for (&x, y) in xs.iter().zip(ys) { self.names(x, y, depth + 1, found) }
+            }
+            _ => {}
         }
     }
 
