@@ -531,6 +531,23 @@ pub(super) struct Atoms<'a> {
     found: Vec<(k::Expr, k::Expr)>,
 }
 
+/// How many definitions to go through to find arithmetic.
+pub(super) const NAMES: usize = 8;
+
+/// What a definition says for these arguments.
+pub(super) fn unfolded(env: &k::Env, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+    let (head, args) = t.spine();
+    let k::Node::Const(id, ls) = &**head else { return Ok(None) };
+    let k::Kind::Def(body) = &env.decl(*id)?.kind else { return Ok(None) };
+    let mut fuel = k::Fuel::new(GAS);
+    let mut t = fuel.levels(body, ls)?;
+    for (i, x) in args.iter().enumerate() {
+        let k::Node::Lam(_, b) = &*t else { return Ok(Some(t.apps(args[i..].iter().cloned()))) };
+        t = fuel.sub(b, x)?;
+    }
+    Ok(Some(t))
+}
+
 /// Unknown `i` is `Const(FIRST - i)` until their number is known.
 const FIRST: u32 = u32::MAX;
 
@@ -555,6 +572,7 @@ impl<'a> Atoms<'a> {
         self.fuel.enter()?;
         let known = match self.linear(t)? {
             Some(x) => x,
+            None if let Some(x) = self.by_name(t)? => x,
             None => {
                 let reduced = self.env.whnf_in(self.universes, self.ctx, t, GAS)?;
                 let reduced = predecessors(&reduced, self.env, &mut self.fuel)?;
@@ -572,6 +590,18 @@ impl<'a> Atoms<'a> {
         };
         self.fuel.leave();
         Ok(known)
+    }
+
+    /// The sum or product that a definition stands for. Reducing it further
+    /// would take `1000 * n` apart a thousand times.
+    fn by_name(&mut self, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+        let mut t = t.clone();
+        for _ in 0..NAMES {
+            let Some(next) = unfolded(self.env, &t)? else { return Ok(None) };
+            t = next;
+            if matches!(**t.spine().0, k::Node::Const(i, _) if i == self.laws.add || i == self.laws.mul) { return self.linear(&t) }
+        }
+        Ok(None)
     }
 
     /// A known term with equal arguments. Give up on a hard comparison.

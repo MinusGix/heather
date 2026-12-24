@@ -29,12 +29,12 @@ namespace Places {
             }, [x]))
         }
 
-        fn lend(d, j: Nat) → Code { Code::op(Op::lend(d, j, false)) }
+        fn lend(d, j: Nat) → Code { Code::op(Op::lend(d, j, Way::write)) }
 
         // The owner goes along with a call, because something points into it.
-        fn along_(d, j: Nat) → Code { Code::op(Op::lend(d, j, true)) }
+        fn along_(d, j: Nat) → Code { Code::op(Op::lend(d, j, Way::along)) }
 
-        fn same_(d, r: Nat) → Code { Code::op(Op::same(d, r)) }
+        fn same_(d, r: Nat) → Code { Code::op(Op::same(d, r, false)) }
 
         fn step(d, r, i: Nat) → Code { Code::op(Op::step(d, r, i, Nil)) }
 
@@ -42,6 +42,11 @@ namespace Places {
         fn step_far(d, r, i: Nat, far: List<Name>) → Code { Code::op(Op::step(d, r, i, far)) }
 
         fn full(d, r: Nat) → Code { Code::op(Op::full(d, r)) }
+
+        fn filled(d, r: Nat) → Code { Code::op(Op::filled(d, r)) }
+
+        // `None`: the number 0. A place is what the program means there only if there is one.
+        fn nowhere(d: Nat) → Code { let_(d, 0) }
 
         fn load(d, r: Nat) → Code { Code::op(Op::load_word(d, r)) }
 
@@ -51,6 +56,11 @@ namespace Places {
 
         fn store_ref(r, x: Nat) → Code { Code::op(Op::store_ref(r, x)) }
 
+        // match x { Some(_) => some, None => none }
+        // The arm for `None` knows that `x` holds no place: there `x` is `None` again, as a new value. That
+        // changes nothing (`none_again`), and the check then has nothing written down for `x`.
+        fn if_some(flag, x: Nat, some, none: Code) → Code { one_after([filled(flag, x), Code::branch(flag, some, one_after([nowhere(x), none]))]) }
+
         // `loop { … }`, where `leave(0)` is `break`.
         fn loop_(body: Code) → Code { Code::block(Code::repeat(body)) }
 
@@ -58,7 +68,7 @@ namespace Places {
 
         fn table_of(rs: List<Program>) → Nat → Program { at_or(rs, Program::mk(swap_sig(), Body::swap)) }
 
-        fn finds(rs: List<Program>, g: Signature, c: Code) → Found { flow(sigs(table_of(rs)), g.count, firm_of(g), open_in(g), c)(g.start) }
+        fn finds(rs: List<Program>, g: Signature, c: Code) → Found { flow(sigs(table_of(rs)), g.count, firm_of(g), way_in(g), c)(g.start) }
 
         // What is known at the end.
         fn end_of(r: Found, d: Known) → Known {
@@ -72,9 +82,62 @@ namespace Places {
         }
 
         // `finish` needn't be written: it is what the check finds.
-        fn routine(rs: List<Program>, count: Nat, steady, closed: List<Bool>, start: Known, c: Code) → Program {
-            let g = Signature::mk(count, steady, closed, start, start, false);
-            Program::mk(Signature::mk(count, steady, closed, start, end_of(finds(rs, g, c), start), false), Body::code(c))
+        fn routine(rs: List<Program>, count: Nat, steady: List<Bool>, ways: List<Way>, start: Known, c: Code) → Program {
+            let g = Signature::mk(count, steady, ways, start, start, false);
+            Program::mk(Signature::mk(count, steady, ways, start, end_of(finds(rs, g, c), start), false), Body::code(0, c))
+        }
+
+        // ## With variables of its own
+        fn from_own(n: Nat, from: List<Source>) → Bool {
+            match from {
+                Nil => false,
+                Cons(z, _) with (ih) => Bool::or(match z {
+                    own(j) => leb(n, j),
+                    name(_) => false
+                }, ih)
+            }
+        }
+
+        fn among(i: Nat, xs: List<Nat>) → Bool {
+            match xs {
+                Nil => false,
+                Cons(x, _) with (ih) => Bool::or(same(i, x), ih)
+            }
+        }
+
+        fn only_old(n: Nat, from: List<Source>) → List<Source> {
+            match from {
+                Nil => Nil,
+                Cons(z, _) with (ih) => on_side(from_own(n, [z]), ih, Cons(z, ih))
+            }
+        }
+
+        fn near_closed(n, own: Nat, near: List<Near>) → List<Near> {
+            match near {
+                Nil => Nil,
+                Cons(e, _) with (ih) => on_side(leb(Succ(e.who), n), Cons(e, ih), on_side(leb(Succ(e.who), n + own), ih, Cons(Near::mk(e.who - own, e.says), ih)))
+            }
+        }
+
+        // What is left at the end for the caller: not the routine's own variables, and no reference to one
+        // of them. Those in `returns` stay, whatever they are, and then the check says what is wrong.
+        fn row_closed(n, own: Nat, returns: List<Nat>, t: Known, i: Nat) → Row {
+            match row_at(t.rows, on_side(leb(Succ(i), n), i, i + own)) {
+                gone(by) => Row::gone(by),
+                here(use_, mine, a, near, from) => {
+                    let asked = Bool::or(leb(Succ(i), n), among(i, each(|r| up(n, now(t)(r)), returns)));
+                    on_side(Bool::and(from_own(n, from), Bool::not(asked)), Row::gone(i), Row::here(use_, mine, a, near_closed(n, own, near), only_old(n, from)))
+                }
+            }
+        }
+
+        fn at_its_end(n, own: Nat, returns: List<Nat>, t: Known) → Known { Known::mk(all_rows(row_closed(n, own, returns, t), t.rows.size - own), t.now) }
+
+        // `own` variables, and the registers that it returns.
+        fn routine_with(rs: List<Program>, count, own: Nat, start: Known, returns: List<Nat>, c: Code) → Program {
+            let g = Signature::mk(count, Nil, Nil, start, start, false);
+            let end = flow(sigs(table_of(rs)), count + own, firm_of(g), way_in(g), c)(opened(count, own, start));
+            Program::mk(Signature::mk(count, Nil, Nil, start, at_its_end(count, own, returns, end_of(end, opened(count, own, start))), false), Body::code(own, c))
         }
 
         fn nils(n: Nat) → List<List<Near>> {
@@ -87,6 +150,22 @@ namespace Places {
         // `k` owners with no places in them, and `n` registers that hold a number.
         fn plain(k, n: Nat) → Known { begins(k, Nil, nils(n)) }
 
+        // The same, for types that have no references in them. So the routine may be lent owners of which
+        // the caller doesn't know whether one place is stored there twice.
+        fn no_places(k, n: Nat) → Known {
+            let t = plain(k, n);
+            let any = |s: Says| Says::mk(Know::nothing, Know::nothing, s.up, s.down, true);
+            let row: Row → Row = |r| match r {
+                gone(b) => Row::gone(b),
+                here(use_, _, a, near, from) => Row::here(use_, false, a, said(|i| any(about(near, i)))(k), from)
+            };
+            let rows: Nat → Rows() = |j| match j {
+                Zero => t.rows,
+                Succ(j) with (ih) => Native::Table::put(ih, j, row(row_at(t.rows, j)))
+            };
+            Known::mk(rows(k), t.now)
+        }
+
         inductive Answer {
             fine,
             no(why: Why)
@@ -95,6 +174,14 @@ namespace Places {
         fn answer(r: Found) → Answer {
             match r {
                 refused(w) => Answer::no(w),
+                _ => Answer::fine
+            }
+        }
+
+        // Why is it refused?
+        fn verdict(rs: List<Program>, p: Program) → Answer {
+            match p.body {
+                code(own, c) => answer(check_code(sigs(table_of(rs)), p.sig, own, c)),
                 _ => Answer::fine
             }
         }
@@ -127,19 +214,19 @@ namespace Places {
 
         // let p = &mut *it.at;
         // if let Cons(value, rest) = p { it.at := rest; Some(value) } else { None }
-        fn next_code() → Code { one_after([let_(4, 0), lend(0, 0), load_ref(1, 0), full(2, 1), Code::branch(2, one_after([let_(3, 0), let_(5, 1), step(4, 1, 3), step_far(6, 1, 5, [Name::reg(4)]), store_ref(0, 6)]), Code::skip)]) }
+        fn next_code() → Code { one_after([nowhere(4), lend(0, 0), load_ref(1, 0), full(2, 1), Code::branch(2, one_after([let_(3, 0), let_(5, 1), step(4, 1, 3), step_far(6, 1, 5, [Name::reg(4)]), store_ref(0, 6)]), Code::skip)]) }
 
-        fn next() → Program { routine(library0(), 2, [true, true], [false, true], iter_starts(), next_code()) }
+        fn next() → Program { routine(library0(), 2, [true, true], [Way::write, Way::along], iter_starts(), next_code()) }
 
         // struct Iter { at: &mut List, left: u64 }. A struct goes in as its fields, each an owner:
         // 0 is `it.at`, 1 is `it.left`, and 2 the list.
-        fn next_counted() → Program { routine(library0(), 3, [true, true, true], [false, false, true], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([lend(0, 1), load(1, 0), plus_one(1, 1), store(0, 1), next_code()])) }
+        fn next_counted() → Program { routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::along], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([lend(0, 1), load(1, 0), plus_one(1, 1), store(0, 1), next_code()])) }
 
         fn library() → List<Program> { [Program::mk(fresh_sig(), Body::fresh(1)), Program::mk(swap_sig(), Body::swap), append_(), longest(), next(), next_counted()] }
 
         fn iter_start() → List<Code> { [lend(0, 0), lend(1, 1), store_ref(0, 1), along_(1, 1)] }
 
-        fn next_call(flag, d: Nat) → Code { call(4, [0, 1], Nil, [(flag, 2), (d, 4)]) }
+        fn next_call(flag, d: Nat) → Code { one_after([call(4, [0, 1], Nil, [(d, 4)]), filled(flag, d)]) }
 
         // for x in xs.iter_mut() { *x += 1; }
         fn add_one() → Code { one_after(append(iter_start(), [loop_(one_after([next_call(2, 3), Code::branch(2, one_after([load(4, 3), plus_one(4, 4), store(3, 4)]), Code::leave(0))]))])) }
@@ -227,7 +314,7 @@ namespace Places {
         // The iterator with two fields, in `it`. A call lends both.
         fn counted_start() → List<Code> { [let_(7, 0), let_(8, 1), lend(6, 0), step(0, 6, 7), step_far(1, 6, 8, regs([0])), lend(2, 1), store_ref(0, 2), along_(2, 1)] }
 
-        fn counted_call(flag, d: Nat) → Code { call(5, [0, 1, 2], Nil, [(flag, 2), (d, 4)]) }
+        fn counted_call(flag, d: Nat) → Code { one_after([call(5, [0, 1, 2], Nil, [(d, 4)]), filled(flag, d)]) }
 
         theorem swaps_two_counted(): passes(2, append(counted_start(), [counted_call(3, 4), counted_call(5, 7), swap_(4, 7)])) == Answer::fine { Refl() }
 
@@ -265,7 +352,250 @@ namespace Places {
 
         theorem two_from_list(): passes(2, two_of_list(regs([4]))) == Answer::fine { Refl() }
 
+        // ## Variables of its own
+        // They are owners like those that the routine is lent, and come behind them.
+        //
+        // fn insert_at(at: &mut List, x: u64) {
+        //     let mut new = Cons(x, Nil);
+        //     swap(at, &mut new.rest);
+        //     swap(at, &mut new);
+        // }
+        fn insert_at() → Program { routine_with(library(), 1, 1, plain(1, 1), Nil, one_after([let_(7, 0), let_(8, 1), lend(1, 0), lend(2, 1), insert(2), step(3, 2, 7), store(3, 0), step(4, 2, 8), swap_(1, 4), swap_(1, 2)])) }
+
+        // fn add_one(xs: &mut List) { for x in xs.iter_mut() { *x += 1; } }
+        // The iterator is a variable of its own, and holds a reference to what was lent.
+        fn iterate(body: List<Code>) → List<Code> { [lend(0, 1), lend(1, 0), store_ref(0, 1), along_(1, 0), loop_(one_after([next_call(2, 3), Code::branch(2, one_after(body), Code::leave(0))]))] }
+
+        fn adds_all() → Program { routine_with(library(), 1, 1, plain(1, 0), Nil, one_after(iterate([load(4, 3), plus_one(4, 4), store(3, 4)]))) }
+
+        // let mut last: Option<&mut u64> = None;
+        // for x in xs.iter_mut() { if *x != 0 { last = Some(x); } }
+        // if let Some(x) = last { *x = 7; }
+        fn find_last() → List<Code> { Cons(nowhere(6), iterate([load(4, 3), Code::branch(4, same_(6, 3), Code::skip)])) }
+
+        fn change_last() → Code { if_some(5, 6, one_after([let_(7, 7), store(6, 7)]), Code::skip) }
+
+        fn sets_last() → Program { routine_with(library(), 1, 1, plain(1, 0), Nil, one_after(append(find_last(), [change_last()]))) }
+
+        // let mut a = Nil; insert(&mut a); loop { … }    Two of its own, which are apart.
+        fn two_own() → Program { routine_with(library(), 0, 2, plain(0, 1), Nil, one_after([lend(1, 0), lend(2, 1), insert(1), insert(2), loop_(Code::branch(0, swap_(1, 2), Code::leave(0))), full(3, 2)])) }
+
+        theorem inserts_there(): passes_check(table_of(library()), insert_at()) == true { Refl() }
+
+        theorem adds_to_all(): passes_check(table_of(library()), adds_all()) == true { Refl() }
+
+        theorem changes_last(): passes_check(table_of(library()), sets_last()) == true { Refl() }
+
+        theorem has_two(): passes_check(table_of(library()), two_own()) == true { Refl() }
+
+        // ## Types with several shapes
+        // `Option<&mut A>` is one word, and `None` is 0.
+
+        // fn find(xs: &mut List, key: u64) → Option<&mut u64>
+        fn is_key(d, x, key: Nat) → Code {
+            Code::op(Op::word(d, |xs| match xs {
+                Cons(a, xs) => on_side(same(a, at_or(xs, 0)(0)), 1, 0),
+                Nil => 0
+            }, [x, key]))
+        }
+
+        fn find() → Program { routine(library0(), 1, Nil, [Way::write], plain(1, 1), one_after([let_(7, 0), let_(8, 1), nowhere(6), lend(1, 0), loop_(one_after([full(2, 1), Code::branch(2, one_after([step(3, 1, 7), load(4, 3), is_key(5, 4, 0), Code::branch(5, one_after([same_(6, 3), Code::leave(0)]), Code::skip), step(1, 1, 8)]), Code::leave(0))]))])) }
+
+        // enum Entry { Occupied(&mut u64), Vacant(&mut List) }
+        // fn entry(xs: &mut List, key: u64) → Entry
+        // Two words: register 2 says which one it is, and register 3 has the place.
+        fn entry() → Program { routine(library0(), 1, Nil, [Way::write], plain(1, 1), one_after([let_(7, 0), let_(8, 1), lend(1, 0), nowhere(3), loop_(one_after([full(2, 1), Code::branch(2, one_after([step(3, 1, 7), load(4, 3), is_key(5, 4, 0), Code::branch(5, Code::leave(0), Code::skip), step(1, 1, 8)]), one_after([same_(3, 1), Code::leave(0)]))]))])) }
+
+        // fn take(slot: &mut Option<&mut u64>) → Option<&mut u64> { let x = *slot; *slot = None; x }
+        fn take() → Program { routine(library0(), 2, [true, true], [Way::write, Way::along], iter_starts(), one_after([lend(1, 0), load_ref(2, 1), nowhere(3), store_ref(1, 3)])) }
+
+        fn shapes() → List<Program> { append(library(), [find(), entry(), take()]) }
+
+        fn shapes_pass(k: Nat, c: List<Code>) → Answer { check(shapes(), k, plain(k, 1), one_after(c)) }
+
+        theorem shapes_right(): Bool::and(passes_check(table_of(shapes()), find()), Bool::and(passes_check(table_of(shapes()), entry()), passes_check(table_of(shapes()), take()))) == true { Refl() }
+
+        // match xs.entry(key) { Occupied(n) => *n += 1, Vacant(at) => insert(at) }
+        theorem counts_words(): shapes_pass(1, [lend(1, 0), call(7, [1], [0], [(2, 2), (3, 3)]), Code::branch(2, one_after([load(4, 3), plus_one(4, 4), store(3, 4)]), insert(3))]) == Answer::fine { Refl() }
+
+        // let mut slot = Some(&mut xs[i]); let a = slot.take(); let b = slot.take();
+        // if let Some(n) = b { *n = 5; } if let Some(n) = a { *n = 5; }
+        // After the first `take` the slot has nothing to do with `xs`, and the check knows it.
+        fn take_from(d: Nat) → List<Code> { [lend(1, 0), along_(9, 1), call(8, [1, 9], Nil, [(d, 2)])] }
+
+        fn set_some(x: Nat) → Code { if_some(4, x, one_after([let_(5, 5), store(x, 5)]), Code::skip) }
+
+        theorem takes_twice(): shapes_pass(2, append([lend(1, 0), lend(2, 1), step(2, 2, 7), store_ref(1, 2)], append(take_from(3), append(take_from(6), [set_some(6), set_some(3)])))) == Answer::fine { Refl() }
+
+        // let found = find(&mut xs, key);
+        // match found { Some(_) => (), None => insert(&mut xs) }
+        // if let Some(x) = found { *x = 5; }
+        // Rust refuses this, since `found` was taken from `xs`. But where `xs` is changed it is `None`.
+        fn find_or(none: Code) → List<Code> { [lend(1, 0), call(6, [1], [0], [(2, 6)]), none, set_some(2)] }
+
+        theorem finds_or_inserts(): shapes_pass(1, find_or(if_some(3, 2, Code::skip, insert(1)))) == Answer::fine { Refl() }
+
+        // ### Refused
+        // The same, but it changes `xs` in the other arm.
+        theorem insert_where_found(): shapes_pass(1, find_or(if_some(3, 2, insert(1), Code::skip))) == Answer::no(Why::stale(2)) { Refl() }
+
+        // match xs.entry(key) { Occupied(n) => { insert(&mut xs); *n = 5; } … }
+        theorem entry_is_stale(): shapes_pass(1, [lend(1, 0), call(7, [1], [0], [(2, 2), (3, 3)]), Code::branch(2, one_after([insert(1), let_(4, 5), store(3, 4)]), insert(3))]) == Answer::no(Why::ended(3)) { Refl() }
+
+        // let a = slot; let b = slot; *a = 5; *b = 5;    Without `take` both are the same place.
+        theorem slot_twice(): shapes_pass(2, [lend(1, 0), lend(2, 1), store_ref(1, 2), load_ref(3, 1), load_ref(6, 1), set_some(3), set_some(6)]) == Answer::no(Why::ended(3)) { Refl() }
+
+        // ## References that only read
+        // let d = &v;
+        fn look(d, j: Nat) → Code { Code::op(Op::lend(d, j, Way::read)) }
+
+        // let d = &*r;
+        fn share(d, r: Nat) → Code { Code::op(Op::same(d, r, true)) }
+
+        // Two names for one array, and for what may be one element, used in turns.
+        // let a = &xs; let b = &xs[i]; let c = &xs[k]; *b; *c; *b; (*a)[k];
+        theorem reads_in_turns(): passes(1, [look(1, 0), look(2, 0), step(3, 1, 7), step(4, 2, 8), load(5, 3), load(5, 4), load(5, 3), step(6, 1, 8), load(5, 6), load(5, 4)]) == Answer::fine { Refl() }
+
+        // let a = &mut xs; let z = &a[i]; let n = (*a)[k]; let m = *z; (*a)[i] = 5;
+        // `a` gives out `z`, reads beside it, and may write again once `z` isn't used any more.
+        theorem gives_out(): passes(1, [let_(9, 5), lend(1, 0), share(2, 1), step(3, 2, 7), full(5, 1), load(5, 3), step(6, 1, 7), store(6, 9)]) == Answer::fine { Refl() }
+
+        // fn count(xs: &List) → u64 { let mut r = xs; let mut n = 0; while let Cons(_, rest) = r { n += 1; r = rest; } n }
+        fn counts() → Program { routine(library0(), 1, Nil, [Way::read], no_places(1, 0), one_after([let_(2, 0), look(1, 0), loop_(one_after([full(3, 1), Code::branch(3, one_after([plus_one(2, 2), let_(4, 1), step(1, 1, 4)]), Code::leave(0))]))])) }
+
+        // fn pick_one(a: &List, b: &List, which: bool) → &List { if which { a } else { b } }
+        fn pick_one() → Program { routine(library0(), 2, Nil, [Way::read, Way::read], no_places(2, 1), Code::branch(0, look(1, 0), look(1, 1))) }
+
+        // fn keep(out: &mut Vec<&u64>, x: &u64) { out.push(x); }    `out` goes in as the cell at its end.
+        fn keeps() → Program { routine(library0(), 2, Nil, [Way::write, Way::read], plain(2, 0), one_after([lend(1, 0), look(2, 1), store_ref(1, 2)])) }
+
+        // The owner 0 holds references of this kind.
+        fn holding(a: Kind, p: Known) → Known {
+            match row_at(p.rows, 0) {
+                gone(_) => p,
+                here(use_, mine, _, near, from) => Known::mk(Native::Table::put(p.rows, 0, Row::here(use_, mine, a, near, from)), p.now)
+            }
+        }
+
+        // `next` for `xs.iter()`. It is the same code, and gives out an `&`.
+        fn next_ref(a: Kind) → Program { routine(library0(), 2, [true, true], [Way::write, Way::read], holding(a, iter_starts()), next_code()) }
+
+        fn readers() → List<Program> { append(library(), [counts(), pick_one(), keeps(), next_ref(Kind::reads), next_ref(Kind::writes)]) }
+
+        fn reads_well(count: Nat, c: List<Code>) → Answer { check(readers(), count, plain(count, 1), one_after(c)) }
+
+        theorem readers_pass(): Bool::and(passes_check(table_of(readers()), counts()), Bool::and(passes_check(table_of(readers()), pick_one()), Bool::and(passes_check(table_of(readers()), keeps()), passes_check(table_of(readers()), next_ref(Kind::reads))))) == true { Refl() }
+
+        // let z = &xs; pick_one(z, &xs); count(z);    The same list twice.
+        theorem lends_one_twice(): reads_well(1, [look(1, 0), look(2, 0), call(7, [1, 2], [0], [(3, 1)]), full(4, 1), full(4, 3), call(6, [3], Nil, [(5, 2)]), full(4, 2)]) == Answer::fine { Refl() }
+
+        // `z` is stored twice, and both are read.
+        // out[i] = z; out[k] = z; let a = out[i]; let b = out[k]; *a; *b; *a; *z;
+        theorem stores_one_twice(): reads_well(2, [look(1, 1), lend(2, 0), step(3, 2, 7), store_ref(3, 1), step(3, 2, 8), store_ref(3, 1), step(3, 2, 7), Code::op(Op::load_ref(4, 3, Nil)), step(3, 2, 8), Code::op(Op::load_ref(5, 3, Nil)), full(6, 4), full(6, 5), full(6, 4), full(6, 1)]) == Answer::fine { Refl() }
+
+        // keep(&mut out, &x); let z = &x; *out[0]; *z;
+        theorem keeps_a_reader(): reads_well(2, [lend(1, 0), look(2, 1), call(8, [1, 2], Nil, Nil), look(3, 1), Code::op(Op::load_ref(4, 1, Nil)), full(5, 4), full(5, 3), full(5, 4)]) == Answer::fine { Refl() }
+
+        // let it = xs.iter(); let a = it.next(); let z = &xs; let b = it.next(); *a; *b; *z; *a;
+        fn iter_ref(rest: List<Code>) → List<Code> { append([lend(0, 0), look(1, 1), store_ref(0, 1)], rest) }
+
+        theorem reads_all_along(): reads_well(2, iter_ref([call(9, [0, 1], Nil, [(3, 4)]), look(4, 1), call(9, [0, 1], Nil, [(6, 4)]), full(7, 3), full(7, 6), full(7, 4), full(7, 3)])) == Answer::fine { Refl() }
+
+        // ### Refused
+        // let z = &xs[i]; xs[k] = 5; *z;
+        theorem writes_under_reader(): passes(1, [let_(9, 5), look(1, 0), step(2, 1, 7), lend(3, 0), step(4, 3, 8), store(4, 9), load(5, 2)]) == Answer::no(Why::ended(2)) { Refl() }
+
+        // let a = &mut xs; let z = &(*a)[i]; (*a)[k] = 5; *z;
+        theorem writes_under_loan(): passes(1, [let_(9, 5), lend(1, 0), share(2, 1), step(3, 2, 7), step(4, 1, 8), store(4, 9), load(5, 3)]) == Answer::no(Why::ended(3)) { Refl() }
+
+        // let z = &xs; let a = &mut *z;
+        theorem no_mut_of_reader(): passes(1, [look(1, 0), same_(2, 1)]) == Answer::no(Why::constant(Name::reg(1))) { Refl() }
+
+        // let z = &xs[i]; *z = 5;
+        theorem no_write_to_reader(): passes(1, [let_(9, 5), look(1, 0), step(2, 1, 7), store(2, 9)]) == Answer::no(Why::constant(Name::reg(2))) { Refl() }
+
+        // let z = &xs; insert(z);    `insert` wants an `&mut`.
+        theorem no_reader_for_mut(): passes(1, [look(1, 0), insert(1)]) == Answer::no(Why::constant(Name::reg(1))) { Refl() }
+
+        // fn f(x: &List) { let a = &mut *x; }
+        theorem no_mut_of_param(): verdict(readers(), Program::mk(Signature::mk(1, Nil, [Way::read], plain(1, 0), plain(1, 0), false), Body::code(0, lend(1, 0)))) == Answer::no(Why::constant(Name::root(0))) { Refl() }
+
+        // let d = &mut **slot; let y = &*slot; *d = 5; **y;
+        // The reference in `slot` is still the same, but the number behind it isn't.
+        theorem no_look_at_mut(): passes(2, [lend(1, 0), lend(2, 1), store_ref(1, 2), load_ref(3, 1), share(4, 1), let_(5, 5), store(3, 5)]) == Answer::no(Why::holds_mut(Name::reg(1))) { Refl() }
+
+        theorem no_look_at_owner(): passes(2, [lend(1, 0), lend(2, 1), store_ref(1, 2), look(3, 0)]) == Answer::no(Why::holds_mut(Name::root(0))) { Refl() }
+
+        // fn peek<T>(x: &mut T) → &T { &*x }    peek(&mut slot)
+        // For `T = &mut u64` it would give out just such an `&`. The routine doesn't know of the `&mut`.
+        fn peek() → Program { routine(library0(), 2, Nil, [Way::write, Way::along], holding(Kind::none, iter_starts()), one_after([lend(1, 0), share(2, 1)])) }
+
+        theorem no_look_by_call(): check(append(library(), [peek()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0, 1], Nil, [(4, 2)])]))) == Answer::no(Why::asks(Call::mk(6, [0, 1], Nil, [(4, 2)]))) { Refl() }
+
+        // let r = if c { &mut a } else { &mut b }; let z = *r; *z = 5;    One of them holds an `&`.
+        fn out_of_two(i: Nat) → Answer { passes(3, [lend(1, i), look(2, 2), store_ref(1, 2), Code::branch(0, lend(3, 0), lend(3, 1)), load_ref(4, 3), let_(5, 5), store(4, 5)]) }
+
+        theorem reader_out_of_two(): (out_of_two(0), out_of_two(1)) == (Answer::no(Why::constant(Name::reg(4))), Answer::no(Why::constant(Name::reg(4)))) { Refl() }
+
+        // fn thaw(x: &List) → &mut List { x }
+        // The signature may not claim more than the code has.
+        fn as_mut(p: Known) → Known {
+            let row: Row → Row = |r| match r {
+                gone(b) => Row::gone(b),
+                here(use_, mine, _, near, from) => Row::here(use_, mine, Kind::writes, near, from)
+            };
+            Known::mk(Native::Table::put(p.rows, up(1, 1), row(row_at(p.rows, up(1, 1)))), p.now)
+        }
+
+        fn thaws(claim: Known → Known) → Program {
+            let start = plain(1, 0);
+            let g = Signature::mk(1, Nil, [Way::read], start, start, false);
+            Program::mk(Signature::mk(1, Nil, [Way::read], start, claim(end_of(finds(library(), g, look(1, 0)), start)), false), Body::code(0, look(1, 0)))
+        }
+
+        theorem no_thaw(): (verdict(library(), thaws(|p| p)), verdict(library(), thaws(as_mut))) == (Answer::fine, Answer::no(Why::promise)) { Refl() }
+
+        // fn set(out: &mut &mut Node, x: &mut Node) { *out = x }    set(&mut out, &x);
+        fn sets() → Program { routine(library0(), 2, Nil, [Way::write, Way::read], begins(2, Nil, [may_lie_in(1)]), one_after([lend(2, 0), store_ref(2, 0)])) }
+
+        theorem no_reader_passed(): check(append(library(), [sets()]), 2, plain(2, 1), one_after([look(1, 1), lend(2, 0), look(3, 1), call(6, [2, 3], [1], Nil)])) == Answer::no(Why::constant(Name::reg(1))) { Refl() }
+
+        // let it = xs.iter(); it.next();    A `next` that gives out an `&mut`.
+        theorem no_reader_stored(): reads_well(2, iter_ref([call(10, [0, 1], Nil, [(3, 4)])])) == Answer::no(Why::asks(Call::mk(10, [0, 1], Nil, [(3, 4)]))) { Refl() }
+
+        // let z = &xs[i]; insert(&mut xs); *z;
+        theorem moves_under_reader(): passes(1, [look(1, 0), step(2, 1, 7), lend(3, 0), insert(3), load(5, 2)]) == Answer::no(Why::ended(2)) { Refl() }
+
+        // keep(&mut x, &x);
+        theorem reads_and_writes_one(): reads_well(1, [lend(1, 0), look(2, 0), call(8, [1, 2], Nil, Nil)]) == Answer::no(Why::ended(1)) { Refl() }
+
+        // let r = pick_one(&a, &b); a[i] = 5; *r;
+        theorem writes_under_result(): reads_well(2, [let_(9, 5), look(1, 0), look(2, 1), call(7, [1, 2], [0], [(3, 1)]), lend(4, 0), step(4, 4, 7), store(4, 9), full(5, 3)]) == Answer::no(Why::ended(3)) { Refl() }
+
+        // keep(&mut out, &x); x = 5; *out[0];
+        theorem writes_under_stored(): reads_well(2, [let_(9, 5), lend(1, 0), look(2, 1), call(8, [1, 2], Nil, Nil), lend(3, 1), store(3, 9), Code::op(Op::load_ref(4, 1, Nil)), full(5, 4)]) == Answer::no(Why::ended(4)) { Refl() }
+
+        // let a = it.next(); let z = &*a; let b = it.next(); *z;
+        // Nothing goes wrong here, but the call could write to all of the list, as far as one can see. `a`
+        // is still there, so one takes `&*a` again.
+        theorem reads_over_next(): passes(2, append(iter_start(), [next_call(2, 3), share(4, 3), next_call(5, 6), full(7, 4)])) == Answer::no(Why::ended(4)) { Refl() }
+
         // ## Refused
+        // fn of_mine() → &mut u64 { let mut x = 5; &mut x }
+        // The variable ends with the function, and the reference would lead to memory that is free again.
+        theorem not_of_its_own(): verdict(library(), routine_with(library(), 0, 1, plain(0, 0), [1], lend(1, 0))) == Answer::no(Why::outlives(Name::reg(1), 0)) { Refl() }
+
+        // fn longer(xs: &mut List) → &mut List { let mut mine = Nil; longest(xs, &mut mine, true) }
+        // It may be one of the two.
+        theorem maybe_its_own(): verdict(library(), routine_with(library(), 1, 1, plain(1, 0), [3], one_after([let_(0, 1), lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)])]))) == Answer::no(Why::outlives(Name::reg(3), 1)) { Refl() }
+
+        // fn keep(slot: &mut &mut List) { let mut mine = Nil; *slot = &mut mine; }
+        // Nothing is returned, and the caller still finds it.
+        theorem not_stored_either(): verdict(library(), routine_with(library(), 1, 1, plain(1, 0), Nil, one_after([lend(1, 0), lend(2, 1), store_ref(1, 2)]))) == Answer::no(Why::outlives(Name::root(0), 1)) { Refl() }
+
+        // The last one is kept, and the list is lent to somebody else in between.
+        theorem last_is_stale(): verdict(library(), routine_with(library(), 1, 1, plain(1, 0), Nil, one_after(append(find_last(), [lend(8, 0), insert(8), change_last()])))) == Answer::no(Why::ended(6)) { Refl() }
+
         // let b = a; *b = 5; *a = 5; *b = 5;
         theorem used_in_between(): passes(1, [let_(4, 5), lend(1, 0), same_(2, 1), store(2, 4), store(1, 4), store(2, 4)]) == Answer::no(Why::ended(2)) { Refl() }
 
@@ -298,7 +628,7 @@ namespace Places {
         theorem maybe_one_of_list(): passes(2, two_of_list(Nil)) == Answer::no(Why::ended(4)) { Refl() }
 
         // `next` may not touch the list itself, only what `it` points to.
-        theorem list_is_closed(): answer(finds(library(), Signature::mk(2, [true, true], [false, true], iter_starts(), iter_starts(), false), lend(0, 1))) == Answer::no(Why::closed(1)) { Refl() }
+        theorem list_is_closed(): answer(finds(library(), Signature::mk(2, [true, true], [Way::write, Way::along], iter_starts(), iter_starts(), false), lend(0, 1))) == Answer::no(Why::closed(1)) { Refl() }
 
         // The same, but `rows[k]` gets another row in between, and `k` could be `i`. The fresh row
         // lies in owner 1.
@@ -316,15 +646,15 @@ namespace Places {
         // The place is stored in `it`, and the call to `next` counts on it.
         fn next_after_swap() → List<Code> { append(iter_start(), [lend(5, 2), loop_(one_after([next_call(2, 3), lend(6, 1), swap_(6, 5)]))]) }
 
-        theorem stale_in_iter(): passes(3, next_after_swap()) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(2, 2), (3, 4)]))) { Refl() }
+        theorem stale_in_iter(): passes(3, next_after_swap()) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(3, 4)]))) { Refl() }
 
         // let mut it = xs.iter_mut(); xs[0] = 5; it.next();
         // What `it` holds has ended, although the place itself is as good as before.
-        theorem used_under_iter(): passes(2, [lend(0, 0), lend(1, 1), store_ref(0, 1), let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4), along_(1, 1), next_call(2, 3)]) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(2, 2), (3, 4)]))) { Refl() }
+        theorem used_under_iter(): passes(2, [lend(0, 0), lend(1, 1), store_ref(0, 1), let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4), along_(1, 1), next_call(2, 3)]) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(3, 4)]))) { Refl() }
 
         // fn poke(it: &mut Iter, xs: &mut List) { xs[0] = 5; }
         // It would have to say that `it` can't be used behind it, and it promises the opposite.
-        theorem keeps_quiet(): answer(check_code(sigs(table_of(library())), Signature::mk(2, Nil, Nil, iter_starts(), iter_starts(), false), one_after([let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4)]))) == Answer::no(Why::promise) { Refl() }
+        theorem keeps_quiet(): answer(check_code(sigs(table_of(library())), Signature::mk(2, Nil, Nil, iter_starts(), iter_starts(), false), 0, one_after([let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4)]))) == Answer::no(Why::promise) { Refl() }
 
         // let x = &mut a[0]; loop { *x = 5; swap(a, b); }
         // It is right the first time round, and wrong the second.
@@ -343,7 +673,7 @@ namespace Places {
         // fn spot(t: &mut List) → &mut{t} u64
         // It goes to the end, puts an empty node there, and returns its place. So it may move what is
         // in `t`, and doesn't promise otherwise.
-        fn spot() → Program { routine(library0(), 1, Nil, Nil, plain(1, 1), append_code()) }
+        fn spot() → Program { routine(library0(), 1, Nil, Nil, plain(1, 0), append_code()) }
 
         fn with_spot() → List<Program> { append(library(), [spot()]) }
 
@@ -371,7 +701,9 @@ namespace Places {
         theorem not_the_whole(): tries_shop(append(five_spots(), append([spot_in(12, 0)], five_fills()))) == Answer::no(Why::ended(6)) { Refl() }
 
         // `it` holds a place in `xs`, and only `it` is lent. The routine couldn't say what that place is.
-        theorem list_not_lent(): passes(2, append(iter_start(), [call(2, [0], Nil, Nil)])) == Answer::no(Why::escapes(Call::mk(2, [0], Nil, Nil))) { Refl() }
+        fn one_iter() → Program { routine(library0(), 1, Nil, Nil, begins(1, [(0, Nil)], Nil), Code::skip) }
+
+        theorem list_not_lent(): check(append(library(), [one_iter()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0], Nil, Nil)]))) == Answer::no(Why::escapes(Call::mk(6, [0], Nil, Nil))) { Refl() }
 
         // `append` promises to leave the nodes where they are, and puts one in.
         theorem breaks_its_word(): answer(finds(library(), Signature::mk(1, [true], Nil, plain(1, 1), plain(1, 1), false), append_code())) == Answer::no(Why::unsteady(Call::mk(0, [1], Nil, Nil))) { Refl() }

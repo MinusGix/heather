@@ -40,6 +40,8 @@ fn false_goals_have_counterexamples() {
         // Only one word is at fault, and it is the same every time.
         ("theorem b(x: BitVec(64), h: BitVec::unsigned_le(BitVec::ofNat(18446744073709551615), x)): BitVec::unsigned_lt(x, BitVec::add(x, BitVec::ofNat(1)))",
             &[example, "\n  x = 18446744073709551615"]),
+        // Wider than a machine word, with nothing in the upper half.
+        ("theorem wide(x: BitVec(128), h: BitVec::unsigned_lt(x, BitVec::ofNat(1))): BitVec::add(x, x) == BitVec::ofNat(1)", &[example, "\n  x = 0"]),
         ("theorem c(b: Bool, h: b == false): b == true", &[example, "\n  b = false"]),
         // What isn't understood is arbitrary, and the message says so.
         ("theorem d(f: BitVec(8) → BitVec(8), x: BitVec(8)): f(x) == BitVec::zero()", &["the goal can be false\n", "These parts could have any value as far as bv_decide knows", "\n  f(x) = "]),

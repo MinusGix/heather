@@ -93,7 +93,7 @@ struct Guard { tested: Vec<bool>, calls: Vec<usize> }
 /// What the compiler says about a function.
 #[derive(Default)]
 struct Answer {
-    /// The buffers that it changes. The first one has number 1.
+    /// The buffers that it changes. The first one has the number `FIRST_OWN`.
     wrote: Vec<u8>,
     /// The words of stack that the functions that it calls and the tests need, if that is
     /// always the same.
@@ -104,6 +104,9 @@ struct Answer {
 
 /// What the optimizer may use.
 const RULES: &str = "    // What the optimizer may use: every `rule theorem` in scope.\n    fn rules → Native::Optimize::Rules() { by rules }\n";
+
+/// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
+const FIRST_OWN: u8 = 6;
 
 /// Registered native code, by the number and the name of its constant, with what it calls.
 struct Called {
@@ -297,9 +300,29 @@ impl Questions {
         let found = client.elaborate(&self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
         match found {
             Ok(lines) if lines.is_empty() => format!("{}: no fact is missing that a rule asks for.", f.name),
-            Ok(lines) => format!("{}:\n{}", f.name, String::from_utf8_lossy(&lines).lines().map(|l| format!("  {l}\n")).collect::<String>().trim_end()),
+            Ok(lines) => format!("{}:\n{}", f.name, self.placed(f, &String::from_utf8_lossy(&lines)).trim_end()),
             Err(why) => format!("{}: can't say which facts are missing: {why}", f.name),
         }
+    }
+
+    /// A report for a person: before each line stands where the function computes the value
+    /// that the line starts with, if that is clear.
+    fn placed(&self, f: &Compiled<'_>, lines: &str) -> String {
+        let source = self.files.iter().find_map(|file| Some((file, f.path.strip_prefix(&file.name)?.strip_prefix("::")?)));
+        let source = source.and_then(|(file, name)| { let ast = parse_file(&file.text); Some((file, ast[function(&ast, name)?].span, ast)) });
+        let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
+        let mut lines: Vec<_> = lines.lines().map(|line| {
+            let at = source.as_ref().and_then(|(file, whole, ast)| {
+                let shown = line.strip_prefix('`')?.split_once('`')?.0;
+                Some((files::position(&file.text, place::find(ast, *whole, &params, shown)? as usize), files::label(&file.path)))
+            });
+            (at.is_none(), at, line)
+        }).collect();
+        lines.sort();
+        lines.iter().map(|(_, at, line)| match at {
+            Some(((row, column), path)) => format!("  {path}:{row}:{column}: {line}\n"),
+            None => format!("  {line}\n"),
+        }).collect()
     }
 
     /// Let the kernel compile some routines, and put them at the end. Only the first may
@@ -887,7 +910,7 @@ impl Compiled<'_> {
                     Type::Bit => { assumed.push(format!("{name} is 0 or 1")); args.push(format!("uint64_t {name}")) }
                     Type::Word(_) => args.push(format!("{} {name}", t.c())),
                     Type::Buffer(_) => {
-                        let writes = self.answer.wrote.contains(&(buffers.len() as u8 + 1));
+                        let writes = self.answer.wrote.contains(&(buffers.len() as u8 + FIRST_OWN));
                         let length = c_name(&format!("{name}_length"), i, &mut taken);
                         assumed.push(format!("{name} points to {length} items that can be read{}, or {length} is 0", if writes { " and written" } else { "" }));
                         args.push(format!("{}{}{name}", if writes { "" } else { "const " }, t.c()));

@@ -242,7 +242,7 @@ impl<H: Host> Run<'_, H> {
                 neg_of_nat: self.id("negOfNat")?,
             };
             let (env, levels, ctx) = self.host.context();
-            return Simp::in_context(env, levels, ctx).rat_ring(goal, ids, &laws, None).map_err(kernel);
+            return Simp::in_context(env, levels, ctx).rat_ring(goal, ids, &laws).map_err(kernel);
         }
         let goal = self.whnf(goal)?;
         let (env, levels, ctx) = self.host.context();

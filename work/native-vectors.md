@@ -16,6 +16,6 @@ A program can start with room for two items, push enough to grow twice and read 
 Step 4 waits for references in the new compiler (assumptions 1, 3 and 6 in §14 of the design), and for the compiler to take the functions of the heap: it refuses `take`, `give` and `Pages::new` at the moment, mostly because of two rules of the optimizer. [[heap-functions-too-large-to-compile]] has the steps of each part. When they compile, make a test of `examples/compiler-sketch/heap_for_c.c`.
 
 ## Handoff
-The full `scripts/test` with master 126d0092e is running. 358 of the proofs rest on the fast kernel alone ([[small-kernel-opens-numbers-under-succ]]).
+The full `scripts/test` with master 888c01e0d is running. 378 of the proofs rest on the fast kernel alone ([[small-kernel-opens-numbers-under-succ]]).
 
 [Running out of memory](../docs/native/ran-out.md) says how a routine comes back with "ran out", and asks machine code one question. See `docs/native/native-heap-arena-design.md` for the reasons behind the old arena, and [[arena-handles-push-and-new-vec]]. Bring the same operations back to the growable map.

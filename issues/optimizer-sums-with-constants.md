@@ -14,7 +14,7 @@ fn four(x: u64) → u64 { x + 1 + 2 + 3 + 4 }
 
 `heather build --export four` says that the kernel needs more than 100 million steps to run the compiler, and "Split the function into shorter ones". It is as short as that.
 
-Steps of the kernel for one function, in millions, with `claude/next` at 622ac901a. `master` at 126d0092e refuses the same ones:
+Steps of the kernel for one function, in millions, with `claude/next` at 622ac901a, which is on `master` now:
 
 | | Steps | Without `add_later` |
 | --- | --- | --- |

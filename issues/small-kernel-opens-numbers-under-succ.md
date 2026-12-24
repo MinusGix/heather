@@ -31,7 +31,7 @@ Measured with that line in a build that wasn't committed, on master 851b337c6 wi
 | `std/memory/heap` | 134 | 92 |
 | the rest | 521 | 488 |
 
-Later on the same day, with blocks of more than a page, a second row of bits and the hash table in `std/memory/store`, it is 247 for the heap and 111 for that table. I didn't measure these with the line.
+Later on the same day, with blocks of more than a page, a second row of bits and the hash table in `std/memory/store`, it is 267 for the heap and 111 for that table. I didn't measure these with the line.
 
 21 of the 33 others are about words, in `std/data/bitvec`. The theorem `t` about `a < 0xffffffff` in [[small-kernel-opens-structures-first]] doesn't finish with the line either, so that has another cause.
 

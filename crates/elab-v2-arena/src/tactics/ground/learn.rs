@@ -456,17 +456,21 @@ impl Ground<'_, '_, '_> {
                 {
                     return Ok(Some(Equation { ty: self.boolean, left: x, right: self.truth[1], proof }));
                 }
-                if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Product) && let [a, b] = args[..]
-                    && let Some(e) = self.literal_product(x, a, b)?
-                {
-                    return Ok(Some(e));
-                }
                 if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Plus) && let [a, b] = args[..] {
                     let zero = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(0));
                     let found = if zero(self, a) { Some((b, "Ground::zero_left")) } else if zero(self, b) { Some((a, "Ground::zero_right")) } else { None };
                     if let Some((right, law)) = found {
                         let ty = self.el.a.put(N::Nat)?;
                         return Ok(Some(Equation { ty, left: x, right, proof: self.call(law, &[right])? }));
+                    }
+                }
+                // A constant factor comes first.
+                if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Times) && let [a, b] = args[..] {
+                    let constant = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(_) | N::Big(_));
+                    if constant(self, b) && !constant(self, a) {
+                        let ty = self.el.a.put(N::Nat)?;
+                        let turned = self.operation(Known::Times, &[b, a])?;
+                        return Ok(Some(Equation { ty, left: x, right: self.value(turned)?, proof: self.call("Ground::turned", &[a, b])? }));
                     }
                 }
                 // Both compute on the first bit. The second can be the known one.
@@ -835,10 +839,16 @@ impl Ground<'_, '_, '_> {
         Ok(false)
     }
 
+    /// Whether `omega` sees through `x`: a sum, or a product with a constant.
     fn is_sum(&self, x: Local) -> bool {
-        match self.el.a.head_of(x) {
+        let (h, args) = self.el.a.head_args(x);
+        match h {
             N::Succ(_) => true,
-            N::Global(id, _) => matches!(self.known.get(&id), Some(Known::Plus | Known::Product | Known::Add)),
+            N::Global(id, _) => match self.known.get(&id) {
+                Some(Known::Plus) => true,
+                Some(Known::Times) => args.iter().any(|&a| matches!(self.el.a.get(a), N::Zero | N::Lit(_) | N::Big(_))),
+                _ => false,
+            },
             _ => false,
         }
     }

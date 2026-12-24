@@ -63,7 +63,7 @@ fn project() {
             ("std::core::bool", 150, 110),
             ("std::core::clone", 22, 6),
             ("std::core::common", 0, 0),
-            ("std::core::condition", 34, 19),
+            ("std::core::condition", 40, 23),
             ("std::core::erased", 2, 1),
             ("std::core::logic", 67, 50),
             ("std::core::loop", 117, 77),

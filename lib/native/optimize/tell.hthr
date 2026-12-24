@@ -132,28 +132,24 @@ namespace Native {
             }
 
             // Whether `k` says more about the class than the graph knows.
-            fn is_news(p: Property, t: Ty, k: p.About(t), c: Option<Class(p)>) → Bool {
-                match c {
+            fn is_news(p: Property, t: Ty, k: p.About(t), c: Class(p)) → Bool {
+                match same_ty(t, c.ty) {
                     None => false,
-                    Some(c) => match same_ty(t, c.ty) {
-                        None => false,
-                        Some(q) => p.more(c.ty, p.both(c.ty, c.known, carry(p.About, t, c.ty, q, k)), c.known)
-                    }
+                    Some(q) => p.more(c.ty, p.both(c.ty, c.known, carry(p.About, t, c.ty, q, k)), c.known)
                 }
             }
 
             // What isn't news is told no further. Otherwise the work would be the number of forms
-            // of a class to the power of `depth`.
+            // of a class to the power of `depth`. It is told to the forms that the class has now.
+            // If it turns out to be a constant, it joins the class of that, where every form was
+            // told before. All tests that are known to be false are there.
             fn tell(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), depth: Nat) → Teller(p) {
                 match depth {
                     Zero => |n, t, k, G| learn(p, again, n, t, k, G),
-                    Succ(_) with (less) => |n, u, k, G| one_of(is_news(p, u, k, Table::get(G.classes, root(p, G, n))), {
-                        let G = learn(p, again, root(p, G, n), u, k, G);
-                        match Table::get(G.classes, root(p, G, n)) {
-                            None => G,
-                            Some(c) => for_each(p, tell_args(p, t, again, less, n), c.forms)(G)
-                        }
-                    }, G)
+                    Succ(_) with (less) => |n, u, k, G| match Table::get(G.classes, root(p, G, n)) {
+                        None => G,
+                        Some(c) => one_of(is_news(p, u, k, c), for_each(p, tell_args(p, t, again, less, n), c.forms)(learn(p, again, root(p, G, n), u, k, G)), G)
+                    }
                 }
             }
 
@@ -190,22 +186,22 @@ namespace Native {
             match depth {
                 Zero => |n, t, k, v, i, g, G, h, x| learn_keeps(p, vals, again, a, g, G, h, n, t, k, v, x, i),
                 Succ(d) with (ih) => |n, u, k, v, i, g, G, h, x| {
-                    let l = learn_keeps(p, vals, again, a, g, G, h, Graph::root(p, G, n), u, k, v, root_is(p, g, vals, G, h, n, _, x), i);
+                    let x2 = root_is(p, g, vals, G, h, n, _, x);
+                    let l = learn_keeps(p, vals, again, a, g, G, h, Graph::root(p, G, n), u, k, v, x2, i);
                     let H = Graph::learn(p, again, Graph::root(p, G, n), u, k, G);
-                    let go: (c: Option<Class(p)>) → Table::get(H.classes, Graph::root(p, H, n)) == c → Later(p, l.now, vals, match c {
-                        None => H,
-                        Some(c) => Graph::for_each(p, Graph::tell_args(p, t, again, Graph::tell(p, t, again, d), n), c.forms)(H)
+                    let go: (c: Option<Class(p)>) → Table::get(G.classes, Graph::root(p, G, n)) == c → Later(p, g, vals, match c {
+                        None => G,
+                        Some(c) => one_of(Graph::is_news(p, u, k, c), Graph::for_each(p, Graph::tell_args(p, t, again, Graph::tell(p, t, again, d), n), c.forms)(H), G)
                     }) = |c| match c {
-                        None => |_| later_self(p, l.now, vals, H, l.holds),
+                        None => |_| later_self(p, g, vals, G, h),
                         Some(c) => |r| {
-                            let j = l.holds.each(_, c, r);
-                            let y = l.more(n, _, x);
-                            let same_ = Option::some_inj(_, _, chain(flip(j.here), root_is(p, l.now, vals, H, l.holds, n, _, y)));
-                            looks_keep(p, vals, Graph::tell_args(p, t, again, Graph::tell(p, t, again, d)), tell_args_keeps(p, t, vals, again, a, Graph::tell(p, t, again, d), ih), n, Value::mk(u, v), c.forms)(l.now, H, l.holds, y, carry(NodesAre(l.now, c.forms), _, _, same_, j.forms))
+                            let j = h.each(_, c, r);
+                            let fs = carry(NodesAre(g, c.forms), _, _, Option::some_inj(_, _, chain(flip(j.here), x2)), j.forms);
+                            let m = looks_keep(p, vals, Graph::tell_args(p, t, again, Graph::tell(p, t, again, d)), tell_args_keeps(p, t, vals, again, a, Graph::tell(p, t, again, d), ih), n, Value::mk(u, v), c.forms)(l.now, H, l.holds, l.more(n, _, x), nodes_grow(g, l.now, l.more, c.forms, _)(fs));
+                            one_of_is(Later(p, g, vals), Graph::is_news(p, u, k, c), _, G, Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds), later_self(p, g, vals, G, h))
                         }
                     };
-                    let m = go(_, Refl());
-                    one_of_is(Later(p, g, vals), Graph::is_news(p, u, k, Table::get(G.classes, Graph::root(p, G, n))), _, G, Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds), later_self(p, g, vals, G, h))
+                    go(_, Refl())
                 }
             }
         }

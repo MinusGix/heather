@@ -86,6 +86,25 @@ namespace Native {
                 }
             }
 
+            fn constant_class(p: Property, c: Option<Class(p)>) → Bool {
+                match c {
+                    None => false,
+                    Some(c) => match c.cheap {
+                        None => false,
+                        Some(f) => is_constant(f.op)
+                    }
+                }
+            }
+
+            // Without the constants: a new fact says nothing more about those. All tests that are
+            // known to be false are one class, so looking at that again would look at each of them.
+            fn still_open(p: Property, G: Graph(p), ns: List<Nat>) → List<Nat> {
+                match ns {
+                    Nil => Nil,
+                    Cons(n, _) with (ih) => one_of(constant_class(p, Table::get(G.classes, n)), ih, Cons(n, ih))
+                }
+            }
+
             fn users_of(p: Property, G: Graph(p), n: Nat) → List<Nat> { each_once(p, G, users(p, Table::get(G.classes, n))) }
 
             // Classes `a` and `b` have the same value.
@@ -160,7 +179,8 @@ namespace Native {
                 Some(_) => match t {
                     bit => (),
                     word(_) => i,
-                    buffer(_) => i
+                    buffer(_) => i,
+                    thing(_) => i
                 }
             }
         }
@@ -176,7 +196,7 @@ namespace Native {
             fn with_known(p: Property, c: Class(p), k: p.About(c.ty)) → Class(p) { c with { known = k, held = held_known(c.ty, c.first, c.held) } }
 
             fn learn_more(p: Property, again: Nat → Graph(p) → Graph(p), n: Nat, c: Class(p), k: p.About(c.ty), G: Graph(p)) → Graph(p) {
-                one_of(p.more(c.ty, k, c.known), for_each(p, again, each_once(p, G, c.users))(settle(p, again, n, edited(p, G, n, Some(c), |_| with_known(p, c, k)))), G)
+                one_of(p.more(c.ty, k, c.known), for_each(p, again, still_open(p, G, each_once(p, G, c.users)))(settle(p, again, n, edited(p, G, n, Some(c), |_| with_known(p, c, k)))), G)
             }
 
             fn learn_at(p: Property, again: Nat → Graph(p) → Graph(p), n: Nat, t: Ty, k: p.About(t), c: Option<Class(p)>, G: Graph(p)) → Graph(p) {

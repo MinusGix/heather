@@ -9,16 +9,13 @@ import std::data::list::list;
 import std::num;
 import std::tactic::ground;
 import std::world::error::{ Error };
-import std::world::linux::{ Answer, File, Send, index_sub_is, insist_is, settled };
+import std::world::linux::{ Answer, File, index_sub_is, insist_is, settled };
 import x86::Base::Bits;
-import x86::Base::Table;
-import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Thread::Linux;
 import x86::Thread::Outside;
-import x86::Thread::SysCall;
-import x86::Thread::Talks;
+import x86::Thread::Proceeds;
 import x86::Thread::Tree;
 
 namespace SendAll {
@@ -35,7 +32,7 @@ namespace SendAll {
     fn left(x: Bits(64), t: List<Byte>) → List<Byte> { rest(Answer::of(x), t) }
 
     // The calls that it makes with these answers.
-    fn calls(answers: List<Sight>, t: List<Byte>) → List<Linux::Request> {
+    fn calls(answers: List<Linux::Reply>, t: List<Byte>) → List<Linux::Request> {
         match answers generalizing (t) {
             Nil => match t {
                 Nil => Nil,
@@ -43,12 +40,12 @@ namespace SendAll {
             },
             Cons(a, _) with (later) => match t {
                 Nil => Nil,
-                Cons(_, _) => Cons(Linux::Request::write(Out::number, t), later(left(Table::get(a.gpr, Gpr::rax), t)))
+                Cons(_, _) => Cons(Linux::Request::write(Out::number, t), later(left(a.word, t)))
             }
         }
     }
 
-    theorem no_calls(answers: List<Sight>): calls(answers, Nil) = Nil {
+    theorem no_calls(answers: List<Linux::Reply>): calls(answers, Nil) = Nil {
         match answers {
             Nil => Refl(),
             Cons(_, _) => Refl()
@@ -66,7 +63,7 @@ namespace SendAll {
     // `send_some` and `send_all`, unfolded up to the next call.
     theorem some_once(out: Out, t: List<Byte>): File::send_some(out, t) = settled(Out::send(out, t), λ after => File::send_some(after, t)) {
         rw(File::send_some);
-        insist_is(λ(out: Out) => List::length(out.answers), λ file => Out::send(file, t), λ file => Out::fewer(file, t), out)
+        insist_is(λ(out: Out) => List::length(out.thing.answers), λ file => Out::send(file, t), λ file => Out::fewer(file, t), out)
     }
 
     theorem in_turn<A>(c, d: Bool, x, y: A): (if Bool::and(c, d) { x } else { y }) = if c { if d { x } else { y } } else { y } {
@@ -85,13 +82,13 @@ namespace SendAll {
     }
 
     // An empty text asks for nothing.
-    theorem nothing(out: Out): ((File::send_all(out, Nil)).snd).asked = out.asked ++ Nil {
+    theorem nothing(out: Out): ((File::send_all(out, Nil)).snd).thing.asked = out.thing.asked ++ Nil {
         rw(File::send_all);
-        flip(append_nil(out.asked))
+        flip(append_nil(out.thing.asked))
     }
 
     // It makes the calls above, one for each answer.
-    theorem asks(answers: List<Sight>, t: List<Byte>, asked: List<Linux::Request>): ((File::send_all(Out { answers: answers, asked: asked }, t)).snd).asked = asked ++ calls(answers, t) {
+    theorem asks(answers: List<Linux::Reply>, t: List<Byte>, asked: List<Linux::Request>): ((File::send_all(Out { thing: Thing { answers: answers, asked: asked } }, t)).snd).thing.asked = asked ++ calls(answers, t) {
         match answers generalizing (t, asked) {
             Nil => match t {
                 Nil => nothing(_),
@@ -104,60 +101,17 @@ namespace SendAll {
                 Nil => nothing(_),
                 Cons(b, t) => {
                     let write := Linux::Request::write(Out::number, Cons(b, t));
-                    let after := Out { answers: rest, asked: asked ++ [write] };
+                    let after := Out { thing: Thing { answers: rest, asked: asked ++ [write] } };
                     have stops: (asked ++ [write]) = asked ++ Cons(write, calls(rest, Nil)) := by rw(no_calls(rest));
-                    have goes: (t': List<Byte>) → ((File::send_all(after, t')).snd).asked = asked ++ Cons(write, calls(rest, t')) := λ t' => chain(later(t', asked ++ [write]), append_assoc(asked, [write], calls(rest, t')));
-                    have each: (answer: Answer<Nat>) → ((goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t))))).snd).asked = asked ++ Cons(write, calls(rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
-                        Answer::interrupted => chain(map_eq(λ(r: Pair<Option<Error>, Out>) => (r.snd).asked, _, _, flip(all_once(after, b, t))), goes(Cons(b, t))),
+                    have goes: (t': List<Byte>) → ((File::send_all(after, t')).snd).thing.asked = asked ++ Cons(write, calls(rest, t')) := λ t' => chain(later(t', asked ++ [write]), append_assoc(asked, [write], calls(rest, t')));
+                    have each: (answer: Answer<Nat>) → ((goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t))))).snd).thing.asked = asked ++ Cons(write, calls(rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
+                        Answer::interrupted => chain(map_eq(λ(r: Pair<Option<Error>, Out>) => (r.snd).thing.asked, _, _, flip(all_once(after, b, t))), goes(Cons(b, t))),
                         Answer::failed(_) => stops,
                         Answer::did(n) => if 0 < n { if n <= len(Cons(b, t)) { goes(drop(Cons(b, t), n)) } else { stops } } else { stops }
                     };
                     rw(all_once, some_once);
-                    each(Answer::of(Table::get(a.gpr, Gpr::rax)))
+                    each(Answer::of(a.word))
                 }
-            }
-        }
-    }
-
-    // `r` is what is left of `t` after these answers, and each of them was asked for.
-    fn Unsent(answers: List<Sight>, t, r: List<Byte>) → Sort {
-        match answers generalizing (t) {
-            Nil => t = r,
-            Cons(a, _) with (Later) => Pair<¬(t = Nil), Later(left(Table::get(a.gpr, Gpr::rax), t))>
-        }
-    }
-
-    theorem one_more(answers: List<Sight>, t, r: List<Byte>, a: Sight, h: Unsent(answers, t, r), some: ¬(r = Nil)): Unsent(answers ++ [a], t, left(Table::get(a.gpr, Gpr::rax), r)) {
-        match answers generalizing (t, h) {
-            Nil => (λ none => some(chain(flip(h), none)), map_eq(left(Table::get(a.gpr, Gpr::rax)), _, _, h)),
-            Cons(a', _) with (later) => (h.fst, later(left(Table::get(a'.gpr, Gpr::rax), t), h.snd))
-        }
-    }
-
-    // If something is left, writing it is the next call.
-    theorem then_writes(answers: List<Sight>, t: List<Byte>, b: Byte, r: List<Byte>, last: Linux::Request, h: Unsent(answers, t, Cons(b, r))): List::get_opt(calls(answers, t) ++ [last], List::length(answers)) = Some(Linux::Request::write(Out::number, Cons(b, r))) {
-        match answers generalizing (t, h) {
-            Nil => {
-                rw(h);
-                Refl()
-            },
-            Cons(a, _) with (later) => match t generalizing (h) {
-                Nil => false_elim(h.fst(Refl())),
-                Cons(b', t) => later(left(Table::get(a.gpr, Gpr::rax), Cons(b', t)), h.snd)
-            }
-        }
-    }
-
-    // If not, that is what comes after.
-    theorem then_ends(answers: List<Sight>, t: List<Byte>, last: Linux::Request, h: Unsent(answers, t, Nil)): List::get_opt(calls(answers, t) ++ [last], List::length(answers)) = Some(last) {
-        match answers generalizing (t, h) {
-            Nil => {
-                rw(h);
-                Refl()
-            },
-            Cons(a, _) with (later) => match t generalizing (h) {
-                Nil => false_elim(h.fst(Refl())),
-                Cons(b', t) => later(left(Table::get(a.gpr, Gpr::rax), Cons(b', t)), h.snd)
             }
         }
     }
@@ -245,13 +199,17 @@ namespace SendAll {
         fits(Bits::toNat(x), t, some, whole)
     }
 
+    theorem is_four(x: Bits(64), four: Bits::toNat(BitVec::neg(x)) = 4): x = BitVec::neg(bv(4, 64)) {
+        have word: BitVec::neg(x) = bv(4, 64) := BitVec::toNat_inj(BitVec::neg(x), bv(4, 64), four);
+        chain(flip(BitVec::neg_neg(x)), map_eq(λ(y: Bits(64)) => BitVec::neg(y), _, _, word))
+    }
+
     // After an answer that is as large as the text, or is 0, there is nothing left to do.
     theorem gives_up(x: Bits(64), t: List<Byte>, real: ¬(x = BitVec::neg(bv(4, 64))), h: (Bits::toNat(x) = 0) ∨ (len(t) <= Bits::toNat(x))): left(x, t) = Nil {
         let k := Bits::toNat(BitVec::neg(x));
         have each: (error: Bool) → rest(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(Bits::toNat(x)) }, t) = Nil := λ error => match error {
             true => if four: k = 4 {
-                have word: BitVec::neg(x) = bv(4, 64) := BitVec::toNat_inj(BitVec::neg(x), bv(4, 64), four);
-                false_elim(real(chain(flip(BitVec::neg_neg(x)), map_eq(λ(y: Bits(64)) => BitVec::neg(y), _, _, word))))
+                false_elim(real(is_four(x, four)))
             } else { Refl() },
             false => fits_not(Bits::toNat(x), t, h)
         };

@@ -63,6 +63,15 @@ namespace Native {
             }
         }
 
+        // A constant. A table isn't one: its place is computed, and stays in a register.
+        fn is_constant(o: Op) → Bool {
+            match o {
+                word(_, _) => true,
+                flag(_) => true,
+                _ => false
+            }
+        }
+
         // It is there for what its condition says, and not for its result.
         fn is_known(o: Op) → Bool {
             match o {
@@ -314,7 +323,8 @@ namespace Native {
             match t {
                 word(w) => |v| Some(Node::mk(Op::word(w, v), Nil)),
                 bit => |v| Some(Node::mk(Op::flag(v), Nil)),
-                buffer(_) => |_| None
+                buffer(_) => |_| None,
+                thing(_) => |_| None
             }
         }
 
@@ -322,7 +332,8 @@ namespace Native {
             match t {
                 word(w) => |v| NodeIs::mk((), (), (), Refl()),
                 bit => |v| NodeIs::mk((), (), (), Refl()),
-                buffer(_) => |_| ()
+                buffer(_) => |_| (),
+                thing(_) => |_| ()
             }
         }
 

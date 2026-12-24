@@ -97,7 +97,7 @@ impl Elab<'_, '_> {
         Ok((char, items))
     }
 
-    fn bytes(&mut self, codes: &[u32]) -> Result<(E, Vec<E>)> {
+    pub(super) fn bytes(&mut self, codes: &[u32]) -> Result<(E, Vec<E>)> {
         let ids = self.module.known("BitVec").zip(self.module.known("BitVec::ofNat"));
         let (ty, of) = ids.ok_or("a byte literal needs the library's `BitVec`: import std::data::bitvec::core")?;
         let eight = self.a.put(Lit(8))?;

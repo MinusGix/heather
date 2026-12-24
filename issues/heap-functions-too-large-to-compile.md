@@ -9,7 +9,7 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-The heap in [pages.hthr](../lib/std/memory/heap/pages.hthr) is the first user of its compiler that is larger than an example. On 2026-12-24 `take` and `give` compiled with the reader of `claude/reader` at that time, and ran from C. With `master` at 126d0092e, and with `claude/next` at 622ac901a, they don't:
+The heap in [pages.hthr](../lib/std/memory/heap/pages.hthr) is the first user of its compiler that is larger than an example. On 2026-12-24 `take` and `give` compiled with the reader of `claude/reader` at that time, and ran from C. With `master` at 126d0092e and at 888c01e0d they don't:
 
 | `heather build` | says |
 | --- | --- |
@@ -17,7 +17,7 @@ The heap in [pages.hthr](../lib/std/memory/heap/pages.hthr) is the first user of
 | `Pages::new`, all of it | the same |
 | `Pages::new` without its last loop | the kernel reached its nesting limit before it could decide this declaration |
 
-The messages say what to do, but that isn't the reason: `page_in` alone is refused, and it is 26 instructions. Here are the parts, for 32 pages. The steps are the kernel's, in millions, with `claude/next`. "Without" is without the two rules in [[optimizer-sums-with-constants]].
+The messages say what to do, but that isn't the reason: `page_in` alone is refused, and it is 26 instructions. Here are the parts, for 32 pages. The steps are the kernel's, in millions, with `claude/next` at 622ac901a, which is on `master` now. "Without" is without the two rules in [[optimizer-sums-with-constants]].
 
 | | Steps | Without | Instructions |
 | --- | --- | --- | --- |

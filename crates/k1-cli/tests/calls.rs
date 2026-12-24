@@ -38,6 +38,22 @@ fn a_method_that_is_not_there() {
     wrong_refusals("methods", BELOW, &refused.each_ref().map(|(source, why)| (source.as_str(), *why)));
 }
 
+/// `CommMonoid<u64>(?op)` is asked for in the same call as the loop with `?op`. The loop comes first,
+/// or every loop on `u64` would be taken for a sum.
+#[test]
+fn a_loop_says_which_operation_needs_laws() {
+    let (ok, text) = check("lanes", &[include_str!("lanes.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+    let hash = "import std::data::lanes;\nfn mixed(h, x: u64) → u64 { (h ⊕ x) * 31 }\nfn hash(xs: List<u64>) → u64 { let mut h = 0; for x in xs { h := mixed(h, x); } h }\n";
+    wrong_refusals("lanes-hash", hash, &[
+        ("theorem t(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, hash(xs) = fast { ⟨_, Loop::each_in_lanes(4, by omega, xs, 0, fits)⟩ }",
+            "error: there is no instance of `CommMonoid<u64>(mixed)`\n"),
+        // Said out loud, it's the same sentence.
+        ("theorem t(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, hash(xs) = fast { ⟨_, Loop::each_in_lanes(4, by omega, op := mixed, xs, 0, fits)⟩ }",
+            "error: there is no instance of `CommMonoid<u64>(mixed)`\n"),
+    ]);
+}
+
 #[test]
 fn a_receiver_that_changes_is_a_variable() {
     wrong_refusals("lent", "import std::core;\nstruct Log { count: Nat }\nfn Log::write(n: Nat, to: &mut Log) { to = Log(count := n); }\n", &[

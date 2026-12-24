@@ -175,16 +175,6 @@ namespace Native {
             }
         }
 
-        fn is_label(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Nat → Bool {
-            match l {
-                here(_, _) => |n| same(n, 0),
-                there(_, _, _, _) with (ih) => |n| match n {
-                    Zero => false,
-                    Succ(n) => ih(n)
-                }
-            }
-        }
-
         // `outer` says what the places from before the loop hold, and there are `base` of them.
         fn shape_at(outer: Nat → Shape, base: Nat, inside: Table<Shape>, n: Nat) → Shape {
             match leb(Succ(n), base) {
