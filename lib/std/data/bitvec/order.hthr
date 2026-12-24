@@ -1,5 +1,6 @@
 import std::algebra::algebra;
 import self::nat;
+import std::num::facts;
 import std::order::order;
 
 // Pull the natural order back along the injective unsigned value.
@@ -53,4 +54,32 @@ namespace BitVec {
     fn word_umin(n: Nat, x, y: BitVec(n)) → BitVec(n) { umin(x, y) }
 
     inst fn umin_monoid(implicit n: Nat) → CommMonoid<BitVec(n)>(word_umin(n)) { identity_comm_monoid(word_umin(n), all_ones(), λ a b c => umin_assoc(a, b, c), λ a => umin_all_ones_l(a), λ a b => umin_comm(a, b)) }
+}
+
+// The larger of two words, by the same embedding.
+theorem word_max_comm(a, b: Nat): max(a, b) = max(b, a) { by omega }
+
+theorem word_max_assoc(a, b, c: Nat): max(max(a, b), c) = max(a, max(b, c)) { by omega }
+
+namespace BitVec {
+    fn umax({ n: Nat }, a, b: BitVec(n)) → BitVec(n) { select(unsigned_le_bit(a, b), b, a) }
+
+    theorem toNat_umax({ n: Nat }, x, y: BitVec(n)): toNat(umax(x, y)) = max(toNat(x), toNat(y)) { read_selected(unsigned_le_bit(x, y), y, x) }
+
+    fn word_umax(n: Nat, x, y: BitVec(n)) → BitVec(n) { umax(x, y) }
+
+    theorem umax_comm({ n: Nat }, x, y: BitVec(n)): umax(x, y) = umax(y, x) { toNat_inj(_, _, nchain(toNat_umax(x, y), nchain(word_max_comm(toNat(x), toNat(y)), nflip(toNat_umax(y, x))))) }
+
+    theorem umax_assoc({ n: Nat }, x, y, z: BitVec(n)): umax(umax(x, y), z) = umax(x, umax(y, z)) {
+        let l = nchain(toNat_umax(umax(x, y), z), nunder(λ a => max(a, toNat(z)), toNat_umax(x, y)));
+        let r = nchain(toNat_umax(x, umax(y, z)), nunder(max(toNat(x)), toNat_umax(y, z)));
+        toNat_inj(_, _, nchain(l, nchain(word_max_assoc(toNat(x), toNat(y), toNat(z)), nflip(r))))
+    }
+
+    theorem umax_zero_l({ n: Nat }, x: BitVec(n)): umax(ofNat(0), x) = x {
+        have zero_is: toNat(ofNat(0, n := n)) = 0 := by rw(ofNat_zero(n), toNat_zero(n));
+        toNat_inj(_, _, nchain(toNat_umax(ofNat(0), x), by omega))
+    }
+
+    inst fn umax_monoid(implicit n: Nat) → CommMonoid<BitVec(n)>(word_umax(n)) { identity_comm_monoid(word_umax(n), ofNat(0), λ a b c => umax_assoc(a, b, c), λ a => umax_zero_l(a), λ a b => umax_comm(a, b)) }
 }

@@ -264,6 +264,8 @@ struct Slot {
     ty: ExprId,
     solution: Option<ExprId>,
     watch: Option<usize>,
+    /// Whether a class is about it, as in `CommMonoid<u64>(?op)`.
+    asked: bool,
 }
 struct Equation {
     /// The kernel compares these sides anyway, so they only matter while they
@@ -804,6 +806,7 @@ impl Arena {
             ty,
             solution: None,
             watch: None,
+            asked: false,
         });
         let mut x = self.put(Meta(m))?;
         for i in (0..ctx.len()).rev() {
@@ -1229,9 +1232,9 @@ impl Arena {
             };
         }
         let new = MetaId(self.slots.len().try_into().map_err(|_| "meta overflow")?);
-        let Slot { site, scope, .. } = self.slots[m.0 as usize];
+        let Slot { site, scope, asked, .. } = self.slots[m.0 as usize];
         let scope = keep.iter().take(scope).filter(|k| **k).count();
-        self.slots.push(Slot { site, scope, ty, solution: None, watch: None });
+        self.slots.push(Slot { site, scope, ty, solution: None, watch: None, asked });
         let mut body = self.put(Meta(new))?;
         for (k, _) in keep.iter().enumerate().filter(|(_, keep)| **keep) {
             let v = self.put(Var((keep.len() - 1 - k) as u32))?;
@@ -1655,6 +1658,42 @@ impl Arena {
         }
         Ok(())
     }
+    /// The class of an instance that is still to be found.
+    pub(super) fn asked_about(&mut self, class: ExprId) -> Result<()> {
+        let class = self.zonk(class)?;
+        for arg in self.head_args(class).1 {
+            if let Some(m) = self.flex(arg) { self.slots[m.0 as usize].asked = true; }
+        }
+        Ok(())
+    }
+    /// If `?op(t, ?f(x))` is `xor(t, count(x))`, take `xor` for `?op` and `count(x)` for `?f(x)`. This is a
+    /// guess, and only for a function that a class is about. Without it, the first instance for the
+    /// type would say what the function is.
+    fn names_function(&mut self, module: &Module, call: ExprId, value: ExprId, d: usize) -> Result<bool> {
+        let Some(m) = self.flex(call) else { return Ok(false) };
+        let Slot { asked: true, scope, .. } = self.slots[m.0 as usize] else { return Ok(false) };
+        let (mut f, mut g) = (self.zonk(call)?, self.beta(value)?);
+        // The first arguments of a hole are what it can see where it was made.
+        let given = self.head_args(f).1.len().saturating_sub(scope);
+        let mut args = vec![];
+        for _ in 0..given {
+            let (App(h, x), App(k, y)) = (self.get(f), self.get(g)) else { return Ok(false) };
+            args.push((x, y));
+            (f, g) = (h, k);
+        }
+        if given == 0 { return Ok(false) }
+        let mark = self.mark();
+        let agree = self.assign(module, f, g).and_then(|done| {
+            ensure(done, "non-pattern")?;
+            args.into_iter().rev().try_for_each(|(x, y)| self.compare(module, x, y, d + 1, false))
+        });
+        match agree {
+            Ok(()) => { module.presumed.set(true); return Ok(true) }
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => self.rollback(mark),
+        }
+        Ok(false)
+    }
     /// Nothing else will fill the holes that equations still wait for, so
     /// compare each one now.
     pub(super) fn match_waiting(&mut self, module: &Module) -> Result<()> {
@@ -1864,6 +1903,10 @@ impl Arena {
             for x in [a, b] {
                 if let Some((m, n)) = self.unknown_record(module, x, d)? && self.expand(module, m, n)? { return Ok(Some((a, b))) }
             }
+        }
+        if self.eager && !self.trying && left.is_some() != right.is_some() {
+            let (hole, value) = if left.is_some() { (a, original.1) } else { (b, original.0) };
+            if self.names_function(module, hole, value, d)? { return Ok(None) }
         }
         let blockers = if self.trying || !self.patient || left.or(right).is_some() { [None; 2] } else {
             [self.blocker(module, a, d)?, self.blocker(module, b, d)?]

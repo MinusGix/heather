@@ -91,7 +91,15 @@ namespace Asm {
 
     fn pshufd(dst, src: Xmm, control: Nat) → Instr { Instr::simdShuffle(SimdShuffle::shuffle(ShuffleOp::pshufd, OrMmx::vec(Unary::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))), bv(control, 8))) }
 
+    fn pshufb(dst, indices: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::pshufb(OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(indices)))))) }
+
     fn sha(op: ShaOp, dst, src: Xmm) → Instr { Instr::crypto(Crypto::sha(op, Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))) }
+
+    // AESENC, AESENCLAST, AESDEC and AESDECLAST.
+    fn aes(round: AesRound, dst, key: Xmm) → Instr { Instr::crypto(Crypto::aes(round, Unmasked::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(key))))) }
+
+    // The product of the halves that `left` and `right` name, without carries.
+    fn pclmulqdq(dst, src: Xmm, left, right: Half) → Instr { Instr::crypto(Crypto::pclmulqdq(Unmasked::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src))), left, right)) }
 
     // ## AVX
     // VMOVD and VMOVQ from a general register.

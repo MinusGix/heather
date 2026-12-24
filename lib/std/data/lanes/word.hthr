@@ -1,0 +1,138 @@
+// The loop of `fold` as a processor runs it: a word counts the places.
+import std::algebra::algebra;
+import std::core::condition;
+import std::core::loop;
+import std::data::bitvec::bitwise;
+import std::data::bitvec::order;
+import std::data::bitvec::ring;
+import std::word;
+import super::list::loop;
+import super::list::total;
+import self::core;
+import self::fold;
+
+namespace Lanes {
+    // `total := op(total, value(i))` for all places, `n` in a round, as long as there are `n` more. The
+    // others follow one by one. `gather` makes `t` totals of the `n` values, as in `fold_gathered`.
+    fn count_gathered<A>(n, t, m: Nat, some: 0 < n, fits: m < pow(2, 64), op: A → A → A, unit: A, gather: Lanes(n, A) → Lanes(t, A), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A), start: A) → A {
+        let mut totals = all(t, unit);
+        let mut i: u64 = 0;
+        while i.toNat() + n <= m decreases m - i.toNat() {
+            totals := both(op, totals, gather(block(i.toNat(), by omega)));
+            i := i + BitVec::ofNat(n);
+        }
+        let mut total = op(start, together(op, unit, totals));
+        while i.toNat() < m decreases m - i.toNat() {
+            total := op(total, value(i.toNat(), by omega));
+            i := i + 1;
+        }
+        total
+    }
+}
+
+// The places before `i` are done, and `what` holds for what they add up to.
+fn Reached<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { m: Nat }, value: (i: Nat) → i < m → A, i: Nat, what: A → Sort) → Sort { i <= m ∧ (∀ h: i <= m, what(Below::below(laws, value, i, h))) }
+
+theorem Reached::at<A>({ op: A → A → A }, { laws: CommMonoid<A>(op) }, { m: Nat }, { value: (i: Nat) → i < m → A }, { i, k: Nat }, { what: A → Sort }, e: k = i, h: k <= m, p: what(Below::below(laws, value, k, h))): Reached(laws, value, i, what) {
+    ⟨by omega, λ g => eq_subst_r(what, Below::same(laws, value, e, h, g), p)⟩
+}
+
+namespace Lanes {
+    // One by one from `i` on.
+    theorem rest_reaches<A>(m: Nat, fits: m < pow(2, 64), { op: A → A → A }, laws: CommMonoid<A>(op), value: (i: Nat) → i < m → A, start, total: A, i: u64, h: Reached(laws, value, i.toNat(), λ b => total = op(start, b))): (Loop::run(count_gathered::loop2(m, fits, op, value), (i, total))).snd = op(start, Below::below(laws, value, m, le_refl(m))) {
+        apply Loop::repeat_rule(count_gathered::loop2(m, fits, op, value), Refl(), λ s => Reached(laws, value, s.fst.toNat(), λ b => s.snd = op(start, b)), λ s => s.snd = op(start, Below::below(laws, value, m, le_refl(m))), start = h);
+        ?keeps := λ s more h => {
+            let i := s.fst.toNat();
+            have next: Succ(i) = (s.fst + 1).toNat() := by omega;
+            have round: ∀ here: i < m, Reached(laws, value, (s.fst + 1).toNat(), λ b => op(s.snd, value(i, here)) = op(start, b)) := λ here => Reached::at(next, here, chain(cong_fn(λ t => op(t, value(i, here)), h.right(h.left)), chain(laws.laws.monoid.assoc(_, _, _), cong_fn(op(start), flip(Below::next(laws, value, i, here))))));
+            round(_)
+        };
+        ?done := λ s stop h => {
+            have inside: s.fst.toNat() <= m := h.left;
+            have end: s.fst.toNat() = m := by omega;
+            chain(h.right(h.left), cong_fn(op(start), Below::same(laws, value, end, _, _)))
+        };
+    }
+}
+
+// The rounds do all places that fit into blocks, and then the others come one by one.
+namespace Lanes<A>(n, t, m: Nat, some: 0 < n, fits: m < pow(2, 64), { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes(n, A) → Lanes(t, A), keeps: ∀ x: Lanes(n, A), CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A), gives: Gives(n, m, value, block)) {
+    theorem blocks_reach: Reached(laws, value, (Loop::run(count_gathered::loop(n, t, m, some, fits, op, gather, block), (all(t, laws.laws.monoid.unit), 0))).snd.toNat(), λ b => CommMonoid::total(laws, ((Loop::run(count_gathered::loop(n, t, m, some, fits, op, gather, block), (all(t, laws.laws.monoid.unit), 0))).fst).items) = b) {
+        Loop::repeat_rule(count_gathered::loop(n, t, m, some, fits, op, gather, block), Refl(), λ s => Reached(laws, value, s.snd.toNat(), λ b => CommMonoid::total(laws, (s.fst).items) = b), λ s => Reached(laws, value, s.snd.toNat(), λ b => CommMonoid::total(laws, (s.fst).items) = b), λ s more h => {
+            let i := s.snd.toNat();
+            have next: i + n = (s.snd + BitVec::ofNat(n)).toNat() := by omega;
+            have round: ∀ there: i + n <= m, Reached(laws, value, (s.snd + BitVec::ofNat(n)).toNat(), λ b => CommMonoid::total(laws, (both(op, s.fst, gather(block(i, there)))).items) = b) := λ there => Reached::at(next, there, Below::round(laws, value, gather, keeps, gives, s.fst, i, h.left, there, h.right(h.left)));
+            round(_)
+        }, λ s stop h => h, start = Reached::at(k = 0, Refl(), by omega, CommMonoid::of_units(laws, t)))
+    }
+
+    theorem count_gathered_is(start: A): count_gathered(n, t, m, some, fits, op, laws.laws.monoid.unit, gather, value, block, start) = op(start, Below::below(laws, value, m, le_refl(m))) {
+        let blocks := blocks_reach(n, t, m, some, fits, laws, gather, keeps, value, block, gives);
+        rest_reaches(m, fits, laws, value, start, _, _, ⟨blocks.left, λ h => cong_fn(op(start), blocks.right(h))⟩)
+    }
+}
+
+// One round of either loop, for whoever follows it step by step.
+namespace Lanes<A>({ n, t, m: Nat }, { some: 0 < n }, { fits: m < pow(2, 64) }, { op: A → A → A }, { gather: Lanes(n, A) → Lanes(t, A) }, { block: (i: Nat) → i + n <= m → Lanes(n, A) }) {
+    theorem next_round(x: Lanes(t, A), i: u64, there: i.toNat() + n <= m): Loop::run(count_gathered::loop(n, t, m, some, fits, op, gather, block), (x, i)) = Loop::run(count_gathered::loop(n, t, m, some, fits, op, gather, block), (both(op, x, gather(block(i.toNat(), there))), i + BitVec::ofNat(n))) {
+        let l := count_gathered::loop(n, t, m, some, fits, op, gather, block);
+        chain(Loop::repeat_unfold(_, _, _, _, _, _, l, Refl(), (x, i)), flip(Condition::choose_is(_, _, _, _, λ h => cong_fn(λ h => Loop::run(l, (both(op, x, gather(block(i.toNat(), h))), i + BitVec::ofNat(n))), le_unique(_, _, there, _)), λ no => false_elim(no(there)))))
+    }
+
+    theorem no_round(x: Lanes(t, A), i: u64, no: ¬(i.toNat() + n <= m)): Loop::run(count_gathered::loop(n, t, m, some, fits, op, gather, block), (x, i)) = (x, i) {
+        chain(Loop::repeat_unfold(_, _, _, _, _, _, count_gathered::loop(n, t, m, some, fits, op, gather, block), Refl(), (x, i)), Condition::choose_no(_, _, _, no))
+    }
+}
+
+namespace Lanes<A>({ m: Nat }, { fits: m < pow(2, 64) }, { op: A → A → A }, { value: (i: Nat) → i < m → A }) {
+    theorem next_one(i: u64, total: A, there: i.toNat() < m): Loop::run(count_gathered::loop2(m, fits, op, value), (i, total)) = Loop::run(count_gathered::loop2(m, fits, op, value), (i + 1, op(total, value(i.toNat(), there)))) {
+        let l := count_gathered::loop2(m, fits, op, value);
+        chain(Loop::repeat_unfold(_, _, _, _, _, _, l, Refl(), (i, total)), flip(Condition::choose_is(_, _, _, _, λ h => cong_fn(λ h => Loop::run(l, (i + 1, op(total, value(i.toNat(), h)))), le_unique(_, _, there, _)), λ no => false_elim(no(there)))))
+    }
+
+    theorem no_more(i: u64, total: A, no: ¬(i.toNat() < m)): Loop::run(count_gathered::loop2(m, fits, op, value), (i, total)) = (i, total) {
+        chain(Loop::repeat_unfold(_, _, _, _, _, _, count_gathered::loop2(m, fits, op, value), Refl(), (i, total)), Condition::choose_no(_, _, _, no))
+    }
+}
+
+// # The two loops with `for`
+namespace Lanes {
+    // Going over the numbers below `m`, with `n` totals side by side.
+    fn count_by<A>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), op: A → A → A, unit: A, value: (i: Nat) → i < m → A, start: A) → A {
+        count_gathered(n, n, m, some, fits, op, unit, λ x => x, value, λ i there => of(n, λ j less => value(i + j, in_block(there, less))), start)
+    }
+
+    // Going over a list. `f` is what is added for an item.
+    fn each_by<A, B>(n: Nat, some: 0 < n, op: B → B → B, unit: B, f: A → B, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)) → B {
+        count_gathered(n, n, len(xs), some, fits, op, unit, λ x => x, λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n, there)), start)
+    }
+
+    // The same with `n` totals of `g` neighbours each.
+    fn each_groups_by<A, B>(n, g: Nat, some: 0 < n * g, op: B → B → B, unit: B, f: A → B, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)) → B {
+        count_gathered(n * g, n, len(xs), some, fits, op, unit, neighbours(n, g, op, unit), λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n * g, there)), start)
+    }
+}
+
+// On the left is what `for` stands for, and on the right the loop that takes `n` places in a round. `op`
+// is how the loop collects, and `value` or `f` what it adds. Heather finds both by looking at the loop,
+// and then the laws of `op`, if somebody has stated them.
+namespace Loop {
+    theorem count_in_lanes<A>(n, m: Nat, some: 0 < n, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, start: A, fits: m < pow(2, 64)):
+        Loop::run(Loop::count(m, λ i total h => op(total, value(i, h))), (0, start)) = Lanes::count_by(n, m, some, fits, op, laws.laws.monoid.unit, value, start)
+    {
+        chain(Below::of_loop(laws, m, value, start), flip(Lanes::count_gathered_is(n, n, m, some, fits, laws, λ x => x, λ _ => Refl(), value, _, Gives::of(n, m, value), start)))
+    }
+
+    theorem each_in_lanes<A, B>(n: Nat, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
+        Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start)) = Lanes::each_by(n, some, op, laws.laws.monoid.unit, f, xs, start, fits)
+    {
+        chain(Loop::each_is_count(λ x total => op(total, f(x)), xs, start), chain(Below::of_loop(laws, len(xs), _, start), flip(Lanes::count_gathered_is(n, n, len(xs), some, fits, laws, λ x => x, λ _ => Refl(), _, _, Gives::each(f, Gives::load(n, len(xs), xs)), start))))
+    }
+
+    theorem each_in_groups<A, B>(n, g: Nat, some: 0 < n * g, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
+        Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start)) = Lanes::each_groups_by(n, g, some, op, laws.laws.monoid.unit, f, xs, start, fits)
+    {
+        let gather := Lanes::neighbours(n, g, op, laws.laws.monoid.unit);
+        chain(Loop::each_is_count(λ x total => op(total, f(x)), xs, start), chain(Below::of_loop(laws, len(xs), _, start), flip(Lanes::count_gathered_is(n * g, n, len(xs), some, fits, laws, gather, λ x => CommMonoid::of_groups(laws, g, n, x.items, x.full), _, _, Gives::each(f, Gives::load(n * g, len(xs), xs)), start))))
+    }
+}

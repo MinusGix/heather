@@ -30,6 +30,16 @@ There are two kinds of access, and they need different things.
    doesn't take one. A trial with a second sum for this works, but each theorem about sums is needed twice
    (`Semiring::sum_below` in the second trial of the design). So for lists this needs a decision. Perhaps such a sum should go over the list, `∑ x ∈ xs, x`.
 
-## Done when
+## Done so far
 
-The first kind works in `∑` and `∏`, and for the second kind the message says what to write.
+2026-12-24: the first kind works in `∑` and `∏`, also nested and with `<=`, and in calls that find a proof themselves (`h: i < n := by omega`). The term is the
+one that it would be without the proof. The tests are in `crates/k1-cli/tests/notation.hthr`.
+
+For the second kind the message is
+
+> `∑` needs a term for every number `i`, and this one is only there for `i < len(xs)`. Write `if i < len(xs) { … } else { 0 }`
+
+## Open: a question for Minus
+
+Should `∑ i < len(xs), xs[i]` mean just that, `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`? The elaborator knows when it is needed. All theorems about sums fit,
+and under `sum_congr`, `rw(Condition::taken(small))` takes the branch. Against it: goals show an `if` that nobody wrote. The alternative is a sum over the list, `∑ x ∈ xs, x`.
