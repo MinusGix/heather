@@ -40,6 +40,10 @@ namespace Nat {
     theorem large_power(j, n: Nat, h: leb(j, n) == true): pow(2, j) <= pow(2, n) { pow_le_pow_r(2, j, n, by omega, le_of_leb(j, n, h)) }
 
     theorem power_gap(j, m, n: Nat, h: leb(j, m) == true, more: leb(Succ(m), n) == true): pow(2, j) + pow(2, m) <= pow(2, n) { le_trans(pow(2, j) + pow(2, m), pow(2, m) + pow(2, m), pow(2, n), le_add_right_same(pow(2, j), pow(2, m), large_power(j, m, h)), le_cast(pow(2, Succ(m)), pow(2, m) + pow(2, m), pow(2, n), pow(2, n), pow_two_succ_add(m), Refl(), large_power(Succ(m), n, more))) }
+
+    // `omega` uses this for a small power of two, so that the value is computed here and
+    // nowhere else.
+    theorem power_value(n, value: Nat, is: value = pow(2, n)): value = pow(2, n) { is }
 }
 
 register omega Nat::div_known;

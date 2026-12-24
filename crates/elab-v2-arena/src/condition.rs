@@ -65,7 +65,7 @@ impl Module {
     pub fn library_names() -> impl Iterator<Item = String> {
         let classes = operators::OPERATORS.iter().map(|o| o.1).chain(["Literal", "Position", "Index", "Store", "Count"]);
         classes.map(|class| format!("Operator::{class}")).chain([
-            "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap",
+            "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap", "Nat::power_value",
             "BitVec::toNat", "BitVec::ofNat", "Word::literal_value", "iLe", "rSame",
         ].map(str::to_owned))
     }
@@ -132,10 +132,25 @@ impl Elab<'_, '_> {
             if matches!(self.ast[i].kind, X::By(_) | X::Hole(_)) || self.unbound_tactic(i).is_some() || self.element(i).is_some() { return true }
             if let (X::Path(p), Some(m)) = (&self.ast[i].kind, self.measured)
                 && let [name] = p.as_slice() && name.kind == m.header.name.kind { return true }
+            if self.has_own_tactic(i) { return true }
             parts(self.ast, i, &mut todo, &mut stmts);
             if stmts.iter().any(|&id| matches!(self.ast[id].kind, s::Stmt::While(..))) { return true }
         }
         false
+    }
+
+    /// Whether this can be a function that finds a proof itself, as with
+    /// `h: i < n := by omega`. What a method is about isn't known yet.
+    fn has_own_tactic(&self, i: Index) -> bool {
+        match &self.ast[i].kind {
+            X::Path(p) if self.local(p[0].kind).is_none() && !self.is_own(p) => {
+                let name = p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                let tactics = self.module.lookup(&name).and_then(|id| self.module.defaults.get(&id));
+                tactics.is_some_and(|ps| ps.iter().any(|p| p.tactic.is_some()))
+            }
+            X::Call(h, _) => matches!(self.ast[*h].kind, X::Project(..)),
+            _ => false,
+        }
     }
 
     /// A declaration of the library that a language form stands for. A file
@@ -712,8 +727,8 @@ impl Elab<'_, '_> {
         let node = self.a.get(x);
         match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, true),
-            App(f, b) if self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, false),
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, true),
+            App(f, b) if self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, false),
             _ => {}
         }
         let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;

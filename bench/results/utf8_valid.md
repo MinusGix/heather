@@ -1,20 +1,20 @@
 # utf8_valid: many tests in a row
 
-2026-12-24 05:50 UTC, commit 9588fd5bc  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 07:06 UTC, commit 74d79f5b5 with changes  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop, but each round loads four bytes, with a test for each, before it asks whether the first is a letter by itself. gcc asks that first, and needs 7 instructions for a byte where we need 38.
+One loop, but each round loads four bytes, with a test for each, before it asks whether the first is a letter by itself. gcc asks that first, and needs 7 instructions for a byte where we need 30.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 8.31 (8.41) | 1.33 (1.34) | 1.35 (1.36) | 1.28 (1.29) |
-| 524,288 | 9.31 (9.40) | 4.99 (5.00) | 5.19 (5.20) | 4.91 (5.01) |
-| 16,777,216 | 9.59 (9.60) | 5.36 (5.39) | 5.52 (5.57) | 5.33 (5.38) |
-| instructions | 38.25 | 6.74 | 6.74 | 7.25 |
-| bytes of code | 812 | 303 | 303 | 244 |
+| 16,384 | 6.78 (8.67) | 1.28 (1.34) | 1.33 (1.35) | 1.29 (1.35) |
+| 524,288 | 7.82 (9.68) | 4.80 (5.03) | 5.22 (5.24) | 5.03 (5.34) |
+| 16,777,216 | 8.27 (10.13) | 5.30 (5.31) | 5.57 (5.63) | 5.49 (6.11) |
+| instructions | 30.36 | 6.74 | 6.74 | 7.25 |
+| bytes of code | 765 | 303 | 303 | 244 |
 
 ## Heather
 
@@ -98,7 +98,7 @@ L1:                                                 ·  test rsi,rsi
        ·  mov QWORD PTR [rsp],r15                      nop DWORD PTR [rax+0x0]
 L2:                                          L1:
     0.88  cmp rax,rdx                            0.78  add rdx,0x1
-    0.88  jae L30                            L2:
+    0.88  jae L27                            L2:
     0.88  movzx esi,BYTE PTR [rdi+rax*1]         0.81  cmp rdx,rsi
     0.88  mov r8,rax                             0.81  jae L4
     0.88  add r8,0x1                         L3:
@@ -244,51 +244,36 @@ L23:
 L24:
     0.88  cmp rsi,0x0
     0.88  jne L25
-          mov r8,rdx
-          jmp L27
+          mov rcx,0x0
+          mov rax,rdx
+          jmp L2
 L25:
     0.88  mov r8,rdx
     0.88  sub r8,rax
     0.88  cmp rsi,r8
     0.88  ja L26
-    0.88  mov r8,rax
-    0.88  add r8,rsi
-    0.88  jmp L27
-L26:
-          mov r8,rdx
-L27:
-    0.88  cmp rsi,0x0
-    0.88  jne L28
-          mov rcx,0x0
-          mov rax,r8
-          jmp L2
-L28:
-    0.88  mov r9,rdx
-    0.88  sub r9,rax
-    0.88  cmp rsi,r9
-    0.88  ja L29
-    0.88  mov rax,r8
+    0.88  add rax,rsi
     0.88  jmp L2
-L29:
+L26:
           mov rcx,0x0
-          mov rax,r8
+          mov rax,rdx
           jmp L2
-L30:
+L27:
        ·  mov r15,QWORD PTR [rsp]
        ·  mov rax,rcx
        ·  add rsp,0x8
        ·  ret
-L31:
+L28:
        ·  mov rax,0x0
        ·  cmp rdx,rsi
        ·  setbe al
        ·  ret
 a call starts here:
-       ·  call L31
+       ·  call L28
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop DWORD PTR [rax+0x0]
+          nop DWORD PTR [rax]
 ```
 
-`code` in bench/programs.toml is `2046d67d03314f4c` for this machine code.
+`code` in bench/programs.toml is `ccd26af32511fb3a` for this machine code.
