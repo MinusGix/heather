@@ -51,13 +51,13 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). Nothing checks it yet ([[parentheses-of-a-call]]). With nothing before the dot it is the same: `Vec::new()`. |
 | Before the dot | What a function is mostly about: `xs.map(f)`, `n.range()`, `x.dot(y)`. `gcd(a, b)` and `a.gcd(b)` are both fine. `max(a, b, c)` stays flat if it takes any number of them. What makes a value is named after its type: `Matrix::of(rows)`. |
 | Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. Where `b = a` is expected and both sides are known, a proof of `a = b` is enough: the elaborator writes the `h.symm` (Minus, 2026-12-24, [[equality-orientation-ergonomics]]). |
-| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). |
+| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). Where the order says too little, the parts have names: `(left: List<A>, right: List<A>)` ([[tuples-with-names]]). |
 | After a bound | What follows `i < n` knows that `i < n`, after `∀`, `∃`, `∑` and `∏` alike. So `xs[i]` is allowed there (Minus, 2026-12-24, [[bounded-forall]], [[sum-body-knows-its-range]]). |
 | "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
 | Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Array<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
 | Lists with a length | A `Vec<A>` grows. An `Array<A, n>` has exactly `n` items, and `[A; n]` is its short form, as in Rust. A `Matrix<K, m, n>` is one block, `items: Array<K, m * n>`, for proofs and for programs (2026-12-24). A `Vector<K, n>` belongs to linear algebra, with `x + y` and `x.dot(y)` (Minus, 2026-12-24). |
-| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Today it is `lower_bound_native`, about 550 times. [scripts/native-names](../../scripts/native-names) changes them all, once `claude/object-files` is merged. |
+| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Done everywhere on 2026-12-24, with [scripts/native-names](../../scripts/native-names). |
 | An entry | `A[i, j]`, and `x[i]` in a vector. |
 | Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
@@ -339,7 +339,7 @@ Other things that exist twice are listed in [[classes-made-twice]].
 
 | Remark | What to do | State |
 |---|---|---|
-| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | decided, [the design](../language/outside-world-design.md#16-a-write-says-whether-it-worked), [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
+| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | `?` works, and `return`, `break` and `continue` ([proof guide](../proof-guide.md#leaving-early)). `write` and `print`: [the design](../language/outside-world-design.md#16-a-write-says-whether-it-worked), [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
 | `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | approved, [[format-strings]] |
 | `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `match` | done |
 | `map(files, shown)` | `files.flat_map(λ file => file.text)`. For `map` alone, `files.map(shown)` comes with the list pass, [[names-into-namespaces]] | done |
@@ -347,7 +347,7 @@ Other things that exist twice are listed in [[classes-made-twice]].
 | `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | one value, `Found`, is done. `read_all` and the name `Reading` come with the new `cat` |
 | What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well, "much more elegant"), and `cat_tells`, a `match` on the answer that says what each one means. What all cases share stands above the `match`. "Kinda verbose in the prop statement but also quite elegant for pinning down what each case *means*." | with the new `cat` |
 | "Having to explicitly reproduce errors is kinda eh", and "can we define cat_joins in terms of cat_tells then?" | One full theorem, `cat_tells`, and small ones that follow from it and say only what somebody asks about. No syntax for it | [[theorems-say-what-changes]] |
-| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | [[tuples-with-names]] |
+| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | done, [[tuples-with-names]] |
 | What if one forgets to close a file? | It is an error (agreed), and `defer disk.close(file);` runs at every way out | [[defer-and-results-that-nobody-looks-at]] |
 | Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
 | `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |

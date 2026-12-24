@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Run the workspace's test binaries several at a time.
 
+    scripts/run-test-binaries                     # all
+    scripts/run-test-binaries --part programs     # one part (PARTS, below)
+    scripts/run-test-binaries --part programs --build   # only build it
+
 `cargo test` runs one binary after another, and many of ours hold one or two
 long tests, so most cores wait. scripts/test calls this for a full run, under
 its own limits, after everything is built. A focused run still goes through
@@ -21,6 +25,7 @@ lines read as they do under cargo. Exit status: 0, 101 when tests failed, or
 102 when a binary ended without reporting its results.
 """
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -30,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 GIB = 1 << 30
 RESERVE = 8 * GIB
@@ -37,6 +43,19 @@ UNKNOWN = 4 * GIB  # assumed peak of a binary with no record
 RESULT = re.compile(r"^test result: .* (\d+) failed;", re.M)
 RUNNING = re.compile(r"^\s*Running (unittests )?(\S+) \((.+)\)$", re.M)
 PAGE = os.sysconf("SC_PAGE_SIZE")
+
+# GitHub runs each part on a machine of its own (.github/workflows/web.yml). A
+# file is in the first part that names it or its crate, and in `rest` if none
+# does, so a new file always runs. What takes long is spread out, and only
+# `rest` does without the modules of lib/ that another machine has checked.
+PARTS = {
+    "small-kernel": ["crates/k1-cli/tests/library.rs"],
+    "programs": ["crates/k1-cli/tests/objects.rs", "crates/k1-cli/tests/projects.rs", "crates/k1-cli/tests/native_read.rs",
+                 "crates/k1-bench/tests/optimizer_grows_in_line.rs"],
+    "race": ["crates/k1-cli/tests/race.rs", "crates/k1-modules/tests/read_back.rs", "crates/k1-modules/tests/editor_incremental.rs"],
+    "cli": ["crates/k1-cli"],
+    "rest": [],
+}
 
 
 def record(path):
@@ -46,12 +65,36 @@ def record(path):
         out.write(json.dumps(row) + "\n")
 
 
-def commands(scratch):
+def part_of(path):
+    """The part that a file such as `crates/a/tests/b.rs` belongs to."""
+    return next((part for part, names in PARTS.items() if any(path == name or path.startswith(name + "/") for name in names)), "rest")
+
+
+def package(crate):
+    return tomllib.loads(Path(crate, "Cargo.toml").read_text())["package"]["name"]
+
+
+def build_arguments(part):
+    """What cargo has to build for a part: no more than it runs, but for a crate
+    of which other parts have some files."""
+    names = PARTS.get(part)
+    if part is None or part == "rest":
+        whole = [name for names in PARTS.values() for name in names if not name.endswith(".rs")] if part else []
+        return ["--workspace", "--tests", *(word for crate in whole for word in ("--exclude", package(crate)))]
+    crates = sorted({package(name.partition("/tests/")[0]) for name in names})
+    files = [Path(name) for name in names if name.endswith(".rs")]
+    if gone := [str(file) for file in files if not file.exists()]:
+        sys.exit(f"PARTS in scripts/run-test-binaries names files that are gone: {', '.join(gone)}")
+    return [*(word for crate in crates for word in ("-p", crate)),
+            *(word for file in files for word in ("--test", file.stem))] + ([] if files else ["--tests"])
+
+
+def commands(scratch, part=None):
     rows = scratch / "commands"
     rows.touch()
     runner = json.dumps(["python3", os.path.abspath(__file__), "--record", str(rows)])
     listed = subprocess.run(
-        ["cargo", "test", "--workspace", "--tests", "--config", f'target."cfg(all())".runner={runner}'],
+        ["cargo", "test", *build_arguments(part), "--config", f'target."cfg(all())".runner={runner}'],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if listed.returncode:
         print(listed.stdout, flush=True)
@@ -63,13 +106,16 @@ def commands(scratch):
         row = json.loads(line)
         unit, source = sources[Path(row["argv"][0]).name]
         label = f'{Path(row["cwd"]).relative_to(os.getcwd())}/{source}'
+        mine = part in (None, part_of(label))
         if unit:
             label = f'{row["env"]["CARGO_PKG_NAME"]} ({label})'
-        jobs.append(dict(row, name=label))
+        jobs.append(dict(row, name=label) if mine else None)
     if not jobs or len(jobs) != len(sources):
         sys.exit(f"cargo announced {len(sources)} test binaries and ran {len(jobs)}")
-    jobs.append(dict(name="doc tests", argv=["cargo", "test", "--workspace", "--doc", "--no-fail-fast"],
-                     cwd=os.getcwd(), env=dict(os.environ)))
+    jobs = [job for job in jobs if job]
+    if part in (None, "rest"):
+        jobs.append(dict(name="doc tests", argv=["cargo", "test", "--workspace", "--doc", "--no-fail-fast"],
+                         cwd=os.getcwd(), env=dict(os.environ)))
     return jobs
 
 
@@ -190,6 +236,12 @@ def verdict(done):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--part", choices=PARTS)
+    parser.add_argument("--build", action="store_true", help="build the tests and don't run them")
+    args = parser.parse_args()
+    if args.build:
+        return subprocess.run(["cargo", "test", "--no-run", *build_arguments(args.part)]).returncode
     width = int(os.environ.get("HEATHER_TEST_JOBS") or max(1, len(os.sched_getaffinity(0)) // 2))
     history = Path(os.environ.get("CARGO_TARGET_DIR", "target"), "test-times.json")
     try:
@@ -199,7 +251,7 @@ def main():
     # SystemExit unwinds through run(), which stops what is running.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     with tempfile.TemporaryDirectory(prefix="heather-tests-") as scratch:
-        jobs = commands(Path(scratch))
+        jobs = commands(Path(scratch), args.part)
     print(f"{len(jobs)} test commands, at most {width} at once", flush=True)
     try:
         done = run(jobs, width, times)

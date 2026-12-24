@@ -1,0 +1,51 @@
+// The words `u8` to `u64` are kinds of natural numbers, up to their limit.
+import self::core;
+import self::nat;
+import self::resize;
+import self::div;
+import self::facts;
+import self::signed;
+import std::core;
+import std::num::nat;
+import std::num::facts;
+import std::num::natural;
+import std::num::operators;
+
+namespace BitVec {
+    fn natural(w: ℕ, wide: 8 <= w) → Natural<BitVec(w)> {
+        Natural {
+            add: add,
+            sub: sub,
+            mul: mul,
+            div: udiv,
+            rem: urem,
+            toNat: toNat,
+            of: λ n => ofNat(n),
+            limit: 2 ^ w,
+            small: Inr(Nat::large_power(8, w, leb_true(_, _, wide))),
+            of_toNat: λ x => ofNat_toNat(x),
+            toNat_of: λ n => toNat_ofNat_mod(w, n),
+            toNat_add: λ x y => toNat_add_mod(x, y),
+            toNat_mul: λ x y => toNat_mul_mod(x, y),
+            toNat_sub: λ x y le => by omega,
+            toNat_div: λ x y pos => toNat_udiv(x, y, pos),
+            toNat_rem: λ x y => toNat_urem(x, y),
+            Fits: λ n => n < 2 ^ w,
+            fits_is: λ n => ⟨λ h => Inr(h), λ h => match h {
+                Inl(none) => {
+                    have some: 0 < 2 ^ w := pow_two_pos(w);
+                    by omega
+                },
+                Inr(less) => less,
+            }⟩,
+        }
+    }
+}
+
+inst fn Natural::byte → Natural<u8> { BitVec::natural(8, by omega) }
+
+inst fn Natural::word16 → Natural<u16> { BitVec::natural(16, by omega) }
+
+inst fn Natural::word32 → Natural<u32> { BitVec::natural(32, by omega) }
+
+inst fn Natural::word64 → Natural<u64> { BitVec::natural(64, by omega) }

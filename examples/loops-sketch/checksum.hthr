@@ -21,18 +21,18 @@ fn checksum(xs: List<u32>) → u32 {
 }
 
 // The sum so far, with that of what is left, is always the whole sum.
-theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) = ∑ x ∈ xs, x {
+theorem checksum_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
     let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
     rw(checksum);
 
     // sixteen at a time
-    apply Loop::keeps(checksum::loop(xs), λ now => now.fst.sum() + left(now.snd) = all);
+    apply Loop::keeps(checksum::loop(xs), λ now => now.totals.sum() + left(now.i) = all);
     ?start := Lanes::sum_start();
     ?round := λ now more so_far => Lanes::sum_next(so_far);
     ?end := λ now over so_far => {
         // and then one at a time
-        apply Loop::keeps(checksum::loop2(xs), λ now => now.snd + left(now.fst) = all);
+        apply Loop::keeps(checksum::loop2(xs), λ now => now.total + left(now.i) = all);
         ?start := so_far;
         ?round := λ now more so_far => List::sum_next(so_far);
         ?end := λ now over so_far => List::sum_end(so_far);

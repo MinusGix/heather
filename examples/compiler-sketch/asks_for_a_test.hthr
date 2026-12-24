@@ -1,0 +1,20 @@
+// What a function assumes of an order: only what it tests.
+//
+// `larger` says `if x < y`, so it needs a way to find out, and says so with `TestLt`. Question 428 is whether Heather should add that by
+// itself. Then one writes `<A: Order>`, and `larger(x, y)` for real numbers is refused where it is called, since nothing decides `<` there.
+import std::std;
+import std::word;
+import std::finite::compare;
+
+// What `if x < y` needs, and nothing more: a way to find out.
+class TestLt<A: Order> {
+    lt_test: ∀ x, y: A, Decide<x < y>
+}
+
+inst fn TestLt::use<A: Order>(inst t: TestLt<A>, { x, y: A }) → Decide<x < y> { t.lt_test(x, y) }
+
+inst fn TestLt::from<A: Compare> → TestLt<A> { TestLt { lt_test: λ x y => (Compare::lt_test<A>(): Decide<x < y>) } }
+
+fn larger<A: Order + TestLt>(x, y: A) → A { if x < y { y } else { x } }
+
+theorem seven: larger(3, (7: ℕ)) = 7 { Refl() }

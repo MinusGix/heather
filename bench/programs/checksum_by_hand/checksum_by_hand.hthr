@@ -39,22 +39,22 @@ theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
     }
 }
 
-theorem checksum_by_hand_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = ∑ x ∈ xs, x {
+theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
     let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
     rw(checksum_by_hand);
 
     // sixteen at a time
-    apply Loop::keeps(checksum_by_hand::loop(xs), λ now => now.fst.sum() + left(now.snd) = all);
+    apply Loop::keeps(checksum_by_hand::loop(xs), λ now => now.totals.sum() + left(now.i) = all);
     ?start := Lanes::sum_start();
     ?round := λ now more so_far => Lanes::sum_next(so_far);
     ?end := λ now over so_far => {
         // and then one at a time
-        apply Loop::keeps(checksum_by_hand::loop2(xs), λ now => now.snd + left(now.fst) = all);
+        apply Loop::keeps(checksum_by_hand::loop2(xs), λ now => now.total + left(now.i) = all);
         ?start := so_far;
         ?round := λ now more so_far => List::sum_next(so_far);
         ?end := λ now over so_far => List::sum_end(so_far);
     };
 }
 
-theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
