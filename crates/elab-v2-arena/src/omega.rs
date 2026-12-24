@@ -468,18 +468,18 @@ pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
     })
 }
 
-// Parser nodes are emitted in closing-token order. Inspect only this
-// declaration, including nested proofs, before elaborating its signature.
+/// Which tactics a declaration has, with those in proofs inside it: any, one
+/// that needs arithmetic, and one that needs an order.
 pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool,bool) {
     let mut by = false;
     let mut requested = (false,false);
-    let start = ast.exprs.partition_point(|n| n.span.end <= span.start);
+    let exprs = ast.exprs_of(span);
     let mut need = |name: &str| match name {
         "omega" | "cutsat" | "le_unique" | "ring" | "abel" | "ground" => requested.0 = true,
         "linarith_chain" | "linarith" => requested.1 = true,
         _ => {}
     };
-    ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).for_each(|n| {
+    exprs.iter().for_each(|n| {
         let mut i = match n.kind {
             X::By(i) => i,
             X::Call(f, _) => {
@@ -509,8 +509,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool,bool) {
             by = true;
         }
     });
-    if requested.1 && ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end)
-        .any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
+    if requested.1 && exprs.iter().any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
         requested.0 = true;
     }
     (by, requested.0, requested.1)
