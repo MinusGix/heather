@@ -88,12 +88,14 @@ fn Close(j, k: Nat) → Type { j = 0 ∨ pages_in(j) < 2 * k }
 
 fn Fitting(count, j, k: Nat) → Type { k = 0 ∨ (k <= count ∧ k <= pages_in(j) ∧ Close(j, k)) }
 
-fn number_at(held: List<u64>, t: Nat) → Nat {
-    match nth(held, t) {
+fn number_or(o: Option<u64>) → Nat {
+    match o {
         None => 0,
         Some(k) => k.toNat()
     }
 }
+
+fn number_at(held: List<u64>, t: Nat) → Nat { number_or(nth(held, t)) }
 
 fn AllFitting(count, last: Nat, held: List<u64>) → Type { ∀ s: Spot, s.There(count, last) → Fitting(count, s.size, number_at(held, s.index(count))) }
 
@@ -233,24 +235,15 @@ namespace Shelves<L, count: u64, last: u64> {
     fn held_with(s: Shelves<L, count, last>, size: Size(count), i, k: u64, low: i < size.places) → List<u64> { put_at(s.held, (size.places + i).toNat(), k, in_table(s.shelving, size, i, s.held, s.table, low)) }
 
     theorem read_at(s: Shelves<L, count, last>, size: Size(count), i: u64, low: i < size.places): number_at(s.held, (size.places + i).toNat()) = (s.pages_at(size, i, low)).toNat() {
-        cong(λ(o: Option<u64>) => match o {
-            None => 0,
-            Some(k) => k.toNat()
-        }, _, _, at_nth(s.held, _, _))
+        cong(number_or, _, _, at_nth(s.held, _, _))
     }
 
     theorem with_here(s: Shelves<L, count, last>, size: Size(count), i, k: u64, low: i < size.places): number_at(s.held_with(size, i, k, low), (size.places + i).toNat()) = k.toNat() {
-        cong(λ(o: Option<u64>) => match o {
-            None => 0,
-            Some(k) => k.toNat()
-        }, _, _, nth_put_at_same(s.held, _, k, _))
+        cong(number_or, _, _, nth_put_at_same(s.held, _, k, _))
     }
 
     theorem with_other(s: Shelves<L, count, last>, size: Size(count), i, k: u64, low: i < size.places, t: Nat, not: ¬(t = (size.places + i).toNat())): number_at(s.held_with(size, i, k, low), t) = number_at(s.held, t) {
-        cong(λ(o: Option<u64>) => match o {
-            None => 0,
-            Some(k) => k.toNat()
-        }, _, _, nth_put_at_other(s.held, _, k, _, t, not))
+        cong(number_or, _, _, nth_put_at_other(s.held, _, k, _, t, not))
     }
 }
 
@@ -864,15 +857,9 @@ namespace Numbers({ n: u64 }) {
         Loop::words_rule(Numbers::clear::loop(n := n), Refl(), λ k s => ∀ t: Nat, t < k → number_at(s.words, t) = 0, λ i s low so_far => λ t under => match eq_dec(t, i.toNat()) {
             Inl(is) => {
                 rw(is);
-                cong(λ(o: Option<u64>) => match o {
-                    None => 0,
-                    Some(k) => k.toNat()
-                }, _, _, nth_put_at_same(s.words, _, 0, _))
+                cong(number_or, _, _, nth_put_at_same(s.words, _, 0, _))
             },
-            Inr(not) => trans(_, _, _, cong(λ(o: Option<u64>) => match o {
-                None => 0,
-                Some(k) => k.toNat()
-            }, _, _, nth_put_at_other(s.words, _, 0, _, t, not)), so_far(t, by omega))
+            Inr(not) => trans(_, _, _, cong(number_or, _, _, nth_put_at_other(s.words, _, 0, _, t, not)), so_far(t, by omega))
         }, s, λ t no => false_elim(nat_succ_not_le_zero(_, no)))
     }
 }
