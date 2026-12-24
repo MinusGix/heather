@@ -2,7 +2,7 @@
 
 Written on 2026-12-24 for commit 493f883f5, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
 
-**Today the 14 programs that compile take 4.0 times as long as with `gcc -O2`, in the middle.** With each loop read once, which is done on the reader's branch, that is 2.4 times, and
+**Today the 14 programs that compile take about 4 times as long as with `gcc -O2`, in the middle.** With each loop read once, which is done on the reader's branch, that is 2.4 times, and
 `prefix_sums`, `sha256_block` and `add_big` run too. With the changes 4 to 7, 9 and 10 made by hand it is 1.1 to 1.2 times for these 17. So nothing in the design stands in the way of code as good as gcc's without vectors.
 
 The order is by how much all 23 programs gain together. "1.3 times" means 1.3 times as fast. A range is for the three sizes.
@@ -61,7 +61,8 @@ mov rdx,r11
 ## How the numbers were made
 
 Change 1 is the code of the reader's branch. Changes 4 to 7, 9 and 10 were made by hand in that code, one at a time, in [what-if](what-if). Change 3 is the distance from our
-best code by hand to `gcc -O3 -march=native`. All gave the right answers. This compares them again:
+best code by hand to `gcc -O3 -march=native`. All gave the right answers. They were measured together, in a run of their own, so the cycles here can differ by some percent from the
+[last full run](results/README.md). This compares them again:
 
 ```bash
 scripts/race --with one-loop=bench/what-if/reader --with shift=bench/what-if/shift --with all=bench/what-if/all lower_bound
