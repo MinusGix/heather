@@ -115,11 +115,6 @@ inductive DataNatMap<A> {
     MNode(slot: Option<A>, left: DataNatMap<A>, right: DataNatMap<A>)
 }
 
-struct Array<A> {
-    count: Nat,
-    slots: DataNatMap<A>
-}
-
 fn branch<A>(l, r: Nat → Option<A>, p: Pair<Nat, Nat>) → Option<A> {
     match p.fst {
         Zero => l(p.snd),
@@ -182,5 +177,3 @@ theorem nat_map_dense_exact<A>(m: DataNatMap<A>): Correct(m) {
         MNode(o, l, r) with (il, ir) => node_exact(l, r, il, ir, o),
     }
 }
-
-theorem to_list_exact<A>(a: Array<A>, xs: List<A>, h: Exact(a.slots, xs)): dense(a.slots) == xs { nat_map_dense_exact(a.slots, xs, h) }

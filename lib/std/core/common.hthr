@@ -1,5 +1,6 @@
 // Re-export the core prelude for clients such as when.
 export import self::option_result;
+export import self::equality;
 export import self::pair;
 export import self::erased;
 export import self::clone;

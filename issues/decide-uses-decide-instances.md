@@ -1,6 +1,6 @@
 ---
 title: by decide finds the test that if finds
-status: open
+status: closed
 labels: [proofs, ergonomics, diagnostics, lost-in-cutover]
 area: tactics
 milestone: [tac-general]
@@ -30,3 +30,8 @@ constructors to a fixed depth.
 - What it does for `∀` over `Bool` and small enums stays.
 
 Which class it asks for is settled in [[decidable-relations-and-comparison]].
+
+## Log
+
+- 2026-12-24: Done: if its own search finds nothing, `by decide` runs the test of the `Decide` instance. It says whether the claim is false, depends on something unknown, or
+  which part has no test (`proof_by_test` in `crates/elab-v2-arena/src/condition.rs`). All claims of the table check: `crates/k1-cli/tests/equality.hthr`.

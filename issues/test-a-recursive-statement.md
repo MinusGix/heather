@@ -31,7 +31,6 @@ A name for a statement without recursion works: with `fn Small(n: Nat) → Sort 
 - `generate decidable(Low);` follows the definition: `match` stays a `match`, `∧`, `∨`, `¬` and `→` use their instances, and
   the call for the rest uses the test for the rest.
 - If a part can't be tested, the message names that part.
-- "unknown generator" lists the ones that exist, with the mark on the call. Today the mark is on the first line of the file.
 
 Equality of one's own types is [[decidable-equality-for-own-types]].
 

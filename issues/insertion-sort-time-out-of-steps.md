@@ -1,6 +1,6 @@
 ---
 title: The running time of the optimized insertion sort runs out of steps
-status: open
+status: closed
 labels: [proofs, performance, regression]
 area: heather-in-heather
 created: 2026-12-24
@@ -31,3 +31,7 @@ It wasn't seen, since no branch had both. Between a3fddfee1 and 833385cbd, 4dc75
 27d13ecf0, doesn't help.
 
 [[compute-a-goal-on-request]] says that the kernel computes such a term at once where the elaborator runs out of fuel.
+
+## Log
+
+- 2026-12-24: - 2026-12-24: Settled for this theorem. `sort_better_time` is `sort_native.code_time_counted(Refl())` now, and the two theorems that ran out of steps are gone: they had what is left to prove written out by hand. Only the bound is written down, and the kernel compares it with the one that it computes from the code. It checks on 03619d23d with the newer optimizer, in 2 seconds. When the optimizer gets better the bound changes, and then the check says so.
