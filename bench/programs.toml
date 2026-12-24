@@ -16,6 +16,13 @@ forms = ["sum"]
 why = """The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2.5 times."""
 instructions = 5.02
 
+[checksum]
+asks = "What do the vector registers bring?"
+item = "word"
+forms = ["checksum"]
+why = """The sum again, written with `Lanes<u32, 16>`: 16 words in a round, in four vector registers, with a theorem that this is what the loop of `sum` gives. gcc and rustc have the plain loop. rustc takes 8 words in a round at `-O`, and gcc none at `-O2`."""
+instructions = 0.99
+
 [dot]
 asks = "Two lists in step, and a multiplication"
 item = "word"

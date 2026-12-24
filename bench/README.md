@@ -1,6 +1,6 @@
 # A race against C and Rust
 
-How fast is the code from Heather's compiler, and what makes the difference? Twenty-four small programs are written in Heather, C and Rust, and each
+How fast is the code from Heather's compiler, and what makes the difference? Twenty-five small programs are written in Heather, C and Rust, and each
 asks a compiler one question. `scripts/race` compiles them, checks that all versions give the same answers, and measures them.
 
 - [The last full run](results/README.md): a table, and a page for each program with its source, our machine code next to gcc's, and the reason for the difference
