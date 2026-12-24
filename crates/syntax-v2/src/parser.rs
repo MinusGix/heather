@@ -51,6 +51,7 @@ fn parse_with<const ANGLES: bool>(source: &str) -> Ast<'_> {
     let mut p = Parser::<ANGLES>::new(source);
     p.ast.roots = p.items(false);
     p.share_names();
+    p.ast.parsed = p.ast.exprs.len();
     p.ast
 }
 

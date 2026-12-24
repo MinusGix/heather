@@ -139,6 +139,27 @@ class Number<K> extends CommRing<K> { lt as <: K → K → Sort }
     }
 }
 
+/// On `Nat` it takes numbers of any size, unless what it rests on isn't imported.
+#[test]
+fn ring_on_nat_says_what_is_missing() {
+    let dir = Dir::new("ring-nat");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    for (source, reason) in [
+        ("import std::num; theorem a(k: Nat): (k + 5) * (k + 5) = k * k + 10 * k + 24 { by ring }", "ring failed: the two sides differ by 1"),
+        ("import std::num::nat; theorem a(k: Nat): k + 48 = 48 + k { by ring }", "`import std::tactic::arith::ring;` for any size"),
+    ] {
+        let (ok, text) = run(source);
+        assert!(!ok && text.contains(reason), "{source}: {text}");
+    }
+    // The small kernel counts up to a million here, so this isn't in the library.
+    let (ok, text) = run("import std::num::nat; import std::tactic::arith::ring;
+        theorem a(k: Nat): (k + 1000000) * (k + 3) = k * k + 1000003 * k + 3000000 { by ring }");
+    assert!(ok, "{text}");
+}
+
 /// `linarith` for any ordered ring adds up what is in scope and what it is given.
 #[test]
 fn linarith_adds_up_inequalities_of_any_ordered_ring() {
@@ -229,6 +250,10 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
         theorem t(n: Nat, h: n = 1): 2 = twice(n) { let e := named(n, _, by ground(h, twice)); by ground(h, twice) }", "ground: the goal isn't known in full: twice(n) == ?"),
         // Data is never looked up.
         ("fn guess(n: Nat) → Nat { plus(n, _) }", "unsolved hole `_`"),
+        // `k` is tried as `λ x. x + x`, which is wrong here. Without that nothing fills it.
+        ("struct Is(n: Nat) { any: Nat }
+        theorem same(k: Nat → Nat, x: Nat, h: Is(k(x)), one: k(1) = x + x, two: k(2) = x + x): x = x { Refl() }
+        theorem always(x: Nat, h: Is(x + x)): x = x { same(_, x, h, Refl(), Refl()) }", "unsolved hole `_`"),
     ] {
         let (ok, text) = run(&format!("{numbers}{source}"));
         assert!(!ok && text.contains(reason), "{source}: {text}");
@@ -438,6 +463,14 @@ fn a_measure_says_why_it_was_refused() {
 fn loops_compute_and_have_equations() {
     let dir = Dir::new("loops");
     dir.write("main.hthr", include_str!("loops.hthr"));
+    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_let_is_computed_once() {
+    let dir = Dir::new("lets");
+    dir.write("main.hthr", include_str!("lets.hthr"));
     let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
     assert!(ok, "{text}");
 }
@@ -863,7 +896,7 @@ fn a_check_shows_every_error() {
 
 #[test]
 fn a_hole_hides_no_error() {
-    let dir = Dir::new("hidden");
+    let dir = Dir::new("hole-beside-error");
     let (cache, root) = (format!("{ROOT}/target/k1-cache"), format!("{ROOT}/lib"));
     dir.write("main.hthr", "import std::num;
 theorem before(n: ℕ): n = n { have wrong: 1 = 2 := Refl(); ?rest }

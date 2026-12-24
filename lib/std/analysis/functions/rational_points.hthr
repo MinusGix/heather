@@ -29,18 +29,16 @@ theorem sin_coef::even<K: OrderedField>(k: ℕ): sin_coef<K>(mul(k, 2)) ≈ 0 {
 
 theorem sin_coef::skips<K: OrderedField>(k: ℕ, y: K): sin_coef<K>(mul(k, 2)) * y ≈ 0 { by ring(even<K>(k)) }
 
-// `ring` on natural numbers runs out of steps here ([[ring-certificate-kernel-cost]]), so
-// these two are about their images in a field.
 theorem sin_den::eq<K: OrderedField>(k: ℕ): K.of_nat(Succ(sin_den(k))) ≈ K.of_nat(Succ(Succ(mul(k, 2)))) * K.of_nat(Succ(Succ(Succ(mul(k, 2))))) {
-    have square: K.of_nat(mul(4, mul(k, k))) ≈ 4 * (K.of_nat(k) * K.of_nat(k)) := by ring(Semiring::of_nat_mul(4, mul(k, k)), Semiring::of_nat_mul(k, k));
-    have last: K.of_nat(sin_den(k)) ≈ K.of_nat(mul(4, mul(k, k)) + mul(10, k)) + 5 := Semiring::of_nat_add(mul(4, mul(k, k)) + mul(10, k), 5);
-    by ring(square, last, Semiring::of_nat_add(mul(4, mul(k, k)), mul(10, k)), Semiring::of_nat_mul(10, k), Semiring::of_nat_mul(k, 2))
+    have same: Succ(sin_den(k)) = mul(Succ(Succ(mul(k, 2))), Succ(Succ(Succ(mul(k, 2))))) := by ring;
+    rw(same);
+    Semiring::of_nat_mul(_, _)
 }
 
 theorem cos_den::eq<K: OrderedField>(k: ℕ): K.of_nat(Succ(cos_den(k))) ≈ K.of_nat(Succ(mul(k, 2))) * K.of_nat(Succ(Succ(mul(k, 2)))) {
-    have square: K.of_nat(mul(4, mul(k, k))) ≈ 4 * (K.of_nat(k) * K.of_nat(k)) := by ring(Semiring::of_nat_mul(4, mul(k, k)), Semiring::of_nat_mul(k, k));
-    have last: K.of_nat(cos_den(k)) ≈ K.of_nat(mul(4, mul(k, k)) + mul(6, k)) + K.of_nat(1) := Semiring::of_nat_add(mul(4, mul(k, k)) + mul(6, k), 1);
-    by ring(square, last, Semiring::of_nat_add(mul(4, mul(k, k)), mul(6, k)), Semiring::of_nat_mul(6, k), K.of_nat_one, Semiring::of_nat_mul(k, 2))
+    have same: Succ(cos_den(k)) = mul(Succ(mul(k, 2)), Succ(Succ(mul(k, 2)))) := by ring;
+    rw(same);
+    Semiring::of_nat_mul(_, _)
 }
 
 namespace exp_term<K: OrderedField>(x: K) {

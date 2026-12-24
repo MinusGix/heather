@@ -28,6 +28,11 @@ theorem turn_down(i, k, n: Nat, h: i + k == n, g: i < n): sub(k, 1) < k {
     }
 }
 
+// All are done, so none are left.
+theorem turns_over(i, k, n: Nat, h: i + k == n, g: i == n): k == 0 { by omega }
+
+theorem turn_again(i, k, n: Nat, h: i + k == n, g: i < n): Succ(sub(k, 1)) == k { by omega }
+
 theorem moved_over(i, k, n: Nat, h: i + Succ(k) == n): Succ(i) + k == n { by omega }
 
 theorem turn_kept(i, k, n: Nat, h: i + k == n, g: i < n): Succ(i) + sub(k, 1) == n {

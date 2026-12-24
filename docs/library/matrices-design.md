@@ -2,7 +2,8 @@
 
 A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in four trials in
 [matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
-tried it. **Planned** means that nobody has. The trials go when the library has what they show.
+tried it. **Planned** means that nobody has. The trials go when the library has what they show. A [fifth one](matrices/5-after.hthr) is only about how the file reads,
+and isn't checked yet ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
 
 ## What one writes
 
@@ -63,8 +64,18 @@ to show each time that places are different. Only `Rows` does that, once, in `se
 | `A` with `n + m` rows in place of `m + n` | the same function | the proofs have to be changed |
 
 What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
-and `entry` is only for definitions. Until `A[i, j]` can be written, there is `A.at(i, j)`. It demands the same, but the proofs stay in its term, so inside of a sum it
-has to be `entry`: the terms of a sum are a function of `k` alone.
+and `entry` is only for definitions. `matrix.hthr` still has `A.at(i, j)` from before `A[i, j]` could be written. It demands the same, but the proofs stay in its term, so
+inside of a sum it has to be `entry`: the terms of a sum are a function of `k` alone.
+
+**This is open again.** Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times". The three rows of the table are weaknesses of our tools, more than reasons.
+A new trial is to do `mul_assoc`, `beside_assoc`, `solve` and the determinant with
+
+- one kind of sum, which hands `k < n` to its terms ([[sum-body-knows-its-range]], the second kind of access there), and no second set of theorems,
+- the proofs in bars, `entry: (i, j: ℕ) → ∥i < m∥ → ∥j < n∥ → K`. The kernel treats any two proofs of a proposition in bars as the same, so `rw` shouldn't care which one is there. The second trial didn't use this. A value may not be computed from such a proof, and an entry of a list, `rows[i]`, wants the bare proof, so
+  `Matrix::of` has to get one back. `i < m` can be decided, and for such propositions `Squash::recover` does it. Whether that computes well enough is one of the things to find out,
+- a cast for `m + n` where `n + m` is expected.
+
+If the proofs don't get longer and checking doesn't get slower, the library changes. If they do, the trial says at which step, and that becomes an issue. See question 404 in [questions.md](../questions.md).
 
 ## Vectors
 

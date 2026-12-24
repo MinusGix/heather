@@ -151,10 +151,7 @@ namespace Places {
                     Inr(slice) => Inr(((slice.fst.fst, chain(side_false(_, _, _, own_no(n, own, j, slice.snd)), slice.fst.snd)), below_more(j, n, own, slice.snd)))
                 }
             }
-        }, |c, q, x, y, h| match see(c, there_(T, c, _, h, ())) {
-            mine(_, _, _, _, holds, _) => along(IsNum, chain(flip(holds), h), ()),
-            other(_, holds, _) => l.flat(c, q, x, y, chain(flip(holds), h))
-        }, |c, i, h, j, low| (was(own, b, l, Cons(j, c), l.down(c, i, node(c, i, h), j, low))).there)
+        }, |c| on_both(_, _, _, Sits, no_part(()), l.seated(c)), |c, i, h, j, low| (was(own, b, l, Cons(j, c), l.down(c, i, node(c, i, h), j, low))).there)
     }
 
     // # At the start
@@ -200,9 +197,9 @@ namespace Places {
             reg(_) => (h, ()),
             root(j) => {
                 let ⟨c, u, h⟩ = h;
-                match seen_own(n, own, 0, s.tree, at_, c, there_(Tree_own(n, own, s.tree), c, _, h, ())) {
-                    mine(_, _, _, _, holds, _) => false_elim(no_place(0, holds, h)),
-                    other(there, holds, _) => (⟨c, (u, chain(flip(holds), h))⟩, old_owner(l, c, j, there, u))
+                match seen_own(n, own, 0, s.tree, at_, c, points_there(_, _, h)) {
+                    mine(_, _, _, _, holds, _) => false_elim(along(|v: Cell| Points(v, p), holds, h)),
+                    other(there, holds, _) => (⟨c, (u, along(|v: Cell| Points(v, p), holds, h))⟩, old_owner(l, c, j, there, u))
                 }
             }
         }
@@ -213,7 +210,7 @@ namespace Places {
             reg(_) => h,
             root(_) => {
                 let ⟨c, u, h⟩ = h;
-                ⟨c, (u, chain((was(own, 0, l, c, there_(s.tree, c, _, h, ()))).holds, h))⟩
+                ⟨c, (u, along(|v: Cell| Points(v, p), flip((was(own, 0, l, c, points_there(_, _, h))).holds), h))⟩
             }
         }
     }
@@ -238,10 +235,10 @@ namespace Places {
                 let e = same_head(is_);
                 chain(side_false(_, _, _, not_true(_, |yes| past(n, j, along(|i: Nat| n <= i, flip(e), over), le_of_leb(_, _, yes)))), chain(mapped(|i: Nat| Adr::mk(b, i), e), flip(lies)))
             }
-        }, |_, h| h, w.sits, w.words, |r, u| leads_move(s.tree, Tree_own(n, own, s.tree), at_, to, _, _, |p, _| move(p), w.live(r, O.use_(Name::reg(r), (), u))), |j, c, p, may, u, h| match seen_own(n, own, b, s.tree, at_, c, there_(Tree_own(n, own, s.tree), c, _, h, ())) {
-            mine(_, _, _, _, holds, _) => false_elim(no_place(0, holds, h)),
-            other(there, holds, lies) => along(|x: Word| Live(Tree_own(n, own, s.tree), to, p, x), flip(chain(mapped((take(m.mem, b)).at, lies), clear_at(m.mem, b, _, unused(m.mem, b, new, _, l.used(c, there))))), leads_move(s.tree, Tree_own(n, own, s.tree), at_, to, Cell::ref(p), _, |p, _| move(p), w.stored(j, c, p, O.use_(Name::root(j), old_owner(l, c, j, there, u), may), u, chain(flip(holds), h))))
-        }, |x, y, p, q, h, e| {
+        }, |_, h| h, w.sits, w.words, |r, u| leads_move(s.tree, Tree_own(n, own, s.tree), at_, to, _, _, |p, _| move(p), w.live(r, O.use_(Name::reg(r), (), u))), |j, c, may, u| leads_if(_, _, _, _, |there| match seen_own(n, own, b, s.tree, at_, c, there) {
+            mine(_, _, _, _, holds, _) => along(|v: Cell| Leads(Tree_own(n, own, s.tree), to, v, (take(m.mem, b)).at(to(c))), flip(holds), ()),
+            other(there, holds, lies) => along(|v: Cell| Leads(Tree_own(n, own, s.tree), to, v, (take(m.mem, b)).at(to(c))), flip(holds), along(|x: Word| Leads(Tree_own(n, own, s.tree), to, s.tree(c), x), flip(chain(mapped((take(m.mem, b)).at, lies), clear_at(m.mem, b, _, unused(m.mem, b, new, _, l.used(c, there))))), leads_move(s.tree, Tree_own(n, own, s.tree), at_, to, _, _, |p, _| move(p), w.stored(j, c, O.use_(Name::root(j), old_owner(l, c, j, there, u), may), u))))
+        }), |x, y, p, q, h, e| {
             let ⟨h, old⟩ = held_before(own, l, x, p, h);
             match y generalizing (e) {
                 reg(r) => O.know(x, Name::reg(r), p, q, old, (), w.known(x, Name::reg(r), p, q, h, e)),
@@ -251,9 +248,9 @@ namespace Places {
                 }
             }
         }, |i, j, c, d, p, q, yes, no, u, v, h, e| {
-            let see: (c: Path()) → (j: Nat) → (p: Path()) → Under(c, [j]) → Tree_own(n, own, s.tree)(c) == Cell::ref(p) → Pair<s.tree(c) == Cell::ref(p), j < n> = |c, j, p, u, h| match seen_own(n, own, b, s.tree, at_, c, there_(Tree_own(n, own, s.tree), c, _, h, ())) {
-                mine(_, _, _, _, holds, _) => false_elim(no_place(0, holds, h)),
-                other(there, holds, _) => (chain(flip(holds), h), old_owner(l, c, j, there, u))
+            let see: (c: Path()) → (j: Nat) → (p: Path()) → Under(c, [j]) → Points(Tree_own(n, own, s.tree)(c), p) → Pair<Points(s.tree(c), p), j < n> = |c, j, p, u, h| match seen_own(n, own, b, s.tree, at_, c, points_there(_, _, h)) {
+                mine(_, _, _, _, holds, _) => false_elim(along(|v: Cell| Points(v, p), holds, h)),
+                other(there, holds, _) => (along(|v: Cell| Points(v, p), holds, h), old_owner(l, c, j, there, u))
             };
             let one = see(c, i, p, u, h);
             let two = see(d, j, q, v, e);
@@ -375,7 +372,7 @@ namespace Places {
                     Inr(((slice.fst.fst, chain((caller_in(t, _, in_)).holds, slice.fst.snd)), in_single(j, in_)))
                 }
             }
-        }, |c, q, x, y, h| r.flat(c, q, x, y, (see(c, _, h, ())).snd), |c, i, h, j, low| {
+        }, |c| on_both(_, _, _, Sits, r.seated(c), no_part(())), |c, i, h, j, low| {
             let two = see(c, _, h, ());
             caller_there(in_child(c, j, two.fst), r.down(c, i, two.snd, j, low))
         })
@@ -402,15 +399,6 @@ namespace Places {
         }
     }
 
-    theorem no_cells(m, i: Nat, none_: same(m, 0) == true, low: i < m): Empty { below_zero(i, along(|m: Nat| i < m, same_sound(m, 0, none_), low)) }
-
-    theorem has_cells(m: Nat, some: same(m, 0) == false): 0 < m {
-        match m generalizing (some) {
-            Zero => impossible_tf(some),
-            Succ(m) => first_low(m)
-        }
-    }
-
     theorem still_(n: Nat, v: Cell): Still(n, v, still_ours(n, v)) {
         match v {
             ref(p) => {
@@ -427,7 +415,7 @@ namespace Places {
                     false => match x {
                         true => Still::same_(|q, g| along(In(n), g.proof.snd, in_child(p, _, in_rooted(n, p, h)))),
                         false => {
-                            let some = has_cells(m, e);
+                            let some = not_none(m, e);
                             Still::lost(Cons(a + 0, p), ⟨0, (some, Refl())⟩, |sits, i| impossible_tf(chain(flip(rooted_in(in_parent(_, p, sits(p, a, m, Refl(), some), i))), h)))
                         }
                     }
@@ -505,9 +493,9 @@ namespace Places {
             });
             (Born::mk(c.z, c.q, not_true(_, |yes| impossible_tf(chain(flip(E.less.not_from(x, c.z, yes)), c.maybe))), from_, c.under), in_below(from_in(held, c.z, c.q, from_), c.under))
         };
-        let see: (c, p: Path()) → Tree_ours(n, v.tree)(c) == Cell::ref(p) → Pair<In(n, c), v.tree(c) == Cell::ref(p)> = |c, p, h| {
-            let o = callers(v.tree, c, there_(Tree_ours(n, v.tree), c, _, h, ()));
-            (o.in_, chain(flip(o.holds), h))
+        let see: (c, p: Path()) → Points(Tree_ours(n, v.tree)(c), p) → Pair<In(n, c), Points(v.tree(c), p)> = |c, p, h| {
+            let o = callers(v.tree, c, points_there(_, _, h));
+            (o.in_, along(|v: Cell| Points(v, p), o.holds, h))
         };
         let holds: (x: Name) → (p: Path()) → Holds(without_own(n, v), x, p) → Holds(v, x, p) = |x, p| match x {
             reg(r) => |h| still_points(n, _, p, h),
@@ -516,11 +504,11 @@ namespace Places {
                 ⟨c, (u, (see(c, p, h)).snd)⟩
             }
         };
-        let owner: (j: Nat) → (c, p: Path()) → Under(c, [j]) → Tree_ours(n, v.tree)(c) == Cell::ref(p) → j < n = |j, c, p, u, h| {
+        let owner: (j: Nat) → (c, p: Path()) → Under(c, [j]) → Points(Tree_ours(n, v.tree)(c), p) → j < n = |j, c, p, u, h| {
             let i = (see(c, p, h)).fst;
             along(|i: Nat| i < n, root_of(c, i.j, j, under_in(i), u), i.low)
         };
-        let stored: (j: Nat) → (c, p: Path()) → Under(c, [j]) → Tree_ours(n, v.tree)(c) == Cell::ref(p) → Pair<Born(n, s, g.not_from(Name::root(j)), p), In(n, p)> = |j, c, p, u, h| traced(Name::root(j), p, ⟨c, (u, (see(c, p, h)).snd)⟩, |i| E.roots(j, i, owner(j, c, p, u, h)));
+        let stored: (j: Nat) → (c, p: Path()) → Under(c, [j]) → Points(Tree_ours(n, v.tree)(c), p) → Pair<Born(n, s, g.not_from(Name::root(j)), p), In(n, p)> = |j, c, p, u, h| traced(Name::root(j), p, ⟨c, (u, (see(c, p, h)).snd)⟩, |i| E.roots(j, i, owner(j, c, p, u, h)));
         let root: (j: Nat) → There(Tree_ours(n, v.tree), [j]) → Pair<j < n, There(v.tree, [j])> = |j, there| {
             let o = callers(v.tree, [j], there);
             (in_single(j, o.in_), |e| there(chain(o.holds, e)))
@@ -538,10 +526,11 @@ namespace Places {
                 lost(_, _, _) => ()
             };
             go(_, still_(n, v.regs(r)))
-        }, |j, c, p, may, u, h| {
-            let live = w.stored(j, c, p, E.less.use_(_, may), u, (see(c, p, h)).snd);
-            (caller_there((stored(j, c, p, u, h)).snd, live.fst), live.snd)
-        }, |x, y, p, q, h, e| E.less.know(x, y, p, q, w.known(x, y, p, q, holds(x, p, h), match y generalizing (e) {
+        }, |j, c, may, u| leads_if(_, _, _, _, |there| {
+            let o = callers(v.tree, c, there);
+            let live = along(|x: Cell| Leads(v.tree, to, x, mv.mem.at(to(c))), flip(o.holds), w.stored(j, c, E.less.use_(_, may), u));
+            leads_move(v.tree, Tree_ours(n, v.tree), to, to, _, _, |p, h, there| (caller_there((stored(j, c, p, u, h)).snd, there), Refl()), live)
+        }), |x, y, p, q, h, e| E.less.know(x, y, p, q, w.known(x, y, p, q, holds(x, p, h), match y generalizing (e) {
             reg(_) => still_points(n, _, q, e),
             root(_) => e
         })), |i, j, c, d, p, q, yes, no, u, y, h, e| w.split(i, j, c, d, p, q, E.less.split(i, j, yes), no, u, y, (see(c, p, h)).snd, (see(d, q, e)).snd), |x, p, h| match x generalizing (h) {

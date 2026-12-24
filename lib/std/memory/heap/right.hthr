@@ -57,6 +57,10 @@ namespace Pages({ count: u64 }) {
             Inr(not) => bit_put_other(s.words, i.toNat(), _, s.in_words(h), at, k, not)
         }
     }
+
+    theorem set_same(s: Pages(count), i, x: u64, { h: i.toNat() < 512 * count.toNat() }, k: Nat): (Pages::set(s, i, x, h)).has(i.toNat(), k) = BitVec::bit_at(x, k) { bit_put_same(s.words, i.toNat(), x, s.in_words(h), k) }
+
+    theorem set_other(s: Pages(count), i, x: u64, { h: i.toNat() < 512 * count.toNat() }, j, k: Nat, other: ¬(j = i.toNat())): (Pages::set(s, i, x, h)).has(j, k) = s.has(j, k) { bit_put_other(s.words, i.toNat(), x, s.in_words(h), j, k, other) }
 }
 
 // # What the bits say
@@ -74,12 +78,26 @@ theorem pattern_no_row(n, c, j, r, set: Nat, low: c < 17, small: j < 512): ¬(8 
 
 theorem used_no_pattern(n, x, c, j: Nat, low: x < 512 * n): ¬(x / 64 = 8 * n + 8 * c + j / 64) { λ same => by omega }
 
+theorem row_no_top(n, r, set, u, t: Nat, low: set < 18, too: u < 18, row: r < (n + 63) / 64): ¬(8 * n + 136 + 18 * r + set = 8 * n + 136 + 18 * ((n + 63) / 64 + t) + u) {
+    λ same => {
+        have ⟨is, _⟩ := same_row(n, r, (n + 63) / 64 + t, set, u, low, too, same);
+        by omega
+    }
+}
+
+theorem row_under({ q, r: Nat }, under: q < 64 * r): q / 64 < r { by omega }
+
+theorem used_at(b: u64): (b >> 6).toNat() = b.toNat() / 64 { by omega }
+
 namespace Pages({ count: u64 }) {
     // Does a block in use begin at word `x` of the memory?
     fn used(s: Pages(count), x: Nat) → Bool { s.has(x / 64, x % 64) }
 
     // Is page `p` in this set?
     fn in_set(s: Pages(count), set, p: Nat) → Bool { s.has(8 * count.toNat() + 136 + 18 * (p / 64) + set, p % 64) }
+
+    // Does the bit on top of row `r` say that a page is in it?
+    fn on_top(s: Pages(count), set, r: Nat) → Bool { s.has(8 * count.toNat() + 136 + 18 * ((count.toNat() + 63) / 64 + r / 64) + set, r % 64) }
 
     // Can a block of class `c` begin at word `j` of a page?
     fn starts(s: Pages(count), c, j: Nat) → Bool { s.has(8 * count.toNat() + 8 * c + j / 64, j % 64) }
@@ -93,28 +111,96 @@ namespace Pages({ count: u64 }) {
         trans(_, _, _, s.region.row_is(set, p >> 6, h, s.region.row_of(p, k)), cong(λ(r: Nat) => 8 * count.toNat() + 136 + 18 * r + set.toNat(), _, _, row))
     }
 
-    theorem put_page_same(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): (Pages::put_page(s, set, p, on, h, k)).in_set(set.toNat(), p.toNat()) = on { Pages::put_same(s, _, p, on, _, _, _, s.page_row(set, p, h, k), Refl()) }
+    theorem page_low(s: Pages(count), p: u64, k: p < count): p.toNat() / 64 < (count.toNat() + 63) / 64 {
+        have low: p.toNat() < count.toNat() := k;
+        by omega
+    }
 
-    theorem put_page_other(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count, t, q: Nat, low: t < 18, other: ¬(t = set.toNat() ∧ q = p.toNat())): (Pages::put_page(s, set, p, on, h, k)).in_set(t, q) = s.in_set(t, q) {
-        Pages::put_other(s, _, p, on, _, _, _, (split_64(q)).right, λ same => {
+    theorem in_all_rows(s: Pages(count), q: Nat, under: q < 64 * (rows(count)).toNat()): q / 64 < (count.toNat() + 63) / 64 { row_under(eq_subst_r(λ(r: Nat) => q < 64 * r, s.region.rows_is(), under)) }
+
+    theorem page_top(s: Pages(count), set, p: u64, h: set.toNat() < 18, k: p < count): (top_at(count, set, p >> 6 >> 6)).toNat() = 8 * count.toNat() + 136 + 18 * ((count.toNat() + 63) / 64 + p.toNat() / 64 / 64) + set.toNat() {
+        have top: (p >> 6 >> 6).toNat() = p.toNat() / 64 / 64 := by omega;
+        trans(_, _, _, s.region.top_is(set, p >> 6 >> 6, h, s.region.top_of(p >> 6, s.region.row_of(p, k))), cong(λ(t: Nat) => 8 * count.toNat() + 136 + 18 * ((count.toNat() + 63) / 64 + t) + set.toNat(), _, _, top))
+    }
+
+    // # Writing a row
+    // The first of the two words that `put_row` writes.
+    fn with_row(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count) → Pages(count) { Pages::set(s, row_at(count, set, p >> 6), now, s.region.row_in(set, p >> 6, h, s.region.row_of(p, k))) }
+
+    theorem with_row_here(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count, q: Nat, row: q / 64 = p.toNat() / 64): (s.with_row(set, p, now, h, k)).in_set(set.toNat(), q) = BitVec::bit_at(now, q % 64) {
+        rw(row);
+        eq_subst_r(λ(i: Nat) => (s.with_row(set, p, now, h, k)).has(i, q % 64) = BitVec::bit_at(now, q % 64), s.page_row(set, p, h, k), Pages::set_same(s, row_at(count, set, p >> 6), now, q % 64))
+    }
+
+    // It changes no word anywhere else.
+    theorem with_row_other(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count, i, b: Nat, other: ¬(i = 8 * count.toNat() + 136 + 18 * (p.toNat() / 64) + set.toNat())): (s.with_row(set, p, now, h, k)).has(i, b) = s.has(i, b) { Pages::set_other(s, _, now, i, b, λ same => other(trans(_, _, _, same, s.page_row(set, p, h, k)))) }
+}
+
+namespace Pages({ count: u64 }) {
+    // What is neither in that row nor the bit on top of it stays.
+    theorem put_row_rest(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count, i, b: Nat, low: b < 64, row: ¬(i = 8 * count.toNat() + 136 + 18 * (p.toNat() / 64) + set.toNat()), top: ¬(i = 8 * count.toNat() + 136 + 18 * ((count.toNat() + 63) / 64 + p.toNat() / 64 / 64) + set.toNat() ∧ b = p.toNat() / 64 % 64)): (Pages::put_row(s, set, p, now, h, k)).has(i, b) = s.has(i, b) { trans(_, _, _, Pages::put_other(s.with_row(set, p, now, h, k), _, p >> 6, now != 0, _, i, b, low, λ same => top(⟨trans(_, _, _, same.left, s.page_top(set, p, h, k)), trans(_, _, _, same.right, cong(λ(r: Nat) => r % 64, _, _, used_at(p)))⟩)), s.with_row_other(set, p, now, h, k, i, b, row)) }
+
+    theorem put_row_here(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count, q: Nat, row: q / 64 = p.toNat() / 64): (Pages::put_row(s, set, p, now, h, k)).in_set(set.toNat(), q) = BitVec::bit_at(now, q % 64) { trans(_, _, _, Pages::put_other(s.with_row(set, p, now, h, k), _, p >> 6, now != 0, _, _, _, (split_64(q)).right, λ same => row_no_top(count.toNat(), q / 64, set.toNat(), set.toNat(), p.toNat() / 64 / 64, h, h, eq_subst_l(λ(r: Nat) => r < (count.toNat() + 63) / 64, row, s.page_low(p, k)))(trans(_, _, _, same.left, s.page_top(set, p, h, k)))), s.with_row_here(set, p, now, h, k, q, row)) }
+
+    theorem put_row_set(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count, t, q: Nat, low: t < 18, under: q / 64 < (count.toNat() + 63) / 64, other: ¬(t = set.toNat() ∧ q / 64 = p.toNat() / 64)): (Pages::put_row(s, set, p, now, h, k)).in_set(t, q) = s.in_set(t, q) {
+        s.put_row_rest(set, p, now, h, k, _, _, (split_64(q)).right, λ same => {
+            have ⟨row, sets⟩ := same_row(count.toNat(), q / 64, p.toNat() / 64, t, set.toNat(), low, h, same);
+            other(⟨sets, row⟩)
+        }, λ same => row_no_top(count.toNat(), q / 64, t, set.toNat(), p.toNat() / 64 / 64, low, h, under)(same.left))
+    }
+
+    theorem put_row_top(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count): (Pages::put_row(s, set, p, now, h, k)).on_top(set.toNat(), p.toNat() / 64) = (now != 0) { Pages::put_same(s.with_row(set, p, now, h, k), _, p >> 6, now != 0, _, _, _, s.page_top(set, p, h, k), cong(λ(r: Nat) => r % 64, _, _, used_at(p))) }
+
+    theorem put_row_tops(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count, t, r: Nat, low: t < 18, other: ¬(t = set.toNat() ∧ r = p.toNat() / 64)): (Pages::put_row(s, set, p, now, h, k)).on_top(t, r) = s.on_top(t, r) {
+        s.put_row_rest(set, p, now, h, k, _, _, (split_64(r)).right, λ same => row_no_top(count.toNat(), p.toNat() / 64, set.toNat(), t, r / 64, h, low, s.page_low(p, k))(sym(_, _, same)), λ same => {
             have ⟨words, bits⟩ := same;
-            have ⟨row, sets⟩ := same_row(count.toNat(), q / 64, p.toNat() / 64, t, set.toNat(), low, h, trans(_, _, _, words, s.page_row(set, p, h, k)));
-            other(⟨sets, same_number(q, p.toNat(), row, bits)⟩)
+            have ⟨row, sets⟩ := same_row(count.toNat(), _, _, t, set.toNat(), low, h, words);
+            other(⟨sets, same_number(r, p.toNat() / 64, by omega, bits)⟩)
         })
     }
 
-    theorem put_page_used(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): s.same_used(Pages::put_page(s, set, p, on, h, k)) { λ x low => Pages::put_other(s, _, p, on, _, _, _, (split_64(x)).right, λ same => used_no_row(count.toNat(), x, p.toNat() / 64, set.toNat(), low)(trans(_, _, _, same.left, s.page_row(set, p, h, k)))) }
+    theorem put_row_used(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count): s.same_used(Pages::put_row(s, set, p, now, h, k)) { λ x low => s.put_row_rest(set, p, now, h, k, _, _, (split_64(x)).right, used_no_row(count.toNat(), x, p.toNat() / 64, set.toNat(), low), λ same => used_no_row(count.toNat(), x, _, set.toNat(), low)(same.left)) }
 
-    theorem put_page_starts(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): s.same_starts(Pages::put_page(s, set, p, on, h, k)) { λ c j low small => Pages::put_other(s, _, p, on, _, _, _, (split_64(j)).right, λ same => pattern_no_row(count.toNat(), c, j, p.toNat() / 64, set.toNat(), low, small)(trans(_, _, _, same.left, s.page_row(set, p, h, k)))) }
+    theorem put_row_starts(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count): s.same_starts(Pages::put_row(s, set, p, now, h, k)) { λ c j low small => s.put_row_rest(set, p, now, h, k, _, _, (split_64(j)).right, pattern_no_row(count.toNat(), c, j, p.toNat() / 64, set.toNat(), low, small), λ same => pattern_no_row(count.toNat(), c, j, _, set.toNat(), low, small)(same.left)) }
+
+    // # One bit of a row
+    fn old_row(s: Pages(count), set, p: u64, h: set.toNat() < 18, k: p < count) → u64 { s.row(set, p >> 6, h, s.region.row_of(p, k)) }
+
+    theorem old_row_is(s: Pages(count), set, p: u64, h: set.toNat() < 18, k: p < count, q: Nat, row: q / 64 = p.toNat() / 64): BitVec::bit_at(s.old_row(set, p, h, k), q % 64) = s.in_set(set.toNat(), q) { s.has_word(row_at(count, set, p >> 6), _, _, q % 64, trans(_, _, _, s.page_row(set, p, h, k), cong(λ(x: Nat) => 8 * count.toNat() + 136 + 18 * x + set.toNat(), _, _, sym(_, _, row)))) }
+
+    // `put_page` writes the row with its new bit, or that is what was there.
+    theorem put_page_rule(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count, Q: Pages(count) → Sort, writes: Q(Pages::put_row(s, set, p, with_bit(s.old_row(set, p, h, k), p, on), h, k)), same: with_bit(s.old_row(set, p, h, k), p, on) = s.old_row(set, p, h, k) → Q(s)): Q(Pages::put_page(s, set, p, on, h, k)) { Condition::either(Q, same, λ _ => writes) }
+
+    theorem put_page_same(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): (Pages::put_page(s, set, p, on, h, k)).in_set(set.toNat(), p.toNat()) = on { s.put_page_rule(set, p, on, h, k, λ after => after.in_set(set.toNat(), p.toNat()) = on, trans(_, _, _, s.put_row_here(set, p, _, h, k, p.toNat(), Refl()), bit_same(_, p, on)), λ same => trans(_, _, _, sym(_, _, s.old_row_is(set, p, h, k, p.toNat(), Refl())), trans(_, _, _, cong(λ(w: u64) => BitVec::bit_at(w, p.toNat() % 64), _, _, sym(_, _, same)), bit_same(_, p, on)))) }
+
+    theorem put_page_other(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count, t, q: Nat, low: t < 18, under: q < 64 * (rows(count)).toNat(), other: ¬(t = set.toNat() ∧ q = p.toNat())): (Pages::put_page(s, set, p, on, h, k)).in_set(t, q) = s.in_set(t, q) {
+        s.put_page_rule(set, p, on, h, k, λ after => after.in_set(t, q) = s.in_set(t, q), {
+            let now := with_bit(s.old_row(set, p, h, k), p, on);
+            match eq_dec(q / 64, p.toNat() / 64) {
+                Inl(row) => match eq_dec(t, set.toNat()) {
+                    Inl(is) => {
+                        rw(is);
+                        trans(_, _, _, s.put_row_here(set, p, now, h, k, q, row), trans(_, _, _, bit_other(_, p, on, q % 64, (split_64(q)).right, λ bits => other(⟨is, same_number(q, p.toNat(), row, bits)⟩)), s.old_row_is(set, p, h, k, q, row)))
+                    },
+                    Inr(not) => s.put_row_set(set, p, now, h, k, t, q, low, s.in_all_rows(q, under), λ same => not(same.left))
+                },
+                Inr(not) => s.put_row_set(set, p, now, h, k, t, q, low, s.in_all_rows(q, under), λ same => not(same.right))
+            }
+        }, λ _ => Refl())
+    }
+
+    theorem put_page_used(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): s.same_used(Pages::put_page(s, set, p, on, h, k)) { s.put_page_rule(set, p, on, h, k, λ after => s.same_used(after), s.put_row_used(set, p, _, h, k), λ _ => λ x low => Refl()) }
+
+    theorem put_page_starts(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): s.same_starts(Pages::put_page(s, set, p, on, h, k)) { s.put_page_rule(set, p, on, h, k, λ after => s.same_starts(after), s.put_row_starts(set, p, _, h, k), λ _ => λ c j low small => Refl()) }
 
     // One bit of the first part.
-    theorem used_at(b: u64): (b >> 6).toNat() = b.toNat() / 64 { by omega }
-
     theorem put_used_same(s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat()): (Pages::put_used(s, b, on, k)).used(b.toNat()) = on { Pages::put_same(s, _, b, on, _, _, _, used_at(b), Refl()) }
 
     theorem put_used_other(s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat(), x: Nat, other: ¬(x = b.toNat())): (Pages::put_used(s, b, on, k)).used(x) = s.used(x) { Pages::put_other(s, _, b, on, _, _, _, (split_64(x)).right, λ same => other(same_number(x, b.toNat(), trans(_, _, _, same.left, used_at(b)), same.right))) }
 
     theorem put_used_set(s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat(), set, p: Nat): (Pages::put_used(s, b, on, k)).in_set(set, p) = s.in_set(set, p) { Pages::put_other(s, _, b, on, _, _, _, (split_64(p)).right, λ same => used_no_row(count.toNat(), b.toNat(), p / 64, set, k)(sym(_, _, trans(_, _, _, same.left, used_at(b))))) }
+
+    theorem put_used_top(s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat(), set, r: Nat): (Pages::put_used(s, b, on, k)).on_top(set, r) = s.on_top(set, r) { Pages::put_other(s, _, b, on, _, _, _, (split_64(r)).right, λ same => used_no_row(count.toNat(), b.toNat(), _, set, k)(sym(_, _, trans(_, _, _, same.left, used_at(b))))) }
 
     theorem put_used_starts(s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat(), c, j: Nat): (Pages::put_used(s, b, on, k)).starts(c, j) = s.starts(c, j) { Pages::put_other(s, _, b, on, _, _, _, (split_64(j)).right, λ same => used_no_pattern(count.toNat(), b.toNat(), c, j, k)(sym(_, _, trans(_, _, _, same.left, used_at(b))))) }
 }
@@ -151,7 +237,102 @@ namespace Pages({ count: u64 }) {
         })
     }
 
-    theorem page_in_is(s: Pages(count), set: u64, h: set.toNat() < 18): OneYes(64 * (rows(count)).toNat(), s.in_set(set.toNat()), s.page_in(set, h)) { first_set_is(rows(count), _, s.region.rows_fit(), Refl(), _, s.in_set(set.toNat()), λ r low p at => s.row_word_is(set, r, h, low, p, at)) }
+    theorem top_word_is(s: Pages(count), set, t: u64, h: set.toNat() < 18, low: t < tops(count), r: Nat, at: r / 64 = t.toNat()): BitVec::bit_at(s.top(set, t, h, low), r % 64) = s.on_top(set.toNat(), r) { s.has_word(top_at(count, set, t), _, _, r % 64, trans(_, _, _, s.region.top_is(set, t, h, low), cong(λ(x: Nat) => 8 * count.toNat() + 136 + 18 * ((count.toNat() + 63) / 64 + x) + set.toNat(), _, _, sym(_, _, at)))) }
+}
+
+// # The bits on top
+// A row has a bit on top of it exactly if a page is in it.
+struct Topped(count: u64, s: Pages(count)) {
+    shows: ∀ set, p: Nat, set < 18 → p < 64 * (rows(count)).toNat() → s.in_set(set, p) = true → s.on_top(set, p / 64) = true,
+    found: ∀ set, r: Nat, set < 18 → r < 64 * (tops(count)).toNat() → s.on_top(set, r) = true → r < (rows(count)).toNat() ∧ (∃ j: Nat, j < 64 ∧ s.in_set(set, 64 * r + j) = true)
+}
+
+namespace Pages({ count: u64 }) {
+    theorem in_row_is(s: Pages(count), set, r: u64, h: set.toNat() < 18, low: r < rows(count), j: Nat, small: j < 64, yes: s.in_set(set.toNat(), 64 * r.toNat() + j) = true): OneYes(64 * (rows(count)).toNat(), s.in_set(set.toNat()), Some(64 * r + (s.row(set, r, h, low)).ctz())) {
+        have ⟨row, _⟩ := parts_of(64 * r.toNat() + j, r.toNat(), j, Refl(), small);
+        have some: ¬(s.row(set, r, h, low) = 0) := λ zero => no_bit(_, zero, _, trans(_, _, _, s.row_word_is(set, r, h, low, 64 * r.toNat() + j, row), yes));
+        have ⟨i, under, at, on⟩ := found_one(rows(count), s.region.rows_fit(), λ r low => s.row(set, r, h, low), r, low, some);
+        ⟨word_below(_, i.toNat(), _, at, under), trans(_, _, _, sym(_, _, s.row_word_is(set, i, h, under, _, at)), on)⟩
+    }
+
+    theorem page_in_is(s: Pages(count), above: Topped(count, s), set: u64, h: set.toNat() < 18): OneYes(64 * (rows(count)).toNat(), s.in_set(set.toNat()), s.page_in(set, h)) {
+        let Q := OneYes(64 * (rows(count)).toNat(), s.in_set(set.toNat()));
+        have at: (∀ o: Option<u64>, OneYes(64 * (tops(count)).toNat(), s.on_top(set.toNat()), o) → Q(match o {
+            None => None,
+            Some(r) => s.page_in_row(set, r, h)
+        })) := λ o => match o {
+            None => λ none p low => not_true(_, λ yes => clash(trans(_, _, _, sym(_, _, none(p / 64, s.region.top_covers(p, low))), above.shows(set.toNat(), p, h, low, yes)))),
+            Some(r) => λ some => {
+                have ⟨low, on⟩ := some;
+                have ⟨under, j, small, yes⟩ := above.found(set.toNat(), r.toNat(), h, low, on);
+                Condition::if_rule(Q, λ(low: r < rows(count)) => s.in_row_is(set, r, h, low, j, small, yes), λ(not: ¬(r < rows(count))) => false_elim(not(under)))
+            }
+        };
+        at(_, first_set_is(tops(count), _, s.region.tops_fit(), Refl(), _, s.on_top(set.toNat()), λ t low r at => s.top_word_is(set, t, h, low, r, at)))
+    }
+}
+
+theorem not_no_word(x: u64, j: Nat, on: BitVec::bit_at(x, j) = true): ¬(x = 0) { λ zero => no_bit(x, zero, j, on) }
+
+theorem not_zero(x: u64, some: ¬(x = 0)): true = (x != 0) { sym(_, _, cong(Bool::not, _, _, decide_bit_of_not(BitVec::eq_decide, some))) }
+
+theorem zero_not(x: u64, yes: true = (x != 0)): ¬(x = 0) { λ is => impossible_tf(trans(_, _, _, yes, cong(Bool::not, _, _, decide_bit_of(BitVec::eq_decide, is)))) }
+
+theorem Topped::stays({ count: u64 }, { s, after: Pages(count) }, above: Topped(count, s), sets: ∀ set, p: Nat, set < 18 → p < 64 * (rows(count)).toNat() → after.in_set(set, p) = s.in_set(set, p), same: ∀ set, r: Nat, set < 18 → r < 64 * (tops(count)).toNat() → after.on_top(set, r) = s.on_top(set, r)): Topped(count, after) {
+    Topped {
+        shows: λ set p small low yes => trans(_, _, _, same(set, p / 64, small, s.region.top_covers(p, low)), above.shows(set, p, small, low, trans(_, _, _, sym(_, _, sets(set, p, small, low)), yes))),
+        found: λ set r small low on => {
+            have ⟨under, j, few, yes⟩ := above.found(set, r, small, low, trans(_, _, _, sym(_, _, same(set, r, small, low)), on));
+            ⟨under, j, few, trans(_, _, _, sets(set, 64 * r + j, small, word_below(_, r, _, (parts_of(64 * r + j, r, j, Refl(), few)).left, under)), yes)⟩
+        }
+    }
+}
+
+namespace Pages({ count: u64 }) {
+    theorem put_row_topped(s: Pages(count), above: Topped(count, s), set, p, now: u64, h: set.toNat() < 18, k: p < count): Topped(count, Pages::put_row(s, set, p, now, h, k)) {
+        let after := Pages::put_row(s, set, p, now, h, k);
+        let P := p.toNat() / 64;
+        Topped {
+            shows: λ t q small low yes => {
+                have other: (¬(t = set.toNat() ∧ q / 64 = P) → after.on_top(t, q / 64) = true) := λ not => trans(_, _, _, s.put_row_tops(set, p, now, h, k, t, q / 64, small, not), above.shows(t, q, small, low, trans(_, _, _, sym(_, _, s.put_row_set(set, p, now, h, k, t, q, small, s.in_all_rows(q, low), not)), yes)));
+                match eq_dec(t, set.toNat()) {
+                    Inl(is) => match eq_dec(q / 64, P) {
+                        Inl(row) => {
+                            have on: after.in_set(set.toNat(), q) = true := trans(_, _, _, cong(λ(t: Nat) => after.in_set(t, q), _, _, sym(_, _, is)), yes);
+                            have some: ¬(now = 0) := not_no_word(now, q % 64, trans(_, _, _, sym(_, _, s.put_row_here(set, p, now, h, k, q, row)), on));
+                            rw(is, row);
+                            trans(_, _, _, s.put_row_top(set, p, now, h, k), sym(_, _, not_zero(now, some)))
+                        },
+                        Inr(not) => other(λ same => not(same.right))
+                    },
+                    Inr(not) => other(λ same => not(same.left))
+                }
+            },
+            found: λ t r small low on => {
+                have other: (¬(t = set.toNat() ∧ r = P) → r < (rows(count)).toNat() ∧ (∃ j: Nat, j < 64 ∧ after.in_set(t, 64 * r + j) = true)) := λ not => {
+                    have ⟨under, j, few, yes⟩ := above.found(t, r, small, low, trans(_, _, _, sym(_, _, s.put_row_tops(set, p, now, h, k, t, r, small, not)), on));
+                    have row: (64 * r + j) / 64 = r := (parts_of(64 * r + j, r, j, Refl(), few)).left;
+                    ⟨under, j, few, trans(_, _, _, s.put_row_set(set, p, now, h, k, t, 64 * r + j, small, s.in_all_rows(_, word_below(_, r, _, row, under)), λ same => not(⟨same.left, trans(_, _, _, sym(_, _, row), same.right)⟩)), yes)⟩
+                };
+                match eq_dec(t, set.toNat()) {
+                    Inl(is) => match eq_dec(r, P) {
+                        Inl(row) => {
+                            have yes: after.on_top(set.toNat(), P) = true := trans(_, _, _, cong(λ(t: Nat) => after.on_top(t, P), _, _, sym(_, _, is)), trans(_, _, _, cong(λ(r: Nat) => after.on_top(t, r), _, _, sym(_, _, row)), on));
+                            have ⟨few, bit⟩ := first_bit(now, zero_not(now, trans(_, _, _, sym(_, _, yes), s.put_row_top(set, p, now, h, k))));
+                            let j := now.trailing_zeros();
+                            have ⟨here, last⟩ := parts_of(64 * P + j, P, j, Refl(), few);
+                            rw(is, row);
+                            ⟨eq_subst_l(λ(n: Nat) => P < n, s.region.rows_is(), s.page_low(p, k)), j, few, trans(_, _, _, s.put_row_here(set, p, now, h, k, 64 * P + j, here), trans(_, _, _, cong(λ(i: Nat) => BitVec::bit_at(now, i), _, _, last), bit))⟩
+                        },
+                        Inr(not) => other(λ same => not(same.right))
+                    },
+                    Inr(not) => other(λ same => not(same.left))
+                }
+            }
+        }
+    }
+
+    theorem put_page_topped(s: Pages(count), above: Topped(count, s), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): Topped(count, Pages::put_page(s, set, p, on, h, k)) { s.put_page_rule(set, p, on, h, k, λ after => Topped(count, after), s.put_row_topped(above, set, p, _, h, k), λ _ => above) }
 }
 
 // # The table is right
@@ -161,6 +342,7 @@ struct Right(count: u64, s: Pages(count), first: Nat, live: Blocks()) {
     open: ∀ c, p: Nat, c < 17 → p < count.toNat() → s.in_set(c + 1, p) = is_open(live, c, p),
     past: ∀ set, p: Nat, set < 18 → count.toNat() <= p → p < 64 * (rows(count)).toNat() → s.in_set(set, p) = false,
     starts: ∀ c, j: Nat, c < 17 → j < 512 → s.starts(c, j) = begins(c, j),
+    above: Topped(count, s),
     lie: Lie(count.toNat(), first, live)
 }
 
@@ -244,6 +426,7 @@ struct Almost(count: u64, s: Pages(count), first: Nat, live: Blocks(), c, p: Nat
     open: ∀ t, q: Nat, t < 17 → q < count.toNat() → ¬(t = c ∧ q = p) → s.in_set(t + 1, q) = is_open(live, t, q),
     past: ∀ set, q: Nat, set < 18 → count.toNat() <= q → q < 64 * (rows(count)).toNat() → s.in_set(set, q) = false,
     starts: ∀ t, j: Nat, t < 17 → j < 512 → s.starts(t, j) = begins(t, j),
+    above: Topped(count, s),
     lie: Lie(count.toNat(), first, live)
 }
 
@@ -264,15 +447,15 @@ namespace Pages({ count: u64 }) {
         have set: (c + 1).toNat() = C + 1 := next_class(c, h);
         Right {
             used: λ x low => trans(_, _, _, one.put_page_used(c + 1, p, v, next, k)(x, low), trans(_, _, _, s.put_page_used(0, p, u, zero, k)(x, low), a.used(x, low))),
-            free: λ q low => trans(_, _, _, one.put_page_other(c + 1, p, v, next, k, 0, q, by omega, λ same => by omega), match eq_dec(q, P) {
+            free: λ q low => trans(_, _, _, one.put_page_other(c + 1, p, v, next, k, 0, q, by omega, s.region.in_rows(q, low), λ same => by omega), match eq_dec(q, P) {
                 Inl(is) => {
                     rw(is);
                     trans(_, _, _, s.put_page_same(0, p, u, zero, k), u_is)
                 },
-                Inr(not) => trans(_, _, _, s.put_page_other(0, p, u, zero, k, 0, q, by omega, λ same => not(same.right)), a.free(q, low, not))
+                Inr(not) => trans(_, _, _, s.put_page_other(0, p, u, zero, k, 0, q, by omega, s.region.in_rows(q, low), λ same => not(same.right)), a.free(q, low, not))
             }),
             open: λ t q small low => {
-                have other: (¬(t = C ∧ q = P) → (Pages::put_page(one, c + 1, p, v, next, k)).in_set(t + 1, q) = is_open(live, t, q)) := λ not => trans(_, _, _, one.put_page_other(c + 1, p, v, next, k, t + 1, q, by omega, λ same => not(⟨same_next(same.left, set), same.right⟩)), trans(_, _, _, s.put_page_other(0, p, u, zero, k, t + 1, q, by omega, λ same => next_not_zero(t, same.left)), a.open(t, q, small, low, not)));
+                have other: (¬(t = C ∧ q = P) → (Pages::put_page(one, c + 1, p, v, next, k)).in_set(t + 1, q) = is_open(live, t, q)) := λ not => trans(_, _, _, one.put_page_other(c + 1, p, v, next, k, t + 1, q, by omega, s.region.in_rows(q, low), λ same => not(⟨same_next(same.left, set), same.right⟩)), trans(_, _, _, s.put_page_other(0, p, u, zero, k, t + 1, q, by omega, s.region.in_rows(q, low), λ same => next_not_zero(t, same.left)), a.open(t, q, small, low, not)));
                 match eq_dec(t, C) {
                     Inl(class) => match eq_dec(q, P) {
                         Inl(page) => {
@@ -284,8 +467,9 @@ namespace Pages({ count: u64 }) {
                     Inr(not) => other(λ same => not(same.left))
                 }
             },
-            past: λ t q small high low => trans(_, _, _, one.put_page_other(c + 1, p, v, next, k, t, q, small, λ same => page_not_past(k, high, same.right)), trans(_, _, _, s.put_page_other(0, p, u, zero, k, t, q, small, λ same => page_not_past(k, high, same.right)), a.past(t, q, small, high, low))),
+            past: λ t q small high low => trans(_, _, _, one.put_page_other(c + 1, p, v, next, k, t, q, small, low, λ same => page_not_past(k, high, same.right)), trans(_, _, _, s.put_page_other(0, p, u, zero, k, t, q, small, low, λ same => page_not_past(k, high, same.right)), a.past(t, q, small, high, low))),
             starts: λ t j small low => trans(_, _, _, one.put_page_starts(c + 1, p, v, next, k)(t, j, small, low), trans(_, _, _, s.put_page_starts(0, p, u, zero, k)(t, j, small, low), a.starts(t, j, small, low))),
+            above: one.put_page_topped(s.put_page_topped(a.above, 0, p, u, zero, k), c + 1, p, v, next, k),
             lie: a.lie
         }
     }
@@ -328,6 +512,7 @@ namespace Pages({ count: u64 }) {
             })),
             past: λ set q small high low => trans(_, _, _, s.put_used_set(b, on, k, set, q), r.past(set, q, small, high, low)),
             starts: λ t j small low => trans(_, _, _, s.put_used_starts(b, on, k, t, j), r.starts(t, j, small, low)),
+            above: r.above.stays(λ set q small low => s.put_used_set(b, on, k, set, q), λ set r small low => s.put_used_top(b, on, k, set, r)),
             lie: lie
         };
         have page: (b >> 9).toNat() = P := by omega;
@@ -411,7 +596,7 @@ namespace Pages({ count: u64 }) {
             Some(p) => Some(p),
             None => s.page_in(0, zero)
         })) := λ o => match o {
-            None => λ none => rest(λ p low => trans(_, _, _, sym(_, _, r.open(C, p, h, low)), none(p, s.region.in_rows(p, low))))(s.page_in(0, zero), s.page_in_is(0, zero)),
+            None => λ none => rest(λ p low => trans(_, _, _, sym(_, _, r.open(C, p, h, low)), none(p, s.region.in_rows(p, low))))(s.page_in(0, zero), s.page_in_is(r.above, 0, zero)),
             Some(p) => λ found => {
                 have ⟨small, yes⟩ := found;
                 have below: p.toNat() < n := s.set_below(r, C + 1, p.toNat(), by omega, small, yes);
@@ -421,7 +606,7 @@ namespace Pages({ count: u64 }) {
                 GoodPage::mk(low_page(page, low), below, Inr(class), room, λ none => none_or_some(trans(_, _, _, sym(_, _, none), class)))
             }
         };
-        first_choice(s.page_in(c + 1, next), eq_subst_r(λ(t: Nat) => OneYes(64 * (rows(count)).toNat(), s.in_set(t), s.page_in(c + 1, next)), set, s.page_in_is(c + 1, next)))
+        first_choice(s.page_in(c + 1, next), eq_subst_r(λ(t: Nat) => OneYes(64 * (rows(count)).toNat(), s.in_set(t), s.page_in(c + 1, next)), set, s.page_in_is(r.above, c + 1, next)))
     }
 }
 

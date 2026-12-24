@@ -14,7 +14,7 @@ A loop that copies one byte at a time should become the processor's own copy, wh
 for i in n { out[i] := from[i]; }        // today: one load, one store and one jump for each byte
 ```
 
-The library's `copy` comes first (question 170 in [questions.md](../docs/questions.md)). This issue is about the loop that somebody writes by hand. Minus, on 24 December 2026: "that's a common optimization target regardless".
+The library's `copy` comes first. Minus agreed on 24 December 2026, and wants the loop found too: "We will want to infer it as its too common not to." This issue is about that loop.
 
 ## What should happen
 

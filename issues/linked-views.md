@@ -42,6 +42,28 @@ What is left for this issue is the question whether the first three have one sha
 simple(detailed_step(x)) = simple_step(simple(x))
 ```
 
+## The least that a proof needs
+
+Minus, 2026-12-24:
+
+> lots of functions and theorems about compilation really only care about a much more restricted notion of the underlying system or IR or function to be correct. Like only needing to reason without memory, within one thread, ignoring specific x86-64 details by just thinking about numbers and rough abstract addresses, limited message
+> passing, and so on all the way around the stack. With various amounts of neat compositionality. This also more neatly lets us iterate towards a better more encompassing design
+
+So a view is also a *demand*: what a theorem asks of the machine below it. From little to much:
+
+| Asks for | Enough for | Has it today |
+| --- | --- | --- |
+| words and their arithmetic | `x / 10` as a multiplication, all rules of the optimizer without loads | `Op::Means` in `lib/native`, for any processor |
+| and memory that one thread owns, with places that are apart | loops over buffers, `copy`, moving a load out of a loop | the compiler's language before registers. The addresses are still words of 64 bits |
+| and registers, flags and a stack | a compiled function | `View` in `lib/x86/Thread`, for x86 only |
+| and messages to others: a lock, a flag that says "ready" | a queue between two threads | nothing |
+| the whole machine, with what each processor sees of the others | the link from below | `lib/x86` |
+
+A theorem that asks for less holds for more: the second row would do for x86, for ARM, and for a processor that nobody has described yet. A machine is then described by proving that it gives what a row asks for. If a row turns out to ask for too much, it can be changed without touching what stands on the rows above it.
+ARM is the first test: its view promises only what one thread needs ([the design](../docs/native/arm-design.md#order-of-work)).
+
+A small first step: take ten theorems of the optimizer and of `lib/x86/Thread/Programs`, and write next to each what it really uses of its machine.
+
 ## Questions
 
 - What do these links have in common? If one kind of theorem covers several, a tactic can carry a claim from one view to the other.

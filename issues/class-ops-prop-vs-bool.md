@@ -27,7 +27,8 @@ has the way from left to right (`filter_member`), and `Bool` in it.
 - `Bool` is for data, and for when Booleans are the subject.
 
 On 24 December 2026 Minus said it again about finite sets: "ideally we would rarely have to think of the distinction for these obviously decidable props". So it is `a ∈ s` or `s.Has(a)`, and not `s.has(a) = true`
-([[finite-set-notation]]). `lib/std` has `= true` in 1,566 lines of 199 files, and many of them are of this kind.
+([[finite-set-notation]]). `lib/std` has `= true` 1,970 times in 197 files. [[bool-as-proposition]] sorts them, and
+proposes that a test without a proposition can be written as it is in a statement: `h: g.edge(a, b)`.
 
 ## What should happen
 

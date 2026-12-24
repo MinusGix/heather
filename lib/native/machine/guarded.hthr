@@ -29,6 +29,7 @@ import native::guard;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::row;
 import self::convention;
 import self::ins;
 import self::words;
@@ -144,14 +145,21 @@ namespace Native {
 
     theorem no_places(j: Nat): j = 0 + j { by omega }
 
+    theorem seen_below(q, j, k: Nat, e: q = 15 + (0 + j), h: q < 15 + k): j < k { by omega }
+
+    theorem slot_after(n, j, k, all: Nat, size: all = n + k, h: j < k): n + j < all { by omega }
+
+    theorem with_more_slots(q, over, k: Nat, h: q < 15 + over, few: over <= k): q < 15 + k { by omega }
+
     // A word of the caller's is the same, seen before the routine takes its own slots.
-    theorem seen_before({ own: Rights }, f: Frame(own), n, k: Nat, size: f.slots = n + k, regs: Nat → Bits(64), m: Bytewise, p: Nat): (entered(unopened(f, n, k, size), regs, bare(m))).at(seen_inside(0, p)) = (entered(f, regs, bare(m))).at(seen_inside(n, p)) {
+    theorem seen_before({ own: Rights }, f: Frame(own), n, k: Nat, size: f.slots = n + k, regs: Nat → Bits(64), m: Bytewise, p: Nat, few: seen_inside(0, p) < 15 + k): (entered(unopened(f, n, k, size), regs, bare(m))).at(seen_inside(0, p)) = (entered(f, regs, bare(m))).at(seen_inside(n, p)) {
         let F := unopened(f, n, k, size);
         match bool_dec(leb(15, p)) {
             Inl(q) => {
                 let big := le_of_leb(_, _, q);
                 let j := Succ(sub(p, 15));
-                have there: (entered(F, regs, bare(m))).at(15 + j) = (entered(f, regs, bare(m))).at(15 + (n + j)) := chain(entered_slot(F, regs, bare(m), j), chain(map_eq(Bytewise::word(m, 64, 8), _, _, unopened_slot(f, n, k, size, j)), flip(entered_slot(f, regs, bare(m), n + j))));
+                have small: j < k := seen_below(_, j, k, seen_place(0, p, big), few);
+                have there: (entered(F, regs, bare(m))).at(15 + j) = (entered(f, regs, bare(m))).at(15 + (n + j)) := chain(entered_slot(F, regs, bare(m), j, small), chain(map_eq(Bytewise::word(m, 64, 8), _, _, unopened_slot(f, n, k, size, j)), flip(entered_slot(f, regs, bare(m), n + j, slot_after(n, j, k, f.slots, size, small)))));
                 chain(map_eq((entered(F, regs, bare(m))).at, _, _, chain(seen_place(0, p, big), map_eq(λ(i: Nat) => 15 + i, _, _, flip(no_places(j))))), chain(there, map_eq((entered(f, regs, bare(m))).at, _, _, flip(seen_place(n, p, big)))))
             },
             Inr(q) => {
@@ -204,10 +212,10 @@ namespace Native {
         have out_same: ((a: Linear) → (Range::Has(frame_range(j), a) → Empty) → y.mem(a) = x.mem(a)) := λ a out => Bytewise::write_out(x.mem, 8, View::down(x), on, a, leb_false(_, _, not_has(_, 8, λ bad => out(pushed(a, bad)))));
         have agree: ((i: Nat) → Bytewise::Agree(y.mem, x.mem, A.at_(i))) := λ i a in_ => out_same(a, λ bad => (A.reads(i)).snd(a, inside(a, bad), in_));
         have same_regs: ((l: Nat) → l < 15 → nth(all_regs(x.gpr), l) = Some(s.at(l))) := λ l small => chain(arr.regs(l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(entered_reg(F, regs, bare(x.mem), l, small))));
-        have arrived: Arrived(own, j, m, changing((o.sums(g)).wrote), B, gbase, on, s.at, y) := Arrived::mk(Refl(), flip(down_), same_regs, arr.kept, low_on, called_view(x, _, on, gbase, down_), λ i small => chain(agree(0, _, in_stock(A, _, Range::at(home_of(A), _, i, small))), arr.stocked(i, small)));
+        have arrived: Arrived(own, j, m, changing((o.sums(g)).wrote), B, gbase, on, s.at, y) := Arrived::mk(Refl(), flip(down_), row_seen(row_same(arr.row, λ p big => entered_wide(F, regs, bare(x.mem), p, big)), Refl()), same_regs, arr.kept, low_on, called_view(x, _, on, gbase, down_), λ i small => chain(agree(0, _, in_stock(A, _, Range::at(home_of(A), _, i, small))), arr.stocked(i, small)));
         let e := entered(j, s.at, bare(y.mem));
-        have seen: ((p: Nat) → p < 15 + over → e.at(seen_inside(m, p)) = s.at(p)) := seen_same(F, m, over, room1, few, s, bare(y.mem), λ i small => chain(pushed_slot(F, m, over, room1, few, x, flip(arr.sp), on, gbase, i, small), flip(entered_slot(F, regs, bare(x.mem), i))));
-        have given': GivenInside(B, m, u, g.params, vs, e) := given_again(A, B, λ i => Refl(), n, m, v, u, f_.params, vs, entered(f, regs, bare(x.mem)), e, λ i small => chain(seen(_, nth_given(over, u.args, given_args)(i)), chain(map_eq(s.at, _, _, (args(i, small)).fst), seen_before(f, n, k, size, regs, x.mem, _))), agree, λ _ => Refl(), given);
+        have seen: ((p: Nat) → p < 15 + over → e.at(seen_inside(m, p)) = s.at(p)) := seen_same(F, m, over, room1, few, s, bare(y.mem), λ i small => chain(pushed_slot(F, m, over, room1, few, x, flip(arr.sp), on, gbase, i, small), flip(entered_slot(F, regs, bare(x.mem), i, small))));
+        have given': GivenInside(B, m, u, g.params, vs, e) := given_again(A, B, λ i => Refl(), n, m, v, u, f_.params, vs, entered(f, regs, bare(x.mem)), e, λ i small => chain(seen(_, nth_given(over, u.args, given_args)(i)), chain(map_eq(s.at, _, _, (args(i, small)).fst), seen_before(f, n, k, size, regs, x.mem, _, eq_subst_r(λ(q: Nat) => q < 15 + k, (args(i, small)).fst, with_more_slots(_, over, k, nth_given(over, u.args, given_args)(i), few))))), agree, λ _ => Refl(), given);
         call_on(f.sound, x, _, by_, gbase, arr.at_, there, goes, low, λ a in_ => f.writes(a, inside(a, pushed(a, in_))), Eventually::weaken(serves(j, Refl(), rest_room(m, below, F.under, room), B, HasConstants::mk(has.same_, has.home), on, s.at, y, arrived, given'), λ w found => match found {
             ⟨l, t, came⟩ => {
                 have back_: ((p: Nat) → within(p, u.kept) = true → t.at(seen_inside(m, p)) = s.at(p)) := λ p in_ => {
@@ -216,17 +224,17 @@ namespace Native {
                 };
                 have still: ((a: Linear) → (Range::Has(frame_range(j), a) → Empty) → w.mem(a) = x.mem(a)) := λ a out => chain(came.home.mem(a, out), chain(came.mem.bytes(a, λ i on_ _ => impossible_ft(chain(flip(map_eq(λ(xs: List<Nat>) => within(i, xs), _, _, looks.changes)), on_))), out_same(a, out)));
                 let t' := entered(F, t.at, bare(x.mem));
-                have slots: ((i: Nat) → i < F.slots → t'.at(15 + i) = Bytewise::word(x.mem, 64, 8, slot_at(F, i))) := λ i _ => entered_slot(F, t.at, bare(x.mem), i);
+                have slots: ((i: Nat) → i < F.slots → t'.at(15 + i) = Bytewise::word(x.mem, 64, 8, slot_at(F, i))) := λ i small => entered_slot(F, t.at, bare(x.mem), i, small);
                 have slots': ((i: Nat) → i < F.slots → Bytewise::word(w.mem, 64, 8, slot_at(F, i)) = Bytewise::word(x.mem, 64, 8, slot_at(F, i))) := λ i small => match bool_dec(leb(over, i)) {
                     Inl(q) => Bytewise::same_word(w.mem, x.mem, 64, 8, slot_at(F, i), λ a in_ => still(a, λ bad => slot_apart(F, m, over, room1, few, i, small, le_of_leb(_, _, q), a, in_, bad))),
                     Inr(q) => {
                         have low_: i < over := lt_of_not_le(i, over, λ e => impossible_tf(chain(flip(leb_true(_, _, e)), q)));
                         have now: Bytewise::word(w.mem, 64, 8, slot_at(F, i)) = t.at(15 + (Succ(m) + i)) := chain(map_eq(Bytewise::word(w.mem, 64, 8), _, _, flip(slots_meet(F, m, over, room1, few, i))), came.home.slots(Succ(m) + i, further_in(Succ(m), i, over, low_)));
                         have place: seen_inside(m, 15 + i) = 15 + (Succ(m) + i) := chain(way_true(_, _, _, leb_true(_, _, slot_first(i))), seen_slot(m, i));
-                        chain(now, chain(map_eq(t.at, _, _, flip(place)), chain(back_(15 + i, looks.stay(i, low_)), entered_slot(F, regs, bare(x.mem), i))))
+                        chain(now, chain(map_eq(t.at, _, _, flip(place)), chain(back_(15 + i, looks.stay(i, low_)), entered_slot(F, regs, bare(x.mem), i, small))))
                     }
                 };
-                ⟨t', Asked::mk(Holds::mk(λ p small => chain(came.home.regs(p, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(entered_reg(F, t.at, bare(x.mem), p, small)))), chain(came.home.sp, inner_top(F, m, over, room1, few)), λ i small => chain(slots'(i, small), flip(slots(i, small))), λ a out => still(a, λ bad => out(within_(a, bad))), came.home.kept), came.home.rip, Refl(), slots, chain(entered_reg(F, t.at, bare(x.mem), 0, le_of_leb(1, 15, Refl())), chain(map_eq(t.at, _, _, flip(first)), first_answer(_, b, _, l, _, came.results))), λ p small in_ => chain(entered_reg(F, t.at, bare(x.mem), p, small), chain(map_eq(t.at, _, _, flip(way_false(_, _, _, leb_false(15, p, small)))), chain(back_(p, in_), entered_reg(F, regs, bare(x.mem), p, small)))))⟩
+                ⟨t', Asked::mk(Holds::mk(λ p small => chain(came.home.regs(p, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(entered_reg(F, t.at, bare(x.mem), p, small)))), chain(came.home.sp, inner_top(F, m, over, room1, few)), λ i small => chain(slots'(i, small), flip(slots(i, small))), λ a out => still(a, λ bad => out(within_(a, bad))), came.home.kept, row_same(came.home.row, λ p big => entered_wide(F, t.at, bare(x.mem), p, big))), came.home.rip, Refl(), slots, chain(entered_reg(F, t.at, bare(x.mem), 0, le_of_leb(1, 15, Refl())), chain(map_eq(t.at, _, _, flip(first)), first_answer(_, b, _, l, _, came.results))), λ p small in_ => chain(entered_reg(F, t.at, bare(x.mem), p, small), chain(map_eq(t.at, _, _, flip(way_false(_, _, _, leb_false(15, p, small)))), chain(back_(p, in_), entered_reg(F, regs, bare(x.mem), p, small)))))⟩
             }
         }))
     }
@@ -394,7 +402,7 @@ namespace Native {
     // The routine starts as if it had been called right away.
     theorem arrived_after({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), n, k: Nat, size: f.slots = n + Succ(k), { v: Convention }, { base, on, to: Linear }, { regs: Nat → Bits(64) }, { x: View }, { b: Bool }, { t: Mach }, { w: View }, h: Asked(own, unopened(f, n, Succ(k), size), v, on, regs, x, b, t, w), arr: Arrived(own, f, n, may, A, base, to, regs, x)): Arrived(own, f, n, may, A, on, to, t.at, w) {
         have same_: Bytewise::word(w.mem, 64, 8, slot_at(f, n)) = Bytewise::word(x.mem, 64, 8, slot_at(f, n)) := eq_subst_r(λ(i: Nat) => Bytewise::word(w.mem, 64, 8, slot_at(f, i)) = Bytewise::word(x.mem, 64, 8, slot_at(f, i)), no_step(n), asked_slot(f, n, Succ(k), size, h, 0, by omega));
-        Arrived::mk(h.at_, flip(h.now.sp), h.now.regs, h.now.kept, arr.to_low, chain(same_, arr.back), λ i small => chain(asked_mem(f, n, Succ(k), size, h, _, λ bad => (A.reads(0)).snd(_, bad, in_stock(A, _, Range::at(home_of(A), _, i, small)))), arr.stocked(i, small)))
+        Arrived::mk(h.at_, flip(h.now.sp), h.now.row, h.now.regs, h.now.kept, arr.to_low, chain(same_, arr.back), λ i small => chain(asked_mem(f, n, Succ(k), size, h, _, λ bad => (A.reads(0)).snd(_, bad, in_stock(A, _, Range::at(home_of(A), _, i, small)))), arr.stocked(i, small)))
     }
 
     theorem argument_slot(p, k: Nat, h: p < 15 + k, e: 15 <= p): sub(p, 15) < k { by omega }
@@ -406,7 +414,7 @@ namespace Native {
                 let j := sub(p, 15);
                 have big: 15 <= p := le_of_leb(_, _, q);
                 let place := seen_place(n, p, big);
-                eq_subst_l(λ(q: Nat) => (entered(f, t.at, bare(w.mem))).at(q) = (entered(f, regs, bare(x.mem))).at(q), place, chain(entered_slot(f, t.at, bare(w.mem), n + Succ(j)), chain(asked_slot(f, n, Succ(k), size, h, Succ(j), up_below(j, k, argument_slot(p, k, small, big))), flip(entered_slot(f, regs, bare(x.mem), n + Succ(j))))))
+                eq_subst_l(λ(q: Nat) => (entered(f, t.at, bare(w.mem))).at(q) = (entered(f, regs, bare(x.mem))).at(q), place, chain(entered_slot(f, t.at, bare(w.mem), n + Succ(j), slot_after(n, Succ(j), Succ(k), f.slots, size, up_below(j, k, argument_slot(p, k, small, big)))), chain(asked_slot(f, n, Succ(k), size, h, Succ(j), up_below(j, k, argument_slot(p, k, small, big))), flip(entered_slot(f, regs, bare(x.mem), n + Succ(j), slot_after(n, Succ(j), Succ(k), f.slots, size, up_below(j, k, argument_slot(p, k, small, big))))))))
             },
             Inr(q) => {
                 have reg_: p < 15 := lt_of_not_le(p, 15, λ e => impossible_tf(chain(flip(leb_true(_, _, e)), q)));
@@ -419,7 +427,7 @@ namespace Native {
     theorem came_after({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, v: Convention, few: Nat, ways: Ways(), told: Nat → Option<Homes()>, r: Left(ways), regs, regs': Nat → Bits(64), m, m': Bytewise, same_: (i: Nat) → i < len(v.kept) → (entered(f, regs', bare(m'))).at(seen_inside(n, nth_place(v.kept)(i))) = (entered(f, regs, bare(m))).at(seen_inside(n, nth_place(v.kept)(i))), same_mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → m'(a) = m(a), to: Linear, w: View, l: Nat, t: Mach, h: Came(own, f, n, may, A, few, v, ways, told, r, entered(f, regs', bare(m')), to, w, l, t)): Came(own, f, n, may, A, few, v, ways, told, r, entered(f, regs, bare(m)), to, w, l, Mach::mk(t.at, Memory::mk(after_memory(f, m, t.mem.bytes), t.mem.world))) {
         let t' := Mach::mk(t.at, Memory::mk(after_memory(f, m, t.mem.bytes), t.mem.world));
         have areas: ((i: Nat) → Bytewise::Agree(t'.mem.bytes, t.mem.bytes, A.at_(i))) := λ i a in_ => memory_out(f, m, t.mem.bytes, a, λ bad => (A.reads(i)).snd(a, bad, in_));
-        Came::mk(Home::mk(h.home.rip, h.home.sp, h.home.regs, h.home.slots, λ a out => chain(h.home.mem(a, out), flip(memory_out(f, m, t.mem.bytes, a, out))), h.home.kept), h.who_, h.told_, label_carried(under(A, h.who_), under(A, h.who_), first_words(v.results, t), first_words(v.results, t'), λ _ => Refl(), 0, 0, ways)(r, few, few, l, λ j _ => Refl(), all_same(λ i j => Carried(under(A, h.who_)(i), t.mem.bytes, under(A, h.who_)(j), t'.mem.bytes), λ i w p xs x => lies_same(w, t.mem.bytes, t'.mem.bytes, under(A, h.who_)(i), p, xs, x, areas(h.who_(i))), nth_way(ways)(l))(own_areas(nth_way(ways)(l))(few)), h.results), h.way_, λ i small => chain(h.kept(i, small), same_(i, small)), OnlyMay::mk(λ a out => memory_same(f, m, t.mem.bytes, a, λ away => chain(h.mem.bytes(a, out), same_mem(a, away))), h.mem.things))
+        Came::mk(Home::mk(h.home.rip, h.home.sp, h.home.regs, h.home.slots, λ a out => chain(h.home.mem(a, out), flip(memory_out(f, m, t.mem.bytes, a, out))), h.home.kept, h.home.row), h.who_, h.told_, label_carried(under(A, h.who_), under(A, h.who_), first_words(v.results, t), first_words(v.results, t'), λ _ => Refl(), 0, 0, ways)(r, few, few, l, λ j _ => Refl(), all_same(λ i j => Carried(under(A, h.who_)(i), t.mem.bytes, under(A, h.who_)(j), t'.mem.bytes), λ i w p xs x => lies_same(w, t.mem.bytes, t'.mem.bytes, under(A, h.who_)(i), p, xs, x, areas(h.who_(i))), nth_way(ways)(l))(own_areas(nth_way(ways)(l))(few)), h.results), h.way_, λ i small => chain(h.kept(i, small), same_(i, small)), OnlyMay::mk(λ a out => memory_same(f, m, t.mem.bytes, a, λ away => chain(h.mem.bytes(a, out), same_mem(a, away))), h.mem.things))
     }
 
     // `base` is where callers of `f` go. The guard takes what `q` takes, and has room. Both

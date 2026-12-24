@@ -8,6 +8,7 @@
 import std::algebra::ring::integers;
 import std::data::list::core;
 import std::num::int;
+import std::num::nat;
 
 inductive RingExpr {
     RAtom(index: Nat),
@@ -516,5 +517,145 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
 
     theorem zero_add_zero(a, b: RingExpr, ha: value(a, xs) ≈ 0, hb: value(b, xs) ≈ 0): value(RAdd(a, b), xs) ≈ 0 {
         K.trans(K.add_congr(ha, hb), K.zero_add(0))
+    }
+}
+
+// # Natural numbers
+// ℕ has no `-`, so it is no ring. But an expression without `-` has the same value in
+// `Int`, and a number is known by its value there.
+inductive NatExpr {
+    NAtom(index: Nat),
+    NConst(value: Nat),
+    NAdd(left: NatExpr, right: NatExpr),
+    NMul(left: NatExpr, right: NatExpr),
+}
+
+namespace NatExpr {
+    fn to_ring(e: NatExpr) → RingExpr {
+        match e {
+            NAtom(i) => RAtom(i),
+            NConst(n) => RConst(OfNat(n)),
+            NAdd(_, _) with (a, b) => RAdd(a, b),
+            NMul(_, _) with (a, b) => RMul(a, b),
+        }
+    }
+
+    // As in `RingExpr::atom`.
+    fn atom(i: Nat, xs: List<Nat>) → Nat {
+        match i generalizing (xs) {
+            0 => match xs {
+                Nil => 0,
+                Cons(x, _) => x,
+            },
+            Succ(_) with (ih) => match xs {
+                Nil => ih(Nil),
+                Cons(_, t) => ih(t),
+            },
+        }
+    }
+
+    fn value(e: NatExpr, xs: List<Nat>) → Nat {
+        match e {
+            NAtom(i) => atom(i, xs),
+            NConst(n) => n,
+            NAdd(_, _) with (x, y) => x + y,
+            NMul(_, _) with (x, y) => x * y,
+        }
+    }
+
+    fn integers → CommRing<Int> {
+        CommRing {
+            zero: OfNat(0),
+            one: OfNat(1),
+            add: iadd,
+            neg: int_neg,
+            mul: imul,
+            same: λ x y => x = y,
+            refl: λ x => Refl(),
+            symm: λ x y h => sym(x, y, h),
+            trans: λ x y z h g => trans(x, y, z, h, g),
+            of_nat: OfNat,
+            of_nat_zero: Refl(),
+            of_nat_succ: λ n => sym(_, _, iadd_comm(OfNat(n), OfNat(1))),
+            add_congr: λ x x2 y y2 h g => by rw(h, g),
+            add_assoc: iadd_assoc,
+            add_comm: iadd_comm,
+            zero_add: zero_add,
+            mul_congr: λ x x2 y y2 h g => by rw(h, g),
+            mul_assoc: imul_assoc,
+            one_mul: one_mul,
+            mul_one: mul_one,
+            zero_mul: zero_mul,
+            mul_zero: imul_zero,
+            add_mul: iadd_mul_distr,
+            mul_add: imul_add_distr,
+            add_neg: add_neg,
+            mul_comm: imul_comm,
+        }
+    }
+
+    fn all_to_int(xs: List<Nat>) → List<Int> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (ih) => Cons(OfNat(x), ih),
+        }
+    }
+
+    fn int_value(e: NatExpr, xs: List<Nat>) → Int { @RingExpr::value(Int, integers, to_ring(e), all_to_int(xs)) }
+
+    fn int_atom(i: Nat, xs: List<Int>) → Int { @RingExpr::atom(Int, integers, i, xs) }
+
+    theorem atom_to_int(i: Nat, xs: List<Nat>): int_atom(i, all_to_int(xs)) = OfNat(atom(i, xs)) {
+        match i generalizing (xs) {
+            0 => match xs {
+                Nil => Refl(),
+                Cons(_, _) => Refl(),
+            },
+            Succ(_) with (ih) => match xs {
+                Nil => ih(Nil),
+                Cons(_, t) => ih(t),
+            },
+        }
+    }
+
+    theorem value_to_int(e: NatExpr, xs: List<Nat>): int_value(e, xs) = OfNat(value(e, xs)) {
+        match e {
+            NAtom(i) => atom_to_int(i, xs),
+            NConst(n) => match n {
+                0 => Refl(),
+                k + 1 => match k {
+                    0 => Refl(),
+                    _ + 1 => Refl(),
+                },
+            },
+            NAdd(a, b) with (ha, hb) => {
+                have parts: iadd(int_value(a, xs), int_value(b, xs)) = iadd(OfNat(value(a, xs)), OfNat(value(b, xs))) := by rw(ha, hb);
+                parts
+            },
+            NMul(a, b) with (ha, hb) => {
+                have parts: imul(int_value(a, xs), int_value(b, xs)) = imul(OfNat(value(a, xs)), OfNat(value(b, xs))) := by rw(ha, hb);
+                parts
+            },
+        }
+    }
+
+    // The kernel would compute `1000003 * k` in a million steps to compare it with its
+    // expression. These give the two parts, so it only compares terms that are written alike.
+    theorem add_is(xs: List<Nat>, a, b: NatExpr, x, y: Nat, p: x = value(a, xs), q: y = value(b, xs)): x + y = value(NAdd(a, b), xs) { by rw(p, q) }
+
+    theorem mul_is(xs: List<Nat>, a, b: NatExpr, x, y: Nat, p: x = value(a, xs), q: y = value(b, xs)): x * y = value(NMul(a, b), xs) { by rw(p, q) }
+
+    theorem same_of_values(x, y, a, b: Nat, p: x = a, q: y = b, h: a = b): x = y { trans(_, _, _, p, trans(_, _, _, h, sym(_, _, q))) }
+
+    theorem values_of_same(x, y, a, b: Nat, p: x = a, q: y = b, h: x = y): a = b { trans(_, _, _, sym(_, _, p), trans(_, _, _, h, q)) }
+
+    // `by ring` on ℕ. The two lists stand for the same atoms.
+    theorem same_of_int(xs: List<Nat>, a, b: NatExpr, h: int_value(a, xs) = int_value(b, xs)): value(a, xs) = value(b, xs) {
+        ofnat_inj(_, _, trans(_, _, _, sym(_, _, value_to_int(a, xs)), trans(_, _, _, h, value_to_int(b, xs))))
+    }
+
+    theorem int_of_same(xs: List<Nat>, a, b: NatExpr, h: value(a, xs) = value(b, xs)): int_value(a, xs) = int_value(b, xs) {
+        rw(value_to_int(a, xs), value_to_int(b, xs), h);
+        Refl()
     }
 }
