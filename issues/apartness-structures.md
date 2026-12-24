@@ -4,7 +4,7 @@ status: open
 labels: [stdlib, mathematics, logic, relations, lost-in-cutover]
 area: mathematics
 created: 2026-09-02
-updated: 2026-12-23
+updated: 2026-12-24
 milestone: [math-classes]
 ---
 
@@ -21,7 +21,12 @@ Today each type has its own (`Apart` at `Rat`, `cApart` at `CReal`), and at a cl
 - `PseudoOrder::apart_cotrans`: if `x` and `y` are apart, every `z` is apart from one of
   them;
 - `mul_cancel_apart_l` and `_r` in an ordered ring;
-- the instances at `Rat` and `CReal`.
+- the instances at `Rat` and `CReal`;
+- `recip_lt_recip`: from `0 < x < y`, the inverse of `y` is below the inverse of `x`. `linarith` doesn't find it
+  from `K.mul_inv` and `K.inv_pos` (tried 2026-12-24). `mul_le_mono_l_nonpos` is not needed: `linarith` proves it
+  from `K.mul_nonneg(K.sub_nonneg(h), K.sub_nonneg(hz))`.
+
+`apart_cotrans` itself is one `match` on `K.lt_split` today, so what is missing there is the name.
 
 Old file: `git show legacy-final-2026-12:lib/std/algebra/ordered_field.hthr`.
 

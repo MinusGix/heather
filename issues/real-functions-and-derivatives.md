@@ -5,7 +5,7 @@ labels: [stdlib, mathematics, constructive, lost-in-cutover]
 area: mathematics
 milestone: [math-reals, ml-descent]
 created: 2026-10-21
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 Someone who proves something about softmax, about gradient descent or about an error
@@ -37,6 +37,9 @@ and `elementary_real.hthr` in the same folder, and
 `lib/std/analysis/real/{real_exp,real_atanh,real_log,real_log_law,real_fn_limit}.hthr`.
 [[elementary-functions-at-reals]] (closed) tells how the proofs went: the laws first at
 rationals, from the product of two series, then at reals by continuity.
+
+Eight files of the old library and its tests used `CReal::exp`, and six each mention `real_exp` and `real_log`.
+The old proofs are about 5,300 lines in nine files, and `exp` with its derivative can come before `log`, `sin` and `cos`.
 
 Today's `lib/std/analysis/real/{exp,log,log_law}.hthr` has part of the way: slopes and
 strict growth of `exp_series` at rational arguments.

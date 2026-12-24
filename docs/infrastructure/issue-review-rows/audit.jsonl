@@ -78,3 +78,76 @@
 {"id": "LIB-B11", "verdict": "has", "issues": ["sha2-compress-native"], "reason": "Five lemmas about 32-bit words, used only by the old machine code of SHA-256; pieces_head and words_whole are general. They come with the new machine code", "tried": ""}
 {"id": "LIB-B12", "verdict": "part", "issues": ["sequence-parser-source"], "reason": "The old library had no instance of Consumes or Sound: certificates were passed by hand then too, so no search was lost. The README is gone; the issue asks for finding the certificate by itself", "tried": ""}
 {"id": "LIB-B15", "verdict": "part", "issues": ["loop-and-invariant-tactics"], "reason": "Only the solver_* files. by ground splits a small invariant record and proves the ends_into example of cs-grind-ends-into; writes to a list and loops with a changing argument are refused", "tried": "try-J/dr4.hthr"}
+{"id": "L-01", "verdict": "has", "issues": ["decimals-suffixes-and-word-patterns", "string-char-spec-types"], "reason": "suffixes and decimals refused; 7: u8 works", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/q.hthr"}
+{"id": "L-02", "verdict": "part", "issues": ["k1-math-notation", "append-and-other-operators-k1"], "reason": "^, ⊕, ∑, ∏, |x| <= e and m + 1 are built since; / ⁻¹ ~ ⊓ ⊔ ∙ are missing", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/q_tilde.hthr"}
+{"id": "L-03", "verdict": "has", "issues": ["question-mark-leaves-early", "guarded-to-option-adapter"], "reason": "both forms refused", "tried": ""}
+{"id": "L-04", "verdict": "has", "issues": ["casting-standard"], "reason": "refused; decided 2026-10-30 to come back", "tried": ""}
+{"id": "L-05", "verdict": "meant", "issues": [], "reason": "the dot for a hole was dropped on 2026-12-23 (calls-and-bundles-design.md); ⟨h |⟩ was used once, and Inl(h) is shorter", "tried": ""}
+{"id": "L-06", "verdict": "has", "issues": ["pure-imperative-statements"], "reason": "break, return, ranges and slices all refused", "tried": ""}
+{"id": "L-07", "verdict": "part", "issues": ["messages-that-dont-say-what-is-wrong"], "reason": "{ } for Refl() is gone; { Refl() } says it, and the empty body should show the goal", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/q_empty.hthr"}
+{"id": "L-08", "verdict": "has", "issues": ["collection-literal-spread", "append-and-other-operators-k1"], "reason": "[1, ..xs] works, the patterns and ++ don't", "tried": ""}
+{"id": "L-09", "verdict": "part", "issues": ["methods-on-the-vector-type"], "reason": "not wanted in the kernel (minimal-core-redesign.md); wanted as a library type", "tried": ""}
+{"id": "L-10", "verdict": "new", "issues": ["named-and-partial-patterns"], "reason": "true: the names are dropped and the wrong field is taken", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/q_named1.hthr"}
+{"id": "L-11", "verdict": "part", "issues": ["named-and-partial-patterns"], "reason": "let { a, b } := p is refused today, not dropped", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/q_letrec.hthr"}
+{"id": "L-18", "verdict": "part", "issues": ["class-members-written-as-functions"], "reason": "higher-kinded classes and instance({ n: Nat }) work; a second parameter is found without out; infer is now inst", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/q_hkt2.hthr"}
+{"id": "L-20", "verdict": "new", "issues": ["record-update-proves-the-rest"], "reason": "true: expected update field", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/s_updr.hthr"}
+{"id": "L-21", "verdict": "has", "issues": ["append-and-other-operators-k1"], "reason": "true: the symbol is dropped", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/q_as.hthr"}
+{"id": "L-28", "verdict": "has", "issues": ["return-tuple-follow-ups"], "reason": "true for names of results; borrowed results are in the new ownership design", "tried": ""}
+{"id": "L-30", "verdict": "part", "issues": ["test-a-recursive-statement", "decidable-equality-for-own-types", "owned-packed-records-followups"], "reason": "a statement without recursion needs no generator any more; laid is ignored", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/y3.hthr"}
+{"id": "L-31", "verdict": "part", "issues": ["import-with-another-name", "def-without-a-type", "forms-that-are-read-and-ignored"], "reason": "the old sections took no types either; import as, def x = e are lost; pkg and unfolding had one use each", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/z5.hthr"}
+{"id": "L-32", "verdict": "new", "issues": ["forms-that-are-read-and-ignored"], "reason": "true for nine that I tried", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/s_inv.hthr"}
+{"id": "M-01", "verdict": "has", "issues": ["json-diagnostics"], "reason": "true", "tried": ""}
+{"id": "M-02", "verdict": "has", "issues": ["lint-roadmap"], "reason": "true", "tried": ""}
+{"id": "M-03", "verdict": "has", "issues": ["lint-roadmap"], "reason": "true; explain-import added there", "tried": ""}
+{"id": "M-04", "verdict": "has", "issues": ["lsp-from-the-meta-layer"], "reason": "true; being designed on claude/editor", "tried": ""}
+{"id": "M-05", "verdict": "has", "issues": ["axioms-behind-a-theorem"], "reason": "true", "tried": ""}
+{"id": "M-06", "verdict": "new", "issues": ["difference-in-a-type-mismatch"], "reason": "true for the difference, the argument and the theorem", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/m_long.hthr"}
+{"id": "M-07", "verdict": "has", "issues": ["messages-that-dont-say-what-is-wrong"], "reason": "true: no goal is printed", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/m_noinst.hthr"}
+{"id": "M-08", "verdict": "has", "issues": ["check-reports-every-error", "k1-open-goals"], "reason": "true: only the first hole", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/m_holes.hthr"}
+{"id": "M-09", "verdict": "has", "issues": ["check-reports-every-error", "json-diagnostics", "diagnostic-source-syntax-highlighting"], "reason": "true", "tried": ""}
+{"id": "M-10", "verdict": "has", "issues": ["heather-eval"], "reason": "true", "tried": ""}
+{"id": "M-11", "verdict": "part", "issues": ["one-spelling-pass"], "reason": "old spellings are printed; the preview of a deferred argument was closed by its own issue", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/m_print.hthr"}
+{"id": "M-12", "verdict": "part", "issues": ["messages-that-dont-say-what-is-wrong", "command-line-small-gaps"], "reason": "commands and imports have hints; for names the old checker had none either", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-E/p/m_typo.hthr"}
+{"id": "LIB-A01", "verdict": "has", "issues": ["real-functions-and-derivatives"], "reason": "Issue names every function, law and derivative; use counts and size added", "tried": ""}
+{"id": "LIB-A02", "verdict": "has", "issues": ["real-completeness-interfaces", "one-algebra-hierarchy"], "reason": "CReal is an instance of no class; tried: + has no meaning on CReal", "tried": "try-G"}
+{"id": "LIB-A03", "verdict": "has", "issues": ["floating-point-formalization", "float-error-sharper-model"], "reason": "Correct rounding, signs and models are listed; commutativity and counts added", "tried": ""}
+{"id": "LIB-A04", "verdict": "has", "issues": ["float-error-sharper-model", "float-kahan-bound"], "reason": "All named theorems are in the two issues, reals included", "tried": ""}
+{"id": "LIB-A05", "verdict": "has", "issues": ["exp-box-narrowing"], "reason": "exp_total, exp_off_grid and the narrowing are listed", "tried": ""}
+{"id": "LIB-A06", "verdict": "has", "issues": ["floating-point-formalization"], "reason": "next_up_spec was there; spacing, window_rounds and rounds_ge_down added", "tried": ""}
+{"id": "LIB-A07", "verdict": "has", "issues": ["real-functions-and-derivatives", "real-completeness-interfaces"], "reason": "atanh and of_approx in the first; squeeze, cluster, and now mul and affine in the second", "tried": ""}
+{"id": "LIB-A08", "verdict": "has", "issues": ["mrec-laws-up-to-taus"], "reason": "The issue lists them all; count of old files added", "tried": ""}
+{"id": "LIB-A09", "verdict": "has", "issues": ["real-completeness-interfaces"], "reason": "compress and rounded added as point 5", "tried": ""}
+{"id": "LIB-A10", "verdict": "new", "issues": ["supremum-of-a-continuous-function"], "reason": "True: statements read on both sides; Image::sup asks for a bound and locatedness", "tried": "try-G/each-sup"}
+{"id": "LIB-A12", "verdict": "has", "issues": ["interval-log-and-reduction", "interval-evaluation-budget"], "reason": "Tactic, enclosures and argument reduction are listed there", "tried": ""}
+{"id": "LIB-A13", "verdict": "has", "issues": ["codata-up-to-friends-round-2"], "reason": "Issue describes the higher universe and Eutt as traces; the consequence for List and Option added", "tried": ""}
+{"id": "LIB-A14", "verdict": "has", "issues": ["one-algebra-hierarchy"], "reason": "Tried: add_pow at Nat says no instance. Box for a commutative semiring added; classes.hthr was there", "tried": "try-G/each-alg"}
+{"id": "LIB-A15", "verdict": "has", "issues": ["std-prelude-facade"], "reason": "import std gives no everyday set of names; the issue asks for it back", "tried": ""}
+{"id": "LIB-A16", "verdict": "has", "issues": ["k1-math-notation", "positivity-evidence"], "reason": "Division is decided (docs/language/division-design.md) and not on master; tried: / has no meaning on K", "tried": "try-G/each-alg"}
+{"id": "LIB-B09", "verdict": "part", "issues": ["bitvec-rotates-and-wide-ops"], "reason": "Tried 12 old statements: at a fixed width bv_decide finds four (difference, mask bound, xor cancelling, and <=); toNat of & and |, differences at any width and mixed with numbers are lost; low_mask laws and byte_swap_byte_swap are in bits.hthr and bytes.hthr", "tried": "try-G/each-bv"}
+{"id": "X-01", "verdict": "has", "issues": ["kernel-soundness-review"], "reason": "Being done on the review branch; what stays open (fast paths) added", "tried": ""}
+{"id": "X-02", "verdict": "has", "issues": ["core-kernel-bootstrap"], "reason": "43 hand-written cases, no random ones; the cheap step added", "tried": ""}
+{"id": "X-03", "verdict": "has", "issues": ["kernel-soundness-review"], "reason": "Random terms are on the branch; substitution laws and types under evaluation added as missing", "tried": ""}
+{"id": "X-04", "verdict": "has", "issues": ["kernel-soundness-review"], "reason": "No test on master or the branch. Not a known hole: each variable has a number of its own, so one type. Sentence and test asked for", "tried": ""}
+{"id": "X-05", "verdict": "has", "issues": ["kernel-soundness-review"], "reason": "Done for every form on the review branch, depth.rs", "tried": ""}
+{"id": "X-06", "verdict": "part", "issues": ["refusals-without-a-test"], "reason": "The cycles are refused today (tried three); only the tests are missing. Priority order across modules was decided, not lost", "tried": "try-G/z"}
+{"id": "X-07", "verdict": "new", "issues": ["private-instances-reach-importers"], "reason": "Worse than the audit says: a private instance and a private operator are used by importers. Private structs, inductives and functions are hidden correctly", "tried": "try-G/warm"}
+{"id": "X-08", "verdict": "new", "issues": ["refusals-without-a-test"], "reason": "All refused today (tried nine), none tested, some messages poor", "tried": "try-G/x"}
+{"id": "X-09", "verdict": "part", "issues": ["refusals-without-a-test", "well-founded-order-combinators"], "reason": "Self-call in the scrutinee, circular evidence and pairs are refused today; mutual functions and pairs are missing features", "tried": "try-G/x"}
+{"id": "X-10", "verdict": "has", "issues": ["failing-blocks-in-language"], "reason": "Tried: the comment is ignored. Counts per area added", "tried": "try-G/x/exp.hthr"}
+{"id": "X-11", "verdict": "part", "issues": ["refusals-without-a-test", "simp-tactic"], "reason": "omega takes no arguments now; linarith refuses wrong ones; false claims over fields, lets and defined propositions give counterexamples. simp and grind take no rule with a premise at all, which is a missing feature", "tried": "try-G/y"}
+{"id": "X-12", "verdict": "part", "issues": ["refusals-without-a-test"], "reason": "Tried: a renamed implicit parameter is noticed by a cached caller. Named arguments work only for implicit parameters today. Tests missing", "tried": "try-G/warm"}
+{"id": "X-13", "verdict": "has", "issues": ["native-differential-harness"], "reason": "Guard pages, stack pointer, registers and corners are all in the issue", "tried": ""}
+{"id": "X-14", "verdict": "part", "issues": ["refusals-without-a-test"], "reason": "Bad UTF-8 and a repeated parameter are refused today, with poor messages; tests missing", "tried": "try-G/x"}
+{"id": "X-15", "verdict": "has", "issues": ["limits-flag", "check-reports-every-error"], "reason": "Limits in the first, order of errors in the second", "tried": ""}
+{"id": "X-16", "verdict": "has", "issues": ["axioms-behind-a-theorem"], "reason": "Old tests to take over added", "tried": ""}
+{"id": "X-17", "verdict": "has", "issues": ["optimizer-rules-as-theorems", "partial-fn-means-fn"], "reason": "The word does nothing today; refusal of cycles added", "tried": ""}
+{"id": "X-18", "verdict": "has", "issues": ["lsp-from-the-meta-layer", "wasm-build", "heather-proof-export"], "reason": "Each came back as an issue, so it isn't only dropped on purpose; protocol tests added", "tried": ""}
+{"id": "S-01", "verdict": "has", "issues": ["k1-math-notation"], "reason": "Division comes back as notation with ring, decided in docs/language/division-design.md; not on master yet", "tried": ""}
+{"id": "S-02", "verdict": "part", "issues": ["apartness-structures"], "reason": "Tried: linarith proves the product with a negative factor, one match proves apart_cotrans; recip_lt_recip and cancelling are lost", "tried": "try-G/each-alg"}
+{"id": "S-03", "verdict": "new", "issues": ["small-kernel-names-what-it-skips"], "reason": "True: any 187 may stay unfinished", "tried": ""}
+{"id": "S-04", "verdict": "has", "issues": ["docs-links-and-commands"], "reason": "Records and links added", "tried": ""}
+{"id": "S-05", "verdict": "has", "issues": ["docs-links-and-commands"], "reason": "The harness was replaced by scripts/perf on purpose; the citations are the rest", "tried": ""}
+{"id": "S-06", "verdict": "has", "issues": ["machine-code-speed-tools", "docs-links-and-commands"], "reason": "Speed of compiled code isn't measured; three documents named", "tried": ""}
+{"id": "S-08", "verdict": "has", "issues": ["testing-architecture"], "reason": "One full lane is decided (CLAUDE.md, 0ff1ebce7); choosing tests while working is a question for Minus there", "tried": ""}
+{"id": "S-09", "verdict": "has", "issues": ["core-kernel-bootstrap"], "reason": "Sweeps of the library through K0 are gone; the issue says so", "tried": ""}
+{"id": "S-10", "verdict": "meant", "issues": [], "reason": "Nothing read the file (4f56c441b); a setting for limits is part of limits-flag", "tried": ""}

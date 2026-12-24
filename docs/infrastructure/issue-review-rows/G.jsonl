@@ -65,3 +65,7 @@
 {"slug": "lower-real-numbers", "group": "G", "decision": "keep", "reason": "Never written and still wanted; the text doesn't depend on deleted code.", "lost": false, "minus": false}
 {"slug": "set-partition-combinatorics", "group": "G", "decision": "keep", "reason": "Never written and still wanted; the text doesn't depend on deleted code.", "lost": false, "minus": false}
 {"slug": "summation-methods", "group": "G", "decision": "keep", "reason": "Never written and still wanted; the text doesn't depend on deleted code.", "lost": false, "minus": false}
+{"slug": "supremum-of-a-continuous-function", "group": "G", "decision": "new", "reason": "The old library proved it from continuity alone; today two more hypotheses are asked for", "lost": true, "minus": false}
+{"slug": "private-instances-reach-importers", "group": "G", "decision": "new", "reason": "priv inst fn is taken by importers; the old checker hid it", "lost": true, "minus": false}
+{"slug": "refusals-without-a-test", "group": "G", "decision": "new", "reason": "Eighteen kinds of refusal work today and have no test", "lost": true, "minus": false}
+{"slug": "small-kernel-names-what-it-skips", "group": "G", "decision": "new", "reason": "The test accepts any 187 unfinished declarations", "lost": false, "minus": false}

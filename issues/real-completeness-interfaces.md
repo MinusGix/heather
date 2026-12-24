@@ -5,7 +5,7 @@ labels: [stdlib, mathematics, reals, analysis, design, lost-in-cutover]
 area: mathematics
 milestone: [math-reals]
 created: 2026-09-02
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 Someone who proves something about real numbers wants to write `x + y < z`, use
@@ -39,7 +39,13 @@ The previous library had all of this at `CReal`.
    (`CReal::located_sup`). Today `OrderComplete` is a class with an assumption, and
    nothing shows that the reals have it.
 4. The small limit theorems that went with it: `Converges::squeeze`,
-   `Converges::eventually_bounded`, `converges_of_cluster`.
+   `Converges::eventually_bounded`, `converges_of_cluster`, `Converges::mul` (the limit of a
+   product; `SeqConverges::scale` has only a constant factor) and `Contraction::affine`
+   (`c * x + d` is a contraction when `0 <= c < 1`). They hold in every ordered field.
+5. Numbers that don't grow. The rational approximations of a real get longer with
+   every product. `x.compress()` was the same real with the `n`-th term
+   rounded to `n + 1` bits, and `CReal::rounded` made such a real from a sequence (`…:lib/std/num/creal.hthr`,
+   lines 232 to 340). Neither is here. They matter when a proof evaluates a real.
 
 `Dyadic` (`lib/std/float/dyadic.hthr`), the exact values of floats, lost its ring and order
 instances in the same way. Give them back with the others.
@@ -53,5 +59,6 @@ Old files: `git show legacy-final-2026-12:lib/std/analysis/real/real_complete.ht
 
 Done when `t` above checks, `Contraction::fixed_point` and `UnifCont::ivt` are used once
 at `CReal`, and a located set of reals has its supremum.
+The supremum of a continuous function is [[supremum-of-a-continuous-function]].
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/real-completeness-interfaces.md`.

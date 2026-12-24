@@ -112,3 +112,22 @@ Losses: bytes-level-passes, bytes-level-out-of-room (+runtime-fn-recursion), gen
 Questions: generators as Heather functions that return Tac of declarations; Compiled(f) holds bytes and code; order of optimizations; "every program gets a plan" before calls.
 Least sure: intrinsic-certification-style, wp-callee-from-lowered-function, function-ir-store-marks-per-function (done); proof-carrying-function-analysis (merged into facts-on-demand; ownership may be the better home), native-assembler-builder.
 For the report: compiler-design.md §9 says the word `rule` doesn't exist in K1; the parser takes it and nothing reads it.
+
+## I, audit 07 08 09 11 (56 findings): 34 has, 9 part, 6 new, 6 meant, 1 untrue
+Wrong in the audit: E-12, E-08, C-09 (run doesn't replace eval), D-04 (54 of 78 scripts, some named ones work), D-03, C-13, C-14; 720 broken doc links, not 943.
+Candidates: check-reports-every-error (M; k1-modules/src/lib.rs, elab-v2-arena); module-interface-schema-hardening (S; build.rs for k1-modules; correctness); function-calls-itself-by-full-name (S?); lsp-from-the-meta-layer (L; claude/editor); heather-eval (M; k1-cli); check-one-declaration, check-a-snippet (M, S); limits-flag (M); sentinel-seed-follows-master (S-M; scripts); early-cutoff-registry-and-order-granularity (M; receipt.rs); tree-sitter-grammar-drift (S-M). Quick: command-line-small-gaps, check-worker-threads, semantic-cache-lifecycle (gc).
+Question: declarations-in-any-order (only inside one file, theorems first).
+
+## H, audit 06 and X-04
+X-04: no hole (spelling settles the type in K1; 9 false theorems, 16 kernel files, 2,300 random pairs, both kernels right). The test for it is on claude/nice-einstein-bw01bs (equal_at_one_type_and_not_at_another). K-03 partly wrong. New: k1-expr-debug-limit, coinductive-tree-types.
+Candidates: codata-means-inductive + partial-fn-means-fn (S); axioms-behind-a-theorem (S-M; k1-modules, k1-cli); heather-proof-export (M-L; new crate); partial-functions-coinductive (L); coinductive-tree-types (L; both kernels, lib/k1, lean/k1).
+Question: dependent coinductive types in the kernel (yes, after the kernel review).
+
+## J, audit LIB-B (12 findings: 9 part, 3 has; 2 new: data-structures-stored-in-lists, loop-and-invariant-tactics)
+Sample of 80 old public theorems, 10 per group: 46 gone, 26 there/renamed/short to prove, 3 for a much simpler structure, 5 internal. Gone per 10: trees 4, maps 6, hash 5, heaps 7, lists 6, union-find 5, store 5, e-graph 8.
+Seven structures hold a function instead of a list (ring buffer, bit set, Swiss table, Robin Hood, xor filter, indexed heap, sparse set).
+Audit wrong: B05 push laws kept; B07 14 records, not 37; B08 regalloc still proved right; B12; B04 only 15 of 115 users in lib/std; B15 ground does part.
+Library work, folders of lib/std/data, order of value; side by side except 1 before 3b, 5a before 5b:
+1 vec/ring_buffer, set/bitset, then hash/ (S, then L; data-structures-stored-in-lists) | 2 tree/wbtree, tree/interval_tree (M; search-trees-and-maps-laws) | 3a list/window (S; heaps-sequences-...) | 3b heap/, graph/dijkstra (M; same) | 4 map/ (M; search-trees) | 5a uf/ (M; undo-and-explanation-laws) | 5b egraph/ (L) | 6 tree/bit_tree, eytzinger, static_btree (M; search-trees) | 7 list/skew, heap/deque, vec/trail_array, tree/fenwick (M; heaps-) | 8 store/, vec/view (M; view-class-and-syntax).
+Settle first: a map carries the proof that it is well formed (recommend) or each law asks for it.
+Candidates: maps you can rely on (L in total); loop-and-invariant-tactics (L, ground); window laws (S); heaps that prove smallest (M); explanations and undo (M).
