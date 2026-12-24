@@ -110,12 +110,12 @@ struct Signs {
 }
 
 impl crate::Module {
-    /// The theorems that `positivity` can use, in an order that doesn't depend
-    /// on how they were imported.
+    /// The theorems that `positivity` can use. Those that were declared first
+    /// come first, so a new rule doesn't change the proof in an old `x⁻¹`.
     fn sign_rules(&self) -> Result<std::sync::Arc<[SignRule]>> {
         if let Some(rules) = self.registrations.signs.get() { return Ok(rules.clone()) }
         let mut ids = self.laws("positivity");
-        ids.sort_by_cached_key(|&id| self.global_name(id));
+        ids.sort_unstable();
         let mut rules = vec![];
         for id in ids {
             let mut ty = self.db.borrow().export(self.db.borrow().decl_type(id)?)?;

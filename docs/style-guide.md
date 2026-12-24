@@ -143,6 +143,8 @@ If `ring` or `linarith` proves it, use that. Use `rw(h);` for what isn't arithme
 When a call ends in one long proof, write `apply f(…);` and the proof after it. When it has a
 long proof in the middle, or two, name them, `f(x, ?near, ?far);`, and prove them below. A proof
 whose statement is worth reading is a `have` before the call.
+Write `d / (1 - c)`, and not `K.inv(1 - c, h)` with a proof. Use `by positivity` for
+`0 < a * b` and `0 <= x / 2`, where `linarith` doesn't look into the product.
 Leave out a proof that is in scope when the statement says all there is to
 say, as in `K.half_pos`. Write it when it carries the argument, as in
 `K.lt_trans(below, small)`.
