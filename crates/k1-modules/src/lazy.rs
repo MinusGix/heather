@@ -199,6 +199,8 @@ struct Loaded<'i, 'a> {
     /// Live producers audit the proofs that they use, too.
     live: bool,
     grind: bool,
+    /// Whether to bring the theorems of `omega` along with the names in them.
+    facts: bool,
     /// What to begin again with. Some imports can't come late.
     restart: Option<Vec<usize>>,
 }
@@ -338,14 +340,28 @@ impl<'a> Index<'a> {
         self.within_text(name, unit.source, &unit.ast(), rows, fork, run)
     }
 
+    /// What a text probably needs besides the names that it has in full. In
+    /// `K.mul_le(h)` that is `OrderedRing::mul_le`, if `OrderedRing` is there too.
+    /// A declaration that asks for an import later starts again, so it's worth
+    /// loading a few that nothing needs.
+    fn likely(&self, ast: &s::Ast<'_>) -> impl Iterator<Item = usize> {
+        let words: HashSet<&str> = ast.symbols.iter().flat_map(|name| name.split("::")).collect();
+        self.slots.iter().enumerate().filter(move |&(i, slot)| self.catalog.access[i] != Access::Private
+            && slot.name.rsplit_once("::").is_some_and(|(space, last)| words.contains(last) && words.contains(space.rsplit("::").next().unwrap())))
+            .map(|(i, _)| i)
+    }
+
     /// The same for a text that an editor has, which may have errors.
     pub(super) fn within_text<'n, T>(&self, name: &str, source: &str, ast: &s::Ast<'_>, rows: impl Iterator<Item = &'n str>,
         mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
     {
         let view = self.view;
         let needs = Needs::of(source, ast, &implied(ast, self.deps), view);
-        let mut wanted = BTreeSet::new();
+        let mut wanted: BTreeSet<_> = self.likely(ast).collect();
         let mut seed = |name: &str| wanted.extend(self.named(name));
+        let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| ast.symbols.contains(name));
+        if facts { Module::library_names().for_each(|name| seed(&name)); }
+        if ast.symbols.contains(&"bv_decide") { Module::bv_names().for_each(&mut seed); }
         for name in &ast.symbols { seed(name); }
         for name in rows { seed(name); }
         for expr in &ast.exprs {
@@ -367,7 +383,7 @@ impl<'a> Index<'a> {
         let mut wanted: Vec<_> = wanted.into_iter().collect();
         let mut restarts = 0;
         loop {
-            let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: needs.grind, restart: None };
+            let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
             let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
                 loaded.slots = slots;
                 (next, module)
@@ -469,7 +485,8 @@ impl Loaded<'_, '_> {
         let mut new = vec![];
         loop {
             let Some(i) = pending.pop() else {
-                pending.extend(index.instances.iter().filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
+                let facts = index.catalog.facts.iter().filter(|_| self.facts);
+                pending.extend(index.instances.iter().chain(facts).filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
                 if pending.is_empty() { break }
                 continue
             };
