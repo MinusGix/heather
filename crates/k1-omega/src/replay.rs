@@ -6,7 +6,8 @@ use laws::Aux;
 const MAX_TERMS: usize = 64;
 // A single rewrite can allocate several paths and dozens of applications.
 const REWRITE_COST: usize = 128;
-struct Path {
+#[derive(Clone)]
+pub(super) struct Path {
     from: Expr,
     to: Expr,
     p: Expr,
@@ -19,7 +20,12 @@ impl Path {
             p: refl(t),
         }
     }
+    /// Whether both ends are the same by computation. Such a step needs no
+    /// law, since whatever uses the path compares its ends.
+    fn computes(&self) -> bool { matches!(*self.p, Refl(..)) }
     fn then(self, l: &NatArithLemmas, next: Self) -> Self {
+        if next.computes() { return Self { to: next.to, ..self } }
+        if self.computes() { return Self { from: self.from, ..next } }
         let p = c(l.trans).apps([self.from.clone(), self.to, next.to.clone(), self.p, next.p]);
         Self {
             from: self.from,
@@ -28,12 +34,14 @@ impl Path {
         }
     }
     fn back(self, l: &NatArithLemmas) -> Expr {
+        if self.computes() { return self.p }
         c(l.sym).apps([self.from, self.to, self.p])
     }
     fn reverse(self, l: &NatArithLemmas) -> Self {
         Self { from: self.to.clone(), to: self.from.clone(), p: self.back(l) }
     }
     fn succ(self, l: &NatArithLemmas) -> Self {
+        if self.computes() { return Self { from: s(self.from), ..Self::same(s(self.to)) } }
         let p = c(l.succ_cong).apps([self.from.clone(), self.to.clone(), self.p]);
         Self {
             from: s(self.from),
@@ -44,6 +52,7 @@ impl Path {
     fn binary(id: u32, law: u32, x: Self, y: Self) -> Self {
         let from = c(id).apps([x.from.clone(), y.from.clone()]);
         let to = c(id).apps([x.to.clone(), y.to.clone()]);
+        if x.computes() && y.computes() { return Self { from, ..Self::same(to) } }
         Self {
             from,
             to,
@@ -186,11 +195,14 @@ impl Work<'_> {
         match &**t {
             Zero => Ok(Path::same(z())),
             NatLit(k) => Ok(Path::same(self.literal((*k).into())?)),
-            Var(_) => {
+            Var(i) => {
+                if let Some(path) = self.variables.get(i) { return Ok(path.clone()) }
                 let h = self.mul(&self.literal(1)?, t);
                 let p = Path { from: h.clone(), to: t.clone(), p: l.aux(Aux::MulOne)?.app(t.clone()) };
                 let q = Path { from: self.add(&h, &z()), to: h.clone(), p: c(l.add_zero).app(h) };
-                Ok(q.then(l, p).reverse(l))
+                let path = q.then(l, p).reverse(l);
+                self.variables.insert(*i, path.clone());
+                Ok(path)
             }
             Succ(x) => {
                 let a = self.normalize(x, d + 1)?;
@@ -226,12 +238,12 @@ impl Work<'_> {
     pub(super) fn replay(
         &mut self,
         inputs: &[Bound],
-        weights: &BTreeMap<u32, i128>,
+        weights: &solver::Map,
         gap: i128,
     ) -> Result<Expr> {
         let l = self.l;
         let mut level = Vec::new();
-        for (&i, &k) in weights {
+        for (i, k) in weights.iter() {
             self.f.tick()?;
             let x = &inputs[i as usize];
             level.push(if k == 1 {
