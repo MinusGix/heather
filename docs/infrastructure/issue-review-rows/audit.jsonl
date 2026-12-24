@@ -151,3 +151,4 @@
 {"id": "S-08", "verdict": "has", "issues": ["testing-architecture"], "reason": "One full lane is decided (CLAUDE.md, 0ff1ebce7); choosing tests while working is a question for Minus there", "tried": ""}
 {"id": "S-09", "verdict": "has", "issues": ["core-kernel-bootstrap"], "reason": "Sweeps of the library through K0 are gone; the issue says so", "tried": ""}
 {"id": "S-10", "verdict": "meant", "issues": [], "reason": "Nothing read the file (4f56c441b); a setting for limits is part of limits-flag", "tried": ""}
+{"id": "M-11", "verdict": "part", "issues": ["one-spelling-pass", "difference-in-a-type-mismatch"], "reason": "old spellings are printed; what a postponed argument's callee expects isn't", "tried": ""}

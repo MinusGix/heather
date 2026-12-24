@@ -110,3 +110,7 @@
 {"slug": "difference-in-a-type-mismatch", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
 {"slug": "tests-that-lose-their-fact", "group": "E", "decision": "new", "reason": "", "lost": false, "minus": false}
 {"slug": "def-without-a-type", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "forms-that-are-read-and-ignored", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "named-and-partial-patterns", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "import-with-another-name", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "class-members-written-as-functions", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}

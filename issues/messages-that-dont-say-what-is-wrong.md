@@ -40,6 +40,12 @@ Not here: a missing match arm ([[inner-column-diagnostic-span]]), reporting more
 than one error ([[check-reports-every-error]]), and codes
 ([[json-diagnostics]]).
 
+## From the audit of 2026-12-24
+
+- `no instance` prints no goal at all. `crates/elab-v2-arena/src/instance.rs` knows which instances were tried and which condition failed: with `instance<A: D> D<Option<A>>` it should say that `D<Option<Bool>>` needs `D<Bool>`, and that there is none.
+- A name with a typing mistake gets no hint: `lenn(xs)` is "unknown name `lenn`", `p.widht` is "unknown field or method", `Sone(x) =>` is "missing arm", and `by omeg` is "unknown tactic". Commands and imports have "Did you mean …?" already, from `nearest` in `crates/k1-modules/src/files.rs`. The old checker had no such hint for names either.
+- `theorem t(a: Nat): a = a { }` is a "type mismatch". An empty proof stood for `Refl()` in nine files of the old library. It should print the goal, as `?goal` does.
+
 ## Done when
 
 Each line prints what the last column asks for, with a test in

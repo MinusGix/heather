@@ -43,6 +43,10 @@ The old rules are in `docs/language/result-propagation-design.md`, and the old l
 `?` inside a loop needs the early exit of [[pure-imperative-statements]]. `f?(x)` for a
 missing proof is [[guarded-to-option-adapter]].
 
+## From the audit of 2026-12-24
+
+- Eight files of the old library used `e?`.
+
 ## Done when
 
 `next` above checks as written, in both spellings, and `by read` compiles a function that uses `?`.

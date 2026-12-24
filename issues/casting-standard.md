@@ -37,6 +37,11 @@ The design is `docs/language/casting-design.md`.
 New since then: in a class, `↑n` with `n: Nat` is `K.of_nat(n)`, the function that numerals use
 ([class-notation-design.md](../docs/language/class-notation-design.md)).
 
+## From the audit of 2026-12-24
+
+- Eight files of the old library used `↑`, and three `cast<B>(e)`, for a target that nothing else says. The second isn't needed: write `(↑e: B)`.
+- The search for the shortest path is `git show legacy-final-2026-12:crates/elab/src/dispatch/cast.rs`.
+
 ## Done when
 
 - `i + ↑n` and `(↑n: Rat)` check, and so does `↑n` in a theorem about every `K: Ring`.

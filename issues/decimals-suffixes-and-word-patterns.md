@@ -18,7 +18,7 @@ def b: u32 = 0xffu32;                                      // bad natural
 fn c(x: u8) → Bool { match x { 7 => true, _ => false } }   // numeric pattern requires Nat
 ```
 
-The old checker took all three. `1e3` and `2.5e3` are refused too, and so were read before.
+The old checker took the first two. `1e3` and `2.5e3` are refused too, and so were read before.
 
 ## Wanted
 
@@ -35,6 +35,10 @@ The old checker took all three. `1e3` and `2.5e3` are refused too, and so were r
   [[number-pattern-depth]] asks for. Characters and strings in patterns are [[string-char-spec-types]].
 
 A number whose type is only known later is [[number-in-a-nested-generic-call-k1]].
+
+## From the audit of 2026-12-24
+
+- The old library had suffixes in 25 files, and decimals mostly in its tests of floats. Good test cases: `git show legacy-final-2026-12:lib/_tests/std/num/float/literal_tests.hthr`.
 
 ## Done when
 

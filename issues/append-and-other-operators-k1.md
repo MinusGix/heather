@@ -41,6 +41,11 @@ Other operators parse and have no meaning either:
 - A lattice gives its operations `⊓` and `⊔` by `as` in the class, as `add as +` does.
 - `mconcat(++, xss)`, an operator passed as a function, worked before. Decide if it comes back.
 
+## From the audit of 2026-12-24
+
+- `~x` for the complement of a word says "unknown name `~`". `BitVec::complement` is there. `!x` at a word is an error too.
+- An operation that a theorem takes can't have a symbol. `theorem t<A>(op as ∙: A → A → A, a, b: A, h: a ∙ b = b ∙ a): …` was used in 18 files of the old library. Today `as` after a parameter is read and dropped, and the message is "unknown name `∙`". The rule is the one for a field of a class: the symbol means `op` inside the declaration.
+
 ## Done when
 
 `[1] ++ xs ++ [2]` and `"a" ++ s` check in one file, goals print them so, and a lattice class can use `⊓`.

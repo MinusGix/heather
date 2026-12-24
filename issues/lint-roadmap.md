@@ -4,7 +4,7 @@ status: open
 labels: [tooling, lint, diagnostics, design, ergonomics, lost-in-cutover]
 area: language
 created: 2026-08-22
-updated: 2026-12-23
+updated: 2026-12-24
 milestone: [none]
 ---
 
@@ -71,6 +71,11 @@ needs no lint.
   if one no longer checks. Two fixes that overlap are refused. If a comment would be
   lost, no fix is offered.
 - Warnings never make a check fail.
+
+## From the audit of 2026-12-24
+
+- `heather explain-import file module` said which names of a file need an import. The checker already records which modules a declaration read, for the cache (`crates/k1-modules/src/lazy.rs`), so an unused import can be found without checking again.
+- Tests to translate: `git show legacy-final-2026-12:crates/elab/tests/warnings.rs` (45) and `git show legacy-final-2026-12:crates/elab/tests/import_lint.rs` (17).
 
 ## Done when
 

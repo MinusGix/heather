@@ -35,6 +35,10 @@ error: define Vec in scope to use [T; n]
 Structs of fixed arrays in the native compiler want the same type. See `docs/native/compiler-design.md` before
 choosing how it is represented.
 
+## From the audit of 2026-12-24
+
+- 69 files of the old library used `[T; n]`, so this is one of the forms that is missed most. In the old kernel it was a type of its own. That isn't wanted again (`docs/kernel/minimal-core-redesign.md`): a type of the library is enough.
+
 ## Done when
 
 The example checks, and `lib/std/data/vec/vector.hthr` has no function that asks for the length it could find.
