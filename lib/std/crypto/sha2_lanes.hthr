@@ -49,7 +49,10 @@ namespace Sha2 {
         Sha2Halves::mk(two_rounds(p, two, x.lane(2), x.lane(3)), two.abef)
     }
 
-    theorem four_rounds_is(p: Sha2, state: Sha2Halves(width(p)), x: Lanes(4, BitVec(width(p)))): (four_rounds(p, state, x)).state() = round_with(p, round_with(p, round_with(p, round_with(p, state.state(), x.lane(0)), x.lane(1)), x.lane(2)), x.lane(3)) { Refl() }
+    // The same four, one after the other.
+    fn four_single_rounds(p: Sha2, s: Sha2State(width(p)), x: Lanes(4, BitVec(width(p)))) → Sha2State(width(p)) { round_with(p, round_with(p, round_with(p, round_with(p, s, x.lane(0)), x.lane(1)), x.lane(2)), x.lane(3)) }
+
+    theorem four_rounds_is(p: Sha2, state: Sha2Halves(width(p)), x: Lanes(4, BitVec(width(p)))): (four_rounds(p, state, x)).state() = four_single_rounds(p, state.state(), x) { Refl() }
 }
 
 // # All rounds

@@ -50,3 +50,7 @@ lost. Smaller versions without `Lanes::write_same`, or with a proof that is a hy
 Same message, other causes: [[instance-named-as-a-field]], [[replay-refuses-a-local-family]], [[import-fails-if-a-proof-fixes-a-universe]].
 
 **Done when** `use.hthr` gets the message about `nonsense`, with a test.
+
+## Log
+
+- 2026-12-24: Tried on `claude/object-files` (22b0ec09, which has e9b9789f5: an import is elaborated once and never again). It is gone there: `heather check use.hthr` says that it doesn't know `nonsense`, and `c1.hthr` checks as before. The second elaboration, which the message compared with, doesn't exist any more. To close when that branch is in master.
