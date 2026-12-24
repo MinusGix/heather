@@ -535,18 +535,40 @@ pub(super) struct Atoms<'a> {
 /// How many definitions to go through to find arithmetic.
 pub(super) const NAMES: usize = 8;
 
-/// What a definition says for these arguments.
+/// What a definition says for these arguments, or the arm of a match on a
+/// constructor. That is one step, so a sum or product in it can be seen.
 pub(super) fn unfolded(env: &k::Env, t: &k::Expr) -> k::Result<Option<k::Expr>> {
     let (head, args) = t.spine();
     let k::Node::Const(id, ls) = &**head else { return Ok(None) };
-    let k::Kind::Def(body) = &env.decl(*id)?.kind else { return Ok(None) };
     let mut fuel = k::Fuel::new(GAS);
-    let mut t = fuel.levels(body, ls)?;
-    for (i, x) in args.iter().enumerate() {
-        let k::Node::Lam(_, b) = &*t else { return Ok(Some(t.apps(args[i..].iter().cloned()))) };
-        t = fuel.sub(b, x)?;
+    match &env.decl(*id)?.kind {
+        k::Kind::Def(body) => { let f = fuel.levels(body, ls)?; Ok(Some(applied(&mut fuel, f, &args)?)) }
+        &k::Kind::Rec { first, params, prefix, indices: 0 } if let Some(value) = args.get(prefix) => {
+            let (ctor, values) = value.spine();
+            let k::Node::Const(ctor, _) = **ctor else { return Ok(None) };
+            let k::Kind::Ctor { rec, minor, fields } = &env.decl(ctor)?.kind else { return Ok(None) };
+            if rec != id { return Ok(None) }
+            let mut with: Vec<k::Expr> = values[params..].to_vec();
+            for (j, field) in fields.iter().enumerate() {
+                let k::FieldDecl::Rec { member, tele, indices } = field else { continue };
+                if !tele.is_empty() || !indices.is_empty() { return Ok(None) }
+                with.push(k::Node::Const(first + u32::from(*member), ls.clone()).expr()
+                    .apps(args[..prefix].iter().cloned()).app(values[params + j].clone()));
+            }
+            with.extend_from_slice(&args[prefix + 1..]);
+            Ok(Some(applied(&mut fuel, args[*minor].clone(), &with)?))
+        }
+        _ => Ok(None),
     }
-    Ok(Some(t))
+}
+
+/// `f` with arguments, each put in its place if `f` is a function that says where.
+fn applied(fuel: &mut k::Fuel, mut f: k::Expr, args: &[k::Expr]) -> k::Result<k::Expr> {
+    for (i, x) in args.iter().enumerate() {
+        let k::Node::Lam(_, b) = &*f else { return Ok(f.apps(args[i..].iter().cloned())) };
+        f = fuel.sub(b, x)?;
+    }
+    Ok(f)
 }
 
 /// Unknown `i` is `Const(FIRST - i)` until their number is known.

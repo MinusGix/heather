@@ -83,3 +83,15 @@ theorem of_nat_law<K: OrderedRing>(m, n: ℕ): K.of_nat(m * n) ≈ K.of_nat(m) *
 theorem of_nat_double<K: OrderedRing>(m, n: ℕ, h: m <= 2 * n): K.of_nat(m) <= 2 * K.of_nat(n) { by linarith(K.of_nat_le(h)) }
 
 theorem of_nat_two<K: OrderedRing>(c, d: ℕ, h: K.of_nat(c * d) <= 5, g: K.of_nat(c * d) ≈ K.of_nat(c) * K.of_nat(d)): K.of_nat(c) * K.of_nat(d) <= 5 { by linarith(h, g) }
+
+// `omega` sees the product in the arm of a `match`, and doesn't take it apart.
+inductive Levels { top(w: ℕ), level(ws: List<ℕ>, above: Levels) }
+
+fn room(l: Levels) → ℕ {
+    match l {
+        top(_) => 64,
+        level(ws, _) => 64 * len(ws),
+    }
+}
+
+theorem word_of_a_level(ws: List<ℕ>, above: Levels, x: ℕ, h: x < room(Levels::level(ws, above))): x / 64 < len(ws) { by omega }
