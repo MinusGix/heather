@@ -92,16 +92,28 @@ theorem times_one(n: Nat): mul(n, 1) == n = trans(mul(n, 1), mul(1, n), n, mul_c
 theorem times_one(n: Nat): mul(n, 1) == n = mul_comm(n, 1).trans(mul_left_one(n));                             // after
 ```
 
-**On a branch,** before it merges the pass:
+**The pass is `43b8398ed9`** (2026-12-24), one commit with what the commands below write, and nothing else: 14,036 calls in 665 files. **On a branch** that doesn't have it yet:
 
 ```bash
+git merge 43b8398ed9^                               # all that came before it. Solve conflicts as always
 cargo build --release -p heather-k1-cli
-scripts/equations lib/std lib/native lib/x86        # or only the folders with changes
+scripts/equations --jobs 2 lib/std lib/native lib/x86        # or only the folders with changes
 target/release/heather fmt --write lib/std lib/native lib/x86
+git commit -am "h.symm and h.trans(g) in this branch"
+git merge -X ours 43b8398ed9                        # your side has this already
+git merge origin/claude/next
+scripts/equations --jobs 2 lib/std lib/native lib/x86        # for calls that came from other branches
 ```
 
-The library has to check before. A second run changes nothing, and a file that is half converted comes out as if it had been done at once. All of `lib/` takes about 20 minutes, a folder less than one. It ends with a
+On `claude/costs`, with 12 files of its own in `lib/`, the first run took 7 minutes for the folders of those files, beside other work. The merge had no conflict, and what then differed from the pass was those 12 files. The last run ends at once if there is nothing to do.
+
+Without the first step, git sees a conflict in each line that `claude/next` has changed since your last merge. `-X ours` is right only for this one commit. If it brings a call to a proof that your branch has rewritten, the check of `lib/` says so.
+
+The library has to check before. A second run changes nothing, and a file that is half converted comes out as if it had been done at once. It writes the files only at the end, so a run that is cut off can simply start again.
+All of `lib/` took 46 minutes with `--jobs 3` and about 6 GB of memory. A folder takes much less, so name the ones that your branch changed. It ends with a
 check of everything together, and names what is still wrong.
+
+It leaves out the files that declare the old names, because there a call can mean the file's own: `std/num/int.hthr`, `std/sys/machine/path.hthr`, `std/category/groupoid.hthr`, `std/core/loop.hthr` and some others still have 446 calls. They go with the declarations.
 
 The old names stay declared until every branch is through. Then they go, with their uses without a call, such as `sym<A>` as an argument, those in `examples/`, `bench/` and the tests, and the private copies: `slot_chain`,
 `back` and `backwards`.

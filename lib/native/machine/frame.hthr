@@ -195,7 +195,7 @@ namespace Native {
 
     theorem reg_not_slot(l, j: Nat, h: l < 15): l = 15 + j → Empty { by omega }
 
-    theorem holds_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, below: l < 15): Gprs::get(v.gpr, reg(l)) = Some(s.at(l)) { chain(reg_get(v.gpr, l, below), h.regs(l, below)) }
+    theorem holds_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, below: l < 15): Gprs::get(v.gpr, reg(l)) = Some(s.at(l)) { reg_get(v.gpr, l, below).trans(h.regs(l, below)) }
 
     // A word in a register or a slot leaves the second row alone.
     theorem row_elsewhere({ s: Mach }, { v, w: View }, h: Second(s.at, v), l: Nat, below_: l < first_wide(), x: Bits(64), same_: w.vec = v.vec): Second((Mach::set(s, l, x)).at, w) {
@@ -203,13 +203,13 @@ namespace Native {
             let p := wide_place(r);
             have low: put(s.at, l, x)(p) = s.at(p) := put_other(s.at, l, p, x, below_not(l, p, first_wide(), below_, le_add_l(first_wide(), 2 * Xmm::number(r))));
             have high: put(s.at, l, x)(Succ(p)) = s.at(Succ(p)) := put_other(s.at, l, Succ(p), x, below_not(l, Succ(p), first_wide(), below_, next_wide(first_wide(), 2 * Xmm::number(r))));
-            chain(eq_congr(cong_fn(TwoWords::joined, low), high), chain(h(r), cong_fn(λ vec => Ymm::low(Vecs::get(vec, r)), flip(same_))))
+            eq_congr(cong_fn(TwoWords::joined, low), high).trans(h(r).trans(cong_fn(λ vec => Ymm::low(Vecs::get(vec, r)), same_.symm)))
         }
     }
 
     theorem reg_not_wide(l: Nat, h: l < 15): l < pow(2, 32) { by omega }
 
-    theorem holds_set({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, below: l < 15, x: Bits(64)): Holds(own, f, Mach::set(s, l, x), v with { gpr = Gprs::set(v.gpr, reg(l), x) }) { Holds::mk(λ k g => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, k), _, _, reg_set(v.gpr, l, x, below)), chain(nth_set(all_regs(v.gpr), x)(l, k, below), chain(map_eq(way(same(l, k), Some(x)), _, _, h.regs(k, g)), way_some(same(l, k), x, s.at(k))))), chain(rsp_set(v.gpr, l, x, below), h.sp), λ j g => chain(h.slots(j, g), flip(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)))), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up) }
+    theorem holds_set({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, below: l < 15, x: Bits(64)): Holds(own, f, Mach::set(s, l, x), v with { gpr = Gprs::set(v.gpr, reg(l), x) }) { Holds::mk(λ k g => map_eq(λ(xs: List<Bits(64)>) => nth(xs, k), _, _, reg_set(v.gpr, l, x, below)).trans(nth_set(all_regs(v.gpr), x)(l, k, below).trans(map_eq(way(same(l, k), Some(x)), _, _, h.regs(k, g)).trans(way_some(same(l, k), x, s.at(k))))), rsp_set(v.gpr, l, x, below).trans(h.sp), λ j g => h.slots(j, g).trans(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)).symm), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up) }
 }
 
 namespace Native {
@@ -220,7 +220,7 @@ namespace Native {
     theorem same_far(u, j, i: Nat): 8 * u + (8 * j + i) = 8 * (u + j) + i { by omega }
 
     // The same address, seen from the start of the slots and from the start of the part.
-    theorem from_low({ own: Rights }, f: Frame(own), j, i: Nat): BitVec::add(slot_at(f, j), BitVec::ofNat(i)) = BitVec::add(f.low, BitVec::ofNat(8 * (f.under + j) + i)) { chain(Linear::plus_plus(f.sp, 8 * j, i), chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * j + i)), _, _, f.starts), chain(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i), map_eq(λ(n: Nat) => BitVec::add(f.low, BitVec::ofNat(n)), _, _, same_far(f.under, j, i))))) }
+    theorem from_low({ own: Rights }, f: Frame(own), j, i: Nat): BitVec::add(slot_at(f, j), BitVec::ofNat(i)) = BitVec::add(f.low, BitVec::ofNat(8 * (f.under + j) + i)) { Linear::plus_plus(f.sp, 8 * j, i).trans(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * j + i)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i).trans(map_eq(λ(n: Nat) => BitVec::add(f.low, BitVec::ofNat(n)), _, _, same_far(f.under, j, i))))) }
 
     theorem slot_below(i, j, n, u, p, q: Nat, i8: i < 8, h: j < n, small: 8 * (u + n) < p, up: p <= q): 8 * (u + j) + i < q { by omega }
 
@@ -228,8 +228,8 @@ namespace Native {
 
     theorem in_slot({ own: Rights }, f: Frame(own), j: Nat, h: j < f.slots, a: Linear, in_: Range::Has(Range::mk(slot_at(f, j), 8), a)): along_(f, a) = 8 * (f.under + j) + Bits::toNat(BitVec::sub(a, slot_at(f, j))) {
         let i := Bits::toNat(BitVec::sub(a, slot_at(f, j)));
-        have a_is: BitVec::add(f.low, BitVec::ofNat(8 * (f.under + j) + i)) = a := chain(flip(from_low(f, j, i)), Linear::reach(slot_at(f, j), a));
-        chain(flip(map_eq(λ(x: Linear) => Bits::toNat(BitVec::sub(x, f.low)), _, _, a_is)), Linear::between(f.low, 8 * (f.under + j) + i, slot_small(i, j, f.slots, f.under, in_, h, f.small)))
+        have a_is: BitVec::add(f.low, BitVec::ofNat(8 * (f.under + j) + i)) = a := from_low(f, j, i).symm.trans(Linear::reach(slot_at(f, j), a));
+        Eq::trans(map_eq(λ(x: Linear) => Bits::toNat(BitVec::sub(x, f.low)), _, _, a_is), Linear::between(f.low, 8 * (f.under + j) + i, slot_small(i, j, f.slots, f.under, in_, h, f.small)))
     }
 
     theorem slot_in_frame(i, j, n, u, o: Nat, p: o = 8 * (u + j) + i, i8: i < 8, h: j < n): o < 8 * (u + n) { by omega }
@@ -256,7 +256,7 @@ namespace Native {
     theorem slots_out({ own: Rights }, f: Frame(own), s: Mach, a: Linear, out: Range::Has(frame_range(f), a) → Empty, n: Nat): n <= f.slots → (with_slots(f, s, n))(a) = s.mem.bytes(a) {
         match n {
             Zero => λ _ => Refl(),
-            Succ(n) with (ih) => λ few => chain(Bytewise::write_out(with_slots(f, s, n), 8, slot_at(f, n), s.at(15 + n), a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, n, few, a, in_))))), ih(le_of_lt(n, f.slots, few)))
+            Succ(n) with (ih) => λ few => Bytewise::write_out(with_slots(f, s, n), 8, slot_at(f, n), s.at(15 + n), a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, n, few, a, in_))))).trans(ih(le_of_lt(n, f.slots, few)))
         }
     }
 
@@ -267,7 +267,7 @@ namespace Native {
                 let m := with_slots(f, s, n);
                 match lt_or_ge(j, n) {
                     Inr(q) => J(λ(j: Nat)(_: n = j) => Bytewise::word(Bytewise::write(m, 8, slot_at(f, n), s.at(15 + n)), 64, 8, slot_at(f, j)) = s.at(15 + j), Bytewise::word_kept(m, slot_at(f, n), s.at(15 + n)), the_last(j, n, below, q)),
-                    Inl(p) => chain(Bytewise::same_word(_, m, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(m, 8, slot_at(f, n), s.at(15 + n), _, slots_apart(f, n, j, few, lt_trans(j, n, f.slots, p, few), λ is_ => lt_irrefl(n, eq_subst_r(λ(k: Nat) => k < n, flip(is_), p))))), ih(le_of_lt(n, f.slots, few), j, p))
+                    Inl(p) => Bytewise::same_word(_, m, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(m, 8, slot_at(f, n), s.at(15 + n), _, slots_apart(f, n, j, few, lt_trans(j, n, f.slots, p, few), λ is_ => lt_irrefl(n, eq_subst_r(λ(k: Nat) => k < n, is_, p))))).trans(ih(le_of_lt(n, f.slots, few), j, p))
                 }
             }
         }
@@ -294,10 +294,10 @@ namespace Native {
     theorem holds_slot({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), j: Nat, below: j < f.slots, x: Bits(64)): Holds(own, f, Mach::set(s, 15 + j, x), v with { mem = Bytewise::write(v.mem, 8, slot_at(f, j), x) }) {
         have slot: ((k: Nat) → k < f.slots → (b: Bool) → same(j, k) = b → Bytewise::word(Bytewise::write(v.mem, 8, slot_at(f, j), x), 64, 8, slot_at(f, k)) = way(b, x, s.at(15 + k))) := λ k g b => match b {
             true => λ p => eq_subst_r(λ(k: Nat) => Bytewise::word(Bytewise::write(v.mem, 8, slot_at(f, j), x), 64, 8, slot_at(f, k)) = x, same_sound(j, k, p), Bytewise::word_kept(v.mem, slot_at(f, j), x)),
-            false => λ p => chain(Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, k), Bytewise::write_elsewhere(v.mem, 8, slot_at(f, j), x, _, slots_apart(f, j, k, below, g, ne_of_same(j, k, p)))), h.slots(k, g))
+            false => λ p => Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, k), Bytewise::write_elsewhere(v.mem, 8, slot_at(f, j), x, _, slots_apart(f, j, k, below, g, ne_of_same(j, k, p)))).trans(h.slots(k, g))
         };
-        have byte: ((a: Linear) → (Range::Has(frame_range(f), a) → Empty) → Bytewise::write(v.mem, 8, slot_at(f, j), x)(a) = s.mem.bytes(a)) := λ a out => chain(Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))), h.mem(a, out));
-        Holds::mk(λ l g => chain(h.regs(l, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, flip(p)))))), h.sp, λ k g => slot(k, g, same(j, k), Refl()), byte, h.kept, row_elsewhere(h.row, 15 + j, slot_not_wide(j, f.slots, f.under, below, f.small), x, Refl()), h.up)
+        have byte: ((a: Linear) → (Range::Has(frame_range(f), a) → Empty) → Bytewise::write(v.mem, 8, slot_at(f, j), x)(a) = s.mem.bytes(a)) := λ a out => Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))).trans(h.mem(a, out));
+        Holds::mk(λ l g => Eq::trans(h.regs(l, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, p)))), h.sp, λ k g => slot(k, g, same(j, k), Refl()), byte, h.kept, row_elsewhere(h.row, 15 + j, slot_not_wide(j, f.slots, f.under, below, f.small), x, Refl()), h.up)
     }
 
     // ## The program's memory
@@ -311,7 +311,7 @@ namespace Native {
             true => Refl(),
             false => p
         };
-        Holds::mk(h.regs, h.sp, λ j g => chain(Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(v.mem, n, la, x, _, λ a in_ at_ => out(a, slot_inside(f, j, g, a, at_), in_))), h.slots(j, g)), λ a out => byte(a, _, h.mem(a, out)), h.kept, h.row, h.up)
+        Holds::mk(h.regs, h.sp, λ j g => Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(v.mem, n, la, x, _, λ a in_ at_ => out(a, slot_inside(f, j, g, a, at_), in_))).trans(h.slots(j, g)), λ a out => byte(a, _, h.mem(a, out)), h.kept, h.row, h.up)
     }
 
     // The other flags aren't part of the state.

@@ -143,19 +143,19 @@ namespace Native {
         theorem slice_24(by_: Bits(64)): Bits::slice(Bits::zext(32, by_), 24, 8) = Bits::slice(by_, 24, 8) { by bv_decide }
 
         theorem distance_is(by_: Bits(64)): far_imm(by_) = distance(by_) {
-            have it: four(Bits::zext(32, by_)) = distance(by_) := chain(map_eq(λ(a: Byte) => [a, Bits::slice(Bits::zext(32, by_), 8, 8), Bits::slice(Bits::zext(32, by_), 16, 8), Bits::slice(Bits::zext(32, by_), 24, 8)], _, _, slice_0(by_)), chain(cong_args(λ(b, c: Byte) => [Bits::slice(by_, 0, 8), b, c, Bits::slice(Bits::zext(32, by_), 24, 8)], slice_8(by_), slice_16(by_)), map_eq(λ(d: Byte) => [Bits::slice(by_, 0, 8), Bits::slice(by_, 8, 8), Bits::slice(by_, 16, 8), d], _, _, slice_24(by_))));
+            have it: four(Bits::zext(32, by_)) = distance(by_) := map_eq(λ(a: Byte) => [a, Bits::slice(Bits::zext(32, by_), 8, 8), Bits::slice(Bits::zext(32, by_), 16, 8), Bits::slice(Bits::zext(32, by_), 24, 8)], _, _, slice_0(by_)).trans(cong_args(λ(b, c: Byte) => [Bits::slice(by_, 0, 8), b, c, Bits::slice(Bits::zext(32, by_), 24, 8)], slice_8(by_), slice_16(by_)).trans(map_eq(λ(d: Byte) => [Bits::slice(by_, 0, 8), Bits::slice(by_, 8, 8), Bits::slice(by_, 16, 8), d], _, _, slice_24(by_))));
             it
         }
 
         theorem same_far(x: Bits(32)): Bits::zext(64, Bits::sext(64, x)) = signed_far(x) { by bv_decide }
 
         theorem near_imm(by_: Bits(64), h: Near(by_)): Address::signedBytes(32, by_) = Some(far_imm(by_)) {
-            have back: Bits::zext(64, Bits::sext(64, Bits::zext(32, by_))) = by_ := chain(same_far(Bits::zext(32, by_)), flip(h));
+            have back: Bits::zext(64, Bits::sext(64, Bits::zext(32, by_))) = by_ := Eq::trans(same_far(Bits::zext(32, by_)), h);
             have good: beq(Bits::zext(64, Bits::sext(64, Bits::zext(32, by_))), by_) = true := eq_subst_l(λ(x: Bits(64)) => beq(x, by_) = true, back, Basics::beq_self(by_));
             eq_subst_l(λ(b: Bool) => (if b { Some(far_imm(by_)) } else { None }) = Some(far_imm(by_)), good, Refl())
         }
 
-        theorem near_bytes(by_: Bits(64), h: Near(by_)): Address::signedBytes(32, by_) = Some(distance(by_)) { chain(near_imm(by_, h), map_eq(λ(xs: List<Byte>) => Some(xs), _, _, distance_is(by_))) }
+        theorem near_bytes(by_: Bits(64), h: Near(by_)): Address::signedBytes(32, by_) = Some(distance(by_)) { near_imm(by_, h).trans(map_eq(λ(xs: List<Byte>) => Some(xs), _, _, distance_is(by_))) }
 
         // The operands of a jump that goes this far.
         fn far_operands(o: Option<List<Byte>>) → Operands {
@@ -307,7 +307,7 @@ namespace Native {
 
         theorem address_line_there(d: Nat, by_: Bits(64), known: is_reg(d) = true, h: Near(by_)): Line_is(address_line(d, by_)) {
             let a := address_there_(d, by_, known);
-            have is_: Form::bytes(0, Target::least(Target::usual), address_form(d, by_)) = Some(address_start(d, distance(by_))) := chain(map_eq(address_bytes(d, by_, Target::least(Target::usual)), _, _, near_bytes(by_, h)), a.bytes(_, _, _, _));
+            have is_: Form::bytes(0, Target::least(Target::usual), address_form(d, by_)) = Some(address_start(d, distance(by_))) := map_eq(address_bytes(d, by_, Target::least(Target::usual)), _, _, near_bytes(by_, h)).trans(a.bytes(_, _, _, _));
             writes_one(_, address_form(d, by_), _, Writes::mk(Refl(), is_, a.valid), Or::Inl(Refl()))
         }
     }

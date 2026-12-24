@@ -22,7 +22,7 @@ fn Regex::rep(bs: List<Nat>, c: Nat) → Nat {
 
 theorem Regex::candidate_le(b, c: Nat, v: Bool): v == leb(b, c) → choose(v, b, 0) <= c {
     match v {
-        true => λ h => le_of_leb(b, c, sym(true, leb(b, c), h)),
+        true => λ h => le_of_leb(b, c, h),
         false => λ h => nonneg(c),
     }
 }
@@ -34,7 +34,7 @@ theorem Regex::rep_le(bs: List<Nat>, c: Nat): Regex::rep(bs, c) <= c {
     }
 }
 
-theorem Regex::candidate_max(b, c: Nat, h: b <= c): b <= Regex::candidate(b, c) { J(|v: Bool, p: true == v| b <= choose(v, b, 0), le_refl(b), sym(leb(b, c), true, leb_true(b, c, h))) }
+theorem Regex::candidate_max(b, c: Nat, h: b <= c): b <= Regex::candidate(b, c) { J(|v: Bool, p: true == v| b <= choose(v, b, 0), le_refl(b), leb_true(b, c, h).symm) }
 
 theorem Regex::rep_max(bs: List<Nat>, c, x: Nat): Mem(x, bs) → x <= c → x <= Regex::rep(bs, c) {
     match bs {
@@ -48,8 +48,8 @@ theorem Regex::rep_max(bs: List<Nat>, c, x: Nat): Mem(x, bs) → x <= c → x <=
 
 theorem Regex::max_mem(bs: List<Nat>, x, y: Nat, a: Mem(x, bs), b: Mem(y, bs)): Mem(max(x, y), bs) {
     match le_total(x, y) {
-        Inl(h) => mem_move(y, max(x, y), bs, sym(max(x, y), y, max_eq_r(x, y, h)), b),
-        Inr(h) => mem_move(x, max(x, y), bs, sym(max(x, y), x, max_eq_l(x, y, h)), a),
+        Inl(h) => mem_move(y, max(x, y), bs, max_eq_r(x, y, h), b),
+        Inr(h) => mem_move(x, max(x, y), bs, max_eq_l(x, y, h), a),
     }
 }
 
@@ -91,7 +91,7 @@ theorem Regex::any_same_mem(bs: List<Nat>, x: Nat, h: list_any_bit(bs, |b: Nat| 
 theorem Regex::range_same(lo, hi, c, d: Nat, low: leb(lo, c) == leb(lo, d), high: leb(Succ(hi), c) == leb(Succ(hi), d)): Regex::in_range(lo, hi, c) == Regex::in_range(lo, hi, d) {
     let x = complement(leb(Succ(hi), c));
     let y = complement(leb(Succ(hi), d));
-    binary(Bool::and, leb(lo, c), leb(lo, d), leb(c, hi), leb(d, hi), low, trans(leb(c, hi), x, leb(d, hi), leb_flip(c, hi), trans(x, y, leb(d, hi), cong(complement, leb(Succ(hi), c), leb(Succ(hi), d), high), sym(leb(d, hi), y, leb_flip(d, hi)))))
+    binary(Bool::and, leb(lo, c), leb(lo, d), leb(c, hi), leb(d, hi), low, leb_flip(c, hi).trans(cong(complement, leb(Succ(hi), c), leb(Succ(hi), d), high).trans(leb_flip(d, hi).symm)))
 }
 
 // All characters of a class have the same simplified derivative.
@@ -131,8 +131,8 @@ fn Regex::bit_same(a, b: Bool) → Bool { Bool::select(a, b, Bool::not(b)) }
 
 theorem Regex::bit_same_sound(a, b: Bool): Regex::bit_same(a, b) == true → a == b {
     match a {
-        true => λ h => sym(b, true, h),
-        false => λ h => sym(b, false, Bool::not_true_split(b, h)),
+        true => λ h => h,
+        false => λ h => Bool::not_true_split(b, h),
     }
 }
 
@@ -174,9 +174,9 @@ fn RegexTable::rows_ok(T: RegexTable) → Bool { list_all_bit(T.rows, RegexTable
 
 fn RegexTable::check(T: RegexTable, r: Regex) → Bool { Bool::and(RegexTable::first_ok(T, r), RegexTable::rows_ok(T)) }
 
-theorem RegexTable::label_some(T: RegexTable, s: Nat, w: List<Nat>, row: RegexRow, e: nth(T.rows, s) == Some(row)): Iff<RegexTable::Label(T, s, w), Regex::Denotes(row.expr, w)> { J(|o: Option<RegexRow>, h: Some(row) == o| Iff<RegexTable::meaning(o, w), Regex::Denotes(row.expr, w)>, iff_refl(), sym(nth(T.rows, s), Some(row), e)) }
+theorem RegexTable::label_some(T: RegexTable, s: Nat, w: List<Nat>, row: RegexRow, e: nth(T.rows, s) == Some(row)): Iff<RegexTable::Label(T, s, w), Regex::Denotes(row.expr, w)> { J(|o: Option<RegexRow>, h: Some(row) == o| Iff<RegexTable::meaning(o, w), Regex::Denotes(row.expr, w)>, iff_refl(), e.symm) }
 
-theorem RegexTable::label_none(T: RegexTable, s: Nat, w: List<Nat>, e: nth(T.rows, s) == None): RegexTable::Label(T, s, w) → Empty { J(|o: Option<RegexRow>, h: None<RegexRow> == o| RegexTable::meaning(o, w) → Empty, λ d => d, sym(nth(T.rows, s), None, e)) }
+theorem RegexTable::label_none(T: RegexTable, s: Nat, w: List<Nat>, e: nth(T.rows, s) == None): RegexTable::Label(T, s, w) → Empty { J(|o: Option<RegexRow>, h: None<RegexRow> == o| RegexTable::meaning(o, w) → Empty, λ d => d, e.symm) }
 
 theorem RegexTable::points_to_label(T: RegexTable, q: Regex, s: Nat, w: List<Nat>, h: RegexTable::points_to(T, q, s) == true): Iff<RegexTable::Label(T, s, w), Regex::Denotes(q, w)> {
     let found = Option::is_some_and_sound(nth(T.rows, s), |row: RegexRow| Regex::eqb(row.expr, q), h);
@@ -192,7 +192,7 @@ theorem RegexTable::accept_label(T: RegexTable, ok: RegexTable::rows_ok(T) == tr
         Some(row) => λ e => {
             let a = Regex::nullable(row.expr);
             let eq = Regex::bit_same_sound(row.accept, a, RegexTable::good_row(T, ok, s, row, e).left);
-            ⟨λ h => Regex::nullable_sound(row.expr, trans(a, row.accept, true, sym(row.accept, a, eq), h)), λ d => trans(row.accept, a, true, eq, Regex::nullable_complete(row.expr, d))⟩
+            ⟨λ h => Regex::nullable_sound(row.expr, Eq::trans(eq, h)), λ d => eq.trans(Regex::nullable_complete(row.expr, d))⟩
         },
     }
 }
@@ -208,9 +208,9 @@ theorem RegexTable::entry_label(T: RegexTable, row: RegexRow, s, c: Nat, w: List
     let i = target.witness;
     let a = RegexTable::target(T, row, p);
     let b = RegexTable::target(T, row, c);
-    let eq = trans(b, a, Some(i), sym(a, b, RegexTable::target_same(T, row, c, p, side)), target.proof.left);
+    let eq = RegexTable::target_same(T, row, c, p, side).symm.trans(target.proof.left);
     let j = Option::unwrap_or(b, s);
-    let found = J(|k: Nat, h: i == k| RegexTable::points_to(T, q, k) == true, target.proof.right, sym(j, i, Option::unwrap_or_some(b, i, s, eq)));
+    let found = J(|k: Nat, h: i == k| RegexTable::points_to(T, q, k) == true, target.proof.right, Option::unwrap_or_some(b, i, s, eq).symm);
     let deriv = Regex::deriv_simp_class(row.expr, T.cuts, p, c, side, cut);
     iff_trans(RegexTable::points_to_label(T, q, j, w, found), iff_trans(Regex::denotes_eq(q, Regex::deriv_simp(row.expr, c), w, deriv), iff_trans(Regex::deriv_simp_same(row.expr, c, w), Regex::deriv_iff(row.expr, c, w))))
 }
@@ -307,8 +307,8 @@ theorem RegexTable::rows_head(T: RegexTable, ys: List<RegexRow>): RegexTable::op
     match ys {
         Nil => λ h t => Refl(),
         Cons(row, rest) => λ h t => all_bit_true_iff(Cons(row, rest), RegexTable::row_ok(T)).mpr(λ x m => match m {
-            Inl(e) => J(|y: RegexRow, q: row == y| RegexTable::row_ok(T, y) == true, h, sym(x, row, e)),
-            Inr(p) => all_bit_sound(drop(rest, 0), RegexTable::row_ok(T), t, x, J(|ys: List<RegexRow>, q: rest == ys| Mem(x, ys), p, sym(drop(rest, 0), rest, drop_zero(rest)))),
+            Inl(e) => J(|y: RegexRow, q: row == y| RegexTable::row_ok(T, y) == true, h, e.symm),
+            Inr(p) => all_bit_sound(drop(rest, 0), RegexTable::row_ok(T), t, x, J(|ys: List<RegexRow>, q: rest == ys| Mem(x, ys), p, drop_zero(rest).symm)),
         }),
     }
 }

@@ -26,10 +26,10 @@ theorem Loop::words_rule<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }
 // One round, and then the others.
 theorem Loop::words_next<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<Pair<u64, S>, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), i: u64, s: S, low: i < n): Loop::run(l, (i, s)) = Loop::run(l, (i + 1, body(i, s, low))) {
     have at := Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i + 1, body(i, s, low)), λ h => cong(λ h => (i + 1, body(i, s, h)), _, _, le_unique(_, _, h, low)));
-    trans(_, _, _, at, cong(λ(b: Bool) => Bool::select(b, Loop::run(l, (i + 1, body(i, s, low))), s), _, _, decide_bit_of(Range::under(BitVec::op_count(n := 64), n, i), low)))
+    at.trans(cong(λ(b: Bool) => Bool::select(b, Loop::run(l, (i + 1, body(i, s, low))), s), _, _, decide_bit_of(Range::under(BitVec::op_count(n := 64), n, i), low)))
 }
 
 theorem Loop::words_done<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<Pair<u64, S>, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), i: u64, s: S, stop: ¬(i < n)): Loop::run(l, (i, s)) = s {
     have at := Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i, s), λ h => false_elim(stop(h)));
-    trans(_, _, _, at, cong(λ(b: Bool) => Bool::select(b, Loop::run(l, (i, s)), s), _, _, decide_bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
+    at.trans(cong(λ(b: Bool) => Bool::select(b, Loop::run(l, (i, s)), s), _, _, decide_bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
 }

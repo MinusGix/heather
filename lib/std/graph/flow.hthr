@@ -173,14 +173,14 @@ namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + DecideLe + Discret
     fn after(flow: Flow<V, L>, x: V → L, a: V) → L { flow.graph.next(a).elems.joined(x) }
 
     theorem le_after(flow: Flow<V, L>, x: V → L, { a, b: V }, h: flow.graph.edge(a, b)): x(b) <= flow.after(x, a) {
-        have next: b ∈ flow.graph.next(a) := chain(flow.graph.has_next(a, b), h);
+        have next: b ∈ flow.graph.next(a) := flow.graph.has_next(a, b).trans(h);
         List::le_joined(_, x, b, List::has_iff_mem(_, b).mp(next))
     }
 
     theorem after_le(flow: Flow<V, L>, x: V → L, a: V, y: L, h: ∀ b: V, flow.graph.edge(a, b) → x(b) <= y): flow.after(x, a) <= y {
         List::joined_le(_, x, y, λ b m => {
             have next: b ∈ flow.graph.next(a) := List::has_iff_mem(_, b).mpr(m);
-            h(b, chain(flip(flow.graph.has_next(a, b)), next))
+            h(b, Eq::trans(flow.graph.has_next(a, b), next))
         })
     }
 

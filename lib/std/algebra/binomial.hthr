@@ -98,7 +98,7 @@ theorem Nat::binomial_choose(a, b, n: Nat): Semiring::binomial<Nat>(a, Succ(n), 
             }
         },
         k + 1 with (ih) => match n {
-            0 => trans(mul(1, nat_choose(b, 0)), nat_choose(b, 0), 1, mul_left_one(nat_choose(b, 0)), choose_zero_r(b)),
+            0 => mul_left_one(nat_choose(b, 0)).trans(choose_zero_r(b)),
             j + 1 => {
                 let f := λ(i: Nat) => nat_choose(b, sub(Succ(j), i));
                 calc {

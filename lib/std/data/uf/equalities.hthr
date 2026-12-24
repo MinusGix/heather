@@ -153,7 +153,7 @@ namespace Equalities<R> {
         };
         let ⟨here, is_a⟩ := at(a, in_a);
         let ⟨there, is_b⟩ := at(b, in_b);
-        ⟨here, there, trans(_, _, _, cong(λ at_a => s.add_at(a, b, reason, at_a, side(b, s.size())), _, _, is_a), cong(λ at_b => s.add_at(a, b, reason, Inl(here), at_b), _, _, is_b))⟩
+        ⟨here, there, cong(λ at_a => s.add_at(a, b, reason, at_a, side(b, s.size())), _, _, is_a).trans(cong(λ at_b => s.add_at(a, b, reason, Inl(here), at_b), _, _, is_b))⟩
     }
 
     theorem add_joins(s: Equalities<R>, { a, b, i, j: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size(), in_i: i < s.size(), in_j: j < s.size()): s.add(a, b, reason).root(i) = s.add(a, b, reason).root(j) ↔ UnionFind::Together(s.root, a, b, i, j) {
@@ -203,7 +203,7 @@ namespace Equalities<R> {
     // A class that `a` isn't in afterwards keeps its root.
     theorem add_other(s: Equalities<R>, { a, b, i: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size(), in_i: i < s.size(), other: s.add(a, b, reason).equal(a, i) = false): s.add(a, b, reason).root(i) = s.root(i) {
         rw(s.equal_add(reason, in_a, in_b, i)) in other;
-        s.add_elsewhere(reason, in_a, in_b, in_i, λ e => by ground(other, (s.equal_iff(in_a, in_i)).mpr(sym(_, _, e))), λ e => by ground(other, (s.equal_iff(in_b, in_i)).mpr(sym(_, _, e))))
+        s.add_elsewhere(reason, in_a, in_b, in_i, λ e => by ground(other, (s.equal_iff(in_a, in_i)).mpr(e)), λ e => by ground(other, (s.equal_iff(in_b, in_i)).mpr(e)))
     }
 
     // If two numbers are equal, there is an explanation, and else there is none.

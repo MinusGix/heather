@@ -35,7 +35,7 @@ namespace Native {
         theorem is_true_right(o: Option<Bool>, b: Bool): is_true(o) == true → Agrees(o, b) → b == true {
             match o {
                 None => |q, _| impossible_ft(q),
-                Some(_) => |q, a| chain(a, q)
+                Some(_) => |q, a| Eq::trans(a, q)
             }
         }
 

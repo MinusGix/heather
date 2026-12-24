@@ -14,7 +14,7 @@ theorem some_left(i, k, n: Nat, h: i + Succ(k) == n): i < n { by omega }
 
 theorem turns_left(i, k, n: Nat, h: i + k == n, g: i == n → Empty): i < n {
     match k generalizing (h) {
-        Zero => false_elim(g(trans(i, i + 0, n, sym(i + 0, i, end_here'(i)), h))),
+        Zero => false_elim(g(Eq::trans(end_here'(i), h))),
         Succ(k) => some_left(i, k, n, h)
     }
 }
@@ -52,7 +52,7 @@ theorem eight_parts'(i, n, x, y: Nat, hx: x == i + (i + (i + (i + (i + (i + (i +
 
 theorem eight_parts(i, n: Nat, h: i < n): mul(8, i) + 8 <= mul(8, n) { eight_parts'(i, n, mul(8, i), mul(8, n), Refl(), Refl(), h) }
 
-theorem from_the_end(j, k, n: Nat, h: Succ(j + k) == n): j == sub(n, Succ(k)) { trans(j, sub(j + k, k), sub(n, Succ(k)), nflip(add_sub_cancel(j, k)), nunder(|n: Nat| sub(n, Succ(k)), h)) }
+theorem from_the_end(j, k, n: Nat, h: Succ(j + k) == n): j == sub(n, Succ(k)) { nflip(add_sub_cancel(j, k)).trans(nunder(|n: Nat| sub(n, Succ(k)), h)) }
 
 theorem next_above(i: Nat): i < Succ(i) { by omega }
 

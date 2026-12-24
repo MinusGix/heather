@@ -75,7 +75,7 @@ namespace Elf {
 
     theorem fits_between(a, b, c, m, n: Nat, h: n = a + m, g: m = b + c): a + b <= n { by omega }
 
-    theorem part_between(front, xs, rest: List<u8>): Native::Part_of(xs, append(front, append(xs, rest)), len(front)) { Native::Part_of::mk(fits_between(_, _, _, _, _, Native::len_append(front, _), Native::len_append(xs, rest)), λ i small => chain(Native::at_second_list(front, append(xs, rest), i), Native::at_first_list(xs, rest)(i, small))) }
+    theorem part_between(front, xs, rest: List<u8>): Native::Part_of(xs, append(front, append(xs, rest)), len(front)) { Native::Part_of::mk(fits_between(_, _, _, _, _, Native::len_append(front, _), Native::len_append(xs, rest)), λ i small => Native::at_second_list(front, append(xs, rest), i).trans(Native::at_first_list(xs, rest)(i, small))) }
 
     theorem next_word(a, i: Nat): a + 1 + i = a + Succ(i) { by omega }
 
@@ -88,11 +88,11 @@ namespace Elf {
     // The words from number `a` on are these.
     fn WordsAt(s: Native::Mach, a: Nat, ws: List<Bits(64)>) → Sort { (i: Nat) → i < len(ws) → s.at(a + i) = Native::word_at(ws, i) }
 
-    theorem word_first(s: Native::Mach, a: Nat, x: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, ws))): s.at(a) = x { chain(map_eq(s.at, _, _, at_start(a)), h(0, zero_below(_))) }
+    theorem word_first(s: Native::Mach, a: Nat, x: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, ws))): s.at(a) = x { map_eq(s.at, _, _, at_start(a)).trans(h(0, zero_below(_))) }
 
-    theorem words_later(s: Native::Mach, a: Nat, x: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, ws))): WordsAt(s, a + 1, ws) { λ i small => chain(map_eq(s.at, _, _, next_word(a, i)), h(Succ(i), one_up(_, _, small))) }
+    theorem words_later(s: Native::Mach, a: Nat, x: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, ws))): WordsAt(s, a + 1, ws) { λ i small => map_eq(s.at, _, _, next_word(a, i)).trans(h(Succ(i), one_up(_, _, small))) }
 
-    theorem words_after(s: Native::Mach, a: Nat, x, y: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, Cons(y, ws)))): WordsAt(s, a + 2, ws) { λ i small => chain(map_eq(s.at, _, _, word_after(a, i)), h(Succ(Succ(i)), one_up(_, _, one_up(_, _, small)))) }
+    theorem words_after(s: Native::Mach, a: Nat, x, y: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, Cons(y, ws)))): WordsAt(s, a + 2, ws) { λ i small => map_eq(s.at, _, _, word_after(a, i)).trans(h(Succ(Succ(i)), one_up(_, _, one_up(_, _, small)))) }
 
     // **A routine finds the arguments** when it gets these words, and the bytes are in memory
     // from `home` on. All buffers with a number lie among these bytes.
@@ -100,7 +100,7 @@ namespace Elf {
         match us {
             Nil => λ _ _ _ _ _ _ _ _ _ _ _ => (),
             Cons(u, us) with (ih) => match u {
-                word(w) => λ plain vs front all is_ small there at_ a k h => (chain(map_eq(Native::low_part(w), _, _, word_first(_, _, _, _, h)), word_kept(w, vs.fst)), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
+                word(w) => λ plain vs front all is_ small there at_ a k h => (map_eq(Native::low_part(w), _, _, word_first(_, _, _, _, h)).trans(word_kept(w, vs.fst)), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
                 bit => λ plain vs front all is_ small there at_ a k h => (word_first(_, _, _, _, h), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
                 owning(_) => λ no => impossible_ft(no),
                 buffer(w) => λ plain vs front all is_ small there at_ a k h => {
@@ -109,7 +109,7 @@ namespace Elf {
                     have part: Native::Part_of(xs, all, len(front)) := eq_subst_l(λ(all: List<u8>) => Native::Part_of(xs, all, len(front)), is_, part_between(front, xs, rest));
                     have lies: Native::Lies(w, s.mem.bytes, area(Native::first_own + k), s.at(a), vs.fst) := eq_subst_l(λ(r: Range) => Native::Lies(w, s.mem.bytes, r, s.at(a), vs.fst), at_(k), eq_subst_l(λ(p: Bits(64)) => Native::Lies(w, s.mem.bytes, Range::mk(home, len(all)), p, vs.fst), word_first(_, _, _, _, h), Native::table_lies(w, vs.fst, s.mem.bytes, home, all, small, there, len(front), part)));
                     have next: len(append(front, xs)) = len(front) + len(xs) := Native::len_append(front, xs);
-                    (Native::BufShows::mk(word_first(_, _, _, _, words_later(_, _, _, _, h)), lies), ih(plain, vs.snd, append(front, xs), all, chain(is_, flip(append_assoc(front, xs, rest))), small, there, at_, a + 2, Succ(k), eq_subst_l(λ(n: Nat) => WordsAt(s, a + 2, argument_words(us)(vs.snd, home, n)), next, words_after(_, _, _, _, _, h))))
+                    (Native::BufShows::mk(word_first(_, _, _, _, words_later(_, _, _, _, h)), lies), ih(plain, vs.snd, append(front, xs), all, is_.trans(append_assoc(front, xs, rest).symm), small, there, at_, a + 2, Succ(k), eq_subst_l(λ(n: Nat) => WordsAt(s, a + 2, argument_words(us)(vs.snd, home, n)), next, words_after(_, _, _, _, _, h))))
                 },
                 thing(_) => λ no => impossible_ft(no),
                 lanes(_, _) => λ no => impossible_ft(no)

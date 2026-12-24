@@ -30,7 +30,7 @@ theorem same_truth(a, b: Bool, h: beq(a, b) == true): a == b {
     }
 }
 
-theorem true_not_false({ b: Bool }, h: b == true, g: b == false): Empty { impossible_tf(chain(flip(h), g)) }
+theorem true_not_false({ b: Bool }, h: b == true, g: b == false): Empty { impossible_tf(Eq::trans(h, g)) }
 
 theorem and_left({ a, b: Bool }, h: (a && b) == true): a == true {
     match a generalizing (h) {
@@ -288,7 +288,7 @@ namespace Member {
         match xs generalizing (all, h) {
             Nil => none(h),
             Cons(y, rest) => match cases(h) {
-                Inl(h) => chain(same_image(p, h), and_left(all)),
+                Inl(h) => same_image(p, h).trans(and_left(all)),
                 Inr(h) => of_all(p, rest, and_right(all), h)
             }
         }
@@ -310,7 +310,7 @@ namespace Member {
             Nil => none(h),
             Cons(y, rest) => match cases(h) {
                 Inl(h) => {
-                    have at_y: p(y) == true = chain(flip(same_image(p, h)), yes);
+                    have at_y: p(y) == true = Eq::trans(same_image(p, h), yes);
                     or_first(List::any(rest, p), at_y)
                 },
                 Inr(h) => {
@@ -324,7 +324,7 @@ namespace Member {
     theorem of_none_any<A>(p: A → Bool, { x: A }, xs: List<A>, no: List::any(xs, p) == false, h: Member<_>(x, xs)): p(x) == false {
         match Bool::decide(p(x)) {
             Inr(e) => e,
-            Inl(e) => impossible_tf(chain(flip(any_of(p, xs, h, e)), no))
+            Inl(e) => impossible_tf(Eq::trans(any_of(p, xs, h, e), no))
         }
     }
 }
@@ -338,7 +338,7 @@ namespace List {
                     true => Cons(x, List::filter(p, rest)),
                     false => List::filter(p, rest)
                 } == List::filter(p, rest), no(x, Member::head(rest)), Refl());
-                chain(skip, filter_none(p, rest, |y, h| no(y, Member::tail(x, rest, h))))
+                skip.trans(filter_none(p, rest, |y, h| no(y, Member::tail(x, rest, h))))
             }
         }
     }
@@ -419,7 +419,7 @@ namespace List {
         }
     }
 
-    theorem reverse_twice<A>(xs: List<A>): reverse(reverse(xs)) == xs { chain(onto_twice(xs, Nil, Nil), append_nothing(xs)) }
+    theorem reverse_twice<A>(xs: List<A>): reverse(reverse(xs)) == xs { onto_twice(xs, Nil, Nil).trans(append_nothing(xs)) }
 }
 
 theorem same_nats(xs, ys: List<Nat>, h: beq(xs, ys) == true): xs == ys {

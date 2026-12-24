@@ -66,7 +66,7 @@ theorem tree_fold_node<A, B>(alg: TreeAlg<A, B>, left, right: Tree<A>): tree_fol
 theorem tree_fold_fusion<A, B, C>(src: TreeAlg<A, B>, dst: TreeAlg<A, C>, hom: B → C, leaf_comm: (a: A) → hom(src.leaf(a)) == dst.leaf(a), node_comm: (left, right: B) → hom(src.node(left, right)) == dst.node(hom(left), hom(right)), tree: Tree<A>): hom(tree_fold(src, tree)) == tree_fold(dst, tree) {
     match tree {
         Leaf(value) => leaf_comm(value),
-        Node(left, right) with (il, ir) => trans(hom(src.node(tree_fold(src, left), tree_fold(src, right))), dst.node(hom(tree_fold(src, left)), hom(tree_fold(src, right))), dst.node(tree_fold(dst, left), tree_fold(dst, right)), node_comm(tree_fold(src, left), tree_fold(src, right)), binary(dst.node, hom(tree_fold(src, left)), tree_fold(dst, left), hom(tree_fold(src, right)), tree_fold(dst, right), il, ir)),
+        Node(left, right) with (il, ir) => node_comm(tree_fold(src, left), tree_fold(src, right)).trans(binary(dst.node, hom(tree_fold(src, left)), tree_fold(dst, left), hom(tree_fold(src, right)), tree_fold(dst, right), il, ir)),
     }
 }
 
@@ -95,8 +95,8 @@ theorem total_succ(x, y: Nat): total(x, Succ(y)) == Succ(total(x, y)) {
 
 theorem total_comm(x, y: Nat): total(x, y) == total(y, x) {
     match x {
-        Zero => sym(total(y, 0), y, total_zero(y)),
-        Succ(n) with (ih) => trans(Succ(total(n, y)), Succ(total(y, n)), total(y, Succ(n)), cong(|v: Nat| Succ(v), total(n, y), total(y, n), ih), sym(total(y, Succ(n)), Succ(total(y, n)), total_succ(y, n))),
+        Zero => total_zero(y),
+        Succ(n) with (ih) => cong(|v: Nat| Succ(v), total(n, y), total(y, n), ih).trans(total_succ(y, n).symm),
     }
 }
 
@@ -111,7 +111,7 @@ fn TreeSameSize<A>(source, result: Tree<A>) → Sort { tree_size(result) == tree
 
 fn mirror_alg<A>() → TreeAlg<A, Tree<A>> { TreeAlg::mk(|a: A| Leaf(a), |l: Tree<A>, r: Tree<A>| Node(r, l)) }
 
-theorem combine_swap(a, b, c, d: Nat, h: a == b, k: c == d): combine_size(c, a) == combine_size(b, d) { trans(combine_size(c, a), combine_size(d, b), combine_size(b, d), binary(combine_size, c, d, a, b, k, h), cong(|v: Nat| Succ(v), total(d, b), total(b, d), total_comm(d, b))) }
+theorem combine_swap(a, b, c, d: Nat, h: a == b, k: c == d): combine_size(c, a) == combine_size(b, d) { binary(combine_size, c, d, a, b, k, h).trans(cong(|v: Nat| Succ(v), total(d, b), total(b, d), total_comm(d, b))) }
 
 theorem mirror_node<A>(l, u: Tree<A>, h: TreeSameSize(l, u), r, v: Tree<A>, k: TreeSameSize(r, v)): TreeSameSize(Node(l, r), mirror_alg<A>().node(u, v)) { combine_swap(tree_size(u), tree_size(l), tree_size(v), tree_size(r), h, k) }
 

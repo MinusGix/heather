@@ -68,15 +68,15 @@ namespace Native {
 
         theorem past_by(w, k: Nat): std::num::nat::sub(w + k, w) = k { by omega }
 
-        theorem place_from(w: Nat, regs: Nat → Bits(64), words: List<Bits(64)>, k: Nat): from_place(w, regs, words)(w + k) = word_at(words, k) { chain(way_true(_, _, _, leb_true(_, _, le_add_l(w, k))), cong_fn(word_at(words), past_by(w, k))) }
+        theorem place_from(w: Nat, regs: Nat → Bits(64), words: List<Bits(64)>, k: Nat): from_place(w, regs, words)(w + k) = word_at(words, k) { way_true(_, _, _, leb_true(_, _, le_add_l(w, k))).trans(cong_fn(word_at(words), past_by(w, k))) }
 
-        theorem place_next(w: Nat, regs: Nat → Bits(64), words: List<Bits(64)>, k: Nat): from_place(w, regs, words)(Succ(w + k)) = word_at(words, Succ(k)) { chain(cong_fn(from_place(w, regs, words), next_place(w, k)), place_from(w, regs, words, Succ(k))) }
+        theorem place_next(w: Nat, regs: Nat → Bits(64), words: List<Bits(64)>, k: Nat): from_place(w, regs, words)(Succ(w + k)) = word_at(words, Succ(k)) { cong_fn(from_place(w, regs, words), next_place(w, k)).trans(place_from(w, regs, words, Succ(k))) }
 
         theorem place_before(w: Nat, regs: Nat → Bits(64), words: List<Bits(64)>, l: Nat, h: l < w): from_place(w, regs, words)(l) = regs(l) { way_false(_, _, _, leb_false(w, l, h)) }
 
         theorem row_from(w: Nat, regs: Nat → Bits(64), low, high: Xmm → Bits(64), x: Xmm): both_at(from_place(w, regs, all_words(low, high)), w + 2 * Xmm::number(x)) = TwoWords::joined(low(x), high(x)) {
             let there := words_of(low, high, x);
-            eq_congr(cong_fn(TwoWords::joined, chain(place_from(w, regs, all_words(low, high), 2 * Xmm::number(x)), there.fst)), chain(place_next(w, regs, all_words(low, high), 2 * Xmm::number(x)), there.snd))
+            eq_congr(cong_fn(TwoWords::joined, place_from(w, regs, all_words(low, high), 2 * Xmm::number(x)).trans(there.fst)), place_next(w, regs, all_words(low, high), 2 * Xmm::number(x)).trans(there.snd))
         }
     }
 
@@ -88,11 +88,11 @@ namespace Native {
     theorem below_row(regs: Nat → Bits(64), v: View, l: Nat, h: l < 15): with_row(regs, v)(l) = regs(l) { Row::place_before(first_wide(), regs, wide_words(v), l, le_trans(_, _, _, h, le_of_leb(15, first_wide(), Refl()))) }
 
     theorem row_there(regs: Nat → Bits(64), v: View): Second(with_row(regs, v), v) {
-        λ x => chain(Row::row_from(first_wide(), regs, λ x => TwoWords::lower(Ymm::low(Vecs::get(v.vec, x))), λ x => TwoWords::upper(Ymm::low(Vecs::get(v.vec, x))), x), TwoWords::again(Ymm::low(Vecs::get(v.vec, x))))
+        λ x => Row::row_from(first_wide(), regs, λ x => TwoWords::lower(Ymm::low(Vecs::get(v.vec, x))), λ x => TwoWords::upper(Ymm::low(Vecs::get(v.vec, x))), x).trans(TwoWords::again(Ymm::low(Vecs::get(v.vec, x))))
     }
 
     // Another view with the same vector registers.
-    theorem row_seen({ at_: Nat → Bits(64) }, { v, w: View }, h: Second(at_, v), same_: w.vec = v.vec): Second(at_, w) { λ r => chain(h(r), cong_fn(λ vec => Ymm::low(Vecs::get(vec, r)), flip(same_))) }
+    theorem row_seen({ at_: Nat → Bits(64) }, { v, w: View }, h: Second(at_, v), same_: w.vec = v.vec): Second(at_, w) { λ r => h(r).trans(cong_fn(λ vec => Ymm::low(Vecs::get(vec, r)), same_.symm)) }
 
     // ## The registers for a state
     // Every state is the state of some thread.
@@ -106,13 +106,13 @@ namespace Native {
 
     fn row_of(at_: Nat → Bits(64)) → Vecs { vecs_from(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0))) }
 
-    theorem row_shows(at_: Nat → Bits(64), v: View, h: v.vec = row_of(at_)): Second(at_, v) { λ x => flip(map_eq(Ymm::low, _, _, chain(cong_fn(λ vec => Vecs::get(vec, x), h), get_from_vecs(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0)), x)))) }
+    theorem row_shows(at_: Nat → Bits(64), v: View, h: v.vec = row_of(at_)): Second(at_, v) { λ x => map_eq(Ymm::low, _, _, cong_fn(λ vec => Vecs::get(vec, x), h).trans(get_from_vecs(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0)), x))) }
 
     theorem next_wide(a, b: Nat): a <= Succ(a + b) { by omega }
 
     // Another state with the same words from `first_wide` on.
     theorem row_same({ at_, to: Nat → Bits(64) }, { v: View }, h: Second(at_, v), same_: ∀ p: Nat, first_wide() <= p → to(p) = at_(p)): Second(to, v) {
-        λ r => chain(eq_congr(cong_fn(TwoWords::joined, same_(wide_place(r), le_add_l(first_wide(), 2 * Xmm::number(r)))), same_(Succ(wide_place(r)), next_wide(first_wide(), 2 * Xmm::number(r)))), h(r))
+        λ r => eq_congr(cong_fn(TwoWords::joined, same_(wide_place(r), le_add_l(first_wide(), 2 * Xmm::number(r)))), same_(Succ(wide_place(r)), next_wide(first_wide(), 2 * Xmm::number(r)))).trans(h(r))
     }
 
     theorem below_not(l, p, w: Nat, h: l < w, g: w <= p): l = p → Empty { by omega }

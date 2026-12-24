@@ -87,18 +87,18 @@ fn MinHeap::in_order<A: Compare>(h: MinHeap<A>) → List<A> { MinHeap::take(h.si
 namespace MinHeap<A: Compare> {
     theorem items_empty: (empty<A>).items() = Multiset::empty { Refl() }
 
-    theorem items_single(x: A): (single(x)).items() = Multiset::single(x) { Multiset::ext(λ a => trans(_, _, _, HeapTree::count_node(1, x, HeapTree::leaf, HeapTree::leaf, a), by ground(Multiset::count_single(x, a)))) }
+    theorem items_single(x: A): (single(x)).items() = Multiset::single(x) { Multiset::ext(λ a => Eq::trans(HeapTree::count_node(1, x, HeapTree::leaf, HeapTree::leaf, a), by ground(Multiset::count_single(x, a)))) }
 
     theorem items_merge(h, k: MinHeap<A>): h.merge(k).items() = h.items() + k.items() {
-        Multiset::ext(λ a => trans(_, _, _, HeapTree::count_merge(h.tree, k.tree, a), sym(_, _, Multiset::count_add(h.items(), k.items(), a))))
+        Multiset::ext(λ a => HeapTree::count_merge(h.tree, k.tree, a).trans(Multiset::count_add(h.items(), k.items(), a).symm))
     }
 
-    theorem items_insert(h: MinHeap<A>, x: A): h.insert(x).items() = Multiset::single(x) + h.items() { trans(_, _, _, items_merge(single(x), h), by rw(items_single(x))) }
+    theorem items_insert(h: MinHeap<A>, x: A): h.insert(x).items() = Multiset::single(x) + h.items() { Eq::trans(items_merge(single(x), h), by rw(items_single(x))) }
 
     theorem items_of(xs: List<A>): (of(xs)).items() = Multiset::of(xs) {
         match xs {
             Nil => Refl(),
-            Cons(x, t) with (ih) => trans(_, _, _, items_insert(of(t), x), by rw(ih, Multiset::of_cons(x, t))),
+            Cons(x, t) with (ih) => Eq::trans(items_insert(of(t), x), by rw(ih, Multiset::of_cons(x, t))),
         }
     }
 
@@ -173,5 +173,5 @@ namespace MinHeap<A: Compare> {
 
 // So a heap sorts a list.
 theorem MinHeap::in_order_of<A: Compare>(xs: List<A>): (MinHeap::of(xs)).in_order() = xs.sort() {
-    trans(_, _, _, MinHeap::in_order_sorts(MinHeap::of(xs)), by rw(MinHeap::items_of(xs)))
+    Eq::trans(MinHeap::in_order_sorts(MinHeap::of(xs)), by rw(MinHeap::items_of(xs)))
 }

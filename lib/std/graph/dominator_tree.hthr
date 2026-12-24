@@ -241,7 +241,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
                     let ⟨left, right, keeps⟩ := ih(p, g.up(t, q), by omega);
                     ⟨left, higher(_, right), λ a dp dq => keeps(a, dp, both(a, dp, dq))⟩
                 } else {
-                    let ⟨less, both⟩ := common(h, λ e => same(flip(e)), by omega);
+                    let ⟨less, both⟩ := common(h, λ e => same(e.symm), by omega);
                     let ⟨left, right, keeps⟩ := ih(g.up(t, p), q, by omega);
                     ⟨higher(_, left), right, λ a dp dq => keeps(a, both(a, dq, dp), dq)⟩
                 }
@@ -274,7 +274,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
                 order: h.order,
                 keys: λ a => by ground(FinMap::get_insert(t, b, new, a), h.keys(a), mb, V.eq_bit(a, b)),
                 parent: λ a other => if here: a = b {
-                    rw(chain(up(a), Condition::taken(here)), here);
+                    rw(up(a).trans(Condition::taken(here)), here);
                     Parent {
                         earlier: by omega, keeps: λ x d => match (keeps(x, d), h.order.before_link(link, x, d)) {
                             (Inl(e), _) => Inl(e),
@@ -283,7 +283,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
                         }
                     }
                 } else {
-                    rw(chain(up(a), Condition::skipped(here)));
+                    rw(up(a).trans(Condition::skipped(here)));
                     h.parent(a, other)
                 },
             }, Inr(List::sum_lt(g.rest, _, _, b, by ground(up(b), V.eq_bit(b, b), lower), λ a _ => by ground(up(a), V.eq_bit(a, b), lower), List::has_iff_mem(_, _).mp(mb)))⟩
@@ -309,7 +309,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                         have skip: foldl([(b, p), ..more], g.lift, t) = foldl(more, g.lift, t) := cong(λ u => foldl(more, g.lift, u), _, _, same);
                         rw(same) in rest;
                         match rest {
-                            Inl(⟨still, all⟩) => Inl(⟨chain(skip, still), λ e m => match m {
+                            Inl(⟨still, all⟩) => Inl(⟨skip.trans(still), λ e m => match m {
                                 Inl(this) => {
                                     rw(this);
                                     here
@@ -463,7 +463,7 @@ namespace SearchOrder<V: Compare>({ g: Rooted<V> }, order: SearchOrder(g.graph, 
             ⟨there, parent(order, there, by ground(start_once(order), m))⟩
         }, λ now => {
             let ⟨there, now⟩ := now;
-            have later: ¬(b = g.start) := λ e => match now.dominates(Nil, flip(e)) {
+            have later: ¬(b = g.start) := λ e => match now.dominates(Nil, e.symm) {
                 Inl(first) => now.other(by rw(first, e)),
                 Inr(none) => none,
             };

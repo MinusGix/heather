@@ -71,7 +71,7 @@ namespace Native {
         }
 
         // In two steps.
-        theorem resized_by(n, m, k: Nat, fits: n <= m, x: BitVec(n)): resized(k, x) == resized(k, resized(m, x)) { flip(BitVec::resize_widened(n, m, fits, x, k)) }
+        theorem resized_by(n, m, k: Nat, fits: n <= m, x: BitVec(n)): resized(k, x) == resized(k, resized(m, x)) { BitVec::resize_widened(n, m, fits, x, k) }
 
         // The sign goes to the bits above it when it is turned over and taken off again.
         fn sign_at(v: Width, m: Nat) → BitVec(m) { BitVec::ofNat(pow(2, bits(v) - 1)) }

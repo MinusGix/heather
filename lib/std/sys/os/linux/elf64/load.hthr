@@ -42,7 +42,7 @@ theorem elf_low_nat_concat({ n, m: Nat }, lo: BitVec(n), hi: BitVec(m)): elf_low
     }
 }
 
-theorem elf_low_nat_take_low(n, m: Nat, x: BitVec(n + m)): elf_low_nat(x, n) == BitVec::toNat(BitVec::take_low(n, m, x)) { chain(cong_fn(|w: BitVec(n + m)| elf_low_nat(w, n), flip(BitVec::concat_take_drop(n, m, x))), elf_low_nat_concat(BitVec::take_low(n, m, x), BitVec::drop_low(n, m, x))) }
+theorem elf_low_nat_take_low(n, m: Nat, x: BitVec(n + m)): elf_low_nat(x, n) == BitVec::toNat(BitVec::take_low(n, m, x)) { Eq::trans(cong_fn(|w: BitVec(n + m)| elf_low_nat(w, n), BitVec::concat_take_drop(n, m, x)), elf_low_nat_concat(BitVec::take_low(n, m, x), BitVec::drop_low(n, m, x))) }
 
 fn static_elf64_offset(address: BitVec(64)) → Nat { elf_low_nat(address, 16) }
 
@@ -58,9 +58,9 @@ fn static_elf64_present(b: Option<BitVec(8)>) → Bool {
 fn static_elf64_executable(file: List<BitVec(8)>, address: BitVec(64)) → Bool { static_elf64_present(static_elf64_read(file, address)) }
 
 theorem elf_read_at(header, code: List<BitVec(8)>, count, index: Nat, mapped: Bool, position: Nat, byte: BitVec(8), length: len(header) == count, page: mapped == true, offset: position == index + count, found: nth(code, index) == Some(byte)): choose(mapped, nth(append(header, code), position), None) == Some(byte) {
-    let pos = chain(offset, chain(add_comm(index, count), cong(|n: Nat| n + index, count, len(header), flip(length))));
+    let pos = offset.trans(add_comm(index, count).trans(cong(|n: Nat| n + index, count, len(header), length)));
     let read = |b: Bool| choose(b, nth(append(header, code), position), None);
-    chain(cong(read, mapped, true, page), chain(cong_fn(nth(append(header, code)), pos), chain(nth_append_r(header, code, index), found)))
+    cong(read, mapped, true, page).trans(cong_fn(nth(append(header, code)), pos).trans(nth_append_r(header, code, index).trans(found)))
 }
 
 theorem static_elf64_read_split(header, code: List<BitVec(8)>, count, index: Nat, address: BitVec(64), byte: BitVec(8), length: len(header) == count, page: static_elf64_page(address) == true, offset: static_elf64_offset(address) == index + count, found: nth(code, index) == Some(byte)): static_elf64_read(append(header, code), address) == Some(byte) { elf_read_at(header, code, count, index, static_elf64_page(address), static_elf64_offset(address), byte, length, page, offset, found) }
@@ -106,7 +106,7 @@ theorem static_elf64_fetch_one(file: List<BitVec(8)>, address: BitVec(64), byte:
 
 theorem static_elf64_fetch_more(file: List<BitVec(8)>, address, next: BitVec(64), byte, next_byte: BitVec(8), rest: List<BitVec(8)>, present: static_elf64_read(file, address) == Some(byte), no_wrap: BitVec::carry_add_bit(address, BitVec::ofNat(1)) == false, next_correct: next_rip(address, 1) == next, tail: FetchedFrom<List<BitVec(8)>>(static_elf64_access(), file, InstructionBytes::mk(next, Cons(next_byte, rest)))): FetchedFrom<List<BitVec(8)>>(static_elf64_access(), file, InstructionBytes::mk(address, Cons(byte, Cons(next_byte, rest)))) {
     let build: (access: FetchAccess<List<BitVec(8)>>) → And::<access.executable(file, address) == true, access.read_byte(file, address) == Some(byte)> → FetchedFrom<List<BitVec(8)>>(access, file, InstructionBytes::mk(next, Cons(next_byte, rest))) → FetchedFrom<List<BitVec(8)>>(access, file, InstructionBytes::mk(address, Cons(byte, Cons(next_byte, rest)))) = |access, observed, suffix| {
-        let more = J(|a: BitVec(64), e: next == a| ReadableBytes(access, file, Cons(next_byte, rest), a), suffix.reads, flip(next_correct));
+        let more = J(|a: BitVec(64), e: next == a| ReadableBytes(access, file, Cons(next_byte, rest), a), suffix.reads, next_correct.symm);
         FetchedFrom::mk(⟨observed.left, observed.right, no_wrap, more⟩)
     };
     build(static_elf64_access(), static_elf64_observation(file, address, byte, present), tail)

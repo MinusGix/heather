@@ -196,7 +196,7 @@ fn cc_history<R>(s: IncrementalCC<R>) → Pair<List<UfImage<R>>, List<CCTables>>
 
 fn CCUndo<R>(s, t: IncrementalCC<R>) → Sort { cc_history(t) == cc_history(s) }
 
-theorem cc_undo_compose<R>(s, t, u: IncrementalCC<R>, p: CCUndo(s, t), q: CCUndo(t, u)): CCUndo(s, u) { trans(cc_history(u), cc_history(t), cc_history(s), q, p) }
+theorem cc_undo_compose<R>(s, t, u: IncrementalCC<R>, p: CCUndo(s, t), q: CCUndo(t, u)): CCUndo(s, u) { Eq::trans(q, p) }
 
 theorem cc_atom_undo<R>(s: IncrementalCC<R>): CCUndo(s, cc_push_atom(s).fst) = Refl();
 
@@ -210,4 +210,4 @@ fn cc_restack<R>(s: IncrementalCC<R>, h: Pair<List<UfImage<R>>, List<CCTables>>)
 
 theorem cc_restack_self<R>(s: IncrementalCC<R>): cc_restack(s, cc_history(s)) == s = Refl();
 
-theorem cc_undo_restore<R>(s, t: IncrementalCC<R>, p: CCUndo(cc_checkpoint(s), t)): cc_rollback(t) == s { trans(cc_rollback(t), cc_rollback(cc_restack(t, cc_history(t))), s, cong(cc_rollback<R>, t, cc_restack(t, cc_history(t)), data_sym(cc_restack(t, cc_history(t)), t, cc_restack_self(t))), trans(cc_rollback(cc_restack(t, cc_history(t))), cc_rollback(cc_checkpoint(s)), s, cong(|h: Pair<List<UfImage<R>>, List<CCTables>>| cc_rollback(cc_restack(t, h)), cc_history(t), cc_history(cc_checkpoint(s)), p), cc_checkpoint_rollback(s))) }
+theorem cc_undo_restore<R>(s, t: IncrementalCC<R>, p: CCUndo(cc_checkpoint(s), t)): cc_rollback(t) == s { cong(cc_rollback<R>, t, cc_restack(t, cc_history(t)), cc_restack_self(t)).trans(cong(|h: Pair<List<UfImage<R>>, List<CCTables>>| cc_rollback(cc_restack(t, h)), cc_history(t), cc_history(cc_checkpoint(s)), p).trans(cc_checkpoint_rollback(s))) }

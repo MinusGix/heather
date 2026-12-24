@@ -5,7 +5,7 @@ theorem card_option<A>(d: Fintype<A>): card(finite_option(d)) == Succ(card(d)) {
 theorem card_fin(n: Nat): card(finite_fin(n)) == n {
     match n {
         Zero => Refl(),
-        Succ(k) with (ih) => trans(card(finite_fin(Succ(k))), Succ(card(finite_fin(k))), Succ(k), card_option(finite_fin(k)), next_eq(ih)),
+        Succ(k) with (ih) => card_option(finite_fin(k)).trans(next_eq(ih)),
     }
 }
 
@@ -30,7 +30,7 @@ fn product_size(n, m: Nat) → Nat {
 theorem product_length<A, B>(xs: List<A>, ys: List<B>): len(product(xs, ys)) == product_size(len(xs), len(ys)) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => trans(len(product(Cons(x, t), ys)), len(ys) + len(product(t, ys)), product_size(Succ(len(t)), len(ys)), prepend_length(ys, pair_with<A, B>(x), product(t, ys)), cong(|n: Nat| len(ys) + n, len(product(t, ys)), product_size(len(t), len(ys)), ih)),
+        Cons(x, t) with (ih) => prepend_length(ys, pair_with<A, B>(x), product(t, ys)).trans(cong(|n: Nat| len(ys) + n, len(product(t, ys)), product_size(len(t), len(ys)), ih)),
     }
 }
 
@@ -54,7 +54,7 @@ struct Removal<A>(x: A, ys: List<A>) {
 
 theorem keep_tail<A>(x, y: A, t: List<A>, e: x == y, a: A, m: Mem(a, Cons(y, t)), ne: (a == x) → Empty): Mem(a, t) {
     match m {
-        Inl(p) => false_elim(ne(trans(a, y, x, p, sym(x, y, e)))),
+        Inl(p) => false_elim(ne(p.trans(e.symm))),
         Inr(u) => u
     }
 }
@@ -70,7 +70,7 @@ theorem remove_member<A>(x: A, ys: List<A>): Mem(x, ys) → Removal<A>(x, ys) {
     match ys {
         Nil => |m: Empty| false_elim(m),
         Cons(y, t) with (ih) => |m: Mem(x, Cons(y, t))| match m {
-            Inl(e) => Removal::mk(t, Nil, t, cong_cons(y, x, t, t, sym(x, y, e), Refl()), Refl(), Refl(), keep_tail(x, y, t, e)),
+            Inl(e) => Removal::mk(t, Nil, t, cong_cons(y, x, t, t, e, Refl()), Refl(), Refl(), keep_tail(x, y, t, e)),
             Inr(k) => skip_removal(x, y, t, ih(k)),
         },
     }
@@ -177,7 +177,7 @@ theorem chain_head<A>(x: A, t: List<A>, r: A → A → Sort, tr: Transitive(r), 
     match t {
         Nil => |p: Unit, u: Unit, m: Empty| false_elim(m),
         Cons(y, ys) => |p: r(x, y), u: Pairwise(Cons(y, ys), r), m: Mem(a, Cons(y, ys))| match m {
-            Inl(e) => J(|z: A, h: y == z| r(x, z), p, sym(a, y, e)),
+            Inl(e) => J(|z: A, h: y == z| r(x, z), p, e.symm),
             Inr(k) => tr(x, y, a, p, u.fst(a, k)),
         },
     }

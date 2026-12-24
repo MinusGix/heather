@@ -49,7 +49,7 @@ fn refute(n: Nat, env: Nat → Bool, l, r: BExpr) → Option<Nat → Bool> {
     }
 }
 
-theorem cong_binary(f: Bool → Bool → Bool, a, b, c, d: Bool, x: a == c, y: b == d): f(a, b) == f(c, d) { trans(f(a, b), f(c, b), f(c, d), cong(|z: Bool| f(z, b), a, c, x), cong(f(c), b, d, y)) }
+theorem cong_binary(f: Bool → Bool → Bool, a, b, c, d: Bool, x: a == c, y: b == d): f(a, b) == f(c, d) { cong(|z: Bool| f(z, b), a, c, x).trans(cong(f(c), b, d, y)) }
 
 // Pointwise agreement suffices. No equality of functions is assumed.
 theorem eval_ext(e: BExpr, f, g: Nat → Bool, h: (i: Nat) → f(i) == g(i)): eval(e, f) == eval(e, g) {
@@ -67,7 +67,7 @@ theorem eval_ext(e: BExpr, f, g: Nat → Bool, h: (i: Nat) → f(i) == g(i)): ev
 theorem set_at(env: Nat → Bool, k: Nat, b: Bool, hb: env(k) == b, i: Nat, bit: Bool): same(i, k) == bit → choose(bit, b, env(i)) == env(i) {
     match bit {
         false => |e: same(i, k) == false| Refl(),
-        true => |e: same(i, k) == true| sym(env(i), b, trans(env(i), env(k), b, cong(env, i, k, same_sound(i, k, e)), hb)),
+        true => |e: same(i, k) == true| cong(env, i, k, same_sound(i, k, e)).trans(hb),
     }
 }
 
@@ -76,7 +76,7 @@ theorem set_agree(env: Nat → Bool, k: Nat, b: Bool, hb: env(k) == b, i: Nat): 
 theorem check_pick(m: Nat, env: Nat → Bool, b: Bool, hb: env(m) == b, l, r: BExpr, ih: eval(l, set_bit(env, m, b)) == eval(r, set_bit(env, m, b))): eval(l, env) == eval(r, env) {
     let f := set_bit(env, m, b);
     let agree := |i: Nat| set_agree(env, m, b, hb, i);
-    trans(eval(l, env), eval(l, f), eval(r, env), sym(eval(l, f), eval(l, env), eval_ext(l, f, env, agree)), trans(eval(l, f), eval(r, f), eval(r, env), ih, eval_ext(r, f, env, agree)))
+    Eq::trans(eval_ext(l, f, env, agree), ih.trans(eval_ext(r, f, env, agree)))
 }
 
 theorem pick_branch(m: Nat, env: Nat → Bool, l, r: BExpr, yes: eval(l, set_bit(env, m, true)) == eval(r, set_bit(env, m, true)), no: eval(l, set_bit(env, m, false)) == eval(r, set_bit(env, m, false)), b: Bool): env(m) == b → eval(l, env) == eval(r, env) {

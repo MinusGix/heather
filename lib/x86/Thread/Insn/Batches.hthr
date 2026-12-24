@@ -51,9 +51,9 @@ import x86::Thread::Wide;
 fn Does<α>(cx: Running, see: Seen, want: Bytewise, r: Regs, done: α → List<Linear> → Sort, m: Sem(α), wrote: List<Linear>) → Sort { Prog::Fills(Fill(own = cx.own, place = Frames::place(cx.frames), see = see, want = want), PageFault(cx.own), |p, wrote| Pair<done(p.fst, wrote), p.snd == r>, m(cx.env, r), wrote) }
 
 namespace Does {
-    theorem then<α, β>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { mid: α → List<Linear> → Sort }, { done: β → List<Linear> → Sort }, f: α → Sem(β), m: Sem(α), wrote: List<Linear>, first: Does(cx, see, want, r, mid, m, wrote), next: (a: α, wrote: List<Linear>) → mid(a, wrote) → Does(cx, see, want, r, done, f(a), wrote)): Does(cx, see, want, r, done, Sem::bind(m, f), wrote) { Prog::fills_then(|x| f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, |p, now, k| eq_subst_r(|r': Regs| Prog::Fills(Fill(own = cx.own, place = Frames::place(cx.frames), see = see, want = want), PageFault(cx.own), |p, wrote| Pair<done(p.fst, wrote), p.snd == r>, f(p.fst, cx.env, r'), now), flip(k.snd), next(p.fst, now, k.fst))) }
+    theorem then<α, β>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { mid: α → List<Linear> → Sort }, { done: β → List<Linear> → Sort }, f: α → Sem(β), m: Sem(α), wrote: List<Linear>, first: Does(cx, see, want, r, mid, m, wrote), next: (a: α, wrote: List<Linear>) → mid(a, wrote) → Does(cx, see, want, r, done, f(a), wrote)): Does(cx, see, want, r, done, Sem::bind(m, f), wrote) { Prog::fills_then(|x| f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, |p, now, k| eq_subst_r(|r': Regs| Prog::Fills(Fill(own = cx.own, place = Frames::place(cx.frames), see = see, want = want), PageFault(cx.own), |p, wrote| Pair<done(p.fst, wrote), p.snd == r>, f(p.fst, cx.env, r'), now), k.snd, next(p.fst, now, k.fst))) }
 
-    theorem look<α, β>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { mid: α → Sort }, { done: β → List<Linear> → Sort }, f: α → Sem(β), m: Sem(α), wrote: List<Linear>, first: Sees(cx, see, r, mid, m), next: (a: α) → mid(a) → Does(cx, see, want, r, done, f(a), wrote)): Does(cx, see, want, r, done, Sem::bind(m, f), wrote) { Prog::fills_look(|x| f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, |p, k| eq_subst_r(|r': Regs| Prog::Fills(Fill(own = cx.own, place = Frames::place(cx.frames), see = see, want = want), PageFault(cx.own), |p, wrote| Pair<done(p.fst, wrote), p.snd == r>, f(p.fst, cx.env, r'), wrote), flip(k.snd), next(p.fst, k.fst))) }
+    theorem look<α, β>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { mid: α → Sort }, { done: β → List<Linear> → Sort }, f: α → Sem(β), m: Sem(α), wrote: List<Linear>, first: Sees(cx, see, r, mid, m), next: (a: α) → mid(a) → Does(cx, see, want, r, done, f(a), wrote)): Does(cx, see, want, r, done, Sem::bind(m, f), wrote) { Prog::fills_look(|x| f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, |p, k| eq_subst_r(|r': Regs| Prog::Fills(Fill(own = cx.own, place = Frames::place(cx.frames), see = see, want = want), PageFault(cx.own), |p, wrote| Pair<done(p.fst, wrote), p.snd == r>, f(p.fst, cx.env, r'), wrote), k.snd, next(p.fst, k.fst))) }
 
     theorem pure<α>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { done: α → List<Linear> → Sort }, a: α, wrote: List<Linear>, h: done(a, wrote)): Does(cx, see, want, r, done, Sem::pure(a), wrote) { (h, Refl()) }
 
@@ -98,7 +98,7 @@ theorem at_most_plus(k, x: Nat, h: k <= x): k + 1 <= x + 1 { by omega }
 
 theorem fewer_left(n, k: Nat, h: 0 < n, g: k <= n - 1): 0 < n - k { le_sub_of_add_le(1, k, n, eq_subst_r(|x: Nat| Le(k + 1, x), one_back(n, h), at_most_plus(k, _, g))) }
 
-theorem none_left(n, k: Nat, e: k == 0): n - k == n { eq_subst_r(|x: Nat| n - x == n, flip(e), Refl()) }
+theorem none_left(n, k: Nat, e: k == 0): n - k == n { eq_subst_r(|x: Nat| n - x == n, e.symm, Refl()) }
 
 namespace List {
     theorem length_take<A>(n: Nat, xs: List<A>, h: Le(n, length(xs))): length(take(n, xs)) == n {
@@ -118,7 +118,7 @@ namespace Strings {
         let D = |k: Nat| Pair<Le(k, List::length(moves)), cx.env.start.systemFlags.rf == true → Le(k, List::length(moves) - 1)>;
         have some: (rf: Bool) → cx.env.start.systemFlags.rf == rf → Sees(cx, see, r, D, Sem::anyUpTo(if rf { List::length(moves) - 1 } else { List::length(moves) })) = |rf| match rf {
             true => |_| Sees::lift(Prog::anyUpTo(List::length(moves) - 1), Prog::looks_anyUpTo(done := D, List::length(moves) - 1, |k, le| (le_trans(k, _, _, le, sub_le(List::length(moves), 1)), |_| le))),
-            false => |e| Sees::lift(Prog::anyUpTo(List::length(moves)), Prog::looks_anyUpTo(done := D, List::length(moves), |k, le| (le, |on| impossible_tf(chain(flip(on), e)))))
+            false => |e| Sees::lift(Prog::anyUpTo(List::length(moves)), Prog::looks_anyUpTo(done := D, List::length(moves), |k, le| (le, |on| impossible_tf(Eq::trans(on, e)))))
         };
         have by_overlap: (b: Bool) → Sees(cx, see, r, D, if b { Sem::pure(0) } else { Sem::bind(StringInstr::resumed, |rf| Sem::anyUpTo(if rf { List::length(moves) - 1 } else { List::length(moves) })) }) = |b| match b {
             true => ((zero_at_most(_), |_| zero_at_most(_)), Refl()),
@@ -167,8 +167,8 @@ namespace Strings {
         Does::look(_, StringInstr::abandoned(s, plan, many), wrote, abandoned(s, plan, many), |k, le| {
             let moves = List::take(many - k, found);
             have long: List::length(moves) == many - k = List::length_take(many - k, found, sub_le(many, k));
-            have some: Lt(0, List::length(moves)) = eq_subst_r(|n: Nat| Lt(0, n), flip(long), fewer_left(many, k, h.some, le));
-            have most: Le(List::length(moves), Succ(plan.ahead)) = eq_subst_r(|n: Nat| Le(n, Succ(plan.ahead)), flip(long), le_trans(many - k, many, _, sub_le(many, k), h.most));
+            have some: Lt(0, List::length(moves)) = eq_subst_r(|n: Nat| Lt(0, n), long, fewer_left(many, k, h.some, le));
+            have most: Le(List::length(moves), Succ(plan.ahead)) = eq_subst_r(|n: Nat| Le(n, Succ(plan.ahead)), long, le_trans(many - k, many, _, sub_le(many, k), h.most));
             have inside: (i: Nat) → Lt(i, List::length(moves)) → Lt(i, count) = |i, l| before_all(i, _, count, l, le_trans(_, _, _, most, within));
             let f = Fill(own = cx.own, place = Frames::place(cx.frames), see = see, want = want);
             have lands: Job::Lands(_, job(q, sz, word), f, List::length(moves)) = Job::Lands(wide = eight_bytes(sz), writes = |i, l| (row.to(i, inside(i, l))).each, wants = |i, l| row.wants(i, inside(i, l)));
@@ -227,7 +227,7 @@ namespace Strings {
         let user = Regs::asUser(q);
         Sees::then(_, StringInstr::copySource(s, seg, k), Sees::copy_source(op, sz, seg, zero, q, up, k, h.from), |loc, at| Sees::then(_, StringInstr::atomicity(s), atomic(s), |atomicity, _| {
             let t = Physical::load(cx.env.cpu, atomicity, Size::bits(sz), loc);
-            have looked: Sees(cx, see, user, |x| x == word(k), Sem::lift(t)) = Sees::lift(t, eq_subst_r(|l: Loc| Prog::Looks(cx.own, Frames::place(cx.frames), see, PageFault(cx.own), |x| x == word(k), Physical::load(cx.env.cpu, atomicity, Size::bits(sz), l)), flip(at), Prog::looks_mono(|_, e| chain(e, h.source.same), _, Prog::looks_loadAs(own := cx.own, place := Frames::place(cx.frames), see := see, fault := PageFault(cx.own), cx.env.cpu, atomicity, Size::bits(sz), Size::bytes(sz), Strings::at(q, sz, Gpr::rsi, k), eight_bytes(sz), h.source.may))));
+            have looked: Sees(cx, see, user, |x| x == word(k), Sem::lift(t)) = Sees::lift(t, eq_subst_r(|l: Loc| Prog::Looks(cx.own, Frames::place(cx.frames), see, PageFault(cx.own), |x| x == word(k), Physical::load(cx.env.cpu, atomicity, Size::bits(sz), l)), at.symm, Prog::looks_mono(|_, e| e.trans(h.source.same), _, Prog::looks_loadAs(own := cx.own, place := Frames::place(cx.frames), see := see, fault := PageFault(cx.own), cx.env.cpu, atomicity, Size::bits(sz), Size::bytes(sz), Strings::at(q, sz, Gpr::rsi, k), eight_bytes(sz), h.source.may))));
             Sees::then(_, Sem::lift(t), looked, |x, e| Sees::pure(done := |x| Loaded(cx, see, q, sz, word, k, x), (loc, x), Loaded(loc = at, value = e, again = h.source)))
         }))
     }

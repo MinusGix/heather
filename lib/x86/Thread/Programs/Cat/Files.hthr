@@ -98,7 +98,7 @@ namespace Cat {
 
     theorem done_file(l: Left, count: Nat, none: l.file(count) = Nil, j: Nat): (if beq(j, count) { Nil } else { l.file(j) }) = l.file(j) {
         match here: beq(j, count) {
-            true => flip(chain(map_eq(l.file, _, _, same_sound(j, count, here)), none)),
+            true => map_eq(l.file, _, _, same_sound(j, count, here)).trans(none),
             false => Refl()
         }
     }
@@ -118,7 +118,7 @@ namespace Cat {
         }
     }
 
-    theorem World::Owes::as ({ plan: World::Plan }, { answers: About → List<Linux::Reply> }, { o: World }, { left, left': About → List<Linux::Request> }, owes: World::Owes(plan, answers, o, left), same: (i: About) → left(i) = left'(i)): World::Owes(plan, answers, o, left') { World::Owes(so = λ i => chain(owes.so(i), map_eq(λ(l: List<Linux::Request>) => (o.thing(i)).asked ++ l, _, _, same(i))), early = owes.early) }
+    theorem World::Owes::as ({ plan: World::Plan }, { answers: About → List<Linux::Reply> }, { o: World }, { left, left': About → List<Linux::Request> }, owes: World::Owes(plan, answers, o, left), same: (i: About) → left(i) = left'(i)): World::Owes(plan, answers, o, left') { World::Owes(so = λ i => owes.so(i).trans(map_eq(λ(l: List<Linux::Request>) => (o.thing(i)).asked ++ l, _, _, same(i))), early = owes.early) }
 
     // # A file is open
     record Reading(files: Nat → List<Linux::Reply>, s: Now, number: Bits(64), o: World) {
@@ -153,9 +153,9 @@ namespace Cat {
         Proceeds::runs(o, v, Shuts(base, held(v), v.gpr.r10, v.gpr.r9), shuts(p, v, rip), λ w h => {
             have here: SysCall::Here(mine(own), w) := eq_subst_l(λ(a: Linear) => Rights::Holds(mine(own), a, SysCall::bytes), h.rip, (Code::placed_from(mine(own), base, code, 173, p.placed)).fst);
             have next: World::Owes(plan, answers, World::ask(o, j, Linux::Request::close(number)), left') := owes.asks(j, _, left', takes, other);
-            Proceeds::closes(Linux::Closing(here = here, number = h.rax, file = chain(h.rdi, is)), about, λ _ => next.waits, λ a rest got u => {
+            Proceeds::closes(Linux::Closing(here = here, number = h.rax, file = h.rdi.trans(is)), about, λ _ => next.waits, λ a rest got u => {
                 let w1 := Linux::behind(w, Linux::Service::close, a, u);
-                have rip1: w1.rip = base + bv(175, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip), Linear::plus_plus(base, 173, 2));
+                have rip1: w1.rip = base + bv(175, 64) := map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip).trans(Linear::plus_plus(base, 173, 2));
                 have goes: Eventually(mine(own), Goes_to(base, held(v), v.gpr.r9), w1) := J(λ k _ => Eventually(mine(own), Goes_to(base, k, v.gpr.r9), w1), J(λ r9 _ => Eventually(mine(own), Goes_to(base, held(w1), r9), w1), goes_to(p, w1, rip1), h.r9), h.same);
                 Proceeds::runs(_, w1, Goes_to(base, held(v), v.gpr.r9), goes, λ w2 to => Proceeds::ends(_, w2, Shutting(to = to, shut = Shut(numbers = Refl(), others = λ i away => World::others_after(o, j, _, i, away)), owes = next)))
             })
@@ -174,7 +174,7 @@ namespace Cat {
 
     theorem other_file(j, k: Nat, after: Succ(k) <= j): About::same(About::file(3 + j), About::file(3 + k)) = false {
         have here: About::same(About::file(3 + j), About::file(3 + k)) = std::num::nat::same(j, k) := Refl();
-        chain(here, match same: std::num::nat::same(j, k) {
+        here.trans(match same: std::num::nat::same(j, k) {
             false => Refl(),
             true => {
                 have is: j = k := same_sound(j, k, same);
@@ -188,19 +188,19 @@ namespace Cat {
         match here: beq(x, number) {
             false => {
                 have kept := closed_other(n, number, x, here);
-                chain(kept, has)
+                kept.trans(has)
             },
             true => {
                 have x_is: x = number := BitVec::toNat_inj(x, number, same_sound(Bits::toNat(x), Bits::toNat(number), here));
-                false_elim(other(Option::some_inj(_, _, chain(flip(is), chain(map_eq(n.file, _, _, flip(x_is)), has)))))
+                false_elim(other(Option::some_inj(_, _, Eq::trans(is, map_eq(n.file, _, _, x_is.symm).trans(has)))))
             }
         }
     }
 
     // After it was shown and closed, all is as between two names.
     theorem Reading::over({ files: Nat → List<Linux::Reply> }, { s: Now }, { number: Bits(64) }, { o, o', o'': World }, h: Reading(files, s, number, o), r: Reads, two: Two(About::file(3 + s.count), s.out.after_all(r.pieces), o, o'), shut: Shut(About::file(3 + s.count), number, o', o'')): Stand(files, s.shown(r), o'') {
-        have same: o''.numbers = closed(o.numbers, number) := chain(shut.numbers, map_eq(λ(n: Numbers) => closed(n, number), _, _, two.numbers));
-        Stand(disk = chain(shut.others(About::disk, Refl()), chain(two.others(About::disk, Refl(), Refl()), h.disk)), out = chain(shut.others(About::output, Refl()), two.out), errors = chain(shut.others(About::errors, Refl()), chain(two.others(About::errors, Refl(), Refl()), h.errors)), out_number = chain(all_number(s.out, r.pieces), h.out_number), errors_number = h.errors_number, one = {
+        have same: o''.numbers = closed(o.numbers, number) := shut.numbers.trans(map_eq(λ(n: Numbers) => closed(n, number), _, _, two.numbers));
+        Stand(disk = shut.others(About::disk, Refl()).trans(two.others(About::disk, Refl(), Refl()).trans(h.disk)), out = shut.others(About::output, Refl()).trans(two.out), errors = shut.others(About::errors, Refl()).trans(two.others(About::errors, Refl(), Refl()).trans(h.errors)), out_number = all_number(s.out, r.pieces).trans(h.out_number), errors_number = h.errors_number, one = {
             rw(same);
             still_open(h.number, _, h.one, by omega)
         }, two = {
@@ -211,7 +211,7 @@ namespace Cat {
             h.count
         }, others = λ j from => {
             have away: About::same(About::file(3 + j), About::file(3 + s.count)) = false := other_file(j, s.count, from);
-            chain(shut.others(About::file(3 + j), away), chain(two.others(About::file(3 + j), away, Refl()), h.others(j, by omega)))
+            shut.others(About::file(3 + j), away).trans(two.others(About::file(3 + j), away, Refl()).trans(h.others(j, by omega)))
         })
     }
 
@@ -234,16 +234,16 @@ namespace Cat {
         have about := about_file(reading.number);
         have amid: Amid(k, s.out, v) := Amid(same = map_eq(λ(r12: Bits(64)) => k.but(r12, v.mem), _, _, r12), only = Range::Only::none(k.buffer, v.mem));
         Proceeds::then(shows(reads, close, l.out, files(s.count), o, about.left, λ t => about_output(reading.one, t), reading.others(s.count, le_refl(_)), s.out, reading.out_number, reading.out, owes, v, rip, amid), λ o1 w h => {
-            have r10: w.gpr.r10 = number := chain(map_eq(λ(k: Kept) => k.r10, _, _, h.amid.same), r10);
+            have r10: w.gpr.r10 = number := map_eq(λ(k: Kept) => k.r10, _, _, h.amid.same).trans(r10);
             have about1: o1.numbers.about(Linux::Request::close(number)) = j := eq_subst_l(λ(n: Numbers) => n.about(Linux::Request::close(number)) = j, h.two.numbers, about.right);
-            have held1: held(w) = s1.held(rbx, place, rsp, w.mem) := chain(map_eq(λ(k: Kept) => held_kept(k), _, _, h.amid.same), map_eq(λ(k: Held) => k.shown(bit(s1.out.broken), w.mem), _, _, same));
+            have held1: held(w) = s1.held(rbx, place, rsp, w.mem) := map_eq(λ(k: Kept) => held_kept(k), _, _, h.amid.same).trans(map_eq(λ(k: Held) => k.shown(bit(s1.out.broken), w.mem), _, _, same));
             have only1: Range::Only(under(rsp), mem, w.mem) := Range::Only::then(only, eq_subst_r(λ(rsp: Bits(64)) => Range::Only(under(rsp), v.mem, w.mem), rsp_is, h.amid.only));
             Proceeds::then(closes(c.program, o1, w, h.rip, number, r10, about1, not_last(c.last, j, Refl()), file_places(l, s.count, l.out)(Linux::Request::close(number), Nil), h.owes), λ o2 w2 g => {
                 have owes2: World::Owes(plan, answers, o2, l.things) := g.owes.as (file_done(l, s.count, none));
                 have stand: Stand(files, s1, o2) := reading.over(r, h.two, g.shut);
                 have mid: (held(w2) = held(w)) → Mid(plan, answers, files, rsp, mem, s1, rbx, place, l, o2, w2) := λ same2 => {
                     have mem2: w2.mem = w.mem := map_eq(λ(k: Held) => k.mem, _, _, same2);
-                    Mid(same = eq_subst_l(λ(m: Bytewise) => held(w2) = s1.held(rbx, place, rsp, m), mem2, chain(same2, held1)), only = eq_subst_l(λ(m: Bytewise) => Range::Only(under(rsp), mem, m), mem2, only1), stand = stand, owes = owes2)
+                    Mid(same = eq_subst_l(λ(m: Bytewise) => held(w2) = s1.held(rbx, place, rsp, m), mem2, same2.trans(held1)), only = eq_subst_l(λ(m: Bytewise) => Range::Only(under(rsp), mem, m), mem2, only1), stand = stand, owes = owes2)
                 };
                 let Goal := λ(t: Option<Error>) => Proceeds(mine(own), Round(base, plan, answers, files, rsp, mem, s1.told(name, t), place, more), λ o => World::Within(plan, answers, World::all_asked(o)), o2, w2);
                 match h.tells {
@@ -252,7 +252,7 @@ namespace Cat {
                             have m := mid(same2);
                             have rbx2: w2.gpr.rbx = rbx := map_eq(λ(k: Held) => k.rbx, _, _, m.same);
                             have owes3: World::Owes(plan, answers, o2, (Left::telling(s1, name, None, more)).things) := eq_subst_r(λ(t: Option<Error>) => World::Owes(plan, answers, o2, (Left::telling(s1, name, t, more)).things), is, owes2);
-                            J(λ t _ => Goal(t), Proceeds::ends(o2, w2, Round(rip = rip2, mid = Mid(same = eq_subst_l(λ(rbx: Bits(64)) => held(w2) = (s1.told(name, None)).held(rbx, place, rsp, w2.mem), rbx2, m.same), only = m.only, stand = Stand(disk = stand.disk, out = stand.out, errors = stand.errors, out_number = stand.out_number, errors_number = stand.errors_number, one = stand.one, two = stand.two, count = stand.count, others = stand.others), owes = owes3))), flip(is))
+                            J(λ t _ => Goal(t), Proceeds::ends(o2, w2, Round(rip = rip2, mid = Mid(same = eq_subst_l(λ(rbx: Bits(64)) => held(w2) = (s1.told(name, None)).held(rbx, place, rsp, w2.mem), rbx2, m.same), only = m.only, stand = Stand(disk = stand.disk, out = stand.out, errors = stand.errors, out_number = stand.out_number, errors_number = stand.errors_number, one = stand.one, two = stand.two, count = stand.count, others = stand.others), owes = owes3))), is.symm)
                         },
                         tells(wrong, _, _, _) => false_elim(wrong(whole))
                     },
@@ -260,9 +260,9 @@ namespace Cat {
                         next(whole, _, _) => false_elim(wrong(whole)),
                         tells(_, rip2, r9, same2) => {
                             have m := mid(same2);
-                            have is: r.trouble = Some(Error::mk(w2.gpr.r9)) := chain(is, map_eq(λ(x: Bits(64)) => Some(Error::mk(x)), _, _, flip(r9)));
+                            have is: r.trouble = Some(Error::mk(w2.gpr.r9)) := Eq::trans(is, map_eq(λ(x: Bits(64)) => Some(Error::mk(x)), _, _, r9));
                             have owes3: World::Owes(plan, answers, o2, (Left::telling(s1, name, Some(Error::mk(w2.gpr.r9)), more)).things) := eq_subst_r(λ(t: Option<Error>) => World::Owes(plan, answers, o2, (Left::telling(s1, name, t, more)).things), is, owes2);
-                            J(λ t _ => Goal(t), tells_round(c, more, name, s1, marked, o2, w2, rip2, Mid(same = m.same, only = m.only, stand = m.stand, owes = owes3)), flip(is))
+                            J(λ t _ => Goal(t), tells_round(c, more, name, s1, marked, o2, w2, rip2, Mid(same = m.same, only = m.only, stand = m.stand, owes = owes3)), is.symm)
                         }
                     }
                 }
