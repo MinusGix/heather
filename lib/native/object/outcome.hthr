@@ -86,13 +86,13 @@ namespace Native {
 
     // Why the tests in front of the code have none themselves.
     fn no_tests(c: Compiled, f: Routine, asking: List<Part>) → List<u8> {
-        let six := b"has to be tested at each call, and only the first six words of arguments can be";
-        if pairs_ok(mixable(c.layout, f)) {
-            match asking {
-                Nil => append(b"that its buffers are separate can't be tested: ", refusal((compile_guard([separate_part(c.layout, f)])).layout.sums, [separate_part(c.layout, f)])),
-                Cons(g, _) => if leb(args_count(g.f), 6) { append(b"its preconditions can't be tested: ", refusal((compile_guard(asking)).layout.sums, asking)) } else { append(b"a precondition ", six) }
+        match asking {
+            Nil => append(b"that its buffers are separate can't be tested: ", refusal((compile_guard([separate_part(c.layout, f)])).layout.sums, [separate_part(c.layout, f)])),
+            Cons(_, _) => {
+                let d := compile_guard(asking);
+                append(b"its preconditions can't be tested: ", if same(len(d.layout.constants), 0) { refusal(d.layout.sums, asking) } else { b"the test uses a table of constants" })
             }
-        } else { append(b"that its buffers are separate ", six) }
+        }
     }
 
     // For a function that can be compiled: a one, the number of changed buffers, which ones

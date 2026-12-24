@@ -25,7 +25,7 @@ namespace Native {
     struct Convention {
         args: List<Nat>,
         results: List<Nat>,
-        // These have their old values when the routine returns.
+        // These have their old values when the routine returns. They can be words of the caller's, too.
         kept: List<Nat>,
         // How many words of arguments don't come in registers. The caller has them in its
         // first slots, and the routine may change them.
@@ -135,7 +135,7 @@ namespace Native {
         }
     }
 
-    fn from_inside(n: Nat, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), v.results, Cons(15 + n, v.kept), v.over) }
+    fn from_inside(n: Nat, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), v.results, Cons(15 + n, all_inside(n, v.kept)), v.over) }
 
     // What a caller has to know of a routine besides its types: the buffers that it may
     // change, and the ones that each way to return gives back. The buffers among its

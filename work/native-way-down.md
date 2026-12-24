@@ -12,6 +12,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - 67 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
 - Tables of constants lie after the code. `crc32` with its table of 1024 bytes gave the same as a plain C version for 3,000 buffers. `constants_there`: every table that a program uses is found.
 - Arguments beyond the sixth word are on the stack, as in C. Functions of 8 to 11 words that call each other gave the same as C for 20,000 random inputs each.
+- Preconditions and overlapping buffers are tested at a call from C also for functions with more than six words of arguments. The test finds the others on the stack, and gives them back.
 - Words that only wait for the end of a loop are saved before it. `matmul_32` has no saves in its loops, and runs in 3.3 cycles for a product and not 4.1.
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.

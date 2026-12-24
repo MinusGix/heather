@@ -169,10 +169,7 @@ namespace Native {
     // The state in which the routine finds its arguments.
     fn found_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Mach { first_words(append((from_inside(o.slots(g), o.conv(g))).kept, (from_inside(o.slots(g), o.conv(g))).args), entered(f, regs, m)) }
 
-    theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): Handed(passed(f, o, g, regs, m), Succ(len((o.conv(g)).kept)), found_words(f, o, g, regs, m)) {
-        let u := from_inside(o.slots(g), o.conv(g));
-        λ i => map_eq((entered(f, regs, m)).at, _, _, chain(places_later(u.kept, u.args)(i), nth_inside(o.slots(g), (o.conv(g)).args)(i)))
-    }
+    theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): Handed(passed(f, o, g, regs, m), Succ(len((o.conv(g)).kept)), found_words(f, o, g, regs, m)) { λ i => map_eq((entered(f, regs, m)).at, _, _, argument_inside(o.slots(g), o.conv(g), i)) }
 
     theorem from_one(i: Nat): Succ(i) = 1 + i { by omega }
 
@@ -238,40 +235,54 @@ namespace Native {
         }
     }
 
-    // The guard takes the six words of arguments that come in registers, whatever they mean.
-    fn raw → Routine { Routine::mk(0, words(6), Nil) }
+    // The guard takes the words of the arguments, whatever they mean.
+    fn raw(n: Nat) → Routine { Routine::mk(0, words(n), Nil) }
 
-    theorem raw_given({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): GivenInside(A, o.slots(g), o.conv(g), words(6), first_six(passed(f, o, g, regs, m)), entered(f, regs, m)) {
-        let c := Succ(len((o.conv(g)).kept));
-        let h := handed_words(f, o, g, regs, m);
-        (handed_at(h, by omega), (handed_at(h, by omega), (handed_at(h, by omega), (handed_at(h, by omega), (handed_at(h, by omega), (handed_at(h, by omega), ()))))))
+    theorem count_words(n: Nat): (k: Nat) → after_params(words(n))(k) = k + n {
+        match n {
+            Zero => λ k => flip(no_step(k)),
+            Succ(n) with (ih) => λ k => chain(ih(k + 1), one_more_size(k, n))
+        }
     }
 
+    theorem raw_count(n: Nat): args_count(raw(n)) = n { chain(count_words(n)(0), none_ahead(n)) }
+
+    theorem word_after(c, i: Nat): c + 1 + i = c + Succ(i) { by omega }
+
+    theorem raw_params({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), s: Mach, n: Nat): (at_: Nat → Bits(64)) → (c: Nat) → (areas: List<Nat>) → ((i: Nat) → s.at(c + i) = at_(i)) → ParamsAt(A, words(n))(given_words(n)(at_))(c)(areas)(s) {
+        match n {
+            Zero => λ _ _ _ _ => (),
+            Succ(_) with (ih) => λ at_ c areas h => (chain(map_eq(s.at, _, _, flip(no_step(c))), h(0)), ih(λ i => at_(Succ(i)), c + 1, _, λ i => chain(map_eq(s.at, _, _, word_after(c, i)), h(Succ(i)))))
+        }
+    }
+
+    theorem raw_given({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), o: Layout, g: Routine, n: Nat, regs: Nat → Bits(64), m: Bytewise): GivenInside(A, o.slots(g), o.conv(g), words(n), given_words(n)(passed(f, o, g, regs, m)), entered(f, regs, m)) { raw_params(A, _, n)(_, _, _, handed_words(f, o, g, regs, m)) }
+
     // What the code of a guard for `g` has to say.
-    fn Tells(own: Rights, o: Layout, g: Routine, p: Layout, name, more: Nat, at_: Linear) → Sort(1) { (words: Nat → Bits(64)) → Serves(own, p, more, at_, at_, guard_of(name, raw), first_six(words), answered(pairs_apart(words, mixable(o, g)))) }
+    fn Tells(own: Rights, o: Layout, g: Routine, n: Nat, p: Layout, name, more: Nat, at_: Linear) → Sort(1) { (at': Nat → Bits(64)) → Serves(own, p, more, at_, at_, guard_of(name, raw(n)), given_words(n)(at'), answered(pairs_apart(at', mixable(o, g)))) }
 
     theorem told({ own: Rights }, { p: Layout }, { more: Nat }, { at_: Linear }, { name: Nat }, { q: Routine }, { ws: Vals(q.params) }, { a, b: Bool }, is_: a = b, h: Serves(own, p, more, at_, at_, guard_of(name, q), ws, answered(a))): Serves(own, p, more, at_, at_, guard_of(name, q), ws, answered(b)) { J(λ(b: Bool)(_: a = b) => Serves(own, p, more, at_, at_, guard_of(name, q), ws, answered(b)), h, is_) }
 
-    theorem handles_tested(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, g, raw, p, name, more, far), tells: Tells(own, o, g, p, name, more, after_bytes(base, far)), vs: Vals(g.params), r: Left(g.ways), then: Serves(own, o, below, home, after_bytes(base, guard_size), g, vs, r)): Handles(own, o, below, home, base, g, vs, r) {
+    theorem handles_tested(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, n: Nat, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, g, raw(n), p, name, more, far), tells: Tells(own, o, g, n, p, name, more, after_bytes(base, far)), vs: Vals(g.params), r: Left(g.ways), then: Serves(own, o, below, home, after_bytes(base, guard_size), g, vs, r)): Handles(own, o, below, home, base, g, vs, r) {
         λ f slots enough to regs x call => {
             let words := passed(f, o, g, regs, x.mem);
             Handled::mk(λ apart => {
                 let A := exact_areas(call, apart);
                 let arr := exact_arrived(call, apart);
                 have yes: pairs_apart(words, mixable(o, g)) = true := pairs_needed(words, spans(g.params)(0))(changes(o, g), apart);
-                ComesBack::mk(A, λ i => Refl(), after_yes(own, o, below, base, g, raw, p, name, more, far, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, then, guard_answers(own, o, below, base, g, raw, p, name, more, far, h, f, slots, enough, A, to, regs, x, arr, first_six(words), raw_given(A, o, g, regs, x.mem), true, told(yes, tells(words)))))
-            }, λ mixed => refused(own, o, g, base, far, h.there, f, slots, regs, x, guard_answers(own, o, below, base, g, raw, p, name, more, far, h, f, slots, enough, call.areas, to, regs, x, call.arrived, first_six(words), raw_given(call.areas, o, g, regs, x.mem), false, told(found_mixed(f, o, g, regs, x.mem, mixed), tells(words)))))
+                ComesBack::mk(A, λ i => Refl(), after_yes(own, o, below, base, g, raw(n), p, name, more, far, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, then, guard_answers(own, o, below, base, g, raw(n), p, name, more, far, h, f, slots, enough, A, to, regs, x, arr, given_words(n)(words), raw_given(A, o, g, n, regs, x.mem), true, told(yes, tells(words)))))
+            }, λ mixed => refused(own, o, g, base, far, h.there, f, slots, regs, x, guard_answers(own, o, below, base, g, raw(n), p, name, more, far, h, f, slots, enough, call.areas, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), false, told(found_mixed(f, o, g, regs, x.mem, mixed), tells(words)))))
         }
     }
 
-    theorem refuses_tested(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, g, raw, p, name, more, far), tells: Tells(own, o, g, p, name, more, after_bytes(base, far)), vs: Vals(g.params), then: Stops(own, o, below, home, after_bytes(base, guard_size), g, vs)): Refuses(own, o, below, home, base, g, vs) {
+    theorem refuses_tested(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, n: Nat, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, g, raw(n), p, name, more, far), tells: Tells(own, o, g, n, p, name, more, after_bytes(base, far)), vs: Vals(g.params), then: Stops(own, o, below, home, after_bytes(base, guard_size), g, vs)): Refuses(own, o, below, home, base, g, vs) {
         λ f slots enough to regs x call => {
             let words := passed(f, o, g, regs, x.mem);
-            let ask := λ(b: Bool)(is_: pairs_apart(words, mixable(o, g)) = b) => guard_answers(own, o, below, base, g, raw, p, name, more, far, h, f, slots, enough, call.areas, to, regs, x, call.arrived, first_six(words), raw_given(call.areas, o, g, regs, x.mem), b, told(is_, tells(words)));
+            let ask := λ(b: Bool)(is_: pairs_apart(words, mixable(o, g)) = b) => guard_answers(own, o, below, base, g, raw(n), p, name, more, far, h, f, slots, enough, call.areas, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), b, told(is_, tells(words)));
             match bool_dec(pairs_apart(words, mixable(o, g))) {
                 Inl(yes) => {
                     let apart := found_separate(f, o, g, regs, x.mem, yes);
-                    stops_after(own, o, below, base, g, raw, p, name, more, far, h, home, f, slots, enough, exact_areas(call, apart), exact_has(call, apart), to, regs, x, exact_arrived(call, apart), vs, exact_given(call, apart), then, ask(true, yes))
+                    stops_after(own, o, below, base, g, raw(n), p, name, more, far, h, home, f, slots, enough, exact_areas(call, apart), exact_has(call, apart), to, regs, x, exact_arrived(call, apart), vs, exact_given(call, apart), then, ask(true, yes))
                 },
                 Inr(no) => refused(own, o, g, base, far, h.there, f, slots, regs, x, ask(false, no))
             }

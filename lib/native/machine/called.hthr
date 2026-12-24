@@ -121,12 +121,13 @@ namespace Native {
     // It is right above the `n` slots of the routine's own, in the slot `n` of its frame.
     theorem next_slot({ own: Rights }, f: Frame(own), n: Nat): BitVec::add(slot_at(f, n), BitVec::ofNat(8)) = slot_at(f, Succ(n)) { chain(Linear::plus_plus(f.sp, 8 * n, 8), map_eq(λ(k: Nat) => BitVec::add(f.sp, BitVec::ofNat(k)), _, _, (by omega: 8 * n + 8 = 8 * Succ(n)))) }
 
-    // The thread has returned to `to`: the registers and the program's memory are as `s`
-    // says, and the stack is as before the call.
+    // The thread has returned to `to`: the registers, the slots and the program's memory are
+    // as `s` says, and the stack is as before the call.
     struct Home(own: Rights, f: Frame(own), n: Nat, s: Mach, to: Linear, w: View) {
         rip: w.rip = to,
         sp: w.gpr.rsp = slot_at(f, Succ(n)),
         regs: (l: Nat) → l < 15 → nth(all_regs(w.gpr), l) = Some(s.at(l)),
+        slots: (j: Nat) → j < f.slots → Bytewise::word(w.mem, 64, 8, slot_at(f, j)) = s.at(15 + j),
         mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → w.mem(a) = s.mem(a),
         kept: w.kept = f.kept
     }
@@ -159,7 +160,7 @@ namespace Native {
         Eventually::then(tag_right(f, many, k, s, v, la, h, at_, a.fst), λ x g => Eventually::then(give_back(own, f.sound, x, _, n, g.snd, b.fst), λ y r => {
             have sp: y.gpr.rsp = slot_at(f, n) := chain(r.fst.sp, map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * n)), _, _, g.fst.sp));
             have there: Bytewise::word(y.mem, 64, 8, slot_at(f, n)) = to := chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, n)), _, _, r.fst.mem), chain(g.fst.slots(n, own_), chain(tagged_slot(many, k, s, n), back)));
-            Eventually::weaken(ret_runs(f, n, own_, to, low, y, _, r.snd, b.snd, sp, there), λ z q => Home::mk(q.rip, chain(q.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, n))), λ l below_ => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, chain(q.regs, r.fst.regs)), g.fst.regs(l, below_)), λ a out => chain(map_eq(λ(m: Bytewise) => m(a), _, _, chain(q.mem, r.fst.mem)), g.fst.mem(a, out)), chain(q.kept, chain(r.fst.kept, g.fst.kept))))
+            Eventually::weaken(ret_runs(f, n, own_, to, low, y, _, r.snd, b.snd, sp, there), λ z q => Home::mk(q.rip, chain(q.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, n))), λ l below_ => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, chain(q.regs, r.fst.regs)), g.fst.regs(l, below_)), λ j below_ => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, chain(q.mem, r.fst.mem)), g.fst.slots(j, below_)), λ a out => chain(map_eq(λ(m: Bytewise) => m(a), _, _, chain(q.mem, r.fst.mem)), g.fst.mem(a, out)), chain(q.kept, chain(r.fst.kept, g.fst.kept))))
         }))
     }
 

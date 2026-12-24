@@ -1320,6 +1320,18 @@ also at `NULL`. Two buffers that are only read may be the same memory.
 **The theorem covers them.** It has no hypothesis that the preconditions hold or that the buffers are separate. If a test fails, the program stops at the `ud2`, and nothing in the buffers has changed. If all of them succeed, the function has the proofs that it asked for.
 A function without anything to test has no extra code. `memcpy` grows from 47 bytes to 270.
 
+**The tests take the same arguments as the function**, wherever they are. A test gives back each register that has an argument. Arguments beyond the sixth word stay on the stack, and the test
+reads them there. When it starts, two return addresses lie below them, its own and the function's:
+
+```text
+[rsp + 16]   the seventh word
+[rsp + 8]    where the function returns to
+[rsp]        where the test returns to
+```
+
+So its convention (`looking`) has these places one further away than C's, and says that it gives back what it finds there. Nothing else about it is special: the same compiler makes its code, and
+the same theorem says what a call of it does. A test that uses a table of constants is still refused.
+
 **What isn't tested is an assumption about the caller, and is listed like an axiom**, in the output of `heather build` and in the header:
 
 ```text

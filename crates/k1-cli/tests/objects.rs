@@ -413,9 +413,16 @@ fn turned(a, b, c, d, e, f, g, h, i: u64) → u64 { let x := eight(i.resize(8), 
 fn turned_native → Native(turned) { by read }
 register native turned_native;
 
-// Four buffers, so the last one and more are on the stack.
-fn at_or(xs: List<u8>, i: u64) → u8 { if h: i.toNat() < len(xs) { xs[i] } else { 1 } }
-fn four(a, b, c, d: List<u8>, i: u64) → u8 { at_or(a, i) + at_or(b, i) * 2 + at_or(c, i) * 4 + at_or(d, i) * 8 }
+// Four buffers, so the last one and more are on the stack. The tests of the preconditions
+// find them there.
+fn four(a, b, c, d: List<u8>, i: u64, ha: i.toNat() < len(a), hb: i.toNat() < len(b), hc: i.toNat() < len(c), hd: i.toNat() < len(d)) → u8 { a[i] + b[i] * 2 + c[i] * 4 + d[i] * 8 }
+
+// A buffer on the stack that changes, a test of the others against it, and a number after it.
+fn added(a, b, c, to: List<u16>, n: u64, room: n.toNat() <= len(to), fa: n.toNat() <= len(a), fb: n.toNat() <= len(b), fc: n.toNat() <= len(c)) → List<u16> {
+    let mut out = Buffer::mk(to, room);
+    for i in n { out[i] := a[i] + b[i] + c[i]; }
+    out.items
+}
 
 fn sum_turned(n, a, b, c, d, e, f, g: u64) → u64 {
     let mut s: u64 = 0;
@@ -426,7 +433,14 @@ fn sum_turned(n, a, b, c, d, e, f, g: u64) → u64 {
 }
 "#;
 const MANY_CALLER: &str = r#"
+#define _DEFAULT_SOURCE
 #include "many.h"
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#define STOPS(x, code) do { int how; pid_t child = fork(); if (!child) { (void)(x); _exit(0); } \
+    if (waitpid(child, &how, 0) != child || !WIFSIGNALED(how) || WTERMSIG(how) != SIGILL) return code; } while (0)
 static uint64_t plain_eight(uint8_t a, uint16_t b, uint32_t c, uint64_t d, uint8_t e, uint64_t f, uint16_t g, bool h) { return h ? d - f + a + b + c + e + g : g; }
 static uint64_t plain_turned(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return plain_eight(i, h, g, f, e, d, c, b < a) + plain_eight(1, 2, 3, i, 5, h, 7, 1) * i + g; }
 static uint64_t x = 88172645463325252u;
@@ -442,7 +456,18 @@ int main(void) {
         for (uint64_t i = 0; i < n; i++) want += plain_turned(i, a[0], a[1], a[2], a[3], a[4], a[5], a[6], want);
         if (sum_turned(n, a[0], a[1], a[2], a[3], a[4], a[5], a[6]) != want + a[6]) return 4;
     }
-    return 0;
+    uint8_t p[3] = {1, 2, 3}, q[4] = {4, 5, 6, 7};
+    STOPS(four(p, 3, q, 4, q, 4, q, 4, 3), 5);
+    STOPS(four(q, 4, q, 4, q, 4, p, 3, 3), 6);
+    uint16_t *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    for (uint16_t i = 0; i < 40; i++) m[i] = i;
+    added(m, 10, m + 5, 10, m, 10, m + 20, 10, 10);
+    for (uint16_t i = 0; i < 40; i++) if (m[i] != (i >= 20 && i < 30 ? 3 * (i - 20) + 5 : i)) return 7;
+    STOPS(added(m, 10, m + 5, 10, m, 10, m + 20, 10, 11), 8);
+    STOPS(added(m, 10, m + 5, 10, m, 10, m + 9, 10, 10), 9);
+    STOPS(added(m + 12, 10, m, 10, m, 10, m + 20, 10, 0), 10);
+    STOPS(added(m, 10, m, 10, m + 29, 10, m + 20, 10, 10), 11);
+    return m[9] != 9 || m[29] != 32;
 }
 "#;
 
@@ -451,7 +476,7 @@ fn arguments_on_the_stack_are_where_c_has_them() {
     let at = Place::new("many");
     at.write("many.hthr", &format!("{IMPORTS}import std::data::list::buffer;\n{MANY}"));
     at.write("caller.c", MANY_CALLER);
-    let exports = ["eight", "turned", "four", "sum_turned"].map(|name| ["--export", name]).concat();
+    let exports = ["eight", "turned", "four", "sum_turned", "added"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "many.hthr", "--obj", "many.o", "--header", "many.h"], &exports[..]].concat());
     for level in ["-O0", "-O2"] {
         at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "many.o", "-o", "caller"]);
@@ -464,8 +489,7 @@ fn arguments_on_the_stack_are_where_c_has_them() {
 const REFUSED: &[(&str, &str)] = &[
     ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
     ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
-    ("fn f(a, b, c: List<u8>, i: u64, h: i.toNat() < len(a)) → u8 { a[i] }", "a precondition has to be tested at each call, and only the first six words of arguments can be"),
-    ("import std::data::list::buffer;\nfn f(a, b, c, d: List<u8>, h: 0 < len(d)) → List<u8> {\n    let mut out = Buffer::mk(d, h);\n    out[0] := 1;\n    out.items\n}", "that its buffers are separate has to be tested at each call, and only the first six words of arguments can be"),
+    ("fn small → List<u8> { [5, 6, 255] }\nfn at(i: u64) → u8 { if h: i.toNat() < 3 { small()[i] } else { 0 } }\nfn f(i: u64, h: at(i) == 6) → u64 { i }", "its preconditions can't be tested: the test uses a table of constants"),
     ("fn f(xs, ys: List<u8>, n: u64) → List<u8> { if n == 0 { ys } else { xs } }", "one of two buffers, depending on a test"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
