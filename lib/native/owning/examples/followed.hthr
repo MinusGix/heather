@@ -64,7 +64,7 @@ namespace Native {
 
             // The outline returns too. Its register 1 has the 42, and the tree is the one of the list after the write.
             theorem follows(L: Places::Language(Places::State), S: Outline::Speaks(L), D: Does()): Exists<Places::State>(|t| Pair<Places::Runs(L, Outline::code_in(outline()))(at_start(), None, t), Pair<t.regs(1) == Places::Cell::num(42), Outline::Same_tree(t.tree, Coded::after())>>) {
-                let R = Outline::routine_first(hows, D, S, routine_(), Coded::increase(), by ground, _, _, has_outline(), lent(), at_start(), begins(), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(D));
+                let R = Outline::routine_right(hows, D, S, routine_(), Coded::increase(), by ground, _, _, has_outline(), lent(), at_start(), begins(), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(D));
                 ⟨R.t, (R.runs, (R.left.kept(0, Value::mk(index(), BitVec::ofNat(42)), Refl()), R.left.tree))⟩
             }
         }
