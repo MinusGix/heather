@@ -96,17 +96,17 @@ namespace Native {
 
     // ## The registers for a state
     // Every state is the state of some thread.
-    fn made(k: Xmm → Ymm) → Vecs { Vecs::mk(k(Xmm::x0), k(Xmm::x1), k(Xmm::x2), k(Xmm::x3), k(Xmm::x4), k(Xmm::x5), k(Xmm::x6), k(Xmm::x7), k(Xmm::x8), k(Xmm::x9), k(Xmm::x10), k(Xmm::x11), k(Xmm::x12), k(Xmm::x13), k(Xmm::x14), k(Xmm::x15)) }
+    fn vecs_from(k: Xmm → Ymm) → Vecs { Vecs::mk(k(Xmm::x0), k(Xmm::x1), k(Xmm::x2), k(Xmm::x3), k(Xmm::x4), k(Xmm::x5), k(Xmm::x6), k(Xmm::x7), k(Xmm::x8), k(Xmm::x9), k(Xmm::x10), k(Xmm::x11), k(Xmm::x12), k(Xmm::x13), k(Xmm::x14), k(Xmm::x15)) }
 
-    theorem get_made(k: Xmm → Ymm, x: Xmm): Vecs::get(made(k), x) = k(x) {
+    theorem get_from_vecs(k: Xmm → Ymm, x: Xmm): Vecs::get(vecs_from(k), x) = k(x) {
         match x {
             _ => Refl()
         }
     }
 
-    fn row_of(at_: Nat → Bits(64)) → Vecs { made(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0))) }
+    fn row_of(at_: Nat → Bits(64)) → Vecs { vecs_from(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0))) }
 
-    theorem row_shows(at_: Nat → Bits(64), v: View, h: v.vec = row_of(at_)): Second(at_, v) { λ x => flip(map_eq(Ymm::low, _, _, chain(cong_fn(λ vec => Vecs::get(vec, x), h), get_made(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0)), x)))) }
+    theorem row_shows(at_: Nat → Bits(64), v: View, h: v.vec = row_of(at_)): Second(at_, v) { λ x => flip(map_eq(Ymm::low, _, _, chain(cong_fn(λ vec => Vecs::get(vec, x), h), get_from_vecs(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0)), x)))) }
 
     theorem next_wide(a, b: Nat): a <= Succ(a + b) { by omega }
 
