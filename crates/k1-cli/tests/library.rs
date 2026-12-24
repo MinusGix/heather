@@ -113,12 +113,39 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// these would finish with more. In `std/number` that is 63 of 366: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
-/// are about pairs, sets and tables. In `std/memory` it is 71, nearly all about
-/// hash tables, which are structures that hold finite maps. With 20 times the
+/// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
+/// tables, which are structures that hold finite maps. With 20 times the
 /// steps, 36 of the 79 finish and 26 of the 71
-/// (issues/small-kernel-opens-structures-first.md).
+/// (issues/small-kernel-opens-structures-first.md). The heap in `std/memory`
+/// has 134 more. It computes with words, and more steps help few of them. With
+/// one more case in the small kernel, all of `std` would have 426
+/// (issues/small-kernel-opens-numbers-under-succ.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 366)
+    check("std", &["std"], &done, 5_000_000, 498)
+}
+
+/// What `omega` proves about a shift. The small kernel would never finish if it
+/// had to open the word to see that `mul(pow(2, 9), x)` is `512 * x`.
+#[test]
+fn shifts_in_the_small_kernel() {
+    let file = std::env::temp_dir().join(format!("heather-shifts-{}.k1", std::process::id()));
+    let run = |args: &[&str]| {
+        let out = Command::new(binary()).current_dir(ROOT).args(args).arg(&file).output().unwrap();
+        let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(out.status.success(), "{text}");
+        text
+    };
+    run(&["wire", "crates/k1-cli/tests/shifts.hthr", "--root", "lib", "-o"]);
+    let text = run(&["replay", "--partial", "--json", "--fuel", "200000"]);
+    fs::remove_file(&file).unwrap();
+    let ids = |key: &str| {
+        let list = text.split(&format!("\"{key}\":")).nth(1).unwrap().trim_start_matches('[');
+        list.split([']', '}']).next().unwrap().split(',').filter_map(|id| id.trim().parse::<usize>().ok()).collect::<Vec<_>>()
+    };
+    let theorems = include_str!("shifts.hthr").lines().filter(|line| line.starts_with("theorem")).count();
+    let first = ids("entries")[0] - theorems;
+    let unfinished: Vec<_> = ids("unfinished").into_iter().chain(ids("dependent")).filter(|&id| id >= first).collect();
+    assert!(unfinished.is_empty(), "{unfinished:?} of the theorems from {first} on");
 }

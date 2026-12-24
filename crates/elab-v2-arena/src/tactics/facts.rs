@@ -49,6 +49,8 @@ struct Rule {
     /// Both under all parameters, except that an assumption is under those before it.
     trigger: E,
     claim: E,
+    /// The theorem's type in other names, if the claim uses them.
+    stated: Option<E>,
 }
 
 /// The ids of what a claim is made of.
@@ -116,16 +118,16 @@ impl Signature {
         let mut terms = vec![];
         if self.numbers(&body, &mut terms) {
             if let Some(t) = terms.into_iter().find(|t| matches!(**t, App(..)) && covers(t, params, params)) {
-                return Ok(Rule { id, kind: Use::Term, params, levels, trigger: t, claim: body })
+                return Ok(Rule { id, kind: Use::Term, params, levels, trigger: t, claim: body, stated: None })
             }
             if let Some(t) = doms.pop() && covers(&t, params - 1, params - 1) {
-                return Ok(Rule { id, kind: Use::Assumption, params, levels, trigger: t, claim: body })
+                return Ok(Rule { id, kind: Use::Assumption, params, levels, trigger: t, claim: body, stated: None })
             }
             return Err(err("`omega` can't tell when to use this theorem: no term in it, and not its last assumption, determines all parameters"))
         }
         if let Some(claim) = doms.pop() && self.numbers(&claim, &mut vec![]) && covers(&body, params, params - 1) && !mentions(&body, 0) {
             let trigger = k::Fuel::new(GAS).sub(&body, &Zero.expr())?;
-            return Ok(Rule { id, kind: Use::Goal, params, levels, trigger, claim })
+            return Ok(Rule { id, kind: Use::Goal, params, levels, trigger, claim, stated: None })
         }
         Err(err("expected a theorem about numbers: `<`, `<=`, `==`, `¬`, `And` and `Or` of them"))
     }
@@ -269,9 +271,19 @@ impl Problem<'_> {
         }
     }
 
-    /// A word's literal, for which a theorem says what it holds.
+    /// A word's literal or a power of two, for which a theorem says what it is.
     fn stated_value(&mut self, t: &E, value: u64) -> Option<E> {
         let at = self.values.iter().position(|v| v.term == *t).or_else(|| {
+            // `pow(2, 9)`, as in what a shift by 9 does. To see that `mul(pow(2, 9), x)`
+            // is `mul(512, x)`, the small kernel would open `x`.
+            if let Some((base, n)) = self.signature.pair(t, self.module.library("std::num::nat", "pow")) {
+                let law = self.module.library("std::num::facts", "Nat::power_value")?;
+                let (NatLit(2), NatLit(_)) = (&**base, &**n) else { return None };
+                let v = NatLit(value).expr();
+                let proof = Const(law, vec![]).expr().apps([n.clone(), v.clone(), Refl(Nat.expr(), v).expr()]);
+                self.values.push(Value { term: t.clone(), value, proof });
+                return Some(self.values.len() - 1)
+            }
             let [to_nat, of_nat] = ["BitVec::toNat", "BitVec::ofNat"].map(|name| self.module.library("std::data::bitvec::core", name));
             let law = self.module.library("std::data::bitvec::facts", "Word::literal_value")?;
             let (width, word) = self.signature.pair(t, to_nat)?;
@@ -621,7 +633,11 @@ fn applied(rule: &Rule, t: &E, proof: Option<&E>) -> Result<Option<(E, E)>> {
     if rule.kind == Use::Assumption { args.extend(proof.cloned()) }
     let mut fuel = k::Fuel::new(GAS);
     let claim = fuel.levels(&rule.claim, &levels)?;
-    Ok(Some((fuel.replace(&claim, &args, 0, 0)?, Const(rule.id, levels).expr().apps(args))))
+    let law = Const(rule.id, levels).expr();
+    // Compare the names here, for all arguments. For these arguments, the
+    // small kernel would open words to compare them.
+    let law = match &rule.stated { Some(ty) => Lam(ty.clone(), var(0)).expr().app(law), None => law };
+    Ok(Some((fuel.replace(&claim, &args, 0, 0)?, law.apps(args))))
 }
 
 impl Elab<'_, '_> {
@@ -639,8 +655,9 @@ impl Elab<'_, '_> {
         }
         if let Some(mul) = signature.product && let Some(laws) = &self.state().omega {
             let product = |id| Const(id, vec![]).expr().apps([var(1), var(0)]);
-            rules.push(Rule { id: laws.eval_mul(), kind: Use::Term, params: 2, levels: 0, trigger: product(mul),
-                claim: Id(Nat.expr(), product(signature.mul), product(mul)).expr() });
+            let claim = Id(Nat.expr(), product(signature.mul), product(mul)).expr();
+            let stated = Pi(Nat.expr(), Pi(Nat.expr(), claim.clone()).expr()).expr();
+            rules.push(Rule { id: laws.eval_mul(), kind: Use::Term, params: 2, levels: 0, trigger: product(mul), claim, stated: Some(stated) });
         }
         let domains = self.domains()?;
         // An equality of words is one of the numbers they hold.

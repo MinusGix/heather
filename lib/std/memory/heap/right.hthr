@@ -564,7 +564,7 @@ namespace Pages({ count: u64 }) {
     theorem take_at_right(s: Pages(count), { first: Nat }, { live: Blocks() }, r: Right(count, s, first, live), n: u64, small: n.toNat() <= 512, place: Option<u64>): PlaceChoice(count.toNat(), first, live, kind_of(n), place) → TakeRight(count, s, first, live, n, (s.take_at(n, place)).fst, (s.take_at(n, place)).snd) {
         match place {
             None => λ full => ⟨Refl(), Inr(Full::mk(full.left, full.right))⟩,
-            Some(b) => λ g => if h: b >> 9 < count { s.taken(r, b, n, class_small(n), in_memory(b, count, h), small, g) } else { false_elim(h(page_below(b, count, g.high))) }
+            Some(b) => λ g => if h: b >> 9 < count { s.taken(r, b, n, class_small(n), _, small, g) } else { false_elim(h(page_below(b, count, g.high))) }
         }
     }
 
@@ -577,6 +577,6 @@ namespace Pages({ count: u64 }) {
     theorem give_right(s: Pages(count), { first: Nat }, { live: Blocks() }, r: Right(count, s, first, live), b, n: u64, had: live(b.toNat()) = Some(n)): Right(count, Pages::give(s, b, n), first, with (live, b.toNat(), None)) {
         let after := with (live, b.toNat(), None);
         have a: Added(count.toNat(), first, after, live, b.toNat(), n) := Added::given(r.lie, b.toNat(), n, had);
-        if h: b >> 9 < count { s.mark_right(first, live, after, class_of(n), b, false, class_small(n), in_memory(b, count, h), r, a.page.left, sym(_, _, cong(λ(o: Option<u64>) => o.is_some(), _, _, a.was)), λ x other => sym(_, _, a.others(x, other)), Inr(a.kind_now()), a.kind_before(), a.lie_back(r.lie)) } else { false_elim(h(page_below(b, count, a.page.right))) }
+        if h: b >> 9 < count { s.mark_right(first, live, after, class_of(n), b, false, class_small(n), _, r, a.page.left, sym(_, _, cong(λ(o: Option<u64>) => o.is_some(), _, _, a.was)), λ x other => sym(_, _, a.others(x, other)), Inr(a.kind_now()), a.kind_before(), a.lie_back(r.lie)) } else { false_elim(h(page_below(b, count, a.page.right))) }
     }
 }
