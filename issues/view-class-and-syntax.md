@@ -16,10 +16,11 @@ Both exist in part, and nothing connects them any more.
 
 - `lib/std/data/vec/view.hthr` has `View<A, V>` and the plain things to view
   as: `MapModel`, `SetModel`, `BagModel` with put, delete and union.
-- `lib/std/data/store/collection_api.hthr` has 9 small classes, such as
-  `CollectionLen` and `SeqRead`. The old file had 23. Gone are the ones that
+- `lib/std/data/store/collection_api.hthr` has 14 records, such as
+  `CollectionLen` and `SeqRead`. Three containers use them. The old file had 23
+  classes, and nearly every container had instances. Gone are the ones that
   were worth most: `Map`, `OrderedMap`, `MinQueue`, `QueuePop`, `HandleAlloc`,
-  `SetInsertBounded`, and those for containers of fixed size.
+  `OrderedSeq`, and those for containers of fixed size.
 - The old classes marked the key and value types as results of the search
   (`class Lookup<C, out K, out V>`). So `m[k]` knew its type from `m` alone.
   The new ones are plain records that a caller passes by hand.
@@ -40,6 +41,12 @@ Both exist in part, and nothing connects them any more.
 
 - The classes again, found by instance search, with `m[k]`, `for` and `x ∈ s`
   using them.
+- The laws of the plain things themselves. `by ground` proves the ones about one
+  key, such as "delete after put is delete", so few need a name.
+- A tactic for membership in set expressions. `lib/std/data/set/solve.hthr` has the
+  theorem, and nothing turns a goal into its input. `by ground` proves
+  `x ∈ s ∪ t → x ∈ t ∪ s` for bit sets, and not a goal with an insertion and
+  `x ≠ y`. The old `set_solve` did both.
 - For each operation of a container one equation, such as
   `view(set(m, k, v)) ≈ put(view(m), k, v)`, that rewriting applies by itself.
   The usual laws of a map then follow once, for all of them.

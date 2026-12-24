@@ -75,3 +75,5 @@
 {"slug": "sort-sorted-out-correct", "group": "J", "decision": "rewrite", "reason": "The old sort tool is gone; the compiled sort of today has the same unproved claim", "lost": false, "minus": false}
 {"slug": "tree-library-public-shape", "group": "J", "decision": "rewrite", "reason": "Still true: folds take a record and nothing is in the Tree namespace", "lost": false, "minus": false}
 {"slug": "uncurried-recursions-library-sweep", "group": "J", "decision": "rewrite", "reason": "The files it named are done, and 378 places in the rest of the library are left", "lost": false, "minus": false}
+{"slug": "data-structures-stored-in-lists", "group": "J", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "loop-and-invariant-tactics", "group": "J", "decision": "new", "reason": "", "lost": true, "minus": false}

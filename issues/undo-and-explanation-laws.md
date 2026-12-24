@@ -16,19 +16,38 @@ they do it right.
   two elements, that there is one whenever they are merged, and what undoing
   gives back. `uf/diseq.hthr` (pairs that must stay apart) and
   `uf/annotated.hthr` (a value per class) lost their laws in the same way.
-  The plain `uf/union_find.hthr` kept its main laws.
-- **A store with reused slots** (`lib/std/data/store/store.hthr`): a key to a
-  freed slot must read nothing. One theorem covers reuse of a slot. The laws
-  for freeing, for allocating while other keys stay valid, and for paths into
-  a value (old file `store_path.hthr`) are gone.
+  The plain `uf/union_find.hthr` kept its main laws. `graph/kruskal_paths.hthr`
+  proves that a path exists, and no longer that `buf_explain` finds it.
+- **A store with reused slots** (`lib/std/data/store/store.hthr`, on
+  `hash/slot_map.hthr`): the slot map proves that a key to a freed slot reads
+  nothing, and that allocating and freeing leave the other keys alone. Missing
+  are keeping only some of the values (`retain`), and the laws for paths into a
+  value (old file `store_path.hthr`): two keys or paths that differ don't
+  disturb each other.
 - **E-graph** (`lib/std/data/egraph`): merging and closing are proved sound.
   The choice of the cheapest term is proved only under conditions the caller
   has to supply. The search for a pattern, with its proof, is gone.
+- **Congruence closure** (`uf/cc`): what it concludes is proved right. That it
+  misses nothing is proved only for tables that are assumed complete, and undoing
+  only for single steps.
 
 Who would use it: search and equality tactics written in Heather, the
 optimizer of the native compiler, which has an e-graph of its own, and heaps
 with handles in the ownership design
 (`docs/language/ownership-k1-design.md`).
+
+The first law to bring back:
+
+```
+if buf_explain(u, x, y) == Some(steps), and every edge in u joins equal values,
+then x and y have equal values
+```
+
+## How to divide it
+
+`uf/`, `store/` and `egraph/` can be done side by side, except that `egraph/`
+uses `uf/`. Take `uf/backtrack.hthr` first. For the e-graph, first see whether
+the library and the native optimizer should share one.
 
 ## Done when
 
