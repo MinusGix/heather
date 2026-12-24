@@ -1,0 +1,2 @@
+// Number theory. `lib/std/number/README.md` shows what is here.
+export import self::number::chinese;

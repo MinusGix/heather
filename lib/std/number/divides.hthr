@@ -33,6 +33,13 @@ namespace Divides {
 
     theorem refl(n: ℕ): Divides(n, n) { of(1, by ring) }
 
+    theorem of_zero({ n: ℕ }, h: Divides(0, n)): n = 0 {
+        calc {
+            n = n % 0 := by rw(mod_zero(n)),
+            _ = 0 := h,
+        }
+    }
+
     theorem one(n: ℕ): Divides(1, n) { of(n, by ring) }
 
     theorem zero(n: ℕ): Divides(n, 0) { of(0, by ring) }
@@ -103,10 +110,7 @@ namespace Divides {
 
     theorem antisymm({ m, n: ℕ }, h: Divides(m, n), g: Divides(n, m)): m = n {
         match n generalizing (h, g) {
-            0 => calc {
-                m = m % 0 := by rw(mod_zero(m)),
-                = 0 := g
-            },
+            0 => of_zero(g),
             k + 1 => {
                 have some: 0 < Succ(k) := by omega;
                 have up: m <= Succ(k) := le(h, some);
@@ -128,5 +132,20 @@ namespace Divides {
         have parts: b * (a / b) + a % b = a := Nat::div_add_mod(a, b);
         rw(-parts);
         add(mul_right(h, a / b), g)
+    }
+
+    theorem mod_eq({ d, n, a, b: ℕ }, h: Divides(d, n), same: a % n = b % n): a % d = b % d {
+        match d generalizing (h) {
+            0 => {
+                have none: n = 0 := of_zero(h);
+                rw(none) in same;
+                same
+            },
+            c + 1 => calc {
+                a % Succ(c) = a % n % Succ(c) := by rw(mod_mod_of_dvd(a, n, Succ(c), by omega, h)),
+                _ = b % n % Succ(c) := by rw(same),
+                _ = b % Succ(c) := mod_mod_of_dvd(b, n, Succ(c), by omega, h),
+            },
+        }
     }
 }

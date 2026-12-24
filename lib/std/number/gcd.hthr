@@ -1,6 +1,7 @@
 // The greatest common divisor, found by Euclid's algorithm, and Bézout's
 // identity: `gcd(a, b)` is a sum of a multiple of `a` and a multiple of `b`.
 export import self::divides;
+export import self::integers;
 import std::core::loop;
 
 // `b` and `a % b` have the same common divisors as `a` and `b`, and are smaller.
@@ -133,6 +134,6 @@ theorem bezout_identity(a, b: ℕ): OfNat(a) * bezout(a, b).fst + OfNat(b) * bez
     };
     ?step := λ a b h ih => {
         rw(gcd_step(a, b, h), bezout_step(a, b, h));
-        by ring(Int::div_add_mod(a, b), ih)
+        by ring(Int::of_nat_div_add_mod(a, b), ih)
     };
 }

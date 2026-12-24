@@ -1,0 +1,139 @@
+// Quotients and remainders of whole numbers.
+//
+// `ring` proves equations of whole numbers from others, which it can't do for natural
+// ones. So a fact about natural numbers is often easiest to see here: `OfNat(n)` is
+// `n` as a whole number. For `0 < n`, `a % n` is from `0` up to `n - 1`.
+export import std::num::int::ring;
+export import self::division;
+
+theorem rounds_down: (-7: Int) / 2 = -4 ∧ (-7: Int) % 2 = 1 { ⟨Refl(), Refl()⟩ }
+
+theorem Int::parts_of_step(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)): b * iquot(s) + irem(s) = a {
+    match s generalizing (h) {
+        IntDivMod::mk(q, r) => {
+            have parts: q * b + r = a := h;
+            by ring(parts)
+        }
+    }
+}
+
+theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= irem(s) ∧ irem(s) < abs(b) {
+    match s generalizing (h) {
+        IntDivMod::mk(q, r) => h
+    }
+}
+
+namespace Int {
+    theorem of_nat_lt(m, n: ℕ, h: m < n): OfNat(m) < OfNat(n) { (ofNat_lt_iff(m, n)).mp(h) }
+
+    theorem of_nat_mul(m, n: ℕ): OfNat(m * n) = OfNat(m) * OfNat(n) {
+        rw(Nat::mul_eq(m, n));
+        Refl()
+    }
+
+    theorem of_nat_div_add_mod(a, b: ℕ): OfNat(b) * OfNat(a / b) + OfNat(a % b) = OfNat(a) {
+        have parts: OfNat(mul(a / b, b) + a % b) = OfNat(a) := by rw(div_mul_add_mod(a, b));
+        by ring(parts)
+    }
+
+    theorem div_add_mod(a, b: Int): b * (a / b) + a % b = a { parts_of_step(a, b, idivmod(a, b), divmod_reconstruct(a, b)) }
+
+    theorem mod_bounds(a: Int, { b: Int }, pos: 0 < b): 0 <= a % b ∧ a % b < b {
+        have some: b = 0 → Empty := λ none => {
+            rw(none) in pos;
+            ilt_irrefl(0, pos)
+        };
+        have same: abs(b) = b := abs_of_nonneg(b, by linarith);
+        have bounds: 0 <= a % b ∧ a % b < abs(b) := bounds_of_step(b, idivmod(a, b), divmod_bounds(a, b, some));
+        rw(same) in bounds;
+        bounds
+    }
+
+    theorem add_one_le({ a, b: Int }, h: a < b): a + 1 <= b {
+        rw(add_one(a));
+        h
+    }
+
+    theorem mul_le({ a, b, c: Int }, h: a <= b, pos: 0 <= c): c * a <= c * b { by linarith(OrderedRing::mul_le::<Int>(h, pos)) }
+
+    // The only multiple of `n` between `-n` and `n` is zero.
+    theorem small_multiple({ n, k: Int }, pos: 0 < n, low: -n < n * k, high: n * k < n): k = 0 {
+        match ilt_trichotomy(k, 0) {
+            Inl(down) => {
+                have far: n * (k + 1) <= n * 0 := mul_le(add_one_le(down), by linarith);
+                false_elim(by linarith)
+            },
+            Inr(rest) => match rest {
+                Inl(same) => same,
+                Inr(up) => {
+                    have far: n * (0 + 1) <= n * k := mul_le(add_one_le(up), by linarith);
+                    false_elim(by linarith)
+                },
+            },
+        }
+    }
+
+    // The quotient and the remainder are the only two numbers with this.
+    theorem div_mod_unique({ a, b, q, r: Int }, parts: a = b * q + r, low: 0 <= r, high: r < b): a / b = q ∧ a % b = r {
+        have whole: b * (a / b) + a % b = a := div_add_mod(a, b);
+        have bounds: 0 <= a % b ∧ a % b < b := mod_bounds(a, by linarith);
+        have apart: b * (a / b - q) = r - a % b := by ring(parts, whole);
+        have same: a / b - q = 0 := small_multiple(by linarith, ?low, ?high);
+        ?low := {
+            rw(apart);
+            by linarith
+        };
+        ?high := {
+            rw(apart);
+            by linarith
+        };
+        ⟨by ring(same), by ring(parts, whole, same)⟩
+    }
+
+    // Two numbers have the same remainder when they differ by a multiple.
+    theorem mod_eq({ a, b: Int }, { n: ℕ }, k: Int, h: a = b + OfNat(n) * k): a % OfNat(n) = b % OfNat(n) {
+        match n generalizing (h) {
+            0 => {
+                have same: a = b := by ring(h);
+                by rw(same)
+            },
+            m + 1 => {
+                let n: Int := OfNat(Succ(m));
+                have pos: 0 < n := of_nat_lt(0, Succ(m), by omega);
+                have bounds: 0 <= b % n ∧ b % n < n := mod_bounds(b, pos);
+                have parts: a = n * (b / n + k) + b % n := by ring(h, div_add_mod(b, n));
+                (div_mod_unique(parts, bounds.left, bounds.right)).right
+            },
+        }
+    }
+
+    theorem mod_nonneg(a: Int, { n: ℕ }, pos: 0 < n): 0 <= a % OfNat(n) { (mod_bounds(a, of_nat_lt(0, n, pos))).left }
+
+    theorem factor_of_mod_eq({ a, b: Int }, { n: ℕ }, h: a % OfNat(n) = b % OfNat(n)): ∃ k: Int, a = b + OfNat(n) * k {
+        ⟨a / OfNat(n) - b / OfNat(n), by ring(h, div_add_mod(a, OfNat(n)), div_add_mod(b, OfNat(n)))⟩
+    }
+
+    theorem mod_of_nat(a, n: ℕ): OfNat(a) % OfNat(n) = OfNat(a % n) {
+        match n {
+            0 => by rw(mod_zero(a)),
+            m + 1 => by rw(-ldiv_mod(a, Succ(m), by omega)),
+        }
+    }
+}
+
+// Numbers have the same remainder when they differ by a multiple, also a negative one.
+theorem Nat::mod_eq({ a, b, n: ℕ }, k: Int, h: OfNat(a) = OfNat(b) + OfNat(n) * k): a % n = b % n {
+    ofnat_inj(a % n, b % n, calc {
+        OfNat(a % n) = OfNat(a) % OfNat(n) := by rw(Int::mod_of_nat(a, n)),
+        _ = OfNat(b) % OfNat(n) := Int::mod_eq(k, h),
+        _ = OfNat(b % n) := Int::mod_of_nat(b, n),
+    })
+}
+
+theorem Nat::factor_of_mod_eq({ a, b, n: ℕ }, h: a % n = b % n): ∃ k: Int, OfNat(a) = OfNat(b) + OfNat(n) * k {
+    Int::factor_of_mod_eq(calc {
+        OfNat(a) % OfNat(n) = OfNat(a % n) := Int::mod_of_nat(a, n),
+        _ = OfNat(b % n) := by rw(h),
+        _ = OfNat(b) % OfNat(n) := by rw(Int::mod_of_nat(b, n)),
+    })
+}

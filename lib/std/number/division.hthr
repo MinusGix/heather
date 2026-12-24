@@ -5,7 +5,6 @@
 export import std::num;
 export import std::num::facts;
 export import std::core::condition;
-export import std::num::int::ring;
 import std::core::loop;
 
 namespace Nat {
@@ -98,18 +97,5 @@ namespace Nat {
         };
         rw((div_mod_unique(parts, small)).right);
         (div_mod_unique(scaled, mul_lt(pos, small))).right
-    }
-}
-
-// The same for whole numbers, where `ring` can use it.
-namespace Int {
-    theorem of_mul(a, b: ℕ): OfNat(a * b) = OfNat(a) * OfNat(b) {
-        rw(Nat::mul_eq(a, b));
-        Refl()
-    }
-
-    theorem div_add_mod(n, d: ℕ): OfNat(d) * OfNat(n / d) + OfNat(n % d) = OfNat(n) {
-        have parts: OfNat(mul(n / d, d) + n % d) = OfNat(n) := by rw(div_mul_add_mod(n, d));
-        by ring(parts)
     }
 }
