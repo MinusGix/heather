@@ -215,11 +215,19 @@ namespace Places {
 
         fn stored(k, j: Nat, xs: List<Near>) → List<Near> { merge([Near::mk(j, Says::mk(Know::apart, Know::beside, true, false, false))])(each(stored_in(k), xs)) }
 
+        // The newest first, and each once.
+        fn put_number(n: Nat, xs: List<Nat>) → List<Nat> {
+            match xs {
+                Nil => [n],
+                Cons(x, xs) with (ih) => on_side(leb(Succ(x), n), Cons(n, Cons(x, xs)), on_side(same(x, n), Cons(x, xs), Cons(x, ih)))
+            }
+        }
+
         // The owners in which `*r` may lie, from its row.
         fn homes(k: Nat, xs: List<Near>) → List<Nat> {
             match xs {
                 Nil => Nil,
-                Cons(e, _) with (ih) => on_side(Bool::or(leb(k, e.who), is_apart(e.says.to)), ih, Cons(e.who, ih))
+                Cons(e, _) with (ih) => on_side(Bool::or(leb(k, e.who), is_apart(e.says.to)), ih, put_number(e.who, ih))
             }
         }
 
@@ -316,14 +324,6 @@ namespace Places {
         }
 
         // ## The operations
-        fn put_number(n: Nat, xs: List<Nat>) → List<Nat> {
-            match xs {
-                Nil => [n],
-                Cons(x, xs) with (ih) => on_side(leb(Succ(x), n), Cons(n, Cons(x, xs)), on_side(same(x, n), Cons(x, xs), Cons(x, ih)))
-            }
-        }
-
-        // The newest first.
         fn numbers(k: Nat, far: List<Name>) → List<Nat> {
             match far {
                 Nil => Nil,
