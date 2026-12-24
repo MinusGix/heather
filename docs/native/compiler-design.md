@@ -791,7 +791,7 @@ sketch, with its list, ran out of steps at 80 operations. Five things keep it st
 *Tests on one value inside each other* cost more than a straight line, since each new fact about the value looks at all its users again. `character_width` in [loops.hthr](../../lib/native/examples/loops.hthr) has 21
 operations and takes 9 million steps, and `utf8_valid` of the race takes about half of the 100 million that a build may use.
 
-For small functions, the optimizer pays for itself: `sum` with it compiles in fewer steps than `sum` without it, because the stages after it have less to do.
+For small functions, the optimizer nearly pays for itself, because the stages after it have less to do: `memchr` takes the same steps with and without it, `memcmp` fewer, and `sum` and `crc32` a fifth more.
 
 ### Tests
 
@@ -815,25 +815,26 @@ Operations without the constants, which are mostly part of an instruction. The f
 
 | | before | after | bytes before | after |
 | --- | --- | --- | --- | --- |
-| `sum` | 2 + 8 | 1 + 4 | 92 | 42 |
-| `memchr` | 1 + 8 | 0 + 4 | 124 | 58 |
-| `memcmp` | 5 + 8 | 0 + 7 | 158 | 83 |
+| `sum` | 1 + 4 | 1 + 4 | 48 | 42 |
+| `memchr` | 1 + 5 | 0 + 4 | 97 | 58 |
+| `memcmp` | 5 + 5 | 0 + 7 | 127 | 83 |
 | `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
-| `lower_bound` | 0 + 36 | 0 + 7 | 454 | 64 |
-| `sort` | 0 + 56 | 0 + 12 | *refused* | 106 |
-| `crc32` | 2 + 9 | 1 + 10 | | 73, and the table |
-| `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
-| `table_sum`, with `y * w + x` in the inner loop | 0 + 36 | 0 + 9 | | |
-| `scaled`, which divides `a / b` in its loop | 0 + 14, with 2 divisions | 2 + 10, one division, before the loop | | |
-| `four_products`, a loop of 4 rounds | 0 + 12 | 15 + 0 | | |
-| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 12, with 2 products | 0 + 5, no product | | |
-| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 39 | 0 + 8 | | |
-| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | | |
+| `lower_bound` | 0 + 9 | 0 + 7 | 128 | 64 |
+| `sort` | 0 + 15 | 0 + 12 | 179 | 122 |
+| `crc32` | 2 + 9 | 1 + 10 | 80 | 73, both with the table |
+| `fill_sum`, with `a * b + 7` in its loop | 0 + 7 | 2 + 5 | 64 | 55 |
+| `table_sum`, with `y * w + x` in the inner loop | 0 + 8 | 0 + 9 | 99 | 99 |
+| `scaled`, which divides `a / b` in its loop | 0 + 7, with a division | 2 + 10, the division before the loop | 105 | 104 |
+| `four_products`, a loop of 4 rounds | 0 + 6 | 15 + 0 | 58 | 56 |
+| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 6, with a product | 0 + 5, no product | 62 | 46 |
+| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 10 | 0 + 8 | 108 | 79 |
+| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | 41 | 39 |
 
 What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
 A table of constants isn't counted here. Its place is computed once, before the loop.
 
-`sort` had no code because the reader writes a loop once for each of its results, and the copies used an old buffer. The copies compute the same values, so they are the same classes, and all but one go away.
+The reader reads each value once now, so there is much less to clean up than there was. Before that, a loop with several results was written once for each of them, and `lower_bound` came as 36 operations.
+The copies computed the same values, so the graph had them as one, and as many operations were left as now.
 
 ### Next to gcc
 

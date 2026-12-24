@@ -15,6 +15,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Checked in full on fff4ceeae, with master 8170ef8b8 and machine code 7a5e19f64: 1164 tests passed and none failed.
 
 ## Remaining
+- Tests inside each other cost the square of their number, and everything else grows with the program ([issue](../issues/tests-inside-each-other-cost-squared.md)). This comes before new rules.
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
 - 64-bit divisions by a constant stay divisions (question 300).
 - Overwritten stores stay if a label or a loop is in between ([[bytes-level-passes]]).
