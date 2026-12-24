@@ -34,7 +34,7 @@ impl Symbol {
         }
     }
 
-    pub(super) fn text(self) -> &'static str { &self.0.name }
+    pub fn text(self) -> &'static str { &self.0.name }
 }
 
 impl Deref for Symbol {

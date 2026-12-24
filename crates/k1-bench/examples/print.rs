@@ -31,7 +31,12 @@ fn run() {
         let before = fuel.remaining();
         let value = kernel.evaluate(0, &[], &Node::Const(id, vec![]).expr(), &mut fuel).unwrap();
         eprintln!("{name}: {} steps, {:.1?}", before - fuel.remaining(), start.elapsed());
-        let words = match &*value { &Node::NatLit(n) => vec![n], Node::NatBig(ws) => ws.clone(), Node::Zero => vec![], other => panic!("not a number: {other:?}") };
+        let words = match &*value { &Node::NatLit(n) => vec![n], Node::NatBig(ws) => ws.clone(), Node::Zero => vec![], other => {
+            // The names say where it is stuck: at a theorem, whose proof isn't here, or at a value that isn't known.
+            let text = format!("{other:?}");
+            let names: Vec<&str> = text.split("Const(").skip(1).filter_map(|s| linked.symbols.get(s.split(',').next()?.parse::<usize>().ok()?)).map(|s| s.text()).collect();
+            panic!("not a number: {} … {}", names[..names.len().min(30)].join(" "), names[names.len().saturating_sub(30)..].join(" "))
+        } };
         let mut bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         while bytes.last() == Some(&0) { bytes.pop(); }
         bytes.reverse();

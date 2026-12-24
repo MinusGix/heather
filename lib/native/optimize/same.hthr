@@ -227,7 +227,8 @@ namespace Native {
     // Tables of constants aren't compared.
     fn same_op(a, b: Op) → Option<a == b> {
         match a {
-            word(v, x) => match b { word(w, y) => same_word(v, w, x, y, widths(v, w)), _ => None },
+            // `same_width` gives a proof that computes, which the values are carried along.
+            word(v, x) => match b { word(w, y) => same_word(v, w, x, y, same_width(v, w)), _ => None },
             flag(x) => match b { flag(y) => same_one(Op::flag, same_bit(x, y)), _ => None },
             data(_, _) => None,
             arith(k, v) => match b { arith(l, w) => same_with(Op::arith, same_kind(arith_number, arith_back, arith_right, k, l), widths(v, w)), _ => None },
