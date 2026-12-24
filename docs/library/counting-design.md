@@ -247,6 +247,22 @@ theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::
 3. **Theorems about all programs of a language,** such as "no program needs fewer", want a program as data. `Method` (§5) is that, and leads to every other language. How the two fit together isn't written down.
 4. **Who writes `merge::program`?** `by read` goes through a function in the same way, and what to do with each part is said by theorems of the library (`register native`). It knows one language. Rules for each language would be the general form. That is large, and by hand one can learn first what it has to do.
 
+### What connects a program with its function
+
+Minus, a little later: is it a fundamental issue, that compiling and complexity relate to an embedding, and not to the program itself? And would an elaborator in Heather resolve it?
+
+**There is a way from a text to its function, and none back.** What a text means is a function of the text. What the text of a function is can't be asked: `merge` and `merge_twice` are one function, so anything that takes a function says the same of both (§2). This is so in every language in which equal things can replace each other, and it isn't a gap in Heather.
+
+**So a statement starts from the program, and not from the function.** Here is a program `p`, as a value. This is what it means, and this is what it costs. The function in it is the real one, and no copy: `Native(merge)` has a proof about `merge` itself. Only `p` is built. For machine code that is all one wants, since `p` is what runs.
+
+**What it can't say:** "and `p` is what stands in the file". A person sees that, or believes the elaborator.
+
+**With an elaborator in Heather the text is a value too,** and there is a start: [`lib/k1`](../../lib/k1/README.md) reads a text and makes a term of it, for a fragment. Then "this text means `merge`" is a theorem, and "this text compares at most so often" is one about the text. Two things stay:
+- That this value is the text in the file. It's a comparison of two texts, so nothing is left to understand in it.
+- Heather can't say in itself what *every* text of Heather means, or it would prove itself consistent (Gödel). For a large part of it, it can.
+
+**Nobody should have to read `merge::program`,** no more than machine code. One reads `merge`, and the statement.
+
 ## 6. Side by side
 
 | | From outside | Calls as a value | **Heather writes the count** | A method that asks |
