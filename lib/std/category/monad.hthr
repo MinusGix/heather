@@ -223,27 +223,27 @@ theorem list_join_map_single<A>(xs: List<A>): list_join(map(xs, |x: A| [x])) == 
 theorem list_join_append<A>(xs, ys: List<List<A>>): list_join(append(xs, ys)) == append(list_join(xs), list_join(ys)) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => trans(list_join(append(Cons(x, t), ys)), append(x, append(list_join(t), list_join(ys))), append(list_join(Cons(x, t)), list_join(ys)), cong_append_r(x, list_join(append(t, ys)), append(list_join(t), list_join(ys)), ih), sym(append(append(x, list_join(t)), list_join(ys)), append(x, append(list_join(t), list_join(ys))), append_assoc(x, list_join(t), list_join(ys))))
+        Cons(x, t) with (ih) => cong_append_r(x, list_join(append(t, ys)), append(list_join(t), list_join(ys)), ih).trans(append_assoc(x, list_join(t), list_join(ys)).symm)
     }
 }
 
 theorem list_join_assoc<A>(xs: List<List<List<A>>>): list_join(map(xs, list_join<A>)) == list_join(list_join(xs)) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => trans(list_join(map(Cons(x, t), list_join<A>)), append(list_join(x), list_join(list_join(t))), list_join(list_join(Cons(x, t))), cong_append_r(list_join(x), list_join(map(t, list_join<A>)), list_join(list_join(t)), ih), sym(list_join(append(x, list_join(t))), append(list_join(x), list_join(list_join(t))), list_join_append(x, list_join(t))))
+        Cons(x, t) with (ih) => cong_append_r(list_join(x), list_join(map(t, list_join<A>)), list_join(list_join(t)), ih).trans(list_join_append(x, list_join(t)).symm)
     }
 }
 
 theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B): list_join(map(xs, |x: List<A>| map(x, f))) == map(list_join(xs), f) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => trans(list_join(map(Cons(x, t), |u: List<A>| map(u, f))), append(map(x, f), map(list_join(t), f)), map(list_join(Cons(x, t)), f), cong_append_r(map(x, f), list_join(map(t, |u: List<A>| map(u, f))), map(list_join(t), f), ih), sym(map(append(x, list_join(t)), f), append(map(x, f), map(list_join(t), f)), map_append(x, list_join(t), f)))
+        Cons(x, t) with (ih) => cong_append_r(map(x, f), list_join(map(t, |u: List<A>| map(u, f))), map(list_join(t), f), ih).trans(map_append(x, list_join(t), f).symm)
     }
 }
 
 // Small types with pointwise equality on arrows. This is the discrete
 // setoid case, where every function respects the relation by transport.
-fn TypeCat() → Category.[1] { Category::mk(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) == g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => sym(f(x), g(x), p(x)), λ A B f g h p q x => trans(f(x), g(x), h(x), p(x), q(x)), λ A B D f f2 g g2 p q x => trans(g(f(x)), g(f2(x)), g2(f2(x)), cong(g, f(x), f2(x), p(x)), q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl()) }
+fn TypeCat() → Category.[1] { Category::mk(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) == g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => p(x), λ A B f g h p q x => p(x).trans(q(x)), λ A B D f f2 g g2 p q x => cong(g, f(x), f2(x), p(x)).trans(q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl()) }
 
 theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) == g(x), x: Option<A>): Option::map(x, f) == Option::map(x, g) {
     match x {
@@ -256,7 +256,7 @@ fn option_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => Opti
 
 fn option_monad() → Monad(TypeCat(), option_functor()) { Monad::mk(NatTrans::mk(λ A a => Some(a), λ A B f a => Refl()), NatTrans::mk(λ A x => option_join(x), λ A B f x => option_join_natural(x, f)), λ A x => option_join_map_some(x), λ A x => Refl(), λ A x => option_join_assoc(x)) }
 
-fn list_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => List<A>, λ A B f x => map(x, f), λ A B f g p x => list_map_resp(f, g, p, x), λ A x => map_id(x), λ A B D f g x => sym(map(map(x, f), g), map(x, |a: A| g(f(a))), map_map(x, f, g))) }
+fn list_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => List<A>, λ A B f x => map(x, f), λ A B f g p x => list_map_resp(f, g, p, x), λ A x => map_id(x), λ A B D f g x => map_map(x, f, g)) }
 
 fn list_monad() → Monad(TypeCat(), list_functor()) { Monad::mk(NatTrans::mk(λ A a => [a], λ A B f a => Refl()), NatTrans::mk(λ A x => list_join(x), λ A B f x => list_join_natural(x, f)), λ A x => list_join_map_single(x), λ A x => append_nil(x), λ A x => list_join_assoc(x)) }
 

@@ -112,7 +112,7 @@ namespace Prog {
                 translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
                 load(loc) => {
                     let las = h.fst;
-                    have same: List::map(see.mem, las) == List::map(see'.mem, las) = each_same(see.mem, see'.mem, las, each_mono(|la, k| flip(more(la, k.snd).snd), _, h.snd.fst.snd));
+                    have same: List::map(see.mem, las) == List::map(see'.mem, las) = each_same(see.mem, see'.mem, las, each_mono(|la, k| more(la, k.snd).snd, _, h.snd.fst.snd));
                     (las, ((h.snd.fst.fst, each_mono(|la, k| (k.fst, more(la, k.snd).fst), _, h.snd.fst.snd)), eq_subst_r(|bs: List<Byte>| Looks(own, place, see', fault, done, k(Bits::ofBytes(8 * List::length(loc), bs))), same, rec(_, h.snd.snd))))
                 },
                 _ => h

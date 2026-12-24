@@ -560,9 +560,15 @@ impl Elab<'_, '_> {
     /// A proof that there is such a place. It becomes a part of the value, and
     /// goals show it, so a hypothesis that says this comes before `omega`. It
     /// is the one that `xs.at(i)` finds for an argument that is left out: the
-    /// oldest, so that one that is added later changes nothing.
+    /// oldest, so that one that is added later changes nothing. A place in a
+    /// matrix is two numbers, and each half of `i < m ∧ j < n` has its own proof.
     fn inside(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
-        let bound = self.a.zonk(bound)?;
+        let mut bound = self.a.zonk(bound)?;
+        if matches!(self.ast[i].kind, X::Tuple(_)) { bound = self.a.plain(self.module, bound, d)?; }
+        if let Some((_, [p, q])) = self.both_parts(bound, d)? {
+            let (left, right) = (self.inside(p, i, d)?, self.inside(q, i, d)?);
+            return Ok(self.known_call("std::core::logic", "And::mk", &[(left, p), (right, q)])?.0)
+        }
         if self.a.unsolved(bound)? == 0 {
             for depth in 1..=self.ctx.len() {
                 if self.renamed(depth) { continue }

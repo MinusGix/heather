@@ -27,21 +27,21 @@ namespace Ground {
     theorem neither(a, b: Bool, h: Bool::or(a, b) == false): And<a == false, b == false> {
         match a generalizing (h) {
             false => ⟨Refl(), h⟩,
-            true => ⟨h, false_elim(differ(sym(true, false, h)))⟩
+            true => ⟨h, false_elim(differ(h))⟩
         }
     }
 
     theorem not_true(a: Bool, h: Bool::not(a) == true): a == false {
         match a generalizing (h) {
             false => Refl(),
-            true => sym(false, true, h)
+            true => h
         }
     }
 
     theorem not_false(a: Bool, h: Bool::not(a) == false): a == true {
         match a generalizing (h) {
             true => Refl(),
-            false => sym(true, false, h)
+            false => h
         }
     }
 

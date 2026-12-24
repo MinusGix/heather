@@ -91,9 +91,9 @@ namespace HeapTree<A: Compare> {
 
     theorem count_merge(s, t: HeapTree<A>, a: A): s.merge(t).count(a) = s.count(a) + t.count(a) {
         match s generalizing (t) {
-            leaf => sym(_, _, add_left_zero(t.count(a))),
+            leaf => add_left_zero(t.count(a)),
             node(m, x, b, c) with (_, into_c) => match t {
-                leaf => sym(_, _, plus_zero_right(node(m, x, b, c).count(a))),
+                leaf => plus_zero_right(node(m, x, b, c).count(a)),
                 node(n, y, d, e) with (_, into_e) => if le: x <= y {
                     rw(count_join(x, b, c.merge(node(n, y, d, e)), a), into_c(node(n, y, d, e)), count_node(m, x, b, c, a));
                     by omega
@@ -108,7 +108,7 @@ namespace HeapTree<A: Compare> {
     theorem items_of_none({ t: HeapTree<A> }, h: t.top() = None): t.items() = Multiset::empty {
         match t generalizing (h) {
             leaf => Refl(),
-            node(_, x, _, _) => Option::none_ne_some(x, sym(_, _, h), _),
+            node(_, x, _, _) => Option::none_ne_some(x, h, _),
         }
     }
 
@@ -273,9 +273,9 @@ namespace HeapTree<A: Compare> {
 
     theorem size_merge(s, t: HeapTree<A>): s.merge(t).size() = s.size() + t.size() {
         match s generalizing (t) {
-            leaf => sym(_, _, add_left_zero(t.size())),
+            leaf => add_left_zero(t.size()),
             node(m, x, a, b) with (_, into_b) => match t {
-                leaf => sym(_, _, plus_zero_right(node(m, x, a, b).size())),
+                leaf => plus_zero_right(node(m, x, a, b).size()),
                 node(n, y, c, d) with (_, into_d) => if le: x <= y {
                     rw(size_join(x, a, b.merge(node(n, y, c, d))), into_b(node(n, y, c, d)));
                     by ground(size)
@@ -290,7 +290,7 @@ namespace HeapTree<A: Compare> {
     theorem size_rest({ t: HeapTree<A> }, { x: A }, h: t.top() = Some(x)): t.size() = t.rest().size() + 1 {
         match t generalizing (h) {
             leaf => Option::none_ne_some(x, h, _),
-            node(_, _, s, t) => sym(_, _, cong(λ n => n + 1, _, _, size_merge(s, t))),
+            node(_, _, s, t) => cong(λ n => n + 1, _, _, size_merge(s, t)).symm,
         }
     }
 

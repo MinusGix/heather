@@ -34,7 +34,7 @@ inst fn default_option<A>() → Default<Option<A>> { Default::mk(None) }
 fn identity_monoid<A>(op as ⋄: A → A → A, e: A, assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z), left: ∀ x: A, e ⋄ x = x, right: ∀ x: A, x ⋄ e = x) → Monoid<A>(op) { Monoid::mk(MonoidRel::mk(λ x => Refl(), sym<A>, trans<A>, binary(op), assoc, e, left, right)) }
 
 fn identity_comm_monoid<A>(op as ⋄: A → A → A, e: A, assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z), left: ∀ x: A, e ⋄ x = x, comm: ∀ x, y: A, x ⋄ y = y ⋄ x) → CommMonoid<A>(op) {
-    let m := identity_monoid(op, e, assoc, left, λ x => trans(x ⋄ e, e ⋄ x, x, comm(x, e), left(x)));
+    let m := identity_monoid(op, e, assoc, left, λ x => comm(x, e).trans(left(x)));
     CommMonoid::mk(CommMonoidRel::mk(m.laws, comm))
 }
 

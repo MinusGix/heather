@@ -5,7 +5,7 @@
 //! a long chain of imports is not left for the end. The outcome does not
 //! depend on timing: failing modules are reported in the order of
 //! `Build::batches`. Whoever wants only one gets the first of them.
-use super::{editor, failures::Failures, trace, Build, Crew, Hash, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
+use super::{editor, failures::Failures, trace, Refusal, Build, Crew, Hash, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
 use heather_k1::hash::HashMap;
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
     sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
@@ -187,7 +187,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                         .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
                     let outcome = outcome.map_err(|e| {
                         let _phase = trace::phase("find every error");
-                        let found = || editor::every_error(name, project, done).ok().filter(|found| !found.errors.is_empty());
+                        let found = || editor::every_error(name, project, done).ok();
                         let found = if every { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
                         (e, found)
                     });
@@ -219,8 +219,12 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
         for (i, name) in graph.order.iter().enumerate() {
             let file = &project.0[*name];
             match failed.remove(&i) {
-                Some((_, Some(found))) => all.add(&file.label, file.source, &found),
-                Some((e, None)) => all.join(Failures::one(&file.label, render(name, e, project).to_string())),
+                Some((_, Some(found))) if !found.errors.is_empty() => all.add(&file.label, file.source, &found),
+                Some((e, found)) => {
+                    // That search goes over the module on one thread.
+                    let alone = found.is_some() && e.get_ref().is_some_and(|e| e.is::<Refusal>());
+                    all.join(Failures::one(&file.label, render(name, e, project).to_string(), alone))
+                }
                 None if graph.offers[i].is_none() => all.wait(&file.label),
                 None => {}
             }

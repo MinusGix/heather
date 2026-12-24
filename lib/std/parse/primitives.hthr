@@ -143,8 +143,8 @@ struct RecognizedHead<T, A>(pick: T → Option<A>, source: List<T>, begin, end: 
 // Grammar proofs use this to prepend the recognized token to a continuation's spelling.
 theorem recognized_head<T, A>(pick: T → Option<A>, source: List<T>, begin, end: Cursor<T>(source), value: A, proof: Recognized<T, A>(pick, source, begin, end, value)): RecognizedHead<T, A>(pick, source, begin, end, value) {
     let selected = selected_head(pick, rest(source, begin), value, proof.right);
-    let boundary = trans(rest(source, end), drop(source, Succ(begin.offset)), drop(rest(source, begin), 1), cong(|n: Nat| drop(source, n), end.offset, Succ(begin.offset), proof.left), drop_succ(source, begin.offset));
-    RecognizedHead::mk(selected.head, selected.selected, trans(rest(source, begin), Cons(selected.head, drop(rest(source, begin), 1)), Cons(selected.head, rest(source, end)), selected.suffix, cong_cons(selected.head, selected.head, drop(rest(source, begin), 1), rest(source, end), Refl(), parser_flip(boundary))))
+    let boundary = cong(|n: Nat| drop(source, n), end.offset, Succ(begin.offset), proof.left).trans(drop_succ(source, begin.offset));
+    RecognizedHead::mk(selected.head, selected.selected, selected.suffix.trans(cong_cons(selected.head, selected.head, drop(rest(source, begin), 1), rest(source, end), Refl(), parser_flip(boundary))))
 }
 
 theorem complete_success<T, A>(source: List<T>, begin: Cursor<T>(source), s: Success<T, A>(source, begin), expected: Nat, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, h: relation(source, begin, s.end, s.value), input: List<T>): rest(source, s.end) == input → Post<T, A>(source, begin, CompleteSpec<T, A>(relation), rebase<T, A>(source, begin, s.end, s.forward, map_at<T, Nat, A>(source, s.end, eof_input(expected, source, s.end, input), |n: Nat| s.value))) {

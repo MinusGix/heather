@@ -134,12 +134,12 @@ namespace Native {
 
         theorem in_best_order_is(p: Property, g: Table<Value>, G: Graph(p), f: Node, w: Value, i: NodeIs(g, f, w)): NodeIs(g, Graph::in_best_order(p, G, f), w) { one_of_true(|ns: List<Nat>| NodeIs(g, Node::mk(f.op, ns), w), commutes(f.op), _, f.args, |q| one_of_is(|ns: List<Nat>| NodeIs(g, Node::mk(f.op, ns), w), _, turned(f.args), f.args, node_turned(g, f.op, f.args, w)(q, i), i), i) }
 
-        theorem hold_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n, m: Nat, w: Value, x: Table::get(g, n) == Some(w), y: Table::get(vals, m) == Some(w)): Holds(p, g, vals, Graph::hold(p, G, n, m)) { edit_holds(p, g, vals, G, h, n, Graph::held_at(p, m), |c, i| ClassIs::mk(i.v, i.here, i.known, i.forms, i.cheap, i.head, chain(y, chain(flip(x), i.here)), ready_held(g, n, c.first, c.held, m, _, i.ready))) }
+        theorem hold_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n, m: Nat, w: Value, x: Table::get(g, n) == Some(w), y: Table::get(vals, m) == Some(w)): Holds(p, g, vals, Graph::hold(p, G, n, m)) { edit_holds(p, g, vals, G, h, n, Graph::held_at(p, m), |c, i| ClassIs::mk(i.v, i.here, i.known, i.forms, i.cheap, i.head, y.trans(Eq::trans(x, i.here)), ready_held(g, n, c.first, c.held, m, _, i.ready))) }
 
         theorem write_out_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, Low: Nat → Sort, f: Finder(p, os), finds: Finds(p, D, os, g, Q, Low, f), ts: Scope(), e: Env(ts), G: Graph(p), h: Holds(p, g, e.vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w), c: Node, low: AllOf(Low, c.args), i: NodeIs(g, c, w), then: Next(p, os, Nat), k: NextEnds(p, D, os, g, e.vals, Q, Nat, |vals, m| Table::get(vals, m) == Some(w), then)): Ends(D, os, ts, write_out(p, os, f, ts, G, n, c, then))(e, Q) {
             find_each_ends(p, D, os, g, Q, Low, f, finds, takes(c.op))(_, i.vs, low, i.args, ts, e, G, _, h, |ts2, e2, G2, ms, more, h2, a| {
                 let new = push(e2, compute(c.op)(i.vs));
-                let here: Table::get(new.vals, ts2.size) == Some(w) = chain(get_pushed(e2, compute(c.op)(i.vs)), mapped(Some::<Value>, flip(i.is)));
+                let here: Table::get(new.vals, ts2.size) == Some(w) = Eq::trans(get_pushed(e2, compute(c.op)(i.vs)), mapped(Some::<Value>, i.is));
                 let grown = grows_with(e2, gives(c.op), compute(c.op)(i.vs));
                 let later = holds_later(p, g, e2.vals, new.vals, grown, G2, h2);
                 set_ends(D, os, ts2, c.op, ms, _, e2, Q, i.vs, a, i.fine, k(_, new, _, ts2.size, grows_after(e.vals, e2.vals, new.vals, more, grown), one_of_is(Holds(p, g, new.vals), is_constant(c.op), G2, _, later, hold_holds(p, g, new.vals, G2, later, n, ts2.size, w, x, here)), here))
@@ -147,7 +147,7 @@ namespace Native {
         }
 
         // The graph has every class of which it is said that it has a value.
-        theorem class_there(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w)): Has(Table::get(G.classes, n)) { Table::get_has(G.classes, n, carry(|m: Nat| n < m, _, _, flip(h.size), Table::get_below(g, n, w, x))) }
+        theorem class_there(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w)): Has(Table::get(G.classes, n)) { Table::get_has(G.classes, n, carry(|m: Nat| n < m, _, _, h.size, Table::get_below(g, n, w, x))) }
 
         theorem need_first_finds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, bound: Nat): Finds(p, D, os, g, Q, |n| n < bound, need_first(p, os, bound)) {
             match bound {
@@ -157,7 +157,7 @@ namespace Native {
                         None => |i| false_elim(i),
                         Some(c) => |_, q| {
                             let i = h.each(n, c, q);
-                            let same_: Value::mk(c.ty, i.v) == w = Option::some_inj(_, _, chain(flip(i.here), x));
+                            let same_: Value::mk(c.ty, i.v) == w = Option::some_inj(_, _, Eq::trans(i.here, x));
                             let on: (m: Option<Nat>) → At(e.vals, m, w) → Ready(g, n, c.first, m, w) → Ends(D, os, ts, match m {
                                 Some(m) => then(ts, G, m),
                                 None => match c.first {
@@ -195,7 +195,7 @@ namespace Native {
             }
         }
 
-        theorem need_any(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort): Finds(p, D, os, g, Q, Any, |ts, G, n, then| need_first(p, os, G.classes.size)(ts, G, n, then)) { |ts, e, G, n, w, then, _, h, x, k| need_first_finds(p, D, os, g, Q, G.classes.size)(ts, e, G, n, w, then, carry(|m: Nat| n < m, _, _, flip(h.size), Table::get_below(g, n, w, x)), h, x, k) }
+        theorem need_any(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort): Finds(p, D, os, g, Q, Any, |ts, G, n, then| need_first(p, os, G.classes.size)(ts, G, n, then)) { |ts, e, G, n, w, then, _, h, x, k| need_first_finds(p, D, os, g, Q, G.classes.size)(ts, e, G, n, w, then, carry(|m: Nat| n < m, _, _, h.size, Table::get_below(g, n, w, x)), h, x, k) }
 
         theorem need_cheap_finds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, depth: Nat): Finds(p, D, os, g, Q, Any, need_cheap(p, os, depth)) {
             match depth {
@@ -207,7 +207,7 @@ namespace Native {
                         None => |i| false_elim(i),
                         Some(c) => |_, q| {
                             let i = h.each(r, c, q);
-                            let same_: Value::mk(c.ty, i.v) == w = Option::some_inj(_, _, chain(flip(i.here), y));
+                            let same_: Value::mk(c.ty, i.v) == w = Option::some_inj(_, _, Eq::trans(i.here, y));
                             let on: (m: Option<Nat>) → At(e.vals, m, w) → Ends(D, os, ts, match m {
                                 Some(m) => then(ts, G, m),
                                 None => match c.cheap {

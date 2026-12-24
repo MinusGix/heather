@@ -21,4 +21,4 @@ theorem eg_merge_size<Op, R>(g: EGraph<Op, R>, u, v: Nat, w: EWhy<R>): len(eg_me
 
 theorem eg_relabel_loser(cu, cv: Nat): eg_relabel(cu, cv, cv) == cu { cong(|b: Bool| choose(b, cu, cv), same(cv, cv), true, same_self(cv)) }
 
-theorem eg_map_loser(cs: List<Nat>, cu, cv, i: Nat, h: nth(cs, i) == Some(cv)): nth(map(cs, eg_relabel(cu, cv)), i) == Some(cu) { trans(nth(map(cs, eg_relabel(cu, cv)), i), Some(eg_relabel(cu, cv, cv)), Some(cu), nth_map_some(cs, eg_relabel(cu, cv), i, cv, h), cong(|n: Nat| Some(n), eg_relabel(cu, cv, cv), cu, eg_relabel_loser(cu, cv))) }
+theorem eg_map_loser(cs: List<Nat>, cu, cv, i: Nat, h: nth(cs, i) == Some(cv)): nth(map(cs, eg_relabel(cu, cv)), i) == Some(cu) { nth_map_some(cs, eg_relabel(cu, cv), i, cv, h).trans(cong(|n: Nat| Some(n), eg_relabel(cu, cv, cv), cu, eg_relabel_loser(cu, cv))) }

@@ -20,8 +20,9 @@ The three forms below are built ([compiler-design](../docs/native/compiler-desig
 
 - **Built:** the steps with places, rules and gains; tests that always hold; what is left in a round; what would help, with the largest gain first; marks that did nothing; `scripts/race --report` for all programs.
 - **The gain is that of the use, not of the rule.** `x % 10` brings a division, so it saves nothing, and what replaces the division saves 20. What is computed from constants costs nothing.
-- **Not built:** what the machine stage did (instructions, moves to the stack); a page with the gain that was promised beside the cycles that were saved; rules on whole functions; that a computation moved into the arm that needs it, so `kruskal_lists` goes from 21 to 17 and the report says "nothing".
-- **What it has found so far:** `partition` in `quicksort` tests `lo <= i` and `i <= j` in each round, though both always hold. `checksum` tests `16 <= len(xs)` in each round, which is the same in all.
+- **Not built:** what the machine stage did (instructions, moves to the stack); rules on whole functions; that a computation moved into the arm that needs it, so `kruskal_lists` goes from 21 to 17 and the report says "nothing".
+- **Promised and measured:** [a page](../bench/results/gains.md) from `scripts/race --gains`, with each rule off and on. On Minus's worry that a guess is wrong compared to realistic results: the prices are right about what is dear, promise too much for cheap operations that run side by side, and don't see that a simpler test saves instructions. One rule, `add_add`, makes `heapsort` slower ([[optimizer-places-in-a-heap]]).
+- **What it has found so far, and is done:** `partition` in `quicksort` tested `lo <= i` and `i <= j` in each round, though both always hold, and `checksum` tested `16 <= len(xs)`, which is the same in all. `quicksort` went from 156 to 117 instructions for a word.
 
 ## What the old compiler had
 
@@ -131,46 +132,47 @@ See also [[optimizer-rules-as-theorems]], [[linked-views]], and for the old repo
 ```text
                   a round          what saved most                                                                         left in a round
 sum               5 → 5            nothing                                                                                 1 load, 1 test
-checksum          7 → 5            `(16 <= len(xs)) && (v6 <= (le…` has a jump for each part, and 2 smaller                2 tests
+checksum          4 → 4            `(16 <= len(xs)) && (v6 <= (le…` has a jump for each part, and 3 smaller                1 load, 1 test
 dot               8 → 8            nothing                                                                                 2 loads, 1 test
 prefix_sums       5 → 5            nothing                                                                                 1 load, 1 store, 1 test
 copy_bytes        4 → 4            nothing                                                                                 1 load, 1 store, 1 test
 copy              0 → 0, no loop   nothing                                                                                 no load, store or test
-reverse           8 → 7            `n / 2` is `n >> 1` (line 7), and 1 smaller                                             2 loads, 2 stores, 1 test
+reverse           8 → 7            `n - 1` is computed once, before the loop (line 9), and 1 smaller                       2 loads, 2 stores, 1 test
 find_byte         5 → 4            nothing                                                                                 1 load, 2 tests
+find_in_lanes     10 → 4           `(64 <= n) && (v4 <= (n - 64))` has a jump for each part, and 4 smaller                 1 load, 2 tests
 count_bits        5 → 5            nothing                                                                                 1 load, 1 test
 fnv1a             6 → 6            nothing                                                                                 1 load, 1 test
 crc32             9 → 9            nothing                                                                                 2 loads, 1 test
-sha256_block      30 → 28          `s[7]` doesn't need the stores before it (line 40), and 6 smaller                       2 loads, 1 test
+sha256_block      30 → 23          `s[7]` doesn't need the stores before it (line 40), and 3 smaller                       4 loads, 1 store, 1 test
 lower_bound       9 → 7            `(hi - lo) / 2` is `(hi - lo) >> 1` (line 9), and 1 smaller                             1 load, 2 tests
 hash_probe        11 → 7           `((v10 < mask) && !(_[_] == ke…` has a jump for each part                               1 load, 3 tests
 parse_decimal     17 → 11          `(total < 1844674407370955161)…` has a jump for each part (line 8), and 1 smaller       1 load, 5 tests
 utf8_valid        39 → 33          `((((_ == _) && (_ == _)) && (…` has a jump for each part, and 1 smaller                4 loads, 15 tests
-base64            36 → 34          `v4 * 3` goes from one round to the next, with a sum in each, and 3 smaller             7 loads, 4 stores, 1 test
+base64            36 → 34          `i * 3` goes from one round to the next, with a sum in each (line 13), and 3 smaller    7 loads, 4 stores, 1 test
 bubble_pass       7 → 7            nothing                                                                                 2 loads, 2 stores, 2 tests
-insertion_sort    9 → 5            `v10 <= v3` always holds                                                                1 load, 1 store, 2 tests
+insertion_sort    9 → 5            `j <= i` always holds (line 10)                                                         1 load, 1 store, 2 tests
 quicksort         1 → 1, no loop   nothing                                                                                 1 test
 heapsort          8 → 6            `m <= n` always holds (line 62)                                                         2 loads, 2 stores, 1 test
 kruskal_lists     21 → 17          nothing                                                                                 3 loads, 2 stores, 6 tests
 merge             9 → 8            `(v9 < len(ys)) && (v5 <= len(…` has a jump for each part, and 2 smaller                2 loads, 1 store, 3 tests
 sieve             6 → 3            `n - j` is computed once, before the loop (line 11), and 3 smaller                      1 store, 1 test
-matmul_32         10 → 8           `(v15 * 32) + v10` goes from one round to the next, with a sum in each, and 2 smaller   2 loads, 1 test
+matmul_32         10 → 8           `(v15 * 32) + v10` goes from one round to the next, with a sum in each, and 4 smaller   2 loads, 1 test
 levenshtein       10 → 14          `((if (_[_] < v22) { v20[(_ + …` chooses between two words, and there…, and 2 smaller   2 loads, 1 store, 1 test
 add_big_to        10 → 12          `t < s` chooses between two words, and there is no jump (line 27), and 3 smaller        2 loads, 1 store, 1 test
 copy_over         0 → 0, no loop   nothing                                                                                 no load, store or test
-partition         12 → 10          `lo <= i && i <= j && j < hi -…` has a jump for each part (line 13)                     2 loads, 2 stores, 4 tests
+partition         12 → 8           `i <= j` always holds (line 13), and 1 smaller                                          2 loads, 2 stores, 2 tests
 quicksort::sort   6 → 5, no loop   `lo <= m && m < hi` has a jump for each part (line 38)                                  4 tests
 heapsort::sink    19 → 15          `2 * v4` is `v4 << 1`, and 3 smaller                                                    4 loads, 2 stores, 6 tests
 kruskal::sink     19 → 15          `2 * i.toNat()` is `v4 << 1` (line 34), and 3 smaller                                   4 loads, 2 stores, 6 tests
-kruskal::sort     8 → 6            `v6 <= v1` always holds                                                                 2 loads, 2 stores, 1 test
-root              12 → 9           `(v3[v4].as_u64() < n) && !(_[…` has a jump for each part, and 1 smaller                2 loads, 1 store, 4 tests
+kruskal::sort     8 → 6            `m <= n` always holds (line 61)                                                         2 loads, 2 stores, 1 test
+root              12 → 9           `(v3[at].as_u64() < n) && !(_[…` has a jump for each part, and 1 smaller                2 loads, 1 store, 4 tests
 
 would help most
-  checksum: `v8 <= (len(xs) - 16)` is tested, which isn't needed if its answer is known
-    saves about 2 cycles in each round
   src/parse_decimal.hthr:8:40: `total < 1844674407370955161` is tested, which isn't needed if its answer is known
     saves about 2 cycles in each round
-  utf8_valid: `4 <= (n - v4)` is tested, which isn't needed if its answer is known
+  utf8_valid: `4 <= (n - i)` is tested, which isn't needed if its answer is known
+    saves about 2 cycles in each round
+  src/insertion_sort.hthr:14:12: `j < n` is tested, which isn't needed if its answer is known
     saves about 2 cycles in each round
 
 `--report=sum` says all about one function, and `--report --json` all about each.

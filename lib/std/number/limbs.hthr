@@ -149,9 +149,9 @@ theorem len_mul_limbs(c: ℕ, xs, ys: List<ℕ>): len(mul_limbs(c, xs, ys)) = le
         Nil => len_map(ys, λ y => 0 * y),
         Cons(x, rest) with (ih) => {
             let more := mul_limbs(c, rest, ys);
-            have wrapped: len(wrap_limbs(c, more)) = len(ys) := trans(_, _, _, len_push_limb(_, more), ih);
+            have wrapped: len(wrap_limbs(c, more)) = len(ys) := len_push_limb(_, more).trans(ih);
             have scaled: len(scale_limbs(x, ys)) = len(ys) := len_map(ys, λ y => x * y);
-            trans(_, _, _, len_add_limbs(_, _, trans(_, _, _, scaled, sym(_, _, wrapped))), wrapped)
+            len_add_limbs(_, _, scaled.trans(wrapped.symm)).trans(wrapped)
         },
     }
 }
@@ -279,7 +279,7 @@ theorem reduce_limbs_value({ n, base, c: ℕ }, { b: Mod(n) }, same: b = ↑base
     have first: limbs(b, carry_limbs(base, 0, xs)) + b ^ len(xs) * ↑carry = 0 + limbs(b, xs) := carry_limbs_value(same, 0, xs);
     have product: (↑c: Mod(n)) * ↑carry = ↑(c * carry) := Mod::of_nat_mul(n, c, carry);
     have step: ↑(c * carry) + b * 0 + limbs(b, carry_limbs(base, 0, xs)) = limbs(b, xs) := by ring(first, product, h);
-    trans(_, _, _, add_limbs_value(b, [c * carry], carry_limbs(base, 0, xs)), step)
+    add_limbs_value(b, [c * carry], carry_limbs(base, 0, xs)).trans(step)
 }
 
 theorem carry_out_le(base: ℕ, { x, y: ℕ }, { xs, ys: List<ℕ> }, h: x <= y, g: LimbsLe(xs, ys)): carry_out(base, x, xs) <= carry_out(base, y, ys) {
@@ -340,10 +340,10 @@ theorem LimbsLe::within({ xs, ys: List<ℕ> }, h: LimbsLe(xs, ys), zs: List<ℕ>
     match h generalizing (zs, g) {
         LimbsNil => match zs generalizing (g) {
             Nil => LimbsNil,
-            Cons(_, _) => impossible_tf(sym(_, _, g)),
+            Cons(_, _) => impossible_tf(g),
         },
         LimbsCons(x, y, xs, ys, first, _) with (ih) => match zs generalizing (g) {
-            Nil => impossible_tf(sym(_, _, g)),
+            Nil => impossible_tf(g),
             Cons(z, others) => {
                 let ⟨second, later⟩ := Bool::and_true_split(leb(y, z), limbs_le(ys, others), g);
                 LimbsCons(x, z, xs, others, le_trans(x, y, z, first, le_of_leb(y, z, second)), ih(others, later))
@@ -359,7 +359,7 @@ theorem mul_mod_limbs_value({ n, base, c: ℕ }, { b: Mod(n) }, same: b = ↑bas
     let product := mul_limbs(c, xs, ys);
     let once := reduce_limbs(base, c, product);
     have len_product: len(product) = len(ys) := len_mul_limbs(c, xs, ys);
-    have len_once: len(once) = len(ys) := trans(_, _, _, len_reduce_limbs(base, c, product, by omega), len_product);
+    have len_once: len(once) = len(ys) := len_reduce_limbs(base, c, product, by omega).trans(len_product);
     calc {
         limbs(b, mul_mod_limbs(base, c, xs, ys)) = limbs(b, once) := reduce_limbs_value(same, once, by rw(len_once, h)),
         _ = limbs(b, product) := reduce_limbs_value(same, product, by rw(len_product, h)),

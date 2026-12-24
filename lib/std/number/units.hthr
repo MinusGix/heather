@@ -14,7 +14,7 @@ theorem Coprime::mul_bezout({ a, n: ℕ }, h: Coprime(a, n)): (↑a: Mod(n)) * M
     let x := bezout(a, n).fst;
     let y := bezout(a, n).snd;
     have same: (Mod::of(OfNat(a) * x): Mod(n)) = Mod::of(1) := Mod::of_eq(-y, by ring(Coprime::bezout_one(h)));
-    trans(_, _, _, Mod::of_mul(n, OfNat(a), x), same)
+    Mod::of_mul(n, OfNat(a), x).trans(same)
 }
 
 theorem Coprime::invertible({ a, n: ℕ }, h: Coprime(a, n)): Invertible((↑a: Mod(n))) { ⟨_, Coprime::mul_bezout(h)⟩ }
@@ -63,7 +63,7 @@ namespace Prime {
         Coprime::invertible(Coprime::symm(h.coprime(apart)));
         ?zero := {
             rw(-same);
-            Mod::of_nat_eq(trans(_, _, _, divides, sym(_, _, Divides::zero(p))))
+            Mod::of_nat_eq(Eq::trans(divides, Divides::zero(p)))
         };
     }
 

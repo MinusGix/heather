@@ -38,17 +38,17 @@ namespace Native {
             }
 
             // The upper half, and `j` bits less of it.
-            theorem high_shifted({ n: Nat }, x, m: BitVec(n), j: Nat): (high_half(x, m) >> j).toNat() == div(mul(x.toNat(), m.toNat()), 2 ^ (n + j)) { chain(BitVec::toNat_shift_right(n, _, j), chain(mapped(|v: Nat| div(v, pow(2, j)), high_value(x, m)), chain(div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)), mapped(div(mul(x.toNat(), m.toNat())), flip(pow_add(2, n, j)))))) }
+            theorem high_shifted({ n: Nat }, x, m: BitVec(n), j: Nat): (high_half(x, m) >> j).toNat() == div(mul(x.toNat(), m.toNat()), 2 ^ (n + j)) { BitVec::toNat_shift_right(n, _, j).trans(mapped(|v: Nat| div(v, pow(2, j)), high_value(x, m)).trans(div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)).trans(mapped(div(mul(x.toNat(), m.toNat())), pow_add(2, n, j).symm)))) }
 
             // `d` is `2^z * c`. After a shift by `z`, a word has only `l` bits left, and then a factor
             // with fewer bits is good enough.
             theorem divided_high({ n: Nat }, x, d, m: BitVec(n), z, l, c, j: Nat, whole: z + l == n, two: d.toNat() == mul(2 ^ z, c), some: 0 < d.toNat(), g: Good(l, c, m.toNat(), n + j)): BitVec::udiv(x, d) == high_half(x >> z, m) >> j {
                 let X = x.toNat();
                 have low: (x >> z).toNat() == div(X, pow(2, z)) := BitVec::toNat_shift_right(n, x, z);
-                have inside: X < mul(pow(2, z), pow(2, l)) := carry(|v: Nat| X < v, _, _, chain(mapped(pow(2), flip(whole)), pow_add(2, z, l)), BitVec::toNat_lt_pow(x));
-                have small: (x >> z).toNat() < pow(2, l) := carry(|v: Nat| v < pow(2, l), _, _, flip(low), div_lt_of_lt_mul(X, pow(2, z), pow(2, l), inside));
-                have right: (high_half(x >> z, m) >> j).toNat() == div(X, d.toNat()) := chain(high_shifted(x >> z, m, j), chain(quotient_by(_, c, _, l, _, g, small), chain(mapped(|v: Nat| div(v, c), low), chain(div_div(X, pow(2, z), c, pow_two_pos(z), g.some), mapped(div(X), flip(two))))));
-                BitVec::toNat_inj(_, _, chain(BitVec::toNat_udiv(x, d, some), flip(right)))
+                have inside: X < mul(pow(2, z), pow(2, l)) := carry(|v: Nat| X < v, _, _, mapped(pow(2), whole.symm).trans(pow_add(2, z, l)), BitVec::toNat_lt_pow(x));
+                have small: (x >> z).toNat() < pow(2, l) := carry(|v: Nat| v < pow(2, l), _, _, low.symm, div_lt_of_lt_mul(X, pow(2, z), pow(2, l), inside));
+                have right: (high_half(x >> z, m) >> j).toNat() == div(X, d.toNat()) := high_shifted(x >> z, m, j).trans(quotient_by(_, c, _, l, _, g, small).trans(mapped(|v: Nat| div(v, c), low).trans(div_div(X, pow(2, z), c, pow_two_pos(z), g.some).trans(mapped(div(X), two.symm)))));
+                BitVec::toNat_inj(_, _, BitVec::toNat_udiv(x, d, some).trans(right.symm))
             }
 
             // The factor is `r + 2^n`, which is a bit too long for a word. The sum of `x` and the
@@ -66,20 +66,20 @@ namespace Native {
                 };
                 // Twice the half, without the bit that is lost.
                 have left: (x - t).toNat() + t.toNat() == X := by omega;
-                have half: ((x - t) >> one.toNat()).toNat() == div((x - t).toNat(), 2) := chain(BitVec::toNat_shift_right(n, x - t, _), mapped(|k: Nat| div((x - t).toNat(), pow(2, k)), is_one));
-                have both: div((x - t).toNat(), 2) + t.toNat() == div(t.toNat() + X, 2) := chain(flip(and_more((x - t).toNat(), t.toNat(), 2, { by omega })), mapped(|v: Nat| div(v, 2), { by omega }));
-                have product: t.toNat() + X == div(mul(X, M), pow(2, n)) := chain(mapped(|v: Nat| v + X, is_t), parts(X, M, r.toNat(), n, Refl()));
+                have half: ((x - t) >> one.toNat()).toNat() == div((x - t).toNat(), 2) := BitVec::toNat_shift_right(n, x - t, _).trans(mapped(|k: Nat| div((x - t).toNat(), pow(2, k)), is_one));
+                have both: div((x - t).toNat(), 2) + t.toNat() == div(t.toNat() + X, 2) := Eq::trans(and_more((x - t).toNat(), t.toNat(), 2, { by omega }).symm, mapped(|v: Nat| div(v, 2), { by omega }));
+                have product: t.toNat() + X == div(mul(X, M), pow(2, n)) := mapped(|v: Nat| v + X, is_t).trans(parts(X, M, r.toNat(), n, Refl()));
                 have short: div(t.toNat() + X, 2) < pow(2, n) := {
                     let small = BitVec::toNat_lt_pow(x);
                     lt_of_lt_of_le(_, Succ(X), _, div_lt_of_lt_mul(_, 2, Succ(X), { by omega }), small)
                 };
                 have sum: (((x - t) >> one.toNat()) + t).toNat() == div(mul(X, M), pow(2, n + 1)) := {
-                    let whole = chain(cong_args(|a, b: Nat| a + b, half, Refl()), both);
-                    let fits = chain(mapped(|v: Nat| mod(v, pow(2, n)), whole), mod_of_lt(_, _, short));
-                    chain(chain(BitVec::toNat_add_mod((x - t) >> one.toNat(), t), fits), chain(mapped(|v: Nat| div(v, 2), product), chain(div_div(_, pow(2, n), 2, pow_two_pos(n), { by omega }), mapped(div(mul(X, M)), flip(pow_add(2, n, 1))))))
+                    let whole = cong_args(|a, b: Nat| a + b, half, Refl()).trans(both);
+                    let fits = mapped(|v: Nat| mod(v, pow(2, n)), whole).trans(mod_of_lt(_, _, short));
+                    BitVec::toNat_add_mod((x - t) >> one.toNat(), t).trans(fits).trans(mapped(|v: Nat| div(v, 2), product).trans(div_div(_, pow(2, n), 2, pow_two_pos(n), { by omega }).trans(mapped(div(mul(X, M)), pow_add(2, n, 1).symm))))
                 };
-                have right: ((((x - t) >> one.toNat()) + t) >> j).toNat() == div(X, d.toNat()) := chain(BitVec::toNat_shift_right(n, _, j), chain(mapped(|v: Nat| div(v, pow(2, j)), sum), chain(div_div(_, pow(2, n + 1), pow(2, j), pow_two_pos(n + 1), pow_two_pos(j)), chain(mapped(div(mul(X, M)), flip(pow_add(2, n + 1, j))), quotient_by(X, d.toNat(), M, n, n + 1 + j, g, BitVec::toNat_lt_pow(x))))));
-                BitVec::toNat_inj(_, _, chain(BitVec::toNat_udiv(x, d, g.some), flip(right)))
+                have right: ((((x - t) >> one.toNat()) + t) >> j).toNat() == div(X, d.toNat()) := BitVec::toNat_shift_right(n, _, j).trans(mapped(|v: Nat| div(v, pow(2, j)), sum).trans(div_div(_, pow(2, n + 1), pow(2, j), pow_two_pos(n + 1), pow_two_pos(j)).trans(mapped(div(mul(X, M)), pow_add(2, n + 1, j).symm).trans(quotient_by(X, d.toNat(), M, n, n + 1 + j, g, BitVec::toNat_lt_pow(x))))));
+                BitVec::toNat_inj(_, _, BitVec::toNat_udiv(x, d, g.some).trans(right.symm))
             }
 
             // ## Expressions

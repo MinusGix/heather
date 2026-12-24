@@ -37,7 +37,7 @@ theorem range_cong<A>(rel as ≈: A → A → Sort, op: A → A → A, m: Monoid
 theorem range_ext<A>(op as ⋄: A → A → A, u: A, n: Nat, f, g: Nat → A, h: ∀ k: Nat, f(k) = g(k)): rangeFold(op, u, n, f) = rangeFold(op, u, n, g) {
     match n {
         0 => Refl(),
-        j + 1 with (ih) => trans(rangeFold(op, u, j, f) ⋄ f(j), rangeFold(op, u, j, g) ⋄ f(j), rangeFold(op, u, j, g) ⋄ g(j), cong(λ(a: A) => a ⋄ f(j), rangeFold(op, u, j, f), rangeFold(op, u, j, g), ih), cong(op(rangeFold(op, u, j, g)), f(j), g(j), h(j))),
+        j + 1 with (ih) => cong(λ(a: A) => a ⋄ f(j), rangeFold(op, u, j, f), rangeFold(op, u, j, g), ih).trans(cong(op(rangeFold(op, u, j, g)), f(j), g(j), h(j))),
     }
 }
 
@@ -147,7 +147,7 @@ theorem range_single<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, 
                     rw(e);
                     m.unit_l(f(t))
                 }),
-                Inr(ne) => m.trans(x ⋄ f(t), f(p) ⋄ m.unit, f(p), m.cong(x, f(p), f(t), m.unit, ih(lt_of_le_of_ne(p, t, nat_lower_le(p, t, hp), ne), λ k hk kp => h(k, le_succ_r(Succ(k), t, hk), kp)), h(t, le_refl(Succ(t)), λ q => ne(sym(t, p, q)))), m.unit_r(f(p))),
+                Inr(ne) => m.trans(x ⋄ f(t), f(p) ⋄ m.unit, f(p), m.cong(x, f(p), f(t), m.unit, ih(lt_of_le_of_ne(p, t, nat_lower_le(p, t, hp), ne), λ k hk kp => h(k, le_succ_r(Succ(k), t, hk), kp)), h(t, le_refl(Succ(t)), λ q => ne(q))), m.unit_r(f(p))),
             }
         },
     }
@@ -156,14 +156,14 @@ theorem range_single<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, 
 theorem range_select<A>(rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: Nat, f: Nat → A, p: Nat, hp: p < n): f(p) ≈ rangeFold(op, m.unit, n, λ(i: Nat) => rangeAt(m.unit, p, i, f(i))) {
     let row := λ(i: Nat) => rangeAt(m.unit, p, i, f(i));
     let total := rangeFold(op, m.unit, n, row);
-    m.sym(total, f(p), m.trans(total, row(p), f(p), range_single(rel, op, m, n, row, p, hp, λ i hi ne => MonoidRel::of_eq(rel, op, m, at_other(m.unit, p, i, f(i), λ e => ne(sym(p, i, e))))), MonoidRel::of_eq(rel, op, m, at_same(m.unit, p, f(p)))))
+    m.sym(total, f(p), m.trans(total, row(p), f(p), range_single(rel, op, m, n, row, p, hp, λ i hi ne => MonoidRel::of_eq(rel, op, m, at_other(m.unit, p, i, f(i), λ e => ne(e)))), MonoidRel::of_eq(rel, op, m, at_same(m.unit, p, f(p)))))
 }
 
 theorem range_column<A>(rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: Nat, s, t: Nat → Nat, ht: ∀ k: Nat, k < n → t(k) < n, st: ∀ k: Nat, k < n → s(t(k)) = k, ts: ∀ k: Nat, k < n → t(s(k)) = k, i: Nat, hi: i < n, x: A): rangeFold(op, m.unit, n, λ(k: Nat) => rangeAt(m.unit, s(k), i, x)) ≈ x {
     let col := λ(k: Nat) => rangeAt(m.unit, s(k), i, x);
     have selected: rangeAt(m.unit, s(t(i)), i, x) = x := by rw(st(i, hi), at_same(m.unit, i, x));
     m.trans(rangeFold(op, m.unit, n, col), col(t(i)), x, range_single(rel, op, m, n, col, t(i), ht(i, hi), λ k hk ne => {
-        have neq: s(k) = i → Empty := λ e => ne(trans(k, t(s(k)), t(i), sym(t(s(k)), k, ts(k, hk)), cong(t, s(k), i, e)));
+        have neq: s(k) = i → Empty := λ e => ne(Eq::trans(ts(k, hk), cong(t, s(k), i, e)));
         MonoidRel::of_eq(rel, op, m, at_other(m.unit, s(k), i, x, neq))
     }), MonoidRel::of_eq(rel, op, m, selected))
 }

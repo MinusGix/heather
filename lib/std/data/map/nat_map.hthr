@@ -38,7 +38,7 @@ theorem route_carry(p: List<Bool>): route_key(route_next(p)) == Succ(route_key(p
 theorem nat_route_key(k: Nat): route_key(nat_route(k)) == k {
     match k {
         Zero => Refl(),
-        Succ(i) with (ih) => trans(route_key(route_next(nat_route(i))), Succ(route_key(nat_route(i))), Succ(i), route_carry(nat_route(i)), cong(|n: Nat| Succ(n), route_key(nat_route(i)), i, ih)),
+        Succ(i) with (ih) => route_carry(nat_route(i)).trans(cong(|n: Nat| Succ(n), route_key(nat_route(i)), i, ih)),
     }
 }
 
@@ -138,7 +138,7 @@ theorem route_other<A>(m: DataNatMap<A>, p, q: List<Bool>, v: Option<A>): RouteO
     }
 }
 
-theorem route_inj(k, i: Nat, e: nat_route(k) == nat_route(i)): k == i { trans(k, route_key(nat_route(k)), i, sym(route_key(nat_route(k)), k, nat_route_key(k)), trans(route_key(nat_route(k)), route_key(nat_route(i)), i, cong(route_key, nat_route(k), nat_route(i), e), nat_route_key(i))) }
+theorem route_inj(k, i: Nat, e: nat_route(k) == nat_route(i)): k == i { Eq::trans(nat_route_key(k), cong(route_key, nat_route(k), nat_route(i), e).trans(nat_route_key(i))) }
 
 theorem nat_map_get_set_other<A>(m: DataNatMap<A>, k: Nat, x: A, i: Nat, ne: k == i → Empty): nat_map_get(nat_map_set(m, k, x), i) == nat_map_get(m, i) { route_other(m, nat_route(k), nat_route(i), Some(x), |e: nat_route(k) == nat_route(i)| ne(route_inj(k, i, e))) }
 
@@ -151,8 +151,8 @@ theorem route_read_step<A>(m: DataNatMap<A>, b: Bool, t: List<Bool>, ih: Pi(|n: 
             false => ih(MEmpty),
         },
         MNode(o, l, r) => match b {
-            true => trans(route_get(r, t), at_key(r, route_key(t)), at_key(MNode(o, l, r), Succ(Succ(twice(route_key(t))))), ih(r), cong(branch(at_key(l), at_key(r)), (1, route_key(t)), data_bits(Succ(twice(route_key(t)))), sym(data_bits(Succ(twice(route_key(t)))), (1, route_key(t)), odd_bits(route_key(t))))),
-            false => trans(route_get(l, t), at_key(l, route_key(t)), at_key(MNode(o, l, r), Succ(twice(route_key(t)))), ih(l), cong(branch(at_key(l), at_key(r)), (0, route_key(t)), data_bits(twice(route_key(t))), sym(data_bits(twice(route_key(t))), (0, route_key(t)), even_bits(route_key(t))))),
+            true => ih(r).trans(cong(branch(at_key(l), at_key(r)), (1, route_key(t)), data_bits(Succ(twice(route_key(t)))), odd_bits(route_key(t)))),
+            false => ih(l).trans(cong(branch(at_key(l), at_key(r)), (0, route_key(t)), data_bits(twice(route_key(t))), even_bits(route_key(t)))),
         },
     }
 }
@@ -167,6 +167,6 @@ theorem route_read<A>(m: DataNatMap<A>, p: List<Bool>): route_get(m, p) == at_ke
     }
 }
 
-theorem nat_map_at_key<A>(m: DataNatMap<A>, k: Nat): nat_map_get(m, k) == at_key(m, k) { trans(nat_map_get(m, k), at_key(m, route_key(nat_route(k))), at_key(m, k), route_read(m, nat_route(k)), cong(at_key(m), route_key(nat_route(k)), k, nat_route_key(k))) }
+theorem nat_map_at_key<A>(m: DataNatMap<A>, k: Nat): nat_map_get(m, k) == at_key(m, k) { route_read(m, nat_route(k)).trans(cong(at_key(m), route_key(nat_route(k)), k, nat_route_key(k))) }
 
 theorem nat_map_get_empty<A>(k: Nat): nat_map_get(nat_map_empty<A>(), k) == None<A> { nat_map_at_key(MEmpty<A>, k) }

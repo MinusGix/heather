@@ -124,7 +124,7 @@ namespace Native {
                 let c = choice_at(outs, us, l)(w);
                 let v = read(us, d)(xs);
                 let held = moved_held(_, to, d.vals, e.vals, a, passed(us, c))(passed(numbers(ts, us)(xs), c), |_, h| h, passed_vals(us, c, v), passed_held(d.vals, us, c, _, v, numbers_are(us, ts, d)(xs)));
-                jump_ends(D, os, _, passed(us, c), _, _, e, Q, _, held, arrives_at(os, Q, outs, us, l)(w, L, v, carry(Arrives(os, Q, outs)(w, L), x, _, flip(q), k)))
+                jump_ends(D, os, _, passed(us, c), _, _, e, Q, _, held, arrives_at(os, Q, outs, us, l)(w, L, v, carry(Arrives(os, Q, outs)(w, L), x, _, q, k)))
             })
         }
 
@@ -152,7 +152,7 @@ namespace Native {
             }
         }
 
-        theorem not_unused(v: Verdict, e: v == Verdict::unused, { P: Sort }, no: IsUnused(v) → Empty): P { false_elim(no(carry(IsUnused, _, _, flip(e), ()))) }
+        theorem not_unused(v: Verdict, e: v == Verdict::unused, { P: Sort }, no: IsUnused(v) → Empty): P { false_elim(no(carry(IsUnused, _, _, e.symm, ()))) }
 
         // Facts stay if `keep` says so. Only the optimizer has a use for them.
         fn verdict(keep: Bool, cs: Table<Line>, o: Op, ns: List<Nat>, ss: List<Seen>) → Verdict {
@@ -348,7 +348,7 @@ namespace Native {
                             Some(n) => |i| one_of_true(|o: Option<Nat>| At(g, o, w), leb(Succ(n), g.size), Some(n), None, |q| {
                                 let on: (o: Option<Value>) → Has(o) → Table::get(g, n) == o → Table::get(g, n) == Some(w) = |o| match o {
                                     None => |h| false_elim(h),
-                                    Some(z) => |_, q| chain(q, mapped(Some::<Value>, i(z, q)))
+                                    Some(z) => |_, q| q.trans(mapped(Some::<Value>, i(z, q)))
                                 };
                                 on(_, Table::get_has(g, n, le_of_leb(Succ(n), g.size, q)), Refl())
                             }, ())
@@ -377,12 +377,12 @@ namespace Native {
                             let e2 = push_vals(ws)(ts, e, s);
                             let s3 = shown_later(rest, to, d.vals, e.vals, e2.vals, push_all_grows(ws)(ts, e, s), s2);
                             let here = moved_some_are(rest, to, d.vals, e2.vals, s3, vs)(fs, subset_left(_, _), v, needed_are(d.vals, vs, then.live)(us.size, bs, xs, v, are(d, v, was)));
-                            b(_, os, L, _, e2, _, x, Q, entered_shown(then.live, e2.vals, vs)(bs, moved_some(to, fs), ts.size, to, us, d, v, shown_below(then.live, us.size, to, _, _, env_size(d), shown_less(_, _, to, _, _, subset_right(_, _), s3)), enough_moved(vs, then.live, to)(us.size, bs, fs, all), carry(From(e2.vals, ws)(ts.size), s, _, flip(i), pushed_from(ws)(ts, e, s)), here), next, k)
+                            b(_, os, L, _, e2, _, x, Q, entered_shown(then.live, e2.vals, vs)(bs, moved_some(to, fs), ts.size, to, us, d, v, shown_below(then.live, us.size, to, _, _, env_size(d), shown_less(_, _, to, _, _, subset_right(_, _), s3)), enough_moved(vs, then.live, to)(us.size, bs, fs, all), carry(From(e2.vals, ws)(ts.size), s, _, i, pushed_from(ws)(ts, e, s)), here), next, k)
                         })
                     },
                     Inr(r) => |was, next| {
                         let To: Vals(ws) → Sort = |_| Empty;
-                        block_ends(D, os, ts, ws, _, _, e, To, Q, a.thin((Some(bs), w))(to, Cons(ws, os), L2, ts, e, d, Inr(r), Splits(ws, os, To, Q), s1, was, arrives_inside(ws, os, To, Q, outs)(w, L, r, carry(Arrives(os, Q, outs)(w, L), x, r, flip(next), k))), |_, i| false_elim(i))
+                        block_ends(D, os, ts, ws, _, _, e, To, Q, a.thin((Some(bs), w))(to, Cons(ws, os), L2, ts, e, d, Inr(r), Splits(ws, os, To, Q), s1, was, arrives_inside(ws, os, To, Q, outs)(w, L, r, carry(Arrives(os, Q, outs)(w, L), x, r, next, k))), |_, i| false_elim(i))
                     }
                 };
                 go(old.witness, old.proof.fst, old.proof.snd)
@@ -468,8 +468,8 @@ namespace Native {
                                 let on: (c: Bool) → one_of(same(m, k), true, same(m, n)) == c → At(g, one_of(c, Some(n), None), Value::mk(u, v.fst)) → At(g, one_of(c, Some(n), None), to) = |c| match c {
                                     false => |_, _| (),
                                     true => |q, was| match or_split(same(m, k), _, q) {
-                                        Inl(e) => chain(was, mapped(Some::<Value>, gives_(_, chain(mapped(Table::get(h), same_sound(m, k, e)), f.fst)))),
-                                        Inr(e) => chain(b.fst, mapped(Some::<Value>, gives_(_, chain(mapped(Table::get(h), same_sound(m, n, e)), more(n, _, b.fst)))))
+                                        Inl(e) => Eq::trans(was, mapped(Some::<Value>, gives_(_, mapped(Table::get(h), same_sound(m, k, e)).trans(f.fst)))),
+                                        Inr(e) => b.fst.trans(mapped(Some::<Value>, gives_(_, mapped(Table::get(h), same_sound(m, n, e)).trans(more(n, _, b.fst)))))
                                     }
                                 };
                                 on(_, Refl())
@@ -565,7 +565,7 @@ namespace Native {
                         let z = next(n, |m, t, low, r, go| ⟨m, (low, ⟨t, (r, (Refl(), still_places(d.vals, d2.vals, push_all_grows(vs)(us, d, v), vs)(ns, us.size, _, begin_, v, t, begins, pushed_from(vs)(us, d, v), given_of_are(d2.vals, vs, body.uses.fst, t)(ih.uses(d2, Inl(t), go)), are)))⟩)⟩, r);
                         let s3 = shown_later(rest, to, d.vals, e.vals, e2.vals, push_all_grows(ws)(ts, e, s), s2);
                         let here = moved_some_are(rest, to, d.vals, e2.vals, s3, vs)(fs, subset_left(_, _), v, needed_are(d.vals, vs, a.live)(us.size, bs, xs, v, are));
-                        b(_, Cons(ws, os), L2, _, e2, d2, z.witness, N, entered_shown(a.live, e2.vals, vs)(bs, moved_some(to, fs), ts.size, to, us, d, v, shown_below(a.live, us.size, to, _, _, env_size(d), shown_less(_, _, to, _, _, subset_right(_, _), s3)), enough_moved(vs, a.live, to)(us.size, bs, fs, all), carry(From(e2.vals, ws)(ts.size), s, _, flip(same_), pushed_from(ws)(ts, e, s)), here), z.proof.fst, z.proof.snd)
+                        b(_, Cons(ws, os), L2, _, e2, d2, z.witness, N, entered_shown(a.live, e2.vals, vs)(bs, moved_some(to, fs), ts.size, to, us, d, v, shown_below(a.live, us.size, to, _, _, env_size(d), shown_less(_, _, to, _, _, subset_right(_, _), s3)), enough_moved(vs, a.live, to)(us.size, bs, fs, all), carry(From(e2.vals, ws)(ts.size), s, _, same_, pushed_from(ws)(ts, e, s)), here), z.proof.fst, z.proof.snd)
                     }
                 }, r.witness, kept_vals(vs)(bs, begin_), moved_held(_, to, d.vals, e.vals, s, ws)(ms, subset_left(_, _), _, kept_held(d.vals, vs)(bs, ns, begin_, begins)), ⟨begin_, (r.proof, (Refl(), start_places(d.vals, vs)(ns, us.size, _, begin_, begins)))⟩)
             }
@@ -656,7 +656,7 @@ namespace Native {
                         let c = choice_at(outs, o, ls.fst)(w);
                         let l = label_at(os, outs, o, ls.fst)(w, L);
                         let e2 = push_vals(o)(ts, e, v);
-                        jump_ends(D, ps, _, passed(o, c), _, _, e2, _, passed_vals(o, c, v), passed_held(e2.vals, o, c, _, v, from_held(e2.vals, o)(ts.size, v, pushed_from(o)(ts, e, v))), ⟨leave(os, passed(o, c), l)(passed_vals(o, c, v)), (flip(route_leave(ps, os, passed(o, c), l)(ks, _)), arrives_at(os, Q, outs, o, ls.fst)(w, L, v, k))⟩)
+                        jump_ends(D, ps, _, passed(o, c), _, _, e2, _, passed_vals(o, c, v), passed_held(e2.vals, o, c, _, v, from_held(e2.vals, o)(ts.size, v, pushed_from(o)(ts, e, v))), ⟨leave(os, passed(o, c), l)(passed_vals(o, c, v)), (route_leave(ps, os, passed(o, c), l)(ks, _), arrives_at(os, Q, outs, o, ls.fst)(w, L, v, k))⟩)
                     },
                     Inr(z) => ih(ls.snd, z)
                 }
@@ -665,7 +665,7 @@ namespace Native {
 
         fn thin_call(outs: Ways(), f: Routine, xs: List<Nat>, ls: Routes(outs, f.ways)) → Study(outs) { Study::mk(call_uses(outs, f.ways)(ls), |w| Thin::mk(Places::all_of(xs), |to, os, L, ts| call_then(os, ts, f, moved(to, xs), thin_landings(os, outs, ts, w, L, f.ways)(ls)))) }
 
-        theorem thin_call_is(D: Does(), outs: Ways(), us: Scope(), f: Routine, xs: Places(us, f.params), ls: Routes(outs, f.ways)): StudyIs(D, outs, us, |d, x| Exists<Left(f.ways)>(|z| Pair<D(f, read(f.params, d)(xs), z), route(outs, f.ways)(ls, z) == x>), thin_call(outs, f, numbers(us, f.params)(xs), ls)) { StudyIs::mk(|d, x, was| carry(Gave(d.vals, outs)(call_uses(outs, f.ways)(ls)), _, x, was.proof.snd, call_gave(d.vals, outs, f.ways)(ls, was.witness)), |w, to, os, L, ts, e, d, x, Q, s, was, k| call_then_ends(D, os, ts, f, _, _, e, Q, _, moved_held(_, to, d.vals, e.vals, s, f.params)(_, |_, h| h, _, numbers_are(f.params, us, d)(xs)), was.witness, was.proof.fst, thin_landings_end(D, os, outs, ts, e, w, L, Q, f.ways)(ls, was.witness, carry(Arrives(os, Q, outs)(w, L), x, _, flip(was.proof.snd), k)))) }
+        theorem thin_call_is(D: Does(), outs: Ways(), us: Scope(), f: Routine, xs: Places(us, f.params), ls: Routes(outs, f.ways)): StudyIs(D, outs, us, |d, x| Exists<Left(f.ways)>(|z| Pair<D(f, read(f.params, d)(xs), z), route(outs, f.ways)(ls, z) == x>), thin_call(outs, f, numbers(us, f.params)(xs), ls)) { StudyIs::mk(|d, x, was| carry(Gave(d.vals, outs)(call_uses(outs, f.ways)(ls)), _, x, was.proof.snd, call_gave(d.vals, outs, f.ways)(ls, was.witness)), |w, to, os, L, ts, e, d, x, Q, s, was, k| call_then_ends(D, os, ts, f, _, _, e, Q, _, moved_held(_, to, d.vals, e.vals, s, f.params)(_, |_, h| h, _, numbers_are(f.params, us, d)(xs)), was.witness, was.proof.fst, thin_landings_end(D, os, outs, ts, e, w, L, Q, f.ways)(ls, was.witness, carry(Arrives(os, Q, outs)(w, L), x, _, was.proof.snd, k)))) }
 
         // ## A whole program
         theorem after_more<A, B>(P, Q: A → Sort, y: B, f: (a: A) → P(a) → Q(a), z: Or<A, B>): After(z, P, y) → After(z, Q, y) {
@@ -744,7 +744,7 @@ namespace Native {
         // If the old program leaves in some way, the new one leaves in the same way.
         theorem thinned_goes(keep: Bool, D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us), d: Env(us), x: Left(outs), was: Goes(D, outs, us, c)(d, x)): Goes(D, outs, us, thinned(keep, outs, us, c))(d, x) {
             let t = (study(keep, outs, us, c)).thin(first_lines(us))(all_chosen(outs));
-            let stays: Shown((Loose::whole(t)).live, count_up(us.size), d.vals, d.vals) = Shown::mk(chain(count_size(us.size), flip(env_size(d))), |n, _, w, q| chain(mapped(Table::get(d.vals), count_at(us.size, n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))), q));
+            let stays: Shown((Loose::whole(t)).live, count_up(us.size), d.vals, d.vals) = Shown::mk(count_size(us.size).trans(env_size(d).symm), |n, _, w, q| mapped(Table::get(d.vals), count_at(us.size, n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q));
             let r = whole_is(D, outs, us, _, _, t, (study_is(keep, D, outs, us, c)).thin(first_lines(us))(all_chosen(outs)))(_, outs, all_labels(outs, outs)(own(outs)), us, d, d, x, |r| r == x, stays, (own_lines_right(us, d), was), all_arrive(outs, |r| r == x, outs)(own(outs), x, route_own(outs)(x)));
             carry(Goes(D, outs, us, thinned(keep, outs, us, c))(d), r.witness, x, r.proof.snd, r.proof.fst)
         }

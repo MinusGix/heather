@@ -31,9 +31,9 @@ import std::core::option;
 import std::data::list::list;
 import self::location;
 
-theorem path_sym<A>({ x, y: A }, h: x == y): y == x { sym(x, y, h) }
+theorem path_sym<A>({ x, y: A }, h: x == y): y == x { h }
 
-theorem path_trans<A>({ x, y, z: A }, h: x == y, k: y == z): x == z { trans(x, y, z, h, k) }
+theorem path_trans<A>({ x, y, z: A }, h: x == y, k: y == z): x == z { h.trans(k) }
 
 theorem path_none_some<A, P>({ x: A }, h: None<A> == Some(x)): P { Option::none_ne_some(x, h, P) }
 
@@ -98,7 +98,7 @@ theorem PathLaws::set_invalid<S, V>({ p: Path<S, V> }, laws: PathLaws<S, V>(p), 
 // Locations: the paths that always answer
 fn Path::of_location<S, A>(l: Location<S, A>) → Path<S, A> { Path::mk<S, A>(get = |s: S| Some(l.read(s)), set = l.write) }
 
-theorem Path::of_location_laws<S, A>(l: Location<S, A>, laws: LocationLaws<S, A>(l)): PathLaws<S, A>(Path::of_location(l)) { PathLaws::mk(λ s a v _ => cong_fn(|x: A| Some(x), laws.put_get(s, v)), λ s a h => path_trans(cong_fn(|x: A| l.write(s, x), path_sym(Option::some_inj(l.read(s), a, h))), laws.get_put(s)), λ s v w => laws.put_put(s, v, w), λ s v h => Option::none_ne_some(l.read(s), sym(Some(l.read(s)), None, h), l.write(s, v) == s),) }
+theorem Path::of_location_laws<S, A>(l: Location<S, A>, laws: LocationLaws<S, A>(l)): PathLaws<S, A>(Path::of_location(l)) { PathLaws::mk(λ s a v _ => cong_fn(|x: A| Some(x), laws.put_get(s, v)), λ s a h => path_trans(cong_fn(|x: A| l.write(s, x), path_sym(Option::some_inj(l.read(s), a, h))), laws.get_put(s)), λ s v w => laws.put_put(s, v, w), λ s v h => Option::none_ne_some(l.read(s), h, l.write(s, v) == s),) }
 
 theorem Path::of_location_valid<S, A>(l: Location<S, A>, s: S): Path::Valid(Path::of_location(l), s) { ⟨l.read(s), Refl(Some(l.read(s)))⟩ }
 

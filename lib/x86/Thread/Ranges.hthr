@@ -38,11 +38,11 @@ theorem by_way(a, x, y: Bits(64)): a - x == (y - x) + (a - y) { by bv_decide }
 
 theorem way_back(x, y: Bits(64)): x - y == bv(0, 64) - (y - x) { by bv_decide }
 
-theorem either_far(a, x, y: Bits(64), h: blt(Bits::toNat(a - x), Bits::toNat(y - x)) == true): blt(Bits::toNat(a - y), Bits::toNat(x - y)) == false { eq_subst_r(|z: Bits(64)| blt(Bits::toNat(a - y), Bits::toNat(z)) == false, flip(way_back(x, y)), one_near(y - x, a - y, eq_subst_r(|z: Bits(64)| blt(Bits::toNat(z), Bits::toNat(y - x)) == true, by_way(a, x, y), h))) }
+theorem either_far(a, x, y: Bits(64), h: blt(Bits::toNat(a - x), Bits::toNat(y - x)) == true): blt(Bits::toNat(a - y), Bits::toNat(x - y)) == false { eq_subst_r(|z: Bits(64)| blt(Bits::toNat(a - y), Bits::toNat(z)) == false, way_back(x, y), one_near(y - x, a - y, eq_subst_r(|z: Bits(64)| blt(Bits::toNat(z), Bits::toNat(y - x)) == true, by_way(a, x, y), h))) }
 
 namespace Bits {
     // Making a number a word never makes it larger.
-    theorem at_most(j: Nat): Le(toNat(bv(j, 64)), j) { eq_subst_r(|k: Nat| Le(k, j), flip(BitVec::toNat_ofNat_mod(64, j)), mod_le(j, bv_limit(64))) }
+    theorem at_most(j: Nat): Le(toNat(bv(j, 64)), j) { eq_subst_r(|k: Nat| Le(k, j), BitVec::toNat_ofNat_mod(64, j), mod_le(j, bv_limit(64))) }
 }
 
 namespace Range {
@@ -59,8 +59,8 @@ namespace Range {
     theorem itself(a: Linear): Has(Range::mk(a, 1), a) { eq_subst_r(|x: Linear| Lt(Bits::toNat(x), 1), nothing_away(a), le_of_leb(1, 1, Refl())) }
 
     theorem at(la: Linear, n, j: Nat, h: Lt(j, n)): Has(Range::mk(la, n), la + bv(j, 64)) {
-        have is: (la + bv(j, 64)) - la == bv(j, 64) = chain(map_eq(|x: Linear| x - la, _, _, BitVec::add_comm(la, bv(j, 64))), BitVec::add_sub_cancel(bv(j, 64), la));
-        eq_subst_r(|x: Linear| Lt(Bits::toNat(x), n), flip(is), at_most_below(_, j, n, Bits::at_most(j), h))
+        have is: (la + bv(j, 64)) - la == bv(j, 64) = map_eq(|x: Linear| x - la, _, _, BitVec::add_comm(la, bv(j, 64))).trans(BitVec::add_sub_cancel(bv(j, 64), la));
+        eq_subst_r(|x: Linear| Lt(Bits::toNat(x), n), is, at_most_below(_, j, n, Bits::at_most(j), h))
     }
 
     // Two ranges are apart if each starts at least the other's size after the other's start.
@@ -68,14 +68,14 @@ namespace Range {
         |a, x, y| {
             have near: blt(Bits::toNat(a - r.start), Bits::toNat(s.start - r.start)) == true = leb_true(_, _, lt_of_lt_of_le(_, _, _, x, h));
             have far: blt(Bits::toNat(a - s.start), Bits::toNat(r.start - s.start)) == true = leb_true(_, _, lt_of_lt_of_le(_, _, _, y, g));
-            impossible_tf(chain(flip(far), either_far(a, r.start, s.start, near)))
+            impossible_tf(Eq::trans(far, either_far(a, r.start, s.start, near)))
         }
     }
 
     theorem swap(r, s: Range, h: Apart(r, s)): Apart(s, r) { |a, x, y| h(a, y, x) }
 
     // `m` bytes, `k` into a range of `n`.
-    theorem part(la: Linear, n, k, m: Nat, h: Le(k + m, n)): Inside(Range::mk(la + bv(k, 64), m), Range::mk(la, n)) { |a, x| eq_subst_r(|b: Linear| Has(Range::mk(la, n), b), chain(flip(Linear::plus_plus(la, k, _)), Linear::reach(la + bv(k, 64), a)), at(la, n, k + Bits::toNat(a - (la + bv(k, 64))), piece_below(k, _, m, n, x, h))) }
+    theorem part(la: Linear, n, k, m: Nat, h: Le(k + m, n)): Inside(Range::mk(la + bv(k, 64), m), Range::mk(la, n)) { |a, x| eq_subst_r(|b: Linear| Has(Range::mk(la, n), b), Eq::trans(Linear::plus_plus(la, k, _), Linear::reach(la + bv(k, 64), a)), at(la, n, k + Bits::toNat(a - (la + bv(k, 64))), piece_below(k, _, m, n, x, h))) }
 
     theorem byte(la: Linear, n, i: Nat, h: Lt(i, n)): Inside(Range::mk(la + bv(i, 64), 1), Range::mk(la, n)) { part(la, n, i, 1, next_at_most(i, n, h)) }
 }
@@ -99,8 +99,8 @@ namespace Bytewise {
             Zero => Refl(),
             Succ(k) => {
                 have first: m(la) == m'(la) = eq_subst_r(|a: Linear| m(a) == m'(a), Linear::plus_zero(la), h(0, zero_below(k)));
-                let rest = same_bytes(m, m', la + bv(1, 64), k, |j, below| eq_subst_r(|a: Linear| m(a) == m'(a), flip(Linear::step(la, j)), h(Succ(j), up_below(j, k, below))));
-                chain(map_eq(|b: Byte| Cons(b, List::map(m, Linear::span(la + bv(1, 64), k))), _, _, first), map_eq(|bs: List<Byte>| Cons(m'(la), bs), _, _, rest))
+                let rest = same_bytes(m, m', la + bv(1, 64), k, |j, below| eq_subst_r(|a: Linear| m(a) == m'(a), Linear::step(la, j), h(Succ(j), up_below(j, k, below))));
+                map_eq(|b: Byte| Cons(b, List::map(m, Linear::span(la + bv(1, 64), k))), _, _, first).trans(map_eq(|bs: List<Byte>| Cons(m'(la), bs), _, _, rest))
             }
         }
     }
@@ -114,9 +114,9 @@ namespace Bytewise {
             let m' = write(m, n, la, x);
             have fits: Lt(8 * c.byte + c.bit, w) = eq_subst_r(|k: Nat| Lt(k, w), c.is, g);
             have inside: Lt(c.byte, n) = byte_in(c.byte, c.bit, n, eq_subst_r(|k: Nat| Lt(8 * c.byte + c.bit, k), wide, fits));
-            have read: Bits::bit(word(m', w, n, la), 8 * c.byte + c.bit) == Bits::bit(m'(la + bv(c.byte, 64)), c.bit) = chain(Bits::ofBytes_bit(w, List::map(m', Linear::span(la, n)), c.byte, c.bit, c.small, fits), map_eq(|b: Byte| Bits::bit(b, c.bit), _, _, Linear::span_get(m', bv(0, 8), la, n, c.byte, inside)));
-            have put: Bits::bit(m'(la + bv(c.byte, 64)), c.bit) == Bits::bit(x, 8 * c.byte + c.bit) = chain(map_eq(|b: Byte| Bits::bit(b, c.bit), _, _, write_in(m, n, la, x, c.byte, inside, small)), Bits::lane_bit(x, c.byte, c.bit, c.small));
-            eq_subst_r(|k: Nat| Bits::bit(word(m', w, n, la), k) == Bits::bit(x, k), flip(c.is), chain(read, put))
+            have read: Bits::bit(word(m', w, n, la), 8 * c.byte + c.bit) == Bits::bit(m'(la + bv(c.byte, 64)), c.bit) = Bits::ofBytes_bit(w, List::map(m', Linear::span(la, n)), c.byte, c.bit, c.small, fits).trans(map_eq(|b: Byte| Bits::bit(b, c.bit), _, _, Linear::span_get(m', bv(0, 8), la, n, c.byte, inside)));
+            have put: Bits::bit(m'(la + bv(c.byte, 64)), c.bit) == Bits::bit(x, 8 * c.byte + c.bit) = map_eq(|b: Byte| Bits::bit(b, c.bit), _, _, write_in(m, n, la, x, c.byte, inside, small)).trans(Bits::lane_bit(x, c.byte, c.bit, c.small));
+            eq_subst_r(|k: Nat| Bits::bit(word(m', w, n, la), k) == Bits::bit(x, k), c.is, read.trans(put))
         })
     }
 
@@ -143,5 +143,5 @@ namespace Range {
     }
 
     // What an instruction that copies `n` bytes asks for.
-    theorem both_far(src, dst: Linear, n: Nat, h: Apart(Range::mk(src, n), Range::mk(dst, n))): (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) == true { eq_subst_r(|b: Bool| (b && ble(n, Bits::toNat(src - dst))) == true, flip(far(src, dst, n, h)), far(dst, src, n, swap(Range::mk(src, n), Range::mk(dst, n), h))) }
+    theorem both_far(src, dst: Linear, n: Nat, h: Apart(Range::mk(src, n), Range::mk(dst, n))): (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) == true { eq_subst_r(|b: Bool| (b && ble(n, Bits::toNat(src - dst))) == true, far(src, dst, n, h).symm, far(dst, src, n, swap(Range::mk(src, n), Range::mk(dst, n), h))) }
 }

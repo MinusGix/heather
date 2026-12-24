@@ -189,7 +189,7 @@ theorem Input::tells<R: Fetches>(from: Input<R>): Input::Tells(from) {
                 rw(comes);
                 Arrived::after(later(Refl(), Refl()), t)
             },
-            (Got::end, _) => flip(comes),
+            (Got::end, _) => Eq::symm(comes),
             (Got::failed(_), _) => Begins::none(R.rest(from.inner)),
         }
     }, from)

@@ -84,7 +84,7 @@ namespace Operands {
 }
 
 // What an instruction with this function makes, from the old destination and two operands.
-theorem Operands::applied_is({ n: Nat }, f: VecFn, old, left, right: Bits(n)): Made::by (Operands::applied(f, n, n), (old, (left, (right, ())))) == f(n, old, left, right) { chain(Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))), map_eq(|x: Bits(n)| f(n, old, left, x), _, _, BitVec::ofNat_toNat(right))) }
+theorem Operands::applied_is({ n: Nat }, f: VecFn, old, left, right: Bits(n)): Made::by (Operands::applied(f, n, n), (old, (left, (right, ())))) == f(n, old, left, right) { Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))).trans(map_eq(|x: Bits(n)| f(n, old, left, x), _, _, BitVec::ofNat_toNat(right))) }
 
 namespace OrMmx {
     // The view has no MMX registers.

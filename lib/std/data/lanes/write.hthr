@@ -46,7 +46,7 @@ namespace Lanes {
     }
 
     theorem present_gives<A>(n: Nat, { m: Nat }, b: Buffer(A, m)): Gives(n, m, λ i h => Buffer::get(m, b, i, h), λ i there => present(n, b, i, there)) {
-        λ i j there h less => chain(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less), at_nth(b.items, i + j, _))
+        λ i j there h less => nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _))
     }
 
     // `block` gives the values, whatever there is now.

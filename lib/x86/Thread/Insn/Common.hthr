@@ -59,7 +59,7 @@ namespace Follows {
     // Code that looks at the flags.
     theorem with_flags<β>({ cx: Running }, { a, c: Bool }, code: Flags → Sem(β), y: Flags → Undefined → Act(β), v: View, next: From(cx, a, c, v, code(v.flags), y(v.flags))): From(cx, a, c, v, Sem::bind(Sem::regs, |r| code(r.flags)), |u| Act::bind(Act::flags, |f| y(f, u))) {
         let whole = Sem::bind(Sem::regs, |r| code(r.flags));
-        have plain: From(cx, a, c, v, whole, y(v.flags)) = |p, s, m, w, same, clean| eq_subst_r(|f: Flags| Attains(cx, c, v, y(v.flags), code(f, cx.env, p), s, m), flip(w.regs.flags), next(p, s, m, w, same, clean));
+        have plain: From(cx, a, c, v, whole, y(v.flags)) = |p, s, m, w, same, clean| eq_subst_r(|f: Flags| Attains(cx, c, v, y(v.flags), code(f, cx.env, p), s, m), w.regs.flags, next(p, s, m, w, same, clean));
         covered_from(cx := cx, a := a, b := c, v, whole, y(v.flags), |u| Act::bind(Act::flags, |f| y(f, u)), |u| covers(y(v.flags, u)(v), Act::bind(Act::flags, |f| y(f, u))(v), Refl(), Refl(), |met| met), plain)
     }
 

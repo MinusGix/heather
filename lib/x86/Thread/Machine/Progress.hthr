@@ -133,7 +133,7 @@ namespace Label {
     }
 
     // A stall doesn't complete the instruction.
-    theorem stall_on({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, { r: Regs }, is: l == Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r)), flag: r.systemFlags.rf == true, done: Completes(j, l)): Empty { impossible_tf(chain(flip(flag), chain(same_image(flagOf, same_event(is, done.snd.fst)), done.snd.snd))) }
+    theorem stall_on({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, { r: Regs }, is: l == Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r)), flag: r.systemFlags.rf == true, done: Completes(j, l)): Empty { impossible_tf(Eq::trans(flag, same_image(flagOf, same_event(is, done.snd.fst)).trans(done.snd.snd))) }
 }
 
 namespace Running {
@@ -146,7 +146,7 @@ namespace Running {
                 _ => Refl()
             }
         };
-        chain(same_image(Status::runnable, h.status), left)
+        same_image(Status::runnable, h.status).trans(left)
     }
 }
 
@@ -159,7 +159,7 @@ namespace Undisturbed {
         }
     }
 
-    theorem same_runs({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { x: Nat }, { j, k: Home(n) }, h: calm.runs(x) == Some(j), g: calm.runs(x) == Some(k)): j == k { Holding::some_same(chain(flip(h), g)) }
+    theorem same_runs({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { x: Nat }, { j, k: Home(n) }, h: calm.runs(x) == Some(j), g: calm.runs(x) == Some(k)): j == k { Holding::some_same(Eq::trans(h, g)) }
 
     theorem able({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), x: Nat, j: Home(n), runs: calm.runs(x) == Some(j), h: Status::runnable(statusAt(run.state(x), j.processor)) == true, stays: ¬LeavesUser(j.processor, run.label(x)), k: Home(n), g: calm.runs(x) == Some(k)): Pair<Status::runnable(statusAt(run.state(x), k.processor)) == true, ¬LeavesUser(k.processor, run.label(x))> { eq_subst_r(|k: Home(n)| Pair<Status::runnable(statusAt(run.state(x), k.processor)) == true, ¬LeavesUser(k.processor, run.label(x))>, same_runs(calm, runs, g), (h, stays)) }
 
@@ -186,14 +186,14 @@ namespace Undisturbed {
                     have here: Here(u) = eq_subst_r(Here, no_later(at), h);
                     have idles: Idles(j.processor, run.label(u)) = eq_subst_r(|x: Nat| Idles(j.processor, run.label(x)), no_later(at), more.snd);
                     match acts {
-                        inl(no) => impossible_tf(chain(flip(able(u, here)), no)),
-                        inr(w) => impossible_tf(chain(flip(w.snd.snd), idles(w.fst, w.snd.fst)))
+                        inl(no) => impossible_tf(Eq::trans(able(u, here), no)),
+                        inr(w) => impossible_tf(Eq::trans(w.snd.snd, idles(w.fst, w.snd.fst)))
                     }
                 }
             },
             Succ(d) => match move(x, h) {
                 Inr(done) => done,
-                Inl(more) => waits(calm, j, Here, D, able, move, d, x + 1, u, chain(one_later(x, d), at), acts, more.fst)
+                Inl(more) => waits(calm, j, Here, D, able, move, d, x + 1, u, one_later(x, d).trans(at), acts, more.fst)
             }
         }
     }
@@ -251,7 +251,7 @@ namespace Undisturbed {
             let o = h.fst;
             have able': Status::runnable(statusAt(run.state(x), j.processor)) == true = same_image(Status::runnable, h.snd.snd.fst);
             match first_step(calm, x, j, leads(j), o.runs, h.snd.fst, h.snd.snd.fst) {
-                idle(now, ready', same, idles) => Inl(((goes_onward(calm, x, j, o, Label::idles_goes(idles), able'), (now, (ready', chain(same, h.snd.snd.snd)))), idles)),
+                idle(now, ready', same, idles) => Inl(((goes_onward(calm, x, j, o, Label::idles_goes(idles), able'), (now, (ready', same.trans(h.snd.snd.snd)))), idles)),
                 begun(rest, now, goes) => Inr(finishes(calm, I, K, A, resumed, t, u, settled, j, rest)(x + 1, goes_onward(calm, x, j, o, goes, able'), eq_subst_r(|b: Bool| RunningTime(_, isa, cfg, own, run, I, K, A, b, x + 1, j, rest), h.snd.snd.snd, now))),
                 away(w) => false_elim(too_early(calm, settled, x, j, o, w.enters))
             }

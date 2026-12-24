@@ -85,8 +85,8 @@ namespace Native {
 
     theorem one_further(x: Arg, n, k, m: Nat, xs: Nat → Bits(64), s: Mach, place: m = n + k, h: SoFar(x, n, k, m, xs, s), v: Bits(64)): SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), v), Mach::set(s, m, v)) {
         λ at' below i le => match up_to_next(i, k, le) {
-            Inl(is_low) => chain(h(at', λ j small => chain(below(j, by omega), put_other(s.at, m, j, v, above(j, m, small))), i, is_low), flip(put_other(xs, Succ(k), i, v, λ e => by omega))),
-            Inr(e) => eq_subst_l(λ(i: Nat) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = put(xs, Succ(k), v)(i), e, chain(map_eq(at', _, _, flip(place)), chain(below(m, by omega), chain(put_same(s.at, m, v), flip(put_same(xs, Succ(k), v))))))
+            Inl(is_low) => Eq::trans(h(at', λ j small => below(j, by omega).trans(put_other(s.at, m, j, v, above(j, m, small))), i, is_low), put_other(xs, Succ(k), i, v, λ e => by omega)),
+            Inr(e) => eq_subst_l(λ(i: Nat) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = put(xs, Succ(k), v)(i), e, Eq::trans(map_eq(at', _, _, place), Eq::trans(below(m, by omega), Eq::trans(put_same(s.at, m, v), put_same(xs, Succ(k), v)))))
         }
     }
 

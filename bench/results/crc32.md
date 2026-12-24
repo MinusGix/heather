@@ -1,6 +1,6 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.82 (7.87) | 7.85 (7.85) | 7.46 (7.84) | 7.79 (7.90) |
-| 524,288 | 7.89 (8.20) | 7.96 (7.99) | 7.93 (8.05) | 7.98 (8.25) |
-| 16,777,216 | 8.05 (8.53) | 8.07 (8.09) | 8.06 (8.25) | 8.14 (8.45) |
+| 16,384 | 8.01 (8.01) | 8.02 (8.02) | 8.01 (8.03) | 8.02 (8.04) |
+| 524,288 | 8.09 (8.10) | 8.11 (8.11) | 7.74 (8.12) | 8.13 (8.14) |
+| 16,777,216 | 8.18 (8.23) | 8.22 (8.27) | 7.88 (8.23) | 8.22 (8.25) |
 | instructions | 9.03 | 9.03 | 9.03 | 6.55 |
 | bytes of code | 1091 | 51 | 51 | 132 |
 
@@ -98,7 +98,7 @@ Heather                                                       gcc -O2
           mov edx,0x19990951                                      1.00  add rdi,0x1
           (bad)                                                   1.00  movzx eax,al
           ins DWORD PTR es:[rdi],dx                               1.00  shr edx,0x8
-          (bad)                                                   1.00  xor edx,DWORD PTR [rax*4+0x4e3d40]
+          (bad)                                                   1.00  xor edx,DWORD PTR [rax*4+0x5e4de0]
           (bad)                                                   1.00  mov eax,edx
           hlt                                                     1.00  cmp rsi,rdi
           push 0x70                                               1.00  jne L1
@@ -107,13 +107,13 @@ Heather                                                       gcc -O2
           fs sahf                                                       nop
           xor cl,BYTE PTR [rax-0x475bf125]                    L2:
           fdivr QWORD PTR [rcx+0x1e]                                    xor eax,eax
-          jmp <_end+0xffffffffd97a6d5b>                                 ret
+          jmp <_end+0xffffffffd96a607b>                                 ret
           rcl BYTE PTR [rdi+0x9b64c2b],cl                               cs nop WORD PTR [rax+rax*1+0x0]
           mov ebp,0x77eb17c                                             nop DWORD PTR [rax]
           sub eax,0x1d91e7b8
           mov edi,0xb7106490
           sbb eax,0x6ab020f2
-          rex.W jno 4020c4 <crc32.before+0x4>
+          rex.W jno 402484 <crc32.before+0x4>
           repz fiadd WORD PTR [rcx-0x42]
           test BYTE PTR [rbp-0x2c],bh
           ficomp DWORD PTR [rdx]
@@ -192,7 +192,7 @@ L1:
           add BYTE PTR [rdi],cl
           mov gs,WORD PTR [rax-0x67e769f7]
           (bad)
-          loope 4021ac <crc32.before+0xec>
+          loope 40256c <crc32.before+0xec>
           or eax,0x3d2d7f6a
           ins DWORD PTR es:[rdi],dx
           or BYTE PTR [rdi+0x191646c],dl
@@ -221,7 +221,7 @@ L1:
           mov eax,0x887c8bbe
           mov ecx,0xdd1ddffc
           (bad)
-          repz jl 40220e <crc32.before+0x14e>
+          repz jl 4025ce <crc32.before+0x14e>
           mov WORD PTR [rbp+0x4c],fs
           (bad)
           sti
@@ -316,7 +316,7 @@ L2:
           imul ebp,DWORD PTR [rsi+0x76],0x1b
           (bad)
           (bad)
-          loopne 402351 <crc32.before+0x291>
+          loopne 402711 <crc32.before+0x291>
           ror DWORD PTR [rcx+0x10da7a5a],cl
           int3
           rex.WX frstor [rdi+0x6f]
@@ -352,7 +352,7 @@ L4:
           imul eax,DWORD PTR [rsi-0x74],0x1acb61b3
           and DWORD PTR [rsi-0x44],0xffffffa0
           shr BYTE PTR [rdi+0x25],cl
-          ss loop 4023f7 <crc32.before+0x337>
+          ss loop 4027b7 <crc32.before+0x337>
           push rdx
           xchg ebp,eax
           ja <crc32.before+0x2df>
@@ -439,7 +439,7 @@ L4:
           mov esp,0xbb9ec5a9
           fidivr WORD PTR [rdi-0x31]
           mov dl,0x47
-          jmp <_end+0x1c224618>
+          jmp <_end+0x1c123938>
           repnz mov ebp,0xbac28abd
           retf 0x9330
           mov bl,0x53
@@ -450,7 +450,7 @@ L4:
           push rdi
           ficom WORD PTR [rdi+rdi*4+0x67]
           fldenv [rbx]
-          cs jp 402509 <crc32+0x49>
+          cs jp 4028c9 <crc32+0x49>
           mov bl,0xb8
           rex.WX (bad)
           (bad)

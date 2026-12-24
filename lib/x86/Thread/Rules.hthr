@@ -40,7 +40,7 @@ namespace Eventually {
     // One instruction that runs as a whole.
     theorem whole_instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, whole: Instr::resumes(i) == false, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) {
         let n = List::length(bytes);
-        Eventually::step(v, |w| View::Restarts(own, v, i, n, w), View::Next(v, i, n), View::restarts_here(own, v, i, n), |w, again| InstrAt::steps(own, sound, v, i, whole, bytes, decodes, here, met, w, again), |w, k| along(own := own, Q := Q, flip(k.snd), then(k.fst)))
+        Eventually::step(v, |w| View::Restarts(own, v, i, n, w), View::Next(v, i, n), View::restarts_here(own, v, i, n), |w, again| InstrAt::steps(own, sound, v, i, whole, bytes, decodes, here, met, w, again), |w, k| along(own := own, Q := Q, k.snd, then(k.fst)))
     }
 
     // One instruction. What follows has to work for every choice of what it leaves undefined.

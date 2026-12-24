@@ -35,7 +35,7 @@ namespace Sha256 {
 
     fn plain({ w: Nat }, s: HashState(w)) → Sha2State(w) { Sha2State::mk(s.a, s.b, s.c, s.d, s.e, s.f, s.g, s.h) }
 
-    theorem same_sums({ h, s, s', c, c', x: Bits(32) }, e: s == s', f: c == c', k, w: Bits(32), g: x == w + k): h + s + c + x == h + s' + c' + k + w { by rw(e, f, g, BitVec::add_comm(w, k), flip(BitVec::add_assoc(h + s' + c', k, w))) }
+    theorem same_sums({ h, s, s', c, c', x: Bits(32) }, e: s == s', f: c == c', k, w: Bits(32), g: x == w + k): h + s + c + x == h + s' + c' + k + w { by rw(e, f, g, BitVec::add_comm(w, k), BitVec::add_assoc(h + s' + c', k, w)) }
 
     theorem same_pair({ a, a', b, b': Bits(32) }, e: a == a', f: b == b'): a + b == a' + b' { by rw(e, f) }
 
@@ -66,7 +66,7 @@ namespace Sha256 {
     // compute the lanes.
     theorem read(w: Nat, abef, cdgh: Bits(4 * w)): plain(HashState::ofRegisters(w, abef, cdgh)) == Sha2State::mk(Bits::lane(abef, w, 3), Bits::lane(abef, w, 2), Bits::lane(cdgh, w, 3), Bits::lane(cdgh, w, 2), Bits::lane(abef, w, 1), Bits::lane(abef, w, 0), Bits::lane(cdgh, w, 1), Bits::lane(cdgh, w, 0)) { Refl() }
 
-    theorem held_is(s: State, abef, cdgh: Bits(128), h: Held(s, abef, cdgh)): plain(HashState::ofRegisters(32, abef, cdgh)) == s { chain(read(32, abef, cdgh), chain(same_state(h.first.fourth, h.first.third, h.second.fourth, h.second.third, h.first.second, h.first.first, h.second.second, h.second.first), of_parts(s))) }
+    theorem held_is(s: State, abef, cdgh: Bits(128), h: Held(s, abef, cdgh)): plain(HashState::ofRegisters(32, abef, cdgh)) == s { read(32, abef, cdgh).trans(same_state(h.first.fourth, h.first.third, h.second.fourth, h.second.third, h.first.second, h.first.first, h.second.second, h.second.first).trans(of_parts(s))) }
 
     // What SHA256RNDS2 leaves in its destination.
     fn twice(old, x, k: Bits(128)) → Bits(128) { Made::by (|x: Words([128, 128, 128])| ShaOp::apply(x.fst, x.snd.fst, x.snd.snd.fst, ShaOp::sha256rnds2), (old, (x, (k, ())))) }
@@ -91,9 +91,9 @@ namespace Sha256 {
         let start = HashState::ofRegisters(32, abef, cdgh);
         let one = x86::Arith::Crypto::Sha::Sha2::round(Sha::sha256, start, Bits::lane(words, 32, 0));
         let two = x86::Arith::Crypto::Sha::Sha2::round(Sha::sha256, one, Bits::lane(words, 32, 1));
-        have made: twice(cdgh, abef, words) == HashState::abef(two) = chain(twice_is(cdgh, abef, words), two_parts(32, Sha::sha256, cdgh, abef, words));
-        have first: plain(one) == round(s, k0, w0) = chain(round_is(start, _, k0, w0, q.first), map_eq(|s: State| round(s, k0, w0), _, _, held_is(s, abef, cdgh, h)));
-        have second: plain(two) == round(round(s, k0, w0), k1, w1) = chain(round_is(one, _, k1, w1, q.second), map_eq(|s: State| round(s, k1, w1), _, _, first));
+        have made: twice(cdgh, abef, words) == HashState::abef(two) = twice_is(cdgh, abef, words).trans(two_parts(32, Sha::sha256, cdgh, abef, words));
+        have first: plain(one) == round(s, k0, w0) = round_is(start, _, k0, w0, q.first).trans(map_eq(|s: State| round(s, k0, w0), _, _, held_is(s, abef, cdgh, h)));
+        have second: plain(two) == round(round(s, k0, w0), k1, w1) = round_is(one, _, k1, w1, q.second).trans(map_eq(|s: State| round(s, k1, w1), _, _, first));
         Held(first = eq_subst_r(|t: State| Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), second, of_plain(two, _, Quad::same(made, in_registers(two)))), second = older(s, k0, w0, k1, w1, abef, h.first))
     }
 
@@ -103,15 +103,15 @@ namespace Sha256 {
 
     fn with_sum(s: State, x: Bits(32)) → State { std::crypto::sha2_lanes::Sha2::round_with(std::crypto::sha2::Sha2::sha256(), s, x) }
 
-    theorem with_sum_is(s: State, x: Bits(32)): round(s, x, bv(0, 32)) == with_sum(s, x) { chain(flip(std::crypto::sha2_lanes::Sha2::round_with_is(std::crypto::sha2::Sha2::sha256(), s, x, bv(0, 32))), cong_fn(with_sum(s), by ring)) }
+    theorem with_sum_is(s: State, x: Bits(32)): round(s, x, bv(0, 32)) == with_sum(s, x) { Eq::trans(std::crypto::sha2_lanes::Sha2::round_with_is(std::crypto::sha2::Sha2::sha256(), s, x, bv(0, 32)).symm, cong_fn(with_sum(s), by ring)) }
 
     theorem two_rounds_in_lanes(state: Sha2Halves(32), abef, cdgh, words: Bits(128), first: holds(abef, state.abef), second: holds(cdgh, state.cdgh), x, y, z, u: Bits(32), q: Quad(words, x, y, z, u)):
         holds(twice(cdgh, abef, words), std::crypto::sha2_lanes::Sha2::two_rounds(std::crypto::sha2::Sha2::sha256(), state, x, y))
     {
         let zero := bv(0, 32);
-        have sums: Quad(words, zero + x, zero + y, z, u) := Quad(first = chain(q.first, flip(BitVec::zero_add(x))), second = chain(q.second, flip(BitVec::zero_add(y))), third = q.third, fourth = q.fourth);
+        have sums: Quad(words, zero + x, zero + y, z, u) := Quad(first = q.first.trans(BitVec::zero_add(x).symm), second = q.second.trans(BitVec::zero_add(y).symm), third = q.third, fourth = q.fourth);
         let after := (two_rounds(state.state(), abef, cdgh, words, Held(first = first, second = second), x, zero, y, zero, z, u, sums)).first;
-        have same: round(round(state.state(), x, zero), y, zero) = with_sum(with_sum(state.state(), x), y) := chain(with_sum_is(_, y), cong_fn(λ t => with_sum(t, y), with_sum_is(_, x)));
+        have same: round(round(state.state(), x, zero), y, zero) = with_sum(with_sum(state.state(), x), y) := with_sum_is(_, y).trans(cong_fn(λ t => with_sum(t, y), with_sum_is(_, x)));
         eq_subst_r(λ(t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), same, after)
     }
 }

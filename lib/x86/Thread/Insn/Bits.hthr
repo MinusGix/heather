@@ -84,7 +84,7 @@ namespace Follows {
         |v, p, s, m, w, same, clean, met| Prog::runs_bind(|r| f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, |r, s', m', h| {
             let g = h.snd;
             let k = h.fst.free;
-            have needs: (u: Undefined) → Meets(cx.own, y(r.fst, u.flags, x(k)(v).view).needs) = |u| eq_subst_r(|a: α| Meets(cx.own, y(a, u.flags, x(k)(v).view).needs), flip(g.value), each_append((x(k)(v)).needs, _, met(Undefined(flags = u.flags, free = k))).snd);
+            have needs: (u: Undefined) → Meets(cx.own, y(r.fst, u.flags, x(k)(v).view).needs) = |u| eq_subst_r(|a: α| Meets(cx.own, y(a, u.flags, x(k)(v).view).needs), g.value, each_append((x(k)(v)).needs, _, met(Undefined(flags = u.flags, free = k))).snd);
             Prog::runs_mono(own := cx.own, |z, s'', m'', i| (Undefined(flags = i.fst.flags, free = k), joined(x(k), |r, u| y(r, u.flags), v, r.fst, g.value, i.fst, z, s'', m'', i.snd)), |e, s'', m'', i| i, f(r.fst, cx.env, r.snd), s', m', next(r.fst, (x(k)(v)).view, r.snd, s', m', g.regs, g.mem, g.clean, needs))
         }, |e, s', m', h| h, code(cx.env, p), s, m, first(v, p, s, m, w, same, clean, |u| each_append((x(u.free)(v)).needs, _, met(u)).fst)))
     }

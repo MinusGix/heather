@@ -51,8 +51,8 @@ fn Translated(cpu: CpuModel, r: Paging, f: Frames, t: Tables, la: Linear, e: Opt
 namespace Tlb {
     theorem translated({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { tlb, tlb': Tlb }, { e: Option<MemEvent> }, { a: Translation }, la: Linear, acc: Access, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, owned: Rights::Owned(own, la), h: Cached(cpu, r, t, tlb), s: Tlb::Translate(p, cpu, isRam, r, la, acc, tlb, e, a, tlb')): Translated(cpu, r, f, t, la, e, a, tlb') {
         match s {
-            unpaged(off) => impossible_tf(chain(flip(on), off)),
-            tableOutsideRam(w, table, other, held, reached, outside) => impossible_tf(chain(flip(mapped.tables(w, table, Cached::usable(h, on, w, other, held).leads, reached)), outside)),
+            unpaged(off) => impossible_tf(Eq::trans(on, off)),
+            tableOutsideRam(w, table, other, held, reached, outside) => impossible_tf(Eq::trans(mapped.tables(w, table, Cached::usable(h, on, w, other, held).leads, reached), outside)),
             hit(w, page, held, reached, _, _, _) => {
                 let u = Cached::usable(h, on, w, la, held);
                 (Leads::Answer::found(mapped.pages(w, page, la, u.leads, reached, u.covers, owned)), h)
@@ -104,7 +104,7 @@ namespace Mmu {
             host(la, acc, e, a, tlb, answer, _) => |owned| Tlb::translated(la, acc, mapped, on, owned, h, answer),
             guest(q, e, a, g, _, inside) => match q generalizing (inside) {
                 linear(la, acc) => match or_cases(inside) {
-                    Inl(guest) => impossible_tf(chain(flip(guest), host)),
+                    Inl(guest) => impossible_tf(Eq::trans(guest, host)),
                     Inr(none) => impossible_ft(none)
                 },
                 physical(_, _) => ()
@@ -115,14 +115,14 @@ namespace Mmu {
     theorem fills({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { m, m': Mmu }, { e: MemEvent }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, host: r.inGuest == false, h: Cached(cpu, r, t, m.tlb), s: Mmu::Fill(p, cpu, r, m, e, m')): Walked(cpu, r, t, e, m'.tlb) {
         match s {
             host(_, fill, _) => Walked::fill(mapped, on, h, fill),
-            guest(_, _, inside) => impossible_tf(chain(flip(inside), host))
+            guest(_, _, inside) => impossible_tf(Eq::trans(inside, host))
         }
     }
 
     theorem marks({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { m, m': Mmu }, { q: Lookup }, { nested: Bool }, { e: MemEvent }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, host: r.inGuest == false, h: Cached(cpu, r, t, m.tlb), s: Mmu::SetDirty(p, cpu, r, m, q, nested, e, m')): Walked(cpu, r, t, e, m'.tlb) {
         match s {
             host(_, _, _, _, marked, _) => Walked::dirty(mapped, on, h, marked),
-            guest(_, _, _, _, _, inside) => impossible_tf(chain(flip(inside), host))
+            guest(_, _, _, _, _, inside) => impossible_tf(Eq::trans(inside, host))
         }
     }
 

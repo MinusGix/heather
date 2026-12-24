@@ -37,7 +37,7 @@ theorem row_index'(k, c, j, b, x, y: Nat, hx: x == b + y, h: j < b, g: x <= c): 
 // Byte `j` of element `k`, among those of `c` elements.
 theorem row_index(k, c, j, b: Nat, h: k < c, g: j < b): k * b + j < c * b { row_index'(k, c * b, j, b, mul(Succ(k), b), mul(k, b), Refl(), g, mul_le_mono_r(b, Succ(k), c, h)) }
 
-theorem row_sum(d, k, j, b: Nat): d * b + (k * b + j) == (d + k) * b + j { chain(flip(add_assoc(d * b, k * b, j)), map_eq(|x: Nat| x + j, _, _, flip(add_mul_distr(d, k, b)))) }
+theorem row_sum(d, k, j, b: Nat): d * b + (k * b + j) == (d + k) * b + j { Eq::trans(add_assoc(d * b, k * b, j), map_eq(|x: Nat| x + j, _, _, add_mul_distr(d, k, b).symm)) }
 
 // Each byte is one of an element.
 record InRow(c, b, i: Nat) {
@@ -48,17 +48,17 @@ record InRow(c, b, i: Nat) {
     is: i == k * b + j
 }
 
-fn in_row(c, b, i: Nat, some: 0 < b, h: i < c * b) → InRow(c, b, i) { InRow(k = div(i, b), j = mod(i, b), element = div_lt_of_lt_mul(i, b, c, eq_subst_r(|x: Nat| i < x, mul_comm(c, b), h)), byte = mod_lt(i, b, some), is = flip(div_mul_add_mod(i, b))) }
+fn in_row(c, b, i: Nat, some: 0 < b, h: i < c * b) → InRow(c, b, i) { InRow(k = div(i, b), j = mod(i, b), element = div_lt_of_lt_mul(i, b, c, eq_subst_r(|x: Nat| i < x, mul_comm(c, b), h)), byte = mod_lt(i, b, some), is = div_mul_add_mod(i, b)) }
 
 theorem rest_in(x, e, i, y: Nat, at: x + e == i, h: i < x + y): e < y { by omega }
 
 namespace Linear {
-    theorem in_element(la: Linear, d, k, j, b: Nat): ((la + bv(d * b, 64)) + bv(k * b, 64)) + bv(j, 64) == la + bv((d + k) * b + j, 64) { chain(map_eq(|x: Linear| x + bv(j, 64), _, _, plus_plus(la, d * b, k * b)), chain(plus_plus(la, d * b + k * b, j), map_eq(|i: Nat| la + bv(i, 64), _, _, chain(add_assoc(d * b, k * b, j), row_sum(d, k, j, b))))) }
+    theorem in_element(la: Linear, d, k, j, b: Nat): ((la + bv(d * b, 64)) + bv(k * b, 64)) + bv(j, 64) == la + bv((d + k) * b + j, 64) { map_eq(|x: Linear| x + bv(j, 64), _, _, plus_plus(la, d * b, k * b)).trans(plus_plus(la, d * b + k * b, j).trans(map_eq(|i: Nat| la + bv(i, 64), _, _, add_assoc(d * b, k * b, j).trans(row_sum(d, k, j, b))))) }
 
     // Which byte of an operand is at `a`, if any.
     theorem within(la: Linear, n: Nat, a: Linear): Or::<Sigma(|i: Nat| Pair<Lt(i, n), a == la + bv(i, 64)>), blt(Bits::toNat(a - la), n) == false> {
         match Bool::decide(blt(Bits::toNat(a - la), n)) {
-            Inl(e) => Inl((Bits::toNat(a - la), (le_of_leb(_, _, e), flip(reach(la, a))))),
+            Inl(e) => Inl((Bits::toNat(a - la), (le_of_leb(_, _, e), reach(la, a)))),
             Inr(e) => Inr(e)
         }
     }
@@ -66,12 +66,12 @@ namespace Linear {
 
 namespace Bytewise {
     theorem spread_in(m: Bytewise, to: Linear, n: Nat, f: Linear → Byte, small: Le(n, pow(2, 64)), i: Nat, h: Lt(i, n)): spread(m, to, n, f)(to + bv(i, 64)) == f(bv(i, 64)) {
-        have distance: (to + bv(i, 64)) - to == bv(i, 64) = chain(map_eq(|x: Linear| x - to, _, _, BitVec::add_comm(to, bv(i, 64))), BitVec::add_sub_cancel(bv(i, 64), to));
-        have near: blt(Bits::toNat((to + bv(i, 64)) - to), n) == true = eq_subst_r(|k: Nat| blt(k, n) == true, flip(Linear::between(to, i, lt_of_lt_of_le(i, n, _, h, small))), leb_true(Succ(i), n, h));
-        eq_subst_r(|c: Bool| (if c { f((to + bv(i, 64)) - to) } else { m(to + bv(i, 64)) }) == f(bv(i, 64)), flip(near), map_eq(f, _, _, distance))
+        have distance: (to + bv(i, 64)) - to == bv(i, 64) = map_eq(|x: Linear| x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
+        have near: blt(Bits::toNat((to + bv(i, 64)) - to), n) == true = eq_subst_r(|k: Nat| blt(k, n) == true, Linear::between(to, i, lt_of_lt_of_le(i, n, _, h, small)), leb_true(Succ(i), n, h));
+        eq_subst_r(|c: Bool| (if c { f((to + bv(i, 64)) - to) } else { m(to + bv(i, 64)) }) == f(bv(i, 64)), near.symm, map_eq(f, _, _, distance))
     }
 
-    theorem spread_out(m: Bytewise, to: Linear, n: Nat, f: Linear → Byte, a: Linear, h: blt(Bits::toNat(a - to), n) == false): spread(m, to, n, f)(a) == m(a) { eq_subst_r(|c: Bool| (if c { f(a - to) } else { m(a) }) == m(a), flip(h), Refl()) }
+    theorem spread_out(m: Bytewise, to: Linear, n: Nat, f: Linear → Byte, a: Linear, h: blt(Bits::toNat(a - to), n) == false): spread(m, to, n, f)(a) == m(a) { eq_subst_r(|c: Bool| (if c { f(a - to) } else { m(a) }) == m(a), h.symm, Refl()) }
 }
 
 namespace Strings {
@@ -147,8 +147,8 @@ namespace Strings {
     theorem torn_twice(old, want, m, m': Bytewise, h: Torn(old, want, m), g: Torn(m, want, m')): Torn(old, want, m') {
         |a| match g(a) {
             Inl(e) => match h(a) {
-                Inl(e') => Inl(chain(e, e')),
-                Inr(e') => Inr(chain(e, e'))
+                Inl(e') => Inl(e.trans(e')),
+                Inr(e') => Inr(e.trans(e'))
             },
             Inr(e) => Inr(e)
         }
@@ -156,7 +156,7 @@ namespace Strings {
 
     theorem halfway_torn({ op: StringOp }, { sz: Size }, { v: View }, { d: Nat }, { m: Bytewise }, m': Bytewise, h: Halfway(op, sz, v, d, m), g: Torn(m, want(op, sz, v), m')): Halfway(op, sz, v, d, m') {
         Halfway(torn = torn_twice(_, _, m, m', h.torn, g), done = |i, l| match g(v.gpr.rdi + bv(i, 64)) {
-            Inl(e) => chain(e, h.done(i, l)),
+            Inl(e) => e.trans(h.done(i, l)),
             Inr(e) => e
         })
     }
@@ -164,9 +164,9 @@ namespace Strings {
     theorem halfway_end({ op: StringOp }, { sz: Size }, { v: View }, { m: Bytewise }, h: Halfway(op, sz, v, total(op, v), m), a: Linear): m(a) == want(op, sz, v)(a) {
         let n = total(op, v) * Size::bytes(sz);
         match Linear::within(v.gpr.rdi, n, a) {
-            Inl(at) => eq_subst_r(|a: Linear| m(a) == want(op, sz, v)(a), flip(at.snd.snd), h.done(at.fst, at.snd.fst)),
+            Inl(at) => eq_subst_r(|a: Linear| m(a) == want(op, sz, v)(a), at.snd.snd, h.done(at.fst, at.snd.fst)),
             Inr(out) => match h.torn(a) {
-                Inl(e) => chain(e, flip(Bytewise::spread_out(v.mem, v.gpr.rdi, n, content(op, sz, v), a, out))),
+                Inl(e) => e.trans(Bytewise::spread_out(v.mem, v.gpr.rdi, n, content(op, sz, v), a, out).symm),
                 Inr(e) => e
             }
         }
@@ -187,7 +187,7 @@ namespace Strings {
             Inl(l) => g.done(i, l),
             Inr(r) => {
                 let e = in_row(t, b, r.fst, some_bytes(sz), r.snd.snd);
-                have at: ((v.gpr.rdi + bv(d * b, 64)) + bv(e.k * b, 64)) + bv(e.j, 64) == v.gpr.rdi + bv(i, 64) = chain(Linear::plus_plus(v.gpr.rdi + bv(d * b, 64), e.k * b, e.j), chain(Linear::plus_plus(v.gpr.rdi, d * b, e.k * b + e.j), map_eq(|x: Nat| v.gpr.rdi + bv(x, 64), _, _, chain(map_eq(|x: Nat| d * b + x, _, _, flip(e.is)), r.snd.fst))));
+                have at: ((v.gpr.rdi + bv(d * b, 64)) + bv(e.k * b, 64)) + bv(e.j, 64) == v.gpr.rdi + bv(i, 64) = Linear::plus_plus(v.gpr.rdi + bv(d * b, 64), e.k * b, e.j).trans(Linear::plus_plus(v.gpr.rdi, d * b, e.k * b + e.j).trans(map_eq(|x: Nat| v.gpr.rdi + bv(x, 64), _, _, Eq::trans(map_eq(|x: Nat| d * b + x, _, _, e.is), r.snd.fst))));
                 f.wrote(_, eq_subst_r(|a: Linear| Member<_>(a, wrote), at, did(e.k, e.element, e.j, e.byte)))
             }
         })
@@ -195,7 +195,7 @@ namespace Strings {
 }
 
 // ## The elements of one batch
-theorem tile_at(k, j, b, x: Nat, h: j < b, e: x == k * b + j): x % b == j { (div_mod_unique(x, b, k, j, flip(e), h)).right }
+theorem tile_at(k, j, b, x: Nat, h: j < b, e: x == k * b + j): x % b == j { (div_mod_unique(x, b, k, j, e, h)).right }
 
 theorem first_byte(j: Nat, h: j < 1): j == 0 { by omega }
 
@@ -205,7 +205,7 @@ namespace Strings {
     theorem tiled_at(sz: Size, x: Bits(Size::bits(sz)), k, j: Nat, h: Lt(j, Size::bytes(sz)), small: Lt(k * Size::bytes(sz) + j, pow(2, 64))): Act::tiled(sz, x, bv(k * Size::bytes(sz) + j, 64)) == Bits::lane(x, 8, j) {
         have at: Bits::toNat(bv(k * Size::bytes(sz) + j, 64)) % Size::bytes(sz) == j = tile_at(k, j, Size::bytes(sz), _, h, BitVec::toNat_ofNat(64, k * Size::bytes(sz) + j, small));
         match sz generalizing (x, h, small, at) {
-            b8 => chain(byte_whole(x), map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, flip(first_byte(j, h)))),
+            b8 => Eq::trans(byte_whole(x), map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, first_byte(j, h))),
             b16 => map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, at),
             b32 => map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, at),
             b64 => map_eq(|j: Nat| Bits::lane(x, 8, j), _, _, at)

@@ -112,8 +112,8 @@ namespace Rows({ n: u64 }) {
             Rows::shift_in::loop(n := n), Refl(),
             λ s => s.fst.slots().carry(s.snd.fst.toNat(), entry(s.snd.snd.fst, s.snd.snd.snd.fst, s.snd.snd.snd.snd)) = goal,
             λ s => s.fst.slots() = goal,
-            λ s on same => trans(_, _, _, sym(_, _, s.fst.shift_goes(s.snd.fst, s.snd.snd.fst, s.snd.snd.snd.fst, s.snd.snd.snd.snd, _, _, _, _, on.right)), same),
-            λ s stop same => trans(_, _, _, sym(_, _, s.fst.shift_stops(s.snd.fst, s.snd.snd.fst, s.snd.snd.snd.fst, s.snd.snd.snd.snd, stop)), same),
+            λ s on same => Eq::trans(s.fst.shift_goes(s.snd.fst, s.snd.snd.fst, s.snd.snd.snd.fst, s.snd.snd.snd.snd, _, _, _, _, on.right), same),
+            λ s stop same => Eq::trans(s.fst.shift_stops(s.snd.fst, s.snd.snd.fst, s.snd.snd.snd.fst, s.snd.snd.snd.snd, stop), same),
             (r, (i, (h, (k, v)))), Refl()
         )
     }
@@ -164,7 +164,7 @@ namespace Rows({ n: u64 }) {
         have long: len(r.slots()) = n.toNat() := r.has_slots();
         have parts: ¬(r.home(i + 1, inside) = 0) ∧ r.home(i + 1, inside) <= i + 1 := match r.goes_back_or_not(i, inside) {
             Inl(yes) => yes.right,
-            Inr(no) => false_elim(clash(trans(_, _, _, sym(_, _, no.left), back)))
+            Inr(no) => false_elim(clash(Eq::trans(no.left, back)))
         };
         have ⟨some, close⟩ := parts;
         let y := ((r.home(i + 1, inside).toNat() - 1, r.key(i + 1, inside)), r.value(i + 1, inside));
@@ -179,7 +179,7 @@ namespace Rows({ n: u64 }) {
         have near: at_home(y) <= i.toNat() := home_near(some, close, next);
         have size: i.toNat() + 1 < len(r.slots()) := by omega;
         rw(after, next);
-        ⟨by omega, List::gap_after(r.slots(), i.toNat(), y, size), trans(_, _, _, sym(_, _, List::close_here_moves(at_home, i.toNat(), y, near, r.slots(), i.toNat(), full)), so_far.right.right)⟩
+        ⟨by omega, List::gap_after(r.slots(), i.toNat(), y, size), Eq::trans(List::close_here_moves(at_home, i.toNat(), y, near, r.slots(), i.toNat(), full), so_far.right.right)⟩
     }
 
     // The entry in the next slot doesn't want to move back, or there is none.
@@ -192,7 +192,7 @@ namespace Rows({ n: u64 }) {
                 have low: i + 1 < n := by omega;
                 rw(-next, r.slot_at(i + 1, low, low, low));
                 match r.goes_back_or_not(i, low) {
-                    Inl(yes) => false_elim(clash(trans(_, _, _, sym(_, _, stays(low)), yes.left))),
+                    Inl(yes) => false_elim(clash(Eq::trans(stays(low), yes.left))),
                     Inr(⟨_, Inl(none)⟩) => Inl(Condition::taken(none)),
                     Inr(⟨_, Inr(far)⟩) => Inr(⟨_, entry_some(_, _, _, away_some(far)), home_far(far, next)⟩)
                 }
@@ -202,21 +202,21 @@ namespace Rows({ n: u64 }) {
 
     theorem close_stops(r: Rows(n), i: u64, goal: List<Option<Pair<Pair<Nat, u64>, u64>>>, so_far: r.Closing(i.toNat(), goal), stays: ∀ low: i + 1 < n, r.goes_back(i, low) = false): r.slots() = goal {
         have long: len(r.slots()) = n.toNat() := r.has_slots();
-        trans(_, _, _, sym(_, _, List::close_here_stays(at_home, i.toNat(), r.slots(), i.toNat(), so_far.right.left, r.nothing_moves(i, so_far.left, stays))), so_far.right.right)
+        Eq::trans(List::close_here_stays(at_home, i.toNat(), r.slots(), i.toNat(), so_far.right.left, r.nothing_moves(i, so_far.left, stays)), so_far.right.right)
     }
 
     // The same from what the test of the loop says.
     theorem close_ends(r: Rows(n), i: u64, goal: List<Option<Pair<Pair<Nat, u64>, u64>>>, so_far: r.Closing(i.toNat(), goal), b: Bool, then: b = true → Bool, stop: ¬(Condition::also(b, then) = true), says: i < n - 1 → b = true, same: ∀ h: b = true, ∀ next: i + 1 < n, r.goes_back(i, next) = then(h)): r.slots() = goal {
         r.close_stops(i, goal, so_far, λ next => {
             have ⟨h, stays⟩ := Condition::second_fails(b, then, stop, says(before_last(next, so_far.left)));
-            trans(_, _, _, same(h, next), stays)
+            same(h, next).trans(stays)
         })
     }
 
     theorem close_begins(r: Rows(n), i: u64, low: i < n): (Rows::put_home(r, i, 0, low)).Closing(i.toNat(), r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat()))) {
         have size: i.toNat() < len(r.slots()) := inside_slots(r.has_slots(), low);
         rw(r.slots_clear(i, low));
-        ⟨low, trans(_, _, _, List::slot_replace(r.slots(), None, i.toNat(), i.toNat(), size), Condition::taken(Refl(i.toNat()))), List::close_after(at_home, i.toNat(), None, r.slots(), i.toNat())⟩
+        ⟨low, List::slot_replace(r.slots(), None, i.toNat(), i.toNat(), size).trans(Condition::taken(Refl(i.toNat()))), List::close_after(at_home, i.toNat(), None, r.slots(), i.toNat())⟩
     }
 
     // Slot `i` is emptied, and the gap closed.
@@ -226,7 +226,7 @@ namespace Rows({ n: u64 }) {
             Rows::close_up::loop(n := n, i, low), Refl(),
             λ s => s.fst.Closing(s.snd.toNat(), goal),
             λ s => s.fst.slots() = goal,
-            λ s on so_far => s.fst.close_goes(s.snd, goal, so_far, _, _, trans(_, _, _, s.fst.goes_back_same(s.snd, _, _), Condition::also_right(_, _, on))),
+            λ s on so_far => s.fst.close_goes(s.snd, goal, so_far, _, _, s.fst.goes_back_same(s.snd, _, _).trans(Condition::also_right(_, _, on))),
             λ s stop so_far => s.fst.close_ends(s.snd, goal, so_far, _, _, stop, λ less => Condition::on(less), λ _ _ => s.fst.goes_back_same(s.snd, _, _)),
             (Rows::put_home(r, i, 0, low), i), r.close_begins(i, low)
         )

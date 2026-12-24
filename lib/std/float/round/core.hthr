@@ -355,7 +355,7 @@ theorem eft_signed_scale(s: Bool, m, b: Nat): dscale(of_sign(s, m), Succ(b)) == 
     let h = nflip(mul_assoc(m, pow(2, b), 2));
     match s {
         false => cong_of(OfNat, v, w, h),
-        true => int_chain(mul_neg_l(OfNat(m), dpow(Succ(b))), cong_of(negOfNat, v, w, h)),
+        true => mul_neg_l(OfNat(m), dpow(Succ(b))).trans(cong_of(negOfNat, v, w, h)),
     }
 }
 
@@ -363,14 +363,14 @@ theorem eft_succ(b: Nat): Succ(b) == 1 + b = by omega;
 
 theorem grid_exponent(q: Int, b: Nat): iadd(isub(q, OfNat(1)), OfNat(Succ(b))) == iadd(q, OfNat(b)) {
     let e = isub(q, OfNat(1));
-    int_chain(under(iadd(e), cong_of(OfNat, Succ(b), 1 + b, eft_succ(b))), int_chain(int_flip(iadd_assoc(e, OfNat(1), OfNat(b))), under(|z: Int| iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1)))))
+    under(iadd(e), cong_of(OfNat, Succ(b), 1 + b, eft_succ(b))).trans(Eq::trans(iadd_assoc(e, OfNat(1), OfNat(b)), under(|z: Int| iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1)))))
 }
 
 theorem val_of_H(F: Format, f: Finite(F), D: Int, e: fH(F, f) == D): rSame(fval(F, f), fgrid(F, D)) {
     let a = isub(qmin(F), OfNat(1));
     let m = fsigned(F, f);
     let b = f.bexp;
-    let h = int_chain(eft_signed_scale(f.neg, f.mag, b), e);
+    let h = eft_signed_scale(f.neg, f.mag, b).trans(e);
     let p = dalign_at(m, a, Succ(b), fq(F, f), grid_exponent(qmin(F), b));
     J(λ z q => rSame(fval(F, f), fgrid(F, z)), same_sym(fgrid(F, dscale(m, Succ(b))), fval(F, f), p), h)
 }
@@ -529,7 +529,7 @@ theorem grid_align_exp(e, g: Int): iadd(isub(g, OfNat(neg_part(isub(e, g)))), Of
     let t = isub(e, g);
     let p = OfNat(pos_part(t));
     let n = OfNat(neg_part(t));
-    int_chain(dswap(g, int_neg(n), p), int_chain(iadd_assoc(g, p, int_neg(n)), int_chain(under(iadd(g), int_flip(pos_sub_neg(t))), int_chain(iadd_comm(g, t), add_neg_cancel_l(e, g)))))
+    dswap(g, int_neg(n), p).trans(iadd_assoc(g, p, int_neg(n)).trans(Eq::trans(under(iadd(g), pos_sub_neg(t)), iadd_comm(g, t).trans(add_neg_cancel_l(e, g)))))
 }
 
 theorem grid_bracket(F: Format, x: Rat, h, a, b, c: Nat, e: Int, l: rSame(drat(Dyadic::mk(OfNat(a), e)), fgrid(F, OfNat(h))), v: rSame(drat(Dyadic::mk(OfNat(b), e)), x), r: rSame(drat(Dyadic::mk(OfNat(c), e)), fgrid(F, OfNat(Succ(h)))), lo: a <= b, hi: b < c, st: Bool): leb(Succ(a), b) == st → fApprox(F, x, h, st) {
