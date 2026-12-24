@@ -89,13 +89,17 @@ namespace Elf {
         chain(map_eq(λ(t: List<u8>) => len(t), _, _, flip(some_is(_, _, is))), len_take(drop(file, at_), size, enough))
     }
 
+    theorem all_of_it(n, size, room: Nat, is: n = size, fits: size <= room): n + (room - size) = room { chain(map_eq(λ(n: Nat) => n + (room - size), _, _, is), le_add(size, room, fits)) }
+
     theorem segment_behind(file: List<u8>, end: Nat, row: Row(segment_widths), s: Segment, h: read_segment(file, end, row) = Some(s)): Behind(end, s) {
         let (kind, flags, at_, address, other, size, room, align, rest) := row;
         let first := checked(_, _, s, h);
         let placed := checked(_, _, s, first.snd);
         let may := bound(_, _, s, placed.snd);
         let content := bound(_, _, s, may.snd.snd);
-        have long := size_of(file, _, _, content.fst, content.snd.fst);
+        let ⟨sizes, _⟩ := Bool::and_true_split(_, _, first.fst);
+        let ⟨_, sizes⟩ := Bool::and_true_split(_, _, sizes);
+        have long: len(with_zeros(content.fst, room - size)) = room := chain(with_zeros_length(content.fst, room - size), all_of_it(_, size, room, size_of(file, _, _, content.fst, content.snd.fst), le_of_leb(_, _, sizes)));
         let ⟨there, low⟩ := Bool::and_true_split(_, _, placed.fst);
         let ⟨there, _⟩ := Bool::and_true_split(_, _, there);
         let ⟨_, after⟩ := Bool::and_true_split(_, _, there);

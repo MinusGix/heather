@@ -1776,17 +1776,18 @@ fn main(out: &mut Output) { greet(&mut out) }       // a call of `write`
 of its own in front:
 
 ```
-lea  rsp, [rsp - 4096]     room for a buffer, if the program wants one
-mov  rdi, rsp              where it is
-mov  esi, 4096             and how long
+mov  edi, 0x10000000       where its memory is, if it has some
+mov  esi, 4096             and how many words
 call main
 movzx edi, al              the exit status, or `xor edi, edi` if `main` returns none
 mov  eax, 231              the number of `exit_group`
 syscall
 ```
 
-`Standalone` says what such a program is: its routines, which one is `main`, how large its buffer is, which things of the outside it is lent, and whether it returns the exit status. `main` is an ordinary function from the things before to the things afterwards. What was in the buffer at first isn't known, so the theorem
+`Standalone` says what such a program is: its routines, which one is `main`, what memory it has (`Room`), which things of the outside it is lent, and whether it returns the exit status. `main` is an ordinary function from the things before to the things afterwards. What was in the memory at first isn't known, so the theorem
 about `main` has to hold for whatever is in it (`Standalone::Does`). `ok` tests the program, also that nothing in it calls itself. So the stack that it takes is one number for all runs.
+
+*The memory* is a row of words at a fixed address. It is a part of the file that has only a size: Linux makes it, all zeros, before the first instruction ([`room`](../../lib/native/machine/room.hthr)). It has nothing to do with the stack, so it can be up to 32 GiB, and it is where a program has its [heap](program-memory.md).
 
 `heather build main.hthr` writes such a program from its source, with this proof (`crates/k1-cli/src/build/native/program.rs`). `Standalone::Made` is the theorem about the file, and [`hello`](../../lib/native/examples/hello.hthr) shows the steps in one place. *Example:* `fn main() → u8 { 42 }` ends with 42.
 
@@ -2017,7 +2018,11 @@ This list was written before the optimizer, from the code that the reader gave. 
   right or made wider.
 - *Keep each buffer in one line of stores.* Every store must go to the newest version. Moving a load from before a store to after it is refused here, even if the indices differ, until
   the optimizer has rewritten it to read the new buffer.
-- *Don't choose places.* Fewer values that live at the same time is the most useful thing an optimizer can do for this stage. More than about 13 in a loop go to the stack.
+- *Don't sort operands for my sake.* `a + b` and `b + a` cost the same: the result goes over the one that isn't needed later. A comparison may have its constant on either side.
+- *Leave a product with a constant as one operation.* 3, 5 and 9 become an address with 2 cycles, and the others an `imul` with 3. Shifts and sums in place of one `imul` pay only for a
+  power of two, and for a constant next to one.
+- *Code after a loop may stand in the branch that leaves it.* It doesn't count as code of the loop.
+- *Don't choose places.* Fewer values that live at the same time is the most useful thing an optimizer can do for this stage. There are 15 registers. A word that the loop only passes on waits on the stack and costs nothing in a round, and from the 16th that a round uses, each use costs.
 
 **Costs for the choice of a form**, until the model does it. The unit is one simple instruction. Latencies are the range over the seven
 processors in the tables, and the counts are what this stage makes of the operation:
@@ -2028,7 +2033,7 @@ processors in the tables, and the counts are what this stage makes of the operat
 | compare | 1 with the branch or choice that uses it, 3 when kept as a value | |
 | `size`, `resize` to a smaller width, a constant, a bit that is known | 0 | |
 | `resize` to a larger width | 0 or 1 | nothing if the bits above are [clear already](#clearing-what-is-clear): after a load, an operation on 32 bits, or a shift to the right |
-| multiply | 1, with a latency of 3 or 4 | |
+| multiply | 1, with a latency of 3 or 4 | by 3, 5 or 9 it is 2 cycles, or 1 on some processors |
 | `high_product` | 1 to 3, with a latency of 3 or 4 | takes `rax` and `rdx`, so often a move before it and one after |
 | shift by a variable | 2 | the count must be in `rcx` |
 | load | 1, with a latency of 4 or 5 | |

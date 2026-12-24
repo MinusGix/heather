@@ -1,20 +1,20 @@
 # parse_decimal: short inputs, and an answer with two shapes
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it. **This was written for older machine code, with 169.59 instructions.**
+One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it.
 
 Cycles for one number: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 600 | 38.39 (39.89) | 32.26 (32.49) | 31.50 (32.56) | 23.74 (24.06) |
-| 20,000 | 68.79 (68.84) | 58.05 (58.17) | 57.26 (57.47) | 51.83 (52.02) |
-| 600,000 | 74.02 (74.78) | 65.57 (67.43) | 64.30 (66.28) | 58.75 (59.56) |
-| instructions | 159.83 | 176.17 | 176.17 | 141.14 |
-| bytes of code | 166 | 113 | 113 | 78 |
+| 600 | 36.84 (46.26) | 32.26 (32.76) | 32.23 (32.54) | 23.42 (23.84) |
+| 20,000 | 62.21 (70.51) | 57.96 (58.18) | 57.39 (57.46) | 51.43 (51.85) |
+| 600,000 | 68.10 (81.66) | 65.85 (66.96) | 65.17 (66.36) | 59.06 (60.22) |
+| instructions | 158.83 | 176.17 | 176.17 | 141.14 |
+| bytes of code | 165 | 113 | 113 | 78 |
 
 ## Heather
 
@@ -105,12 +105,12 @@ L7:                                          L4:
     1.00  setbe al                               0.98  ret
     1.00  ret                                          cs nop WORD PTR [rax+rax*1+0x0]
 a call starts here:                                    nop DWORD PTR [rax+rax*1+0x0]
-    1.00  cld
     1.00  call L7
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
+          nop
 ```
 
-`instructions` in bench/programs.toml is 159.83 for this machine code.
+`instructions` in bench/programs.toml is 158.83 for this machine code.

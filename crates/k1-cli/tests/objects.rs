@@ -635,6 +635,7 @@ const LANES_CALLER: &str = r#"
 #include "lanes.h"
 #include <stdio.h>
 #include <stddef.h>
+#include <string.h>
 #include <sys/mman.h>
 #define CHECK(x) do { if (!(x)) { printf("%s at n = %d\n", #x, (int)n); return 1; } } while (0)
 
@@ -694,6 +695,19 @@ int main(void) {
         CHECK(any_far(as, 24, bs, 24) == far);
         for (uint64_t k = 0; k < 8; k++) sum16 += (uint16_t)(((uint32_t)as[k] * as[k] - 3) * (uint16_t)(factor + 1) + (uint16_t)~as[k]);
         CHECK(polynomial(as, 24, factor) == sum16);
+        /* What the stores leave, and nothing beyond it. */
+        uint32_t cross[64], was[64];
+        for (uint64_t k = 0; k < 64; k++) cross[k] = was[k] = (uint32_t)next_word();
+        crossed(cross, 64, n % 65);
+        for (uint64_t k = 0; k < 64; k++) CHECK(cross[k] == was[k < n % 65 / 8 * 8 ? k ^ 4 : k]);
+        uint16_t over[40], old[40];
+        for (uint64_t k = 0; k < 40; k++) over[k] = old[k] = (uint16_t)next_word();
+        over_one_another(over, 40, bs, 24, n % 21);
+        for (uint64_t k = 0; k < 16; k++) old[n % 21 + k] = bs[k];
+        old[n % 21 + 5] = 7;
+        for (uint64_t k = 0; k < 8; k++) old[n % 21 + 12 + k] = (uint16_t)(2 * (k == 1 ? 7 : bs[4 + k]));
+        old[n % 21 + 12] = (uint16_t)(old[n % 21 + 13] + 1);
+        CHECK(memcmp(over, old, sizeof over) == 0);
     }
     /* Two GiB that nobody writes to, but for the last page. */
     uint64_t n = 268435455, *far = mmap(NULL, 8 * (n + 513), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -707,7 +721,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);

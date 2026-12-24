@@ -16,8 +16,10 @@
 //
 // `Loop::reads` is for a list whose elements stand for something that changes on the way, such as files.
 // examples/loops-sketch has proofs with both.
-import self::loop;
-import self::range;
+//
+// No `export` here: then all imports go on to the user, and `by ground` needs std::tactic::ground there.
+import std::core::loop;
+import std::core::range;
 import std::data::list::list;
 import std::data::bitvec::core;
 import std::data::bitvec::loop;

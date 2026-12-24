@@ -18,14 +18,14 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, `sort`, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - `copy_over` in a program is one `rep movsb`, and as fast as gcc's `memcpy` from 4 KiB on. Its code isn't the compiler's own (`Given::copy`), and `copy_serves` proves it. The optimizer can call it, too.
-- All 25 programs of [the race](../bench/results/README.md) compile, with the reader and the optimizer as they are on master.
+- All 28 programs of [the race](../bench/results/README.md) compile, with the reader and the optimizer as they are on master.
 - The pieces of a routine may stand in any order (`order_right`), so a loop has one jump in each round. A word that is clear above isn't cleared again. `x / 10` on `u64` can be a product: `both_halves` and `tenth` gave the same as C for 2 million inputs.
 - A whole program is proved, too: `hello` and a small `cat` (`pass`) of `lib/native/examples` run on Linux without C, a linker or `libc`, and `main_works` says what they ask for, whatever Linux answers. Both come from ordinary functions in Heather.
 - A function may hand on a part of a buffer: `prefix` and `suffix` are operations, and the part keeps the number of the whole one.
 - A short test of a loop stands at the end of each arm that goes on with it, a stored word that the next round reads has its address first, and a constant is stored without a register. `bubble_pass` went from 4.9 cycles for each item to 1.7 (gcc 1.3), and `utf8_valid` from 3.8 to 1.7. None of these can make code wrong: they are guesses before the proof.
 - If the direction flag was clear at the call, it's clear at the return, and nothing is assumed about the caller (`Still_up` in `frame`).
 - Values of 128 bits go to the vector registers (from the x86 session).
-- The full `scripts/test` last ran on a3092a424 (see the commit that has the counts).
+- The last full `scripts/test` that finished was on ae6094bb3: 1239 passed, 1 failed, 17 ignored. The failure was this branch's (`near_sub` read back as another type), and f2aab9393 repairs it.
 - `program_good`: every line of a program below 2 GiB has bytes. `compile` tests only the length.
 - `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
 
@@ -41,7 +41,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order: last calls as jumps; short jumps (a list of guesses, and long ones if a guess is wrong, as with plans).
+In this order: code for owned data (`Owning::Op`), once its operations stand still; last calls as jumps; the moves around a call. [Short jumps](../issues/native-short-jumps.md) make the code 12% smaller and no faster, so they can wait. Before you believe a time of `scripts/race`, look at the number of instructions, and at [where the loop starts](../issues/native-loop-placement.md).
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 

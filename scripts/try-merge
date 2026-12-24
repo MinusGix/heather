@@ -123,6 +123,9 @@ def attempt(onto_name, names, tests):
     title = f"{onto_name} at {onto[:12]} with {' and '.join(f'{name} at {commit[:12]}' for name, commit in commits)}"
     print(title, flush=True)
     merged = merge(onto, commits)
+    if merged == onto:
+        print(f"{onto_name} already has all of it, so there is nothing to try")
+        return 0
     failures = []  # what, whether it fails without the branch too, and lines about it
 
     status, output = run("build, lib/, clippy and issues", ["--checks"], "checks.log")
