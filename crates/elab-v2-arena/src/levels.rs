@@ -197,9 +197,13 @@ impl Levels {
     pub fn charge(&mut self, n: usize) -> Result<()> {
         let left = self.fuel.checked_sub(n).ok_or("fuel")?;
         // Look about once in 1024 steps.
-        if (left ^ self.fuel) >> 10 != 0 && self.stop.as_ref().is_some_and(Stop::asked) { return Err("fuel".into()) }
+        if (left ^ self.fuel) >= 1024 { self.look()?; }
         self.fuel = left;
         Ok(())
+    }
+    #[cold] #[inline(never)]
+    fn look(&self) -> Result<()> {
+        if self.stop.as_ref().is_some_and(Stop::asked) { Err("fuel".into()) } else { Ok(()) }
     }
     fn width(&self, a: u32) -> usize {
         self.exprs[a as usize].offsets().len()
