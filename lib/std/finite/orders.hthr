@@ -39,7 +39,7 @@ fn Compare::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(
     Compare {
         le_decide: λ x y => A.le_decide(f(x), f(y)),
         eq_decide: λ x y => {
-            let test = A.eq_decide(f(x), f(y));
+            let test := A.eq_decide(f(x), f(y));
             Decide {
                 dec: match test.dec {
                     Inl(e) => Inl(inj(x, y, e)),

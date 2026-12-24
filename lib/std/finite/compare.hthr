@@ -66,12 +66,12 @@ namespace Compare<A: Compare> {
 theorem Order::not_le_of_lt<A: Order>({ x, y: A }, h: x < y): ¬(y <= x) { λ back => A.not_lt_of_le(back, h) }
 
 fn Compare::of<A: Order>(compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x) → Compare<A> {
-    let le: (∀ x, y: A, x <= y ∨ ¬(x <= y)) = λ x y => match compare(x, y) {
+    let le: (∀ x, y: A, x <= y ∨ ¬(x <= y)) := λ x y => match compare(x, y) {
         Inl(lt) => Inl(A.le_of_lt(lt)),
         Inr(Inl(e)) => Inl(A.le_of_same(A.same_of_eq(e))),
         Inr(Inr(gt)) => Inr(A.not_le_of_lt(gt)),
     };
-    let eq: (∀ x, y: A, x = y ∨ ¬(x = y)) = λ x y => match compare(x, y) {
+    let eq: (∀ x, y: A, x = y ∨ ¬(x = y)) := λ x y => match compare(x, y) {
         Inl(lt) => Inr(λ e => {
             rw(e) in lt;
             A.lt_irrefl(y, lt)
