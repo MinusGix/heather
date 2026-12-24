@@ -45,3 +45,9 @@ SHA-256 are measured before and after.
 `git show legacy-final-2026-12:docs/native/native-register-allocation-design.md`. The same file is still in `docs/native`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/function-ir-values-in-kept-registers.md`.
+
+## From merged issues
+
+- [[native-register-moves-and-convention]]: In the old compiler a move between two kept places went through a third register, and every procedure saved every register that it might use. With a convention of our own, a procedure says which registers hold its arguments and results, and which it leaves alone.
+- [[native-statement-clobbers]]: Registers that only a rare step uses (`rcx` for a shift, `rdx` for a division) can hold a value over all the steps that don't use them.
+- [[native-compiled-code-shape]]: The old `cat` copied what it read one byte at a time, with every counter in memory. Both halves are goals now: registers here, copying in [[bytes-level-copy-and-halfwords]].

@@ -43,3 +43,8 @@ The theorem has no `ok`, or only the condition that code and frame are smaller t
 `lib/native/examples`, those with calls after [[x86-calls-stack-frames]].
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/function-ir-branch-arms-meet-by-placement.md`.
+
+## From merged issues
+
+- [[planner-branch-output-from-call]]: When one way of a branch makes the result with a call, it arrives in `rax`, and the other way has it elsewhere. The old planner lost it when `rax` was taken by something else after the join.
+- [[native-emission-total]]: The later steps should take the *proof* that the plan passed and return code, instead of testing again and returning an `Option`. In the old compiler every step could fail, and each caller had to handle a failure that never happened.

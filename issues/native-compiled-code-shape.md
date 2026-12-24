@@ -1,10 +1,10 @@
 ---
 title: Keep words in registers across statements, and copy a read word-wise
-status: open
+status: closed
 labels: [native,x86,perf]
 area: heather-in-heather
 created: 2026-10-25
-updated: 2026-10-30
+updated: 2026-12-24
 ---
 
 The compiler of S3.2 (`lib/native/native_compile.hthr`,
@@ -32,3 +32,4 @@ soundness. Found while proving S3.2 (2026-10-25).
 - 2026-10-28: Words in registers landed as [[native-register-allocation]] (`docs/native/native-register-allocation-design.md`): one home per word for the whole program, checked by evaluation, with no per-point map; `Target::Held` is `Placed` plus `Homes::Agrees` over the live words. What remains here is the word-wise copy and the unmasked branch test. Per-point homes and moves are [[native-register-moves-and-convention]].
 - 2026-10-30: A constraint on any optimisation that drops stores: if secret erasure is ever built, the scrub stores at a cut are required by the compiler's theorem, so they must not be removed ([[native-secret-erasure]], `docs/surveys/zeroization-survey.md` §5).
 - 2026-11-05: gardener: cites a file it shares with [[native-compile-stat]] (`lib/native/native_compile.hthr`); [[native-constant-time]] (`docs/surveys/zeroization-survey.md`); [[native-homes-read-in-place]] (`lib/native/native_compile.hthr`).
+- 2026-12-24: Closed: merged into [[function-ir-values-in-kept-registers]]. Values over statements belong there; copying by words is in bytes-level-copy-and-halfwords

@@ -67,3 +67,9 @@ its code that fails without the optimization.
 `git show legacy-final-2026-12:lib/native/bytes_level/bytes_level_replay.hthr` the files `bytes_level_licm`, `_unroll`, `_loop_dead`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/bytes-level-passes.md`.
+
+## From merged issues
+
+- [[function-ir-pass-arithmetic-folds]]: SHA-256 computed the offsets of fields (`32 + 16`) and `i + 0` while it ran, because the sums came from functions that were placed inside. The laws needed hold at every width: a constant of a sum, difference or product is the sum, difference or product of the constants.
+- [[optimizer-constant-index-recognisers]]: The case: `(i + 4) + 1` was left alone on purpose, because the steps that join loads and drop bounds tests looked for `i + c` with `c` in a register. The better way is that they read an index in one normal form, base and constant.
+- [[helper-body-interface-trim]]: A small function that was called inside a loop kept every value in scope as a parameter. That cost seven moves for each word read. Only what the body reads may be a parameter, also for loops and for code after a join.
