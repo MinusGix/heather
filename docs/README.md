@@ -87,7 +87,7 @@ same is true of older documents that this page doesn't list.
 | `itrees/` | Interaction trees and coinductive itrees |
 | `library/` | Library design: algebra, the separation algebra (`separation-algebra-design.md`), orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |
 | `showcase/` | Example programs in the old language, which nothing checks now, and the prose around them: subtypes, setoids, relational contexts, the calculator |
-| `infrastructure/` | How Heather is tested, who works where, projects and packaging, and a reference for Codex Cloud. The rest is about the previous toolchain: caches and module images, building modules in order, `--only`, instrumentation, the web page (`web-build-design.md`), the design of its command line (`cli-design.md`) |
+| `infrastructure/` | How Heather is tested, who works where, why checking the library costs what it does (`structural-costs.md`), projects and packaging, and a reference for Codex Cloud. The rest is about the previous toolchain: caches and module images, building modules in order, `--only`, instrumentation, the web page (`web-build-design.md`), the design of its command line (`cli-design.md`) |
 | `surveys/` | Paper and outside-system surveys, and whole-library assessments |
 | `delam/` | The type theory before K1 (`delam/README.md` says which chapters matter) |
 | `papers/` | The papers the docs and issues read, with an index |
