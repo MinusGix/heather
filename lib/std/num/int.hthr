@@ -1,4 +1,5 @@
 import self::nat;
+import std::core::bool;
 import std::core::relation::laws;
 
 inductive Int {
@@ -1196,3 +1197,14 @@ inst fn int_lt_lt() → RelTransitive<Int>(iLt) { RelTransitive::mk(ilt_trans) }
 inst fn int_le_lt() → Trans<Int>(iLe, iLt, iLt) { Trans::mk(lt_of_le_of_lt) }
 
 inst fn int_lt_le() → Trans<Int>(iLt, iLe, iLt) { Trans::mk(ilt_of_lt_of_le) }
+
+// `if x = y { … }`, `if x <= y { … }` and `if x < y { … }`.
+inst fn Int::eq_decide({ x, y: Int }) → Decide<x = y> {
+    let test := isame_reflects(x, y);
+    Decide::mk(nat_decide_bit(isame(x, y), test), isame(x, y), ⟨test.yes, test.no⟩)
+}
+
+inst fn Int::le_decide({ x, y: Int }) → Decide<iLe(x, y)> {
+    let test := ileb_reflects(x, y);
+    Decide::mk(ile_dec(x, y), ileb(x, y), ⟨test.yes, test.no⟩)
+}
