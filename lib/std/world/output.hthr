@@ -81,6 +81,11 @@ instance Send<Errors> {
     less := λ out t => Answer::less_inside(_, _, Thing::fewer(out.thing, 2, t)),
 }
 
-instance Write<Output> { write := File::send_all }
+// The compiler has one routine for each of these, and every place that writes calls it.
+fn Output::write(self: &mut Output, t: Text) → Result<Unit, Error> { File::send_all(&mut self, t) }
 
-instance Write<Errors> { write := File::send_all }
+fn Errors::write(self: &mut Errors, t: Text) → Result<Unit, Error> { File::send_all(&mut self, t) }
+
+instance Write<Output> { write := Output::write }
+
+instance Write<Errors> { write := Errors::write }

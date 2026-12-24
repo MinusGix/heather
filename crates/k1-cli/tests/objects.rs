@@ -1232,12 +1232,85 @@ fn a_program_reads_its_input_to_the_end() {
     assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
 }
 
+/// Three files by their names, of which one isn't there. The disk has one page, so one of them is open at a time.
+const SHOWS: &str = r#"import std::std;
+import std::world::disk;
+import std::world::files;
+import std::world::output;
+import std::world::read;
+
+fn print_file<R: Read, D: Files<R>>(disk: &mut D, name: Text, out: &mut Output) → Result<Unit, CopyError> {
+    let mut file := disk.open(name).map_err(CopyError::reading)?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    copied
+}
+
+fn main(out: &mut Output, disk: &mut StandardDisk, errors: &mut Errors) → u8 {
+    let mut status: u8 := 0;
+    for i in (3: u64) {
+        let name := if i = 0 { b"roses" } else { if i = 1 { b"lilies" } else { b"violets" } };
+        match print_file(&mut disk, name, &mut out) {
+            Ok(_) => {},
+            Err(CopyError::reading(why)) => {
+                let _ := errors.write(b"no ");
+                let _ := errors.write(name);
+                let _ := errors.write(b"\n");
+                status := BitVec::resize(why.number, 8);
+            },
+            Err(CopyError::writing(_)) => {
+                return 1;
+            },
+        }
+    }
+    status
+}
+"#;
+
+#[test]
+fn a_program_shows_files_by_their_names() {
+    let at = Place::new("shows");
+    at.write("shows.hthr", SHOWS);
+    at.beside(&["build", "shows.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
+    at.write("roses", &roses);
+    at.write("violets", "Violets are blue.\n");
+    let start = |to: Stdio| Command::new(at.0.join("shows")).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
+    let out = start(Stdio::piped());
+    assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout), &*out.stderr), (Some(2), format!("{roses}Violets are blue.\n").into(), &b"no lilies\n"[..]));
+    // A directory can be opened, and not read.
+    fs::create_dir(at.0.join("lilies")).unwrap();
+    assert_eq!(start(Stdio::piped()).status.code(), Some(21));
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(start(full.into()).status.code(), Some(1));
+
+    // One that isn't closed, and two at once.
+    let start = &SHOWS[..SHOWS.find("fn print_file").unwrap()];
+    for (second, closes) in [("0", ""), ("match disk.open(b\"roses\") { Ok(_) => 0, Err(_) => 7 }", "disk.close(file);")] {
+        at.write("open.hthr", &format!("{start}fn main(out: &mut Output, disk: &mut StandardDisk) → u8 {{
+    match disk.open(b\"violets\") {{
+        Ok(opened) => {{
+            let mut file := opened;
+            let second: u8 := {second};
+            let _ := copy(&mut file, &mut out);
+            {closes}
+            second
+        }},
+        Err(_) => 1,
+    }}
+}}\n"));
+        let (good, said) = at.heather(&["build", "open.hthr"]);
+        assert!(!good && said.contains("Are two files open at once, or is one not closed?"), "{said}");
+    }
+}
+
 #[test]
 fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output` and `errors: &mut Errors`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
         ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
