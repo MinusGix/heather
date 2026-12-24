@@ -94,7 +94,7 @@ namespace Native {
             },
             compare(k, w) => {
                 let b := both_true(_, _, ok);
-                no_code(A, who, next, n, now, _, _, Ty::bit, _, s, λ at' g => chain(compare_right(k, w, _, _), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => compare_of(k, x, y), word_stays(A, who, next, n, w, _, _, s, h.fst, b.fst)(at', g), word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', g))), ())
+                no_code(A, who, next, n, now, _, _, Ty::bit, _, s, λ at' g => chain(compare_ask_right(k, w, word_arg(at_(0)), word_arg(at_(1)), _), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => compare_of(k, x, y), word_stays(A, who, next, n, w, _, _, s, h.fst, b.fst)(at', g), word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', g))), ())
             },
             shift(k, w) => {
                 let b := both_true(_, _, ok);

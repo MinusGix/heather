@@ -443,7 +443,7 @@ namespace Native {
                 negate => word_is(one, n, WordOp::negate(work_size(w), x)),
                 _ => count_bits(one, k, w, x, n)
             },
-            compare(k, w) => just(two, Desc::asked(Ask::mk(cond_of(k), size_of(w), x, y)), n),
+            compare(k, w) => just(two, Desc::asked(compare_ask(k, w, x, y)), n),
             shift(k, w) => word_is(two, n, shift_for(k, w, x, y)),
             divide(k, w) => divide_words(two, k, w, x, y, n),
             high_product => Chosen::mk(two, [WordIns::pair(Paired::product, true, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil),
