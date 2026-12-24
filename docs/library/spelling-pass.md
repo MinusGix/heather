@@ -1,0 +1,149 @@
+# The spelling pass over `lib/`
+
+A plan. Nothing of it has been run on `lib/`, apart from `std/algebra` and
+`std/analysis`, which are done. The decisions are in
+[the surface plan](surface-plan.md), and the issue is [[one-spelling-pass]].
+
+The short version: a script does the seven rewrites that can't change a term. Then
+`scripts/same-terms` shows that nothing changed, file by file. `lib/` has to be frozen
+for about an hour, if the script is finished before. Everything that takes judgement
+(`rw` in place of `J`, numerals, sums, powers) stays out of the pass and is done folder
+by folder afterwards.
+
+## What was tried
+
+On a copy of `lib/` from 2026-12-24, a script of 90 lines did rows 1 to 7 of the table
+below, on the text and without a parser. It took two and a half minutes for 1013 files.
+33 files didn't parse afterwards and a few more didn't check. Those were put back, and
+the others were compared:
+
+| Part | Files changed | Checks with `--deny-axioms` | Terms |
+|---|---|---|---|
+| `std` | 311 of 408 | yes | the same, in all of its 17 top files |
+| `k1` | 21 of 23 | yes | the same |
+| `c0` | 14 of 25 | yes | the same |
+| `x86` | 416 of 511 | not known when this was written | not compared |
+| `native` | 33 of 46 | not known when this was written | not compared |
+
+So the pass is possible with a script, and the errors of a script are found.
+
+## Which rewrites
+
+How often each old form is in the library now, counted in the text without comments. The
+last column is what the trial left. Most of that is in the files that were put back, and
+the rest is work for the script.
+
+| # | From | To | `std` | `x86` | `native` | `k1` | `c0` | Left |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `\|x: A\| e` | `λ x => e`, `λ(x: A) => e` | 5528 | 15690 | 563 | 144 | 1030 | 4228 |
+| 2 | `a == b` in a statement | `a = b` | 9615 | 8006 | 354 | 181 | 1227 | 8180 |
+| 3 | `let x = e`, `have h = e` | `:=` | 4096 | 4960 | 128 | 124 | 1030 | 1580 |
+| 4 | `theorem t: P = proof;` | `theorem t: P { proof }` | 1963 | 0 | 0 | 0 | 77 | 177 |
+| 5 | patterns `Zero`, `Succ(m)` | `0`, `m + 1` | 2360 | 206 | 148 | 155 | 378 | 496 |
+| 6 | `Pi(\|x: A\| P)` | `∀ x: A, P` | 434 | 0 | 0 | 63 | 105 | 291 |
+| 7 | `Exists::mk(a, b)` | `⟨a, b⟩` | few | 0 | 0 | 0 | 0 | |
+| 8 | `Exists<A>(λ x => P)` | `∃ x: A, P` | 138 | 0 | 25 | 0 | 0 | all |
+| 9 | `And<P, Q>`, `Or`, `Iff` | `P ∧ Q`, `P ∨ Q`, `P ↔ Q` | 1342 | 24 | 44 | 18 | 114 | all |
+
+8 and 9 are to be added to the script. `Or<A, B>` with data in it stays as it is, since
+`∨` is for propositions. `∀` is written for propositions. A function type stays
+`(x: A) → B`.
+
+**Row 2 is the one that needs care.** The count has the tests that give a `Bool` in it,
+which stay `==`. Two things came up:
+
+- `f(a == b, c)` can't become `f(a = b, c)`, since that gives the argument called `a`.
+  It has to be `f((a = b), c)`. This was the reason for six of the files that didn't
+  check. If `f` does have a parameter `a`, the file may still check and say something
+  else. That is found by comparing the terms.
+- The script changes `==` only in the statement of a `theorem` or a `have`. In types of
+  fields, in `fn … → Sort` and in the function that `J` takes it doesn't know which of the
+  two is meant. There, change it and let the check decide: a statement where a `Bool`
+  belongs is an error, and the other way round too.
+
+### Not in the pass
+
+These change the terms, so the comparison has nothing to say about them, and each needs
+someone who reads the result:
+
+| From | To | How often | Who |
+|---|---|---|---|
+| `J(λ …, p, h)`, `j(sym(…), …)` | `rw(h); p` | 596 | the owner of the folder. The statements can still be compared |
+| `radd(x, y)`, `iadd(a, b)`, … | `x + y` | 5140 | with `num`, which has to declare its operators for its own functions first |
+| `add(m, n)`, `mul(m, n)`, `pow(2, n)` | `m + n`, `m * n`, `2 ^ n` | 3100 | the same |
+| `K.one + K.one`, `half(e)`, `K.sum(n, f)`, `Bound(x, e)` | `2`, `e / 2`, `∑ i < n, f(i)`, `\|x\| <= e` | 0 now | done in `std/algebra` and `std/analysis`, the only users |
+| `Deriv::add(hf, hg)` | `hf.add(hg)` | not counted | done in `std/analysis`; elsewhere with the folder |
+
+## Which tool does what
+
+1. **`scripts/respell`**, to be written from the script of the trial. It works on text,
+   takes files or folders, and can be run twice. It is used once for `lib/`, once for each
+   branch that is open, and then deleted, like `scripts/k1-migrate.py`. A rewrite inside
+   the formatter would know more, but the formatter would keep code that is needed for one
+   day, and the trial shows that the text is enough where the result is checked.
+2. **`heather fmt --write`** afterwards, on the files that the script changed. What it
+   writes doesn't change.
+3. **`scripts/same-terms OLD.k1 NEW.k1`** compares two files from `heather wire`,
+   declaration by declaration.
+4. **The parser** refuses the old forms in the same commit. This is what shows that none is
+   left, in `lib/`, `examples/`, the tests and the documents. It needs a message for each,
+   with the new form in it, as in "write `λ x => …`". Goals and errors then print the new
+   forms only.
+
+## How to show that every file says the same
+
+`heather wire FILE -o out.k1` writes the declarations of a file and of all it imports as
+the kernels read them, after the elaborator and the tactics. There are no names, comments
+or spellings in it. If the old and the new file give the same declarations, they say the
+same and prove it in the same way.
+
+The bytes are often equal, but not always: `Succ(m) =>` leaves a `(λ _ => Nat)(m)` in the
+term where `m + 1 =>` leaves `Nat`. So `same-terms` first reduces each λ that is applied. It
+exits with 1 if a statement or a definition differs, and only reports a proof that
+differs.
+
+For the pass: one comparison for each top file, which is `lib/std/*.hthr`,
+`lib/k1/entry.hthr`, `lib/c0/entry.hthr` and those of `x86` and `native`. What is not
+reached from one of them is compared by itself. All must say "0 say something else, 0 have
+another proof". A file that doesn't is put back and changed by hand, or left out and named
+in the commit.
+
+Then, as always: all of `lib/` from an empty cache with `--deny-axioms`, and the full
+suite. `library_round_trip` in `syntax-v2` checks that each file is still formatted.
+
+## How long `lib/` is frozen
+
+Before the freeze, without disturbing anyone, on a copy: write `scripts/respell`, run it
+until all files parse and compare equal, prepare the refusals in the parser, and change the
+examples, tests and documents that can be changed already. That is most of the work.
+
+During the freeze:
+
+| Step | Machine time, 4 cores |
+|---|---|
+| Merge `master`, run `respell` and `fmt` | 5 minutes |
+| Check all of `lib/` from an empty cache | 5 to 10 |
+| Compare the terms | 10 |
+| The full suite | 15 |
+| Put back or repair single files, and check again | 10 to 20 |
+
+About an hour. If it takes more than three, stop: put back what is not finished, merge the
+rest, and freeze only those folders again. The old spelling is then refused in a later
+commit.
+
+**Open branches.** Nobody has to wait with work, only with merging. A branch with changes
+in `lib/` first merges the `master` from before the pass, runs `scripts/respell` and
+`heather fmt --write` on the files that it changed, commits, and then merges the pass. Where
+both changed a line they now made the same change. `scripts/drop-mk` did the same for
+`MkThing`.
+
+## Order
+
+1. Steps 3 to 5 of the notation and `claude/no-silent-syntax` are on `master`, since each of
+   them changes the parser.
+2. `scripts/respell` on a branch of its own, tried on a copy.
+3. The coordinator names a time, and the machine-code, optimizer, reader and object-file
+   branches merge or say that they will bring their files along.
+4. The freeze: one commit for the script's changes, a second one for files changed by hand,
+   and a third one where the parser refuses the old forms. Reading the second is enough.
+5. Folders are given out, with the table "Not in the pass" as the list of what is left.

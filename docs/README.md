@@ -37,6 +37,7 @@ CLAUDE.md says when each one applies.
 - `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.
 - `proof-ergonomics-priorities.md`: curated priority tracker for high-leverage language, tactic, and proof-perf issues.
 - `library/surface-plan.md`: the notation, tactics and names being brought back or improved, and where each stands.
+- `library/spelling-pass.md`: the plan for writing all of `lib/` in the agreed spelling at once, and how to show that nothing else changed.
 - `library/program-and-proof-style.md`: how definitions, data and proofs about programs should read.
 - `testing-generated-terms.md`: the axes a test of generated terms varies.
 - `test-value-audit.md`: when a claim is a Rust test and when a theorem.

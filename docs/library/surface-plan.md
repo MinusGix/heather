@@ -115,7 +115,7 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| One spelling: `λ`, `∧`, `∃`, `:=`, `=`, `{ proof }` | after the pilot | [[one-spelling-pass]] |
+| One spelling: `λ`, `∧`, `∃`, `:=`, `=`, `{ proof }` | planned in detail, see [the spelling pass](spelling-pass.md). Done in `std/algebra` and `std/analysis` | [[one-spelling-pass]] |
 | Keep the author's line breaks and blank lines, and place `{` | done | [[formatter-keeps-line-breaks]] |
 | Trailing commas when there is one item per line | open | [[formatter-keeps-line-breaks]] |
 | A page for browsing the library and marking what is wrong: `scripts/library serve` | done | [[library-browser]] |
@@ -151,10 +151,9 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 3. The pilot: `lib/std/analysis/calculus/derivative.hthr`, over the new classes and
    with sections. Bounds are in `lib/std/algebra/bound.hthr`. The other files
    of the analysis and the algebra followed on 2026-12-23.
-4. The formatter pass over the library, once the pilot looks right. It touches
-   nearly every file, so it needs a moment when no other branch is open. It is
-   one commit that changes only the spelling, and every file must elaborate to
-   the same terms from an empty cache.
+4. [The spelling pass](spelling-pass.md) over the library, once the pilot looks right.
+   It touches nearly every file, so `lib/` is frozen for it, for about an hour. It changes
+   only the spelling, and every file must give the same terms.
 
 Names can move at any time, a family at a time, with the `rename` tool.
 
