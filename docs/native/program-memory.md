@@ -83,13 +83,12 @@ fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
 
 And `print_primes_on` is written from `print_primes`, [30 lines](../../lib/std/memory/examples/primes/on_memory.hthr).
 
-**Without a memory in its hands it runs too, but not from the source yet.** The compiler's language has [blocks of one's own](push-to-memory.md), and there `print_primes` and `push` know of no address and no memory. A step of the compiler puts one in. With the memory that asks Linux that gives a [program](../../lib/native/owning/examples/primes_on_linux.hthr) of 8,363 bytes, which prints the same 95 primes and makes the same two requests. And [the step is proved](push-to-memory.md#the-proof-in-pieces): the program with a memory does what the one with blocks does, or it runs out, and then what it has printed is a beginning. Three pieces are left until `heather build` does all of it:
+**Without a memory in its hands it runs too, but not from the source yet.** The compiler's language has [blocks of one's own](push-to-memory.md), and there `print_primes` and `push` know of no address and no memory. A step of the compiler puts one in. With the memory that asks Linux that gives a [program](../../lib/native/owning/examples/primes_on_linux.hthr) of 8,363 bytes, which prints the same 95 primes and makes the same two requests. And [the step is proved](push-to-memory.md#the-proof-in-pieces): the program with a memory does what the one with blocks does, or it runs out, and then what it has printed is a beginning. Two pieces are left until `heather build` does all of it:
 
 | | Piece | Whose |
 | --- | --- | --- |
 | 1 | The reader makes that code from `Vec`: a form for a block whose places aren't written yet | [ownership](push-to-memory.md#2-what-the-reader-needs), and the reader |
-| 2 | The theorem about this file. The proof of the step takes any memory whose four routines are compiled, and [those of this one are](../../lib/native/owning/growing_code.hthr). What is missing is the list of all routines that they call, and `start`, which says `out of memory` | this page's |
-| 3 | `heather build` calls the step, and lends the memory to a `main` that doesn't ask for one | this page's. It needs 1 |
+| 2 | `heather build` calls the step, puts this memory in, and says `out of memory` if it ran out. Then `main` doesn't ask for a memory any more. For one function and a fixed room this path is there, [written by hand](../../lib/native/owning/examples/squares_in_memory.hthr), and [`native_on_memory`](../../lib/native/owning/on_memory.hthr) is the theorem that it needs, for any memory. [`growing_in_code`](../../lib/native/owning/growing_code.hthr) says that this one is such a memory | this page's, next |
 
 Nothing more is needed from the machine code.
 

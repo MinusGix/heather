@@ -11,8 +11,8 @@
 //
 // It runs: 95 primes, two calls of `mmap`, and `out of memory` with status 71 if Linux refuses one of them. The step is
 // proved for any memory whose four routines are compiled (`proofs/step_right`), and `growing_in_code` has them for this
-// one. The theorem that puts the two together for this file isn't written yet. To have the file, see
-// `examples/primes/file`. It takes 402 million steps, and is called `Native::Owning::Blocks::outcome` here.
+// one. This file has no theorem of its own yet: `heather build` will make it, when it calls the step. To have the file,
+// see `examples/primes/file`. It takes 402 million steps, and is called `Native::Owning::Blocks::outcome` here.
 import std::std;
 import std::core;
 import std::num::nat;
