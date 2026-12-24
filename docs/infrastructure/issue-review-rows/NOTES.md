@@ -101,3 +101,8 @@ Losses: codata-means-inductive (new), partial-fn-means-fn (new), heather-proof-e
 Questions: Run for while, CoTree::rec for partial fn; K0.5 not as it was, a checker for K1's small kernel instead; port K0 metatheory back (yes); words without effect are errors now (yes, codata first); export soon, Lean first (yes).
 Least sure: kernel-failed-conversion-cost (merged), conversion-callee-unfolded-before-the-meet, conversion-respelled-world-compares-reflection, succinct-inductive-values, real-log-* (done), conversion-closed-pairs-across-gates (obsolete).
 To do: code-variable-analysis-api text → generators-in-the-language (B); 3,200 lets message → limits-flag (I); export-recheck, k0-5-verify, k0-crosscheck → k1-legacy-scripts (I); Squash(b = true) refused → E.
+
+## A final (112 of 112)
+Losses: ownership-checker, pure-imperative-statements, effects-uniqueness-surface/io-program-whole-theorem, arena-handles-push-and-new-vec, owned-packed-records-followups, rt-several-written-spans, loop-invariant-in-source-k1, owned-table-after-routine, runtime-fn-recursion, owned-div-rem-and-stack-arrays, layout-first-order-description/datarepr-separation, runtime-erased-field-answers, return-tuple-follow-ups, owned-behavioral-proof-ergonomics/ownership-soundness-oracle.
+Questions: loop invariant spelling `keeps`; no returned views for now; push may stop the run, try_push beside it; Erased means never at run time (yes); datarepr after records, choices, Vec.
+Least sure: paths-as-steps-retire-workarounds, loop-invariant-rules, loops-on-one-combinator, runtime-generator-link-cost, holds-bytes-enum-payload.

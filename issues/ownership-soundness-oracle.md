@@ -43,3 +43,7 @@ the check with parts. It runs before the proof for parts is written.
 The old search is `git show legacy-final-2026-12:lib/lang/ownership/oracle.hthr`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/ownership-soundness-oracle.md`.
+
+## From merged issues
+
+- [[holds-bytes-enum-payload]]: The old check said that a value with several constructors never shares memory with a buffer, although a constructor can hold a buffer: `enum Piece { Whole(xs: List<u8>), Nothing }`. Whether a program could use this was never found out. When the new compiler takes such values, a program that keeps `Whole(xs)`, changes `xs` and then reads the old contents has to be refused.

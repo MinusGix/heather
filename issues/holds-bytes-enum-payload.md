@@ -23,3 +23,4 @@ Find whether any route reaches an enum with a `List<u8>` field (a probe through 
 ## Log
 
 - 2026-12-24: Closed: this can't come up any more. A suspected hole in an old fact rule; the new check never asks a type whether it holds bytes. docs/language/ownership-k1-design.md §4: areas, not types, say who shares memory
+- 2026-12-24: Closed: merged into [[ownership-soundness-oracle]]. A suspected hole in the old check, never confirmed. It is a test for the new one
