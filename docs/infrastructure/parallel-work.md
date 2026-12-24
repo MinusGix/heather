@@ -40,19 +40,18 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `claude/next` on 24 December 16:15 UTC has 170 merges more than `master`, among them: ownership with its proof for whole
-programs but for `swap`, the notation (signs for sets, `∀ i < n`, `h.symm`), `==` for one's own types, functions that call each other, one hierarchy of orders, `[A; n]`, vector registers from source, the report of the optimizer, files and terminal, and `fn main` as a program without C.
+`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `claude/next` on 24 December 17:10 UTC has, among others: ownership with its proof for whole programs but for `swap`, the notation (signs for sets, `∀ i < n`, `h.symm`, `A × B`), format strings, `==` for one's own types, one hierarchy of orders, `[A; n]`, vector registers from source with comparisons, `Loop::keeps`, `solve` and the inverse of a matrix, the report of the optimizer, and `fn main` as a program without C that reads, prints and has a fixed room.
 
 Next in line, each when its session says that it is ready:
 
-1. `claude/early-return`: `e?`, `return`, `break` and `continue`, with 415 (what follows `i < n` knows it) and 416 (`A × B`). Then tuples with names, and format strings (issue cleanup).
-2. The program with memory of its own (`claude/zen-clarke-p0l6x3`, memory session), now that `fn main` is in.
-3. `claude/reader`, after it has merged `claude/next` and given its change of the kernel to `claude/fast-kernel-types`.
-4. `claude/small-kernel-same` (question 103) and `claude/fast-kernel-types` (100 and 104). Minus said yes to all three. Each gets a review by the kernels session, and tests that notice deliberate mistakes.
-5. `claude/matrices`: `solve`, the inverse and the determinant, then one type for a matrix and one kind of sum.
-6. Three scripts that change most of the library, each on every branch: `f::native` (scripts/native-names, can run now that object files are in), `h.symm` and `h.trans(g)` (scripts/equations, style thread), and the spelling.
-7. Proofs that follow the program (graph session): the theorems about loops and `apply` first.
-8. The spelling pass over `lib/`. No other branch may have open changes there.
+1. The pass for `h.symm` and `h.trans(g)` over the library (`scripts/equations`, style thread). Each session runs it on its own branch before it merges the commit, as with `scripts/native-names`.
+2. `claude/early-return`: `e?`, `return`, `break` and `continue`. Then tuples with names, and `write` that returns a `Result` (files session).
+3. `claude/fast-kernel-types` (questions 100 and 104), when the kernels session has reviewed it.
+4. The heap that asks Linux when it needs more, as what `push` uses by default (memory session). Then the class `Memory` with the fixed room and the arena beside it.
+5. `claude/reader`, after it has merged `claude/next`.
+6. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session), with ℤ, ℚ and ℝ as signs (notation).
+7. One binary search for any kind of number, with `Fits` (costs session).
+8. The rest of the spelling pass over `lib/`: `A × B`, `d ∣ a`, no `= true`, `∃` and `∧`. By a script that can run twice, so that each branch runs it too.
 
 ## What starts next
 
@@ -69,4 +68,5 @@ A library thread first finishes one file for Minus to read. The others are writt
 ## A branch is ready
 
 when current `master` is merged into it, the full `scripts/test` has run on that commit, and the message of the commit says so with the counts. If something fails, say
-whether master has it too, and how you know.
+whether master has it too, and how you know. Then run `scripts/try-merge`: it merges your commit into today's `claude/next` in a checkout of its own, checks `lib/`
+and runs the tests that branches break for each other. Say in your message which commit of `claude/next` that was.

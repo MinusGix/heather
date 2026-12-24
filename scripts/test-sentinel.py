@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Runs scripts/sentinel and scripts/master-status on a small repository whose
-scripts/test reads the results from a file."""
+"""Runs scripts/sentinel, scripts/master-status and scripts/try-merge on a small
+repository whose scripts/test reads the results from a file."""
 import json
 import os
 from pathlib import Path
@@ -10,27 +10,32 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 # `results` has a line for each test, such as `add FAILED`, or one word: `broken`
-# for a commit that doesn't build, `library` for one that stops at the library check.
+# for a commit that doesn't build, `library` for one that stops at the library check,
+# `unbuildable` for one where only the tests don't build.
 # `lints passed` or `lints FAILED` is what clippy says. Without it, the commit's
-# scripts/test is from before it ran clippy.
+# scripts/test is from before it ran clippy. The library check also fails if the
+# files `case` and `match` are both there, and the test `both` if `one` and `two` are.
 FAKE_TEST = r"""#!/usr/bin/env bash
 echo "$(git rev-parse HEAD) $*" >> "$RUNS"
 case $(cat results) in
   broken) echo 'error: could not compile'; exit 101 ;;
   library) echo 'error: bad proof'; echo '== stopped at: library check =='; exit 1 ;;
 esac
+if [[ -e case && -e match ]]; then echo 'a.hthr:1:2: error: missing arm'; echo '== stopped at: library check =='; exit 1; fi
 if [[ ${1-} == --checks ]]; then exit; fi
 lints=$(sed -n 's/^lints //p' results)
 if [[ ${1-} == --lints ]]; then
   [[ -n $lints ]] || { echo "error: unexpected argument '--lints' found"; exit 1; }
   echo "== lints: $lints =="; [[ $lints == passed ]]; exit
 fi
+if [[ $(cat results) == unbuildable ]]; then echo 'error: could not compile'; echo '== suite: INCOMPLETE =='; exit 101; fi
 [[ -e crates/a/tests/t.rs ]] || { echo 'error: no test target named `t` in `a` package'; exit 101; }
 echo '     Running tests/t.rs (target/debug/deps/t-1)'
 failed=0 passed=0
 while read -r name result; do
   if [[ $name == lints ]]; then continue; fi
-  if [[ -n ${1-} && " $* " != *" $name "* ]]; then continue; fi
+  if [[ " $* " == *" --exact "* && " $* " != *" $name "* ]]; then continue; fi
+  if [[ $name == both && -e one && -e two ]]; then result=FAILED; fi
   # `alone` fails in a full run only.
   if [[ $name == alone && -n ${1-} ]]; then result=ok; fi
   echo "test $name ... $result"
@@ -61,6 +66,7 @@ class Master(unittest.TestCase):
         for name, text in {".gitignore": "/target\n", "crates/a/Cargo.toml": '[package]\nname = "a"\n',
                            "crates/a/tests/t.rs": "", "docs/infrastructure/master-failures.json": "[]",
                            "scripts/test": FAKE_TEST, "scripts/sentinel": (HERE / "sentinel").read_text(),
+                           "scripts/try-merge": (HERE / "try-merge").read_text(),
                            "scripts/master-status": (HERE / "master-status").read_text()}.items():
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -196,6 +202,60 @@ class Master(unittest.TestCase):
         self.git("checkout", "--quiet", "-b", "mine")
         self.git("commit", "--quiet", "--allow-empty", "--message", "mine")
         self.assertIn("not a commit of master", self.call("sentinel", "run", "--local", "mine", status=3))
+
+    def branch(self, name, base, **files):
+        """A branch of origin that starts at `base` and writes these files."""
+        self.git("checkout", "--quiet", "-B", name, base)
+        for path, text in files.items():
+            (self.repo / path).write_text(text)
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--message", f"commit of {name}")
+        self.git("push", "--quiet", "origin", name)
+        return self.git("rev-parse", "HEAD")
+
+    def test_branches_that_only_fail_together(self):
+        base = self.commit("start", "add ok", "both ok")
+        self.branch("claude/next", base, case="")
+        self.branch("claude/one", base, one="")
+        self.branch("claude/two", base, two="")
+        mine = self.branch("claude/match", base, match="")
+        # Without a name it is what is committed here, and it stays as it is.
+        (self.repo / "results").write_text("broken\n")
+        text = self.call("try-merge", status=1)
+        self.assertIn("They play no part here", text)
+        self.assertIn("a.hthr:1:2: error: missing arm", text)
+        self.assertIn("FAILED: library check. It passes on claude/next alone\n== merge: 1 new failure ==", text)
+        self.assertEqual((self.git("rev-parse", "HEAD"), (self.repo / "results").read_text()), (mine, "broken\n"))
+        self.assertIn("nothing new fails", self.call("try-merge", "--onto", "master", "claude/match", "--", "-p", "a", "--test", "t"))
+        self.branch("claude/broken", base, results="unbuildable\n")
+        self.assertIn("FAILED: the tests don't build. It passes on claude/next alone",
+                      self.call("try-merge", "claude/broken", "--", "-p", "a", "--test", "t", status=1))
+        # Neither branch is merged yet.
+        tests = "--", "-p", "a", "--test", "t"
+        self.assertIn("nothing new fails", self.call("try-merge", "claude/one", *tests))
+        text = self.call("try-merge", "claude/one", "claude/two", *tests, status=1)
+        self.assertIn("FAILED: tests/t.rs both. It passes on claude/next alone\n== merge: 1 new failure ==", text)
+
+    def test_which_tests_a_merge_needs(self):
+        base = self.commit("start", "add ok", "mul ok")
+        self.branch("claude/next", base, results="add ok\nmul FAILED\n")
+        self.branch("claude/words", base, words="")
+        self.runs.write_text("")
+        self.call("try-merge", "claude/words")
+        self.assertNotIn("--test t", self.runs.read_text())
+        # Each side can break a test that the other one has changed.
+        self.branch("claude/test", base, **{"crates/a/tests/t.rs": "// more"})
+        text = self.call("try-merge", "claude/test")
+        self.assertIn("FAILED: tests/t.rs mul. It fails on claude/next alone too\n== merge: nothing new fails ==", text)
+
+    def test_what_cannot_be_merged(self):
+        base = self.commit("start", "add ok")
+        self.branch("claude/next", base, words="a")
+        self.branch("claude/words", base, words="b")
+        self.assertIn("claude/words has a conflict in\nwords", self.call("try-merge", "origin/claude/words", status=2).replace("origin/", ""))
+        self.assertIn("no branch `claude/other`", self.call("try-merge", "claude/other", status=2))
+        self.git("checkout", "--quiet", "claude/next")
+        self.assertIn("already has all of it", self.call("try-merge"))
 
     def test_records_cannot_write_to_the_terminal(self):
         self.commit("start", "add ok")

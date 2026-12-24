@@ -25,7 +25,7 @@ same: λ A B => ∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j],
 - `∀ i < n, P` is `∀ i: ℕ, i < n → P`, the same term. So nothing that is proved changes, and a proof is still `λ i inside => …`.
 - `<=` works too. `i` has the type of `n`.
 - The body knows `i < n`, as the body of `∑ i < n` does ([[sum-body-knows-its-range]]). So `A[i, j]` finds its proofs.
-- `∃ i < n, P` is `∃ i: ℕ, i < n ∧ P`.
+- `∃ i < n, P` is `∃ i: ℕ, i < n ∧ P`, or `∃ i: ℕ, ∃ inside: i < n, P` if something in `P` uses the proof.
 - Goals show it this way.
 
 It goes with `∀ x ∈ xs, P(x)` in [[list-membership-notation]]. Minus agreed on 24 December 2026.
@@ -34,16 +34,14 @@ It goes with `∀ x ∈ xs, P(x)` in [[list-membership-notation]]. Minus agreed 
 
 All of the above, also with `∈`. `crates/k1-cli/tests/ranges.hthr` has it in theorems, in structures and in functions to `Sort`.
 
-- **After `∃` the body doesn't know `i < n`.** `∃ i < len(xs), xs[i] = 1` is refused, since it is `∃ i, i < len(xs) ∧ xs[i] = 1`, and the second half of an `∧` can't use a proof of the first.
-  An `∃` over the proof, `∃ i: ℕ, ∃ inside: i < len(xs), xs[i] = 1`, can. Making `∃ i < n` mean that would help here, and it would no longer be the statement with `∧` that
-  the library proves in most places.
+- **After `∃` the rest knows `i < n` too** (decided by Minus, 2026-12-24, question 415). `∃ i < len(xs), xs[i] = 1` is `∃ i: ℕ, ∃ inside: i < len(xs), xs[i] = 1`, since `xs[i]` uses the proof.
+  Where nothing uses it, the statement is `∃ i: ℕ, i < n ∧ P` as before, so nothing in the library changed. Both are proved by `⟨i, inside, h⟩`, taken apart by `let ⟨i, inside, h⟩ := …`, and
+  shown as `∃ i < n, P`. A lemma about `∧`, such as `And::left`, only fits the second.
+- `_` finds the proof of a range, which has no name: `∀ i < n, f(i, _) = g(i, _)` for `f, g: (i: ℕ) → i < n → A`. Goals show it that way as well.
 - One name for each range: `∀ i < n, ∀ j < n, …`. `∀ i, j < n, …` is refused and the message says that.
 - `∀ x ∈ xs` takes the type of `x` from the function that has the sign `∈`.
 
-**Decided: after `∃` it knows too** (Minus, 2026-12-24, question 415). A proposal for how: the body is read with `inside: i < n` in scope. If it uses the proof, the statement is `∃ i, ∃ inside: i < n, P`. If not, it stays
-`∃ i, i < n ∧ P`, so nothing in the library changes. The proof is `⟨i, inside, h⟩` for both, and goals show `∃ i < n, P` for both.
-
-What is left besides is the library, about 230 places in three spellings. `lib/std/finite` and `lib/std/graph` have it, in 53 places. Two shapes stay as they were there:
+What is left is the library, about 230 places in three spellings. `lib/std/finite` and `lib/std/graph` have it, in 53 places. Two shapes stay as they were there:
 
 - Two names at once, as in `∀ a, b: V, a ∈ s → g.edge(a, b) → b ∈ s`. `∀ a ∈ s, ∀ b: V, …` is another statement, since the proof of `a ∈ s` comes before `b` in it.
 - A bound from below, `∀ a: K, k <= a → …`. There is no `∀ a >= k, …`.
@@ -51,3 +49,7 @@ What is left besides is the library, about 230 places in three spellings. `lib/s
 ## Done when
 
 The two lines above check, and `lib/std/algebra/ring/sums.hthr` states its theorems this way.
+
+## Log
+
+- 2026-12-24: From the matrices: about thirty premises in the [determinant](../docs/library/matrices/5-determinant.hthr) are written `∀ j: ℕ, j < n → A.entry(p, j) ≈ B.entry(p, j)`, and need `entry` only because the premise of an arrow isn't known to what follows. With `∀ j < n, A[p, j] ≈ B[p, j]` they are what one writes on paper. `∀ i, j < n, …` for two at once would be good too.

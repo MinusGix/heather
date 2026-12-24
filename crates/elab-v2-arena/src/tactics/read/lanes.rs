@@ -1,0 +1,145 @@
+//! Functions on lanes that no operation does as a whole. `λ a b => a < b && a != 0` is taken apart: the
+//! lanes are compared twice, and `&&` puts the answers together. `std::data::lanes::apart` proves it.
+use super::*;
+
+/// The functions that give a function to lanes, and to how many of them at a time.
+const GIVEN: [(&str, usize); 2] = [("Lanes::each", 1), ("Lanes::both", 2)];
+
+/// A function that an operation does to all lanes at once: its first arguments are the same for all, and
+/// the last one or two are in the lanes. `body` is the function's definition. The source says `a < b` with
+/// what `<` means for words, which is the definition of `unsigned_lt_bit` and not its name.
+pub(super) struct Done { f: u32, given: usize, parts: usize, body: Rule }
+
+/// The theorem that takes an operation off, the types between its two halves, and the functions that it
+/// is about.
+type Last = (&'static str, Vec<Local>, Vec<Local>);
+
+impl Reader<'_, '_, '_> {
+    /// The equation that takes the last operation of `f` off, for `Lanes::each(f, x)` or
+    /// `Lanes::both(f, x, y)`, where `args` are all arguments and `count` is 1 or 2.
+    pub(super) fn apart(&mut self, count: usize, args: &[Local]) -> Result<Option<(Rc<Rule>, forms::Found)>> {
+        let (inputs, result) = (&args[..count], args[count]);
+        let (f, level) = (args[count + 2], self.t.level());
+        for (i, &ty) in inputs.iter().enumerate() { let ty = self.t.shift(ty, i)?; self.t.ctx.push(ty); }
+        let last = self.last_of(f, count, inputs);
+        self.t.ctx.truncate(level);
+        let Some((name, mids, functions)) = last? else { return Ok(None) };
+        let result = if name.ends_with("same_one") || name.ends_with("of_two") && functions.is_empty() { None } else { Some(result) };
+        let found = inputs.iter().copied().chain(mids).chain(result).chain([args[count + 1]]).chain(functions).chain(args[count + 3..].iter().copied());
+        let found = found.map(|x| Some(self.t.src(x))).collect();
+        let rule = self.named_rule(name)?;
+        Ok(Some((rule, found)))
+    }
+
+    /// What the body of `f` comes to.
+    fn last_of(&mut self, f: Local, count: usize, inputs: &[Local]) -> Result<Option<Last>> {
+        let mut body = self.t.shift(f, count)?;
+        for i in (0..count).rev() { let x = self.t.var(i)?; body = self.t.apply(body, &[x])?; }
+        let done = self.done_to_lanes()?;
+        let mut named = None;
+        for _ in 0..16 {
+            body = self.handed_over(body)?;
+            if let N::Var(i) = self.t.el.a.get(body) && (i as usize) < count {
+                let name = match (count, i) { (1, _) => "Lanes::apart::same_one", (_, 1) => "Lanes::apart::first_of_two", _ => "Lanes::apart::second_of_two" };
+                return Ok(Some((name, vec![], vec![])))
+            }
+            if let Some(c) = self.without_inputs(body, count)? {
+                let name = if count == 1 { "Lanes::apart::known_of_one" } else { "Lanes::apart::known_of_two" };
+                return Ok(Some((name, vec![], vec![c])))
+            }
+            for done in done.iter() {
+                let (args, by_name) = match self.t.el.a.head_args(body) {
+                    (N::Global(id, _), args) if id == done.f && args.len() == done.given + done.parts => (args, true),
+                    _ => match self.applies(&done.body, &[self.t.src(body)])? {
+                        Some(found) => (found.into_iter().map(|x| x.unwrap().x).collect(), false),
+                        None => continue,
+                    },
+                };
+                let whole = done.parts == count && args[done.given..].iter().enumerate().all(|(i, &x)| matches!(self.t.el.a.get(x), N::Var(j) if j as usize == count - 1 - i));
+                // Each time there has to be less to do. If it is all that `f` does, and `f` has its name,
+                // there is no operation for words like these.
+                if whole && by_name { named = Some(done.f) }
+                if whole && named == Some(done.f) { continue }
+                let Some((name, mids, mut functions)) = self.split_off(done, &args, count, inputs)? else { continue };
+                if !whole { return Ok(Some((name, mids, functions))) }
+                functions.truncate(1);
+                return Ok(Some((if count == 1 { "Lanes::apart::named_one" } else { "Lanes::apart::named_two" }, vec![], functions)))
+            }
+            let (head, _) = self.t.el.a.head_args(body);
+            let next = if let N::Global(..) = head { let x = self.t.el.a.unfold(self.t.el.module, body)?; self.t.copy(x)? } else { body };
+            let next = if next == body { self.t.whnf(body)? } else { next };
+            if next == body { return Ok(None) }
+            body = next;
+        }
+        Ok(None)
+    }
+
+    /// `(λ x => b)(a)` with `a` for `x`. No name is opened for it.
+    fn handed_over(&mut self, mut x: Local) -> Result<Local> {
+        while let (N::Lam(_, b), args) = self.t.el.a.head_args(x) && !args.is_empty() {
+            let b = self.t.sub(b, args[0])?;
+            x = self.t.apply(b, &args[1..])?;
+        }
+        Ok(x)
+    }
+
+    fn done_to_lanes(&mut self) -> Result<Rc<Vec<Done>>> {
+        if let Some(done) = &self.lane_functions { return Ok(done.clone()) }
+        let mut done: Vec<Done> = vec![];
+        for (name, parts) in GIVEN {
+            let rules = self.rules.get(&self.t.id(name)).cloned().unwrap_or_default();
+            for rule in rules {
+                let (N::Global(f, _), given) = self.t.el.a.head_args(rule.args[parts + 2]) else { continue };
+                if done.iter().any(|d| d.f == f) { continue }
+                let count = given.len() + parts;
+                let mut x = self.t.global_id(f)?;
+                for i in (0..count).rev() { let y = self.t.var(i)?; x = self.t.apply(x, &[y])?; }
+                let x = self.t.el.a.unfold(self.t.el.module, x)?;
+                let x = self.t.copy(x)?;
+                done.push(Done { f, given: given.len(), parts, body: Self::pattern(f, count, x) });
+            }
+        }
+        let done = Rc::new(done);
+        self.lane_functions = Some(done.clone());
+        Ok(done)
+    }
+
+    fn split_off(&mut self, done: &Done, args: &[Local], count: usize, inputs: &[Local]) -> Result<Option<Last>> {
+        let mut f = self.t.global_id(done.f)?;
+        let ty = self.t.el.module.db.borrow().decl_type(done.f).map_err(|_| "invalid function")?;
+        let N::Global(_, ls) = self.t.el.a.get(f) else { unreachable!() };
+        let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
+        let mut ty = self.t.copy(ty)?;
+        let (mut mids, mut functions) = (vec![], vec![]);
+        for (i, &x) in args.iter().enumerate() {
+            ty = self.t.whnf(ty)?;
+            let N::Pi(a, b) = self.t.el.a.get(ty) else { return Ok(None) };
+            if i < done.given {
+                let Some(x) = self.without_inputs(x, count)? else { return Ok(None) };
+                f = self.t.apply(f, &[x])?;
+            } else {
+                let Some(a) = self.without_inputs(a, count)? else { return Ok(None) };
+                mids.push(a);
+                let mut part = x;
+                for (i, &ty) in inputs.iter().enumerate().rev() { let ty = self.t.shift(ty, i)?; part = self.t.lam(ty, part)?; }
+                functions.push(part);
+            }
+            ty = self.t.sub(b, x)?;
+        }
+        functions.insert(0, f);
+        Ok(Some((match (done.parts, count) {
+            (1, 1) => "Lanes::apart::one_of_one",
+            (2, 1) => "Lanes::apart::two_of_one",
+            (1, _) => "Lanes::apart::one_of_two",
+            _ => "Lanes::apart::two_of_two",
+        }, mids, functions)))
+    }
+
+    /// `x` outside of the function, if it says nothing about what the function takes.
+    fn without_inputs(&mut self, x: Local, count: usize) -> Result<Option<Local>> {
+        for i in 0..count { if self.t.el.a.depends_on(x, i as u32, self.t.d)? { return Ok(None) } }
+        let mut x = x;
+        for _ in 0..count { x = self.t.without(x)?; }
+        Ok(Some(x))
+    }
+}

@@ -520,6 +520,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             "∪" if min <= 10 => Some(("∪", 11)),
             "∩" if min <= 11 => Some(("∩", 12)),
             "∖" if min <= 11 => Some(("∖", 12)),
+            // `A × B × C` is `A × (B × C)`, as `(a, b, c)` is `(a, (b, c))`.
+            "×" if min <= 11 => Some(("×", 11)),
             "∈" if min <= 5 => Some(("∈", 6)),
             "∉" if min <= 5 => Some(("∉", 6)),
             "⊆" if min <= 5 => Some(("⊆", 6)),
@@ -1140,6 +1142,22 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         result
     }
 
+    /// No `}` of this piece of `f"…"` is alone.
+    fn whole_braces(&self) -> Parsed<()> {
+        let Token { span, kind } = self.ast[self.pos];
+        let text = &self.source[span];
+        let inside = matches!(kind, FormatMiddle | FormatEnd) as usize;
+        let mut rest = &text[inside..];
+        while let Some(i) = rest.find('}') {
+            if !rest[i..].starts_with("}}") {
+                let start = span.start + (text.len() - rest.len() + i) as u32;
+                return error_at(Token { span: Span { start, end: start + 1 }, kind: Kind::RBrace }, "}}, which stands for one brace in f\"…\"")
+            }
+            rest = &rest[i + 2..];
+        }
+        Ok(())
+    }
+
     fn expr(&mut self) -> Parsed<ExprId> {
         self.nested(|p| p.pratt(Context::Value))
     }
@@ -1285,7 +1303,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             return Some(j);
                         }
                         return (!matches!(ts[j+1].kind,
-                            Ident | Nat | Str | Sort | Hole | At | Minus | Bang | Not |
+                            Ident | Nat | Str | Format | FormatStart | Sort | Hole | At | Minus | Bang | Not |
                             Match | If | Corec | By | LAngle | Exists)).then_some(j);
                     }
                 }
@@ -1307,7 +1325,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 // A lambda or existential can bind at the top of a type argument.
                 Colon | Pipe => {}
                 Semi if brackets > 0 => {}
-                Ident | Nat | Str | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
+                Ident | Nat | Str | Format | FormatStart | FormatMiddle | FormatEnd | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
                 Not | Squash | Assign | Eq | Then | Compose | Approx | Divides | Concat | Ge | Le | Ne | And | Or | Conj | Disj | Iff => {}
                 // Operators without a kind of their own, as in `Decide<a ∈ s>`.
                 Invalid => {}
@@ -1676,7 +1694,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             || self.kind() == LParen && !self.typed_binder_group()
                             || self.kind() == Invalid && (self.inverse() || self.transposed() || self.symbol_infix(0).is_some())
                             || matches!(self.kind(), Pipe | Then | Compose | Concat | Approx | LBracket | Scope
-                                | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
+                                | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace | FormatMiddle | FormatEnd))
                     {
                         let name = param.kind.name;
                         let kind = if self.ast[name.kind] == "_" { Expr::Hole(None) }
@@ -1845,15 +1863,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let body = self.run_first(inside, lhs);
                 let ty = self.push_node(Node { span: self.ast[test].span, kind: Expr::Ranged(test) });
                 let param = |name: Name, ty| Node { span: name.span, kind: Param { generic: false, braced: false, mode: Mode::Explicit, name, ty } };
+                let known = self.intern_name(self.ast[test].span, "_");
+                let family = self.push(at.start, Expr::Lambda(vec![param(known, test)], body));
                 let (head, inner) = if all {
                     let pi = self.head(at, "Pi");
-                    let known = self.intern_name(self.ast[test].span, "_");
-                    let family = self.push(at.start, Expr::Lambda(vec![param(known, test)], body));
                     (pi, self.call(at.start, pi, &[family]))
                 } else {
                     let head = self.head(at, "Exists");
                     let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
-                    (self.push(at.start, Expr::Generic(head, vec![arg], false)), self.push(at.start, Expr::Binary(Binary::Conj, test, body)))
+                    (self.push(at.start, Expr::Generic(head, vec![arg], false)), self.push(at.start, Expr::Within(family)))
                 };
                 let family = self.push(at.start, Expr::Lambda(vec![param(name, ty)], inner));
                 let id = self.call(at.start, head, &[family]);
@@ -2120,6 +2138,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
 
                 let min = match stack.last() {
+                    // `&mut A × B` lends the pair.
+                    Some(Frame::Borrow(_)) if &self.source[self.ast[self.pos].span] == "×" => 11,
                     Some(Frame::Prefix(..) | Frame::Pull(_) | Frame::Mode(_) | Frame::Borrow(_)) => 13,
                     Some(Frame::Range(..) | Frame::Over(..)) => 6,
                     Some(Frame::Not(_)) => 5,
@@ -2137,8 +2157,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         || matches!(self.ast[lhs].kind, Expr::Call(..))
                         || matches!(self.ast[lhs].kind, Expr::Group(_))) => Eq,
                     Assign if !angle_depths.is_empty() => Eq,
-                    Assign if delimiters > 0 && context == Context::Statement => Assign,
-                    Assign if delimiters > 0 && context != Context::Value => Eq,
+                    // The name in `f(x = v)` was read before this, and `f(x + 1 = v)` has none.
+                    Assign if delimiters > 0 && (context != Context::Value || matches!(stack.last(), Some(Frame::Infix(..) | Frame::Call(..)))) => Eq,
+                    // The value of a `have` comes after a `:=`, and that was seen at the first `=`.
+                    Assign if equation && context == Context::Binding => Eq,
                     Assign if !equation && self.equality(context) => {
                         // A second top-level '=' introduces the legacy proof.
                         if context == Context::Statement { context = Context::Type; }
@@ -2287,6 +2309,27 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     self.ast.syntax.push(Surface::Character(ExprId(self.ast.exprs.len() as u32)));
                 }
                 Expr::Str(literal.kind)
+            }
+            Format => {
+                self.whole_braces()?;
+                Expr::Format(vec![], self.symbol().kind)
+            }
+            FormatStart => {
+                let mut values = vec![];
+                loop {
+                    self.whole_braces()?;
+                    let text = self.symbol().kind;
+                    if self.kind() == FormatEnd { return self.error("a value between the braces. Write `{{` and `}}` for the braces themselves") }
+                    values.push((text, self.scoped(Self::expr)?));
+                    match self.kind() {
+                        FormatMiddle => {}
+                        FormatEnd => break,
+                        Colon => return self.error("}. A width or a base is a call, as in `{n.hex(8)}`"),
+                        _ => return self.error("} after a value in f\"…\""),
+                    }
+                }
+                self.whole_braces()?;
+                Expr::Format(values, self.symbol().kind)
             }
             Hole if self.end_above => { let span = self.bump().span; return Ok(self.head(span, ":end")) }
             Hole => { self.bump(); Expr::Hole(None) }

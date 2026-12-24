@@ -1,0 +1,392 @@
+// The run of a thread whose memory may change at its system calls.
+//
+// `Undisturbed` (Thread/Assumptions) is about a thread that may use the same bytes from its first instruction to
+// its last. That isn't so for a program that asks Linux to put other pages in the place of its own (`mremap`
+// and `mmap`). Linux takes the old pages away first, and if it fails after that, they are gone. A program that
+// touches them then is killed. So here the bytes that a thread may use depend on the time, and they change
+// only when it makes a system call.
+//
+// Between two calls nothing changes. So each such stretch of the run is undisturbed in the old sense
+// (`BetweenCalls::stretch`), and the theorem about one thread holds for it as it is. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Lts;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Machine::Fair;
+import x86::Machine::Label;
+import x86::Machine::Machine;
+import x86::Machine::Memory;
+import x86::Machine::Processor;
+import x86::Machine::Step;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::Fin::{ Fin };
+import x86::Std::List;
+import x86::Thread::Assumptions;
+import x86::Thread::Machine::Arith::{ gap, last_or_before };
+import x86::Thread::Machine::Lists::{ same_fin, same_nat };
+import x86::Thread::Machine::Moment;
+import x86::Thread::Machine::Progress;
+import x86::Thread::Operands::{ none_some };
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+// # Memory that is gone
+namespace Rights {
+    // The rights without the bytes that are gone.
+    fn but(own: Rights, gone: Option<Range>) → Rights {
+        match gone {
+            None => own,
+            Some(r) => {
+                let there := λ(la: Linear) => ! blt(Bits::toNat(la - r.start), r.size);
+                own with { reads = λ la => own.reads(la) && there(la), writes = λ la => own.writes(la) && there(la) }
+            }
+        }
+    }
+
+    theorem but_readable({ own: Rights }, { gone: Option<Range> }, la: Linear, h: Readable(own.but(gone), la)): Readable(own, la) {
+        match gone generalizing (h) {
+            None => h,
+            Some(r) => match h {
+                Inl(reads) => Inl((Bool::and_true_split(_, _, reads)).left),
+                Inr(writes) => Inr((Bool::and_true_split(_, _, writes)).left)
+            }
+        }
+    }
+
+    theorem but_writes({ own: Rights }, { gone: Option<Range> }, la: Linear, h: (own.but(gone)).writes(la) = true): own.writes(la) = true {
+        match gone generalizing (h) {
+            None => h,
+            Some(r) => (Bool::and_true_split(_, _, h)).left
+        }
+    }
+
+    theorem but_code({ own: Rights }, gone: Option<Range>): (own.but(gone)).code = own.code {
+        match gone {
+            None => Refl(),
+            Some(_) => Refl()
+        }
+    }
+
+    theorem but_features({ own: Rights }, gone: Option<Range>): (own.but(gone)).features = own.features {
+        match gone {
+            None => Refl(),
+            Some(_) => Refl()
+        }
+    }
+
+    theorem but_sound({ own: Rights }, gone: Option<Range>, sound: Sound(own)): Sound(own.but(gone)) {
+        match gone {
+            None => sound,
+            Some(r) => Sound(low = λ la owned => sound.low(la, match owned {
+                Inl(readable) => Inl(but_readable(gone := Some(r), la, readable)),
+                Inr(code) => Inr(code)
+            }), fixedCode = λ la writes => sound.fixedCode(la, but_writes(gone := Some(r), la, writes)))
+        }
+    }
+}
+
+// # A system call in the label of a step
+namespace ProcessorEvent {
+    // An instruction that leaves user code.
+    fn leaves(e: ProcessorEvent) → Bool {
+        match e {
+            commit(entry, r) => match entry {
+                instruction => ! beq(r.cpl, Segment::ring3),
+                _ => false
+            },
+            _ => false
+        }
+    }
+}
+
+namespace Label {
+    fn leaves({ n: Nat }, j: Fin(n), l: Label(n)) → Bool {
+        match l {
+            processor(k, e) => beq(k, j) && ProcessorEvent::leaves(e),
+            _ => false
+        }
+    }
+
+    theorem leaves_event({ e: ProcessorEvent }, h: ProcessorEvent::leaves(e) = true): Sigma(λ(r: Regs) => Pair<e = ProcessorEvent::commit(EntryPoint::instruction, r), beq(r.cpl, Segment::ring3) = false>) {
+        match e generalizing (h) {
+            commit(entry, r) => match entry generalizing (h) {
+                instruction => (r, (Refl(), Bool::not_true_split(_, h))),
+                _ => impossible_ft(h)
+            },
+            _ => impossible_ft(h)
+        }
+    }
+
+    theorem leaves_is({ n: Nat }, { j: Fin(n) }, { l: Label(n) }, h: leaves(j, l) = true): LeavesUser(j, l) {
+        match l generalizing (h) {
+            processor(k, e) => {
+                let ⟨same, event⟩ := Bool::and_true_split(_, _, h);
+                let it := leaves_event(event);
+                (it.fst, (chain(map_eq(λ(k: Fin(n)) => Label::processor(k, e), _, _, same_fin(same)), map_eq(Label::processor(j), _, _, it.snd.fst)), it.snd.snd))
+            },
+            _ => impossible_ft(h)
+        }
+    }
+
+    theorem leaves_so({ n: Nat }, { j: Fin(n) }, { l: Label(n) }, h: LeavesUser(j, l)): leaves(j, l) = true {
+        have user: ProcessorEvent::leaves(ProcessorEvent::commit(EntryPoint::instruction, h.fst)) = true := map_eq(Bool::not, _, _, h.snd.snd);
+        have same: beq(j, j) = true := std::num::nat::same_self(j.val);
+        rw(h.snd.fst);
+        rw(leaves, same);
+        user
+    }
+}
+
+// # The whole run
+// What a run must respect for a thread whose memory may change at its system calls. All but `gone` and `kept` is as
+// in `Undisturbed`, with the rights that the thread has at that time.
+record BetweenCalls(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg))) {
+    // Where the thread is while it runs, and none while the kernel has it.
+    runs: Nat → Option<Home(n)>,
+    // The bytes that aren't there at this time.
+    gone: Nat → Option<Range>,
+    // That changes at a system call, and at no other time. What the kernel does with the call counts from the
+    // moment when the thread makes it.
+    kept: (t: Nat) → ((h: Home(n)) → runs(t) = Some(h) → ¬LeavesUser(h.processor, run.label(t))) → gone(t + 1) = gone(t),
+    // Nobody else writes the thread's memory or its page tables while it runs.
+    alone: (t: Nat, h: Home(n), a: Agent<Fin(n)>, e: MemEvent) → runs(t) = Some(h) → Label::access(run.label(t)) = Some((a, e)) → beq(a, Agent::processor(h.processor)) = false → Harmless(own.but(gone(t)), h.frames, h.tables, e),
+    // Only an interrupt, an exception or a system call takes the processor away or moves the thread.
+    stays: (t: Nat, h: Home(n)) → runs(t) = Some(h) → Remains(h.processor, run.label(t)) → runs(t + 1) = Some(h),
+    // The kernel handles an interrupt or a page fault on memory that is there, and later the thread is back with
+    // the same view, perhaps on another processor, in other frames and with other page tables.
+    returns: (t: Nat, h: Home(n), v: View) → runs(t) = Some(h) → Shows(_, cfg, own.but(gone(t)), run.state(t), h, v) → EntersKernel(h.processor, run.label(t)) → Allowed(own.but(gone(t)), h.processor, run.label(t)) → Sigma(λ(u: Nat) => Pair<Pair<t < u, (w: Nat) → t < w → w < u → runs(w) = None>, Sigma(λ(g: Home(n)) => Pair<runs(u) = Some(g), Pair<Shows(_, cfg, own.but(gone(t)), run.state(u), g, v), Table::get((run.state(u)).processors, g.processor).status = Status::ready>>)>),
+    // Interrupts and page faults don't stop an instruction forever: from some later time on, the kernel
+    // is entered only after an instruction has completed.
+    settles: (t: Nat) → Sigma(λ(u: Nat) => Pair<t <= u, (w: Nat, h: Home(n)) → u <= w → runs(w) = Some(h) → EntersKernel(h.processor, run.label(w)) → Sigma(λ(x: Nat) => Pair<Pair<u <= x, x < w>, Sigma(λ(g: Home(n)) => Pair<runs(x) = Some(g), Completes(g.processor, run.label(x))>)>)>),
+    // Processors keep running.
+    fair: Fair(n, run.state, run.label)
+}
+
+theorem both_before({ s, t, u: Nat }, h: t + s <= u): t <= u ∧ s <= u { by omega }
+
+theorem le_same({ a, b: Nat }, h: a = b): a <= b { by omega }
+
+namespace BetweenCalls {
+    // The thread makes a system call at time `t`.
+    fn calls({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), t: Nat) → Bool {
+        match calm.runs(t) {
+            None => false,
+            Some(h) => Label::leaves(h.processor, run.label(t))
+        }
+    }
+
+    // It gets from time `s` to time `t` without one.
+    fn still({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s, t: Nat) → Bool {
+        match t {
+            Zero => beq(s, 0),
+            Succ(t) with (before) => beq(s, Succ(t)) || (before && ! calm.calls(t))
+        }
+    }
+
+    theorem calls_not({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { t: Nat }, not: calm.calls(t) = false, h: Home(n), runs: calm.runs(t) = Some(h)): ¬LeavesUser(h.processor, run.label(t)) {
+        rw(calls, runs) in not;
+        λ leaves => impossible_tf(chain(flip(not), Label::leaves_so(leaves)))
+    }
+
+    // Whoever stays with the thread makes no call.
+    theorem no_call({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { t: Nat }, { h: Home(n) }, runs: calm.runs(t) = Some(h), no: ¬LeavesUser(h.processor, run.label(t))): calm.calls(t) = false {
+        rw(calls, runs);
+        match is: Label::leaves(h.processor, run.label(t)) {
+            true => false_elim(no(Label::leaves_is(is))),
+            false => Refl()
+        }
+    }
+
+    theorem away({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { t: Nat }, none: calm.runs(t) = None): calm.calls(t) = false {
+        rw(calls, none);
+        Refl()
+    }
+
+    theorem still_here({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s: Nat): calm.still(s, s) = true {
+        have same: beq(s, s) = true := std::num::nat::same_self(s);
+        match s generalizing (same) {
+            Zero => Refl(),
+            Succ(s) => {
+                rw(still, same);
+                Refl()
+            }
+        }
+    }
+
+    theorem still_next({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { s, t: Nat }, h: calm.still(s, t) = true, no: calm.calls(t) = false): calm.still(s, t + 1) = true {
+        have all: (beq(s, Succ(t)) || (calm.still(s, t) && ! calm.calls(t))) = true := {
+            rw(h, no);
+            match beq(s, Succ(t)) {
+                true => Refl(),
+                false => Refl()
+            }
+        };
+        eq_subst_r(λ(u: Nat) => calm.still(s, u) = true, (by omega: Succ(t) = t + 1), all)
+    }
+
+    // What the last step was: `s` itself, or one without a call.
+    theorem still_before({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { s, t: Nat }, h: calm.still(s, Succ(t)) = true): s = Succ(t) ∨ (calm.still(s, t) = true ∧ calm.calls(t) = false) {
+        have h: (beq(s, Succ(t)) || (calm.still(s, t) && ! calm.calls(t))) = true := h;
+        match is: beq(s, Succ(t)) {
+            true => Inl(same_nat(_, _, is)),
+            false => {
+                let ⟨still, no⟩ := Bool::and_true_split(_, _, h);
+                Inr(⟨still, Bool::not_true_split(_, no)⟩)
+            }
+        }
+    }
+
+    theorem still_from({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s, t: Nat, h: calm.still(s, t) = true): s <= t {
+        match t generalizing (h) {
+            Zero => le_same(same_nat(_, _, h)),
+            Succ(t) with (before) => match calm.still_before(h) {
+                Inl(is) => le_same(is),
+                Inr(both) => {
+                    have sooner := before(both.left);
+                    by omega
+                }
+            }
+        }
+    }
+
+    // On such a way everything stays there.
+    theorem still_gone({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s, t: Nat, h: calm.still(s, t) = true): calm.gone(t) = calm.gone(s) {
+        match t generalizing (h) {
+            Zero => map_eq(calm.gone, _, _, flip(same_nat(_, _, h))),
+            Succ(t) with (before) => match calm.still_before(h) {
+                Inl(is) => map_eq(calm.gone, _, _, flip(is)),
+                Inr(both) => {
+                    have one: calm.gone(Succ(t)) = calm.gone(t) := eq_subst_l(λ(u: Nat) => calm.gone(u) = calm.gone(t), (by omega: Succ(t) = t + 1), calm.kept(t, calm.calls_not(both.right)));
+                    chain(one, before(both.left))
+                }
+            }
+        }
+    }
+
+    // The way to a time goes through all times before it.
+    theorem still_through({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s, x, t: Nat, from: s <= x, to: x <= t, h: calm.still(s, t) = true): calm.still(s, x) = true {
+        match t generalizing (to, h) {
+            Zero => eq_subst_l(λ(x: Nat) => calm.still(s, x) = true, (by omega: x = 0), h),
+            Succ(t) with (before) => match last_or_before(x, Succ(t), by omega) {
+                Inl(sooner) => match calm.still_before(h) {
+                    Inl(is) => false_elim(by omega),
+                    Inr(both) => before(by omega, both.left)
+                },
+                Inr(last) => eq_subst_l(λ(x: Nat) => calm.still(s, x) = true, last, h)
+            }
+        }
+    }
+
+    // And without a call in between it gets further.
+    theorem still_on({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { s: Nat }, x, d: Nat, h: calm.still(s, x) = true, none: (y: Nat) → x <= y → y < x + d → calm.calls(y) = false): calm.still(s, x + d) = true {
+        match d generalizing (none) {
+            Zero => eq_subst_r(λ(u: Nat) => calm.still(s, u) = true, (by omega: x = x + 0), h),
+            Succ(d) with (before) => {
+                have so_far := before(λ y from to => none(y, from, by omega));
+                eq_subst_r(λ(u: Nat) => calm.still(s, u) = true, (by omega: (x + d) + 1 = x + Succ(d)), calm.still_next(so_far, none(x + d, by omega, by omega)))
+            }
+        }
+    }
+
+    // Where the thread is, in this stretch alone.
+    fn runs_from({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s, t: Nat) → Option<Home(n)> { if calm.still(s, t) { calm.runs(t) } else { None } }
+
+    theorem runs_in({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { s, t: Nat }, { h: Home(n) }, runs: calm.runs_from(s, t) = Some(h)): calm.still(s, t) = true ∧ calm.runs(t) = Some(h) {
+        rw(runs_from) in runs;
+        match is: calm.still(s, t) {
+            true => ⟨Refl(), runs⟩,
+            false => none_some(runs)
+        }
+    }
+
+    theorem in_stretch({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { s, t: Nat }, { x: Option<Home(n)> }, still_: calm.still(s, t) = true, runs: calm.runs(t) = x): calm.runs_from(s, t) = x {
+        rw(runs_from, still_);
+        runs
+    }
+
+    // **From any time on, up to the next system call, the run is undisturbed for the bytes that are there.**
+    fn stretch({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s: Nat) → Undisturbed(n, isa, cfg, own.but(calm.gone(s)), run) {
+        have same: (t: Nat) → (calm.still(s, t) = true) → (calm.gone(t) = calm.gone(s)) := λ t h => calm.still_gone(s, t, h);
+        Undisturbed(
+            runs = calm.runs_from(s),
+            alone = λ t h a e runs access other => {
+                have ⟨here, runs⟩ := calm.runs_in(runs);
+                eq_subst_r(λ(g: Option<Range>) => Harmless(own.but(g), h.frames, h.tables, e), same(t, here), calm.alone(t, h, a, e, runs, access, other))
+            },
+            stays = λ t h runs remains => {
+                have ⟨here, runs⟩ := calm.runs_in(runs);
+                calm.in_stretch(calm.still_next(here, calm.no_call(runs, remains.snd)), calm.stays(t, h, runs, remains))
+            },
+            returns = λ t h v runs shows enters allowed => {
+                have ⟨here, runs⟩ := calm.runs_in(runs);
+                have back := calm.returns(t, h, v, runs, eq_subst_l(λ(g: Option<Range>) => Shows(_, cfg, own.but(g), run.state(t), h, v), same(t, here), shows), enters, eq_subst_l(λ(g: Option<Range>) => Allowed(own.but(g), h.processor, run.label(t)), same(t, here), allowed));
+                let u := back.fst;
+                have later: t < u := back.snd.fst.fst;
+                let none := back.snd.fst.snd;
+                let g := back.snd.snd.fst;
+                let ⟨there, shows, ready⟩ := back.snd.snd.snd;
+                have end: t + std::num::nat::sub(u, t) = u := gap(t, u, by omega);
+                have quiet: (y: Nat) → (t <= y) → (y < t + std::num::nat::sub(u, t)) → (calm.calls(y) = false) := λ y from to => match lt_or_ge(t, y) {
+                    Inl(past) => {
+                        have sooner: y < u := by omega;
+                        calm.away(none(y, past, sooner))
+                    },
+                    Inr(now) => eq_subst_l(λ(y: Nat) => calm.calls(y) = false, (by omega: y = t), calm.no_call(runs, Label::visit_no_call(enters)))
+                };
+                have here': calm.still(s, u) = true := eq_subst_r(λ(u: Nat) => calm.still(s, u) = true, end, calm.still_on(t, std::num::nat::sub(u, t), here, quiet));
+                (u, ((later, λ w after before => {
+                    rw(runs_from);
+                    match calm.still(s, w) {
+                        true => none(w, after, before),
+                        false => Refl()
+                    }
+                }), (g, (calm.in_stretch(here', there), (eq_subst_r(λ(g': Option<Range>) => Shows(_, cfg, own.but(g'), run.state(u), g, v), same(t, here), shows), ready)))))
+            },
+            settles = λ t => {
+                // Later than `t`, and in the stretch.
+                let it := calm.settles(t + s);
+                let u := it.fst;
+                have later: t + s <= u := it.snd.fst;
+                have ⟨after_t, after_s⟩ := both_before(later);
+                (u, (after_t, λ w h after runs enters => {
+                    have ⟨here, runs⟩ := calm.runs_in(runs);
+                    let done := it.snd.snd(w, h, after, runs, enters);
+                    let x := done.fst;
+                    have since: u <= x := done.snd.fst.fst;
+                    have before: x < w := done.snd.fst.snd;
+                    let g := done.snd.snd.fst;
+                    let ⟨there, completes⟩ := done.snd.snd.snd;
+                    (x, ((since, before), (g, (calm.in_stretch(calm.still_through(s, x, w, le_trans(_, _, _, after_s, since), le_of_lt(_, _, before), here), there), completes))))
+                }))
+            },
+            fair = calm.fair
+        )
+    }
+
+    // The thread is where it was.
+    theorem starts({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { s: Nat }, { h: Home(n) }, runs: calm.runs(s) = Some(h)): (calm.stretch(s)).runs(s) = Some(h) { calm.in_stretch(calm.still_here(s), runs) }
+
+    // As long as nothing in the stretch is a call, the stretch goes on.
+    theorem goes_on({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s, d: Nat, safe: Safe(_, isa, cfg, own.but(calm.gone(s)), run, calm.stretch(s), s, s + d)): calm.still(s, s + d) = true {
+        match d generalizing (safe) {
+            Zero => eq_subst_r(λ(u: Nat) => calm.still(s, u) = true, (by omega: s = s + 0), calm.still_here(s)),
+            Succ(d) with (before) => {
+                have so_far := before(λ y k from to runs => safe(y, k, from, by omega, runs));
+                have none: calm.calls(s + d) = false := match is: calm.runs(s + d) {
+                    None => calm.away(is),
+                    Some(h) => calm.no_call(is, (safe(s + d, h, by omega, by omega, calm.in_stretch(so_far, is))).snd)
+                };
+                eq_subst_r(λ(u: Nat) => calm.still(s, u) = true, (by omega: (s + d) + 1 = s + Succ(d)), calm.still_next(so_far, none))
+            }
+        }
+    }
+}

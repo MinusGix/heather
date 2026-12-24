@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Merge a branch into claude/next in a checkout of its own, and say what fails.
+
+    scripts/try-merge                         # what you have committed here
+    scripts/try-merge claude/a claude/b       # branches of origin, one after the other
+    scripts/try-merge -- -p heather-k1-cli --test cli       # run these tests instead
+    scripts/try-merge --onto master           # into something else than claude/next
+
+Two branches can each pass and only fail together: one has a new case of a type,
+the other a `match` over that type. Git sees no conflict there. This runs
+1. `scripts/test --checks`: the build, all of lib/, clippy and the issues
+2. the tests that read all of lib/ or the examples, and every test file that
+   one side has changed since the two parted, because the other side may break it.
+   The lists of the small kernel take minutes and are left to the full suite
+3. on claude/next alone, what has failed. So it says whose a failure is.
+
+It is no replacement for the full `scripts/test` on your branch.
+
+The checkout is the sentinel's, target/sentinel/checkout. The first run builds
+everything there, and later ones only what differs. Nothing is pushed, and your
+own files don't change.
+
+Exit status: 0 nothing fails that claude/next alone passes, 1 something does,
+2 there is a conflict, or it couldn't be tried.
+"""
+
+import argparse
+import fcntl
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import re
+import signal
+import subprocess
+import sys
+import time
+
+SENTINEL = str(__file__).removesuffix("try-merge") + "sentinel"
+sys.dont_write_bytecode = True
+sentinel = module_from_spec(spec_from_loader("sentinel", SourceFileLoader("sentinel", SENTINEL)))
+sentinel.__spec__.loader.exec_module(sentinel)
+git, CHECKOUT, OUT = sentinel.git, sentinel.CHECKOUT, sentinel.OUT
+
+ALWAYS = {"crates/k1-modules/tests/read_back.rs", "crates/k1-cli/tests/front_door.rs"}
+NEVER = {"crates/k1-cli/tests/library.rs"}
+TEST_FILE = re.compile(r"crates/[^/]+/tests/[^/]+\.rs")
+RUNNING = re.compile(r"^ +Running (?:unittests )?(\S+) \(", re.M)
+
+
+class CantTry(Exception):
+    pass
+
+
+def commit_of(name):
+    """A branch of origin as it is now, or else a commit that is here."""
+    name = name.removeprefix("origin/")
+    if subprocess.run(["git", "check-ref-format", "--branch", name], cwd=sentinel.ROOT, capture_output=True).returncode == 0 \
+            and git("ls-remote", "origin", f"refs/heads/{name}"):
+        git("fetch", "--quiet", "origin", f"+refs/heads/{name}:refs/remotes/origin/{name}")
+        name = f"origin/{name}"
+    try:
+        return git("rev-parse", "--verify", "--quiet", name + "^{commit}")
+    except subprocess.CalledProcessError:
+        raise CantTry(f"origin has no branch `{name}`, and there is no such commit here") from None
+
+
+def merge(onto, commits):
+    sentinel.check_out(onto)
+    for name, commit in commits:
+        done = subprocess.run(["git", "merge", "--no-edit", "--quiet", "-m", f"Trial: {name}", commit], cwd=CHECKOUT, capture_output=True, text=True)
+        if done.returncode:
+            files = git("diff", "--name-only", "--diff-filter=U", cwd=CHECKOUT)
+            raise CantTry(f"{name} has a conflict in\n{files}" if files else f"git can't merge {name}:\n{done.stdout}{done.stderr}")
+    return git("rev-parse", "HEAD", cwd=CHECKOUT)
+
+
+def changed_tests(onto, commits):
+    changed = set(ALWAYS)
+    for _, commit in commits:
+        base = git("merge-base", onto, commit)
+        for side in onto, commit:
+            changed.update(filter(TEST_FILE.fullmatch, git("diff", "--name-only", base, side).splitlines()))
+    return sorted(path for path in changed - NEVER if (CHECKOUT / path).exists())
+
+
+def run(what, args, log):
+    started = time.monotonic()
+    print(f"{what}: scripts/test {' '.join(args)}", flush=True)
+    status, output = sentinel.run_tests(args, OUT / "merge" / log)
+    print(f"  {'passed' if status == 0 else 'FAILED'} after {time.monotonic() - started:.0f} s, see {OUT / 'merge' / log}", flush=True)
+    return status, output
+
+
+def message(output, end):
+    """The lines above `end` that say what is wrong."""
+    lines = output[:output.index(end)].splitlines()
+    first = next((i for i, line in enumerate(lines) if re.search(r"\berror(\[E\d+\])?:", line)), max(0, len(lines) - 15))
+    return lines[first:first + 40]
+
+
+def failed_tests(output):
+    """(file, test) for each one that failed. The file is as cargo says it, `tests/a.rs`."""
+    found, file = [], ""
+    for line in output.splitlines():
+        if running := RUNNING.match(line):
+            file = running[1]
+        elif (test := sentinel.TEST.match(line)) and test[2] == "FAILED":
+            found.append((file, test[1]))
+    return found
+
+
+def alone(onto, args, tests, log):
+    """Which of `tests` fail without the branch too. None if that can't be said."""
+    sentinel.check_out(onto)
+    status, output = run("the same without the branch", args, log)
+    return sentinel.fails(args[0], tests, output, status)
+
+
+def attempt(onto_name, names, tests):
+    if git("rev-parse", "--is-shallow-repository") == "true":
+        git("fetch", "--quiet", "--unshallow", "origin")
+    onto = commit_of(onto_name)
+    commits = [(name, commit_of(name)) for name in names]
+    title = f"{onto_name} at {onto[:12]} with {' and '.join(f'{name} at {commit[:12]}' for name, commit in commits)}"
+    print(title, flush=True)
+    merged = merge(onto, commits)
+    if merged == onto:
+        print(f"{onto_name} already has all of it, so there is nothing to try")
+        return 0
+    failures = []  # what, whether it fails without the branch too, and lines about it
+
+    status, output = run("build, lib/, clippy and issues", ["--checks"], "checks.log")
+    stopped = sentinel.STOPPED.search(output)
+    if status and not stopped:
+        raise CantTry("the checks ended without a result")
+    if stopped:
+        print("\n".join(message(output, stopped[0])), flush=True)
+    if not stopped or stopped[1] == "lints":
+        if not tests:
+            files = changed_tests(onto, commits)
+            packages = {file: sentinel.arguments(file) for file in files}
+            tests = [arg for package in sorted({a[1] for a in packages.values()}) for arg in ("-p", package)]
+            tests += [arg for name in sorted({a[3] for a in packages.values()}) for arg in ("--test", name)]
+        status, output = run("tests", ["--no-fail-fast", *tests], "tests.log")
+        failed = failed_tests(output)
+        if status and not failed:
+            print("\n".join(message(output, "== suite:")), flush=True)
+            if RUNNING.search(output):
+                raise CantTry("the tests ended without a result")
+            sentinel.check_out(onto)
+            _, before = run("the same without the branch", ["--no-fail-fast", *tests, "--no-run"], "tests-alone.log")
+            # A file of tests that is new doesn't fail there.
+            failures.append(("the tests don't build", "could not compile" in before))
+        if failed:
+            only = sorted({test for _, test in failed})
+            before = alone(onto, ["--no-fail-fast", *tests, "--", "--exact", *only], only, "tests-alone.log")
+            failures += [(f"{file} {test}", before[test]) for file, test in failed]
+    if stopped:
+        before = alone(onto, ["--checks"], [stopped[1]], "checks-alone.log")
+        failures.insert(0, (stopped[1], before[stopped[1]]))
+    sentinel.check_out(merged)
+
+    print(f"\n{title}")
+    for what, before in failures:
+        print(f"  FAILED: {what}. " + {True: f"It fails on {onto_name} alone too", None: f"Whether it does on {onto_name} alone can't be said",
+                                       False: f"It passes on {onto_name} alone"}[before])
+    new = [what for what, before in failures if before is not True]
+    print(f"== merge: {f'{len(new)} new failures' if len(new) != 1 else '1 new failure'} ==" if new else "== merge: nothing new fails ==")
+    return 1 if new else 0
+
+
+def main():
+    own = sys.argv[1:]
+    tests = []
+    if "--" in own:
+        own, tests = own[:own.index("--")], own[own.index("--") + 1:]
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--onto", default="claude/next", metavar="BRANCH", help="default: claude/next")
+    parser.add_argument("branch", nargs="*", help="default: HEAD, so what isn't committed plays no part")
+    args = parser.parse_args(own)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    OUT.mkdir(parents=True, exist_ok=True)
+    lock = open(OUT / "lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("try-merge: another run is using target/sentinel/checkout", file=sys.stderr)
+        return 2
+    if not args.branch and git("status", "--porcelain", "--untracked-files=no"):
+        print("You have changes that aren't committed. They play no part here.", flush=True)
+    try:
+        return attempt(args.onto, args.branch or ["HEAD"], tests)
+    except (CantTry, subprocess.CalledProcessError) as error:
+        print(f"try-merge: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

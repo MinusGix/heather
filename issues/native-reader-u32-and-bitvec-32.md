@@ -20,7 +20,7 @@ fn fill(to: List<u32>, n: u64, fits: n.toNat() <= len(to)) → List<u32> {
     q.items
 }
 
-fn fill_native → Native(fill) { by read }
+fn fill::native → Native(fill) { by read }
 ```
 
     error: `read` can't make code for `v5.snd.items`: this is not there at run time (in `Buffer::set`, …)

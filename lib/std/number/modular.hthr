@@ -5,6 +5,7 @@
 // remainder, so equal numbers are `=` and `Refl()` proves facts about given ones.
 // `Mod(0)` is the whole numbers, since `a % 0 = a`.
 export import self::integers;
+import std::core::relation::props;
 import std::core::loop;
 
 struct Mod(n: ℕ) {
@@ -197,6 +198,8 @@ inst fn Mod::decide(implicit n: ℕ, implicit x: Mod(n), implicit y: Mod(n)) →
     ?no := (isame_reflects(x.value, y.value)).no(no, by rw(same));
     Decide::mk(dec_of_reflects(isame(x.value, y.value), reflects), isame(x.value, y.value), reflects)
 }
+
+inst fn Mod::same_decidable({ n: ℕ }) → DecidableRel<Mod(n)>(λ x y => x = y) { DecidableRel::mk(λ x y => (Mod::decide: Decide<x = y>).dec) }
 
 namespace Mod {
     theorem of_nat_add(n, a, b: ℕ): (of_nat(a): Mod(n)) + of_nat(b) = of_nat(a + b) { of_add(n, OfNat(a), OfNat(b)) }

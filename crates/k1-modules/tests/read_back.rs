@@ -147,6 +147,10 @@ axiom typed<K: OrderedRing>(n: Nat): (0: K) < 2 -> (1: K) <= 2 ^ n;
 axiom negated(P: Type, n: Nat): ¬¬P -> ¬(n == 1 -> P) -> ¬P ;
 struct Labels<R, V> { values: List<V> }
 fn Labels::of<R, V>(values: List<V>) → Labels<R, V> { Labels { values: values } }
+axiom two_names(x: BitVec(8), y: List<u8>): ∀ m: Nat, ∀ h: m < len(y), x == at(y, m, h);
+axiom two_names_by_range(x: BitVec(8), y: List<u8>): ∀ m < len(y), x == at(y, m, _);
+fn differ<A>(x, y: A) → Bool { true }
+axiom two_names_in_a_pair(x: u8, y: BitVec(8), n: Nat): (differ(x, y) == false) × (x == x);
 axiom one_type_in_brackets<R, A>(x: A): len((Labels::of<R, List<A>>(Cons(Nil, Nil))).values) == 1;
 "#;
 
@@ -171,7 +175,7 @@ fn other_forms_read_back() {
     shows("bytes", r#"(x: List<BitVec(8)>): b"ab\n\"" ++ x == b"\\x""#);
     shows("conditions", "(n: Nat, m: Nat, x: Bool): (if n != m && !(x || n <= m) { 1 } else if x { 2 } else { 3 }) == 0");
     shows("changed", "(x: Counter): x with { log = Cons(1, x.log) } == x");
-    shows("changed_type", "(x: Pair<Nat, Nat>): (x.fst, true) == (x.fst, false)");
+    shows("changed_type", "(x: Nat × Nat): (x.fst, true) == (x.fst, false)");
     shows("functions", ": (|n: Nat, m: Nat| n - m - (n - 1)) == (|n, m| n * (m + 1) * 2)");
     shows("words", "(x: u64, y: u64, n: Nat): x + y * 3 - x / y % 7 == (x & y | x ⊕ 12) << n >> y");
     shows("word_first", "(x: u8, n: Nat, y: BitVec(n), h: 3 == x, h1: 0 - x == -x): y + 0 == y");

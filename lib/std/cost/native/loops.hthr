@@ -50,8 +50,7 @@ namespace Native {
 
     theorem every(us: List<Ty>): ∀ P: Vals(us) → Sort, Every(us)(P) → ∀ v: Vals(us), P(v) {
         match us {
-            // workaround: [[unit-argument-of-a-type-compared-as-written]]. This is `h`.
-            Nil => λ P h v => along(P, Refl(), h),
+            Nil => λ P h v => h,
             Cons(_, _) with (rest) => λ P h v => rest(λ w => P((v.fst, w)), h(v.fst), v.snd),
         }
     }

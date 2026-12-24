@@ -8,22 +8,22 @@ import native::forms;
 
 fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
-fn smaller_native → Native(smaller) { by read }
+fn smaller::native → Native(smaller) { by read }
 
 // Two choices, one after the other.
 fn least_of_three(a, b, c: u32) → u32 { smaller(smaller(a, b), c) }
 
-fn least_of_three_native → Native(least_of_three) { by read }
+fn least_of_three::native → Native(least_of_three) { by read }
 
 // Both differences are computed.
 fn distance(a, b: u64) → u64 { if a < b { b - a } else { a - b } }
 
-fn distance_native → Native(distance) { by read }
+fn distance::native → Native(distance) { by read }
 
 // A test that is written down as a word.
 fn carry(a, b: u64) → u64 { if a + b < a { 1 } else { 0 } }
 
-fn carry_native → Native(carry) { by read }
+fn carry::native → Native(carry) { by read }
 
 // The largest word, or 0.
 fn largest(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → u32 {
@@ -36,7 +36,7 @@ fn largest(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → u32 {
     m
 }
 
-fn largest_native → Native(largest) { by read }
+fn largest::native → Native(largest) { by read }
 
 // Where the largest word is. A word is loaded from there in the next round, and the processor
 // would have to wait for the choice before it could load. So this stays a jump.
@@ -52,14 +52,14 @@ fn largest_at(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) �
     k
 }
 
-fn largest_at_native → Native(largest_at) { by read }
+fn largest_at::native → Native(largest_at) { by read }
 
 // A division is too much to do for nothing.
 fn divided(a, b: u64, use: Bool) → u64 { if use { a / (b | 1) } else { a } }
 
-fn divided_native → Native(divided) { by read }
+fn divided::native → Native(divided) { by read }
 
 // The programmer knows better: `Bool::select` is a choice without a jump, always.
 fn divided_always(a, b: u64, use: Bool) → u64 { Bool::select(use, a / (b | 1), a) }
 
-fn divided_always_native → Native(divided_always) { by read }
+fn divided_always::native → Native(divided_always) { by read }

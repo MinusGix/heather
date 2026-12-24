@@ -58,56 +58,15 @@ Arithmetic ports use `omega()`. Layout and diagnostics call generated
 `ext` and `decidable_eq` respectively. The sort consumer transports the
 end-of-list read across the length theorem.
 
-## Release measurements
+## Reproduction
 
-Run from the repository root with Bash and Rust installed.
+From the workspace root, run
 
 ```sh
-scripts/test -p heather-k1-corpus --test wave7 --test wave8 --test wave9 -- --test-threads=4
-cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-scripts/test --release -p heather-k1-corpus --test wave7 --test wave8 --test wave9 -- --ignored --nocapture --test-threads=1
+scripts/test -p heather-k1-corpus --test wave9
 ```
 
-Base `44b9d678a`, Linux x86-64, Intel Xeon Platinum 8573C, four CPU
-equivalents by quota, rustc 1.100.1 (20ddd0171 2026-11-25). The before
-rows were measured on that base before importing termination. To reproduce
-them run the release command there with just Waves 7 and 8. All rows
-discard one complete warmup and report per-column medians of five rounds.
-Each round starts with a fresh source copy and empty segment cache.
-OS caches were left alone. Timings are wall milliseconds on a shared
-host. Small differences, especially warm times, can reflect host variation.
-
-| Closure | Files | Cold | Warm | Opaque | Register | Replay | .k1s bytes | .k1r bytes | Peak KiB |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 7 before | 20 | 957.546 | 18.169 | 16.265 | 20.133 | 146.065 | 244039 | 243 | 3016 |
-| 7 merged | 21 | 1492.616 | 14.003 | 25.043 | 17.677 | 237.657 | 288036 | 243 | 3168 |
-| 8 before | 22 | 655.234 | 14.892 | 66.227 | 62.336 | 69.298 | 231621 | 467 | 2884 |
-| 8 merged | 23 | 1139.857 | 13.446 | 67.688 | 71.634 | 166.877 | 273948 | 467 | 3076 |
-| 9 | 28 | 1222.781 | 16.828 | 60.313 | 64.113 | 172.231 | 273937 | 559 | 3116 |
-
-Wave 9 used 274496 bytes on disk and reached 188.1 wire roots/s cold.
-The highest measured Wave 9 replay peak was 3144 KiB. Including termination
-increased cold and replay times for both prior waves. Their timed edits
-still target bitvec_concat and repetition respectively. After timing, each
-driver also replaces the zero-iteration proof in termination with an
-application of order_refl. Only termination rebuilds, its proof hash
-changes, its interface stays fixed and a further warm reload rebuilds
-zero while preserving the new hash.
-
-Cold rebuilds every file. Every warm reload rebuilt zero. Each opaque
-edit and each subsequent unrelated registration rebuilt only the edited
-file. The driver times `build_file` and then checks the project with
-both kernels and reloads registry sidecars outside the timer. Disk sizes
-sum cold file lengths. A fresh child reads the original entry wire, times
-only replay and reports Linux VmHWM including its input buffer.
-
-Wave 9 changes `iterate_once` from `apply(iterate_step, 0, f, x)` to
-`Refl()`. The proof hash changes with an identical interface. The next
-edit appends `register grind iterate_once;` alongside the simp rule.
-The registry grows by one and the edited proof hash stays fixed.
-Only fixpoint rebuilds, including when transition uses its opaque proof.
-The benchmark checks that entry read the Multiply class. This measures
-an unused registration, leaving invalidation of queried rules open.
+`scripts/perf` measures how long checking takes (perf/README.md).
 
 ## Wave 10 friction
 

@@ -991,7 +991,7 @@ fn recursive_names_and_defaults() {
         fn reordered -> Nat { h(2, 7) }
     ", &[("named", 2), ("omitted", 1), ("reordered", 9)]);
     for (args, error) in [
-        ("unknown := k", "unexpected named argument"),
+        ("unknown := k", "there is no parameter `unknown` here. If this argument is an equation, write it in parentheses: `(unknown = …)`"),
         ("n := k, n := k", "duplicate argument"),
         ("n := Nat", "type mismatch"),
     ] {
