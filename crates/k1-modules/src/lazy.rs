@@ -687,6 +687,10 @@ impl Client<'_> {
 pub struct Elaborated<'a> { output: Output, module: Module, imports: &'a [Symbol] }
 
 impl Elaborated<'_> {
+    /// How many declarations the source has.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize { self.output.len() }
+
     /// The body of declaration `i`, if it is a definition.
     pub fn body(&self, i: usize) -> Option<&Expr> {
         match self.output.get(i)? { (Decl::Def { body, .. }, _) => Some(body), _ => None }
