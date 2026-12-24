@@ -38,6 +38,9 @@ different sizes, and a choice as a *result* (`→ Color`, `→ Option<u64>`).
 - When a value of the field's type is impossible (a null pointer, a word above a bound),
   the choice needs no extra word for its tag.
 
+A caller that waits for it: the roads of [Kruskal's algorithm](../bench/programs/kruskal/kruskal.hthr) are a `List<Road>` with `struct Road { cost: u32, a: u32, b: u32 }`. The program has this form first, and a second one with
+three lists, which compiles ([[spanning-forest-as-machine-code]]). `List<Pair<u32, u32>>` is refused in the same way.
+
 ## Things that went wrong before
 
 - C packs two narrow fields of a small record into one register, and gives back more
