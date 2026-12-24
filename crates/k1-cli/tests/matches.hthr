@@ -432,3 +432,70 @@ theorem count_two(n, a, b: ℕ, soon: a <= b + 1): a <= b ∨ count_from(Succ(Su
 fn small(n: ℕ) → ℕ { if n < 5 { 0 } else { n } }
 
 theorem fact_before(n, m: ℕ, h: small(n) = m): 0 = m ∨ n = m { if n < 5 { Inl(h) } else { Inr(h) } }
+
+// In a `match` with `with (…)`, the name of the value would still mean the one from outside in the recursive result.
+// So one says which value is meant. For `[7, 7]` the two differ.
+fn times(x: ℕ, xs: List<ℕ>) → ℕ {
+    match xs {
+        Nil => 0,
+        Cons(y, _) with (more) => if x = y { more + 1 } else { more }
+    }
+}
+
+fn in_all(xs: List<ℕ>) → List<ℕ> {
+    let all := xs;
+    match xs {
+        Nil => Nil,
+        Cons(x, _) with (rest) => Cons(times(x, all), rest)
+    }
+}
+
+fn from_here(xs: List<ℕ>) → List<ℕ> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => Cons(times(x, xs), from_here(rest))
+    }
+}
+
+theorem they_differ: in_all([7, 7]) = [2, 2] ∧ from_here([7, 7]) = [2, 1] { ⟨Refl(), Refl()⟩ }
+
+// With `generalizing`, and with a fact about the value, the name means the value at this point.
+fn from_the_first(xs: List<ℕ>, x: ℕ) → List<ℕ> {
+    match xs generalizing (x) {
+        Cons(y, _) with (rest) => if x = y { rest(x) } else { xs },
+        _ => xs
+    }
+}
+
+fn with_a_fact(xs: List<ℕ>, h: xs = xs) → List<ℕ> {
+    match xs {
+        Cons(0, _) with (rest) => rest(Refl()),
+        _ => xs
+    }
+}
+
+theorem value_at_this_point: from_the_first([7, 7, 2], 7) = [2] ∧ with_a_fact([0, 0, 2], Refl()) = [2] { ⟨Refl(), Refl()⟩ }
+
+// The name can get another meaning in an arm.
+fn named_again(xs: List<ℕ>, f: (ℕ → ℕ) → ℕ) → ℕ {
+    match xs {
+        Nil => f(λ xs => xs),
+        Cons(xs, _) with (more) => if xs = 0 { more } else { let xs := more; xs + 1 }
+    }
+}
+
+// Without a recursive result there is only one value.
+fn no_result(xs: List<ℕ>) → List<ℕ> {
+    match xs {
+        Nil => Nil,
+        Cons(_, _) with (_) => xs
+    }
+}
+
+// A proof can't mean the wrong one without being refused.
+theorem proofs_may(n: ℕ): n + 0 = n {
+    match n {
+        0 => Refl(),
+        _ + 1 with (ih) => (by omega: n + 0 = n)
+    }
+}
