@@ -1,11 +1,11 @@
 ---
 title: Owned native ergonomics and "magick" roadmap (bugs, auto-termination, bounds, surface, behavioral proofs)
-status: open
+status: closed
 labels: [ownership,native,ergonomics,meta]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-24
 ---
 
 Umbrella tracker for making `owned fn` → native x86-64 (`heather compile-owned`)
@@ -42,3 +42,4 @@ Design & stress-test record: `docs/native/owned-ergonomics-and-magick-roadmap.md
 ## Log
 - 2026-12-04: Created from the 3-program stress test (`uf_union` compiled/certified/ran in 437 B; `sort_u64` and `lex_tokens` uncovered the nested-loop `&mut` view bug, inner-loop termination opacity, and silent `place_program` refusal).
 - 2026-12-04: Behavioral proof stress test 1 (union-find) recorded in [[owned-behavioral-proof-ergonomics]]: no-axiom proofs in lib/_tests/lang/ownership/owned_union_find_tests.hthr; new sub-issues [[owned-loop-invariant-facts]], [[induct-grind-functional-induction]], [[word-guard-proof-gaps]].
+- 2026-12-24: Closed: merged into [[owned-behavioral-proof-ergonomics]]. An umbrella over closed or separately filed issues; its aim is in the target

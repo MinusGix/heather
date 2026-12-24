@@ -1,10 +1,11 @@
 ---
 title: A `while` loop can't say what stays true in every round
 status: open
-labels: [elaborator,proofs,native]
+labels: [elaborator, proofs, native, lost-in-cutover, ask-minus]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
+milestone: [lang-sequencing]
 ---
 
 In the body of a loop, `omega` knows the test, and nothing that was true before the loop about a variable that changes. So these are
