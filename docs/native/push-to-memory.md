@@ -238,20 +238,21 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 ### One theorem for a whole program
 
 ```heather
-fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, 4) }
+fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4) }
 fn olds → List<Part> { [part(write_errors::native), …, part(square_of::native), part(main::native)] }     // with blocks
 fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
 theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl()) }
 ```
 
-**This is all that has to be written for a program,** whatever its functions are. `there` has the number of `main`, the number of the new start, what `main` is lent, which of these are the errors, and how many pages there are. The numbers of all other routines and what they call are in the parts already, so nobody writes them out. `olds` is in the order in which `heather build` has it: each routine after those that it calls. `last_words` is the usual `link` for `Errors::out_of_memory::native`, which has to be among them.
+**This is all that has to be written for a program,** whatever its functions are. `there` has the number of `main`, the number of the new start, what `main` is lent, which of these are the errors, whether it takes the arguments of the command line, and how many pages there are. The numbers of all other routines and what they call are in the parts already, so nobody writes them out. `olds` is in the order in which `heather build` has it: each routine after those that it calls. `last_words` is the usual `link` for `Errors::out_of_memory::native`, which has to be among them.
 
 `InHeap::memory_parts(there, plans, olds)` is then what is compiled: the start, the 14 routines of the heap, and each old routine, with a heap if it needs one. For every program that passes, [`program_in_memory.hthr`](../../lib/native/owning/program_in_memory.hthr) says:
 
 | Theorem | |
 | --- | --- |
 | `runs_in_memory` | With anything in the room, the start returns what `main` returns. **Or it ends early:** each thing that `main` was lent is as it was at that point, and that is a beginning of what `main` says. Then the errors got the line `out of memory`, and the status is 71 |
-| `does_in_memory` | With a room of zeros this is `Standalone::Does`, all that `Standalone::made` needs for the file. `new_main` is what the program does |
+| `starts_in_memory` | The same for all that Linux can put into memory at the start, with or without `args`: there is such a result |
+| `does_in_memory` | Without `args` and with a room of zeros this is `Standalone::Does`, all that `Standalone::made` needs for the file. `new_main` is what the program does |
 | `all_or_out_of_memory` | For an output and errors: `AllOrOutOfMemory(main, new_main)`, the promise in the words of `std::world::tell` |
 
 - **The start** makes the heap, calls `main`, and has the other way back. It is one piece of code for any list of things that `main` is lent, and proved once for all of them.
@@ -260,7 +261,9 @@ theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), 
 
 **The example found a gap.** The step refused each program that leaves early with its output, as `?` and `return` do. It took what is used up on that way as used up for the code behind as well. Now a label keeps all that isn't used up on a way *to it* (`used_on_ways`). No proof changed for this, since what a label keeps is a proposal too.
 
-**What is missing:** the finished file of such a program. The kernel can't run the compiler over so many routines in one proof. `heather build` does it routine by routine, and so the file comes with 3. And a `main` that takes `args`: the start hands on only the things that `main` is lent.
+**What is missing:** the finished file of such a program. The kernel can't run the compiler over so many routines in one proof. `heather build` does it routine by routine, and so the file comes with 3.
+
+**With `args`, one thing is left for the start of a program.** `Standalone::Does` wants a result that depends only on the texts. But the program sees the address and all bytes of the stack, and nobody has proved that whether it runs out can't depend on them. It is enough to ask for *some* result that keeps a promise about the texts, for each start. `starts_in_memory` says exactly that, and `main` in `square_program.hthr` meets it with `args` too (`starts_with_args`).
 
 ### What isn't in it
 

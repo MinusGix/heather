@@ -9,6 +9,8 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
+204: Heather writes no function that counts, for now. With [an elaborator in Heather](library/counting-design.md#what-connects-a-program-with-its-function) a text is a value, and "this text compares at most so often" is a theorem about it, which is neater.
+
 431: a `λ` may take a pattern that always fits, `λ ⟨u, v⟩ => …`. "Though sometimes that much tearing apart is a sign of weirdness" ([what to do then](library/program-and-proof-style.md#5-what-a-finished-file-reads-like)).
 
 430: `apply f; rest` may leave a value open as well as a proof, in programs and in proofs, so `apply Some; n + 1` is `Some(n + 1)`. A value is left only if nothing else determines it, and `e?` and `return` leave the whole function.
@@ -107,7 +109,6 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **204** | How often does a sort compare? The sort says `if key(x) <= key(y)` and nothing about counting. Beside it stands the program a second time, with a number in place of the list. If somebody changes the sort, the number silently speaks of another program. Should Heather write that second function? | Yes. One writes `count K.le in merge_sort as comparisons;`, and Heather makes `merge_sort::comparisons` from the program. If the program compares more often, the proof of the bound fails. [Four ways, with everything written out](library/counting-design.md): counting with a `Compare` from outside is impossible, and that is a theorem. How the line should read is open | Nothing. Until then one writes the second function by hand |
 
 ### Libraries for C, and running programs
 

@@ -1,7 +1,11 @@
+import std::data::bitvec::byte;
 import std::data::bitvec::concat;
 import std::data::bitvec::nat;
 import std::num::nat;
+import std::num::natural;
 import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
 
 // Decimal digits, most significant first. One unit of fuel buys one division.
 fn digit(d: Nat) → BitVec(8) { BitVec::ofNat(d + 48, n := 8) }
@@ -194,6 +198,33 @@ fn decimal_value(bs: List<BitVec(8)>) → Nat { foldl(bs, decimal_accumulate, 0)
 theorem digit_value_bound(d: Nat, small: d < 10): d + 48 < 256 { by omega }
 
 theorem digit_value(d: Nat, small: d < 10): BitVec::toNat(digit(d)) == d + 48 { BitVec::toNat_ofNat(8, d + 48, J(|x: Nat, p: 256 == x| d + 48 < x, digit_value_bound(d, small), nflip(byte_factor()))) }
+
+// # A number has at least one digit, and nothing but digits
+
+theorem digit_is(d: ℕ, small: d < 10): (digit(d)).is_digit() {
+    have value := digit_value(d, small);
+    BitVec::is_digit_iff.mpr(⟨by omega, by omega⟩)
+}
+
+theorem decimal_digits_are(fuel, n: ℕ, room: n <= fuel): ¬(decimal_digits(fuel, n) = []) ∧ (decimal_digits(fuel, n)).all(BitVec::is_digit) {
+    if small: n < 10 {
+        rw(decimal_one(fuel, n, by omega));
+        ⟨λ h => by ground(h), by ground(digit_is(n, small), List::all)⟩
+    } else {
+        match fuel {
+            0 => match (by omega: Empty) {},
+            k + 1 => {
+                have ⟨some, all⟩ := decimal_digits_are(k, n / 10, by omega);
+                rw(decimal_more(k, n, by omega), List::all_append);
+                ⟨λ h => some((append_nil_parts(_, _, h)).fst), by ground(all, digit_is(n % 10, by omega), List::all)⟩
+            },
+        }
+    }
+}
+
+theorem decimal_is_digits(n: ℕ): ¬(decimal(n) = []) ∧ (decimal(n)).all(BitVec::is_digit) { decimal_digits_are(n, n, le_refl(n)) }
+
+// # Reading it back
 
 theorem decimal_accumulate_value(a, d, base: Nat, b: BitVec(8), h: BitVec::toNat(b) == d + base): mul(a, 10) + decimal_unshift(BitVec::toNat(b), base) == mul(a, 10) + d { nunder(|x: Nat| mul(a, 10) + x, nchain(nunder(|x: Nat| decimal_unshift(x, base), h), add_sub_cancel(d, base))) }
 

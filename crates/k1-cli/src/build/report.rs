@@ -30,8 +30,9 @@ struct Line {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Place { pub file: String, pub line: usize, pub column: usize }
 
-/// `steps` is what the kernel needed to compile it.
-pub(super) struct Report { pub name: String, pub path: String, steps: u64, before: Round, after: Round, rules: Vec<String>, lines: Vec<Line> }
+/// `routine` says why `heather build` didn't write it into the function that calls it, and `steps` is what the kernel
+/// needed to compile it.
+pub(super) struct Report { pub name: String, pub path: String, pub routine: Option<String>, steps: u64, before: Round, after: Round, rules: Vec<String>, lines: Vec<Line> }
 
 /// What the source says of a value: where it is and how it is written there, if that is clear, and the names
 /// of the variables in it.
@@ -77,14 +78,15 @@ impl Report {
             let line = Line { kind: kind.into(), loops: number(1)?, saves: number(2)?, data: data == "data", what, says: renamed(says, names), rule: rule.into(), needs: renamed(needs, names), place: found.and_then(|f| Some(f.at?.0)) };
             if said.insert((line.kind.clone(), line.what.clone(), line.says.clone(), line.needs.clone(), line.place.clone())) { lines.push(line) }
         }
-        Some(Self { name: short_name(path).into(), path: path.into(), steps, before, after, rules, lines })
+        Some(Self { name: short_name(path).into(), path: path.into(), routine: None, steps, before, after, rules, lines })
     }
 
     fn of(&self, kinds: &[&str]) -> impl Iterator<Item = &Line> { self.lines.iter().filter(move |l| kinds.contains(&l.kind.as_str())) }
 
     /// All about this function.
     pub(super) fn long(&self) -> String {
-        let mut out = format!("{}\n  {}\n", self.path, match self.before.loops {
+        let own = self.routine.as_ref().map_or(String::new(), |why| format!("  a routine of its own, since {why}\n"));
+        let mut out = format!("{}\n{own}  {}\n", self.path, match self.before.loops {
             0 => format!("no loop: {} operations at most before, and {} after", self.before.operations, self.after.operations),
             n => format!("a round of the innermost loop{}: {} operations at most before, and {} after", if n > 1 { format!(", {n} deep") } else { String::new() }, self.before.operations, self.after.operations),
         });
@@ -159,6 +161,7 @@ pub(super) fn short(reports: &[Report]) -> String {
         let line: String = r.iter().zip(&wide).map(|(cell, w)| format!("{cell}{}", " ".repeat(w - cell.chars().count() + 3))).collect();
         format!("{}\n", line.trim_end())
     }).collect();
+    for (r, why) in reports.iter().filter_map(|r| Some((r, r.routine.as_ref()?))) { out += &format!("\n{} is a routine of its own, since {why}\n", name(r)) }
     // One more rule, or one more line in the source, can be too much for these.
     for r in reports.iter().filter(|r| r.steps > STEPS / 4 * 3) { out += &format!("\nthe proof for {} takes {} of the {} million steps that it may take\n", name(r), r.steps / 1_000_000, STEPS / 1_000_000) }
     // The best of each function. Its lines are sorted.
@@ -178,7 +181,7 @@ pub(super) fn json(reports: &[Report]) -> String {
     let round = |r: &Round| format!(r#"{{"loops_deep":{},"cost":{},"operations":{},"loads":{},"stores":{},"tests":{}}}"#, r.loops, r.cost, r.operations, r.loads, r.stores, r.tests);
     let all: Vec<_> = reports.iter().map(|r| {
         let lines: Vec<_> = r.lines.iter().map(Line::json).collect();
-        format!(r#"{{"function":{},"steps":{},"before":{},"after":{},"rules":[{}],"lines":[{}]}}"#, quoted(&r.path), r.steps, round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","))
+        format!(r#"{{"function":{},"routine":{},"steps":{},"before":{},"after":{},"rules":[{}],"lines":[{}]}}"#, quoted(&r.path), r.routine.as_ref().map_or("null".into(), |why| quoted(why)), r.steps, round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","))
     }).collect();
     format!("[{}]\n", all.join(",\n"))
 }
