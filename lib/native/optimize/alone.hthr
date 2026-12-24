@@ -93,10 +93,14 @@ namespace Native {
         }
 
         // From inside a new label: to the label, or out.
-        theorem way_under(us: List<Ty>, ps, outs: Ways(), k: LeftOver(ps, outs), x: Or<Vals(us), Left(outs)>, y: Left(Cons(us, ps)), a: SameWay(Cons(us, ps), Cons(us, outs))(over_under(us, ps, outs, k), x, y)): match x {
-            Inl(v) => Inl(v) == y,
-            Inr(r) => Exists<Left(ps)>(|z| Pair<Inr(z) == y, SameWay(ps, outs)(k, r, z)>)
-        } {
+        fn WayUnder(us: List<Ty>, ps, outs: Ways(), k: LeftOver(ps, outs), x: Or<Vals(us), Left(outs)>, y: Left(Cons(us, ps))) → Sort {
+            match x {
+                Inl(v) => Inl(v) == y,
+                Inr(r) => Exists<Left(ps)>(|z| Pair<Inr(z) == y, SameWay(ps, outs)(k, r, z)>)
+            }
+        }
+
+        theorem way_under(us: List<Ty>, ps, outs: Ways(), k: LeftOver(ps, outs), x: Or<Vals(us), Left(outs)>, y: Left(Cons(us, ps)), a: SameWay(Cons(us, ps), Cons(us, outs))(over_under(us, ps, outs, k), x, y)): WayUnder(us, ps, outs, k, x, y) {
             match x generalizing (a) {
                 Inl(v) => a,
                 Inr(r) => way_inside(us, ps, outs)(k, r, y, a)
