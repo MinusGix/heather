@@ -65,12 +65,5 @@ namespace Graph<V: Compare> {
     }
 
     // Whether `b` can be reached from `a`, as a test.
-    inst fn reaches_test({ g: Graph<V> }, { a, b: V }) → Decide<Reaches(g, a, b)> {
-        let yes := g.has_reach(a, b);
-        Decide {
-            dec: if h: g.reach(a).has(b) = true { Inl(yes.mp(h)) } else { Inr(λ path => h(yes.mpr(path))) },
-            bit: g.reach(a).has(b),
-            reflects: ⟨yes.mp, λ no path => impossible_tf(trans(_, _, _, sym(_, _, yes.mpr(path)), no))⟩,
-        }
-    }
+    inst fn reaches_test({ g: Graph<V> }, { a, b: V }) → Decide<Reaches(g, a, b)> { Decide::along(g.has_reach(a, b), Decide::eq_dec) }
 }

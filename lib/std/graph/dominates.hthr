@@ -18,37 +18,27 @@ theorem Path::last<V: Compare>(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, v
 }
 
 namespace Graph<V: Compare> {
-    // The graph without the node `a`.
-    fn without(g: Graph<V>, a: V) → Graph<V> { g.keep(g.nodes - FinSet::single(a)) }
+    // The graph without the edges that lead to `a`.
+    fn cut(g: Graph<V>, a: V) → Graph<V> { of(g.nodes, λ x y => g.edge(x, y) && y != a) }
 
-    theorem edge_without(g: Graph<V>, a, x, y: V): (g.without(a)).edge(x, y) = true ↔ g.edge(x, y) = true ∧ ¬(x = a) ∧ ¬(y = a) {
-        rw(g.edge_keep(g.nodes - FinSet::single(a), x, y));
-        by ground(FinSet::has_diff(g.nodes, FinSet::single(a), x), FinSet::has_diff(g.nodes, FinSet::single(a), y), FinSet::has_single(a, x), FinSet::has_single(a, y), V.eq_bit(x, a), V.eq_bit(y, a), g.ends(a := x, b := y))
+    theorem edge_cut(g: Graph<V>, a, x, y: V): (g.cut(a)).edge(x, y) = true ↔ g.edge(x, y) = true ∧ ¬(y = a) {
+        rw(edge_of(g.nodes, λ x y => g.edge(x, y) && y != a, x, y));
+        ⟨λ h => by ground(h, V.eq_bit(y, a)), λ h => by ground(h, g.ends(h.left), V.eq_bit(y, a))⟩
     }
 }
 
-// A path that doesn't go through `a` is a path in the graph without it.
-theorem Path::avoid<V: Compare>(g: Graph<V>, a, x, y: V, via: List<V>): Path(g, x, via, y) → ¬Mem(a, [x, ..via]) → Path(g.without(a), x, via, y) {
+// Its paths are the paths that don't come to `a`.
+theorem Path::cut<V: Compare>(g: Graph<V>, a, x, y: V, via: List<V>): Path(g.cut(a), x, via, y) ↔ Path(g, x, via, y) ∧ ¬Mem(a, via) {
     match via generalizing (x) {
-        Nil => λ p _ => p,
-        Cons(z, _) with (ih) => λ p no => ⟨(g.edge_without(a, x, z)).mpr(⟨p.left, λ e => no(Inl(sym(_, _, e))), λ e => no(Inr(Inl(sym(_, _, e))))⟩), ih(z, p.right, λ m => no(Inr(m)))⟩
-    }
-}
-
-theorem Path::avoided<V: Compare>(g: Graph<V>, a, x, y: V, via: List<V>): Path(g.without(a), x, via, y) → ¬(x = a) → Path(g, x, via, y) ∧ ¬Mem(a, [x, ..via]) {
-    match via generalizing (x) {
-        Nil => λ p no => ⟨p, λ m => match m {
-            Inl(e) => no(sym(_, _, e)),
-            Inr(none) => none,
-        }⟩,
-        Cons(z, _) with (ih) => λ p no => {
-            let ⟨e, _, other⟩ := (g.edge_without(a, x, z)).mp(p.left);
-            let ⟨rest, out⟩ := ih(z, p.right, other);
+        Nil => ⟨λ p => ⟨p, λ none => none⟩, λ h => h.left⟩,
+        Cons(z, _) with (ih) => ⟨λ p => {
+            let ⟨e, other⟩ := (g.edge_cut(a, x, z)).mp(p.left);
+            let ⟨rest, out⟩ := (ih(z)).mp(p.right);
             ⟨⟨e, rest⟩, λ m => match m {
-                Inl(e) => no(sym(_, _, e)),
+                Inl(e) => other(sym(_, _, e)),
                 Inr(m) => out(m),
             }⟩
-        }
+        }, λ h => ⟨(g.edge_cut(a, x, z)).mpr(⟨(h.left).left, λ e => h.right(Inl(sym(_, _, e)))⟩), (ih(z)).mpr(⟨(h.left).right, λ m => h.right(Inr(m))⟩)⟩⟩
     }
 }
 
@@ -133,18 +123,82 @@ namespace Dominates<V: Compare> {
         }
     }
 
-    theorem iff_without(g: Graph<V>, s, a, b: V): Dominates(g, s, a, b) ↔ s = a ∨ ¬Reaches(g.without(a), s, b) {
-        ⟨λ h => if first: s = a { Inl(first) } else {
+    theorem iff_cut(g: Graph<V>, s, a, b: V): Dominates(g, s, a, b) ↔ a = s ∨ ¬Reaches(g.cut(a), s, b) {
+        ⟨λ h => if first: a = s { Inl(first) } else {
             Inr(λ path => {
                 let ⟨via, p⟩ := path;
-                let ⟨p, out⟩ := Path::avoided(g, a, s, b, via, p, first);
-                out(h(via, p))
+                let ⟨p, out⟩ := (Path::cut(g, a, s, b, via)).mp(p);
+                match h(via, p) {
+                    Inl(e) => first(e),
+                    Inr(m) => out(m),
+                }
             })
         }, λ h via p => match h {
-            Inl(e) => Inl(sym(_, _, e)),
-            Inr(no) => if on: [s, ..via].has(a) = true { (List::has_iff_mem(_, a)).mp(on) } else {
-                match no(⟨via, Path::avoid(g, a, s, b, via, p, λ m => on((List::has_iff_mem(_, a)).mpr(m)))⟩) {}
+            Inl(e) => Inl(e),
+            Inr(no) => if on: via.has(a) = true { Inr((List::has_iff_mem(via, a)).mp(on)) } else {
+                match no(⟨via, (Path::cut(g, a, s, b, via)).mpr(⟨p, λ m => on((List::has_iff_mem(via, a)).mpr(m))⟩)⟩) {}
             },
         }⟩
     }
+}
+
+// The graph without the edges to `a`, on the way.
+namespace Reaches<V: Compare> {
+    theorem uncut({ g: Graph<V> }, { a, x, y: V }, h: Reaches(g.cut(a), x, y)): Reaches(g, x, y) {
+        let ⟨via, p⟩ := h;
+        ⟨via, ((Path::cut(g, a, x, y, via)).mp(p)).left⟩
+    }
+
+    // On the way to `b` one comes to what dominates it.
+    theorem dominator({ g: Graph<V> }, { s, a, b: V }, there: Reaches(g, s, b), h: Dominates(g, s, a, b)): Reaches(g, s, a) {
+        let ⟨via, p⟩ := there;
+        match h(via, p) {
+            Inl(e) => {
+                rw(e);
+                Reaches::refl(g, s)
+            },
+            Inr(m) => {
+                let ⟨xs, _, _, first, _⟩ := Path::part_at(g, s, b, a, via, p, m);
+                ⟨append(xs, [a]), first⟩
+            },
+        }
+    }
+
+    // If `a` dominates `b`, and `b` dominates `c`, one gets from `b` to `c` without
+    // coming to `a` again.
+    theorem onward({ g: Graph<V> }, { s, a, b, c: V }, there: Reaches(g, s, c), h: Dominates(g, s, a, b), k: Dominates(g, s, b, c)): Reaches(g.cut(a), b, c) {
+        let ⟨via, p⟩ := there;
+        let ⟨ws, p, once, _⟩ := Path::simple(g, s, c, via, p);
+        have way: (∀ ys: List<V>, Path(g, b, ys, c) → ¬Mem(a, ys) → Reaches(g.cut(a), b, c)) := λ ys q no => ⟨ys, (Path::cut(g, a, b, c, ys)).mpr(⟨q, no⟩)⟩;
+        match k(ws, p) {
+            Inl(e) => {
+                have same: a = s := match h(Nil, sym(_, _, e)) {
+                    Inl(e) => e,
+                    Inr(none) => match none {},
+                };
+                rw(same, e);
+                ⟨ws, (Path::cut(g, s, s, c, ws)).mpr(⟨p, once.fst⟩)⟩
+            },
+            Inr(m) => {
+                let ⟨xs, ys, all, first, rest⟩ := Path::part_at(g, s, c, b, ws, p, m);
+                rw(all) in once;
+                way(ys, rest, match mem_append([s, ..xs], [b], a, h(append(xs, [b]), first)) {
+                    Inl(m) => λ again => List::nodup_apart([s, ..xs], [b, ..ys], a, once, m, Inr(again)),
+                    Inr(m) => match m {
+                        Inl(e) => {
+                            rw(e);
+                            (List::nodup_later([s, ..xs], [b, ..ys], once)).fst
+                        },
+                        Inr(none) => match none {},
+                    },
+                })
+            },
+        }
+    }
+}
+
+// Whether `a` dominates `b`, as a test.
+inst fn Dominates::test<V: Compare>({ g: Graph<V> }, { s, a, b: V }) → Decide<Dominates(g, s, a, b)> {
+    let same := Dominates::iff_cut(g, s, a, b);
+    Decide::along(⟨same.mpr, same.mp⟩, Decide::or_dec)
 }
