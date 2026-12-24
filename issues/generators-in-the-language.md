@@ -57,4 +57,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/generators
 - [[scoped-declaration-generators]]: - A generator may call another one, and gets the declarations that the first returned. It doesn't depend on the order in which words are written before a declaration.
   - It may also get written syntax, with its place in the file, and not only checked terms. A small language on top of Heather needs that.
 - [[generated-instance-at-named-carrier]]: The refusal was "is not a type or a type former in scope, so … attaches to nothing" for an instance `Copy<Header>` made by a generator. An instance for a bare type variable should stay refused.
-- [[generator-let-recomputed-per-use]]: How it was found: a generator that bound the result of a long computation with `let` and used it in eight places ran it eight times.
+- [[generator-let-recomputed-per-use]]: A `let` used eight times ran its computation eight times, and one used inside a function ran it at each call. The table for a grammar with 35 states took 8 seconds that way.

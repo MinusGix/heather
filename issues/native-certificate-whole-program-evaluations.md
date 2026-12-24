@@ -33,7 +33,7 @@ is several thousand bytes.
 Each made it slow, and none was visible on small functions:
 
 - which values are still needed was worked out again at every place where two ways meet. Computing it once for the whole function took a sort from 49.0 to
-  44.2 million steps, and more on longer ones.
+  44.2 million steps.
 - a mark for value number *n* was a list of length *n*. A tree makes it the logarithm.
 - "is this value in the list?" was asked for each use. Asking smaller questions took it from 37 to 19 steps for each element.
 - the frame's layout was worked out for each statement
@@ -50,8 +50,8 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/native-cer
 
 ## From merged issues
 
-- [[native-allocator-cost]]: The allocator is a guess that a test accepts, so it may run anywhere. In the old compiler it ran in the checker and took longer than the proof of its result.
+- [[native-allocator-cost]]: The allocator is a guess that a test accepts, so it may run anywhere. In the old compiler it ran in the checker at first, and ran out of 8 GiB on `wc`. A version in Rust that suggested the same registers ended that.
 - [[native-function-emission-in-parts]]: Parts are joined by a theorem that takes each part's length and its result, and never its code. Then the limit of 10 million steps holds for a part.
 - [[native-procedures-write-elf-capacity]]: The same for a program of many functions: each is compiled and checked by itself, and only addresses and lengths are looked at together.
-- [[native-slot-allocator-refl-fuel]]: A test whose answer is wanted by `Refl()` should be written with numbers and trees that the kernel computes fast. The old one compared lists of numbers in unary and ran out.
-- [[optimizer-search-compile-cost]]: What helped for the search: running it in a fast evaluator that nobody trusts, and one session for all functions of a file instead of one for each.
+- [[native-slot-allocator-refl-fuel]]: A test whose answer is wanted by `Refl()` should be written with numbers and trees that the kernel computes fast. A test of the old allocator for `tr` ran out of steps, most likely because it worked out what a loop needs again and again.
+- [[optimizer-search-compile-cost]]: What helped for the search: running it in a fast evaluator that nobody trusts, and one session for all the questions of one compile. The search walked the whole function again after each change; a value graph that is kept would avoid that.

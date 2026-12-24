@@ -1,11 +1,11 @@
 ---
 title: The bytes level's join: a leaf that leaves from inside an arm (no tail copy)
-status: open
+status: closed
 labels: [native,x86,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-24
 ---
 
 A source join one of whose arms leaves (a `Ret`, or a `Jump` inside a loop's
@@ -28,3 +28,7 @@ a join inside a pass) places its tail once, and
 A join with one leaving arm places what follows it once (measured on a guard
 clause `owned fn` and on a loop with a `break` under a nested `if`), and the
 lowering's theorem covers the leaf, zero axioms.
+
+## Log
+
+- 2026-12-24: Closed: done. Code can jump to any label around it, so what follows a branch is there once. return and break in the source are in pure-imperative-statements. lib/native/code.hthr, block and jump; docs/native/compiler-design.md §6, Labels settle several questions at once

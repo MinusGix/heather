@@ -1,12 +1,12 @@
 ---
 title: "Run lemmas over a structure, and Region::paired without written matches"
-status: open
+status: closed
 thread: Make compiler correctness proofs elegant
 labels: [native,proofs,itree,ergonomics]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 The proof side of `docs/library/program-and-proof-style.md` §3, in
@@ -41,3 +41,4 @@ no written motive.
 ## Log
 
 - 2026-11-17: filed from Minus's review of `lib/native/native_compile*.hthr` (`docs/library/program-and-proof-style.md`).
+- 2026-12-24: Closed: this can't come up any more. It tidied proofs about the old statement compiler; the new stages have one theorem each. docs/native/compiler-design.md §10, the stages, and what each gives the next

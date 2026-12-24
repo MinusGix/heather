@@ -49,4 +49,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/facts-on-d
 
 ## From merged issues
 
-- [[proof-carrying-function-analysis]]: Results of an analysis that would be useful outside the compiler too: a function doesn't read an argument, is constant in it, or always ends within so many steps.
+- [[proof-carrying-function-analysis]]: What callers need to know about a function (what it changes, how long its result may be used) can be published beside it with its proof. A proof written by hand counts the same, and an analysis that gives up doesn't mean that the claim is false. For ownership, `docs/language/ownership-k1-design.md` is the plan.
