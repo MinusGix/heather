@@ -174,7 +174,7 @@ namespace Native {
     theorem may_ask(asks, asking: Bool, h: (asks || ! asking) = true, it: asking = true): asks = true {
         match asks generalizing (h) {
             true => Refl(),
-            false => impossible_ft(chain(flip(map_eq(Bool::not, _, _, it)), h))
+            false => impossible_ft(map_eq(Bool::not, _, _, it).symm.trans(h))
         }
     }
 
@@ -344,7 +344,7 @@ namespace Native {
             let right := calls_right(asks, cs, _, fine_calls, g, in_);
             let front := front_there(own, base, all, there);
             have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
-            GivenThere::mk(front.offers, chain(map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours), usual_given(g)), chain(map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours), stranger_given(g)), map_eq(λ(x: Option<Placed>) => (facts_of(x)).slots, _, _, not_ours), right.may, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours), given_there(own, base, g, cs, right.there)(_, front.there)))
+            GivenThere::mk(front.offers, map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours).trans(usual_given(g)), map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours).trans(stranger_given(g)), map_eq(λ(x: Option<Placed>) => (facts_of(x)).slots, _, _, not_ours), right.may, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours), given_there(own, base, g, cs, right.there)(_, front.there)))
         })
     }
 

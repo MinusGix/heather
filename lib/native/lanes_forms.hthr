@@ -84,23 +84,22 @@ namespace Native {
         // The lanes of two values in turn give lanes of twice the width.
         theorem lanes::pairs(n: Nat, w: Width, x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::pair_lanes(w)), (x, (y, ())), Lanes::both(pair_of(bits(wider(w))), x, y)) { ((), Refl()) }
 
-        theorem lanes::as_long(n: Nat, w: Width, x: Lanes<BitVec(bits(w)), n>): Lanes::each(resized(bits(w)), x) == x { chain(Lanes::apart::alike_one(_, |a| a, |a| BitVec::resize_self(bits(w), a), x), Lanes::apart::same_one(x)) }
+        theorem lanes::as_long(n: Nat, w: Width, x: Lanes<BitVec(bits(w)), n>): Lanes::each(resized(bits(w)), x) == x { Lanes::apart::alike_one(_, |a| a, |a| BitVec::resize_self(bits(w), a), x).trans(Lanes::apart::same_one(x)) }
 
         theorem lanes::longer(n: Nat, w: Width, x: Lanes<BitVec(bits(w)), n>): Lanes::each(resized(bits(wider(w))), x) == Lanes::both(pair_of(bits(wider(w))), x, Lanes::all(n, BitVec::ofNat(0))) {
-            chain(Lanes::apart::alike_one(_, _, resized_is(w, bits(wider(w))), x), Lanes::apart::with_known(pair_of(bits(wider(w))), x, BitVec::ofNat(0)))
+            Lanes::apart::alike_one(_, _, resized_is(w, bits(wider(w))), x).trans(Lanes::apart::with_known(pair_of(bits(wider(w))), x, BitVec::ofNat(0)))
         }
 
         // One step after the other.
         theorem lanes::much_longer(n: Nat, w: Width, m: Nat, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(bits(wider(w))), m) == true): Lanes::each(resized(m), x) == Lanes::each(resized(m), Lanes::each(resized(bits(wider(w))), x)) {
-            chain(Lanes::apart::alike_one(_, _, |a| resized_by(bits(w), bits(wider(w)), m, at_most_twice(w), a), x), Lanes::apart::one_of_one(resized(m), resized(bits(wider(w))), x))
+            Lanes::apart::alike_one(_, _, |a| resized_by(bits(w), bits(wider(w)), m, at_most_twice(w), a), x).trans(Lanes::apart::one_of_one(resized(m), resized(bits(wider(w))), x))
         }
 
         theorem lanes::signed_longer(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(v)), bits(w)) == true):
             Lanes::each(signed_resized(bits(w)), x) == Lanes::both(BitVec::sub, Lanes::both(BitVec::bxor, Lanes::each(resized(bits(w)), x), Lanes::all(n, sign_at(v, bits(w)))), Lanes::all(n, sign_at(v, bits(w))))
         {
             let c := sign_at(v, bits(w));
-            chain(Lanes::apart::alike_one(_, _, signed_is(v, w, h), x), chain(Lanes::apart::one_of_one(|a| BitVec::sub(a, c), |a| BitVec::bxor(resized(bits(w), a), c), x),
-                chain(Lanes::apart::with_known(BitVec::sub, _, c), cong_fn(|y| Lanes::both(BitVec::sub, y, Lanes::all(n, c)), chain(Lanes::apart::one_of_one(|a| BitVec::bxor(a, c), resized(bits(w)), x), Lanes::apart::with_known(BitVec::bxor, _, c))))))
+            Lanes::apart::alike_one(_, _, signed_is(v, w, h), x).trans(Lanes::apart::one_of_one(|a| BitVec::sub(a, c), |a| BitVec::bxor(resized(bits(w), a), c), x).trans(Lanes::apart::with_known(BitVec::sub, _, c).trans(cong_fn(|y| Lanes::both(BitVec::sub, y, Lanes::all(n, c)), Lanes::apart::one_of_one(|a| BitVec::bxor(a, c), resized(bits(w)), x).trans(Lanes::apart::with_known(BitVec::bxor, _, c))))))
         }
 
         // ## Answers

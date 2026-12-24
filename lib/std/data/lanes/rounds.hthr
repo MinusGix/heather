@@ -103,7 +103,7 @@ namespace Rounds({ n, m: Nat }) {
     theorem both<S, S', T, T'>({ one: (i: Nat) → S → i < m → S }, { round: (i: Nat) → i + n <= m → T → T }, { finish: T → S }, { one': (i: Nat) → S' → i < m → S' }, { round': (i: Nat) → i + n <= m → T' → T' }, { finish': T' → S' }, p: Rounds(n, m, one, round, finish), q: Rounds(n, m, one', round', finish')):
         @Rounds(S × S', T × T', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), λ i there t => (round(i, there, t.fst), round'(i, there, t.snd)), λ t => (finish(t.fst), finish'(t.snd)))
     {
-        λ i there t => chain(binary(λ a b => ((a, b): S × S'), _, _, _, _, p(i, there, t.fst), q(i, there, t.snd)), flip(one_by_one_both(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), λ j less s => one'(i + j, s, Lanes::in_block(there, less)), (finish(t.fst), finish'(t.snd)))))
+        λ i there t => binary(λ a b => ((a, b): S × S'), _, _, _, _, p(i, there, t.fst), q(i, there, t.snd)).trans(one_by_one_both(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), λ j less s => one'(i + j, s, Lanes::in_block(there, less)), (finish(t.fst), finish'(t.snd))).symm)
     }
 
     // `total := op(total, value(i))`, with `t` totals side by side. `gather` makes them out of `n` values.
@@ -213,7 +213,7 @@ namespace Loop {
         Loop::keeps_value(Lanes::rounds_while::loop(n, m, some, fits, go, round), Refl(), λ p => from(p.fst, finish(p.snd)), λ p more => {
             let i := p.fst;
             have there: i.toNat() + n <= m := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
-            have none: Lanes::any(Lanes::stops(n, m, fits, go, i, there)) = false := chain(cong_fn(λ h => Lanes::any(Lanes::stops(n, m, fits, go, i, h)), le_unique(_, _, there, _)), data_flip_yes(_, Condition::also_right(_, _, more)));
+            have none: Lanes::any(Lanes::stops(n, m, fits, go, i, there)) = false := cong_fn(λ h => Lanes::any(Lanes::stops(n, m, fits, go, i, h)), le_unique(_, _, there, _)).trans(data_flip_yes(_, Condition::also_right(_, _, more)));
             have block: from(i, finish(p.snd)) = from(i + BitVec::ofNat(n), one_by_one(n, λ j less v => one(i.toNat() + j, v, Lanes::in_block(there, less)), finish(p.snd))) := one_by_one_rule(n, _, λ j v => from(i, finish(p.snd)) = from(i + BitVec::ofNat(j), v), λ j less v so_far => {
                 let k := i + BitVec::ofNat(j);
                 have place: k.toNat() = i.toNat() + j := by omega;

@@ -355,7 +355,7 @@ namespace Native {
                         have p_: p == Some(q) := same_place(g, _, p, Some(q), Places::along(|n: Nat| Place_at(g, n, p), same_sound(_, _, more.snd), h.fst), lent_);
                         (h.snd.trans(Places::mapped(|p: Place()| Option::map(p, |_| [i]), p_).trans(Places::mapped(|i: Nat| Some([i]), same_sound(i, j, two.fst)))), there_(j, low))
                     },
-                    _ => Option::none_ne_some(_, flip(ok), _)
+                    _ => Option::none_ne_some(_, ok.symm, _)
                 }
             }
 
