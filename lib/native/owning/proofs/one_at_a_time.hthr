@@ -88,7 +88,7 @@ namespace Places {
         theorem no_stay({ k: Nat }, { t: Known }, F: Fine(k, t), { x, y: Nat }, W: Goes_with(k, t, x, y), some: now(t)(y) == 0 → Empty, yes: Stays_on(k, t, y, x)): Empty {
             match Places::either(_, _, yes) {
                 Inl(e) => W.differ(F.once(y, x, same_eq(_, _, e), some)),
-                Inr(yes) => impossible_tf(Eq::trans(yes.symm, or_none(_, _, W.goes)))
+                Inr(yes) => impossible_tf(Eq::trans(yes, or_none(_, _, W.goes)))
             }
         }
 
@@ -255,7 +255,7 @@ namespace Places {
                     let only_: gives(g, b.snd) == true → m(b.snd) == l → (q: Nat) → pick(results(g, back)(Succ(d)), q) == Some(l) → Empty = |yes, e, q, h| {
                         let ⟨j, a, is_, _, that⟩ = results_from(g, back)(Succ(d), q, l, h);
                         let some: m(b.snd) == 0 → Empty = |z| nameless_row(g.count, g.finish.rows, E.nameless)(along(|n: Nat| Here(row_at(g.finish.rows, up(g.count, n))), z, there_here(_)(yes)));
-                        next_twice_right(b, back)(two.fst, j, along(|a: Nat| arg(each(|b: Pair<Nat, Nat>| b.snd, back), j) == Some(a), E.once(b.snd, a, Eq::trans(e, that), some).symm, is_))
+                        next_twice_right(b, back)(two.fst, j, along(|a: Nat| arg(each(|b: Pair<Nat, Nat>| b.snd, back), j) == Some(a), E.once(b.snd, a, Eq::trans(e, that), some), is_))
                     };
                     side_when(gives(g, b.snd), |R: List<Pair<Nat, Nat>>| pick(R, r) == Some(l) → pick(R, q) == Some(l) → r == q, |yes, h, i| match told_bool(same(r, d)) {
                         Inl(e) => match told_bool(same(q, d)) {

@@ -215,7 +215,7 @@ namespace Gcm {
         BitVec::ext_bit_at(128, _, _, λ i there => Eq::trans(BitVec::bit_at_bxor(128, _, _, i), Eq::trans(eq_congr(cong_fn(Bool::xor, wide_bit(low, i)), above(high, i, there)), if far: 64 <= i {
             Eq::trans(eq_congr(cong_fn(Bool::xor, BitVec::bit_at_ge(64, low, i, far)), wide_bit(high, _)), Eq::trans(h.upper(sub(i, 64), by omega).symm, cong_fn(BitVec::bit_at(a), by omega)))
         } else {
-            Eq::trans(Bool::xor_false_r(_), h.lower(i, by omega).symm)
+            Eq::trans(Bool::xor_false_r(_), h.lower(i, by omega))
         })))
     }
 

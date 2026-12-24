@@ -543,10 +543,7 @@ impl Elab<'_, '_> {
             if call && !self.module.defaults.is_empty() { self.module.defaults.get(&id) } else { None };
         if !named && defaults.is_none() && receiver.is_none() && types.is_empty() {
             let mut inputs = args.iter();
-            // Of a theorem, the statement is compared with what is expected before the
-            // arguments are read. A function's arguments mostly say what it returns.
-            let made = self.module.families.contains_key(&id) || self.module.built_by(id).is_some();
-            let mut modes = if !made && !self.proving && modes.iter().all(|p| p.mode == Mode::Explicit) { &[][..] } else { modes };
+            let mut modes = modes;
             let mut failed = None;
             // For (implicit A : Sort, x : A), a synthesizing argument
             // supplies A directly. K1 still checks the universe of A.

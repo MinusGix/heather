@@ -857,7 +857,7 @@ namespace Native {
                 let goal := λ(b: Bool) => Or<has_row(rows, n) = true, has_row(way(b, left_out(rows, all), Cons(x, left_out(rows, all))), n) = true>;
                 have by_: ((y: Bool) → same(x.id, n) = y → way(y, true, has_row(all, n)) = true → (b: Bool) → has_row(rows, x.id) = b → goal(b)) := λ y is_y h b => match b {
                     true => λ is_b => match y generalizing (is_y, h) {
-                        true => Inl(eq_subst_l(λ(i: Nat) => has_row(rows, i) = true, same_sound(_, _, is_y).symm, is_b)),
+                        true => Inl(eq_subst_l(λ(i: Nat) => has_row(rows, i) = true, same_sound(_, _, is_y), is_b)),
                         false => ih(h)
                     },
                     false => λ _ => match y generalizing (is_y, h) {
