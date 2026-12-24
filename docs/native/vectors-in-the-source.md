@@ -60,7 +60,7 @@ There is one rule for each operation, and they fit together like the program: `G
 | Whoever reads `sum` sees | one line, or a loop with a second one behind it | the plain loop | the plain loop |
 | `sum` | done | done | needs its own routine |
 | `memchr` | done, and also "is it a space?" | done, if the loop has the known shape | done, for this one test only |
-| Proved once | each operation on lanes, for each processor. The three loops, for all: 315 lines, and 365 lines about lists below them | the same | nothing |
+| Proved once | each operation on lanes, for each processor. The three loops, for all: 315 lines, and 376 lines about lists below them | the same | nothing |
 | Proved for each program | one line with these loops, as above. For a loop of one's own, that it equals the plain one | nothing | the whole routine for each processor. `memchr` with AVX2 is 278 lines |
 | When the order counts | it is another function, and an error if one claims that it's the same | a line in the output | nobody notices: your own loop stays slow |
 
@@ -193,6 +193,6 @@ I would begin with the reader, and see in the output which loops are missed.
 
 1. **How many loops have these shapes.** Of the 23 programs of [the race](../../bench/README.md) I count four: `sum`, `dot`, `count_bits` and `find_byte`. `reverse` and `matmul` would gain as much or more, and need lanes in another order, or two loops swapped. If no equation has the shape of a loop, the output can only say that, and not what is missing.
 2. **Finding `op` and `f` in a loop.** The library covers sums that are wider than what they add. The race's `sum` adds 32-bit words to a 64-bit total: `f` is `λ x => x.resize(64)`, and four totals read 16 bytes in a round.
-   With single bytes it would be four as well, or 16 with the instruction that adds up eight neighbours, which is `Lanes::fold_list_groups`. But the reader has to see that `total + x.resize(64)` is `+` and this `f`, and which of the two forms is faster.
+   With single bytes it would be four as well, or 16 with the instruction that adds up eight neighbours. That is `Lanes::fold_list_groups` in the library, and [the instruction does the same](../../lib/x86/Thread/ByteTotals.hthr). But the reader has to see that `total + x.resize(64)` is `+` and this `f`, and which of the two forms is faster.
 3. **Places as words.** The example counts in `Nat`, which no register holds. For `for` the reader has a theorem that puts a word there. A `while` as in `memchr` needs one like it.
 4. **Strings that end with a zero.** `strlen` in C reads 32 bytes past the end, and relies on where pages begin. Our theorem lets a routine read only what it was given. So this stays one byte at a time.

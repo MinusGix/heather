@@ -57,6 +57,17 @@ theorem len_group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>):
     }
 }
 
+// `mul` and not `*`, since lib/x86 has a `*` of its own.
+theorem nth_group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>, j: Nat, h: j < n): nth(group_totals(op, unit, g, n, xs), j) = Some(foldr(take(drop(xs, mul(g, j)), g), op, unit)) {
+    match n generalizing (xs, j, h) {
+        Zero => false_elim(by omega),
+        Succ(n) with (rest) => match j generalizing (h) {
+            Zero => cong_fn(λ ys => Some(foldr(take(ys, g), op, unit)), x = xs, chain(flip(drop_zero(xs)), cong_fn(drop(xs), by omega))),
+            Succ(j) => chain(rest(drop(xs, g), j, by omega), chain(cong_fn(λ ys => Some(foldr(take(ys, g), op, unit)), drop_drop(xs, g, mul(g, j))), cong_fn(λ from => Some(foldr(take(drop(xs, from), g), op, unit)), flip(mul_succ(g, j)))))
+        }
+    }
+}
+
 namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
     fn unit → A { laws.laws.monoid.unit }
 

@@ -28,6 +28,6 @@ Add what the compiler asks for next, as a recipe. POP to memory, LEAVE and RCL a
 - [The instructions](../docs/native/x86-instructions.md): what is covered, how to add one, what checking costs. [Vectors](../docs/native/x86-vectors.md): how registers look and how to prove facts about lanes.
 - **For code that uses the new instructions:** list the features (`features = [Feature::avx, Feature::avx2]`), show the bytes with `Code::RightWith(features, code)` by `Code::encoded(features, code, Refl())`, and run with the rights `Rights::using(own, features)`. `Programs/Popcount.hthr` is the shortest example. Code without them stays as it was: `Code::Right`, `Rights` and `Program::run` keep their names and arguments.
 - `Need::uses(feature)` is a new need, and `View.vec` a new field.
-- A value from a vector instruction is `Made::by(f, inputs)`. `Made::one` and `Operands::applied_is` open it. Lanes are in `LaneBits`, four words in `Quads`, SHA in `ShaRounds`, floating point in `FloatValues`.
+- A value from a vector instruction is `Made::by(f, inputs)`. `Made::one` and `Operands::applied_is` open it. Lanes are in `LaneBits`, four words in `Quads`, SHA in `ShaRounds`, eight bytes added up in `ByteTotals`, floating point in `FloatValues`.
 - `Path::Asks` collects the needs of a path. Its shape for a user is as before: nested pairs in program order.
 - The elaborator changed in one place for this: arguments go past a big term once and not at every use (`crates/elab-v2-arena/src/solve.rs`).
