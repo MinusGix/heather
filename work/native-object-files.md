@@ -32,6 +32,25 @@ Questions 25, 26, 29 and 30 at the end of [section 12 of the design](../docs/nat
 ## Resume
 Tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 
+When 541538bbc of machine code reaches this branch, `code_there` also asks that the lines come from the encoder (`From_encoder`). `begins.hthr` then passes `encoded_start(_, _, _, _)` before `ok.encoded`, and `start.hthr` needs this, right after `start_lines`. It was tried on `claude/next` at bd8240734:
+
+```text
+theorem encoded_ins(is_: List<Native::Ins>): Native::From_encoder(ins_lines(is_)) {
+    match is_ {
+        Nil => (),
+        Cons(_, _) with (ih) => Native::encoded_both(_, _, Native::encoded_lines(_), ih)
+    }
+}
+
+theorem encoded_ask: Native::From_encoder(ask_linux) { Native::encoded_lines([Instr::far(FarInstr::syscall)]) }
+
+theorem encoded_after(home: Linear, size: Nat): Native::From_encoder(after_call(home, size)) { Native::encoded_both(ins_lines(answer_code(home, size)), _, encoded_ins(_), Native::encoded_both(ask_linux, _, encoded_ask, Native::encoded_both(ins_lines(end_request), ask_linux, encoded_ins(_), encoded_ask))) }
+
+theorem encoded_call(by_: Bits(64), ls: List<AsmLine>, h: Native::From_encoder(ls)): Native::From_encoder(append([Native::call_line(by_)], ls)) { (Inl(Refl()), h) }
+
+theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: Nat): Native::From_encoder(start_lines(ws, home, size, start)) { Native::encoded_both(ins_lines(give_words(ws)), _, encoded_ins(_), encoded_call(_, _, encoded_after(home, size))) }
+```
+
 ## Handoff
 - `lib/native/object/`: `format` (what a file means), `write`, `linked` (what is assumed about the linker), `placed` (the routines of a file, each once, and that they are a program in memory), `exported` (the claim), `guarded` (the tests in front of the code, and the theorem), `outcome` (what the command asks the kernel). [What it rests on](../docs/trust-base.md#object-files).
 - The tests: `lib/native/guard.hthr` finds those of the preconditions, `lib/native/clear.hthr` and `lib/native/machine/separate.hthr` are about buffers. `machine/guarded.hthr` proves what code with a guard does, and `machine/handed.hthr` says it for any buffers of a caller.
