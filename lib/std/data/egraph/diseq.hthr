@@ -1,30 +1,19 @@
 // Check explicit disequalities against a full log or a suffix. Contradictions
 // carry a labeled path, while malformed edges are errors.
 import self::analysis;
-import std::data::uf::diseq;
+import std::data::uf::constraints;
 
-fn eg_apply_when<R, D>(ok: Bool, e: EEdge<R>, u: DiseqUnionFind<EWhy<R>, D>) → Result<DiseqUpdate<EWhy<R>, D>, EEdge<R>> {
-    match ok {
-        false => Err(e),
-        true => Ok(duf_try_union(u, eg_assertion(e))),
-    }
-}
-
-fn eg_apply_checked<R, D>(e: EEdge<R>, u: DiseqUnionFind<EWhy<R>, D>) → Result<DiseqUpdate<EWhy<R>, D>, EEdge<R>> { eg_apply_when(eg_edge_inside(u.index.forest.current.forest, e), e, u) }
-
-fn eg_replay_diseqs<R, D>(es: List<EEdge<R>>, u: DiseqUnionFind<EWhy<R>, D>) → Result<DiseqUpdate<EWhy<R>, D>, EEdge<R>> {
+fn eg_replay_diseqs<R, D>(es: List<EEdge<R>>, u: Constraints<EWhy<R>, D>) → Result<Result<Constraints<EWhy<R>, D>, UfConflict<EWhy<R>, D>>, EEdge<R>> {
     match es generalizing (u) {
-        Nil => Ok(DiseqUpdate::mk(u, None)),
-        Cons(e, rest) with (ih) => match eg_apply_checked(e, u) {
-            Err(bad) => Err(bad),
-            Ok(step) => match step.conflict {
-                Some(c) => Ok(step),
-                None => ih(step.state),
+        Nil => Ok(Ok(u)),
+        Cons(e, rest) with (ih) => match eg_edge_inside(u.classes().state.forest, e) {
+            false => Err(e),
+            true => match u.join(e.u, e.v, e.why) {
+                Err(c) => Ok(Err(c)),
+                Ok(next) => ih(next),
             },
         },
     }
 }
 
-fn eg_check_diseqs<Op, R, D>(g: EGraph<Op, R>, u: DiseqUnionFind<EWhy<R>, D>) → Result<DiseqUpdate<EWhy<R>, D>, EEdge<R>> { eg_replay_diseqs(g.edges, u) }
-
-theorem eg_replay_empty<R, D>(u: DiseqUnionFind<EWhy<R>, D>): eg_replay_diseqs(Nil, u) == Ok<DiseqUpdate<EWhy<R>, D>, EEdge<R>>(DiseqUpdate::mk(u, None)) { Refl() }
+fn eg_check_diseqs<Op, R, D>(g: EGraph<Op, R>, u: Constraints<EWhy<R>, D>) → Result<Result<Constraints<EWhy<R>, D>, UfConflict<EWhy<R>, D>>, EEdge<R>> { eg_replay_diseqs(g.edges, u) }

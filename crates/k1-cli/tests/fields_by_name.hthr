@@ -74,6 +74,58 @@ fn second(xs: List<Nat>) → Nat {
 
 theorem second_by_name: second([4, 5, 6]) = 5 { Refl() }
 
+// In braces a field alone is a variable of that name.
+fn area(r: Rect) → Nat {
+    match r {
+        Rect { width, height := h } => width * h
+    }
+}
+
+theorem area_by_name: area(Rect::mk(3, 5)) = 15 { Refl() }
+
+fn first(t: Three) → Nat {
+    match t {
+        C { a, .. } => a,
+        D => 9
+    }
+}
+
+theorem first_by_name: first(C(1, 2, 3)) = 1 { Refl() }
+
+// `P { … }` names the type of a structure, and `{ … }` alone any structure.
+fn widest(r: Option<Rect>) → Nat {
+    match r {
+        Some(Rect { width := 0, height }) => height,
+        Some({ width, .. }) => width,
+        None => 0
+    }
+}
+
+theorem widest_height: widest(Some(Rect::mk(3, 0))) = 3 { Refl() }
+
+theorem widest_width: widest(Some(Rect::mk(3, 5))) = 5 { Refl() }
+
+fn height_and(p: Pair<Rect, Nat>) → Nat {
+    let ({ height, .. }, n) := p;
+    height + n
+}
+
+theorem height_and_by_name: height_and((Rect::mk(3, 5), 1)) = 4 { Refl() }
+
+fn sides(r: Rect) → Nat {
+    let { width, height := h } := r;
+    width + 2 * h
+}
+
+theorem sides_by_name: sides(Rect::mk(3, 5)) = 11 { Refl() }
+
+// In a proof, the variables are the fields.
+theorem width_is_the_field(r: Rect): r.width = width(r) {
+    let { width := w, .. } := r;
+    have h: w = r.width := Refl();
+    h
+}
+
 // A function with `decreases` keeps its symbol.
 fn repeated as ^(x: Bool, n: Nat) → Bool decreases n { x }
 

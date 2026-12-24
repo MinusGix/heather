@@ -1,0 +1,104 @@
+// A key is a path into a store, and paths into its value go on from it.
+//
+// Two different keys are apart (`keys_apart`): what one reads is the same after a write
+// through the other, and the order of two writes doesn't matter. This holds for two keys of
+// one slot too, since at most one of them is of its present generation. So parts of values
+// are apart if the keys differ, or if the parts do (`parts_apart`, `Apart::under`).
+import self::access_frame;
+import std::data::store::store;
+import std::tactic::ground;
+
+namespace Store {
+    // What reading and writing a slot does, by the test on the generation.
+    theorem slot_laws<V>(gen: ℕ): PathLaws<SlotEntry<V>, V>(slot_path<V>(gen)) {
+        PathLaws::mk(λ e a v h => {
+            match e generalizing (h) {
+                Vacant(g) => path_none_some(h),
+                Occupied(g, x) => by ground(h),
+            }
+        }, λ e a h => {
+            match e generalizing (h) {
+                Vacant(g) => Refl(),
+                Occupied(g, x) => by ground(h),
+            }
+        }, λ e v w => {
+            match e {
+                Vacant(g) => Refl(),
+                Occupied(g, x) => by ground(),
+            }
+        }, λ e v h => {
+            match e generalizing (h) {
+                Vacant(g) => Refl(),
+                Occupied(g, x) => by ground(h),
+            }
+        })
+    }
+
+    theorem slots_apart<V>(g, h: ℕ, ne: g ≠ h): PathApart<SlotEntry<V>, V, V>(slot_path<V>(g), slot_path<V>(h)) {
+        PathApart::mk(λ e v => {
+            match e {
+                Vacant(i) => Refl(),
+                Occupied(i, x) => by ground(ne),
+            }
+        }, λ e v => {
+            match e {
+                Vacant(i) => Refl(),
+                Occupied(i, x) => by ground(ne),
+            }
+        }, λ e a b => {
+            match e {
+                Vacant(i) => Refl(),
+                Occupied(i, x) => by ground(ne),
+            }
+        })
+    }
+
+    theorem entry_laws<V>(k: Key): PathLaws<List<SlotEntry<V>>, V>(entry_path<V>(k)) { Path::then_laws(Path::elem<SlotEntry<V>>(k.index), slot_path<V>(k.gen), Path::elem_laws(k.index), slot_laws(k.gen)) }
+
+    theorem key_laws<V>(k: Key): PathLaws<SlotMap<V>, V>(key_path<V>(k)) {
+        let laws := entry_laws<V>(k);
+        PathLaws::mk(λ s a v h => laws.set_get(s.entries, a, v, h), λ s a h => cong(λ es => SlotMap::mk(es), _, _, laws.get_set(s.entries, a, h)), λ s v w => cong(λ es => SlotMap::mk(es), _, _, laws.set_set(s.entries, v, w)), λ s v h => cong(λ es => SlotMap::mk(es), _, _, laws.set_none(s.entries, v, h)))
+    }
+
+    theorem entries_apart<V>(k1, k2: Key, ne: k1 ≠ k2): PathApart<List<SlotEntry<V>>, V, V>(entry_path<V>(k1), entry_path<V>(k2)) {
+        match k1 generalizing (ne) {
+            Key::mk(i, g) => match k2 generalizing (ne) {
+                Key::mk(j, h) => if one: i = j {
+                    rw(one) in ne;
+                    rw(one);
+                    Apart::under(Path::elem<SlotEntry<V>>(j), Path::elem_laws(j), slots_apart(g, h, λ e => ne(cong(λ x => Key::mk(j, x), _, _, e))))
+                } else { Apart::then_both(Path::elems_apart<SlotEntry<V>>(i, j, one), slot_path<V>(g), slot_path<V>(h)) },
+            },
+        }
+    }
+
+    // Two different keys, though they may be of one slot.
+    theorem keys_apart<V>(k1, k2: Key, ne: k1 ≠ k2): PathApart<SlotMap<V>, V, V>(key_path<V>(k1), key_path<V>(k2)) {
+        let apart := entries_apart<V>(k1, k2, ne);
+        PathApart::mk(λ s v => apart.left_after_right(s.entries, v), λ s v => apart.right_after_left(s.entries, v), λ s a b => cong(λ es => SlotMap::mk(es), _, _, apart.writes_commute(s.entries, a, b)))
+    }
+
+    theorem key_then_laws<V, B>(k: Key, { q: Path<V, B> }, laws: PathLaws<V, B>(q)): PathLaws<SlotMap<V>, B>(key_then(k, q)) { Path::then_laws(key_path<V>(k), q, key_laws(k), laws) }
+
+    // Any two parts of the values of two different keys.
+    theorem parts_apart<V, B, C>(k1, k2: Key, ne: k1 ≠ k2, p: Path<V, B>, q: Path<V, C>): PathApart<SlotMap<V>, B, C>(key_then(k1, p), key_then(k2, q)) { Apart::then_both(keys_apart(k1, k2, ne), p, q) }
+
+    // Two parts of the value of one key.
+    theorem parts_apart_in<V, B, C>(k: Key, { p: Path<V, B> }, { q: Path<V, C> }, apart: PathApart<V, B, C>(p, q)): PathApart<SlotMap<V>, B, C>(key_then(k, p), key_then(k, q)) { Apart::under(key_path<V>(k), key_laws(k), apart) }
+
+    // A key isn't apart from itself, as soon as it reads something and there is another value.
+    theorem not_apart_self<V>(k: Key, s: SlotMap<V>, a, b: V, ne: a ≠ b, h: (key_path<V>(k)).get(s) = Some(a)): ¬PathApart<SlotMap<V>, V, V>(key_path<V>(k), key_path<V>(k)) {
+        λ apart => ne(Option::some_inj(a, b, trans(_, _, _, sym(_, _, h), trans(_, _, _, sym(_, _, apart.left_after_right(s, b)), key_laws(k).set_get(s, a, b, h)))))
+    }
+
+    // It is what `store_get` reads.
+    theorem key_reads<V>(k: Key, s: SlotMap<V>): (key_path<V>(k)).get(s) = store_get(s, SlotKey::mk(k.index, k.gen)) {
+        match nth(s.entries, k.index) {
+            None => Refl(),
+            Some(e) => match e {
+                Vacant(g) => Refl(),
+                Occupied(g, x) => Refl(),
+            },
+        }
+    }
+}

@@ -1,5 +1,13 @@
 # Class analyses and speculative equality reasoning
 
+> **Today** (December 2026) the first milestones have other names, and other proofs. A value
+> per class is [`ClassValues`](../../lib/std/data/uf/class_values.hthr), pairs that must stay
+> apart are [`Constraints`](../../lib/std/data/uf/constraints.hthr), and congruence closure is in
+> [`uf/cc`](../../lib/std/data/uf/cc/closure.hthr), with undo in
+> [`undo.hthr`](../../lib/std/data/uf/cc/undo.hthr). Those files say what is proved. The links
+> to `lib/std/data/*.hthr` and `lib/_tests` below are to files of the tag
+> `legacy-final-2026-12`.
+
 ## Goal
 
 A Grind branch learns `a = b`, discovers that `f(a)` and `f(b)` have

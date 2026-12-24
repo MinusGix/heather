@@ -144,6 +144,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   that an arm tests is the one recursion goes down on.
 - `C(size := s, ..)` matches fields by name, in any order. `..` stands for all fields that
   aren't written. Patterns without a name come first.
+- In braces the name of a field is also its variable: `C { size, .. }` is `C(size := size, ..)`. For a
+  structure `P`, write `P { a, b := x }` in a `match`, or `let { a, .. } := p;`.
 - Two types may share a constructor name. Then write `Size::b8`, or plain `b8`
   where the expected type says which one is meant, as in patterns.
 - `let x <- action; …` uses the `bind` of the action's own type, such as

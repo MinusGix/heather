@@ -1,6 +1,6 @@
 ---
 title: Forms that are accepted and mean nothing
-status: open
+status: closed
 labels: [syntax, elaboration, bug, lost-in-cutover]
 area: language
 milestone: [none]
@@ -39,3 +39,12 @@ of `crates/elab-v2-arena`, would make the compiler of Heather itself point out t
 
 Each line of the table is refused with a message that names the form, a new variant can't be forgotten, and
 `lib/` still checks.
+
+## Log
+
+- 2026-12-24: The notation session made each line of the table an error. `crates/syntax-v2/src/readers.rs` says for every variant of `Surface` who reads it or what to write instead. It is a `match` without a last arm, so a new variant doesn't compile without an answer.
+- 2026-12-24: Closed, after looking for more in two ways.
+  - *The parser.* `crates/syntax-v2/tests/every_word_counts.rs` takes each word out of programs that have every form, and puts another name or number in its place. The tree has to change. Only the last comma or semicolon of a list may go. It found nothing, and it finds a word that a later change forgets.
+  - *What comes after it.* The same was done with the checker and six of the twelve files with programs in `crates/k1-cli/tests` (`matches`, `calls`, `data`, `division`, `fields_by_name` and part of `goals`), each word once. What still checks has the same meaning (`=` for `:=`), or is a new name, or an argument that can be found.
+  - By hand, about 100 small programs. Two were read and ignored: `pub`, also as `pub priv fn`, and a parameter of a section that nothing in it mentions, as in `section<A: Nosuch> { … }`. Both are errors now.
+- What this can't find is a word that is read and means something else than one thinks. `match c { Red => 1, Gren => 2 }` checks, since `Gren` is a new variable for all other colours ([[misspelled-constructor-catches-all]]).

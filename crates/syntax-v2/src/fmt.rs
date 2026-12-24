@@ -54,9 +54,9 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 ListPattern(id, tail) => { a.lists.insert(id, tail); }
                 Move(n) => { a.moves.insert(n.span.start); }
                 Receiver(n) => { a.receivers.insert(n.span.start); }
-                CodeBind(id) | Suffices(id, _, _) | RecordPattern(id, _, _) | Cases(id, _) |
+                CodeBind(id) | Suffices(id, _, _) | Cases(id, _) |
                 LoopInvariant(id, _) | CompoundAssign(id, _) |
-                Require(id, _) | Invert(id, _) | RecordBind(id, _) => { a.statements.insert(id, entry); }
+                Require(id, _) | Invert(id, _) => { a.statements.insert(id, entry); }
                 Character(_) => {} // Literal symbols include their quotes.
                 DotHole(id) | BorrowMut(id) | PrefixCapture(id) | WithinFor(id, _, _) |
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
@@ -395,6 +395,8 @@ impl<'a> Printer<'a> {
             Wild => { self.text("_"); return; }
             Nat(s) => { self.text(self.ast[*s]); return; }
             Rest => { self.text(".."); return; }
+            // `a` in braces is short for `a := a`.
+            Field(n, inner) if self.ast[*inner].span == n.span => { self.name(*n); return; }
             Field(n, inner) => { self.name(*n); self.text(" := "); self.pattern(*inner); return; }
             Path(path, Some(_)) if self.is_plus(path) => {
                 // `m + 2` is `Succ(Succ(m))`.
@@ -418,7 +420,8 @@ impl<'a> Printer<'a> {
         };
         if let Some(xs) = args {
             let braced = self.notes.braced.contains(&id);
-            self.text(if braced { " { " } else { "(" });
+            if braced && matches!(self.ast[id].kind, Path(..)) { self.text(" "); }
+            self.text(if braced { "{ " } else { "(" });
             self.list(xs, ", ", |p, &x| p.pattern(x));
             self.text(if braced { " }" } else { ")" });
         }
@@ -472,19 +475,6 @@ impl<'a> Printer<'a> {
                     if !names.is_empty() {
                         self.text(" as "); self.list(names, ", ", |p, &n| p.name(n));
                     }
-                }
-                Some(Surface::RecordPattern(_, fields, bind)) => {
-                    self.text("let { ");
-                    self.list(fields, ", ", |p, &(n, pat)| {
-                        p.name(n);
-                        if let Some(x) = pat { p.text(" := "); p.pattern(x); }
-                    });
-                    self.text(if *bind { " } <- " } else { " } := " }); self.expr(x);
-                }
-                Some(Surface::RecordBind(_, fields)) => {
-                    self.text("let { ");
-                    self.list(fields, ", ", |p, &(f, n)| { p.name(f); p.text(" := "); p.name(n); });
-                    self.text(" } := "); self.expr(x);
                 }
                 _ => self.expr(x),
             },

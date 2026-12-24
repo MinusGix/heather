@@ -182,6 +182,7 @@ struct UfImage::Right<R>(n: ℕ, v: UfImage<R>, given: List<UfEdge<R>>) {
     cited: ∀ i: ℕ, i < n → ProofTree::Cites(buf_proof(v, i), given),
     // The tree of `i` has the elements of its class.
     members: ∀ i, j: ℕ, i < n → j < n → (uf_has(buf_proof(v, i), j) = true ↔ uf_find(v.forest, i) = uf_find(v.forest, j)),
+    below: ∀ i, j: ℕ, i < n → uf_has(buf_proof(v, i), j) = true → j < n,
     links: ∀ e: UfEdge<R>, Mem(e, given) → e.a < n ∧ e.b < n ∧ uf_find(v.forest, e.a) = uf_find(v.forest, e.b),
 }
 
@@ -235,7 +236,7 @@ namespace UfImage<R> {
         let place := uf_find(uf_union(v.forest, a, b), a);
         have inside: place < len(v.trees) := {
             rw(right.trees);
-            UnionFind::find_inside(UnionFind::Union(v.forest, right.made, a, b), in_a)
+            UnionFind::find_inside(UnionFind::Union(n, v.forest, right.made, a, b), in_a)
         };
         trans(_, _, _, cong(λ k => Option::unwrap_or(nth(update(v.trees, place, λ _ => new), k), UfLeaf(i)), _, _, together), List::read_new(v.trees, place, new, UfLeaf(i), inside))
     }
@@ -264,7 +265,7 @@ namespace UfImage<R> {
         have here_a: uf_has(buf_proof(v, a), a) = true := (right.members(a, a, in_a, in_a)).mpr(Refl());
         have here_b: uf_has(buf_proof(v, b), b) = true := (right.members(b, b, in_b, in_b)).mpr(Refl());
         Right {
-            made: UnionFind::Union(s, right.made, a, b),
+            made: UnionFind::Union(n, s, right.made, a, b),
             trees: trans(_, _, _, len_update(v.trees, uf_find(t, a), _), right.trees),
             bridged: λ i in_i => match cases(i, in_i) {
                 Inl(new) => {
@@ -295,6 +296,19 @@ namespace UfImage<R> {
                 Inr(⟨old, kept⟩) => {
                     rw(proof_other(right, reason, old, kept));
                     in_same(right.members(i, j, in_i, in_j), joins(i, j, in_i, in_j), joins(i, a, in_i, in_a), old)
+                },
+            },
+            below: λ i j in_i => match cases(i, in_i) {
+                Inl(new) => {
+                    rw(proof_joined(right, reason, in_a, new));
+                    λ h => match uf_cases(uf_has(buf_proof(v, a), j)) {
+                        Inl(with_a) => right.below(a, j, in_a, with_a),
+                        Inr(no) => right.below(b, j, in_b, ProofTree::has_either(h, no)),
+                    }
+                },
+                Inr(⟨old, kept⟩) => {
+                    rw(proof_other(right, reason, old, kept));
+                    right.below(i, j, in_i)
                 },
             },
             links: λ x m => match m {
@@ -344,6 +358,7 @@ namespace UfImage<R> {
             bridged: right.bridged,
             cited: λ i in_i => ProofTree::cites_more(_, e, right.cited(i, in_i)),
             members: right.members,
+            below: right.below,
             links: λ x m => match m {
                 Inl(new) => {
                     rw(new);
@@ -374,7 +389,7 @@ namespace UfImage<R> {
     // Without links, every element is alone.
     theorem right_new(n: ℕ): Right(n, new<R>(n), Nil) {
         Right {
-            made: UnionFind::New,
+            made: UnionFind::New(n),
             trees: trans(_, _, _, len_map(count_from(0, n), _), len_count_from(0, n)),
             bridged: λ i in_i => {
                 rw(proof_new<R>(in_i));
@@ -394,7 +409,104 @@ namespace UfImage<R> {
                     same_self(j)
                 }⟩
             },
+            below: λ i j in_i => {
+                rw(proof_new<R>(in_i));
+                λ yes => {
+                    rw(-(same_sound(i, j, yes)));
+                    in_i
+                }
+            },
             links: λ _ none => match none {},
+        }
+    }
+
+    theorem proof_push_old({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given), { i: ℕ }, in_i: i < n): buf_proof(v.push(), i) = buf_proof(v, i) {
+        have low: uf_find(v.forest, i) < len(v.trees) := {
+            rw(right.trees);
+            UnionFind::find_inside(right.made, in_i)
+        };
+        trans(_, _, _, cong(λ k => Option::unwrap_or(nth(append(v.trees, [UfLeaf(v.forest.n)]), k), UfLeaf(i)), _, _, UnionFind::push_finds(right.made, in_i)), cong(λ t => Option::unwrap_or(t, UfLeaf(i)), _, _, nth_append_lt(v.trees, [UfLeaf(v.forest.n)], _, low)))
+    }
+
+    theorem proof_push_new({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given)): buf_proof(v.push(), n) = UfLeaf(n) {
+        have size: v.forest.n = n := (UnionFind::made_forest(right.made)).left;
+        calc {
+            buf_proof(v.push(), n) = Option::unwrap_or(nth(append(v.trees, [UfLeaf(v.forest.n)]), n), UfLeaf(n)) := cong(λ k => Option::unwrap_or(nth(append(v.trees, [UfLeaf(v.forest.n)]), k), UfLeaf(n)), _, _, UnionFind::push_alone(right.made)),
+            = Option::unwrap_or(nth(append(v.trees, [UfLeaf(v.forest.n)]), len(v.trees)), UfLeaf(n)) := by rw(right.trees),
+            = UfLeaf(v.forest.n) := by rw(list_nth_snoc_here(v.trees, UfLeaf<R>(v.forest.n))),
+            = UfLeaf(n) := by rw(size),
+        }
+    }
+
+    // The new element is alone.
+    theorem right_push({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given)): Right(Succ(n), v.push(), given) {
+        have cases: ∀ i: ℕ, i < Succ(n) → i < n ∨ i = n := λ i inside => if low: i < n { Inl(low) } else { Inr(by omega) };
+        have old: ∀ i: ℕ, i < n → uf_find(v.push().forest, i) = uf_find(v.forest, i) := λ i in_i => UnionFind::push_finds(right.made, in_i);
+        have alone: uf_find(v.push().forest, n) = n := UnionFind::push_alone(right.made);
+        // An old element doesn't have the new root.
+        have apart: ∀ i: ℕ, i < n → ¬(uf_find(v.forest, i) = n) := λ i in_i => ne_of_lt(_, _, UnionFind::find_inside(right.made, in_i));
+        Right {
+            made: UnionFind::Push(n, v.forest, right.made),
+            trees: {
+                rw(len_append(v.trees, [UfLeaf(v.forest.n)]), right.trees);
+                uf_snoc_inc(n, n, Refl())
+            },
+            bridged: λ i in_i => match cases(i, in_i) {
+                Inl(low) => {
+                    rw(proof_push_old(right, low));
+                    right.bridged(i, low)
+                },
+                Inr(new) => {
+                    rw(new, proof_push_new(right));
+                    Triv
+                },
+            },
+            cited: λ i in_i => match cases(i, in_i) {
+                Inl(low) => {
+                    rw(proof_push_old(right, low));
+                    right.cited(i, low)
+                },
+                Inr(new) => {
+                    rw(new, proof_push_new(right));
+                    Triv
+                },
+            },
+            members: λ i j in_i in_j => match (cases(i, in_i), cases(j, in_j)) {
+                (Inl(low_i), Inl(low_j)) => {
+                    rw(proof_push_old(right, low_i), old(i, low_i), old(j, low_j));
+                    right.members(i, j, low_i, low_j)
+                },
+                (Inl(low_i), Inr(new_j)) => {
+                    rw(new_j, proof_push_old(right, low_i), old(i, low_i), alone);
+                    ⟨λ has => match lt_irrefl(n, right.below(i, n, low_i, has)) {}, λ same => match apart(i, low_i, same) {}⟩
+                },
+                (Inr(new_i), Inl(low_j)) => {
+                    rw(new_i, proof_push_new(right), old(j, low_j), alone);
+                    ⟨λ has => match ne_of_lt(_, _, low_j, sym(_, _, same_sound(n, j, has))) {}, λ same => match apart(j, low_j, sym(_, _, same)) {}⟩
+                },
+                (Inr(new_i), Inr(new_j)) => {
+                    rw(new_i, new_j, proof_push_new(right));
+                    ⟨λ _ => Refl(), λ _ => same_self(n)⟩
+                },
+            },
+            below: λ i j in_i => match cases(i, in_i) {
+                Inl(low) => {
+                    rw(proof_push_old(right, low));
+                    λ has => le_succ_r(_, _, right.below(i, j, low, has))
+                },
+                Inr(new) => {
+                    rw(new, proof_push_new(right));
+                    λ has => {
+                        rw(-(same_sound(n, j, has)));
+                        le_refl(Succ(n))
+                    }
+                },
+            },
+            links: λ e m => {
+                let ⟨in_a, in_b, same⟩ := right.links(e, m);
+                rw(old(e.a, in_a), old(e.b, in_b));
+                ⟨le_succ_r(_, _, in_a), le_succ_r(_, _, in_b), same⟩
+            },
         }
     }
 
@@ -455,3 +567,5 @@ theorem buf_right_union<R>(n: ℕ, u: BacktrackUnionFind<R>, { given: List<UfEdg
         UfImage::right_known(right, in_a, in_b, one.mp(together))
     })
 }
+
+theorem buf_right_push<R>({ n: ℕ }, u: BacktrackUnionFind<R>, { given: List<UfEdge<R>> }, right: UfImage::Right(n, u.current, given)): UfImage::Right(Succ(n), buf_push(u).current, given) { UfImage::right_push(right) }

@@ -12,6 +12,11 @@ const REFUSED: &[(&str, &str)] = &[
     ("runtime fn f(n: Nat) → Nat { n }", "`runtime fn` is not supported: ownership is not checked yet"),
     ("runtime(Nat) fn f(n: Nat) → Nat { n }", "`runtime fn` is not supported: ownership is not checked yet"),
     ("pkg fn f(n: Nat) → Nat { n }", "`pkg` is not supported. Leave it out, or write `priv` for a name that only this file can use\n"),
+    ("pub fn f(n: Nat) → Nat { n }", ":2:1: error: `pub` is not supported. Leave it out: every name is public, unless it has `priv`\n"),
+    ("pub priv fn f(n: Nat) → Nat { n }", "`pub` is not supported"),
+    ("section<A: Nosuch> { fn f(n: Nat) → Nat { n } }", ":2:9: error: expected a parameter that something in the section mentions, found `A`\n"),
+    ("namespace N<A, B>(a: A) { fn f(n: Nat) → Nat { n } }", "expected a parameter that something in the section mentions, found `B`\n"),
+    ("section(a: Nosuch) { }", "expected a parameter that something in the section mentions, found `a`\n"),
     ("register def f: Nat = 3;", "`register def` is not supported. Write `def`\n"),
     ("evidence theorem t: 3 = 3 { Refl() }", "`evidence` is not supported before a declaration"),
     ("csimp theorem t: 3 = 3 { Refl() }", "`csimp` is not supported before a declaration"),
@@ -44,8 +49,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("theorem f: 3 = 3 { Refl() } register nosuch f;", "`register nosuch` is not supported: nothing reads it"),
     ("theorem f(n: Nat, h: n = 3): n = n { Refl() } register grind f;", "`grind` can't use `f`. It takes an equation whose left side is a call of a definition\n"),
     // Statements.
-    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { let { a, b } := p; a }", "`let { … }` is not supported. Write `let ⟨a, b⟩ := …;` with a name for every field in order, or use the fields as `x.a`\n"),
-    ("fn zero(n: &mut Nat) { n = 0; } fn f → Nat { var x := 3; let { a, nosuch } := zero(&mut x); x }", "`let { … }` is not supported"),
     ("fn zero(n: &mut Nat) { n = 0; } theorem t: 3 = 3 { var x := 3; suffices h: 4 = 5 by zero(&mut x); Refl() }", "`suffices` is not supported. Prove it first, with `have h: P := …;`\n"),
     ("theorem t(n: Nat): 3 = 3 { cases n as x, y; Refl() }", "`cases` is not supported. Write `match x { … }`\n"),
     ("theorem t(n: Nat): 3 = 3 { invert n as x, y; Refl() }", "`invert` is not supported. Write `match x { … }`\n"),
@@ -53,7 +56,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(n: Nat) → Nat { var i := 0; while i.lt_bool(n) invariant nosuch decreases n - i { i = i + 1; } i }", "`invariant` is not supported. Leave it out, and use a rule such as `Loop::repeat_rule` in a theorem about the loop\n"),
     ("fn f(a: Nat) → Nat { let code x := a; x }", "`let code` is not supported\n"),
     // Patterns.
-    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { P::mk { b, a } => a } }", "a pattern can't have braces. Write `C(a := x, b := y)`, or `C(a := x, ..)` for some of the fields\n"),
     ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { [a, b, ..rest] => a } }", "a list pattern is not supported. Write `Nil` or `Cons(x, rest)`\n"),
     ("fn f(n: Nat) → Nat { match h: n as λ x => Nat { _ => 3 } }", "`match h: …` can't have a type after `as`. Leave out `as`, or `h: `\n"),
     // Expressions.
@@ -77,6 +79,14 @@ const REFUSED: &[(&str, &str)] = &[
     ("inductive T { C(a, b: Nat) } fn f(t: T) → Nat { match t { C(b := x, y) => x } }", "a pattern without a name can't follow one with a name\n"),
     ("inductive T { C(a, b: Nat) } fn f(t: T) → Nat { match t { C(.., y) => y } }", "`..` stands for all fields that are left, so it comes last\n"),
     ("inductive T { C(a, b: Nat) } fn f(t: T) → Nat { match t { C(x, y, z, ..) => x } }", "`C` has no field left for this pattern\n"),
+    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { let { a, z } := p; a }", ":2:57: error: this structure has no field `z`. It has `a`, `b`\n"),
+    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { let { b } := p; b }", ":2:52: error: this pattern leaves out `a`. Write `..` at its end for all other fields\n"),
+    ("struct P { a: Nat, b: Nat } theorem t(p: P): 3 = 3 { let { z, .. } := p; Refl() }", "this structure has no field `z`. It has `a`, `b`\n"),
+    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { P { a, a := x, .. } => x } }", "`a` has a pattern already\n"),
+    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { P { a: x, .. } => x } }", "expected `:=`, a comma or `}` after the name of a field, found `:`\n"),
+    // Constructors of another type.
+    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { P(x, y) => x } }", ":2:58: error: `P` isn't a constructor of `P`. It has `P::mk`\n"),
+    ("inductive T { C(a: Nat), D } fn f(t: T) → Nat { match t { E(x) => x, D => 0 } }", "`E` isn't a constructor of `T`. It has `C`, `D`\n"),
     ("fn f(n: Nat) → Nat { match n { 0 => 0, Succ(n := k) => k } }", "the fields of `Succ` have no names. Write their patterns in order\n"),
 ];
 

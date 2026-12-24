@@ -151,7 +151,7 @@ impl Elab<'_, '_> {
     fn parts_of(&mut self, pat: s::PatId, (x, ty): (E, E), out: &mut Vec<(s::Name, E, E)>, d: usize) -> Result<bool> {
         let ast = self.ast;
         let pats = match &ast[pat].kind {
-            s::Pattern::Wild => return Ok(true),
+            s::Pattern::Wild | s::Pattern::Rest => return Ok(true),
             s::Pattern::Path(path, None) if let &[name] = &path[..] => {
                 let free = matches!(self.field_constructor(ty, ast[name.kind], d), Ok(false));
                 if free { out.push((name, x, ty)); }
@@ -161,7 +161,15 @@ impl Elab<'_, '_> {
             _ => return Ok(false),
         };
         let (mut x, mut ty) = (x, ty);
+        let ordered;
         let mut left = &pats[..];
+        if self.by_name(pats) {
+            ty = self.a.whnf(self.module, ty, d)?;
+            let Global(id, _) = self.a.head_of(ty) else { return Ok(false) };
+            let Some(family) = self.module.families.get(&id).filter(|f| f.eta) else { return Ok(false) };
+            ordered = self.in_order(("mk", &family.projections), family.projections.len(), pats).map_err(|e| e.at(ast[pat].span))?;
+            left = &ordered;
+        }
         // In `(a, b, c)` the last part is itself `(b, c)`.
         while !left.is_empty() {
             self.a.tick(d)?;
