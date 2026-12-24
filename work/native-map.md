@@ -1,6 +1,6 @@
 ---
 title: Make a hash map that grows without losing entries
-reviewed: 2026-12-23
+reviewed: 2026-12-24
 milestone: [nc-ownership]
 needs: [native-vectors]
 ---
@@ -8,13 +8,19 @@ needs: [native-vectors]
 You can put 0, 256 and two keys that land in the same slot into one native map. After it grows twice, replacing one value and deleting another still leaves every other key intact.
 
 ## Evidence
-Four tables are in the library as ordinary functions: Robin Hood, Swiss table, slot map and XOR filter. For Robin Hood, lookup is proved to find what is stored, and three keys that collide are checked by computation. None compiles to machine code yet. The two native maps of the old toolchain are gone.
+`HashMap<K, V>` in [lib/std/memory](../lib/std/memory/README.md) takes any keys with a hash and an order. It stores its entries in slots with marks, grows and shrinks. Proved for all of them: after `insert` and `remove`, every other key has what it had before, also when the table moves. Two tables with the same entries are the same, whatever was done before. [Examples](../lib/std/memory/examples.hthr): counting words gives the same table for every order of the words.
+
+None of it compiles to machine code yet. The older Robin Hood and Swiss tables in `lib/std/data/hash` keep functions and no slots.
 
 ## Remaining
-Prove the full-sized map behaves like a simple list of key and value pairs: after replacing, after deleting, and after growing. Use growable storage and check that running out of space leaves the old map usable.
+Compile it. That needs growable storage, ownership for taking an entry out of its slot, and the hash of a key as machine code. Then: when there is no memory for the larger table, the old one is still whole. The new table is there before the first entry moves, so this should follow.
+
+How long a search takes isn't proved. Minus decides when a table shrinks (question 120).
 
 ## Resume
-Start with `rh_remove` in `lib/std/data/hash/robin_hood.hthr`. State what a cluster looks like after the backward shift, prove that every other key is still found, then prove that copying all entries into a larger table keeps them.
+Read [memory-design](../docs/native/memory-design.md#15-the-order-of-work), steps 2 to 4. `Table<K, V>(homes, room)` is the one to compile first. It has a fixed size, so it asks for memory once.
 
 ## Handoff
-See [[runtime-hash-map-rehash]] and [native-ownership](native-ownership.md). The old proofs about removal are in `git show legacy-final-2026-12:lib/std/data/robin_hood.hthr`. Only growing depends on the vector. A hash table that changes in place is one of the three programs that finish part E of the native compiler.
+The library part is on `claude/memory-model`, tested at 14a475e9a with master 50edd9418. It uses `FinMap` and therefore contains `claude/finite`, which isn't on `master` yet: merge that one first or both at once.
+
+See [[runtime-hash-map-rehash]], [[data-structures-stored-in-lists]] and [native-ownership](native-ownership.md). A hash table that changes in place is one of the three programs that finish part E of the native compiler.

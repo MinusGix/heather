@@ -10,11 +10,11 @@ import std::core::loop;
 fn Nat::product(xs: List<ℕ>) → ℕ {
     match xs {
         Nil => 1,
-        Cons(x, rest) => mul(x, product(rest)),
+        Cons(x, rest) => x * product(rest),
     }
 }
 
-theorem Nat::product_cons(x: ℕ, xs: List<ℕ>): Nat::product(Cons(x, xs)) = x * Nat::product(xs) { sym(_, _, Nat::mul_eq(x, Nat::product(xs))) }
+theorem Nat::product_cons(x: ℕ, xs: List<ℕ>): Nat::product(Cons(x, xs)) = x * Nat::product(xs) { Refl() }
 
 fn AllPrime(xs: List<ℕ>) → Sort { ∀ p: ℕ, Mem(p, xs) → Prime(p) }
 
@@ -86,7 +86,7 @@ theorem product_prime_factors(n: ℕ, pos: 0 < n): Nat::product(prime_factors(n)
 
 namespace Prime {
     // Euclid's lemma for a whole list.
-    theorem divides_product({ p: ℕ }, h: Prime(p), xs: List<ℕ>, g: Divides(p, Nat::product(xs))): ∃ x: ℕ, Mem(x, xs) ∧ Divides(p, x) {
+    theorem divides_product({ p: ℕ }, h: Prime(p), xs: List<ℕ>, g: p ∣ Nat::product(xs)): ∃ x: ℕ, Mem(x, xs) ∧ p ∣ x {
         match xs generalizing (g) {
             Nil => {
                 have large: 2 <= p := h.large;
@@ -130,7 +130,7 @@ theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPr
                 rw(Nat::product_cons(q, rest)) in same;
                 have prime: Prime(q) := right(q, mem_head(q, rest));
                 have large: 2 <= q := prime.large;
-                have divides: Divides(q, 1) := Divides::of(Nat::product(rest), same);
+                have divides: q ∣ 1 := Divides::of(Nat::product(rest), same);
                 have small: q <= 1 := Divides::le(divides, by omega);
                 false_elim(by omega)
             },
@@ -138,7 +138,7 @@ theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPr
         Cons(p, rest) => {
             have prime: Prime(p) := left(p, mem_head(p, rest));
             rw(Nat::product_cons(p, rest)) in same;
-            have divides: Divides(p, Nat::product(ys)) := {
+            have divides: p ∣ Nat::product(ys) := {
                 rw(-same);
                 Divides::mul_right(Divides::refl(p), Nat::product(rest))
             };

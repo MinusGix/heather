@@ -1,6 +1,6 @@
 ---
 title: "A match should change the hypotheses too, without `generalizing`"
-status: open
+status: closed
 thread: Generalize h with its passed hypotheses
 labels: [elaborator, matching, proofs, lost-in-cutover]
 area: language
@@ -41,3 +41,11 @@ Where to start: `crates/elab-v2-arena/src/nominal.rs` already does this for the 
 `pred_lt` checks as written, the library's uses of `generalizing` are gone or few, and [[match-arm-equation-k1]] uses the same rule for its equation.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/match-eqbind-generalizes-passed-hypotheses.md`.
+
+## Log
+
+- 2026-12-24: **Done.** An arm changes every fact that mentions the value, and every fact about such a fact. There is no exception to learn, and it doesn't depend on how the arm uses them. `pred_lt` checks as written.
+  - The worry above, `trans(e, h)`: with `match e: f(n)` and `h: f(n) = y`, the arm has `e: f(n) = C` and `h: C = y`, so `trans(e, h)` still says `f(n) = y`.
+  - Facts that no arm uses are left out of the term again. Otherwise a function would depend on proofs that it doesn't need.
+  - `generalizing (h)` for such a fact does nothing any more. [The spelling pass](../docs/library/spelling-pass.md) takes it out of the library. It keeps its meaning for a value that doesn't mention the scrutinee, for a hypothesis named with `with (ih)`.
+  - It costs no time that can be measured: `std` and `k1` take 22 to 24 s on one core before and after, `x86` 90 s before and 84 s after.

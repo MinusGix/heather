@@ -1,0 +1,376 @@
+// A hash table that grows with what is in it.
+//
+//     let mut m := HashMap::new<Nat, Nat>;
+//     m.insert(3, 30)      // None: 3 had no value before
+//     m.insert(3, 31)      // Some(30)
+//     m.get(3)             // Some(31)
+//     m.remove(3)          // Some(31)
+//
+// It means the finite map `m.map()`, and `map_insert`, `map_remove`, `get_map` and
+// `map_new` say what each operation does with it.
+//
+// Its size follows from the number of entries: it is the smallest one of 3, 6, 12, 24, …
+// places that holds them, with a third more homes than places. So `HashMap::ext`
+// holds: two of them with the same entries are the same, whatever was done before. The
+// price is that `insert` and `remove` at such a border move all entries each time. A
+// program that knows how many entries there can be takes a `Table`, which never moves.
+//
+// The hash has no seed, so that a program does the same each time it runs. Somebody who
+// can choose the keys can choose them so that all have the same home. Then each search
+// goes over all of them.
+export import self::table;
+import self::moving;
+import std::num::nat;
+
+// How many entries and homes there are at each level: 3 and 4, 6 and 8, 12 and 16, …
+fn Level::room(level: Nat) → Nat {
+    match level {
+        0 => 3,
+        _ + 1 with (before) => before + before
+    }
+}
+
+fn Level::homes(level: Nat) → Nat {
+    match level {
+        0 => 4,
+        _ + 1 with (before) => before + before
+    }
+}
+
+theorem Level::some_home(level: Nat): 0 < Level::homes(level) {
+    match level {
+        0 => by omega,
+        below + 1 with (ih) => {
+            have before: 0 < Level::homes(below) := ih;
+            have twice: 0 < Level::homes(below) + Level::homes(below) := by omega;
+            twice
+        }
+    }
+}
+
+theorem Level::some_room(level: Nat): 0 < Level::room(level) {
+    match level {
+        0 => by omega,
+        below + 1 with (ih) => {
+            have before: 0 < Level::room(below) := ih;
+            have twice: 0 < Level::room(below) + Level::room(below) := by omega;
+            twice
+        }
+    }
+}
+
+theorem Level::room_doubles(level: Nat): Level::room(Succ(level)) = 2 * Level::room(level) {
+    have twice: Level::room(Succ(level)) = Level::room(level) + Level::room(level) := Refl();
+    by omega
+}
+
+theorem Level::room_grows(m, n: Nat): m <= n → Level::room(m) <= Level::room(n) {
+    match n {
+        0 => λ h => {
+            have is: m = 0 := by omega;
+            rw(is);
+            le_refl(_)
+        },
+        below + 1 with (ih) => λ h => match le_dec(m, below) {
+            Inl(h) => {
+                have before: Level::room(m) <= Level::room(below) := ih(h);
+                have twice: Level::room(m) <= Level::room(below) + Level::room(below) := by omega;
+                twice
+            },
+            Inr(no) => {
+                have is: m = Succ(below) := by omega;
+                rw(is);
+                le_refl(_)
+            }
+        }
+    }
+}
+
+// No smaller table would do.
+fn Tight(level, count: Nat) → Sort { ∀ below: Nat, level = Succ(below) → Level::room(below) < count }
+
+struct HashMap<K: Hash + Compare, V> {
+    level: Nat,
+    table: Table<K, V, Level::homes(level), Level::room(level)>,
+    tight: ∥Tight(level, table.count)∥
+}
+
+theorem Table::count_moved<K: Hash + Compare, V, homes: Nat, room: Nat>(t: Table<K, V, homes, room>, new_homes, new_room: Nat, some_home: 0 < new_homes, fits: t.count <= new_room): (t.moved(new_homes, new_room, some_home, fits)).count = t.count {
+    trans(_, _, _, (t.moved(new_homes, new_room, some_home, fits)).size_map(), trans(_, _, _, cong(FinMap::size, _, _, t.map_moved(new_homes, new_room, some_home, fits)), sym(_, _, t.size_map())))
+}
+
+theorem Tight::of_near({ level, count: Nat }, near: Level::room(level) <= count): Tight(level, count) {
+    λ below is => {
+        have twice: Level::room(Succ(below)) = 2 * Level::room(below) := Level::room_doubles(below);
+        have some: 0 < Level::room(below) := Level::some_room(below);
+        rw(is) in near;
+        by omega
+    }
+}
+
+theorem Tight::of_more({ level, count: Nat }, more: Level::room(level) < count): Tight(Succ(level), count) {
+    λ below is => {
+        have is: level = below := succ_inj(_, _, is);
+        rw(-is);
+        more
+    }
+}
+
+theorem Tight::of_moved<K: Hash + Compare, V, level: Nat>(table: Table<K, V, Level::homes(Succ(level)), Level::room(Succ(level))>, h: table.count <= Level::room(level), near: ∀ below: Nat, Succ(level) = Succ(below) → Level::room(below) <= table.count): Tight(level, (table.moved(Level::homes(level), Level::room(level), Level::some_home(level), h)).count) {
+    of_near({
+        rw(table.count_moved(Level::homes(level), Level::room(level), Level::some_home(level), h));
+        near(level, Refl())
+    })
+}
+
+theorem Tight::over({ m, n: Nat }, h: ¬(n <= m)): m < n { by omega }
+
+theorem Tight::first(count: Nat): Tight(0, count) { λ below no => false_elim(zero_ne_succ(below, no)) }
+
+namespace HashMap<K: Hash + Compare, V> {
+    fn new → HashMap<K, V> { HashMap { level: 0, table: Table::new(Level::some_home(0)), tight: Squash::mk(Tight::first(_)) } }
+
+    fn len(self: HashMap<K, V>) → Nat { self.table.count }
+
+    fn get(self: HashMap<K, V>, k: K) → Option<V> { self.table.get(k) }
+
+    // The map that it means.
+    fn map(m: HashMap<K, V>) → FinMap<K, V> { m.table.map() }
+}
+
+// Moves to the smaller table, if everything fits there.
+fn HashMap::settle<K: Hash + Compare, V>(level: Nat) → ∀ table: Table<K, V, Level::homes(level), Level::room(level)>, (∀ below: Nat, level = Succ(below) → Level::room(below) <= table.count) → HashMap<K, V> {
+    match level {
+        0 => λ table _ => HashMap { level: 0, table: table, tight: Squash::mk(Tight::first(_)) },
+        l + 1 => λ table near => if h: table.count <= Level::room(l) {
+            HashMap { level: l, table: table.moved(Level::homes(l), Level::room(l), Level::some_home(l), h), tight: Squash::mk(Tight::of_moved(table, h, near)) }
+        } else { HashMap { level: Succ(l), table: table, tight: Squash::mk(Tight::of_more(Tight::over(h))) } }
+    }
+}
+
+fn HashMap::Means<K: Hash + Compare, V>(map: FinMap<K, V>, m: HashMap<K, V>) → Sort { m.map() = map }
+
+theorem HashMap::map_settle<K: Hash + Compare, V>(level: Nat): ∀ table: Table<K, V, Level::homes(level), Level::room(level)>, ∀ near: (∀ below: Nat, level = Succ(below) → Level::room(below) <= table.count), (HashMap::settle(level, table, near)).map() = table.map() {
+    match level {
+        0 => λ _ _ => Refl(),
+        l + 1 => λ table near => Bool::if_both(_, _, _, HashMap::Means(table.map()), λ h => table.map_moved(Level::homes(l), Level::room(l), Level::some_home(l), _), λ _ => Refl())
+    }
+}
+
+namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
+    theorem count_put(t: Table<K, V, homes, room>, k: K, v: V, fits: (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room): t.count <= (Table::put(t, k, v, fits)).snd.count {
+        have cases: (∀ found: Bool, t.count <= (if found { t.count } else { t.count + 1 })) := λ found => match found {
+            true => by omega,
+            false => by omega
+        };
+        cases(_)
+    }
+
+    theorem count_new(t: Table<K, V, homes, room>, k: K, v: V, h: t.count < room, new: t.get(k).is_some() = false): (Table::insert(t, k, v, h)).snd.count = t.count + 1 {
+        have cases: (∀ found: Bool, found = false → (if found { t.count } else { t.count + 1 }) = t.count + 1) := λ found => match found {
+            true => λ no => false_elim(clash(sym(_, _, no))),
+            false => λ _ => Refl()
+        };
+        cases(_, new)
+    }
+
+    theorem count_remove(t: Table<K, V, homes, room>, k: K): t.count <= (Table::remove(t, k)).snd.count + 1 {
+        have cases: (∀ found: Bool, t.count <= (if found { t.count - 1 } else { t.count }) + 1) := λ found => match found {
+            true => by omega,
+            false => by omega
+        };
+        cases(_)
+    }
+
+    theorem full_fits(t: Table<K, V, homes, room>, k: K, there: t.get(k).is_some() = true): (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room {
+        have fits: t.count <= room := t.known().fits;
+        rw(there);
+        fits
+    }
+}
+
+theorem Tight::more({ level, count, larger: Nat }, h: Tight(level, count), more: count <= larger): Tight(level, larger) {
+    λ below is => {
+        have here: Level::room(below) < count := h(below, is);
+        by omega
+    }
+}
+
+theorem Tight::less({ level, count, smaller: Nat }, h: Tight(level, count), less: count <= smaller + 1): ∀ below: Nat, level = Succ(below) → Level::room(below) <= smaller {
+    λ below is => {
+        have here: Level::room(below) < count := h(below, is);
+        by omega
+    }
+}
+
+theorem HashMap::grown_fits<K: Hash + Compare, V>(level: Nat, table: Table<K, V, Level::homes(level), Level::room(level)>): table.count <= Level::room(Succ(level)) {
+    have fits: table.count <= Level::room(level) := table.known().fits;
+    have twice: Level::room(Succ(level)) = 2 * Level::room(level) := Level::room_doubles(level);
+    by omega
+}
+
+// The same map in the next larger table.
+fn HashMap::grown<K: Hash + Compare, V>(level: Nat, table: Table<K, V, Level::homes(level), Level::room(level)>) → Table<K, V, Level::homes(Succ(level)), Level::room(Succ(level))> {
+    table.moved(Level::homes(Succ(level)), Level::room(Succ(level)), Level::some_home(Succ(level)), HashMap::grown_fits(level, table))
+}
+
+namespace HashMap<K: Hash + Compare, V>(level: Nat, table: Table<K, V, Level::homes(level), Level::room(level)>) {
+    theorem count_grown: (grown(level, table)).count = table.count { table.count_moved(_, _, _, _) }
+
+    theorem map_grown: (grown(level, table)).map() = table.map() { table.map_moved(_, _, _, _) }
+
+    theorem grown_room: (grown(level, table)).count < Level::room(Succ(level)) {
+        have fits: table.count <= Level::room(level) := table.known().fits;
+        have twice: Level::room(Succ(level)) = 2 * Level::room(level) := Level::room_doubles(level);
+        have some: 0 < Level::room(level) := Level::some_room(level);
+        rw(count_grown(level, table));
+        by omega
+    }
+
+    // It is large because of the new entry.
+    theorem grown_tight(full: ¬(table.count < Level::room(level)), k: K, v: V, new: table.get(k).is_some() = false): Level::room(level) < (Table::insert(grown(level, table), k, v, grown_room(level, table))).snd.count {
+        have new: (grown(level, table)).get(k).is_some() = false := {
+            rw((grown(level, table)).get_map(k), map_grown(level, table), -table.get_map(k));
+            new
+        };
+        have count: (Table::insert(grown(level, table), k, v, grown_room(level, table))).snd.count = table.count + 1 := trans(_, _, _, (grown(level, table)).count_new(k, v, grown_room(level, table), new), by rw(count_grown(level, table)));
+        rw(count);
+        by omega
+    }
+}
+
+namespace HashMap<K: Hash + Compare, V> {
+    theorem near(m: HashMap<K, V>, k: K): ∀ below: Nat, m.level = Succ(below) → Level::room(below) <= (Table::remove(m.table, k)).snd.count {
+        λ below is => {
+            have less: m.table.count <= (Table::remove(m.table, k)).snd.count + 1 := m.table.count_remove(k);
+            Squash::recover_with(squash_map(m.tight, λ tight => Tight::less(tight, less, below, is)), le_dec(_, _))
+        }
+    }
+
+    // Sets what `k` has, and gives back what it had before.
+    fn insert(self: &mut HashMap<K, V>, k: K, v: V) → Option<V> {
+        let level := self.level;
+        let mut table := self.table;
+        if h: table.count < Level::room(level) {
+            let old := table.insert(k, v, h);
+            self := HashMap { level: level, table: table, tight: squash_map(self.tight, λ tight => Tight::more(tight, self.table.count_put(k, v, self.table.fits_put(k, h)))) };
+            old
+        } else if there: table.get(k).is_some() {
+            let old := table.put(k, v, table.full_fits(k, there));
+            self := HashMap { level: level, table: table, tight: squash_map(self.tight, λ tight => Tight::more(tight, self.table.count_put(k, v, self.table.full_fits(k, there)))) };
+            old
+        } else {
+            let mut larger := HashMap::grown(level, table);
+            let old := larger.insert(k, v, HashMap::grown_room(level, table));
+            self := HashMap { level: Succ(level), table: larger, tight: Squash::mk(Tight::of_more(HashMap::grown_tight(level, table, h, k, v, there))) };
+            old
+        }
+    }
+
+    // Removes `k`, and gives back what it had.
+    fn remove(self: &mut HashMap<K, V>, k: K) → Option<V> {
+        let mut table := self.table;
+        let old := table.remove(k);
+        self := HashMap::settle(self.level, table, self.near(k));
+        old
+    }
+}
+
+// The smallest table where everything fits.
+theorem Tight::least(level, other: Nat, { count: Nat }, tight: Tight(level, count), fits: count <= Level::room(other)): level <= other {
+    match lt_or_ge(other, level) {
+        Inr(h) => h,
+        Inl(less) => {
+            have is: level = Succ(Nat::pred(level)) := by omega;
+            have more: Level::room(Nat::pred(level)) < count := tight(_, is);
+            have grows: Level::room(other) <= Level::room(Nat::pred(level)) := Level::room_grows(_, _, by omega);
+            false_elim(by omega)
+        }
+    }
+}
+
+namespace HashMap<K: Hash + Compare, V> {
+    theorem map_new: new<K, V>.map() = FinMap::empty { Table::map_new(Level::some_home(0)) }
+
+    theorem get_map(m: HashMap<K, V>, k: K): m.get(k) = m.map().get(k) { m.table.get_map(k) }
+
+    theorem size_map(m: HashMap<K, V>): m.table.count = m.map().size() { m.table.size_map() }
+
+    theorem map_remove(m: HashMap<K, V>, k: K): {
+        let was := m;
+        let old := m.remove(k);
+        old = was.map().get(k) ∧ m.map() = was.map().remove(k)
+    } {
+        ⟨m.get_map(k), trans(_, _, _, map_settle(m.level, (Table::remove(m.table, k)).snd, m.near(k)), (m.table.map_remove(k)).right)⟩
+    }
+
+    fn Inserted(m: HashMap<K, V>, k: K, v: V, r: Pair<Option<V>, HashMap<K, V>>) → Sort { r.fst = m.map().get(k) ∧ r.snd.map() = m.map().insert(k, v) }
+
+    // The same after a move to the next larger table.
+    theorem inserted_grown(m: HashMap<K, V>, k: K, v: V): (Table::insert(grown(m.level, m.table), k, v, grown_room(m.level, m.table))).fst = m.map().get(k) ∧ (Table::insert(grown(m.level, m.table), k, v, grown_room(m.level, m.table))).snd.map() = m.map().insert(k, v) {
+        let there := (grown(m.level, m.table)).map_insert(k, v, grown_room(m.level, m.table));
+        have same: (grown(m.level, m.table)).map() = m.map() := map_grown(m.level, m.table);
+        ⟨trans(_, _, _, there.left, cong(λ map => FinMap::get(map, k), _, _, same)), trans(_, _, _, there.right, cong(λ map => FinMap::insert(map, k, v), _, _, same))⟩
+    }
+
+    theorem inserted(m: HashMap<K, V>, k: K, v: V): m.Inserted(k, v, HashMap::insert(m, k, v)) {
+        Bool::if_both(_, _, _, m.Inserted(k, v), λ h => m.table.map_insert(k, v, _), λ h => Bool::if_both(_, _, _, m.Inserted(k, v), λ there => m.table.map_put(k, v, _), λ new => m.inserted_grown(k, v)))
+    }
+
+    theorem map_insert(m: HashMap<K, V>, k: K, v: V): {
+        let was := m;
+        let old := m.insert(k, v);
+        old = was.map().get(k) ∧ m.map() = was.map().insert(k, v)
+    } { m.inserted(k, v) }
+
+    theorem get_new(k: K): (new<K, V>).get(k) = None {
+        rw(get_map, map_new);
+        FinMap::get_empty(k)
+    }
+
+    theorem get_insert(m: HashMap<K, V>, k: K, v: V, a: K): {
+        let was := m;
+        let _ := m.insert(k, v);
+        m.get(a) = if a = k { Some(v) } else { was.get(a) }
+    } {
+        rw(get_map, (m.map_insert(k, v)).right, m.get_map(a));
+        FinMap::get_insert(m.map(), k, v, a)
+    }
+
+    theorem get_remove(m: HashMap<K, V>, k: K, a: K): {
+        let was := m;
+        let _ := m.remove(k);
+        m.get(a) = if a = k { None } else { was.get(a) }
+    } {
+        rw(get_map, (m.map_remove(k)).right, m.get_map(a));
+        FinMap::get_remove(m.map(), k, a)
+    }
+
+    // The level follows from the number of entries.
+    theorem level_least({ m, n: HashMap<K, V> }, same: m.table.count = n.table.count): m.level <= n.level {
+        have fits: n.table.count <= Level::room(n.level) := n.table.known().fits;
+        Squash::recover_with(squash_map(m.tight, λ tight => Tight::least(m.level, n.level, tight, by omega)), le_dec(_, _))
+    }
+
+    // Two of them with the same entries are the same, in whatever order the entries came
+    // and whatever was removed in between.
+    theorem ext({ m, n: HashMap<K, V> }, same: m.map() = n.map()): m = n {
+        // workaround: [[by-rw-refuses-an-open-universe]]. `by rw(…)` alone would do.
+        have counts: m.table.count = n.table.count := {
+            rw(m.size_map(), n.size_map(), same);
+            Refl()
+        };
+        have least: m.level <= n.level := level_least(counts);
+        have least_too: n.level <= m.level := level_least(sym(_, _, counts));
+        have levels: m.level = n.level := by omega;
+        have tables: (∀ table: Table<K, V, Level::homes(m.level), Level::room(m.level)>, m.table = table → ∀ tight: ∥Tight(m.level, table.count)∥, m = HashMap::mk(m.level, table, tight)) := λ table is => {
+            rw(-is);
+            λ _ => Refl()
+        };
+        have parts: (∀ level: Nat, m.level = level → ∀ table: Table<K, V, Level::homes(level), Level::room(level)>, ∀ tight: ∥Tight(level, table.count)∥, m.map() = table.map() → m = HashMap::mk(level, table, tight)) := λ level is => {
+            rw(-is);
+            λ table tight same => tables(table, Table::ext(same), tight)
+        };
+        parts(n.level, levels, n.table, n.tight, same)
+    }
+}

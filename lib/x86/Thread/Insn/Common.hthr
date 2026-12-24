@@ -9,6 +9,7 @@ import x86::Base::Size;
 import x86::Base::Table;
 import x86::Config::Choice::{ Choice };
 import x86::Config::Config;
+import x86::Config::Quirk;
 import x86::Init::Basic;
 import x86::Arith::Scalar;
 import x86::Config::ChipResult::{ ChipResult };
@@ -78,5 +79,17 @@ namespace Follows {
             reg(r) => reg_view(r, v),
             mem(a) => address_view(a, v)
         }
+    }
+
+    // What a processor's oddity decides, when the view does the same either way.
+    theorem quirk({ cx: Running }, { a, b: Bool }, q: Quirk, { β: Sort }, f: Bool → Sem(β), y: Undefined → Act(β), v: View, each: (c: Bool) → From(cx, a, b, v, f(c), y)): From(cx, a, b, v, Sem::bind(Sem::quirk(q), f), y) {
+        have at: (o: Option<Choice>) → From(cx, a, b, v, Sem::bind(match o {
+            Some(d) => Sem::usually(d, CpuModel::hasQuirk(cx.env.cpu, q)),
+            None => Sem::pure(CpuModel::hasQuirk(cx.env.cpu, q))
+        }, f), y) = |o| match o {
+            Some(d) => |p, s, m, w, same, clean, met| |c| each(_, p, s, m, w, same, clean, met),
+            None => each(_)
+        };
+        |p, s, m, w, same, clean, met| at(Quirk::liftedBy(q), p, s, m, w, same, clean, met)
     }
 }

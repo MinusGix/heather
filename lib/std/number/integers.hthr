@@ -27,13 +27,10 @@ theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= i
 namespace Int {
     theorem of_nat_lt(m, n: ℕ, h: m < n): OfNat(m) < OfNat(n) { (ofNat_lt_iff(m, n)).mp(h) }
 
-    theorem of_nat_mul(m, n: ℕ): OfNat(m * n) = OfNat(m) * OfNat(n) {
-        rw(Nat::mul_eq(m, n));
-        Refl()
-    }
+    theorem of_nat_mul(m, n: ℕ): OfNat(m * n) = OfNat(m) * OfNat(n) { Refl() }
 
     theorem of_nat_div_add_mod(a, b: ℕ): OfNat(b) * OfNat(a / b) + OfNat(a % b) = OfNat(a) {
-        have parts: OfNat(mul(a / b, b) + a % b) = OfNat(a) := by rw(div_mul_add_mod(a, b));
+        have parts: OfNat((a / b) * b + a % b) = OfNat(a) := by rw(div_mul_add_mod(a, b));
         by ring(parts)
     }
 
@@ -142,7 +139,7 @@ theorem Nat::factor_of_mod_eq({ a, b, n: ℕ }, h: a % n = b % n): ∃ k: Int, O
 }
 
 // `Divides` is about natural numbers, and the other factor may be any whole number.
-theorem Divides::to_int({ d, n: ℕ }, h: Divides(d, n)): ∃ k: Int, OfNat(n) = OfNat(d) * k {
+theorem Divides::to_int({ d, n: ℕ }, h: d ∣ n): ∃ k: Int, OfNat(n) = OfNat(d) * k {
     have ⟨k, hk⟩ := factor(h);
     ⟨OfNat(k), {
         rw(hk);
@@ -150,7 +147,7 @@ theorem Divides::to_int({ d, n: ℕ }, h: Divides(d, n)): ∃ k: Int, OfNat(n) =
     }⟩
 }
 
-theorem Divides::of_int({ d, n: ℕ }, k: Int, h: OfNat(n) = OfNat(d) * k): Divides(d, n) {
+theorem Divides::of_int({ d, n: ℕ }, k: Int, h: OfNat(n) = OfNat(d) * k): d ∣ n {
     calc {
         n % d = 0 % d := Nat::mod_eq(k, by ring(h)),
         _ = 0 := zero(d),
@@ -186,11 +183,11 @@ namespace Nat {
         mod_eq(_, parts)
     }
 
-    theorem mod_sub_mul({ t, n, q: ℕ }, h: n * q <= t): (t - mul(n, q)) % n = t % n {
+    theorem mod_sub_mul({ t, n, q: ℕ }, h: n * q <= t): (t - n * q) % n = t % n {
         have ⟨k, hk⟩ := le_split(h);
-        have rest: t - mul(n, q) = k := by omega;
-        have whole: t = mul(n, q) + k := by omega;
-        have parts: OfNat(k) = OfNat(mul(n, q) + k) + OfNat(n) * -OfNat(q) := by ring;
+        have rest: t - n * q = k := by omega;
+        have whole: t = n * q + k := by omega;
+        have parts: OfNat(k) = OfNat(n * q + k) + OfNat(n) * -OfNat(q) := by ring;
         rw(-whole) in parts;
         rw(rest);
         mod_eq(_, parts)

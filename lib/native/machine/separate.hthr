@@ -31,6 +31,7 @@ import self::select;
 import self::shows;
 import self::landed;
 import self::ins;
+import self::calling;
 
 namespace Native {
     // ## The words of a buffer
@@ -45,7 +46,7 @@ namespace Native {
             Nil => λ _ => Nil,
             Cons(u, _) with (rest) => λ n => match u {
                 buffer(w) => Cons(Span::mk(n, w), rest(n + 2)),
-                _ => rest(n + 1)
+                _ => rest(n + words_in(u))
             }
         }
     }
@@ -234,8 +235,8 @@ namespace Native {
     }
 
     // ## The code
-    // The test takes the six words that arguments can be in, and adds the four sizes that an
-    // item can have. So everything in scope is a word, and `value` says which.
+    // The test takes all `n` words of the arguments, and adds the four sizes that an item can
+    // have. So everything in scope is a word, and `value` says which.
     struct Holding(ts: Scope(), e: Env(ts), value: Nat → Bits(64)) {
         types: (i: Nat) → i < ts.size → Table::get(ts, i) = Some(Ty::word(Width::w64)),
         vals: (i: Nat) → i < ts.size → Table::get(e.vals, i) = Some(Value::mk(Ty::word(Width::w64), value(i)))
@@ -254,6 +255,28 @@ namespace Native {
         })
     }
 
+    // The first `n` words, as arguments.
+    fn given_words(n: Nat) → (Nat → Bits(64)) → Vals(words(n)) {
+        match n {
+            Zero => λ _ => (),
+            Succ(_) with (rest) => λ at_ => (at_(0), rest(λ i => at_(Succ(i))))
+        }
+    }
+
+    theorem none_ahead(i: Nat): 0 + i = i { by omega }
+
+    theorem later_first(k, i: Nat): k + Succ(i) = k + 1 + i { by omega }
+
+    theorem holding_words(n: Nat): (ts: Scope()) → (e: Env(ts)) → (value, at_: Nat → Bits(64)) → ((i: Nat) → i < n → at_(i) = value(ts.size + i)) → Holding(ts, e, value) → Holding(Table::push_all(words(n))(ts), push_vals(words(n))(ts, e, given_words(n)(at_)), value) {
+        match n {
+            Zero => λ _ _ _ _ _ h => h,
+            Succ(n) with (ih) => λ ts e value at_ same_ h => {
+                have here: value(ts.size) = at_(0) := chain(map_eq(value, _, _, flip(no_step(ts.size))), flip(same_(0, zero_below(n))));
+                ih(_, push::<ts, Ty::word(Width::w64)>(e, at_(0)), value, λ i => at_(Succ(i)), λ i small => chain(same_(Succ(i), up_below(i, n, small)), map_eq(value, _, _, later_first(ts.size, i))), eq_subst_r(λ(x: Bits(64)) => Holding(Table::push(ts, Ty::word(Width::w64)), push::<ts, Ty::word(Width::w64)>(e, x), value), here, holding_more(e, value, h)))
+            }
+        }
+    }
+
     // The words of the arguments, and then the sizes.
     fn size_word(k: Nat) → Bits(64) {
         match k {
@@ -268,18 +291,18 @@ namespace Native {
         }
     }
 
-    fn tested_word(words: Nat → Bits(64), i: Nat) → Bits(64) { if leb(6, i) { size_word(sub(i, 6)) } else { words(i) } }
+    fn tested_word(n: Nat, words: Nat → Bits(64), i: Nat) → Bits(64) { if leb(n, i) { size_word(sub(i, n)) } else { words(i) } }
 
-    fn place_of_size(w: Width) → Nat {
+    fn number_of_size(w: Width) → Nat {
         match w {
-            w8 => 6,
-            w16 => 7,
-            w32 => 8,
-            w64 => 9
+            w8 => 0,
+            w16 => 1,
+            w32 => 2,
+            w64 => 3
         }
     }
 
-    theorem size_there(words: Nat → Bits(64), w: Width): tested_word(words, place_of_size(w)) = BitVec::ofNat(bytes_of(w)) {
+    theorem size_number(w: Width): size_word(number_of_size(w)) = BitVec::ofNat(bytes_of(w)) {
         match w {
             w8 => Refl(),
             w16 => Refl(),
@@ -288,46 +311,7 @@ namespace Native {
         }
     }
 
-    theorem word_there(words: Nat → Bits(64), i: Nat, h: i < 6): tested_word(words, i) = words(i) { map_eq(λ(b: Bool) => if b { size_word(sub(i, 6)) } else { words(i) }, _, _, leb_false(6, i, h)) }
-
-    fn with_size(ts: Scope()) → Scope() { Table::push(ts, Ty::word(Width::w64)) }
-
-    fn tested_scope → Scope() { with_size(with_size(with_size(with_size(Table::of_list(words(6)))))) }
-
-    fn first_six(at_: Nat → Bits(64)) → Vals(words(6)) { (at_(0), (at_(1), (at_(2), (at_(3), (at_(4), (at_(5), ())))))) }
-
-    fn tested_env(at_: Nat → Bits(64)) → Env(tested_scope) {
-        let e := push::<_, Ty::word(Width::w64)>(start(words(6), first_six(at_)), size_word(0));
-        let e := push::<_, Ty::word(Width::w64)>(e, size_word(1));
-        let e := push::<_, Ty::word(Width::w64)>(e, size_word(2));
-        push::<_, Ty::word(Width::w64)>(e, size_word(3))
-    }
-
-    theorem tested_holds(at_: Nat → Bits(64)): Holding(tested_scope, tested_env(at_), tested_word(at_)) {
-        let v := tested_word(at_);
-        holding_more(_, v, holding_more(_, v, holding_more(_, v, holding_more(_, v, holding_more(_, v, holding_more(_, v, holding_more(_, v, holding_more(_, v, holding_more(_, v, holding_more(_, v, holding_none(v)))))))))))
-    }
-
-    // Every number below ten is a place here.
-    fn place_from(i: Nat, h: Or<i < 10, 10 <= i>) → Place(tested_scope, Ty::word(Width::w64)) {
-        match h {
-            Inl(h) => Place::mk(i, Squash::mk((tested_holds(λ _ => BitVec::ofNat(0))).types(i, h))),
-            Inr(_) => Place::mk(0, Squash::mk((tested_holds(λ _ => BitVec::ofNat(0))).types(0, le_of_leb(1, 10, Refl()))))
-        }
-    }
-
-    fn tested_place(i: Nat) → Place(tested_scope, Ty::word(Width::w64)) { place_from(i, below_or_ge(i, 10)) }
-
-    theorem place_there(at_: Nat → Bits(64), i: Nat, h: i < 10, d: Or<i < 10, 10 <= i>): look(tested_env(at_), place_from(i, d)) = tested_word(at_, i) {
-        match d {
-            Inl(g) => look_is(tested_env(at_), _, tested_word(at_, i), (tested_holds(at_)).vals(i, g)),
-            Inr(g) => false_elim(lt_irrefl(_, lt_of_lt_of_le(_, _, _, h, g)))
-        }
-    }
-
-    theorem tested_there(at_: Nat → Bits(64), i: Nat, h: i < 10): look(tested_env(at_), tested_place(i)) = tested_word(at_, i) { place_there(at_, i, h, below_or_ge(i, 10)) }
-
-    theorem size_place(w: Width): place_of_size(w) < 10 {
+    theorem only_four(w: Width): number_of_size(w) < 4 {
         match w {
             w8 => by omega,
             w16 => by omega,
@@ -336,54 +320,167 @@ namespace Native {
         }
     }
 
-    // The words of both buffers are among the first six. The compiler tests it.
-    fn pair_ok(p: Pair<Span, Span>) → Bool { Bool::and(leb(p.fst.at_ + 2, 6), leb(p.snd.at_ + 2, 6)) }
+    theorem not_before(n, k: Nat): n <= n + k { by omega }
 
-    fn pairs_ok(ps: List<Pair<Span, Span>>) → Bool {
-        match ps {
-            Nil => true,
-            Cons(p, _) with (rest) => Bool::and(pair_ok(p), rest)
+    theorem after_words(n, k: Nat): sub(n + k, n) = k { by omega }
+
+    theorem size_there(n: Nat, words: Nat → Bits(64), k: Nat): tested_word(n, words, n + k) = size_word(k) { chain(map_eq(λ(b: Bool) => if b { size_word(sub(n + k, n)) } else { words(n + k) }, _, _, leb_true(n, n + k, not_before(n, k))), map_eq(size_word, _, _, after_words(n, k))) }
+
+    theorem word_there(n: Nat, words: Nat → Bits(64), i: Nat, h: i < n): tested_word(n, words, i) = words(i) { map_eq(λ(b: Bool) => if b { size_word(sub(i, n)) } else { words(i) }, _, _, leb_false(n, i, h)) }
+
+    fn with_size(ts: Scope()) → Scope() { Table::push(ts, Ty::word(Width::w64)) }
+
+    fn tested_scope(n: Nat) → Scope() { with_size(with_size(with_size(with_size(Table::of_list(words(n)))))) }
+
+    fn tested_env(n: Nat, at_: Nat → Bits(64)) → Env(tested_scope(n)) {
+        let e := push::<_, Ty::word(Width::w64)>(start(words(n), given_words(n)(at_)), size_word(0));
+        let e := push::<_, Ty::word(Width::w64)>(e, size_word(1));
+        let e := push::<_, Ty::word(Width::w64)>(e, size_word(2));
+        push::<_, Ty::word(Width::w64)>(e, size_word(3))
+    }
+
+    theorem one_more_size(a, n: Nat): a + 1 + n = a + Succ(n) { by omega }
+
+    theorem words_size(n: Nat): (ts: Scope()) → (Table::push_all(words(n))(ts)).size = ts.size + n {
+        match n {
+            Zero => λ ts => flip(no_step(ts.size)),
+            Succ(n) with (ih) => λ ts => chain(ih(Table::push(ts, Ty::word(Width::w64))), one_more_size(ts.size, n))
         }
     }
 
-    fn pair_places(p: Pair<Span, Span>) → Places(tested_scope, words(6)) { (tested_place(p.fst.at_), (tested_place(p.fst.at_ + 1), (tested_place(place_of_size(p.fst.width)), (tested_place(p.snd.at_), (tested_place(p.snd.at_ + 1), (tested_place(place_of_size(p.snd.width)), ())))))) }
+    theorem size_of_words(n: Nat): (Table::of_list(words(n))).size = n { chain(words_size(n)(Table::empty()), none_ahead(n)) }
 
-    fn places_of(ps: List<Pair<Span, Span>>) → List<Places(tested_scope, words(6))> {
-        match ps {
-            Nil => Nil,
-            Cons(p, _) with (rest) => Cons(pair_places(p), rest)
+    theorem holding_size(n: Nat, at_: Nat → Bits(64), k: Nat, { ts: Scope() }, { e: Env(ts) }, size: ts.size = n + k, h: Holding(ts, e, tested_word(n, at_))): Holding(with_size(ts), push::<ts, Ty::word(Width::w64)>(e, size_word(k)), tested_word(n, at_)) { eq_subst_r(λ(x: Bits(64)) => Holding(with_size(ts), push::<ts, Ty::word(Width::w64)>(e, x), tested_word(n, at_)), chain(map_eq(tested_word(n, at_), _, _, size), size_there(n, at_, k)), holding_more(e, tested_word(n, at_), h)) }
+
+    theorem one_size_more(s, n, k: Nat, h: s = n + k): s + 1 = n + Succ(k) { by omega }
+
+    theorem tested_size(n: Nat): (tested_scope(n)).size = n + 4 { one_size_more(_, n, 3, one_size_more(_, n, 2, one_size_more(_, n, 1, one_size_more(_, n, 0, chain(size_of_words(n), flip(no_step(n))))))) }
+
+    theorem tested_holds(n: Nat, at_: Nat → Bits(64)): Holding(tested_scope(n), tested_env(n, at_), tested_word(n, at_)) {
+        let v := tested_word(n, at_);
+        have zero: (Table::of_list(words(n))).size = n + 0 := chain(size_of_words(n), flip(no_step(n)));
+        let one := one_size_more(_, n, 0, zero);
+        let two := one_size_more(_, n, 1, one);
+        have all: Holding(Table::of_list(words(n)), start(words(n), given_words(n)(at_)), v) := holding_words(n)(_, no_values(), v, at_, λ i small => chain(flip(word_there(n, at_, i, small)), map_eq(v, _, _, flip(none_ahead(i)))), holding_none(v));
+        holding_size(n, at_, 3, one_size_more(_, n, 2, two), holding_size(n, at_, 2, two, holding_size(n, at_, 1, one, holding_size(n, at_, 0, zero, all))))
+    }
+
+    theorem some_there(n: Nat): 0 < n + 1 { by omega }
+
+    // Every number below the size of the scope is a place here.
+    fn place_from(n, i: Nat, h: Or<i < (tested_scope(n)).size, (tested_scope(n)).size <= i>) → Place(tested_scope(n), Ty::word(Width::w64)) {
+        match h {
+            Inl(h) => Place::mk(i, Squash::mk((tested_holds(n, λ _ => BitVec::ofNat(0))).types(i, h))),
+            Inr(_) => Place::mk(0, Squash::mk((tested_holds(n, λ _ => BitVec::ofNat(0))).types(0, some_there(_))))
         }
     }
 
-    theorem arg_there(at_: Nat → Bits(64), i: Nat, h: i < 6): look(tested_env(at_), tested_place(i)) = at_(i) { chain(tested_there(at_, i, by omega), word_there(at_, i, h)) }
+    fn tested_place(n, i: Nat) → Place(tested_scope(n), Ty::word(Width::w64)) { place_from(n, i, below_or_ge(i, (tested_scope(n)).size)) }
 
-    theorem size_found(at_: Nat → Bits(64), w: Width): look(tested_env(at_), tested_place(place_of_size(w))) = BitVec::ofNat(bytes_of(w)) { chain(tested_there(at_, _, size_place(w)), size_there(at_, w)) }
-
-    theorem first_there_(n: Nat, h: n + 2 <= 6): n < 6 { by omega }
-
-    theorem second_there(n: Nat, h: n + 2 <= 6): n + 1 < 6 { by omega }
-
-    theorem clear_same({ p, p', m, m', a, a', q, q', n, n', b, b': Bits(64) }, hp: p = p', hm: m = m', ha: a = a', hq: q = q', hn: n = n', hb: b = b'): clear(p, m, a, q, n, b) = clear(p', m', a', q', n', b') { by rw(hp, hm, ha, hq, hn, hb) }
-
-    theorem pair_cleared(at_: Nat → Bits(64), p: Pair<Span, Span>, ok: pair_ok(p) = true): cleared(read(words(6), tested_env(at_))(pair_places(p))) = clear_ranges(span_range(at_, p.fst), span_range(at_, p.snd)) {
-        let b := and_both(_, _, ok);
-        let l := le_of_leb(_, _, b.fst);
-        let r := le_of_leb(_, _, b.snd);
-        clear_same(arg_there(at_, _, first_there_(_, l)), arg_there(at_, _, second_there(_, l)), size_found(at_, _), arg_there(at_, _, first_there_(_, r)), arg_there(at_, _, second_there(_, r)), size_found(at_, _))
+    theorem place_there(n: Nat, at_: Nat → Bits(64), i: Nat, h: i < (tested_scope(n)).size, d: Or<i < (tested_scope(n)).size, (tested_scope(n)).size <= i>): look(tested_env(n, at_), place_from(n, i, d)) = tested_word(n, at_, i) {
+        match d {
+            Inl(g) => look_is(tested_env(n, at_), _, tested_word(n, at_, i), (tested_holds(n, at_)).vals(i, g)),
+            Inr(g) => false_elim(lt_irrefl(_, lt_of_lt_of_le(_, _, _, h, g)))
+        }
     }
 
-    theorem pairs_cleared(at_: Nat → Bits(64), ps: List<Pair<Span, Span>>, ok: pairs_ok(ps) = true): all_cleared(tested_env(at_), places_of(ps)) = pairs_apart(at_, ps) {
-        match ps generalizing (ok) {
-            Nil => Refl(),
-            Cons(p, ps) with (ih) => {
-                let b := and_both(_, _, ok);
-                cong_args(λ(b, c: Bool) => if b { c } else { false }, pair_cleared(at_, p, b.fst), ih(b.snd))
+    theorem tested_there(n: Nat, at_: Nat → Bits(64), i: Nat, h: i < n + 4): look(tested_env(n, at_), tested_place(n, i)) = tested_word(n, at_, i) { place_there(n, at_, i, eq_subst_l(λ(k: Nat) => i < k, tested_size(n), h), below_or_ge(i, (tested_scope(n)).size)) }
+
+    // ## The words of a buffer are among the arguments
+    struct PairOk(n: Nat, p: Pair<Span, Span>) {
+        first: p.fst.at_ + 2 <= n,
+        second: p.snd.at_ + 2 <= n
+    }
+
+    fn PairsOk(n: Nat, ps: List<Pair<Span, Span>>) → Sort {
+        match ps {
+            Nil => Unit,
+            Cons(p, _) with (rest) => Pair<PairOk(n, p), rest>
+        }
+    }
+
+    fn SpansOk(n: Nat, ss: List<Span>) → Sort {
+        match ss {
+            Nil => Unit,
+            Cons(s, _) with (rest) => Pair<s.at_ + 2 <= n, rest>
+        }
+    }
+
+    theorem spans_ok(us: List<Ty>): (k: Nat) → SpansOk(after_params(us)(k), spans(us)(k)) {
+        match us {
+            Nil => λ _ => (),
+            Cons(u, us) with (ih) => λ k => match u {
+                buffer(_) => (after_least(us)(k + 2), ih(k + 2)),
+                _ => ih(k + words_in(u))
             }
         }
     }
 
-    // Code that says whether these pairs of buffers have nothing in common.
-    fn separate_code(ps: List<Pair<Span, Span>>) → Code([[Ty::bit]], Table::of_list(words(6))) { Code::set(_, _, Op::word(Width::w64, size_word(0)), (), Code::set(_, _, Op::word(Width::w64, size_word(1)), (), Code::set(_, _, Op::word(Width::w64, size_word(2)), (), Code::set(_, _, Op::word(Width::w64, size_word(3)), (), all_clear_code::<tested_scope>(places_of(ps)))))) }
+    theorem pairs_joined(n: Nat, ps, qs: List<Pair<Span, Span>>, h: PairsOk(n, ps), g: PairsOk(n, qs)): PairsOk(n, append(ps, qs)) {
+        match ps generalizing (h) {
+            Nil => g,
+            Cons(_, _) with (ih) => (h.fst, ih(h.snd))
+        }
+    }
 
-    theorem separate_goes(D: Does(), at_: Nat → Bits(64), ps: List<Pair<Span, Span>>, ok: pairs_ok(ps) = true): Goes(D, [[Ty::bit]], Table::of_list(words(6)), separate_code(ps))(start(words(6), first_six(at_)), answered(pairs_apart(at_, ps))) { ((), ((), ((), ((), eq_subst_r(λ(b: Bool) => Goes(D, [[Ty::bit]], tested_scope, all_clear_code(places_of(ps)))(tested_env(at_), answered(b)), pairs_cleared(at_, ps, ok), all_clear_goes(D, tested_env(at_), places_of(ps))))))) }
+    theorem maybe_ok(n: Nat, c: Bool, p: Pair<Span, Span>, ps: List<Pair<Span, Span>>, h: PairOk(n, p), g: PairsOk(n, ps)): PairsOk(n, if c { Cons(p, ps) } else { ps }) {
+        match c {
+            true => (h, g),
+            false => g
+        }
+    }
+
+    theorem against_ok(n: Nat, s: Span, here: s.at_ + 2 <= n, first: Bool, ss: List<Span>): (may: Nat → Bool) → SpansOk(n, ss) → PairsOk(n, against(s, first, ss)(may)) {
+        match ss {
+            Nil => λ _ _ => (),
+            Cons(t, ss) with (ih) => λ may h => maybe_ok(n, Bool::or(first, may(0)), (s, t), _, PairOk::mk(here, h.fst), ih(λ i => may(Succ(i)), h.snd))
+        }
+    }
+
+    theorem pairs_ok(n: Nat, ss: List<Span>): (may: Nat → Bool) → SpansOk(n, ss) → PairsOk(n, pairs(ss)(may)) {
+        match ss {
+            Nil => λ _ _ => (),
+            Cons(s, ss) with (ih) => λ may h => pairs_joined(n, _, _, against_ok(n, s, h.fst, may(0), ss)(λ i => may(Succ(i)), h.snd), ih(λ i => may(Succ(i)), h.snd))
+        }
+    }
+
+    // ## The test
+    fn size_place(n: Nat, w: Width) → Place(tested_scope(n), Ty::word(Width::w64)) { tested_place(n, n + number_of_size(w)) }
+
+    fn pair_places(n: Nat, p: Pair<Span, Span>) → Places(tested_scope(n), words(6)) { (tested_place(n, p.fst.at_), (tested_place(n, p.fst.at_ + 1), (size_place(n, p.fst.width), (tested_place(n, p.snd.at_), (tested_place(n, p.snd.at_ + 1), (size_place(n, p.snd.width), ())))))) }
+
+    fn places_of(n: Nat, ps: List<Pair<Span, Span>>) → List<Places(tested_scope(n), words(6))> {
+        match ps {
+            Nil => Nil,
+            Cons(p, _) with (rest) => Cons(pair_places(n, p), rest)
+        }
+    }
+
+    theorem below_more(i, n, k: Nat, h: i < n): i < n + k { by omega }
+
+    theorem below_last(n, k, m: Nat, h: k < m): n + k < n + m { by omega }
+
+    theorem arg_there(n: Nat, at_: Nat → Bits(64), i: Nat, h: i < n): look(tested_env(n, at_), tested_place(n, i)) = at_(i) { chain(tested_there(n, at_, i, below_more(i, n, 4, h)), word_there(n, at_, i, h)) }
+
+    theorem size_found(n: Nat, at_: Nat → Bits(64), w: Width): look(tested_env(n, at_), size_place(n, w)) = BitVec::ofNat(bytes_of(w)) { chain(tested_there(n, at_, _, below_last(n, _, 4, only_four(w))), chain(size_there(n, at_, number_of_size(w)), size_number(w))) }
+
+    theorem first_there_(i, n: Nat, h: i + 2 <= n): i < n { by omega }
+
+    theorem second_there(i, n: Nat, h: i + 2 <= n): i + 1 < n { by omega }
+
+    theorem clear_same({ p, p', m, m', a, a', q, q', n, n', b, b': Bits(64) }, hp: p = p', hm: m = m', ha: a = a', hq: q = q', hn: n = n', hb: b = b'): clear(p, m, a, q, n, b) = clear(p', m', a', q', n', b') { by rw(hp, hm, ha, hq, hn, hb) }
+
+    theorem pair_cleared(n: Nat, at_: Nat → Bits(64), p: Pair<Span, Span>, ok: PairOk(n, p)): cleared(read(words(6), tested_env(n, at_))(pair_places(n, p))) = clear_ranges(span_range(at_, p.fst), span_range(at_, p.snd)) { clear_same(arg_there(n, at_, _, first_there_(_, n, ok.first)), arg_there(n, at_, _, second_there(_, n, ok.first)), size_found(n, at_, _), arg_there(n, at_, _, first_there_(_, n, ok.second)), arg_there(n, at_, _, second_there(_, n, ok.second)), size_found(n, at_, _)) }
+
+    theorem pairs_cleared(n: Nat, at_: Nat → Bits(64), ps: List<Pair<Span, Span>>, ok: PairsOk(n, ps)): all_cleared(tested_env(n, at_), places_of(n, ps)) = pairs_apart(at_, ps) {
+        match ps generalizing (ok) {
+            Nil => Refl(),
+            Cons(p, ps) with (ih) => cong_args(λ(b, c: Bool) => if b { c } else { false }, pair_cleared(n, at_, p, ok.fst), ih(ok.snd))
+        }
+    }
+
+    // Code that says whether these pairs of buffers have nothing in common.
+    fn separate_code(n: Nat, ps: List<Pair<Span, Span>>) → Code([[Ty::bit]], Table::of_list(words(n))) { Code::set(_, _, Op::word(Width::w64, size_word(0)), (), Code::set(_, _, Op::word(Width::w64, size_word(1)), (), Code::set(_, _, Op::word(Width::w64, size_word(2)), (), Code::set(_, _, Op::word(Width::w64, size_word(3)), (), all_clear_code::<tested_scope(n)>(places_of(n, ps)))))) }
+
+    theorem separate_goes(D: Does(), n: Nat, at_: Nat → Bits(64), ps: List<Pair<Span, Span>>, ok: PairsOk(n, ps)): Goes(D, [[Ty::bit]], Table::of_list(words(n)), separate_code(n, ps))(start(words(n), given_words(n)(at_)), answered(pairs_apart(at_, ps))) { ((), ((), ((), ((), eq_subst_r(λ(b: Bool) => Goes(D, [[Ty::bit]], tested_scope(n), all_clear_code(places_of(n, ps)))(tested_env(n, at_), answered(b)), pairs_cleared(n, at_, ps, ok), all_clear_goes(D, tested_env(n, at_), places_of(n, ps))))))) }
 }

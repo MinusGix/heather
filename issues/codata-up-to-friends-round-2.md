@@ -13,7 +13,7 @@ Infinite values can only be written as a state machine by hand. In the previous 
 ```heather
 codata Stream<A> { Cons(head: A, tail: Stream<A>) }
 fn nats(n: Nat) → Stream<Nat> { Cons(n, nats(n + 1)) }
-// today: unknown name `nats`, and `codata` means `inductive` ([[codata-means-inductive]])
+// today: `codata` is refused ([[codata-means-inductive]])
 ```
 
 What works today is a `coinductive` type with `corec`, which gives a state and one step for each observation:

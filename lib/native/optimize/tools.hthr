@@ -1,0 +1,31 @@
+// What the optimizer works with: facts, how they are derived, prices, and rules.
+import std::core;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::op;
+import self::pieces;
+import self::shelf;
+import self::graph;
+import self::same;
+import self::sight;
+import self::grow;
+import self::facts;
+import self::derive;
+import self::price;
+
+namespace Native {
+    namespace Optimize {
+        // The rules by the operation that they are for.
+        fn by_top(p: Property, xs: Rules()) → Shelf<Entry(p)> {
+            match xs {
+                Nil => Shelf::bare,
+                Cons(x, _) with (ih) => Shelf::add(ih, x.entry(p))(op_number(x.top))
+            }
+        }
+
+        fn usual_tools(rules: Rules()) → Tools(facts()) {
+            Tools::mk(deriving(), usual_price, by_top(facts(), rules))
+        }
+    }
+}

@@ -1,0 +1,190 @@
+// A Linux for tests, which answers what the test says.
+//
+//   Takers   takes what is written, in parts, with signals and failures
+//   Givers   gives what is read, in pieces
+//   Drawer   a small disk, with `Takers` for its drafts
+//
+// Every assumption in `linux` holds here. So none contradicts itself.
+import self::text;
+import self::error;
+import self::write;
+import self::read;
+import self::files;
+import self::drafts;
+import self::linux;
+import std::core::result;
+import std::data::list::list;
+import std::num;
+import std::tactic::ground;
+
+// # Writing
+// It answers in this order, and then it takes everything.
+struct Takers {
+    answers: List<Answer<Nat>>,
+    sent: Text,
+    // What each call was given, in order.
+    calls: List<Text>,
+}
+
+fn Takers::new(answers: List<Answer<Nat>>) → Takers { Takers { answers: answers, sent: b"", calls: [] } }
+
+fn Takers::send(self: &mut Takers, t: Text) → Answer<Nat> {
+    self.calls := self.calls ++ [t];
+    match self.answers {
+        Nil => {
+            self.sent := self.sent ++ t;
+            Answer::did(len(t))
+        },
+        Cons(answer, rest) => {
+            self.answers := rest;
+            match answer {
+                Answer::did(n) => {
+                    self.sent := self.sent ++ take(t, n);
+                },
+                _ => {},
+            }
+            answer
+        },
+    }
+}
+
+instance Send<Takers> {
+    send := Takers::send,
+    signals := λ file => len(file.answers),
+    less := λ _ _ => by ground(Takers::send, Answer::Less, len)
+}
+
+instance Takes<Takers> {
+    sent := λ file => file.sent,
+    took := λ _ _ => by ground(Takers::send, Took, take_len)
+}
+
+fn greeted(answers: List<Answer<Nat>>) → Pair<Option<Error>, Takers> {
+    let mut out := writer(File { raw: Takers::new(answers) });
+    greet(&mut out, b"Ada");
+    match out.close.finish {
+        complete(file, _) => (None, file.raw),
+        failed(file, why, _) => (Some(why), file.raw),
+    }
+}
+
+// Three bytes, a signal, one more byte, and the rest.
+theorem in_parts: {
+    let (trouble, file) := greeted([Answer::did(3), Answer::interrupted, Answer::did(1)]);
+    trouble = None ∧ file.sent = b"Hello, Ada!\n" ∧ file.calls = [b"Hello, Ada!\n", b"lo, Ada!\n", b"lo, Ada!\n", b"o, Ada!\n"]
+} { ⟨Refl(), Refl(), Refl()⟩ }
+
+// The first three calls don't depend on what is answered to the third. The theorem about
+// `main` rests on this: what a run has asked so far is what `main` asks with the answers
+// that came so far.
+theorem calls_so_far: {
+    let so_far := (greeted([Answer::did(3), Answer::interrupted])).snd.calls;
+    let longer := (greeted([Answer::did(3), Answer::interrupted, Answer::did(1), Answer::failed(Error::full)])).snd.calls;
+    take(so_far, 3) = take(longer, 3)
+} { Refl() }
+
+theorem disk_full: {
+    let (trouble, file) := greeted([Answer::did(3), Answer::failed(Error::full)]);
+    trouble = Some(Error::full) ∧ file.sent = b"Hel"
+} { ⟨Refl(), Refl()⟩ }
+
+// It can't have taken 100 bytes of 12.
+theorem not_believed: (greeted([Answer::did(100)])).fst = Some(Error::impossible) { Refl() }
+
+// # Reading
+struct Givers {
+    answers: List<Answer<Text>>,
+}
+
+fn Givers::receive(self: &mut Givers) → Answer<Text> {
+    match self.answers {
+        Nil => Answer::did(b""),
+        Cons(answer, rest) => {
+            self.answers := rest;
+            answer
+        },
+    }
+}
+
+instance Receive<Givers> {
+    receive := Givers::receive,
+    close := λ _ => (),
+    left := λ file => len(file.answers),
+    less := λ _ => by ground(Givers::receive, Received::Less, len)
+}
+
+namespace Givers {
+    fn rest(answers: List<Answer<Text>>) → Text {
+        match answers {
+            Nil => b"",
+            Cons(answer, later) => match answer {
+                Answer::did(t) => match t {
+                    Nil => b"",
+                    Cons(_, _) => t ++ rest(later),
+                },
+                Answer::interrupted => rest(later),
+                Answer::failed(_) => b"",
+            },
+        }
+    }
+}
+
+theorem Givers::gives(answers: List<Answer<Text>>): Gave(λ file => Givers::rest(file.answers), Givers { answers: answers }, Givers::receive(Givers { answers: answers })) {
+    match answers {
+        Nil => Refl(),
+        Cons(answer, _) => match answer {
+            Answer::did(t) => match t {
+                Nil => Refl(),
+                Cons(_, _) => Refl(),
+            },
+            Answer::interrupted => Refl(),
+            Answer::failed(_) => (),
+        },
+    }
+}
+
+instance Gives<Givers> {
+    rest := λ file => Givers::rest(file.answers),
+    gave := λ file => Givers::gives(file.answers)
+}
+
+fn read(answers: List<Answer<Text>>) → Pair<Text, Option<Error>> {
+    let mut input := Input::new(File { raw: Givers { answers: answers } });
+    let mut all := b"";
+    copy(&mut input, &mut all);
+    (all, input.close)
+}
+
+theorem past_a_signal: read([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = (b"Hello", None) { Refl() }
+
+theorem up_to_the_trouble: read([Answer::did(b"Hel"), Answer::failed(Error { number: 5 })]) = (b"Hel", Some(Error { number: 5 })) { Refl() }
+
+// # Replacing a file
+// What is written to a draft gets these answers.
+struct Drawer {
+    disk: Disk,
+    answers: List<Answer<Nat>>,
+}
+
+fn Drawer::rename(self: &mut Drawer, file: Takers, name: Text) → Answer<Unit> {
+    let _ := self.disk.place(file.sent, name);
+    Answer::did(())
+}
+
+instance Rename<Drawer, Takers> {
+    create := λ drawer _ => (Answer::did(Takers::new(drawer.answers)), drawer),
+    sync := λ drawer _ => (Answer::did(()), drawer),
+    rename := Drawer::rename,
+    remove := λ drawer _ => drawer,
+    signals := λ _ => 0,
+    less := λ _ _ => ()
+}
+
+instance Renames<Drawer, Takers> {
+    held := λ drawer name => drawer.disk.held(name),
+    created := λ _ _ => ⟨λ _ => Refl(), Refl()⟩,
+    synced := λ _ _ _ => Refl(),
+    removed := λ _ _ _ => Refl(),
+    renamed := λ drawer file name => Disk.placed(drawer.disk, file.sent, name),
+    beside := λ drawer file name other apart => Disk.beside(drawer.disk, file.sent, name, other, apart)
+}

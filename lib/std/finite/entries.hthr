@@ -1,0 +1,179 @@
+// Lists of keys with values. `xs.lookup(k)` finds the first value for `k`, and
+// `put` changes it and keeps the keys in order. Finite maps are such lists.
+export import self::distinct;
+import std::core::condition;
+import std::tactic::ground;
+
+// The first of the two that is there.
+fn Option::or<A>(o, other: Option<A>) → Option<A> {
+    match o {
+        None => other,
+        Some(v) => Some(v),
+    }
+}
+
+theorem Option::cases<A>(o: Option<A>): o = None ∨ (∃ a: A, o = Some(a)) {
+    match o {
+        None => Inl(Refl()),
+        Some(a) => Inr(⟨a, Refl()⟩),
+    }
+}
+
+theorem Option::pair_inj<A, B>({ a, c: A }, { b, d: B }, h: Some((a, b)) = Some((c, d))): a = c ∧ b = d {
+    let same := Option::some_inj((a, b), (c, d), h);
+    ⟨cong(λ e => e.fst, (a, b), (c, d), same), cong(λ e => e.snd, (a, b), (c, d), same)⟩
+}
+
+theorem Option::of_map<A, B>({ o: Option<A> }, { f: A → B }, { b: B }, h: o.map(f) = Some(b)): ∃ a: A, o = Some(a) ∧ f(a) = b {
+    match o generalizing (h) {
+        None => Option::none_ne_some(b, h, _),
+        Some(a) => ⟨a, Refl(), Option::some_inj(f(a), b, h)⟩,
+    }
+}
+
+theorem Option::of_map_none<A, B>({ o: Option<A> }, { f: A → B }, h: o.map(f) = None): o = None {
+    match o generalizing (h) {
+        None => Refl(),
+        Some(a) => Option::none_ne_some(f(a), sym(_, _, h), _),
+    }
+}
+
+theorem Option::or_none<A>(o: Option<A>): o.or(None) = o {
+    match o {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
+fn List::keys<K, V>(xs: List<Pair<K, V>>) → List<K> { map(xs, λ e => e.fst) }
+
+fn List::lookup<K: Compare, V>(xs: List<Pair<K, V>>, k: K) → Option<V> {
+    match xs {
+        Nil => None,
+        Cons(e, t) with (ih) => if k = e.fst { Some(e.snd) } else { ih }
+    }
+}
+
+fn List::put<K: Compare, V>(xs: List<Pair<K, V>>, k: K, v: V) → List<Pair<K, V>> {
+    match xs {
+        Nil => [(k, v)],
+        Cons(e, t) with (ih) => if k = e.fst { [(k, v), ..t] } else { if k <= e.fst { [(k, v), e, ..t] } else { [e, ..ih] } }
+    }
+}
+
+namespace List<K: Compare, V> {
+    theorem lookup_put(xs: List<Pair<K, V>>, k: K, v: V, a: K): xs.put(k, v).lookup(a) = (if a = k { Some(v) } else { xs.lookup(a) }) {
+        match xs {
+            Nil => Refl(),
+            Cons(e, t) with (ih) => by ground(List::put, ih, K.eq_bit(a, k), K.eq_bit(a, e.fst), K.eq_bit(k, e.fst))
+        }
+    }
+
+    theorem keys_put(xs: List<Pair<K, V>>, k: K, v: V): xs.put(k, v).keys() = xs.keys().insert_new(k) {
+        match xs {
+            Nil => Refl(),
+            Cons(e, t) with (ih) => by ground(List::put, List::insert_new, ih, K.eq_bit(k, e.fst))
+        }
+    }
+
+    theorem has_keys(xs: List<Pair<K, V>>, a: K): xs.keys().has(a) = xs.lookup(a).is_some() {
+        match xs {
+            Nil => Refl(),
+            Cons(e, t) with (ih) => by ground(ih)
+        }
+    }
+
+    theorem lookup_append(xs, ys: List<Pair<K, V>>, a: K): append(xs, ys).lookup(a) = xs.lookup(a).or(ys.lookup(a)) {
+        match xs {
+            Nil => Refl(),
+            Cons(e, t) with (ih) => by ground(ih)
+        }
+    }
+
+    // Leaving out keys.
+    theorem lookup_filter(xs: List<Pair<K, V>>, p: K → Bool, a: K): filter(xs, λ e => p(e.fst)).lookup(a) = (if p(a) { xs.lookup(a) } else { None }) {
+        match xs {
+            Nil => by ground(),
+            Cons(e, t) with (ih) => by ground(ih, K.eq_bit(a, e.fst))
+        }
+    }
+
+    // Changing values.
+    theorem lookup_map<W>(xs: List<Pair<K, V>>, f: K → V → W, a: K): map(xs, λ e => (e.fst, f(e.fst, e.snd))).lookup(a) = xs.lookup(a).map(f(a)) {
+        match xs {
+            Nil => Refl(),
+            Cons(e, t) with (ih) => by ground(ih, K.eq_bit(a, e.fst))
+        }
+    }
+
+    // With the keys in order, a list of entries is known by what it finds.
+    theorem eq_of_lookup(xs, ys: List<Pair<K, V>>): xs.keys() = ys.keys() → Increasing(xs.keys()) → (∀ a: K, xs.lookup(a) = ys.lookup(a)) → xs = ys {
+        match (xs, ys) {
+            (Nil, Nil) => λ _ _ _ => Refl(),
+            (Nil, Cons(_, _)) => λ keys _ _ => by ground(),
+            (Cons(_, _), Nil) => λ keys _ _ => by ground(),
+            (Cons((k, v), s), Cons((l, w), t)) => λ keys h same => {
+                have ⟨key, rest⟩ := cons_inj(k, l, s.keys(), t.keys(), keys);
+                have value: v = w := by ground(same(k), K.eq_bit(k, l), K.eq_bit(k, k));
+                have fresh: s.lookup(k).is_some() = false := {
+                    rw(-has_keys(s, k));
+                    Increasing::head_new(h)
+                };
+                have fresh2: t.lookup(k).is_some() = false := {
+                    rw(-has_keys(t, k), -rest, has_keys(s, k));
+                    fresh
+                };
+                have tails: (∀ a: K, s.lookup(a) = t.lookup(a)) := λ a => by ground(same(a), K.eq_bit(a, k), K.eq_bit(a, l), fresh, fresh2);
+                rw(key, value, eq_of_lookup(s, t, rest, h.snd, tails));
+                Refl()
+            }
+        }
+    }
+}
+
+// The first entry for each key, in the order of the keys.
+fn List::by_key<K: Compare, V>(xs: List<Pair<K, V>>) → List<Pair<K, V>> {
+    match xs {
+        Nil => Nil,
+        Cons(e, t) with (ih) => ih.put(e.fst, e.snd)
+    }
+}
+
+namespace List<K: Compare, V> {
+    theorem lookup_by_key(xs: List<Pair<K, V>>, a: K): xs.by_key().lookup(a) = xs.lookup(a) {
+        match xs {
+            Nil => Refl(),
+            Cons(e, t) with (ih) => {
+                rw(lookup_put(t.by_key(), e.fst, e.snd, a));
+                by ground(ih)
+            }
+        }
+    }
+
+    theorem keys_by_key(xs: List<Pair<K, V>>): Increasing(xs.by_key().keys()) {
+        match xs {
+            Nil => Triv,
+            Cons(e, t) with (ih) => {
+                rw(keys_put(t.by_key(), e.fst, e.snd));
+                Increasing::insert_new(_, e.fst, ih)
+            }
+        }
+    }
+}
+
+theorem List::lookup_tabulate<K: Compare, V>(xs: List<K>, f: K → V, a: K): (map(xs, λ k => (k, f(k)))).lookup(a) = (if xs.has(a) { Some(f(a)) } else { None }) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => if same: a = x {
+            rw(same);
+            by ground(K.eq_bit(x, x))
+        } else { by ground(ih, same) }
+    }
+}
+
+theorem List::mem_of_lookup<K: Compare, V>(xs: List<Pair<K, V>>, a: K, v: V): xs.lookup(a) = Some(v) → Mem((a, v), xs) {
+    match xs {
+        Nil => λ none => by ground(),
+        Cons(e, t) with (ih) => λ found => if here: a = e.fst { Inl(by ground(found, here)) } else { Inr(ih(by ground(found, K.eq_bit(a, e.fst)))) }
+    }
+}

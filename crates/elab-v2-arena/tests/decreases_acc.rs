@@ -17,7 +17,7 @@ fn acc_nat_wf_and_non_structural_halve() {
         fn Lt(a: Nat, b: Nat) -> Sort(0) { Le(Succ(a), b) }
 
         fn le_trans(a: Nat, b: Nat, c: Nat, h1: Le(a, b), h2: Le(b, c)) -> Le(a, c) {
-            match h2 : |z: Nat, _: Le(b, z)| Le(a, z) {
+            match h2 as |z: Nat, _: Le(b, z)| Le(a, z) {
                 ReflLe => h1,
                 StepLe(d, h3) with (ih) => StepLe(d, ih)
             }
@@ -28,7 +28,7 @@ fn acc_nat_wf_and_non_structural_halve() {
         }
 
         fn lt_pred_of_lt_succ(a: Nat, b: Nat, h: Le(Succ(a), Succ(b))) -> Le(a, b) {
-            match h : |z: Nat, _: Le(Succ(a), z)|
+            match h as |z: Nat, _: Le(Succ(a), z)|
                 match z { Zero => Le(a, b), Succ(w) => Le(a, w) }
             {
                 ReflLe => ReflLe,
@@ -46,7 +46,7 @@ fn acc_nat_wf_and_non_structural_halve() {
                 Zero => |y: Nat, hy: Le(y, Zero)| {
                     Intro(y, |z: Nat, hz: Lt(z, y)| {
                         let hlt: Le(Succ(z), Zero) = le_trans(Succ(z), y, Zero, hz, hy);
-                        match hlt : |w: Nat, _: Le(Succ(z), w)|
+                        match hlt as |w: Nat, _: Le(Succ(z), w)|
                             match w { Zero => Acc(Nat, Lt, z), Succ(_) => Nat }
                         {
                             ReflLe => Zero,
@@ -69,10 +69,10 @@ fn acc_nat_wf_and_non_structural_halve() {
 
         // Non-structural recursion step: halve(n) calls halve(n - 2) when n = S (S k).
         fn halve_step(n: Nat, rec: (y: Nat) -> Lt(y, n) -> Nat) -> Nat {
-            (match n : |z: Nat| ((y: Nat) -> Lt(y, z) -> Nat) -> Nat {
+            (match n as |z: Nat| ((y: Nat) -> Lt(y, z) -> Nat) -> Nat {
                 Zero => |_| Zero,
                 Succ(m) => |r: (y: Nat) -> Lt(y, Succ(m)) -> Nat|
-                    (match m : |w: Nat| ((y: Nat) -> Lt(y, Succ(w)) -> Nat) -> Nat {
+                    (match m as |w: Nat| ((y: Nat) -> Lt(y, Succ(w)) -> Nat) -> Nat {
                         Zero => |_| Zero,
                         Succ(k) => |r2: (y: Nat) -> Lt(y, Succ(Succ(k))) -> Nat|
                             Succ(r2(k, StepLe(Succ(k), ReflLe)))
@@ -338,4 +338,18 @@ fn a_parameter_hides_the_recursive_name() {
     ");
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     Module::default().extend(&ast).unwrap();
+}
+
+/// The kernel computes such a call, however short it is. The proof that it ends
+/// is closed to everyone else.
+#[test]
+fn a_type_can_depend_on_a_closed_call() {
+    let start = "fn halve(n: Nat) -> Nat decreases n {
+            match n { Zero => 0, Succ(m) => match m { Zero => 0, Succ(k) => Succ(halve(k)) } }
+        }
+        fn Small(n: Nat) -> Sort { match n { Zero => Unit, Succ(_) => Empty } }";
+    let check = |theorem: &str| Module::default().extend_with(&parse_file(&format!("{start}\n{theorem}")), drop);
+    check("theorem one: Small(halve(1)) { Triv } theorem two(h: Small(halve(2))): Empty { h }").unwrap();
+    let e = check("theorem two: Small(halve(2)) { Triv }").unwrap_err();
+    assert!(e.message.contains("type mismatch"), "{e:?}");
 }

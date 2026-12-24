@@ -1,50 +1,135 @@
-import std::data::vec::view;
+// A queue with two ends: items go in and come out at the front and at the back.
+//
+//     let d := Deque::of([1, 2]).push_back(3).push_front(0);
+//     d.to_list()         // [0, 1, 2, 3]
+//
+// The back half is stored in reverse order, so both ends are at the start of a list.
+// If one half runs out, the other one is split in the middle. That takes as many
+// steps as there are items, but then half of them can be taken out before it happens
+// again.
+//
+// `to_list` says what is in the queue, and the laws say what each operation does to
+// that list.
+import std::data::list::list;
+import std::finite::entries;
 
-// The back half stores its elements in reverse order. When an end
-// runs dry, a pop transfers the opposite list to that end.
 struct Deque<A> {
     front: List<A>,
-    back: List<A>
+    back: List<A>,
 }
 
-fn deque_empty<A>() → Deque<A> { Deque::mk<A>(Nil, Nil) }
+namespace Deque<A> {
+    fn to_list(d: Deque<A>) → List<A> { append(d.front, rev(d.back)) }
 
-fn deque_reverse<A>(d: Deque<A>) → Deque<A> { Deque::mk(d.back, d.front) }
+    fn empty → Deque<A> { Deque { front: Nil, back: Nil } }
 
-fn deque_to_list<A>(d: Deque<A>) → List<A> { append(d.front, rev(d.back)) }
+    fn of(xs: List<A>) → Deque<A> { Deque { front: take(xs, half(len(xs))), back: rev_fast(drop(xs, half(len(xs)))) } }
 
-fn deque_view<A>() → View<Deque<A>, List<A>> { View::mk(deque_to_list<A>) }
+    fn size(d: Deque<A>) → ℕ { len(d.front) + len(d.back) }
 
-fn deque_len<A>(d: Deque<A>) → Nat { len(d.front) + len(d.back) }
+    fn reverse(d: Deque<A>) → Deque<A> { Deque { front: d.back, back: d.front } }
 
-fn deque_push_front<A>(d: Deque<A>, x: A) → Deque<A> { Deque::mk(Cons(x, d.front), d.back) }
+    fn push_front(d: Deque<A>, x: A) → Deque<A> { Deque { front: [x, ..d.front], back: d.back } }
 
-fn deque_push_back<A>(d: Deque<A>, x: A) → Deque<A> { Deque::mk(d.front, Cons(x, d.back)) }
+    fn push_back(d: Deque<A>, x: A) → Deque<A> { Deque { front: d.front, back: [x, ..d.back] } }
 
-fn deque_pop_front<A>(d: Deque<A>) → Option<Pair<A, Deque<A>>> {
-    match d.front {
-        Nil => match rev_fast(d.back) {
+    fn uncons(xs: List<A>) → Option<Pair<A, Deque<A>>> {
+        match xs {
             Nil => None,
-            Cons(x, t) => Some((x, Deque::mk(t, Nil)))
-        },
-        Cons(x, t) => Some((x, Deque::mk(t, d.back))),
+            Cons(x, t) => Some((x, of(t))),
+        }
+    }
+
+    // The first item and the others.
+    fn pop_front(d: Deque<A>) → Option<Pair<A, Deque<A>>> {
+        match d.front {
+            Nil => uncons(rev_fast(d.back)),
+            Cons(x, t) => Some((x, Deque { front: t, back: d.back })),
+        }
+    }
+
+    // The last item and the others.
+    fn pop_back(d: Deque<A>) → Option<Pair<A, Deque<A>>> { d.reverse().pop_front().map(λ e => (e.fst, e.snd.reverse())) }
+}
+
+theorem rev_rev_fast<A>(xs: List<A>): rev(rev_fast(xs)) = xs { trans(_, _, _, by rw(rev_fast_eq_rev(xs)), rev_involutive(xs)) }
+
+namespace Deque<A> {
+    theorem to_list_empty: (empty<A>).to_list() = Nil { Refl() }
+
+    theorem to_list_of(xs: List<A>): (of(xs)).to_list() = xs {
+        calc {
+            (of(xs)).to_list() = append(take(xs, half(len(xs))), rev(rev_fast(drop(xs, half(len(xs)))))) := Refl(),
+            = append(take(xs, half(len(xs))), drop(xs, half(len(xs)))) := by rw(rev_rev_fast(drop(xs, half(len(xs))))),
+            = xs := take_append_drop(xs, half(len(xs))),
+        }
+    }
+
+    theorem to_list_reverse(d: Deque<A>): d.reverse().to_list() = rev(d.to_list()) {
+        rw(rev_append(d.front, rev(d.back)), rev_involutive(d.back));
+        Refl()
+    }
+
+    theorem to_list_push_front(d: Deque<A>, x: A): d.push_front(x).to_list() = [x, ..d.to_list()] { Refl() }
+
+    theorem to_list_push_back(d: Deque<A>, x: A): d.push_back(x).to_list() = append(d.to_list(), [x]) { sym(_, _, append_assoc(d.front, rev(d.back), [x])) }
+
+    theorem size_to_list(d: Deque<A>): len(d.to_list()) = d.size() {
+        rw(len_append(d.front, rev(d.back)), rev_len(d.back));
+        Refl()
+    }
+
+    theorem uncons_some({ xs: List<A> }, { x: A }, { rest: Deque<A> }, h: uncons(xs) = Some((x, rest))): xs = [x, ..rest.to_list()] {
+        match xs generalizing (h) {
+            Nil => Option::none_ne_some((x, rest), h, _),
+            Cons(y, t) => {
+                have same: (y = x ∧ of(t) = rest) := Option::pair_inj(h);
+                rw(-same.left, -same.right, to_list_of(t));
+                Refl()
+            },
+        }
+    }
+
+    theorem uncons_none({ xs: List<A> }, h: uncons(xs) = None): xs = Nil {
+        match xs generalizing (h) {
+            Nil => Refl(),
+            Cons(y, t) => Option::none_ne_some((y, of(t)), sym(_, _, h), _),
+        }
+    }
+
+    // What comes out at the front is the first item, and the others stay.
+    theorem to_list_pop_front({ d, rest: Deque<A> }, { x: A }, h: d.pop_front() = Some((x, rest))): d.to_list() = [x, ..rest.to_list()] {
+        match d generalizing (h) {
+            Deque::mk(Nil, back) => trans(_, _, _, rev_eq_rev_fast(back), uncons_some(h)),
+            Deque::mk(Cons(y, t), back) => {
+                have same: (y = x ∧ Deque::mk(t, back) = rest) := Option::pair_inj(h);
+                rw(-same.left, -same.right);
+                Refl()
+            },
+        }
+    }
+
+    theorem pop_front_none({ d: Deque<A> }, h: d.pop_front() = None): d.to_list() = Nil {
+        match d generalizing (h) {
+            Deque::mk(Nil, back) => trans(_, _, _, rev_eq_rev_fast(back), uncons_none(h)),
+            Deque::mk(Cons(y, t), back) => Option::none_ne_some((y, Deque::mk(t, back)), sym(_, _, h), _),
+        }
+    }
+
+    // And at the back it is the last one.
+    theorem to_list_pop_back({ d, rest: Deque<A> }, { x: A }, h: d.pop_back() = Some((x, rest))): d.to_list() = append(rest.to_list(), [x]) {
+        let ⟨(y, others), found, same⟩ := Option::of_map(h);
+        have turned: rev(d.to_list()) = [y, ..others.to_list()] := trans(_, _, _, sym(_, _, to_list_reverse(d)), to_list_pop_front(found));
+        have last: y = x := cong(λ e => e.fst, _, _, same);
+        have before: others.reverse() = rest := cong(λ e => e.snd, _, _, same);
+        rw(-last, -before, to_list_reverse(others));
+        rw(-(rev_involutive(d.to_list())), turned);
+        Refl()
+    }
+
+    theorem pop_back_none({ d: Deque<A> }, h: d.pop_back() = None): d.to_list() = Nil {
+        have turned: rev(d.to_list()) = Nil := trans(_, _, _, sym(_, _, to_list_reverse(d)), pop_front_none(Option::of_map_none(h)));
+        rw(-(rev_involutive(d.to_list())), turned);
+        Refl()
     }
 }
-
-fn deque_pop_back<A>(d: Deque<A>) → Option<Pair<A, Deque<A>>> { map_option(|p: Pair<A, Deque<A>>| (p.fst, deque_reverse(p.snd)), deque_pop_front(deque_reverse(d))) }
-
-fn deque_peek_front<A>(d: Deque<A>) → Option<A> { map_option(|p: Pair<A, Deque<A>>| p.fst, deque_pop_front(d)) }
-
-fn deque_peek_back<A>(d: Deque<A>) → Option<A> { deque_peek_front(deque_reverse(d)) }
-
-theorem deque_list_push_front<A>(d: Deque<A>, x: A): deque_to_list(deque_push_front(d, x)) == Cons(x, deque_to_list(d)) { Refl() }
-
-theorem deque_list_push_back<A>(d: Deque<A>, x: A): deque_to_list(deque_push_back(d, x)) == append(deque_to_list(d), [x]) { sym(append(deque_to_list(d), [x]), deque_to_list(deque_push_back(d, x)), append_assoc(d.front, rev(d.back), [x])) }
-
-theorem deque_list_reverse<A>(d: Deque<A>): rev(deque_to_list(d)) == deque_to_list(deque_reverse(d)) { trans(rev(deque_to_list(d)), append(rev(rev(d.back)), rev(d.front)), deque_to_list(deque_reverse(d)), rev_append(d.front, rev(d.back)), cong_append_l(rev(rev(d.back)), d.back, rev(d.front), rev_involutive(d.back))) }
-
-theorem deque_len_list<A>(d: Deque<A>): len(deque_to_list(d)) == deque_len(d) { trans(len(deque_to_list(d)), len(d.front) + len(rev(d.back)), deque_len(d), len_append(d.front, rev(d.back)), cong(|n: Nat| len(d.front) + n, len(rev(d.back)), len(d.back), rev_len(d.back))) }
-
-theorem deque_peek_push_front<A>(d: Deque<A>, x: A): deque_peek_front(deque_push_front(d, x)) == Some(x) { Refl() }
-
-theorem deque_peek_push_back<A>(d: Deque<A>, x: A): deque_peek_back(deque_push_back(d, x)) == Some(x) { Refl() }

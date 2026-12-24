@@ -30,6 +30,21 @@ pub fn check(name: &str, sources: &[String]) -> Vec<(bool, String)> {
     found
 }
 
+/// Check the last of some files, which can import the others as `a`, `b` and so on.
+pub fn check_files(name: &str, sources: &[String]) -> (bool, String) {
+    let dir = std::env::temp_dir().join(format!("heather-files-{}-{name}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let paths: Vec<_> = sources.iter().zip('a'..).map(|(source, name)| {
+        let path = dir.join(format!("{name}.hthr"));
+        fs::write(&path, source).unwrap();
+        path
+    }).collect();
+    let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(&dir)
+        .arg("--cache").arg(format!("{ROOT}/target/k1-cache")).arg(paths.last().unwrap()).output().unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+}
+
 /// Each source has to be refused with a message that says `why`.
 pub fn wrong_refusals(name: &str, imports: &str, refused: &[(&str, &str)]) {
     let sources: Vec<_> = refused.iter().map(|(source, _)| format!("{imports}{source}\n")).collect();

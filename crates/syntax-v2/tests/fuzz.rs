@@ -98,7 +98,7 @@ fn grammar() {
         inst theorem b: P = p;
         inst fn f.[u,v,](x: T,) → U {
             if x {} else { return; };
-            match x : |y: T| P(y) {
+            match x as |y: T| P(y) {
                 (A(), B::C(0, _), (z,)) => @m::f.[u,v,](a = ?n, ()).field?.0,
                 _ => (x,),
             }

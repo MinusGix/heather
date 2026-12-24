@@ -10,12 +10,30 @@ structure Signature where
   arity : Nat → Option Nat
   typeAt : Nat → List Level → Expr
   bodyAt : Nat → List Level → Option Expr
+  /-- The number of arguments in front of the target of a recursor or projection. -/
+  target : Nat → Option Nat := fun _ => none
+  /-- What it reduces to, given those arguments and a target. -/
+  rule : Nat → List Level → List Expr → Expr → Option Expr := fun _ _ _ _ => none
+  /-- For a structure with η at these arguments, its projections there. -/
+  struct : Nat → List Level → List Expr → Option (List Expr) := fun _ _ _ => none
+  /-- The instances that a development uses. Only `K1.Model` looks at this and at `top`. -/
+  usable : Nat → List Level → Prop := fun _ _ => True
+  /-- The highest `u` for which a development uses `Sort u` as a term. The sets are there for 2,
+  so `List.{u}` has a type for `u ≤ 2` only. -/
+  top : Nat := 2
+
+/-- No data types, so only definitions add reductions. -/
+class Bare (D : Signature) : Prop where
+  target : ∀ {i n}, D.target i ≠ some n
+  struct : ∀ {i ls ps fs}, D.struct i ls ps ≠ some fs
 
 def Valid (D : Signature) (u : Level) :=
   u.Canonical ∧ ∀ p ∈ u.params, p.1 < D.universes
 
 def InstanceOf (D : Signature) (i : Nat) (ls : List Level) :=
   D.arity i = some ls.length ∧ ∀ l ∈ ls, Valid D l
+
+def apps (f : Expr) (args : List Expr) : Expr := args.foldl .App f
 
 /-- Newest first. A stored domain lives in the tail of its slot. -/
 abbrev Ctx := List Expr
@@ -42,6 +60,99 @@ inductive Step (D : Signature) : Expr → Expr → Prop where
   | packed : Step D p q → Step D (.ElimSquash m b p) (.ElimSquash m b q)
   | inner : Step D p q → Step D (.UnsquashEmpty p) (.UnsquashEmpty q)
   | target : Step D p q → Step D (.ElimNat m b s p) (.ElimNat m b s q)
+  | rule : InstanceOf D i ls → D.bodyAt i ls = none → D.target i = some args.length →
+      f = apps (.Const i ls) args → D.rule i ls args a = some b → Step D (.App f a) b
+
+theorem apps_snoc (f : Expr) (as : List Expr) (a : Expr) :
+    apps f (as ++ [a]) = .App (apps f as) a := by simp [apps]
+
+theorem apps_const (h : apps (.Const i ls) args = e) :
+    args = [] ∧ e = .Const i ls ∨
+      ∃ as a, args = as ++ [a] ∧ e = .App (apps (.Const i ls) as) a := by
+  rcases args.eq_nil_or_concat with rfl | ⟨as, a, rfl⟩
+  · exact .inl ⟨rfl, h.symm⟩
+  · rw [List.concat_eq_append, apps_snoc] at h
+    exact .inr ⟨as, a, by simp, h.symm⟩
+
+private theorem app_apps (h : .App f a = apps (.Const i ls) args) :
+    ∃ as, args = as ++ [a] ∧ f = apps (.Const i ls) as := by
+  rcases apps_const h.symm with ⟨_, h⟩ | ⟨as, b, e, h⟩
+  · cases h
+  · injection h with l r
+    exact ⟨as, r ▸ e, l⟩
+
+theorem apps_inj (h : apps (.Const i ls) as = apps (.Const j us) bs) :
+    i = j ∧ ls = us ∧ as = bs := by
+  generalize e : apps (.Const j us) bs = x at h
+  induction x generalizing as bs with
+  | App f a ih =>
+    obtain ⟨_, rfl, l⟩ := app_apps h.symm
+    obtain ⟨_, rfl, r⟩ := app_apps e.symm
+    obtain ⟨rfl, rfl, rfl⟩ := ih r.symm l.symm
+    exact ⟨rfl, rfl, rfl⟩
+  | _ =>
+    rcases apps_const h with ⟨rfl, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+    try rcases apps_const e with ⟨rfl, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+    try exact ⟨rfl, rfl, rfl⟩
+
+/-- A recursor or projection without its target is stuck. -/
+theorem Step.stuck {D : Signature} (body : D.bodyAt i ls = none) (target : D.target i = some n)
+    (h : Step D (apps (.Const i ls) args) e) : n < args.length := by
+  generalize eq : apps (.Const i ls) args = x at h
+  induction h generalizing args with
+  | delta _ b =>
+    rcases apps_const eq with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+    rw [body] at b; cases b
+  | appFn _ ih =>
+    obtain ⟨_, rfl, l⟩ := app_apps eq.symm
+    have := ih l.symm
+    rw [List.length_append]; omega
+  | rule _ _ t f _ =>
+    obtain ⟨_, rfl, l⟩ := app_apps eq.symm
+    obtain ⟨rfl, _, rfl⟩ := apps_inj (l.symm.trans f)
+    rw [target] at t; cases t
+    simp
+  | beta =>
+    obtain ⟨_, _, l⟩ := app_apps eq.symm
+    rcases apps_const l.symm with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+  | _ => rcases apps_const eq with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+
+/-- At most one rule applies. -/
+theorem step_unique {D : Signature} (a : Step D e x) (b : Step D e y) : x = y := by
+  induction a generalizing y with
+  | rule _ body t f r =>
+    subst f
+    generalize eq : Expr.App _ _ = z at b
+    cases b with
+    | rule _ _ _ g r' =>
+      injection eq with l m
+      obtain ⟨rfl, rfl, rfl⟩ := apps_inj (l.trans g)
+      subst m
+      exact Option.some.inj (r.symm.trans r')
+    | appFn s =>
+      injection eq with l
+      exact (Nat.lt_irrefl _ (Step.stuck body t (l ▸ s))).elim
+    | beta =>
+      injection eq with l
+      rcases apps_const l with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+    | _ => cases eq
+  | appFn s ih =>
+    cases b with
+    | appFn t => rw [ih t]
+    | beta => cases s
+    | rule _ body t f _ => subst f; exact (Nat.lt_irrefl _ (s.stuck body t)).elim
+  | beta =>
+    cases b with
+    | beta => rfl
+    | appFn s => cases s
+    | rule _ _ _ f _ => rcases apps_const f.symm with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+  | _ =>
+    cases b <;> try rfl
+    all_goals first
+      | congr 1; apply_assumption; assumption
+      | rename_i h; cases h
+      | solve | rename_i h _; cases h
+      | rename_i _ h _ t; exact Option.some.inj (h.symm.trans t)
 
 def fresh (f : Expr) := Expr.App (f.shift 1 0) (.Var 0)
 
@@ -166,6 +277,9 @@ inductive Edge (D : Signature) : Ctx → Expr → Expr → Expr → Prop where
   | elimNat : Conv D G F m n → Conv D G (.App m .Zero) b c →
       Conv D G (natStep m) s r → Conv D G .Nat x y →
       Edge D G (.App m x) (.ElimNat m b s x) (.ElimNat n c r y)
+  | struct (F : Nat → Expr) : InstanceOf D i ls → T = apps (.Const i ls) ps →
+      D.struct i ls ps = some fs →
+      (∀ i f, fs[i]? = some f → Conv D G (F i) (.App f x) (.App f y)) → Edge D G T x y
 end
 
 inductive Context (D : Signature) : Ctx → Prop where

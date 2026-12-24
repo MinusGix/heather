@@ -2257,7 +2257,7 @@ record Good(i: Instr, fs: List<Form>) {
 namespace Good {
     theorem nil({ i: Instr }): Good(i, Nil) { Good(all = |_| |case| by ground(case), slots = |_| |case| by ground(case)) }
 
-    theorem append({ i: Instr }, { fs, gs: List<Form> }, x: Good(i, fs), y: Good(i, gs)): Good(i, append(fs, gs)) {
+    theorem append({ i: Instr }, { fs, gs: List<Form> }, x: Good(i, fs), y: Good(i, gs)): Good(i, std::data::list::list::append(fs, gs)) {
         Good(all = |f, m| match Complete::mem_append(fs, gs, m) {
             inl(a) => x.all(f, a),
             inr(a) => y.all(f, a)

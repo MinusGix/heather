@@ -87,21 +87,21 @@ data the search found; a wrong one is refused by that `refl`.
 ## 3. The normal form
 
 `RingPoly` is a list of `PTerm(c, m, rest)`, a coefficient times a
-monomial, where a monomial is a dense exponent vector over the atom list
-with no trailing zero. The list is sorted by the lexicographic order on
-vectors, a shorter one first, and has no zero coefficient. That order is the
-order of the vectors padded with zeros (a vector with no trailing zero that
-extends another has a nonzero entry past it), and padding order is preserved
-by adding a fixed vector, so `scale` — one term times a polynomial — keeps a
-normal form sorted without re-sorting. `add` is a merge, `mul` is a sum of
-`scale`s.
+monomial, and a monomial is a list of `MPow(atom, exponent, rest)` in the
+order of the atoms, without exponents of zero. The greater of two monomials
+has the greater exponent at the first atom where they differ. Multiplying
+both by the same monomial keeps that order, so `scale` — one term times a
+polynomial — keeps a normal form sorted without re-sorting. `add` is a merge,
+`mul` is a sum of `scale`s, and `RingMono::mul` merges two lists of powers in
+the same way as `add`. (Until December 2026 a monomial was the list of the
+exponents of all atoms, and every comparison walked it.)
 
 **Only completeness depends on the order.** Every soundness lemma holds
 whatever order the comparison picks. The comparison says what it promises
 through `RingPoly::Same(o, m, n)`, a type that is `m = n` at `RSame` and a
 trivially true `m = m` otherwise, so no proof needs constructor
-disjointness, and the one fact the merge needs — equal vectors have equal
-monomials — comes from `cmp_same`. A mistake in `cmp` could only make two
+disjointness, and the one fact the merge needs — monomials that compare as
+the same are equal — comes from `cmp_same`. A mistake in `cmp` could only make two
 equal polynomials print differently.
 
 Two choices kept the proof small, and each was about the proof rather than
@@ -111,7 +111,10 @@ the computation:
   recurses on either argument depending on the comparison, which is not
   structural. `add(p)` recurses on `p` and hands the merged tail to
   `add_into`, which recurses on `q` alone. Each soundness lemma is then
-  induction on one list.
+  induction on one list. `add_into` gets what it merges as arguments of the
+  recursion (`generalizing`). If its cases mentioned them, a rest that isn't
+  computed yet would hold three copies of the rest before it. The small kernel
+  doesn't share copies, so its time tripled with each term.
 - **The comparison result as an argument.** `add_step(o, …)` takes the
   comparison's result and the three possible continuations, so its lemma is a
   `match` on a variable. The continuations are not evaluated unless taken

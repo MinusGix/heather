@@ -4,6 +4,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
+import std::num::nat::{ sub };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Thread::Act;
@@ -16,6 +17,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::names;
 
 namespace Native {
     // ## The convention
@@ -24,22 +26,35 @@ namespace Native {
     struct Convention {
         args: List<Nat>,
         results: List<Nat>,
-        // These have their old values when the routine returns.
-        kept: List<Nat>
+        // These have their old values when the routine returns. They can be words of the caller's, too.
+        kept: List<Nat>,
+        // How many words of arguments don't come in registers. The caller has them in its
+        // first slots, and the routine may change them.
+        over: Nat
     }
 
-    // The one that C uses on Linux and macOS: rdi, rsi, rdx, rcx, r8, r9.
-    fn system_v(ways: Ways()) → Convention {
-        Convention::mk([4, 3, 2, 1, 5, 6], match ways {
+    // `n` places, from `p` on.
+    fn places_from(n: Nat) → Nat → List<Nat> {
+        match n {
+            Zero => λ _ => Nil,
+            Succ(_) with (rest) => λ p => Cons(p, rest(Succ(p)))
+        }
+    }
+
+    // The one that C uses on Linux and macOS, for this many words of arguments: rdi, rsi,
+    // rdx, rcx, r8, r9, and then the stack.
+    fn system_v(words: Nat, ways: Ways()) → Convention {
+        Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(sub(words, 6))(15)), match ways {
             Cons(_, Nil) => [0, 2, 1, 3, 4, 5, 6, 7, 8],
             _ => [2, 1, 3, 4, 5, 6, 7, 8]
-        }, [9, 10, 11, 12, 13, 14])
+        }, [9, 10, 11, 12, 13, 14], sub(words, 6))
     }
 
     // ## How many words
     fn words_in(t: Ty) → Nat {
         match t {
             buffer(_) => 2,
+            thing(_) => 0,
             _ => 1
         }
     }
@@ -75,23 +90,6 @@ namespace Native {
         }
     }
 
-    fn nth_place(ps: List<Nat>) → Nat → Nat {
-        match ps {
-            Nil => λ _ => 0,
-            Cons(p, _) with (rest) => λ k => match k {
-                Zero => p,
-                Succ(k) => rest(k)
-            }
-        }
-    }
-
-    fn within(a: Nat, xs: List<Nat>) → Bool {
-        match xs {
-            Nil => false,
-            Cons(x, _) with (rest) => way(same(x, a), true, rest)
-        }
-    }
-
     // ## Calls
     // The arguments in words of their own, one after another.
     fn args_count(f: Routine) → Nat { after_params(f.params)(0) }
@@ -110,39 +108,59 @@ namespace Native {
     // There are places for all that the routine takes and gives back.
     fn fits(v: Convention, f: Routine) → Bool { way(leb(args_count(f), len(v.args)), leb(results_count(f), len(result_places(v, f.ways))), false) }
 
-    // What a caller has to know of a routine besides its types: the buffers that it may
-    // change, and the ones that each way to return gives back. The buffers among its
-    // parameters are numbered in order.
-    struct Summary {
-        wrote: List<Nat>,
-        back: Nat → List<Nat>
-    }
+    // The same convention seen by the routine itself, with `n` slots of its own: the return
+    // address is above these, and then come the words that the caller has in its first slots.
+    // The return address is a word that has to be there at the end, as those in the kept registers.
+    fn seen_inside(n: Nat, p: Nat) → Nat { way(leb(15, p), p + Succ(n), p) }
 
-    // `areas` says for each buffer among the arguments in which area of the caller it lies.
-    struct Call {
-        f: Routine,
-        areas: List<Nat>
-    }
-
-    // The caller's areas of the buffers with these numbers.
-    fn as_called(areas: List<Nat>, xs: List<Nat>) → List<Nat> {
-        match xs {
+    fn all_inside(n: Nat, ps: List<Nat>) → List<Nat> {
+        match ps {
             Nil => Nil,
-            Cons(x, _) with (rest) => Cons(nth_place(areas)(x), rest)
+            Cons(p, _) with (rest) => Cons(seen_inside(n, p), rest)
         }
     }
 
-    // An instruction, or a call.
-    inductive Step<I, C> {
-        simple(i: I),
-        call(c: C)
+    fn from_inside(n: Nat, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), v.results, Cons(15 + n, all_inside(n, v.kept)), v.over) }
+
+    // What a caller has to know of a routine besides its types: the buffers that it may
+    // change, and for each way to return, which ones it may give back. The buffers among its
+    // parameters are numbered in order, from `first_own` on. The numbers before that are for
+    // the constants of the program and for the things that it is lent. A way that has nothing
+    // here is one that it never returns by.
+    struct Summary {
+        wrote: List<Nat>,
+        back: Nat → Option<Homes()>
     }
 
-    // What is assumed about the routines. `Runs(c, xs, m)(Q)` says that the call may be made
-    // with the words `xs` and the memory `m`, and that `Q` holds of the words and the memory
-    // that come back.
-    struct Calls {
-        Runs: Call → (Nat → Bits(64)) → Bytewise → ((Nat → Bits(64)) → Bytewise → Sort) → Sort,
-        weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Bytewise) → (P, Q: (Nat → Bits(64)) → Bytewise → Sort) → ((ys: Nat → Bits(64)) → (m': Bytewise) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
+    // `areas` has the caller's number for each buffer among the arguments. The numbers below
+    // `next` mean something there, and `names` says what is known of them.
+    struct Call {
+        f: Routine,
+        areas: List<Nat>,
+        names: Names(),
+        next: Nat
     }
+
+    // The caller's number for each number that the called routine has.
+    fn numbered(areas: List<Nat>) → List<Nat> { Cons(0, Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, areas)))))) }
+
+    // An instruction, a call, or the address of a constant: `d` gets the place that is `k`
+    // bytes into the program's constants. What the last two do depends on the program.
+    inductive Step<I, C> {
+        simple(i: I),
+        call(c: C),
+        address(d, k: Nat)
+    }
+
+    // What is assumed about the rest of the program. `Runs(c, xs, m)(Q)` says that the call may
+    // be made with the words `xs` and the memory `m`, and that `Q` holds of the words and the
+    // memory that come back. The program's constants start at `home`.
+    struct Calls {
+        home: Linear,
+        Runs: Call → (Nat → Bits(64)) → Memory → ((Nat → Bits(64)) → Memory → Sort) → Sort,
+        weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Memory) → (P, Q: (Nat → Bits(64)) → Memory → Sort) → ((ys: Nat → Bits(64)) → (m': Memory) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
+    }
+
+    // The constant that is `k` bytes after the first one.
+    fn constant_at(home: Linear, k: Nat) → Linear { BitVec::add(home, BitVec::ofNat(k)) }
 }

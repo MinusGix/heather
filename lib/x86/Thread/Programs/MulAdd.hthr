@@ -1,0 +1,71 @@
+// `a * b + c` for doubles in XMM0, XMM1 and XMM2, with the result in XMM0. Both operations round, and
+// they do it as MXCSR says. The code is bytes that the full model decodes. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Mxcsr;
+import x86::Std::List;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Encoded;
+import x86::Thread::FloatSteps;
+import x86::Thread::FloatValues;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree::{ Rights, Linear, Bytewise };
+import x86::Thread::Vecs;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+namespace Asm {
+    fn doubleOp(op: FloatOp, dst, src: Xmm) → Instr { Instr::simdFloat(SimdFloat::scalar(op, IeeePrecision::double, Scalar::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src))))) }
+}
+
+namespace MulAdd {
+    fn code → Code { [asm([0xF2, 0x0F, 0x59, 0xC1], Asm::doubleOp(FloatOp::mul, Xmm::x0, Xmm::x1)), asm([0xF2, 0x0F, 0x58, 0xC2], Asm::doubleOp(FloatOp::add, Xmm::x0, Xmm::x2)), asm([0xC3], Asm::ret)] }
+
+    fn features → List<Feature> { [Feature::sse2] }
+
+    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+
+    // The sum of the rounded product and the third number, as the model adds and multiplies doubles.
+    fn answer(v: View) → Bits(64) {
+        let c = v.kept.mxcsr;
+        Double::on(FloatOp::add, c, Double::on(FloatOp::mul, c, Double::of(View::xmm(v, Xmm::x0)), Double::of(View::xmm(v, Xmm::x1))), Double::of(View::xmm(v, Xmm::x2)))
+    }
+
+    record Given(own: Rights, v: View) {
+        call: Called(own, v),
+        // No exception of floating point is a fault. The ABI starts a program this way.
+        masked: Mxcsr::masksAll(v.kept.mxcsr) == true
+    }
+
+    record Done(v, w: View) {
+        returned: HasReturned(v, w),
+        result: Double::of(View::xmm(w, Xmm::x0)) == answer(v),
+        memory: w.mem == v.mem
+    }
+
+    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Done(v), v) {
+        let mine = Rights::using(own, features);
+        let c = v.kept.mxcsr;
+        let a = View::xmm(v, Xmm::x0);
+        let b = Double::of(View::xmm(v, Xmm::x1));
+        let d = Double::of(View::xmm(v, Xmm::x2));
+        let x1 = VecMem::reg(Xmm::reg(Xmm::x1));
+        let x2 = VecMem::reg(Xmm::reg(Xmm::x2));
+        let product = Double::after(FloatOp::mul, Encoding::legacy, x1, c, a, a, b);
+        let sum = Double::after(FloatOp::add, Encoding::legacy, x2, c, product, product, d);
+        let first = Double::after_is(FloatOp::mul, Encoding::legacy, x1, c, a, a, Double::of(a), b, Refl());
+        let second = Double::after_is(FloatOp::add, Encoding::legacy, x2, c, product, product, Double::on(FloatOp::mul, c, Double::of(a), b), d, first);
+        // `map_eq` compares the registers. The numbers in them would be compared bit by bit.
+        Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (g.masked, (g.masked, (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = chain(map_eq(Double::of, _, sum, Refl()), second), memory = Refl()))))))
+    }
+}

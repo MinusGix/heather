@@ -46,6 +46,7 @@ theorem inert_progress_id (e : ∀ i, Sample (ρ i) ∨ ρ i = .Nat ∨ (∃ j, 
     first | rw [inst_var] at eq; rw [← eq] at orig; exact False.elim (inert e _ _ orig)
           | injection eq
   case delta.Const => rename_i h _ _ _ _ _; cases h.1
+  case rule.App => contradiction
   case appFn.App =>
     rename_i st ih x a ex ea
     exact (ih (f := x) ex st).lift (F := fun t => .App t a) .appFn .app

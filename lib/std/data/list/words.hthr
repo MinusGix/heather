@@ -112,17 +112,17 @@ theorem unchanged<A>(xs: List<A>, i, k: Nat, v: A): ((k == i) → Empty) → nth
 
 theorem nth_put_at_other<A>(xs: List<A>, i: Nat, v: A, h: i < len(xs), k: Nat, ne: (k == i) → Empty): nth(put_at(xs, i, v, h), k) == nth(xs, k) { unchanged(xs, i, k, v, ne) }
 
-struct Read<A>(xs: List<A>, i: Nat) {
+struct Element<A>(xs: List<A>, i: Nat) {
     val: A,
     found: nth(xs, i) == Some(val)
 }
 
-fn read_index<A>(xs: List<A>, i: Nat) → i < len(xs) → Read<A>(xs, i) {
+fn read_index<A>(xs: List<A>, i: Nat) → i < len(xs) → Element<A>(xs, i) {
     match xs generalizing (i) {
         Nil => |h: i < 0| false_elim(below_empty(i, h)),
         Cons(x, t) with (ih) => match i {
-            Zero => |h: 0 < Succ(len(t))| Read::mk(x, Refl()),
-            Succ(j) => |h: Succ(j) < Succ(len(t))| Read::mk(ih(j, below_tail(j, len(t), h)).val, ih(j, below_tail(j, len(t), h)).found),
+            Zero => |h: 0 < Succ(len(t))| Element::mk(x, Refl()),
+            Succ(j) => |h: Succ(j) < Succ(len(t))| Element::mk(ih(j, below_tail(j, len(t), h)).val, ih(j, below_tail(j, len(t), h)).found),
         },
     }
 }

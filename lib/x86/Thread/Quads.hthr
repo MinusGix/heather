@@ -1,0 +1,116 @@
+// Vectors of four 32-bit words, for proofs about programs. `Quad(x, a, b, c, d)` says that the lanes of
+// `x` are these words, the lowest first, and a theorem for each instruction says which words its result
+// has. The values are written as the view has them (`Made`). This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Arith;
+import x86::Thread::LaneBits;
+import x86::Thread::Made;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::VecRecipe;
+import x86::Thread::WideMemory;
+import x86::Thread::Words;
+
+theorem added({ a, b, c, d: Bits(32) }, e: a == c, f: b == d): a + b == c + d { by rw(e, f) }
+
+theorem same_two(f: Bits(128) → Bits(128) → Bits(128), { a, b, c, d: Bits(128) }, e: a == c, g: b == d): f(a, b) == f(c, d) { by rw(e, g) }
+
+theorem Shuffle::groups({ n: Nat }, w, group: Nat, control: Byte, a, b: Bits(n), i: Nat, h: Lt(i, n / w)): Bits::lane(Shuffle::shuffleGroups(w, group, control, a, b), w, i) == Bits::lane(if blt(i % group, group / 2) { a } else { b }, w, ((i / group) * group) + Bits::field(control, ((group / 2) * i) % 8, group / 2)) { Lanes::of(n, w, |i| Bits::lane(if blt(i % group, group / 2) { a } else { b }, w, ((i / group) * group) + Bits::field(control, ((group / 2) * i) % 8, group / 2)), i, h) }
+
+theorem Shuffle::unpacked({ n: Nat }, half: Half, w: Nat, a, b: Bits(n), i: Nat, h: Lt(i, n / w)): Bits::lane(Shuffle::unpackBlock(half, w, a, b), w, i) == Bits::lane(if beq(i % 2, 0) { a } else { b }, w, ((Half::index(half) * (n / w)) + i) / 2) { Lanes::of(n, w, |i| Bits::lane(if beq(i % 2, 0) { a } else { b }, w, ((Half::index(half) * (n / w)) + i) / 2), i, h) }
+
+// A function on blocks of 128 bits, for a vector that is one block.
+theorem Lanes::one_block(f: Bits(128) → Bits(128) → Bits(128), a, b: Bits(128)): Lanes::zipLanes(128, f, a, b) == f(a, b) { chain(flip(Lanes::only(Lanes::zipLanes(128, f, a, b))), chain(Lanes::zip(128, f, a, b, 0, le_of_leb(1, 1, Refl())), same_two(f, Lanes::only(a), Lanes::only(b)))) }
+
+namespace Bytewise {
+    // A lane of what lies in memory is what lies at its place. `k` is its size in bytes.
+    theorem lane_there(m: Bytewise, n, t: Nat, la: Linear, k, j: Nat, whole: n == 8 * t, inside: Le(k * Succ(j), t)): Bits::lane(word(m, n, t, la), 8 * k, j) == word(m, 8 * k, k, la + bv(k * j, 64)) {
+        Lanes::same_bytes(k, _, _, |q, h| {
+            have within: Lt(k * j + q, t) = Lanes::in_lane(k, k * j, k * Succ(j), q, t, mul_succ(k, j), h, inside);
+            chain(Lanes::inner(word(m, n, t, la), 8 * k, 8, k, j, q, Refl(), h), chain(word_lane(m, n, t, la, whole, k * j + q, within), chain(map_eq(m, _, _, flip(Linear::plus_plus(la, k * j, q))), flip(word_lane(m, 8 * k, k, la + bv(k * j, 64), Refl(), q, h)))))
+        })
+    }
+}
+
+record Quad(x: Bits(128), a, b, c, d: Bits(32)) {
+    first: Bits::lane(x, 32, 0) == a,
+    second: Bits::lane(x, 32, 1) == b,
+    third: Bits::lane(x, 32, 2) == c,
+    fourth: Bits::lane(x, 32, 3) == d
+}
+
+namespace Quad {
+    theorem same({ x, y: Bits(128) }, { a, b, c, d: Bits(32) }, e: x == y, q: Quad(y, a, b, c, d)): Quad(x, a, b, c, d) { eq_subst_r(|x: Bits(128)| Quad(x, a, b, c, d), flip(e), q) }
+
+    record Same(a, b, c, d, a', b', c', d': Bits(32)) {
+        first: a == a',
+        second: b == b',
+        third: c == c',
+        fourth: d == d'
+    }
+
+    theorem same_words({ x: Bits(128) }, { a, b, c, d, a', b', c', d': Bits(32) }, p: Quad(x, a, b, c, d), q: Quad(x, a', b', c', d')): Same(a, b, c, d, a', b', c', d') { Same(first = chain(flip(p.first), q.first), second = chain(flip(p.second), q.second), third = chain(flip(p.third), q.third), fourth = chain(flip(p.fourth), q.fourth)) }
+
+    // Four words in memory.
+    fn word(m: Bytewise, la: Linear, j: Nat) → Bits(32) { Bytewise::word(m, 32, 4, la + bv(4 * j, 64)) }
+
+    theorem loaded(m: Bytewise, la: Linear): Quad(Bytewise::word(m, 128, 16, la), word(m, la, 0), word(m, la, 1), word(m, la, 2), word(m, la, 3)) {
+        have at: (j: Nat) → leb(4 * Succ(j), 16) == true → Bits::lane(Bytewise::word(m, 128, 16, la), 32, j) == word(m, la, j) = |j, h| Bytewise::lane_there(m, 128, 16, la, 4, j, Refl(), le_of_leb(_, _, h));
+        Quad(first = at(0, Refl()), second = at(1, Refl()), third = at(2, Refl()), fourth = at(3, Refl()))
+    }
+
+    // PXOR
+    fn xored(x, k: Bits(128)) → Bits(128) { Made::by (Operands::applied(|_, _| Lanes::zipLanes(64, |a, b| PackedOp::apply(a, b, PackedOp::pxor)), 128, 128), (x, (x, (k, ())))) }
+
+    theorem xored_is(x, k: Bits(128)): xored(x, k) == x ⊕ k { chain(Operands::applied_is(|_, _| Lanes::zipLanes(64, |a, b| PackedOp::apply(a, b, PackedOp::pxor)), x, x, k), Lanes::zip_xor(x, k)) }
+
+    // PADDD
+    theorem sum({ old, x, y: Bits(128) }, { a, b, c, d, a', b', c', d': Bits(32) }, p: Quad(x, a, b, c, d), q: Quad(y, a', b', c', d')): Quad(Made::by (Operands::applied(|_, _| Lanes::zipLanes(32, |a, b| PackedOp::apply(a, b, PackedOp::padd)), 128, 128), (old, (x, (y, ())))), a + a', b + b', c + c', d + d') {
+        let add: Bits(32) → Bits(32) → Bits(32) = |a, b| PackedOp::apply(a, b, PackedOp::padd);
+        have at: (j: Nat) → Lt(j, 4) → (u, w: Bits(32)) → Bits::lane(x, 32, j) == u → Bits::lane(y, 32, j) == w → Bits::lane(Lanes::zipLanes(32, add, x, y), 32, j) == u + w = |j, h, u, w, e, f| chain(Lanes::zip(32, add, x, y, j, h), added(e, f));
+        same(Operands::applied_is(|_, _| Lanes::zipLanes(32, add), old, x, y), Quad(first = at(0, le_of_leb(1, 4, Refl()), _, _, p.first, q.first), second = at(1, le_of_leb(2, 4, Refl()), _, _, p.second, q.second), third = at(2, le_of_leb(3, 4, Refl()), _, _, p.third, q.third), fourth = at(3, le_of_leb(4, 4, Refl()), _, _, p.fourth, q.fourth)))
+    }
+
+    fn swizzled(control: Nat) → VecFn { |_, _, _, x| ShuffleOp::apply(bv(control, 8), x, ShuffleOp::pshufd) }
+
+    // PSHUFD
+    theorem swizzle({ old, left, x: Bits(128) }, control: Nat, i: Nat, h: Lt(i, 4)): Bits::lane(Made::by (Operands::applied(swizzled(control), 128, 128), (old, (left, (x, ())))), 32, i) == Bits::lane(if blt(i % 4, 2) { x } else { x }, 32, ((i / 4) * 4) + Bits::field(bv(control, 8), (2 * i) % 8, 2)) { chain(map_eq(|y: Bits(128)| Bits::lane(y, 32, i), _, _, Operands::applied_is(swizzled(control), old, left, x)), Shuffle::groups(32, 4, bv(control, 8), x, x, i, h)) }
+
+    // 0x1B turns the words around.
+    theorem reversed({ old, left, x: Bits(128) }, { a, b, c, d: Bits(32) }, p: Quad(x, a, b, c, d)): Quad(Made::by (Operands::applied(swizzled(27), 128, 128), (old, (left, (x, ())))), d, c, b, a) { Quad(first = chain(swizzle(27, 0, le_of_leb(1, 4, Refl())), p.fourth), second = chain(swizzle(27, 1, le_of_leb(2, 4, Refl())), p.third), third = chain(swizzle(27, 2, le_of_leb(3, 4, Refl())), p.second), fourth = chain(swizzle(27, 3, le_of_leb(4, 4, Refl())), p.first)) }
+
+    // 0x0E takes the upper two.
+    theorem upper({ old, left, x: Bits(128) }, { a, b, c, d: Bits(32) }, p: Quad(x, a, b, c, d)): Quad(Made::by (Operands::applied(swizzled(14), 128, 128), (old, (left, (x, ())))), c, d, a, a) { Quad(first = chain(swizzle(14, 0, le_of_leb(1, 4, Refl())), p.third), second = chain(swizzle(14, 1, le_of_leb(2, 4, Refl())), p.fourth), third = chain(swizzle(14, 2, le_of_leb(3, 4, Refl())), p.first), fourth = chain(swizzle(14, 3, le_of_leb(4, 4, Refl())), p.first)) }
+
+    fn unpacked(half: Half) → VecFn { |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, 64)) }
+
+    // Two halves of 64 bits, `y` and then `z`.
+    theorem of_halves({ x, y, z: Bits(128) }, i, j: Nat, low: Bits::lane(x, 64, 0) == Bits::lane(y, 64, i), high: Bits::lane(x, 64, 1) == Bits::lane(z, 64, j)): Quad(x, Bits::lane(y, 32, 2 * i + 0), Bits::lane(y, 32, 2 * i + 1), Bits::lane(z, 32, 2 * j + 0), Bits::lane(z, 32, 2 * j + 1)) {
+        have at: (w: Bits(128)) → (i, k: Nat) → Lt(k, 2) → Bits::lane(Bits::lane(w, 64, i), 32, k) == Bits::lane(w, 32, 2 * i + k) = |w, i, k, h| Lanes::inner(w, 64, 32, 2, i, k, Refl(), h);
+        have move: (u, w: Bits(128)) → (i, j, k: Nat) → Lt(k, 2) → Bits::lane(u, 64, i) == Bits::lane(w, 64, j) → Bits::lane(u, 32, 2 * i + k) == Bits::lane(w, 32, 2 * j + k) = |u, w, i, j, k, h, e| chain(flip(at(u, i, k, h)), chain(map_eq(|v: Bits(64)| Bits::lane(v, 32, k), _, _, e), at(w, j, k, h)));
+        Quad(first = move(x, y, 0, i, 0, le_of_leb(1, 2, Refl()), low), second = move(x, y, 0, i, 1, le_of_leb(2, 2, Refl()), low), third = move(x, z, 1, j, 0, le_of_leb(1, 2, Refl()), high), fourth = move(x, z, 1, j, 1, le_of_leb(2, 2, Refl()), high))
+    }
+
+    // PUNPCKLQDQ and PUNPCKHQDQ
+    theorem unpack({ old, x, y: Bits(128) }, half: Half, i: Nat, h: Lt(i, 2)): Bits::lane(Made::by (Operands::applied(unpacked(half), 128, 128), (old, (x, (y, ())))), 64, i) == Bits::lane(if beq(i % 2, 0) { x } else { y }, 64, ((Half::index(half) * 2) + i) / 2) { chain(map_eq(|z: Bits(128)| Bits::lane(z, 64, i), _, _, chain(Operands::applied_is(unpacked(half), old, x, y), Lanes::one_block(Shuffle::unpackBlock(half, 64), x, y))), Shuffle::unpacked(half, 64, x, y, i, h)) }
+
+    theorem lows({ old, x, y: Bits(128) }, { a, b, c, d, e, f, g, h: Bits(32) }, p: Quad(x, a, b, c, d), q: Quad(y, e, f, g, h)): Quad(Made::by (Operands::applied(unpacked(Half::low), 128, 128), (old, (x, (y, ())))), a, b, e, f) {
+        let r = of_halves(0, 0, unpack(old := old, x := x, y := y, Half::low, 0, le_of_leb(1, 2, Refl())), unpack(old := old, x := x, y := y, Half::low, 1, le_of_leb(2, 2, Refl())));
+        Quad(first = chain(r.first, p.first), second = chain(r.second, p.second), third = chain(r.third, q.first), fourth = chain(r.fourth, q.second))
+    }
+
+    theorem highs({ old, x, y: Bits(128) }, { a, b, c, d, e, f, g, h: Bits(32) }, p: Quad(x, a, b, c, d), q: Quad(y, e, f, g, h)): Quad(Made::by (Operands::applied(unpacked(Half::high), 128, 128), (old, (x, (y, ())))), c, d, g, h) {
+        let r = of_halves(1, 1, unpack(old := old, x := x, y := y, Half::high, 0, le_of_leb(1, 2, Refl())), unpack(old := old, x := x, y := y, Half::high, 1, le_of_leb(2, 2, Refl())));
+        Quad(first = chain(r.first, p.third), second = chain(r.second, p.fourth), third = chain(r.third, q.third), fourth = chain(r.fourth, q.fourth))
+    }
+}

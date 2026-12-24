@@ -511,6 +511,57 @@ fn indexed_observation_with_a_function_telescope() {
     eq(&env, con(1).apps([nat(), lit(9), next]), lit(5));
 }
 
+/// S.{u} : Sort u, with next.{u} : S → Unit.{u} → S. The corecursor is S.corec.{u,v}.
+fn reacting() -> Env {
+    let mut env = Env::default();
+    add(
+        &mut env,
+        Decl::CoInd(CoIndDecl {
+            univ_params: 1,
+            params: vec![],
+            indices: vec![],
+            sort: L::param(0),
+            fields: vec![Rec { member: 0, tele: vec![Unit(L::param(0)).expr()], indices: vec![] }],
+        }),
+    );
+    env
+}
+/// next.{at} (S.corec.{ls} Nat (λ n _. n) 0), where the step is for S.{1}.
+fn next(at: u64, ls: Vec<L>) -> Expr {
+    let step = lam(nat(), lam(Unit(L::constant(1)).expr(), var(1)));
+    Const(1, vec![L::constant(at)]).expr().app(Const(2, ls).expr().apps([nat(), step, zero()]))
+}
+
+#[test]
+fn a_projection_takes_the_levels_of_the_corec() {
+    let env = reacting();
+    let domain = |t: &Expr| match &*env.checker(0, GAS).whnf(t).unwrap() {
+        Lam(a, _) => a.clone(),
+        e => panic!("{e:?}"),
+    };
+    let ls = vec![L::constant(1), z()];
+    let typed = next(1, ls.clone());
+    env.infer(0, &typed, GAS).unwrap();
+    assert_eq!(domain(&typed), Unit(L::constant(1)).expr());
+    // Not well typed, so only this reduction can tell the two levels apart.
+    let mixed = next(2, ls);
+    assert_eq!(env.infer(0, &mixed, GAS), Err(Error::Mismatch));
+    assert_eq!(domain(&mixed), Unit(L::constant(1)).expr());
+}
+
+#[test]
+fn a_corec_without_levels_is_refused() {
+    let mut env = reacting();
+    let bad = next(1, vec![]);
+    assert_eq!(env.infer(0, &bad, GAS), Err(Error::Level));
+    assert_eq!(env.whnf(0, &bad, GAS), Err(Error::Level));
+    assert_eq!(env.def_eq(0, &bad, &bad, GAS), Err(Error::Level));
+    let ty = Pi(Unit(L::constant(1)).expr(), Const(0, vec![L::constant(1)]).expr()).expr();
+    assert_eq!(env.add(&def(ty, bad.clone()), GAS), Err(Error::Level));
+    // Type checking comes first in all of these. Reduction alone refuses it too.
+    assert_eq!(env.checker(0, GAS).whnf(&bad), Err(Error::Level));
+}
+
 #[test]
 fn fuel_failure_is_atomic_even_during_signature_generation() {
     for d in [vec_decl(), stream(vec![Plain(nat()), rec(0)])] {
@@ -1155,6 +1206,17 @@ fn wire_shares_independently_allocated_subtrees() {
     let ds = wire::decode(&bytes).unwrap();
     let [Decl::Def { body: x, .. }, Decl::Def { body: y, .. }] = &ds[..] else { panic!() };
     assert!(std::ptr::eq(&**x, &**y));
+}
+
+/// Two equal terms that were built apart, each with a lot of sharing inside.
+/// As trees they have 2^100 nodes, so they can't be compared part by part.
+#[test]
+fn wire_writes_equal_terms_from_two_places() {
+    let tower = || (0..100).fold(nat(), |t, _| Sigma(t.clone(), t).expr());
+    let once = wire::encode(&[axiom(tower())]).unwrap();
+    let twice = wire::encode(&[axiom(tower()), axiom(tower())]).unwrap();
+    assert_eq!(twice[4..8], once[4..8]);
+    assert_eq!(wire::decode(&twice).unwrap().len(), 2);
 }
 
 #[test]

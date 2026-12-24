@@ -1,0 +1,244 @@
+// What a program writes to: a terminal, a file, a buffer, or plain memory in a test.
+//
+//   Write      what a program does with it
+//   Writes     what that means: its text grows
+//   Buffered   collects small writes in front of anything
+//   Attempt    writing that may fail, as it does outside
+//   Careful    makes a `Write` of that, and remembers the first trouble
+//
+// A program is written and proved for any `Write`. What reaches a terminal or a disk
+// follows from the theorems about `Buffered` and `Careful`, which are proved once.
+// docs/language/outside-world-design.md has the design.
+import self::text;
+import self::error;
+import std::tactic::ground;
+
+class Write<W> {
+    write: &mut W → Text → Unit,
+}
+
+// `text` is all that was written so far. Only proofs look at it.
+class Writes<W: Write> {
+    text: W → Text,
+    adds: ∀ w: W, ∀ t: Text, text(W.write(w, t)) = text(w) ++ t,
+}
+
+// In memory, the text is all there is.
+instance Write<Text> { write := λ w t => w ++ t }
+
+instance Writes<Text> {
+    text := λ w => w,
+    adds := λ w t => Refl()
+}
+
+// # A program that prints
+fn greet<W: Write>(out: &mut W, name: Text) {
+    out.write(b"Hello, ");
+    out.write(name);
+    out.write(b"!\n");
+}
+
+// In memory, one can look at what it does.
+theorem greets_ada: greet(b"", b"Ada") = b"Hello, Ada!\n" { Refl() }
+
+// And this is what it adds to anything.
+theorem greet_adds<W: Writes>(out: W, name: Text): {
+    let was := out.text;
+    greet(&mut out, name);
+    out.text = was ++ b"Hello, " ++ name ++ b"!\n"
+} { by ground(greet, W.adds(_, _), append_assoc) }
+
+// # A buffer
+// Small writes wait here until they fill a page.
+struct Buffered<W> {
+    inner: W,
+    waiting: Text,
+}
+
+namespace Buffered {
+    fn page() → Nat { 4096 }
+
+    fn new<W>(w: W) → Buffered<W> { Buffered { inner: w, waiting: b"" } }
+
+    fn flush<W: Write>(self: &mut Buffered<W>) {
+        self.inner.write(self.waiting);
+        self.waiting := b"";
+    }
+
+    fn write<W: Write>(self: &mut Buffered<W>, t: Text) {
+        if len(self.waiting) + len(t) <= page() {
+            self.waiting := self.waiting ++ t;
+        } else {
+            self.flush();
+            if len(t) <= page() {
+                self.waiting := t;
+            } else {
+                self.inner.write(t);
+            }
+        }
+    }
+
+    // Ends the buffer, and gives back what it was in front of.
+    fn close<W: Write>(self: Buffered<W>) → W {
+        let mut last := self;
+        last.flush();
+        last.inner
+    }
+
+    fn text<W: Writes>(self: Buffered<W>) → Text { self.inner.text ++ self.waiting }
+
+    theorem adds<W: Writes>(b: Buffered<W>, t: Text): {
+        let was := b.text;
+        b.write(t);
+        b.text = was ++ t
+    } {
+        by ground(text, write, flush, W.adds(_, _), append_assoc, append_nil)
+    }
+
+    theorem close_text<W: Writes>(b: Buffered<W>): b.close.text = b.text { W.adds(b.inner, b.waiting) }
+
+    // It never holds more than a page.
+    theorem fits<W: Write>(b: Buffered<W>, t: Text, h: len(b.waiting) <= page()): {
+        b.write(t);
+        len(b.waiting) <= page()
+    } {
+        by ground(write, flush, len_append, nat_nonneg(page()))
+    }
+}
+
+// Whoever writes to a buffer sees no difference.
+instance<W: Write> Write<Buffered<W>> { write := Buffered::write }
+
+instance<W: Writes> Writes<Buffered<W>> {
+    text := Buffered::text,
+    adds := Buffered::adds
+}
+
+// # Writing that may fail
+// The answer is what went wrong, if something did.
+class Attempt<W> {
+    attempt: &mut W → Text → Option<Error>,
+}
+
+// What arrived of what should have: all of it, or a beginning if there was trouble.
+fn Arrived(text, all: Text, trouble: Option<Error>) → Sort {
+    match trouble {
+        None => text = all,
+        Some(_) => Begins(text, all),
+    }
+}
+
+theorem Arrived::after({ text, all: Text }, { trouble: Option<Error> }, h: Arrived(text, all, trouble), t: Text): Arrived(t ++ text, t ++ all, trouble) {
+    match trouble {
+        None => by rw(h),
+        Some(_) => Begins::after(h, t),
+    }
+}
+
+class Attempts<W: Attempt> {
+    text: W → Text,
+    arrives: ∀ w: W, ∀ t: Text, {
+        let mut after := w;
+        let trouble := after.attempt(t);
+        Arrived(text(after), text(w) ++ t, trouble)
+    },
+}
+
+// In memory nothing goes wrong.
+instance Attempt<Text> { attempt := λ w t => (None, w ++ t) }
+
+instance Attempts<Text> {
+    text := λ w => w,
+    arrives := λ _ _ => Refl()
+}
+
+// Makes a `Write` of something that may fail. After the first trouble it writes no more.
+struct Careful<W: Attempts> {
+    inner: W,
+    trouble: Option<Error>,
+    // All that should have been written. Only proofs look at it.
+    text: Text,
+    kept: Arrived(W.text(inner), text, trouble),
+}
+
+namespace Careful {
+    fn new<W: Attempts>(w: W) → Careful<W> { Careful { inner: w, trouble: None, text: w.text, kept: Refl() } }
+
+    fn write<W: Attempts>(self: &mut Careful<W>, t: Text) {
+        match self {
+            Careful::mk(inner, None, text, kept) => {
+                let mut w := inner;
+                let trouble := w.attempt(t);
+                have now: Arrived(w.text, text ++ t, trouble) := {
+                    rw(-kept);
+                    W.arrives(inner, t)
+                };
+                self := Careful { inner: w, trouble: trouble, text: text ++ t, kept: now };
+            },
+            Careful::mk(inner, Some(why), text, kept) => {
+                self := Careful { inner: inner, trouble: Some(why), text: text ++ t, kept: Begins::more(kept, t) };
+            },
+        }
+    }
+
+    theorem adds<W: Attempts>(c: Careful<W>, t: Text): {
+        let was := c.text;
+        c.write(t);
+        c.text = was ++ t
+    } {
+        match c {
+            Careful::mk(_, None, _, _) => Refl(),
+            Careful::mk(_, Some(_), _, _) => Refl()
+        }
+    }
+}
+
+instance<W: Attempts> Write<Careful<W>> { write := Careful::write }
+
+instance<W: Attempts> Writes<Careful<W>> {
+    text := λ c => c.text,
+    adds := Careful::adds
+}
+
+// The only way to get back what is inside. Only `complete` says that everything arrived, so
+// one can't take a failure for a success.
+inductive Finished<W: Attempts>(all: Text) {
+    complete(w: W, whole: w.text = all),
+    failed(w: W, why: Error, some: Begins(w.text, all)),
+}
+
+fn Careful::finish<W: Attempts>(self: Careful<W>) → Finished<W>(self.text) {
+    match self {
+        Careful::mk(inner, None, text, kept) => Finished::complete(inner, kept),
+        Careful::mk(inner, Some(why), text, kept) => Finished::failed(inner, why, kept),
+    }
+}
+
+// # The same program, outside
+// What `main` writes to a terminal or a file: through a buffer, and with an eye on trouble.
+fn writer<W: Attempts>(w: W) → Buffered<Careful<W>> { Buffered::new(Careful::new(w)) }
+
+theorem writer_text<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = writer(w).text ++ t): out.close.text = w.text ++ t {
+    calc {
+        out.close.text = out.text := Buffered::close_text(out),
+        = (w.text ++ b"") ++ t := adds,
+        = w.text ++ t := by rw(append_nil(w.text)),
+    }
+}
+
+// What a program adds to anything arrives outside: all of it, or a beginning and the trouble.
+theorem writer_adds<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = writer(w).text ++ t): {
+    let done := out.close;
+    Arrived(done.inner.text, w.text ++ t, done.trouble)
+} {
+    rw(-writer_text(adds));
+    out.close.kept
+}
+
+// So nothing new is said about `greet`.
+theorem greet_arrives<W: Attempts>(w: W, name: Text): {
+    let mut out := writer(w);
+    greet(&mut out, name);
+    let done := out.close;
+    Arrived(done.inner.text, w.text ++ b"Hello, " ++ name ++ b"!\n", done.trouble)
+} { writer_adds(greet_adds(writer(w), name)) }

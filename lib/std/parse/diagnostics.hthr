@@ -127,8 +127,8 @@ theorem commit_same<T>(source: List<T>, offset: Nat, error: ParserFailure<T>(sou
 // Committing twice retains the original diagnostic.
 theorem commit_absorbs<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source)): committed(source, commit_offsets(source, a, b, error)) == committed(source, error) {
     match nat_le_dec(Succ(a), b) {
-        Inl(yes) => cong(committed(source), commit_offsets(source, a, b, error), committed(source, error), commit_later(source, a, b, error, yes)),
-        Inr(no) => cong(committed(source), commit_offsets(source, a, b, error), error, commit_not_later(source, a, b, error, no)),
+        Inl(_) => Refl(),
+        Inr(_) => Refl()
     }
 }
 
@@ -137,7 +137,7 @@ theorem no_total_progress(a, b, c: Nat, first: a < b â†’ Empty, second: b < c â†
 // If the first prefix made no progress, its endpoints coincide.
 theorem commit_chain<T>(source: List<T>, a, b, c: Nat, ab: a <= b, bc: b <= c, error: ParserFailure<T>(source)): commit_offsets(source, a, b, commit_offsets(source, b, c, error)) == commit_offsets(source, a, c, error) {
     match nat_le_dec(Succ(a), b) {
-        Inl(first) => trans(commit_offsets(source, a, b, commit_offsets(source, b, c, error)), committed(source, commit_offsets(source, b, c, error)), commit_offsets(source, a, c, error), commit_later(source, a, b, commit_offsets(source, b, c, error), first), trans(committed(source, commit_offsets(source, b, c, error)), committed(source, error), commit_offsets(source, a, c, error), commit_absorbs(source, b, c, error), sym(commit_offsets(source, a, c, error), committed(source, error), commit_later(source, a, c, error, lt_of_lt_of_le(a, b, c, first, bc))))),
-        Inr(stayed) => J(|k: Nat, eq: a == k| commit_offsets(source, a, k, commit_offsets(source, k, c, error)) == commit_offsets(source, a, c, error), commit_same(source, a, commit_offsets(source, a, c, error)), le_antisym(a, b, ab, le_of_not_lt(a, b, stayed))),
+        Inl(first) => trans(committed(source, commit_offsets(source, b, c, error)), committed(source, error), commit_offsets(source, a, c, error), commit_absorbs(source, b, c, error), sym(commit_offsets(source, a, c, error), committed(source, error), commit_later(source, a, c, error, lt_of_lt_of_le(a, b, c, first, bc)))),
+        Inr(stayed) => J(|k: Nat, eq: a == k| commit_offsets(source, k, c, error) == commit_offsets(source, a, c, error), Refl(), le_antisym(a, b, ab, le_of_not_lt(a, b, stayed))),
     }
 }

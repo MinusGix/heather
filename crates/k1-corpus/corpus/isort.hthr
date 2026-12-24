@@ -95,7 +95,7 @@ fn equal(a: Nat) -> Nat -> Bool {
 }
 fn bump(b: Bool, n: Nat) -> Nat { match b { False => n, True => Succ(n) } }
 fn tally(p: Nat -> Bool, xs: List) -> Nat {
-    match xs : |ys: List| Nat { Nil => 0, Cons(h, _, ih) => bump(p(h), ih) }
+    match xs as |ys: List| Nat { Nil => 0, Cons(h, _, ih) => bump(p(h), ih) }
 }
 fn count(a: Nat, xs: List) -> Nat { tally(equal(a), xs) }
 fn length(xs: List) -> Nat { tally(|a: Nat| True, xs) }

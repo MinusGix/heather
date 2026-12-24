@@ -1,0 +1,436 @@
+// The levels of a `BitTree`, and why its searches are right.
+//
+// At the bottom is a word of 64 bits for every 64 numbers, with a bit for each number.
+// Every level above has a bit for each word below it, which says whether anything is set
+// there. The top is a single word. So a search looks at two words on each level at most:
+// at the one where it starts, and at one that the level above has found for it.
+//
+//     top      0 1
+//     level    0000 0100
+//     numbers  0000 0000 0000 0000  0000 0010 0000 0000      (with 4 bits in a word, the lowest first)
+import std::word;
+import std::core::condition;
+import std::data::list::list;
+export import std::data::bitvec::single;
+import std::tactic::ground;
+
+// The words of each level, from the bottom.
+inductive BitLevels {
+    top(word: u64),
+    level(words: List<u64>, above: BitLevels),
+}
+
+namespace BitLevels {
+    fn word(ws: List<u64>, i: ℕ) → u64 { or_pad(nth(ws, i), 0) }
+
+    fn occupied(w: u64) → Bool { present(BitVec::first_from(w, 0)) }
+}
+
+namespace BitLevels {
+    fn room(l: BitLevels) → ℕ {
+        match l {
+            top(_) => 64,
+            level(ws, _) => 64 * len(ws),
+        }
+    }
+
+    fn has(l: BitLevels, x: ℕ) → Bool {
+        match l {
+            top(w) => w.bit_at(x),
+            level(ws, _) => (word(ws, x / 64)).bit_at(x % 64),
+        }
+    }
+
+    fn insert(l: BitLevels, x: ℕ) → BitLevels {
+        match l generalizing (x) {
+            top(w) => top(w.with_bit(x)),
+            level(ws, above) with (ih) => level(replace(ws, x / 64, (word(ws, x / 64)).with_bit(x % 64)), ih(x / 64)),
+        }
+    }
+
+    fn remove(l: BitLevels, x: ℕ) → BitLevels {
+        match l generalizing (x) {
+            top(w) => top(w.without_bit(x)),
+            level(ws, above) with (ih) => {
+                let left := (word(ws, x / 64)).without_bit(x % 64);
+                level(replace(ws, x / 64, left), if occupied(left) { above } else { ih(x / 64) })
+            },
+        }
+    }
+
+    fn next_ge(l: BitLevels, x: ℕ) → Option<ℕ> {
+        match l generalizing (x) {
+            top(w) => BitVec::first_from(w, x),
+            level(ws, _) with (ih) => match BitVec::first_from(word(ws, x / 64), x % 64) {
+                Some(j) => Some(64 * (x / 64) + j),
+                None => match ih(x / 64 + 1) {
+                    None => None,
+                    Some(i) => (BitVec::first_from(word(ws, i), 0)).map(λ j => 64 * i + j),
+                },
+            },
+        }
+    }
+
+    fn prev_le(l: BitLevels, x: ℕ) → Option<ℕ> {
+        match l generalizing (x) {
+            top(w) => BitVec::last_to(w, x),
+            level(ws, _) with (ih) => match BitVec::last_to(word(ws, x / 64), x % 64) {
+                Some(j) => Some(64 * (x / 64) + j),
+                None => match x / 64 {
+                    0 => None,
+                    k + 1 => match ih(k) {
+                        None => None,
+                        Some(i) => (BitVec::last_to(word(ws, i), 63)).map(λ j => 64 * i + j),
+                    },
+                },
+            },
+        }
+    }
+
+    fn Sums(l: BitLevels) → Sort {
+        match l {
+            top(_) => Unit,
+            level(ws, above) with (ih) => ih ∧ len(ws) <= above.room() ∧ (∀ i: ℕ, above.has(i) = occupied(word(ws, i))),
+        }
+    }
+
+    theorem recover(l: BitLevels): Squash(Sums(l)) → Sums(l) {
+        match l {
+            top(_) => λ _ => Triv,
+            level(ws, above) with (ih) => λ q => ⟨
+                ih(squash_map(q, λ h => h.left)),
+                Squash::recover_with(squash_map(q, λ h => h.right.left), le_dec(len(ws), above.room())),
+                λ i => Squash::recover_with(squash_map(q, λ h => h.right.right(i)), Bool::eq_dec(above.has(i), occupied(word(ws, i)))),
+                ⟩,
+        }
+    }
+}
+
+namespace BitLevels {
+    theorem bit_occupied({ w: u64 }, { j: ℕ }, set: w.bit_at(j) = true): occupied(w) = true {
+        have first: FirstFrom(w.bit_at, 0, BitVec::first_from(w, 0)) := BitVec::first_from_first(w, 0);
+        match found: BitVec::first_from(w, 0) {
+            None => by ground(first(j, by omega), set),
+            Some(_) => by ground(occupied, found),
+        }
+    }
+
+    theorem occupied_bit({ w: u64 }, some: occupied(w) = true): ∃ j: ℕ, w.bit_at(j) = true {
+        have first: FirstFrom(w.bit_at, 0, BitVec::first_from(w, 0)) := BitVec::first_from_first(w, 0);
+        match found: BitVec::first_from(w, 0) {
+            None => by ground(occupied, found, some),
+            Some(j) => ⟨j, first.left⟩,
+        }
+    }
+
+    theorem empty_word({ w: u64 }, none: occupied(w) = false, j: ℕ): w.bit_at(j) = false {
+        if set: w.bit_at(j) { by ground(bit_occupied(set), none) } else { set }
+    }
+}
+
+// Where a number is: its word, and the place in it.
+namespace BitLevels {
+    theorem place_small(x: ℕ): x % 64 < 64 { mod_lt(x, 64, by omega) }
+
+    theorem place_word(i, j: ℕ, h: j < 64): (64 * i + j) / 64 = i { by omega }
+
+    theorem place_bit(i, j: ℕ, h: j < 64): (64 * i + j) % 64 = j { by omega }
+
+    // In a word that comes later, or in the same word at a later place.
+    theorem later({ x, y: ℕ }, h: x <= y): x / 64 + 1 <= y / 64 ∨ y / 64 = x / 64 ∧ x % 64 <= y % 64 {
+        if up: x / 64 + 1 <= y / 64 { Inl(up) } else { Inr(⟨by omega, by omega⟩) }
+    }
+
+    theorem same_place({ x, y: ℕ }, w: y / 64 = x / 64, b: y % 64 = x % 64): y = x { by omega }
+}
+
+namespace BitLevels {
+    theorem word_past(ws: List<u64>, i: ℕ, h: len(ws) <= i): word(ws, i) = 0 { by rw(nth_past_end(ws, i, h)) }
+
+    // Nothing changes outside of the list, so there the new word has to be empty.
+    theorem word_replace(ws: List<u64>, i: ℕ, v: u64, k: ℕ, h: i < len(ws) ∨ v = 0): word(replace(ws, i, v), k) = (if k = i { v } else { word(ws, k) }) {
+        if here: k = i {
+            rw(here);
+            if inside: i < len(ws) {
+                by rw(written(ws, i, v, inside))
+            } else {
+                match h {
+                    Inl(yes) => match (by omega: Empty) {},
+                    Inr(empty) => trans(_, _, _, word_past(replace(ws, i, v), i, {
+                        rw(length_replace(ws, i, v));
+                        by omega
+                    }), sym(_, _, empty)),
+                }
+            }
+        } else {
+            by rw(unchanged(ws, i, k, v, here))
+        }
+    }
+
+    theorem inside_or_empty(ws: List<u64>, i, j: ℕ): i < len(ws) ∨ (word(ws, i)).without_bit(j) = 0 {
+        if inside: i < len(ws) {
+            Inl(inside)
+        } else {
+            rw(word_past(ws, i, by omega));
+            Inr(BitVec::band_zero_l(64, _))
+        }
+    }
+
+    theorem occupied_without({ w: u64 }, { j: ℕ }, some: occupied(w.without_bit(j)) = true): occupied(w) = true {
+        let ⟨i, set⟩ := occupied_bit(some);
+        rw(BitVec::bit_at_without_bit(w, j, i)) in set;
+        bit_occupied(j := i, by ground(set))
+    }
+}
+
+namespace BitLevels {
+    // Changing the word of `x` changes the numbers of that word only.
+    theorem has_replace(ws: List<u64>, above, over: BitLevels, x: ℕ, new: u64, b: Bool, y: ℕ, there: x / 64 < len(ws) ∨ new = 0, bits: new.bit_at(y % 64) = (if y % 64 = x % 64 { b } else { (word(ws, x / 64)).bit_at(y % 64) })): (level(replace(ws, x / 64, new), over)).has(y) = (if y = x { b } else { (level(ws, above)).has(y) }) {
+        have changed: (word(replace(ws, x / 64, new), y / 64) = if y / 64 = x / 64 { new } else { word(ws, y / 64) }) := word_replace(ws, x / 64, new, y / 64, there);
+        have start: (level(replace(ws, x / 64, new), over)).has(y) = (word(replace(ws, x / 64, new), y / 64)).bit_at(y % 64) := Refl();
+        rw(start, changed);
+        if w: y / 64 = x / 64 {
+            if p: y % 64 = x % 64 {
+                have same: y = x := same_place(w, p);
+                by ground(bits, p, same)
+            } else {
+                have other: ¬(y = x) := λ e => p(by rw(e));
+                rw(bits);
+                have here: (level(ws, above)).has(y) = (word(ws, x / 64)).bit_at(y % 64) := by rw(sym(_, _, w));
+                rw(here);
+                by ground(p, other)
+            }
+        } else {
+            have other: ¬(y = x) := λ e => w(by rw(e));
+            by ground(other)
+        }
+    }
+
+    theorem has_insert(l: BitLevels, x, y: ℕ): x < l.room() → (l.insert(x)).has(y) = (if y = x { true } else { l.has(y) }) {
+        match l {
+            top(w) => λ h => BitVec::bit_at_with_bit(w, x, y, h),
+            level(ws, above) => λ h => {
+                have h: x < 64 * len(ws) := h;
+                has_replace(ws, above, _, x, _, true, y, Inl(by omega), BitVec::bit_at_with_bit(_, _, _, place_small(x)))
+            },
+        }
+    }
+
+    theorem has_remove(l: BitLevels, x, y: ℕ): (l.remove(x)).has(y) = (if y = x { false } else { l.has(y) }) {
+        match l {
+            top(w) => BitVec::bit_at_without_bit(w, x, y),
+            level(ws, above) => {
+                has_replace(ws, above, _, x, _, false, y, inside_or_empty(ws, x / 64, x % 64), BitVec::bit_at_without_bit(_, _, _))
+            },
+        }
+    }
+
+    theorem room_insert(l: BitLevels, x: ℕ): (l.insert(x)).room() = l.room() {
+        match l {
+            top(_) => Refl(),
+            level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace(ws, x / 64, _)),
+        }
+    }
+
+    theorem room_remove(l: BitLevels, x: ℕ): (l.remove(x)).room() = l.room() {
+        match l {
+            top(_) => Refl(),
+            level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace(ws, x / 64, _)),
+        }
+    }
+
+    theorem sums_insert(l: BitLevels, x: ℕ): Sums(l) → x < l.room() → Sums(l.insert(x)) {
+        match l generalizing (x) {
+            top(_) => λ _ _ => Triv,
+            level(ws, above) with (ih) => λ sums h => {
+                let ⟨rest, covers, agree⟩ := sums;
+                have h: x < 64 * len(ws) := h;
+                have inside: x / 64 < len(ws) := by omega;
+                have up: x / 64 < above.room() := by omega;
+                let new := (word(ws, x / 64)).with_bit(x % 64);
+                have some: occupied(new) = true := bit_occupied(j := x % 64, {
+                    rw(BitVec::bit_at_with_bit(word(ws, x / 64), x % 64, x % 64, place_small(x)));
+                    by ground
+                });
+                ⟨ih(x / 64, rest, up), {
+                    rw(length_replace(ws, x / 64, new), room_insert(above, x / 64));
+                    covers
+                }, λ i => {
+                    rw(has_insert(above, x / 64, i, up), word_replace(ws, x / 64, new, i, Inl(inside)));
+                    if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) }
+                }⟩
+            },
+        }
+    }
+
+    theorem sums_remove(l: BitLevels, x: ℕ): Sums(l) → Sums(l.remove(x)) {
+        match l generalizing (x) {
+            top(_) => λ _ => Triv,
+            level(ws, above) with (ih) => λ sums => {
+                let ⟨rest, covers, agree⟩ := sums;
+                let left := (word(ws, x / 64)).without_bit(x % 64);
+                have words: (∀ i: ℕ, word(replace(ws, x / 64, left), i) = if i = x / 64 { left } else { word(ws, i) }) := λ i => word_replace(ws, x / 64, left, i, inside_or_empty(ws, x / 64, x % 64));
+                have long: len(replace(ws, x / 64, left)) = len(ws) := length_replace(ws, x / 64, left);
+                if some: occupied(left) {
+                    ⟨rest, {
+                        rw(long);
+                        covers
+                    }, λ i => {
+                        rw(words(i));
+                        if here: i = x / 64 {
+                            rw(here, some, agree(x / 64));
+                            occupied_without(some)
+                        } else { agree(i) }
+                    }⟩
+                } else {
+                    ⟨ih(x / 64, rest), {
+                        rw(long, room_remove(above, x / 64));
+                        covers
+                    }, λ i => {
+                        rw(words(i), some);
+                        trans(_, _, _, has_remove(above, x / 64, i), if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) })
+                    }⟩
+                }
+            },
+        }
+    }
+
+    // A number that is there marks its word on the level above.
+    theorem has_above({ ws: List<u64> }, { above: BitLevels }, agree: ∀ i: ℕ, above.has(i) = occupied(word(ws, i)), { z: ℕ }, there: (level(ws, above)).has(z) = true): above.has(z / 64) = true { trans(_, _, _, agree(z / 64), bit_occupied(there)) }
+
+    theorem has_in(ws: List<u64>, above: BitLevels, { z, i: ℕ }, w: z / 64 = i): (level(ws, above)).has(z) = (word(ws, i)).bit_at(z % 64) { by rw(sym(_, _, w)) }
+
+    theorem has_place(ws: List<u64>, above: BitLevels, i, j: ℕ, h: j < 64): (level(ws, above)).has(64 * i + j) = (word(ws, i)).bit_at(j) {
+        have at: (level(ws, above)).has(64 * i + j) = (word(ws, (64 * i + j) / 64)).bit_at((64 * i + j) % 64) := Refl();
+        by rw(at, place_word(i, j, h), place_bit(i, j, h))
+    }
+
+    theorem next_ge_first(l: BitLevels, x: ℕ): Sums(l) → FirstFrom(l.has, x, l.next_ge(x)) {
+        match l generalizing (x) {
+            top(w) => λ _ => BitVec::first_from_first(w, x),
+            level(ws, above) with (ih) => λ sums => {
+                let ⟨rest, _, agree⟩ := sums;
+                have here: FirstFrom((word(ws, x / 64)).bit_at, x % 64, BitVec::first_from(word(ws, x / 64), x % 64)) := BitVec::first_from_first(_, _);
+                have there: FirstFrom(above.has, x / 64 + 1, above.next_ge(x / 64 + 1)) := ih(x / 64 + 1, rest);
+                match BitVec::first_from(word(ws, x / 64), x % 64) {
+                    Some(j) => {
+                        let ⟨set, late, least⟩ := here;
+                        have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
+                        ⟨trans(_, _, _, has_place(ws, above, x / 64, j, small), set), by omega, λ z le there => {
+                            match later(le) {
+                                Inl(after) => by omega,
+                                Inr(⟨w, p⟩) => {
+                                    have low: j <= z % 64 := least(z % 64, p, trans(_, _, _, sym(_, _, has_in(ws, above, w)), there));
+                                    by omega
+                                },
+                            }
+                        }⟩
+                    },
+                    None => match above.next_ge(x / 64 + 1) {
+                        None => λ z le => match later(le) {
+                            Inl(after) => empty_word(trans(_, _, _, sym(_, _, agree(z / 64)), there(z / 64, after)), z % 64),
+                            Inr(⟨w, p⟩) => trans(_, _, _, has_in(ws, above, w), here(z % 64, p)),
+                        },
+                        Some(i) => {
+                            let ⟨some, after, least⟩ := there;
+                            have full: occupied(word(ws, i)) = true := trans(_, _, _, sym(_, _, agree(i)), some);
+                            have low: FirstFrom((word(ws, i)).bit_at, 0, BitVec::first_from(word(ws, i), 0)) := BitVec::first_from_first(_, _);
+                            match BitVec::first_from(word(ws, i), 0) {
+                                None => {
+                                    let ⟨j, set⟩ := occupied_bit(full);
+                                    impossible_ft(trans(_, _, _, sym(_, _, low(j, by omega)), set))
+                                },
+                                Some(j) => {
+                                    let ⟨set, _, lowest⟩ := low;
+                                    have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
+                                    ⟨trans(_, _, _, has_place(ws, above, i, j, small), set), by omega, λ z le there => {
+                                        match later(le) {
+                                            Inl(more) => {
+                                                have first: i <= z / 64 := least(z / 64, more, has_above(agree, there));
+                                                if w: z / 64 = i {
+                                                    have low: j <= z % 64 := lowest(z % 64, by omega, trans(_, _, _, sym(_, _, has_in(ws, above, w)), there));
+                                                    by omega
+                                                } else {
+                                                    by omega
+                                                }
+                                            },
+                                            Inr(⟨w, p⟩) => impossible_ft(trans(_, _, _, sym(_, _, trans(_, _, _, has_in(ws, above, w), here(z % 64, p))), there)),
+                                        }
+                                    }⟩
+                                },
+                            }
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    theorem prev_le_last(l: BitLevels, x: ℕ): Sums(l) → LastTo(l.has, x, l.prev_le(x)) {
+        match l generalizing (x) {
+            top(w) => λ _ => BitVec::last_to_last(w, x),
+            level(ws, above) with (ih) => λ sums => {
+                let ⟨rest, _, agree⟩ := sums;
+                have here: LastTo((word(ws, x / 64)).bit_at, x % 64, BitVec::last_to(word(ws, x / 64), x % 64)) := BitVec::last_to_last(_, _);
+                match BitVec::last_to(word(ws, x / 64), x % 64) {
+                    Some(j) => {
+                        let ⟨set, early, most⟩ := here;
+                        have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
+                        ⟨trans(_, _, _, has_place(ws, above, x / 64, j, small), set), by omega, λ z le there => {
+                            match later(le) {
+                                Inl(before) => by omega,
+                                Inr(⟨w, p⟩) => {
+                                    have w: z / 64 = x / 64 := sym(_, _, w);
+                                    have high: z % 64 <= j := most(z % 64, p, trans(_, _, _, sym(_, _, has_in(ws, above, w)), there));
+                                    by omega
+                                },
+                            }
+                        }⟩
+                    },
+                    None => {
+                        have not_here: (∀ z: ℕ, z <= x → z / 64 = x / 64 → (level(ws, above)).has(z) = false) := λ z le w => trans(_, _, _, has_in(ws, above, w), here(z % 64, by omega));
+                        match block: x / 64 {
+                            0 => λ z le => not_here(z, le, by omega),
+                            k + 1 => {
+                                have there: LastTo(above.has, k, above.prev_le(k)) := ih(k, rest);
+                                match above.prev_le(k) {
+                                    None => λ z le => if w: z / 64 = Succ(k) { not_here(z, le, w) } else {
+                                        empty_word(trans(_, _, _, sym(_, _, agree(z / 64)), there(z / 64, by omega)), z % 64)
+                                    },
+                                    Some(i) => {
+                                        let ⟨some, before, most⟩ := there;
+                                        have full: occupied(word(ws, i)) = true := trans(_, _, _, sym(_, _, agree(i)), some);
+                                        have high: LastTo((word(ws, i)).bit_at, 63, BitVec::last_to(word(ws, i), 63)) := BitVec::last_to_last(_, _);
+                                        match BitVec::last_to(word(ws, i), 63) {
+                                            None => {
+                                                let ⟨j, set⟩ := occupied_bit(full);
+                                                have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
+                                                impossible_ft(trans(_, _, _, sym(_, _, high(j, by omega)), set))
+                                            },
+                                            Some(j) => {
+                                                let ⟨set, small, highest⟩ := high;
+                                                ⟨trans(_, _, _, has_place(ws, above, i, j, by omega), set), by omega, λ z le there => {
+                                                    if w: z / 64 = Succ(k) {
+                                                        impossible_ft(trans(_, _, _, sym(_, _, not_here(z, le, w)), there))
+                                                    } else {
+                                                        have last: z / 64 <= i := most(z / 64, by omega, has_above(agree, there));
+                                                        if w: z / 64 = i {
+                                                            have low: z % 64 <= j := highest(z % 64, by omega, trans(_, _, _, sym(_, _, has_in(ws, above, w)), there));
+                                                            by omega
+                                                        } else {
+                                                            by omega
+                                                        }
+                                                    }
+                                                }⟩
+                                            },
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+}

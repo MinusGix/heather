@@ -1,6 +1,6 @@
 ---
 title: Clippy's four warnings keep GitHub's check of master red
-status: open
+status: closed
 labels: [k1,tooling,testing]
 area: infrastructure
 milestone: [none]
@@ -39,3 +39,4 @@ GitHub's run of a commit on `master` is green.
 - 2026-12-24: The eleven are on master (4f3481a5e). The editor (293e34c48) brought seven more, from a branch that is older. They are
   repaired on `claude/zealous-cori-y69wag`, where `scripts/test` runs clippy too, so the next one shows before a push. The
   cloud containers have Rust 1.97, which names six of these seven. Rust 1.100.1 names all.
+- 2026-12-24: Done. GitHub's runs of 9aab0e024, 8d2ecda64 and 4ca446c0e on `master` are green, and `scripts/test` runs clippy now.

@@ -1,0 +1,146 @@
+// The state of SHA-256 in memory, `a` to `h` in eight words, and in the two registers that SHA256RNDS2 takes.
+// And what one turn of a loop over the rounds does to all the registers it uses. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::crypto::sha2;
+import std::crypto::sha2_lanes;
+import std::crypto::sha2_schedule;
+import std::data::bitvec;
+import std::data::lanes::core;
+import std::num;
+import std::tactic;
+import x86::Arith::Shuffle;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Limbs;
+import x86::Thread::Made;
+import x86::Thread::Pieces;
+import x86::Thread::Quads;
+import x86::Thread::Ranges;
+import x86::Thread::ShaRounds;
+import x86::Thread::ShaWords;
+import x86::Thread::Tree;
+import x86::Thread::VecRecipe;
+import x86::Thread::WideMemory;
+
+// # In memory
+namespace Sha256 {
+    fn in_memory(m: Bytewise, p: Linear) → State { Sha2State::mk(Quad::word(m, p, 0), Quad::word(m, p, 1), Quad::word(m, p, 2), Quad::word(m, p, 3), Quad::word(m, p + bv(16, 64), 0), Quad::word(m, p + bv(16, 64), 1), Quad::word(m, p + bv(16, 64), 2), Quad::word(m, p + bv(16, 64), 3)) }
+
+    // Two registers, stored.
+    fn stored(m: Bytewise, p: Linear, x, y: Bits(128)) → Bytewise { Bytewise::write(Bytewise::write(m, 16, p, x), 16, p + bv(16, 64), y) }
+
+    theorem second_apart(p: Linear, r: Range, h: Range::Apart(Range::mk(p, 32), r)): Range::Apart(Range::mk(p + bv(16, 64), 16), r) { |a, x, y| h(a, Range::part(p, 32, 16, 16, le_of_leb(32, 32, Refl()), a, x), y) }
+
+    theorem first_apart(p: Linear, r: Range, h: Range::Apart(Range::mk(p, 32), r)): Range::Apart(Range::mk(p, 16), r) { |a, x, y| h(a, Bytewise::front(p, 32, 16, le_of_leb(16, 32, Refl()), a, x), y) }
+
+    theorem stored_elsewhere(m: Bytewise, p: Linear, x, y: Bits(128), r: Range, h: Range::Apart(Range::mk(p, 32), r)): Bytewise::Agree(stored(m, p, x, y), m, r) {
+        |a, at| chain(Bytewise::write_elsewhere(Bytewise::write(m, 16, p, x), 16, p + bv(16, 64), y, r, second_apart(p, r, h), a, at), Bytewise::write_elsewhere(m, 16, p, x, r, first_apart(p, r, h), a, at))
+    }
+
+    theorem back16(p: Linear): p - (p + bv(16, 64)) == bv(18446744073709551600, 64) { by bv_decide }
+
+    theorem on16(p: Linear): (p + bv(16, 64)) - p == bv(16, 64) { by bv_decide }
+
+    theorem halves_apart(p: Linear): Range::Apart(Range::mk(p + bv(16, 64), 16), Range::mk(p, 16)) { Range::apart(Range::mk(p + bv(16, 64), 16), Range::mk(p, 16), eq_subst_r(|x: Linear| Le(16, Bits::toNat(x)), flip(back16(p)), le_of_leb(16, _, Refl())), eq_subst_r(|x: Linear| Le(16, Bits::toNat(x)), flip(on16(p)), le_of_leb(16, _, Refl()))) }
+
+    theorem stored_is(m: Bytewise, p: Linear, x, y: Bits(128), t: State, first: Quad(x, t.a, t.b, t.c, t.d), second: Quad(y, t.e, t.f, t.g, t.h)): in_memory(stored(m, p, x, y), p) == t {
+        let after = stored(m, p, x, y);
+        let once = Bytewise::write(m, 16, p, x);
+        have low: Bytewise::word(after, 128, 16, p) == x = chain(Bytewise::same_word(after, once, 128, 16, p, Bytewise::write_elsewhere(once, 16, p + bv(16, 64), y, Range::mk(p, 16), halves_apart(p))), Bytewise::word_written(m, 128, 16, p, x, Refl(), le_of_leb(16, pow(2, 64), Refl())));
+        have high: Bytewise::word(after, 128, 16, p + bv(16, 64)) == y = Bytewise::word_written(once, 128, 16, p + bv(16, 64), y, Refl(), le_of_leb(16, pow(2, 64), Refl()));
+        let a = Quad::same_words(Quad::loaded(after, p), Quad::same(low, first));
+        let e = Quad::same_words(Quad::loaded(after, p + bv(16, 64)), Quad::same(high, second));
+        chain(same_state(a.first, a.second, a.third, a.fourth, e.first, e.second, e.third, e.fourth), of_parts(t))
+    }
+}
+
+// # Into the registers and back
+// Each instruction here writes one of its operands.
+namespace Sha256 {
+    fn turned(x: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::swizzled(27), 128, 128), (x, (x, (x, ())))) }
+
+    fn upper(x: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::swizzled(14), 128, 128), (x, (x, (x, ())))) }
+
+    fn lows(x, y: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::unpacked(Half::low), 128, 128), (x, (x, (y, ())))) }
+
+    fn highs(x, y: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::unpacked(Half::high), 128, 128), (x, (x, (y, ())))) }
+
+    fn load(m: Bytewise, la: Linear) → Bits(128) { Bytewise::word(m, 128, 16, la) }
+
+    fn abef(m: Bytewise, p: Linear) → Bits(128) { turned(lows(load(m, p), load(m, p + bv(16, 64)))) }
+
+    fn cdgh(m: Bytewise, p: Linear) → Bits(128) { turned(highs(load(m, p), load(m, p + bv(16, 64)))) }
+
+    theorem taken(m: Bytewise, p: Linear): Held(in_memory(m, p), abef(m, p), cdgh(m, p)) {
+        let first = Quad::loaded(m, p);
+        let second = Quad::loaded(m, p + bv(16, 64));
+        Held(first = Quad::reversed(Quad::lows(first, second)), second = Quad::reversed(Quad::highs(first, second)))
+    }
+
+    // What `x` and `y` leave in memory if they are the two registers.
+    fn put_back(m: Bytewise, p: Linear, x, y: Bits(128)) → Bytewise { stored(m, p, lows(turned(x), turned(y)), highs(turned(x), turned(y))) }
+
+    theorem put_back_is(m: Bytewise, p: Linear, x, y: Bits(128), s: State, h: Held(s, x, y)): in_memory(put_back(m, p, x, y), p) == s {
+        let one = Quad::reversed(old := x, left := x, h.first);
+        let two = Quad::reversed(old := y, left := y, h.second);
+        stored_is(m, p, _, _, s, Quad::lows(old := turned(x), one, two), Quad::highs(old := turned(x), one, two))
+    }
+}
+
+// # One turn of the loop
+namespace Sha256 {
+    // The two halves of the state and the next sixteen words, each in its register.
+    record InRegisters(t: Sha2Turn(32), abef, cdgh, a, b, c, d: Bits(128)) {
+        first: holds(abef, (t.state).abef),
+        second: holds(cdgh, (t.state).cdgh),
+        words0: holds(a, t.a),
+        words1: holds(b, t.b),
+        words2: holds(c, t.c),
+        words3: holds(d, t.d)
+    }
+
+    // ABEF after two rounds, and after four. `x` is the sum of four words and four constants.
+    fn two_on(abef, cdgh, x: Bits(128)) → Bits(128) { twice(cdgh, abef, x) }
+
+    fn four_on(abef, cdgh, x: Bits(128)) → Bits(128) { twice(abef, two_on(abef, cdgh, x), upper(x)) }
+
+    theorem four_rounds_in_lanes(state: Sha2Halves(32), { abef, cdgh, x: Bits(128) }, first: holds(abef, state.abef), second: holds(cdgh, state.cdgh), adds: std::data::lanes::core::Lanes<Bits(32), 4>, h: holds(x, adds)):
+        And::<holds(four_on(abef, cdgh, x), (Sha2::four_rounds(spec, state, adds)).abef), holds(two_on(abef, cdgh, x), (Sha2::four_rounds(spec, state, adds)).cdgh)>
+    {
+        let two := Sha2Halves::mk(Sha2::two_rounds(spec, state, adds.lane(0), adds.lane(1)), state.abef);
+        have once: holds(two_on(abef, cdgh, x), two.abef) := two_rounds_in_lanes(state, abef, cdgh, x, first, second, _, _, _, _, h);
+        And(left = two_rounds_in_lanes(two, two_on(abef, cdgh, x), abef, upper(x), once, first, _, _, _, _, Quad::upper(old := x, left := x, h)), right = once)
+    }
+
+    // PADDD adds lane by lane.
+    theorem sum_holds({ v, w: Bits(128) }, { x, y: std::data::lanes::core::Lanes<Bits(32), 4> }, p: holds(v, x), q: holds(w, y)): holds(sum(v, w), std::data::lanes::core::Lanes::both(BitVec::add, x, y)) {
+        let s := Quad::sum(old := v, p, q);
+        have is: ∀ j: Nat, ∀ less: j < 4, x.lane(j, less) + y.lane(j, less) == (std::data::lanes::core::Lanes::both(BitVec::add, x, y)).lane(j, less) := λ j less => flip(std::data::lanes::core::Lanes::lane_both(BitVec::add, x, y, j, less));
+        Quad(first = chain(s.first, is(0, _)), second = chain(s.second, is(1, _)), third = chain(s.third, is(2, _)), fourth = chain(s.fourth, is(3, _)))
+    }
+
+    theorem turned_in_registers({ t: Sha2Turn(32) }, { abef, cdgh, a, b, c, d, k: Bits(128) }, { constants: std::data::lanes::core::Lanes<Bits(32), 4> }, h: InRegisters(t, abef, cdgh, a, b, c, d), known: holds(k, constants)):
+        InRegisters(Sha2::turn(spec, t, constants), four_on(abef, cdgh, sum(k, a)), two_on(abef, cdgh, sum(k, a)), b, c, d, next_words(a, b, c, d, upper(sum(k, a))))
+    {
+        have adds: holds(sum(k, a), std::data::lanes::core::Lanes::both(BitVec::add, constants, t.a)) := sum_holds(known, h.words0);
+        let both := four_rounds_in_lanes(t.state, h.first, h.second, _, adds);
+        InRegisters(first = both.left, second = both.right, words0 = h.words1, words1 = h.words2, words2 = h.words3, words3 = next_words_are(h.words0, h.words1, h.words2, h.words3))
+    }
+
+    // The state before the block is added at the end.
+    theorem added_up({ x, y: Sha2Halves(32) }, { a, b, a', b': Bits(128) }, first: holds(a, x.abef), second: holds(b, x.cdgh), first': holds(a', y.abef), second': holds(b', y.cdgh)):
+        And::<holds(sum(a', a), (Sha2::add_halves(x, y)).abef), holds(sum(b', b), (Sha2::add_halves(x, y)).cdgh)>
+    {
+        have other: ∀ v, w: Bits(128), ∀ x, y: std::data::lanes::core::Lanes<Bits(32), 4>, holds(v, x) → holds(w, y) → holds(sum(w, v), std::data::lanes::core::Lanes::both(BitVec::add, x, y)) := λ v w x y p q => {
+            have turned: ∀ j: Nat, ∀ less: j < 4, (std::data::lanes::core::Lanes::both(BitVec::add, y, x)).lane(j, less) == (std::data::lanes::core::Lanes::both(BitVec::add, x, y)).lane(j, less) :=
+                λ j less => chain(std::data::lanes::core::Lanes::lane_both(BitVec::add, y, x, j, less), chain(BitVec::add_comm(_, _), flip(std::data::lanes::core::Lanes::lane_both(BitVec::add, x, y, j, less))));
+            let s := sum_holds(q, p);
+            Quad(first = chain(s.first, turned(0, _)), second = chain(s.second, turned(1, _)), third = chain(s.third, turned(2, _)), fourth = chain(s.fourth, turned(3, _)))
+        };
+        And(left = other(_, _, _, _, first, first'), right = other(_, _, _, _, second, second'))
+    }
+}

@@ -67,7 +67,8 @@ back their annotations together with their arena nodes.
 | `fn pow as ^(x: K, n: Nat)`, `add as +: A → A → A` | The declaration or field, with an `Alias` annotation that ties its name to the symbol. |
 | `m + 2` as a pattern | The pattern `Succ(Succ(m))`, whose names have the span of the `+`. |
 | `induct`, `if let`, destructuring `let ⟨x, y⟩ <- action;` | `Match` nodes. Induction and monadic binding retain their respective annotations. |
-| `require`, `invert`, `let { x := y } := t;` | Annotated evaluation statements carry the operand. The annotation retains the local names. |
+| `C { a, b := x, .. }` as a pattern | The pattern `C(a := a, b := x, ..)`, where the two `a` have the same span. `{ a, .. }` is a tuple with named fields. `Surface::BracedPattern` marks both. |
+| `require`, `invert` | Annotated evaluation statements carry the operand. The annotation retains the local names. |
 | `class C<A> extends P<A> { op: A → A }` | `Struct` with method types as fields. `Surface::Class` retains parents and optional tags. |
 | `instance(n: Nat) C<Fin(n)> { op := f(n) }` | Instance-marked `Fn` named by the `instance` token, with the target as its result and an `AnonCtor` call with named arguments as its body. `requires` adds instance parameters. |
 | `section<A>(x: A) { ... }` | `Namespace` with the section token as its name. `Surface::Section` owns the parameters, and `Ast::splice_sections` puts them in front of each member. |
@@ -232,7 +233,7 @@ excluded. Throughput uses decimal MB and each input's actual byte length.
 
 - A zero-parameter header may omit `()`. Both `fn f -> Nat` and
   `fn f() -> Nat` produce an empty parameter list.
-- `match x : |y: Nat| y == y { ... }` stores the optional motive as an
+- `match x as |y: Nat| y == y { ... }` stores the optional motive as an
   expression ID between the scrutinee and arms.
 - `@f.[u](T, x)` applies universes to the explicit path, then calls it.
   Universe arguments and sort levels are ordinary expression IDs.

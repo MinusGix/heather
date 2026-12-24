@@ -1,19 +1,21 @@
 ---
 title: Let a native program grow a vector safely
-reviewed: 2026-12-23
+reviewed: 2026-12-24
 milestone: nc-ownership
 ---
 ## Done when
 A program can start with room for two items, push enough to grow twice and read every item back. If it runs out of room, it gets an error and can still read what it saved.
 
 ## Evidence
-`lib/std/data/vec/vector.hthr` has a vector as an ordinary function on lists, and `ring_buffer.hthr` one of fixed size. The old compiler had a demo that doubled the space for a vector and copied the values. The new one can't ask for memory yet.
+`Vec`, `Buffer` and `Slots` are in `lib/std/memory`, as values with their theorems. `lib/std/memory/heap` is a heap in Heather over a given piece of memory: `take`, which may say no, `give`, blocks of any size, and how many pages are always enough. `lib/std/memory/store` is a program on it: a hash table that grows, and a server with 1 MiB that says `busy` when it is full (`server_right`). They run in the checker. No compiled program asks the heap for memory yet.
 
 ## Remaining
-Say how a program gets more memory and what it sees when there is none. Give callers a way to reserve space, append and read. Prove what happens to the old values on both success and failure.
+`push` on the heap as compiled code, giving back after the last use, and `attempt`. These are steps 4 and 5 of the [memory design](../docs/native/memory-design.md#15-the-order-of-work).
 
 ## Resume
-Write the arena as a lent buffer with a mark: `reserve(arena: &mut Arena, n)` gives a range or refuses. Build push on it, with room for two items at the start, and prove that a refused push changes nothing. All of that checks without the compiler. Then try `by read` on it.
+Step 4 waits for references in the new compiler (assumptions 1, 3 and 6 in §14 of the design). The compiler takes `take`, `give` and `Pages::new` of the heap, and a test runs them from C (`the_heap_runs_in_c`).
 
 ## Handoff
-See `docs/native/native-heap-arena-design.md` for the reasons behind the old arena, [[arena-handles-push-and-new-vec]], and §13 and part E of the [compiler's design](../docs/native/compiler-design.md). Bring the same operations back to the growable map.
+On 2026-12-24 the heap and the server on it, with master 888c01e0d, passed the full `scripts/test`: 1186 passed, 0 failed, 17 ignored (commit 758f916cb). 378 of the proofs rest on the fast kernel alone ([[small-kernel-opens-numbers-under-succ]]).
+
+[Running out of memory](../docs/native/ran-out.md) says how a routine comes back with "ran out", and asks machine code one question. See `docs/native/native-heap-arena-design.md` for the reasons behind the old arena, and [[arena-handles-push-and-new-vec]]. Bring the same operations back to the growable map.

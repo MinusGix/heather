@@ -1,0 +1,194 @@
+// Multisets: lists whose order doesn't count. `Multiset::of(xs)` forgets the
+// order of `xs`, and two lists give the same multiset exactly when one is a
+// permutation of the other:
+//
+//     Multiset::of(xs) = Multiset::of(ys) ↔ Perm(A, xs, ys)
+//
+// A multiset keeps its elements sorted, so this is a real equation. Every
+// function respects it, `rw` works everywhere, and closed examples compute.
+//
+// `m.count(a)` says how often `a` occurs. It tells all there is to know, so a
+// law about multisets is a law about numbers, for each `a`: `ext` and then
+// `count_add`, `count_sub` and the others.
+export import self::sorted;
+import std::core::condition;
+import std::num::operators;
+import std::tactic::ground;
+
+struct Multiset<A: Compare> {
+    elems: List<A>,
+    sorted: ∥Sorted(elems)∥,
+}
+
+namespace Multiset<A: Compare> {
+    fn of(xs: List<A>) → Multiset<A> { Multiset { elems: xs.sort(), sorted: Squash::mk(List::sorted_sort(xs)) } }
+
+    fn count(m: Multiset<A>, a: A) → Nat { m.elems.count(a) }
+
+    theorem count_of(xs: List<A>, a: A): of(xs).count(a) = xs.count(a) { List::count_sort(xs, a) }
+
+    // Two multisets with the same elements are equal, whatever proved that they are sorted.
+    theorem eq_of_elems({ m, n: Multiset<A> }, h: m.elems = n.elems): m = n { eq_subst_r(λ xs => ∀ s: ∥Sorted(xs)∥, m = Multiset::mk(xs, s), h, λ _ => Refl())(n.sorted) }
+
+    theorem ext({ m, n: Multiset<A> }, same: ∀ a: A, m.count(a) = n.count(a)): m = n {
+        eq_of_elems(Sorted::unique(m.elems, n.elems, Sorted::recover(m.sorted), Sorted::recover(n.sorted), same))
+    }
+
+    theorem of_elems(m: Multiset<A>): of(m.elems) = m { ext(λ a => count_of(m.elems, a)) }
+
+    theorem of_perm({ xs, ys: List<A> }, p: Perm(A, xs, ys)): of(xs) = of(ys) { eq_of_elems(List::sort_perm(p)) }
+
+    theorem of_eq_iff_perm(xs, ys: List<A>): of(xs) = of(ys) ↔ Perm(A, xs, ys) {
+        ⟨λ h => List::perm_of_count(λ a => {
+            rw(-count_of(xs, a), -count_of(ys, a), h);
+            Refl()
+        }), λ p => of_perm(p)⟩
+    }
+
+    fn eq_dec(m, n: Multiset<A>) → m = n ∨ ¬(m = n) {
+        match List::eq_dec(m.elems, n.elems) {
+            Inl(e) => Inl(eq_of_elems(e)),
+            Inr(no) => Inr(λ h => no({
+                rw(h);
+                Refl()
+            })),
+        }
+    }
+}
+
+// The operations. Each one works on the list of elements, and a `count_` theorem
+// says what it does.
+namespace Multiset<A: Compare> {
+    fn empty → Multiset<A> { of(Nil) }
+
+    theorem count_empty(a: A): empty.count(a) = 0 { Refl() }
+
+    fn single(x: A) → Multiset<A> { of([x]) }
+
+    theorem count_single(x, a: A): single(x).count(a) = (if a = x { 1 } else { 0 }) { by ground(count_of([x], a)) }
+
+    fn add(m, n: Multiset<A>) → Multiset<A> { of(m.elems ++ n.elems) }
+
+    instance Operator::Add<Multiset<A>> { add := add }
+
+    theorem count_add(m, n: Multiset<A>, a: A): (m + n).count(a) = m.count(a) + n.count(a) {
+        rw(count_of(m.elems ++ n.elems, a));
+        List::count_append(m.elems, n.elems, a)
+    }
+
+    // `m - n` takes one away from `m` for each element of `n`, as far as there are any.
+    fn sub(m, n: Multiset<A>) → Multiset<A> { of(m.elems.remove_each(n.elems)) }
+
+    instance Operator::Sub<Multiset<A>> { sub := sub }
+
+    theorem count_sub(m, n: Multiset<A>, a: A): (m - n).count(a) = m.count(a) - n.count(a) {
+        rw(count_of(m.elems.remove_each(n.elems), a));
+        List::count_remove_each(m.elems, n.elems, a)
+    }
+
+    // `m <= n`: each element occurs in `n` at least as often.
+    fn le(m, n: Multiset<A>) → Sort { ∀ a: A, m.count(a) <= n.count(a) }
+
+    instance Operator::Order<Multiset<A>> {
+        lt := λ m n => m.le(n) ∧ ¬(n.le(m)),
+        le := le
+    }
+
+    fn size(m: Multiset<A>) → Nat { len(m.elems) }
+
+    theorem size_of(xs: List<A>): of(xs).size() = len(xs) { sym(len(xs), len(xs.sort()), perm_len(xs, xs.sort(), List::perm_sort(xs))) }
+
+    theorem size_add(m, n: Multiset<A>): (m + n).size() = m.size() + n.size() {
+        rw(size_of(m.elems ++ n.elems));
+        len_append(m.elems, n.elems)
+    }
+}
+
+fn Multiset::filter<A: Compare>(m: Multiset<A>, p: A → Bool) → Multiset<A> { Multiset::of(std::data::store::support::filter(m.elems, p)) }
+
+theorem Multiset::count_filter<A: Compare>(m: Multiset<A>, p: A → Bool, a: A): m.filter(p).count(a) = (if p(a) { m.count(a) } else { 0 }) {
+    rw(Multiset::count_of(_, a));
+    List::count_filter(m.elems, p, a)
+}
+
+fn Multiset::image<A: Compare, B: Compare>(m: Multiset<A>, f: A → B) → Multiset<B> { Multiset::of(map(m.elems, f)) }
+
+theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B): Multiset::of(xs).image(f) = Multiset::of(map(xs, f)) {
+    Multiset::of_perm(perm_map(xs.sort(), f, xs, perm_sym(xs, xs.sort(), List::perm_sort(xs))))
+}
+
+// The laws.
+namespace Multiset<A: Compare> {
+    theorem add_comm(m, n: Multiset<A>): m + n = n + m {
+        ext(λ a => {
+            rw(count_add, count_add);
+            by omega
+        })
+    }
+
+    theorem add_assoc(m, n, k: Multiset<A>): (m + n) + k = m + (n + k) {
+        ext(λ a => by ground(count_add(m + n, k, a), count_add(m, n, a), count_add(m, n + k, a), count_add(n, k, a)))
+    }
+
+    theorem add_left_comm(m, n, k: Multiset<A>): m + (n + k) = n + (m + k) { trans(_, _, _, sym(_, _, add_assoc(m, n, k)), trans(_, _, _, by rw(add_comm(m, n)), add_assoc(n, m, k))) }
+
+    theorem empty_add(m: Multiset<A>): empty + m = m { ext(λ a => count_add(empty, m, a)) }
+
+    instance Setoid<Multiset<A>> {
+        same := λ m n => m = n,
+        refl := λ m => Refl(),
+        symm := λ m n h => sym(m, n, h),
+        trans := λ m n k h g => trans(m, n, k, h, g),
+    }
+
+    instance AddCommMonoid<Multiset<A>> {
+        zero := empty,
+        add := add,
+        add_congr := λ m m2 n n2 h g => by rw(h, g),
+        add_assoc := add_assoc,
+        add_comm := add_comm,
+        zero_add := empty_add,
+    }
+
+    theorem add_cancel({ m, n, k: Multiset<A> }, h: k + m = k + n): m = n {
+        ext(λ a => {
+            have same: (k + m).count(a) = (k + n).count(a) := by rw(h);
+            by ground(count_add(k, m, a), count_add(k, n, a), same)
+        })
+    }
+
+    theorem add_sub({ m, n: Multiset<A> }, h: m <= n): m + (n - m) = n { ext(λ a => by ground(count_add(m, n - m, a), count_sub(n, m, a), h(a))) }
+
+    theorem le_antisymm({ m, n: Multiset<A> }, h: m <= n, g: n <= m): m = n { ext(λ a => le_antisym(m.count(a), n.count(a), h(a), g(a))) }
+
+    theorem of_append(xs, ys: List<A>): of(xs ++ ys) = of(xs) + of(ys) {
+        ext(λ a => {
+            rw(count_add(of(xs), of(ys)), count_of(xs), count_of(ys), count_of(xs ++ ys));
+            List::count_append(xs, ys, a)
+        })
+    }
+
+    theorem of_cons(x: A, t: List<A>): of([x, ..t]) = single(x) + of(t) { of_append([x], t) }
+
+    theorem image_add<B: Compare>(m, n: Multiset<A>, f: A → B): (m + n).image(f) = m.image(f) + n.image(f) {
+        rw(image_of(m.elems ++ n.elems, f), map_append(m.elems, n.elems, f));
+        Multiset::of_append(_, _)
+    }
+
+    // To prove `P(m)` for every multiset, prove it for the empty one, and that one
+    // more element keeps it.
+    theorem induct_of(P: Multiset<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ m: Multiset<A>, P(m) → P(single(x) + m), xs: List<A>): P(of(xs)) {
+        match xs {
+            Nil => zero,
+            Cons(x, t) with (ih) => {
+                rw(of_cons(x, t));
+                step(x, of(t), ih)
+            }
+        }
+    }
+
+    theorem induct(P: Multiset<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ m: Multiset<A>, P(m) → P(single(x) + m), m: Multiset<A>): P(m) {
+        rw(-of_elems(m));
+        induct_of(P, zero, step, m.elems)
+    }
+}

@@ -1,0 +1,49 @@
+// Adding up all lanes in a few steps: the upper half goes onto the lower one, until one lane is left.
+import std::algebra::algebra;
+import std::core::loop::{ chain, flip };
+import std::word;
+import super::list::list::{ take_append_drop };
+import super::list::total;
+import super::list::written;
+import self::core;
+
+namespace Lanes({ n: Nat }) {
+    theorem lower_full<A>(x: Lanes<A, n + n>): len(take(x.items, n)) = n {
+        have full: len(x.items) = n + n := x.full;
+        len_take(x.items, n, by omega)
+    }
+
+    theorem upper_full<A>(x: Lanes<A, n + n>): len(drop(x.items, n)) = n {
+        have full: len(x.items) = n + n := x.full;
+        by omega
+    }
+
+    fn lower<A>(x: Lanes<A, n + n>) → Lanes<A, n> { Lanes::mk(take(x.items, n), lower_full(x)) }
+
+    fn upper<A>(x: Lanes<A, n + n>) → Lanes<A, n> { Lanes::mk(drop(x.items, n), upper_full(x)) }
+
+    // The upper half goes onto the lower one.
+    fn halved<A>(op: A → A → A, x: Lanes<A, n + n>) → Lanes<A, n> { both(op, lower(x), upper(x)) }
+
+    theorem together_halved<A>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, n + n>): together(op, laws.laws.monoid.unit, halved(op, x)) = together(op, laws.laws.monoid.unit, x) {
+        chain(CommMonoid::of_pairwise(laws, _, _, chain((lower(x)).full, flip((upper(x)).full))), chain(flip(CommMonoid::of_append(laws, take(x.items, n), drop(x.items, n))), cong_fn(CommMonoid::total(laws), take_append_drop(x.items, n))))
+    }
+
+    theorem nth_lower<A>(x: Lanes<A, n + n>, j: Nat, less: j < n): nth((lower(x)).items, j) = nth(x.items, j) {
+        nth_take(x.items, n, j, {
+            rw(lower_full(x));
+            less
+        })
+    }
+
+    theorem nth_upper<A>(x: Lanes<A, n + n>, j: Nat): nth((upper(x)).items, j) = nth(x.items, n + j) { nth_from(x.items, n, j) }
+}
+
+// One lane is what is left.
+theorem Lanes::together_one<A>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, 1>, a: A, first: nth(x.items, 0) = Some(a)): Lanes::together(op, laws.laws.monoid.unit, x) = a {
+    match x {
+        Lanes::mk(Cons(b, Nil), _) => chain(laws.laws.monoid.unit_r(b), Option::some_inj(b, a, first)),
+        Lanes::mk(Nil, full) => false_elim(by omega),
+        Lanes::mk(Cons(_, Cons(_, _)), full) => false_elim(by omega)
+    }
+}

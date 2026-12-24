@@ -1,0 +1,218 @@
+// One block of AES with AES-NI, in place. The round keys lie in memory one after the other, in the order in
+// which they are used. The same code encrypts with AESENC and decrypts with AESDEC, for any number of rounds.
+// Its time doesn't depend on the key or the block: no branch and no address does. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::crypto::aes;
+import std::data::list::buffer;
+import std::num;
+import std::num::nat::{ mul, sub };
+import std::tactic;
+import x86::Arith::Crypto::Aes;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::State::Regs;
+import x86::Thread::Act::{ Need };
+import x86::Thread::AesRounds;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Count;
+import x86::Thread::Encoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::LaneBits;
+import x86::Thread::Limbs;
+import x86::Thread::Made;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Quads;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::VecRecipe;
+import x86::Thread::Vecs;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+namespace AesBlock {
+    fn opcode(r: AesRound) → Nat {
+        match r {
+            aesenc => 0xDC,
+            aesenclast => 0xDD,
+            aesdec => 0xDE,
+            aesdeclast => 0xDF
+        }
+    }
+
+    // RDI is the block, RSI the round keys, RDX the number of rounds. RCX counts them.
+    fn code(middle, last: AesRound) → Code {
+        [
+            asm([0xF3, 0x0F, 0x6F, 0x07], Asm::movdqu(Xmm::x0, Asm::at(Gpr::rdi))),
+            asm([0xF3, 0x0F, 0x6F, 0x0E], Asm::movdqu(Xmm::x1, Asm::at(Gpr::rsi))),
+            asm([0x66, 0x0F, 0xEF, 0xC1], Asm::simd(PackedOp::pxor, Size::b64, Xmm::x0, Xmm::x1)),
+            asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
+            // 14: the loop. It fetches the next key, and leaves with the key of the last round.
+            asm([0x48, 0x83, 0xC6, 0x10], Asm::aluImm(AluOp::add, Size::b64, Gpr::rsi, 16)),
+            asm([0xF3, 0x0F, 0x6F, 0x0E], Asm::movdqu(Xmm::x1, Asm::at(Gpr::rsi))),
+            asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)),
+            asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)),
+            asm([0x74, 0x07], Asm::jcc(Cond::equal, bv(7, 64))),
+            asm([0x66, 0x0F, 0x38, opcode(middle), 0xC1], Asm::aes(middle, Xmm::x0, Xmm::x1)),
+            asm([0xEB, 0xE9], Asm::jmp(Asm::back(23))),
+            // 37: the last round.
+            asm([0x66, 0x0F, 0x38, opcode(last), 0xC1], Asm::aes(last, Xmm::x0, Xmm::x1)),
+            asm([0xF3, 0x0F, 0x7F, 0x07], Asm::movdquStore(Asm::at(Gpr::rdi), Xmm::x0)),
+            asm([0xC3], Asm::ret)
+        ]
+    }
+
+    fn features → List<Feature> { [Feature::sse2, Feature::aes] }
+
+    theorem right_encrypt: Code::RightWith(features, code(AesRound::aesenc, AesRound::aesenclast)) { Code::encoded(features, code(AesRound::aesenc, AesRound::aesenclast), Refl()) }
+
+    theorem right_decrypt: Code::RightWith(features, code(AesRound::aesdec, AesRound::aesdeclast)) { Code::encoded(features, code(AesRound::aesdec, AesRound::aesdeclast), Refl()) }
+
+    fn load(m: Bytewise, la: Linear) → Bits(128) { Bytewise::word(m, 128, 16, la) }
+
+    fn key(v: View, i: Nat) → Bits(128) { load(v.mem, v.gpr.rsi + bv(16 * i, 64)) }
+
+    // The state after `i` rounds.
+    fn held(middle: AesRound, v: View, i: Nat) → Bits(128) {
+        match i {
+            0 => load(v.mem, v.gpr.rdi) ⊕ key(v, 0),
+            j + 1 with (before) => AesRound::apply(before, middle) ⊕ key(v, Succ(j))
+        }
+    }
+
+    // `n` rounds, the last of them another one.
+    fn done(middle, last: AesRound, v: View, n: Nat) → Bits(128) { AesRound::apply(held(middle, v, sub(n, 1)), last) ⊕ key(v, n) }
+
+    fn rounds(v: View) → Nat { Bits::toNat(v.gpr.rdx) }
+
+    // ## What the instructions leave in XMM0
+    fn stepped(r: AesRound, x, k: Bits(128)) → Bits(128) { Made::by (Operands::applied(|_, _| Lanes::zipLanes(128, |s, k| AesRound::apply(s, r) ⊕ k), 128, 128), (x, (x, (k, ())))) }
+
+    theorem stepped_is(r: AesRound, x, k: Bits(128)): stepped(r, x, k) == AesRound::apply(x, r) ⊕ k { chain(Operands::applied_is(|_, _| Lanes::zipLanes(128, |s, k| AesRound::apply(s, r) ⊕ k), x, x, k), Lanes::one_block(|s, k| AesRound::apply(s, r) ⊕ k, x, k)) }
+
+    // ## The code
+    fn target(v: View) → Range { Range::mk(v.gpr.rdi, 16) }
+
+    record Given(own: Rights, v: View) {
+        call: Called(own, v),
+        some: 0 < rounds(v),
+        block: Rights::Writes(own, target(v)),
+        keys: ∀ i: Nat, i <= rounds(v) → Rights::Reads(own, Range::mk(v.gpr.rsi + bv(16 * i, 64), 16)),
+        // The return address isn't written over.
+        below: Range::Apart(target(v), View::top(v))
+    }
+
+    record Done(middle, last: AesRound, v, w: View) {
+        returned: HasReturned(v, w),
+        block: load(w.mem, v.gpr.rdi) == done(middle, last, v, rounds(v)),
+        rest: ∀ a: Linear, (Range::Has(target(v), a) → Empty) → w.mem(a) == v.mem(a)
+    }
+
+    // What the loop changes.
+    record Mess {
+        rcx: Bits(64),
+        rsi: Bits(64),
+        low0: Bits(128),
+        high0: Bits(128),
+        low1: Bits(128),
+        high1: Bits(128),
+        flags: Flags
+    }
+
+    fn head(v: View, base: Linear, s: Mess) → View { v with { gpr = v.gpr with { rcx = s.rcx, rsi = s.rsi }, vec = v.vec with { y0 = Ymm::halves(s.low0, s.high0), y1 = Ymm::halves(s.low1, s.high1) }, flags = s.flags, rip = base + bv(14, 64) } }
+
+    // At the head of the loop `i` rounds are done, and `k` are left before the last one.
+    record Turning(middle: AesRound, v: View, base: Linear, k: Nat, w: View) {
+        i: Nat,
+        s: Mess,
+        left: Succ(i) + k == rounds(v),
+        count: s.rcx == bv(i, 64),
+        keys: s.rsi == v.gpr.rsi + bv(16 * i, 64),
+        block: s.low0 == held(middle, v, i),
+        at: w == head(v, base, s),
+        up: s.flags.df == false
+    }
+
+    theorem first({ own: Rights }, { base: Linear }, middle, last: AesRound, p: Program(Rights::using(own, features), base, code(middle, last)), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Turning(middle, v, base, sub(rounds(v), 1)), v) {
+        let here := Linear::plus_zero(v.gpr.rsi);
+        have key0: Rights::Reads(own, Range::mk(v.gpr.rsi, 16)) := eq_subst_r(|p: Linear| Rights::Reads(own, Range::mk(p, 16)), here, g.keys(0, by omega));
+        have some: 0 < rounds(v) := g.some;
+        have all: Succ(0) + sub(rounds(v), 1) == rounds(v) := by omega;
+        Program::run(own := Rights::using(own, features), base := base, lines := code(middle, last), p, [14], Turning(middle, v, base, sub(rounds(v), 1)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (Rights::reading(v.gpr.rdi, 16, |a, at| Inr(g.block(a, at))), (Rights::reading(v.gpr.rsi, 16, key0), Turning(i = 0, s = _, left = all, count = Bits::cleared(v.gpr.rcx), keys = flip(here), block = chain(Quad::xored_is(load(v.mem, v.gpr.rdi), load(v.mem, v.gpr.rsi)), cong_fn(λ p => load(v.mem, v.gpr.rdi) ⊕ load(v.mem, p), flip(here))), at = Refl(), up = chain(Refl(), g.call.up)))))
+    }
+
+    fn after(v: View, x: Bits(128)) → Bytewise { Bytewise::write(v.mem, 16, v.gpr.rdi, x) }
+
+    theorem elsewhere(v: View, x: Bits(128), r: Range, h: Range::Apart(target(v), r)): Bytewise::Agree(after(v, x), v.mem, r) { Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, r, h) }
+
+    theorem next_place(p: Linear, i: Nat): p + bv(16 * i, 64) + bv(16, 64) == p + bv(16 * Succ(i), 64) { chain(Linear::plus_plus(p, 16 * i, 16), cong_fn(λ k => p + bv(k, 64), by omega)) }
+
+    theorem turn({ own: Rights }, { base: Linear }, middle, last: AesRound, p: Program(Rights::using(own, features), base, code(middle, last)), v: View, g: Given(own, v), k: Nat, i: Nat, s: Mess, left: Succ(i) + k == rounds(v), count: s.rcx == bv(i, 64), keys: s.rsi == v.gpr.rsi + bv(16 * i, 64), block: s.low0 == held(middle, v, i), up: s.flags.df == false):
+        Eventually(Rights::using(own, features), Eventually::Around(Turning(middle, v, base), Done(middle, last, v), k), head(v, base, s))
+    {
+        have place: s.rsi + bv(16, 64) == v.gpr.rsi + bv(16 * Succ(i), 64) := chain(cong_fn(λ p => p + bv(16, 64), keys), next_place(v.gpr.rsi, i));
+        have counted: s.rcx + bv(1, 64) == bv(Succ(i), 64) := chain(cong_fn(λ x => x + bv(1, 64), count), Bits::count_up(i));
+        have key1: Rights::Reads(own, Range::mk(s.rsi + bv(16, 64), 16)) := eq_subst_r(|p: Linear| Rights::Reads(own, Range::mk(p, 16)), flip(place), g.keys(Succ(i), by omega));
+        let fetched := load(v.mem, s.rsi + bv(16, 64));
+        have key_is: fetched == key(v, Succ(i)) := cong_fn(load(v.mem), place);
+        let x := stepped(last, s.low0, fetched);
+        have back: Bytewise::word(after(v, x), 64, 8, v.gpr.rsp) == View::returnTo(v) := Bytewise::same_word(after(v, x), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, x, View::top(v), g.below));
+        have stored: load(after(v, x), v.gpr.rdi) == x := Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(16, pow(2, 64), Refl()));
+        Program::run(own := Rights::using(own, features), base := base, lines := code(middle, last), p, [14], Eventually::Around(Turning(middle, v, base), Done(middle, last, v), k), 14, head(v, base, s), Refl(), |us| (Rights::reading(s.rsi + bv(16, 64), 16, key1), (|end| {
+            have all: Succ(i) == rounds(v) := Bits::counted(Succ(i), v.gpr.rdx, by omega, chain(flip(counted), Compare::equal(s.rcx + bv(1, 64), v.gpr.rdx, end)));
+            have value: load(after(v, x), v.gpr.rdi) == done(middle, last, v, rounds(v)) := chain(stored, chain(stepped_is(last, s.low0, fetched), chain(eq_congr(cong_fn(λ x k => AesRound::apply(x, last) ⊕ k, block), key_is), cong_fn(done(middle, last, v), all))));
+            (Rights::writing(v.gpr.rdi, 16, |a, at| g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), block = value, rest = |a, no| elsewhere(v, x, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
+        }, |more| {
+            have some: Succ(i) < rounds(v) := turns_left(Succ(i), k, rounds(v), left, |e| Compare::unequal(s.rcx + bv(1, 64), v.gpr.rdx, more, chain(counted, chain(cong_fn(λ j => bv(j, 64), e), BitVec::ofNat_toNat(v.gpr.rdx)))));
+            Eventually::Around::turned(k - 1, turn_down(Succ(i), k, rounds(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, rounds(v), left, some), count = counted, keys = place, block = chain(stepped_is(middle, s.low0, fetched), eq_congr(cong_fn(λ x k => AesRound::apply(x, middle) ⊕ k, block), key_is)), at = Refl(), up = chain(Refl(), up)))
+        })))
+    }
+
+    // From its first byte the code returns, with the block after all its rounds in the place of the old one.
+    theorem works({ own: Rights }, { base: Linear }, middle, last: AesRound, p: Program(Rights::using(own, features), base, code(middle, last)), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Done(middle, last, v), v) {
+        let mine = Rights::using(own, features);
+        let Inv = Turning(middle, v, base);
+        let Q = Done(middle, last, v);
+        Eventually::then(own := mine, P := Inv(sub(rounds(v), 1)), Q := Q, v := v, first(middle, last, p, v, g, start), |w, h| Eventually::loop(own := mine, Inv, Q := Q, |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), flip(h.at), turn(middle, last, p, v, g, k, h.i, h.s, h.left, h.count, h.keys, h.block, h.up)), sub(rounds(v), 1), w, h))
+    }
+
+    // ## In the words of the standard
+    // With AESENC the block goes through the cipher, if the round keys in memory are its round keys.
+    theorem encrypts(v: View, { nr: Nat }, w: Buffer(Aes::Word, mul(4, nr + 1)), keys: ∀ i: Nat, ∀ there: i <= nr, AesRounds::state(key(v, i)) == Aes::round_key(w, i, there)): AesRounds::state(done(AesRound::aesenc, AesRound::aesenclast, v, nr)) == Aes::cipher(AesRounds::state(load(v.mem, v.gpr.rdi)), w) {
+        let input := load(v.mem, v.gpr.rdi);
+        let now := held(AesRound::aesenc, v);
+        Aes::cipher_by(w, AesRounds::state(input), _, λ k => AesRounds::state(now(k)),
+            λ there => chain(AesRounds::add_key(input, key(v, 0)), cong_fn(Aes::add_round_key(AesRounds::state(input)), keys(0, there))),
+            λ k there => chain(AesRounds::aesenc(now(k), key(v, Succ(k))), cong_fn(Aes::round(AesRounds::state(now(k))), keys(Succ(k), there))),
+            λ there => chain(AesRounds::aesenclast(now(nr - 1), key(v, nr)), cong_fn(Aes::last_round(AesRounds::state(now(nr - 1))), keys(nr, there))))
+    }
+
+    // With AESDEC it goes through the inverse cipher, if they are the keys of `Aes::eq_schedule`, the last one
+    // in front.
+    theorem decrypts(v: View, { nr: Nat }, w: Buffer(Aes::Word, mul(4, nr + 1)), some: 0 < nr, keys: ∀ i: Nat, ∀ there: sub(nr, i) <= nr, i <= nr → AesRounds::state(key(v, i)) == Aes::round_key(Aes::eq_schedule(w), sub(nr, i), there)): AesRounds::state(done(AesRound::aesdec, AesRound::aesdeclast, v, nr)) == Aes::inv_cipher(AesRounds::state(load(v.mem, v.gpr.rdi)), w) {
+        let input := load(v.mem, v.gpr.rdi);
+        let now := held(AesRound::aesdec, v);
+        let dw := Aes::eq_schedule(w);
+        have key_is: ∀ i, j: Nat, i <= nr → j = sub(nr, i) → ∀ there: j <= nr, AesRounds::state(key(v, i)) == Aes::round_key(dw, j, there) := λ i j h e there => chain(keys(i, by omega, h), Aes::same_at(Aes::round_key(dw), flip(e), _, _));
+        chain(Aes::eq_inv_cipher_by(dw, AesRounds::state(input), _, λ k => AesRounds::state(now(k)),
+            λ there => chain(AesRounds::add_key(input, key(v, 0)), cong_fn(Aes::add_round_key(AesRounds::state(input)), key_is(0, nr, by omega, by omega, there))),
+            λ k h there => chain(AesRounds::aesdec(now(k), key(v, Succ(k))), cong_fn(Aes::eq_inv_round(AesRounds::state(now(k))), key_is(Succ(k), sub(sub(nr, 1), k), by omega, by omega, there))),
+            λ there => chain(AesRounds::aesdeclast(now(sub(nr, 1)), key(v, nr)), cong_fn(Aes::eq_inv_last_round(AesRounds::state(now(sub(nr, 1)))), key_is(nr, 0, by omega, by omega, there)))), Aes::eq_inv_cipher_is(AesRounds::state(input), w))
+    }
+}

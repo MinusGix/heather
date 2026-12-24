@@ -21,6 +21,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::place;
+import self::order;
 import self::frame;
 import self::convention;
 import self::does;
@@ -28,6 +29,7 @@ import self::ins;
 import self::x86;
 import self::words;
 import self::select;
+import self::names;
 import self::know;
 import self::calling;
 import self::assign;
@@ -36,37 +38,70 @@ import native::machine::know::{ Native::either };
 import self::plan;
 
 namespace Native {
-    // The words of a routine are first what the kept registers hold, then the arguments,
-    // and from `out` on the results.
+    // The words of a routine are first what the kept places hold, then the arguments, and
+    // from `out` on the results.
     struct Edges {
         first: Nat,
-        out: Nat,
-        areas: List<Nat>,
-        start: Know(),
-        ends: Nat → Know()
+        out: Nat
     }
 
-    fn edges(v: Convention, params: List<Ty>, ways: Ways()) → Edges {
-        let first := len(v.kept);
-        let out := after_params(params)(first);
-        Edges::mk(first, out, own_areas(params)(0), from_word(append(v.kept, v.args))(out)(0), λ l => append(from_word(v.kept)(first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(out)))
-    }
+    // With `first` kept places.
+    fn edges(first: Nat, params: List<Ty>) → Edges { Edges::mk(first, after_params(params)(first)) }
+
+    // The return address counts as a kept place, besides those of the convention.
+    fn edges_for(v: Convention, params: List<Ty>) → Edges { edges(Succ(len(v.kept)), params) }
+
+    // Where the words are at the start, and where they have to be for each way to return.
+    // This is seen from inside.
+    fn known_first(v: Convention, x: Edges) → Know() { from_word(append(v.kept, v.args))(x.out)(0) }
+
+    fn known_last(v: Convention, x: Edges, ways: Ways()) → Nat → Know() { λ l => append(from_word(v.kept)(x.first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(x.out)) }
 
     // The buffers with these numbers may change.
     fn changing(areas: List<Nat>) → Nat → Bool { λ i => within(i, areas) }
 
-    fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, x.areas) }
+    fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, own_areas(params)(first_own)) }
 
-    // Where each way to return has its words, and the areas of the buffers it gives back.
-    fn ways_back(sums: Routine → Summary, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { λ l => Way::mk(x.out, sent_to(see(sums, code)(param_descs(x, params)), l)) }
+    // The first number after those of the parameters.
+    fn few_of(params: List<Ty>) → Nat { first_own + buffers_in(params) }
 
-    fn select_all(sums: Routine → Summary, may: Nat → Bool, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(sums, may, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(sums, x, params, ways, code)) }
+    fn homes_told(o: Option<Homes()>) → Homes() {
+        match o {
+            None => Nil,
+            Some(homes) => homes
+        }
+    }
+
+    // Where each way to return has its words, and what is known of the buffers there: what
+    // the callers were told.
+    fn ways_back(out, few: Nat, told: Nat → Option<Homes()>) → Nat → Way { λ l => Way::mk(out, few, names_with(Nil, few, homes_told(told(l)))) }
+
+    // The first `n` ways: if the callers were told that the routine never returns by one, it
+    // doesn't.
+    fn as_told(n: Nat) → (Nat → Option<Homes()>) → (Nat → Option<List<Nat>>) → Bool {
+        match n {
+            Zero => λ _ _ => true,
+            Succ(_) with (rest) => λ told marks => and_then(match told(0) {
+                None => is_none(marks(0)),
+                Some(_) => true
+            }, rest(λ l => told(Succ(l)), λ l => marks(Succ(l))))
+        }
+    }
+
+    // `may` and `told` are what the callers were told of the routine: the buffers that it may
+    // change, and those that it gives back.
+    fn select_all(sums: Routine → Summary, may: Nat → Bool, told: Nat → Option<Homes()>, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked {
+        let few := few_of(params);
+        let p := select_code(sums, few, may, all, code)(no_access, x.out + most_words(ways), few, Nil, param_descs(x, params), Nil, ways_back(x.out, few, told));
+        Picked::mk(p.ok, and_then(p.fits, as_told(len(ways))(told, mark_at(p.wrote))), p.code, p.wrote)
+    }
 
     // The flow for a routine, with its plan tested.
     struct Finished {
         ok: Bool,
         words: WordFlow(),
         flow: PlaceFlow(),
+        // Its own slots, below the return address.
         slots: Nat
     }
 
@@ -77,20 +112,48 @@ namespace Native {
     // How many words there are, with those of the results.
     fn words_of(x: Edges, ways: Ways(), c: WordFlow()) → Nat { larger_of(x.out + most_words(ways), flow_top(c)) }
 
-    // The code that needs no plan. It takes the kept registers and the arguments to their
-    // slots, and brings back what the caller wants.
-    fn unplanned(conv: Routine → Convention, v: Convention, x: Edges, ways: Ways(), c: WordFlow()) → PlaceFlow() { run_all(stow(append(v.kept, v.args))(x.out, 0), in_slots(conv, words_of(x, ways, c), c)(λ l => fetch((x.ends)(l)))) }
+    // How many words of arguments the calls need on the stack. These are the first slots.
+    fn flow_over(conv: Routine → Convention, c: WordFlow()) → Nat {
+        match c {
+            go(_) => 0,
+            run(i, _) with (rest) => match i {
+                call(c) => larger_of(conv(c.c.f).over, rest),
+                _ => rest
+            },
+            branch(_, _, _) with (yes, no) => larger_of(yes, no),
+            block(_, _) with (first, then) => larger_of(first, then),
+            repeat(_) with (body) => body
+        }
+    }
 
-    // It asks nothing of the program. The places in the conventions have to be registers,
-    // and different ones.
-    fn unplanned_ok(conv: Routine → Convention, v: Convention, c: WordFlow()) → Bool { and_then(all_regs_(append(v.kept, v.args)), and_then(regs_apart(append(v.kept, v.results)), all_callable(conv, c))) }
+    // The code that needs no plan. It takes the kept words and the arguments to their
+    // slots, which come after `up` others, and brings back what the caller wants.
+    fn unplanned(up: Nat, conv: Routine → Convention, v: Convention, x: Edges, ways: Ways(), c: WordFlow()) → PlaceFlow() { run_all(take(up, append(v.kept, v.args))(x.out, 0), in_slots(up, conv, words_of(x, ways, c), c)(λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)))) }
+
+    // It asks nothing of the program. The places in the conventions have to be different
+    // ones, with `m` slots in all.
+    fn unplanned_ok(up, n, m: Nat, conv: Routine → Convention, v: Convention, c: WordFlow()) → Bool { and_then(can_take(up, n, m, append(v.kept, v.args)), and_then(places_apart(up, n, m, append(v.kept, v.results)), all_callable(up, n, m, conv, c))) }
+
+    // A plan, and how many slots of its own the routine has with it.
+    struct Planned {
+        own: Nat,
+        moves: Plan
+    }
+
+    // The slots that a routine sees: its own, the return address, and the arguments that
+    // are on the stack.
+    fn all_slots(own: Nat, v: Convention) → Nat { Succ(own) + v.over }
 
     // The plan is used if it passes.
-    fn finish_with(conv: Routine → Convention, p: Plan, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked) → Finished {
-        let x := edges(v, params, ways);
-        let n := plan_slots(p)(0);
-        let done := assign(n, conv, picked.code)(p, x.ends, x.start);
-        Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, either(done.ok, unplanned_ok(conv, v, picked.code)))), picked.code, way(done.ok, done.code, unplanned(conv, v, x, ways, picked.code)), way(done.ok, n, words_of(x, ways, picked.code) + flow_more(picked.code)))
+    fn finish_with(conv: Routine → Convention, p: Planned, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked) → Finished {
+        let x := edges_for(v, params);
+        let u := from_inside(p.own, v);
+        let done := assign(all_slots(p.own, v), conv, picked.code)(p.moves, known_last(u, x, ways), known_first(u, x));
+        let up := flow_over(conv, picked.code);
+        let n := words_of(x, ways, picked.code);
+        let own := up + (n + flow_more(picked.code));
+        let u' := from_inside(own, v);
+        Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, either(done.ok, unplanned_ok(up, n, all_slots(own, v), conv, u', picked.code)))), picked.code, way(done.ok, done.code, unplanned(up, conv, u', x, ways, picked.code)), way(done.ok, p.own, own))
     }
 
     // ## Bytes
@@ -124,25 +187,28 @@ namespace Native {
         }
     }
 
-    // How long the flow is, when the first return comes after it.
-    fn flow_length(flow: PlaceFlow()) → Nat { flow_size(step_size, λ t => code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
+    // The pieces of the flow, in their order.
+    fn ordered(flow: PlaceFlow()) → List<Row<PlaceStep(), Test>> { rows_of(flow, good_order(flow)) }
 
     // The room on the stack, the flow, and then the returns, one for each way.
     fn whole_lines(at_: Site, n: Nat, flow: PlaceFlow(), many: Bool, count: Nat) → List<AsmLine> {
         let start := lines_of(stack_by(AluOp::sub, n));
         let size := code_size(start);
         let rs := returns(n, many, count)(0);
-        append(start, append(flow_lines(at_, flow)(size, starts(rs)(size + flow_length(flow)), Some(0)), all_lines(rs)))
+        let rows := ordered(flow);
+        let s := starts_of(step_sizing, rows)(size);
+        append(start, append(stand(step_coding(at_), rows, s, starts(rs)(s.end), size), all_lines(rs)))
     }
 
     fn routine_lines(at_: Site, f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(at_, f.slots, f.flow, many_ways(ways), len(ways)) }
 
     // How long it is, wherever it lies.
-    fn routine_size(f: Finished, ways: Ways()) → Nat { code_size(lines_of(stack_by(AluOp::sub, f.slots))) + (flow_length(f.flow) + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0)))) }
+    fn routine_size(f: Finished, ways: Ways()) → Nat { (starts_of(step_sizing, ordered(f.flow))(code_size(lines_of(stack_by(AluOp::sub, f.slots))))).end + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0))) }
+
+    theorem flow_sized(at_: Site, flow: PlaceFlow(), k: Nat, out: Nat → Nat): k + code_size(stand(step_coding(at_), ordered(flow), starts_of(step_sizing, ordered(flow))(k), out, k)) = (starts_of(step_sizing, ordered(flow))(k)).end { rows_sized(step_coding(at_), λ i k => step_sized(at_, i, k), λ t => Refl(), ordered(flow))(k, _) }
 
     theorem routine_sized(at_: Site, f: Finished, ways: Ways()): code_size(routine_lines(at_, f, ways)) = routine_size(f, ways) {
         let size := code_size(lines_of(stack_by(AluOp::sub, f.slots)));
-        let rs := returns(f.slots, many_ways(ways), len(ways))(0);
-        chain(size_append(_, _), map_eq(λ(n: Nat) => size + n, _, _, both_sums(_, _, _, _, lines_sized(step_size, λ t => code_size(lines_of([compare_code(t)])), code_of_step(at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, λ i k => step_sized(at_, i, k), λ t => Refl(), f.flow)(size, starts(rs)(size + flow_length(f.flow)), Some(0)), Refl())))
+        chain(size_append(_, _), chain(map_eq(λ(n: Nat) => size + n, _, _, size_append(_, _)), chain(add_assoc_r(size, _, _), map_eq(λ(n: Nat) => n + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0))), _, _, flow_sized(at_, f.flow, size, _)))))
     }
 }

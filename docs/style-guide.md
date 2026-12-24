@@ -38,12 +38,29 @@ limit. When a line gets very long, look for what makes it long.
 Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
 ([[one-spelling-pass]]), so write new code this way.
 
-- A lambda is `λ x => e`.
+- A lambda is `λ x => e`. If its argument is `Unit`, it is `λ => e`.
+- "`d` divides `n`" is `d ∣ n`.
 - A theorem ends in a block: `theorem t(…): P { proof }`.
 - A statement says `a = b`. `a == b` is the test that gives a `Bool`.
 - `let` and `have` use `:=`, and so does assignment in a loop.
 - A signature broken over lines has its `{` on a line of its own. A signature on
   one line ends with it.
+- A function that is called has its `()`, also when there is nothing in it:
+  `it.next()`, `xs.partition()`, `Vec::new()`. A field has none: `p.fst`. A
+  theorem without arguments has none either: `h.symm`, `hf.neg`. A proof isn't
+  computed, so there is no work that `()` would point at.
+- What a function is mostly about stands before the dot: `xs.map(f)`, `n.range()`,
+  `x.dot(y)`. For two of the same kind both are fine, `gcd(a, b)` and `a.gcd(b)`.
+  What makes a value of a type is named after the type: `Matrix::of(rows)`.
+- An equation is turned around with `h.symm`, and two are joined with `h.trans(g)`.
+- What a type holds comes before its sizes, all in `<…>`: `Matrix<K, m, n>`,
+  `Buffer<A, n>`, `Lanes<u32, 4>`. The same in functions, `<K: Semiring, n: ℕ>`.
+  Round brackets are for a type that only has a number, `BitVec(8)`, or that says
+  something, `Distance(g, s, a, d)`.
+- A `Vec<A>` grows, an `Array<A, n>` or `[A; n]` has exactly `n` items, and a
+  `Vector<K, n>` is the one of linear algebra.
+- Code in documents, comments and sketches follows these rules too: `a * b` and
+  `1`, not `M.mul(a, b)` and `M.one`.
 
 [The surface plan](library/surface-plan.md) lists the notation that is still
 missing, and where each piece stands.
@@ -80,8 +97,8 @@ fn or_default<A: Default>(o: Option<A>) → A {
     Option::unwrap_or(o, A.default)
 }
 
-fn below_default<A: Cmp + Default>(x: A) → Sort {
-    A.le(x, A.default)
+fn below_default<A: Order + Default>(x: A) → Sort {
+    x <= A.default
 }
 ```
 
@@ -116,6 +133,10 @@ for `Bool`. Give a class its operators where it is declared:
 ```heather
 class Field<K> { zero as 0: K, add as +: K → K → K, same as ≈: K → K → Sort }
 ```
+
+Then write `x + y` and `0`, not `K.add(x, y)` and `K.zero`. A test looks for such calls in the library, the examples and
+the documents that one reads first, and shows each line with the sign. `K.add` stays the way to pass the
+operation itself, as in `cong_args(K.add, p, q)`, and `K.zero` is for a place where nothing else says that it is a `K`.
 
 A function that has a symbol in mathematics says so itself, `fn pow as ^<K: Semiring>(x: K, n: Nat) → K`,
 and is then written with it: `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`, not `x + x`,

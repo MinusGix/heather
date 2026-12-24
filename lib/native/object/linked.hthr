@@ -23,8 +23,10 @@ import self::write;
 
 namespace Elf {
     // The bytes are in memory from `la` on, the thread may run them, and they are in the lower
-    // half of the addresses, where Linux puts programs.
+    // half of the addresses, where Linux puts programs. The processor has what the compiler
+    // writes code for, and the thread may use it.
     struct Loaded(own: Rights, la: Linear, code: List<u8>) {
+        offers: Native::Target::Offered(Native::Target::usual, own.features),
         there: Rights::Holds(own, la, code),
         low: BitVec::toNat(la) + len(code) < pow(2, 47)
     }
@@ -32,7 +34,8 @@ namespace Elf {
     // This is an assumption about the linker and the loader: they follow the format. Each
     // section that the program runs gets a place, and a function's address is the place of its
     // section plus its value. `Elf::read` says which sections and symbols a file has, and
-    // nothing is assumed about a file that it refuses.
+    // nothing is assumed about a file that it refuses, or about the names that are only for
+    // people (`Object::inside`).
     struct Linked(file: List<u8>, own: Rights, address: List<u8> → Linear) {
         object: Object,
         says: read(file) = Some(object),
@@ -60,46 +63,30 @@ namespace Elf {
     theorem loaded_parts(own: Rights, la: Linear, xs, ys: List<u8>, h: Loaded(own, la, append(xs, ys))): Pair<Loaded(own, la, xs), Loaded(own, BitVec::add(la, BitVec::ofNat(len(xs))), ys)> {
         let two := Native::held_parts(own, xs, ys)(la, h.there);
         have reach: BitVec::toNat(la) + len(xs) < pow(2, 47) := in_reach(_, _, _, _, _, h.low, len_append(xs, ys));
-        (Loaded::mk(two.fst, reach), Loaded::mk(eq_subst_r(λ(n: Nat) => Rights::Holds(own, BitVec::add(la, BitVec::ofNat(n)), ys), length_same(xs), two.snd), eq_subst_l(λ(n: Nat) => n + len(ys) < pow(2, 47), place_number(la, len(xs), reach), after_reach(_, _, _, _, _, h.low, len_append(xs, ys)))))
+        (Loaded::mk(h.offers, two.fst, reach), Loaded::mk(h.offers, eq_subst_r(λ(n: Nat) => Rights::Holds(own, BitVec::add(la, BitVec::ofNat(n)), ys), length_same(xs), two.snd), eq_subst_l(λ(n: Nat) => n + len(ys) < pow(2, 47), place_number(la, len(xs), reach), after_reach(_, _, _, _, _, h.low, len_append(xs, ys)))))
     }
 
-    // Each function is at its symbol's address, when the section starts at `la`.
-    theorem functions_there(own: Rights, address: List<u8> → Linear, la: Linear, fs: List<Function>): (value: Nat) → Loaded(own, BitVec::add(la, BitVec::ofNat(value)), all_code(fs)) → ((y: Symbol) → Mem(y, symbols_of(fs)(value)) → address(y.name) = BitVec::add(la, BitVec::ofNat(y.value))) → (f: Function) → Mem(f, fs) → Loaded(own, address(f.name), f.code) {
-        match fs {
-            Nil => λ _ _ _ f no => false_elim(no),
-            Cons(g, fs) with (ih) => λ value code symbols f in_ => {
-                let two := loaded_parts(own, _, g.code, all_code(fs), code);
-                match in_ {
-                    Inl(same_) => eq_subst_l(λ(f: Function) => Loaded(own, address(f.name), f.code), same_, eq_subst_l(λ(a: Linear) => Loaded(own, a, g.code), symbols(_, Inl(Refl())), two.fst)),
-                    Inr(later) => ih(value + len(g.code), eq_subst_r(λ(a: Linear) => Loaded(own, a, all_code(fs)), Linear::plus_plus(la, value, len(g.code)), two.snd), λ y y_in => symbols(y, Inr(y_in)), f, later)
-                }
-            }
-        }
+    // Where the code of a file that we write starts. Section 2 has it.
+    fn Linked::code({ file: List<u8> }, { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)) → Linear { l.place(2) }
+
+    // The code of a file is in memory from `base` on, and each function where the file says.
+    struct CodeThere(own: Rights, address: List<u8> → Linear, base: Linear, code: List<u8>, fs: List<Named>) {
+        there: Loaded(own, base, code),
+        at_: (f: Named) → Mem(f, fs) → address(f.name) = BitVec::add(base, BitVec::ofNat(f.start))
     }
 
-    theorem symbols_section(fs: List<Function>): (value: Nat) → (y: Symbol) → Mem(y, symbols_of(fs)(value)) → y.section = 2 {
-        match fs {
-            Nil => λ _ _ no => false_elim(no),
-            Cons(f, _) with (ih) => λ value y in_ => match in_ {
-                Inl(same_) => eq_subst_l(λ(y: Symbol) => y.section = 2, same_, Refl()),
-                Inr(later) => ih(value + len(f.code), y, later)
-            }
-        }
-    }
-
-    // **Whoever links and loads a file that we write finds the code of each function at the
-    // address of its name.**
-    theorem function_there({ fs: List<Function> }, { file: List<u8> }, written: object(fs) = Some(file), { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address), f: Function, in_: Mem(f, fs)): Loaded(own, address(f.name), f.code) {
-        have is_: l.object = object_of(fs) := Option::some_inj(_, _, chain(flip(l.says), object_reads(fs, file, written)));
-        have code: Loaded(own, l.place(2), all_code(fs)) := l.loaded(2, Section::mk(b".text", Use::code, all_code(fs)), map_eq(λ(o: Object) => numbered(o.sections, 2), _, _, is_), Refl());
-        have symbols: ((y: Symbol) → Mem(y, symbols_of(fs)(0)) → address(y.name) = BitVec::add(l.place(2), BitVec::ofNat(y.value))) := λ y y_in => chain(l.symbols(y, eq_subst_l(λ(o: Object) => Mem(y, o.symbols), is_, y_in)), map_eq(λ(k: Nat) => BitVec::add(l.place(k), BitVec::ofNat(y.value)), _, _, symbols_section(fs)(0, y, y_in)));
-        functions_there(own, address, l.place(2), fs)(0, eq_subst_l(λ(a: Linear) => Loaded(own, a, all_code(fs)), Linear::plus_zero(l.place(2)), code), symbols, f, in_)
+    // **Whoever links and loads a file that we write finds the code in memory, and each
+    // function in it at the address of its name.**
+    theorem code_there({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)): CodeThere(own, address, l.code, code, fs) {
+        have is_: l.object = object_of(code, inside, fs) := Option::some_inj(_, _, chain(flip(l.says), object_reads(code, inside, fs, file, written)));
+        have there: Loaded(own, l.place(2), code) := l.loaded(2, Section::mk(b".text", Use::code, code), map_eq(λ(o: Object) => numbered(o.sections, 2), _, _, is_), Refl());
+        CodeThere::mk(there, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ(o: Object) => Mem(symbol_of(f), o.symbols), is_, mem_map(f, fs, symbol_of, in_))))
     }
 
     // ## The assumption can hold
     // Every file that we write can be linked and loaded at any place in the lower half with
     // enough room after it. So `Linked` contradicts nothing.
-    fn rights_at(la: Linear, code: List<u8>) → Rights { Rights::mk(λ _ => false, λ _ => false, λ a => nth(code, sub(BitVec::toNat(a), BitVec::toNat(la)))) }
+    fn rights_at(la: Linear, code: List<u8>) → Rights { Rights::mk(λ _ => false, λ _ => false, λ a => nth(code, sub(BitVec::toNat(a), BitVec::toNat(la))), Native::Target::features(Native::Target::usual)) }
 
     theorem one_later(n, i: Nat): n + 1 + i = n + Succ(i) { by omega }
 
@@ -116,7 +103,7 @@ namespace Elf {
 
     theorem only_past(a, i: Nat): sub(a + i, a) = i { chain(map_eq(λ(n: Nat) => sub(n, a), _, _, add_comm(a, i)), add_sub_cancel(i, a)) }
 
-    theorem loaded_at(la: Linear, code: List<u8>, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Loaded(rights_at(la, code), la, code) { Loaded::mk(eq_subst_r(λ(a: Linear) => Rights::Holds(rights_at(la, code), a, code), Linear::plus_zero(la), holds_from(rights_at(la, code), la, code)(0, λ i below => map_eq(λ(n: Nat) => nth(code, n), _, _, chain(map_eq(λ(n: Nat) => sub(n, BitVec::toNat(la)), _, _, place_number(la, i, below_top(_, _, _, _, below, room))), only_past(_, i))))), room) }
+    theorem loaded_at(la: Linear, code: List<u8>, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Loaded(rights_at(la, code), la, code) { Loaded::mk(λ _ is_ => is_, eq_subst_r(λ(a: Linear) => Rights::Holds(rights_at(la, code), a, code), Linear::plus_zero(la), holds_from(rights_at(la, code), la, code)(0, λ i below => map_eq(λ(n: Nat) => nth(code, n), _, _, chain(map_eq(λ(n: Nat) => sub(n, BitVec::toNat(la)), _, _, place_number(la, i, below_top(_, _, _, _, below, room))), only_past(_, i))))), room) }
 
     fn address_in(la: Linear, symbols: List<Symbol>) → List<u8> → Linear {
         match symbols {
@@ -177,9 +164,12 @@ namespace Elf {
         }
     }
 
-    theorem can_be_linked({ fs: List<Function> }, { file: List<u8> }, written: object(fs) = Some(file), la: Linear, room: BitVec::toNat(la) + len(all_code(fs)) < pow(2, 47)): Linked(file, rights_at(la, all_code(fs)), address_in(la, symbols_of(fs)(0))) {
+    // Wherever the code is in memory, that is what a linker could have made of the file.
+    fn linked_there({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), { own: Rights }, la: Linear, loaded: Loaded(own, la, code)) → Linked(file, own, address_in(la, symbols_of(fs))) {
         let w := when_written(_, _, _, written);
-        let differ := (both(_, _, (both(_, _, (both(_, _, w.fst)).fst)).fst)).snd;
-        Linked::mk(object_of(fs), object_reads(fs, file, written), λ _ => la, λ k s is_ use_ => eq_subst_l(λ(b: List<u8>) => Loaded(rights_at(la, all_code(fs)), la, b), code_section(all_code(fs), _, _, k)(s, is_, use_), loaded_at(la, all_code(fs), room)), λ y in_ => address_of(la, symbols_of(fs)(0))(differ, y, in_))
+        let differ := (can_write_parts(code, inside, fs, w.fst)).differ;
+        Linked::mk(object_of(code, inside, fs), object_reads(code, inside, fs, file, written), λ _ => la, λ k s is_ use_ => eq_subst_l(λ(b: List<u8>) => Loaded(own, la, b), code_section(code, _, _, k)(s, is_, use_), loaded), λ y in_ => address_of(la, symbols_of(fs))(differ, y, in_))
     }
+
+    theorem can_be_linked({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), la: Linear, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Linked(file, rights_at(la, code), address_in(la, symbols_of(fs))) { linked_there(written, la, loaded_at(la, code, room)) }
 }

@@ -1,7 +1,7 @@
 import std::core::fintype;
 import self::words;
 
-fn append<A>(xs, ys: List<A>) → List<A> {
+fn append as ++<A>(xs, ys: List<A>) → List<A> {
     match xs {
         Nil => ys,
         Cons(x, t) with (ih) => Cons(x, ih)
@@ -1355,6 +1355,17 @@ theorem append_filtered<A>(x: A, xs, ys, zs: List<A>, b: Bool, h: xs == append(y
     }
 }
 
+theorem append_filtered_right<A>(x: A, xs, ys, zs: List<A>, b: Bool, none: (b = true) → ys = Nil, h: xs = append(ys, zs)): choose(b, Cons(x, xs), xs) = append(ys, choose(b, Cons(x, zs), zs)) {
+    match b generalizing (none) {
+        true => {
+            rw(none(Refl())) in h;
+            rw(none(Refl()), h);
+            Refl()
+        },
+        false => h,
+    }
+}
+
 theorem filter_all<A>(xs: List<A>, p: A → Bool, h: ∀ a: A, Mem(a, xs) → p(a) = true): filter(xs, p) = xs {
     match xs generalizing (h) {
         Nil => Refl(),
@@ -1362,6 +1373,17 @@ theorem filter_all<A>(xs: List<A>, p: A → Bool, h: ∀ a: A, Mem(a, xs) → p(
             have tail: filter(rest, p) = rest := filter_all(rest, p, λ a m => h(a, mem_cons(a, x, rest, m)));
             have step: choose(p(x), Cons(x, filter(rest, p)), filter(rest, p)) = Cons(x, rest) := by rw(h(x, mem_head(x, rest)), tail);
             step
+        },
+    }
+}
+
+theorem filter_none<A>(xs: List<A>, p: A → Bool, h: ∀ a: A, Mem(a, xs) → p(a) = false): filter(xs, p) = Nil {
+    match xs generalizing (h) {
+        Nil => Refl(),
+        Cons(x, rest) => {
+            have tail: filter(rest, p) = Nil := filter_none(rest, p, λ a m => h(a, mem_cons(a, x, rest, m)));
+            have step: choose(p(x), Cons(x, filter(rest, p)), filter(rest, p)) = filter(rest, p) := by rw(h(x, mem_head(x, rest)));
+            trans(_, _, _, step, tail)
         },
     }
 }

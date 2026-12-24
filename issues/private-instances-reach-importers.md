@@ -1,6 +1,6 @@
 ---
 title: A private instance is used by files that import the module
-status: open
+status: closed
 labels: [bug, modules, classes, lost-in-cutover]
 area: language
 created: 2026-12-24
@@ -45,3 +45,14 @@ legacy-final-2026-12:crates/elab/tests/scoped_registries.rs`, from line 377).
 - The same holds for a private operator, a `register` line and a coercion, also through a second module that exports the first again.
 - A test for each, with a file that uses its own private instance as the control.
 - `priv class` works or is refused with a reason.
+
+## Log
+
+- 2026-12-24: Closed: done. `priv` on an instance, a symbol (`fn f as ^`), a `designation`, a class with operators or a `register` line now
+  serves its own module only, also through a module that exports it again, and so does a rule for a private theorem. The message names the
+  module that has a private instance. `priv` works before `class`, `def`, `axiom`, `coinductive`, `instance`, `designation` and `register` too.
+  There are no coercions in K1 yet. No file in `lib/` had a private instance.
+  Found on the way: the default of an argument was elaborated again in each importer, with the importer's instances and operators. With
+  `designation + := K::op; fn f(n: Nat := 1 + 2)`, `f() = 3` checked in an importer where the module itself says 5. Now it sees what its
+  own module saw. And two modules that link `+` to classes of one name are refused, where the first one was taken.
+  Tests: `crates/k1-cli/tests/meanings.rs`.

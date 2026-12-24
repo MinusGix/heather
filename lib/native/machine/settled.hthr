@@ -1,0 +1,270 @@
+// What the callers of a routine are told of it is what `see` finds in its code. So the code
+// fits, by `agrees`.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::laid;
+import self::convention;
+import self::ins;
+import self::words;
+import self::know;
+import self::names;
+import self::renamed;
+import self::select;
+import self::routine;
+import self::landed;
+import self::parts;
+import self::program::{ Native::settle };
+import self::program;
+import self::agrees;
+
+namespace Native {
+    // ## One routine
+    // `o` allows for the buffers that go to this way to return.
+    fn Backed(few, m: Nat, x: Option<Exit>, o: Option<Homes()>) → Sort {
+        match x {
+            None => Unit,
+            Some(x) => match o {
+                None => Empty,
+                Some(homes) => Less(few, m, x.homes, homes)
+            }
+        }
+    }
+
+    // `s` allows for everything that `x` does, if `sums` is right for the routines that it
+    // calls.
+    fn Heard(conv: Routine → Convention, sums: Routine → Summary, x: Part, s: Summary) → Sort { (l: Nat) → l < len(x.f.ways) → Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), s.back(l)) }
+
+    theorem backed_welcome(out, few, m: Nat, x: Option<Exit>, o: Option<Homes()>, h: Backed(few, m, x, o)): Welcome(Way::mk(out, few, names_with(Nil, few, homes_told(o))), m, x) {
+        match x generalizing (h) {
+            None => (),
+            Some(x) => match o generalizing (h) {
+                None => false_elim(h),
+                Some(homes) => allows_less(few, names_with(Nil, few, homes), m, x.homes, homes, h, named_allows(few, Nil, homes, m))
+            }
+        }
+    }
+
+    theorem no_way(ways: Ways()): (l: Nat) → len(ways) <= l → nth_way(ways)(l) = Nil {
+        match ways {
+            Nil => λ _ _ => Refl(),
+            Cons(w, ways) with (ih) => λ l => match l {
+                Zero => λ le => false_elim(below_zero(len(ways), le)),
+                Succ(l) => λ le => ih(l, le_pred(len(ways), l, le))
+            }
+        }
+    }
+
+    theorem none_welcome(w: Way, x: Option<Exit>): Welcome(w, 0, x) {
+        match x {
+            None => (),
+            Some(_) => Allows::mk(λ j bad => false_elim(below_zero(j, bad)), λ j bad => false_elim(below_zero(j, bad)))
+        }
+    }
+
+    theorem told_as(n: Nat): (told: Nat → Option<Homes()>) → (marks: Nat → Option<List<Nat>>) → ((l: Nat) → l < n → told(l) = None → is_none(marks(l)) = true) → as_told(n)(told, marks) = true {
+        match n {
+            Zero => λ _ _ _ => Refl(),
+            Succ(n) with (ih) => λ told marks h => {
+                have first: ((o: Option<Homes()>) → told(0) = o → (match o {
+                    None => is_none(marks(0)),
+                    Some(_) => true
+                }) = true) := λ o => match o {
+                    None => λ is_ => h(0, above_zero(n), is_),
+                    Some(_) => λ _ => Refl()
+                };
+                both_hold(_, _, first(_, Refl()), ih(λ l => told(Succ(l)), λ l => marks(Succ(l)), λ l small => h(Succ(l), next_below(l, n, small))))
+            }
+        }
+    }
+
+    theorem unmarked(few, m, k: Nat, x: Option<Exit>, o: Option<Homes()>, h: Backed(few, m, x, o), mark: Option<List<Nat>>, g: Told(k, mark, x), is_: o = None): is_none(mark) = true {
+        match mark generalizing (g) {
+            None => Refl(),
+            Some(ws) => match x generalizing (h, g) {
+                None => false_elim(g),
+                Some(x) => false_elim(eq_subst_r(λ(o: Option<Homes()>) => Backed(few, m, Some(x), o), is_, h))
+            }
+        }
+    }
+
+    theorem first_size(params: List<Ty>, now: Versions(), base: Nat, areas: List<Nat>): (push_params(params, now)(Table::empty(), base, areas)).size = (Table::of_list(params)).size { (same_params(now, now, params)(Table::empty(), Table::empty(), Table::empty(), base, base, areas, same_table(Table::empty(), Table::empty(), Refl()))).size }
+
+    // The code of a routine fits, if its callers were told enough.
+    theorem heard_fits(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, x: Part, h: Heard(conv, sums, x, sums(x.f)), ok: (pick_code(conv, sums, all, x)).ok = true): (pick_code(conv, sums, all, x)).fits = true {
+        let params := x.f.params;
+        let ways := x.f.ways;
+        let few := few_of(params);
+        let e := edges_for(conv(x.f), params);
+        let told := (sums(x.f)).back;
+        let back := ways_back(e.out, few, told);
+        have room: All_welcome(ways, back, seen_of(conv, sums, x)) := λ l => match below_or_ge(l, len(ways)) {
+            Inl(small) => backed_welcome(e.out, few, _, _, told(l), h(l, small)),
+            Inr(over) => eq_subst_l(λ(us: List<Ty>) => Welcome(back(l), buffers_in(us), exit_to(seen_of(conv, sums, x))(l)), no_way(ways)(l, over), none_welcome(back(l), _))
+        };
+        let it := agrees(sums, few, changing((sums(x.f)).wrote), all, x.code)(no_access, e.out + most_words(ways), few, Nil, param_descs(e, params), Nil, back, first_size(params, Nil, e.first, own_areas(params)(first_own)), λ _ => le_refl(few), ok, room);
+        both_hold(_, _, it.fst, told_as(len(ways))(told, _, λ l small is_ => unmarked(few, _, few, _, told(l), h(l, small), _, it.snd(l), is_)))
+    }
+
+    // ## What is found is enough
+    theorem listed_nth(n: Nat): (f: Nat → Option<Homes()>) → (l: Nat) → l < n → nth_home(listed(n)(f))(l) = f(l) {
+        match n {
+            Zero => λ _ l small => false_elim(below_zero(l, small)),
+            Succ(n) with (ih) => λ f l => match l {
+                Zero => λ _ => Refl(),
+                Succ(l) => λ small => ih(λ i => f(Succ(i)), l, below_pred(l, n, small))
+            }
+        }
+    }
+
+    theorem found_backed(few, m: Nat, x: Option<Exit>): Backed(few, m, x, back_of(few, x)) {
+        match x {
+            None => (),
+            Some(x) => less_below(few, few, m, le_refl(few), x.homes)
+        }
+    }
+
+    theorem found_heard(conv: Routine → Convention, sums: Routine → Summary, x: Part): Heard(conv, sums, x, summary_of(conv, sums, x)) { λ l small => eq_subst_l(λ(o: Option<Homes()>) => Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), o), listed_nth(len(x.f.ways))(λ l => back_of(few_of(x.f.params), exit_to(seen_of(conv, sums, x))(l)), l, small), found_backed(few_of(x.f.params), _, _)) }
+
+    theorem any_heard(conv: Routine → Convention, sums: Routine → Summary, x: Part): Heard(conv, sums, x, any_summary(x)) {
+        λ l _ => {
+            have by_: ((e: Option<Exit>) → Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), e, (any_summary(x)).back(l))) := λ e => match e {
+                None => (),
+                Some(e) => less_than_any(_, _, e.homes)
+            };
+            by_(_)
+        }
+    }
+
+    theorem same_back_right(a, b: Option<Homes()>, h: same_back(a, b) = true): a = b {
+        match a generalizing (h) {
+            None => match b generalizing (h) {
+                None => Refl(),
+                Some(_) => impossible_ft(h)
+            },
+            Some(a) => match b generalizing (h) {
+                None => impossible_ft(h),
+                Some(b) => map_eq(λ(a: Homes()) => Some(a), _, _, same_homes_right(a)(b, h))
+            }
+        }
+    }
+
+    theorem same_backs_right(n: Nat): (a, b: Nat → Option<Homes()>) → same_backs(n)(a, b) = true → (l: Nat) → l < n → a(l) = b(l) {
+        match n {
+            Zero => λ _ _ _ l small => false_elim(below_zero(l, small)),
+            Succ(n) with (ih) => λ a b h l => {
+                let p := both_true(_, _, h);
+                match l {
+                    Zero => λ _ => same_back_right(_, _, p.fst),
+                    Succ(l) => λ small => ih(λ i => a(Succ(i)), λ i => b(Succ(i)), p.snd, l, below_pred(l, n, small))
+                }
+            }
+        }
+    }
+
+    // ## Several routines
+    // `known` has a summary for each of `parts`, and it is enough.
+    fn All_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, known: List<Summary>) → Sort { (i: Nat) → (x: Part) → nth(parts, i) = Some(x) → Heard(conv, sums, x, if_there(nth(known, i), nothing_known)) }
+
+    theorem map_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, f: Part → Summary, h: (i: Nat) → (x: Part) → nth(parts, i) = Some(x) → Heard(conv, sums, x, f(x))): All_heard(conv, sums, parts, map(parts, f)) { λ i x is_ => eq_subst_l(λ(o: Option<Summary>) => Heard(conv, sums, x, if_there(o, nothing_known)), nth_map_some(parts, f, i, x, is_), h(i, x, is_)) }
+
+    theorem same_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>): (known, next: List<Summary>) → same_summaries(parts)(known, next) = true → All_heard(conv, sums, parts, next) → All_heard(conv, sums, parts, known) {
+        match parts {
+            Nil => λ _ _ _ _ i x no => false_elim(none_is_some(_, no)),
+            Cons(y, parts) with (ih) => λ known next => match known {
+                Nil => λ bad => impossible_ft(bad),
+                Cons(s, known) => match next {
+                    Nil => λ bad => impossible_ft(bad),
+                    Cons(t, next) => λ same_ h => {
+                        let b := both_true(_, _, same_);
+                        λ i => match i {
+                            Zero => λ x is_ => {
+                                have at_y: Heard(conv, sums, y, s) := λ l small => eq_subst_l(λ(o: Option<Homes()>) => Backed(few_of(y.f.params), buffers_in(nth_way(y.f.ways)(l)), exit_to(seen_of(conv, sums, y))(l), o), same_backs_right(len(y.f.ways))(s.back, t.back, (both_true(_, _, b.fst)).snd, l, small), h(0, y, Refl(), l, small));
+                                eq_subst_r(λ(x: Part) => Heard(conv, sums, x, s), some_same(y, x, is_), at_y)
+                            },
+                            Succ(i) => ih(known, next, b.snd, λ i => h(Succ(i)))(i)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    theorem settled(conv: Routine → Convention, parts: List<Part>, rounds: Nat): (known: List<Summary>) → All_heard(conv, sums_from(parts, settle(conv, parts, rounds)(known)), parts, settle(conv, parts, rounds)(known)) {
+        match rounds {
+            Zero => λ _ => map_heard(conv, _, parts, any_summary, λ _ x _ => any_heard(conv, _, x)),
+            Succ(rounds) with (ih) => λ known => {
+                let sums := sums_from(parts, known);
+                let next := map(parts, summary_of(conv, sums));
+                let out := λ(r: List<Summary>) => All_heard(conv, sums_from(parts, r), parts, r);
+                match bool_dec(same_summaries(parts)(known, next)) {
+                    Inl(yes) => eq_subst_l(λ(b: Bool) => out(way(b, known, settle(conv, parts, rounds)(next))), yes, same_heard(conv, sums, parts)(known, next, yes, map_heard(conv, sums, parts, summary_of(conv, sums), λ _ x _ => found_heard(conv, sums, x)))),
+                    Inr(no) => eq_subst_l(λ(b: Bool) => out(way(b, known, settle(conv, parts, rounds)(next))), no, ih(next))
+                }
+            }
+        }
+    }
+
+    // ## Without calls
+    theorem no_calls(parts: List<Part>, h: any_calls(parts) = false): (i: Nat) → (x: Part) → nth(parts, i) = Some(x) → calls_in(x.code) = Nil {
+        match parts generalizing (h) {
+            Nil => λ i x no => false_elim(none_is_some(_, no)),
+            Cons(y, parts) with (ih) => {
+                have both: ((fs: List<Routine>) → (match fs {
+                    Nil => any_calls(parts),
+                    Cons(_, _) => true
+                }) = false → Pair<fs = Nil, any_calls(parts) = false>) := λ fs => match fs {
+                    Nil => λ h => (Refl(), h),
+                    Cons(_, _) => λ bad => impossible_tf(bad)
+                };
+                let b := both(_, h);
+                λ i => match i {
+                    Zero => λ x is_ => eq_subst_r(λ(x: Part) => calls_in(x.code) = Nil, some_same(y, x, is_), b.fst),
+                    Succ(i) => ih(b.snd)(i)
+                }
+            }
+        }
+    }
+
+    theorem not_called(f: Routine, fs: List<Routine>, h: Member(f, fs), none: fs = Nil): Empty {
+        let some := λ(fs: List<Routine>) => match fs {
+            Nil => false,
+            Cons(_, _) => true
+        };
+        match h generalizing (none) {
+            Member::head(_) => impossible_tf(map_eq(some, _, _, none)),
+            Member::tail(_, _, _) => impossible_tf(map_eq(some, _, _, none))
+        }
+    }
+
+    // It doesn't matter what is known of other routines.
+    theorem alone_heard(conv: Routine → Convention, sums, sums': Routine → Summary, x: Part, none: calls_in(x.code) = Nil): Heard(conv, sums, x, summary_of(conv, sums', x)) {
+        let few := few_of(x.f.params);
+        let ds := param_descs(edges_for(conv(x.f), x.f.params), x.f.params);
+        have same_: seen_of(conv, sums', x) = seen_of(conv, sums, x) := see_alike(sums', sums, x.code)(λ f on => false_elim(not_called(f, _, on, none)), ds, ds, same_table(_, ds, first_size(x.f.params, Nil, _, _)), Nil, few);
+        λ l small => eq_subst_r(λ(xs: Seen()) => Backed(few, buffers_in(nth_way(x.f.ways)(l)), exit_to(xs)(l), (summary_of(conv, sums', x)).back(l)), same_, found_heard(conv, sums', x)(l, small))
+    }
+
+    theorem all_settled(conv: Routine → Convention, parts: List<Part>): All_heard(conv, sums_from(parts, summaries(conv, parts)), parts, summaries(conv, parts)) {
+        let first := map(parts, summary_of(conv, λ _ => nothing_known));
+        let out := λ(b: Bool) => {
+            let r := way(b, settle(conv, parts, all_rounds(parts))(first), first);
+            All_heard(conv, sums_from(parts, r), parts, r)
+        };
+        match bool_dec(any_calls(parts)) {
+            Inl(yes) => eq_subst_l(out, yes, settled(conv, parts, all_rounds(parts))(first)),
+            Inr(no) => eq_subst_l(out, no, map_heard(conv, _, parts, _, λ i x is_ => alone_heard(conv, _, _, x, no_calls(parts, no)(i, x, is_))))
+        }
+    }
+
+    // **The code of each routine fits what its callers were told.** So no program is refused
+    // because the compiler lost track of its buffers.
+    theorem always_fits(conv: Routine → Convention, all: List<BitVec(8)>, parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), ok: (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).ok = true): (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).fits = true { heard_fits(conv, _, all, Part::mk(f, c), eq_subst_l(λ(s: Summary) => Heard(conv, sums_from(parts, summaries(conv, parts)), Part::mk(f, c), s), by_part_found(parts, f, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(f), c, found), all_settled(conv, parts)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found))), ok) }
+}

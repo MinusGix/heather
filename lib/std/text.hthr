@@ -6,7 +6,11 @@ export import self::text::regex::dfa;
 export import self::text::regex::table;
 export import self::text::regex::longest;
 export import self::text::decimal;
+export import self::text::edit_distance;
+export import self::text::edit_row;
+// `edit_row_is.hthr`, the proof about `edit_row.hthr`, isn't here, since it brings the orders of `std::finite` along.
 export import self::text::utf8;
+export import self::text::utf8_check;
 export import self::text::regex::utf8;
 export import self::text::regex::utf8_string;
 
@@ -17,13 +21,6 @@ theorem regex_plus_example(): match Regex::parse_codes([97, 43]) {
 } == true { Refl() }
 
 theorem longest_digit_prefix(): Dfa::longest(Regex::automaton_simp(Star(Range(1, 2))), [1, 2, 3]) == 3 { Refl() }
-
-// A stray continuation cannot start a scalar, and a lead cannot stand alone.
-theorem utf8_stray_continuation(): decode_char([cont_byte(BitVec::zero(n := 6))]) == None { Refl() }
-
-theorem utf8_truncated_pair(): decode_char([lead2_byte(BitVec::zero(n := 5))]) == None { Refl() }
-
-theorem utf8_empty(): decode(Nil) == Some(String::mk(Nil)) { Refl() }
 
 theorem decimal_zero(): decimal(0) == [digit(0)] { Refl() }
 

@@ -7,56 +7,59 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-A priority queue is only useful if "smallest" is proved. `lib/std/data` has
-heaps, queues and trees for sums over a range, but the move to the new checker
-left most of their theorems behind. In a random sample of twenty public
-theorems, thirteen are gone, and the others are there or follow in one line.
+`lib/std/data` has sequences and trees for sums over a range, but the move to the
+new checker left most of their theorems behind. In a random sample of twenty public
+theorems of the old files, heaps included, thirteen were gone.
 
 | File in `lib/std/data` | Proved today | In the old file and not here |
 |---|---|---|
-| `heap/min_heap.hthr` | sizes | the first element is in the heap and is at most every other one; what is in the heap after a merge |
-| `heap/indexed_heap.hthr` (change a key inside the heap) | small facts and examples | the heap stays valid; the first element is the smallest; lookup after each operation |
-| `heap/deque.hthr` | what the list is after a push and after reversing | the same after a pop; reading a position |
-| `list/window.hthr` (a part of a list, from `start` to `end`) | reading back what was written; the length | element `i` of a window; an element before or after what was written; a window of a window; splitting a list at `i` |
-| `list/skew.hthr` (list with fast lookup) | what the list is after building and adding | lookup gives the right element; update, drop and map |
-| `vec/trail_array.hthr` (array with undo) | undoing one block of changes | undoing several; what a lookup gives after undoing |
-| `tree/fenwick.hthr` (sums over a range) | sums are right for a tree built from a list | they are still right after `fenwick_add`; finding a position by its sum |
 | `tree/seg_tree.hthr` | queries and updates are right | the first position that passes a test |
 | `set/sparse.hthr` | single facts | membership after insert and after remove |
 
-**Windows first.** Proofs about buffers use them all the time. 115 old files
-imported `list_window.hthr`, most of them about machine code. `by ground` can't prove
-the first law yet:
+**Windows are done** (2026-12-24, `lib/std/data/list/window.hthr`): `nth_window`, `nth_put_window` with `_before` and `_after`, `take_window` and `window_window`.
+`List::put_window_at` and `put_window_out` in `lib/std/sys/machine/list_path.hthr` say the same about spans, and could use them. `by ground` finds none of it by itself.
 
-```heather
-theorem t<A>(xs: List<A>, s, n, i: Nat, h: i < n):
-    nth(window(xs, s, s + n), i) == nth(xs, s + i) { by ground }
-```
+**Fenwick trees are done** (2026-12-24, `lib/std/data/tree/fenwick.hthr`), for every commutative `+`. A tree is only its slots, and every list of slots is a right tree, so there is no
+condition to keep. `prefix_add` and `prefix_add_other` say what `add` does to each sum, and `prefix_of` and `range_of` what the sums of a list are. Two things are missing: finding a position by
+its sum, and a proof that `prefix` and `add` look at no more slots than `n` has binary digits.
 
-**What lost its heap.** `graph/dijkstra.hthr` is proved right, and finds the next
-vertex by looking through the whole list of candidates. The old one used the
-indexed heap. `lib/std/sys/regalloc.hthr` proves that no two values share a register at
-the same time, and has lost two theorems: nothing is spilled when at most `k`
-values live at once (`regalloc_zero_spills_of_pressure_le_k`), and the check with an
-interval tree accepts exactly the right answers.
+**Two files are gone** (2026-12-24), since nothing used them:
+
+- `list/skew.hthr`, a list with fast lookup. The law about its lookup was missing, and the old proof took 700 lines. [[env-lookup-depth]] wanted such a list for the environments of the kernel, and measuring showed no need.
+- `vec/trail_array.hthr`, an array that logs old values so that a change can be undone. Values don't change in Heather, so a program that wants to go back keeps the value from before, and that takes no
+  proof. A log pays off when an array is changed in place in memory. Then it belongs next to `lib/std/memory`, and the old one was on lists.
+
+**The heaps are done** (2026-12-24, `lib/std/data/heap`). `MinHeap` holds items of
+every ordered type and carries its proofs: `first` is the smallest item, `rest` has the
+others, and taking all of them out sorts a list (`in_order_of`). `PriorityQueue` replaces
+the indexed heap: the priority of a key can change. It is two tree maps, so an
+operation takes a few steps in a tree and no arrays are needed. `Deque` says what is in
+the queue after every operation.
+
+**Dijkstra's algorithm is done** (2026-12-24). It uses `PriorityQueue` and works on
+the graphs of `lib/std/graph`, for every type of nodes: `Weighted::get_distances` and
+`no_distance` in `graph/shortest.hthr`. It finds distances and not the paths, which would
+be the next thing to add.
+
+**The register allocator is proved from the scan itself** (2026-12-24, `lib/std/sys/regalloc.hthr`).
+Nothing goes to memory when at most `k` values live at once (`no_spill`), and so
+never when any other choice of places does without (`spills_only_if_needed`). The
+allocator has no second check at run time any more, which compared each value with all others.
+What another allocator answers can be checked with `verify_reg`, and `verify_reg_iff` says that
+this accepts exactly the right answers. The one in `lib/native/machine` could get the same theorem.
 
 ## How to divide it
 
-1. `list/window.hthr`: a day or two, and everybody uses it.
-2. `heap/`, then `graph/dijkstra.hthr`. The indexed heap also needs its arrays back:
-   [[data-structures-stored-in-lists]].
-3. `list/skew.hthr`, `heap/deque.hthr`, `vec/trail_array.hthr`.
-4. `tree/fenwick.hthr` and `tree/seg_tree.hthr`: `fenwick_add` keeps the tree right.
-
-`regalloc` waits for the interval tree.
+1. ~~Dijkstra's algorithm with `PriorityQueue`.~~ Done.
+2. `tree/seg_tree.hthr` and `set/sparse.hthr`.
+3. ~~The theorem about spills in `regalloc`.~~ Done.
 
 ## Done when
 
 For each structure, one theorem per operation says what its list, set or bag is
-afterwards, and the two heaps prove that `peek` gives the smallest element.
+afterwards.
 
-Old files: `git show legacy-final-2026-12:lib/std/data/min_heap.hthr`, and
-`indexed_heap.hthr`, `deque.hthr`, `skew_list.hthr`, `trail_array.hthr`,
-`fenwick.hthr`, `sparse_set.hthr` in the same folder.
+Old files: `git show legacy-final-2026-12:lib/std/data/sparse_set.hthr`, and `fenwick.hthr` (`lower_bound_prefix`),
+`skew_list.hthr`, `trail_array.hthr` in the same folder.
 
 Search trees and maps are [[search-trees-and-maps-laws]].

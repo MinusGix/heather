@@ -4,13 +4,15 @@
 //
 // A theorem that ends in `Computes(o, …, e)` reads `e` as one operation. One that
 // ends in `toNat(x) == e` says which word holds the number `e`. Any other
-// equation `e == f` says to read `f` in place of `e`.
+// equation `e == f` says to read `f` in place of `e`. In one of these, `total(s)`
+// stands for any sum of numbers that words hold.
 import std::core;
 import std::core::loop;
 import std::core::range;
 import std::num::operators;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::data::bitvec::rotate;
 import std::data::bitvec::nat;
 import std::data::bitvec::bits;
 import std::data::bitvec::shift_nat;
@@ -28,8 +30,24 @@ import self::op;
 import self::code;
 import self::program;
 import self::read;
+import self::sums;
 
 namespace Native {
+    fn proved_bit(b: Bool, _h: b == true) → Bool { b }
+
+    // A test that the source proves. It is `true` and costs nothing, but the optimizer hears of
+    // it: with `h: x < 256`, nothing is left of `if proved(h) { x & 255 } else { 0 }` but `x`.
+    fn proved<P>(inst d: Decide<P>, h: P) → Bool { proved_bit(d.bit, decide_bit_of(d, h)) }
+
+    fn unguessable_bit(b: Bool) → Bool { b }
+
+    // A test that random data decides, as in a search. `if unguessable(xs[m] < c) { … }` means the same
+    // as without it, for `if` as for proofs. The compiler hears that a processor guesses this test wrong
+    // half of the time, and computes both sides where that is faster.
+    fn unguessable(P: Sort) → Sort { P }
+
+    inst fn unguessable_decide<P>(inst d: Decide<P>) → Decide<unguessable(P)> { Decide::mk<unguessable(P)>(d.dec, unguessable_bit(d.bit), d.reflects) }
+
     namespace Form {
         theorem computed(o: Op, v: Vals(takes(o)), h: Fine(o)(v)): Computes(o, v, compute(o)(v)) { (h, Refl()) }
 
@@ -87,11 +105,21 @@ namespace Native {
         // ## Bits
         theorem not(a: Bool): Computes(Op::invert, (a, ()), Bool::not(a)) { ((), Refl()) }
 
+        theorem proved(b: Bool, h: b == true): Computes(Op::known, (b, ()), Native::proved_bit(b, h)) { (h, flip(h)) }
+
+        theorem unguessable(b: Bool): Computes(Op::random, (b, ()), Native::unguessable_bit(b)) { ((), Refl()) }
+
         theorem and(a, b: Bool): Computes(Op::logic(Logic::and), (a, (b, ())), Bool::and(a, b)) { ((), Refl()) }
 
         theorem or(a, b: Bool): Computes(Op::logic(Logic::or), (a, (b, ())), Bool::or(a, b)) { ((), Refl()) }
 
         theorem xor(a, b: Bool): Computes(Op::logic(Logic::xor), (a, (b, ())), Bool::xor(a, b)) { ((), Refl()) }
+
+        // Both words are computed, and one is taken without a jump.
+        theorem select(w: Width, c: Bool, x, y: BitVec(bits(w))): Computes(Op::select(w), (c, (x, (y, ()))), Bool::select(c, x, y)) { ((), Refl()) }
+
+        // 1 for a true test, else 0.
+        theorem word_of(w: Width, c: Bool): Computes(Op::word_of_bit(w), (c, ()), Native::word_of::<bits(w)>(c)) { ((), Refl()) }
 
         // ## Numbers that words hold
         theorem limit(w: Width, n: Nat, h: leb(Succ(n), pow(2, bits(w))) == true): BitVec::toNat(BitVec::ofNat(n, n := bits(w))) == n { BitVec::toNat_ofNat(bits(w), n, le_of_leb(Succ(n), pow(2, bits(w)), h)) }
@@ -103,9 +131,9 @@ namespace Native {
         // ## Buffers
         theorem size(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): Computes(Op::size(w), (xs, ()), BitVec::ofNat(len(xs), n := 64)) { (h, Refl()) }
 
-        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::load(w), (xs, (i, ())), at(xs, n, h)) { (along(|n: Nat| n < len(xs), flip(p), h), chain(mapped(word_at(xs), p), word_at_right(xs, n, h))) }
+        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::load(w), (xs, (i, ())), std::data::list::words::at(xs, n, h)) { (along(|n: Nat| n < len(xs), flip(p), h), chain(mapped(word_at(xs), p), word_at_right(xs, n, h))) }
 
-        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::store(w), (xs, (i, (v, ()))), put_at(xs, n, v, h)) { (along(|n: Nat| n < len(xs), flip(p), h), mapped(|n: Nat| replace(xs, n, v), p)) }
+        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::store(w), (xs, (i, (v, ()))), std::data::list::words::put_at(xs, n, v, h)) { (along(|n: Nat| n < len(xs), flip(p), h), mapped(|n: Nat| replace(xs, n, v), p)) }
 
         // ## Operations that need a test first
         // `x << n` is defined for every `n`, but a processor only shifts by less than
@@ -135,6 +163,8 @@ namespace Native {
 
         fn shr({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::shift_right(x, k) }
 
+        fn ror({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::rotr(x, k) }
+
         fn sar({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::arithmetic_shift_right(x, k) }
 
         theorem shift_left(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::left, w), (x, (c, ())), BitVec::shift_left(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::shift_left(x), p)) }
@@ -142,6 +172,8 @@ namespace Native {
         theorem shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::right, w), (x, (c, ())), BitVec::shift_right(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::shift_right(x), p)) }
 
         theorem signed_shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), BitVec::arithmetic_shift_right(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::arithmetic_shift_right(x), p)) }
+
+        theorem rotate_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::rotate_right, w), (x, (c, ())), BitVec::rotr(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::rotr(x), p)) }
 
         theorem bit_at(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::bit_of_word(w), (x, (c, ())), BitVec::bit_at(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::bit_at(x), p)) }
 
@@ -152,6 +184,14 @@ namespace Native {
         theorem divide(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), udiv_by(x, y, h)) { (h, Refl()) }
 
         theorem remainder(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), urem_by(x, y, h)) { (h, Refl()) }
+
+        // The high half of a product, for programs that ask for it.
+        theorem high_product(x, y: BitVec(64)): Computes(Op::high_product, (x, (y, ())), high_half(x, y)) { ((), Refl()) }
+
+        // Without a test, for a word that is seen not to be zero, such as the one of `x / 2`.
+        theorem divide_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), BitVec::udiv(x, y)) { (h, Refl()) }
+
+        theorem remainder_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), BitVec::urem(x, y)) { (h, Refl()) }
 
         // What the library's division gives for zero.
         theorem udiv({ n: Nat }, x, y: BitVec(n)): BitVec::udiv(x, y) == by_test(BitVec::eq_bit(y, BitVec::zero()), |_| BitVec::all_ones(), |h| udiv_by(x, y, h)) { by_test_is(_, _, _, _, |h| chain(mapped(BitVec::udiv(x), BitVec::eq_of_eq_bit(n, y, BitVec::zero(), h)), BitVec::udiv_zero(x)), |_| Refl()) }
@@ -178,9 +218,18 @@ namespace Native {
 
         theorem shr_tested({ n: Nat }, x: BitVec(n), k: Nat): BitVec::shift_right(x, k) == by_test(leb(Succ(k), n), |h| shr(x, k, h), |_| BitVec::zero()) { by_test_is(_, _, _, _, |_| Refl(), |h| shr_past(x, k, not_below(n, k, h))) }
 
+        theorem nothing_left(n, k: Nat, h: n <= k): rotation_rest(n, k) == 0 { by omega }
+
+        // A turn by the width or more leaves the word as it is.
+        theorem ror_past({ n: Nat }, x: BitVec(n), k: Nat, h: n <= k): BitVec::rotr(x, k) == x { chain(cong_args(BitVec::bor, shr_past(x, k, h), chain(mapped(BitVec::shift_left(x), nothing_left(n, k, h)), Refl())), BitVec::bor_zero_l(n, x)) }
+
+        theorem ror_tested({ n: Nat }, x: BitVec(n), k: Nat): BitVec::rotr(x, k) == by_test(leb(Succ(k), n), |h| ror(x, k, h), |_| x) { by_test_is(_, _, _, _, |_| Refl(), |h| ror_past(x, k, not_below(n, k, h))) }
+
         theorem shl_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::left, w), (x, (c, ())), shl(x, n, h)) { shift_left(w, x, c, n, p, h) }
 
         theorem shr_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::right, w), (x, (c, ())), shr(x, n, h)) { shift_right(w, x, c, n, p, h) }
+
+        theorem ror_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::rotate_right, w), (x, (c, ())), ror(x, n, h)) { rotate_right(w, x, c, n, p, h) }
 
         theorem sar_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), sar(x, n, h)) { signed_shift_right(w, x, c, n, p, h) }
     }
@@ -232,7 +281,15 @@ namespace Native {
 
     register native Form::number_eq;
 
+    register native Sum::compares;
+
+    register native Sum::equals;
+
     register native Form::not;
+
+    register native Form::proved;
+
+    register native Form::unguessable;
 
     register native Form::and;
 
@@ -240,7 +297,13 @@ namespace Native {
 
     register native Form::xor;
 
+    register native Form::select;
+
+    register native Form::word_of;
+
     register native Form::length;
+
+    register native Sum::difference;
 
     register native Form::size;
 
@@ -254,6 +317,8 @@ namespace Native {
 
     register native Form::signed_shift_right;
 
+    register native Form::rotate_right;
+
     register native Form::bit_at;
 
     register native Form::shl_by;
@@ -262,13 +327,23 @@ namespace Native {
 
     register native Form::sar_by;
 
+    register native Form::ror_by;
+
     register native Form::shl_tested;
 
     register native Form::shr_tested;
 
+    register native Form::ror_tested;
+
     register native Form::divide;
 
     register native Form::remainder;
+
+    register native Form::high_product;
+
+    register native Form::divide_known;
+
+    register native Form::remainder_known;
 
     register native Form::udiv;
 

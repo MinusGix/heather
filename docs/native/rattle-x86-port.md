@@ -49,7 +49,7 @@ scripts/rattle-import/translate.py RATTLE_CHECKOUT OUTPUT_FOLDER \
 ```
 
 From that output, copy only the `Proofs` folder. The other files in it have just what the
-proofs need. `Proofs/{Native,Laws,Members,Published}.hthr` are ours and aren't written by
+proofs need. `Proofs/{Native,Laws,Members,Published,Encode/Digits}.hthr` are ours and aren't written by
 the script, so keep them. Format twice, because
 [one pass isn't always enough](../../issues/fmt-type-starting-with-a-block.md). On 2026-12-23
 both commands gave the files that are here. The definitions differ in line breaks, since the
@@ -79,7 +79,7 @@ the step names and the functions that upstream unfolds there.
 
 **Proofs by hand.** Where that didn't work, the proof is in
 [`scripts/rattle-import/by-hand`](../../scripts/rattle-import/by-hand), and the translated
-file says "By hand." above it. That is so for 282 of upstream's theorems. Many of them
+file says "By hand." above it. That is so for 291 of upstream's theorems. Many of them
 unfold large terms, where `ground` or the kernel would take too long, or recurse on a
 proof that something is in a list. The statements are still upstream's: on 2026-12-23 they
 were compared with what the script translates, and only the names of variables differ. The
@@ -91,6 +91,10 @@ names anything.
 - Upstream's `DecidableEq` carries a proof that the test is right. Here
   [`Proofs/Equality.hthr`](../../lib/x86/Proofs/Equality.hthr), written by the script, and
   `Proofs/Laws.hthr` have those proofs for every type that is compared.
+- `Proofs/Encode/Digits.hthr` says that fields packed into a byte can be read back, for any
+  list of fields. The five theorems about prefix bytes in `Proofs/Encode/Head.hthr` use it.
+- Upstream proves `decodes_arithmetic_alu` once for each operand size, `alu_b8` to `alu_b64`.
+  Here one proof does for all four, and those theorems don't exist.
 - `Proofs/Members.hthr` takes a list apart where upstream takes apart the proof that
   something is in it.
 - A row of the opcode maps that is too much work for one theorem gets a theorem for each
@@ -201,9 +205,27 @@ scripts/rattle-import/replay.py WORKDIR
 scripts/rattle-import/hardware.py run --count 6000
 ```
 
-**`replay.py`** replays what Sequent recorded in the tests of
-[x86-hol](https://github.com/SequentAI/x86-hol) (commit `4f90811e3f49`) on an AMD EPYC
-9V74, a Zen 4. The model runs as `zen4`.
+**`replay.py`** replays everything that Sequent recorded in the tests of
+[x86-hol](https://github.com/SequentAI/x86-hol) (commit `261d2f368ed2`). There are three
+sources:
+
+- 6,903 cases written as HOL terms. Those before x87 don't name their processor. One
+  comment speaks of an AMD EPYC 9V74, a Zen 4, so the model runs as `zen4`. The same goes
+  for the 227 x87 and 185 MMX cases, and these give the same result as Zen 3, Zen 5, Ice
+  Lake and Granite Rapids.
+- The raw output of their harness for SHA, GFNI, VAES, VPCLMULQDQ and AVX-VNNI on three
+  processors. It has no inputs, but a hash over input and output. The script takes the
+  inputs from the HOL terms and checks the hash.
+- The raw output of their x87 probe on five processors. It says what a C program printed.
+  The script has the assembly of that program as bytes, runs it in the model and compares
+  the memory that it wrote.
+
+Here the model runs as the chip that CPUID names, with the features that CPUID reported. A
+part of the HOL terms was made from the raw output, so those observations count twice.
+
+The helper [`partly.hthr`](../../scripts/rattle-import/partly.hthr) compares cases where
+only some registers or bytes were recorded. It is a part of the files that `replay.py`
+writes.
 
 **`hardware.py`** runs random instructions on the processor of the computer it is on,
 in user mode, in a process of its own with limits on time and memory. Only
@@ -216,50 +238,98 @@ as `graniteRapids` with the features that CPUID reported.
 On a processor without AVX-512 it reports differences that aren't real
 ([issue](../../issues/x86-hardware-check-without-avx512.md)).
 
-**No difference was found.** Results on 2026-12-22:
+**No difference was found.** Results on 2026-12-24 for x86-hol, and on 2026-12-22 for our
+own run:
 
 | | x86-hol's recording | This run |
 | --- | ---: | ---: |
-| Cases | 6,280 | 6,006 |
-| Proved to agree | 6,280 | 5,977 |
+| Cases | 7,524 | 6,006 |
+| Proved to agree | 7,419 | 5,977 |
 | Proved to differ | 0 | 0 |
-| Undecided: the proof needs more than the 10 million steps a theorem gets | 0 | 29 |
+| Undecided: the proof needs more than the 10 million steps a theorem gets | 105 | 29 |
 | Not covered: the model makes no claim | 0 | 0 |
-| Compared bits that the manual leaves open | 16, in 1 case | 1,063, in 767 cases |
-| CPU time, without counting the open bits | 1,318 s | 2,078 s |
+| Compared bits that the manual leaves open | 556, in 25 cases | 1,063, in 767 cases |
+| CPU time, without counting the open bits | 1,176 s | 2,078 s |
 
-By kind, x86-hol has 5,143 `exec`, 516 `fp`, 441 `avx_fp` and 180 `avx` cases. This run
+x86-hol's cases by kind and processor:
+
+| | Processor | Runs as | Proved to agree | Undecided |
+| --- | --- | --- | ---: | ---: |
+| `exec`, `fp` | not named | `zen4` | 5,659 | – |
+| `avx`, `gather`, `avx_fp`, `fma`, `f16c` | not named | `zen4` | 653 | – |
+| `x87` | not named | `zen4` | 226 | 1 |
+| `mmx` | not named | `zen4` | 185 | – |
+| `x87_slice5`: functions, BCD and saved states | EPYC 7763 | `zen3` | 62 | 16 |
+| | Xeon 8370C | `iceLake` | 6 | 5 |
+| `stateless`: SHA, GFNI, VAES, VPCLMULQDQ, AVX-VNNI | EPYC 7763 | `zen3` | 45 | – |
+| | EPYC 9V45 | `zen5` | 38 | – |
+| | Xeon 6973P-C | `graniteRapids` | 7 | – |
+| Raw output for these | EPYC 7763 | `zen3` | 45 | – |
+| | EPYC 9V45 | `zen5` | 83 | – |
+| | Xeon 6973P-C | `graniteRapids` | 83 | – |
+| Raw output of the x87 probe | EPYC 7763 | `zen3` | 66 | 16 |
+| | EPYC 9V74 | `zen4` | 66 | 16 |
+| | Xeon 8370C | `iceLake` | 65 | 17 |
+| | Xeon 8573C | `emeraldRapids` | 65 | 17 |
+| | Xeon 6973P-C | `graniteRapids` | 65 | 17 |
+
+The EPYC 7763 lacks the instructions of 38 raw cases, so it has only 45. Our own run
 (seed 1) has 4,278 with the old encodings, 961 with VEX and 767 with EVEX, over 918
 instruction names. In 372 of its cases the instruction faulted.
 
-| | x86-hol, agree | This run, agree | This run, undecided |
-| --- | ---: | ---: | ---: |
-| add, compare and logic | 504 | 313 | – |
-| AES, SHA, GFNI and carryless multiply | 221 | 307 | 6 |
-| atomic exchange | 60 | 191 | – |
-| bit manipulation | 290 | 235 | – |
-| conversion | 129 | 283 | – |
-| CRC32 | 21 | 313 | – |
-| flags and conditions | 201 | 313 | – |
-| floating-point arithmetic | 562 | 313 | – |
-| fused multiply-add | 260 | 313 | – |
-| gather, scatter and masked moves | 40 | 313 | – |
-| invalid encodings | 4 | – | – |
-| jumps and calls | 145 | 289 | – |
-| mask registers | – | 313 | – |
-| MMX | – | 313 | – |
-| moves and stack | 395 | 313 | – |
-| multiply and divide | 131 | 313 | – |
-| shifts and rotates | 370 | 313 | – |
-| string instructions | 92 | 313 | – |
-| text comparison | 341 | 313 | – |
-| vector integer, logic and moves | 2,514 | 313 | – |
-| x87 | – | 290 | 23 |
-| **All** | **6,280** | **5,977** | **29** |
+| | x86-hol, agree | x86-hol, undecided | Our own, agree | Our own, undecided |
+| --- | ---: | ---: | ---: | ---: |
+| add, compare and logic | 536 | – | 313 | – |
+| AES, SHA, GFNI and carryless multiply | 474 | – | 307 | 6 |
+| atomic exchange | 60 | – | 191 | – |
+| bit manipulation | 290 | – | 235 | – |
+| conversion | 129 | – | 283 | – |
+| CRC32 | 21 | – | 313 | – |
+| flags and conditions | 201 | – | 313 | – |
+| floating-point arithmetic | 562 | – | 313 | – |
+| fused multiply-add | 260 | – | 313 | – |
+| gather, scatter and masked moves | 40 | – | 313 | – |
+| invalid encodings | 4 | – | – | – |
+| jumps and calls | 145 | – | 289 | – |
+| mask registers | – | – | 313 | – |
+| MMX | 185 | – | 313 | – |
+| moves and stack | 395 | – | 313 | – |
+| multiply and divide | 131 | – | 313 | – |
+| shifts and rotates | 370 | – | 313 | – |
+| string instructions | 92 | – | 313 | – |
+| text comparison | 341 | – | 313 | – |
+| vector integer, logic and moves | 2,562 | – | 313 | – |
+| x87 | 621 | 105 | 290 | 23 |
+| **All** | **7,419** | **105** | **5,977** | **29** |
 
-**Undecided** is not agreement. In all 29 cases the kernel, given more steps, computed
-that nothing differs, but there is no theorem. They are x87 arithmetic, and AES rounds or
-inversions in a finite field on 512-bit registers.
+**Undecided** is not agreement. In all these cases the kernel, given more steps, computed
+that nothing differs, but there is no theorem. Those of x86-hol are one FSQRT and the
+functions FSIN, FCOS, FSINCOS, FPTAN, FPATAN, F2XM1, FYL2X and FYL2XP1. Our own 29 are x87
+arithmetic, and AES rounds or inversions in a finite field on 512-bit registers.
+
+**The 16 differences that Sequent lists.** Their `tests/rattle_replay.py` compares the HOL
+terms with Rattle's Lean model, and explains 16 differences in 6,903 cases. With
+`--as-written` our replay finds the same 16, in the same registers with the same values. In
+each of them an instruction raises a floating-point exception that isn't masked, and
+the HOL term does not say what the processor did:
+
+| Cases | Our model | The HOL term |
+| --- | --- | --- |
+| 6 with SSE and AVX numbers: `avx_fp` 139 and 140, `fma` 110 and 240, `f16c` 26 and 27 | #XM, and MXCSR has the flag of the exception | #XM, and MXCSR as before |
+| 10 with x87: `x87` 87, 88, 89, 114, 115, 117, 170, 211, 219 and 225 | the instruction sets its flag in the status word, and the FWAIT after it raises #MF | #MF at the instruction itself, and the x87 state as before |
+
+Their model has no state after a fault and stops at the first instruction, so their
+generator writes the state from the start into these terms (`render_avx_fp` and
+`render_x87_state` in `tests/generate_exec.py`). For the x87 cases it first checks that the
+processor did fault at the FWAIT with that flag. Without `--as-written` the script
+compares just that, and leaves out the MXCSR of the six.
+
+We also ran the 16 once on a processor here with the harness of `hardware.py`: an Intel
+Xeon of family 6, model 85, stepping 7, under KVM. The model, as `cascadeLake`, is proved
+to agree in all 16, on every register and all of memory. So Rattle's model and ours are
+right here, and the differences say nothing against a proof about our model. The ABI starts
+programs with all these exceptions masked. Then none of this happens, unless the program
+itself unmasks one.
 
 **Bits left open.** Where the manual leaves a result open, the model has a rule for the
 chip. Those bits were compared too, and the rules were right each time. If the model
@@ -267,9 +337,12 @@ leaves a choice even for one chip, the answer here is "no" or 0, and no case nee
 another.
 
 **Bits left out.** x86-hol didn't record 1,709 flags in 693 cases, because they are
-undefined. It has MXCSR in 950 cases only. Its `avx_fp` cases that fault list the MXCSR
-from before the instruction, so that isn't compared. In our own run only RF is left
-out, which the return from a signal handler changes.
+undefined. In its x87 cases some condition codes are left out for the same reason. It has
+MXCSR in 1,738 cases only. The HOL terms of `avx_fp`, `fma`, `f16c` and `stateless` cases
+with AVX that fault list the MXCSR from before the instruction, so that isn't compared.
+For MMX and `x87_slice5` cases that fault, only the fault and its address were recorded.
+The x87 probe printed no general registers. In our own run only RF is left out, which the
+return from a signal handler changes.
 
 **One correction.** For a page fault at an address in the kernel's half, Linux always tells
 user code that the page was there (`sanitize_error_code` in its `arch/x86/mm/fault.c`).
@@ -277,9 +350,11 @@ That is the operating system and not the processor, so `hardware.py` clears that
 the error code. That happened in 11 cases, and the script prints the number.
 
 **Checking the check.** `--spoil` changes one thing in what was seen, such as one bit of
-a register or of memory, or the fault. Of 859 spoiled cases (430 recorded ones and 429
-of our own), none was accepted: 854 are proved to differ, and 5 are x87 cases too heavy
-for a proof, where the kernel computes the planted difference.
+a register or of memory, or the fault. Of 1,822 spoiled cases of x86-hol, none was
+accepted: 1,715 are proved to differ, and 107 are x87 cases too heavy for a proof, where
+the kernel computes the planted difference. They are all the raw, x87 and MMX cases once,
+and 700 random ones of every kind. The same goes for 429 cases of our own, 5 of them too
+heavy.
 
 [`Tests/Recorded.hthr`](../../lib/x86/Tests/Recorded.hthr) and
 [`Tests/Hardware.hthr`](../../lib/x86/Tests/Hardware.hthr) hold a sample of each and are
@@ -290,10 +365,11 @@ checked with the library.
 - System instructions, anything in ring 0 to 2, 16- and 32-bit code, page walks, other
   processors, interrupts and guests.
 - Instructions whose result doesn't follow from the state: RDTSC, RDRAND, CPUID and the
-  like. Also XSAVE, FXSAVE, transactions, AMX tiles and Key Locker.
-- The x87 functions whose results the manual only bounds: FSIN, FCOS, FPTAN, FPATAN,
-  F2XM1, FYL2X and FYL2XP1.
+  like. Also XSAVE, transactions, AMX tiles and Key Locker.
+- The x87 functions whose results the manual only bounds, beyond a few inputs of each:
+  FSIN, FCOS, FSINCOS, FPTAN, FPATAN, F2XM1, FYL2X and FYL2XP1.
 - AMD's own instructions, and AVX-512 on AMD: x86-hol's cases have neither.
+- x86-hol's `x86DecodeCasesScript.sml`. It holds what llvm-objdump says, not a processor.
 - Our own run was on one cloud processor under a hypervisor, so other chips and bare
   metal were not tried.
 - A few thousand random states are few. Rare inputs of an instruction can still be wrong.

@@ -1,6 +1,6 @@
 ---
 title: Registers of the caller are saved again in each round of a loop
-status: open
+status: closed
 labels: [k1,native,registers,performance]
 area: heather-in-heather
 milestone: [none]
@@ -36,3 +36,7 @@ Section 10 of the [design](../docs/native/compiler-design.md) already plans that
 loops, and not in them, should go to the stack before the outermost one.
 
 **Done when** `matmul_32` has no saves inside its loops.
+
+## Log
+
+- 2026-12-24: The plan looks at a whole loop before it chooses places. A word that only waits for the end goes to a slot before the loop, if registers run out. With the reader of claude/fervent-gauss-9xhxga, `matmul_32` has no saves in its loops: 17.5 instructions for a product and not 23.7, 3.3 cycles and not 4.1. `sha256_block` has 106.9 for a byte and not 117.6. See "Words in a loop" in docs/native/compiler-design.md.

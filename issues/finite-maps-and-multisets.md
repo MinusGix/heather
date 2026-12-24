@@ -38,8 +38,6 @@ Old files: `git show legacy-final-2026-12:lib/std/algebra/finite_fold.hthr`,
 - One class for finite maps, with `NatMap`, the list of pairs and the maps of
   [[search-trees-and-maps-laws]] as instances. This is a class shape, so Minus
   decides.
-- Bags (lists up to order) as a type, with union, counting, and the fold over
-  them.
 - `range_perm` in `big_operator.hthr` as a case of `fold_perm`.
 
 ## Done when
@@ -48,3 +46,12 @@ Old files: `git show legacy-final-2026-12:lib/std/algebra/finite_fold.hthr`,
 linear with no sum lemma of its own.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/finite-maps-and-multisets.md`.
+
+## Log
+
+- 2026-12-24: `lib/std/finite` has bags (`Multiset`), finite sets and finite maps with canonical forms, so equal contents give equal values, and `s.sum(f)` over each of them for any commutative `+`.
+  Its README says how equality was chosen, and which older files it should replace. Still open here: one class for the different maps, and `range_perm` from the fold.
+- 2026-12-24: `lib/std/graph` is built on these sets: paths, search, components, dominators, loops, and equations over a graph. What still stands in the way when one writes such files:
+  [[rw-refuses-a-variable-of-the-goal]], [[ground-takes-data-for-proofs]], [[ring-in-a-commutative-monoid]], [[have-statement-with-an-arrow]],
+  [[ground-opens-a-call-that-a-fact-names]], [[rw-in-an-applied-function]], [[fmt-indents-two-things-wrongly]], [[rw-misses-a-list-under-less-than]],
+  [[goal-after-a-match-on-two-propositions]], [[implicit-field-in-an-indexed-type]], [[a-condition-that-refl-proves-runs-out-of-fuel]], [[small-kernel-opens-structures-first]].

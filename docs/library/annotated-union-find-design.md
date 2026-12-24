@@ -1,5 +1,13 @@
 # Class analyses and speculative equality reasoning
 
+> **Today** (December 2026) the first milestones have other names, and other proofs. A value
+> per class is [`ClassValues`](../../lib/std/data/uf/class_values.hthr), pairs that must stay
+> apart are [`Constraints`](../../lib/std/data/uf/constraints.hthr), and congruence closure is in
+> [`uf/cc`](../../lib/std/data/uf/cc/closure.hthr), with undo in
+> [`undo.hthr`](../../lib/std/data/uf/cc/undo.hthr). Those files say what is proved. The links
+> to `lib/std/data/*.hthr` and `lib/_tests` below are to files of the tag
+> `legacy-final-2026-12`.
+
 ## Goal
 
 A Grind branch learns `a = b`, discovers that `f(a)` and `f(b)` have
@@ -82,26 +90,13 @@ no logical authority.
 
 ### Graph client · Minimum spanning forest paths
 
-[kruskal_paths](../../lib/std/algo/kruskal_paths.hthr) builds an optional
-path index over the edges selected by [Kruskal](../../lib/std/algo/kruskal.hthr).
-It uses the existing scan proof of endpoint validity, then replays only
-selected edges in selection order. Each justification stores the original
-weight. The proof forest already records both endpoints and direction.
+[ways.hthr](../../lib/std/graph/ways.hthr) makes an index of the ways over the edges that [Kruskal's algorithm](../../lib/std/graph/kruskal.hthr) chooses. It joins the
+ends of each chosen edge, and the reason is what the edge costs. The proof forest records both ends and the direction.
 
-* `kruskal_paths_connected` proves agreement with the algorithm's
-  `UnionFind.connected_total` on every pair, including invalid ids.
-* `kruskal_paths_chain` proves that every step uses a selected edge with
-  its exact weight. `kruskal_paths_complete` supplies such a path for
-  any reachable pair of valid vertices in a valid input graph.
-* The [regression](../../lib/_tests/std/algo/kruskal_paths_tests.hthr)
-  takes a cheaper parallel edge, traverses another edge backwards, then
-  tentatively joins an isolated vertex and rolls back. The selected-edge
-  guarantee applies to the initial index and the restored state. Additional
-  speculative links do not recompute a minimum spanning forest.
+* `Link::way`: the explanation leads from one node to the other, over chosen edges.
+* `Weighted::way_iff`: there is one exactly if the graph connects the two nodes.
 
-Build the index once for repeated queries. The ordinary Kruskal algorithm
-pays no proof-tree allocation cost. This client also exercises the paths
-needed for offline dynamic connectivity.
+Build the index once for many questions. The algorithm itself doesn't pay for it.
 
 ## Milestone 2 · Explicit disequalities and conflict extraction implemented
 

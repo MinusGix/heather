@@ -1,0 +1,42 @@
+// What operations cost, for choosing between ways to compute the same. Nothing depends on
+// these numbers for being right. A model of a real processor goes here in place of
+// `usual_price`: the optimizer only has a function from operations to numbers.
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::order;
+import native::value;
+import native::op;
+
+namespace Native {
+    namespace Optimize {
+        // About the time until the result is there, on a processor of the last years.
+        fn usual_price(o: Op) → Nat {
+            match o {
+                // Most are part of the instruction that uses them.
+                word(_, v) => match leb(BitVec::toNat(v), 2147483647) {
+                    true => 0,
+                    false => 1
+                },
+                flag(_) => 0,
+                arith(k, _) => match k {
+                    times => 3,
+                    _ => 1
+                },
+                divide(_, _) => 25,
+                high_product => 4,
+                select(_) => 3,
+                unary(k, _) => match k {
+                    count_ones => 3,
+                    leading_zeros => 3,
+                    trailing_zeros => 3,
+                    _ => 1
+                },
+                load(_) => 4,
+                size(_) => 0,
+                prefix(_) => 0,
+                _ => 1
+            }
+        }
+    }
+}

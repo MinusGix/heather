@@ -1,0 +1,84 @@
+// `memset` with one repeated string instruction. The code is bytes that the full model decodes. This
+// file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import std::tactic::bv_decide;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Copy;
+import x86::Thread::Decoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+namespace Bytewise {
+    // `m` with the `n` bytes from `to` on set to `x`.
+    fn filled(m: Bytewise, to: Linear, n: Nat, x: Byte) → Bytewise { |a| if blt(Bits::toNat(a - to), n) { x } else { m(a) } }
+
+    theorem filled_outside(m: Bytewise, to: Linear, n: Nat, x: Byte, a: Linear, h: Range::Has(Range::mk(to, n), a) → Empty): filled(m, to, n, x)(a) == m(a) {
+        have either: (c: Bool) → blt(Bits::toNat(a - to), n) == c → (if c { x } else { m(a) }) == m(a) = |c| match c {
+            true => |e| false_elim(h(le_of_leb(Succ(Bits::toNat(a - to)), n, e))),
+            false => |_| Refl()
+        };
+        either(blt(Bits::toNat(a - to), n), Refl())
+    }
+}
+
+namespace RepStos {
+    // RDI is where to, ESI the byte, RDX how many. R9 holds what comes back.
+    fn code → Code { [asm([0x49, 0x89, 0xF9], Asm::mov(Size::b64, Gpr::r9, Gpr::rdi)), asm([0x89, 0xF0], Asm::mov(Size::b32, Gpr::rax, Gpr::rsi)), asm([0x48, 0x89, 0xD1], Asm::mov(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0xF3, 0xAA], Asm::repStos(Size::b8)), asm([0x4C, 0x89, 0xC8], Asm::mov(Size::b64, Gpr::rax, Gpr::r9)), asm([0xC3], Asm::ret)] }
+
+    theorem right: Code::AllRight(code) { Code::decoded(code, Refl(), |_, _| Refl(), |_, _| Refl()) }
+
+    fn count(v: View) → Nat { Bits::toNat(v.gpr.rdx) }
+
+    fn target(v: View) → Range { Range::mk(v.gpr.rdi, count(v)) }
+
+    fn byte(v: View) → Byte { Bits::zext(8, v.gpr.rsi) }
+
+    // The byte by way of EAX.
+    fn passed(x: Bits(64)) → Byte { Bits::zext(8, Bits::zext(64, Bits::zext(32, x))) }
+
+    theorem same_byte(x: Bits(64)): Bits::zext(8, Bits::zext(64, Bits::zext(32, x))) == Bits::zext(8, x) { by bv_decide }
+
+    // What it may assume.
+    record Given(own: Rights, v: View) {
+        call: Called(own, v),
+        writes: Rights::Writes(own, target(v)),
+        // The return address isn't written over.
+        below: Range::Apart(View::top(v), target(v))
+    }
+
+    // What it owes.
+    record Done(v, w: View) {
+        returned: HasReturned(v, w),
+        result: w.gpr.rax == v.gpr.rdi,
+        memory: (a: Linear) → w.mem(a) == (Bytewise::filled(v.mem, v.gpr.rdi, count(v), byte(v)))(a)
+    }
+
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(own, Done(v), v) {
+        let n = count(v);
+        let x = passed(v.gpr.rsi);
+        let m = Bytewise::filled(v.mem, v.gpr.rdi, n, x);
+        have back: Bytewise::word(m, 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, |a, at| Bytewise::filled_outside(v.mem, v.gpr.rdi, n, x, a, g.below(a, at)));
+        have up: (! v.flags.df) == true = map_eq(|b: Bool| ! b, _, _, g.call.up);
+        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (up, (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), flip(back), g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = Refl(), memory = |a| map_eq(|x: Byte| (Bytewise::filled(v.mem, v.gpr.rdi, n, x))(a), _, _, same_byte(v.gpr.rsi))))))))
+    }
+}

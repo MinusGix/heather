@@ -2,6 +2,7 @@
 // but over states that are written out (`Eager`), so that the goals stay small. This file is ours.
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
+import std::data::list::list::{ append, append_nil, rev, rev_acc, rev_acc_eq };
 import std::num;
 import x86::Base::Bits;
 import x86::Base::Size;
@@ -23,48 +24,73 @@ import x86::Thread::View;
 namespace State {
     fn at(s: State, la: Linear) → State {
         match s {
-            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, la, mem, kept)
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, la, mem, vec, kept)
         }
     }
 }
 
 namespace Path {
-    fn More → Sort(1) { Nat → Code → State → Sort }
-
-    // `to` bytes in, at state `s`: go on, or stop there.
-    fn AskOn(stops: List<Nat>, Q: Views, More: More, to: Nat, rest: Code, s: State) → Sort {
-        match s {
-            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => if List::contains(stops, to) { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept))) } else { More(to, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept)) }
+    theorem rev_acc_twice<α>(xs, ys, zs: List<α>): rev_acc(rev_acc(xs, ys), zs) == rev_acc(ys, append(xs, zs)) {
+        match xs generalizing (ys) {
+            Nil => Refl(),
+            Cons(x, xs) => rev_acc_twice(xs, Cons(x, ys), zs)
         }
     }
 
-    fn AskJump(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, More: More, to: Nat, s: State) → Sort { Needing(own, landing(base + bv(to, 64), Code::from(code, to)), AskOn(stops, Q, More, to, Code::from(code, to), State::at(s, base + bv(to, 64)))) }
+    // Everything in `due`, the last one first, and then `P`.
+    fn Due(own: Rights, due: List<Need>, P: Sort) → Sort { Needing(own, rev_acc(due, Nil), P) }
 
-    fn AskStep(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, More: More, f: Flow, r: Result<Unit>, end: Nat, rest: Code, s: State) → Sort {
+    // `More` of a list that is written out.
+    fn Written(due: List<Need>, More: List<Need> → Sort) → Sort {
+        match due {
+            Nil => More(Nil),
+            Cons(n, due) => More(Cons(n, due))
+        }
+    }
+
+    fn More → Sort(1) { List<Need> → Nat → Code → State → Sort }
+
+    // `to` bytes in, at state `s`: go on, or stop there.
+    fn AskOn(own: Rights, stops: List<Nat>, Q: Views, More: More, due: List<Need>, to: Nat, rest: Code, s: State) → Sort {
+        match s {
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => if List::contains(stops, to) { Due(own, due, Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept)))) } else { Written(due, |due| More(due, to, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept))) }
+        }
+    }
+
+    fn AskJump(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, More: More, due: List<Need>, to: Nat, s: State) → Sort { AskOn(own, stops, Q, More, rev_acc(landing(base + bv(to, 64), Code::from(code, to)), due), to, Code::from(code, to), State::at(s, base + bv(to, 64))) }
+
+    fn AskStep(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, More: More, f: Flow, r: Result<Unit>, due: List<Need>, end: Nat, rest: Code, s: State) → Sort {
         match f {
             on => match r {
-                Result::mk(_, s, ns) => Needing(own, ns, AskOn(stops, Q, More, end, rest, State::at(s, base + bv(end, 64))))
+                Result::mk(_, s, ns) => AskOn(own, stops, Q, More, rev_acc(ns, due), end, rest, State::at(s, base + bv(end, 64)))
             },
-            to(by') => AskJump(own, code, stops, base, Q, More, target(end, by'), s),
+            to(by') => AskJump(own, code, stops, base, Q, More, due, target(end, by'), s),
             when(cond, by') => match s {
-                State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Sigma(|taken: Cond::holds(flags, cond) == true → AskJump(own, code, stops, base, Q, More, target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept))| Cond::holds(flags, cond) == false → AskOn(stops, Q, More, end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(end, 64), mem, kept)))
+                State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => Due(own, due, Sigma(|taken: Cond::holds(flags, cond) == true → AskJump(own, code, stops, base, Q, More, Nil, target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept))| Cond::holds(flags, cond) == false → AskOn(own, stops, Q, More, Nil, end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(end, 64), mem, vec, kept))))
             },
             call(by') => match Eager::push(Size::b64, base + bv(end, 64))(s) {
-                Result::mk(_, s, ns) => Needing(own, ns, AskJump(own, code, stops, base, Q, More, target(end, by'), s))
+                Result::mk(_, s, ns) => AskJump(own, code, stops, base, Q, More, rev_acc(ns, due), target(end, by'), s)
             },
             away => match r {
-                Result::mk(_, s, ns) => Needing(own, ns, Q(State::view(s)))
+                Result::mk(_, s, ns) => Due(own, rev_acc(ns, due), Q(State::view(s)))
             }
         }
     }
 
+    // What to show from the place `at` bytes in, at state `s`. `due` is what the instructions before that
+    // need, the last one first.
+    //
+    // The needs up to the next branch are collected first and asked for together. So for each of them, what is
+    // left is a list that is written out. If it were the rest of the path, then the kernel would go through that
+    // again for every need, because a proof of a pair has the type of its second part in it.
+    //
     // The instruction with `k` more to come takes what it leaves undefined from `us(k)`.
-    fn Asks(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, us: Nat → Undefined, at: Nat, rest: Code, s: State) → Sort {
+    fn Asks(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, us: Nat → Undefined, due: List<Need>, at: Nat, rest: Code, s: State) → Sort {
         match fuel {
-            Zero => Q(State::view(s)),
+            Zero => Due(own, due, Q(State::view(s))),
             Succ(fuel) => match rest {
-                Nil => Q(State::view(s)),
-                Cons(l, rest) => AskStep(own, code, stops, base, Q, |at, rest, s| Asks(own, code, stops, base, Q, fuel, us, at, rest, s), Instr::flow(l.instr), Eager::next(us(fuel), l.instr, AsmLine::size(l))(s), at + AsmLine::size(l), rest, s)
+                Nil => Due(own, due, Q(State::view(s))),
+                Cons(l, rest) => AskStep(own, code, stops, base, Q, |due, at, rest, s| Asks(own, code, stops, base, Q, fuel, us, due, at, rest, s), Instr::flow(l.instr), Eager::next(us(fuel), l.instr, AsmLine::size(l))(s), due, at + AsmLine::size(l), rest, s)
             }
         }
     }
@@ -72,66 +98,113 @@ namespace Path {
     theorem needing(own: Rights, ns: List<Need>, { P, P': Sort }, f: P → P', h: Needing(own, ns, P)): Needing(own, ns, P') {
         match ns generalizing (h) {
             Nil => f(h),
-            Cons(n, ns) => (h.fst, needing(own, ns, P := P, P' := P', f, h.snd))
+            Cons(n, ns) => match n generalizing (h) {
+                uses(x) => {
+                    have either: (c: Bool) → (if c { Needing(own, ns, P) } else { Empty }) → if c { Needing(own, ns, P') } else { Empty } = |c| match c {
+                        true => |h| needing(own, ns, P := P, P' := P', f, h),
+                        false => |h| h
+                    };
+                    either(List::contains(own.features, x), h)
+                },
+                _ => (h.fst, needing(own, ns, P := P, P' := P', f, h.snd))
+            }
         }
     }
 
-    theorem ask_on(stops: List<Nat>, base: Linear, Q: Views, M: More, M': Nat → Code → View → Sort, more: (to: Nat, rest: Code, s: State) → M(to, rest, s) → M'(to, rest, State::view(s)), to: Nat, rest: Code, s: State, h: AskOn(stops, Q, M, to, rest, State::at(s, base + bv(to, 64)))): Onward(stops, base, Q, M', to, rest, State::view(s)) {
+    theorem needing_append(own: Rights, ms, ns: List<Need>, P: Sort, h: Needing(own, append(ms, ns), P)): Needing(own, ms, Needing(own, ns, P)) {
+        match ms generalizing (h) {
+            Nil => h,
+            Cons(m, ms) => match m generalizing (h) {
+                uses(x) => {
+                    have either: (c: Bool) → (if c { Needing(own, append(ms, ns), P) } else { Empty }) → if c { Needing(own, ms, Needing(own, ns, P)) } else { Empty } = |c| match c {
+                        true => |h| needing_append(own, ms, ns, P, h),
+                        false => |h| h
+                    };
+                    either(List::contains(own.features, x), h)
+                },
+                _ => (h.fst, needing_append(own, ms, ns, P, h.snd))
+            }
+        }
+    }
+
+    // The needs of `ns` come after those that were due before.
+    theorem due_first(own: Rights, ns, due: List<Need>, P: Sort, h: Due(own, rev_acc(ns, due), P)): Due(own, due, Needing(own, ns, P)) {
+        have front: rev_acc(due, Nil) == rev(due) = chain(rev_acc_eq(due, Nil), append_nil(rev(due)));
+        have all: rev_acc(rev_acc(ns, due), Nil) == append(rev(due), ns) = chain(rev_acc_twice(ns, due, Nil), chain(map_eq(|xs: List<Need>| rev_acc(due, xs), _, _, append_nil(ns)), rev_acc_eq(due, ns)));
+        eq_subst_r(|xs: List<Need>| Needing(own, xs, Needing(own, ns, P)), flip(front), needing_append(own, rev(due), ns, P, eq_subst_r(|xs: List<Need>| Needing(own, xs, P), all, h)))
+    }
+
+    theorem written(due: List<Need>, More: List<Need> → Sort, h: Written(due, More)): More(due) {
+        match due generalizing (h) {
+            _ => h
+        }
+    }
+
+    theorem ask_on(own: Rights, stops: List<Nat>, base: Linear, Q: Views, M: More, M': Nat → Code → View → Sort, more: (due: List<Need>, to: Nat, rest: Code, s: State) → M(due, to, rest, s) → Due(own, due, M'(to, rest, State::view(s))), due: List<Need>, to: Nat, rest: Code, s: State, h: AskOn(own, stops, Q, M, due, to, rest, State::at(s, base + bv(to, 64)))): Due(own, due, Onward(stops, base, Q, M', to, rest, State::view(s))) {
         match s generalizing (h) {
-            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => {
-                have either: (c: Bool) → (if c { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, kept))) } else { M(to, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, kept)) }) → if c { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, kept))) } else { M'(to, rest, State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, kept))) } = |c| match c {
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => {
+                let s = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, vec, kept);
+                have either: (c: Bool) → (if c { Due(own, due, Q(State::view(s))) } else { Written(due, |due| M(due, to, rest, s)) }) → Due(own, due, if c { Q(State::view(s)) } else { M'(to, rest, State::view(s)) }) = |c| match c {
                     true => |h| h,
-                    false => |h| more(to, rest, _, h)
+                    false => |h| more(due, to, rest, s, written(due, |due| M(due, to, rest, s), h))
                 };
                 either(List::contains(stops, to), h)
             }
         }
     }
 
-    theorem ask_jump(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, M: More, M': Nat → Code → View → Sort, more: (to: Nat, rest: Code, s: State) → M(to, rest, s) → M'(to, rest, State::view(s)), to: Nat, s: State, h: AskJump(own, code, stops, base, Q, M, to, s)): Jump(own, code, stops, base, Q, M', to, State::view(s)) { needing(own, landing(base + bv(to, 64), Code::from(code, to)), P := AskOn(stops, Q, M, to, Code::from(code, to), State::at(s, base + bv(to, 64))), P' := Onward(stops, base, Q, M', to, Code::from(code, to), State::view(s)), ask_on(stops, base, Q, M, M', more, to, Code::from(code, to), s), h) }
+    theorem ask_jump(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, M: More, M': Nat → Code → View → Sort, more: (due: List<Need>, to: Nat, rest: Code, s: State) → M(due, to, rest, s) → Due(own, due, M'(to, rest, State::view(s))), due: List<Need>, to: Nat, s: State, h: AskJump(own, code, stops, base, Q, M, due, to, s)): Due(own, due, Jump(own, code, stops, base, Q, M', to, State::view(s))) {
+        let lands = landing(base + bv(to, 64), Code::from(code, to));
+        due_first(own, lands, due, _, ask_on(own, stops, base, Q, M, M', more, rev_acc(lands, due), to, Code::from(code, to), s, h))
+    }
 
-    theorem ask_step(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, M: More, M': Nat → Code → View → Sort, more: (to: Nat, rest: Code, s: State) → M(to, rest, s) → M'(to, rest, State::view(s)), f: Flow, r: Result<Unit>, end: Nat, rest: Code, s: State, h: AskStep(own, code, stops, base, Q, M, f, r, end, rest, s)): Step(own, code, stops, base, Q, M', f, Result::plain(r), end, rest, State::view(s)) {
+    theorem ask_step(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, M: More, M': Nat → Code → View → Sort, more: (due: List<Need>, to: Nat, rest: Code, s: State) → M(due, to, rest, s) → Due(own, due, M'(to, rest, State::view(s))), f: Flow, r: Result<Unit>, due: List<Need>, end: Nat, rest: Code, s: State, h: AskStep(own, code, stops, base, Q, M, f, r, due, end, rest, s)): Due(own, due, Step(own, code, stops, base, Q, M', f, Result::plain(r), end, rest, State::view(s))) {
         match f generalizing (h) {
             on => match r generalizing (h) {
-                Result::mk(_, s, ns) => needing(own, ns, P := AskOn(stops, Q, M, end, rest, State::at(s, base + bv(end, 64))), P' := Onward(stops, base, Q, M', end, rest, State::view(s)), ask_on(stops, base, Q, M, M', more, end, rest, s), h)
+                Result::mk(_, s, ns) => due_first(own, ns, due, _, ask_on(own, stops, base, Q, M, M', more, rev_acc(ns, due), end, rest, s, h))
             },
-            to(by') => ask_jump(own, code, stops, base, Q, M, M', more, target(end, by'), s, h),
+            to(by') => ask_jump(own, code, stops, base, Q, M, M', more, due, target(end, by'), s, h),
             when(cond, by') => match s generalizing (h) {
-                State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => (|taken| ask_jump(own, code, stops, base, Q, M, M', more, target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept), h.fst(taken)), |not| ask_on(stops, base, Q, M, M', more, end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept), h.snd(not)))
+                State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => {
+                    let s = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept);
+                    let There = Cond::holds(flags, cond) == true → AskJump(own, code, stops, base, Q, M, Nil, target(end, by'), s);
+                    let Here = Cond::holds(flags, cond) == false → AskOn(own, stops, Q, M, Nil, end, rest, State::at(s, base + bv(end, 64)));
+                    needing(own, rev_acc(due, Nil), P := Sigma(|_: There| Here), P' := Step(own, code, stops, base, Q, M', Flow::when(cond, by'), Result::plain(r), end, rest, State::view(s)), |h| (|taken| ask_jump(own, code, stops, base, Q, M, M', more, Nil, target(end, by'), s, h.fst(taken)), |not| ask_on(own, stops, base, Q, M, M', more, Nil, end, rest, s, h.snd(not))), h)
+                }
             },
             call(by') => {
-                let After = |o: Outcome<Unit>| Needing(own, o.needs, Jump(own, code, stops, base, Q, M', target(end, by'), o.view));
+                let After = |o: Outcome<Unit>| Due(own, due, Needing(own, o.needs, Jump(own, code, stops, base, Q, M', target(end, by'), o.view)));
                 have at: (r: Result<Unit>) → (match r {
-                    Result::mk(_, s, ns) => Needing(own, ns, AskJump(own, code, stops, base, Q, M, target(end, by'), s))
+                    Result::mk(_, s, ns) => AskJump(own, code, stops, base, Q, M, rev_acc(ns, due), target(end, by'), s)
                 }) → After(Result::plain(r)) = |r| match r {
-                    Result::mk(_, s, ns) => |h| needing(own, ns, P := AskJump(own, code, stops, base, Q, M, target(end, by'), s), P' := Jump(own, code, stops, base, Q, M', target(end, by'), State::view(s)), ask_jump(own, code, stops, base, Q, M, M', more, target(end, by'), s), h)
+                    Result::mk(_, s, ns) => |h| due_first(own, ns, due, _, ask_jump(own, code, stops, base, Q, M, M', more, rev_acc(ns, due), target(end, by'), s, h))
                 };
                 eq_subst_r(After, (Mirrors::push(Size::b64, base + bv(end, 64))).at(s), at(Eager::push(Size::b64, base + bv(end, 64))(s), h))
             },
             away => match r generalizing (h) {
-                Result::mk(_, s, ns) => h
+                Result::mk(_, s, ns) => due_first(own, ns, due, _, h)
             }
         }
     }
 
     // What the author shows is what the path needs. The path counts its instructions from the front.
-    theorem asks'(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, us, vs: Nat → Undefined, alike: (j, k: Nat) → Succ(j + k) == fuel → us(j) == vs(k), at: Nat, rest: Code, s: State, h: Asks(own, code, stops, base, Q, fuel, vs, at, rest, s)): Leads(own, code, stops, base, Q, fuel, us, at, rest, State::view(s)) {
-        match fuel generalizing (us, alike, at, rest, s, h) {
+    theorem asks'(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, us, vs: Nat → Undefined, alike: (j, k: Nat) → Succ(j + k) == fuel → us(j) == vs(k), due: List<Need>, at: Nat, rest: Code, s: State, h: Asks(own, code, stops, base, Q, fuel, vs, due, at, rest, s)): Due(own, due, Leads(own, code, stops, base, Q, fuel, us, at, rest, State::view(s))) {
+        match fuel generalizing (us, alike, due, at, rest, s, h) {
             Zero => h,
             Succ(fuel) => match rest generalizing (h) {
                 Nil => h,
                 Cons(l, rest) => {
                     let us': Nat → Undefined = |k| us(Succ(k));
-                    let M = |at: Nat, rest: Code, s: State| Asks(own, code, stops, base, Q, fuel, vs, at, rest, s);
+                    let M = |due: List<Need>, at: Nat, rest: Code, s: State| Asks(own, code, stops, base, Q, fuel, vs, due, at, rest, s);
                     let M' = |at: Nat, rest: Code, v: View| Leads(own, code, stops, base, Q, fuel, us', at, rest, v);
-                    have more: (at: Nat, rest: Code, s: State) → M(at, rest, s) → M'(at, rest, State::view(s)) = |at, rest, s, h| asks'(own, code, stops, base, Q, fuel, us', vs, |j, k, e| alike(Succ(j), k, map_eq(|x: Nat| Succ(x), _, _, e)), at, rest, s, h);
+                    have more: (due: List<Need>, at: Nat, rest: Code, s: State) → M(due, at, rest, s) → Due(own, due, M'(at, rest, State::view(s))) = |due, at, rest, s, h| asks'(own, code, stops, base, Q, fuel, us', vs, |j, k, e| alike(Succ(j), k, map_eq(|x: Nat| Succ(x), _, _, e)), due, at, rest, s, h);
                     let n = AsmLine::size(l);
-                    have step: Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(vs(fuel), l.instr, n)(State::view(s)), at + n, rest, State::view(s)) = eq_subst_r(|o: Outcome<Unit>| Step(own, code, stops, base, Q, M', Instr::flow(l.instr), o, at + n, rest, State::view(s)), (Mirrors::next(vs(fuel), l.instr, n)).at(s), ask_step(own, code, stops, base, Q, M, M', more, Instr::flow(l.instr), Eager::next(vs(fuel), l.instr, n)(s), at + n, rest, s, h));
-                    eq_subst_r(|u: Undefined| Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(u, l.instr, n)(State::view(s)), at + n, rest, State::view(s)), flip(alike(0, fuel, Refl())), step)
+                    have step: Due(own, due, Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(vs(fuel), l.instr, n)(State::view(s)), at + n, rest, State::view(s))) = eq_subst_r(|o: Outcome<Unit>| Due(own, due, Step(own, code, stops, base, Q, M', Instr::flow(l.instr), o, at + n, rest, State::view(s))), (Mirrors::next(vs(fuel), l.instr, n)).at(s), ask_step(own, code, stops, base, Q, M, M', more, Instr::flow(l.instr), Eager::next(vs(fuel), l.instr, n)(s), due, at + n, rest, s, h));
+                    eq_subst_r(|u: Undefined| Due(own, due, Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(u, l.instr, n)(State::view(s)), at + n, rest, State::view(s))), flip(alike(0, fuel, Refl())), step)
                 }
             }
         }
     }
 
-    theorem asks(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, at: Nat, rest: Code, s: State, h: (us: Nat → Undefined) → Asks(own, code, stops, base, Q, fuel, us, at, rest, s), us: Nat → Undefined): Leads(own, code, stops, base, Q, fuel, us, at, rest, State::view(s)) { asks'(own, code, stops, base, Q, fuel, us, |k| us(fuel - Succ(k)), |j, k, e| map_eq(us, _, _, from_the_end(j, k, fuel, e)), at, rest, s, h(|k| us(fuel - Succ(k)))) }
+    theorem asks(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, at: Nat, rest: Code, s: State, h: (us: Nat → Undefined) → Asks(own, code, stops, base, Q, fuel, us, Nil, at, rest, s), us: Nat → Undefined): Leads(own, code, stops, base, Q, fuel, us, at, rest, State::view(s)) { asks'(own, code, stops, base, Q, fuel, us, |k| us(fuel - Succ(k)), |j, k, e| map_eq(us, _, _, from_the_end(j, k, fuel, e)), Nil, at, rest, s, h(|k| us(fuel - Succ(k)))) }
 }

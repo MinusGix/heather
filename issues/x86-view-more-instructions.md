@@ -1,5 +1,5 @@
 ---
-title: The one-thread view covers only part of the integer instructions
+title: Instructions that the one-thread view of the processor doesn't cover
 status: open
 labels: [native,proofs]
 area: heather-in-heather
@@ -8,23 +8,40 @@ updated: 2026-12-24
 milestone: [nc-way-down]
 ---
 
-`Act` (`lib/x86/Thread/Act.hthr`) says what an instruction does to one thread. These forms need
-`Need::never` there, so nothing can be proved about code that has them:
+`Act` (`lib/x86/Thread/Act.hthr`) says what an instruction does to one thread. An instruction that it doesn't cover needs
+`Need::never`, so nothing can be proved about code that has it.
 
-- BSWAP, MOVBE, XCHG
-- BT, BTS, BTR and BTC
-- ANDN, BEXTR, BZHI, BLSR and its relatives, PDEP, PEXT
-- CRC32, which one of the compiler's test programs may want
-- MULX, ADCX, ADOX, SHLD, SHRD, RCL, RCR
-- LEAVE, pop to memory, the short LOOP and JRCXZ jumps
-- locked forms, FS and GS, 32-bit addresses, string instructions, vectors, and the APX forms
+[The list of what is covered](../docs/native/x86-instructions.md#what-is-covered) has grown by the bit instructions, MULX, ADCX and
+ADOX, double shifts, vectors of 128 and 256 bits, SHA, AES, PCLMULQDQ, floating point, and MOVS and STOS with REP.
 
-To add one that only uses registers and memory:
+## Still missing
 
-1. its case in `Act`, from the model's own arithmetic
-2. the same case in `Eager`, and in `Mirrors` below it
-3. its case in the matching file of `lib/x86/Thread/Insn/`, which proves that the model does this
-4. what it can change, in `Touches`
+With registers and memory only, so [a recipe](../docs/native/x86-instructions.md#adding-one) each:
 
-String instructions, locked forms and vectors need more. A string instruction can be interrupted halfway, a
-locked access is a different event in memory, and `View` keeps the vector registers as one value that isn't touched.
+- RCL, RCR, LEAVE, POP to memory, LAHF
+- JRCXZ and the LOOP jumps
+- LDMXCSR and STMXCSR, once a program may change how it rounds
+- HADD, DPPS and their relatives, estimates (RCPPS), F16C
+- PCMPESTRI and its relatives, masked moves, gathers
+
+Needing something new in the view:
+
+- FS and GS: the two bases, which the operating system sets. Thread-local variables need them
+- 32-bit addresses
+- AVX-512: ZMM registers, XMM16 to XMM31 and the masks
+- x87 and MMX: the register stack
+- non-temporal stores: they are a different event in memory
+- LODS, CMPS and SCAS, which load into a register or stop at a comparison
+- MOVS and STOS downwards, and MOVS between ranges that overlap. The proof lets the stores of a batch happen in any order
+
+For later work on several threads: locked forms, and XCHG and XADD with memory.
+
+No plan: the APX forms.
+
+## Workaround
+
+None is needed in proofs. The compiler has to choose among the instructions that are covered.
+
+## Done when
+
+Each of these is covered, or an issue of its own says why it waits.

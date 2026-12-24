@@ -21,6 +21,7 @@ Two ways, and the first is enough for typing:
 - Publish early. If a check takes longer than about 300 ms, send the errors up to
   the present declaration, with the old ones after it moved along. A test or a
   client that waits for the first answer then needs a sign that it is the last.
+  [One test](lsp-timeout-test-fails-on-a-busy-machine.md) has this problem today.
 - Don't check again what can't have changed. A proof whose statement, text and
   used declarations are the same is still right. `Walk::check` in
   `crates/k1-modules/src/editor.rs` only knows "nothing after this proof can

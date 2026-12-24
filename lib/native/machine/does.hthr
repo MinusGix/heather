@@ -38,6 +38,7 @@ import x86::Thread::View;
 import native::table;
 import self::flow;
 import self::laid;
+import self::direction;
 import self::frame;
 
 namespace Native {
@@ -95,7 +96,9 @@ namespace Native {
         // Memory at a register plus a scaled other one, with a distance.
         fn scaled(g, i: Gpr, s: Scale, d: Bits(64)) → Address { Address::mk(seg_by(g), AddrOrigin::regs(Some(g), Some(Index::mk(i, s))), d, Size16Up::b64) }
 
-        theorem scaled_address({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::address(scaled(g, i, s, d)), v, Q) { flat_address(scaled(g, i, s, d), v, Q, seg_flat(g), bind(Act::bind(Act::gpr(g), λ x => Act::bind(Act::gpr(i), λ y => Act::pure(BitVec::add(x, Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(_, d), h))))))))) }
+        theorem scaled_offset({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::offset(scaled(g, i, s, d)), v, Q) { bind(Act::bind(Act::gpr(g), λ x => Act::bind(Act::gpr(i), λ y => Act::pure(BitVec::add(x, Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(_, d), h)))))))) }
+
+        theorem scaled_address({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::address(scaled(g, i, s, d)), v, Q) { flat_address(scaled(g, i, s, d), v, Q, seg_flat(g), scaled_offset(g, i, s, d, x, y, v, Q, is_x, is_y, h)) }
     }
 
     // One instruction whose lines are at `la`: what it does, then on to the next line.
@@ -231,5 +234,8 @@ namespace Native {
     // keeps the other bits.
     theorem write_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, l: Nat, below: l < 15, x: Bits(Size::bits(sz)), Q: Unit → View → Sort, then: (w: View) → Holds(own, f, Mach::set(s, l, Act::merged(sz, s.at(l), x)), w) → Q((), w)): Does(own, Act::writeGpr(sz, reg(l), x), v, Q) { Does::write_gpr(sz, reg(l), x, s.at(l), v, Q, holds_reg(h, l, below), then(_, holds_set(h, l, below, _))) }
 
-    theorem set_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), g: Flags → Flags): Does(own, Act::setFlags(g), v, λ _ w => Holds(own, f, s, w)) { ((), holds_flags(h, _)) }
+    theorem set_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), g: Flags → Flags, up: Keeps_up(g)): Does(own, Act::setFlags(g), v, λ _ w => Holds(own, f, s, w)) { ((), holds_flags(h, _, λ was => chain(up(v.flags), h.up(was)))) }
+
+    // What an instruction does to the flags, whatever it leaves undefined.
+    theorem set_effect({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), given: Flags, c: FlagChange, up: Keeps_up(sets(c))): Does(own, Act::effect(given, c, FlagEffect::set), v, λ _ w => Holds(own, f, s, w)) { set_flags(h, _, changed_up(given, c, up)) }
 }

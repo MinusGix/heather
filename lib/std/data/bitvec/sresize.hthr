@@ -1,0 +1,167 @@
+// What a sign does to a word of any width: `neg`, `sign_bit`, `Bool::select`, `magnitude`
+// and `sresize` as numbers. `omega` knows the facts that are registered here, and uses them
+// where the first word in them occurs.
+import std::core;
+import std::num::nat;
+import self::core;
+import self::div;
+import self::div_resize;
+import self::facts;
+import self::resize;
+import self::signed;
+
+namespace BitVec {
+    // A word and its negation add up to the whole range, unless both are zero.
+    theorem toNat_neg_cases({ n: Nat }, x: BitVec(n)): Or<And<toNat(neg(x)) = 0, toNat(x) = 0>, And<toNat(neg(x)) + toNat(x) = bv_limit(n), 0 < toNat(x)>> {
+        match lt_or_ge(0, toNat(x)) {
+            Inl(h) => {
+                have small: toNat(x) < bv_limit(n) := toNat_lt_pow(x);
+                Inr(⟨chain(cong_args(λ(a, b: Nat) => a + b, neg_toNat(x, h), Refl()), sub_add_cancel(_, _, by omega)), h⟩)
+            },
+            Inr(h) => {
+                have z: toNat(x) = 0 := by omega;
+                Inl(⟨neg_toNat_zero(x, z), z⟩)
+            }
+        }
+    }
+
+    // The sign says whether the number is in the upper half.
+    theorem sign_bit_cases({ n: Nat }, x: BitVec(n)): Or<And<of_bit(sign_bit(x)) = 0, toNat(x) + toNat(x) < bv_limit(n)>, And<of_bit(sign_bit(x)) = 1, bv_limit(n) <= toNat(x) + toNat(x)>> {
+        match x {
+            BNil => Inl(⟨Refl(), le_of_leb(1, 1, Refl())⟩),
+            BCons(k, b, t) => {
+                let x := BCons(k, b, t);
+                have half: bv_limit(Succ(k)) = bv_limit(k) + bv_limit(k) := bv_limit_step(k);
+                match lt_or_ge(toNat(x), bv_limit(k)) {
+                    Inl(h) => Inl(⟨map_eq(of_bit, _, _, sign_bit_small(k, x, h)), by omega⟩),
+                    Inr(h) => Inr(⟨map_eq(of_bit, _, _, sign_bit_large(k, x, h)), by omega⟩)
+                }
+            }
+        }
+    }
+
+    theorem toNat_select_cases({ n: Nat }, c: Bool, a, b: BitVec(n)): Or<And<toNat(Bool::select(c, a, b)) = toNat(b), of_bit(c) = 0>, And<toNat(Bool::select(c, a, b)) = toNat(a), of_bit(c) = 1>> {
+        match c {
+            true => Inr(⟨Refl(), Refl()⟩),
+            false => Inl(⟨Refl(), Refl()⟩)
+        }
+    }
+
+    // The size of a signed number, by its sign.
+    theorem magnitude_cases({ n: Nat }, x: BitVec(n)): Or<And<toNat(magnitude(x)) = toNat(x), of_bit(sign_bit(x)) = 0>, And<toNat(magnitude(x)) = toNat(neg(x)), of_bit(sign_bit(x)) = 1>> { toNat_select_cases(sign_bit(x), neg(x), x) }
+
+    theorem copies_step(s: Bool, v, p, q: Nat, h: v + of_bit(s) = Bool::select(s, p, 0), high: q = p + p): v + v + of_bit(s) + of_bit(s) = Bool::select(s, q, 0) {
+        match s generalizing (h) {
+            true => {
+                have g: v + 1 = p := h;
+                have r: v + v + 1 + 1 = q := by omega;
+                r
+            },
+            false => {
+                have g: v + 0 = 0 := h;
+                have r: v + v + 0 + 0 = 0 := by omega;
+                r
+            }
+        }
+    }
+
+    theorem copies_toNat(w: Nat, s: Bool): toNat(tabulate(w, λ i => s)) + of_bit(s) = Bool::select(s, bv_limit(w), 0) {
+        match w {
+            Zero => match s {
+                _ => Refl()
+            },
+            Succ(w) with (ih) => copies_step(s, _, _, _, ih, bv_limit_step(w))
+        }
+    }
+
+    theorem widen_step(s: Bool, v, y, b, p, q, p2, q2: Nat, h: v + Bool::select(s, p, 0) = y + Bool::select(s, q, 0), low: p2 = p + p, high: q2 = q + q): v + v + b + Bool::select(s, p2, 0) = y + y + b + Bool::select(s, q2, 0) {
+        match s generalizing (h) {
+            true => {
+                have g: v + p = y + q := h;
+                have r: v + v + b + p2 = y + y + b + q2 := by omega;
+                r
+            },
+            false => {
+                have g: v + 0 = y + 0 := h;
+                have r: v + v + b + 0 = y + y + b + 0 := by omega;
+                r
+            }
+        }
+    }
+
+    // Copies of a bit in front of a word add the difference of the two sizes.
+    theorem widen_bits_toNat({ n: Nat }, x: BitVec(n), w: Nat, s: Bool, le: n <= w): toNat(widen_bits(w, n, x, s)) + Bool::select(s, bv_limit(n), 0) = toNat(x) + Bool::select(s, bv_limit(w), 0) {
+        match x generalizing (w, s, le) {
+            BNil => match s {
+                true => copies_toNat(w, true),
+                false => copies_toNat(w, false)
+            },
+            BCons(k, b, y) with (ih) => match w generalizing (le) {
+                Zero => false_elim(nat_succ_not_le_zero(k, le)),
+                Succ(w) => widen_step(s, _, _, of_bit(b), _, _, _, _, ih(w, s, by omega), bv_limit_step(k), bv_limit_step(w))
+            }
+        }
+    }
+
+    theorem sresize_when(s: Bool, v, y, p, q: Nat, h: v + Bool::select(s, p, 0) = y + Bool::select(s, q, 0)): Or<And<v = y, of_bit(s) = 0>, And<v + p = y + q, of_bit(s) = 1>> {
+        match s generalizing (h) {
+            true => Inr(⟨h, Refl()⟩),
+            false => {
+                have g: v + 0 = y + 0 := h;
+                Inl(⟨by omega, Refl()⟩)
+            }
+        }
+    }
+
+    theorem sresize_cases({ n: Nat }, x: BitVec(n), m: Nat): Or<m < n, And<bv_limit(n) <= bv_limit(m), Or<And<toNat(sresize(x, m)) = toNat(x), of_bit(sign_bit(x)) = 0>, And<toNat(sresize(x, m)) + bv_limit(n) = toNat(x) + bv_limit(m), of_bit(sign_bit(x)) = 1>>>> {
+        match lt_or_ge(m, n) {
+            Inl(h) => Inl(h),
+            Inr(le) => Inr(⟨pow_le_pow_r(2, n, m, self_succ(1), le), sresize_when(_, _, _, _, _, widen_bits_toNat(x, m, sign_bit(x), le))⟩)
+        }
+    }
+}
+
+theorem bit_equal_if(a, b: Bool, h: of_bit(a) = of_bit(b)): a = b { bv_bit_inj(a, b, h) }
+
+register omega BitVec::toNat_neg_cases;
+
+register omega BitVec::sign_bit_cases;
+
+register omega BitVec::toNat_select_cases;
+
+register omega BitVec::magnitude_cases;
+
+register omega BitVec::sresize_cases;
+
+register omega bit_equal_if;
+
+namespace BitVec {
+    theorem sign_bit_sresize({ n: Nat }, x: BitVec(n), m: Nat, le: n <= m): sign_bit(sresize(x, m)) = sign_bit(x) { by omega }
+
+    theorem magnitude_sresize({ n: Nat }, x: BitVec(n), m: Nat, le: n <= m): magnitude(sresize(x, m)) = resize(magnitude(x), m) { by omega }
+
+    theorem sresize_inj({ n: Nat }, x, y: BitVec(n), m: Nat, le: n <= m, h: sresize(x, m) = sresize(y, m)): x = y { by omega }
+
+    // The same, with the sign read before the word is made longer.
+    theorem magnitude_before_sresize({ n: Nat }, x: BitVec(n), m: Nat, le: n <= m): Bool::select(sign_bit(x), neg(sresize(x, m)), sresize(x, m)) = resize(magnitude(x), m) { chain(map_eq(λ(s: Bool) => Bool::select(s, neg(sresize(x, m)), sresize(x, m)), _, _, flip(sign_bit_sresize(x, m, le))), magnitude_sresize(x, m, le)) }
+
+    theorem repeat_bit_tabulate(w: Nat, s: Bool): repeat_bit(s, n := w) = tabulate(w, λ i => s) {
+        match w {
+            Zero => Refl(),
+            Succ(w) with (ih) => map_eq(BCons(w, s), _, _, ih)
+        }
+    }
+
+    // The signed number fits if it is at most half of the range, and less if it isn't negative.
+    theorem sresize_signed({ n: Nat }, c: Bool, q: BitVec(n), m: Nat, le: n <= m, h: toNat(q) + toNat(q) < bv_limit(n) + of_bit(c)): sresize(Bool::select(c, neg(q), q), m) = Bool::select(c, neg(resize(q, m)), resize(q, m)) { by omega }
+
+    theorem resize_neg_extra(n, k: Nat, x: BitVec(n + k)): resize(neg(x), n) = neg(resize(x, n)) {
+        have z: truncate(n, k, zero()) = zero(n := n) := chain(flip(resize_truncate(n, k, zero())), resize_zero_of_toNat(zero(), n, toNat_zero(n + k)));
+        chain(resize_truncate(n, k, neg(x)), chain(truncate_sub(n, k, zero(), x), cong_args(λ(a, b: BitVec(n)) => sub(a, b), z, flip(resize_truncate(n, k, x)))))
+    }
+
+    // The low bits of a negated word depend only on the low bits of the word.
+    theorem resize_neg(n, m: Nat, fits: n <= m, x: BitVec(m)): resize(neg(x), n) = neg(resize(x, n)) {
+        (J(λ(v: Nat, e: n + bv_extra(m, n) = v) => (y: BitVec(v)) → (resize(neg(y), n) = neg(resize(y, n))), λ y => resize_neg_extra(n, bv_extra(m, n), y), le_add(n, m, fits)))(x)
+    }
+}

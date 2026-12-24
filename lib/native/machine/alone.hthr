@@ -1,0 +1,104 @@
+// A routine that asks nobody. Its call comes back by itself, so what is said of it needs no
+// world: this is what a C program gets, and what a guard in front of a routine needs.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Act;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::guard;
+import self::flow;
+import self::laid;
+import self::frame;
+import self::convention;
+import self::ins;
+import self::words;
+import self::facts;
+import self::select;
+import self::names;
+import self::shows;
+import self::chosen;
+import self::landed;
+import self::across;
+import self::selected;
+import self::know;
+import self::calling;
+import self::assign;
+import self::plan;
+import self::routine;
+import self::called;
+import self::finished;
+import x86::Thread::Calls;
+import x86::Thread::Placed;
+import x86::Std::BitVec;
+import x86::Std::List;
+import self::callee;
+import self::callee::{ Native::inner };
+import self::x86;
+import native::machine::does::{ Native::Does };
+import self::place;
+import x86::Thread::Asm;
+import x86::Thread::Follow;
+import x86::Thread::Path;
+import x86::Std::Nat;
+import self::called_back;
+import self::arrives;
+
+namespace Native {
+    // Where a call that is at `la` goes to.
+    fn call_goes(la, by_: Linear) → Linear { BitVec::add(past_lines(la, [call_line(by_)]), by_) }
+
+    // What a call does is what the thread does from the routine on.
+    theorem call_on({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, la, by_, to: Linear, at_: v.rip = la, there: Lines(own, la, [call_line(by_)]), goes: call_goes(la, by_) = to, low: Low(to), room: Rights::Writes(own, Range::mk(View::down(v), 8)), h: Eventually(own, Q, View::called(v, past_lines(la, [call_line(by_)]), to))): Eventually(own, Q, v) {
+        let y := View::called(v, past_lines(la, [call_line(by_)]), to);
+        Eventually::then(call_steps(sound, λ w => y = w, v, la, by_, to, at_, there, goes, low, room, Refl()), λ w is_ => J(λ(w: View)(_: y = w) => Eventually(own, Q, w), h, is_))
+    }
+
+    // Nobody is there to ask.
+    fn nobody → World { World::start(λ _ => Nil) }
+
+    fn bare(m: Bytewise) → Memory { Memory::mk(m, nobody) }
+
+    // The thread comes back to `to` with `r`, by itself.
+    fn Comes_alone({ own: Rights }, o: Layout, g: Routine, r: Left(g.ways), f: Frame(own), A: Areas(own, f, changing((o.sums(g)).wrote)), to: Linear, regs: Nat → Bits(64), x: View) → Sort(1) { Eventually(own, λ w => Exists<Nat>(λ l => Exists<Mach>(λ t => Came(own, f, o.slots(g), changing((o.sums(g)).wrote), A, few_of(g.params), o.conv(g), g.ways, (o.sums(g)).back, r, entered(f, regs, bare(x.mem)), to, w, l, t))), x) }
+
+    // The program starts at `base`. A call of `g` at `at_` with these arguments comes back
+    // with `r`, if there are this many words of stack below its slots.
+    fn Serves_alone(own: Rights, o: Layout, below: Nat, base, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing((o.sums(g)).wrote))) → HasConstants(own, f, changing((o.sums(g)).wrote), A, o.constants, base) → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Arrived(own, f, o.slots(g), changing((o.sums(g)).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) → Comes_alone(o, g, r, f, A, to, regs, x) }
+
+    // The same part of the stack, for a program that can't ask.
+    fn quiet({ own: Rights }, f: Frame(own)) → Frame(own) { f with { asks = false } }
+
+    // Whoever serves a program that may ask serves one that can't.
+    theorem serves_alone(own: Rights, o: Layout, below: Nat, base, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways), never: o.asks = false, h: Serves(own, o, below, base, at_, g, vs, r)): Serves_alone(own, o, below, base, at_, g, vs, r) {
+        λ f slots enough A has to regs x a given => {
+            let q := quiet(f);
+            let B: Areas(own, q, changing((o.sums(g)).wrote)) := Areas::mk(A.at_, A.apart, A.reads, A.writes, A.constants, A.few, A.full, A.fixed);
+            let run := h(q, λ yes => impossible_ft(chain(flip(never), yes)), slots, enough, B, HasConstants::mk(has.same_, has.home), to, regs, nobody, x, Arrived::mk(a.at_, a.sp, a.row, a.regs, a.kept, a.to_low, a.back, a.stocked, a.up), given);
+            Eventually::weaken(Walk::silent(Refl(), run), λ w found => match found {
+                ⟨t, there⟩ => match there.snd {
+                    ⟨l, c⟩ => ⟨l, t, Came::mk(Home::mk(c.home.rip, c.home.sp, c.home.regs, c.home.slots, c.home.mem, c.home.kept, c.home.row, c.home.up), c.who_, c.told_, c.results, c.way_, c.kept, OnlyMay::mk(c.mem.bytes, c.mem.things, c.mem.others))⟩
+                }
+            })
+        }
+    }
+
+    // More room does no harm.
+    theorem more_alone(own: Rights, o: Layout, words, more: Nat, base, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways), h: words <= more, s: Serves_alone(own, o, words, base, at_, g, vs, r)): Serves_alone(own, o, more, base, at_, g, vs, r) { λ f slots enough => s(f, slots, le_trans(_, _, _, h, enough)) }
+}

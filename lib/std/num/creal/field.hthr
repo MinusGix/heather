@@ -1,0 +1,159 @@
+// The real numbers are an ordered field.
+export import std::num::creal;
+export import std::num::rat::field;
+export import std::algebra::field;
+import std::algebra::field::laws;
+import std::num::nat::{ sub };
+
+fn CReal::of_nat(n: ℕ) → CReal { ofRat(Rat::of_nat(n)) }
+
+theorem CReal::of_nat_succ(n: ℕ): RealSame(CReal::of_nat(Succ(n)), cadd(CReal::of_nat(n), cone())) { csame_of_terms(CReal::of_nat(Succ(n)), cadd(CReal::of_nat(n), cone()), λ i => Rat::of_nat_succ(n)) }
+
+// From some place on, the approximations of `x * y` are above `1 / (j + 1)` and
+// those of `x` between `0` and a fixed number. So those of `y` keep a distance from `0`.
+theorem CReal::pos_of_mul_pos({ x, y: CReal }, hx: cLt(czero(), x), h: cLt(czero(), cmul(x, y))): cLt(czero(), y) {
+    let p := cmul_data(x, y);
+    have ⟨l, bound_l⟩ := (⟨abs_ceil(x.at(0)) + 1, by omega⟩: ∃ l: ℕ, real_bound(x) = Succ(l));
+    cgap(czero(), y, mul(l, Succ(h.k)) + h.k, hx.start + (h.start + p.shift) + 1, λ i hi => {
+        have ⟨n, at_i⟩ := (⟨sub(i, p.shift + 1), by omega⟩: ∃ n: ℕ, Succ(n) + p.shift = i);
+        have below: rLe(x.at(i), ofInt(OfNat(Succ(l)))) := {
+            rw(-bound_l);
+            rle_trans(_, _, _, rle_abs(x.at(i)), sample_bound(x, i))
+        };
+        have product: rSame(p.value.at(n), rmul(x.at(i), y.at(i))) := {
+            rw(-at_i);
+            p.law(n)
+        };
+        have high: rLe(inv_succ(h.k), rmul(x.at(i), y.at(i))) := rle_respects(_, _, _, _, same_refl(_), product, cpositive_sample(p.value, h, n, by omega));
+        have low: Positive(x.at(i)) := clt_sample(czero(), x, hx, i, by omega);
+        le_of_same_of_le(_, _, _, rzero_add(_), le_of_mul_le_bounded(_, _, h.k, l, low, below, high))
+    })
+}
+
+// The laws, for the operations that compute. `x + y` below is something else.
+fn CReal::laws → FieldLaws<CReal> {
+    FieldLaws {
+        same: RealSame,
+        lt: cLt,
+        zero: czero(),
+        one: cone(),
+        add: cadd,
+        neg: real_neg,
+        mul: cmul,
+        inv: cinv,
+        refl: csame_refl,
+        symm: λ x y h => csame_sym(x, y, h),
+        trans: λ x y z h g => csame_trans(x, y, z, h, g),
+        add_congr: λ x x2 y y2 h g => cadd_respects(x, x2, y, y2, h, g),
+        add_assoc: cadd_assoc,
+        add_comm: cadd_comm,
+        zero_add: czero_add,
+        add_neg: cadd_neg,
+        mul_congr: λ x x2 y y2 h g => cmul_respects(x, x2, y, y2, h, g),
+        mul_assoc: λ x y z => cmul_assoc(x, y, z, cmul_data(x, y), cmul_data(y, z), cmul_data(cmul(x, y), z), cmul_data(x, cmul(y, z))),
+        mul_comm: λ x y => cmul_comm(x, y, cmul_data(x, y), cmul_data(y, x)),
+        one_mul: λ x => cone_mul(x, cmul_data(cone(), x)),
+        zero_mul: λ x => czero_mul(x, cmul_data(czero(), x)),
+        mul_add: λ x y z => cmul_add_distr(x, y, z, cmul_data(x, y), cmul_data(x, z), cmul_data(x, cadd(y, z))),
+        mul_inv: λ x h => cmul_inv_gap(x, caway_of_apart(x, h), cmul_data(x, cinv(x, h))),
+        lt_congr: λ x x2 y y2 h hx hy => clt_respects(x, x2, y, y2, hx, hy, h),
+        lt_irrefl: clt_irrefl,
+        lt_trans: λ x y z h g => clt_trans(x, y, z, h, g),
+        lt_split: λ x y h z => point_cotrans(x, y, z, h),
+        same_of_not_lt: λ x y h g => cle_antisymm(x, y, g, h),
+        zero_lt_one: czero_lt_one(),
+        add_lt: λ x y h z => cadd_lt_mono_r(x, y, z, h),
+        mul_pos: λ x y hx hy => cmul_pos(x, y, cmul_data(x, y), hx, hy),
+        pos_of_mul_pos: λ x y hx h => CReal::pos_of_mul_pos(hx, h),
+    }
+}
+
+// The field that `+`, `*` and `<` on real numbers belong to, and what it has to do
+// with the operations that compute. The proof stays closed, so that no kernel ever
+// compares two sums by their approximations. What follows from the laws of an
+// ordered field costs no more here than in any other field.
+struct CReal::Operations {
+    field: OrderedField<CReal>,
+    same_iff: ∀ x, y: CReal, field.same(x, y) ↔ RealSame(x, y),
+    lt_iff: ∀ x, y: CReal, field.lt(x, y) ↔ cLt(x, y),
+    add_eq: ∀ x, y: CReal, RealSame(field.add(x, y), cadd(x, y)),
+    neg_eq: ∀ x: CReal, RealSame(field.neg(x), real_neg(x)),
+    mul_eq: ∀ x, y: CReal, RealSame(field.mul(x, y), cmul(x, y)),
+    of_nat_eq: ∀ n: ℕ, RealSame(field.of_nat(n), CReal::of_nat(n)),
+}
+
+theorem CReal::operations: CReal::Operations {
+    have numbers: ∀ n: ℕ, RealSame(FieldLaws::of_nat<CReal, CReal::laws>(n), CReal::of_nat(n)) := λ n => match n {
+        0 => csame_refl(czero()),
+        Succ(m) with (ih) => csame_trans(_, _, _, cadd_respects(_, _, _, _, ih, csame_refl(cone())), csame_sym(_, _, CReal::of_nat_succ(m))),
+    };
+    CReal::Operations {
+        field: FieldLaws::field<CReal, CReal::laws>,
+        same_iff: λ x y => ⟨λ h => h, λ h => h⟩,
+        lt_iff: λ x y => ⟨λ h => h, λ h => h⟩,
+        add_eq: λ x y => csame_refl(cadd(x, y)),
+        neg_eq: λ x => csame_refl(real_neg(x)),
+        mul_eq: λ x y => csame_refl(cmul(x, y)),
+        of_nat_eq: numbers,
+    }
+}
+
+inst fn CReal::field → OrderedField<CReal> { CReal::operations.field }
+
+theorem CReal::same_iff(x, y: CReal): x ≈ y ↔ RealSame(x, y) { CReal::operations.same_iff(x, y) }
+
+theorem CReal::lt_iff(x, y: CReal): x < y ↔ cLt(x, y) { CReal::operations.lt_iff(x, y) }
+
+theorem CReal::le_iff(x, y: CReal): x <= y ↔ cLe(x, y) {
+    ⟨λ h back => CReal::field.not_lt_of_le(h, CReal::lt_iff(y, x).mpr(back)), λ h => CReal::field.le_of_not_lt(λ back => h(CReal::lt_iff(y, x).mp(back)))⟩
+}
+
+theorem CReal::add_eq(x, y: CReal): x + y ≈ cadd(x, y) { CReal::same_iff(_, _).mpr(CReal::operations.add_eq(x, y)) }
+
+theorem CReal::neg_eq(x: CReal): -x ≈ real_neg(x) { CReal::same_iff(_, _).mpr(CReal::operations.neg_eq(x)) }
+
+theorem CReal::mul_eq(x, y: CReal): x * y ≈ cmul(x, y) { CReal::same_iff(_, _).mpr(CReal::operations.mul_eq(x, y)) }
+
+// The rational numbers inside the real ones: the same sums, products and order.
+namespace ofRat {
+    theorem congr({ p, q: Rat }, h: p ≈ q): ofRat(p) ≈ ofRat(q) { CReal::same_iff(_, _).mpr(ofRat_respects(p, q, h)) }
+
+    theorem lt({ p, q: Rat }, h: p < q): ofRat(p) < ofRat(q) { CReal::lt_iff(_, _).mpr(ofRat_lt(p, q, h)) }
+
+    theorem le({ p, q: Rat }, h: p <= q): ofRat(p) <= ofRat(q) { CReal::le_iff(_, _).mpr(ofRat_le(p, q, h)) }
+
+    theorem lt_of_lt({ p, q: Rat }, h: ofRat(p) < ofRat(q)): p < q { lt_of_ofRat_lt(p, q, CReal::lt_iff(_, _).mp(h)) }
+
+    theorem le_of_le({ p, q: Rat }, h: ofRat(p) <= ofRat(q)): p <= q { le_of_ofRat_le(p, q, CReal::le_iff(_, _).mp(h)) }
+
+    theorem add(p, q: Rat): ofRat(p + q) ≈ ofRat(p) + ofRat(q) {
+        calc {
+            ofRat(p + q) ≈ cadd(ofRat(p), ofRat(q)) := CReal::same_iff(_, _).mpr(ofRat_add(p, q)),
+            ≈ ofRat(p) + ofRat(q) := CReal::field.symm(CReal::add_eq(_, _)),
+        }
+    }
+
+    theorem mul(p, q: Rat): ofRat(p * q) ≈ ofRat(p) * ofRat(q) {
+        calc {
+            ofRat(p * q) ≈ cmul(ofRat(p), ofRat(q)) := CReal::same_iff(_, _).mpr(ofRat_mul(p, q)),
+            ≈ ofRat(p) * ofRat(q) := CReal::field.symm(CReal::mul_eq(_, _)),
+        }
+    }
+
+    theorem neg(p: Rat): ofRat(-p) ≈ -ofRat(p) {
+        calc {
+            ofRat(-p) ≈ real_neg(ofRat(p)) := CReal::same_iff(_, _).mpr(ofRat_neg(p)),
+            ≈ -ofRat(p) := CReal::field.symm(CReal::neg_eq(_)),
+        }
+    }
+
+    theorem sub(p, q: Rat): ofRat(p - q) ≈ ofRat(p) - ofRat(q) { by linarith(add(p, -q), neg(q)) }
+
+    theorem of_nat(n: ℕ): ofRat(Rat::of_nat(n)) ≈ CReal::field.of_nat(n) {
+        CReal::field.symm(CReal::same_iff(_, _).mpr(CReal::operations.of_nat_eq(n)))
+    }
+
+    theorem zero: ofRat(0) ≈ 0 { by linarith(of_nat(0)) }
+
+    theorem one: ofRat(1) ≈ 1 { by linarith(of_nat(1)) }
+}

@@ -5,7 +5,7 @@ labels: [native,x86,testing]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-10
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 Heather's x86-64 model is checked against hardware by runs recorded in test
@@ -76,3 +76,4 @@ commit in place of an unrepeatable run.
 - 2026-12-10: The generator spike (survey §10, `scripts/hol-import/`) replayed this corpus on a model generated from x86-hol itself: 5,139 of 5,143 observations agree. That is a different check from this issue, which replays the corpus on Heather's own `decode_instruction`/`execute_register`; [[hol-generated-isa-models]] owns the generated model. `scripts/hol-import/parse_cases.py` already reads the case format and can serve as this issue's generator front end.
 - 2026-12-11: Which cases deserve kernel-checked theorems, and what the recorded observations cannot show (a model that defines what processors vary, and environments other than the recorded chip), is [[execution-environment-differences]].
 - 2026-12-22: Done for the model that replaces the hand-written one, Rattle's in `lib/x86`. `scripts/rattle-import/replay.py` runs all 6,280 observations at commit `4f90811e3f49` (the 5,143 `exec` ones and also `fp`, `avx_fp` and `avx`), with memory, faults and the `DIV` cases. The kernel proves that each agrees. Changing one thing in what was seen, in 430 of them, makes each one provably differ. 80 cases are checked with the library in `lib/x86/Tests/Recorded.hthr`, with Sequent's notice. `scripts/rattle-import/hardware.py` does the same with random instructions on this computer's own processor. Results, and what was not tested: `docs/native/rattle-x86-port.md`, "Checking it against real processors". There is no `--check` mode: the 80 cases are a sample, and `replay.py` repeats the whole comparison. The old model in `lib/std/arch/x86_64` was not replayed again, so the undefined flags above are still [[x86-flags-vendor-defined]]'s.
+- 2026-12-24: Moved to x86-hol `261d2f368ed2`: 7,524 cases, now with x87 on five processors, MMX, SHA, GFNI, VAES and VPCLMULQDQ. 7,419 are proved to agree, none differs, and 105 of x87 take more steps than a theorem gets. The numbers by processor: `docs/native/rattle-x86-port.md`, "Checking it against real processors".

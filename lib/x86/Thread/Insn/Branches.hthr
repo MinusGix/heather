@@ -98,14 +98,14 @@ namespace Follows {
 
     fn setRip(la: Linear) → Act(Unit) { |v| Outcome(value = (), view = v with { rip = la }, needs = Nil) }
 
-    theorem set_rip(cx: Running, { b: Bool }, la: Linear): Follows(cx, b, b, Sem::modifyRegs(|r| r with { rip = la }), |_| setRip(la)) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.paging, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, map_eq(|q: Regs| q with { rip = la }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.kept)), mem = same, clean = clean)) }
+    theorem set_rip(cx: Running, { b: Bool }, la: Linear): Follows(cx, b, b, Sem::modifyRegs(|r| r with { rip = la }), |_| setRip(la)) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.switches, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, map_eq(|q: Regs| q with { rip = la }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.vec, w.regs.kept)), mem = same, clean = clean)) }
 
-    theorem fence(cx: Running, { b: Bool }): Follows(cx, b, b, Access::fence(Fence::discardRewritten), |_| Act::pure(())) { |v, p, s, m, w, same, clean, _| (Refl(), (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean))) }
+    theorem fence(cx: Running, { b: Bool }, f: Fence): Follows(cx, b, b, Access::fence(f), |_| Act::pure(())) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)) }
 
     theorem jump(cx: Running, { b: Bool }, la: Linear): Follows(cx, b, b, Stack::jump(la), |_| Act::jump(la)) {
         let set = Sem::modifyRegs(|r| r with { rip = la });
         let long = Act::bind(Act::need(Need::lands(la)), |_| Act::bind(Act::pure(()), |_| setRip(la)));
-        covered(cx := cx, a := b, b := b, Stack::jump(la), |_| long, |_| Act::jump(la), |_, v| covers(long(v), Act::jump(la)(v), Refl(), Refl(), |met| met), then(cx := cx, a := b, b := b, c := b, Stack::checkTarget(la), |_| Sem::bind(Access::fence(Fence::discardRewritten), |_| set), Act::need(Need::lands(la)), |_, _| Act::bind(Act::pure(()), |_| setRip(la)), check_target(cx, b := b, la), |_| then(cx := cx, a := b, b := b, c := b, Access::fence(Fence::discardRewritten), |_| set, Act::pure(()), |_, _| setRip(la), fence(cx, b := b), |_| set_rip(cx, b := b, la))))
+        covered(cx := cx, a := b, b := b, Stack::jump(la), |_| long, |_| Act::jump(la), |_, v| covers(long(v), Act::jump(la)(v), Refl(), Refl(), |met| met), then(cx := cx, a := b, b := b, c := b, Stack::checkTarget(la), |_| Sem::bind(Access::fence(Fence::discardRewritten), |_| set), Act::need(Need::lands(la)), |_, _| Act::bind(Act::pure(()), |_| setRip(la)), check_target(cx, b := b, la), |_| then(cx := cx, a := b, b := b, c := b, Access::fence(Fence::discardRewritten), |_| set, Act::pure(()), |_, _| setRip(la), fence(cx, b := b, Fence::discardRewritten), |_| set_rip(cx, b := b, la))))
     }
 
     theorem with_rip<β>({ cx: Running }, { a, c: Bool }, code: Linear → Sem(β), y: Linear → Undefined → Act(β), v: View, next: From(cx, a, c, v, code(v.rip), y(v.rip))): From(cx, a, c, v, Sem::bind(Sem::regs, |r| code(r.rip)), |u| Act::bind(Act::rip, |pc| y(pc, u))) {

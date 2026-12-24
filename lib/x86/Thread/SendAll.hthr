@@ -1,0 +1,220 @@
+// What `File::send_all` asks of Linux, as one step for each answer. Linux may take only a part of a text, or be
+// interrupted, and then the rest is written. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::core::source;
+import std::data::bitvec::facts;
+import std::data::bitvec::ring;
+import std::data::bitvec::sresize;
+import std::core::result::{ Result };
+import std::data::list::list;
+import std::num;
+import std::tactic::ground;
+import std::world::error::{ Error };
+import std::world::linux::{ Answer, File, index_sub_is, insist_is, settled };
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+import x86::Thread::Tree;
+
+namespace SendAll {
+    // What is still to be written after Linux answered this to writing `t`. Nothing is left after an error, or
+    // an answer that can't be true: then it gives up.
+    fn rest(answer: Answer<Nat>, t: List<Byte>) → List<Byte> {
+        match answer {
+            Answer::interrupted => t,
+            Answer::failed(_) => Nil,
+            Answer::did(n) => if 0 < n { if n <= len(t) { drop(t, n) } else { Nil } } else { Nil }
+        }
+    }
+
+    fn left(x: Bits(64), t: List<Byte>) → List<Byte> { rest(Answer::of(x), t) }
+
+    // The calls that it makes to the file `number` with these answers.
+    fn calls(number: Bits(64), answers: List<Linux::Reply>, t: List<Byte>) → List<Linux::Request> {
+        match answers generalizing (t) {
+            Nil => match t {
+                Nil => Nil,
+                Cons(_, _) => [Linux::Request::write(number, t)]
+            },
+            Cons(a, _) with (later) => match t {
+                Nil => Nil,
+                Cons(_, _) => Cons(Linux::Request::write(number, t), later(left(a.word, t)))
+            }
+        }
+    }
+
+    theorem no_calls(number: Bits(64), answers: List<Linux::Reply>): calls(number, answers, Nil) = Nil {
+        match answers {
+            Nil => Refl(),
+            Cons(_, _) => Refl()
+        }
+    }
+
+    // How it goes on after a call.
+    fn goes_on(t: List<Byte>, got: Pair<Result<Nat, Error>, Out>) → Pair<Option<Error>, Out> {
+        match got {
+            (Ok(n), after) => if 0 < n { if n <= len(t) { File::send_all(after, drop(t, n)) } else { (Some(Error::impossible), after) } } else { (Some(Error::impossible), after) },
+            (Err(why), after) => (Some(why), after)
+        }
+    }
+
+    // `send_some` and `send_all`, unfolded up to the next call.
+    theorem some_once(out: Out, t: List<Byte>): File::send_some(out, t) = settled(Out::send(out, t), λ after => File::send_some(after, t)) {
+        rw(File::send_some);
+        insist_is(λ(out: Out) => List::length(out.thing.answers), λ file => Out::send(file, t), λ file => Out::fewer(file, t), out)
+    }
+
+    theorem in_turn<A>(c, d: Bool, x, y: A): (if Bool::and(c, d) { x } else { y }) = if c { if d { x } else { y } } else { y } {
+        match c {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    theorem all_once(out: Out, b: Byte, t: List<Byte>): File::send_all(out, Cons(b, t)) = goes_on(Cons(b, t), File::send_some(out, Cons(b, t))) {
+        rw(File::send_all);
+        match File::send_some(out, Cons(b, t)) {
+            (Ok(n), after) => in_turn(leb(1, n), leb(n, len(Cons(b, t))), _, _),
+            (Err(_), _) => Refl()
+        }
+    }
+
+    // An empty text asks for nothing.
+    theorem nothing(out: Out): ((File::send_all(out, Nil)).snd).thing.asked = out.thing.asked ++ Nil {
+        rw(File::send_all);
+        flip(append_nil(out.thing.asked))
+    }
+
+    // It makes the calls above, one for each answer.
+    theorem asks(number: Bits(64), answers: List<Linux::Reply>, t: List<Byte>, asked: List<Linux::Request>): ((File::send_all(Out { number: number, thing: Thing { answers: answers, asked: asked } }, t)).snd).thing.asked = asked ++ calls(number, answers, t) {
+        match answers generalizing (t, asked) {
+            Nil => match t {
+                Nil => nothing(_),
+                Cons(b, t) => {
+                    rw(all_once, some_once);
+                    Refl()
+                }
+            },
+            Cons(a, rest) with (later) => match t {
+                Nil => nothing(_),
+                Cons(b, t) => {
+                    let write := Linux::Request::write(number, Cons(b, t));
+                    let after := Out { number: number, thing: Thing { answers: rest, asked: asked ++ [write] } };
+                    have stops: (asked ++ [write]) = asked ++ Cons(write, calls(number, rest, Nil)) := by rw(no_calls(number, rest));
+                    have goes: (t': List<Byte>) → ((File::send_all(after, t')).snd).thing.asked = asked ++ Cons(write, calls(number, rest, t')) := λ t' => chain(later(t', asked ++ [write]), append_assoc(asked, [write], calls(number, rest, t')));
+                    have each: (answer: Answer<Nat>) → ((goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t))))).snd).thing.asked = asked ++ Cons(write, calls(number, rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
+                        Answer::interrupted => chain(map_eq(λ(r: Pair<Option<Error>, Out>) => (r.snd).thing.asked, _, _, flip(all_once(after, b, t))), goes(Cons(b, t))),
+                        Answer::failed(_) => stops,
+                        Answer::did(n) => if 0 < n { if n <= len(Cons(b, t)) { goes(drop(Cons(b, t), n)) } else { stops } } else { stops }
+                    };
+                    rw(all_once, some_once);
+                    each(Answer::of(a.word))
+                }
+            }
+        }
+    }
+
+    // # What the answers mean, as numbers
+    theorem len_is(t: List<Byte>): len(t) = List::length(t) {
+        match t {
+            Nil => Refl(),
+            Cons(_, t) with (same) => map_eq(λ(n: Nat) => Succ(n), _, _, same)
+        }
+    }
+
+    theorem len_left(t: List<Byte>, n: Nat, h: n <= len(t)): len(drop(t, n)) + n = len(t) { by ground(len_drop(t, n), index_sub_is(len(t), n), h) }
+
+    // The rest of a text that is in memory is there too.
+    theorem rest_there({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, n: Nat, h: Linux::Text(own, mem, start, t)): Linux::Text(own, mem, start + bv(n, 64), drop(t, n)) {
+        match t generalizing (start, n, h) {
+            Nil => (),
+            Cons(b, t) with (later) => match n {
+                Zero => eq_subst_l(λ(a: Linear) => Linux::Text(own, mem, a, Cons(b, t)), Linear::plus_zero(start), h),
+                Succ(n) => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, drop(t, n)), Linear::plus_plus(start, 1, n), later(start + bv(1, 64), n, h.snd))
+            }
+        }
+    }
+
+    // What Linux says it took is taken from the count.
+    theorem count_left(size, x: Bits(64), t: List<Byte>, is: Bits::toNat(size) = len(t), h: Bits::toNat(x) <= len(t)): Bits::toNat(size - x) = len(drop(t, Bits::toNat(x))) {
+        have less := len_left(t, Bits::toNat(x), h);
+        match Word::sub_known(64, size, x) {
+            Inl(small) => {
+                have sum: Bits::toNat(size - x) + Bits::toNat(x) = Bits::toNat(size) := small.right;
+                by omega
+            },
+            Inr(large) => {
+                have large: Bits::toNat(size) < Bits::toNat(x) := large.left;
+                false_elim(by omega)
+            }
+        }
+    }
+
+    theorem no_error(k: Nat, h: (k = 0) ∨ (4095 < k)): Bool::and(leb(1, k), leb(k, 4095)) = false { by ground(h) }
+
+    // The errors are the highest numbers. So an answer below the length of a text isn't one.
+    theorem not_an_error(x: Bits(64), n: Nat, h: Bits::toNat(x) < n, small: n < 140737488355329): Answer::of(x) = Answer::did(Bits::toNat(x)) {
+        have number := BitVec::toNat_neg_cases(x);
+        have far: (Bits::toNat(BitVec::neg(x)) = 0) ∨ (4095 < Bits::toNat(BitVec::neg(x))) := match number {
+            Inl(zero) => Inl(zero.left),
+            Inr(other) => {
+                have sum: Bits::toNat(BitVec::neg(x)) + Bits::toNat(x) = 18446744073709551616 := other.left;
+                Inr(by omega)
+            }
+        };
+        rw(Answer::of, no_error(_, far));
+        Refl()
+    }
+
+    theorem drop_all(t: List<Byte>, n: Nat, h: len(t) <= n): drop(t, n) = Nil {
+        match t generalizing (n, h) {
+            Nil => Refl(),
+            Cons(_, _) with (later) => match n generalizing (h) {
+                Zero => false_elim(by omega),
+                Succ(n) => later(n, by omega)
+            }
+        }
+    }
+
+    theorem fits(n: Nat, t: List<Byte>, some: 0 < n, whole: n <= len(t)): rest(Answer::did(n), t) = drop(t, n) {
+        if a: 0 < n { if b: n <= len(t) { Refl() } else { false_elim(b(whole)) } } else { false_elim(a(some)) }
+    }
+
+    theorem fits_not(n: Nat, t: List<Byte>, h: (n = 0) ∨ (len(t) <= n)): rest(Answer::did(n), t) = Nil {
+        if a: 0 < n {
+            if b: n <= len(t) {
+                drop_all(t, n, match h {
+                    Inl(zero) => false_elim(by omega),
+                    Inr(h) => h
+                })
+            } else { Refl() }
+        } else { Refl() }
+    }
+
+    theorem took(x: Bits(64), t: List<Byte>, some: 0 < Bits::toNat(x), part: Bits::toNat(x) < len(t), small: len(t) < 140737488355329): left(x, t) = drop(t, Bits::toNat(x)) {
+        have whole: Bits::toNat(x) <= len(t) := by omega;
+        rw(left, not_an_error(x, len(t), part, small));
+        fits(Bits::toNat(x), t, some, whole)
+    }
+
+    theorem is_four(x: Bits(64), four: Bits::toNat(BitVec::neg(x)) = 4): x = BitVec::neg(bv(4, 64)) {
+        have word: BitVec::neg(x) = bv(4, 64) := BitVec::toNat_inj(BitVec::neg(x), bv(4, 64), four);
+        chain(flip(BitVec::neg_neg(x)), map_eq(λ(y: Bits(64)) => BitVec::neg(y), _, _, word))
+    }
+
+    // After an answer that is as large as the text, or is 0, there is nothing left to do.
+    theorem gives_up(x: Bits(64), t: List<Byte>, real: ¬(x = BitVec::neg(bv(4, 64))), h: (Bits::toNat(x) = 0) ∨ (len(t) <= Bits::toNat(x))): left(x, t) = Nil {
+        let k := Bits::toNat(BitVec::neg(x));
+        have each: (error: Bool) → rest(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(Bits::toNat(x)) }, t) = Nil := λ error => match error {
+            true => if four: k = 4 {
+                false_elim(real(is_four(x, four)))
+            } else { Refl() },
+            false => fits_not(Bits::toNat(x), t, h)
+        };
+        rw(left, Answer::of);
+        each(Bool::and(leb(1, k), leb(k, 4095)))
+    }
+}

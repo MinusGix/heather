@@ -11,7 +11,7 @@ which are our own, and Recorded.
 
 Tests/Recorded.hthr has hardware observations from the tests of SequentAI/x86-hol
 (https://github.com/SequentAI/x86-hol, commit
-4f90811e3f499e3300e3a76cf18cd26dcb3194c7). They are modified: they were rewritten in
+261d2f368ed25c8b9a27919827e04626a76fc923). They are modified: they were rewritten in
 Heather by scripts/rattle-import/replay.py. Their licence is at the end of this file.
 
 Rattle's own notice for that model follows. Paths in it are upstream's. Only the

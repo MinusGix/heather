@@ -47,3 +47,11 @@ fn a_rule_that_fits_nowhere_is_named() {
     let missing = check("import", &["theorem a(n: Nat): n == n { by ground() }\n".into()]);
     assert!(!missing[0].0 && missing[0].1.contains("std::tactic::ground"), "{}", missing[0].1);
 }
+
+// This used to overflow the stack, and `heather` ended without saying where.
+#[test]
+fn a_computation_that_goes_too_deep_is_refused() {
+    refused("deep", &[
+        ("fn up(n: Nat) → Nat { match n { 0 => 0, k + 1 => up(k) + 1 } }\n\ntheorem a: up(1000000) == 1000000 { by ground }", &["error: elaboration exceeded its limit (depth)", "by ground"]),
+    ]);
+}

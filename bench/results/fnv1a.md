@@ -1,20 +1,20 @@
 # fnv1a: a chain in which each round waits for the last
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop is there twice. Otherwise each byte waits for the multiplication before it, and there is nothing to win but the loop.
+Each byte waits for the multiplication before it, so there is nothing to win but the loop. The number to multiply with is written again in each round, which costs an instruction and no time.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.14 (7.73) | 3.56 (3.65) | 3.66 (3.92) | 3.54 (3.90) |
-| 524,288 | 7.09 (7.90) | 3.49 (3.73) | 3.66 (3.75) | 3.75 (3.86) |
-| 16,777,216 | 7.70 (8.17) | 3.75 (4.01) | 3.66 (3.96) | 3.82 (3.96) |
-| instructions | 22.04 | 6.03 | 6.03 | 3.80 |
-| bytes of code | 134 | 52 | 51 | 167 |
+| 16,384 | 3.92 (3.92) | 3.87 (3.92) | 3.87 (3.92) | 3.78 (3.92) |
+| 524,288 | 3.87 (3.91) | 3.91 (3.92) | 3.91 (3.92) | 3.82 (3.91) |
+| 16,777,216 | 4.05 (4.11) | 4.03 (4.10) | 4.06 (4.06) | 4.08 (4.11) |
+| instructions | 7.03 | 6.03 | 6.03 | 3.80 |
+| bytes of code | 68 | 52 | 51 | 167 |
 
 ## Heather
 
@@ -56,39 +56,27 @@ In front of each instruction is how often it runs for one byte. A dot stands for
 
 ```
 Heather                                      gcc -O2
-       ·  mov rax,0x0                               ·  movabs rax,0xcbf29ce484222325
-       ·  movabs rcx,0xcbf29ce484222325             ·  test rsi,rsi
-L1:                                                 ·  je L2
-    1.00  cmp rax,rsi                               ·  movabs rcx,0x100000001b3
-    1.00  jae L2                                    ·  add rsi,rdi
-    1.00  mov rdx,rax                               ·  nop DWORD PTR [rax+0x0]
-    1.00  add rdx,0x1                        L1:
-    1.00  movzx eax,BYTE PTR [rdi+rax*1]         1.00  movzx edx,BYTE PTR [rdi]
-    1.00  movzx eax,al                           1.00  add rdi,0x1
-    1.00  xor rcx,rax                            1.00  xor rax,rdx
-    1.00  movabs rax,0x100000001b3               1.00  imul rax,rcx
-    1.00  imul rcx,rax                           1.00  cmp rsi,rdi
-    1.00  mov rax,rdx                            1.00  jne L1
-    1.00  jmp L1                             L2:
-L2:                                                 ·  ret
-       ·  mov rax,0x0                                  cs nop WORD PTR [rax+rax*1+0x0]
-       ·  movabs rcx,0xcbf29ce484222325                xchg ax,ax
-L3:
-    1.00  cmp rax,rsi
-    1.00  jae L4
-    1.00  mov rdx,rax
-    1.00  add rdx,0x1
-    1.00  movzx eax,BYTE PTR [rdi+rax*1]
-    1.00  movzx eax,al
-    1.00  xor rcx,rax
-    1.00  movabs rax,0x100000001b3
-    1.00  imul rcx,rax
-    1.00  mov rax,rdx
-    1.00  jmp L3
-L4:
-       ·  mov rax,rcx
-       ·  ret
+L1:                                                 ·  movabs rax,0xcbf29ce484222325
+       ·  mov eax,0x0                               ·  test rsi,rsi
+       ·  movabs rcx,0xcbf29ce484222325             ·  je L2
+       ·  cmp rax,rsi                               ·  movabs rcx,0x100000001b3
+       ·  jae L3                                    ·  add rsi,rdi
+L2:                                                 ·  nop DWORD PTR [rax+0x0]
+    1.00  movzx edx,BYTE PTR [rdi+rax*1]     L1:
+    1.00  add rax,0x1                            1.00  movzx edx,BYTE PTR [rdi]
+    1.00  xor rcx,rdx                            1.00  add rdi,0x1
+    1.00  movabs rdx,0x100000001b3               1.00  xor rax,rdx
+    1.00  imul rcx,rdx                           1.00  imul rax,rcx
+    1.00  cmp rax,rsi                            1.00  cmp rsi,rdi
+    1.00  jb L2                                  1.00  jne L1
+L3:                                          L2:
+       ·  mov rax,rcx                               ·  ret
+       ·  ret                                          cs nop WORD PTR [rax+rax*1+0x0]
+a call starts here:                                    xchg ax,ax
+       ·  cld
+       ·  jmp L1
           cs nop WORD PTR [rax+rax*1+0x0]
+          xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `8ebd301775a3f294` for this machine code.
+`instructions` in bench/programs.toml is 7.03 for this machine code.

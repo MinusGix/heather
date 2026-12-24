@@ -1,0 +1,372 @@
+// Values that a loop can step along: `k * 32 + j`, where `k` goes up by a constant in each
+// round, goes up by a constant too. A loop that carries it needs one addition for it.
+//
+// Finding them is part of the plan, so nothing here is proved about what is found. That the
+// new loop computes the same follows for any `More`.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list::{ map };
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::same;
+import self::terms;
+import self::write;
+import self::incoming;
+import self::entering;
+
+namespace Native {
+    namespace Optimize {
+        // `scale` times the carried value number `counter`, and `base` more, a place from before
+        // the loop.
+        struct Line {
+            width: Width,
+            counter: Nat,
+            scale: Nat,
+            base: Option<Nat>
+        }
+
+        fn same_base(a, b: Option<Nat>) → Bool {
+            match a {
+                None => match b {
+                    None => true,
+                    Some(_) => false
+                },
+                Some(a) => match b {
+                    None => false,
+                    Some(b) => same(a, b)
+                }
+            }
+        }
+
+        fn same_line(a, b: Line) → Bool { Bool::and(same(a.counter, b.counter), Bool::and(same(a.scale, b.scale), same_base(a.base, b.base))) }
+
+        fn has_line(xs: List<Line>, l: Line) → Bool {
+            match xs {
+                Nil => false,
+                Cons(x, _) with (ih) => Bool::or(same_line(x, l), ih)
+            }
+        }
+
+        // ## What a place holds
+        inductive Shape {
+            unknown,
+            constant(n: Nat),
+            // A place from before the loop.
+            before(n: Nat),
+            // A carried value, or a constant more or less.
+            moved(r: Nat),
+            // A line, or a constant more or less.
+            line(l: Line)
+        }
+
+        fn plus_shape(a, b: Shape) → Shape {
+            match a {
+                moved(r) => match b {
+                    constant(_) => Shape::moved(r),
+                    _ => Shape::unknown
+                },
+                line(l) => match b {
+                    constant(_) => Shape::line(l),
+                    before(n) => match l.base {
+                        None => Shape::line(l with { base = Some(n) }),
+                        Some(_) => Shape::unknown
+                    },
+                    _ => Shape::unknown
+                },
+                _ => Shape::unknown
+            }
+        }
+
+        fn or_shape(a, b: Shape) → Shape {
+            match a {
+                unknown => b,
+                _ => a
+            }
+        }
+
+        fn scaled_shape(w: Width, a: Shape, c: Nat) → Shape {
+            match a {
+                moved(r) => Shape::line(Line::mk(w, r, c, None)),
+                _ => Shape::unknown
+            }
+        }
+
+        fn times_shape(w: Width, a, b: Shape) → Shape {
+            match b {
+                constant(c) => scaled_shape(w, a, c),
+                _ => Shape::unknown
+            }
+        }
+
+        fn less_shape(a, b: Shape) → Shape {
+            match b {
+                constant(_) => match a {
+                    moved(r) => Shape::moved(r),
+                    line(l) => Shape::line(l),
+                    _ => Shape::unknown
+                },
+                _ => Shape::unknown
+            }
+        }
+
+        fn shape_of_two(o: Op, a, b: Shape) → Shape {
+            match o {
+                arith(k, w) => match k {
+                    plus => or_shape(plus_shape(a, b), plus_shape(b, a)),
+                    minus => less_shape(a, b),
+                    times => or_shape(times_shape(w, a, b), times_shape(w, b, a)),
+                    _ => Shape::unknown
+                },
+                shift(k, w) => match k {
+                    left => match b {
+                        constant(c) => one_of(leb(Succ(c), bits(w)), scaled_shape(w, a, pow(2, c)), Shape::unknown),
+                        _ => Shape::unknown
+                    },
+                    _ => Shape::unknown
+                },
+                _ => Shape::unknown
+            }
+        }
+
+        fn shape_of(o: Op, xs: List<Shape>) → Shape {
+            match xs {
+                Nil => match o {
+                    word(_, v) => Shape::constant(BitVec::toNat(v)),
+                    _ => Shape::unknown
+                },
+                Cons(a, xs) => match xs {
+                    Nil => Shape::unknown,
+                    Cons(b, _) => shape_of_two(o, a, b)
+                }
+            }
+        }
+
+        // ## Looking through a round
+        struct Seen {
+            lines: List<Line>,
+            // The carried values that go up or down by a constant in every jump to the next round.
+            steady: List<Bool>,
+            // No other loop is in it, and no call. Those need the registers for themselves.
+            plain: Bool
+        }
+
+        fn seen_shape(s: Shape, seen: Seen) → Seen {
+            match s {
+                line(l) => one_of(has_line(seen.lines, l), seen, seen with { lines = Cons(l, seen.lines) }),
+                _ => seen
+            }
+        }
+
+        fn stays_steady(xs: List<Shape>) → Nat → List<Bool> → List<Bool> {
+            match xs {
+                Nil => |_, bs| bs,
+                Cons(x, _) with (ih) => |r, bs| match bs {
+                    Nil => Nil,
+                    Cons(b, bs) => Cons(match x {
+                        moved(q) => Bool::and(b, same(q, r)),
+                        _ => false
+                    }, ih(r + 1, bs))
+                }
+            }
+        }
+
+        // `outer` says what the places from before the loop hold, and there are `base` of them.
+        fn shape_at(outer: Nat → Shape, base: Nat, inside: Table<Shape>, n: Nat) → Shape {
+            match leb(Succ(n), base) {
+                true => outer(n),
+                false => match Table::get(inside, sub(n, base)) {
+                    None => Shape::unknown,
+                    Some(s) => s
+                }
+            }
+        }
+
+        fn all_unknown(us: List<Ty>) → Table<Shape> → Table<Shape> {
+            match us {
+                Nil => |inside| inside,
+                Cons(_, _) with (ih) => |inside| ih(Table::push(inside, Shape::unknown))
+            }
+        }
+
+        fn all_moved(us: List<Ty>) → Nat → Table<Shape> → Table<Shape> {
+            match us {
+                Nil => |_, inside| inside,
+                Cons(_, _) with (ih) => |r, inside| ih(r + 1, Table::push(inside, Shape::moved(r)))
+            }
+        }
+
+        // The label of the next round is number `next`.
+        fn seen_in(outer: Nat → Shape, base: Nat, outs: Ways(), us: Scope(), c: Code(outs, us)) → Nat → Table<Shape> → Seen → Seen {
+            match c {
+                jump(outs, us, vs, l, xs) => |next, inside, seen| one_of(is_label(outs, vs, l)(next), seen with { steady = stays_steady(map(numbers(us, vs)(xs), shape_at(outer, base, inside)))(0, seen.steady) }, seen),
+                set(_, us, o, xs, _) with (rest) => |next, inside, seen| {
+                    let s = shape_of(o, map(numbers(us, takes(o))(xs), shape_at(outer, base, inside)));
+                    rest(next, Table::push(inside, s), seen_shape(s, seen))
+                },
+                branch(_, _, _, _, _) with (yes, no) => |next, inside, seen| no(next, inside, yes(next, inside, seen)),
+                block(_, _, vs, _, _) with (first, then) => |next, inside, seen| then(next, all_unknown(vs)(inside), first(next + 1, inside, seen)),
+                repeat(_, _, _, _, _) => |_, _, seen| seen with { plain = false },
+                call(_, _, _, _, _) => |_, _, seen| seen with { plain = false }
+            }
+        }
+
+        // ## Which ones pay
+        // One addition for it in each round, and one register. That is less than an addition and a
+        // product, and less than a product that isn't a shift. It is no gain for the rest, since an
+        // address has `+` for free. This is where a model of the processor would say more.
+        // A word that is a power of two: 1, or twice one.
+        fn power_within(bits_left: Nat) → Nat → Bool {
+            match bits_left {
+                Zero => |_| false,
+                Succ(_) with (ih) => |n| match same(n, 1) {
+                    true => true,
+                    false => match same(n % 2, 0) {
+                        true => ih(n / 2),
+                        false => false
+                    }
+                }
+            }
+        }
+
+        fn is_power(n: Nat) → Bool { power_within(64)(n) }
+
+        fn extended(xs: List<Line>, l: Line) → Bool {
+            match xs {
+                Nil => false,
+                Cons(x, _) with (ih) => Bool::or(Bool::and(same(x.counter, l.counter), Bool::and(same(x.scale, l.scale), Bool::not(same_base(x.base, None)))), ih)
+            }
+        }
+
+        fn pays(all: List<Line>, l: Line) → Bool {
+            match l.base {
+                None => Bool::not(Bool::or(is_power(l.scale), extended(all, l))),
+                Some(_) => true
+            }
+        }
+
+        fn is_steady(bs: List<Bool>) → Nat → Bool {
+            match bs {
+                Nil => |_| false,
+                Cons(b, _) with (ih) => |n| match n {
+                    Zero => b,
+                    Succ(n) => ih(n)
+                }
+            }
+        }
+
+        // The first `room` of those that pay.
+        fn chosen_lines(seen: Seen, xs: List<Line>) → Nat → List<Line> {
+            match xs {
+                Nil => |_| Nil,
+                Cons(x, _) with (ih) => |room| match room {
+                    Zero => Nil,
+                    Succ(less) => one_of(Bool::and(is_steady(seen.steady)(x.counter), pays(seen.lines, x)), Cons(x, ih(less)), ih(room))
+                }
+            }
+        }
+
+        // How many values may be kept during a round, those that it only keeps for later included.
+        // x86-64 has 15 registers for them, and a round computes in the other four. Those that
+        // belong to the caller are saved once, before the outermost loop.
+        fn values_enough → Nat { 11 }
+
+        // ## As values that the loop carries
+        fn in_first(us: List<Ty>, t, u: Ty, q: Option<u == t>) → Option<In<Ty>(Cons(u, us), t)> {
+            match q {
+                None => None,
+                Some(q) => Some(carry(In::<Ty>(Cons(u, us)), u, t, q, In::here(us, u)))
+            }
+        }
+
+        fn in_rest(us: List<Ty>, t, u: Ty, x: Option<In<Ty>(us, t)>) → Option<In<Ty>(Cons(u, us), t)> {
+            match x {
+                None => None,
+                Some(x) => Some(In::there(us, t, u, x))
+            }
+        }
+
+        // Variable number `n`, if it has this type.
+        fn var_at(us: List<Ty>, t: Ty) → Nat → Option<In<Ty>(us, t)> {
+            match us {
+                Nil => |_| None,
+                Cons(u, us) with (ih) => |n| match n {
+                    Zero => in_first(us, t, u, same_ty(u, t)),
+                    Succ(n) => in_rest(us, t, u, ih(n))
+                }
+            }
+        }
+
+        struct Worths(vars: List<Ty>) {
+            ts: List<Ty>,
+            news: Terms(vars, ts),
+            fine: (v: Vals(vars)) → Allowed(news, v)
+        }
+
+        fn product(vars: List<Ty>, w: Width, x: In<Ty>(vars, Ty::word(w)), scale: Nat) → Terms(vars, two(w)) { Terms::var (Ty::word(w), [Ty::word(w)], x, Terms::op(Op::word(w, BitVec::ofNat(scale)), Nil, Terms::none, Terms::none)) }
+
+        fn with_line(vars: List<Ty>, w: Width, scale: Nat, x: Option<In<Ty>(vars, Ty::word(w))>, y: Option<Option<In<Ty>(vars, Ty::word(w))>>, rest: Worths(vars)) → Worths(vars) {
+            match x {
+                None => rest,
+                Some(x) => match y {
+                    None => Worths::mk(Cons(Ty::word(w), rest.ts), Terms::op(Op::arith(Arith::times, w), rest.ts, product(vars, w, x, scale), rest.news), |v| (((((), ()), ()), ()), rest.fine(v))),
+                    Some(y) => match y {
+                        None => rest,
+                        Some(y) => Worths::mk(Cons(Ty::word(w), rest.ts), Terms::op(Op::arith(Arith::plus, w), rest.ts, Terms::op(Op::arith(Arith::times, w), [Ty::word(w)], product(vars, w, x, scale), Terms::var (Ty::word(w), Nil, y, Terms::none)), rest.news), |v| (((((((), ()), ()), ()), ()), ()), rest.fine(v)))
+                    }
+                }
+            }
+        }
+
+        // Each has its `base` among the variables, from number `k` on.
+        fn worths_of(vars: List<Ty>, ls: List<Line>) → Nat → Worths(vars) {
+            match ls {
+                Nil => |_| Worths::mk(Nil, Terms::none, |_| ()),
+                Cons(l, _) with (ih) => |k| match l.base {
+                    None => with_line(vars, l.width, l.scale, var_at(vars, Ty::word(l.width))(l.counter), None, ih(k)),
+                    Some(_) => with_line(vars, l.width, l.scale, var_at(vars, Ty::word(l.width))(l.counter), Some(var_at(vars, Ty::word(l.width))(k)), ih(k + 1))
+                }
+            }
+        }
+
+        fn base_types(ls: List<Line>) → List<Ty> {
+            match ls {
+                Nil => Nil,
+                Cons(l, _) with (ih) => match l.base {
+                    None => ih,
+                    Some(_) => Cons(Ty::word(l.width), ih)
+                }
+            }
+        }
+
+        fn base_places(ls: List<Line>) → List<Nat> {
+            match ls {
+                Nil => Nil,
+                Cons(l, _) with (ih) => match l.base {
+                    None => ih,
+                    Some(n) => Cons(n, ih)
+                }
+            }
+        }
+
+        fn more_of(us: List<Ty>, ls: List<Line>) → More(us) {
+            let cs = base_types(ls);
+            let W = worths_of(append(us, cs), ls)(len(us));
+            More::mk(cs, base_places(ls), W.ts, W.news, W.fine)
+        }
+
+        // The values that this loop had better step along. While it runs, `used`
+        // values from before it are kept.
+        fn steps_of(outer: Nat → Shape, used: Nat, outs: Ways(), us: Scope(), vs: List<Ty>, body: Code(Cons(vs, outs), Table::push_all(vs)(us))) → More(vs) {
+            let seen = seen_in(outer, us.size, _, _, body)(0, all_moved(vs)(0, Table::empty()), Seen::mk(Nil, map(vs, |_| true), true));
+            match seen.plain {
+                true => more_of(vs, chosen_lines(seen, seen.lines)(sub(values_enough, used + len(vs)))),
+                false => no_more(vs)
+            }
+        }
+    }
+}

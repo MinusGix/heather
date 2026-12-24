@@ -1,26 +1,27 @@
 # utf8_valid: many tests in a row
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Two loops, and each loads four bytes, with a test for each, before it asks whether the first is a letter by itself. gcc asks that first, and needs 7 instructions for a byte where we need 150.
+One loop that asks first whether a byte is a letter by itself, as gcc does. What is left for a letter is a second jump: it goes to the test at the end of the round, and that goes back. With a copy of this test in its place, made by hand, it is 2.0 cycles in the first cache. **This was written for older machine code, with 8.64 instructions.**
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 28.84 (29.99) | 1.17 (1.28) | 1.14 (1.28) | 1.13 (1.24) |
-| 524,288 | 34.98 (43.41) | 4.90 (5.12) | 4.88 (5.20) | 4.90 (5.16) |
-| 16,777,216 | 36.12 (42.08) | 5.02 (5.33) | 5.22 (5.55) | 5.23 (5.77) |
-| instructions | 150.12 | 6.74 | 6.74 | 7.25 |
-| bytes of code | 2199 | 303 | 303 | 244 |
+| 16,384 | 1.71 (1.72) | 1.33 (1.34) | 1.32 (1.36) | 1.28 (1.29) |
+| 524,288 | 5.07 (5.20) | 4.81 (5.02) | 5.18 (5.21) | 4.95 (5.01) |
+| 16,777,216 | 5.39 (5.78) | 5.37 (5.38) | 5.47 (5.63) | 5.26 (5.49) |
+| instructions | 7.77 | 6.74 | 6.74 | 7.25 |
+| bytes of code | 982 | 303 | 303 | 244 |
 
 ## Heather
 
 ```heather
 // Whether bytes are valid UTF-8 (the table in section 3.9 of the Unicode standard).
 import std::word;
+import std::text::utf8_check;
 
 fn follows(b: u8) → Bool { b & 0xc0 == 0x80 }
 
@@ -46,6 +47,9 @@ fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Bool {
     }
     good
 }
+
+// It is the library's `Utf8::valid`, which says yes for every text and for nothing else.
+theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)): utf8_valid(xs, n, fits) = true ↔ Utf8::IsText(take(xs, n.toNat())) { Utf8::valid_iff(xs, n, fits) }
 ```
 
 ## C
@@ -91,528 +95,257 @@ In front of each instruction is how often it runs for one byte. A dot stands for
 
 ```
 Heather                                      gcc -O2
-       ·  sub rsp,0x10                              ·  test rsi,rsi
-       ·  mov rax,0x0                               ·  je L4
-L1:                                                 ·  xor edx,edx
-    0.88  cmp rax,rdx                               ·  jmp L3
-    0.88  jae L20                                      nop DWORD PTR [rax+0x0]
-    0.88  movzx ecx,BYTE PTR [rdi+rax*1]     L1:
-    0.88  mov rsi,rax                            0.78  add rdx,0x1
-    0.88  add rsi,0x1                        L2:
-    0.88  cmp rsi,rdx                            0.81  cmp rdx,rsi
-    0.88  jae L2                                 0.81  jae L4
-    0.88  movzx esi,BYTE PTR [rdi+rsi*1]     L3:
-    0.88  jmp L3                                 0.88  movzx ecx,BYTE PTR [rdi+rdx*1]
-L2:                                              0.88  test cl,cl
-       ·  mov rsi,0x0                            0.88  jns L1
-L3:                                              0.09  cmp cl,0xc1
-    0.88  mov r8,rax                             0.09  jbe L10
-    0.88  add r8,0x2                             0.09  mov rax,rsi
-    0.88  cmp r8,rdx                             0.09  sub rax,rdx
-    0.88  jae L4                                 0.09  cmp cl,0xdf
-    0.88  movzx r8d,BYTE PTR [rdi+r8*1]          0.09  ja L5
-    0.88  jmp L5                                 0.06  cmp rax,0x1
-L4:                                              0.06  je L10
-       ·  mov r8,0x0                             0.06  movzx eax,BYTE PTR [rdi+rdx*1+0x1]
-L5:                                              0.06  and eax,0xffffffc0
-    0.88  mov r9,rax                             0.06  cmp al,0x80
-    0.88  add r9,0x3                             0.06  jne L10
-    0.88  cmp r9,rdx                             0.06  add rdx,0x2
-    0.88  jae L6                                 0.06  cmp rdx,rsi
-    0.87  movzx r9d,BYTE PTR [rdi+r9*1]          0.06  jb L3
-    0.87  jmp L7                             L4:
-L6:                                                 ·  mov eax,0x1
-       ·  mov r9,0x0                                ·  ret
-L7:                                                    xchg ax,ax
-    0.88  cmp cl,0x80                        L5:
-    0.88  jae L8                                 0.03  cmp cl,0xef
-    0.78  mov rcx,0x1                            0.03  ja L7
-    0.78  jmp L16                                0.03  cmp rax,0x2
-L8:                                              0.03  jbe L10
-    0.09  cmp cl,0xc2                            0.03  movzx r8d,BYTE PTR [rdi+rdx*1+0x1]
-    0.09  jae L9                                 0.03  mov eax,r8d
-          mov rcx,0x0                            0.03  and eax,0xffffffc0
-          jmp L16                                0.03  cmp al,0x80
-L9:                                              0.03  jne L10
-    0.09  cmp cl,0xe0                            0.03  movzx eax,BYTE PTR [rdi+rdx*1+0x2]
-    0.09  jae L11                                0.03  and eax,0xffffffc0
-    0.06  and esi,0xc0                           0.03  cmp al,0x80
-    0.06  cmp sil,0x80                           0.03  jne L10
-    0.06  jne L10                                0.03  cmp cl,0xe0
-    0.06  mov rcx,0x2                            0.03  je L9
-    0.06  jmp L16                                0.03  cmp cl,0xed
-L10:                                             0.03  jne L6
-          mov rcx,0x0                                  cmp r8b,0x9f
-          jmp L16                                      ja L10
-L11:                                         L6:
-    0.03  cmp cl,0xf0                            0.03  add rdx,0x3
-    0.03  jae L13                                0.03  jmp L2
-    0.03  mov r9,rsi                                   nop DWORD PTR [rax+0x0]
-    0.03  and r9d,0xc0                       L7:
-    0.03  and r8d,0xc0                                 cmp rax,0x3
-    0.03  mov r10,0x0                                  setbe al
-    0.03  cmp r9b,0x80                                 cmp cl,0xf4
-    0.03  sete r10b                                    seta r8b
-    0.03  mov r9,0x0                                   or al,r8b
-    0.03  cmp r8b,0x80                                 jne L10
-    0.03  sete r9b                                     movzx r9d,BYTE PTR [rdi+rdx*1+0x1]
-    0.03  and r10d,r9d                                 mov r8d,r9d
-    0.03  mov r8,0x0                                   and r8d,0xffffffc0
-    0.03  cmp cl,0xe0                                  cmp r8b,0x80
-    0.03  setne r8b                                    jne L11
-    0.03  mov r9,0x9f                                  movzx r8d,BYTE PTR [rdi+rdx*1+0x2]
-    0.03  mov r11,0x0                                  and r8d,0xffffffc0
-    0.03  cmp r9b,sil                                  cmp r8b,0x80
-    0.03  setb r11b                                    jne L11
-    0.03  or r8d,r11d                                  movzx r8d,BYTE PTR [rdi+rdx*1+0x3]
-    0.03  and r10d,r8d                                 and r8d,0xffffffc0
-    0.03  mov r8,0x0                                   cmp r8b,0x80
-    0.03  cmp cl,0xed                                  jne L11
-    0.03  setne r8b                                    cmp cl,0xf0
-    0.03  mov rcx,0x0                                  je L12
-    0.03  cmp sil,0xa0                                 cmp r9b,0x8f
-    0.03  setb cl                                      jbe L8
-    0.03  or r8d,ecx                                   cmp cl,0xf4
-    0.03  and r10d,r8d                                 je L11
-    0.03  cmp r10b,0x0                       L8:
-    0.03  je L12                                       add rdx,0x4
-    0.03  mov rcx,0x3                                  jmp L2
-    0.03  jmp L16                                      nop
-L12:                                         L9:
-          mov rcx,0x0                                  cmp r8b,0x9f
-          jmp L16                                      ja L6
-L13:                                                   cs nop WORD PTR [rax+rax*1+0x0]
-          cmp cl,0xf5                        L10:
-          jae L15                                      xor eax,eax
-          mov r10,rsi                        L11:
-          and r10d,0xc0                                ret
-          and r8d,0xc0                                 nop DWORD PTR [rax+rax*1+0x0]
-          mov r11,0x0                        L12:
-          cmp r10b,0x80                                cmp r9b,0x8f
-          sete r11b                                    ja L8
-          mov r10,0x0                                  ret
-          cmp r8b,0x80                                 nop
-          sete r10b
-          and r11d,r10d
-          and r9d,0xc0
-          mov r8,0x0
-          cmp r9b,0x80
-          sete r8b
-          and r11d,r8d
-          mov r8,0x0
-          cmp cl,0xf0
-          setne r8b
-          mov r9,0x8f
-          mov r10,0x0
-          cmp r9b,sil
-          setb r10b
-          or r8d,r10d
-          and r11d,r8d
-          mov r8,0x0
-          cmp cl,0xf4
-          setne r8b
-          mov rcx,0x0
-          cmp sil,0x90
+L1:                                                 ·  test rsi,rsi
+       ·  sub rsp,0x8                               ·  je L4
+       ·  mov eax,0x0                               ·  xor edx,edx
+       ·  mov ecx,0x1                               ·  jmp L3
+       ·  mov QWORD PTR [rsp],r15                      nop DWORD PTR [rax+0x0]
+       ·  cmp rax,rdx                        L1:
+       ·  jae L27                                0.78  add rdx,0x1
+L2:                                          L2:
+    0.88  movzx esi,BYTE PTR [rdi+rax*1]         0.81  cmp rdx,rsi
+    0.88  cmp sil,0x80                           0.81  jae L4
+    0.88  jae L3                             L3:
+    0.78  add rax,0x1                            0.88  movzx ecx,BYTE PTR [rdi+rdx*1]
+    0.78  cmp rax,rdx                            0.88  test cl,cl
+    0.78  jb L2                                  0.88  jns L1
+       ·  jmp L27                                0.09  cmp cl,0xc1
+L3:                                              0.09  jbe L10
+    0.09  cmp sil,0xc2                           0.09  mov rax,rsi
+    0.09  jae L4                                 0.09  sub rax,rdx
+          mov ecx,0x0                            0.09  cmp cl,0xdf
+          mov rax,rdx                            0.09  ja L5
+          cmp rax,rdx                            0.06  cmp rax,0x1
+          jb L2                                  0.06  je L10
+          jmp L27                                0.06  movzx eax,BYTE PTR [rdi+rdx*1+0x1]
+L4:                                              0.06  and eax,0xffffffc0
+    0.09  lea r8,[rax+0x1]                       0.06  cmp al,0x80
+    0.09  cmp r8,rdx                             0.06  jne L10
+    0.09  jae L5                                 0.06  add rdx,0x2
+    0.09  movzx r8d,BYTE PTR [rdi+r8*1]          0.06  cmp rdx,rsi
+    0.09  jmp L6                                 0.06  jb L3
+L5:                                          L4:
+          mov r8d,0x0                               ·  mov eax,0x1
+L6:                                                 ·  ret
+    0.09  cmp sil,0xe0                                 xchg ax,ax
+    0.09  jae L9                             L5:
+    0.06  and r8d,0xc0                           0.03  cmp cl,0xef
+    0.06  cmp r8b,0x80                           0.03  ja L7
+    0.06  jne L8                                 0.03  cmp rax,0x2
+    0.06  mov rsi,rdx                            0.03  jbe L10
+    0.06  sub rsi,rax                            0.03  movzx r8d,BYTE PTR [rdi+rdx*1+0x1]
+    0.06  mov r8d,0x2                            0.03  mov eax,r8d
+    0.06  cmp r8,rsi                             0.03  and eax,0xffffffc0
+    0.06  ja L7                                  0.03  cmp al,0x80
+    0.06  add rax,0x2                            0.03  jne L10
+    0.06  cmp rax,rdx                            0.03  movzx eax,BYTE PTR [rdi+rdx*1+0x2]
+    0.06  jb L2                                  0.03  and eax,0xffffffc0
+          jmp L27                                0.03  cmp al,0x80
+L7:                                              0.03  jne L10
+          mov ecx,0x0                            0.03  cmp cl,0xe0
+          mov rax,rdx                            0.03  je L9
+          cmp rax,rdx                            0.03  cmp cl,0xed
+          jb L2                                  0.03  jne L6
+          jmp L27                                      cmp r8b,0x9f
+L8:                                                    ja L10
+          mov ecx,0x0                        L6:
+          mov rax,rdx                            0.03  add rdx,0x3
+          cmp rax,rdx                            0.03  jmp L2
+          jb L2                                        nop DWORD PTR [rax+0x0]
+          jmp L27                            L7:
+L9:                                                    cmp rax,0x3
+    0.03  lea r9,[rax+0x2]                             setbe al
+    0.03  cmp r9,rdx                                   cmp cl,0xf4
+    0.03  jae L10                                      seta r8b
+    0.03  movzx r9d,BYTE PTR [rdi+r9*1]                or al,r8b
+    0.03  jmp L11                                      jne L10
+L10:                                                   movzx r9d,BYTE PTR [rdi+rdx*1+0x1]
+          mov r9d,0x0                                  mov r8d,r9d
+L11:                                                   and r8d,0xffffffc0
+    0.03  cmp sil,0xf0                                 cmp r8b,0x80
+    0.03  jae L17                                      jne L11
+    0.03  mov r10,r8                                   movzx r8d,BYTE PTR [rdi+rdx*1+0x2]
+    0.03  and r10d,0xc0                                and r8d,0xffffffc0
+    0.03  cmp r10b,0x80                                cmp r8b,0x80
+    0.03  jne L16                                      jne L11
+    0.03  and r9d,0xc0                                 movzx r8d,BYTE PTR [rdi+rdx*1+0x3]
+    0.03  cmp r9b,r10b                                 and r8d,0xffffffc0
+    0.03  jne L15                                      cmp r8b,0x80
+    0.03  mov r9d,0x0                                  jne L11
+    0.03  cmp sil,0xe0                                 cmp cl,0xf0
+    0.03  setne r9b                                    je L12
+    0.03  mov r10d,0x9f                                cmp r9b,0x8f
+    0.03  mov r11d,0x0                                 jbe L8
+    0.03  cmp r10b,r8b                                 cmp cl,0xf4
+    0.03  setb r11b                                    je L11
+    0.03  or r9d,r11d                        L8:
+    0.03  cmp r9b,0x0                                  add rdx,0x4
+    0.03  je L14                                       jmp L2
+    0.03  mov r9d,0x0                                  nop
+    0.03  cmp sil,0xed                       L9:
+    0.03  setne r9b                                    cmp r8b,0x9f
+    0.03  mov esi,0x0                                  ja L6
+    0.03  cmp r8b,0xa0                                 cs nop WORD PTR [rax+rax*1+0x0]
+    0.03  setb sil                           L10:
+    0.03  or r9d,esi                                   xor eax,eax
+    0.03  cmp r9b,0x0                        L11:
+    0.03  je L13                                       ret
+    0.03  mov rsi,rdx                                  nop DWORD PTR [rax+rax*1+0x0]
+    0.03  sub rsi,rax                        L12:
+    0.03  mov r8d,0x3                                  cmp r9b,0x8f
+    0.03  cmp r8,rsi                                   ja L8
+    0.03  ja L12                                       ret
+    0.03  add rax,0x3                                  nop
+    0.03  cmp rax,rdx
+    0.03  jb L2
+          jmp L27
+L12:
+          mov ecx,0x0
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L13:
+          mov ecx,0x0
+          cmp r8b,0xa0
           setb cl
-          or r8d,ecx
-          and r11d,r8d
-          cmp r11b,0x0
-          je L14
-          mov rcx,0x4
-          jmp L16
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
 L14:
-          mov rcx,0x0
-          jmp L16
-L15:
-          mov rcx,0x0
-L16:
-    0.88  mov rsi,rdx
-    0.88  sub rsi,rax
-    0.88  mov r8,0x0
-    0.88  mov r9,0x0
-    0.88  cmp r8,rcx
-    0.88  setb r9b
-    0.88  mov r8,0x0
-    0.88  cmp rcx,rsi
-    0.88  setbe r8b
-    0.88  and r9d,r8d
-    0.88  cmp r9b,0x0
-    0.88  je L17
-    0.88  mov rsi,rax
-    0.88  add rsi,rcx
-    0.88  jmp L18
-L17:
-          mov rsi,rdx
-L18:
-    0.88  mov r8,rdx
-    0.88  sub r8,rax
-    0.88  mov r9,0x0
-    0.88  mov r10,0x0
-    0.88  cmp r9,rcx
-    0.88  setb r10b
-    0.88  mov r9,0x0
-    0.88  cmp rcx,r8
-    0.88  setbe r9b
-    0.88  and r10d,r9d
-    0.88  cmp r10b,0x0
-    0.88  je L19
-    0.88  add rax,rcx
-L19:
-    0.88  mov rax,rsi
-    0.88  jmp L1
-L20:
-       ·  mov rax,0x0
-L21:
-    0.88  cmp rax,rdx
-    0.88  jae L40
-    0.88  movzx ecx,BYTE PTR [rdi+rax*1]
-    0.88  mov rsi,rax
-    0.88  add rsi,0x1
-    0.88  cmp rsi,rdx
-    0.88  jae L22
-    0.88  movzx esi,BYTE PTR [rdi+rsi*1]
-    0.88  jmp L23
-L22:
-       ·  mov rsi,0x0
-L23:
-    0.88  mov r8,rax
-    0.88  add r8,0x2
-    0.88  cmp r8,rdx
-    0.88  jae L24
-    0.88  movzx r8d,BYTE PTR [rdi+r8*1]
-    0.88  jmp L25
-L24:
-       ·  mov r8,0x0
-L25:
-    0.88  mov r9,rax
-    0.88  add r9,0x3
-    0.88  cmp r9,rdx
-    0.88  jae L26
-    0.87  movzx r9d,BYTE PTR [rdi+r9*1]
-    0.87  jmp L27
-L26:
-       ·  mov r9,0x0
-L27:
-    0.88  cmp cl,0x80
-    0.88  jae L28
-    0.78  mov rcx,0x1
-    0.78  jmp L36
-L28:
-    0.09  cmp cl,0xc2
-    0.09  jae L29
-          mov rcx,0x0
-          jmp L36
-L29:
-    0.09  cmp cl,0xe0
-    0.09  jae L31
-    0.06  and esi,0xc0
-    0.06  cmp sil,0x80
-    0.06  jne L30
-    0.06  mov rcx,0x2
-    0.06  jmp L36
-L30:
-          mov rcx,0x0
-          jmp L36
-L31:
-    0.03  cmp cl,0xf0
-    0.03  jae L33
-    0.03  mov r9,rsi
-    0.03  and r9d,0xc0
-    0.03  and r8d,0xc0
-    0.03  mov r10,0x0
-    0.03  cmp r9b,0x80
-    0.03  sete r10b
-    0.03  mov r9,0x0
-    0.03  cmp r8b,0x80
-    0.03  sete r9b
-    0.03  and r10d,r9d
-    0.03  mov r8,0x0
-    0.03  cmp cl,0xe0
-    0.03  setne r8b
-    0.03  mov r9,0x9f
-    0.03  mov r11,0x0
-    0.03  cmp r9b,sil
-    0.03  setb r11b
-    0.03  or r8d,r11d
-    0.03  and r10d,r8d
-    0.03  mov r8,0x0
-    0.03  cmp cl,0xed
-    0.03  setne r8b
-    0.03  mov rcx,0x0
-    0.03  cmp sil,0xa0
-    0.03  setb cl
-    0.03  or r8d,ecx
-    0.03  and r10d,r8d
-    0.03  cmp r10b,0x0
-    0.03  je L32
-    0.03  mov rcx,0x3
-    0.03  jmp L36
-L32:
-          mov rcx,0x0
-          jmp L36
-L33:
-          cmp cl,0xf5
-          jae L35
-          mov r10,rsi
-          and r10d,0xc0
-          and r8d,0xc0
-          mov r11,0x0
-          cmp r10b,0x80
-          sete r11b
-          mov r10,0x0
-          cmp r8b,0x80
-          sete r10b
-          and r11d,r10d
-          and r9d,0xc0
-          mov r8,0x0
-          cmp r9b,0x80
-          sete r8b
-          and r11d,r8d
-          mov r8,0x0
-          cmp cl,0xf0
-          setne r8b
-          mov r9,0x8f
-          mov r10,0x0
-          cmp r9b,sil
-          setb r10b
-          or r8d,r10d
-          and r11d,r8d
-          mov r8,0x0
-          cmp cl,0xf4
-          setne r8b
-          mov rcx,0x0
-          cmp sil,0x90
+          mov eax,0x9f
+          mov ecx,0x0
+          cmp al,r8b
           setb cl
-          or r8d,ecx
-          and r11d,r8d
-          cmp r11b,0x0
-          je L34
-          mov rcx,0x4
-          jmp L36
-L34:
-          mov rcx,0x0
-          jmp L36
-L35:
-          mov rcx,0x0
-L36:
-    0.88  mov rsi,rdx
-    0.88  sub rsi,rax
-    0.88  mov r8,0x0
-    0.88  mov r9,0x0
-    0.88  cmp r8,rcx
-    0.88  setb r9b
-    0.88  mov r8,0x0
-    0.88  cmp rcx,rsi
-    0.88  setbe r8b
-    0.88  and r9d,r8d
-    0.88  cmp r9b,0x0
-    0.88  je L37
-    0.88  mov rsi,rax
-    0.88  add rsi,rcx
-    0.88  jmp L38
-L37:
-          mov rsi,rdx
-L38:
-    0.88  mov r8,rdx
-    0.88  sub r8,rax
-    0.88  mov r9,0x0
-    0.88  mov r10,0x0
-    0.88  cmp r9,rcx
-    0.88  setb r10b
-    0.88  mov r9,0x0
-    0.88  cmp rcx,r8
-    0.88  setbe r9b
-    0.88  and r10d,r9d
-    0.88  cmp r10b,0x0
-    0.88  je L39
-    0.88  add rax,rcx
-L39:
-    0.88  mov rax,rsi
-    0.88  jmp L21
-L40:
-       ·  mov rax,0x0
-       ·  mov rcx,0x1
-L41:
-    0.88  cmp rax,rdx
-    0.88  jae L61
-    0.88  movzx esi,BYTE PTR [rdi+rax*1]
-    0.88  mov r8,rax
-    0.88  add r8,0x1
-    0.88  cmp r8,rdx
-    0.88  jae L42
-    0.88  movzx r8d,BYTE PTR [rdi+r8*1]
-    0.88  jmp L43
-L42:
-       ·  mov r8,0x0
-L43:
-    0.88  mov r9,rax
-    0.88  add r9,0x2
-    0.88  cmp r9,rdx
-    0.88  jae L44
-    0.88  movzx r9d,BYTE PTR [rdi+r9*1]
-    0.88  jmp L45
-L44:
-       ·  mov r9,0x0
-L45:
-    0.88  mov r10,rax
-    0.88  add r10,0x3
-    0.88  cmp r10,rdx
-    0.88  jae L46
-    0.87  movzx r10d,BYTE PTR [rdi+r10*1]
-    0.87  jmp L47
-L46:
-       ·  mov r10,0x0
-L47:
-    0.88  cmp sil,0x80
-    0.88  jae L48
-    0.78  mov rsi,0x1
-    0.78  jmp L56
-L48:
-    0.09  cmp sil,0xc2
-    0.09  jae L49
-          mov rsi,0x0
-          jmp L56
-L49:
-    0.09  cmp sil,0xe0
-    0.09  jae L51
-    0.06  and r8d,0xc0
-    0.06  cmp r8b,0x80
-    0.06  jne L50
-    0.06  mov rsi,0x2
-    0.06  jmp L56
-L50:
-          mov rsi,0x0
-          jmp L56
-L51:
-    0.03  cmp sil,0xf0
-    0.03  jae L53
-    0.03  mov r10,r8
-    0.03  and r10d,0xc0
-    0.03  and r9d,0xc0
-    0.03  mov r11,0x0
-    0.03  cmp r10b,0x80
-    0.03  sete r11b
-    0.03  mov r10,0x0
-    0.03  cmp r9b,0x80
-    0.03  sete r10b
-    0.03  and r11d,r10d
-    0.03  mov r9,0x0
-    0.03  cmp sil,0xe0
-    0.03  setne r9b
-    0.03  mov r10,0x9f
-    0.03  mov QWORD PTR [rsp+0x8],rcx
-    0.03  mov rcx,0x0
-    0.03  cmp r10b,r8b
-    0.03  setb cl
-    0.03  or r9d,ecx
-    0.03  and r11d,r9d
-    0.03  mov rcx,0x0
-    0.03  cmp sil,0xed
-    0.03  setne cl
-    0.03  mov rsi,0x0
-    0.03  cmp r8b,0xa0
-    0.03  setb sil
-    0.03  or ecx,esi
-    0.03  and r11d,ecx
-    0.03  cmp r11b,0x0
-    0.03  je L52
-    0.03  mov rsi,0x3
-    0.03  mov rcx,QWORD PTR [rsp+0x8]
-    0.03  jmp L56
-L52:
-          mov rsi,0x0
-          mov rcx,QWORD PTR [rsp+0x8]
-          jmp L56
-L53:
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L15:
+          mov ecx,0x0
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L16:
+          mov ecx,0x0
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L17:
           cmp sil,0xf5
-          jae L55
+          jae L26
+          lea r10,[rax+0x3]
+          cmp r10,rdx
+          jae L18
+          movzx r10d,BYTE PTR [rdi+r10*1]
+          jmp L19
+L18:
+          mov r10d,0x0
+L19:
           mov r11,r8
           and r11d,0xc0
-          and r9d,0xc0
-          mov QWORD PTR [rsp+0x8],rcx
-          mov rcx,0x0
           cmp r11b,0x80
-          sete cl
-          mov r11,0x0
-          cmp r9b,0x80
-          sete r11b
-          and ecx,r11d
+          jne L25
+          and r9d,0xc0
+          cmp r9b,r11b
+          jne L24
           and r10d,0xc0
-          mov r9,0x0
-          cmp r10b,0x80
-          sete r9b
-          and ecx,r9d
-          mov r9,0x0
+          cmp r10b,r11b
+          jne L23
+          mov r9d,0x0
           cmp sil,0xf0
           setne r9b
-          mov r10,0x8f
-          mov r11,0x0
+          mov r10d,0x8f
+          mov r11d,0x0
           cmp r10b,r8b
           setb r11b
           or r9d,r11d
-          and ecx,r9d
-          mov r9,0x0
+          cmp r9b,0x0
+          je L22
+          mov r9d,0x0
           cmp sil,0xf4
           setne r9b
-          mov rsi,0x0
+          mov esi,0x0
           cmp r8b,0x90
           setb sil
           or r9d,esi
-          and ecx,r9d
-          cmp cl,0x0
-          je L54
-          mov rsi,0x4
-          mov rcx,QWORD PTR [rsp+0x8]
-          jmp L56
-L54:
-          mov rsi,0x0
-          mov rcx,QWORD PTR [rsp+0x8]
-          jmp L56
-L55:
-          mov rsi,0x0
-L56:
-    0.88  mov r8,rdx
-    0.88  sub r8,rax
-    0.88  mov r9,0x0
-    0.88  mov r10,0x0
-    0.88  cmp r9,rsi
-    0.88  setb r10b
-    0.88  mov r9,0x0
-    0.88  cmp rsi,r8
-    0.88  setbe r9b
-    0.88  and r10d,r9d
-    0.88  cmp r10b,0x0
-    0.88  je L57
-    0.88  mov r8,rax
-    0.88  add r8,rsi
-    0.88  jmp L58
-L57:
-          mov r8,rdx
-L58:
-    0.88  mov r9,rdx
-    0.88  sub r9,rax
-    0.88  mov r10,0x0
-    0.88  mov r11,0x0
-    0.88  cmp r10,rsi
-    0.88  setb r11b
-    0.88  mov r10,0x0
-    0.88  cmp rsi,r9
-    0.88  setbe r10b
-    0.88  and r11d,r10d
-    0.88  cmp r11b,0x0
-    0.88  je L59
-    0.88  add rax,rsi
-    0.88  jmp L60
-L59:
-          mov rcx,0x0
-L60:
-    0.88  mov rax,r8
-    0.88  jmp L41
-L61:
+          cmp r9b,0x0
+          je L21
+          mov rsi,rdx
+          sub rsi,rax
+          mov r8d,0x4
+          cmp r8,rsi
+          ja L20
+          add rax,0x4
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L20:
+          mov ecx,0x0
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L21:
+          mov ecx,0x0
+          cmp r8b,0x90
+          setb cl
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L22:
+          mov eax,0x8f
+          mov ecx,0x0
+          cmp al,r8b
+          setb cl
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L23:
+          mov ecx,0x0
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L24:
+          mov ecx,0x0
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L25:
+          mov ecx,0x0
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+          jmp L27
+L26:
+          mov ecx,0x0
+          mov rax,rdx
+          cmp rax,rdx
+          jb L2
+L27:
+       ·  mov r15,QWORD PTR [rsp]
        ·  mov rax,rcx
-       ·  add rsp,0x10
+       ·  add rsp,0x8
        ·  ret
-          nop WORD PTR [rax+rax*1+0x0]
+L28:
+       ·  mov eax,0x0
+       ·  cmp rdx,rsi
+       ·  setbe al
+       ·  ret
+a call starts here:
+       ·  cld
+       ·  call L28
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
+          cs nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `4d7af4c8fe3b6683` for this machine code.
+`instructions` in bench/programs.toml is 7.77 for this machine code.

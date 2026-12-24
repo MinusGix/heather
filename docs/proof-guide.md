@@ -10,15 +10,14 @@ file for arithmetic and check it from the repository root:
 target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 ```
 
-- `Refl()` proves an equality whose sides compute to the same value. Nat `*`
-  does not compute this way. Use `by ring`.
-- `by omega` proves linear Nat arithmetic from the hypotheses in scope.
-- `by ring` proves polynomial identities. For `=` it takes no arguments and does
-  not accept function applications such as `f(n)` as unknowns. State the identity
-  for a variable and apply it, as `sums.hthr` does.
-- `by ring` also proves `a ≈ b` in any `CommRing`. There
-  `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
-  from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
+- `Refl()` proves an equality whose sides compute to the same value, such as
+  `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
+  `a * b = b * a` doesn't compute. Use `by ring`.
+- `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
+- `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
+  size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
+  the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
+  `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
@@ -32,6 +31,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   and `positivity` never adds two facts. `register positivity name;` teaches it a theorem about
   your own function.
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
+  In the body of `∑ i < n`, `i < n` is known, so `x[i]` finds its proof if `x` has a value everywhere, as a
+  matrix does. For a list, say what there is outside: `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`.
+  `A * B` for two types, `Aᵀ` and `A[i, j]` are there for a library that declares them, as
+  `fn Matrix::mul as *<…>(…)` (`crates/k1-cli/tests/matrices.hthr`).
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
   a `Nat`. Where only numbers are written and a class is in scope, say which: `(0: K) < 2`.
   `|x| <= e` means `-e <= x ∧ x <= e`, and `|x|` alone has no meaning. Exclusive or is `⊕`.
@@ -46,8 +49,12 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
   is a copy of it, so take `let` for numbers and functions and `have` for proofs.
-  `have ⟨x, h⟩ := lemma(…);` does this for an `∃`. With
-  `let ⟨x, h⟩`, the whole call is there once for each part, and again in their types.
+  `have h := lemma(…);` needs no type, since the lemma says it, and `have ⟨x, h⟩ := lemma(…);`
+  is the same for an `∃`. With `let ⟨x, h⟩`, the whole call is there once for each part, and
+  again in their types. An arm of a `match` changes what a `have` says and not what a `let` says.
+- `let (a, b) := f(x);` in a proof names the parts of a pair or another record: `a` is `f(x).fst`, so what is
+  proved about one is proved about the other. If the goal should say `(a, b)` where it says `f(x)`, take
+  `match f(x) { (a, b) => … }`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
@@ -71,13 +78,22 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   it. Import `native::native` and `native::forms`. Their helpers are under `Native::`, so your own
   names stay free. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
+- `rule theorem name(…): left == right { … }` is a theorem that the compiler also uses: it may compute `right` in place of `left`.
+  Import `native::native`, `native::forms` and `native::optimize::rules`. See [examples](../lib/native/examples/rules.hthr) and
+  [which theorems can be rules](native/compiler-design.md#rules).
 - `rw(h); p` changes `a` to `b` everywhere in the goal, where `h: a = b` or `h: a ≈ b`, and `p`
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
-  `register rw name;`. If `ring` or `linarith` proves the goal, use that.
-- `by rw(h, k)` proves an equation with equations. What a type is called doesn't matter: a fact
-  about `Byte` also rewrites `Bits(8)`.
+  `register rw name;`. The parts can have other types than the whole, each with its own `≈`, as in `f(a, c)` with
+  `f: A → B → A`. If `ring` or `linarith` proves the goal, use that.
+- `rw(f); p` with the name of a function puts what `f` does in the place of its calls, and
+  `rw(f, Condition::taken(h))` then takes the branch that `h` decides. If `f` calls itself, a call
+  changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls
+  inside stay calls of `f`. A function with `decreases` changes by its equation `f_eq`.
+- `by rw(h, k)` proves an equation with equations, and `x ≈ y` if both sides are the same after the
+  steps, as `(A * B) * C ≈ A * (B * C)` by `rw(Matrix::mul_assoc)`. What a type is called doesn't
+  matter: a fact about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
   `apply f;` alone prints what `f` needs.
@@ -90,7 +106,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   mix, and so does your own relation, `Prefix(_, c) := q`, once it has an
   instance of `Trans` from `std::core::relation::laws`. Along `>=` and `>` a
   chain goes down. See [what it joins and what it refuses](tactics/calc-design.md).
-- `?goal` prints what is left to prove and the hypotheses in scope. Goals and
+- `?goal` prints what is left to prove and the hypotheses in scope. A proof can have
+  several, `⟨?one, ?two⟩`, and each is printed, next to every other error. Goals and
   errors show terms the way you write them (`s.a`, `if`, `match`, `s with { … }`,
   `"Hi"`), and nothing is computed first, so a goal can be pasted into a `have`.
   Four things you may meet there:
@@ -101,6 +118,26 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+- In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
+  that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
+  `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Four
+  rules go with it:
+  - `match h: f(n) { … }` gives each arm `h: f(n) = true` or `h: f(n) = false`. Use it for a lemma that
+    asks for the equation. A fact in scope says `true` already, and takes `h` too. `if let h: Some(x) = o { … } else { … }`
+    has `h: o = None` in the `else`.
+  - A call in the goal that computes by the value takes its step: in the `true` arm of `match p(k)`,
+    `count(Succ(k), p)` is `count(k, p) + 1`. The same goes for `if`, so
+    `theorem le_max(a, b: ℕ): a <= max(a, b) { if h: a <= b { h } else { by omega } }` needs no lemma about
+    `max`. A lemma that says what the call does finds nothing to rewrite afterwards. Leave it out.
+  - What an arm knows holds for every type in it: if two types don't fit, both take these steps and are
+    compared again. So a fact that comes later fits as well. With `fn place(s, b: ℕ) → ℕ { if b = s { 0 } else { b + 1 } }`,
+    `h(first): a < place(s, b)` proves the goal `a < b + 1` in the `else` of `if first: b = s { … }`, and the other way round.
+  - With `k + 1 with (ih)`, `ih` takes the facts about `n` as arguments: `ih(by omega)`. A call of the
+    theorem itself, `t(k, by omega)`, reads better.
+- `generalizing (acc)` after the value is only for `with (ih)`, and for something that doesn't mention the
+  value, so that `ih` holds for any `acc`. For a fact about the value it does nothing.
+- In a function, don't write `_ => t` in a `match t` that has `with (ih)`: in the recursive results `t` is the
+  outermost value ([issue](../issues/match-with-ih-names-outer-value.md)). Write the pattern again, or call the function itself.
 - `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
   `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
   for `Bool`.
@@ -111,6 +148,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   that an arm tests is the one recursion goes down on.
 - `C(size := s, ..)` matches fields by name, in any order. `..` stands for all fields that
   aren't written. Patterns without a name come first.
+- In braces the name of a field is also its variable: `C { size, .. }` is `C(size := size, ..)`. For a
+  structure `P`, write `P { a, b := x }` in a `match`, or `let { a, .. } := p;`.
 - Two types may share a constructor name. Then write `Size::b8`, or plain `b8`
   where the expected type says which one is meant, as in patterns.
 - `let x <- action; …` uses the `bind` of the action's own type, such as
@@ -129,6 +168,13 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
+- `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
+  U+2223, not the `|` of the keyboard. In an editor that uses `heather lsp`, type `\dvd`. It binds like `=` and `<`:
+  `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and
+  `if d ∣ n { … }` works. `omega` reads it for a known `d`, and proves `2 ∣ n → 3 ∣ n → 6 ∣ n`
+  if the file imports `std::num::facts`.
+- `λ => e` is a function whose argument is `Unit`, short for `λ(_: Unit) => e`. For another argument that isn't used,
+  write `λ _ => e`.
 - `f * g`, `c * f`, `-f`, `f ^ 2` and `g ∘ f` are functions if `f` and `g` are: `f * g` is
   `λ x => f(x) * g(x)`, the same term. Goals show such a function as `f * g`.
 - A proof that is in scope can be left out: `K.sub_pos` instead of `K.sub_pos(h)`, or
@@ -141,6 +187,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   brings the `Setoid` along, and `class OrderedRing<A> extends CommRing<A>, Order<A>`
   gives `Order` the one from the ring. A law about only numbers needs a type,
   `(0: A) < 1`, or it is about `Nat`.
+- With `instance Has<U>`, `U.get(u)` and `u.get` are the operation of the class, and `U.same(u)` its law,
+  as with `A.get(a)` for `<A: Has>`. A theorem `Has::twice<A: Has>` is `U.twice(u)`. After the dot of a value, what `U` has
+  itself comes first. If two classes with an instance at `U` have a `get`, it is an error that names both. Goals
+  show the operation in the same way.
 - `match h {}` proves anything from `h: Empty`.
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
@@ -175,7 +225,8 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - A call without any `&mut` is the plain function: `next(3) == (3, 4)`. Goals show calls this way, and you can write them back like that.
 - A method with `self: &mut T` lends what stands before the dot: `app.note()`. `T::note(x)` is the plain function.
 - A class field can lend too: `class Write<W> { write: &mut W → Text → Unit }`. Its type is `W → Text → W`, so an instance is still
-  `Write::mk(|w, t| …)`. With `W: Write`, one calls `w.write(t)`.
+  `Write { write := λ w t => … }`, which gives back the new `w`. With `W: Write`, one calls `w.write(t)`, and with
+  `instance Write<Text>` also `text.write(b"Hello")` for `text: &mut Text`.
 - It works in `if`, `match`, `while` and `for`, and with recursion of both kinds. A value from a branch that lends needs its type:
   `let r: Nat = if b { next(&mut x) } else { 0 };`.
 - **Theorems use the same step.** Statements can stand before the claim, as above. They may change the theorem's parameters, and the claim is about the values at the
@@ -194,7 +245,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 - `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
-  knows how its test came out.
+  knows how its test came out. Without `decreases`, a function can call itself only in the
+  arms of a `match` on a parameter, if that is the whole body. Its name never means another
+  function: `BitVec::mul` calls the one for numbers as `std::num::nat::mul`.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
@@ -218,6 +271,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
   | `for i in w`, with a word `w` | `Loop::count_by_rule` | the same: a number, which the word holds |
   | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
+  | `for x in xs` | `Loop::each_same` | nothing: it takes a value of the rest and the state that no round changes, and says that it is the same at the end |
 
 - In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
   `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
@@ -240,7 +294,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 ```
 
 - `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.toNat()` is the number that a word holds.
-- `+ - * / %`, `-x`, `& | ^`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
+- `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
 - **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
@@ -253,7 +307,9 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
-- `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list.
+- `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,
+  and `for x in &mut from` over what something still gives, such as the lines of a file
+  ([std::core::source](../lib/std/core/source.hthr)).
 - `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
   `i < n` in every round, whatever was stored before.
 
@@ -262,9 +318,14 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 `Operator::Count` for `for`. The term is what the instance says, with no sign of the class. An operator without one is
 an error that names the class.
 
+A file uses its own instances and those of the modules that it imports, directly or through others, unless they are `priv`.
+If instances of two modules fit and don't compute to the same, it is an error that names both, and
+[one that the file declares itself](../crates/k1-modules/README.md#names) settles it.
+
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is
-proved first, and the theorem is left out if it doesn't hold. [facts.hthr](../lib/std/data/bitvec/facts.hthr) has those for words.
+proved first, and the theorem is left out if it doesn't hold. [facts.hthr](../lib/std/data/bitvec/facts.hthr)
+has those for words, and [sresize.hthr](../lib/std/data/bitvec/sresize.hthr) those for their signs.
 
 [num.hthr](../lib/std/num.hthr) has more small proofs. See the
 [CLI guide](../crates/k1-cli/README.md) for the commands and

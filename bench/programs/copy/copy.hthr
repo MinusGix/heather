@@ -1,0 +1,10 @@
+// The library's copy of one list of bytes over another.
+import std::word;
+import std::data::list::copied;
+
+fn copy(to, from: List<u8>) → List<u8> { copy_over(to, from) }
+
+// What both have comes from `from`, and what is past its end stays as it was.
+theorem copy_copies(to, from: List<u8>, k: Nat, there: k < len(to), some: k < len(from)): nth(copy(to, from), k) == nth(from, k) { copied_at(to, from, k, there, some) }
+
+theorem copy_keeps(to, from: List<u8>, k: Nat, past: len(from) <= k): nth(copy(to, from), k) == nth(to, k) { copied_past(to, from, k, past) }

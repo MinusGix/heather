@@ -1,0 +1,7 @@
+// A table of numbers that keeps its slots in one block of a heap, and a server that is made of
+// it. `server.hthr` has the program, and `fixed.hthr` what it does in a room of 1 MiB.
+export import self::store::sizes;
+export import self::store::store;
+export import self::store::growing;
+export import self::store::server;
+export import self::store::fixed;

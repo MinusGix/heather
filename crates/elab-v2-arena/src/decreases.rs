@@ -318,6 +318,11 @@ fn err_at(span: Span, message: impl Into<String>) -> Box<Error> {
 }
 
 impl Module {
+    /// Whether this is the recursor of `Acc`, which functions with a measure use.
+    pub(super) fn recurses_along_proof(&self, id: u32) -> bool {
+        self.tactics.as_ref().and_then(|s| s.decreases).is_some_and(|d| d.rec == id)
+    }
+
     #[cold]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn decreases_fn(
@@ -383,11 +388,11 @@ impl Module {
             self.settled()?;
             let mut db = self.replica()?;
             for decl in &self.tactics.as_ref().unwrap().pending {
-                omega::replay(&mut db, decl)?;
+                omega::replay(&mut db, decl, crate::CERTIFICATE_GAS)?;
             }
             let (eq, others) = batch.decls.split_last().unwrap();
-            for decl in others { omega::replay(&mut db, decl)?; }
-            omega::replay(&mut db, eq).map_err(|e|
+            for decl in others { omega::replay(&mut db, decl, crate::CERTIFICATE_GAS)?; }
+            omega::replay(&mut db, eq, crate::CERTIFICATE_GAS).map_err(|e|
                 err_at(ast[body_expr].span, format!("arena rejected {eq_name}: {e:?}")))?;
             Ok(batch)
         });
@@ -439,22 +444,12 @@ impl Module {
             }
         }
 
-        // The generated equation is checked above in the open owner view.
-        // Rebuild tactic conversion from the same sealed entries as the arena.
-        let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
-        if sealed { self.tactics.as_mut().unwrap().env = k::Draft::default(); }
-
-        // Commit the loops, f#step, f, f#agrees and the opaque equations. A proof of
-        // an equation unfolds what it is about, which a sealed one can't.
+        // Commit the loops, f#step, f, f#agrees and the opaque equations.
         for (decl, expected_id) in decls.iter().zip(first..) {
             let k::Decl::Def { ty, body, reducible, .. } = decl else { unreachable!() };
             let t = self.db.get_mut().import(ty).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             let b = self.db.get_mut().import(body).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
-            let d = match (sealed, *reducible) {
-                (true, false) => Decl::Axiom(t),
-                (true, true) | (false, false) => Decl::Theorem(t, b),
-                (false, true) => Decl::Def(t, b),
-            };
+            let d = if *reducible { Decl::Def(t, b) } else { Decl::Theorem(t, b) };
             let id = self.db.get_mut().add(universes, d, GAS)
                 .map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             debug_assert_eq!(id, expected_id);
@@ -497,6 +492,7 @@ impl Module {
         arena.levels.bind(ast, h)?;
 
         let mut el = Elab::new(ast, self, arena, ctx, children);
+        el.naming = Some((h.name.kind, "declaration"));
 
         // The caller refused `mut`, so this only allows `&mut`.
         let _ = el.header(h, true)?;
@@ -532,6 +528,7 @@ impl Module {
         let name = h.name.kind;
         let hidden = h.params.iter().any(|p| p.kind.name.kind == name);
         el.measured = Some(Measured { header: h, measure: measure_ty });
+        el.naming = Some((h.name.kind, "function"));
         el.facts.push(k);
         el.ctx.push(((!hidden).then_some(name), callback));
         let expected = el.a.shift(ret_ty, 1)?;

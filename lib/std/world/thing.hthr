@@ -1,0 +1,51 @@
+// What a program is lent from outside, as a value: what Linux will still answer, and what it was
+// asked so far. With that, a function that makes system calls is an ordinary function.
+//
+// It stands alone since two sides need it that don't need each other. The theorems about a thread
+// (`x86/Thread/Proceeds`) say that machine code asks for these things, and the compiler's language
+// (`native/value`) has them as values.
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::num::nat;
+
+namespace Linux {
+    // What the thread asks for, as a program means it.
+    inductive Request {
+        write(file: BitVec(64), text: List<BitVec(8)>),
+        read(file: BitVec(64), room: Nat),
+        // A file with this name, to read it. The name is looked up in the folder that the program is in.
+        open(name: List<BitVec(8)>),
+        close(file: BitVec(64)),
+        exit(status: BitVec(64)),
+        // Any other call: what it says in registers and in memory.
+        other(number: BitVec(64), words: List<BitVec(64)>, texts: List<List<BitVec(8)>>),
+    }
+
+    // What Linux answers: the word in RAX, and what it put into the buffer of the call, if it has one.
+    struct Reply {
+        word: BitVec(64),
+        bytes: List<BitVec(8)>,
+    }
+}
+
+// Something that a program is lent, such as its output: what Linux will still answer to calls about it, and
+// what it was asked so far, the first call first. It takes no register and no memory.
+struct Thing {
+    answers: List<Linux::Reply>,
+    asked: List<Linux::Request>,
+}
+
+namespace Thing {
+    // This is what a system call means. If no answer is left, what comes back doesn't matter: a run is still
+    // waiting there.
+    fn ask(self: &mut Thing, r: Linux::Request) → Linux::Reply {
+        self.asked := self.asked ++ [r];
+        match self.answers {
+            Nil => Linux::Reply { word: BitVec::ofNat(0), bytes: Nil },
+            Cons(a, rest) => {
+                self.answers := rest;
+                a
+            }
+        }
+    }
+}

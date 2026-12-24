@@ -105,7 +105,7 @@ fn peak() -> u128 {
 }
 
 fn segments(dir: &Path) -> u128 {
-    let Ok(entries) = fs::read_dir(dir.join("cache/segments")) else {
+    let Ok(entries) = fs::read_dir(heather_k1_modules::folder(&dir.join("cache")).join("segments")) else {
         return 0;
     };
     entries

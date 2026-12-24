@@ -1,0 +1,112 @@
+// One row of a multiplication of large numbers: `r += a * b`, where `r` and `a` have four words and
+// `b` has one. MULX keeps the flags, and ADCX and ADOX carry in one flag each, so two chains of carries
+// run through the row side by side. The code is bytes that the full model decodes. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Arith::Scalar;
+import x86::Thread::Act;
+import x86::Thread::Act::{ Need };
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Encoded;
+import x86::Thread::Limbs;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree::{ Rights, Linear, Bytewise };
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+namespace MulRow {
+    // RDI is `r`, RSI is `a` and RDX is `b`. The word that doesn't fit into `r` comes back in RAX.
+    fn code → Code {
+        [
+            asm([0x4C, 0x8B, 0x07], Asm::load(Size::b64, Gpr::r8, Asm::at(Gpr::rdi))),
+            asm([0x4C, 0x8B, 0x4F, 0x08], Asm::load(Size::b64, Gpr::r9, Asm::after(Gpr::rdi, 8))),
+            asm([0x4C, 0x8B, 0x57, 0x10], Asm::load(Size::b64, Gpr::r10, Asm::after(Gpr::rdi, 16))),
+            asm([0x4C, 0x8B, 0x5F, 0x18], Asm::load(Size::b64, Gpr::r11, Asm::after(Gpr::rdi, 24))),
+            // This clears both carries.
+            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+            asm([0xC4, 0xE2, 0xF3, 0xF6, 0x06], Asm::mulx(Gpr::rax, Gpr::rcx, Asm::at(Gpr::rsi))),
+            asm([0x66, 0x4C, 0x0F, 0x38, 0xF6, 0xC1], Asm::adx(AdxOp::adcx, Gpr::r8, Gpr::rcx)),
+            asm([0xF3, 0x4C, 0x0F, 0x38, 0xF6, 0xC8], Asm::adx(AdxOp::adox, Gpr::r9, Gpr::rax)),
+            asm([0xC4, 0xE2, 0xF3, 0xF6, 0x46, 0x08], Asm::mulx(Gpr::rax, Gpr::rcx, Asm::after(Gpr::rsi, 8))),
+            asm([0x66, 0x4C, 0x0F, 0x38, 0xF6, 0xC9], Asm::adx(AdxOp::adcx, Gpr::r9, Gpr::rcx)),
+            asm([0xF3, 0x4C, 0x0F, 0x38, 0xF6, 0xD0], Asm::adx(AdxOp::adox, Gpr::r10, Gpr::rax)),
+            asm([0xC4, 0xE2, 0xF3, 0xF6, 0x46, 0x10], Asm::mulx(Gpr::rax, Gpr::rcx, Asm::after(Gpr::rsi, 16))),
+            asm([0x66, 0x4C, 0x0F, 0x38, 0xF6, 0xD1], Asm::adx(AdxOp::adcx, Gpr::r10, Gpr::rcx)),
+            asm([0xF3, 0x4C, 0x0F, 0x38, 0xF6, 0xD8], Asm::adx(AdxOp::adox, Gpr::r11, Gpr::rax)),
+            asm([0xC4, 0xE2, 0xF3, 0xF6, 0x46, 0x18], Asm::mulx(Gpr::rax, Gpr::rcx, Asm::after(Gpr::rsi, 24))),
+            asm([0x66, 0x4C, 0x0F, 0x38, 0xF6, 0xD9], Asm::adx(AdxOp::adcx, Gpr::r11, Gpr::rcx)),
+            // What both chains leave over goes into the last word.
+            asm([0xB9, 0x00, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rcx, 0)),
+            asm([0x66, 0x48, 0x0F, 0x38, 0xF6, 0xC1], Asm::adx(AdxOp::adcx, Gpr::rax, Gpr::rcx)),
+            asm([0xF3, 0x48, 0x0F, 0x38, 0xF6, 0xC1], Asm::adx(AdxOp::adox, Gpr::rax, Gpr::rcx)),
+            asm([0x4C, 0x89, 0x07], Asm::store(Size::b64, Asm::at(Gpr::rdi), Gpr::r8)),
+            asm([0x4C, 0x89, 0x4F, 0x08], Asm::store(Size::b64, Asm::after(Gpr::rdi, 8), Gpr::r9)),
+            asm([0x4C, 0x89, 0x57, 0x10], Asm::store(Size::b64, Asm::after(Gpr::rdi, 16), Gpr::r10)),
+            asm([0x4C, 0x89, 0x5F, 0x18], Asm::store(Size::b64, Asm::after(Gpr::rdi, 24), Gpr::r11)),
+            asm([0xC3], Asm::ret)
+        ]
+    }
+
+    fn features → List<Feature> { [Feature::bmi2, Feature::adx] }
+
+    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+
+    fn target(v: View) → Range { Range::mk(v.gpr.rdi, 32) }
+
+    record Given(own: Rights, v: View) {
+        call: Called(own, v),
+        a: Rights::Reads(own, Range::mk(v.gpr.rsi, 32)),
+        r: Rights::Writes(own, target(v)),
+        // The return address isn't written over.
+        below: Range::Apart(target(v), View::top(v))
+    }
+
+    record Done(v, w: View) {
+        returned: HasReturned(v, w),
+        // The four words and RAX above them are `r + a * b`.
+        sum: Limbs::value(append(Bytewise::words(w.mem, v.gpr.rdi, 0, 4), [w.gpr.rax])) == Limbs::value(Bytewise::words(v.mem, v.gpr.rdi, 0, 4)) + Limbs::value(Bytewise::words(v.mem, v.gpr.rsi, 0, 4)) * Bits::toNat(v.gpr.rdx),
+        rest: (a: Linear) → (Range::Has(target(v), a) → Empty) → w.mem(a) == v.mem(a)
+    }
+
+    fn r(v: View, k: Nat) → Bits(64) { Bytewise::word(v.mem, 64, 8, Bytewise::spot(v.gpr.rdi, k)) }
+
+    fn a(v: View, k: Nat) → Bits(64) { Bytewise::word(v.mem, 64, 8, Bytewise::spot(v.gpr.rsi, k)) }
+
+    fn answer(v: View) → List<Bits(64)> { Limbs::whole(r(v, 0), a(v, 0), [(r(v, 8), a(v, 8)), (r(v, 16), a(v, 16)), (r(v, 24), a(v, 24))], v.gpr.rdx) }
+
+    fn after(v: View) → Bytewise { Bytewise::store(v.mem, v.gpr.rdi, 0, List::take(4, answer(v))) }
+
+    theorem elsewhere(v: View, s: Range, h: Range::Apart(target(v), s)): Bytewise::Agree(after(v), v.mem, s) { Bytewise::store_elsewhere(v.mem, v.gpr.rdi, 0, List::take(4, answer(v)), s, eq_subst_r(|la: Linear| Range::Apart(Range::mk(la, 32), s), flip(Linear::plus_zero(v.gpr.rdi)), h)) }
+
+    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Done(v), v) {
+        let mine = Rights::using(own, features);
+        let first = |la: Linear| Bytewise::front(la, 32, 8, le_of_leb(8, 32, Refl()));
+        have load: (k: Nat) → leb(k + 8, 32) == true → Need::Met(mine, Need::reads(v.gpr.rdi + bv(k, 64), 8)) = |k, h| Rights::reading(v.gpr.rdi + bv(k, 64), 8, |a, at| Inr(g.r(a, Range::part(v.gpr.rdi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at))));
+        have take: (k: Nat) → leb(k + 8, 32) == true → Need::Met(mine, Need::reads(v.gpr.rsi + bv(k, 64), 8)) = |k, h| Rights::reading(v.gpr.rsi + bv(k, 64), 8, |a, at| g.a(a, Range::part(v.gpr.rsi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at)));
+        have put: (k: Nat) → leb(k + 8, 32) == true → Need::Met(mine, Need::writes(v.gpr.rdi + bv(k, 64), 8)) = |k, h| Rights::writing(v.gpr.rdi + bv(k, 64), 8, |a, at| g.r(a, Range::part(v.gpr.rdi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at)));
+        have load0: Need::Met(mine, Need::reads(v.gpr.rdi, 8)) = Rights::reading(v.gpr.rdi, 8, |a, at| Inr(g.r(a, first(v.gpr.rdi, a, at))));
+        have take0: Need::Met(mine, Need::reads(v.gpr.rsi, 8)) = Rights::reading(v.gpr.rsi, 8, |a, at| g.a(a, first(v.gpr.rsi, a, at)));
+        have put0: Need::Met(mine, Need::writes(v.gpr.rdi, 8)) = Rights::writing(v.gpr.rdi, 8, |a, at| g.r(a, first(v.gpr.rdi, a, at)));
+        have back: Bytewise::word(after(v), 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(after(v), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, View::top(v), g.below));
+        have sum: Limbs::value(append(Bytewise::words(after(v), v.gpr.rdi, 0, 4), List::drop(4, answer(v)))) == Limbs::value(Bytewise::words(v.mem, v.gpr.rdi, 0, 4)) + Limbs::value(Bytewise::words(v.mem, v.gpr.rsi, 0, 4)) * Bits::toNat(v.gpr.rdx) = chain(map_eq(|ws: List<Bits(64)>| Limbs::value(append(ws, List::drop(4, answer(v)))), _, _, Bytewise::words_stored(v.mem, v.gpr.rdi, 0, List::take(4, answer(v)), le_of_leb(32, pow(2, 64), Refl()))), Limbs::whole_is(r(v, 0), a(v, 0), [(r(v, 8), a(v, 8)), (r(v, 16), a(v, 16)), (r(v, 24), a(v, 24))], v.gpr.rdx, le_of_leb(1, 64, Refl())));
+        Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (load0, (load(8, Refl()), (load(16, Refl()), (load(24, Refl()), (take0, (take(8, Refl()), (take(16, Refl()), (take(24, Refl()), (put0, (put(8, Refl()), (put(16, Refl()), (put(24, Refl()), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), flip(back), g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), g.call.up)), sum = sum, rest = |a, no| elsewhere(v, Range::mk(a, 1), |x, in', at| no(eq_subst_r(|y: Linear| Range::Has(target(v), y), Range::only(a, x, at), in')), a, Range::itself(a))))))))))))))))))
+    }
+}

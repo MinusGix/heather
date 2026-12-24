@@ -9,7 +9,7 @@ updated: 2026-12-24
 
 When the elaborator compiles a recursion wrongly, the kernel accepts it: the result is a good term for another function, and `Refl()` then proves false equations about the source. This is the only kind of elaborator mistake that the kernel can't catch.
 
-It happens today: see `half` in [[fn-recursion-means-the-function]]. The three wrong programs of the old checker come out right now (`u(1, x) = x + 11`, `v2(1, [3, 0, 4]) = 2`, tried on 2026-12-24).
+It happened with `half` in [[fn-recursion-means-the-function]], where the name was looked up in the library. That is repaired. The three wrong programs of the old checker come out right now (`u(1, x) = x + 11`, `v2(1, [3, 0, 4]) = 2`, tried on 2026-12-24).
 
 A recursion with `decreases` gets a checked equation, `f_eq`. A recursion on a part of a parameter gets nothing.
 

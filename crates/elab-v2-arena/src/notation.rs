@@ -4,20 +4,27 @@
 //! fn pow as ^(x: K, n: Nat) → K { … }
 //! fn sum as ∑(n: Nat, f: Nat → K) → K { … }
 //! fn Bound as |_| <=(x, e: K) → Sort { … }
+//! fn append as ++<A>(xs, ys: List<A>) → List<A> { … }
 //! ```
 //!
 //! `x ^ n` is then `pow(x, n)`, and there is no second operation. Several
 //! functions can have one symbol, and the type decides which is meant. A
 //! function about one type, such as the power on `Nat`, comes before one
 //! about all types of a class.
-use super::*;
+use super::{*, declared::Meaning};
 
 const POWER: &str = "^";
 /// `|x| <= e`.
 pub(super) const WITHIN: &str = "|_| <=";
 /// What the parser calls `|x|`.
 const BARS: &str = "|x|";
-const SYMBOLS: [&str; 4] = [POWER, "∑", "∏", WITHIN];
+/// `xs ++ ys` is a call of the function, so the values say what its types are.
+pub(super) const JOINED: &str = "++";
+/// What the parser calls `xs ++ ys`.
+pub(super) const CONCAT: &str = "Concat";
+/// `Aᵀ`. The parser makes it a call, as for `xs ++ ys`.
+pub(super) const TRANSPOSED: &str = "ᵀ";
+const SYMBOLS: [&str; 7] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES];
 
 /// Something written with one of the symbols that isn't an operator elsewhere.
 #[derive(Clone, Copy)]
@@ -33,9 +40,11 @@ impl Module {
         let given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
         let refuse = |e: String| Err(tactics::err(e).at(op.span));
         let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == ast[op.kind]) else {
-            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏` or `|_| <=`", ast[op.kind]))
+            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, or `*` for two types", ast[op.kind]))
         };
-        if given != 2 { return refuse(format!("`{symbol}` takes two values, and this function takes {given}")) }
+        let (takes, values) = if symbol == TRANSPOSED { (1, "one value") } else { (2, "two values") };
+        if given != takes { return refuse(format!("`{symbol}` takes {values}, and this function takes {given}")) }
+        if symbol == two_types::TIMES && let Some(why) = self.refuses_times(id) { return refuse(why) }
         self.notations.push((symbol, id));
         let name = self.global_name(id);
         self.delta.designations.push(registry::DesignationRow { op: format!("{}{symbol}", declared::DECLARED), class_sym: name.clone(), method_sym: name });
@@ -54,9 +63,21 @@ impl Module {
         if let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == symbol) { self.notations.push((symbol, id)); }
     }
 
+    /// The function that `xs ++ ys` or `Aᵀ` calls, if `name` is one of these.
+    pub(super) fn called_by(&self, name: &str) -> Result<Option<u32>> {
+        let symbol = match name { CONCAT => JOINED, TRANSPOSED => TRANSPOSED, _ => return Ok(None) };
+        let mut ids = self.notations.iter().filter(|n| n.0 == symbol && self.knows(n.1)).map(|n| n.1);
+        match (ids.next(), ids.next()) {
+            (Some(id), None) => Ok(Some(id)),
+            (None, _) if symbol == JOINED => Err(tactics::err("`++` has no meaning here. `import std::data::list::list;` has the one on lists")),
+            (None, _) => Err(tactics::err(format!("`{symbol}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"))),
+            (Some(a), Some(b)) => Err(tactics::err(format!("`{symbol}` has two meanings here, `{}` and `{}`", self.global_name(a), self.global_name(b)))),
+        }
+    }
+
     /// The symbol to print for a function.
     pub(super) fn symbol_of(&self, id: u32) -> Option<&'static str> {
-        self.notations.iter().find(|n| n.1 == id && !self.hidden_classes.contains(&id)).map(|n| n.0)
+        self.notations.iter().find(|n| n.1 == id && self.knows(id)).map(|n| n.0)
     }
 }
 
@@ -113,7 +134,7 @@ impl Elab<'_, '_> {
             let ty = self.a.put(Pi(E::NAT, item))?;
             (self.check(body, ty, d)?, t)
         } else {
-            let (f, ty) = self.infer(body, d)?;
+            let (f, ty) = self.terms(op, n, body, d)?;
             let ty = self.a.zonk(ty)?;
             let Pi(_, item) = self.a.get(ty) else { return Err("the term of a sum".into()) };
             // The type of the terms doesn't depend on `i`.
@@ -123,6 +144,74 @@ impl Elab<'_, '_> {
         let item = if self.is_nat(item, d)? { E::NAT } else { item };
         let g = self.symbol_at(self.ast[op.kind], item, d).map_err(|e| e.at(op.span))?;
         Ok((self.a.apply(g, &[n, f])?, item))
+    }
+
+    /// The terms of a sum up to `n`, as a function of `i`. A proof in one of
+    /// them can use `i < n`. The function is about all numbers, so this is only
+    /// possible if the proof isn't a part of the term, as in `A[i, j]` for a
+    /// matrix that has a value everywhere.
+    fn terms(&mut self, op: s::Name, n: E, body: Index, d: usize) -> Result<(E, E)> {
+        let (X::Lambda(ps, term), Some([.., lt])) = (&self.ast[body].kind, self.module.operations()) else { return self.infer(body, d) };
+        let (&term, [p]) = (term, ps.as_slice()) else { return self.infer(body, d) };
+        if !self.may_leave_out(term) { return self.infer(body, d) }
+        let (known, open) = (self.facts.len(), self.a.open_count());
+        let (mut used, mut closed, mut claim) = (false, true, String::new());
+        let found = self.tried(|el| {
+            let outer = std::mem::take(&mut el.unfilled);
+            let start = el.ctx.len();
+            el.ctx.push((Some(p.kind.name.kind), E::NAT));
+            let (lt, i, n) = (el.a.put(Global(lt, 0))?, el.a.put(Var(0))?, el.a.shift(n, 1)?);
+            let below = el.a.apply(lt, &[i, n])?;
+            claim = el.format_local(below, el.ctx.len());
+            let (nothing, mut ty) = (el.a.put(solve::Node::Triv(0))?, E::NAT);
+            let x = el.assuming(&[(nothing, below)], None, |el| {
+                let (x, t) = el.infer(term, d)?;
+                // What it leaves out can't be found later, without this fact.
+                for group in el.groups()? { el.fill(&group, false)?; }
+                el.resolve_known()?;
+                let (x, t) = (el.a.zonk(x)?, el.a.zonk(t)?);
+                closed = el.a.unsolved(x)? == 0 && el.a.unsolved(t)? == 0 && el.a.open_count() == open;
+                used = el.a.depends_on(x, 0, 0)? || el.a.depends_on(t, 0, 0)?;
+                ensure(closed && !used, "the terms of a sum")?;
+                ty = el.a.sub(t, nothing)?;
+                Ok(x)
+            })?;
+            el.unfilled = outer;
+            el.locals.retain(|&i| i < start);
+            el.ctx.truncate(start);
+            Ok((el.a.put(Lam(E::NAT, x))?, el.a.put(Pi(E::NAT, ty))?))
+        })?;
+        self.facts.truncate(known);
+        let e = match found { Ok(found) => return Ok(found), Err(e) => e };
+        // Without the fact, as a term where something is still open.
+        if !closed { return self.infer(body, d) }
+        let plain = self.tried(|el| {
+            let before = el.unfilled.len();
+            let found = el.infer(body, d)?;
+            ensure(!used || el.unfilled.len() == before, "the terms of a sum")?;
+            Ok(found)
+        })?;
+        plain.map_err(|_| if used {
+            let [op, i] = [op, p.kind.name].map(|x| self.ast[x.kind]);
+            let none = if op == "∏" { 1 } else { 0 };
+            tactics::err(format!("`{op}` needs a term for every number `{i}`, and this one is only there for `{claim}`. Write `if {claim} {{ … }} else {{ {none} }}`")).at(self.ast[term].span)
+        } else { e })
+    }
+
+    /// Whether something in this could need a proof that isn't written.
+    fn may_leave_out(&self, term: Index) -> bool {
+        if self.wants_facts(term) { return true }
+        let (mut todo, mut stmts) = (vec![term], vec![]);
+        while let Some(i) = todo.pop() {
+            if let X::Call(h, _) = &self.ast[i].kind && self.notated(i).is_none() {
+                match &self.ast[*h].kind {
+                    X::Path(p) if p.len() == 1 && self.local(p[0].kind).is_some() => {}
+                    _ => return true,
+                }
+            }
+            condition::parts(self.ast, i, &mut todo, &mut stmts);
+        }
+        false
     }
 
     /// The `x` of `|x|`.
@@ -144,23 +233,47 @@ impl Elab<'_, '_> {
     fn symbol_at(&mut self, symbol: &str, carrier: E, d: usize) -> Result<E> {
         let shown = if symbol == WITHIN { "|x| <= e" } else { symbol };
         let carrier = self.a.zonk(carrier)?;
-        let ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && !self.module.hidden_classes.contains(&n.1)).map(|n| n.1).collect();
-        if ids.is_empty() { return Err(tactics::err(format!("`{shown}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"))) }
+        let mut ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && self.module.knows(n.1)).map(|n| n.1).collect();
+        ids.sort_by_key(|&id| self.module.age_of(&[id]));
+        if ids.is_empty() {
+            let hidden = self.module.notations.iter().find(|n| n.0 == symbol).and_then(|n| self.module.keeper(n.1));
+            return Err(tactics::err(match hidden {
+                Some(home) => format!("`{shown}` has no meaning here: the function that declares it is private to `{home}`"),
+                None => format!("`{shown}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"),
+            }))
+        }
         let mut needed = None;
-        let mut found: Vec<(u32, E)> = vec![];
+        let mut found: Vec<Meaning> = vec![];
+        // One about this type alone comes first. What isn't taken leaves nothing
+        // behind, not even the universe that it was tried at.
+        let (mut alone, mut general) = (None, vec![]);
         for id in ids {
+            let mark = self.a.mark();
             let (f, ty) = self.global(id, None)?;
-            if let Pi(sort, rest) = self.a.get(ty) && let Sort(_) = self.a.get(sort) {
-                let mark = self.a.mark();
-                match self.class_function(f, sort, rest, carrier, d)? {
-                    Ok(f) => found.push((id, f)),
-                    Err(class) => { self.a.rollback(mark); needed = needed.or(class); }
-                }
-            } else if self.is_about(ty, carrier)? { return Ok(f) }
+            if let Pi(sort, _) = self.a.get(ty) && let Sort(_) = self.a.get(sort) { general.push(id); }
+            else if self.is_about(ty, carrier)? {
+                let new = Meaning::from((f, ty), vec![id]);
+                alone = Some(match alone { None => new, Some(old) => self.one_meaning(shown, carrier, old, new)? });
+                continue
+            }
+            self.a.rollback(mark);
+        }
+        for id in general {
+            let mark = self.a.mark();
+            let (f, ty) = self.global(id, None)?;
+            let Pi(sort, rest) = self.a.get(ty) else { unreachable!() };
+            match self.class_function(f, sort, rest, carrier, d)? {
+                Ok(((f, ty), by)) => found.push(Meaning::from((f, ty), [vec![id], by].concat())),
+                Err(class) => { self.a.rollback(mark); needed = needed.or(class); }
+            }
+        }
+        if let Some(mut alone) = alone {
+            for other in found { alone = self.own_or_made(shown, carrier, Some(alone), other)?; }
+            return Ok(alone.f)
         }
         let ty = |el: &mut Self| el.format_local(carrier, el.ctx.len());
-        match found[..] {
-            [(_, f)] => Ok(f),
+        match &found[..] {
+            [one] => Ok(one.f),
             [] => {
                 let ty = ty(self);
                 Err(tactics::err(match needed {
@@ -168,9 +281,9 @@ impl Elab<'_, '_> {
                     None => format!("`{shown}` has no meaning for `{ty}`"),
                 }))
             }
-            [(a, _), (b, _), ..] => {
-                let (a, b, ty) = (self.module.global_name(a), self.module.global_name(b), ty(self));
-                Err(tactics::err(format!("`{shown}` has two meanings for `{ty}`, `{a}` and `{b}`")))
+            [a, b, ..] => {
+                let (a, b, ty) = (self.module.global_name(a.by[0]), self.module.global_name(b.by[0]), ty(self));
+                Err(instance::two_meanings(format!("`{shown}` has two meanings for `{ty}`, `{a}` and `{b}`")))
             }
         }
     }
@@ -178,26 +291,26 @@ impl Elab<'_, '_> {
     // A function about all types of a class. If this isn't one of them, the
     // name of the class.
     #[allow(clippy::type_complexity)]
-    fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<E, Option<String>>> {
+    fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<((E, E), Vec<u32>), Option<String>>> {
         let level = self.carrier_level(carrier, d)?;
         let own = self.a.put(Sort(level))?;
         self.a.attempt(self.module, sort, own, false)?;
         let mut f = self.a.put(App(f, carrier))?;
-        let mut ty = self.a.sub(rest, carrier)?;
+        let (mut ty, mut by) = (self.a.sub(rest, carrier)?, vec![]);
         loop {
             ty = self.a.whnf(self.module, ty, d)?;
             let Pi(class, rest) = self.a.get(ty) else { return Ok(Err(None)) };
             let Global(id, _) = self.a.head_of(class) else { break };
             if !self.module.families.get(&id).is_some_and(|f| f.class) { break }
-            let instance = match self.algebra_instance(class) {
-                Ok(x) => x,
+            let instance = match self.instance_from(class) {
+                Ok((x, used)) => { by.extend(used); x }
                 Err(e) if e.is_resource_error() => return Err(e),
                 Err(_) => return Ok(Err(Some(self.module.families[&id].owner.clone()))),
             };
             f = self.a.put(App(f, instance))?;
             ty = self.a.sub(rest, instance)?;
         }
-        Ok(Ok(f))
+        Ok(Ok(((f, ty), by)))
     }
 
     // Whether a function without type parameters gives a value of this type, or

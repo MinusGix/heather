@@ -1,0 +1,198 @@
+// What programs ask Linux for, and what it may do about it. This file is ours.
+//
+// Assumed of Linux, for the calls in `services`:
+// - it changes only the bytes that the call says, and these can hold anything, also after a failure;
+// - it gives back all registers but RAX, which has the answer, RCX, R11 and the flags;
+// - `exit_group` doesn't come back.
+// It may never come back from any call. A call that Linux starts again by itself, as after a stop of the
+// process, is one call, and the thread is away until it is answered. The thread has no handlers for
+// signals: with one it would be back somewhere else.
+import std::core::loop::{ chain };
+import std::num;
+import std::tactic::ground;
+import std::world::thing;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::SysCall;
+import x86::Thread::Talks;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+namespace Linux {
+    // Which bytes of the thread a call may fill: `size` bytes from an address, or as many as a word says.
+    inductive Fills {
+        nothing,
+        some(start: Gpr, size: Nat),
+        counted(start, size: Gpr),
+    }
+
+    fn Fills::word(g: Gprs, r: Gpr) → Bits(64) { Option::getD(Gprs::get(g, r), bv(0, 64)) }
+
+    fn Fills::within(start: Bits(64), size: Nat, la: Linear) → Bool { blt(Bits::toNat(la - start), size) }
+
+    // Whether the byte at `la` is one of them.
+    fn Fills::covers(f: Fills, g: Gprs, la: Linear) → Bool {
+        match f {
+            nothing => false,
+            some(start, size) => within(word(g, start), size, la),
+            counted(start, size) => within(word(g, start), Bits::toNat(word(g, size)), la)
+        }
+    }
+
+    // Which bytes of the thread a call reads: as many as a word says from an address on, or a name with a zero
+    // at its end.
+    inductive Look {
+        counted(start, size: Gpr),
+        name(start: Gpr),
+    }
+
+    // One of its calls.
+    record Service {
+        number: Nat,
+        looks: List<Look>,
+        fills: Fills,
+        returns: Bool,
+    }
+
+    // The calls that `std/world/linux` needs, with their numbers on x86-64.
+    fn services → List<Service> {
+        [
+            // read(file, start, size)
+            Service(number = 0, looks = Nil, fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true),
+            // write(file, start, size)
+            Service(number = 1, looks = [Look::counted(Gpr::rsi, Gpr::rdx)], fills = Fills::nothing, returns = true),
+            // close(file)
+            Service(number = 3, looks = Nil, fills = Fills::nothing, returns = true),
+            // fsync(file)
+            Service(number = 74, looks = Nil, fills = Fills::nothing, returns = true),
+            // clock_gettime(clock, start)
+            Service(number = 228, looks = Nil, fills = Fills::some(Gpr::rsi, 16), returns = true),
+            // exit_group(status)
+            Service(number = 231, looks = Nil, fills = Fills::nothing, returns = false),
+            // openat(folder, name, flags, mode)
+            Service(number = 257, looks = [Look::name(Gpr::rsi)], fills = Fills::nothing, returns = true),
+            // unlinkat(folder, name, flags)
+            Service(number = 263, looks = [Look::name(Gpr::rsi)], fills = Fills::nothing, returns = true),
+            // renameat(folder, name, folder, name)
+            Service(number = 264, looks = [Look::name(Gpr::rsi), Look::name(Gpr::r10)], fills = Fills::nothing, returns = true)
+        ]
+    }
+
+    fn find(number: Bits(64), services: List<Service>) → Option<Service> {
+        match services {
+            Nil => None,
+            Cons(s, _) with (later) => if beq(number, bv(s.number, 64)) { Some(s) } else { later }
+        }
+    }
+
+    fn service(number: Bits(64)) → Option<Service> { find(number, services) }
+
+    // A thread that asked at `v` for `s` may be back at `w`.
+    record Returned(s: Service, v, w: View) {
+        returns: s.returns = true,
+        rip: w.rip = v.rip + bv(2, 64),
+        gpr: (g: Gpr) → SysCall::spoils(g) = false → beq(g, Gpr::rax) = false → Gprs::get(w.gpr, g) = Gprs::get(v.gpr, g),
+        vec: w.vec = v.vec,
+        kept: w.kept = v.kept,
+        mem: (la: Linear) → Fills::covers(s.fills, v.gpr, la) = false → w.mem(la) = v.mem(la),
+    }
+
+    // It is one of the calls above, and what Linux may fill is the thread's to write.
+    record Known(own: Rights, v: View) {
+        call: Service,
+        listed: service(v.gpr.rax) = Some(call),
+        room: (la: Linear) → Fills::covers(call.fills, v.gpr, la) = true → own.writes(la) = true,
+    }
+
+    fn kernel(own: Rights) → Kernel { Kernel(knows = Known(own), answers = λ v w => (s: Service) → service(v.gpr.rax) = Some(s) → Returned(s, v, w)) }
+
+    fn bytes(mem: Bytewise, start: Linear, size: Nat) → List<Byte> {
+        match size generalizing (start) {
+            Zero => Nil,
+            Succ(_) with (rest) => Cons(mem(start), rest(start + bv(1, 64)))
+        }
+    }
+
+    // The bytes from `start` up to a zero, or `most` of them.
+    fn name(mem: Bytewise, start: Linear, most: Nat) → List<Byte> {
+        match most generalizing (start) {
+            Zero => Nil,
+            Succ(_) with (rest) => if beq(mem(start), bv(0, 8)) { Nil } else { Cons(mem(start), rest(start + bv(1, 64))) }
+        }
+    }
+
+    // Linux looks at so many bytes of a name, and refuses it if the end isn't among them.
+    fn longest → Nat { 4096 }
+
+    fn Look::text(look: Look, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
+        match look {
+            counted(start, size) => bytes(mem, word(start), Bits::toNat(word(size))),
+            name(start) => Linux::name(mem, word(start), longest)
+        }
+    }
+
+    fn looks(number: Bits(64)) → List<Look> {
+        match service(number) {
+            Some(s) => s.looks,
+            None => Nil
+        }
+    }
+
+    // AT_FDCWD, as a word of 32 bits: the folder that the program is in.
+    fn here → Bits(64) { bv(0xFFFF_FF9C, 64) }
+
+    // O_RDONLY and O_CLOEXEC: to read it, and not for programs that this one starts.
+    fn to_read → Bits(64) { bv(0x80000, 64) }
+
+    fn first_text(texts: List<List<Byte>>) → List<Byte> {
+        match texts {
+            Nil => Nil,
+            Cons(t, _) => t
+        }
+    }
+
+    // A call by its number, the six words that it can have, and the texts that it shows.
+    fn said(number, rdi, rsi, rdx, r10, r8, r9: Bits(64), texts: List<List<Byte>>) → Request {
+        if beq(number, bv(1, 64)) {
+            Request::write(rdi, first_text(texts))
+        } else if beq(number, bv(0, 64)) {
+            Request::read(rdi, Bits::toNat(rdx))
+        } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_read) {
+            Request::open(first_text(texts))
+        } else if beq(number, bv(3, 64)) {
+            Request::close(rdi)
+        } else if beq(number, bv(231, 64)) {
+            Request::exit(rdi)
+        } else {
+            Request::other(number, [rdi, rsi, rdx, r10, r8, r9], texts)
+        }
+    }
+
+    fn asked(number: Bits(64), word: Gpr → Bits(64), mem: Bytewise) → Request { said(number, word(Gpr::rdi), word(Gpr::rsi), word(Gpr::rdx), word(Gpr::r10), word(Gpr::r8), word(Gpr::r9), List::map(λ look => Look::text(look, word, mem), looks(number))) }
+
+    fn Sight::request(s: Sight) → Request { asked(Table::get(s.gpr, Gpr::rax), Table::get(s.gpr), s.mem) }
+
+    // From `start` on the thread can read the bytes `t`.
+    fn Text(own: Rights, mem: Bytewise, start: Linear, t: List<Byte>) → Sort {
+        match t generalizing (start) {
+            Nil => Unit,
+            Cons(b, _) with (Rest) => Pair<Pair<Rights::Readable(own, start), mem(start) = b>, Rest(start + bv(1, 64))>
+        }
+    }
+
+    theorem text_bytes({ own: Rights }, { mem, seen: Bytewise }, same: (la: Linear) → Rights::Readable(own, la) → seen(la) = mem(la), start: Linear, t: List<Byte>, h: Text(own, mem, start, t)): bytes(seen, start, List::length(t)) = t {
+        match t generalizing (start, h) {
+            Nil => Refl(),
+            Cons(b, t) with (rest) => {
+                have first: seen(start) = b := chain(same(start, h.fst.fst), h.fst.snd);
+                have more: bytes(seen, start + bv(1, 64), List::length(t)) = t := rest(start + bv(1, 64), h.snd);
+                chain(map_eq(λ(x: Byte) => Cons(x, bytes(seen, start + bv(1, 64), List::length(t))), _, _, first), map_eq(Cons(b), _, _, more))
+            }
+        }
+    }
+}

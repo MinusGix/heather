@@ -1,0 +1,59 @@
+// Nobody moves pages. A heap that has nothing but its own region gives a block of many pages if
+// as many free ones lie side by side, and refuses otherwise.
+import std::word;
+import std::num;
+import std::memory::lists;
+import self::mover;
+import self::state;
+
+struct Alone(count: u64) {}
+
+theorem none_asked({ k: Nat }, some: 1 <= k, no: 0 + k <= 0): Empty { by omega }
+
+theorem none_held(i: Nat, no: i < 0): Empty { by omega }
+
+theorem no_words: 0 = 512 * 0 { by omega }
+
+theorem no_room(n: Nat, room: n <= 512 * 0): n = 0 { by omega }
+
+instance({ count: u64 }) Mover<Alone(count)> {
+    most := 0,
+    place := λ m _ => (0, m),
+    out := λ m _ _ _ => m,
+    back := λ m _ _ _ => m,
+    done := λ m _ _ => m
+}
+
+theorem nothing_fits(xs: List<u64>, none: len(xs) = 0): xs = Nil {
+    match xs {
+        Nil => Refl(),
+        Cons(_, _) => false_elim(succ_ne_zero(_, none))
+    }
+}
+
+fn Alone::nothing(count: u64) → Places { Places::mk(512 * count.toNat(), λ _ => 0, λ _ => Nil, 0) }
+
+theorem Alone::unchanged(count: u64, b: Nat): SameSize(Alone::nothing(count), Alone::nothing(count), b) { SameSize::mk(Besides::mk(Refl(), λ _ _ => Refl(), λ _ _ => Refl()), Refl()) }
+
+instance({ count: u64 }) Moves<Alone(count)> {
+    seen := λ _ => Alone::nothing(count),
+    long := λ _ _ => no_words,
+    part := λ _ _ => le_refl(0),
+    same := λ _ _ _ => Refl(),
+    placed := λ _ _ some room => false_elim(none_asked(some, room)),
+    went := λ _ _ _ i _ no => false_elim(none_held(i.toNat(), no)),
+    came := λ _ _ i _ _ no => false_elim(none_held(i.toNat(), no)),
+    left := λ _ b k none => {
+        rw(-none);
+        NoPlace::mk((Alone::unchanged(count, b.toNat())).besides, Refl(), Refl())
+    },
+    write := λ m _ _ => m,
+    wrote := λ _ b xs room => {
+        have empty := nothing_fits(xs, no_room(_, room));
+        rw(empty);
+        Wrote::mk(Alone::unchanged(count, b), Refl())
+    }
+}
+
+// A heap in a region of its own.
+fn State::alone<count: u64>(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → State<Alone(count), count> { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }

@@ -67,11 +67,15 @@ namespace View {
     fn at(v: View, la: Linear) → View { v with { rip = la } }
 }
 
-// `P`, and before it every need in `ns`. With no needs this is `P` itself.
+// `P`, and before it every need in `ns`. With no needs this is `P` itself. A feature that `own`
+// lists asks for nothing.
 fn Needing(own: Rights, ns: List<Need>, P: Sort) → Sort {
     match ns {
         Nil => P,
-        Cons(n, ns) => Sigma(|met: Need::Met(own, n)| Needing(own, ns, P))
+        Cons(n, ns) => match n {
+            uses(f) => if List::contains(own.features, f) { Needing(own, ns, P) } else { Empty },
+            _ => Sigma(|met: Need::Met(own, n)| Needing(own, ns, P))
+        }
     }
 }
 

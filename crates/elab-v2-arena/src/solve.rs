@@ -2,6 +2,8 @@ use heather_k1::hash::{HashMap, HashSet};
 use super::{Module, Result, ensure};
 use Node::*;
 
+pub(crate) const UNSOLVED: &str = "unsolved implicit";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExprId(u32);
 impl ExprId {
@@ -214,6 +216,10 @@ macro_rules! nodes {
             pub fn level(self) -> Option<u32> {
                 match self { $($level(l) => Some(l),)* _ => None }
             }
+            /// The same with another level, if it has one.
+            pub fn leveled(self, to: u32) -> Self {
+                match self { $($level(_) => $level(to),)* other => other }
+            }
             #[inline]
             pub fn map(self, mut f: impl FnMut(ExprId, u32) -> Result<ExprId>) -> Result<Self> {
                 Ok(match self {
@@ -264,6 +270,8 @@ struct Slot {
     ty: ExprId,
     solution: Option<ExprId>,
     watch: Option<usize>,
+    /// Whether a class is about it, as in `CommMonoid<u64>(?op)`.
+    asked: bool,
 }
 struct Equation {
     /// The kernel compares these sides anyway, so they only matter while they
@@ -290,6 +298,13 @@ struct About {
     /// Whether a metavariable is written anywhere in it. If not, no solution
     /// can change it.
     holes: bool,
+}
+
+impl About {
+    /// Whether none of `n` variables occurs, from `cut` on. No if that isn't known.
+    fn lacks(self, cut: u32, n: usize) -> bool {
+        cut as usize + n <= 63 && self.free >> cut & ((1 << n) - 1) == 0
+    }
 }
 
 /// What [Arena::aside] keeps.
@@ -351,6 +366,10 @@ pub(super) struct Arena {
     patient: bool,
     /// Do so in the next attempt before trying anything else.
     pub(super) expectant: bool,
+    /// Whether the declaration has a `let`.
+    pub(super) has_lets: bool,
+    /// If a hole sees a variable and also gets it as an argument, take the argument.
+    presuming: bool,
     /// Comparing the sides of a proof by evaluation. Its calls are there to be
     /// evaluated, so little is spent on whether their arguments are equal.
     pub(super) proving: bool,
@@ -559,6 +578,7 @@ impl Arena {
         self.leaves.clear();
         self.questions.clear();
         self.stated = 0;
+        self.has_lets = false;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);
@@ -630,7 +650,7 @@ impl Arena {
             "blocked conversion",
         )?;
         if self.slots.len() != self.trail.len() {
-            let e = Box::<super::Error>::from("unsolved implicit");
+            let e = Box::<super::Error>::from(UNSOLVED);
             let site = self.slots.iter().find(|s| s.solution.is_none()).and_then(|s| s.site);
             return Err(if let Some(span) = site { e.at(span) } else { e });
         }
@@ -797,6 +817,7 @@ impl Arena {
             ty,
             solution: None,
             watch: None,
+            asked: false,
         });
         let mut x = self.put(Meta(m))?;
         for i in (0..ctx.len()).rev() {
@@ -832,7 +853,8 @@ impl Arena {
         if if matches!(op, Op::Zonk) { !about.holes } else { about.loose <= cut } { return Ok(x) }
         // If the variable isn't here, it doesn't matter what it stands for.
         let op = match op {
-            Op::Sub(_) if cut < 63 && about.free >> cut & 1 == 0 => Op::Drop,
+            Op::Sub(_) if about.lacks(cut, 1) => Op::Drop(1),
+            Op::Apply(args) if about.lacks(cut, args.len()) => Op::Drop(args.len() as u32),
             op => op,
         };
         self.tick(d)?;
@@ -851,7 +873,7 @@ impl Arena {
         let key = match op {
             Op::Shift(n) if sharing => at(0, n),
             Op::Sub(a) if sharing => at(1, a.0),
-            Op::Drop if sharing => at(2, 0),
+            Op::Drop(n) if sharing => at(2, n),
             _ => None,
         };
         let once = sharing && matches!(op, Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) | Op::Move(..));
@@ -862,7 +884,8 @@ impl Arena {
                 Op::Shift(n) => Var(i.checked_add(n).ok_or("index overflow")?),
                 Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
-                Op::Sub(_) | Op::Drop => Var(i - 1),
+                Op::Sub(_) => Var(i - 1),
+                Op::Drop(n) => Var(i - n),
                 Op::Prefix(args) => {
                     let value = *args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
                     return if cut == 0 { Ok(value) } else { self.walk(value, 0, d + 1, Op::Shift(cut)) };
@@ -961,17 +984,44 @@ impl Arena {
     /// A bound on the variables a term mentions, except through metavariables.
     pub fn bound(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
     /// Whether a term mentions no variables, except through metavariables.
-    pub fn is_closed(&self, x: ExprId) -> bool { self.about[x.index()].loose == 0 }
+    pub fn is_closed(&self, x: ExprId) -> bool { self.loose(x) == 0 }
+    /// One more than the largest index of a variable that is free in `x`, or 0.
+    pub fn loose(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
 
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        self.finds(x, index, d, &mut HashSet::default())
+    }
+
+    /// `without` has the terms that don't mention the variable. A term that is
+    /// used in many places is looked through once.
+    fn finds(&mut self, x: ExprId, index: u32, d: usize, without: &mut HashSet<(ExprId, u32)>) -> Result<bool> {
         if self.about[x.index()].loose <= index { return Ok(false) }
+        if let Var(i) = self.get(x) { return Ok(i == index) }
+        if without.contains(&(x, index)) { return Ok(false) }
         self.tick(d)?;
-        let mut found = self.get(x) == Var(index);
+        let mut found = false;
         self.get(x).map(|child, bind| {
-            found = found || self.depends_on(child, index + bind, d + 1)?;
+            found = found || self.finds(child, index + bind, d + 1, without)?;
             Ok(child)
         })?;
+        if !found { without.insert((x, index)); }
         Ok(found)
+    }
+
+    /// Whether a variable is written in a term. What a hole could mention
+    /// doesn't count.
+    pub(super) fn mentions(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        // A term can have the same part many times.
+        let mut seen = heather_k1::hash::HashSet::default();
+        let mut todo = vec![(x, index)];
+        while let Some((x, index)) = todo.pop() {
+            if self.about[x.index()].loose <= index { continue }
+            self.tick(d)?;
+            if self.get(x) == Var(index) { return Ok(true) }
+            if matches!(self.head_of(x), Meta(_)) || !seen.insert((x, index)) { continue }
+            self.get(x).map(|child, bind| { todo.push((child, index + bind)); Ok(child) })?;
+        }
+        Ok(false)
     }
 
     /// Whether the type of a later argument mentions the one before `rest`.
@@ -1044,6 +1094,8 @@ impl Arena {
                     own
                 }
             };
+            // The last arguments come first here.
+            let i = if self.presuming && vars.lookup(i).is_some() { ASIDE + vars.len } else { i };
             if !vars.push(i) {
                 return Ok(false);
             }
@@ -1195,9 +1247,9 @@ impl Arena {
             };
         }
         let new = MetaId(self.slots.len().try_into().map_err(|_| "meta overflow")?);
-        let Slot { site, scope, .. } = self.slots[m.0 as usize];
+        let Slot { site, scope, asked, .. } = self.slots[m.0 as usize];
         let scope = keep.iter().take(scope).filter(|k| **k).count();
-        self.slots.push(Slot { site, scope, ty, solution: None, watch: None });
+        self.slots.push(Slot { site, scope, ty, solution: None, watch: None, asked });
         let mut body = self.put(Meta(new))?;
         for (k, _) in keep.iter().enumerate().filter(|(_, keep)| **keep) {
             let v = self.put(Var((keep.len() - 1 - k) as u32))?;
@@ -1414,12 +1466,14 @@ impl Arena {
         Ok(Some(seen.len()))
     }
     /// Whether two terms are written the same, seeing through solved
-    /// metavariables. Those give one term several IDs, and unfolding
-    /// both can cost millions of steps. Gives up on very large terms.
+    /// metavariables. Those give one term several IDs, and so do universes,
+    /// which each use of a name finds by itself. Unfolding both can cost
+    /// millions of steps. Gives up on very large terms.
     pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
         const VISITS: usize = 4096;
         if self.get(a) == self.get(b) { return Ok(true); }
         let mut todo = vec![(a, b)];
+        let mut lists = vec![];
         let mut seen = HashSet::default();
         while let Some((x, y)) = todo.pop() {
             // A solved hole is a function of its whole context, whose types
@@ -1428,13 +1482,28 @@ impl Arena {
             let (l, r) = (self.get(x), self.get(y));
             if l == r || !seen.insert((x, y)) { continue; }
             self.tick(0)?;
-            if seen.len() > VISITS || l.children().len() == 0
-                || std::mem::discriminant(&l) != std::mem::discriminant(&r)
-            {
-                return Ok(false);
+            if seen.len() > VISITS || std::mem::discriminant(&l) != std::mem::discriminant(&r) { return Ok(false) }
+            let levels = match (l, r) {
+                (Global(i, a), Global(j, b)) | (Rec(i, a), Rec(j, b)) if i == j => { if !lists.contains(&(a, b)) { lists.push((a, b)); } Ok(()) }
+                _ if l.level().is_some() => self.levels.agree_one(l.level().unwrap(), r.level().unwrap()),
+                _ if l.children().len() == 0 => return Ok(false),
+                _ => Ok(()),
+            };
+            match levels {
+                Ok(()) => {}
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => return Ok(false),
             }
             // The last child is usually what differs, so look there first.
             todo.extend(l.children().zip(r.children()));
+        }
+        // Few terms differ in their universes alone, so this comes last.
+        for (a, b) in lists {
+            match self.levels.agree(a, b) {
+                Ok(()) => {}
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => return Ok(false),
+            }
         }
         Ok(true)
     }
@@ -1549,6 +1618,8 @@ impl Arena {
     /// The hole that keeps `x` from reducing.
     fn blocker(&mut self, module: &Module, x: ExprId, d: usize) -> Result<Option<MetaId>> {
         if let Some(m) = self.flex(x) { return Ok(Some(m)) }
+        // Each step down computes, which can take long for a word of 64 bits.
+        if self.unsolved(x)? == 0 { return Ok(None) }
         let (head, args) = self.head_args(x);
         let on = match head {
             Fst(p) | Snd(p) => Some(p),
@@ -1604,6 +1675,66 @@ impl Arena {
         }
         Ok(())
     }
+    /// The class of an instance that is still to be found.
+    pub(super) fn asked_about(&mut self, class: ExprId) -> Result<()> {
+        let class = self.zonk(class)?;
+        for arg in self.head_args(class).1 {
+            if let Some(m) = self.flex(arg) { self.slots[m.0 as usize].asked = true; }
+        }
+        Ok(())
+    }
+    /// If `?op(t, ?f(x))` is `xor(t, count(x))`, take `xor` for `?op` and `count(x)` for `?f(x)`. This is a
+    /// guess, and only for a function that a class is about. Without it, the first instance for the
+    /// type would say what the function is.
+    fn names_function(&mut self, module: &Module, call: ExprId, value: ExprId, d: usize) -> Result<bool> {
+        let Some(m) = self.flex(call) else { return Ok(false) };
+        let Slot { asked: true, scope, .. } = self.slots[m.0 as usize] else { return Ok(false) };
+        let (mut f, mut g) = (self.zonk(call)?, self.beta(value)?);
+        // The first arguments of a hole are what it can see where it was made.
+        let given = self.head_args(f).1.len().saturating_sub(scope);
+        let mut args = vec![];
+        for _ in 0..given {
+            let (App(h, x), App(k, y)) = (self.get(f), self.get(g)) else { return Ok(false) };
+            args.push((x, y));
+            (f, g) = (h, k);
+        }
+        if given == 0 { return Ok(false) }
+        let mark = self.mark();
+        let agree = self.assign(module, f, g).and_then(|done| {
+            ensure(done, "non-pattern")?;
+            args.into_iter().rev().try_for_each(|(x, y)| self.compare(module, x, y, d + 1, false))
+        });
+        match agree {
+            Ok(()) => { module.presumed.set(true); return Ok(true) }
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => self.rollback(mark),
+        }
+        Ok(false)
+    }
+    /// Fill holes such as `?k` in `?k(x) = read(x, y)`, where `x` is a variable
+    /// that `?k` can also see. This takes `λ x. read(x, y)`. It is a guess, since
+    /// `λ _. read(x, y)` fits too. Tells whether it filled any.
+    pub(super) fn presume_functions(&mut self, module: &Module) -> Result<bool> {
+        let from = self.trail.len();
+        for j in 0..self.waiting.len() {
+            if !self.waiting[j].active { continue }
+            let mark = self.mark();
+            let (x, y) = (self.zonk(self.waiting[j].lhs)?, self.zonk(self.waiting[j].rhs)?);
+            let (x, y) = if self.is_flex(x) { (x, y) } else { (y, x) };
+            if !self.is_flex(x) || self.is_flex(y) { continue }
+            self.presuming = true;
+            let filled = self.assign(module, x, y);
+            self.presuming = false;
+            match filled {
+                Ok(true) => { self.waiting[j].active = false; self.retired.push(j) }
+                Err(e) if e.is_resource_error() => return Err(e),
+                _ => self.rollback(mark),
+            }
+        }
+        if self.trail.len() == from { return Ok(false) }
+        self.wake(module, from).map(|()| true)
+    }
+
     /// Nothing else will fill the holes that equations still wait for, so
     /// compare each one now.
     pub(super) fn match_waiting(&mut self, module: &Module) -> Result<()> {
@@ -1757,23 +1888,28 @@ impl Arena {
             return Ok(None);
         }
         // A hole takes a call as written below, so don't compute it first.
+        let mut early = false;
         if !self.trying && self.flex(a).is_some() != self.flex(b).is_some() {
             let (hole, value) = if self.flex(a).is_some() { (a, original.1) } else { (b, original.0) };
-            let value = self.zonk(value)?;
+            // `(λ x. f(x))(a)` is the call `f(a)`.
+            let value = self.beta(value)?;
             if matches!(self.head_of(value), Global(..)) {
                 let mark = self.mark();
                 let hole = self.zonk(hole)?;
                 match self.assign(module, hole, value) {
                     Ok(true) => return Ok(None),
                     Err(e) if e.is_resource_error() => return Err(e),
+                    // What `?f(?x)` is depends on `?x`, however the value is written.
+                    Ok(false) => { early = self.flex(hole).is_some() && self.unsolved(value)? == 0; self.rollback(mark) }
                     _ => self.rollback(mark),
                 }
             }
         }
         if self.eager && !self.trying && self.agree_by_arguments(module, a, b, d, defer)? { return Ok(None) }
-        let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
-        let a = self.whnf(module, a, d)?;
-        let b = self.whnf(module, b, d)?;
+        let (a, b) = if early { (a, b) } else {
+            let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
+            (self.whnf(module, a, d)?, self.whnf(module, b, d)?)
+        };
         // Parts of an expensive value are often expensive too.
         if self.impatient(start, d) && let Some(same) = self.ask_same(module, original.0, original.1)? {
             return ensure(same, "type mismatch").map(|()| None);
@@ -1794,7 +1930,7 @@ impl Arena {
             // says which methods it has, and simp matches rules by their heads.
             for (hole, value, written) in [(a, b, original.1), (b, a, original.0)] {
                 if self.flex(hole).is_none() { continue }
-                let written = self.zonk(written)?;
+                let written = self.beta(written)?;
                 let named = matches!(self.head_of(written), Global(..));
                 match self.assign(module, hole, if named { written } else { value }) {
                     // Unfolding can drop a variable that the hole must not use.
@@ -1813,6 +1949,10 @@ impl Arena {
             for x in [a, b] {
                 if let Some((m, n)) = self.unknown_record(module, x, d)? && self.expand(module, m, n)? { return Ok(Some((a, b))) }
             }
+        }
+        if self.eager && !self.trying && left.is_some() != right.is_some() {
+            let (hole, value) = if left.is_some() { (a, original.1) } else { (b, original.0) };
+            if self.names_function(module, hole, value, d)? { return Ok(None) }
         }
         let blockers = if self.trying || !self.patient || left.or(right).is_some() { [None; 2] } else {
             [self.blocker(module, a, d)?, self.blocker(module, b, d)?]
@@ -1895,8 +2035,8 @@ impl Inverse {
 enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
-    /// Lower the variables past one that doesn't occur.
-    Drop,
+    /// Lower the variables past so many that don't occur.
+    Drop(u32),
     Prefix(&'a [ExprId]),
     /// Several arguments at once, the last one for the innermost variable.
     Apply(&'a [ExprId]),
@@ -1934,6 +2074,39 @@ mod tests {
         assert_eq!(a.zonk(f)?, f);
         assert_eq!(a.zonk(ty)?, domain);
         assert_eq!(a.zonk(fx)?, fx);
+        Ok(())
+    }
+
+    // Each step of a long computation applies a function whose body has the
+    // result so far. Renumbering that result again each time is quadratic.
+    #[test]
+    fn arguments_go_past_a_big_term_once() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let zero = a.put(Zero)?;
+        let mut big = |v: u32| {
+            let f = a.put(Var(v))?;
+            (0..90).try_fold(zero, |x, _| a.put(App(f, x)))
+        };
+        let (high, by_one, by_two) = (big(70)?, big(69)?, big(68)?);
+        let x = a.put(Var(0))?;
+        let y = a.put(Var(1))?;
+        for (args, lowered) in [(vec![zero], by_one), (vec![zero, zero], by_two)] {
+            let mut spent = vec![];
+            for head in [x, y] {
+                let body = a.put(App(head, high))?;
+                let before = a.levels.steps();
+                let out = a.instantiate(body, &args)?;
+                spent.push(a.levels.steps() - before);
+                assert!(matches!(a.get(out), App(_, x) if x == lowered));
+                // A body that hasn't been seen.
+                let again = a.put(Succ(body))?;
+                let before = a.levels.steps();
+                a.instantiate(again, &args)?;
+                spent.push(a.levels.steps() - before);
+            }
+            assert!(spent[0] > 90 && spent[1..].iter().all(|&n| n < 10), "{spent:?}");
+        }
         Ok(())
     }
 
@@ -2297,3 +2470,73 @@ mod scaling {
     }
 }
 
+/// What `?f(?x)` is depends on `?x`, so the other side isn't computed before
+/// `?x` is known.
+#[test]
+fn a_hole_that_must_wait_does_not_compute_the_other_side() -> Result<()> {
+    let mut module = Module::default();
+    module.extend_with(&heather_syntax_v2::parse_file("fn down(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => down(k) } }"), drop)?;
+    let down = module.names.get("down").unwrap();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(super::GAS as usize);
+    let nat = a.put(Nat)?;
+    let function = a.put(Pi(nat, nat))?;
+    let (f, x) = (a.fresh(&[], function)?, a.fresh(&[], nat)?);
+    let left = a.put(App(f, x))?;
+    let (down, many) = (a.put(Global(down, 0))?, a.put(Lit(200))?);
+    let right = a.put(App(down, many))?;
+    let before = a.levels.steps();
+    a.attempt(&module, left, right, true)?;
+    let steps = a.levels.steps() - before;
+    assert!(steps < 100, "{steps} steps");
+    // Once `?f` is known, the two are compared.
+    let zero = a.put(Zero)?;
+    let nothing = a.put(Lam(nat, zero))?;
+    a.attempt(&module, f, nothing, true)?;
+    assert!(a.levels.steps() - before > 200);
+    assert!(a.waiting.iter().all(|w| !w.active));
+    Ok(())
+}
+
+/// `(λ x. down(x))(200)` is a call too, and a hole takes it without computing it.
+#[test]
+fn a_hole_takes_the_call_that_a_lambda_gives() -> Result<()> {
+    let mut module = Module::default();
+    module.extend_with(&heather_syntax_v2::parse_file("fn down(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => down(k) } }"), drop)?;
+    let down = module.names.get("down").unwrap();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(super::GAS as usize);
+    let (nat, x) = (a.put(Nat)?, a.put(Var(0))?);
+    let hole = a.fresh(&[], nat)?;
+    let (down, many) = (a.put(Global(down, 0))?, a.put(Lit(200))?);
+    let (inner, call) = (a.put(App(down, x))?, a.put(App(down, many))?);
+    let function = a.put(Lam(nat, inner))?;
+    let right = a.put(App(function, many))?;
+    let before = a.levels.steps();
+    a.attempt(&module, hole, right, true)?;
+    let steps = a.levels.steps() - before;
+    assert!(steps < 100, "{steps} steps");
+    assert_eq!(a.zonk(hole)?, call);
+    Ok(())
+}
+
+/// Finding out what keeps a term from reducing computes it, which can take long.
+#[test]
+fn a_term_without_holes_is_not_searched_for_one() {
+    let mut a = Arena::default();
+    a.reset();
+    let (n, x) = (a.put(Nat).unwrap(), a.put(Var(0)).unwrap());
+    let motive = a.put(Lam(n, n)).unwrap();
+    let id = a.put(Lam(n, x)).unwrap();
+    let step = a.put(Lam(n, id)).unwrap();
+    // Each of these waits for the one inside it, and the last for a variable.
+    let stuck = (0..50).fold(x, |inner, _| {
+        let inner = a.put(App(id, inner)).unwrap();
+        a.put(ElimNat(motive, x, step, inner)).unwrap()
+    });
+    let before = a.levels.steps();
+    assert_eq!(a.blocker(&Module::default(), stuck, 0), Ok(None));
+    assert_eq!(a.levels.steps(), before);
+}

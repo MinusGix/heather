@@ -1,0 +1,586 @@
+// What Linux's calls answer, and how reading and writing come out of it.
+//
+//   Answer                  what one call says (`answer`): it did it, a signal interrupted it, or it failed
+//   Send, Receive, Open,    the calls that a program is made of. A target says what they are
+//   Rename, Tell            in instructions
+//   File, Folder, Ticking   what a program gets: a call that a signal interrupted is made
+//                           again, and a text that is taken in parts is sent in parts
+//
+// What is assumed about Linux has a name. A theorem says which of them it needs:
+//
+//   Takes      if `write` says that it took `n` bytes, it took the first `n` that it was given
+//   Gives      the bytes that `read` gives are the next ones of the input
+//   Renames    `rename` puts the whole new file in the place of the old one, or does nothing
+//
+// All else holds for any answers. A number that can't be true is noticed, a clock that goes
+// back is held (`Forward`), and what a file will give is never assumed.
+import self::text;
+export import self::answer;
+import self::error;
+import self::write;
+import self::read;
+import self::files;
+import self::drafts;
+import self::clock;
+import std::core::loop;
+import std::core::result;
+import std::core::source;
+import std::data::list::list;
+import std::num;
+import std::word;
+import std::tactic::ground;
+
+// # One call
+// `left` is how often a signal will still come in this run. Only proofs look at it.
+fn Answer::Less<F, A>(left: F → Nat, from: F, got: Pair<Answer<A>, F>) → Sort {
+    match got {
+        (Answer::interrupted, after) => left(after) < left(from),
+        _ => Unit,
+    }
+}
+
+// What one call gives, with the reason why it can be made again.
+inductive Went<F, A>(left: F → Nat, from: F) {
+    did(a: A, after: F),
+    interrupted(after: F, less: left(after) < left(from)),
+    failed(why: Error, after: F),
+}
+
+fn Went::known<F, A>(left: F → Nat, from: F, got: Pair<Answer<A>, F>) → Answer::Less(left, from, got) → Went<F, A>(left, from) {
+    match got {
+        (Answer::did(a), after) => λ _ => Went::did(a, after),
+        (Answer::interrupted, after) => λ less => Went::interrupted(after, less),
+        (Answer::failed(why), after) => λ _ => Went::failed(why, after),
+    }
+}
+
+// Calls again after a signal.
+fn insist<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F) → Pair<Result<A, Error>, F> decreases left(from) {
+    match Went::known(left, from, call(from), less(from)) {
+        did(a, after) => (Ok(a), after),
+        interrupted(after, _) => insist(left, call, less, after),
+        failed(why, after) => (Err(why), after),
+    }
+}
+
+// What comes of one call, if `again` is what comes of all the others.
+fn settled<F, A>(got: Pair<Answer<A>, F>, again: F → Pair<Result<A, Error>, F>) → Pair<Result<A, Error>, F> {
+    match got {
+        (Answer::did(a), after) => (Ok(a), after),
+        (Answer::interrupted, after) => again(after),
+        (Answer::failed(why), after) => (Err(why), after),
+    }
+}
+
+theorem Went::settles<F, A>(left: F → Nat, from: F, again: F → Pair<Result<A, Error>, F>, got: Pair<Answer<A>, F>, less: Answer::Less(left, from, got)): settled(got, again) = match Went::known(left, from, got, less) {
+    did(a, after) => (Ok(a), after),
+    interrupted(after, _) => again(after),
+    failed(why, after) => (Err(why), after),
+} {
+    match got {
+        (Answer::did(_), _) => Refl(),
+        (Answer::interrupted, _) => Refl(),
+        (Answer::failed(_), _) => Refl(),
+    }
+}
+
+// `insist` without the reason why it ends.
+theorem insist_is<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F): insist(left, call, less, from) = settled(call(from), insist(left, call, less)) {
+    rw(insist);
+    flip(Went::settles(left, from, insist(left, call, less), call(from), less(from)))
+}
+
+// What holds of one call that wasn't interrupted, and isn't lost by one that was, holds
+// when all is done.
+fn Insist<F, A>(P: F → Pair<Result<A, Error>, F> → Sort, from: F, got: Pair<Answer<A>, F>) → Sort {
+    match got {
+        (Answer::did(a), after) => P(from, (Ok(a), after)),
+        (Answer::interrupted, after) => ∀ last: Pair<Result<A, Error>, F>, P(after, last) → P(from, last),
+        (Answer::failed(why), after) => P(from, (Err(why), after)),
+    }
+}
+
+theorem insist_step<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from: F, Answer::Less(left, from, call(from)), P: F → Pair<Result<A, Error>, F> → Sort, from: F, all: ∀ later: F, left(later) < left(from) → P(later, insist(left, call, less, later)), got: Pair<Answer<A>, F>): ∀ less_now: Answer::Less(left, from, got), Insist(P, from, got) → P(from, match Went::known(left, from, got, less_now) {
+    did(a, after) => (Ok(a), after),
+    interrupted(after, _) => insist(left, call, less, after),
+    failed(why, after) => (Err(why), after),
+}) {
+    match got {
+        (Answer::did(_), _) => λ _ holds => holds,
+        (Answer::interrupted, after) => λ less_now holds => holds(_, all(after, less_now)),
+        (Answer::failed(_), _) => λ _ holds => holds,
+    }
+}
+
+theorem insist_rule<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from: F, Answer::Less(left, from, call(from)), P: F → Pair<Result<A, Error>, F> → Sort, one: ∀ from: F, Insist(P, from, call(from)), from: F): P(from, insist(left, call, less, from)) {
+    measure_induction(left, λ from => P(from, insist(left, call, less, from)), λ from all => {
+        rw(insist);
+        insist_step(left, call, less, P, from, all, call(from), less(from), one(from))
+    }, Succ(left(from)), from, below_next(left(from)))
+}
+
+theorem index_sub_is(n, k: Nat): index_sub(n, k) = n - k {
+    match n generalizing (k) {
+        Zero => by omega,
+        Succ(n) with (ih) => match k {
+            Zero => Refl(),
+            Succ(k) => {
+                rw(index_sub, ih(k));
+                by omega
+            },
+        },
+    }
+}
+
+theorem drop_shorter(t: Text, n: Nat, some: 0 < n ∧ n <= len(t)): len(drop(t, n)) < len(t) { by ground(len_drop(t, n), index_sub_is(len(t), n), some) }
+
+// An open file. `F` is what stands for it in the calls: a descriptor.
+struct File<F> {
+    raw: F,
+}
+
+// # Writing
+class Send<F: Type> {
+    // The answer is how many bytes it took.
+    send: &mut F → Text → Answer<Nat>,
+    signals: F → Nat,
+    less: ∀ file: F, ∀ t: Text, Answer::Less(signals, file, send(file, t)),
+}
+
+fn Took<F>(sent: F → Text, file: F, t: Text, got: Pair<Answer<Nat>, F>) → Sort {
+    match got {
+        (Answer::did(n), after) => sent(after) = sent(file) ++ take(t, n),
+        (_, after) => sent(after) = sent(file),
+    }
+}
+
+// Assumed of Linux: if it says that it took `n` bytes, it took the first `n`. Otherwise it
+// took nothing.
+class Takes<F: Send> {
+    sent: F → Text,
+    took: ∀ file: F, ∀ t: Text, Took(sent, file, t, F.send(file, t)),
+}
+
+namespace File {
+    // The first bytes of `t`, after any number of signals.
+    fn send_some<F: Send>(file: &mut F, t: Text) → Result<Nat, Error> {
+        let (answer, after) := insist(F.signals, λ file => F.send(file, t), λ file => F.less(file, t), file);
+        file := after;
+        answer
+    }
+
+    // All of `t`. Linux may take less than it is given, and then it is given the rest.
+    fn send_all<F: Send>(file: &mut F, t: Text) → Option<Error> decreases len(t) {
+        if t = b"" { None } else {
+            match send_some(&mut file, t) {
+                Ok(n) => if some: 0 < n && n <= len(t) {
+                    have shorter: len(drop(t, n)) < len(t) := drop_shorter(t, n, some);
+                    send_all(&mut file, drop(t, n))
+                } else { Some(Error::impossible) },
+                Err(why) => Some(why),
+            }
+        }
+    }
+}
+
+fn Asked<F>(sent: F → Text, t: Text, file: F, got: Pair<Result<Nat, Error>, F>) → Sort {
+    match got {
+        (Ok(n), after) => sent(after) = sent(file) ++ take(t, n),
+        (Err(_), after) => sent(after) = sent(file),
+    }
+}
+
+theorem asked_later<F>({ sent: F → Text }, { t: Text }, { before, file: F }, same: sent(file) = sent(before), got: Pair<Result<Nat, Error>, F>, asked: Asked(sent, t, file, got)): Asked(sent, t, before, got) {
+    match got {
+        (Ok(_), _) => by ground(asked, same),
+        (Err(_), _) => by ground(asked, same),
+    }
+}
+
+theorem asks_once<F>({ sent: F → Text }, { file: F }, { t: Text }, got: Pair<Answer<Nat>, F>, took: Took(sent, file, t, got)): Insist(Asked(sent, t), file, got) {
+    match got {
+        (Answer::did(_), _) => took,
+        (Answer::interrupted, _) => λ last asked => asked_later(took, last, asked),
+        (Answer::failed(_), _) => took,
+    }
+}
+
+theorem File::sends_some<F: Takes>(file: F, t: Text): Asked(F.sent, t, file, File::send_some(file, t)) {
+    rw(File::send_some);
+    insist_rule(F.signals, λ file => F.send(file, t), λ file => F.less(file, t), Asked(F.sent, t), λ file => asks_once(F.send(file, t), F.took(file, t)), file)
+}
+
+theorem File::sends_all<F: Takes>(t: Text, file: F): Arrived(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst) {
+    measure_induction(λ(t: Text) => len(t), λ t => ∀ file: F, Arrived(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst), λ t shorter file => {
+        have asked := File::sends_some(file, t);
+        rw(File::send_all);
+        if empty: t = b"" {
+            rw(empty);
+            flip(append_nil(F.sent(file)))
+        } else {
+            match File::send_some(file, t) {
+                (answer, after) => match answer {
+                    Err(_) => ⟨t, {
+                        rw(asked);
+                        Refl()
+                    }⟩,
+                    Ok(n) => {
+                        have whole: F.sent(after) ++ drop(t, n) = F.sent(file) ++ t := calc {
+                            F.sent(after) ++ drop(t, n) = (F.sent(file) ++ take(t, n)) ++ drop(t, n) := {
+                                rw(asked);
+                                Refl()
+                            },
+                            = F.sent(file) ++ take(t, n) ++ drop(t, n) := append_assoc(_, _, _),
+                            = F.sent(file) ++ t := by rw(take_append_drop(t, n)),
+                        };
+                        if some: 0 < n && n <= len(t) {
+                            let rest := shorter(drop(t, n), drop_shorter(t, n, some), after);
+                            rw(whole) in rest;
+                            rest
+                        } else {
+                            ⟨drop(t, n), flip(whole)⟩
+                        }
+                    },
+                },
+            }
+        }
+    }, Succ(len(t)), t, below_next(len(t)), file)
+}
+
+instance<F: Send> Attempt<File<F>> {
+    attempt := λ file t => {
+        let (trouble, raw) := File::send_all(file.raw, t);
+        (trouble, File { raw: raw })
+    }
+}
+
+instance<F: Takes> Attempts<File<F>> {
+    text := λ file => F.sent(file.raw),
+    arrives := λ file t => File::sends_all(t, file.raw)
+}
+
+// # Reading
+// The input ends, and so do the signals.
+fn Received::Less<F>(left: F → Nat, from: F, got: Pair<Answer<Text>, F>) → Sort {
+    match got {
+        (Answer::did(Nil), _) => Unit,
+        (Answer::failed(_), _) => Unit,
+        (_, after) => left(after) < left(from),
+    }
+}
+
+class Receive<F: Type> {
+    // It asks for as much as there is room for. No bytes mean the end.
+    receive: &mut F → Answer<Text>,
+    // Whatever `close` answers, the number is free again.
+    close: F → Unit,
+    left: F → Nat,
+    less: ∀ file: F, Received::Less(left, file, receive(file)),
+}
+
+fn Gave<F>(rest: F → Text, file: F, got: Pair<Answer<Text>, F>) → Sort {
+    match got {
+        (Answer::did(Nil), _) => rest(file) = b"",
+        (Answer::did(t), after) => rest(file) = t ++ rest(after),
+        (Answer::interrupted, after) => rest(file) = rest(after),
+        (Answer::failed(_), _) => Unit,
+    }
+}
+
+// Assumed of Linux: the bytes are the next ones, and none are lost to a signal.
+class Gives<F: Receive> {
+    rest: F → Text,
+    gave: ∀ file: F, Gave(rest, file, F.receive(file)),
+}
+
+theorem Received::signals<F>(left: F → Nat, from: F, got: Pair<Answer<Text>, F>, less: Received::Less(left, from, got)): Answer::Less(left, from, got) {
+    match got {
+        (Answer::did(_), _) => (),
+        (Answer::interrupted, _) => less,
+        (Answer::failed(_), _) => (),
+    }
+}
+
+fn Got::of<F>(answer: Pair<Result<Text, Error>, F>) → Pair<Got, F> {
+    match answer {
+        (Ok(Nil), after) => (Got::end, after),
+        (Ok(Cons(c, t)), after) => (Got::some(Cons(c, t)), after),
+        (Err(why), after) => (Got::failed(why), after),
+    }
+}
+
+fn receive_some<F: Receive>(file: F) → Pair<Got, F> { Got::of(insist(F.left, F.receive, λ file => Received::signals(F.left, file, F.receive(file), F.less(file)), file)) }
+
+theorem receives_less<F: Receive>(file: F): Got::Less(F.left, file, receive_some(file)) {
+    insist_rule(F.left, F.receive, _, λ file got => Got::Less(F.left, file, Got::of(got)), λ file => {
+        have less := F.less(file);
+        match F.receive(file) {
+            (Answer::did(Nil), _) => (),
+            (Answer::did(Cons(_, _)), _) => less,
+            (Answer::interrupted, after) => λ last later => {
+                have less: F.left(after) < F.left(file) := less;
+                match Got::of(last) {
+                    (Got::some(_), end) => {
+                        have later: F.left(end) < F.left(after) := later;
+                        have both: F.left(end) < F.left(file) := by omega;
+                        both
+                    },
+                    (Got::end, _) => (),
+                    (Got::failed(_), _) => (),
+                }
+            },
+            (Answer::failed(_), _) => (),
+        }
+    }, file)
+}
+
+theorem receives_next<F: Gives>(file: F): Got::Comes(F.rest, file, receive_some(file)) {
+    insist_rule(F.left, F.receive, _, λ file got => Got::Comes(F.rest, file, Got::of(got)), λ file => {
+        have gave := F.gave(file);
+        match F.receive(file) {
+            (Answer::did(Nil), _) => gave,
+            (Answer::did(Cons(_, _)), _) => gave,
+            (Answer::interrupted, after) => λ last later => {
+                have same: F.rest(file) = F.rest(after) := gave;
+                match Got::of(last) {
+                    (Got::some(_), _) => chain(same, later),
+                    (Got::end, _) => chain(same, later),
+                    (Got::failed(_), _) => (),
+                }
+            },
+            (Answer::failed(_), _) => (),
+        }
+    }, file)
+}
+
+instance<F: Receive> Fetch<File<F>> {
+    fetch := λ file => {
+        let (got, raw) := receive_some(file.raw);
+        (got, File { raw: raw })
+    },
+    close := λ file => F.close(file.raw),
+    left := λ file => F.left(file.raw),
+    less := λ file => {
+        have less := receives_less(file.raw);
+        match receive_some(file.raw) {
+            (Got::some(_), _) => less,
+            (Got::end, _) => (),
+            (Got::failed(_), _) => (),
+        }
+    }
+}
+
+instance<F: Gives> Fetches<File<F>> {
+    rest := λ file => F.rest(file.raw),
+    comes := λ file => {
+        have next := receives_next(file.raw);
+        match receive_some(file.raw) {
+            (Got::some(_), _) => next,
+            (Got::end, _) => next,
+            (Got::failed(_), _) => (),
+        }
+    }
+}
+
+// # Opening
+// Nothing is assumed about what a name gives. Whoever wants to know opens it and looks.
+class Open<D: Type, F: Type> {
+    open: &mut D → Text → Answer<F>,
+    signals: D → Nat,
+    less: ∀ disk: D, ∀ name: Text, Answer::Less(signals, disk, open(disk, name)),
+}
+
+struct Folder<D> {
+    raw: D,
+}
+
+fn File::of<F>(opened: Result<F, Error>) → Result<File<F>, Error> {
+    match opened {
+        Ok(file) => Ok(File { raw: file }),
+        Err(why) => Err(why),
+    }
+}
+
+fn Folder::got<D, F>(self: &mut Folder<D>, answer: Pair<Result<F, Error>, D>) → Result<File<F>, Error> {
+    self.raw := answer.snd;
+    File::of(answer.fst)
+}
+
+fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw)) }
+
+instance<F, D: Open<F>> Files<Folder<D>, File<F>> { open := Folder::open }
+
+// # Replacing a file
+class Rename<D: Type, F: Type> {
+    // A new file in the same folder, under a name that nobody has.
+    create: &mut D → Text → Answer<F>,
+    // Waits until the text is on the disk.
+    sync: &mut D → F → Answer<Unit>,
+    // These two also close the file. If it can't have the name, `rename` removes it.
+    rename: &mut D → F → Text → Answer<Unit>,
+    remove: &mut D → F → Unit,
+    signals: D → Nat,
+    less: ∀ disk: D, ∀ name: Text, Answer::Less(signals, disk, create(disk, name)),
+}
+
+fn Answer::trouble<A>(self: Answer<A>) → Option<Error> {
+    match self {
+        Answer::did(_) => None,
+        Answer::interrupted => Some(Error { number: 4 }),
+        Answer::failed(why) => Some(why),
+    }
+}
+
+fn Created<D, F: Takes>(held: D → Text → List<Text>, disk: D, got: Pair<Answer<F>, D>) → Sort {
+    (∀ other: Text, held(got.snd, other) = held(disk, other)) ∧ match got.fst {
+        Answer::did(file) => F.sent(file) = b"",
+        _ => Unit,
+    }
+}
+
+// Assumed of Linux: `rename` gives a name the new file at once, or leaves the old one, and
+// nothing else changes what a name holds. So nobody else may write to these names.
+class Renames<D: Rename<F>, F: Takes> {
+    held: D → Text → List<Text>,
+    created: ∀ disk: D, ∀ name: Text, Created(held, disk, D.create(disk, name)),
+    synced: ∀ disk: D, ∀ file: F, ∀ other: Text, held((D.sync(disk, file)).snd, other) = held(disk, other),
+    removed: ∀ disk: D, ∀ file: F, ∀ other: Text, held(D.remove(disk, file), other) = held(disk, other),
+    renamed: ∀ disk: D, ∀ file: F, ∀ name: Text, {
+        let mut after := disk;
+        let answer := D.rename(&mut after, file, name);
+        Placed(held(disk, name), held(after, name), F.sent(file), answer.trouble)
+    },
+    beside: ∀ disk: D, ∀ file: F, ∀ name, other: Text, ¬(other = name) → held((D.rename(disk, file, name)).snd, other) = held(disk, other),
+}
+
+namespace Folder {
+    fn draft<F, D: Rename<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), self.raw)) }
+
+    fn discard<F, D: Rename<F>>(self: &mut Folder<D>, draft: File<F>) {
+        self.raw.remove(draft.raw);
+    }
+
+    // The text is on the disk before the name stands for it. Otherwise the name could hold
+    // nothing after the power failed.
+    fn place<F, D: Rename<F>>(self: &mut Folder<D>, draft: File<F>, name: Text) → Option<Error> {
+        match self.raw.sync(draft.raw).trouble {
+            Some(why) => {
+                self.raw.remove(draft.raw);
+                Some(why)
+            },
+            None => self.raw.rename(draft.raw, name).trouble,
+        }
+    }
+}
+
+instance<F, D: Rename<F>> Drafts<Folder<D>, File<F>> {
+    draft := Folder::draft,
+    place := Folder::place,
+    discard := Folder::discard
+}
+
+fn Made<D, F: Takes>(held: D → Text → List<Text>, disk: D, got: Pair<Result<F, Error>, D>) → Sort {
+    (∀ other: Text, held(got.snd, other) = held(disk, other)) ∧ match got.fst {
+        Ok(file) => F.sent(file) = b"",
+        Err(_) => Unit,
+    }
+}
+
+theorem Folder::makes<F: Takes, D: Renames<F>>(disk: D, name: Text): Made(D.held, disk, insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk)) {
+    insist_rule(D.signals, λ disk => D.create(disk, name), _, Made(D.held), λ disk => {
+        have created := D.created(disk, name);
+        match D.create(disk, name) {
+            (answer, after) => match answer {
+                Answer::did(_) => created,
+                Answer::interrupted => λ last later => {
+                    let ⟨same, _⟩ := created;
+                    let ⟨kept, empty⟩ := later;
+                    ⟨λ other => chain(kept(other), same(other)), empty⟩
+                },
+                Answer::failed(_) => created,
+            },
+        }
+    }, disk)
+}
+
+theorem Folder::starts_empty<F: Takes, D: Renames<F>>(disk: Folder<D>, name: Text): Fresh((Folder::draft(disk, name)).fst) {
+    let ⟨_, empty⟩ := Folder::makes(disk.raw, name);
+    rw(Folder::draft, Folder::got, File::of);
+    match insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk.raw) {
+        (made, _) => match made {
+            Ok(_) => empty,
+            Err(_) => (),
+        },
+    }
+}
+
+theorem Folder::places<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name: Text): {
+    let mut after := disk;
+    let trouble := Folder::place(&mut after, draft, name);
+    Placed(D.held(disk.raw, name), D.held(after.raw, name), F.sent(draft.raw), trouble)
+} {
+    have synced := D.synced(disk.raw, draft.raw, name);
+    rw(Folder::place);
+    match D.sync(disk.raw, draft.raw) {
+        (answer, after) => match answer.trouble {
+            Some(_) => {
+                rw(D.removed(after, draft.raw, name));
+                Inl(synced)
+            },
+            None => {
+                let renamed := D.renamed(after, draft.raw, name);
+                rw(synced) in renamed;
+                renamed
+            },
+        },
+    }
+}
+
+theorem Folder::leaves_others<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name, other: Text, apart: ¬(other = name)): D.held((Folder::place(disk, draft, name)).snd.raw, other) = D.held(disk.raw, other) {
+    have synced := D.synced(disk.raw, draft.raw, other);
+    rw(Folder::place);
+    match D.sync(disk.raw, draft.raw) {
+        (answer, after) => match answer.trouble {
+            Some(_) => chain(D.removed(after, draft.raw, other), synced),
+            None => chain(D.beside(after, draft.raw, name, other, apart), synced),
+        },
+    }
+}
+
+instance<F: Takes, D: Renames<F>> Safe<Folder<D>, File<F>> {
+    held := λ disk name => D.held(disk.raw, name),
+    fresh := Folder::starts_empty,
+    drafted := λ disk name other => {
+        let ⟨same, _⟩ := Folder::makes(disk.raw, name);
+        same(other)
+    },
+    discarded := λ disk draft other => D.removed(disk.raw, draft.raw, other),
+    placed := Folder::places,
+    beside := Folder::leaves_others
+}
+
+// # The time
+struct Moment {
+    seconds: Nat,
+    nanoseconds: Nat,
+}
+
+class Tell<C> {
+    tell: &mut C → Answer<Moment>,
+}
+
+struct Ticking<C> {
+    raw: C,
+}
+
+// It has no answer only if we ask for a clock that there isn't. Behind `Forward` that is
+// the last time once more.
+instance<C: Tell> Clock<Ticking<C>> {
+    now := λ clock => {
+        let (answer, after) := C.tell(clock.raw);
+        (match answer {
+            Answer::did(moment) => moment.seconds * 1000000000 + moment.nanoseconds,
+            _ => 0,
+        }, Ticking { raw: after })
+    }
+}

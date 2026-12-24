@@ -8,9 +8,7 @@ import std::tactic;
 import x86::Arith::Scalar;
 import x86::Base::Bits;
 import x86::Init::Basic;
-import x86::State::Control;
 import x86::Std::BitVec;
-import x86::Syntax::General;
 import x86::Thread::Machine::Lists::{ self_nat };
 
 namespace Compare {
@@ -24,8 +22,19 @@ namespace Compare {
         impossible_ft(chain(flip(h), eq_subst_r(|x: Bits(n)| beq(x, bv(0, n)) == true, flip(none), same_zero(n))))
     }
 
+    // JNE jumps if the flag is clear.
+    theorem negated(b, c: Bool, e: Bool::not(b) == c): b == Bool::not(c) {
+        match b {
+            true => cong_fn(Bool::not, e),
+            false => cong_fn(Bool::not, e)
+        }
+    }
+
     // JB and JAE: the carry says which is smaller, without signs.
     theorem below64(a, b: Bits(64)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
+
+    // The flags of a comparison say `below` or `equal`.
+    theorem up_to64(a, b: Bits(64)): (Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) || beq(a - b, bv(0, 64))) = ble(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
 
     theorem below32(a, b: Bits(32)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
 

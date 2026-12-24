@@ -6,18 +6,24 @@ namespace Nat {
 
     theorem div_between(q, r, n, d: Nat, e: q + r == n, h: r < d): And::<q <= n, n < q + d> { ⟨by omega, by omega⟩ }
 
-    theorem div_known(n, d: Nat): Or::<d <= 0, And::<mul(div(n, d), d) <= n, n < mul(div(n, d), d) + d>> {
+    theorem div_known(n, d: Nat): Or::<d <= 0, And::<div(n, d) * d <= n, n < div(n, d) * d + d>> {
         match divmod_spec(n, d).right {
             Inl(h) => Inl(h),
-            Inr(h) => Inr(div_between(mul(div(n, d), d), mod(n, d), n, d, div_mul_add_mod(n, d), h))
+            Inr(h) => Inr(div_between(div(n, d) * d, mod(n, d), n, d, div_mul_add_mod(n, d), h))
         }
     }
 
-    // Nothing is taken off by a zero divisor.
-    theorem mod_known(n, d: Nat): mod(n, d) <= n ∧ (d <= 0 ∧ mod(n, d) = n ∨ mod(n, d) < d) {
+    theorem rest_and_multiple(n, d: Nat): mod(n, d) + div(n, d) * d = n {
+        have e: div(n, d) * d + mod(n, d) = n := div_mul_add_mod(n, d);
+        by omega
+    }
+
+    // Nothing is taken off by a zero divisor. `omega` uses a fact at its first
+    // term, so this one is about each `%`, and the quotient comes with it.
+    theorem mod_known(n, d: Nat): mod(n, d) + div(n, d) * d = n ∧ (d <= 0 ∧ mod(n, d) = n ∨ mod(n, d) < d) {
         match d {
-            0 => ⟨mod_le(n, 0), Inl(⟨le_refl(0), mod_zero(n)⟩)⟩,
-            c + 1 => ⟨mod_le(n, Succ(c)), Inr(mod_lt(n, Succ(c), by omega))⟩,
+            0 => ⟨rest_and_multiple(n, 0), Inl(⟨le_refl(0), mod_zero(n)⟩)⟩,
+            c + 1 => ⟨rest_and_multiple(n, Succ(c)), Inr(mod_lt(n, Succ(c), by omega))⟩,
         }
     }
 
@@ -40,6 +46,10 @@ namespace Nat {
     theorem large_power(j, n: Nat, h: leb(j, n) == true): pow(2, j) <= pow(2, n) { pow_le_pow_r(2, j, n, by omega, le_of_leb(j, n, h)) }
 
     theorem power_gap(j, m, n: Nat, h: leb(j, m) == true, more: leb(Succ(m), n) == true): pow(2, j) + pow(2, m) <= pow(2, n) { le_trans(pow(2, j) + pow(2, m), pow(2, m) + pow(2, m), pow(2, n), le_add_right_same(pow(2, j), pow(2, m), large_power(j, m, h)), le_cast(pow(2, Succ(m)), pow(2, m) + pow(2, m), pow(2, n), pow(2, n), pow_two_succ_add(m), Refl(), large_power(Succ(m), n, more))) }
+
+    // `omega` uses this for a small power of two, so that the value is computed here and
+    // nowhere else.
+    theorem power_value(n, value: Nat, is: value = pow(2, n)): value = pow(2, n) { is }
 }
 
 register omega Nat::div_known;

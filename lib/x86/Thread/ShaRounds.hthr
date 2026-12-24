@@ -1,0 +1,117 @@
+// What SHA256RNDS2 computes, in the words of the specification in `std::crypto::sha2`. This file is
+// ours.
+import std::core::loop::{ chain, flip };
+import std::crypto::sha2;
+import std::crypto::sha2_lanes;
+import std::data::bitvec;
+import std::data::bitvec::rotate;
+import std::data::lanes::core;
+import std::num;
+import std::tactic;
+import x86::Arith::Crypto::Sha;
+import x86::Arith::Crypto::Words;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Simd;
+import x86::Thread::LaneBits;
+import x86::Thread::Made;
+import x86::Thread::Quads;
+
+namespace Sha256 {
+    // The state and the round of the specification, for 32-bit words.
+    fn State → Sort { Sha2State(32) }
+
+    fn round(s: State, k, w: Bits(32)) → State { std::crypto::sha2::Sha2::round(std::crypto::sha2::Sha2::sha256(), s, k, w) }
+
+    theorem big0(x: Bits(32)): Words::xorRightRotations([2, 13, 22], x) == Sha2Counts::big(Sha2Counts::mk(2, 13, 22), x) { by bv_decide }
+
+    theorem big1(x: Bits(32)): Words::xorRightRotations([6, 11, 25], x) == Sha2Counts::big(Sha2Counts::mk(6, 11, 25), x) { by bv_decide }
+
+    theorem ch(x, y, z: Bits(32)): Words::selectBits(x, y, z) == BitVec::ch(x, y, z) { by bv_decide }
+
+    theorem maj(x, y, z: Bits(32)): Words::majority(x, y, z) == BitVec::maj(x, y, z) { by bv_decide }
+
+    fn plain({ w: Nat }, s: HashState(w)) → Sha2State(w) { Sha2State::mk(s.a, s.b, s.c, s.d, s.e, s.f, s.g, s.h) }
+
+    theorem same_sums({ h, s, s', c, c', x: Bits(32) }, e: s == s', f: c == c', k, w: Bits(32), g: x == w + k): h + s + c + x == h + s' + c' + k + w { by rw(e, f, g, BitVec::add_comm(w, k), flip(BitVec::add_assoc(h + s' + c', k, w))) }
+
+    theorem same_pair({ a, a', b, b': Bits(32) }, e: a == a', f: b == b'): a + b == a' + b' { by rw(e, f) }
+
+    theorem turned(s: State, { x, x', y, y': Bits(32) }, e: x == x', f: y == y'): Sha2State::turn(s, x, y) == Sha2State::turn(s, x', y') { by rw(e, f) }
+
+    // One round of the model, with the constant added to the word before.
+    theorem round_is(s: HashState(32), x, k, w: Bits(32), h: x == w + k): plain(x86::Arith::Crypto::Sha::Sha2::round(Sha::sha256, s, x)) == round(plain(s), k, w) {
+        have first: s.h + Words::xorRightRotations([6, 11, 25], s.e) + Words::selectBits(s.e, s.f, s.g) + x == std::crypto::sha2::Sha2::t1(std::crypto::sha2::Sha2::sha256(), plain(s), k, w) = same_sums(big1(s.e), ch(s.e, s.f, s.g), k, w, h);
+        have second: Words::xorRightRotations([2, 13, 22], s.a) + Words::majority(s.a, s.b, s.c) == std::crypto::sha2::Sha2::t2(std::crypto::sha2::Sha2::sha256(), plain(s)) = same_pair(big0(s.a), maj(s.a, s.b, s.c));
+        turned(plain(s), first, second)
+    }
+
+    // The state as SHA256RNDS2 takes it.
+    record Held(s: State, abef, cdgh: Bits(128)) {
+        first: Quad(abef, s.f, s.e, s.b, s.a),
+        second: Quad(cdgh, s.h, s.g, s.d, s.c)
+    }
+
+    theorem same_state({ a, b, c, d, e, f, g, h, a', b', c', d', e', f', g', h': Bits(32) }, p: a == a', q: b == b', r: c == c', s: d == d', t: e == e', u: f == f', v: g == g', w: h == h'): Sha2State::mk(a, b, c, d, e, f, g, h) == Sha2State::mk(a', b', c', d', e', f', g', h') { by rw(p, q, r, s, t, u, v, w) }
+
+    theorem of_parts(s: State): Sha2State::mk(s.a, s.b, s.c, s.d, s.e, s.f, s.g, s.h) == s {
+        match s {
+            Sha2State::mk(a, b, c, d, e, f, g, h) => Refl()
+        }
+    }
+
+    // workaround: [[k1-projection-against-a-slice]]. For a width that is a number the kernel would
+    // compute the lanes.
+    theorem read(w: Nat, abef, cdgh: Bits(4 * w)): plain(HashState::ofRegisters(w, abef, cdgh)) == Sha2State::mk(Bits::lane(abef, w, 3), Bits::lane(abef, w, 2), Bits::lane(cdgh, w, 3), Bits::lane(cdgh, w, 2), Bits::lane(abef, w, 1), Bits::lane(abef, w, 0), Bits::lane(cdgh, w, 1), Bits::lane(cdgh, w, 0)) { Refl() }
+
+    theorem held_is(s: State, abef, cdgh: Bits(128), h: Held(s, abef, cdgh)): plain(HashState::ofRegisters(32, abef, cdgh)) == s { chain(read(32, abef, cdgh), chain(same_state(h.first.fourth, h.first.third, h.second.fourth, h.second.third, h.first.second, h.first.first, h.second.second, h.second.first), of_parts(s))) }
+
+    // What SHA256RNDS2 leaves in its destination.
+    fn twice(old, x, k: Bits(128)) → Bits(128) { Made::by (|x: Words([128, 128, 128])| ShaOp::apply(x.fst, x.snd.fst, x.snd.snd.fst, ShaOp::sha256rnds2), (old, (x, (k, ())))) }
+
+    theorem in_registers(s: HashState(32)): Quad(HashState::abef(s), s.f, s.e, s.b, s.a) { Quad(first = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 0, le_of_leb(1, 4, Refl())), second = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 1, le_of_leb(2, 4, Refl())), third = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 2, le_of_leb(3, 4, Refl())), fourth = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 3, le_of_leb(4, 4, Refl()))) }
+
+    // workaround: [[k1-projection-against-a-slice]]. With `ShaOp::apply` in the place of `f` the kernel
+    // would compute the rounds.
+    theorem made_is(f: Bits(128) → Bits(128) → Bits(128) → ShaOp → Bits(128), op: ShaOp, a, b, c: Bits(128)): Made::by (|x: Words([128, 128, 128])| f(x.fst, x.snd.fst, x.snd.snd.fst, op), (a, (b, (c, ())))) == f(a, b, c, op) { Made::is(|x: Words([128, 128, 128])| f(x.fst, x.snd.fst, x.snd.snd.fst, op), (a, (b, (c, ())))) }
+
+    theorem twice_is(old, x, k: Bits(128)): twice(old, x, k) == x86::Arith::Crypto::Sha::Sha2::twoRounds(Sha::sha256, old, x, k) { made_is(ShaOp::apply, ShaOp::sha256rnds2, old, x, k) }
+
+    theorem two_parts(w: Nat, sha: x86::Arith::Crypto::Sha::Sha2(w), cdgh, abef, words: Bits(4 * w)): x86::Arith::Crypto::Sha::Sha2::twoRounds(sha, cdgh, abef, words) == HashState::abef(x86::Arith::Crypto::Sha::Sha2::round(sha, x86::Arith::Crypto::Sha::Sha2::round(sha, HashState::ofRegisters(w, abef, cdgh), Bits::lane(words, w, 0)), Bits::lane(words, w, 1))) { Refl() }
+
+    theorem of_plain(s: HashState(32), x: Bits(128), q: Quad(x, s.f, s.e, s.b, s.a)): Quad(x, (plain(s)).f, (plain(s)).e, (plain(s)).b, (plain(s)).a) { q }
+
+    // After two rounds the words that were `a`, `b`, `e` and `f` are `c`, `d`, `g` and `h`.
+    theorem older(s: State, k0, w0, k1, w1: Bits(32), abef: Bits(128), q: Quad(abef, s.f, s.e, s.b, s.a)): Quad(abef, (round(round(s, k0, w0), k1, w1)).h, (round(round(s, k0, w0), k1, w1)).g, (round(round(s, k0, w0), k1, w1)).d, (round(round(s, k0, w0), k1, w1)).c) { q }
+
+    // Two rounds. What was ABEF is now CDGH.
+    theorem two_rounds(s: State, abef, cdgh, words: Bits(128), h: Held(s, abef, cdgh), k0, w0, k1, w1, y, z: Bits(32), q: Quad(words, w0 + k0, w1 + k1, y, z)): Held(round(round(s, k0, w0), k1, w1), twice(cdgh, abef, words), abef) {
+        let start = HashState::ofRegisters(32, abef, cdgh);
+        let one = x86::Arith::Crypto::Sha::Sha2::round(Sha::sha256, start, Bits::lane(words, 32, 0));
+        let two = x86::Arith::Crypto::Sha::Sha2::round(Sha::sha256, one, Bits::lane(words, 32, 1));
+        have made: twice(cdgh, abef, words) == HashState::abef(two) = chain(twice_is(cdgh, abef, words), two_parts(32, Sha::sha256, cdgh, abef, words));
+        have first: plain(one) == round(s, k0, w0) = chain(round_is(start, _, k0, w0, q.first), map_eq(|s: State| round(s, k0, w0), _, _, held_is(s, abef, cdgh, h)));
+        have second: plain(two) == round(round(s, k0, w0), k1, w1) = chain(round_is(one, _, k1, w1, q.second), map_eq(|s: State| round(s, k1, w1), _, _, first));
+        Held(first = eq_subst_r(|t: State| Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), second, of_plain(two, _, Quad::same(made, in_registers(two)))), second = older(s, k0, w0, k1, w1, abef, h.first))
+    }
+
+    // The program in `std::crypto::sha2_lanes` has the state in the same two vectors. Its two rounds are
+    // this one instruction.
+    fn holds(v: Bits(128), x: std::data::lanes::core::Lanes<Bits(32), 4>) → Sort { Quad(v, x.lane(0), x.lane(1), x.lane(2), x.lane(3)) }
+
+    fn with_sum(s: State, x: Bits(32)) → State { std::crypto::sha2_lanes::Sha2::round_with(std::crypto::sha2::Sha2::sha256(), s, x) }
+
+    theorem with_sum_is(s: State, x: Bits(32)): round(s, x, bv(0, 32)) == with_sum(s, x) { chain(flip(std::crypto::sha2_lanes::Sha2::round_with_is(std::crypto::sha2::Sha2::sha256(), s, x, bv(0, 32))), cong_fn(with_sum(s), by ring)) }
+
+    theorem two_rounds_in_lanes(state: Sha2Halves(32), abef, cdgh, words: Bits(128), first: holds(abef, state.abef), second: holds(cdgh, state.cdgh), x, y, z, u: Bits(32), q: Quad(words, x, y, z, u)):
+        holds(twice(cdgh, abef, words), std::crypto::sha2_lanes::Sha2::two_rounds(std::crypto::sha2::Sha2::sha256(), state, x, y))
+    {
+        let zero := bv(0, 32);
+        have sums: Quad(words, zero + x, zero + y, z, u) := Quad(first = chain(q.first, flip(BitVec::zero_add(x))), second = chain(q.second, flip(BitVec::zero_add(y))), third = q.third, fourth = q.fourth);
+        let after := (two_rounds(state.state(), abef, cdgh, words, Held(first = first, second = second), x, zero, y, zero, z, u, sums)).first;
+        have same: round(round(state.state(), x, zero), y, zero) = with_sum(with_sum(state.state(), x), y) := chain(with_sum_is(_, y), cong_fn(λ t => with_sum(t, y), with_sum_is(_, x)));
+        eq_subst_r(λ(t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), same, after)
+    }
+}

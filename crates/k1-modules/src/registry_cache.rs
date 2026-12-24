@@ -1,7 +1,7 @@
 //! Import-scoped registry dependencies for the segment cache.
 use heather_k1::hash::{HashMap, HashSet};
 use super::registry::*;
-use super::{Finished, Hash, Symbol, Unit, digest, field, invalid};
+use super::{Finished, Hash, Module, Slots, Symbol, Unit, digest, field, invalid};
 use std::{collections::BTreeMap, io::Result};
 
 type Hashes = BTreeMap<String, Hash>;
@@ -10,7 +10,8 @@ pub(super) struct Imports<'a> {
     pub flat: Option<(Vec<u8>, Vec<&'a super::Signature>)>,
     pub view: RegistryView,
     pub instances: BTreeMap<u32, String>,
-    classes: Hashes,
+    /// The instances of each class, and what they are.
+    classes: BTreeMap<String, (RegistryDelta, Vec<u8>)>,
     tables: Hashes,
 }
 
@@ -20,16 +21,14 @@ pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, slots: &
     -> Result<(Vec<(&'a super::Segment, RegistryDelta)>, RegistryView)>
 {
     let mut deltas = Vec::new();
-    let mut ids = HashMap::default();
+    let mut ids = None;
     for name in order {
         let seg = &done[name.as_str()];
         if seg.registry_delta.is_empty() { continue }
-        if ids.is_empty() {
-            ids.extend(slots.iter().enumerate().map(|(i, sym)| (sym, i as u32)));
-        }
+        let ids = ids.get_or_insert_with(|| Slots::of(slots));
         let relocate = |id| {
             let sym = seg.symbol(id).ok_or_else(|| invalid("registry slot"))?;
-            ids.get(sym).copied().ok_or_else(|| invalid("registry import"))
+            ids.get(sym).ok_or_else(|| invalid("registry import"))
         };
         let mut delta = seg.registry_delta.clone();
         for row in &mut delta.entries { row.decl_id = relocate(row.decl_id)? }
@@ -37,10 +36,16 @@ pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, slots: &
         deltas.push((seg, delta));
     }
     let view = RegistryView::merge(&deltas.iter().map(|d| &d.1).collect::<Vec<_>>());
-    for rows in view.all_designations().values() {
-        if let [a, b, ..] = rows.as_slice() && !heather_elab_v2_arena::Module::declares(a) {
-            return Err(invalid(format_args!("imported modules give `{}` two meanings, `{}` and `{}`",
-                a.op, a.method_sym, b.method_sym)))
+    // Two classes can have one name, so ask for the class and not for the row.
+    let mut links: HashMap<&str, (&Symbol, &DesignationRow)> = HashMap::default();
+    for (seg, _) in &deltas {
+        for row in seg.registry_delta.designations.iter().filter(|r| matches!(Module::linked_operator(r), Some((_, false)))) {
+            let class = seg.known_as(&row.class_sym).ok_or_else(|| invalid("unknown designation class"))?;
+            let (old, first) = *links.entry(&row.op).or_insert((class, row));
+            if (old, &first.method_sym) != (class, &row.method_sym) {
+                return Err(invalid(format_args!("imported modules give `{}` two meanings, `{}::{}` and `{}::{}`",
+                    row.op, old.module, first.method_sym, class.module, row.method_sym)))
+            }
         }
     }
     Ok((deltas, view))
@@ -50,9 +55,13 @@ impl<'a> Imports<'a> {
     pub fn collect(order: &[String], done: &'a impl Finished, slots: &[Symbol], unit: &Unit<'_>,
         context: &mut Vec<u8>) -> Result<Self>
     {
-        let (deltas, view) = registered(order, done, slots)?;
+        let (mut deltas, view) = registered(order, done, slots)?;
+        // Of instances that are the same, the one from the oldest module is
+        // taken. So their order matters, also between classes with one operator.
+        deltas.sort_by_key(|(seg, _)| (seg.dependencies.len(), &seg.name));
+        for (seg, _) in deltas.iter().filter(|(seg, _)| !seg.registry_delta.instances.is_empty()) { field(context, seg.name.as_bytes()) }
         let mut instances = BTreeMap::new();
-        let mut classes = BTreeMap::<String, Vec<u8>>::new();
+        let mut classes = BTreeMap::<String, (RegistryDelta, Vec<u8>)>::new();
         for (seg, delta) in &deltas {
             for (row, own) in delta.instances.iter().zip(&seg.registry_delta.instances) {
                 let sym = &slots[row.decl_id as usize];
@@ -61,50 +70,50 @@ impl<'a> Imports<'a> {
                 let sig = &seg.declarations()[local];
                 instances.insert(row.decl_id, sym.name.clone());
                 // Tie order, types and reducible bodies matter even when head keys agree.
-                let bytes = classes.entry(row.class_sym.clone()).or_default();
+                let (rows, bytes) = classes.entry(row.class_sym.clone()).or_default();
+                // The view uses replay IDs. Take class-local ordinals instead so
+                // an earlier unrelated instance cannot perturb a queried class.
+                rows.instances.push(InstanceRow { decl_id: rows.instances.len() as u32, ..row.clone() });
                 field(bytes, sym.module.as_bytes());
                 field(bytes, sym.name.as_bytes());
                 bytes.extend(sig.interface);
-                if let Some(value) = sig.unfolding { bytes.extend(value) }
             }
         }
-        // The view uses replay IDs. Hash class-local ordinals instead so
-        // an earlier unrelated instance cannot perturb a queried class.
-        let mut normalized = RegistryDelta::default();
-        let mut ordinals = BTreeMap::new();
-        for row in deltas.into_iter().flat_map(|d| d.1.instances) {
-            let next = ordinals.entry(row.class_sym.clone()).or_insert(0);
-            normalized.instances.push(InstanceRow { decl_id: *next, ..row });
-            *next += 1;
-        }
-        let mut hashes = normalized.class_hashes();
-        for (class, bytes) in classes {
-            let hash = hashes.get_mut(&class).unwrap();
-            *hash = digest(&[hash.as_slice(), &bytes].concat());
-        }
+        let found = Self { flat: None, tables: view.table_hashes(), view, instances, classes };
         // Direct references to named dictionaries are ordinary dependencies.
-        if !instances.is_empty() {
-            let ast = unit.ast();
-            let names: HashSet<_> = ast.symbols.iter().copied().collect();
-            for (key, rows) in view.all_instances() {
-                if rows.iter().any(|r| names.contains(instances[&r.decl_id].rsplit("::").next().unwrap())) {
-                    context.extend(hashes[key]);
+        if !found.instances.is_empty() {
+            let names: HashSet<_> = unit.symbols.iter().copied().collect();
+            for (class, rows) in found.view.all_instances() {
+                if rows.iter().any(|r| names.contains(found.instances[&r.decl_id].rsplit("::").next().unwrap())) {
+                    context.extend(found.class_hash(class).unwrap());
                 }
             }
         }
-        context.extend((view.all_designations().len() as u64).to_le_bytes());
-        for rows in view.all_designations().values() {
+        let designations = found.view.all_designations();
+        context.extend((designations.len() as u64).to_le_bytes());
+        for rows in designations.values() {
             for row in rows {
                 field(context, row.op.as_bytes());
                 field(context, row.method_sym.as_bytes());
             }
         }
-        Ok(Self { flat: None, tables: view.table_hashes(), view, instances, classes: hashes })
+        Ok(found)
+    }
+
+    /// Most modules use the instances of a few classes.
+    fn class_hash(&self, class: &str) -> Option<Hash> {
+        let (rows, bytes) = self.classes.get(class)?;
+        Some(digest(&[rows.class_hashes()[class].as_slice(), bytes].concat()))
+    }
+
+    fn hashes(&self, reads: &RegistryReads) -> [Hashes; 2] {
+        let classes = reads.classes.iter().filter_map(|c| Some((c.clone(), self.class_hash(c)?))).collect();
+        [classes, self.tables.clone()]
     }
 
     pub fn stamp(&self, reads: &RegistryReads) -> Vec<u8> {
         let mut bytes = Vec::new();
-        for (keys, hashes) in [(&reads.classes, &self.classes), (&reads.tables, &self.tables)] {
+        for (keys, hashes) in [&reads.classes, &reads.tables].into_iter().zip(self.hashes(reads)) {
             bytes.extend((keys.len() as u32).to_le_bytes());
             for key in keys {
                 field(&mut bytes, key.as_bytes());
@@ -116,7 +125,8 @@ impl<'a> Imports<'a> {
     }
 
     pub fn validate(&self, reads: &RegistryReads, classes: &Hashes, tables: &Hashes) -> Result<()> {
-        if reads.matches_hashes(classes, &self.classes, tables, &self.tables) { Ok(()) }
+        let [own, own_tables] = self.hashes(reads);
+        if reads.matches_hashes(classes, &own, tables, &own_tables) { Ok(()) }
         else { Err(invalid("registry dependency changed")) }
     }
 }

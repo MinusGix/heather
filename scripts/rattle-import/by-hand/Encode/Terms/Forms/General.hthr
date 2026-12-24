@@ -1,0 +1,19 @@
+// Proofs of X86.Proofs.Encode.Terms.Forms.General that we write ourselves.
+
+// X86.Proofs.Encode.Terms.Forms.General.decodes-move_cfcmovcc
+theorem ifGpr({ sz: Size }, i: RegMem(sz) → Instr, forms: Gpr → List<Form>, src: RegMem(sz), h: (r: Gpr) → Good(i(RegMem::reg(Reg::low(sz, r))), forms(r))): Good(i(src), Move::ifGpr(forms, src)) {
+    match src generalizing (i, h) {
+        reg(low(_, r)) => h(r),
+        reg(_) => Good::nil,
+        mem(_) => Good::nil
+    }
+}
+
+theorem decodes_move_cfcmovcc(cond: Cond, size: Size16Up, operands: CfcmovOperands(Size16Up::size(size))): Decodes(Instr::move(Move::cfcmovcc(cond, size, operands))) {
+    match operands {
+        toReg(dst, src) => Tactic::joined(Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_load), Refl()), Refl()), Refl(), Refl(), Refl()),
+            ifGpr(|x| Instr::move(Move::cfcmovcc(cond, size, CfcmovOperands::toReg(dst, x))), _, src, |_| Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_copy), Refl()), Refl()), Refl(), Refl(), Refl()))),
+        toMem(_, _) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_store), Refl()), Refl()), Refl(), Refl(), Refl()),
+        select(_, _, _) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_select), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
+}

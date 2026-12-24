@@ -53,7 +53,7 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 
 | File | What is proved |
 | --- | --- |
-| [merge_sort](merge_sort.hthr) | the result is sorted, has the same elements, and takes at most `n * ⌈log₂ n⌉` comparisons |
+| [merge_sort](merge_sort.hthr) | the result is sorted, has the same elements, equal ones keep their order, and it takes at most `n * ⌈log₂ n⌉` comparisons |
 | [binary_search](binary_search.hthr) | what is in the list is found, with at most `log₂ n + 1` comparisons |
 | [growing_vector](growing_vector.hthr) | `n` pushes copy fewer than `2 * n` elements |
 | [binary_counter](binary_counter.hthr) | counting to `n` flips fewer than `2 * n` bits |
@@ -88,6 +88,8 @@ theorem sorted_numbers(xs: List<ℕ>): {
 ```
 
 An operation that answers at random still gets the same elements back (`perm_merge_sort`), at the same cost.
+
+For every type of the class `Compare` the comparison is there already. If `before` answers like `goes_before`, then `merge_sort(before, xs).fst = xs.sort()` (`merge_sort_is_sort`).
 
 ## Common questions
 

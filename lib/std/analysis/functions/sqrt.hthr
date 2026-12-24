@@ -1,0 +1,120 @@
+// The square root: `sqrt(x)` is the number `y` with `0 <= y` and `y * y ≈ x`, for `0 <= x`.
+export import std::analysis::functions::derivative;
+import std::analysis::closed_interval;
+
+theorem square_onto<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, h: 0 <= x): ∃ y: K, 0 <= y ∧ y * y ≈ x {
+    let square: HasDeriv<K>(λ t => t * t - x, λ t => t * 1 + t * 1 - 0) := HasDeriv::id.mul(HasDeriv::id).sub(HasDeriv::constant(x));
+    let top := x + 1;
+    let ⟨y, inside, zero⟩ := UnifCont::ivt(
+        a = K.zero,
+        b = top,
+        square.continuous(_, _),
+        λ a b ha _ ab => by linarith(K.square_lt(ha.left, ab)),
+        by linarith(K.zero_lt_one),
+        by linarith,
+        by linarith(K.square_nonneg(x)),
+    );
+    ⟨y, inside.left, by linarith(zero)⟩
+}
+
+fn sqrt<K: OrderedField + Archimedean + CauchyComplete>(x: K, h: 0 <= x := by positivity) → K { square_onto(h).witness }
+
+namespace sqrt<K: OrderedField + Archimedean + CauchyComplete>({ x, y: K }) {
+    theorem nonneg(hx: 0 <= x): 0 <= sqrt(x) { square_onto(hx).proof.left }
+
+    theorem square(hx: 0 <= x): sqrt(x) * sqrt(x) ≈ x { square_onto(hx).proof.right }
+
+    theorem unique(hx: 0 <= x, hy: 0 <= y, h: y * y ≈ x): sqrt(x) ≈ y {
+        K.le_antisymm(K.le_of_square_le(hy, by linarith(square(hx), h)), K.le_of_square_le(nonneg(hx), by linarith(square(hx), h)))
+    }
+
+    theorem congr(hx: 0 <= x, hy: 0 <= y, h: x ≈ y): sqrt(x) ≈ sqrt(y) { unique(hx, nonneg(hy), by linarith(square(hy), h)) }
+
+    theorem of_square(hx: 0 <= x): sqrt(x * x) ≈ x { unique(_, hx, K.refl(_)) }
+
+    theorem mul(hx: 0 <= x, hy: 0 <= y): sqrt(x * y) ≈ sqrt(x) * sqrt(y) {
+        unique(_, K.mul_nonneg(nonneg(hx), nonneg(hy)), by ring(square(hx), square(hy)))
+    }
+
+    theorem le_iff(hx: 0 <= x, hy: 0 <= y): sqrt(x) <= sqrt(y) ↔ x <= y {
+        ⟨λ h => by linarith(square(hx), square(hy), K.mul_le(h, nonneg(hx)), K.mul_le(h, nonneg(hy))), λ h => K.le_of_square_le(nonneg(hy), by linarith(square(hx), square(hy)))⟩
+    }
+
+    theorem lt_iff(hx: 0 <= x, hy: 0 <= y): sqrt(x) < sqrt(y) ↔ x < y {
+        ⟨λ h => by linarith(square(hx), square(hy), K.square_lt(nonneg(hx), h)), λ h => {
+            have grows: sqrt(x) <= sqrt(y) := le_iff(hx, hy).mpr(by linarith);
+            have sum: 0 < sqrt(x) + sqrt(y) + 1 := by linarith(nonneg(hx), nonneg(hy), K.zero_lt_one);
+            by linarith(K.pos_of_mul_pos(sum, (by linarith(square(hx), square(hy), grows): 0 < (sqrt(x) + sqrt(y) + 1) * (sqrt(y) - sqrt(x)))))
+        }⟩
+    }
+
+    theorem pos(hx: 0 < x): 0 < sqrt(x) {
+        have zero: sqrt<K>(0, K.le_refl(0)) ≈ 0 := unique(_, K.le_refl(0), by ring);
+        by linarith(lt_iff(K.le_refl(0), K.le_of_lt(hx)).mpr(hx), zero)
+    }
+}
+
+register positivity sqrt::pos;
+
+register positivity sqrt::nonneg;
+
+// `s` and `t` are the roots of `x` and `y`, and `c` is `1 / r`. Then `t - s` is
+// `(y - x) / (t + s)`, so it is at most `c * h`.
+theorem root_change<K: OrderedField>(
+    { x, y, h, r, c, s, t: K },
+    hr: 0 < r,
+    hc: r * c ≈ 1,
+    rs: r <= s,
+    rt: r <= t,
+    hs: s * s ≈ x,
+    ht: t * t ≈ y,
+    hxy: |y - x| <= h,
+): |t - s| <= h * c
+{
+    have sum: 0 < t + s := by linarith;
+    have ⟨i, hi⟩ := (⟨1 / (t + s), by ring⟩: ∃ i: K, (t + s) * i ≈ 1);
+    hxy.mul(inverse_bound(hr, (by linarith: r <= t + s), hc, hi)).weaken(by ring(hs, ht, hi), K.le_refl(_))
+}
+
+// The error is `(t - s)^2 / (2 * s)`, where `i` is `1 / (2 * s)`.
+theorem root_error<K: OrderedField>(
+    { x, y, h, e, r, c, i, s, t: K },
+    change: |t - s| <= h * c,
+    small: h <= e * r * r * r,
+    hc: r * c ≈ 1,
+    hi: 2 * s * i ≈ 1,
+    bi: |i| <= c,
+    hs: s * s ≈ x,
+    ht: t * t ≈ y,
+    hh: 0 <= h,
+): |t - s - i * (y - x)| <= e * h
+{
+    have hcc: 0 <= c * c * c := K.mul_nonneg(K.square_nonneg(c), bi.nonneg);
+    have less: h * (h * (c * c * c)) <= e * r * r * r * (h * (c * c * c)) := K.mul_le(small, K.mul_nonneg(hh, hcc));
+    have size: e * r * r * r * (h * (c * c * c)) ≈ e * h := by ring(hc);
+    have error: |-((t - s) * (t - s) * i)| <= h * c * (h * c) * c := change.mul(change).mul(bi).neg;
+    error.weaken(by ring(hi, hs, ht), by linarith(less, size))
+}
+
+theorem le_double<K: OrderedField>({ r, s: K }, hr: 0 < r, h: r <= s): r <= 2 * s { by linarith }
+
+namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
+    // `1 / (2 * sqrt(x))`
+    fn slope({ x: K }, hx: 0 < x) → K { K.inv(2 * sqrt(x), Inr(K.mul_pos(K.two_pos, pos(hx)))) }
+
+    theorem deriv({ a: K }, ha: 0 < a): DerivOn(λ x => a <= x, λ x hx => sqrt(x, K.le_of_lt(K.lt_of_lt_of_le(ha, hx))), λ x hx => slope(K.lt_of_lt_of_le(ha, hx))) {
+        λ e he => {
+            let r := sqrt(a, K.le_of_lt(ha));
+            have hr: 0 < r := pos(ha);
+            have ⟨c, hc⟩ := (⟨1 / r, by ring⟩: ∃ c: K, r * c ≈ 1);
+            ⟨e * r * r * r, by positivity, λ x y h s small => {
+                let px: 0 < x := K.lt_of_lt_of_le(ha, s.dx);
+                let py: 0 < y := K.lt_of_lt_of_le(ha, s.dy);
+                have rs: r <= sqrt(x, K.le_of_lt(px)) := le_iff(_, _).mpr(s.dx);
+                have rt: r <= sqrt(y, K.le_of_lt(py)) := le_iff(_, _).mpr(s.dy);
+                let hi := K.mul_inv(2 * sqrt(x, K.le_of_lt(px)), Inr(K.mul_pos(K.two_pos, pos(px))));
+                root_error(root_change(hr, hc, rs, rt, square(_), square(_), s.near), small, hc, hi, inverse_bound(hr, le_double(hr, rs), hc, hi), square(_), square(_), s.nonneg)
+            }⟩
+        }
+    }
+}

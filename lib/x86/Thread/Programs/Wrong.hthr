@@ -33,24 +33,31 @@ import x86::Thread::Ranges;
 import x86::Thread::Rules;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Tree;
+import x86::Thread::Vecs;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
 import x86::Thread::Programs::Memchr;
 import x86::Thread::Programs::Memcpy;
+import x86::Thread::Programs::RepMovs;
 
 namespace Wrong {
     // Only the return address may be read.
     fn own → Rights { Rights::mk(reads = |a| blt(Bits::toNat(a - bv(0x2000, 64)), 8), writes = |_| false, code = |_| None) }
 
-    fn rest → Kept { Kept(fsBase = bv(0, 64), gsBase = bv(0, 64), vec = Table::const_(bv(0, 512)), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial) }
+    fn rest → Kept { Kept(fsBase = bv(0, 64), gsBase = bv(0, 64), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial) }
+
+    fn zeros → Vecs {
+        let y = Ymm::whole(bv(0, 256));
+        Vecs::mk(y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y)
+    }
 
     // A call with `n` bytes at 0x3000 and 0x4000. All memory is 0.
     fn before(n: Nat) → View {
         let gpr = Gprs(rax = bv(0, 64), rcx = bv(0, 64), rdx = bv(n, 64), rbx = bv(0, 64), rsp = bv(0x2000, 64), rbp = bv(0, 64), rsi = bv(0x4000, 64), rdi = bv(0x3000, 64), r8 = bv(0, 64), r9 = bv(0, 64), r10 = bv(0, 64), r11 = bv(0, 64), r12 = bv(0, 64), r13 = bv(0, 64), r14 = bv(0, 64), r15 = bv(0, 64));
-        View(gpr = gpr, flags = Flags::ofBits(bv(0, 64)), rip = bv(0x1000, 64), mem = |_| bv(0, 8), kept = rest)
+        View(gpr = gpr, flags = Flags::ofBits(bv(0, 64)), rip = bv(0x1000, 64), mem = |_| bv(0, 8), vec = zeros, kept = rest)
     }
 
-    theorem called(n: Nat): Called(own, before(n)) { Called(readable = |a, at| Inl(leb_true(_, _, at)), lands = le_of_leb(_, _, Refl())) }
+    theorem called(n: Nat): Called(own, before(n)) { Called(readable = |a, at| Inl(leb_true(_, _, at)), lands = le_of_leb(_, _, Refl()), up = Refl()) }
 
     // Reading past the return address isn't allowed.
     theorem unreadable(a: Linear, h: blt(Bits::toNat(a - bv(0x2000, 64)), 8) == false, g: Rights::Readable(own, a)): Empty {
@@ -89,5 +96,14 @@ namespace Wrong {
         let path = claim(own, bv(0x1000, 64), before(0), given, Refl())(|_| Undefined::zeros);
         let done = (path.fst(Refl())).snd.snd;
         impossible_ft(chain(flip(different), map_eq(|x: Bits(64)| beq(x, bv(0x3000, 64)), _, _, done.result)))
+    }
+
+    // A call with DF set, so that string instructions go down.
+    fn downwards → View { (before(0)) with { flags = (before(0)).flags with { df = true } } }
+
+    // `memcpy` by REP MOVSB, without the assumption that DF is clear.
+    theorem no_direction(claim: (own: Rights, base: Linear, v: View) → Rights::Reads(own, View::top(v)) → Lt(Bits::toNat(View::returnTo(v)), pow(2, 47)) → v.gpr.rdx == bv(0, 64) → v.rip == base → Program::Leads(own, base, RepMovs::code, [], RepMovs::Done(v), 0, v)): Empty {
+        let path = claim(own, bv(0x1000, 64), downwards, (called(0)).readable, (called(0)).lands, Refl(), Refl())(|_| Undefined::zeros);
+        impossible_ft(path.fst)
     }
 }

@@ -1,6 +1,7 @@
 # Tactics written in Heather
 
-Status: **proposed, 2026-12-24.** Nothing is built in the elaborator or the checker for it. Minus asked for a comparison of several ways first. Questions 280 to 285 are at the [end](#questions).
+Status: **agreed, 2026-12-24,** and not built yet: nothing in the elaborator or the checker is there for it. Minus chose design 6 after a comparison of several ways, and said yes to 280 to 284.
+[Section 10](#10-what-minus-said-and-what-follows) has the answers and what they add, and [section 11](#11-the-count) counts what 30 long proofs need. Question 285 stays open.
 
 Code marked *checked* is in [`examples/tactics-sketch`](../../examples/tactics-sketch), without axioms, and `scripts/test` checks it. Code marked *sketch* has never run.
 
@@ -35,7 +36,7 @@ the user still lists the unknowns by hand, a refusal says only `false`, and read
 
 | | Problem | Example | Why it is here |
 | --- | --- | --- | --- |
-| **A** | decide a kind of problem | `a · (1 · b) = b · a` in every commutative monoid | the simplest honest tactic |
+| **A** | decide a kind of problem | `a * (1 * b) = b * a` in every commutative monoid | the simplest honest tactic |
 | **B** | a search that may fail, or leaves goals | from `p ∧ q` prove `q ∧ s`. `s` is left | failure, and more than one goal |
 | **C** | a generator | the cases of `Color { red, green, blue }` differ, and equality can be tested | the input is a type |
 | D | `omega` | `a < b → 2 * a + 1 < 2 * b` | finding is hard, and checking is easy |
@@ -50,7 +51,7 @@ A, B and C are written out in each design of §4. D to G are in §5.
 *Checked:* [`monoid.hthr`](../../examples/tactics-sketch/monoid.hthr).
 
 ```heather
-theorem moved<M: CommMonoid>(a, b: M): M.mul(a, M.mul(M.one, b)) = M.mul(b, a) { monoid([a, b], Refl()) }
+theorem moved<M: CommMonoid>(a, b: M): a * (1 * b) = b * a { monoid([a, b], Refl()) }
 ```
 
 **The language of the problem.** Products as data, and what they mean:
@@ -59,7 +60,7 @@ theorem moved<M: CommMonoid>(a, b: M): M.mul(a, M.mul(M.one, b)) = M.mul(b, a) {
 inductive Word { unit, letter(i: Nat), times(a, b: Word) }
 
 fn value<M: CommMonoid>(env: Nat → M, w: Word) → M {
-    match w { unit => M.one, letter(i) => env(i), times(a, b) => M.mul(value(env, a), value(env, b)) }
+    match w { unit => 1, letter(i) => env(i), times(a, b) => value(env, a) * value(env, b) }
 }
 ```
 
@@ -100,16 +101,16 @@ Now the use, one step at a time:
 ```heather
 class Reads<M: CommMonoid>(xs: List<M>, x: M) { word: Word, means: value(letters(xs), word) = x }
 
-inst fn reads_mul<…>(…, inst a: Reads<M>(xs, x), inst b: Reads<M>(xs, y)) → Reads<M>(xs, M.mul(x, y)) {
+inst fn reads_mul<…>(…, inst a: Reads<M>(xs, x), inst b: Reads<M>(xs, y)) → Reads<M>(xs, x * y) {
     Reads::mk(times(a.word, b.word), cong_args(M.mul, a.means, b.means))
 }
 ```
 
-The field `means` is why nobody has to trust the reading. If an instance read `x · y` as `times(y, x)`, its proof would be refused. That is the difference from tactics that read terms with a program: there a mistake shows up when somebody uses the tactic.
+The field `means` is why nobody has to trust the reading. If an instance read `x * y` as `times(y, x)`, its proof would be refused. That is the difference from tactics that read terms with a program: there a mistake shows up when somebody uses the tactic.
 
 ### One that is refused
 
-`a · (a · b) = (a · b) · b` is false. Today one sees:
+`a * (a * b) = (a * b) * b` is false. Today one sees:
 
 ```
 error: `Refl()` proves an equality only when both sides compute to the same value
@@ -180,7 +181,7 @@ Mtac2 for Rocq is built this way. *Checked:* [`asks.hthr`](../../examples/tactic
 fn read<M: CommMonoid>(xs: List<M>, fuel: Nat, x: M) → Ask<Reads<M>(xs, x)> {
     match fuel generalizing (x) {
         Zero => fail("too deep"),
-        Succ(_) with (next) => factors(M, M.one, M.mul, x, λ shape => match shape {
+        Succ(_) with (next) => factors(M, 1, M.mul, x, λ shape => match shape {
             nothing(e) => done(Reads::mk(unit, e)),
             product(a, b, e) => then(next(a), λ p => then(next(b), λ q =>
                 done(Reads::mk(times(p.word, q.word), chain(cong_args(M.mul, p.means, q.means), e))))),
@@ -279,7 +280,7 @@ This is Ltac, Ltac2, Eisbach or Elpi: words for goals, patterns and choice, whic
 // A.
 tactic monoid {
     repeat first { rw(M.mul_assoc), rw(M.one_mul), rw(mul_one) };
-    repeat { match goal { ?x · (?y · ?z) = _ if y < x => rw(swap_first(x, y, z)) } };     // needs an order on terms
+    repeat { match goal { ?x * (?y * ?z) = _ if y < x => rw(swap_first(x, y, z)) } };     // needs an order on terms
     refl
 }
 
@@ -482,7 +483,7 @@ Each step is useful if the next one never comes.
 | 1 | **`by compute`** evaluates a goal `f(x) = true`. As a default of a parameter it already runs at each call (`h: … := by decide` does, but `decide` gives up too early here) | `monoid([a, b])` | a small tactic |
 | 2 | **The answer is printed.** If a type has an instance of `Explain`, a refusal shows what it says | the message of §3 | errors |
 | 3 | **`by name` for a theorem,** where the unknowns are collected and not listed: `monoid(letters xs: List<M>, …)` | `by monoid` | reader, instance search |
-| 4 | **A fast reader,** that also goes under binders and [through `→`](../../issues/instances-for-function-types.md) | `by sets`, sums | instance search |
+| 4 | **A fast reader,** that also goes under binders ([through `→`](../../issues/instances-for-function-types.md) it does since 2026-12-24) | `by sets`, sums | instance search |
 | 5 | **What is left becomes goals:** an argument `rest: Each(…)` is evaluated and then shown as goals. The facts in scope are read too | `by sets { … }` for the rest | goals |
 | 6 | **`Described` for each type,** written by the elaborator. `decidable_eq` and `ext` move from Rust to the library. | generators without generated code | `crates/k1-derive` |
 | 7 | **`Ask<P>`** with patterns and quotations, when a tactic needs it | tactics for any goal | the requests of today are replaced |
@@ -493,15 +494,192 @@ Steps 1 and 2 are small, and show on `monoid` whether this is pleasant to use. T
 ### What would change my mind
 
 - **The reader stays slow.** If a fast loop over instances isn't at least five times faster than instance search now, small goals are better served by Rust.
-- **Few goals fit a small language.** I'd take 30 proofs from `lib/` that have more than ten lines and look what they need. If fewer than half are of a kind that somebody can write down, start with step 7.
+- **Few goals fit a small language.** I'd take 30 proofs from `lib/` that have more than ten lines and look what they need. If fewer than half are of a kind that somebody can write down, start with step 7. *Done: [it is fewer than half](#11-the-count).*
 - **Types with awkward descriptions.** If fields that depend on others, or families like `Vec(n)`, make `Described` hard to use, then functions that return declarations are needed as well.
 - **Proofs inside `solve` slow the kernel down.** In `sets.hthr` they are never evaluated, only carried along. If that changes for large problems, use design 4 for the inner loop, with design 6 around it.
 
 ### Questions
 
-- **280.** Is this the direction: a tactic is a function with a type that says what it proves, and requests with typed answers only where that doesn't fit? *Recommended:* yes.
-- **281.** May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid`, and find its arguments. *Recommended:* yes. The price is that a tactic and a theorem can't have the same name in one file.
-- **282.** Generators as descriptions, or as functions that return declarations? With a description, `red_is_not_blue` has no name of its own: one writes `cases_differ(by compute)`. *Recommended:* descriptions first, and the other way only when something needs a name or a fast program.
-- **283.** Does today's `Tac<Expr>` go away once `Ask<P>` exists? No file in `lib` runs one. *Recommended:* yes, and until then nothing is added to it.
-- **284.** Should a tactic that is only *sometimes* able to answer say so in its type? `solve` can promise an answer, and `search` has a limit. *Recommended:* yes: `Answer` for the first kind, `Step` for the second. One sees from the type whether "no" means no.
-- **285.** When a solver is compiled one day, does its answer count as a proof? Our compiler is proved, unlike Lean's, but one would also trust the processor's model, the system and the memory. *Recommended:* no. It finds, and the kernel checks. An option for large computations can come later and must be visible in the theorem.
+280 to 284 have the answer that was recommended:
+
+- **280.** A tactic is a function whose type says what it proves. Requests with typed answers come in only where that doesn't fit.
+- **281.** Every theorem may stand after `by`, without `register tactic`. The price is that a tactic and a theorem can't have the same name in one file.
+- **282.** Generators are descriptions of the type first, and functions that return declarations only when something needs a name or a fast program.
+- **283.** Today's `Tac<Expr>` goes away once `Ask<P>` exists. Until then nothing is added to it.
+- **284.** The type says whether "no" means no: `Answer` if a tactic always decides, `Step` if it has a limit.
+
+**285** is open: when a solver is compiled one day, does its answer count as a proof? See [below](#compiled-answers-question-285).
+
+## 10. What Minus said, and what follows
+
+On the designs, 2026-12-24: 1 is worth having for some cases, "but its fundamentally ugly and obscenely intricate". 2 is better, but one has to get the constructors right. 3 is interesting and hard. 4 "might be fine for some things".
+5 is out: "We do not want a separate language for tactics. We want to be able to use Heather and compile tactics for extreme performance." 6: "I do like it." The ideal:
+
+> we can ignore a lot of details of the language and pass to proven correct `ring` solver with a wrapper of transforming equations or whatnot, with it proven correct in a deep way
+
+And a way to look at it:
+
+> goals are just ~return types that you're heading towards on possibly multiple execution ~branches. `apply` for example can put something before that return (wrapping it, vaguely defer like) which changes the type you need ahead of time.
+> Something like `ring` idk if it has a meaningful function sense beyond that it fills goals. […] if we think of it more as solving and computation, but they are somewhat distinct.
+
+I think that is right, and that it names two kinds of tactic.
+
+### Steps change what the rest has to return
+
+```heather
+theorem le_of_mul_le({ c, x, y: K }, hc: 0 < c, h: c * x <= c * y): x <= y {
+    apply K.le_of_not_lt;                                  // from here on the block returns ¬(y < x)
+    λ back => by linarith(K.mul_pos(hc, K.sub_pos(back)))
+}
+```
+
+| | is | in a program |
+| --- | --- | --- |
+| `apply f; rest` | `f(rest)` | put `Some` around whatever the rest returns |
+| `λ x => rest` | itself | the same |
+| `match x { a => …, b => … }` | itself: one branch for each case, and each has its own type to return | the same |
+| `rw(h); rest` | `rest`, moved along `h` | a list of length `n + 0` as one of length `n` |
+| `apply f; ?up := …; ?down := …;` | `f(up, down)` | a call whose arguments are written below it |
+
+These are control flow. Nothing is searched, each one is an ordinary expression, and there is no theorem to prove about them: the type of the rest says it all. They are the "metafunctions", since they look at the type that is wanted. They belong to the *language*
+and exist today in proofs. Whether each also works in the body of a function, with the same words, is to be tried.
+
+### Solvers compute a result
+
+`ring` does have a meaning without a goal. It multiplies out and sorts, and that is a function from a polynomial to a polynomial. It is in the library already ([`ring.hthr`](../../lib/std/tactic/arith/ring.hthr)):
+
+```heather
+fn RingExpr::norm(e: RingExpr) → RingPoly
+theorem value_norm(e: RingExpr): RingPoly::value(norm(e), xs) ≈ value(e, xs)
+theorem same_of_norm(a, b: RingExpr, h: norm(a) = norm(b)): value(a, xs) ≈ value(b, xs)      // `by ring` is this one
+```
+
+Proving an equation is only *one* use of `norm`. The others are there for nothing: write `(a + b) * (a - b)` multiplied out, say by how much two sides differ, simplify inside of a goal, or shorten a formula before it is compiled.
+
+So the general form of a solver isn't "prove `P`" but **"find a result that has this property"**:
+
+```heather
+fn solve(e: Equation) → Answer(e)                          // yes or a counterexample
+fn search(…) → Step(env, P)                                // what is left, and why that is enough
+fn mix_native → Native(mix) { by read }                    // machine code that computes `mix`: this is so today
+fn derive(f: Formula) → (p: Formula, right: Deriv(all, value(f), value(p)))         // sketch
+```
+
+The last one shows what one gains. Today a theorem states the derivative, and the proof confirms it, with one rule for each part of the formula. With `derive` nobody writes the derivative at all: it is computed, and its proof comes along.
+"Prove `P`" is the case in which there is nothing to find. **When somebody writes a new tactic, the first question should be what it computes,** and the second how a goal uses it.
+
+### Where the two meet
+
+`Step(env, P)` is both. It has the goals that are left, and a function from their proofs to `P`:
+
+- `apply f` is a `Step` whose goals are the arguments of `f`.
+- A solver that is done is a `Step` with no goals.
+- To put one tactic after another is to put functions into each other (`later` and `two` in [`sets.hthr`](../../examples/tactics-sketch/sets.hthr)). So whatever is built from right pieces is right by its type, and nobody proves it.
+
+One thing stays outside of all functions: *reading*, that is, how the argument was written. That is the wrapper in Minus's sentence. The kernel checks its result each time, so it needs no proof and no trust.
+
+### What this changes in the order of work
+
+- **`ring` is the first test, and not `monoid`.** Its function and theorem are in the library. Only the reading is Rust ([`relation.rs`](../../crates/elab-v2-arena/src/tactics/relation.rs)). If reading by instances is about as fast there, that Rust goes away, and every other solver gets the same reader.
+  If it is much slower, we know it before anything is built on it.
+- **Before that, the count:** 30 proofs of `lib/` with more than ten lines. Which need a step, which a solver, and which solver doesn't exist? [Section 11](#11-the-count) has the answer.
+- **Spelling.** The examples here and in `examples/tactics-sketch` write `a * b` and `1`: the class gives its operations these signs (`mul as *: A → A → A`), as the rings in the library do. A test finds `M.mul(a, b)` in the library, the examples and the documents that one reads first, and shows the line with the sign.
+
+### Compiled answers (question 285)
+
+> we may have it separate. Though we'd want to make so its easy for us to take theorems from outside and efficiently check them within-heather. […] I do trust our compilation once we get everything proven, so this is something to keep not wholly closed
+
+Two cases are different:
+
+- **A compiled finder** needs no trust. Whatever it finds, a small proved check looks at it, in the kernel. This can be built when trees compile.
+- **A compiled check** is the interesting one, and it is what theorems from outside need: a file with a million steps from a SAT solver, or a proof from Lean. The check itself is a function in Heather with a proof (`check(c) = true → P`, as in [`lrat.hthr`](../../lib/std/tactic/sat/lrat.hthr)), and our compiler
+  proves that its machine code computes it. What one then believes beyond the kernel is that this processor did what its model says, and that nobody changed its memory meanwhile. That is much less than with Lean's `native_decide`, which believes a whole compiler. But it isn't nothing.
+
+If it comes, a theorem that rests on such a run has to say so, as one with an axiom does. To be discussed when a real file is too large for the kernel.
+
+## 11. The count
+
+Do long proofs need solvers for small languages? 30 of them were looked at on 2026-12-24 (commit `b50dc70a`).
+
+**No, fewer than half do.** One of the 30 needs a solver that doesn't exist, and six more would get a little shorter with one. What makes most of them short exists already: **23 of the 30 get shorter with today's Heather.** They are older than the steps
+that they could use.
+
+| What makes it short | Proofs |
+| --- | --- |
+| Steps that exist (`match h: e`, `if`, `rw`, a `match` on two things, `by omega` as an argument) | 16 |
+| A solver that exists (`linarith`, `ground`) | 4 |
+| A lemma that is missing | 2 |
+| A solver that doesn't exist | 1 |
+| Nothing: the proof says what one wants to read, or its shape comes from the statement | 7 |
+
+Without the one that needs a new solver, 504 lines become 367, and 23,958 characters 18,865.
+
+### How they were chosen
+
+List every `theorem` in the `.hthr` files of `lib/std` and `lib/native`, by path and then by line. A proof is as long as the lines between the `{` that ends its statement and the `}` that closes it, without blank lines and lines of only a comment.
+1046 of 15,014 have more than ten. 1046 / 30 is 34, so these are number 34, 68, …, 1020.
+
+For each, the shortest version that I found was put in its place in a copy of `lib/`, checked without axioms, and counted after `heather fmt`. So "10" is a proof that exists, and no guess. [This issue](../../issues/old-proofs-without-todays-steps.md#where-the-23-are) says which of them are in the library.
+
+### The 30
+
+| | Proof | Lines | What makes it short |
+| --- | --- | --- | --- |
+| 1 | `native/machine/called_back` `seen_same` | 11 → 6 | Steps: `if`, and one `rw` for a chain of equations |
+| 2 | `native/machine/flow` `ends_weaken` | 13 | Nothing: one case for each way to go on |
+| 3 | `native/machine/no_plan` `needs_no_plan` | 12 → 10 | Steps: `rw` with conditions that are true. *Statements* would do the rest |
+| 4 | `native/machine/settled` `no_calls` | 17 → 13 | Steps: `match none: calls_in(…)` |
+| 5 | `native/object/placed` `routine_there` | 11 → 10 | Steps. Half of it takes a long `&&` apart: *statements* |
+| 6 | `native/optimize/holding` `tell_true_keeps` | 14 → 10 | A lemma: `Later` after `Later`. Three proofs of the 30 build it by hand |
+| 7 | `native/optimize/tell` `tell_each_keeps` | 11 → 9 | The same lemma |
+| 8 | `native/optimize/walk` `early_is` | 33 → 23 | Steps: `match h: e` in the goal. Before, the statement was written down twice more to split on it |
+| 9 | `std/algebra/finite_fold` `fold_prepend` | 11 → 4 | Steps: induction, and two laws |
+| 10 | `std/analysis/functions/sqrt` `deriv` | 13 | Nothing: which δ to take is the content |
+| 11 | `std/codata/itree/core` `same_trans` | 14 | Nothing: one case for each kind of node |
+| 12 | `std/cost/binary_search` `search_from_place` | 21 | Nothing: it follows the program |
+| 13 | `std/cost/union_find` `new_forest` | 26 → 21 | Steps. *Reads* would know what stands in a new forest |
+| 14 | `std/data/bitvec/single` `first_from_first` | 13 → 7 | `ground` |
+| 15 | `std/data/lanes/fold` `gathered_below` | 19 | Nothing in the proof. `value(i, h)` takes a proof that `i` is in range, so equal places have to be made equal by a lemma |
+| 16 | `std/data/set/bitset` `word_at_or_at_other` | 19 → 9 | Steps: `match (i, ws, k)` |
+| 17 | `std/data/tree/eytzinger` `first_at_least_split` | 13 → 7 | Steps: `if` |
+| 18 | `std/data/uf/classes` `unlink` | 14 → 11 | Steps: `match h: e` |
+| 19 | `std/finite/examples` `items_merge` | 23 → 13 | **A new solver:** *products*, for multisets. Measured with [`monoid.hthr`](../../examples/tactics-sketch/monoid.hthr), and ten lines beside it that say what `+` is there |
+| 20 | `std/float/eft` `eft_guard_minus` | 26 → 14 | `linarith`, which reads `iLe` too |
+| 21 | `std/float/series` `series_tail` | 18 → 9 | `linarith`, which reads `rLe` too, and the triangle inequality |
+| 22 | `std/graph/search` `once` | 11 → 9 | Nothing: it uses `ground` already, and the shorter one has more characters |
+| 23 | `std/memory/heap/right` `both_right` | 30 → 22 | Steps, and one lemma inside of the proof. *Reads* would take away most of the rest |
+| 24 | `std/memory/probing` `probe_at` | 13 → 9 | Steps: `match (xs, i)` |
+| 25 | `std/number/factorization` `product_prime_factors` | 18 → 12 | Steps: `if`, `by omega` |
+| 26 | `std/number/sieve` `mem_sieve_from` | 46 → 31 | Steps: `match (size, xs)`. The last eight lines are for *statements* |
+| 27 | `std/sys/machine/part` `part_frames` | 16 → 10 | Steps, and `by omega` for the bounds. *Reads*, with a range in place of a place |
+| 28 | `std/sys/regalloc` `right_place` | 18 → 13 | Steps: `if` |
+| 29 | `std/tactic/arith/ring` `value_mul` | 12 | Nothing: a `calc` that one wants to read |
+| 30 | `std/text/regex/utf8` `ascii_denotes` | 11 → 6 | `ground`, for `&&` in both directions |
+
+### The solvers that would have a use
+
+| | The small language | What it computes | Of the 30 | Where `lib/` does it by hand |
+| --- | --- | --- | --- | --- |
+| *Statements* | `∧ ∨ → ¬`, `&&` and `\|\|`, `x ∈ xs ++ ys`, `x ∈ filter(xs, p)` | What is left to prove | 26, and a little 3 and 5 | 390 uses of the lemmas that take `&&` apart or put it together, 190 of those for membership |
+| *Reads* | A store with a list of writes to it, and a place | The value at this place. If two places may be equal, a case for each, which `omega` settles | 23, 13, 27 | 280 uses of lemmas like `put_same` and `put_other` |
+| *Products* | Letters, `*` and `1` | The letters, sorted. Without commutativity: in a row | 19 | 920 uses of laws named `…assoc` and `…_comm` |
+
+### What follows
+
+**So long proofs are no reason to build solvers for small languages.** Fewer than half fit, which is the case in which [§9](#what-would-change-my-mind) wanted to start with step 7. I'd change the order like this:
+
+1. **Use what exists.** [Old proofs](../../issues/old-proofs-without-todays-steps.md) are the largest gain, and cost nothing new. With them go three repairs that the count ran into: `ground` [builds a wrong term](../../issues/ground-applies-a-number.md) for functions that return functions,
+   it [doesn't use a premise with a `¬` among its parts](../../issues/ground-premises-that-are-true.md), and a solver that finds nothing [says only "K1 rejected declaration"](../../issues/wrong-refl-in-an-applied-call.md).
+2. **`ring` stays the first test of the reader.** Its reason is another one: Rust goes away, and any library can do the same. The count says nothing against that.
+3. **Step 7 before new solvers.** But no proof of the 30 waits for a *step* that is missing. `Ask<P>` is for tactics that nobody thought of here, and it can wait for one.
+4. **Then the solvers, in this order:** *statements*, *products*, *reads*. For *statements* the first question is whether `ground` with the two repairs is enough, since it does 14, 22 and 30 today. *Products* are nearly there: the function and its theorem are in the sketch.
+   *Reads* would help most in `lib/native` and `lib/std/memory`, but nobody has written that language down yet.
+
+**A search isn't a good solver.** The sketch of `sets` was tried on the end of number 26: six letters, four facts. Each direction of the `↔` alone, with the three facts that it needs, takes milliseconds. Both together need more than the 20 steps that the sketch allows, and with 60 the kernel gave up after 19 seconds.
+`solve` should compute a result in one pass, as `norm` does for `ring`, or search outside of the kernel and give it something short to check. That agrees with §10: first ask what it computes.
+
+### What the count doesn't say
+
+- **Only long proofs were looked at.** The solvers may be worth more in short ones: the last column of the table above counts all of `lib/`. A chain of `assoc` in one line of 200 characters is no long proof by this rule.
+- **One reader, one attempt each.** Somebody else may shorten some of the seven that are left, and those with "nothing" are a judgement.
+- **The lines aren't all alike.** In 2, 6, 7 and 22 the new version has a few more characters than the old one.

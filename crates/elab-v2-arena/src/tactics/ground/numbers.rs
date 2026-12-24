@@ -150,7 +150,7 @@ impl Ground<'_, '_, '_> {
     }
 
     fn is_leaf(&self, x: Local) -> bool {
-        !matches!(self.el.a.head_of(x), N::Global(id, _) if matches!(self.known.get(&id), Some(Known::Times | Known::Over | Known::Rest | Known::Minus)))
+        !matches!(self.el.a.head_of(x), N::Global(id, _) if matches!(self.known.get(&id), Some(Known::Over | Known::Rest | Known::Minus)))
     }
 
     /// The numbers that a claim is about, also those inside quotients and such.
@@ -161,7 +161,7 @@ impl Ground<'_, '_, '_> {
         while let Some(&x) = out.get(next) {
             next += 1;
             let (N::Global(id, _), args) = self.el.a.head_args(x) else { continue };
-            if let Some(Known::Times | Known::Over | Known::Rest | Known::Minus) = self.known.get(&id) {
+            if let Some(Known::Over | Known::Rest | Known::Minus) = self.known.get(&id) {
                 for a in args { self.atoms(a, &mut out)?; }
             }
         }
@@ -226,7 +226,7 @@ impl Ground<'_, '_, '_> {
                     let factor = |g: &Self, x| if let N::Lit(k) = g.el.a.get(x) { Some(k) } else { None };
                     match self.known.get(&id) {
                         Some(Known::Plus) => return Ok(self.sum_of(a, times, out, rest)? && self.sum_of(b, times, out, rest)?),
-                        Some(Known::Times | Known::Product) => {
+                        Some(Known::Times) => {
                             let (k, y) = match (factor(self, a), factor(self, b)) { (Some(k), _) => (k, b), (_, Some(k)) => (k, a), _ => (1, x) };
                             if y != x {
                                 let Some(k) = k.checked_mul(times) else { return Ok(false) };
@@ -333,7 +333,7 @@ impl Ground<'_, '_, '_> {
         Ok(Some(Equation { ty: nat, left: x, right, proof }))
     }
 
-    /// What is true of a product, quotient or remainder by a constant.
+    /// What is true of a quotient or remainder by a constant.
     fn about(&mut self, s: &State, x: Local) -> Result<Vec<Fact>> {
         let (N::Global(id, _), args) = self.el.a.head_args(x) else { return Ok(vec![]) };
         let (Some(&k), &[a, b]) = (self.known.get(&id), &args[..]) else { return Ok(vec![]) };
@@ -360,16 +360,9 @@ impl Ground<'_, '_, '_> {
             return Ok(out);
         }
         let constant = |g: &Self, x| matches!(g.el.a.get(x), N::Lit(_) | N::Big(_));
-        if !constant(self, b) && !(k == Known::Times && constant(self, a)) { return Ok(vec![]) }
+        if !constant(self, b) { return Ok(vec![]) }
         let nat = self.el.a.put(N::Nat)?;
         match k {
-            Known::Times if constant(self, b) && !constant(self, a) => {
-                let turned = self.operation(Known::Times, &[b, a])?;
-                let id = self.el.module.known("std::num::nat::mul_comm").or_else(|| self.el.module.known("mul_comm")).ok_or_else(|| err("ground: `mul_comm` is missing"))?;
-                let law = self.global(id)?;
-                Ok(vec![Fact { prop: self.equal(nat, x, turned)?, proof: self.el.a.apply(law, &[a, b])? }])
-            }
-            Known::Times => Ok(vec![self.multiple(x, b)?]),
             Known::Over | Known::Rest => {
                 let node = self.el.a.get(b);
                 if matches!(node, N::Lit(0)) { return Ok(vec![]) }
@@ -384,17 +377,6 @@ impl Ground<'_, '_, '_> {
             }
             _ => Ok(vec![]),
         }
-    }
-
-    /// The library's multiple `x` of `y` as one of `omega`'s own.
-    fn multiple(&mut self, x: Local, y: Local) -> Result<Fact> {
-        let factor = self.el.a.head_args(x).1[0];
-        let product = self.operation(Known::Product, &[factor, y])?;
-        let nat = self.el.a.put(N::Nat)?;
-        let laws = self.el.module.tactics.as_ref().and_then(|t| t.omega.as_ref()).ok_or_else(|| err("ground: arithmetic is missing"))?;
-        let (times, value) = (laws.mul, laws.mul_value().map_err(|e| err(format!("ground: {e:?}")))?);
-        let (times, value) = (self.global(times)?, self.global(value)?);
-        Ok(Fact { prop: self.equal(nat, x, product)?, proof: self.call("Ground::product", &[times, value, factor, y])? })
     }
 
     /// A claim about two constants. Counting up to them would take `omega`
@@ -429,7 +411,7 @@ impl Ground<'_, '_, '_> {
                     let constant = |g: &Self, x| matches!(g.el.a.get(x), N::Lit(_) | N::Big(_));
                     match self.known.get(&id) {
                         Some(Known::Le | Known::Lt | Known::Plus) => { self.atoms(a, out)?; return self.atoms(b, out) }
-                        Some(Known::Product) if constant(self, a) || constant(self, b) => { self.atoms(a, out)?; return self.atoms(b, out) }
+                        Some(Known::Times) if constant(self, a) || constant(self, b) => { self.atoms(a, out)?; return self.atoms(b, out) }
                         _ => {}
                     }
                 }

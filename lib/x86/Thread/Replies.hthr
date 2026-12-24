@@ -1,0 +1,247 @@
+// What a thread asked for and was answered, read off the machine, is what `Proceeds` speaks of. This file is
+// ours.
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain, flip };
+import std::num;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Linux;
+import x86::Thread::Mends;
+import x86::Thread::Proceeds;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Single;
+import x86::Thread::SysCall;
+import x86::Thread::Talks;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+namespace Linux {
+    theorem same_bytes(m, m': Bytewise, start: Linear, size: Nat, same: (k: Nat) → k < size → m(start + bv(k, 64)) = m'(start + bv(k, 64))): bytes(m, start, size) = bytes(m', start, size) {
+        match size generalizing (start, same) {
+            Zero => Refl(),
+            Succ(size) with (rest) => {
+                have first: m(start) = m'(start) := eq_subst_r(λ(a: Linear) => m(a) = m'(a), Linear::plus_zero(start), same(0, by omega));
+                have more: bytes(m, start + bv(1, 64), size) = bytes(m', start + bv(1, 64), size) := rest(start + bv(1, 64), λ k small => eq_subst_l(λ(a: Linear) => m(a) = m'(a), Linear::plus_plus(start, 1, k), same(Succ(k), by omega)));
+                chain(map_eq(λ(b: Byte) => Cons(b, bytes(m, start + bv(1, 64), size)), _, _, first), map_eq(Cons(m'(start)), _, _, more))
+            }
+        }
+    }
+
+    // The registers that carry the words of a call.
+    fn carries(g: Gpr) → Bool { List::contains([Gpr::rdi, Gpr::rsi, Gpr::rdx, Gpr::r10, Gpr::r8, Gpr::r9], g) }
+
+    theorem same_word({ own: Rights }, { v: View }, { s: Sight }, sees: Sight::Of(own, v, s), g: Gpr, h: carries(g) = true): Table::get(s.gpr, g) = Fills::word(v.gpr, g) {
+        match g generalizing (h) {
+            rdi => sees.gpr(Gpr::rdi, _, Refl(), Refl()),
+            rsi => sees.gpr(Gpr::rsi, _, Refl(), Refl()),
+            rdx => sees.gpr(Gpr::rdx, _, Refl(), Refl()),
+            r10 => sees.gpr(Gpr::r10, _, Refl(), Refl()),
+            r8 => sees.gpr(Gpr::r8, _, Refl(), Refl()),
+            r9 => sees.gpr(Gpr::r9, _, Refl(), Refl()),
+            _ => impossible_ft(h)
+        }
+    }
+
+    theorem same_name(m, m': Bytewise, start: Linear, most: Nat, same: (k: Nat) → k < 1 + List::length(name(m', start, most)) → m(start + bv(k, 64)) = m'(start + bv(k, 64))): name(m, start, most) = name(m', start, most) {
+        match most generalizing (start, same) {
+            Zero => Refl(),
+            Succ(most) with (rest) => {
+                have first: m(start) = m'(start) := eq_subst_r(λ(a: Linear) => m(a) = m'(a), Linear::plus_zero(start), same(0, zero_below(_)));
+                rw(name) in same;
+                rw(name, first);
+                if ends: beq(m'(start), bv(0, 8)) { Refl() } else {
+                    have more: name(m, start + bv(1, 64), most) = name(m', start + bv(1, 64), most) := rest(start + bv(1, 64), λ k small => eq_subst_l(λ(a: Linear) => m(a) = m'(a), Linear::plus_plus(start, 1, k), same(Succ(k), up_below(_, _, small))));
+                    map_eq(Cons(m'(start)), _, _, more)
+                }
+            }
+        }
+    }
+
+    fn Look::named(look: Look) → Bool {
+        match look {
+            counted(start, size) => carries(start) && carries(size),
+            name(start) => carries(start)
+        }
+    }
+
+    theorem same_text({ own: Rights }, { v: View }, { s: Sight }, look: Look, named: Look::named(look) = true, sees: Sight::Of(own, v, s), shown: Look::Shown(own, look, Fills::word(v.gpr), v.mem)): Look::text(look, Table::get(s.gpr), s.mem) = Look::text(look, Fills::word(v.gpr), v.mem) {
+        match look generalizing (named, shown) {
+            counted(start, size) => {
+                have parts: (carries(start) = true) ∧ (carries(size) = true) := by ground(named);
+                rw(Look::text, same_word(sees, start, parts.left), same_word(sees, size, parts.right));
+                same_bytes(s.mem, v.mem, _, _, λ k small => sees.mem(_, shown(_, Range::at(_, _, k, small))))
+            },
+            name(start) => {
+                rw(Look::text, same_word(sees, start, named));
+                same_name(s.mem, v.mem, _, longest, λ k small => sees.mem(_, shown(_, Range::at(_, _, k, small))))
+            }
+        }
+    }
+
+    theorem same_texts({ own: Rights }, { v: View }, { s: Sight }, looks: List<Look>, named: List::all(looks, Look::named) = true, sees: Sight::Of(own, v, s), shown: Look::All(own, looks, Fills::word(v.gpr), v.mem)): List::map(λ look => Look::text(look, Table::get(s.gpr), s.mem), looks) = List::map(λ look => Look::text(look, Fills::word(v.gpr), v.mem), looks) {
+        match looks generalizing (named, shown) {
+            Nil => Refl(),
+            Cons(look, looks) with (later) => {
+                let ⟨first, more⟩ := Bool::and_true_split(_, _, named);
+                rw(List::map, same_text(look, first, sees, shown.fst), later(more, shown.snd));
+                Refl()
+            }
+        }
+    }
+
+    // The bytes that a call may have filled.
+    fn Fills::given(f: Fills, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
+        match f {
+            nothing => Nil,
+            some(start, size) => bytes(mem, word(start), size),
+            counted(start, size) => bytes(mem, word(start), Bits::toNat(word(size)))
+        }
+    }
+
+    fn filled(call: Option<Service>, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
+        match call {
+            Some(call) => Fills::given(call.fills, word, mem),
+            None => Nil
+        }
+    }
+
+    // What Linux answered to a call.
+    fn reply(c: Answered) → Reply {
+        let word := Table::get(c.asked.gpr);
+        Reply { word: Table::get(c.answer.gpr, Gpr::rax), bytes: filled(service(word(Gpr::rax)), word, c.answer.mem) }
+    }
+
+    // Reading a buffer and laying it over itself changes nothing.
+    theorem bytes_at(mem: Bytewise, start: Linear, size, k: Nat, small: k < size, x: Byte): List::getD(bytes(mem, start, size), k, x) = mem(start + bv(k, 64)) {
+        match size generalizing (start, k, small) {
+            Zero => false_elim(by omega),
+            Succ(size) with (rest) => match k generalizing (small) {
+                Zero => map_eq(mem, _, _, flip(Linear::plus_zero(start))),
+                Succ(k) => chain(rest(start + bv(1, 64), k, by omega), map_eq(mem, _, _, Linear::plus_plus(start, 1, k)))
+            }
+        }
+    }
+
+    theorem overlay_same(mem, seen: Bytewise, start: Linear, size: Nat, filled: Bytewise, outside: (la: Linear) → Fills::within(start, size, la) = false → filled(la) = mem(la), inside: (la: Linear) → Fills::within(start, size, la) = true → seen(la) = filled(la), la: Linear): filled(la) = overlay(mem, start, size, bytes(seen, start, size))(la) {
+        have each: (b: Bool) → (Fills::within(start, size, la) = b) → (filled(la) = if b { List::getD(bytes(seen, start, size), Bits::toNat(la - start), bv(0, 8)) } else { mem(la) }) := λ b at => match b generalizing (at) {
+            true => {
+                have here: List::getD(bytes(seen, start, size), Bits::toNat(la - start), bv(0, 8)) = seen(start + bv(Bits::toNat(la - start), 64)) := bytes_at(seen, start, size, _, le_of_leb(_, _, at), _);
+                flip(chain(here, chain(map_eq(seen, _, _, Linear::reach(start, la)), inside(la, at))))
+            },
+            false => outside(la, at)
+        };
+        each(_, Refl())
+    }
+
+    fn Fills::named(f: Fills) → Bool {
+        match f {
+            nothing => true,
+            some(start, _) => carries(start),
+            counted(start, size) => carries(start) && carries(size)
+        }
+    }
+
+    // What holds of every line of the table holds of the call that is found in it.
+    theorem find_all(P: Service → Bool, number: Bits(64), services: List<Service>, all: List::all(services, P) = true, call: Service, h: find(number, services) = Some(call)): P(call) = true {
+        match services generalizing (all, h) {
+            Nil => impossible_ft(map_eq(λ(o: Option<Service>) => Option::isSome(o), _, _, h)),
+            Cons(s, rest) with (later) => {
+                let ⟨first, more⟩ := Bool::and_true_split(_, _, all);
+                have h: (if beq(number, bv(s.number, 64)) { Some(s) } else { find(number, rest) }) = Some(call) := h;
+                match beq(number, bv(s.number, 64)) generalizing (h) {
+                    true => J(λ(o: Option<Service>) _ => P(Option::getD(o, s)) = true, first, h),
+                    false => later(more, h)
+                }
+            }
+        }
+    }
+
+    // The table names only registers that carry words.
+    theorem named(number: Bits(64), call: Service, h: service(number) = Some(call)): Fills::named(call.fills) = true { find_all(λ s => Fills::named(s.fills), number, services, Refl(), call, h) }
+
+    theorem looks_named(number: Bits(64), call: Service, h: service(number) = Some(call)): List::all(call.looks, Look::named) = true { find_all(λ s => List::all(s.looks, Look::named), number, services, Refl(), call, h) }
+
+    // The kernel finds the request that the view says.
+    theorem same_request({ own: Rights }, { v: View }, { s: Sight }, sees: Sight::Of(own, v, s), asks: Asks(own, v)): Sight::request(s) = request(v) {
+        have number: Table::get(s.gpr, Gpr::rax) = Fills::word(v.gpr, Gpr::rax) := sees.gpr(Gpr::rax, _, Refl(), Refl());
+        have listed: looks(Fills::word(v.gpr, Gpr::rax)) = asks.known.call.looks := {
+            rw(looks, asks.known.listed);
+            Refl()
+        };
+        have texts := same_texts(asks.known.call.looks, looks_named(_, _, asks.known.listed), sees, asks.texts);
+        rw(Sight::request, request, asked, number, listed, texts, same_word(sees, Gpr::rdi, Refl()), same_word(sees, Gpr::rsi, Refl()), same_word(sees, Gpr::rdx, Refl()), same_word(sees, Gpr::r10, Refl()), same_word(sees, Gpr::r8, Refl()), same_word(sees, Gpr::r9, Refl()));
+        Refl()
+    }
+
+    fn spoilt(w: View) → Spoilt { Spoilt(rcx = w.gpr.rcx, r11 = w.gpr.r11, flags = w.flags) }
+
+    // The answer to the call at `v`, if the thread is back at `w`.
+    fn between(call: Service, v, w: View) → Reply { Reply { word: w.gpr.rax, bytes: Fills::given(call.fills, Fills::word(v.gpr), w.mem) } }
+
+    theorem laid(fills: Fills, v, w: View, outside: (la: Linear) → Fills::covers(fills, v.gpr, la) = false → w.mem(la) = v.mem(la), la: Linear): w.mem(la) = Fills::lay(fills, v.gpr, v.mem, Fills::given(fills, Fills::word(v.gpr), w.mem))(la) {
+        match fills generalizing (outside) {
+            nothing => outside(la, Refl()),
+            some(start, size) => overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), size, w.mem, outside, λ _ _ => Refl(), la),
+            counted(start, size) => overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), w.mem, outside, λ _ _ => Refl(), la)
+        }
+    }
+
+    theorem same_gprs(g, h: Gprs, same: (r: Gpr) → SysCall::spoils(r) = false → beq(r, Gpr::rax) = false → Gprs::get(h, r) = Gprs::get(g, r)): h = g with { rax = h.rax, rcx = h.rcx, r11 = h.r11 } {
+        have one: (r: Gpr) → (SysCall::spoils(r) = false) → (beq(r, Gpr::rax) = false) → (Fills::word(h, r) = Fills::word(g, r)) := λ r kept other => map_eq(λ(x: Option<Bits(64)>) => Option::getD(x, bv(0, 64)), _, _, same(r, kept, other));
+        have rdx: h.rdx = g.rdx := one(Gpr::rdx, Refl(), Refl());
+        have rbx: h.rbx = g.rbx := one(Gpr::rbx, Refl(), Refl());
+        have rsp: h.rsp = g.rsp := one(Gpr::rsp, Refl(), Refl());
+        have rbp: h.rbp = g.rbp := one(Gpr::rbp, Refl(), Refl());
+        have rsi: h.rsi = g.rsi := one(Gpr::rsi, Refl(), Refl());
+        have rdi: h.rdi = g.rdi := one(Gpr::rdi, Refl(), Refl());
+        have r8: h.r8 = g.r8 := one(Gpr::r8, Refl(), Refl());
+        have r9: h.r9 = g.r9 := one(Gpr::r9, Refl(), Refl());
+        have r10: h.r10 = g.r10 := one(Gpr::r10, Refl(), Refl());
+        have r12: h.r12 = g.r12 := one(Gpr::r12, Refl(), Refl());
+        have r13: h.r13 = g.r13 := one(Gpr::r13, Refl(), Refl());
+        have r14: h.r14 = g.r14 := one(Gpr::r14, Refl(), Refl());
+        have r15: h.r15 = g.r15 := one(Gpr::r15, Refl(), Refl());
+        rw(-rdx, -rbx, -rsp, -rbp, -rsi, -rdi, -r8, -r9, -r10, -r12, -r13, -r14, -r15);
+        Refl()
+    }
+
+    // The thread is back behind its SYSCALL, with this answer.
+    theorem is_behind({ v, w: View }, call: Service, back: Returned(call, v, w)): View::Alike(w, behind(v, call, between(call, v, w), spoilt(w))) {
+        View::Alike(gpr = same_gprs(v.gpr, w.gpr, back.gpr), flags = Refl(), rip = back.rip, vec = back.vec, kept = back.kept, mem = laid(call.fills, v, w, back.mem))
+    }
+
+    theorem same_buffer(m, m': Bytewise, start: Linear, size: Nat, same: (la: Linear) → Fills::within(start, size, la) = true → m(la) = m'(la)): bytes(m, start, size) = bytes(m', start, size) { same_bytes(m, m', start, size, λ k small => same(start + bv(k, 64), leb_true(_, _, Range::at(start, size, k, small)))) }
+
+    theorem same_given({ own: Rights }, { v: View }, { s: Sight }, fills: Fills, named: Fills::named(fills) = true, sees: Sight::Of(own, v, s), m, m': Bytewise, same: (la: Linear) → Fills::covers(fills, v.gpr, la) = true → m(la) = m'(la)): Fills::given(fills, Table::get(s.gpr), m) = Fills::given(fills, Fills::word(v.gpr), m') {
+        match fills generalizing (named, same) {
+            nothing => Refl(),
+            some(start, size) => {
+                have buffer := same_buffer(m, m', Fills::word(v.gpr, start), size, same);
+                rw(Fills::given, same_word(sees, start, named));
+                buffer
+            },
+            counted(start, size) => {
+                have parts: (carries(start) = true) ∧ (carries(size) = true) := by ground(named);
+                have buffer := same_buffer(m, m', Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), same);
+                rw(Fills::given, same_word(sees, start, parts.left), same_word(sees, size, parts.right));
+                buffer
+            }
+        }
+    }
+
+    // What is read off the machine is this answer.
+    theorem same_reply({ own: Rights }, { v, w: View }, { asked, answer: Sight }, known: Known(own, v), sees: Sight::Of(own, v, asked), shows: Sight::Of(own, w, answer)): reply(Answered(asked = asked, answer = answer)) = between(known.call, v, w) {
+        have number: Table::get(asked.gpr, Gpr::rax) = v.gpr.rax := sees.gpr(Gpr::rax, _, Refl(), Refl());
+        have word: Table::get(answer.gpr, Gpr::rax) = w.gpr.rax := shows.gpr(Gpr::rax, _, Refl(), Refl());
+        have found: service(Table::get(asked.gpr, Gpr::rax)) = Some(known.call) := chain(map_eq(service, _, _, number), known.listed);
+        have bytes: Fills::given(known.call.fills, Table::get(asked.gpr), answer.mem) = Fills::given(known.call.fills, Fills::word(v.gpr), w.mem) := same_given(known.call.fills, named(_, _, known.listed), sees, answer.mem, w.mem, λ la at => shows.mem(la, Inr(known.room(la, at))));
+        rw(reply, word, found);
+        map_eq(λ(bytes: List<Byte>) => Reply { word: w.gpr.rax, bytes: bytes }, _, _, bytes)
+    }
+}

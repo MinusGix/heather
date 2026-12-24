@@ -1,6 +1,6 @@
 // The operations on places, as they would stand in lib/native/op.hthr: what each takes, gives and
 // computes, and when it is allowed. docs/native/place-operations.md explains them.
-// Nothing imports this. The check itself is in references.hthr.
+// Nothing imports this. The check itself is in the folder references.
 //
 // Memory is seen as things that own each other. A place says how one gets to a thing: which owner,
 // and then step by step inwards. Nothing here speaks of addresses.

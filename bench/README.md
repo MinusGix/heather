@@ -1,6 +1,6 @@
 # A race against C and Rust
 
-How fast is the code from Heather's compiler, and what makes the difference? Twenty-three small programs are written in Heather, C and Rust, and each
+How fast is the code from Heather's compiler, and what makes the difference? Twenty-four small programs are written in Heather, C and Rust, and each
 asks a compiler one question. `scripts/race` compiles them, checks that all versions give the same answers, and measures them.
 
 - [The last full run](results/README.md): a table, and a page for each program with its source, our machine code next to gcc's, and the reason for the difference
@@ -47,6 +47,7 @@ about 10% means nothing. Two versions with the same instructions can differ by t
 - **Cycles** are time stamp ticks, divided by the ticks of a chain of additions that takes one cycle for each. It runs before and after, so a change of the clock doesn't matter.
 - **Turns.** All versions take a turn, then all take another, three times. The tables have the best round, and the worst in brackets. If the two are far apart, something else was running.
 - **One function in each file**, starting at a multiple of 64. Otherwise its place would depend on what was compiled before it.
+- **All that a call runs** counts: the test at its start, if the function has one, and the routines that it calls. On a page, "a call starts here" marks where C enters.
 
 Two things that misled us before: a compiler can drop work whose result nobody uses, so every answer is used. And a short input that comes again
 and again teaches the processor its jumps. `lower_bound`, `hash_probe` and `parse_decimal` go through many different inputs for this reason. `utf8_valid` with 16 KB is learned by heart, so
@@ -57,7 +58,7 @@ its larger sizes say more.
 1. Make a folder in `programs/` with `NAME.hthr`, `NAME.c` and `NAME.rs`: the same algorithm in each, as one would like to write it, and not tuned by hand. A theorem is welcome if it is short.
 2. Write its `case.c`: the inputs, the call, and the answer. [`race.h`](race.h) says what it has to define, and `sum` is a short example.
 3. Give it an entry in [`programs.toml`](programs.toml). If the compiler refuses the form that you like, keep that first and add one that it accepts.
-4. Run it, look at its page, and write `why`, with the `code` that the page ends with. When the machine code has changed since, the page says so.
+4. Run it, look at its page, and write `why`, with the number of `instructions` that the page ends with. When that number has changed since, the page says so.
 
 ## Trying a change before the compiler has it
 

@@ -17,6 +17,7 @@ import x86::State::Virt;
 import x86::State::X87;
 import x86::Std::BitVec;
 import x86::Thread::Tree;
+import x86::Thread::Vecs;
 import std::num;
 
 // The sixteen general registers.
@@ -68,9 +69,10 @@ namespace Gprs {
 record Kept {
     fsBase: Bits(64),
     gsBase: Bits(64),
-    vec: Table<VReg, Bits(512)>,
     mask: Table<KReg, Bits(64)>,
     x87: X87,
+    // How floating-point instructions round and what they do with exceptions and tiny numbers. The
+    // view doesn't say which exceptions were raised.
     mxcsr: Mxcsr,
     tiles: Tiles
 }
@@ -81,11 +83,17 @@ record View {
     // The address of the next instruction.
     rip: Linear,
     mem: Bytewise,
+    vec: Vecs,
     kept: Kept
 }
 
+namespace Mxcsr {
+    // MXCSR without the exceptions that were raised.
+    fn settings(m: Mxcsr) → Mxcsr { m with { raised = Table::const_(false) } }
+}
+
 namespace Regs {
-    fn kept(r: Regs) → Kept { Kept(fsBase = r.fs.base, gsBase = r.gs.base, vec = r.vec, mask = r.mask, x87 = r.x87, mxcsr = r.mxcsr, tiles = r.tiles) }
+    fn kept(r: Regs) → Kept { Kept(fsBase = r.fs.base, gsBase = r.gs.base, mask = r.mask, x87 = r.x87, mxcsr = Mxcsr::settings(r.mxcsr), tiles = r.tiles) }
 
     // The registers with the switches of ordinary 64-bit user code:
     // - 64-bit mode at the lowest privilege, with paging on;
@@ -108,5 +116,6 @@ record View::Registers(v: View, r: Regs) {
     gpr: (g: Gpr, x: Bits(64)) → Gprs::get(v.gpr, g) == Some(x) → Table::get(r.gpr, g) == x,
     flags: r.flags == v.flags,
     rip: r.rip == v.rip,
+    vec: Vecs::Are(r.vec, v.vec),
     kept: Regs::kept(r) == v.kept
 }

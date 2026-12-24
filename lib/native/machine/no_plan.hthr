@@ -1,0 +1,337 @@
+// The registers are never a reason to refuse a routine: if a plan doesn't pass its test,
+// there is code that needs no plan.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Act;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::flow;
+import self::laid;
+import self::frame;
+import self::convention;
+import self::ins;
+import self::words;
+import self::facts;
+import self::select;
+import self::shows;
+import self::chosen;
+import self::landed;
+import self::across;
+import self::selected;
+import self::know;
+import self::calling;
+import self::assign;
+import self::plan;
+import self::slots;
+import native::machine::know::{ Native::either };
+import self::routine;
+import self::called;
+import self::finished;
+import x86::Thread::Calls;
+import x86::Thread::Placed;
+import x86::Std::BitVec;
+import x86::Std::List;
+import self::callee;
+import self::x86;
+import native::machine::does::{ Native::Does };
+import self::place;
+import x86::Thread::Asm;
+import x86::Thread::Follow;
+import x86::Thread::Path;
+import x86::Std::Nat;
+import std::data::list::list::{ map, nth_map_some };
+import native::program;
+import native::native;
+import self::target;
+import self::encoded;
+import self::parts;
+import self::called_back;
+import self::constants;
+import self::program;
+import self::given;
+import self::know;
+import native::given;
+
+namespace Native {
+    // ## What C's convention has to say
+    // A program can only get this wrong with more than eight words of results.
+    fn few_results(f: Routine) → Bool { leb(results_count(f), len(result_places(usual_convention(f), f.ways))) }
+
+    // What holds of C's convention, and of the system calls, holds of the usual one.
+    theorem usual_cases(P: (f: Routine) → Convention → Sort, own: (f: Routine) → P(f, plain_convention(f)), theirs: (c: Given) → P(Given::routine(c), Given::convention(c)), f: Routine): P(f, usual_convention(f)) {
+        let Usual := λ(o: Option<Vals(f.params) → Left(f.ways)>) => P(f, match (match o {
+            None => None,
+            Some(_) => Given::named(f.name)
+        }) {
+            None => plain_convention(f),
+            Some(c) => Given::convention(c)
+        });
+        have by_kind: ((o: Option<Vals(f.params) → Left(f.ways)>) → native::given::Native::given(f) = o → Usual(o)) := λ o => match o {
+            None => λ _ => own(f),
+            Some(d) => λ is_ => eq_subst_r(Usual, is_, given_each(λ(f: Routine)(_: Vals(f.params) → Left(f.ways)) => P(f, usual_convention(f)), λ c => eq_subst_l(λ(v: Convention) => P(Given::routine(c), v), usual_given(c), theirs(c)), f, d, is_))
+        };
+        by_kind(_, Refl())
+    }
+
+    fn calls_few(c: WordFlow()) → Bool {
+        match c {
+            go(_) => true,
+            run(i, _) with (rest) => and_then(match i {
+                call(c) => few_results(c.c.f),
+                _ => true
+            }, rest),
+            branch(_, _, _) with (yes, no) => and_then(yes, no),
+            block(_, _) with (first, then) => and_then(first, then),
+            repeat(_) with (body) => body
+        }
+    }
+
+    theorem places_count(n: Nat): (p: Nat) → len(places_from(n)(p)) = n {
+        match n {
+            Zero => λ _ => Refl(),
+            Succ(_) with (ih) => λ p => map_eq(λ(k: Nat) => Succ(k), _, _, ih(Succ(p)))
+        }
+    }
+
+    theorem six_more(n, l: Nat, h: l = sub(n, 6)): n <= 6 + l { by omega }
+
+    // There is a place for each argument.
+    theorem enough_places(words: Nat, ways: Ways()): words <= len((system_v(words, ways)).args) { six_more(words, _, places_count(sub(words, 6))(15)) }
+
+    // ## The places are different ones
+    theorem less_step(p, q: Nat, h: p < q): p < Succ(q) { by omega }
+
+    theorem no_less(n: Nat, h: n < n): Empty { by omega }
+
+    theorem before(p, q: Nat, h: p < q): p = q → Empty { λ e => no_less(q, eq_subst_r(λ(k: Nat) => k < q, e, h)) }
+
+    theorem untouched_by(p, q: Nat, no: p = q → Empty, pos: p = 0 → Empty): untouched(p, q) = true { both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(p, q, no)), either_last(_, _, map_eq(Bool::not, _, _, chosen_not(p, 0, pos)))) }
+
+    theorem untouched_later(p: Nat, pos: p = 0 → Empty, k: Nat): (q: Nat) → p < q → all_untouched(p, places_from(k)(q)) = true {
+        match k {
+            Zero => λ _ _ => Refl(),
+            Succ(_) with (ih) => λ q h => both_hold(_, _, untouched_by(p, q, before(p, q, h), pos), ih(Succ(q), less_step(p, q, h)))
+        }
+    }
+
+    // The caller's first slots, for the arguments that don't come in registers.
+    theorem args_usable(up, n, m, i: Nat, h: i < up, le: up <= m): usable(up, n, m, 15 + i) = true { either_last(_, _, both_hold(_, _, either_first(_, _, leb_true(Succ(15 + i), 15 + up, by omega)), leb_true(Succ(15 + i), 15 + m, by omega))) }
+
+    theorem not_zero(i: Nat): 0 = 15 + i → Empty { by omega }
+
+    theorem one_later(i: Nat): Succ(15 + i) = 15 + Succ(i) { by omega }
+
+    theorem no_zero(i: Nat): 15 + i = 0 → Empty { by omega }
+
+    theorem slots_apart_(up, n, m: Nat, le: up <= m, k: Nat): (i: Nat) → i + k <= up → places_apart(up, n, m, places_from(k)(15 + i)) = true {
+        match k {
+            Zero => λ _ _ => Refl(),
+            Succ(k) with (ih) => λ i h => both_hold(_, _, args_usable(up, n, m, i, by omega, le), both_hold(_, _, untouched_later(15 + i, no_zero(i), k)(Succ(15 + i), le_refl(_)), eq_subst_l(λ(p: Nat) => places_apart(up, n, m, places_from(k)(p)) = true, one_later(i), ih(Succ(i), by omega))))
+        }
+    }
+
+    theorem apart_from_zero(p: Nat, h: same(p, 0) = false): p = 0 → Empty { λ e => impossible_tf(chain(flip(map_eq(λ(p: Nat) => same(p, 0), _, _, e)), h)) }
+
+    theorem zero_more(k, n: Nat, h: k <= n): 0 + k <= n { by omega }
+
+    theorem args_apart(up, n, m: Nat, le: up <= m, words: Nat, ways: Ways(), few: sub(words, 6) <= up): places_apart(up, n, m, (system_v(words, ways)).args) = true {
+        let k := sub(words, 6);
+        have reg: ((p: Nat) → (p = 0 → Empty) → p < 15 → all_untouched(p, places_from(k)(15)) = true) := λ p pos h => untouched_later(p, pos, k)(15, h);
+        have at_: ((p: Nat) → same(p, 0) = false → leb(Succ(p), 15) = true → all_untouched(p, places_from(k)(15)) = true) := λ p pos h => reg(p, apart_from_zero(p, pos), le_of_leb(_, _, h));
+        have last: places_apart(up, n, m, places_from(k)(15)) = true := slots_apart_(up, n, m, le, k)(0, zero_more(_, _, few));
+        both_hold(_, _, at_(4, Refl(), Refl()), both_hold(_, _, at_(3, Refl(), Refl()), both_hold(_, _, at_(2, Refl(), Refl()), both_hold(_, _, at_(1, Refl(), Refl()), both_hold(_, _, at_(5, Refl(), Refl()), both_hold(_, _, at_(6, Refl(), Refl()), last))))))
+    }
+
+    // ## Every call can be made
+    theorem fits_usual(f: Routine, h: few_results(f) = true): fits(usual_convention(f), f) = true {
+        let Fits := λ(f: Routine)(v: Convention) => leb(results_count(f), len(result_places(v, f.ways))) = true → fits(v, f) = true;
+        usual_cases(Fits, λ f h => chain(way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))), h), λ c => match c {
+            Given::asks(k) => match k {
+                LinuxCall::write(_) => λ _ => Refl(),
+                LinuxCall::receive => λ _ => Refl()
+            },
+            Given::copy => λ _ => Refl()
+        }, f)(h)
+    }
+
+    theorem results_in_registers(words: Nat, ways: Ways()): all_regs_(result_places(system_v(words, ways), ways)) = true {
+        match ways {
+            Nil => Refl(),
+            Cons(_, more) => match more {
+                Nil => Refl(),
+                Cons(_, _) => Refl()
+            }
+        }
+    }
+
+    theorem usual_can_call(up, n, m: Nat, le: up <= m, f: Routine, over: (usual_convention(f)).over <= up, h: few_results(f) = true): can_call(up, n, m, usual_convention(f), f) = true {
+        let Apart := λ(f: Routine)(v: Convention) => v.over <= up → and_then(places_apart(up, n, m, v.args), all_regs_(result_places(v, f.ways))) = true;
+        both_hold(_, _, leb_true(_, _, over), both_hold(_, _, fits_usual(f, h), usual_cases(Apart, λ f over => both_hold(_, _, args_apart(up, n, m, le, args_count(f), f.ways, over), results_in_registers(args_count(f), f.ways)), λ c => match c {
+            Given::asks(k) => match k {
+                LinuxCall::write(_) => λ _ => Refl(),
+                LinuxCall::receive => λ _ => Refl()
+            },
+            Given::copy => λ _ => Refl()
+        }, f)(over)))
+    }
+
+    theorem calls_made(up, n, m: Nat, le: up <= m, c: WordFlow()): flow_over(usual_convention, c) <= up → calls_few(c) = true → all_callable(up, n, m, usual_convention, c) = true {
+        match c {
+            go(_) => λ _ _ => Refl(),
+            run(i, _) with (ih) => match i {
+                simple(_) => λ over few => ih(over, few),
+                address(_, _) => λ over few => ih(over, few),
+                call(c) => λ over few => {
+                    let b := both_true(_, _, few);
+                    {
+                        let o := larger_right(_, _, _, over);
+                        both_hold(_, _, usual_can_call(up, n, m, le, c.c.f, o.fst, b.fst), ih(o.snd, b.snd))
+                    }
+                }
+            },
+            branch(_, _, _) with (yes, no) => λ over few => {
+                let o := larger_right(_, _, _, over);
+                let b := both_true(_, _, few);
+                both_hold(_, _, yes(o.fst, b.fst), no(o.snd, b.snd))
+            },
+            block(_, _) with (first, then) => λ over few => {
+                let o := larger_right(_, _, _, over);
+                let b := both_true(_, _, few);
+                both_hold(_, _, first(o.fst, b.fst), then(o.snd, b.snd))
+            },
+            repeat(_) with (body) => body
+        }
+    }
+
+    // ## What the routine itself gets and gives back
+    // From the return address on, the slots aren't its own.
+    theorem above_usable(up, n, m, j: Nat, h: up + n <= j, small: j < m): usable(up, n, m, 15 + j) = true { either_last(_, _, both_hold(_, _, either_last(_, _, leb_true(15 + (up + n), 15 + j, by omega)), leb_true(Succ(15 + j), 15 + m, by omega))) }
+
+    theorem seen_later(own, i: Nat): seen_inside(own, 15 + i) = 15 + (Succ(own) + i) { chain(way_true(_, _, _, leb_true(_, _, slot_first(i))), seen_slot(own, i)) }
+
+    theorem clear_inside(own, k: Nat): (i: Nat) → clear_of(0, all_inside(own, places_from(k)(15 + i))) = true {
+        match k {
+            Zero => λ _ => Refl(),
+            Succ(k) with (ih) => λ i => both_hold(_, _, map_eq(Bool::not, _, _, chain(map_eq(λ(p: Nat) => same(0, p), _, _, seen_later(own, i)), chosen_not(0, 15 + (Succ(own) + i), not_zero(Succ(own) + i)))), eq_subst_l(λ(p: Nat) => clear_of(0, all_inside(own, places_from(k)(p))) = true, one_later(i), ih(Succ(i))))
+        }
+    }
+
+    theorem takes_inside(up, n, own, over: Nat, le: up + n <= own, k: Nat): (i: Nat) → i + k <= over → can_take(up, n, Succ(own) + over, all_inside(own, places_from(k)(15 + i))) = true {
+        match k {
+            Zero => λ _ _ => Refl(),
+            Succ(k) with (ih) => λ i h => {
+                have rest_is: ((P: List<Nat> → Bool) → P(all_inside(own, places_from(k)(15 + Succ(i)))) = true → P(all_inside(own, places_from(k)(Succ(15 + i)))) = true) := λ P => eq_subst_l(λ(p: Nat) => P(all_inside(own, places_from(k)(p))) = true, one_later(i));
+                both_hold(_, _, chain(map_eq(usable(up, n, Succ(own) + over), _, _, seen_later(own, i)), above_usable(up, n, Succ(own) + over, Succ(own) + i, by omega, by omega)), both_hold(_, _, either_last(_, _, rest_is(clear_of(0), clear_inside(own, k)(Succ(i)))), rest_is(can_take(up, n, Succ(own) + over), ih(Succ(i), by omega))))
+            }
+        }
+    }
+
+    theorem above_registers(j, q: Nat, h: q < 15): 15 + j = q → Empty { by omega }
+
+    theorem registers_later(j: Nat, qs: List<Nat>, h: all_regs_(qs) = true): all_untouched(15 + j, qs) = true {
+        match qs generalizing (h) {
+            Nil => Refl(),
+            Cons(q, _) with (ih) => {
+                let b := both_true(_, _, h);
+                both_hold(_, _, untouched_by(15 + j, q, above_registers(j, q, le_of_leb(_, _, b.fst)), no_zero(j)), ih(b.snd))
+            }
+        }
+    }
+
+    theorem gives_apart(up, n, m, own, words: Nat, ways: Ways(), address_: usable(up, n, m, 15 + own) = true): places_apart(up, n, m, append((from_inside(own, system_v(words, ways))).kept, (system_v(words, ways)).results)) = true {
+        match ways {
+            Nil => both_hold(_, _, address_, both_hold(_, _, registers_later(own, _, Refl()), Refl())),
+            Cons(_, others) => match others {
+                Nil => both_hold(_, _, address_, both_hold(_, _, registers_later(own, _, Refl()), Refl())),
+                Cons(_, _) => both_hold(_, _, address_, both_hold(_, _, registers_later(own, _, Refl()), Refl()))
+            }
+        }
+    }
+
+    // Register 0 says which way it was.
+    theorem first_free(words: Nat, ways: Ways()): and_then(clear_of(0, (system_v(words, ways)).kept), way(many_ways(ways), clear_of(0, (system_v(words, ways)).results), true)) = true {
+        match ways {
+            Nil => Refl(),
+            Cons(_, others) => match others {
+                Nil => Refl(),
+                Cons(_, _) => Refl()
+            }
+        }
+    }
+
+    // **The registers are never a reason to refuse a routine.** Whatever the plan is, the
+    // code is there if the routine and the ones that it calls have at most eight words of
+    // results, and the instructions exist.
+    theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true, few: leb(most_words(ways), len((system_v(after_params(params)(0), ways)).results)) = true, calls: calls_few(picked.code) = true): (finish_with(usual_convention, p, system_v(after_params(params)(0), ways), params, ways, picked)).ok = true {
+        let words := after_params(params)(0);
+        let v := system_v(words, ways);
+        let up := flow_over(usual_convention, picked.code);
+        let n := words_of(edges_for(v, params), ways, picked.code);
+        let more := flow_more(picked.code);
+        let own := up + (n + more);
+        let m := all_slots(own, v);
+        have address_: usable(up, n, m, 15 + own) = true := above_usable(up, n, m, own, by omega, by omega);
+        have takes: can_take(up, n, m, append((from_inside(own, v)).kept, (from_inside(own, v)).args)) = true := both_hold(_, _, address_, both_hold(_, _, either_last(_, _, clear_inside(own, v.over)(0)), takes_inside(up, n, own, v.over, by omega, v.over)(0, by omega)));
+        have gives: places_apart(up, n, m, append((from_inside(own, v)).kept, v.results)) = true := gives_apart(up, n, m, own, words, ways, address_);
+        have places: has_places(v, params, ways) = true := both_hold(_, _, leb_true(_, _, enough_places(words, ways)), both_hold(_, _, few, first_free(words, ways)));
+        both_hold(_, _, places, both_hold(_, _, chosen, either_last(_, _, both_hold(_, _, takes, both_hold(_, _, gives, calls_made(up, n, m, by omega, picked.code)(le_refl(_), calls))))))
+    }
+
+    // ## What `system_v` says
+    theorem given_from(k, m: Nat): (i: Nat) → i + m <= k → all_given(k, places_from(m)(15 + i)) = true {
+        match m {
+            Zero => λ _ _ => Refl(),
+            Succ(m) with (ih) => λ i h => both_hold(_, _, leb_true(_, _, (by omega: Succ(15 + i) <= 15 + k)), ih(Succ(i), by omega))
+        }
+    }
+
+    theorem whole_run(k: Nat): 0 + k <= k { by omega }
+
+    theorem usual_regs(words: Nat, ways: Ways()): of_regs(system_v(words, ways)) = true {
+        let k := sub(words, 6);
+        let reg := λ(p: Nat)(h: is_reg(p) = true) => reg_in(k, p, h);
+        have args: all_given(k, (system_v(words, ways)).args) = true := both_hold(_, _, reg(4, Refl()), both_hold(_, _, reg(3, Refl()), both_hold(_, _, reg(2, Refl()), both_hold(_, _, reg(1, Refl()), both_hold(_, _, reg(5, Refl()), both_hold(_, _, reg(6, Refl()), given_from(k, k)(0, whole_run(k))))))));
+        both_hold(_, _, args, match ways {
+            Nil => Refl(),
+            Cons(_, more) => match more {
+                Nil => Refl(),
+                Cons(_, _) => Refl()
+            }
+        })
+    }
+
+    // **What can keep a routine from having code.** The four conditions are all: nothing in the
+    // program itself is in the way (`picked.ok`), it and the routines that it calls have at
+    // most eight words of results, and its frame is below 2 GiB. The code always fits what
+    // the callers were told (`always_fits`).
+    theorem has_code(sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part, ours: given_of(x.f) = None, chosen: (pick_code(usual_convention, sums, all, x)).ok = true, few: leb(most_words(x.f.ways), len((usual_convention(x.f)).results)) = true, calls: calls_few((pick_code(usual_convention, sums, all, x)).code) = true, small: leb(Succ(8 * all_slots((finish(usual_convention, sums, all, plans, x)).slots, usual_convention(x.f))), pow(2, 31)) = true): built_ok(usual_convention, sums, all, plans, x) = true {
+        let f := x.f;
+        let picked := λ(v: Convention) => select_all(sums, changing((sums(f)).wrote), (sums(f)).back, all, edges_for(v, f.params), f.params, f.ways, x.code);
+        let done := λ(v: Convention) => finish_with(usual_convention, plans(x, picked(v)), v, f.params, f.ways, picked(v));
+        let Right := λ(v: Convention) => (picked(v)).ok = true → leb(most_words(f.ways), len(v.results)) = true → calls_few((picked(v)).code) = true → leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)) = true → and_then((done(v)).ok, and_then(of_regs(v), leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)))) = true;
+        have plain: Right(plain_convention(f)) := λ chosen few calls small => both_hold(_, _, needs_no_plan(plans(x, picked(plain_convention(f))), f.params, f.ways, _, chosen, few, calls), both_hold(_, _, usual_regs(args_count(f), f.ways), small));
+        have is_: usual_convention(f) = plain_convention(f) := map_eq(λ(o: Option<Given>) => match o {
+            None => plain_convention(f),
+            Some(c) => Given::convention(c)
+        }, _, _, ours);
+        eq_subst_l(Right, is_, plain)(chosen, few, calls, small)
+    }
+}

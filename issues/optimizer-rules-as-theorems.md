@@ -17,8 +17,12 @@ fn low(x, m: u64) → u64 { x - (x & m) }
 fn low_native → Native(low) { by read }
 ```
 
-Today the file checks, and the word `rule` does nothing: `low` is compiled as it is written, without a message. (So is `csimp theorem`.) The
-previous compiler had 45 such rules, and a program could add its own: `git show legacy-final-2026-12:examples/x86-native/own_rule.hthr`.
+**This works** (`lib/native/examples/rules.hthr`, and `heather build` takes every rule in the files that a program imports). The compiler's own rules are written in the same way, in `lib/native/optimize/standard.hthr`.
+What is left:
+
+- The report doesn't list which rules were used. `--missing-facts` prints both sides, the place, the rule and the fact that was missing.
+- A rule about a whole function, "use `fast` for `clear`", and one about loops.
+- A shift or a division in one condition can't rely on another condition, since all are read together.
 
 ## What should happen
 
@@ -34,8 +38,6 @@ previous compiler had 45 such rules, and a program could add its own: `git show 
 Minus agreed on the form, the report and the direction on 2026-11-16.
 `docs/native/compiler-design.md` §9 has the design today. Its open question 2 belongs here: how does a rule whose
 result is several operations enter the walk?
-
-Until then the word should be refused, as [[partial-fn-means-fn]] asks.
 
 ## Done when
 

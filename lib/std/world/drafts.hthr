@@ -1,0 +1,85 @@
+// Changing a file so that it is never half written.
+//
+//   Drafts   write something new where nobody sees it, and then put it in its place at once
+//   Safe     what that means: which texts a name has held
+//
+// A draft is written like any file, so `copy`, `outside` and all programs work on it.
+import self::text;
+import self::error;
+import self::write;
+import self::read;
+import self::files;
+import std::core::result;
+import std::tactic::ground;
+
+// `F` is a draft.
+class Drafts<D, F> {
+    // It starts empty. The name says where it will go.
+    draft: &mut D → Text → Result<F, Error>,
+    // From now on the name stands for what was written. The answer is what went wrong.
+    place: &mut D → F → Text → Option<Error>,
+    discard: &mut D → F → Unit,
+}
+
+// After `place`, the name holds the new text, or if there was trouble it may hold the old one.
+fn Placed(was, now: List<Text>, text: Text, trouble: Option<Error>) → Sort {
+    match trouble {
+        None => now = Cons(text, was),
+        Some(_) => now = was ∨ now = Cons(text, was),
+    }
+}
+
+fn Fresh<F: Attempts>(draft: Result<F, Error>) → Sort {
+    match draft {
+        Ok(draft) => F.text(draft) = b"",
+        Err(_) => Unit,
+    }
+}
+
+class Safe<D: Drafts<F>, F: Attempts> {
+    // All the texts that a name has held since the start, the last one first. Whoever opens
+    // the name at some moment finds the one of that moment.
+    held: D → Text → List<Text>,
+    fresh: ∀ disk: D, ∀ name: Text, Fresh((D.draft(disk, name)).fst),
+    drafted: ∀ disk: D, ∀ name, other: Text, held((D.draft(disk, name)).snd, other) = held(disk, other),
+    discarded: ∀ disk: D, ∀ draft: F, ∀ other: Text, held(D.discard(disk, draft), other) = held(disk, other),
+    placed: ∀ disk: D, ∀ draft: F, ∀ name: Text, {
+        let mut after := disk;
+        let trouble := D.place(&mut after, draft, name);
+        Placed(held(disk, name), held(after, name), F.text(draft), trouble)
+    },
+    // The other names aren't touched.
+    beside: ∀ disk: D, ∀ draft: F, ∀ name, other: Text, ¬(other = name) → held((D.place(disk, draft, name)).snd, other) = held(disk, other),
+}
+
+// # The small disk
+// A new text goes in front of the old one, so the disk still knows what a name has held.
+fn is_named(name: Text, file: Pair<Text, Text>) → Bool { file.fst == name }
+
+namespace Disk {
+    fn held(disk: Disk, name: Text) → List<Text> { map(filter(disk.files, is_named(name)), λ file => file.snd) }
+
+    fn place(disk: &mut Disk, draft, name: Text) → Option<Error> {
+        disk.files := Cons((name, draft), disk.files);
+        None
+    }
+}
+
+theorem named_itself(name, text: Text): is_named(name, (name, text)) = true { (reflects_true_iff(_, same_lists(name, name))).mpr(Refl()) }
+
+theorem named_other(name, other, text: Text, h: ¬(other = name)): is_named(other, (name, text)) = false { (reflects_false_iff(_, same_lists(name, other))).mpr(λ is => h(flip(is))) }
+
+instance Drafts<Disk, Text> {
+    draft := λ disk _ => (Ok(b""), disk),
+    place := Disk::place,
+    discard := λ disk _ => disk
+}
+
+instance Safe<Disk, Text> {
+    held := Disk::held,
+    fresh := λ _ _ => Refl(),
+    drafted := λ _ _ _ => Refl(),
+    discarded := λ _ _ _ => Refl(),
+    placed := λ _ draft name => by ground(Placed, Disk::held, Disk::place, named_itself(name, draft)),
+    beside := λ _ draft name other apart => by ground(Disk::held, Disk::place, named_other(name, other, draft, apart))
+}

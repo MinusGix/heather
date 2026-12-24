@@ -1,20 +1,20 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop is there twice, and each test is made twice: `i < n && …` becomes a 0 or a 1, and then a second test asks which. The byte before the answer needs 36 instructions, and gcc needs 5.
+As fast as gcc, with two tests in a round, as the source has them. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 4.90 (6.47) | 0.99 (1.06) | 0.97 (0.98) | 0.90 (1.13) |
-| 524,288 | 5.08 (5.35) | 0.90 (1.35) | 0.89 (0.94) | 0.86 (1.20) |
-| 16,777,216 | 5.94 (6.20) | 0.99 (1.88) | 0.95 (1.12) | 0.99 (1.75) |
-| instructions | 36.00 | 5.01 | 5.01 | 5.01 |
-| bytes of code | 191 | 34 | 33 | 33 |
+| 16,384 | 0.91 (0.99) | 0.97 (0.97) | 0.96 (0.99) | 0.96 (0.99) |
+| 524,288 | 0.95 (0.98) | 0.97 (0.98) | 0.94 (0.98) | 0.98 (0.98) |
+| 16,777,216 | 0.94 (1.45) | 0.96 (1.02) | 1.01 (1.48) | 0.95 (1.02) |
+| instructions | 6.04 | 5.01 | 5.01 | 5.01 |
+| bytes of code | 70 | 34 | 33 | 33 |
 
 ## Heather
 
@@ -61,59 +61,32 @@ size_t find_byte(const uint8_t *xs, size_t n, uint8_t c) {
 In front of each instruction is how often it runs for one byte. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                     gcc -O2
-       ·  mov rax,0x0                              ·  mov rax,rsi
-L1:                                                ·  xor ecx,ecx
-    1.00  cmp rax,rdx                              ·  test rsi,rsi
-    1.00  jae L2                                   ·  jne L2
-    1.00  movzx esi,BYTE PTR [rdi+rax*1]              ret
-    1.00  mov r8,0x0                                  nop DWORD PTR [rax+rax*1+0x0]
-    1.00  cmp sil,cl                        L1:
-    1.00  setne r8b                             1.00  add rcx,0x1
-L2:                                             1.00  cmp rax,rcx
-    1.00  cmp rax,rdx                           1.00  je L3
-    1.00  jae L3                            L2:
-    1.00  movzx esi,BYTE PTR [rdi+rax*1]        1.00  cmp BYTE PTR [rdi+rcx*1],dl
-    1.00  mov r8,0x0                            1.00  jne L1
-    1.00  cmp sil,cl                               ·  mov rax,rcx
-    1.00  setne r8b                         L3:
-    1.00  mov rsi,r8                               ·  ret
-    1.00  jmp L4                                      cs nop WORD PTR [rax+rax*1+0x0]
-L3:                                                   nop DWORD PTR [rax+0x0]
-          mov rsi,0x0
-L4:
-    1.00  cmp sil,0x0
-    1.00  je L5
-    1.00  add rax,0x1
-    1.00  jmp L1
-L5:
-       ·  mov rax,0x0
-L6:
-    1.00  cmp rax,rdx
-    1.00  jae L7
-    1.00  movzx esi,BYTE PTR [rdi+rax*1]
-    1.00  mov r8,0x0
-    1.00  cmp sil,cl
-    1.00  setne r8b
-L7:
-    1.00  cmp rax,rdx
-    1.00  jae L8
-    1.00  movzx esi,BYTE PTR [rdi+rax*1]
-    1.00  mov r8,0x0
-    1.00  cmp sil,cl
-    1.00  setne r8b
-    1.00  mov rsi,r8
-    1.00  jmp L9
-L8:
-          mov rsi,0x0
-L9:
-    1.00  cmp sil,0x0
-    1.00  je L10
-    1.00  add rax,0x1
-    1.00  jmp L6
-L10:
-       ·  ret
-          nop
+Heather                                      gcc -O2
+L1:                                                 ·  mov rax,rsi
+       ·  mov eax,0x0                               ·  xor ecx,ecx
+       ·  cmp rax,rdx                               ·  test rsi,rsi
+       ·  jae L3                                    ·  jne L2
+L2:                                                    ret
+    1.00  movzx esi,BYTE PTR [rdi+rax*1]               nop DWORD PTR [rax+rax*1+0x0]
+    1.00  cmp sil,cl                         L1:
+    1.00  je L3                                  1.00  add rcx,0x1
+    1.00  add rax,0x1                            1.00  cmp rax,rcx
+    1.00  cmp rax,rdx                            1.00  je L3
+    1.00  jb L2                              L2:
+L3:                                              1.00  cmp BYTE PTR [rdi+rcx*1],dl
+       ·  ret                                    1.00  jne L1
+L4:                                                 ·  mov rax,rcx
+       ·  mov eax,0x0                        L3:
+       ·  cmp rdx,rsi                               ·  ret
+       ·  setbe al                                     cs nop WORD PTR [rax+rax*1+0x0]
+       ·  ret                                          nop DWORD PTR [rax+0x0]
+a call starts here:
+       ·  cld
+       ·  call L4
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
+          cs nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `6727151226673927` for this machine code.
+`instructions` in bench/programs.toml is 6.04 for this machine code.

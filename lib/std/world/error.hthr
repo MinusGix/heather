@@ -1,0 +1,23 @@
+// What to tell a person when Linux could not do something.
+import self::text;
+export import self::answer;
+import std::text::decimal;
+
+namespace Error {
+    // What to tell a person.
+    fn text(self: Error) → Text {
+        match self.number {
+            0 => b"impossible answer",
+            2 => b"no such file",
+            13 => b"permission denied",
+            17 => b"exists already",
+            21 => b"is a directory",
+            28 => b"no space left",
+            _ => b"error " ++ decimal(self.number),
+        }
+    }
+}
+
+theorem says_missing: Error::missing.text = b"no such file" { Refl() }
+
+theorem says_another: (Error { number: 104 }).text = b"error 104" { Refl() }

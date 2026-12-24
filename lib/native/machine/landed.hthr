@@ -35,24 +35,28 @@ import self::facts;
 import self::select;
 import self::shows;
 import self::chosen;
+import self::names;
+import self::renamed;
+import self::every_op;
 
 namespace Native {
     // ## Values at a label
-    // The parameters are in the words from `base` on.
-    fn ParamsAt({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), us: List<Ty>) → Vals(us) → Nat → List<Nat> → Mach → Sort {
+    // The parameters are in the words from `base` on. `area` says where the buffer with a
+    // number lies.
+    fn ParamsAt(area: Nat → Range, us: List<Ty>) → Vals(us) → Nat → List<Nat> → Mach → Sort {
         match us {
             Nil => λ _ _ _ _ => Unit,
-            Cons(u, _) with (rest) => λ vs base areas s => Pair<Shows(A, u)(vs.fst)(param_desc(u, base, areas, Nil))(s), rest(vs.snd, base + words_in(u), later_areas(u, areas), s)>
+            Cons(u, _) with (rest) => λ vs base areas s => Pair<Shows(area, u)(vs.fst)(param_desc(u, base, areas, Nil))(s), rest(vs.snd, base + words_in(u), later_areas(u, areas), s)>
         }
     }
 
     // Label `l` is the one that `r` says, and its parameters are there.
-    fn AtLabel({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), outs: Ways()) → Left(outs) → (Nat → Way) → Nat → Mach → Sort {
+    fn AtLabel(area: Nat → Range, outs: Ways()) → Left(outs) → (Nat → Way) → Nat → Mach → Sort {
         match outs {
             Nil => λ r _ _ _ => Empty,
             Cons(us, _) with (rest) => λ r ways l t => match l {
                 Zero => match r {
-                    Inl(v) => ParamsAt(A, us)(v)((ways(0)).base)((ways(0)).areas)(t),
+                    Inl(v) => ParamsAt(area, us)(v)((ways(0)).base)(own_areas(us)((ways(0)).next))(t),
                     Inr(_) => Empty
                 },
                 Succ(l) => match r {
@@ -63,43 +67,70 @@ namespace Native {
         }
     }
 
-    theorem at_leave({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { outs: Ways() }, { us: List<Ty> }, l: In<List<Ty>>(outs, us), v: Vals(us), t: Mach): (ways: Nat → Way) → ParamsAt(A, us)(v)((ways(label_number(l))).base)((ways(label_number(l))).areas)(t) → AtLabel(A, outs)(leave(outs, us, l)(v))(ways)(label_number(l))(t) {
+    theorem at_leave(area: Nat → Range, { outs: Ways() }, { us: List<Ty> }, l: In<List<Ty>>(outs, us), v: Vals(us), t: Mach): (ways: Nat → Way) → ParamsAt(area, us)(v)((ways(label_number(l))).base)(own_areas(us)((ways(label_number(l))).next))(t) → AtLabel(area, outs)(leave(outs, us, l)(v))(ways)(label_number(l))(t) {
         match l generalizing (v) {
             here(_, _) => λ _ h => h,
             there(_, _, _, _) with (ih) => λ ways h => ih(v, λ j => ways(Succ(j)), h)
         }
     }
 
-    // Where `r` says that the code leaves, with its values, after changing these areas.
-    // The code got to this label, and changed no other areas on the way.
-    fn WroteTo({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), o: Option<List<Nat>>, m, m': Bytewise) → Sort {
-        match o {
-            None => Empty,
-            Some(ws) => Wrote(A, ws, m, m')
+    theorem label_way({ outs: Ways() }, { us: List<Ty> }, l: In<List<Ty>>(outs, us)): nth_way(outs)(label_number(l)) = us {
+        match l {
+            here(_, _) => Refl(),
+            there(_, _, _, _) with (ih) => ih
         }
     }
 
-    theorem wrote_nothing({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), l: Nat, m, m': Bytewise, h: Wrote(A, Nil, m, m')): WroteTo(A, mark_at(mark_only(l))(l), m, m') {
+    // ## What changed on the way to a label
+    // The code got to this label, and changed no other buffers on the way.
+    fn WroteTo({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, o: Option<List<Nat>>, m, m': Memory) → Sort {
+        match o {
+            None => Empty,
+            Some(ws) => Wrote(own, f, may, A, who, next, ws, m, m')
+        }
+    }
+
+    theorem wrote_more({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, xs, ys: List<Nat>, a, b: Memory, sub_: (i: Nat) → within(i, xs) = true → within(i, ys) = true, h: Wrote(own, f, may, A, who, next, xs, a, b)): Wrote(own, f, may, A, who, next, ys, a, b) { Wrote::mk(λ j low out => h.others(j, low, not_true(_, λ on => impossible_tf(chain(flip(sub_(j, on)), out)))), λ k out => h.things(k, not_true(_, λ on => impossible_tf(chain(flip(sub_(Lent::area(k), on)), out)))), h.outside) }
+
+    theorem wrote_again({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, xs: List<Nat>, a, b, c: Memory, h: Wrote(own, f, may, A, who, next, xs, a, b), g: Wrote(own, f, may, A, who, next, xs, b, c)): Wrote(own, f, may, A, who, next, xs, a, c) { Wrote::mk(λ j low out la in_ => chain(g.others(j, low, out)(la, in_), h.others(j, low, out)(la, in_)), λ k out => chain(g.things(k, out), h.things(k, out)), only_then(A, a, b, c, h.outside, g.outside)) }
+
+    // As seen from where only the numbers below `next` mean something.
+    theorem wrote_below({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, le: next <= next', all: first_own <= next, same_: Same_below(next, who, who'), ws: List<Nat>, m, m': Memory, h: Wrote(own, f, may, A, who', next', ws, m, m')): Wrote(own, f, may, A, who, next, only_below(next, ws), m, m') { Wrote::mk(λ j low out => eq_subst_r(λ(i: Nat) => Bytewise::Agree(m'.bytes, m.bytes, A.at_(i)), same_(j, low), h.others(j, lt_of_lt_of_le(_, _, _, low, le), chain(flip(below_out(next, j, ws, low)), out))), λ k out => h.things(k, chain(flip(below_out(next, Lent::area(k), ws, lt_of_lt_of_le(_, _, _, lent_area(k), all))), out)), h.outside) }
+
+    theorem wrote_nothing({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, l: Nat, m, m': Memory, h: Wrote(own, f, may, A, who, next, Nil, m, m')): WroteTo(A, who, next, mark_at(mark_only(l))(l), m, m') {
         match l {
             Zero => h,
             Succ(_) with (ih) => ih
         }
     }
 
-    theorem wrote_after({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), ws: List<Nat>, a, b, c: Bytewise, h: Wrote(A, ws, a, b), ms: Marks()): (l: Nat) → WroteTo(A, mark_at(ms)(l), b, c) → WroteTo(A, mark_at(marks_after(ws, ms))(l), a, c) {
+    theorem wrote_after({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, ws: List<Nat>, a, b, c: Memory, h: Wrote(own, f, may, A, who, next, ws, a, b), ms: Marks()): (l: Nat) → WroteTo(A, who, next, mark_at(ms)(l), b, c) → WroteTo(A, who, next, mark_at(marks_after(ws, ms))(l), a, c) {
         match ms {
             Nil => λ _ bad => bad,
             Cons(o, _) with (ih) => λ l g => match l generalizing (g) {
                 Zero => match o generalizing (g) {
                     None => g,
-                    Some(more) => wrote_then(A, ws, more, a, b, c, h, g)
+                    Some(more) => wrote_then(A, who, next, ws, more, a, b, c, h, g)
                 },
                 Succ(l) => ih(l, g)
             }
         }
     }
 
-    theorem wrote_first({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m, m': Bytewise, as_: Marks()): (bs: Marks()) → (l: Nat) → WroteTo(A, mark_at(as_)(l), m, m') → WroteTo(A, mark_at(marks_either(as_)(bs))(l), m, m') {
+    theorem wrote_inner({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, le: next <= next', all: first_own <= next, same_: Same_below(next, who, who'), m, m': Memory, ms: Marks()): (l: Nat) → WroteTo(A, who', next', mark_at(ms)(l), m, m') → WroteTo(A, who, next, mark_at(marks_below(next, ms))(l), m, m') {
+        match ms {
+            Nil => λ _ bad => bad,
+            Cons(o, _) with (ih) => λ l g => match l generalizing (g) {
+                Zero => match o generalizing (g) {
+                    None => g,
+                    Some(ws) => wrote_below(A, who, next, who', next', le, all, same_, ws, m, m', g)
+                },
+                Succ(l) => ih(l, g)
+            }
+        }
+    }
+
+    theorem wrote_first({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Memory, as_: Marks()): (bs: Marks()) → (l: Nat) → WroteTo(A, who, next, mark_at(as_)(l), m, m') → WroteTo(A, who, next, mark_at(marks_either(as_)(bs))(l), m, m') {
         match as_ {
             Nil => λ _ _ bad => false_elim(bad),
             Cons(a, more) with (ih) => λ bs => match bs {
@@ -109,7 +140,7 @@ namespace Native {
                         None => false_elim(h),
                         Some(xs) => match b {
                             None => h,
-                            Some(ys) => λ la out => h(la, λ i on => out(i, in_left(i, xs, ys, on)))
+                            Some(ys) => wrote_more(A, who, next, xs, append(xs, ys), m, m', λ i on => in_left(i, xs, ys, on), h)
                         }
                     },
                     Succ(l) => ih(bs, l, h)
@@ -118,7 +149,7 @@ namespace Native {
         }
     }
 
-    theorem wrote_second({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m, m': Bytewise, as_: Marks()): (bs: Marks()) → (l: Nat) → WroteTo(A, mark_at(bs)(l), m, m') → WroteTo(A, mark_at(marks_either(as_)(bs))(l), m, m') {
+    theorem wrote_second({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Memory, as_: Marks()): (bs: Marks()) → (l: Nat) → WroteTo(A, who, next, mark_at(bs)(l), m, m') → WroteTo(A, who, next, mark_at(marks_either(as_)(bs))(l), m, m') {
         match as_ {
             Nil => λ _ _ h => h,
             Cons(a, more) with (ih) => λ bs => match bs {
@@ -128,7 +159,7 @@ namespace Native {
                         None => false_elim(h),
                         Some(ys) => match a {
                             None => h,
-                            Some(xs) => λ la out => h(la, λ i on => out(i, in_right(i, xs, ys, on)))
+                            Some(xs) => wrote_more(A, who, next, ys, append(xs, ys), m, m', λ i on => in_right(i, xs, ys, on), h)
                         }
                     },
                     Succ(l) => ih(bs, l, h)
@@ -137,57 +168,84 @@ namespace Native {
         }
     }
 
-    theorem wrote_out({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m, m': Bytewise, ms: Marks(), l: Nat, h: WroteTo(A, mark_at(ms)(Succ(l)), m, m')): WroteTo(A, mark_at(marks_out(ms))(l), m, m') {
+    theorem wrote_out({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Memory, ms: Marks(), l: Nat, h: WroteTo(A, who, next, mark_at(ms)(Succ(l)), m, m')): WroteTo(A, who, next, mark_at(marks_out(ms))(l), m, m') {
         match ms generalizing (h) {
             Nil => h,
             Cons(_, _) => h
         }
     }
 
-    theorem wrote_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m, m': Bytewise, o: Option<List<Nat>>, h: WroteTo(A, o, m, m')): Wrote(A, areas_in(o), m, m') {
+    theorem wrote_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Memory, o: Option<List<Nat>>, h: WroteTo(A, who, next, o, m, m')): Wrote(own, f, may, A, who, next, areas_in(o), m, m') {
         match o generalizing (h) {
             None => false_elim(h),
             Some(_) => h
         }
     }
 
-    theorem wrote_through({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), a, b, c: Bytewise, o: Option<List<Nat>>, h: WroteTo(A, o, a, b), ms: Marks(), l: Nat, g: WroteTo(A, mark_at(ms)(l), b, c)): WroteTo(A, mark_at(marks_then(o, ms))(l), a, c) {
+    theorem wrote_through({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, a, b, c: Memory, o: Option<List<Nat>>, h: WroteTo(A, who, next, o, a, b), ms: Marks(), l: Nat, g: WroteTo(A, who, next, mark_at(ms)(l), b, c)): WroteTo(A, who, next, mark_at(marks_then(o, ms))(l), a, c) {
         match o generalizing (h) {
             None => false_elim(h),
-            Some(ws) => wrote_after(A, ws, a, b, c, h, ms)(l, g)
+            Some(ws) => wrote_after(A, who, next, ws, a, b, c, h, ms)(l, g)
         }
     }
 
-    theorem wrote_any({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m, m': Bytewise, ms: Marks()): (l: Nat) → WroteTo(A, mark_at(ms)(l), m, m') → Wrote(A, all_marked(ms), m, m') {
-        match ms {
-            Nil => λ _ bad => false_elim(bad),
-            Cons(o, rest) with (ih) => λ l h => match l generalizing (h) {
-                Zero => λ la out => wrote_in(A, m, m', o, h)(la, λ i on => out(i, in_left(i, areas_in(o), all_marked(rest), on))),
-                Succ(l) => λ la out => ih(l, h)(la, λ i on => out(i, in_right(i, areas_in(o), all_marked(rest), on)))
-            }
-        }
+    // ## Leaving
+    // What a label asks for, seen from code where the numbers below `next` mean something and
+    // the words from `n` on are free.
+    struct Reaches(few: Nat, names: Names(), next, n: Nat, w: Way) {
+        base: w.base <= n,
+        first: few <= w.next,
+        next: w.next <= next,
+        agree: Agree_below(w.next, names, w.names)
     }
 
-    fn Lands({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), outs: Ways(), r: Left(outs), ways: Nat → Way, wrote: Marks(), s: Mach) → Nat → Mach → Sort { λ l t => Pair<AtLabel(A, outs)(r)(ways)(l)(t), Pair<Below((ways(l)).base, s.at, t.at), WroteTo(A, mark_at(wrote)(l), s.mem, t.mem)>> }
+    theorem agree_then(k: Nat, a, b, c: Names(), h: Agree_below(k, a, c), g: Agree_below(k, a, b)): Agree_below(k, b, c) { λ i low_ => chain(h(i, low_), flip(g(i, low_))) }
+
+    // The same from inside a block or a loop.
+    theorem reaches_in(few: Nat, names: Names(), next, n: Nat, w: Way, h: Reaches(few, names, next, n, w), a: Homes(), next', m: Nat, more: next <= next', le: n <= m): Reaches(few, names_with(names, next, a), next', m, w) { Reaches::mk(le_trans(_, _, _, h.base, le), h.first, le_trans(_, _, _, h.next, more), agree_then(w.next, names, names_with(names, next, a), w.names, h.agree, λ i low_ => agree_with(next, names, a)(i, lt_of_lt_of_le(_, _, _, low_, h.next)))) }
+
+    // The label of the block or loop itself.
+    theorem reaches_own(few: Nat, names: Names(), next, n: Nat, first: few <= next, a: Homes(), next', m: Nat, more: next <= next', le: n <= m): Reaches(few, names_with(names, next, a), next', m, Way::mk(n, next, names_with(names, next, a))) { Reaches::mk(le, first, more, λ _ _ => Refl()) }
+
+    // The code from the state `s` got to label `l`, which is the one that `r` says, in the
+    // state `t`. The numbers mean what they did, and the label's own ones mean what its names
+    // allow.
+    struct GotTo(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, outs: Ways(), r: Left(outs), ways: Nat → Way, wrote: Marks(), s: Mach, l: Nat, t: Mach) {
+        who_: Nat → Nat,
+        same_: Same_below((ways(l)).next, who, who_),
+        means: Means(few, (ways(l)).names, (ways(l)).next + buffers_in(nth_way(outs)(l)), who_),
+        there: AtLabel(under(A, who_), outs)(r)(ways)(l)(t),
+        at_: Below((ways(l)).base, s.at, t.at),
+        mem: WroteTo(A, who, next, mark_at(wrote)(l), s.mem, t.mem)
+    }
+
+    fn Lands({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, outs: Ways(), r: Left(outs), ways: Nat → Way, wrote: Marks(), s: Mach) → Nat → Mach → Sort { λ l t => GotTo(own, f, may, A, few, who, next, outs, r, ways, wrote, s, l, t) }
 
     // The word code leaves the way that the code does.
-    fn Leaves({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), c: WordFlow(), wrote: Marks(), outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach) → Sort { Ends(m, c)(Lands(A, outs, r, ways, wrote, s))(s) }
+    fn Leaves({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, c: WordFlow(), wrote: Marks(), outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach) → Sort { Ends(m, c)(Lands(A, few, who, next, outs, r, ways, wrote, s))(s) }
 
-    // Going there from a later state is going there from the first one.
-    theorem lands_after({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), outs: Ways(), r: Left(outs), ways: Nat → Way, one: List<Nat>, two: Marks(), n: Nat, low_: (l: Nat) → (ways(l)).base <= n, s, t: Mach, at_: Below(n, s.at, t.at), mem: Wrote(A, one, s.mem, t.mem), l: Nat, x: Mach, h: Lands(A, outs, r, ways, two, t)(l)(x)): Lands(A, outs, r, ways, marks_after(one, two), s)(l)(x) { (h.fst, (below_then(_, _, _, _, below_less(_, n, _, _, low_(l), at_), h.snd.fst), wrote_after(A, one, _, _, _, mem, two)(l, h.snd.snd))) }
+    // Going there from a later state is going there from the first one. In between, more
+    // numbers may have got a meaning.
+    theorem lands_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, more: next <= next', same_: Same_below(next, who, who'), outs: Ways(), r: Left(outs), ways: Nat → Way, one: Option<List<Nat>>, two: Marks(), n: Nat, names: Names(), reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s, t: Mach, at_: Below(n, s.at, t.at), mem: WroteTo(A, who, next, one, s.mem, t.mem), l: Nat, x: Mach, h: Lands(A, few, who', next', outs, r, ways, two, t)(l)(x)): Lands(A, few, who, next, outs, r, ways, marks_then(one, marks_below(next, two)), s)(l)(x) {
+        let q := reach(l);
+        GotTo::mk(h.who_, λ i low_ => chain(h.same_(i, low_), same_(i, lt_of_lt_of_le(_, _, _, low_, q.next))), h.means, h.there, below_then(_, _, _, _, below_less(_, n, _, _, q.base, at_), h.at_), wrote_through(A, who, next, _, _, _, one, mem, marks_below(next, two), l, wrote_inner(A, who, next, who', next', more, le_trans(_, _, _, h.means.all, le_trans(_, _, _, q.first, q.next)), same_, _, _, two)(l, h.mem)))
+    }
+
+    theorem lands_after({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, outs: Ways(), r: Left(outs), ways: Nat → Way, one: List<Nat>, two: Marks(), n: Nat, names: Names(), reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s, t: Mach, at_: Below(n, s.at, t.at), mem: Wrote(own, f, may, A, who, next, one, s.mem, t.mem), l: Nat, x: Mach, h: Lands(A, few, who, next, outs, r, ways, two, t)(l)(x)): Lands(A, few, who, next, outs, r, ways, marks_after(one, two), s)(l)(x) { GotTo::mk(h.who_, h.same_, h.means, h.there, below_then(_, _, _, _, below_less(_, n, _, _, (reach(l)).base, at_), h.at_), wrote_after(A, who, next, one, _, _, _, mem, two)(l, h.mem)) }
 
     // ## Going to a label
-    theorem stays_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n, m: Nat, t: Ty, v: Val(t), d: Desc, s, u: Mach, le: n <= m, at_: Below(n, s.at, u.at), mem: Wrote(A, Nil, s.mem, u.mem), h: Stays(A, n, t, v, d, s)): Stays(A, m, t, v, d, u) {
-        λ at' below => shows_later(A, t, v, d, at', s.mem, u.mem, h(at', below_then(n, _, _, _, at_, below_less(n, m, _, _, le, below))), match d {
-            buffer(b) => λ a _ => mem(a, λ _ bad _ => impossible_ft(bad)),
+    theorem stays_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n, m: Nat, t: Ty, v: Val(t), d: Desc, s, u: Mach, le: n <= m, at_: Below(n, s.at, u.at), mem: Wrote(own, f, may, A, who, next, Nil, s.mem, u.mem), now: Versions(), known: NotOld(next, now, d), h: Stays(under(A, who), n, t, v, d, s)): Stays(under(A, who), m, t, v, d, u) {
+        λ at' below => shows_later(under(A, who), t, v, d, at', s.mem, u.mem, h(at', below_then(n, _, _, _, at_, below_less(n, m, _, _, le, below))), match d generalizing (known) {
+            buffer(b) => mem.others(b.area, known.snd, Refl()),
+            thing(k, _) => mem.things(k, Refl()),
             _ => ()
         })
     }
 
-    theorem args_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n, m: Nat, s, u: Mach, le: n <= m, at_: Below(n, s.at, u.at), mem: Wrote(A, Nil, s.mem, u.mem), us: List<Ty>): (vs: Vals(us)) → (ds: Nat → Desc) → ArgsShown(A, n, us)(vs)(ds)(s) → ArgsShown(A, m, us)(vs)(ds)(u) {
+    theorem args_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n, m: Nat, s, u: Mach, le: n <= m, at_: Below(n, s.at, u.at), mem: Wrote(own, f, may, A, who, next, Nil, s.mem, u.mem), now: Versions(), us: List<Ty>): (vs: Vals(us)) → (ds: Nat → Desc) → ((i: Nat) → NotOld(next, now, ds(i))) → ArgsShown(under(A, who), n, us)(vs)(ds)(s) → ArgsShown(under(A, who), m, us)(vs)(ds)(u) {
         match us {
-            Nil => λ _ _ _ => (),
-            Cons(v, _) with (ih) => λ vs ds h => (stays_later(A, n, m, v, vs.fst, ds(0), s, u, le, at_, mem, h.fst), ih(vs.snd, λ j => ds(Succ(j)), h.snd))
+            Nil => λ _ _ _ _ => (),
+            Cons(v, _) with (ih) => λ vs ds known h => (stays_later(A, who, next, n, m, v, vs.fst, ds(0), s, u, le, at_, mem, now, known(0), h.fst), ih(vs.snd, λ j => ds(Succ(j)), λ i => known(Succ(i)), h.snd))
         }
     }
 
@@ -217,7 +275,7 @@ namespace Native {
         }
     }
 
-    theorem under(k, base, d: Nat, h: k < base, g: base <= d, e: d = k): Empty { by omega }
+    theorem too_low(k, base, d: Nat, h: k < base, g: base <= d, e: d = k): Empty { by omega }
 
     theorem not_moved(all, ms: List<Pair<Nat, Arg>>, base, k: Nat, low_: k < base, h: sorted_out(all, ms, base) = true): move_for(ms, k) = None {
         match ms generalizing (h) {
@@ -225,48 +283,190 @@ namespace Native {
             Cons(m, rest) with (ih) => {
                 let b := both_true(_, _, h);
                 let c := both_true(_, _, b.fst);
-                chain(map_eq(λ(c: Bool) => way(c, Some(m.snd), move_for(rest, k)), _, _, not_true(_, λ e => under(k, base, m.fst, low_, le_of_leb(_, _, c.fst), same_sound(_, _, e)))), ih(b.snd))
+                chain(map_eq(λ(c: Bool) => way(c, Some(m.snd), move_for(rest, k)), _, _, not_true(_, λ e => too_low(k, base, m.fst, low_, le_of_leb(_, _, c.fst), same_sound(_, _, e)))), ih(b.snd))
             }
         }
     }
 
     theorem moved_below(all: List<Pair<Nat, Arg>>, base: Nat, u: Mach, h: sorted_out(all, all, base) = true): Below(base, u.at, moved_to(all, u)) { λ k low_ => map_eq(λ(o: Option<Arg>) => arg_or(o, u, k), _, _, not_moved(all, all, base, k, low_, h)) }
 
-    struct SentRight(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), us: List<Ty>, vs: Vals(us), base: Nat, areas: List<Nat>, n: Nat, x: Sent, s: Mach) {
-        ran: Ran(own, f, may, A, n, x.code, x.next, Nil, s),
-        there: (t: Mach) → t.mem = run_all(x.code)(s).mem → Gave(x.moves, run_all(x.code)(s), t) → ParamsAt(A, us)(vs)(base)(areas)(t)
+    // Code that is right: it passed the tests, and it agrees with `see`.
+    struct Good(p: Picked) {
+        ok: p.ok = true,
+        fits: p.fits = true
     }
 
-    theorem buffer_there({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), w: Width, xs: List<BitVec(bits(w))>, b: Buf, base, area: Nat, u, t: Mach, h: BufShows(A.at_, w, b, xs, u), same_: b.area = area, mem: t.mem = u.mem, p: t.at(base) = arg_value(u, b.ptr), q: t.at(base + 1) = arg_value(u, b.size)): BufShows(A.at_, w, Buf::mk(Arg::at_(base), Arg::at_(base + 1), area, 0), xs, t) { BufShows::mk(chain(q, h.size), eq_subst_l(λ(m: Bytewise) => Lies(w, m, A.at_(area), t.at(base), xs), mem, eq_subst_l(λ(p: Bits(64)) => Lies(w, u.mem, A.at_(area), p, xs), p, eq_subst_r(λ(a: Nat) => Lies(w, u.mem, A.at_(a), arg_value(u, b.ptr), xs), same_, h.lies)))) }
+    theorem good_two(a, b: Picked, h: and_then(a.ok, b.ok) = true, g: and_then(a.fits, b.fits) = true): Pair<Good(a), Good(b)> {
+        let p := both_true(_, _, h);
+        let q := both_true(_, _, g);
+        (Good::mk(p.fst, q.fst), Good::mk(p.snd, q.snd))
+    }
 
-    theorem send_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), us: List<Ty>): (vs: Vals(us)) → (at_: Nat → Desc) → (base: Nat) → (areas: List<Nat>) → (n: Nat) → (s: Mach) → ArgsShown(A, n, us)(vs)(at_)(s) → (send(us)(at_, base, areas, n)).ok = true → SentRight(own, f, may, A, us, vs, base, areas, n, send(us)(at_, base, areas, n), s) {
+    theorem at_most_more(n, m: Nat): n <= n + m { by omega }
+
+    // The values go to one word after another. So each goes to its own word, and none of these
+    // is below the first one.
+    theorem same_arg_self(a: Arg): same_arg(a, a) = true {
+        match a {
+            at_(l) => same_self(l),
+            imm(c) => same_self(BitVec::toNat(c))
+        }
+    }
+
+    // `ms` are the moves in `all` that go to words from `base` on.
+    fn From_word(all, ms: List<Pair<Nat, Arg>>, base: Nat) → Sort { (k: Nat) → base <= k → move_for(all, k) = move_for(ms, k) }
+
+    theorem before_it(base, k: Nat, le: base + 1 <= k, e: base = k): Empty { by omega }
+
+    theorem not_before(base, k: Nat, le: base + 1 <= k): same(base, k) = false { not_true(_, λ e => before_it(base, k, le, same_sound(_, _, e))) }
+
+    theorem next_word(all, ms: List<Pair<Nat, Arg>>, base: Nat, a: Arg, h: From_word(all, Cons((base, a), ms), base)): From_word(all, ms, base + 1) { λ k le => chain(h(k, le_trans(_, _, _, at_most_more(base, 1), le)), way_false(_, _, _, not_before(base, k, le))) }
+
+    theorem first_word(all, ms: List<Pair<Nat, Arg>>, low_, base: Nat, le: low_ <= base, a: Arg, h: From_word(all, Cons((base, a), ms), base)): and_then(leb(low_, base), gives_arg(move_for(all, base), a)) = true { both_hold(_, _, leb_true(_, _, le), chain(map_eq(λ(o: Option<Arg>) => gives_arg(o, a), _, _, chain(h(base, le_refl(base)), way_true(_, _, _, same_self(base)))), same_arg_self(a))) }
+
+    theorem two_more(base, k: Nat, le: base + 2 <= k): (base + 1) + 1 <= k { by omega }
+
+    theorem sent_sorted(us: List<Ty>): (all: List<Pair<Nat, Arg>>) → (at_: Nat → Desc) → (low_, base, n: Nat) → low_ <= base → From_word(all, (send(us)(at_, base, n)).moves, base) → sorted_out(all, (send(us)(at_, base, n)).moves, low_) = true {
         match us {
-            Nil => λ vs at_ base areas n s h ok => SentRight::mk(ran_nothing(A, n, s), λ _ _ _ => ()),
-            Cons(u, rest) with (ih) => λ vs at_ base areas n s h ok => match u generalizing (vs, h, ok) {
+            Nil => λ _ _ _ _ _ _ _ => Refl(),
+            Cons(u, us) with (ih) => λ all at_ low_ base n le h => {
+                let later := λ(j: Nat) => at_(Succ(j));
+                have le': low_ <= base + 1 := le_trans(_, _, _, le, at_most_more(base, 1));
+                match u {
+                    word(_) => both_hold(_, _, first_word(all, _, low_, base, le, _, h), ih(all, later, low_, base + 1, n, le', next_word(all, _, base, _, h))),
+                    bit => both_hold(_, _, first_word(all, _, low_, base, le, _, h), ih(all, later, low_, base + 1, (settle(at_(0), n)).next, le', next_word(all, _, base, _, h))),
+                    thing(_) => ih(all, later, low_, base + 0, n, le_trans(_, _, _, le, at_most_more(base, 0)), λ k more => h(k, le_trans(_, _, _, at_most_more(base, 0), more))),
+                    buffer(_) => {
+                        let g := next_word(all, _, base, _, h);
+                        both_hold(_, _, first_word(all, _, low_, base, le, _, h), both_hold(_, _, first_word(all, _, low_, base + 1, le', _, g), ih(all, later, low_, base + 2, n, le_trans(_, _, _, le, at_most_more(base, 2)), λ k le => next_word(all, _, base + 1, _, g)(k, two_more(base, k, le)))))
+                    }
+                }
+            }
+        }
+    }
+
+    theorem sends_sorted(us: List<Ty>, at_: Nat → Desc, base, n: Nat): sorted_out((send(us)(at_, base, n)).moves, (send(us)(at_, base, n)).moves, base) = true { sent_sorted(us)(_, at_, base, base, n, le_refl(base), λ _ _ => Refl()) }
+
+    struct SentRight(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, us: List<Ty>, vs: Vals(us), base: Nat, areas: List<Nat>, n: Nat, x: Sent, s: Mach) {
+        ran: Ran(own, f, may, A, who, next, n, x.code, x.next, Nil, s),
+        there: (t: Mach) → t.mem = run_all(x.code)(s).mem → Gave(x.moves, run_all(x.code)(s), t) → ParamsAt(under(A, who), us)(vs)(base)(areas)(t)
+    }
+
+    theorem buffer_there(area: Nat → Range, w: Width, xs: List<BitVec(bits(w))>, b: Buf, base: Nat, u, t: Mach, h: BufShows(area, w, b, xs, u), mem: t.mem = u.mem, p: t.at(base) = arg_value(u, b.ptr), q: t.at(base + 1) = arg_value(u, b.size)): BufShows(area, w, Buf::mk(Arg::at_(base), Arg::at_(base + 1), b.area, 0), xs, t) { BufShows::mk(chain(q, h.size), eq_subst_l(λ(m: Memory) => Lies(w, m.bytes, area(b.area), t.at(base), xs), mem, eq_subst_l(λ(p: Bits(64)) => Lies(w, u.mem.bytes, area(b.area), p, xs), p, h.lies))) }
+
+    theorem thing_there(j: Lent, v: Thing, d: Desc, u, t: Mach, h: ThingShows(j, v, d, u), is_: is_thing(d) = true, mem: t.mem = u.mem): Pair<j = j, t.mem.world.thing(Lent::about(j)) = v> {
+        match d generalizing (h, is_) {
+            thing(_, _) => (Refl(), chain(map_eq(λ(m: Memory) => m.world.thing(Lent::about(j)), _, _, mem), eq_subst_r(λ(k: Lent) => u.mem.world.thing(Lent::about(k)) = v, h.fst, h.snd))),
+            _ => impossible_ft(is_)
+        }
+    }
+
+    theorem send_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, now: Versions(), us: List<Ty>): (vs: Vals(us)) → (at_: Nat → Desc) → (base: Nat) → (n: Nat) → (s: Mach) → ((i: Nat) → NotOld(next, now, at_(i))) → ArgsShown(under(A, who), n, us)(vs)(at_)(s) → (send(us)(at_, base, n)).ok = true → SentRight(own, f, may, A, who, next, us, vs, base, sent_areas(us)(at_), n, send(us)(at_, base, n), s) {
+        match us {
+            Nil => λ vs at_ base n s known h ok => SentRight::mk(ran_nothing(A, who, next, n, s), λ _ _ _ => ()),
+            Cons(u, rest) with (ih) => λ vs at_ base n s known h ok => match u generalizing (vs, h, ok) {
                 word(w) => {
                     let b := both_true(_, _, ok);
-                    let r := ih(vs.snd, λ j => at_(Succ(j)), base + 1, areas, n, s, h.snd, b.snd);
-                    let kept := stays_later(A, n, _, Ty::word(w), vs.fst, at_(0), s, _, r.ran.le, r.ran.at_, r.ran.mem, h.fst);
-                    SentRight::mk(r.ran, λ t mem g => (chain(map_eq(low_part(w), _, _, g.fst), word_right(A, _, w, vs.fst, at_(0), _, kept, b.fst)), r.there(t, mem, g.snd)))
+                    let r := ih(vs.snd, λ j => at_(Succ(j)), base + 1, n, s, λ i => known(Succ(i)), h.snd, b.snd);
+                    let kept := stays_later(A, who, next, n, _, Ty::word(w), vs.fst, at_(0), s, _, r.ran.le, r.ran.at_, r.ran.mem, now, known(0), h.fst);
+                    SentRight::mk(r.ran, λ t mem g => (chain(map_eq(low_part(w), _, _, g.fst), word_right(A, who, next, _, w, vs.fst, at_(0), _, kept, b.fst)), r.there(t, mem, g.snd)))
                 },
                 bit => {
                     let b := both_true(_, _, ok);
-                    let x := settle_right(A, n, at_(0), vs.fst, s, h.fst, b.fst);
+                    let x := settle_right(A, who, next, n, at_(0), vs.fst, s, h.fst, b.fst);
                     let c := settle(at_(0), n);
-                    let r := ih(vs.snd, λ j => at_(Succ(j)), base + 1, areas, c.next, run_all(c.code)(s), args_later(A, n, c.next, s, _, x.ran.le, x.ran.at_, x.ran.mem, rest)(vs.snd, λ j => at_(Succ(j)), h.snd), b.snd);
-                    let more := send(rest)(λ j => at_(Succ(j)), base + 1, areas, c.next);
+                    let r := ih(vs.snd, λ j => at_(Succ(j)), base + 1, c.next, run_all(c.code)(s), λ i => known(Succ(i)), args_later(A, who, next, n, c.next, s, _, x.ran.le, x.ran.at_, x.ran.mem, now, rest)(vs.snd, λ j => at_(Succ(j)), λ i => known(Succ(i)), h.snd), b.snd);
+                    let more := send(rest)(λ j => at_(Succ(j)), base + 1, c.next);
                     let e := run_append(c.code, more.code)(s);
                     SentRight::mk(ran_then(x.ran, r.ran), λ t mem g => {
                         let g' := eq_subst_r(λ(u: Mach) => Gave(Cons((base, c.arg), more.moves), u, t), e, g);
                         (chain(g'.fst, x.is_((run_all(more.code)(run_all(c.code)(s))).at, r.ran.at_)), r.there(t, chain(mem, map_eq(λ(u: Mach) => u.mem, _, _, e)), g'.snd))
                     })
                 },
+                thing(j) => {
+                    let b := both_true(_, _, ok);
+                    let r := ih(vs.snd, λ j => at_(Succ(j)), base + 0, n, s, λ i => known(Succ(i)), h.snd, b.snd);
+                    let kept := stays_later(A, who, next, n, _, Ty::thing(j), vs.fst, at_(0), s, _, r.ran.le, r.ran.at_, r.ran.mem, now, known(0), h.fst);
+                    SentRight::mk(r.ran, λ t mem g => (thing_there(j, vs.fst, at_(0), _, t, shown_now(under(A, who), _, Ty::thing(j), vs.fst, at_(0), _, kept), b.fst, mem), r.there(t, mem, g)))
+                },
                 buffer(w) => {
                     let b := both_true(_, _, ok);
-                    let c := both_true(_, _, b.fst);
-                    let r := ih(vs.snd, λ j => at_(Succ(j)), base + 2, later_areas(Ty::buffer(w), areas), n, s, h.snd, b.snd);
-                    let kept := stays_later(A, n, _, Ty::buffer(w), vs.fst, at_(0), s, _, r.ran.le, r.ran.at_, r.ran.mem, h.fst);
-                    SentRight::mk(r.ran, λ t mem g => (buffer_there(A, w, vs.fst, buf_of(at_(0)), base, first_area(areas), _, t, buffer_right(A, _, w, vs.fst, at_(0), _, kept, c.fst)(_, λ _ _ => Refl()), same_sound(_, _, c.snd), mem, g.fst, g.snd.fst), r.there(t, mem, g.snd.snd)))
+                    let r := ih(vs.snd, λ j => at_(Succ(j)), base + 2, n, s, λ i => known(Succ(i)), h.snd, b.snd);
+                    let kept := stays_later(A, who, next, n, _, Ty::buffer(w), vs.fst, at_(0), s, _, r.ran.le, r.ran.at_, r.ran.mem, now, known(0), h.fst);
+                    SentRight::mk(r.ran, λ t mem g => (buffer_there(under(A, who), w, vs.fst, buf_of(at_(0)), base, _, t, buffer_right(A, who, next, _, w, vs.fst, at_(0), _, kept, b.fst)(_, λ _ _ => Refl()), mem, g.fst, g.snd.fst), r.there(t, mem, g.snd.snd)))
+                }
+            }
+        }
+    }
+
+    theorem some_more(n: Nat): 0 < Succ(n) { by omega }
+
+    // The label's own numbers for what was sent.
+    theorem nth_first(areas: List<Nat>): nth_place(areas)(0) = first_area(areas) {
+        match areas {
+            Nil => Refl(),
+            Cons(_, _) => Refl()
+        }
+    }
+
+    theorem nth_later(w: Width, areas: List<Nat>, j: Nat): nth_place(areas)(Succ(j)) = nth_place(later_areas(Ty::buffer(w), areas))(j) {
+        match areas {
+            Nil => Refl(),
+            Cons(_, _) => Refl()
+        }
+    }
+
+    theorem params_renamed(area, area': Nat → Range, s: Mach, us: List<Ty>): (vs: Vals(us)) → (base: Nat) → (areas: List<Nat>) → (k: Nat) → ((j: Nat) → j < buffers_in(us) → area'(k + j) = area(nth_place(areas)(j))) → ParamsAt(area, us)(vs)(base)(areas)(s) → ParamsAt(area', us)(vs)(base)(own_areas(us)(k))(s) {
+        match us {
+            Nil => λ _ _ _ _ _ _ => (),
+            Cons(u, rest) with (ih) => λ vs base areas k is_ h => match u generalizing (vs, is_, h) {
+                word(_) => (h.fst, ih(vs.snd, base + 1, areas, k, is_, h.snd)),
+                bit => (h.fst, ih(vs.snd, base + 1, areas, k, is_, h.snd)),
+                thing(_) => (h.fst, ih(vs.snd, base + 0, areas, k, is_, h.snd)),
+                buffer(w) => (BufShows::mk(h.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, s.at(base), vs.fst), chain(map_eq(area', _, _, flip(nothing_added(k))), chain(is_(0, some_more(buffers_in(rest))), map_eq(area, _, _, nth_first(areas)))), h.fst.lies)), ih(vs.snd, base + 2, later_areas(Ty::buffer(w), areas), Succ(k), λ j small => chain(map_eq(area', _, _, place_after(k, j)), chain(is_(Succ(j), next_below(j, _, small)), map_eq(area, _, _, nth_later(w, areas, j)))), h.snd))
+            }
+        }
+    }
+
+    // The other way round, for a call: its parameters have the callee's numbers there.
+    theorem own_len(us: List<Ty>): (k: Nat) → len(own_areas(us)(k)) = buffers_in(us) {
+        match us {
+            Nil => λ _ => Refl(),
+            Cons(u, _) with (ih) => λ k => match u {
+                word(_) => ih(k),
+                bit => ih(k),
+                thing(_) => ih(k),
+                buffer(_) => map_eq(λ(n: Nat) => Succ(n), _, _, ih(Succ(k)))
+            }
+        }
+    }
+
+    theorem sent_len(us: List<Ty>): (at_: Nat → Desc) → len(sent_areas(us)(at_)) = buffers_in(us) {
+        match us {
+            Nil => λ _ => Refl(),
+            Cons(u, _) with (ih) => λ at_ => match u {
+                word(_) => ih(λ j => at_(Succ(j))),
+                bit => ih(λ j => at_(Succ(j))),
+                thing(_) => ih(λ j => at_(Succ(j))),
+                buffer(_) => map_eq(λ(n: Nat) => Succ(n), _, _, ih(λ j => at_(Succ(j))))
+            }
+        }
+    }
+
+    // Everything that is sent means something.
+    theorem sent_known(next: Nat, now: Versions(), us: List<Ty>): (at_: Nat → Desc) → (base, n: Nat) → ((i: Nat) → NotOld(next, now, at_(i))) → (send(us)(at_, base, n)).ok = true → (a: Nat) → a < len(sent_areas(us)(at_)) → nth_place(sent_areas(us)(at_))(a) < next {
+        match us {
+            Nil => λ _ _ _ _ _ a small => false_elim(below_zero(a, small)),
+            Cons(u, rest) with (ih) => λ at_ base n known ok => match u generalizing (ok) {
+                word(_) => ih(λ j => at_(Succ(j)), base + 1, n, λ i => known(Succ(i)), (both_true(_, _, ok)).snd),
+                bit => ih(λ j => at_(Succ(j)), base + 1, (settle(at_(0), n)).next, λ i => known(Succ(i)), (both_true(_, _, ok)).snd),
+                thing(_) => ih(λ j => at_(Succ(j)), base + 0, n, λ i => known(Succ(i)), (both_true(_, _, ok)).snd),
+                buffer(_) => {
+                    let b := both_true(_, _, ok);
+                    λ a small => match a generalizing (small) {
+                        Zero => buffer_known(next, now, at_(0), b.fst, known(0)),
+                        Succ(a) => ih(λ j => at_(Succ(j)), base + 2, n, λ i => known(Succ(i)), b.snd, a, below_pred(a, _, small))
+                    }
                 }
             }
         }
@@ -286,45 +486,86 @@ namespace Native {
 
     theorem before_two(n, m: Nat, h: n + 2 <= m): Pair<n < m, n + 1 < m> { (by omega, by omega) }
 
-    theorem param_stays({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), u: Ty, v: Val(u), base: Nat, areas: List<Nat>, now: Versions(), m: Nat, s: Mach, le: base + words_in(u) <= m, h: Shows(A, u)(v)(param_desc(u, base, areas, Nil))(s)): Stays(A, m, u, v, param_desc(u, base, areas, now), s) {
+    theorem one_added(k: Nat): Succ(k) = k + 1 { by omega }
+
+    theorem skip_none(k, n: Nat): (k + 0) + n = k + n { by omega }
+
+    theorem skip_one(k, n: Nat): (k + 1) + n = k + Succ(n) { by omega }
+
+    theorem param_stays(area: Nat → Range, u: Ty, v: Val(u), base: Nat, areas: List<Nat>, now: Versions(), m: Nat, s: Mach, le: base + words_in(u) <= m, h: Shows(area, u)(v)(param_desc(u, base, areas, Nil))(s)): Stays(area, m, u, v, param_desc(u, base, areas, now), s) {
         match u generalizing (v, le, h) {
             word(w) => λ at' below => chain(map_eq(low_part(w), _, _, below(base, before_next(_, _, le))), h),
             bit => λ at' below => chain(below(base, before_next(_, _, le)), h),
+            thing(_) => λ _ _ => h,
             buffer(w) => λ at' below => {
                 let b := before_two(_, _, le);
-                BufShows::mk(chain(below(base + 1, b.snd), h.size), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem, A.at_(first_area(areas)), p, v), below(base, b.fst), h.lies))
+                BufShows::mk(chain(below(base + 1, b.snd), h.size), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, area(first_area(areas)), p, v), below(base, b.fst), h.lies))
             }
         }
     }
 
-    theorem param_new(u: Ty, base: Nat, areas: List<Nat>, now: Versions()): NotOld(now, param_desc(u, base, areas, now)) {
-        match u {
+    theorem one_known(k, n, m: Nat, h: k + Succ(n) <= m): k < m { by omega }
+
+    theorem param_new(u: Ty, base, k: Nat, us: List<Ty>, next: Nat, now: Versions(), h: k + buffers_in(Cons(u, us)) <= next): NotOld(next, now, param_desc(u, base, own_areas(Cons(u, us))(k), now)) {
+        match u generalizing (h) {
             word(_) => (),
             bit => (),
-            buffer(_) => le_refl(_)
+            thing(_) => le_refl(_),
+            buffer(_) => (le_refl(_), one_known(k, buffers_in(us), next, h))
         }
     }
 
-    theorem rel_params({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m: Nat, now: Versions(), s: Mach, us: List<Ty>): (ts: Scope()) → (ds: Table<Desc>) → (base: Nat) → (areas: List<Nat>) → (e: Env(ts)) → (vs: Vals(us)) → Rel(own, f, may, A, m, ts, ds, now, e, s) → ParamsAt(A, us)(vs)(base)(areas)(s) → after_params(us)(base) <= m → Rel(own, f, may, A, m, Table::push_all(us)(ts), push_params(us, now)(ds, base, areas), now, push_vals(us)(ts, e, vs), s) {
+    // The numbers of the other parameters.
+    theorem later_own(u: Ty, us: List<Ty>, k: Nat): later_areas(u, own_areas(Cons(u, us))(k)) = own_areas(us)(k + buffers_in(Cons(u, Nil))) {
+        match u {
+            word(_) => map_eq(own_areas(us), _, _, flip(nothing_added(k))),
+            bit => map_eq(own_areas(us), _, _, flip(nothing_added(k))),
+            thing(_) => map_eq(own_areas(us), _, _, flip(nothing_added(k))),
+            buffer(_) => map_eq(own_areas(us), _, _, one_added(k))
+        }
+    }
+
+    theorem later_known(u: Ty, us: List<Ty>, k: Nat): (k + buffers_in(Cons(u, Nil))) + buffers_in(us) = k + buffers_in(Cons(u, us)) {
+        match u {
+            word(_) => skip_none(k, buffers_in(us)),
+            bit => skip_none(k, buffers_in(us)),
+            thing(_) => skip_none(k, buffers_in(us)),
+            buffer(_) => skip_one(k, buffers_in(us))
+        }
+    }
+
+    theorem rel_params({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m: Nat, now: Versions(), s: Mach, us: List<Ty>): (ts: Scope()) → (ds: Table<Desc>) → (base: Nat) → (k: Nat) → (e: Env(ts)) → (vs: Vals(us)) → Rel(own, f, may, A, who, next, m, ts, ds, now, e, s) → ParamsAt(under(A, who), us)(vs)(base)(own_areas(us)(k))(s) → after_params(us)(base) <= m → k + buffers_in(us) <= next → Rel(own, f, may, A, who, next, m, Table::push_all(us)(ts), push_params(us, now)(ds, base, own_areas(us)(k)), now, push_vals(us)(ts, e, vs), s) {
         match us {
-            Nil => λ _ _ _ _ _ _ h _ _ => h,
-            Cons(u, rest) with (ih) => λ ts ds base areas e vs h g le => ih(Table::push(ts, u), Table::push(ds, param_desc(u, base, areas, now)), base + words_in(u), later_areas(u, areas), push(e, vs.fst), vs.snd, rel_push(h, u, vs.fst, param_desc(u, base, areas, now), param_stays(A, u, vs.fst, base, areas, now, m, s, le_trans(_, _, _, after_least(rest)(base + words_in(u)), le), g.fst), param_new(u, base, areas, now)), g.snd, le)
+            Nil => λ _ _ _ _ _ _ h _ _ _ => h,
+            Cons(u, rest) with (ih) => λ ts ds base k e vs h g le known => {
+                let areas := own_areas(Cons(u, rest))(k);
+                let later := later_own(u, rest, k);
+                let d := param_desc(u, base, areas, now);
+                let k' := k + buffers_in(Cons(u, Nil));
+                eq_subst_l(λ(xs: List<Nat>) => Rel(own, f, may, A, who, next, m, Table::push_all(rest)(Table::push(ts, u)), push_params(rest, now)(Table::push(ds, d), base + words_in(u), xs), now, push_vals(rest)(Table::push(ts, u), push(e, vs.fst), vs.snd), s), later, ih(Table::push(ts, u), Table::push(ds, d), base + words_in(u), k', push(e, vs.fst), vs.snd, rel_push(h, u, vs.fst, d, param_stays(under(A, who), u, vs.fst, base, areas, now, m, s, le_trans(_, _, _, after_least(rest)(base + words_in(u)), le), g.fst), param_new(u, base, k, rest, next, now, known)), eq_subst_r(λ(xs: List<Nat>) => ParamsAt(under(A, who), rest)(vs.snd)(base + words_in(u))(xs)(s), later, g.snd), le, eq_subst_l(λ(n: Nat) => n <= next, later_known(u, rest, k), known)))
+            }
         }
     }
 
-    // ## Areas
-    theorem all_may_right(may: Nat → Bool, areas: List<Nat>, h: all_may(may, areas) = true): AllMay(may, areas) {
+    // ## What may be written
+    // The routine's own buffers may, if `may` says so.
+    theorem all_may_right(few: Nat, may: Nat → Bool, areas: List<Nat>, h: all_may(few, may, areas) = true): (i: Nat) → within(i, areas) = true → i < few → may(i) = true {
         match areas generalizing (h) {
-            Nil => none_may(may),
+            Nil => λ _ bad => impossible_ft(bad),
             Cons(a, rest) with (ih) => {
                 let b := both_true(_, _, h);
-                λ i on => match bool_dec(same(a, i)) {
-                    Inl(yes) => eq_subst_r(λ(i: Nat) => may(i) = true, same_sound(a, i, yes), b.fst),
-                    Inr(no) => ih(b.snd)(i, chain(flip(map_eq(λ(c: Bool) => way(c, true, within(i, rest)), _, _, no)), on))
+                λ i on low_ => match bool_dec(same(a, i)) {
+                    Inl(yes) => {
+                        let e := same_sound(a, i, yes);
+                        eq_subst_r(λ(i: Nat) => may(i) = true, e, neither_or(_, _, leb_false(few, a, eq_subst_l(λ(i: Nat) => i < few, e, low_)), b.fst))
+                    },
+                    Inr(no) => ih(b.snd)(i, neither_or(_, _, no, on), low_)
                 }
             }
         }
     }
+
+    theorem stores_fit(few: Nat, may: Nat → Bool, names: Names(), next: Nat, who: Nat → Nat, h: Means(few, names, next, who)): Stores(may, who, next, may_through(few, may, names), contacts(names)) { Stores::mk(λ b low_ can => all_may_right(few, may, Cons(b, near_of(names, b)), can)(who(b), h.among(b, low_), h.low(b, low_)), λ b j low_ small free => h.differ(b, j, low_, small, contacts_meet(names, b, j, free))) }
 
     theorem all_within_right(xs, ys: List<Nat>, h: all_within(xs, ys) = true): (i: Nat) → within(i, xs) = true → within(i, ys) = true {
         match xs generalizing (h) {
@@ -339,83 +580,129 @@ namespace Native {
         }
     }
 
-    theorem wrote_more({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), xs, ys: List<Nat>, a, b: Bytewise, sub_: (i: Nat) → within(i, xs) = true → within(i, ys) = true, h: Wrote(A, xs, a, b)): Wrote(A, ys, a, b) { λ la out => h(la, λ i on => out(i, sub_(i, on))) }
-
-    theorem wrote_again({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), xs: List<Nat>, a, b, c: Bytewise, h: Wrote(A, xs, a, b), g: Wrote(A, xs, b, c)): Wrote(A, xs, a, c) { λ la out => chain(g(la, out), h(la, out)) }
-
     // ## Loops
-    // The state at the start of a round, seen from before the loop.
-    struct RoundStarts(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), us: List<Ty>, v: Vals(us), n: Nat, areas, wrote: List<Nat>, s, u: Mach) {
+    // The state at the start of a round, seen from before the loop. The label's own numbers
+    // mean something else in each round.
+    struct RoundStarts(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, us: List<Ty>, v: Vals(us), n: Nat, to: Names(), wrote: List<Nat>, s, u: Mach) {
+        who_: Nat → Nat,
+        same_: Same_below(next, who, who_),
+        means: Means(few, to, next + buffers_in(us), who_),
         at_: Below(n, s.at, u.at),
-        mem: Wrote(A, wrote, s.mem, u.mem),
-        params: ParamsAt(A, us)(v)(n)(areas)(u)
+        mem: Wrote(own, f, may, A, who, next, wrote, s.mem, u.mem),
+        params: ParamsAt(under(A, who_), us)(v)(n)(own_areas(us)(next))(u)
     }
+
+    theorem same_then(next, next': Nat, le: next <= next', who, who', who'': Nat → Nat, h: Same_below(next, who, who'), g: Same_below(next', who', who'')): Same_below(next, who, who'') { λ i low_ => chain(g(i, lt_of_lt_of_le(_, _, _, low_, le)), h(i, low_)) }
 
     // How many rounds there are depends on the values, and not on what else is in the
     // words.
-    theorem again({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), us: List<Ty>, outs: Ways(), body: WordFlow(), n: Nat, areas, wrote: List<Nat>, less: Marks(), sub_: (i: Nat) → within(i, areas_in(mark_at(less)(0))) = true → within(i, wrote) = true, ways: Nat → Way, low_: (l: Nat) → (ways(l)).base <= n, s: Mach, round: Vals(us) → Or<Vals(us), Left(outs)> → Sort, each: (v: Vals(us)) → (x: Or<Vals(us), Left(outs)>) → (u: Mach) → RoundStarts(own, f, may, A, us, v, n, areas, wrote, s, u) → round(v, x) → Leaves(m, A, body, less, Cons(us, outs), x, with_way(Way::mk(n, areas), ways), u), v: Vals(us), r: Left(outs), h: Rounds<Vals(us), Left(outs)>(round, v, r)): Exists<Nat>(λ k => (u: Mach) → RoundStarts(own, f, may, A, us, v, n, areas, wrote, s, u) → Turns(Ends(m, body), Lands(A, outs, r, ways, marks_after(wrote, marks_out(less)), s), k)(u)) {
+    theorem again({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, first: few <= next, us: List<Ty>, outs: Ways(), body: WordFlow(), n: Nat, to: Names(), wrote: List<Nat>, less: Marks(), sub_: (i: Nat) → within(i, only_below(next, areas_in(mark_at(less)(0)))) = true → within(i, wrote) = true, ways: Nat → Way, names: Names(), reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s: Mach, round: Vals(us) → Or<Vals(us), Left(outs)> → Sort, each: (v: Vals(us)) → (x: Or<Vals(us), Left(outs)>) → (u: Mach) → (q: RoundStarts(own, f, may, A, few, who, next, us, v, n, to, wrote, s, u)) → round(v, x) → Leaves(m, A, few, q.who_, next + buffers_in(us), body, less, Cons(us, outs), x, with_way(Way::mk(n, next, to), ways), u), v: Vals(us), r: Left(outs), h: Rounds<Vals(us), Left(outs)>(round, v, r)): Exists<Nat>(λ k => (u: Mach) → RoundStarts(own, f, may, A, few, who, next, us, v, n, to, wrote, s, u) → Turns(Ends(m, body), Lands(A, few, who, next, outs, r, ways, marks_after(wrote, marks_below(next, marks_out(less))), s), k)(u)) {
+        let more := at_most_more(next, buffers_in(us));
         match h {
             last(v_, r_, now_) => ⟨1, λ u g => ends_weaken(m, body, _, _, λ l => match l {
-                Zero => λ t e => false_elim(e.fst),
-                Succ(l) => λ t e => (e.fst, (below_then(_, _, _, _, below_less(_, n, _, _, low_(l), g.at_), e.snd.fst), wrote_after(A, wrote, _, _, _, g.mem, marks_out(less))(l, wrote_out(A, _, _, less, l, e.snd.snd))))
+                Zero => λ t e => false_elim(e.there),
+                Succ(l) => λ t e => {
+                    let q := reach(l);
+                    GotTo::mk(e.who_, λ i low_ => chain(e.same_(i, low_), g.same_(i, lt_of_lt_of_le(_, _, _, low_, q.next))), e.means, e.there, below_then(_, _, _, _, below_less(_, n, _, _, q.base, g.at_), e.at_), wrote_after(A, who, next, wrote, _, _, _, g.mem, marks_below(next, marks_out(less)))(l, wrote_inner(A, who, next, g.who_, next + buffers_in(us), more, le_trans(_, _, _, g.means.all, le_trans(_, _, _, q.first, q.next)), g.same_, _, _, marks_out(less))(l, wrote_out(A, g.who_, next + buffers_in(us), _, _, less, l, e.mem))))
+                }
             }, u, each(v_, Inr(r_), u, g, now_))⟩,
             next(v_, w_, r_, now_, _) with (ih) => ⟨Succ(ih.witness), λ u g => ends_weaken(m, body, _, _, λ l => match l {
-                Zero => λ t e => ih.proof(t, RoundStarts::mk(below_then(_, _, _, _, g.at_, e.snd.fst), wrote_again(A, wrote, _, _, _, g.mem, wrote_more(A, areas_in(mark_at(less)(0)), wrote, _, _, sub_, wrote_in(A, _, _, _, e.snd.snd))), e.fst)),
-                Succ(l) => λ t e => false_elim(e.fst)
+                Zero => λ t e => ih.proof(t, RoundStarts::mk(e.who_, same_then(next, next, le_refl(next), _, _, _, g.same_, e.same_), e.means, below_then(_, _, _, _, g.at_, e.at_), wrote_again(A, who, next, wrote, _, _, _, g.mem, wrote_more(A, who, next, only_below(next, areas_in(mark_at(less)(0))), wrote, _, _, sub_, wrote_below(A, who, next, g.who_, next + buffers_in(us), more, le_trans(_, _, _, g.means.all, first), g.same_, _, _, _, wrote_in(A, g.who_, next + buffers_in(us), _, _, _, e.mem)))), e.there)),
+                Succ(l) => λ t e => false_elim(e.there)
             }, u, each(v_, Inl(w_), u, g, now_))⟩
         }
     }
 
     // ## Entering
     // The moves put the parameters in place, and the rest goes on from there.
-    struct Handed(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), us: List<Ty>, vs: Vals(us), base: Nat, areas: List<Nat>, is_: List<WordIns>, s: Mach) {
+    struct Handed(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, us: List<Ty>, vs: Vals(us), base: Nat, areas: List<Nat>, is_: List<WordIns>, s: Mach) {
         fine: AllFine(f, is_)(s),
         at_: Below(base, s.at, run_all(is_)(s).at),
-        mem: Wrote(A, Nil, s.mem, run_all(is_)(s).mem),
-        params: ParamsAt(A, us)(vs)(base)(areas)(run_all(is_)(s))
+        mem: Wrote(own, f, may, A, who, next, Nil, s.mem, run_all(is_)(s).mem),
+        params: ParamsAt(under(A, who), us)(vs)(base)(areas)(run_all(is_)(s))
     }
 
-    theorem handed({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), us: List<Ty>, vs: Vals(us), base, n: Nat, le: base <= n, areas: List<Nat>, x: Sent, s: Mach, h: SentRight(own, f, may, A, us, vs, base, areas, n, x, s), ok: sorted_out(x.moves, x.moves, base) = true): Handed(own, f, may, A, us, vs, base, areas, append(x.code, [WordIns::moves(x.moves)]), s) {
+    theorem handed({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, us: List<Ty>, vs: Vals(us), base, n: Nat, le: base <= n, areas: List<Nat>, x: Sent, s: Mach, h: SentRight(own, f, may, A, who, next, us, vs, base, areas, n, x, s), ok: sorted_out(x.moves, x.moves, base) = true): Handed(own, f, may, A, who, next, us, vs, base, areas, append(x.code, [WordIns::moves(x.moves)]), s) {
         let u := run_all(x.code)(s);
         let e := flip(run_append(x.code, [WordIns::moves(x.moves)])(s));
-        Handed::mk(fine_append(f, x.code, [WordIns::moves(x.moves)])(s, h.ran.fine, ((), ())), eq_subst_r(λ(t: Mach) => Below(base, s.at, t.at), e, below_then(base, _, _, _, below_less(base, n, _, _, le, h.ran.at_), moved_below(x.moves, base, u, ok))), eq_subst_r(λ(t: Mach) => Wrote(A, Nil, s.mem, t.mem), e, h.ran.mem), eq_subst_r(λ(t: Mach) => ParamsAt(A, us)(vs)(base)(areas)(t), e, h.there(Mach::mk(moved_to(x.moves, u), u.mem), Refl(), sorted_gave(x.moves, x.moves, base, u, ok))))
+        Handed::mk(fine_append(f, x.code, [WordIns::moves(x.moves)])(s, h.ran.fine, ((), ())), eq_subst_r(λ(t: Mach) => Below(base, s.at, t.at), e, below_then(base, _, _, _, below_less(base, n, _, _, le, h.ran.at_), moved_below(x.moves, base, u, ok))), eq_subst_r(λ(t: Mach) => Wrote(own, f, may, A, who, next, Nil, s.mem, t.mem), e, h.ran.mem), eq_subst_r(λ(t: Mach) => ParamsAt(under(A, who), us)(vs)(base)(areas)(t), e, h.there(Mach::mk(moved_to(x.moves, u), u.mem), Refl(), sorted_gave(x.moves, x.moves, base, u, ok))))
     }
 
-    theorem block_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), us: List<Ty>, outs: Ways(), a, b: WordFlow(), n: Nat, areas: List<Nat>, one, two: Marks(), ways: Nat → Way, low_: (l: Nat) → (ways(l)).base <= n, s: Mach, r: Left(outs), P: Vals(us) → Sort, x: Or<Vals(us), Left(outs)>, k: Leaves(m, A, a, one, Cons(us, outs), x, with_way(Way::mk(n, areas), ways), s), after: After(x, P, r), then: (v: Vals(us)) → P(v) → (t: Mach) → ParamsAt(A, us)(v)(n)(areas)(t) → Below(n, s.at, t.at) → Wrote(A, areas_in(mark_at(one)(0)), s.mem, t.mem) → Leaves(m, A, b, two, outs, r, ways, t)): Leaves(m, A, Native::Flow::block(a, b), marks_either(marks_out(one))(marks_then(mark_at(one)(0), two)), outs, r, ways, s) {
+    // What was sent to a label has the label's numbers there.
+    struct CameIn(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, us: List<Ty>, vs: Vals(us), w: Way, is_: List<WordIns>, s: Mach) {
+        who_: Nat → Nat,
+        same_: Same_below(w.next, who, who_),
+        means: Means(few, w.names, w.next + buffers_in(us), who_),
+        fine: AllFine(f, is_)(s),
+        at_: Below(w.base, s.at, run_all(is_)(s).at),
+        mem: Wrote(own, f, may, A, who, next, Nil, s.mem, run_all(is_)(s).mem),
+        params: ParamsAt(under(A, who_), us)(vs)(w.base)(own_areas(us)(w.next))(run_all(is_)(s))
+    }
+
+    theorem came_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), us: List<Ty>, vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), w: Way, n: Nat, reach: Reaches(few, names, next, n, w), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), sends: (send(us)(at_, w.base, n)).ok = true, fit: names_fit(names, w.names, w.next, sent_areas(us)(at_), sent_areas(us)(at_))(0) = true): CameIn(own, f, may, A, few, who, next, us, vs, w, append((send(us)(at_, w.base, n)).code, [WordIns::moves((send(us)(at_, w.base, n)).moves)]), s) {
+        let sent := sent_areas(us)(at_);
+        let k := handed(A, who, next, us, vs, w.base, n, reach.base, sent, _, s, send_right(A, who, next, now, us)(vs, at_, w.base, n, s, known, shown, sends), sends_sorted(us, at_, w.base, n));
+        let new := renamed(who, w.next, sent);
+        have m: Means(few, w.names, w.next + buffers_in(us), new) := eq_subst_r(λ(j: Nat) => Means(few, w.names, w.next + j, new), sent_len(us)(at_), renamed_means(few, names, next, who, means, w.names, w.next, sent, reach.first, reach.next, reach.agree, sent_known(next, now, us)(at_, w.base, n, known, sends), fits_fitting(names, w.names, w.next, sent, fit)));
+        CameIn::mk(new, λ i low_ => renamed_old(who, w.next, sent, i, low_), m, k.fine, k.at_, k.mem, params_renamed(under(A, who), under(A, new), _, us)(vs, w.base, sent, w.next, λ j _ => map_eq(A.at_, _, _, renamed_new(who, w.next, sent, j)), k.params))
+    }
+
+    // Going to a label.
+    theorem go_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), K: Calls, few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), { outs: Ways() }, us: List<Ty>, l: In<List<Ty>>(outs, us), vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), ways: Nat → Way, n: Nat, reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), ok: Good(go_to(names, us, l, at_, ways(label_number(l)), n))): Leaves(word_machine(f, K), A, few, who, next, (go_to(names, us, l, at_, ways(label_number(l)), n)).code, mark_only(label_number(l)), outs, leave(outs, us, l)(vs), ways, s) {
+        let b := both_true(_, _, ok.ok);
+        let w := ways(label_number(l));
+        let e := came_in(A, few, who, next, names, means, now, us, vs, at_, known, w, n, reach(label_number(l)), s, shown, b.fst, ok.fits);
+        run_words_ends(f, K, _, Native::Flow::go(label_number(l)), _)(s, e.fine, GotTo::mk(e.who_, e.same_, eq_subst_l(λ(us: List<Ty>) => Means(few, w.names, w.next + buffers_in(us), e.who_), label_way(l), e.means), at_leave(under(A, e.who_), l, vs, _)(ways, e.params), e.at_, wrote_nothing(A, who, next, label_number(l), _, _, e.mem)))
+    }
+
+    theorem block_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, us: List<Ty>, outs: Ways(), a, b: WordFlow(), n: Nat, to: Names(), one, two: Marks(), ways: Nat → Way, names: Names(), reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s: Mach, r: Left(outs), P: Vals(us) → Sort, x: Or<Vals(us), Left(outs)>, k: Leaves(m, A, few, who, next, a, one, Cons(us, outs), x, with_way(Way::mk(n, next, to), ways), s), after: After(x, P, r), then: (v: Vals(us)) → P(v) → (t: Mach) → (e: GotTo(own, f, may, A, few, who, next, Cons(us, outs), Inl(v), with_way(Way::mk(n, next, to), ways), one, s, 0, t)) → Leaves(m, A, few, e.who_, next + buffers_in(us), b, two, outs, r, ways, t)): Leaves(m, A, few, who, next, Native::Flow::block(a, b), marks_either(marks_out(one))(marks_then(mark_at(one)(0), marks_below(next, two))), outs, r, ways, s) {
         match x generalizing (k, after) {
             Inl(v) => ends_weaken(m, a, _, _, λ l => match l {
-                Zero => λ t e => ends_weaken(m, b, _, _, λ l x h => (h.fst, (below_then(_, _, _, _, below_less(_, n, _, _, low_(l), e.snd.fst), h.snd.fst), wrote_second(A, _, _, marks_out(one))(_, l, wrote_through(A, _, _, _, _, e.snd.snd, two, l, h.snd.snd)))), t, then(v, after, t, e.fst, e.snd.fst, wrote_in(A, _, _, _, e.snd.snd))),
-                Succ(l) => λ t e => false_elim(e.fst)
+                Zero => λ t e => ends_weaken(m, b, _, _, λ l x h => {
+                    let g := lands_later(A, few, who, next, e.who_, next + buffers_in(us), at_most_more(next, buffers_in(us)), e.same_, outs, r, ways, mark_at(one)(0), two, n, names, reach, s, t, e.at_, e.mem, l, x, h);
+                    GotTo::mk(g.who_, g.same_, g.means, g.there, g.at_, wrote_second(A, who, next, _, _, marks_out(one))(_, l, g.mem))
+                }, t, then(v, after, t, e)),
+                Succ(l) => λ t e => false_elim(e.there)
             }, s, k),
             // It left further out.
-            Inr(y) => eq_subst_r(λ(r: Left(outs)) => Leaves(m, A, Native::Flow::block(a, b), marks_either(marks_out(one))(marks_then(mark_at(one)(0), two)), outs, r, ways, s), after, ends_weaken(m, a, _, _, λ l => match l {
-                Zero => λ t e => false_elim(e.fst),
-                Succ(l) => λ t e => (e.fst, (e.snd.fst, wrote_first(A, _, _, marks_out(one))(_, l, wrote_out(A, _, _, one, l, e.snd.snd))))
+            Inr(y) => eq_subst_r(λ(r: Left(outs)) => Leaves(m, A, few, who, next, Native::Flow::block(a, b), marks_either(marks_out(one))(marks_then(mark_at(one)(0), marks_below(next, two))), outs, r, ways, s), after, ends_weaken(m, a, _, _, λ l => match l {
+                Zero => λ t e => false_elim(e.there),
+                Succ(l) => λ t e => GotTo::mk(e.who_, e.same_, e.means, e.there, e.at_, wrote_first(A, who, next, _, _, marks_out(one))(_, l, wrote_out(A, who, next, _, _, one, l, e.mem)))
             }, s, k))
         }
     }
 
-    theorem asked_ways({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), q: Ask, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, h: ask_holds(q, s) = c, ok: and_then(a.ok, b.ok) = true, yes: a.ok = true → c = true → Leaves(word_machine(f, K), A, a.code, a.wrote, outs, r, ways, s), no: b.ok = true → c = false → Leaves(word_machine(f, K), A, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, Native::Flow::branch(q, a.code, b.code), marks_either(a.wrote)(b.wrote), outs, r, ways, s) {
-        let p := both_true(_, _, ok);
-        match c generalizing (h, yes, no) {
-            true => Inl((h, ends_weaken(word_machine(f, K), a.code, _, _, λ l t e => (e.fst, (e.snd.fst, wrote_first(A, _, _, a.wrote)(b.wrote, l, e.snd.snd))), s, yes(p.fst, Refl())))),
-            false => Inr((h, ends_weaken(word_machine(f, K), b.code, _, _, λ l t e => (e.fst, (e.snd.fst, wrote_second(A, _, _, a.wrote)(b.wrote, l, e.snd.snd))), s, no(p.snd, Refl()))))
+    // Nobody comes to code that `never` stands for.
+    theorem seen_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, a, b: Memory, outs: Ways(), r: Left(outs), ways: Nat → Way, t: Mach, x: Option<Exit>, mark: Option<List<Nat>>, came: WroteTo(A, who, next, mark, a, b), then: Picked, ok: Good(if_seen(x, mark, then)), right: Good(then) → Leaves(m, A, few, who', next', then.code, then.wrote, outs, r, ways, t)): Leaves(m, A, few, who', next', (if_seen(x, mark, then)).code, (if_seen(x, mark, then)).wrote, outs, r, ways, t) {
+        match x generalizing (ok) {
+            None => match mark generalizing (came, ok) {
+                None => false_elim(came),
+                Some(_) => impossible_ft(ok.fits)
+            },
+            Some(_) => right(ok)
         }
     }
 
-    theorem one_way({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, ok: (way(c, a, b)).ok = true, yes: a.ok = true → c = true → Leaves(word_machine(f, K), A, a.code, a.wrote, outs, r, ways, s), no: b.ok = true → c = false → Leaves(word_machine(f, K), A, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, (way(c, a, b)).code, (way(c, a, b)).wrote, outs, r, ways, s) {
+    theorem asked_ways({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, q: Ask, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, h: ask_holds(q, s) = c, ok: Pair<Good(a), Good(b)>, yes: Good(a) → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: Good(b) → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, Native::Flow::branch(q, a.code, b.code), marks_either(a.wrote)(b.wrote), outs, r, ways, s) {
+        match c generalizing (h, yes, no) {
+            true => Inl((h, ends_weaken(word_machine(f, K), a.code, _, _, λ l t e => GotTo::mk(e.who_, e.same_, e.means, e.there, e.at_, wrote_first(A, who, next, _, _, a.wrote)(b.wrote, l, e.mem)), s, yes(ok.fst, Refl())))),
+            false => Inr((h, ends_weaken(word_machine(f, K), b.code, _, _, λ l t e => GotTo::mk(e.who_, e.same_, e.means, e.there, e.at_, wrote_second(A, who, next, _, _, a.wrote)(b.wrote, l, e.mem)), s, no(ok.snd, Refl()))))
+        }
+    }
+
+    theorem one_way({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, ok: Good(way(c, a, b)), yes: Good(a) → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: Good(b) → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, (way(c, a, b)).code, (way(c, a, b)).wrote, outs, r, ways, s) {
         match c generalizing (ok, yes, no) {
             true => yes(ok, Refl()),
             false => no(ok, Refl())
         }
     }
 
-    theorem two_ways_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), d: Desc, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, now_: BitShows(c, d, s), ok: (two_ways(d, a, b)).ok = true, yes: a.ok = true → c = true → Leaves(word_machine(f, K), A, a.code, a.wrote, outs, r, ways, s), no: b.ok = true → c = false → Leaves(word_machine(f, K), A, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, (two_ways(d, a, b)).code, (two_ways(d, a, b)).wrote, outs, r, ways, s) {
+    theorem two_ways_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, d: Desc, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, now_: BitShows(c, d, s), ok: Good(two_ways(d, a, b)), yes: Good(a) → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: Good(b) → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, (two_ways(d, a, b)).code, (two_ways(d, a, b)).wrote, outs, r, ways, s) {
         match d generalizing (now_, ok) {
-            known(k) => one_way(K, A, a, b, k, outs, r, ways, s, ok, λ x e => yes(x, chain(flip(now_), e)), λ x e => no(x, chain(flip(now_), e))),
-            asked(q) => asked_ways(K, A, q, a, b, c, outs, r, ways, s, now_, ok, yes, no),
-            held(x) => asked_ways(K, A, ask_of(Desc::held(x)), a, b, c, outs, r, ways, s, ask_right(c, Desc::held(x), s, now_, Refl()), ok, yes, no),
-            _ => impossible_ft(ok)
+            known(k) => one_way(K, A, few, who, next, a, b, k, outs, r, ways, s, ok, λ x e => yes(x, chain(flip(now_), e)), λ x e => no(x, chain(flip(now_), e))),
+            asked(q) => asked_ways(K, A, few, who, next, q, a, b, c, outs, r, ways, s, now_, good_two(a, b, ok.ok, ok.fits), yes, no),
+            held(x) => asked_ways(K, A, few, who, next, ask_of(Desc::held(x)), a, b, c, outs, r, ways, s, ask_right(c, Desc::held(x), s, now_, Refl()), good_two(a, b, ok.ok, ok.fits), yes, no),
+            _ => impossible_ft(ok.ok)
         }
     }
 
@@ -423,15 +710,15 @@ namespace Native {
 
     theorem taken_no(c: Bool, yes, no: Sort, e: c = false, h: Taken(c, yes, no)): no { eq_subst_r(λ(c: Bool) => Taken(c, yes, no), e, h) }
 
-    theorem with_low(ways: Nat → Way, w: Way, n, m: Nat, le: n <= m, h: w.base <= m, g: (l: Nat) → (ways(l)).base <= n): (l: Nat) → (with_way(w, ways)(l)).base <= m {
+    theorem with_reach(few: Nat, names: Names(), next, n: Nat, ways: Nat → Way, w: Way, h: Reaches(few, names, next, n, w), g: (l: Nat) → Reaches(few, names, next, n, ways(l))): (l: Nat) → Reaches(few, names, next, n, with_way(w, ways)(l)) {
         λ l => match l {
             Zero => h,
-            Succ(l) => le_trans(_, _, _, g(l), le)
+            Succ(l) => g(l)
         }
     }
 
     // After some instructions.
-    theorem leaves_after({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), is_: List<WordIns>, c: WordFlow(), one: List<Nat>, two: Marks(), outs: Ways(), r: Left(outs), ways: Nat → Way, n: Nat, low_: (l: Nat) → (ways(l)).base <= n, s: Mach, fine: AllFine(f, is_)(s), at_: Below(n, s.at, run_all(is_)(s).at), mem: Wrote(A, one, s.mem, run_all(is_)(s).mem), h: Leaves(word_machine(f, K), A, c, two, outs, r, ways, run_all(is_)(s))): Leaves(word_machine(f, K), A, run_words(is_, c), marks_after(one, two), outs, r, ways, s) { run_words_ends(f, K, is_, c, _)(s, fine, ends_weaken(word_machine(f, K), c, _, _, lands_after(A, outs, r, ways, one, two, n, low_, s, _, at_, mem), _, h)) }
+    theorem leaves_after({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, is_: List<WordIns>, c: WordFlow(), one: List<Nat>, two: Marks(), outs: Ways(), r: Left(outs), ways: Nat → Way, n: Nat, names: Names(), reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s: Mach, fine: AllFine(f, is_)(s), at_: Below(n, s.at, run_all(is_)(s).at), mem: Wrote(own, f, may, A, who, next, one, s.mem, run_all(is_)(s).mem), h: Leaves(word_machine(f, K), A, few, who, next, c, two, outs, r, ways, run_all(is_)(s))): Leaves(word_machine(f, K), A, few, who, next, run_words(is_, c), marks_after(one, two), outs, r, ways, s) { run_words_ends(f, K, is_, c, _)(s, fine, ends_weaken(word_machine(f, K), c, _, _, lands_after(A, few, who, next, outs, r, ways, one, two, n, names, reach, s, _, at_, mem), _, h)) }
 
     // ## Values in other words
     theorem next_step(b, m, j: Nat): b + (m + j) = (b + m) + j { by omega }
@@ -447,39 +734,40 @@ namespace Native {
 
     theorem first_there(a, b, end, m: Nat, s, u: Mach, h: SameFrom(a, b, end, s, u), small: 0 < m, most: a + m <= end): u.at(b) = s.at(a) { chain(map_eq(u.at, _, _, flip(no_step(b))), chain(one_there(a, b, end, m, 0, s, u, h, small, most), map_eq(s.at, _, _, no_step(a)))) }
 
-    theorem shows_moved({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), t: Ty, a, b, end: Nat, areas: List<Nat>, s, u: Mach, h: SameFrom(a, b, end, s, u), mem: u.mem = s.mem, most: a + words_in(t) <= end): (v: Val(t)) → Shows(A, t)(v)(param_desc(t, a, areas, Nil))(s) → Shows(A, t)(v)(param_desc(t, b, areas, Nil))(u) {
+    theorem shows_moved(area: Nat → Range, t: Ty, a, b, end: Nat, areas: List<Nat>, s, u: Mach, h: SameFrom(a, b, end, s, u), mem: u.mem = s.mem, most: a + words_in(t) <= end): (v: Val(t)) → Shows(area, t)(v)(param_desc(t, a, areas, Nil))(s) → Shows(area, t)(v)(param_desc(t, b, areas, Nil))(u) {
         match t generalizing (most) {
             word(w) => λ v g => chain(map_eq(low_part(w), _, _, first_there(a, b, end, 1, s, u, h, le_of_leb(1, 1, Refl()), most)), g),
             bit => λ v g => chain(first_there(a, b, end, 1, s, u, h, le_of_leb(1, 1, Refl()), most), g),
-            buffer(w) => λ v g => buffer_there(A, w, v, Buf::mk(Arg::at_(a), Arg::at_(a + 1), first_area(areas), 0), b, first_area(areas), s, u, g, Refl(), mem, first_there(a, b, end, 2, s, u, h, le_of_leb(1, 2, Refl()), most), one_there(a, b, end, 2, 1, s, u, h, le_of_leb(2, 2, Refl()), most))
+            thing(j) => λ v g => (Refl(), chain(map_eq(λ(m: Memory) => m.world.thing(Lent::about(j)), _, _, mem), g.snd)),
+            buffer(w) => λ v g => buffer_there(area, w, v, Buf::mk(Arg::at_(a), Arg::at_(a + 1), first_area(areas), 0), b, s, u, g, mem, first_there(a, b, end, 2, s, u, h, le_of_leb(1, 2, Refl()), most), one_there(a, b, end, 2, 1, s, u, h, le_of_leb(2, 2, Refl()), most))
         }
     }
 
-    theorem params_moved({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), s, u: Mach, mem: u.mem = s.mem, us: List<Ty>): (vs: Vals(us)) → (a, b: Nat) → (areas: List<Nat>) → SameFrom(a, b, after_params(us)(a), s, u) → ParamsAt(A, us)(vs)(a)(areas)(s) → ParamsAt(A, us)(vs)(b)(areas)(u) {
+    theorem params_moved(area: Nat → Range, s, u: Mach, mem: u.mem = s.mem, us: List<Ty>): (vs: Vals(us)) → (a, b: Nat) → (areas: List<Nat>) → SameFrom(a, b, after_params(us)(a), s, u) → ParamsAt(area, us)(vs)(a)(areas)(s) → ParamsAt(area, us)(vs)(b)(areas)(u) {
         match us {
             Nil => λ _ _ _ _ _ _ => (),
-            Cons(t, us) with (ih) => λ vs a b areas h g => (shows_moved(A, t, a, b, _, areas, s, u, h, mem, after_least(us)(a + words_in(t)))(vs.fst, g.fst), ih(vs.snd, a + words_in(t), b + words_in(t), later_areas(t, areas), same_after(a, b, _, words_in(t), s, u, h), g.snd))
+            Cons(t, us) with (ih) => λ vs a b areas h g => (shows_moved(area, t, a, b, _, areas, s, u, h, mem, after_least(us)(a + words_in(t)))(vs.fst, g.fst), ih(vs.snd, a + words_in(t), b + words_in(t), later_areas(t, areas), same_after(a, b, _, words_in(t), s, u, h), g.snd))
         }
     }
 
     // What the caller reads: way `l` with its values from the first place for results on.
-    theorem at_label_moved({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), s, u: Mach, mem: u.mem = s.mem, a, b: Nat, outs: Ways()): (r: Left(outs)) → (back: Nat → List<Nat>) → (l: Nat) → SameFrom(a, b, after_params(nth_way(outs)(l))(a), s, u) → AtLabel(A, outs)(r)(λ l => Way::mk(a, back(l)))(l)(s) → AtLabel(A, outs)(r)(λ l => Way::mk(b, back(l)))(l)(u) {
+    theorem at_label_moved(area: Nat → Range, s, u: Mach, mem: u.mem = s.mem, a, b: Nat, outs: Ways()): (r: Left(outs)) → (k, l: Nat) → SameFrom(a, b, after_params(nth_way(outs)(l))(a), s, u) → AtLabel(area, outs)(r)(λ _ => Way::mk(a, k, Nil))(l)(s) → AtLabel(area, outs)(r)(λ _ => Way::mk(b, k, Nil))(l)(u) {
         match outs {
             Nil => λ r _ _ _ bad => bad,
-            Cons(us, _) with (ih) => λ r back l h g => match l generalizing (h, g) {
+            Cons(us, _) with (ih) => λ r k l h g => match l generalizing (h, g) {
                 Zero => match r generalizing (g) {
-                    Inl(vs) => params_moved(A, s, u, mem, us)(vs, a, b, back(0), h, g),
+                    Inl(vs) => params_moved(area, s, u, mem, us)(vs, a, b, own_areas(us)(k), h, g),
                     Inr(_) => g
                 },
                 Succ(l) => match r generalizing (g) {
                     Inl(_) => g,
-                    Inr(r) => ih(r, λ j => back(Succ(j)), l, h, g)
+                    Inr(r) => ih(r, k, l, h, g)
                 }
             }
         }
     }
 
-    theorem label_small({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), s: Mach, outs: Ways()): (r: Left(outs)) → (ways: Nat → Way) → (l: Nat) → AtLabel(A, outs)(r)(ways)(l)(s) → l < len(outs) {
+    theorem label_small(area: Nat → Range, s: Mach, outs: Ways()): (r: Left(outs)) → (ways: Nat → Way) → (l: Nat) → AtLabel(area, outs)(r)(ways)(l)(s) → l < len(outs) {
         match outs {
             Nil => λ r _ _ bad => false_elim(bad),
             Cons(us, rest) with (ih) => λ r ways l g => match l generalizing (g) {
@@ -487,6 +775,23 @@ namespace Native {
                 Succ(l) => match r generalizing (g) {
                     Inl(_) => false_elim(g),
                     Inr(r) => next_below(l, len(rest), ih(r, λ j => ways(Succ(j)), l, g))
+                }
+            }
+        }
+    }
+
+    // What a label is called doesn't matter here.
+    theorem label_plain(area: Nat → Range, s: Mach, b, k: Nat, outs: Ways()): (r: Left(outs)) → (names: Nat → Names()) → (l: Nat) → AtLabel(area, outs)(r)(λ l => Way::mk(b, k, names(l)))(l)(s) → AtLabel(area, outs)(r)(λ _ => Way::mk(b, k, Nil))(l)(s) {
+        match outs {
+            Nil => λ r _ _ bad => bad,
+            Cons(us, _) with (ih) => λ r names l h => match l generalizing (h) {
+                Zero => match r generalizing (h) {
+                    Inl(_) => h,
+                    Inr(_) => h
+                },
+                Succ(l) => match r generalizing (h) {
+                    Inl(_) => h,
+                    Inr(r) => ih(r, λ j => names(Succ(j)), l, h)
                 }
             }
         }

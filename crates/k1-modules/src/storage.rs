@@ -12,6 +12,7 @@ struct Body {
     // the declaration without its body, and in the body.
     bytes: OnceLock<Vec<u8>>,
     constants: [OnceLock<Vec<Symbol>>; 2],
+    written: OnceLock<Box<[u8]>>,
 }
 
 #[derive(Debug)]
@@ -32,16 +33,19 @@ pub struct Segment {
     /// Deduplicated transitive imports in this segment's slot numbering.
     pub registry_view: RegistryView,
     file: Mutex<File>,
-    pub(super) dependencies: Vec<String>,
+    pub(super) dependencies: Arc<[String]>,
     imports: Vec<String>,
     pub(super) slots: Vec<Symbol>,
     /// What arithmetic its imports install. See `imports` in `lib.rs`.
     pub(super) phase: u8,
-    pub(super) hidden: HashSet<Symbol>,
-    pub(super) scope: Option<HashSet<Symbol>>,
+    pub(super) hidden: Symbols,
+    pub(super) scope: Option<Symbols>,
+    public: OnceLock<Symbols>,
     rows: Vec<Signature>,
     names: OnceLock<Hash>,
     pub(super) blocks: BTreeMap<usize, Decl>,
+    /// By row, for those that have any.
+    pub(super) learned: BTreeMap<usize, Learned>,
     interface: Hash,
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
     signatures: Vec<u8>,
@@ -49,17 +53,26 @@ pub struct Segment {
 }
 
 impl Segment {
-    pub(super) fn rows_opaque(&self) -> bool {
+    fn rows_opaque(&self) -> bool {
         self.rows.iter().any(|row| row.module_opaque)
     }
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
+    }
+    /// What a full name in its registrations is about.
+    pub(super) fn known_as(&self, name: &str) -> Option<&Symbol> {
+        let named = || self.slots.iter().filter(|s| s.name == name);
+        named().find(|s| s.module == self.name).or_else(|| named().find(|s| self.scope.as_ref().is_none_or(|scope| scope.contains(s))))
     }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     /// Its own rows that are instances, in order.
     fn instance_rows(&self) -> BTreeSet<usize> {
         self.registry_delta.instances.iter().filter_map(|r| (r.decl_id as usize).checked_sub(self.import_count())).collect()
     }
+    /// How many slots a row takes with those that are generated for it.
+    pub(super) fn width(&self, i: usize) -> usize { self.blocks.get(&i).and_then(nominal::layout).map_or(1, |(_, width)| width) }
+    /// What an importer had for this row, once one was compared with its content.
+    pub(super) fn written(&self, i: usize) -> &OnceLock<Box<[u8]>> { &self.bodies[i].written }
     /// The part of an importer's key for the names that it gets from here: the
     /// rows in `range` without the `dropped` ones. Its instances don't count.
     /// Those have hashes for each class, so that one more changes only the
@@ -88,8 +101,8 @@ impl Segment {
     /// its own imports offer.
     pub(super) fn outline(&self) -> Vec<u8> {
         let mut bytes = self.interface.to_vec();
-        let symbols = |bytes: &mut Vec<u8>, found: &HashSet<Symbol>| {
-            let mut found: Vec<_> = found.iter().collect();
+        let symbols = |bytes: &mut Vec<u8>, found: &Symbols| {
+            let mut found = found.list();
             found.sort_unstable();
             bytes.extend((found.len() as u64).to_le_bytes());
             for sym in found {
@@ -105,10 +118,17 @@ impl Segment {
         for row in &self.rows {
             field(&mut bytes, row.name.as_bytes());
             bytes.extend(row.interface);
-            bytes.extend(row.unfolding.unwrap_or_default());
         }
-        for name in &self.dependencies { field(&mut bytes, name.as_bytes()) }
+        for name in self.dependencies.iter() { field(&mut bytes, name.as_bytes()) }
         bytes
+    }
+    /// The names that an import can have from here.
+    pub(super) fn public(&self) -> &Symbols {
+        self.public.get_or_init(|| {
+            let mut all: Symbols = self.slots.iter().copied().collect();
+            all.remove(&self.hidden);
+            all
+        })
     }
     pub fn path(&self) -> &Path { &self.path }
     /// Path to the optional registry delta sidecar alongside this segment.
@@ -167,19 +187,26 @@ impl Segment {
         Ok(b.bytes.get_or_init(|| bytes))
     }
 
+    /// Whether the body of a row was read already.
+    pub(super) fn has_read(&self, i: usize) -> bool { self.bodies[i].constants[1].get().is_some() }
+
     /// The constants that a row mentions, or with `body` those in its body.
-    /// Generated rows of a block mention what the block does.
+    /// Generated rows of a block mention what the block does. Default values
+    /// count as mentioned.
     pub(super) fn constants(&self, i: usize, body: bool) -> Result<&[Symbol]> {
         let cell = &self.bodies[i].constants[usize::from(body)];
         if let Some(found) = cell.get() { return Ok(found) }
         let mut ids = BTreeSet::new();
         let mut visit = |id| { ids.insert(id); Ok(id) };
+        let mut rows = i..i + 1;
         if let Some(block) = self.blocks.get(&i) {
             nominal::map(block, |e| remap(e, &mut visit))?;
+            rows.end = i + nominal::layout(block).ok_or_else(|| invalid("block"))?.1;
         } else {
             let bytes = if body { self.body_bytes(i)? } else { self.signature_bytes(i) };
             k1_arena::Arena::new(false).decode_local(bytes, &mut visit).map_err(invalid)?;
         }
+        if !body { for (_, learned) in self.learned.range(rows) { relearn(learned, |e| remap(e, &mut visit))?; } }
         let found = ids.into_iter().map(|id| self.symbol(id).copied().ok_or_else(|| invalid(k::Error::Unknown(id)))).collect::<Result<_>>()?;
         Ok(cell.get_or_init(|| found))
     }
@@ -190,7 +217,7 @@ impl Segment {
         match &decl {
             Decl::Def { univ_params, ty, body, reducible }
                 if *univ_params == sig.univ_params && *ty == sig.ty && *reducible == sig.reducible()
-                && Some(term_hash(body, &self.slots, *univ_params)?) == sig.unfolding.or(sig.proof) => {}
+                && Some(term_hash(body, &self.slots, *univ_params)?.0) == sig.unfolding.or(sig.proof) => {}
             _ => return Err(invalid("body signature")),
         }
         Ok(decl)
@@ -219,7 +246,7 @@ fn hash(input: &mut &[u8]) -> Result<Hash> {
 
 // K1DB row zero binds the source tokens and dependency context to this file.
 // Local declaration i occupies row i+1. Its interface is frontend facts,
-// canonical type hash, optional value hash, then a wire signature.
+// content hash, optional value hash, then a wire signature.
 // A block head appends its nominal declaration to the signature envelope.
 // Bound temporary memory per worker while validating a complete segment.
 const MAX_BYTES: u64 = 512 << 20;
@@ -231,7 +258,7 @@ const MODULE: u16 = u16::MAX;
 fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
     -> Result<(Vec<Row>, Vec<Symbol>)>
 {
-    const OMEGA: usize = 59;
+    const OMEGA: usize = 60;
     const ACC: usize = 7;
     const ORDER: usize = 12;
     let mut rows = unit.rows.clone();
@@ -269,6 +296,13 @@ fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
         rows.splice(start..start, generated);
         next = start + width + 1;
     }
+    // Importers find a declaration by its name. With two of one name, a theorem
+    // about one would be about the other for them. The elaborator refuses these
+    // with a better message.
+    let mut names = HashSet::default();
+    if let Some((twice, ..)) = rows.iter().find(|row| !names.insert(&row.0)) {
+        return Err(invalid(format_args!("`{name}` has two declarations with the name `{twice}`")))
+    }
     slots.extend(rows.iter().map(|(id, ..)| symbol(name, id)));
     u32::try_from(slots.len()).map_err(invalid)?;
     Ok((rows, slots))
@@ -289,10 +323,26 @@ fn helper_flags(rows: &[Row]) -> impl Iterator<Item = u16> {
     })
 }
 
-fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Result<Vec<u8>> {
-    if decls.len() != rows.len() { return Err(invalid("declaration count")) }
+/// A declaration that the kernel accepts, and that is too deep to be stored.
+fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
+    let ast = unit.ast();
+    // Shared helpers belong to no declaration of the source.
+    let mut left = rows[..i].iter().filter(|row| !row.0.starts_with('#')).count();
+    let root = unit.widths.iter().position(|&width| { let here = left < width; left = left.saturating_sub(width); here });
+    let message = format!("the term that `{}` was elaborated to nests more than {} levels deep, and none that is deeper can be stored. Split it into shorter ones",
+        rows[i].0, k::nesting::limit());
+    root.map_or_else(|| invalid(&message), |r| refuse(ast[leaf(&ast, ast.roots[r]).1].span, message.as_str()))
+}
+
+/// Kind, interface and body of a row.
+type Part = (u16, Vec<u8>, Vec<u8>);
+
+/// All rows after the header. Adds the constants in definitions and proofs to
+/// those that are `used`.
+fn encode(decls: Output, slots: &[Symbol], rows: &[Row], contents: &[Hash], used: &mut BTreeSet<u32>, unit: &Unit<'_>) -> Result<Vec<Part>> {
+    if decls.len() != rows.len() || contents.len() != rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
-    for ((mut d, block), (_, tag, facts)) in decls.into_iter().zip(rows) {
+    for (i, (((mut d, block), (_, tag, facts)), content)) in decls.into_iter().zip(rows).zip(contents).enumerate() {
         if *tag == MODULE_OPAQUE && let Decl::Def { reducible, .. } = &mut d {
             *reducible = false;
         }
@@ -301,21 +351,30 @@ fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Resul
             Decl::Axiom { ty, univ_params } => (ty, *univ_params, None),
             _ => return Err(invalid("unsupported declaration")),
         };
+        let stored = if value.is_some() {
+            wire::encode(std::slice::from_ref(&d)).map_err(|e| match e {
+                k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
+                e => invalid(e),
+            })?
+        } else { Vec::new() };
         let mut interface = Vec::with_capacity(128);
         interface.extend(facts);
-        interface.extend(term_hash(ty, slots, arity)?);
-        let body = if let Some(body) = value {
-            interface.extend(term_hash(body, slots, arity)?);
-            wire::encode(std::slice::from_ref(&d)).map_err(invalid)?
-        } else {
-            Vec::new()
-        };
+        interface.extend(content);
+        if let Some(body) = value {
+            let (hash, constants) = term_hash(body, slots, arity)?;
+            interface.extend(hash);
+            used.extend(constants);
+        }
         let sig = Decl::Axiom { ty: ty.clone(), univ_params: arity };
         let mut envelope = vec![sig];
         envelope.extend(block);
         interface.extend(wire::encode(&envelope).map_err(invalid)?);
-        parts.push((u16::from(*tag), interface, body));
+        parts.push((u16::from(*tag), interface, stored));
     }
+    Ok(parts)
+}
+
+fn join(header: &[u8], parts: &[Part], rows: &[Row]) -> Result<Vec<u8>> {
     let mut entries = Vec::with_capacity(parts.len() + 1);
     entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: &[] });
     entries.extend(parts.iter().zip(helper_flags(rows)).map(|((kind, interface, body), flags)| store::Decl {
@@ -360,6 +419,28 @@ fn read_segment(file: &mut File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The imports that a module rests on directly, and one hash for what they
+/// were. That covers what those rest on in turn.
+pub(super) fn write_used(header: &mut Vec<u8>, used: &BTreeSet<u32>, contents: &Contents<'_>) {
+    header.extend((used.len() as u32).to_le_bytes());
+    for id in used { header.extend(id.to_le_bytes()) }
+    header.extend(contents.of(used));
+}
+
+/// Whatever the key says, a module is only correct while these are the same.
+/// Returns them in the numbering of `slots`.
+pub(super) fn read_used(data: &mut &[u8], original: &[Symbol], slots: &[Symbol], contents: &Contents<'_>) -> Result<BTreeSet<u32>> {
+    let mut used = (0..number(data)?).map(|_| number(data)).collect::<Result<Vec<_>>>()?;
+    if original != slots {
+        let places: HashMap<_, _> = slots.iter().zip(0..).collect();
+        for id in &mut used {
+            *id = *original.get(*id as usize).and_then(|name| places.get(name)).ok_or_else(|| invalid("an import is gone"))?;
+        }
+    }
+    if used.iter().any(|&id| id as usize >= slots.len()) || contents.of(&used) != hash(data)? { return Err(invalid("an import has changed")) }
+    Ok(used.into_iter().collect())
+}
+
 fn encode_delta(delta: &RegistryDelta) -> Result<(Hash, Vec<u8>)> {
     if delta.is_empty() { return Ok(([0; 32], Vec::new())) }
     let bytes = delta.encode()?;
@@ -401,10 +482,13 @@ fn number(data: &mut &[u8]) -> Result<u32> {
     Ok(u32::from_le_bytes(take(data, 4)?.try_into().unwrap()))
 }
 
-fn string(data: &mut &[u8]) -> Result<String> {
+/// What [field] wrote.
+fn bytes<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
     let len = u64::from_le_bytes(take(data, 8)?.try_into().unwrap());
-    String::from_utf8(take(data, usize::try_from(len).map_err(invalid)?)?.to_vec()).map_err(invalid)
+    take(data, usize::try_from(len).map_err(invalid)?)
 }
+
+fn string(data: &mut &[u8]) -> Result<String> { String::from_utf8(bytes(data)?.to_vec()).map_err(invalid) }
 
 // No helper can start at u32::MAX. Keep the plain header for registry-free files.
 const REGISTRY: [u8; 4] = u32::MAX.to_le_bytes();
@@ -429,8 +513,7 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
     -> Result<(RegistryDelta, RegistryReads, Vec<Symbol>, Hash)>
 {
     let mut reads = RegistryReads::default();
-    let mut original = slots.iter().enumerate().filter(|(i, _)| !imports.instances.contains_key(&(*i as u32)))
-        .map(|(_, sym)| *sym).collect::<Vec<_>>();
+    let mut old = vec![];
     let mut expected = [0; 32];
     if data.starts_with(&REGISTRY) {
         take(data, 4)?;
@@ -445,12 +528,23 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
             }
         }
         imports.validate(&reads, &classes, &tables)?;
-        for _ in 0..number(data)? {
-            let id = number(data)? as usize;
-            if id > original.len() { return Err(invalid("instance slot")) }
-            original.insert(id, Symbol::new(&string(data)?, &string(data)?));
-        }
+        for _ in 0..number(data)? { old.push((number(data)? as usize, Symbol::new(&string(data)?, &string(data)?))); }
     }
+    // Instances can have moved. All others are where they are now.
+    let mut others = Vec::with_capacity(slots.len());
+    let mut from = 0;
+    for &i in imports.instances.keys() {
+        others.extend_from_slice(&slots[from..i as usize]);
+        from = i as usize + 1;
+    }
+    others.extend_from_slice(&slots[from..]);
+    let mut original = Vec::with_capacity(others.len() + old.len());
+    let mut rest = &others[..];
+    for (slot, sym) in old {
+        original.extend(slot.checked_sub(original.len()).and_then(|n| rest.split_off(..n)).ok_or_else(|| invalid("instance slot"))?);
+        original.push(sym);
+    }
+    original.extend(rest);
     let delta = if expected == [0; 32] {
         write_delta(&delta_path(path, expected), &[])?;
         RegistryDelta::default()
@@ -458,6 +552,85 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
         load_delta(&delta_path(path, expected), expected)?
     };
     Ok((delta, reads, original, expected))
+}
+
+fn relearn(learned: &Learned, mut term: impl FnMut(&Expr) -> Result<Expr>) -> Result<Learned> {
+    let defaults = learned.defaults.iter().map(|(i, d)| Ok((*i, match d {
+        LeftOut::Value(x) => LeftOut::Value(term(x)?),
+        LeftOut::Tactic(name) => LeftOut::Tactic(name.clone()),
+    }))).collect::<Result<_>>()?;
+    Ok(Learned { params: learned.params.clone(), defaults })
+}
+
+fn learned_hash(learned: &Learned, slots: &[Symbol], arity: u16) -> Result<Hash> {
+    let mut bytes = params_bytes(&learned.params);
+    for (i, default) in &learned.defaults {
+        bytes.extend(i.to_le_bytes());
+        match default {
+            LeftOut::Value(x) => { bytes.push(0); bytes.extend(term_hash(x, slots, arity)?.0); }
+            LeftOut::Tactic(name) => { bytes.push(1); field(&mut bytes, name.as_bytes()); }
+        }
+    }
+    Ok(digest(&bytes))
+}
+
+fn params_bytes(params: &[(s::Mode, String)]) -> Vec<u8> {
+    let mut bytes = (params.len() as u32).to_le_bytes().to_vec();
+    for (mode, name) in params {
+        bytes.push(*mode as u8);
+        field(&mut bytes, name.as_bytes());
+    }
+    bytes
+}
+
+fn write_learned(header: &mut Vec<u8>, all: &BTreeMap<usize, Learned>, rows: &Output) -> Result<()> {
+    header.extend((all.len() as u32).to_le_bytes());
+    for (&row, learned) in all {
+        let (Decl::Axiom { univ_params, .. } | Decl::Def { univ_params, .. }) = rows[row].0 else { return Err(invalid("unsupported declaration")) };
+        header.extend((row as u32).to_le_bytes());
+        header.extend(params_bytes(&learned.params));
+        header.extend((learned.defaults.len() as u32).to_le_bytes());
+        for (i, default) in &learned.defaults {
+            header.extend(u32::from(*i).to_le_bytes());
+            match default {
+                LeftOut::Value(x) => {
+                    header.push(0);
+                    field(header, &wire::encode(&[Decl::Axiom { univ_params, ty: x.clone() }]).map_err(invalid)?);
+                }
+                LeftOut::Tactic(name) => { header.push(1); field(header, name.as_bytes()); }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_learned(data: &mut &[u8]) -> Result<BTreeMap<usize, Learned>> {
+    let mut all = BTreeMap::new();
+    for _ in 0..number(data)? {
+        let row = number(data)? as usize;
+        let mut learned = Learned::default();
+        for _ in 0..number(data)? {
+            // The modes that a call can meet.
+            let mode = match take(data, 1)?[0] {
+                x if x == s::Mode::Explicit as u8 => s::Mode::Explicit,
+                x if x == s::Mode::Implicit as u8 => s::Mode::Implicit,
+                x if x == s::Mode::Inst as u8 => s::Mode::Inst,
+                _ => return Err(invalid("parameter mode")),
+            };
+            learned.params.push((mode, string(data)?));
+        }
+        for _ in 0..number(data)? {
+            let i = u16::try_from(number(data)?).map_err(invalid)?;
+            let value = take(data, 1)?[0] == 0;
+            let default = if value {
+                let Decl::Axiom { ty, .. } = decode_one(bytes(data)?)? else { return Err(invalid("default")) };
+                LeftOut::Value(ty)
+            } else { LeftOut::Tactic(string(data)?) };
+            learned.defaults.push((i, default));
+        }
+        if all.insert(row, learned).is_some() { return Err(invalid("repeated row")) }
+    }
+    Ok(all)
 }
 
 // Adding an unqueried instance can still move Const IDs. Translate a validated
@@ -479,20 +652,22 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
         let block = seg.blocks.get(&i).map(|b| nominal::map(b, |e| relocate(seg, &slots, e))).transpose()?;
         output.push((decl, block));
     }
+    let learned = seg.learned.iter().map(|(&i, x)| Ok((i, relearn(x, |e| relocate(seg, &slots, e))?))).collect::<Result<_>>()?;
     let mut delta = seg.registry_delta.clone();
     for id in delta.entries.iter_mut().map(|r| &mut r.decl_id)
         .chain(delta.instances.iter_mut().map(|r| &mut r.decl_id)) {
         let sym = seg.symbol(*id).ok_or_else(|| invalid("registry slot"))?;
         *id = slots.iter().position(|s| s == sym).ok_or_else(|| invalid("removed slot"))? as u32;
     }
-    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: None, restarts: 0 })
+    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: (0..imports.len()).collect(), learned, restarts: 0 })
 }
 
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<u8>,
-    slots: Vec<Symbol>, (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
+    contents: &Contents<'_>, (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
     compile: impl FnOnce(&[Symbol], &RegistryView) -> Result<(Compiled, Module)>)
-    -> Result<(Segment, Option<Module>)>
+    -> Result<(Segment, bool)>
 {
+    let slots = contents.names;
     let reading = trace::phase("read cache");
     // Local names are already bound by the token hash. The interface starts
     // with the same context.
@@ -509,16 +684,16 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
         let db = store::Segment::open(&bytes).map_err(invalid)?;
         let (actual, mut data) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
-        let (delta, registry_reads, original, registry_hash) = read_registry(&mut data, &path, &imports, &slots)?;
+        let (delta, registry_reads, original, registry_hash) = read_registry(&mut data, &path, &imports, slots)?;
+        let used = read_used(&mut data, &original, slots, contents)?;
         if let Some((_, rows)) = &imports.flat {
             for _ in 0..number(&mut data)? {
                 let i = number(&mut data)? as usize;
                 let row = rows.get(i).ok_or_else(|| invalid("flat read slot"))?;
-                if hash(&mut data)? != row.interface || hash(&mut data)? != row.unfolding.unwrap_or_default() {
-                    return Err(invalid("imported declaration changed"))
-                }
+                if hash(&mut data)? != row.interface { return Err(invalid("imported declaration changed")) }
             }
         }
+        let learned = read_learned(&mut data)?;
         let layout = data.to_vec();
         let (schema, slots) = expand(unit, data, name, &original)?;
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
@@ -541,7 +716,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
             let location = entry.body_ref().map_err(invalid)?;
             let has_body = matches!(*tag, 1 | 2 | MODULE_OPAQUE);
             if location.is_some() != has_body { return Err(invalid("body presence")) }
-            let ty_hash = hash(&mut data)?;
+            let content = hash(&mut data)?;
             let value = if has_body { hash(&mut data)? } else { [0; 32] };
             if (i < block_end) != (*tag == nominal::GENERATED) {
                 return Err(invalid("block width"))
@@ -559,27 +734,20 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
             if envelope.len() != 1 { return Err(invalid("signature count")) }
             let Decl::Axiom { ty, univ_params } = envelope.pop().unwrap()
                 else { return Err(invalid("signature")) };
-            if ty_hash != term_hash(&ty, &slots, univ_params)? { return Err(invalid("type hash")) }
-            let mut fingerprint = Sha256::new();
-            fingerprint.update(facts);
-            fingerprint.update(&ty_hash);
-            if let Some(block) = blocks.get(&i) {
-                fingerprint.update(&block_hash(block, &slots)?);
-            }
-            let interface = fingerprint.finish();
+            let learned_by = learned.get(&i).map(|l| learned_hash(l, &slots, univ_params)).transpose()?;
+            let interface = digest(&[&facts[..], &content, learned_by.as_ref().map_or(&[], |l| &l[..])].concat());
             if !instance_ids.contains(&(original.len() + i)) {
                 exported.update(&(name.len() as u64).to_le_bytes());
                 exported.update(name.as_bytes());
                 exported.update(&interface);
-                if *tag == 1 { exported.update(&value) }
             }
-            rows.push(Signature { name: name.clone(), univ_params, ty, interface,
+            rows.push(Signature { name: name.clone(), univ_params, ty, content, interface,
                 unfolding: (*tag == 1).then_some(value), proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
                 module_opaque: *tag == MODULE_OPAQUE });
             let start = signatures.len();
             if i >= block_end { signatures.extend_from_slice(data) }
             let signature = start..signatures.len();
-            bodies.push(Body { location, signature, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default() });
+            bodies.push(Body { location, signature, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default(), written: OnceLock::new() });
         }
         // Check the sidecar against the actual target, even on a warm hit.
         // The module key also pins the complete source and import interfaces.
@@ -599,48 +767,57 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
             { return Err(invalid("stale derivation")) }
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
-        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), hidden: HashSet::default(), scope: None, slots, phase, rows, names: OnceLock::new(), blocks, interface: exported.finish(), signatures,
-            bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
+        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
+            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), slots, phase, rows, names: OnceLock::new(), blocks, learned, interface: exported.finish(), signatures,
+            bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout, used))
     };
     let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { File::open(&path).and_then(open) };
     let translated = match kept {
-        Ok((mut seg, layout)) => {
-            if seg.slots[..seg.import_count()] == slots {
+        Ok((mut seg, layout, used)) => {
+            if seg.slots[..seg.import_count()] == *slots {
                 seg.registry_view = imports.view;
-                return Ok((seg, None))
+                return Ok((seg, false))
             }
             // Recompile on relocation so local block hashes never retain old IDs.
-            if unit.derives.is_empty() { rebase(&seg, &slots, layout).ok() } else { None }
+            if unit.derives.is_empty() {
+                rebase(&seg, slots, layout).ok().map(|same| (same, seg.rows.iter().map(|row| row.content).collect(), used))
+            } else { None }
         }
         Err(_) => None,
     };
     drop(reading);
-    let (compiled, checked) = match translated {
-        Some(hit) => (hit, None),
+    let (compiled, known) = match translated {
+        Some((compiled, rows, used)) => (compiled, Ok((rows, used))),
         None => {
-            let (output, module) = compile(&slots, &imports.view)?;
-            (output, Some(module))
+            let (compiled, module) = compile(slots, &imports.view)?;
+            (compiled, Err(module))
         }
     };
     let _writing = trace::phase("write cache");
-    let (schema, all) = expand(unit, &compiled.layout, name, &slots)?;
-    let hydrated = compiled.touched.as_ref().map_or(slots.len(), Vec::len);
+    let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
+    let checked = known.is_err();
+    let (rows, mut used) = known.or_else(|module| contents.own(&module, &all, &schema))?;
+    let mut learned = Vec::new();
+    write_learned(&mut learned, &compiled.learned, &compiled.output)?;
+    let parts = encode(compiled.output, &all, &schema, &rows, &mut used, unit)?;
+    used.retain(|&id| (id as usize) < slots.len());
+    let hydrated = compiled.touched.len();
     let restarts = compiled.restarts;
     let mut header = key.to_vec();
     let (registry_hash, delta) = encode_delta(&compiled.delta)?;
-    registry_header(&mut header, &imports, &slots, registry_hash, &compiled.reads);
+    registry_header(&mut header, &imports, slots, registry_hash, &compiled.reads);
+    write_used(&mut header, &used, contents);
     if let Some((_, rows)) = &imports.flat {
-        let reads = compiled.touched.unwrap_or_else(|| (0..rows.len()).collect());
-        header.extend((reads.len() as u32).to_le_bytes());
-        for i in reads {
+        header.extend((compiled.touched.len() as u32).to_le_bytes());
+        for i in compiled.touched {
             header.extend((i as u32).to_le_bytes());
             header.extend(rows[i].interface);
-            header.extend(rows[i].unfolding.unwrap_or_default());
         }
     }
+    header.extend(learned);
     header.extend(compiled.layout);
-    let bytes = encode(&header, compiled.output, &all, &schema)?;
+    let bytes = join(&header, &parts, &schema)?;
+    drop(parts);
     // Publish the dependency first. Validate our own inode even if another
     // builder immediately replaces this key with a different slot layout.
     write_delta(&delta_path(&path, registry_hash), &delta)?;
@@ -648,7 +825,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
     drop(bytes);
     let mut segment = open(file)?.0;
     segment.registry_view = imports.view;
-    if checked.is_some() { (segment.hydrated, segment.restarts) = (hydrated, restarts); }
+    if checked { (segment.hydrated, segment.restarts) = (hydrated, restarts); }
     Ok((segment, checked))
 }
 
@@ -907,7 +1084,7 @@ impl Build {
             let owner = segment(name)?;
             if !seen.insert(name) { return Err(invalid(("duplicate module", name))) }
             let mut expected = heather_k1::hash::HashSet::default();
-            for dep in &owner.dependencies {
+            for dep in owner.dependencies.iter() {
                 let module = segment(dep)?;
                 for i in 0..module.rows.len() {
                     expected.insert(module.local_symbol(i));
@@ -994,7 +1171,7 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     fn hex(s: &str) -> bool {
         s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
     }
-    let dir = cache.join("segments");
+    let dir = folder(cache).join("segments");
     for path in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         if !fs::symlink_metadata(path)?.is_dir() { return Err(invalid("expected cache directory")) }
     }
@@ -1038,10 +1215,10 @@ fn offline_registry_gc() {
     let segment = live.with_extension("").with_extension("k1s");
     let stale = segment.with_extension(format!("{}.k1r", "0".repeat(64)));
     let standalone = segment.with_extension("k1r");
-    let orphan = root.join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
+    let orphan = folder(&root).join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
     for p in [&stale, &standalone, &orphan] { fs::write(p, []).unwrap() }
     #[cfg(unix)] {
-        let link = root.join("segments/link");
+        let link = folder(&root).join("segments/link");
         std::os::unix::fs::symlink(&live, &link).unwrap();
         assert!(prune_registry_sidecars(&root).is_err());
         assert!(stale.exists());
@@ -1056,4 +1233,19 @@ fn offline_registry_gc() {
     assert!(live.exists() && standalone.exists() && !stale.exists() && !orphan.exists());
     assert_eq!(prune_registry_sidecars(&root).unwrap(), 0);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The elaborator refuses all sources like these. If it ever lets one
+    /// through, no segment comes of it.
+    #[test]
+    fn a_segment_has_each_name_once() {
+        for (source, twice) in [("struct P { x: P } fn P::x(p: P) -> P { p }", "P::x"), ("struct P { mk: P }", "P::mk")] {
+            let error = expand(&Unit::parse(source).unwrap(), &[], "m", &[]).unwrap_err();
+            assert_eq!(error.to_string(), format!("`m` has two declarations with the name `{twice}`"));
+        }
+    }
 }

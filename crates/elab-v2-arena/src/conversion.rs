@@ -57,6 +57,61 @@ impl Arena {
         }
     }
 
+    /// `x` after the steps that are plain to see: arguments put into a function,
+    /// a `match` on a constructor, and a part of a pair that is written out.
+    /// No definition is unfolded.
+    pub(super) fn plain(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
+        let x = self.zonk(x)?;
+        self.plain_in(module, x, &mut HashMap::default(), d)
+    }
+
+    fn plain_in(&mut self, module: &Module, x: E, done: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = done.get(&x) { return Ok(y) }
+        self.tick(d)?;
+        let node = self.get(x).map(|part, _| self.plain_in(module, part, done, d + 1))?;
+        // A binder keeps the name that the source gave it.
+        let mut y = if node == self.get(x) { x } else { let name = self.labelled(x); self.binder(node, name)? };
+        if let Some(next) = self.plain_step(module, y, d)? { y = self.plain_in(module, next, done, d + 1)?; }
+        done.insert(x, y);
+        Ok(y)
+    }
+
+    fn plain_step(&mut self, module: &Module, x: E, d: usize) -> Result<Option<E>> {
+        if let Fst(p) | Snd(p) = self.get(x) {
+            let Pair(_, a, b) = self.get(p) else { return Ok(None) };
+            return Ok(Some(if matches!(self.get(x), Fst(_)) { a } else { b }))
+        }
+        if !matches!(self.get(x), App(..) | ElimNat(..)) { return Ok(None) }
+        let (head, mut args) = self.head_args(x);
+        // Not for a number like 1000, which would take that many steps.
+        if let ElimNat(m, base, step, n) = head {
+            let arm = match self.get(n) {
+                Zero | Lit(0) => base,
+                Succ(n) => { let before = self.put(ElimNat(m, base, step, n))?; self.apply(step, &[n, before])? }
+                _ => return Ok(None),
+            };
+            return self.apply(arm, &args).map(Some)
+        }
+        if let Lam(..) = head { return self.beta(x).map(Some) }
+        let built = |a: &Self, x: E| matches!(a.head_args(x).0, Global(id, _) if module.built_by(id).is_some());
+        let major = match head {
+            Rec(id, _) => Self::major(module, id),
+            Global(id, _) => module.observations.get(&id).map(|(of, _)| &module.families[of])
+                .filter(|family| family.eta && !family.class).map(|family| family.params.len() + family.indices),
+            _ => None,
+        };
+        if !major.and_then(|i| args.get(i)).is_some_and(|&x| built(self, x)) { return Ok(None) }
+        args.reverse();
+        let next = match head {
+            Rec(id, level) => self.iota(module, id, level, &mut args, d)?,
+            Global(id, _) => self.observe(module, id, module.observations[&id], &mut args, d)?,
+            _ => None,
+        };
+        let Some(next) = next else { return Ok(None) };
+        args.reverse();
+        self.apply(next, &args).map(Some)
+    }
+
     // Only a saturated projection can take a corecursor step. Recursive
     // observations return another suspended corecursor at the field's indices.
     fn observe(
@@ -178,6 +233,11 @@ impl Arena {
                         };
                         head = value;
                     } else {
+                        // A recursion with a measure goes along a proof that it
+                        // ends, and only the kernel opens proofs. A call with
+                        // nothing open in it has a value, however few steps it took.
+                        if !asked && module.recurses_along_proof(id) && self.is_closed(original) && self.unsolved(original)? == 0
+                            && let Some(x) = self.ask_head(module, original)? { return Ok(x); }
                         break;
                     }
                 }

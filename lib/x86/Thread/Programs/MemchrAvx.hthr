@@ -1,0 +1,279 @@
+// `memchr` that looks at 32 bytes at a time, with AVX2: it compares them all with the byte, gathers one
+// bit from each, and finds the lowest. The bytes that are left at the end go one by one. The code is
+// bytes that the full model decodes. This file is ours.
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain, flip };
+import std::data::bitvec;
+import std::data::bitvec::facts;
+import std::num;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::State::Regs;
+import x86::Thread::Act;
+import x86::Thread::Arith;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Count;
+import x86::Thread::Encoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::LaneBits;
+import x86::Thread::Machine::Lists::{ not_true };
+import x86::Thread::Made;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Programs::Memchr;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::Vecs;
+import x86::Thread::VecRecipe;
+import x86::Thread::View;
+import x86::Thread::Words;
+import x86::Thread::View::{ View };
+
+namespace MemchrAvx {
+    // RDI is the buffer, SIL the byte, RDX the length. RAX counts.
+    fn code → Code {
+        [
+            asm([0xC5, 0xF9, 0x6E, 0xC6], Asm::vmov(Size16Up::b32, Xmm::x0, Gpr::rsi)),
+            asm([0xC4, 0xE2, 0x7D, 0x78, 0xC0], Asm::vpbroadcast(VexLength::v256, Lane::b8, Xmm::x0, Xmm::x0)),
+            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+            // 11: the loop over 32 bytes at a time, as long as there are so many.
+            asm([0x48, 0x89, 0xD1], Asm::mov(Size::b64, Gpr::rcx, Gpr::rdx)),
+            asm([0x48, 0x29, 0xC1], Asm::alu(AluOp::sub, Size::b64, Gpr::rcx, Gpr::rax)),
+            asm([0x48, 0x83, 0xF9, 0x20], Asm::cmpImm(Size::b64, Gpr::rcx, 32)),
+            asm([0x72, 0x23], Asm::jcc(Cond::below, bv(35, 64))),
+            asm([0xC5, 0xFD, 0x74, 0x0C, 0x07], Asm::vpcmpeq(VexLength::v256, Size::b8, Xmm::x1, Xmm::x0, VecMem::mem(Asm::index(Gpr::rdi, Gpr::rax, Scale::x1)))),
+            asm([0xC5, 0x7D, 0xD7, 0xC1], Asm::vpmovmskb(VexLength::v256, Gpr::r8, Xmm::x1)),
+            asm([0x45, 0x85, 0xC0], Asm::test(Size::b32, Gpr::r8, Gpr::r8)),
+            asm([0x75, 0x06], Asm::jcc(Cond::notEqual, bv(6, 64))),
+            asm([0x48, 0x83, 0xC0, 0x20], Asm::aluImm(AluOp::add, Size::b64, Gpr::rax, 32)),
+            asm([0xEB, 0xE0], Asm::jmp(Asm::back(32))),
+            // 43: the byte is among these 32. Its place is the lowest bit of the mask.
+            asm([0xF3, 0x45, 0x0F, 0xBC, 0xC0], Asm::tzcnt(Size16Up::b32, Gpr::r8, Gpr::r8)),
+            asm([0x4C, 0x01, 0xC0], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::r8)),
+            asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)),
+            asm([0xC5, 0xF8, 0x77], Asm::vzeroupper),
+            asm([0xC3], Asm::ret),
+            // 58: the loop over the bytes that are left.
+            asm([0x48, 0x39, 0xD0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
+            asm([0x74, 0x0B], Asm::jcc(Cond::equal, bv(11, 64))),
+            asm([0x40, 0x38, 0x34, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rsi)),
+            asm([0x74, 0x0B], Asm::jcc(Cond::equal, bv(11, 64))),
+            asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)),
+            asm([0xEB, 0xF0], Asm::jmp(Asm::back(16))),
+            // 74: not found.
+            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+            asm([0xC5, 0xF8, 0x77], Asm::vzeroupper),
+            asm([0xC3], Asm::ret),
+            // 80: found.
+            asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)),
+            asm([0xC5, 0xF8, 0x77], Asm::vzeroupper),
+            asm([0xC3], Asm::ret)
+        ]
+    }
+
+    // AVX2 for the vectors, and BMI1 for TZCNT.
+    fn features → List<Feature> { [Feature::avx, Feature::avx2, Feature::bmi1] }
+
+    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+
+    theorem low_of_low(x: Bits(64)): Bits::zext(8, Bits::zext(128, Bits::zext(32, x))) == Bits::zext(8, x) { by bv_decide }
+
+    theorem le_of_not_below(a, b: Nat, h: blt(a, b) == false): Le(b, a) {
+        match lt_or_ge(a, b) {
+            Inl(g) => false_elim(impossible_ft(chain(flip(h), leb_true(Succ(a), b, g)))),
+            Inr(g) => g
+        }
+    }
+
+    theorem not_false({ b: Bool }, h: (! b) == false): b == true {
+        match b generalizing (h) {
+            true => Refl(),
+            false => flip(h)
+        }
+    }
+
+    theorem over_none(i, x, y: Nat, at: y == i, over: x < y, h: i <= x): Empty { by omega }
+
+    theorem both_are({ a, b, c, d: Byte }, h: a == b, k: c == d): beq(a, c) == beq(b, d) { by rw(h, k) }
+
+    theorem below64(q: Nat, h: Lt(q, 32)): Lt(q, 64) { by omega }
+
+    // The first loop goes on while there are 32 bytes left.
+    theorem room'(i, x, d, y: Nat, at: y == i, sum: d + y == x, big: 32 <= d): i + 32 <= x { by omega }
+
+    theorem room(i: Nat, x: Bits(64), h: Le(i, Bits::toNat(x)), more: blt(Bits::toNat(x - bv(i, 64)), 32) == false): Le(i + 32, Bits::toNat(x)) {
+        have at: Bits::toNat(bv(i, 64)) == i = Bits::small(i, x, h);
+        have big: Le(32, Bits::toNat(x - bv(i, 64))) = le_of_not_below(_, _, more);
+        match Word::sub_known(64, x, bv(i, 64)) {
+            Inl(fine) => room'(i, _, _, _, at, fine.right, big),
+            Inr(over) => false_elim(over_none(i, _, _, at, over.left, h))
+        }
+    }
+
+    theorem some32(i, k, n: Nat, left: i + k == n, h: i + 32 <= n): 32 <= k { by omega }
+
+    theorem down32'(k, d: Nat, at: 32 + d == k): d < k { by omega }
+
+    theorem down32(i, k, n: Nat, left: i + k == n, h: i + 32 <= n): (k - 32) < k { down32'(k, k - 32, split_at(32, k, some32(i, k, n, left, h))) }
+
+    theorem kept32'(i, k, d, n: Nat, left: i + k == n, at: 32 + d == k): i + 32 + d == n { by omega }
+
+    theorem kept32(i, k, n: Nat, left: i + k == n, h: i + 32 <= n): i + 32 + (k - 32) == n { kept32'(i, k, k - 32, n, left, split_at(32, k, some32(i, k, n, left, h))) }
+
+    theorem inside(i, q, n: Nat, h: i + 32 <= n, g: q < 32): i + q < n { by omega }
+
+    theorem right_near(i, q, j, t: Nat, at: i + q == j, h: j < i + t): q < t { by omega }
+
+    // The place that TZCNT found, added to RAX.
+    theorem found_at(i, t: Nat, h: Lt(t, 32), p: Bits(64)): bv(i, 64) + Bits::zext(64, bv(t, 32)) + p == p + bv(i + t, 64) {
+        have same: Bits::zext(64, bv(t, 32)) == bv(t, 64) = map_eq(|k: Nat| bv(k, 64), _, _, BitVec::toNat_ofNat(32, t, le_trans(_, _, _, h, le_of_leb(32, pow(2, 32), Refl()))));
+        chain(map_eq(|x: Bits(64)| bv(i, 64) + x + p, _, _, same), chain(map_eq(|x: Bits(64)| x + p, _, _, flip(BitVec::ofNat_add(64, i, t))), BitVec::add_comm(bv(i + t, 64), p)))
+    }
+
+    // ## The vectors
+    // 32 copies of the byte.
+    fn copies(v: View) → Bits(256) { Made::by (|x: Words([8])| Shuffle::replicate(256, x.fst), (Bits::zext(8, Made::by (|x: Words([32])| Bits::zext(128, x.fst), (Act::low(Size::b32, v.gpr.rsi), ()))), ())) }
+
+    theorem copies_are(v: View, q: Nat, h: Lt(q, 32)): Bits::lane(copies(v), 8, q) == Memchr::byte(v) {
+        let low = Act::low(Size::b32, v.gpr.rsi);
+        let moved = Made::by (|x: Words([32])| Bits::zext(128, x.fst), (low, ()));
+        have wide: Bits::lane(copies(v), 8, q) == Bits::zext(8, moved) = chain(map_eq(|x: Bits(256)| Bits::lane(x, 8, q), _, _, Made::one(|x: Bits(8)| Shuffle::replicate(256, x), _)), Lanes::copies(256, _, q, h));
+        have back: Bits::zext(8, moved) == Bits::zext(8, Bits::zext(128, low)) = map_eq(|x: Bits(128)| Bits::zext(8, x), _, _, Made::one(|x: Bits(32)| Bits::zext(128, x), low));
+        chain(wide, chain(back, low_of_low(v.gpr.rsi)))
+    }
+
+    fn block(v: View, i: Nat) → Bits(256) { Bytewise::word(v.mem, 256, 32, v.gpr.rdi + bv(i, 64)) }
+
+    // What VPCMPEQB makes of them, and VPMOVMSKB of that. `old` is what the destination had before.
+    fn marks(v: View, i: Nat, old: Bits(256)) → Bits(256) { Made::by (Operands::applied(|_, _| Lanes::zipLanes(8, |x, y| Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal))), 256, 256), (old, (copies(v), (block(v, i), ())))) }
+
+    fn mask(v: View, i: Nat, old: Bits(256)) → Bits(64) { Made::by (|x: Words([256])| Packed::signBits(8, x.fst), (marks(v, i, old), ())) }
+
+    // Bit `q` says whether byte `q` of the block is the one that is sought.
+    theorem mask_is(v: View, i: Nat, old: Bits(256), q: Nat, h: Lt(q, 32)): Bits::bit(mask(v, i, old), q) == beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64))) {
+        have lanes: marks(v, i, old) == Lanes::zipLanes(8, Packed::equal(8), copies(v), block(v, i)) = Operands::applied_is(|_, _| Lanes::zipLanes(8, Packed::equal(8)), old, copies(v), block(v, i));
+        have signs: mask(v, i, old) == Packed::signBits(8, marks(v, i, old)) = Made::one(|x: Bits(256)| Packed::signBits(8, x), marks(v, i, old));
+        have made: mask(v, i, old) == Packed::signBits(8, Lanes::zipLanes(8, Packed::equal(8), copies(v), block(v, i))) = chain(signs, map_eq(|x: Bits(256)| Packed::signBits(8, x), marks(v, i, old), Lanes::zipLanes(8, Packed::equal(8), copies(v), block(v, i)), lanes));
+        have there: Bits::lane(block(v, i), 8, q) == v.mem(v.gpr.rdi + bv(i + q, 64)) = chain(Bytewise::word_lane(v.mem, 256, 32, v.gpr.rdi + bv(i, 64), Refl(), q, h), map_eq(v.mem, _, _, Linear::plus_plus(v.gpr.rdi, i, q)));
+        chain(map_eq(|x: Bits(64)| Bits::bit(x, q), _, _, made), chain(Packed::equal_lanes(w := 8, Packed::filled_top(Size::b8), copies(v), block(v, i), q, below64(q, h), h), both_are(copies_are(v, q, h), there)))
+    }
+
+    theorem low_mask_is(v: View, i: Nat, old: Bits(256), q: Nat, h: Lt(q, 32)): Bits::bit(Bits::zext(32, mask(v, i, old)), q) == beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64))) { chain(Bits::zext_bit(32, mask(v, i, old), q, h), mask_is(v, i, old, q, h)) }
+
+    // What the loops change: three registers, the flags and a vector.
+    record Mess {
+        rcx: Bits(64),
+        r8: Bits(64),
+        flags: Flags,
+        ymm1: Ymm
+    }
+
+    fn head(v: View, base: Linear, k: Nat, x: Bits(64), s: Mess) → View { v with { gpr = v.gpr with { rax = x, rcx = s.rcx, r8 = s.r8 }, vec = v.vec with { y0 = Ymm::whole(copies(v)), y1 = s.ymm1 }, flags = s.flags, rip = base + bv(k, 64) } }
+
+    theorem head_at(v: View, base: Linear, { place: Nat }, { x, y: Bits(64) }, { s: Mess }, e: x == y): head(v, base, place, x, s) == head(v, base, place, y, s) { map_eq(|x: Bits(64)| head(v, base, place, x, s), _, _, e) }
+
+    // `k` bytes are left, and the ones before are not the byte. `place` is where the code is.
+    record Scanned(v: View, base: Linear, place, k: Nat, w: View) {
+        i: Nat,
+        mess: Mess,
+        left: i + k == Bits::toNat(v.gpr.rdx),
+        none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty,
+        at: w == head(v, base, place, bv(i, 64), mess),
+        up: mess.flags.df == false
+    }
+
+    // After the first loop: it has returned, or fewer than 32 bytes are left.
+    inductive Ended(v: View, base: Linear, w: View) {
+        back(done: Memchr::Done(v)(w)),
+        few(k: Nat, there: Scanned(v, base, 58, k, w))
+    }
+
+    // Every byte of the block before place `t` is another one.
+    theorem none_before(v: View, i, t: Nat, old: Bits(256), h: Le(t, 32), none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty, clear: (q: Nat) → Lt(q, t) → Bits::bit(Bits::zext(32, mask(v, i, old)), q) == false): (j: Nat) → Lt(j, i + t) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty {
+        |j, below, e| match lt_or_ge(j, i) {
+            Inl(before) => none(j, before, e),
+            Inr(past) => {
+                let q = j - i;
+                have at: i + q == j = split_at(i, j, past);
+                have near: Lt(q, t) = right_near(i, q, j, t, at, below);
+                have bit: beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64))) == false = chain(flip(low_mask_is(v, i, old, q, le_trans(_, _, _, near, h))), clear(q, near));
+                impossible_ft(chain(flip(bit), eq_subst_r(|j: Nat| beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(j, 64))) == true, flip(at), eq_subst_r(|x: Byte| beq(Memchr::byte(v), x) == true, flip(e), Bits::same_reflexive(Memchr::byte(v))))))
+            }
+        }
+    }
+
+    theorem wide({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Memchr::Given(own, v), k, i: Nat, s: Mess, up: s.flags.df == false, left: i + k == Bits::toNat(v.gpr.rdx), none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty): Eventually(Rights::using(own, features), Eventually::Around(Scanned(v, base, 11), Ended(v, base), k), head(v, base, 11, bv(i, 64), s)) {
+        let n = Bits::toNat(v.gpr.rdx);
+        let p' = v.gpr.rdi;
+        let old = Ymm::bits(s.ymm1);
+        let found = Bits::zext(32, mask(v, i, old));
+        have within: Le(i, n) = turns_done(i, k, n, left);
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [11, 58], Eventually::Around(Scanned(v, base, 11), Ended(v, base), k), 11, head(v, base, 11, bv(i, 64), s), Refl(), |us| (|_| Eventually::Around::left(Ended::few(k, Scanned(i = i, mess = _, left = left, none = none, at = Refl(), up = chain(Refl(), up)))), |more| {
+            have fits: Le(i + 32, n) = room(i, v.gpr.rdx, within, chain(flip(Compare::below64(v.gpr.rdx - bv(i, 64), bv(32, 64))), more));
+            (Rights::reading(p' + bv(i, 64), 32, |a, at| g.buffer(a, Range::part(p', n, i, 32, fits, a, at))), (|hit| {
+                have some: beq(found & found, bv(0, 32)) == false = not_true(hit);
+                have first: LowestBit(32, found, Lanes::trailingZeros(found)) = Bits::test_some(found, some);
+                let t = Lanes::trailingZeros(found);
+                have here: v.mem(p' + bv(i + t, 64)) == Memchr::byte(v) = flip(BitVec::toNat_inj(_, _, same_sound(_, _, chain(flip(low_mask_is(v, i, old, t, first.inside)), first.set))));
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Ended::back(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), Refl()), Memchr::First::found(i + t, inside(i, t, n, fits, first.inside), here, none_before(v, i, t, old, le_of_lt(t, 32, first.inside), none, first.below), found_at(i, t, first.inside, p')))))))
+            }, |miss| {
+                have clear: (q: Nat) → Lt(q, 32) → Bits::bit(found, q) == false = |q, _| Bits::test_none(found, not_false(miss), q);
+                Eventually::Around::turned((k - 32), down32(i, k, n, left, fits), Scanned(i = i + 32, mess = _, left = kept32(i, k, n, left, fits), none = none_before(v, i, 32, old, le_refl(32), none, clear), at = head_at(v, base, flip(BitVec::ofNat_add(64, i, 32))), up = chain(Refl(), up)))
+            }))
+        }))
+    }
+
+    // One of the bytes that are left.
+    theorem single({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Memchr::Given(own, v), k, i: Nat, s: Mess, up: s.flags.df == false, left: i + k == Bits::toNat(v.gpr.rdx), none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty): Eventually(Rights::using(own, features), Eventually::Around(Scanned(v, base, 58), Memchr::Done(v), k), head(v, base, 58, bv(i, 64), s)) {
+        let m = v.mem;
+        let n = Bits::toNat(v.gpr.rdx);
+        let p' = v.gpr.rdi;
+        let here = p' + bv(i, 64);
+        have within: Le(i, n) = turns_done(i, k, n, left);
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [58], Eventually::Around(Scanned(v, base, 58), Memchr::Done(v), k), 58, head(v, base, 58, bv(i, 64), s), Refl(), |us| (|end| {
+            have all: i == n = Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
+            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), Refl()), Memchr::First::absent(eq_subst_r(|n: Nat| (j: Nat) → Lt(j, n) → m(p' + bv(j, 64)) == Memchr::byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
+        }, |more| {
+            have some: Lt(i, n) = turns_left(i, k, n, left, |e| Compare::unequal(bv(i, 64), v.gpr.rdx, more, chain(map_eq(|j: Nat| bv(j, 64), _, _, e), BitVec::ofNat_toNat(v.gpr.rdx))));
+            (Rights::reading(here, 1, |a, at| g.buffer(a, Range::byte(p', n, i, some, a, at))), (|hit| {
+                have same: m(here) == Memchr::byte(v) = chain(flip(Bytewise::one_byte(m, here)), Compare::equal(Bytewise::word(m, 8, 1, here), Memchr::byte(v), hit));
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), Refl()), Memchr::First::found(i, some, same, none, BitVec::add_comm(bv(i, 64), p'))))))
+            }, |miss| {
+                have none': (j: Nat) → Lt(j, Succ(i)) → m(p' + bv(j, 64)) == Memchr::byte(v) → Empty = |j, below, e| none(j, last_or_before(j, i, below, |at| Compare::unequal(Bytewise::word(m, 8, 1, here), Memchr::byte(v), miss, chain(Bytewise::one_byte(m, here), chain(map_eq(|j: Nat| m(p' + bv(j, 64)), _, _, flip(at)), e)))), e);
+                Eventually::Around::turned(k - 1, turn_down(i, k, n, left, some), Scanned(i = Succ(i), mess = _, left = turn_kept(i, k, n, left, some), none = none', at = head_at(v, base, Bits::count_up(i)), up = chain(Refl(), up)))
+            }))
+        }))
+    }
+
+    // From its first byte the code returns, with what `memchr` owes.
+    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Memchr::Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Memchr::Done(v), v) {
+        let mine = Rights::using(own, features);
+        let n = Bits::toNat(v.gpr.rdx);
+        let Inv = Scanned(v, base, 11);
+        let Rest = Scanned(v, base, 58);
+        let first = Program::run(own := mine, base := base, lines := code, p, [11, 58], Inv(n), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| Scanned(i = 0, mess = _, left = Refl(), none = |j, below, _| false_elim(no_index(j, below)), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.call.up));
+        have blocks: Eventually(mine, Ended(v, base), v) = Eventually::then(own := mine, P := Inv(n), Q := Ended(v, base), v := v, first, |w, h| Eventually::loop(own := mine, Inv, Q := Ended(v, base), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Ended(v, base), k), flip(h.at), wide(own := own, base := base, p, v, g, k, h.i, h.mess, h.up, h.left, h.none)), n, w, h));
+        Eventually::then(own := mine, P := Ended(v, base), Q := Memchr::Done(v), v := v, blocks, |w, h| match h {
+            back(done) => Eventually::now(w, done),
+            few(k, there) => Eventually::loop(own := mine, Rest, Q := Memchr::Done(v), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Rest, Memchr::Done(v), k), flip(h.at), single(own := own, base := base, p, v, g, k, h.i, h.mess, h.up, h.left, h.none)), k, w, there)
+        })
+    }
+}

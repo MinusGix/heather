@@ -82,9 +82,6 @@ namespace Ground {
         }
     }
 
-    // `*` is sealed, and `value` is the law of `omega` that says what it means.
-    theorem product(times: Nat → Nat → Nat, value: (k, a: Nat) → times(k, a) == mul(k, a), k, a: Nat): mul(k, a) == times(k, a) { sym(times(k, a), mul(k, a), value(k, a)) }
-
     theorem positive(k: Nat): 0 < Succ(k) { by omega }
 
     // A small number is one of a few.
@@ -109,6 +106,8 @@ namespace Ground {
     theorem zero_left(a: Nat): 0 + a == a { by omega }
 
     theorem zero_right(a: Nat): a + 0 == a { by omega }
+
+    theorem turned(a, b: Nat): a * b == b * a { by ring }
 
     theorem divided_step(x, y, r, n: Nat, h: x + r == n, e: x == y): y + r == n { by omega }
 

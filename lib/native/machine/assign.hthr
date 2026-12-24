@@ -91,7 +91,11 @@ namespace Native {
                         call(c) => {
                             let v := conv(c.c.f);
                             let later := rest(p, ends, after_call(v, c, m.know));
-                            made_then(n, m, Done::mk(and_then(call_ok(v, c, m.know), later.ok), Native::Flow::run(Step::call(c.c), later.code)))
+                            made_then(n, m, Done::mk(and_then(call_ok(n, v, c, m.know), later.ok), Native::Flow::run(Step::call(c.c), later.code)))
+                        },
+                        address(j, k) => {
+                            let later := rest(p, ends, Cons((d, Arg::at_(j)), renewed(m.know, j, d)));
+                            made_then(n, m, Done::mk(and_then(is_reg(d), later.ok), Native::Flow::run(Step::address(d, k), later.code)))
                         }
                     }
                 },
@@ -186,7 +190,12 @@ namespace Native {
                 run(cs, xs, d, p) => match i generalizing (h, ok) {
                     call(c) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
                         let b := both_true(_, _, ok);
-                        step_weaken(f, conv, K, Step::call(c.c), t, _, _, λ t g => rest(Q, g.witness, g.proof.fst, p, ends, _, t, b.snd, g.proof.snd.fst, g.proof.snd.snd), call_made(K, conv(c.c.f), c, copies(cs)(hs).know, w, t, b.fst, k, mem, _, h))
+                        step_weaken(f, conv, K, Step::call(c.c), t, _, _, λ t g => rest(Q, g.witness, g.proof.fst, p, ends, _, t, b.snd, g.proof.snd.fst, g.proof.snd.snd), call_made(f.slots, K, conv(c.c.f), c, copies(cs)(hs).know, w, t, b.fst, k, mem, _, h))
+                    }),
+                    address(j, a) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
+                        let b := both_true(_, _, ok);
+                        let x := constant_at(K.home, a);
+                        (b.fst, rest(Q, Mach::set(w, j, x), h, p, ends, _, Mach::set(t, d, x), b.snd, (chain(put_same(t.at, d, x), flip(put_same(w.at, j, x))), renewed_known(_, j, d, x, w, t, _, k, got_set(t, d, x, x, Refl()))), mem))
                     }),
                     simple(i) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => made_right(f, conv, K, make(i, xs, d, copies(cs)(hs).know), _, _, word_after(i, w), t, ok, λ ok => make_right(f, i, xs, d, copies(cs)(hs).know, w, t, ok, h.fst, k, mem), λ ok t k mem => rest(Q, word_after(i, w), h.snd, p, ends, _, t, ok, k, mem)))
                 },

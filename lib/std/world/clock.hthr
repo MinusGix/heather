@@ -1,0 +1,86 @@
+// What time is it?
+//
+//   Clock      one can ask
+//   Forward    makes a clock of any other that never goes back
+//   Beside     a clock beside something else, for a claim about both
+//
+// A time is the number of nanoseconds since some moment, and only the difference of two
+// means something.
+import self::text;
+import self::write;
+import self::read;
+import std::core::source;
+import std::num;
+import std::tactic::ground;
+
+class Clock<C> {
+    now: &mut C → Nat,
+}
+
+// # A clock for a test
+// It shows these times one after the other, and then stays at the last one.
+struct Times {
+    coming: List<Nat>,
+    last: Nat,
+}
+
+fn Times::now(self: &mut Times) → Nat {
+    match self.coming {
+        Nil => self.last,
+        Cons(time, rest) => {
+            self := Times { coming: rest, last: time };
+            time
+        },
+    }
+}
+
+instance Clock<Times> { now := Times::now }
+
+// # It never goes back
+// Linux promises this for the clock that we ask. It costs one comparison not to have to
+// believe it.
+struct Forward<C> {
+    inner: C,
+    last: Nat,
+}
+
+namespace Forward {
+    fn new<C>(clock: C) → Forward<C> { Forward { inner: clock, last: 0 } }
+
+    fn now<C: Clock>(self: &mut Forward<C>) → Nat {
+        let time := self.inner.now();
+        if self.last < time {
+            self.last := time;
+        }
+        self.last
+    }
+
+    // Whatever the clock inside says.
+    theorem later<C: Clock>(clock: Forward<C>): {
+        let was := clock.last;
+        let time := clock.now();
+        was <= time ∧ clock.last = time
+    } { by ground(now) }
+}
+
+instance<C: Clock> Clock<Forward<C>> { now := Forward::now }
+
+// # Something that takes time
+// Nothing says how a clock and a file that are apart have to do with each other. A claim
+// about both is one about a thing that holds both.
+struct Beside<C, W> {
+    clock: C,
+    out: W,
+}
+
+namespace Beside {
+    fn now<C: Clock, W>(self: &mut Beside<C, W>) → Nat { self.clock.now() }
+
+    fn write<C, W: Write>(self: &mut Beside<C, W>, t: Text) {
+        self.out.write(t);
+    }
+}
+
+instance<C: Clock, W> Clock<Beside<C, W>> { now := Beside::now }
+
+instance<C, W: Write> Write<Beside<C, W>> { write := Beside::write }

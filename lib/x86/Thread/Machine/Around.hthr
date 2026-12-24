@@ -95,51 +95,20 @@ namespace Untroubled {
     theorem of({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, c: Processor, { mem: Bytewise }, c', c'': Processor, m': Memory<Fin(n)>, now: c'' == c', backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem), regs: c'.regs == c.regs, status: c'.status == c.status): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c'', m') { eq_subst_l(|x: Processor| Untroubled(_, cpu, isRam, own, f, t, j, c, mem, x, m'), now, Untroubled(backed = backed, regs = regs, status = status)) }
 
     // Only memory changed.
-    theorem moved({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), c': Processor, m': Memory<Fin(n)>, now: c' == c, holding: Holding(_, own, f, t, j, m', mem)): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c, c', m', now, Backed::make(c, m', b.placed, b.mapped, holding, b.cached, b.early), Refl(), Refl()) }
+    theorem moved({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), c': Processor, m': Memory<Fin(n)>, now: c' == c, holding: Holding(_, own, f, t, j, m', mem)): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c, c', m', now, Backed::make(c, m', b.placed, b.offers, b.mapped, holding, b.cached, b.early), Refl(), Refl()) }
 
     // Its interrupt controller changed.
-    theorem heard({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), apic: Apic, c': Processor, now: c' == c with { apic = apic }): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m) { of(c, c with { apic = apic }, c', m, now, Backed::make(c with { apic = apic }, m, b.placed, b.mapped, b.holding, b.cached, b.early), Refl(), Refl()) }
+    theorem heard({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), apic: Apic, c': Processor, now: c' == c with { apic = apic }): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m) { of(c, c with { apic = apic }, c', m, now, Backed::make(c with { apic = apic }, m, b.placed, b.offers, b.mapped, b.holding, b.cached, b.early), Refl(), Refl()) }
 
     // Its cached lookups changed.
     theorem looked({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), mmu: Mmu, o: Option<ReadAhead>, c': Processor, m': Memory<Fin(n)>, now: c' == c with { mmu = mmu, readAhead = o }, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, mmu.tlb), early: EarlyRight::All(own, f, mem, o)): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c with { mmu = mmu, readAhead = o }, c', m', now, Idle::looked_up(m', b, mmu, o, holding, cached, early), Refl(), Refl()) }
 }
 
-fn MemEvent::isDiscard(e: MemEvent) → Bool {
-    match e {
-        fence(discardPrefetch) => true,
-        _ => false
-    }
-}
-
 namespace Holding {
-    // The processor drops its copies of code.
-    theorem discarded({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, h: Holding(_, own, f, t, j, m, mem), e: MemEvent, is: MemEvent::isDiscard(e) == true, s: Memory::Serve<_>(p, m, Agent::processor(j), e, m')): Holding(_, own, f, t, j, m', mem) {
-        match s generalizing (is) {
-            discardPrefetch => dropped(h, Nil, |x, a, b, la, c, held| Member::none(held)),
-            load(_, _, _) => impossible_ft(is),
-            store(_, _) => impossible_ft(is),
-            rmw(_, _, _, _) => impossible_ft(is),
-            buffered(_) => impossible_ft(is),
-            lfence(_) => impossible_ft(is),
-            drain(_) => impossible_ft(is),
-            discardRewritten => impossible_ft(is),
-            fetch(_) => impossible_ft(is),
-            fetchEarly(_, _, _, _, _, _, _) => impossible_ft(is),
-            fetchKeeping(_, _) => impossible_ft(is),
-            fetchPatched(_, _, _) => impossible_ft(is),
-            fetchRewritten(_, _, _) => impossible_ft(is),
-            fetchUnsettled(_, _, _) => impossible_ft(is),
-            prefetch(_) => impossible_ft(is),
-            walkRead(_, _, _) => impossible_ft(is),
-            walkReadPastBuffer(_, _, _, _) => impossible_ft(is),
-            walkUpdate(_, _, _) => impossible_ft(is)
-        }
-    }
-
     // Any processor drops its copies of code.
     theorem any_discarded({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), i: Fin(n), s: Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m')): Holding(_, own, f, t, j, m', mem) {
         match Bool::decide(beq(i, j)) {
-            Inl(same) => discarded(p, h, MemEvent::fence(Fence::discardPrefetch), Refl(), eq_subst_r(|i: Fin(n)| Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m'), same_fin(same), s)),
+            Inl(same) => learned(p, placed, h, MemEvent::fence(Fence::discardPrefetch), eq_subst_r(|i: Fin(n)| Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m'), same_fin(same), s)),
             Inr(other) => served(p, placed, h, Agent::processor(i), other, MemEvent::fence(Fence::discardPrefetch), Harmless::elsewhere(avoid_nothing(own, f, t)), s)
         }
     }

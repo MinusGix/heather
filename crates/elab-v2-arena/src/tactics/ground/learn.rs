@@ -128,7 +128,7 @@ impl Ground<'_, '_, '_> {
         let t = self.exposed(t)?;
         let t = self.value(t)?;
         let b = match self.el.a.get(t) {
-            N::Id(..) | N::Empty(_) => true,
+            N::Id(..) | N::Empty(_) | N::Unit(_) => true,
             N::Pi(a, b) => {
                 let x = self.place(a)?;
                 let b = self.el.a.sub(b, x)?;
@@ -464,6 +464,15 @@ impl Ground<'_, '_, '_> {
                         return Ok(Some(Equation { ty, left: x, right, proof: self.call(law, &[right])? }));
                     }
                 }
+                // A constant factor comes first.
+                if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Times) && let [a, b] = args[..] {
+                    let constant = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(_) | N::Big(_));
+                    if constant(self, b) && !constant(self, a) {
+                        let ty = self.el.a.put(N::Nat)?;
+                        let turned = self.operation(Known::Times, &[b, a])?;
+                        return Ok(Some(Equation { ty, left: x, right: self.value(turned)?, proof: self.call("Ground::turned", &[a, b])? }));
+                    }
+                }
                 // Both compute on the first bit. The second can be the known one.
                 if let N::Global(id, _) = h && let Some(k @ (Known::Or | Known::And)) = self.known.get(&id).copied()
                     && let [a, b] = args[..] && self.truth.contains(&b)
@@ -604,7 +613,7 @@ impl Ground<'_, '_, '_> {
         for i in 0..s.facts.len() {
             let f = s.facts[i];
             let N::Pi(p, q) = self.el.a.get(f.prop) else { continue };
-            let known = self.evident(s, p)?;
+            let known = self.obvious(s, p)?;
             let Some(x) = known else { continue };
             s.facts.remove(i);
             let prop = self.el.a.sub(q, x)?;
@@ -830,10 +839,16 @@ impl Ground<'_, '_, '_> {
         Ok(false)
     }
 
+    /// Whether `omega` sees through `x`: a sum, or a product with a constant.
     fn is_sum(&self, x: Local) -> bool {
-        match self.el.a.head_of(x) {
+        let (h, args) = self.el.a.head_args(x);
+        match h {
             N::Succ(_) => true,
-            N::Global(id, _) => matches!(self.known.get(&id), Some(Known::Plus | Known::Product | Known::Add)),
+            N::Global(id, _) => match self.known.get(&id) {
+                Some(Known::Plus) => true,
+                Some(Known::Times) => args.iter().any(|&a| matches!(self.el.a.get(a), N::Zero | N::Lit(_) | N::Big(_))),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -865,11 +880,14 @@ impl Ground<'_, '_, '_> {
                 let order = self.global(order)?;
                 s.queue.push_back(Fact { prop: self.el.a.apply(order, &[x, y])?, proof });
             }
-            (Some(Known::Beq), 0, &[ty, _, a, b]) if matches!(self.el.a.get(ty), N::Nat) => {
-                let (path, empty) = (self.equal(ty, a, b)?, self.el.a.put(N::Empty(0))?);
-                let prop = self.el.a.put(N::Pi(path, empty))?;
-                s.queue.push_back(Fact { prop, proof: self.call("Ground::distinct", &[a, b, proof])? });
+            // Without `DecidableEq` in reach, the test on numbers stays `same`.
+            (Some(Known::Same), 1, &[a, b]) => {
+                let Some(law) = self.el.module.known("same_sound") else { return Ok(()) };
+                let (law, nat) = (self.global(law)?, self.el.a.put(N::Nat)?);
+                s.queue.push_back(Fact { prop: self.equal(nat, a, b)?, proof: self.el.a.apply(law, &[a, b, proof])? });
             }
+            (Some(Known::Same), 0, &[a, b]) => self.learn_distinct(s, a, b, proof)?,
+            (Some(Known::Beq), 0, &[ty, _, a, b]) if matches!(self.el.a.get(ty), N::Nat) => self.learn_distinct(s, a, b, proof)?,
             (Some(Known::Beq), 0, &[ty, _, a, b]) if self.is_word(ty) => {
                 let Some(law) = self.el.module.known("Ground::word_apart") else { return Ok(()) };
                 let width = *self.el.a.head_args(ty).1.last().unwrap();
@@ -886,6 +904,14 @@ impl Ground<'_, '_, '_> {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    fn learn_distinct(&mut self, s: &mut State, a: Local, b: Local, proof: Local) -> Result<()> {
+        let nat = self.el.a.put(N::Nat)?;
+        let (path, empty) = (self.equal(nat, a, b)?, self.el.a.put(N::Empty(0))?);
+        let prop = self.el.a.put(N::Pi(path, empty))?;
+        s.queue.push_back(Fact { prop, proof: self.call("Ground::distinct", &[a, b, proof])? });
         Ok(())
     }
 

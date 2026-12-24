@@ -1,0 +1,264 @@
+// A queue of keys with priorities, where the priority of a key can change.
+//
+//     let q := PriorityQueue::empty.insert("write", 3).insert("read", 5);
+//     q.first()                       // Some((3, "write"))
+//     q.insert("read", 1).first()     // Some((1, "read"))
+//
+// It is a map from keys to priorities. A second map has the pairs (priority, key) as
+// its keys, so its first one is the key that is next, and among equal priorities the
+// smallest key. Each operation takes a few steps in the two trees.
+//
+// The queue carries the proof that the two maps agree.
+export import std::data::tree::tree_map;
+import std::core::condition;
+import std::finite::orders;
+import std::tactic::ground;
+
+namespace PriorityQueue<K: Compare, P: Compare> {
+    fn Agree(priorities: TreeMap<K, P>, line: TreeMap<Pair<P, K>, Unit>) → Sort { ∀ k: K, ∀ p: P, line.get((p, k)) = Some(Triv) ↔ priorities.get(k) = Some(p) }
+}
+
+struct PriorityQueue<K: Compare, P: Compare> {
+    priorities: TreeMap<K, P>,
+    line: TreeMap<Pair<P, K>, Unit>,
+    agree: ∥PriorityQueue::Agree(priorities, line)∥,
+}
+
+namespace PriorityQueue<K: Compare, P: Compare> {
+    // The line without the key `k`, whose priority was `old`.
+    fn leave(line: TreeMap<Pair<P, K>, Unit>, k: K, old: Option<P>) → TreeMap<Pair<P, K>, Unit> {
+        match old {
+            None => line,
+            Some(p) => line.remove((p, k)),
+        }
+    }
+
+    // After `leave`, the line has the other keys.
+    theorem get_leave({ priorities: TreeMap<K, P> }, { line: TreeMap<Pair<P, K>, Unit> }, h: Agree(priorities, line), k: K, { old: Option<P> }, now: priorities.get(k) = old, a: K, p: P):
+        leave(line, k, old).get((p, a)) = Some(Triv) ↔ ¬(a = k) ∧ priorities.get(a) = Some(p)
+    {
+        match old generalizing (now) {
+            None => ⟨λ there => {
+                have found: priorities.get(a) = Some(p) := (h(a, p)).mp(there);
+                ⟨λ same => {
+                    rw(same, now) in found;
+                    Option::none_ne_some(p, found, _)
+                }, found⟩
+            }, λ both => (h(a, p)).mpr(both.right)⟩,
+            Some(o) => if same: (p, a) = (o, k) {
+                have key: a = k := cong(λ e => e.snd, (p, a), (o, k), same);
+                ⟨λ there => {
+                    rw(same, SummaryMap::get_remove_here(line, (o, k))) in there;
+                    Option::none_ne_some(Triv, there, _)
+                }, λ both => match both.left(key) {}⟩
+            } else {
+                rw(SummaryMap::get_remove_other(line, same));
+                ⟨λ there => {
+                    have found: priorities.get(a) = Some(p) := (h(a, p)).mp(there);
+                    ⟨λ key => {
+                        rw(key, now) in found;
+                        same(by rw(key, Option::some_inj(o, p, found)))
+                    }, found⟩
+                }, λ both => (h(a, p)).mpr(both.right)⟩
+            },
+        }
+    }
+
+    theorem agree_remove({ priorities: TreeMap<K, P> }, { line: TreeMap<Pair<P, K>, Unit> }, h: Agree(priorities, line), k: K): Agree(priorities.remove(k), leave(line, k, priorities.get(k))) {
+        λ a p => {
+            let left := get_leave(h, k, Refl(), a, p);
+            if same: a = k {
+                rw(same, SummaryMap::get_remove_here(priorities, k));
+                ⟨λ there => match ((get_leave(h, k, Refl(), k, p)).mp(there)).left(Refl()) {}, λ none => Option::none_ne_some(p, none, _)⟩
+            } else {
+                rw(SummaryMap::get_remove_other(priorities, same));
+                ⟨λ there => (left.mp(there)).right, λ found => left.mpr(⟨same, found⟩)⟩
+            }
+        }
+    }
+
+    theorem agree_insert({ priorities: TreeMap<K, P> }, { line: TreeMap<Pair<P, K>, Unit> }, h: Agree(priorities, line), k: K, p: P):
+        Agree(priorities.insert(k, p), (leave(line, k, priorities.get(k))).insert((p, k), Triv))
+    {
+        λ a r => {
+            let rest := leave(line, k, priorities.get(k));
+            if place: (r, a) = (p, k) {
+                have key: a = k := cong(λ e => e.snd, (r, a), (p, k), place);
+                have rank: r = p := cong(λ e => e.fst, (r, a), (p, k), place);
+                rw(key, rank, SummaryMap::get_insert_here(rest, (p, k), Triv), SummaryMap::get_insert_here(priorities, k, p));
+                ⟨λ _ => Refl(), λ _ => Refl()⟩
+            } else {
+                let left := get_leave(h, k, Refl(), a, r);
+                rw(SummaryMap::get_insert_other(rest, Triv, place));
+                if same: a = k {
+                    ⟨λ there => match (left.mp(there)).left(same) {}, λ found => {
+                        rw(same, SummaryMap::get_insert_here(priorities, k, p)) in found;
+                        match place(by rw(same, Option::some_inj(p, r, found))) {}
+                    }⟩
+                } else {
+                    rw(SummaryMap::get_insert_other(priorities, p, same));
+                    ⟨λ there => (left.mp(there)).right, λ found => left.mpr(⟨same, found⟩)⟩
+                }
+            }
+        }
+    }
+}
+
+namespace PriorityQueue<K: Compare, P: Compare> {
+    fn empty → PriorityQueue<K, P> { PriorityQueue { priorities: TreeMap::empty, line: TreeMap::empty, agree: Squash::mk(λ _ p => ⟨λ none => Option::none_ne_some(Triv, none, _), λ none => Option::none_ne_some(p, none, _)⟩) } }
+
+    // The priority of a key.
+    fn get(q: PriorityQueue<K, P>, k: K) → Option<P> { q.priorities.get(k) }
+
+    // Puts `k` into the queue, or changes its priority.
+    fn insert(q: PriorityQueue<K, P>, k: K, p: P) → PriorityQueue<K, P> {
+        PriorityQueue {
+            priorities: q.priorities.insert(k, p),
+            line: (leave(q.line, k, q.get(k))).insert((p, k), Triv),
+            agree: squash_map(q.agree, λ h => agree_insert(h, k, p)),
+        }
+    }
+
+    // Puts `k` into the queue, or lowers its priority to `p`. A smaller one stays.
+    fn lower(q: PriorityQueue<K, P>, k: K, p: P) → PriorityQueue<K, P> {
+        match q.get(k) {
+            None => q.insert(k, p),
+            Some(old) => if old <= p { q } else { q.insert(k, p) },
+        }
+    }
+
+    fn remove(q: PriorityQueue<K, P>, k: K) → PriorityQueue<K, P> { PriorityQueue { priorities: q.priorities.remove(k), line: leave(q.line, k, q.get(k)), agree: squash_map(q.agree, λ h => agree_remove(h, k)) } }
+
+    // The smallest priority, and the key that has it.
+    fn first(q: PriorityQueue<K, P>) → Option<Pair<P, K>> { q.line.first().map(λ e => e.fst) }
+
+    fn size(q: PriorityQueue<K, P>) → ℕ { q.priorities.size() }
+
+    fn to_map(q: PriorityQueue<K, P>) → FinMap<K, P> { q.priorities.to_map() }
+}
+
+// What each operation does to the priorities.
+namespace PriorityQueue<K: Compare, P: Compare> {
+    theorem get_empty(k: K): (empty<K, P>).get(k) = None { Refl() }
+
+    theorem get_insert(q: PriorityQueue<K, P>, k: K, p: P, a: K): q.insert(k, p).get(a) = (if a = k { Some(p) } else { q.get(a) }) { SummaryMap::get_insert(q.priorities, k, p, a) }
+
+    theorem get_remove(q: PriorityQueue<K, P>, k, a: K): q.remove(k).get(a) = (if a = k { None } else { q.get(a) }) { SummaryMap::get_remove(q.priorities, k, a) }
+
+    theorem to_map_insert(q: PriorityQueue<K, P>, k: K, p: P): q.insert(k, p).to_map() = q.to_map().insert(k, p) { SummaryMap::to_map_insert(q.priorities, k, p) }
+
+    theorem to_map_remove(q: PriorityQueue<K, P>, k: K): q.remove(k).to_map() = q.to_map().remove(k) { SummaryMap::to_map_remove(q.priorities, k) }
+}
+
+fn Option::is_dec<A>(o: Option<A>, x: A, dec: ∀ a: A, a = x ∨ ¬(a = x)) → o = Some(x) ∨ ¬(o = Some(x)) {
+    match o {
+        None => Inr(λ h => Option::none_ne_some(x, h, _)),
+        Some(a) => match dec(a) {
+            Inl(e) => Inl(by rw(e)),
+            Inr(no) => Inr(λ h => no(Option::some_inj(a, x, h))),
+        },
+    }
+}
+
+// What `first` finds.
+namespace PriorityQueue<K: Compare, P: Compare> {
+    theorem agreed(q: PriorityQueue<K, P>): Agree(q.priorities, q.line) {
+        λ k p => ⟨
+            λ there => Squash::recover_with(squash_map(q.agree, λ h => (h(k, p)).mp(there)), Option::is_dec(q.get(k), p, λ a => (P.eq_decide(a, p)).dec)),
+            λ found => Squash::recover_with(squash_map(q.agree, λ h => (h(k, p)).mpr(found)), Option::is_dec(q.line.get((p, k)), Triv, λ _ => Inl(Refl()))),
+            ⟩
+    }
+
+    theorem line_first({ q: PriorityQueue<K, P> }, { p: P }, { k: K }, first: q.first() = Some((p, k))): q.line.first() = Some(((p, k), Triv)) {
+        let ⟨⟨place, Triv⟩, found, key⟩ := Option::of_map(first);
+        have same: place = (p, k) := key;
+        by rw(found, same)
+    }
+
+    // The queue has the key with this priority,
+    theorem get_first({ q: PriorityQueue<K, P> }, { p: P }, { k: K }, first: q.first() = Some((p, k))): q.get(k) = Some(p) { (agreed(q)(k, p)).mp(SummaryMap::get_first(line_first(first))) }
+
+    // and no key has a smaller one.
+    theorem first_least({ q: PriorityQueue<K, P> }, { p: P }, { k: K }, first: q.first() = Some((p, k)), { a: K }, { r: P }, found: q.get(a) = Some(r)): p <= r {
+        have before: (p, k) <= (r, a) := SummaryMap::first_least(line_first(first), (agreed(q)(a, r)).mpr(found));
+        if le: p <= r { le } else { match before(Inl(P.lt_of_not_le(le))) {} }
+    }
+
+    theorem first_none({ q: PriorityQueue<K, P> }, none: q.first() = None, a: K): q.get(a) = None {
+        match Option::cases(q.get(a)) {
+            Inl(gone) => gone,
+            Inr(⟨p, found⟩) => {
+                have there: q.line.get((p, a)) = Some(Triv) := (agreed(q)(a, p)).mpr(found);
+                have nobody: q.line.first() = None := Option::of_map_none(none);
+                rw(SummaryMap::first_none(nobody, (p, a))) in there;
+                Option::none_ne_some(Triv, there, _)
+            },
+        }
+    }
+}
+
+// The key is in the queue, with this priority or a smaller one.
+fn PriorityQueue::Within<K: Compare, P: Compare>(q: PriorityQueue<K, P>, k: K, p: P) → Sort { ∃ r: P, q.get(k) = Some(r) ∧ r <= p }
+
+// What `lower` does: nothing gets a larger priority, `k` has at most `p`, and only `k` changes, to `p`.
+namespace PriorityQueue<K: Compare, P: Compare> {
+    theorem within_le({ q: PriorityQueue<K, P> }, { k: K }, { p, r: P }, h: Within(q, k, p), le: p <= r): Within(q, k, r) {
+        let ⟨least, has, small⟩ := h;
+        ⟨least, has, P.le_trans(small, le)⟩
+    }
+
+    theorem within_insert(q: PriorityQueue<K, P>, k: K, p: P): Within(q.insert(k, p), k, p) { ⟨p, SummaryMap::get_insert_here(q.priorities, k, p), P.le_refl(p)⟩ }
+
+    theorem within_lower(q: PriorityQueue<K, P>, k: K, p: P): Within(q.lower(k, p), k, p) {
+        match found: q.get(k) {
+            None => within_insert(q, k, p),
+            Some(old) => if le: old <= p { ⟨old, found, le⟩ } else { within_insert(q, k, p) },
+        }
+    }
+
+    theorem lower_other(q: PriorityQueue<K, P>, { k, a: K }, p: P, other: ¬(a = k)): q.lower(k, p).get(a) = q.get(a) {
+        have insert := SummaryMap::get_insert_other(q.priorities, p, other);
+        match q.get(k) {
+            None => insert,
+            Some(old) => if old <= p { Refl() } else { insert },
+        }
+    }
+
+    theorem lower_within({ q: PriorityQueue<K, P> }, { a: K }, { r: P }, k: K, p: P, h: Within(q, a, r)): Within(q.lower(k, p), a, r) {
+        if same: a = k {
+            rw(same) in h;
+            rw(same);
+            let ⟨s, has, small⟩ := h;
+            match found: q.get(k) {
+                None => Option::none_ne_some(s, trans(_, _, _, sym(_, _, found), has), _),
+                Some(old) => {
+                    have least: old <= r := {
+                        rw(Option::some_inj(old, s, trans(_, _, _, sym(_, _, found), has)));
+                        small
+                    };
+                    if le: old <= p {
+                        ⟨old, found, least⟩
+                    } else {
+                        ⟨p, SummaryMap::get_insert_here(q.priorities, k, p), P.le_trans(P.le_of_lt(P.lt_of_not_le(le)), least)⟩
+                    }
+                },
+            }
+        } else {
+            let ⟨s, has, small⟩ := h;
+            ⟨s, trans(_, _, _, lower_other(q, p, same), has), small⟩
+        }
+    }
+
+    theorem get_lower({ q: PriorityQueue<K, P> }, { k: K }, { p: P }, { a: K }, { r: P }, h: q.lower(k, p).get(a) = Some(r)): q.get(a) = Some(r) ∨ a = k ∧ r = p {
+        if same: a = k {
+            rw(same) in h;
+            rw(same);
+            match found: q.get(k) {
+                None => Inr(⟨Refl(), sym(_, _, Option::some_inj(p, r, trans(_, _, _, sym(_, _, SummaryMap::get_insert_here(q.priorities, k, p)), h)))⟩),
+                Some(old) => if le: old <= p { Inl(trans(_, _, _, sym(_, _, found), h)) } else { Inr(⟨Refl(), sym(_, _, Option::some_inj(p, r, trans(_, _, _, sym(_, _, SummaryMap::get_insert_here(q.priorities, k, p)), h)))⟩) },
+            }
+        } else {
+            Inl(trans(_, _, _, sym(_, _, lower_other(q, p, same)), h))
+        }
+    }
+}

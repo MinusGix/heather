@@ -1,0 +1,20 @@
+// A heap in a given piece of memory, and what a program needs from any heap.
+//
+// `contract.hthr` has the promises, `Heap` and `Limit`. `heap(count)` and `limit(count)` keep
+// them on `count` pages of 512 words. `pages.hthr` and `room.hthr` are the program, and say
+// what it costs.
+//
+// A block of more than a page is a row of free pages. If they don't lie side by side, a
+// `Mover` puts them there, which on Linux is `mremap`. `Alone` is the one for a heap that has
+// nothing but its own memory: it moves nothing.
+export import self::heap::contract;
+export import self::heap::pages;
+export import self::heap::mover;
+export import self::heap::room;
+export import self::heap::state;
+export import self::heap::alone;
+export import self::heap::same;
+export import self::heap::needs;
+export import self::heap::many;
+export import self::heap::fewer;
+export import self::heap::limit;

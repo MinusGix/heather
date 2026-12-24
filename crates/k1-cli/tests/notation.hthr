@@ -3,6 +3,7 @@
 import std::algebra::bound;
 import std::algebra::binomial;
 import std::word;
+import std::num::int::ring;
 import std::num::rat;
 import std::num::rat::field;
 import std::data::bitvec::ring;
@@ -123,3 +124,81 @@ fn Colour::mix(a, b: Colour) → Colour { match a { Red => b, Green => Green } }
 fn Colour::power as ^(a: Colour, n: Nat) → Colour { match n { 0 => Red, _ + 1 with (ih) => Colour::mix(a, ih) } }
 
 theorem green_stays: Colour::Green ^ 5 = Green { Refl() }
+
+// `d ∣ n` says that `d` divides `n`.
+
+theorem seven: 7 ∣ 1001 { Refl() }
+
+theorem of_a_sum(d, a, b: ℕ, h: d ∣ a + b): Divides(d, a + b) { h }
+
+theorem of_both(d, a, b: ℕ, h: d ∣ a, g: d ∣ b): d ∣ a ∧ ¬¬(d ∣ b) { ⟨h, λ no => no(g)⟩ }
+
+theorem of_integers: (-3: Int) ∣ 12 { Refl() }
+
+// `omega` knows what is left and how often `d` goes into `n`.
+theorem of_different_numbers(n, m: ℕ, h: 6 ∣ n, g: 9 ∣ m): 3 ∣ n + m { by omega }
+
+theorem of_any<K: Divisibility>(a, b: K, h: a ∣ b): a ∣ b { h }
+
+fn divides_first(d, n: ℕ) → ℕ { if d ∣ n { n / d } else { 0 } }
+
+theorem in_a_test: divides_first(3, 12) = 4 { Refl() }
+
+inductive Part { Half, Whole }
+
+fn Part::goes_into(a, b: Part) → Sort { a = Half ∨ b = Whole }
+
+instance Divisibility<Part> { divides := Part::goes_into }
+
+theorem half(b: Part): Part::Half ∣ b { Inl(Refl()) }
+
+// `λ => e` is a function of `Unit`.
+
+fn later(f: Unit → ℕ) → ℕ { f(()) + 1 }
+
+theorem after: later(λ => 5) = 6 { Refl() }
+
+theorem same_function: (λ => 5) = (λ(_: Unit) => 5) { Refl() }
+
+fn asked_twice(f: Unit → Unit → ℕ) → ℕ { f(())(()) }
+
+theorem nested: asked_twice(λ => λ => 5) = 5 { Refl() }
+
+// The body of a sum knows the range. A row has a value everywhere, so the proof that `i` is inside isn't a part of the term.
+struct Row<n: ℕ, K> { entry: ℕ → K }
+
+instance<n: ℕ, K> Operator::Index<Row<n, K>, ℕ, K> {
+    within := λ x i => i < n,
+    get := λ x i h => x.entry(i)
+}
+
+struct Table<m: ℕ, n: ℕ, K> { entry: ℕ → ℕ → K }
+
+instance<m: ℕ, n: ℕ, K> Operator::Index<Table<m, n, K>, Pair<ℕ, ℕ>, K> {
+    within := λ A p => p.fst < m ∧ p.snd < n,
+    get := λ A p h => A.entry(p.fst, p.snd)
+}
+
+section<K: CommRing>({ m, n: ℕ }) {
+    fn dot(x, y: Row<n, K>) → K { ∑ i < n, x[i] * y[i] }
+
+    theorem dot_is(x, y: Row<n, K>): dot(x, y) = ∑ i < n, x.entry(i) * y.entry(i) { Refl() }
+
+    theorem dot_comm(x, y: Row<n, K>): dot(x, y) ≈ dot(y, x) { K.sum_congr(n, λ i _ => by ring) }
+
+    fn up_to(x: Row<n + 1, K>) → K { ∏ i <= n, x[i] }
+
+    fn pairs(x: Row<n, K>) → K { ∑ i < n, ∑ j < i, x[i] * x[j] }
+
+    fn total(A: Table<m, n, K>) → K { ∑ i < m, ∑ j < n, A[(i, j)] }
+
+    theorem total_is(A: Table<m, n, K>): total(A) = ∑ i < m, ∑ j < n, A.entry(i, j) { Refl() }
+}
+
+// An element of a list takes the proof, so the term has to say what there is outside.
+fn list_total<K: Semiring>(xs: List<K>) → K { ∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 } }
+
+theorem list_total_one<K: CommRing>(x: K): list_total([x]) ≈ x {
+    rw(list_total);
+    K.zero_add(x)
+}

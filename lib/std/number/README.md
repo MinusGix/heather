@@ -5,7 +5,7 @@
 | File | What is there |
 | --- | --- |
 | [division](division.hthr) | the quotient and the rest, and how products are ordered |
-| [divides](divides.hthr) | `Divides(d, n)` |
+| [divides](divides.hthr) | `d ∣ n` |
 | [gcd](gcd.hthr) | Euclid's algorithm, Bézout's identity |
 | [coprime](coprime.hthr) | numbers without a common factor |
 | [chinese](chinese.hthr) | the Chinese remainder theorem, for two moduli and for a list |
@@ -28,11 +28,11 @@ and Barrett's methods share.
 
 ## An example of each
 
-**Divisibility.** `Divides(d, n)` says that `n % d = 0`, so it can be evaluated. `Divides::factor(h)` gives the `k` with `n = d * k`, and
+**Divisibility.** `d ∣ n` says that `n % d = 0`, so it can be evaluated. `Divides::factor(h)` gives the `k` with `n = d * k`, and
 `Divides::of(k, h)` goes back.
 
 ```heather
-theorem sum_of_multiples({ d, m, n: ℕ }, h: Divides(d, m), g: Divides(d, n)): Divides(d, m + n) { Divides::add(h, g) }
+theorem sum_of_multiples({ d, m, n: ℕ }, h: d ∣ m, g: d ∣ n): d ∣ m + n { Divides::add(h, g) }
 ```
 
 **The gcd.** `bezout` gives the two factors in `Int`.
@@ -45,7 +45,7 @@ theorem bezout_example: OfNat(1071) * -3 + OfNat(462) * 7 = OfNat(gcd(1071, 462)
 **Coprime numbers.** If `d` divides `a * b` and has nothing in common with `a`, it divides `b`.
 
 ```heather
-theorem from_product({ d, a, b: ℕ }, h: Coprime(d, a), g: Divides(d, a * b)): Divides(d, b) { Coprime::divides_of_mul(h, g) }
+theorem from_product({ d, a, b: ℕ }, h: Coprime(d, a), g: d ∣ a * b): d ∣ b { Coprime::divides_of_mul(h, g) }
 ```
 
 **The Chinese remainder theorem.** Sun Tzu asked for a number with rest 2 mod 3, 3 mod 5 and 2 mod 7.
@@ -60,7 +60,7 @@ a billion. `sieve(n)` is good for `n` up to ten thousand.
 
 ```heather
 theorem prime_example: Prime(65537) { Prime::by_test(Refl()) }
-theorem euclids_lemma({ p, a, b: ℕ }, h: Prime(p), g: Divides(p, a * b)): Divides(p, a) ∨ Divides(p, b) { h.divides_mul(g) }
+theorem euclids_lemma({ p, a, b: ℕ }, h: Prime(p), g: p ∣ a * b): p ∣ a ∨ p ∣ b { h.divides_mul(g) }
 theorem always_another(n: ℕ): ∃ p: ℕ, n < p ∧ Prime(p) { infinitely_many_primes(n) }
 ```
 
@@ -110,7 +110,7 @@ theorem in_seven(x, y: Mod(7), h: ¬(y = 0)): x / y * y = x { by ring }
 
 ```heather
 theorem order_example: order((2: Mod(7))) = 3 { Refl() }
-theorem which_powers({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k: ℕ): x ^ k = 1 ↔ Divides(order(x), k) { order_divides(pos, h, k) }
+theorem which_powers({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k: ℕ): x ^ k = 1 ↔ order(x) ∣ k { order_divides(pos, h, k) }
 ```
 
 **RSA.** For every message, also one that isn't coprime to the modulus.
@@ -122,7 +122,7 @@ theorem rsa_again({ p, q, e, d: ℕ }, hp: Prime(p), hq: Prime(q), apart: ¬(p =
 **Fast products mod `n`.** `redc` divides by `r` mod `n`, and never by `n`. With `r = 2^32` that is a shift.
 
 ```heather
-theorem montgomery({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1), t: ℕ): (redc(n, r, inverse, t) * r) % n = t % n { redc_mod(h, t) }
+theorem montgomery({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, t: ℕ): (redc(n, r, inverse, t) * r) % n = t % n { redc_mod(h, t) }
 ```
 
 `redc_word` and `barrett_word` are the same on words. The conditions say when a word is enough: `MontgomeryWords` for `n` and its inverse.
@@ -141,6 +141,4 @@ theorem limbs_example(xs, ys: List<ℕ>, h: len(ys) = 5): value_25519(mul_mod_li
 
 ## Rules here
 
-- `ℕ` has two products that are equal but not the same to the checker ([issue](../../../issues/nat-times-sealed-in-refl.md)). Statements say `a * b`.
-  Functions that should be evaluated say `mul(a, b)`, and `Nat::mul_eq` goes between them.
 - A comment `workaround: [[slug]]` marks what an open issue would make shorter.

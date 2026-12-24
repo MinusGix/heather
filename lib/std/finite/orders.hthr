@@ -1,0 +1,238 @@
+// More types that can be compared: whole numbers, words, `Bool`, pairs and lists.
+// Pairs and lists are compared as in a dictionary.
+export import self::compare;
+import std::core;
+import std::data::bitvec::ring;
+import std::data::list::equal;
+import std::num::int::ring;
+import std::tactic::ground;
+
+// The equality of a type, as the `≈` that classes ask for.
+fn Setoid::eq<A> → Setoid<A> {
+    Setoid {
+        same: λ x y => x = y,
+        refl: λ x => Refl(),
+        symm: λ x y h => by rw(h),
+        trans: λ x y z h g => by rw(h, g),
+    }
+}
+
+// The order of `B` by a number, name or other value that tells its elements
+// apart. `exact` says that `≈` is `=` on `B`.
+fn Order::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) → x = y, exact: ∀ x, y: B, x ≈ y → x = y) → Order<B> {
+    Order {
+        lt: λ x y => f(x) < f(y),
+        le: λ x y => f(x) <= f(y),
+        lt_congr: λ x x2 y y2 h ex ey => {
+            rw(-exact(x, x2, ex), -exact(y, y2, ey));
+            h
+        },
+        lt_irrefl: λ x => A.lt_irrefl(f(x)),
+        lt_trans: λ x y z h g => A.lt_trans(h, g),
+        lt_split: λ x y h z => A.lt_split(h, f(z)),
+        le_of_not_lt: λ x y h => A.le_of_not_lt(h),
+        not_lt_of_le: λ x y h => A.not_lt_of_le(h),
+        le_antisymm: λ x y h g => B.same_of_eq(inj(x, y, A.eq_of_le(h, g))),
+    }
+}
+
+fn Compare::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) → x = y, exact: ∀ x, y: B, x ≈ y → x = y) → @Compare(B, _, Order::along(f, inj, exact)) {
+    Compare {
+        le_decide: λ x y => A.le_decide(f(x), f(y)),
+        eq_decide: λ x y => {
+            let test := A.eq_decide(f(x), f(y));
+            Decide {
+                dec: match test.dec {
+                    Inl(e) => Inl(inj(x, y, e)),
+                    Inr(no) => Inr(λ e => no(by rw(e))),
+                },
+                bit: test.bit,
+                reflects: ⟨λ yes => inj(x, y, test.reflects.left(yes)), λ no e => test.reflects.right(no, by rw(e))⟩,
+            }
+        },
+        compare: λ x y => match A.compare(f(x), f(y)) {
+            Inl(lt) => Inl(lt),
+            Inr(Inl(e)) => Inr(Inl(inj(x, y, e))),
+            Inr(Inr(gt)) => Inr(Inr(gt)),
+        },
+    }
+}
+
+// The same with another test for `=`. A type that had one before its order needs this: `if x = y`
+// has to mean one thing, whether or not the order is imported, and the compiler has machine code
+// for some of these tests.
+fn Compare::testing<A: Order>(by: Compare<A>, test: ∀ x, y: A, Decide<x = y>) → Compare<A> {
+    Compare { le_decide: by.le_decide, eq_decide: test, compare: by.compare }
+}
+
+// The order that a decided `lt` makes: `x <= y` when `y` is not below `x`.
+fn Order::of_lt<B: Setoid>(
+    lt: B → B → Sort,
+    irrefl: ∀ x: B, ¬lt(x, x),
+    transitive: ∀ x, y, z: B, lt(x, y) → lt(y, z) → lt(x, z),
+    compare: ∀ x, y: B, lt(x, y) ∨ x = y ∨ lt(y, x),
+    exact: ∀ x, y: B, x ≈ y → x = y
+) → Order<B>
+{
+    Order {
+        lt: lt,
+        le: λ x y => ¬lt(y, x),
+        lt_congr: λ x x2 y y2 h ex ey => {
+            rw(-exact(x, x2, ex), -exact(y, y2, ey));
+            h
+        },
+        lt_irrefl: irrefl,
+        lt_trans: λ x y z h g => transitive(x, y, z, h, g),
+        lt_split: λ x y h z => match compare(x, z) {
+            Inl(low) => Inl(low),
+            Inr(Inl(e)) => Inr({
+                rw(-e);
+                h
+            }),
+            Inr(Inr(high)) => Inr(transitive(z, x, y, high, h)),
+        },
+        le_of_not_lt: λ x y h => h,
+        not_lt_of_le: λ x y h => h,
+        le_antisymm: λ x y h g => match compare(x, y) {
+            Inl(low) => match g(low) {},
+            Inr(Inl(e)) => B.same_of_eq(e),
+            Inr(Inr(high)) => match h(high) {},
+        },
+    }
+}
+
+inst fn Bool::setoid → Setoid<Bool> { Setoid::eq }
+
+fn Bool::rank(b: Bool) → Nat { if b { 1 } else { 0 } }
+
+theorem Bool::rank_injective(a, b: Bool): Bool::rank(a) = Bool::rank(b) → a = b {
+    match (a, b) {
+        _ => λ h => by ground()
+    }
+}
+
+inst fn Bool::order → Order<Bool> { Order::along(Bool::rank, Bool::rank_injective, λ _ _ h => h) }
+
+inst fn Bool::compare → Compare<Bool> { Compare::testing(Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h), λ x y => Decide::eq_dec) }
+
+inst fn Int::compare → Compare<Int> {
+    Compare::of(λ a b => match ile_dec(b, a) {
+        Inr(no) => Inl(ilt_of_not_le(a, b, no)),
+        Inl(ge) => match ile_dec(a, b) {
+            Inl(le) => Inr(Inl(ile_antisym(a, b, le, ge))),
+            Inr(no) => Inr(Inr(ilt_of_not_le(b, a, no))),
+        },
+    })
+}
+
+inst fn BitVec::order({ n: Nat }) → Order<BitVec(n)> { Order::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h) }
+
+inst fn BitVec::compare({ n: Nat }) → Compare<BitVec(n)> { Compare::testing(Compare::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h), λ x y => BitVec::eq_decide) }
+
+// Pairs: by the first part, and by the second one where the first parts are equal.
+namespace Pair<A: Compare, B: Compare> {
+    fn Lt(p, q: Pair<A, B>) → Sort { p.fst < q.fst ∨ (p.fst = q.fst ∧ p.snd < q.snd) }
+
+    theorem lt_irrefl(p: Pair<A, B>): ¬Lt(p, p) {
+        λ h => match h {
+            Inl(lt) => A.lt_irrefl(p.fst, lt),
+            Inr(both) => B.lt_irrefl(p.snd, both.right),
+        }
+    }
+
+    theorem lt_trans(p, q, r: Pair<A, B>, h: Lt(p, q), g: Lt(q, r)): Lt(p, r) {
+        match (h, g) {
+            (Inl(a), Inl(b)) => Inl(A.lt_trans(a, b)),
+            (Inl(a), Inr(⟨e, _⟩)) => Inl({
+                rw(-e);
+                a
+            }),
+            (Inr(⟨e, _⟩), Inl(b)) => Inl({
+                rw(e);
+                b
+            }),
+            (Inr(⟨e, a⟩), Inr(⟨f, b⟩)) => Inr(⟨by rw(e, f), B.lt_trans(a, b)⟩),
+        }
+    }
+
+    fn compare(p, q: Pair<A, B>) → Lt(p, q) ∨ p = q ∨ Lt(q, p) {
+        match (A.compare(p.fst, q.fst), B.compare(p.snd, q.snd)) {
+            (Inl(lt), _) => Inl(Inl(lt)),
+            (Inr(Inr(gt)), _) => Inr(Inr(Inl(gt))),
+            (Inr(Inl(e)), Inl(lt)) => Inl(Inr(⟨e, lt⟩)),
+            (Inr(Inl(e)), Inr(Inl(f))) => Inr(Inl(Pair::ext(p, q, e, f))),
+            (Inr(Inl(e)), Inr(Inr(gt))) => Inr(Inr(Inr(⟨by rw(e), gt⟩))),
+        }
+    }
+
+    inst fn setoid → Setoid<Pair<A, B>> { Setoid::eq }
+
+    inst fn order → Order<Pair<A, B>> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
+
+    inst fn comparable → Compare<Pair<A, B>> { Compare::of(compare) }
+}
+
+// Lists: by the first place where they differ. A list is below a longer one that it starts.
+namespace List<A: Compare> {
+    fn Lt(xs, ys: List<A>) → Sort {
+        match (ys, xs) {
+            (Nil, _) => Empty,
+            (Cons(_, _), Nil) => Unit,
+            (Cons(y, t), Cons(x, s)) => x < y ∨ (x = y ∧ Lt(s, t)),
+        }
+    }
+
+    theorem lt_irrefl(xs: List<A>): ¬Lt(xs, xs) {
+        match xs {
+            Nil => λ h => h,
+            Cons(x, t) with (ih) => λ h => match h {
+                Inl(lt) => A.lt_irrefl(x, lt),
+                Inr(both) => ih(both.right),
+            }
+        }
+    }
+
+    theorem lt_trans(xs, ys, zs: List<A>): Lt(xs, ys) → Lt(ys, zs) → Lt(xs, zs) {
+        match (xs, ys, zs) {
+            (_, _, Nil) => λ _ g => match g {},
+            (_, Nil, Cons(_, _)) => λ h _ => match h {},
+            (Nil, Cons(_, _), Cons(_, _)) => λ _ _ => Triv,
+            (Cons(x, s), Cons(y, t), Cons(z, u)) => λ h g => match (h, g) {
+                (Inl(a), Inl(b)) => Inl(A.lt_trans(a, b)),
+                (Inl(a), Inr(⟨e, _⟩)) => Inl({
+                    rw(-e);
+                    a
+                }),
+                (Inr(⟨e, _⟩), Inl(b)) => Inl({
+                    rw(e);
+                    b
+                }),
+                (Inr(⟨e, a⟩), Inr(⟨f, b⟩)) => Inr(⟨by rw(e, f), lt_trans(s, t, u, a, b)⟩),
+            },
+        }
+    }
+
+    fn compare(xs, ys: List<A>) → Lt(xs, ys) ∨ xs = ys ∨ Lt(ys, xs) {
+        match (xs, ys) {
+            (Nil, Nil) => Inr(Inl(Refl())),
+            (Nil, Cons(_, _)) => Inl(Triv),
+            (Cons(_, _), Nil) => Inr(Inr(Triv)),
+            (Cons(x, s), Cons(y, t)) => match (A.compare(x, y), compare(s, t)) {
+                (Inl(lt), _) => Inl(Inl(lt)),
+                (Inr(Inr(gt)), _) => Inr(Inr(Inl(gt))),
+                (Inr(Inl(e)), Inl(lt)) => Inl(Inr(⟨e, lt⟩)),
+                (Inr(Inl(e)), Inr(Inl(f))) => Inr(Inl(by rw(e, f))),
+                (Inr(Inl(e)), Inr(Inr(gt))) => Inr(Inr(Inr(⟨by rw(e), gt⟩))),
+            },
+        }
+    }
+
+    inst fn setoid → Setoid<List<A>> { Setoid::eq }
+
+    inst fn order → Order<List<A>> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
+
+    // `if xs = ys` is the usual one, with the test of `A`.
+    fn tests → DecEq<A> { DecEq { eq_dec: λ x y => (A.eq_decide(x, y)).dec, eq_bit: A.is_eq, eq_reflects: λ x y => (A.eq_decide(x, y)).reflects } }
+
+    inst fn comparable → Compare<List<A>> { Compare::testing(Compare::of(compare), λ xs ys => @list_decide(A, tests, xs, ys)) }
+}

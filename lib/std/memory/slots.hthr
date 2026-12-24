@@ -1,0 +1,90 @@
+// `Slots<A, n>` is room for `n` items that are written in any order, as in a hash table.
+//
+//     let mut s := Slots::new<Nat, 8>();
+//     s[5] := 7;
+//     s.get(5, …)
+//
+// New memory holds something, and nobody knows what. So reading a slot takes a proof
+// that it was written, and there is no way to read one that wasn't.
+//
+// `s.look(i)` says what is known about slot `i`: `Some(x)`, or `None` if it wasn't
+// written. It is for proofs. A machine keeps `n` items and doesn't remember which of
+// them were written, so a program that wants to know keeps marks of its own.
+import std::core::condition;
+import self::lists;
+
+struct Slots<A, n: Nat> {
+    slots: List<Option<A>>,
+    size: ∥len(slots) = n∥
+}
+
+fn Slots::new<A, n: Nat>() → Slots<A, n> { Slots { slots: replicate(n, None), size: Squash::mk(len_replicate(n, None)) } }
+
+// What `omega` knows about slots.
+theorem Slots::has_size<A, n: Nat>(s: Slots<A, n>): len(s.slots) = n { Squash::recover_with(s.size, eq_dec(_, _)) }
+
+register omega Slots::has_size;
+
+namespace Slots<A, n: Nat> {
+    fn look(self: Slots<A, n>, i: Nat) → Option<A> { self.slots.slot(i) }
+
+    fn Written(self: Slots<A, n>, i: Nat) → Sort { Bool::IsTrue(self.look(i).is_some()) }
+
+    fn get(self: Slots<A, n>, i: Nat, h: self.Written(i)) → A { Option::get(self.look(i), h) }
+
+    fn set(self: &mut Slots<A, n>, i: Nat, x: A, h: i < n := by omega) {
+        self := Slots { slots: replace(self.slots, i, Some(x)), size: Squash::mk(List::size_replace(self.slots, i, Some(x), self.has_size())) };
+    }
+
+    // Moves the item out. After that the slot counts as not written.
+    fn take(self: &mut Slots<A, n>, i: Nat, h: self.Written(i)) → A {
+        let x := self.get(i, h);
+        self := Slots { slots: replace(self.slots, i, None), size: Squash::mk(List::size_replace(self.slots, i, None, self.has_size())) };
+        x
+    }
+}
+
+// `s[i] := x`.
+instance<A, n: Nat, I: Operator::Position> Operator::Store<Slots<A, n>, I, A> {
+    room := λ s i => I.position(i) < n,
+    put := λ s i x h => Slots::set(s, I.position(i), x, h)
+}
+
+// # What each operation does
+theorem Slots::look_new<A>(n, i: Nat): Slots::new<A, n>().look(i) = None { List::slot_replicate(n, i) }
+
+theorem Slots::look_set<A, n: Nat>(s: Slots<A, n>, i: Nat, x: A, h: i < n, j: Nat): {
+    let was := s;
+    s[i] := x;
+    s.look(j) = if j = i { Some(x) } else { was.look(j) }
+} { List::slot_replace(s.slots, Some(x), i, j, by omega) }
+
+theorem Slots::look_get<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i)): s.look(i) = Some(s.get(i, h)) { Option::some_get(s.look(i), h) }
+
+theorem Slots::written_below<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i)): i < n {
+    have below: i < len(s.slots) := List::slot_below(s.slots, i, h);
+    by omega
+}
+
+// Beyond the last slot there is nothing.
+theorem Slots::look_past<A, n: Nat>(s: Slots<A, n>, i: Nat, h: n <= i): s.look(i) = None {
+    Option::not_some(_, Condition::is_false(_, λ some => {
+        have below: i < n := s.written_below(i, Bool::is_true_of_eq(_, some));
+        by omega
+    }))
+}
+
+theorem Slots::look_take<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i), j: Nat): {
+    let was := s;
+    let _ := s.take(i, h);
+    s.look(j) = if j = i { None } else { was.look(j) }
+} {
+    have below: i < n := s.written_below(i, h);
+    List::slot_replace(s.slots, None, i, j, by omega)
+}
+
+// Slots are known by what `look` says.
+theorem Slots::ext<A, n: Nat>({ s, t: Slots<A, n> }, same: ∀ i: Nat, s.look(i) = t.look(i)): s = t {
+    have slots: s.slots = t.slots := List::slots_ext(s.slots, t.slots, trans(_, _, _, s.has_size(), sym(_, _, t.has_size())), same);
+    eq_subst_r(λ xs => ∀ size: ∥len(xs) = n∥, s = Slots::mk(xs, size), slots, λ _ => Refl())(t.size)
+}

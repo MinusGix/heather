@@ -1,7 +1,7 @@
 # Why checking the library costs what it does
 
 What makes `lib/std`, `lib/x86` and `lib/native` expensive to check, apart from
-slow code in the checker, and five proposals. Nothing here is built. The
+slow code in the checker, and five proposals. The second and the fifth are built. The
 question behind each one was whether the work should exist at all.
 
 Measured on 2026-12-24 at `a21021ce8`, on a cloud machine with four cores and no
@@ -14,14 +14,14 @@ cache, and vary by about 10%. What was sped up before is in
 
 | | Proposal | Measured gain | What it needs |
 |---|---|---|---|
-| 1 | Don't check imports again, and load definitions only when they are opened | x86 −17% CPU time, std −12%, native −12% | a decision about trust, a small change in the fast kernel, one in the loader |
-| 2 | Replace a few dozen proofs by general lemmas | native −62% kernel steps, −25% CPU time; x86 −13% elaborator steps, −14% CPU time | already written, as a [patch](structural-costs-proofs.patch) |
-| 3 | `ground`: try without unfolding first, and don't multiply independent cases | not built. `ground` is 26% of x86 | a change to the tactic |
-| 4 | Let `omega` know signs, sizes and extension of words | not built. It shortens the lemmas of 2 and avoids proofs per bit | lemmas in `std` |
-| 5 | Compute the cache key from the sources | no time. Rules out a kind of mistake | a build script, later a list of tactics for each result |
+| 1 | Don't check imports again, and load definitions only when they are opened | x86 −17% CPU time, std −12%, native −12% | a small change in the fast kernel, one in the loader |
+| 2 | Replace a few dozen proofs by general lemmas | native −35% kernel steps, −25% CPU time; x86 −14% elaborator steps, −14% CPU time | **built** |
+| 3 | `ground`: try without unfolding first | x86: 7% of the elaborator's steps, most of them from a mistake found on the way | **built**, but not the part about independent cases |
+| 4 | Let `omega` know signs, sizes and extension of words | no time. Shorter lemmas, and no proofs per bit | **built** |
+| 5 | Compute the cache key from the sources | no time. Rules out a kind of mistake | **built** |
 
-I'd start with 2 and 5, then 1. Proposals 1 and 2 were not measured together. I
-expect most of both gains to add up, since they concern different work.
+Proposals 1 and 2 were not measured together. I expect most of both gains to
+add up, since they concern different work.
 
 ## Where the time goes
 
@@ -79,9 +79,8 @@ unless it says otherwise.
 | constructors, number patterns, class hierarchies, `simp`, `rw` | 3.3 to 3.9 | known, `scripts/perf` watches them |
 | `omega` chains, facts that aren't used, `k` alternatives | about 2 | linear |
 
-`scripts/perf` has a program for `bv_decide`, but it proves `x + y == y + x`, which
-costs the same at every width. So it doesn't show this growth. `neg` or
-`magnitude` would.
+`scripts/perf` watches `bv_decide` with `x + y == y + x`, which costs the same at every
+width, and since then also with `neg(x) == complement(x) + 1`, which doesn't.
 
 ### What an ideal checker would need
 
@@ -100,6 +99,8 @@ The largest gaps:
   with new numbers, encoded, hashed, and then encoded once more. The hash alone,
   with its copy, is 7% of std in a profile. Writing the bytes once from the kernel's own form
   and hashing those should save most of that. This is a sixth idea, and smaller.
+For types it is done: they are hashed from the kernel's form (`crates/k1-modules/src/content.rs`), which paid for comparing
+every import with what was checked. Definitions and proofs still have the other hash.
 
 ## 1. Imports: check once, load when needed
 
@@ -140,49 +141,74 @@ before, and to say "I need the body of this one". `heather replay` and the small
 kernel stay as they are and still check everything. `docs/trust-base.md` has to say that
 definitions, like theorems, are trusted from the cache.
 
-A middle way keeps the check: one kernel for each process that checks every
-import once. For x86 the checks took 13 s in all while other programs ran, and 0.2 s
-if each declaration counts once. But threads would have to
-share it, which is a larger change to the kernel.
+### Check once and share
+
+A middle way keeps the check: each process checks an import once, and all modules share the
+result. I tried that too, on 2026-12-24, against trusting the cache without a look:
+
+| Kernel time for imports, CPU seconds | Today | Shared | Trusted |
+|---|---:|---:|---:|
+| std | 0.83 | 0.38 | 0.22 |
+| x86 | 9.5 | 2.8 | 2.1 |
+| native | 4.0 | 1.0 | 0.5 |
+
+These are medians of six runs from an empty cache, timed inside the program. The machine was busy: the
+same build took between 73 and 93 s for x86. In quieter rounds the total fell from 70.6 to 66.1 s for
+x86 and from 31.4 to 29.5 s for native. An earlier version that shared only terms went from 73.2 to 66.1 s
+for x86. For std the total stayed within the noise. The cache was the same, byte for byte.
+
+**So the cache needn't be trusted for this.** Checking each import once costs about 1% of the whole check.
+In x86 only 9,009 of 376,649 terms are different, and checking those takes 0.2 s.
+
+**Of the 17%** for x86, 12 were for not checking again. Sharing gets those except for about 1, though the
+whole of it came out smaller in these rounds, at 6 to 10%. The other 5 are definitions that are loaded
+and never opened. That is a matter of the loader and
+has nothing to do with trust, but it only works once imports aren't checked again.
+
+The request to the kernel is in `issues/kernel-takes-over-what-it-checked.md`. The loader follows once
+that is there.
 
 ## 2. General lemmas instead of large proofs
 
-With the [patch](structural-costs-proofs.patch) all of std, x86 and native check
-with `--deny-axioms` at `a21021ce8`. It also applies to master `315292cbb`, but wasn't
-checked there. No statement changes, but
-the four theorems `decodes_arithmetic_alu_b8` to `b64` are replaced by shared
-ones. The full test suite hasn't run on it.
+**Built.** No statement changes, but the four theorems `decodes_arithmetic_alu_b8` to `b64`
+are replaced by shared ones.
 
 | | Before | After |
 |---|---:|---:|
-| native, kernel steps | 323.4M | **122.1M** |
-| native, CPU seconds | 26.8 | 20.1 |
-| x86, elaborator steps | 780.8M | 676.0M |
-| x86, kernel steps | 1154.3M | 1099.6M |
-| x86, CPU seconds | 93.6 | 80.5 |
+| native, kernel steps | 588.5M | **380.1M** |
+| native, elaborator steps | 160.0M | 157.7M |
+| x86, kernel steps | 1154.3M | 1095.7M |
+| x86, elaborator steps | 780.8M | **668.3M** |
 
-**Division** (`native/machine/divide.hthr`). Seven theorems used `bv_decide` at 129 bits.
-Now they follow from lemmas for every width, such as
+Counted at `95250b480`, where native had grown since the table of shares above. CPU time, from
+the trial at `a21021ce8` with nearly the same proofs, in three rounds each: native 26.8 to 20.1 s, x86
+93.6 to 80.5 s.
+
+**Signs and sizes** (`std/data/bitvec/sresize.hthr`, new). Seven theorems about division
+in `native/machine/divide.hthr` used `bv_decide` at 129 bits. Now they follow from lemmas for
+every width, such as
 
 ```
-magnitude(sresize(x, m)) = resize(magnitude(x), m)      // size_of_long, n <= m
-sign_bit(sresize(x, m)) = sign_bit(x)                   // longer_sign
+magnitude(sresize(x, m)) = resize(magnitude(x), m)      // magnitude_sresize, n <= m
+sign_bit(sresize(x, m)) = sign_bit(x)                   // sign_bit_sresize
+resize(neg(x), n) = neg(resize(x, n))                   // resize_neg, n <= m
 ```
 
-202 million kernel steps became 0.8 million. The file grew from 271 to 544 lines.
-Four theorems in `dividing.hthr` become one line each with the same lemmas. That was
-tried, but it isn't in the patch.
+202 million kernel steps became 0.8 million. `dividing.hthr` had six more
+such proofs, three for 8 bits and the same three for 16. They are gone, and
+`shorter` holds for any width up to 32 without being given them.
 
-**Packed fields** (`Proofs/Encode/Digits.hthr`, new). `evexP_reads` says that fields
-packed into a byte can be read back. One lemma says so for any list of fields:
+**Packed fields** (`Proofs/Encode/Digits.hthr`, new). The bytes of the REX2, VEX and EVEX
+prefixes hold several fields each, some of them inverted. Five theorems say that they can be
+read back. One lemma does so for any list of fields, and a second one for inverted fields:
 
 ```
 theorem reads(ds: Digits, i: Nat, ok: Fit(ds)): (pack(ds) / unit(ds, i)) % values(ds, i) == at(ds, i)
 ```
 
-With it, the theorem has 2,400 nodes instead of 522,000 and takes 0.6 million elaborator
-steps instead of 13.7 million, its small lemmas included. `evexZ_reads` works the same way.
-`vex3_reads` and `rex2_byte` probably do.
+What is left to say for a byte is which fields it has. `evexP_reads`, `evexZ_reads`,
+`vex3_reads`, `vvvv_reads` and `rex2_byte` took 21.8 million elaborator steps, and take
+1.1 million now with all the lemmas they use. `evexP_reads` alone had 522,000 nodes.
 
 **A fact that `ground` can't see.** `rex_rex2` needs that `n < 16` and `16 <= n`
 contradict each other. But `n` is a call, which `ground` opens. Stated for any `n`,
@@ -194,65 +220,83 @@ theorem at_least(n, l: Nat, b: Bool, y: n < l, q: l <= n): b == true { by ground
 
 `rex_rex2` went from 20.7 to 0.14 million elaborator steps, `regFits_rex` from 18.0 to
 0.01 and `Fits::below` from 14.9 to 0.6. `PutsOperand::in_opcode`,
-`Reads::maskField` and `Sound::carries` look alike, but weren't tried.
+`Reads::maskField` and `Sound::carries` look alike. Proposal 3 finds the first without a lemma, and `at_least` is gone again.
 
 **One proof for all operand sizes.** Leaving the size a variable makes the
 arithmetic theorems 3.7 times cheaper and half as long. This reaches less far
 than I hoped: only 200 of 995 cases in `Terms/Forms` are repetitions, so about 17%
-of those files' steps in all, of which the patch has 10.7%.
+of those files' steps in all, of which 10.7% are done.
 
-**Costs.** More lines in `divide.hthr`, and someone has to find such lemmas. The x86 files are
-written by `scripts/rattle-import`, so the new proofs belong in its folder `by-hand`,
-which has nothing for `Terms/Forms` yet. The importer wasn't run with them.
+**Costs.** `divide.hthr` is longer than before, and someone has to find such lemmas. The x86 proofs
+are in the folder `by-hand` of `scripts/rattle-import`, so the next import keeps them.
 
 ## 3. `ground`: look before unfolding
 
-`ground` is 26% of x86. Proposal 2 works around two of its habits, one proof at a time.
-Better if the tactic didn't have them:
+**Built**, in part. x86 takes 620.6M elaborator steps instead of 668.3M. The kernel's steps are the same.
 
-- **First try with calls as unknowns**, using only logic and linear arithmetic, and
-  unfold and split only if that fails. That should make `at_least` above needless.
-- **Don't multiply independent cases.** In `if b0 {1} else {0} + if b1 {2} else {0} + …`,
-  it tries all combinations. Each `if` could become a number that is at most 1. For
-  eight of them the same claim then takes 54,000 elaborator steps instead of
-  460,000, and grows nearly linearly.
+| | x86, elaborator steps |
+|---|---:|
+| Before | 668.3M |
+| Try the claims with every call as an unknown first | 667.9M |
+| A hole from around the call isn't one that stands for anything | 631.0M |
+| `all_bytes` without writing out 256 cases, and `rex_rex2` without the lemma `at_least` | 620.6M |
 
-**Costs.** Neither was built. The first adds a failed attempt to each call that does need
-unfolding, so it has to be cheap. Any change in the order of the search alters
-proofs all over x86. Some would break, and would need a hand. Limits on the
-search are no replacement: on the check-speed branch other limits were just luck.
+**Calls as unknowns.** The attempt costs next to nothing: 688 failures in x86 took 14,000 steps together. It
+gains little in x86 today, since proposal 2 had worked around the worst places. But those lemmas aren't needed any more:
+`rex_rex2` without `at_least` took 20.7M steps, and takes 0.26M. With `f` a sum of eight `if`s, `f(x) < 5` and `5 <= f(x)`
+took 666,000 steps, and take 1,800.
+
+**The hole.** This was a mistake, and the largest gain. In `Allows(length = |s| a.length(by ground(f, s)), …)` the type of `s`
+mentions an argument of `Allows` that isn't known yet. `ground` took this hole for one that stands for anything, proved
+its goal, and filled the hole with `()`. The kernel would never accept that. But everything after it in this
+pass was lost, and other calls of `ground` searched in vain: 7.1 of the 7.4M steps of `Allows::left`, and 10.3 of 10.9M of
+`Row_tdcall`. Then the declaration was elaborated again, starting with its type, which worked.
+
+**Independent cases: not built.** The proposal was to turn each `if` in a sum of several into a number that is
+at most 1. In all of x86, claims about numbers that `ground` splits more than three times take 6.4M steps, 1%.
+Some part of that is all there is to gain.
+
+**What is left.** `ground` takes about 130M steps in x86. 17M of them are searches that fail, most of them
+near the goal, before the whole context is tried. 45M are calls without any split, which only evaluate.
 
 ## 4. Words as numbers
 
-`bv_decide` is right for masks and bit tricks. But signs, sizes and extension are
-claims about numbers, and there its proofs grow with the width. `omega` knows
-`+ - * / %`, shifts, `&`, `|` and `resize` on words
-(`std/data/bitvec/facts.hthr`). It lacks `neg`, `sign_bit`, `sresize`,
-`magnitude` and a word chosen by `select`.
+**Built.** `bv_decide` is right for masks and bit tricks. But signs, sizes and extension are
+claims about numbers, and there its proofs grow with the width. `omega` now knows
+`neg`, `sign_bit`, `sresize`, `magnitude` and a word chosen by `Bool::select`, for every width
+(`std/data/bitvec/sresize.hthr`, and through `std::word`). It also proves that two bits
+are equal, as the numbers 0 and 1.
 
-Most of the lemmas for division are "list these facts, then `by omega`". So
-adding the facts should shorten them much, and most such claims would need no
-lemma at all. `longer_sign`, `size_of_long` and the value of `sresize` belong in
-`std` in any case. The last one is proved in x86 already, and now again in native.
+| | Before | After |
+|---|---|---|
+| `magnitude_sresize`, `sresize_signed`, `sign_bit_sresize` | lists of three to six facts, then `by omega` | `by omega` |
+| All of `sresize.hthr`, elaborator and kernel steps (with one new lemma) | 375k, 184k | 490k, 285k |
+| All of `divide.hthr` | 449k, 553k | 486k, 601k |
+| `quotient_bound`, the largest that uses them in the division lemmas | 141k, 69k | 159k, 102k |
+| All of std, x86 and native | | the same, within 0.1M steps |
 
-**Costs.** Each fact with an "or" gives `omega` cases to split, and seven of
-them at once led it to a wrong "counterexample" in one proof. That should be
-understood first. I'd also rather not make `bv_decide` prove all bits in one step: it is
-much more work, and only shifts and carries would gain.
+So the gain is less to write and to know, not less work. It is small for the division lemmas, 5 lines fewer, since
+proposal 2 had already shortened them. `sresize.hthr` lost 22. Finding the facts costs `omega` a little more than being
+given them. New claims about signs need no lemma: `neg(neg(x)) = x` is `by omega`.
+
+**The wrong "counterexample"** came from giving up. Each fact with an "or" makes two cases, and `omega` took them
+all apart in turn, so seven make 128. At its limit of 64 it showed the numbers of an attempt that had left some of the "or"s
+out. Now it tests the numbers on every "or". If they break one, its cases come next. If
+they break none, the counterexample is real. An "or" that has nothing to do with the goal costs nothing any more:
+with twelve of them, a goal that needs one took 96,600 kernel steps, and takes 2,500. At the limit, now 512 attempts,
+`omega` says that it gave up. A claim that does need every combination takes about three times as long as before,
+and none in the library does. `issues/omega-false-counterexample.md` has what is left.
 
 ## 5. The cache key
 
-**What would it cost to compute it?** Almost nothing while running or building. The
-sources that decide a result are the crates `k1`, `k1-arena`, `k1-omega`, `k1-derive`,
-`k1-tactics`, `sat`, `syntax-v2`, `elab-v2-arena` and `k1-modules`, 2.3 MB. A build script
-hashes them in about 7 ms.
+**Built.** `crates/k1-modules/README.md` says what it covers. Hashing 5 MB of sources takes
+0.16 s when building, and nothing when checking.
 
 The price is that every change to them empties the cache, even one that alters no
 result. In the history that I have, 122 commits touch these crates, and 40 of them
-change the key by hand. So it would be emptied three times as often. Refilling it takes about
+changed the key by hand. So it is emptied about three times as often. Refilling it takes about
 45 s for std, x86 and native on four cores. That seems a fair price for never again
-seeing old results hide a mistake. Hashing the sources without comments and
-blank lines would avoid some of it.
+seeing old results hide a mistake.
 
 **Could it be finer?** Yes, but it helps less than it seems:
 
@@ -270,8 +314,8 @@ where none is written.
 
 But only 16 of the 122 commits touch nothing but tactics. The other 106 change
 the elaborator, the kernel, the parser or the modules, and those decide every
-result. And a tactic that a list forgets brings back the old mistake. So I'd do
-the simple key now, and the finer one only if tactics are what people change most.
+result. And a tactic that a list forgets brings back the old mistake. So
+only the simple key is built. The finer one would pay off if tactics were what people change most.
 
 ## Tried, and not worth it
 
@@ -287,15 +331,12 @@ What remains in `Encode/Terms`, a sixth of x86, is evaluating a closed check for
 each form of each instruction, once in the elaborator and once in the kernel. I
 have no good proposal for it.
 
-## Questions for Minus
+## What was decided
 
-80. **Imports.** May a module take definitions from the cache without checking them again,
-    as it does with theorems? *I'd say yes.* `heather replay` would still check everything.
-81. **The patch.** Should it go in, division and the x86 proofs both? *Yes, division first*,
-    since the x86 part has to go through the importer.
-82. **`ground`.** May its search change if a few proofs in x86 then need a hand?
-    *Yes, but only after 81*, so that the gain is measured on what is left.
-83. **Words.** Should the new facts and lemmas go into `std/data/bitvec` now, or wait
-    for the spelling pass over `lib/`? *I'd wait, and keep them in native until then.*
-84. **Cache key.** Is it fine that any change to the crates above empties the cache,
-    about 45 s each time? *I'd say yes.*
+80. **Imports.** Yes, a module may take definitions from the cache without checking them
+    again, but as a stopgap. It isn't needed: checking each import once in a process costs nearly
+    as little, see proposal 1. It waits for the kernel.
+81. **General lemmas.** Done, see proposal 2.
+82. **`ground`.** Done, see proposal 3.
+83. **Words.** Done, see proposal 4.
+84. **Cache key.** Done: any change to the checker's sources empties the cache.

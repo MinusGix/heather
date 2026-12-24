@@ -1,0 +1,102 @@
+// Live variables, as an example of equations over a graph.
+//
+// Each node of a program reads some variables and then writes some. `r` is live at `a`
+// if some path from `a` leads to a node that reads `r`, and no node before that one
+// writes it. So its value is still needed, and must not be thrown away.
+//
+// `code.live()` computes the live variables of every node, and `has_live` says that they
+// are the ones that this definition means.
+export import self::flow;
+import std::tactic::ground;
+
+struct Code<V: Compare, R: Compare> {
+    graph: Graph<V>,
+    reads: V → FinSet<R>,
+    writes: V → FinSet<R>,
+}
+
+// Along `via` from `a`, the variable `r` is read at the end, and not written before.
+fn Needs<V: Compare, R: Compare>(code: Code<V, R>, r: R, a: V, via: List<V>) → Sort {
+    match via generalizing (a) {
+        Nil => (code.reads(a)).has(r) = true,
+        Cons(b, _) with (rest) => code.graph.edge(a, b) = true ∧ (code.writes(a)).has(r) = false ∧ rest(b),
+    }
+}
+
+fn Live<V: Compare, R: Compare>(code: Code<V, R>, a: V, r: R) → Sort { ∃ via: List<V>, Needs(code, r, a, via) }
+
+namespace Code<V: Compare, R: Compare> {
+    // Live before `a` is what `a` reads, and what is live after it and `a` doesn't write.
+    fn flow(code: Code<V, R>) → Flow<V, FinSet<R>> {
+        Flow {
+            graph: code.graph,
+            pass: λ a after => code.reads(a) | (after - code.writes(a)),
+            mono: λ a x y h => FinSet::union_mono(FinSet::le_refl(_), FinSet::diff_mono(h, _)),
+        }
+    }
+
+    // All variables that are read somewhere.
+    fn variables(code: Code<V, R>) → FinSet<R> { code.graph.nodes.elems.joined(code.reads) }
+
+    fn live(code: Code<V, R>) → Table<V, FinSet<R>> {
+        let all := code.variables();
+        code.flow().solve(code.graph.nodes.sum(λ _ => all.size()))
+    }
+
+    theorem live_eq(code: Code<V, R>, { a: V }, here: code.graph.nodes.has(a) = true): code.reads(a) | (code.flow().after(code.live().at, a) - code.writes(a)) = code.live().at(a) {
+        let all := code.variables();
+        have enough: code.graph.nodes.sum(λ _ => (all - FinSet::empty).size()) <= code.graph.nodes.sum(λ _ => all.size()) := {
+            rw(FinSet::diff_empty(all));
+            by omega
+        };
+        code.flow().solve_eq(
+            λ a here => FinSet::union_le(List::le_joined(_, code.reads, a, (List::has_iff_mem(_, a)).mp(here)), FinSet::diff_le(all, _)),
+            λ s => (all - s).size(),
+            λ s t => FinSet::left_lt,
+            _,
+            enough,
+            a,
+            here,
+        )
+    }
+
+    theorem sound(code: Code<V, R>, a: V, r: R): code.live().at(a).has(r) = true → Live(code, a, r) {
+        code.flow().solve_keeps(
+            λ a s => ∀ r: R, s.has(r) = true → Live(code, a, r),
+            λ _ _ none => impossible_ft(none),
+            λ x ih a here r m => if read: (code.reads(a)).has(r) = true { ⟨Nil, read⟩ } else {
+                let after := code.flow().after(x, a);
+                have both: (after.has(r) = true ∧ (code.writes(a)).has(r) = false) := by ground(m, read, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::has_diff(after, code.writes(a), r));
+                let ⟨b, next, m⟩ := List::has_joined(_, x, r, both.left);
+                let ⟨via, needs⟩ := ih(b, r, m);
+                ⟨[b, ..via], trans(_, _, _, sym(_, _, code.graph.has_next(a, b)), (List::has_iff_mem(_, b)).mpr(next)), both.right, needs⟩
+            },
+            _,
+            a,
+            r,
+        )
+    }
+
+    theorem complete(code: Code<V, R>, r: R, via: List<V>, a: V): code.graph.nodes.has(a) = true → Needs(code, r, a, via) → code.live().at(a).has(r) = true {
+        match via generalizing (a) {
+            Nil => λ here read => {
+                rw(-(code.live_eq(here)));
+                FinSet::le_union_left(_, _, r, read)
+            },
+            Cons(b, t) with (ih) => λ here needs => {
+                let ⟨e, kept, rest⟩ := needs;
+                let after := code.flow().after(code.live().at, a);
+                have there: after.has(r) = true := code.flow().le_after(code.live().at, e, r, ih(b, (code.graph.ends(e)).right, rest));
+                rw(-(code.live_eq(here)));
+                by ground(there, kept, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::has_diff(after, code.writes(a), r))
+            }
+        }
+    }
+
+    theorem has_live(code: Code<V, R>, { a: V }, here: code.graph.nodes.has(a) = true, r: R): code.live().at(a).has(r) = true ↔ Live(code, a, r) {
+        ⟨sound(code, a, r), λ h => {
+            let ⟨via, needs⟩ := h;
+            complete(code, r, via, a, here, needs)
+        }⟩
+    }
+}

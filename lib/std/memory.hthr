@@ -1,0 +1,10 @@
+// Memory that a program holds: vectors that grow, buffers of a fixed size, slots that
+// are written in any order, and hash tables. `docs/native/memory-design.md` says how a
+// compiled program gets the room for them.
+export import self::memory::vec;
+export import self::memory::buffer;
+export import self::memory::slots;
+export import self::memory::marked;
+export import self::memory::hash;
+export import self::memory::table;
+export import self::memory::hash_map;

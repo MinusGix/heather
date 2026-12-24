@@ -80,7 +80,7 @@ impl Module {
             vars: self.vars,
             arities: self.arities.clone(),
             names: self.names.clone(),
-            importing: self.importing,
+            loops: self.loops.clone(),
             scope: self.scope.clone(),
             defaults: self.defaults.clone(),
             lends: self.lends.clone(),
@@ -100,9 +100,13 @@ impl Module {
             unlinked: self.unlinked.clone(),
             operator_classes: self.operator_classes.clone(),
             notations: self.notations.clone(),
-            hidden_classes: self.hidden_classes.clone(),
+            unknown: self.unknown.clone(),
+            private: self.private.clone(),
             explaining: self.explaining,
             format_on_demand: self.format_on_demand,
+            told_less: Default::default(),
+            missing: self.missing.clone(),
+            holes: None,
             record_info: false,
             info: Default::default(),
             stop: None,
@@ -111,18 +115,20 @@ impl Module {
             presumed: self.presumed.clone(),
             asked: self.asked.clone(),
             certain: self.certain,
+            blamed: Default::default(),
+            written: Default::default(),
         }
     }
 
     /// Import replay must preserve tactic dispatch, including inline calls
     /// which can select a different arithmetic signature for the whole root.
     pub fn uses_tactics(ast: &s::Ast<'_>, span: Span) -> bool {
-        requested(ast, span).0
+        requested(ast, span).by
     }
 
     /// Order tactics temporarily override an installed omega signature.
     pub fn uses_order(ast: &s::Ast<'_>, span: Span) -> bool {
-        requested(ast, span).2
+        requested(ast, span).order
     }
 
     pub(super) fn operations(&self) -> Option<[u32; 4]> {
@@ -214,7 +220,8 @@ impl Module {
     /// Add a slot to a copy of the checked prefix. Returns the next slot.
     pub(super) fn mirror(&self, db: &mut k1_arena::Arena, id: u32) -> k::Result<u32> {
         if self.is_vacant(id) { db.leave(id + 1); return Ok(id + 1) }
-        replay(db, &self.entry(id)?)
+        // Declarations before this one can have certificates.
+        replay(db, &self.entry(id)?, CERTIFICATE_GAS)
     }
 
     /// A disposable copy of the checked prefix.
@@ -230,6 +237,9 @@ impl Module {
         // The fast kernel has checked these and will check the finished proof. No
         // tactic opens code that comes with its proof.
         let native = self.names.imported("native::native", "Native");
+        let signature = |id| -> k::Result<k::Decl> {
+            Ok(k::Decl::Axiom { univ_params: self.arity(id), ty: self.db.borrow().export(self.db.borrow().decl_type(id)?)? })
+        };
         let add = |id: u32, env: &mut k::Draft| -> Result<()> {
             let mut decl = self.entry(id)?;
             if let k::Decl::Def { univ_params, ty, .. } = &decl
@@ -239,8 +249,18 @@ impl Module {
             }
             match &decl {
                 k::Decl::Def { .. } | k::Decl::Axiom { .. } => env.assume(id, decl)?,
-                _ if (id as usize) < env.len() => { env.fill(id, &decl, GAS)?; }
-                _ => { env.add(&decl, GAS)?; }
+                _ => {
+                    let added = if (id as usize) < env.len() { env.fill(id, &decl, GAS) } else { env.add(&decl, GAS) };
+                    match added {
+                        Ok(_) => {}
+                        // It takes too long to check again. Its names and their types are enough
+                        // for every proof that doesn't compute with it.
+                        Err(k::Error::Fuel | k::Error::Depth | k::Error::Overflow) => {
+                            for id in self.block_entries(id) { env.assume(id, signature(id)?)?; }
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
             }
             Ok(())
         };
@@ -271,8 +291,8 @@ impl Module {
     /// and which. Otherwise it only starts over once it meets one.
     pub(super) fn begins_with_tactics(&self, ast: &s::Ast<'_>, root: s::DeclId) -> bool {
         if !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) || self.operations().is_none() || decreases::measure_for(ast, root).is_some() { return false }
-        let (by, _, order) = requested(ast, ast[root].span);
-        by && !order
+        let requested = requested(ast, ast[root].span);
+        requested.copy && !requested.order
     }
 
     #[cold]
@@ -288,7 +308,7 @@ impl Module {
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         // Only a function or a theorem can bring the arithmetic along.
         if cold && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
-        let (by, omega, order) = requested(ast, ast[root].span);
+        let Requested { copy, omega, order, .. } = requested(ast, ast[root].span);
         let span = ast[root].span;
         let within = |at: Span| at.start >= span.start && at.end <= span.end;
         let loops = ast.syntax.iter().any(|item| match *item {
@@ -301,8 +321,8 @@ impl Module {
         let hole = cold && ast.exprs.iter().any(|n| matches!(n.kind, X::Hole(Some(_)))
             && n.span.start >= span.start && n.span.end <= span.end);
         let asked = self.asked.replace(false);
-        let (by,omega) = (by || loops || hole || asked,omega || loops || hole || asked);
-        if !by && original.message != hooks::SYNC { return Err(original) }
+        let (copy, omega) = (copy || loops || hole || asked, omega || loops || hole || asked);
+        if !copy && original.message != hooks::SYNC { return Err(original) }
         // `linarith` has its own order of `Nat`, which `omega` can't read. In a
         // proof about another type both mean the usual one.
         if order && self.has_orders() {
@@ -359,11 +379,14 @@ impl Module {
     pub(super) fn publish(&mut self, params: u16, before: &[Decl], decl: &Checked, fuel: u64,
         accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
         // A published arena prefix cannot be rewound. Preflight the entire
-        // batch in a disposable arena before touching the checked prefix.
+        // batch in a disposable arena before touching the checked prefix. Both
+        // have the same limit. The order of the terms can differ and with it the
+        // number of steps, so the second time may take twice as many.
+        let part = GAS.max(fuel);
         let mut db = self.replica()?;
         let mut inputs = vec![];
         for d in self.tactics.iter().flat_map(|s| &s.pending) {
-            replay(&mut db, d)?;
+            replay(&mut db, d, part)?;
             inputs.push(if let k::Decl::IndBlock(b) = d {
                 Checked::Block(decreases::import_ind_block(self.db.get_mut(),b).map_err(|_| k::Error::InvalidBlock)?)
             } else {
@@ -372,24 +395,24 @@ impl Module {
         }
         let helpers = inputs.len();
         inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
-        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?)?; }
-        replay(&mut db, &self.reference_input(decl,params)?)?;
+        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?, part)?; }
+        replay(&mut db, &self.reference_input(decl,params)?, fuel)?;
         for input in &inputs {
             let (d, params) = match input {
-                Checked::Block(b) => { self.db.get_mut().add_ind(b,GAS)?; continue }
+                Checked::Block(b) => { self.db.get_mut().add_ind(b,2*GAS)?; continue }
                 Checked::Term(t) => (t.decl, t.univ_params),
                 _ => unreachable!(),
             };
-            let id = self.db.get_mut().add(params, d, GAS.max(fuel))?;
+            let id = self.db.get_mut().add(params, d, 2*part)?;
             if let Decl::Def(_, body) = d { self.unfolds(id, body); }
         }
         let range = match decl {
             Checked::Term(d) => {
-                let id = self.db.get_mut().add(params, d.decl, fuel)?;
+                let id = self.db.get_mut().add(params, d.decl, 2*fuel)?;
                 id..id+1
             }
-            Checked::Block(b) => self.db.get_mut().add_ind(b,GAS)?,
-            Checked::Coind(b) => self.db.get_mut().add_coind(b,GAS)?,
+            Checked::Block(b) => self.db.get_mut().add_ind(b,2*GAS)?,
+            Checked::Coind(b) => self.db.get_mut().add_coind(b,2*GAS)?,
         };
         if let Some(s) = &mut self.tactics { s.pending.clear() }
         inputs.into_iter().for_each(accept);
@@ -445,27 +468,40 @@ pub(super) fn input(db: &mut k1_arena::Arena, d: &k::Decl, slot: &mut dyn FnMut(
     })
 }
 
-pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
+pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl, fuel: u64) -> k::Result<u32> {
     Ok(match input(db, d, &mut Ok)? {
-        // Declarations before this one can have certificates.
-        Checked::Term(t) => db.add(t.univ_params,t.decl,CERTIFICATE_GAS)? + 1,
+        Checked::Term(t) => db.add(t.univ_params,t.decl,fuel)? + 1,
         Checked::Coind(b) => db.add_coind(&b,GAS)?.end,
         Checked::Block(b) => db.add_ind(&b,GAS)?.end,
     })
 }
 
-// Parser nodes are emitted in closing-token order. Inspect only this
-// declaration, including nested proofs, before elaborating its signature.
-pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool,bool) {
-    let mut by = false;
-    let mut requested = (false,false);
-    let start = ast.exprs.partition_point(|n| n.span.end <= span.start);
-    let mut need = |name: &str| match name {
-        "omega" | "cutsat" | "le_unique" | "ring" | "abel" | "ground" => requested.0 = true,
-        "linarith_chain" | "linarith" => requested.1 = true,
-        _ => {}
+/// What the tactics that a declaration mentions need.
+#[derive(Default)]
+pub(super) struct Requested {
+    /// Whether there are any, besides those that only put goals up.
+    by: bool,
+    pub(super) omega: bool,
+    order: bool,
+    /// Whether one of them works on a copy of the checked prefix. That takes a while to make.
+    copy: bool,
+}
+
+/// Which tactics a declaration has, with those in proofs inside it.
+pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> Requested {
+    let mut found = Requested::default();
+    let exprs = ast.exprs_of(span);
+    let mut need = |name: &str| {
+        if matches!(name, "defer" | "apply") { return }
+        found.by = true;
+        found.copy |= !matches!(name, "read" | "rule" | "rules");
+        match name {
+            "omega" | "cutsat" | "le_unique" | "ring" | "abel" | "ground" => found.omega = true,
+            "linarith_chain" | "linarith" => found.order = true,
+            _ => {}
+        }
     };
-    ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).for_each(|n| {
+    exprs.iter().for_each(|n| {
         let mut i = match n.kind {
             X::By(i) => i,
             X::Call(f, _) => {
@@ -473,11 +509,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool,bool) {
                     && p.len() == 1
                     && tactics::is_tactic(ast[p[0].kind])
                 {
-                    let name = ast[p[0].kind];
-                    if !matches!(name, "defer" | "apply") {
-                        by = true;
-                        need(name);
-                    }
+                    need(ast[p[0].kind]);
                 }
                 return;
             }
@@ -486,20 +518,15 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool,bool) {
         if let X::Block(_,Some(b)) = ast[i].kind { i = b }
         if let X::Call(f,_) = ast[i].kind { i = f }
         if let X::Path(p) = &ast[i].kind && p.len()==1 {
-            let name = ast[p[0].kind];
-            if !matches!(name, "defer" | "apply") {
-                by = true;
-                need(name);
-            }
+            need(ast[p[0].kind]);
         } else {
-            by = true;
+            need("");
         }
     });
-    if requested.1 && ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end)
-        .any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
-        requested.0 = true;
+    if found.order && exprs.iter().any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
+        found.omega = true;
     }
-    (by, requested.0, requested.1)
+    found
 }
 
 /// The terms that linear arithmetic can't read, as unknown numbers. Two of
@@ -512,6 +539,45 @@ pub(super) struct Atoms<'a> {
     fuel: k::Fuel,
     /// Each reduced term, and how it was first written.
     found: Vec<(k::Expr, k::Expr)>,
+}
+
+/// How many definitions to go through to find arithmetic.
+pub(super) const NAMES: usize = 8;
+
+/// What a definition says for these arguments, or the arm of a match on a
+/// constructor. That is one step, so a sum or product in it can be seen.
+pub(super) fn unfolded(env: &k::Env, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+    let (head, args) = t.spine();
+    let k::Node::Const(id, ls) = &**head else { return Ok(None) };
+    let mut fuel = k::Fuel::new(GAS);
+    match &env.decl(*id)?.kind {
+        k::Kind::Def(body) => { let f = fuel.levels(body, ls)?; Ok(Some(applied(&mut fuel, f, &args)?)) }
+        &k::Kind::Rec { first, params, prefix, indices: 0 } if let Some(value) = args.get(prefix) => {
+            let (ctor, values) = value.spine();
+            let k::Node::Const(ctor, _) = **ctor else { return Ok(None) };
+            let k::Kind::Ctor { rec, minor, fields } = &env.decl(ctor)?.kind else { return Ok(None) };
+            if rec != id { return Ok(None) }
+            let mut with: Vec<k::Expr> = values[params..].to_vec();
+            for (j, field) in fields.iter().enumerate() {
+                let k::FieldDecl::Rec { member, tele, indices } = field else { continue };
+                if !tele.is_empty() || !indices.is_empty() { return Ok(None) }
+                with.push(k::Node::Const(first + u32::from(*member), ls.clone()).expr()
+                    .apps(args[..prefix].iter().cloned()).app(values[params + j].clone()));
+            }
+            with.extend_from_slice(&args[prefix + 1..]);
+            Ok(Some(applied(&mut fuel, args[*minor].clone(), &with)?))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// `f` with arguments, each put in its place if `f` is a function that says where.
+fn applied(fuel: &mut k::Fuel, mut f: k::Expr, args: &[k::Expr]) -> k::Result<k::Expr> {
+    for (i, x) in args.iter().enumerate() {
+        let k::Node::Lam(_, b) = &*f else { return Ok(f.apps(args[i..].iter().cloned())) };
+        f = fuel.sub(b, x)?;
+    }
+    Ok(f)
 }
 
 /// Unknown `i` is `Const(FIRST - i)` until their number is known.
@@ -538,6 +604,7 @@ impl<'a> Atoms<'a> {
         self.fuel.enter()?;
         let known = match self.linear(t)? {
             Some(x) => x,
+            None if let Some(x) = self.by_name(t)? => x,
             None => {
                 let reduced = self.env.whnf_in(self.universes, self.ctx, t, GAS)?;
                 let reduced = predecessors(&reduced, self.env, &mut self.fuel)?;
@@ -555,6 +622,18 @@ impl<'a> Atoms<'a> {
         };
         self.fuel.leave();
         Ok(known)
+    }
+
+    /// The sum or product that a definition stands for. Reducing it further
+    /// would take `1000 * n` apart a thousand times.
+    fn by_name(&mut self, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+        let mut t = t.clone();
+        for _ in 0..NAMES {
+            let Some(next) = unfolded(self.env, &t)? else { return Ok(None) };
+            t = next;
+            if matches!(**t.spine().0, k::Node::Const(i, _) if i == self.laws.add || i == self.laws.mul) { return self.linear(&t) }
+        }
+        Ok(None)
     }
 
     /// A known term with equal arguments. Give up on a hard comparison.

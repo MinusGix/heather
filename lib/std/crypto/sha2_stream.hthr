@@ -507,7 +507,7 @@ namespace Sha2 {
         chain(len_append(m, Cons(BitVec::ofNat(128, n := 8), append(zero_bytes(z), tail))), chain(cong_fn(add(n), next_eq(h)), pad_size(n, z, f)))
     }
 
-    theorem pad_aligned(p: Sha2, m: List<BitVec(8)>, pos: 0 < block_bytes(p)): Divides(block_bytes(p), len(pad(p, m))) { chain(cong_fn(|n: Nat| mod(n, block_bytes(p)), len_pad(p, m)), round_up_dvd(len(m) + 1 + length_bytes(p), block_bytes(p), pos)) }
+    theorem pad_aligned(p: Sha2, m: List<BitVec(8)>, pos: 0 < block_bytes(p)): block_bytes(p) ∣ len(pad(p, m)) { chain(cong_fn(|n: Nat| mod(n, block_bytes(p)), len_pad(p, m)), round_up_dvd(len(m) + 1 + length_bytes(p), block_bytes(p), pos)) }
 
     theorem len_blocks(p: Sha2, m: List<BitVec(8)>): len(blocks(p, m)) == div(round_up(len(m) + 1 + length_bytes(p), block_bytes(p)), block_bytes(p)) { chain(len_pieces(16, div(len(pad(p, m)), block_bytes(p)), words(p, pad(p, m))), cong_fn(|n: Nat| div(n, block_bytes(p)), len_pad(p, m))) }
 }

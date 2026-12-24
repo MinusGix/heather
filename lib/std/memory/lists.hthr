@@ -1,0 +1,266 @@
+// Lists that change at their end or at one place, as an array does. `Vec`, `Buffer`
+// and `Slots` have such a list as their value.
+//
+// `nth(xs, i)` is `Some(x)` or `None`, and the theorems say what it is after a
+// change, for every `i`. `xs.slot(i)` does the same for a list of slots.
+import std::core;
+import std::core::condition;
+import std::core::loop;
+export import std::num;
+export import std::data::list::list;
+export import std::data::list::words;
+export import std::data::list::facts;
+export import std::tactic::ground;
+
+// What `if h: b { yes(h) } else { no }` is, whichever way the test goes. For a test
+// that is a proposition, `Condition::if_rule` in `std::core::loop` says it. These
+// rules should be there too: [[rules-for-an-if-that-uses-its-test]].
+theorem Bool::if_rule<A>(b: Bool): ∀ yes: b = true → A, ∀ no: A, ∀ Q: A → Sort, (∀ h: b = true, Q(yes(h))) → (b = false → Q(no)) → Q(if h: b { yes(h) } else { no }) {
+    match b {
+        false => λ _ _ _ _ skipped => skipped(Refl()),
+        true => λ _ _ _ taken _ => taken(Refl())
+    }
+}
+
+// The same when both sides use what the test found.
+theorem Bool::if_both<A>(b: Bool): ∀ yes: b = true → A, ∀ no: b = false → A, ∀ Q: A → Sort, (∀ h: b = true, Q(yes(h))) → (∀ h: b = false, Q(no(h))) → Q(if h: b { yes(h) } else { no(h) }) {
+    match b {
+        false => λ _ _ _ _ skipped => skipped(Refl()),
+        true => λ _ _ _ taken _ => taken(Refl())
+    }
+}
+
+// When it is known how the test goes, `if h: P { … } else { … }` is one of its sides.
+// Such an `if` looks at the bit of the test, so `yes` gets what that says.
+theorem Bool::if_taken<A>({ b: Bool }, { yes: b = true → A }, { no: A }, on: b = true, { side: A }, same: ∀ e: b = true, yes(e) = side): (if e: b { yes(e) } else { no }) = side { Bool::if_rule(b, yes, no, λ r => r = side, same, λ off => false_elim(clash(trans(_, _, _, sym(_, _, off), on)))) }
+
+theorem Bool::if_skipped<A>({ b: Bool }, { yes: b = true → A }, { no: A }, off: b = false): (if e: b { yes(e) } else { no }) = no { Bool::if_rule(b, yes, no, λ r => r = no, λ on => false_elim(clash(trans(_, _, _, sym(_, _, off), on))), λ _ => Refl()) }
+
+theorem Bool::on_or_off(b: Bool): b = true ∨ b = false {
+    match b {
+        false => Inr(Refl()),
+        true => Inl(Refl())
+    }
+}
+
+// What a proof says about the bit of a test.
+theorem Condition::on<P>(inst d: Decide<P>, h: P): d.bit = true {
+    match Bool::on_or_off(d.bit) {
+        Inl(on) => on,
+        Inr(off) => false_elim(Condition::no(d, off, h))
+    }
+}
+
+theorem Condition::off<P>(inst d: Decide<P>, not: ¬P): d.bit = false { Condition::is_false(_, λ on => not(Condition::yes(d, on))) }
+
+namespace List<A> {
+    theorem nth_append_last(xs: List<A>, x: A): ∀ i: Nat, nth(append(xs, [x]), i) = (if i = len(xs) { Some(x) } else { nth(xs, i) }) {
+        match xs {
+            Nil => λ i => match i {
+                0 => Refl(),
+                i + 1 => Refl()
+            },
+            Cons(_, _) with (ih) => λ i => match i {
+                0 => Refl(),
+                i + 1 => ih(i)
+            }
+        }
+    }
+
+    // All but the last item, and the last one.
+    fn split_last(xs: List<A>) → Pair<List<A>, Option<A>> {
+        match xs {
+            Nil => (Nil, None),
+            Cons(x, _) with (ih) => match ih.snd {
+                None => (Nil, Some(x)),
+                Some(last) => (Cons(x, ih.fst), Some(last))
+            }
+        }
+    }
+
+    theorem split_last_append(xs: List<A>, x: A): split_last(append(xs, [x])) = (xs, Some(x)) {
+        match xs {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => by ground(ih)
+        }
+    }
+
+    theorem len_split_last(xs: List<A>): len(split_last(xs).fst) <= len(xs) {
+        match xs {
+            Nil => by omega,
+            Cons(_, _) with (ih) => by ground(ih)
+        }
+    }
+
+    theorem split_last_fits(xs: List<A>, { n: Nat }, h: len(xs) <= n): len(split_last(xs).fst) <= n {
+        have shorter: len(split_last(xs).fst) <= len(xs) := len_split_last(xs);
+        by omega
+    }
+
+    theorem put_at_fits(xs: List<A>, { i, n: Nat }, x: A, h: i < len(xs), fits: len(xs) <= n): len(put_at(xs, i, x, h)) <= n { by omega }
+
+    theorem replicate_fits(n: Nat, x: A): len(replicate(n, x)) <= n {
+        have same: len(replicate(n, x)) = n := len_replicate(n, x);
+        by omega
+    }
+
+    // Something made of a list and a proof that it fits is known by the list.
+    theorem with_fits<B>({ n: Nat }, make: (xs: List<A>) → len(xs) <= n → B, { xs, ys: List<A> }, same: xs = ys, p: len(xs) <= n, q: len(ys) <= n): make(xs, p) = make(ys, q) {
+        eq_subst_r(λ zs => ∀ r: len(zs) <= n, make(xs, p) = make(zs, r), same, λ r => cong(make(xs), _, _, le_unique(_, _, p, r)))(q)
+    }
+
+    theorem nth_replace(xs: List<A>, x: A): ∀ i, j: Nat, i < len(xs) → nth(replace(xs, i, x), j) = (if j = i { Some(x) } else { nth(xs, j) }) {
+        match xs {
+            Nil => λ i _ h => false_elim(below_empty(i, h)),
+            Cons(_, t) with (ih) => λ i j h => match (i, j) {
+                (0, 0) => Refl(),
+                (0, j + 1) => Refl(),
+                (i + 1, 0) => Refl(),
+                (i + 1, j + 1) => ih(i, j, by omega)
+            }
+        }
+    }
+}
+
+// # Slots
+theorem Option::not_some<A>(o: Option<A>): o.is_some() = false → o = None {
+    match o {
+        None => λ _ => Refl(),
+        Some(_) => λ no => by ground()
+    }
+}
+
+theorem Option::some_get<A>(o: Option<A>): ∀ h: Bool::IsTrue(o.is_some()), o = Some(Option::get(o, h)) {
+    match o {
+        None => λ h => false_elim(h),
+        Some(_) => λ _ => Refl()
+    }
+}
+
+namespace List<A> {
+    // To empty a place that is empty changes nothing.
+    theorem already_empty(at: Nat → Option<A>, i: Nat, empty: at(i) = None, j: Nat): at(j) = if j = i { None } else { at(j) } {
+        if e: j = i {
+            rw(e);
+            empty
+        } else { Refl() }
+    }
+
+    // Slot `i` of a list of slots. Past the end nothing is written.
+    fn slot(xs: List<Option<A>>, i: Nat) → Option<A> {
+        match nth(xs, i) {
+            None => None,
+            Some(slot) => slot
+        }
+    }
+
+    theorem slot_replicate(n: Nat): ∀ i: Nat, slot(replicate(n, None<A>), i) = None {
+        match n {
+            0 => λ _ => Refl(),
+            _ + 1 with (ih) => λ i => match i {
+                0 => Refl(),
+                i + 1 => ih(i)
+            }
+        }
+    }
+
+    theorem slot_replace(xs: List<Option<A>>, x: Option<A>): ∀ i, j: Nat, i < len(xs) → slot(replace(xs, i, x), j) = (if j = i { x } else { slot(xs, j) }) {
+        match xs {
+            Nil => λ i _ h => false_elim(below_empty(i, h)),
+            Cons(_, t) with (ih) => λ i j h => match (i, j) {
+                (0, 0) => Refl(),
+                (0, j + 1) => Refl(),
+                (i + 1, 0) => Refl(),
+                (i + 1, j + 1) => ih(i, j, by omega)
+            }
+        }
+    }
+
+    theorem slot_below(xs: List<Option<A>>): ∀ i: Nat, Bool::IsTrue(slot(xs, i).is_some()) → i < len(xs) {
+        match xs {
+            Nil => λ _ h => false_elim(h),
+            Cons(_, _) with (ih) => λ i => match i {
+                0 => λ _ => by omega,
+                i + 1 => λ h => {
+                    have below: i < len(_) := ih(i, h);
+                    by omega
+                }
+            }
+        }
+    }
+
+    theorem size_replace(xs: List<Option<A>>, i: Nat, x: Option<A>, { n: Nat }, size: len(xs) = n): len(replace(xs, i, x)) = n { trans(_, _, _, length_replace(xs, i, x), size) }
+
+    theorem slots_ext(xs: List<Option<A>>): ∀ ys: List<Option<A>>, len(xs) = len(ys) → (∀ i: Nat, slot(xs, i) = slot(ys, i)) → xs = ys {
+        match xs {
+            Nil => λ ys => match ys {
+                Nil => λ _ _ => Refl(),
+                Cons(_, _) => λ size _ => by ground()
+            },
+            Cons(x, s) with (ih) => λ ys => match ys {
+                Nil => λ size _ => by ground(),
+                Cons(y, t) => λ size same => cong_cons(x, y, s, t, same(0), ih(t, by omega, λ i => same(Succ(i))))
+            }
+        }
+    }
+}
+
+// Lists and options can be compared if their items can.
+fn List::same_or_not<A>(items: ∀ x, y: A, x = y ∨ ¬(x = y), xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {
+    match (xs, ys) {
+        (Nil, Nil) => Inl(Refl()),
+        (Nil, Cons(_, _)) => Inr(λ e => by ground()),
+        (Cons(_, _), Nil) => Inr(λ e => by ground()),
+        (Cons(x, s), Cons(y, t)) => match (items(x, y), same_or_not(items, s, t)) {
+            (Inl(e), Inl(f)) => Inl(cong_cons(x, y, s, t, e, f)),
+            (Inr(no), _) => Inr(λ e => no((cons_inj(x, y, s, t, e)).fst)),
+            (_, Inr(no)) => Inr(λ e => no((cons_inj(x, y, s, t, e)).snd)),
+        }
+    }
+}
+
+fn Option::same_or_not<A>(items: ∀ x, y: A, x = y ∨ ¬(x = y), o, p: Option<A>) → o = p ∨ ¬(o = p) {
+    match (o, p) {
+        (None, None) => Inl(Refl()),
+        (None, Some(_)) => Inr(λ e => by ground()),
+        (Some(_), None) => Inr(λ e => by ground()),
+        (Some(x), Some(y)) => match items(x, y) {
+            Inl(e) => Inl(cong(Some, _, _, e)),
+            Inr(no) => Inr(λ e => no(Option::some_inj(x, y, e))),
+        }
+    }
+}
+
+// # Marks
+namespace List<A> {
+    theorem marks_replicate(n: Nat): replicate(n, false) = map(replicate(n, None<A>), λ slot => slot.is_some()) {
+        match n {
+            0 => Refl(),
+            _ + 1 with (ih) => cong(Cons(false), _, _, ih)
+        }
+    }
+
+    theorem marks_replace(xs: List<Option<A>>, x: Option<A>): ∀ i: Nat, replace(map(xs, λ slot => slot.is_some()), i, x.is_some()) = map(replace(xs, i, x), λ slot => slot.is_some()) {
+        match xs {
+            Nil => λ i => match i {
+                0 => Refl(),
+                _ + 1 => Refl()
+            },
+            Cons(_, _) with (ih) => λ i => match i {
+                0 => Refl(),
+                i + 1 => cong(Cons(_), _, _, ih(i))
+            }
+        }
+    }
+
+    // The mark at `i` is that of slot `i`.
+    theorem nth_marks(xs: List<Option<A>>): ∀ i: Nat, i < len(xs) → nth(map(xs, λ slot => slot.is_some()), i) = Some(slot(xs, i).is_some()) {
+        match xs {
+            Nil => λ i h => false_elim(below_empty(i, h)),
+            Cons(_, t) with (ih) => λ i => match i {
+                0 => λ _ => Refl(),
+                i + 1 => λ h => ih(i, by omega)
+            }
+        }
+    }
+}

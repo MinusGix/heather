@@ -1,26 +1,20 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The compiler needs the buffer and the total from one loop, and makes two loops. The second would need the buffer as it was. The reader's branch has repaired this.
+As fast as gcc -O2, with one loop for the buffer and the total. The load is an instruction of its own, and gcc adds the word straight from memory.
 
 Cycles for one word: the best round, and the worst in brackets.
 
-| size | gcc -O2 | gcc -O3 -march=native | rustc -O |
-|--:|--:|--:|--:|
-| 4,096 | 0.91 (0.95) | 0.91 (0.95) | 0.95 (1.00) |
-| 131,072 | 0.90 (0.98) | 0.88 (1.29) | 0.88 (0.92) |
-| 4,194,304 | 0.97 (1.05) | 0.91 (0.97) | 0.93 (1.01) |
-| instructions | 5.02 | 5.02 | 2.44 |
-| bytes of code | 31 | 31 | 127 |
-
-The compiler refuses `prefix_sums`:
-
-```
-it needs a buffer as it was before it changed, in a loop or after a call
-```
+| size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
+|--:|--:|--:|--:|--:|
+| 4,096 | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) | 0.92 (1.00) |
+| 131,072 | 0.98 (0.98) | 0.94 (0.98) | 0.97 (0.98) | 0.98 (0.98) |
+| 4,194,304 | 1.08 (1.10) | 1.08 (1.10) | 1.09 (1.10) | 1.09 (1.10) |
+| instructions | 6.06 | 5.02 | 5.02 | 2.44 |
+| bytes of code | 78 | 31 | 31 | 127 |
 
 ## Heather
 
@@ -60,19 +54,35 @@ void prefix_sums(uint32_t *xs, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-gcc -O2
-       ·  test rsi,rsi
-       ·  je L2
-       ·  lea rdx,[rdi+rsi*4]
-       ·  xor eax,eax
-       ·  nop DWORD PTR [rax+rax*1+0x0]
-L1:
-    1.00  add eax,DWORD PTR [rdi]
-    1.00  add rdi,0x4
-    1.00  mov DWORD PTR [rdi-0x4],eax
-    1.00  cmp rdi,rdx
-    1.00  jne L1
-L2:
+Heather                                    gcc -O2
+L1:                                               ·  test rsi,rsi
+       ·  mov eax,0x0                             ·  je L2
+       ·  mov ecx,0x0                             ·  lea rdx,[rdi+rsi*4]
+       ·  cmp rax,rdx                             ·  xor eax,eax
+       ·  jae L3                                  ·  nop DWORD PTR [rax+rax*1+0x0]
+L2:                                        L1:
+    1.00  mov r8d,DWORD PTR [rdi+rax*4]        1.00  add eax,DWORD PTR [rdi]
+    1.00  add ecx,r8d                          1.00  add rdi,0x4
+    1.00  mov DWORD PTR [rdi+rax*4],ecx        1.00  mov DWORD PTR [rdi-0x4],eax
+    1.00  add rax,0x1                          1.00  cmp rdi,rdx
+    1.00  cmp rax,rdx                          1.00  jne L1
+    1.00  jb L2                            L2:
+L3:                                               ·  ret
+       ·  mov rax,rdi                                nop
+       ·  mov rdx,rsi
        ·  ret
-          nop
+L4:
+       ·  mov eax,0x0
+       ·  cmp rdx,rsi
+       ·  setbe al
+       ·  ret
+a call starts here:
+       ·  cld
+       ·  call L4
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
+          xchg ax,ax
 ```
+
+`instructions` in bench/programs.toml is 6.06 for this machine code.

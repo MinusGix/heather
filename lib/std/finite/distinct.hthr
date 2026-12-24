@@ -1,0 +1,278 @@
+// Lists in order without repetitions. For every list there is one with the same
+// elements, `xs.distinct()`. Finite sets and the keys of finite maps are such lists.
+export import self::sorted;
+import std::core::condition;
+import std::tactic::ground;
+
+// Whether `a` is in a list, as a value that `if` can test.
+fn List::has<A: Compare>(xs: List<A>, a: A) → Bool {
+    match xs {
+        Nil => false,
+        Cons(x, t) with (ih) => if a = x { true } else { ih }
+    }
+}
+
+// The place of `x` in a list, counted from 0.
+fn List::place<A: Compare>(xs: List<A>, x: A) → ℕ {
+    match xs {
+        Nil => 0,
+        Cons(y, _) with (later) => if x = y { 0 } else { Succ(later) }
+    }
+}
+
+// Each element is below the ones after it, so none occurs twice.
+fn Increasing<A: Order>(xs: List<A>) → Sort { Pairwise(xs, A.lt) }
+
+// Puts `x` in its place, unless it is there.
+fn List::insert_new<A: Compare>(xs: List<A>, x: A) → List<A> {
+    match xs {
+        Nil => [x],
+        Cons(y, t) with (ih) => if x = y { [y, ..t] } else { if x <= y { [x, y, ..t] } else { [y, ..ih] } }
+    }
+}
+
+// The elements of a list, in order and once each.
+fn List::distinct<A: Compare>(xs: List<A>) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, t) with (ih) => ih.insert_new(x)
+    }
+}
+
+namespace List<A: Compare> {
+    theorem has_iff_mem(xs: List<A>, a: A): xs.has(a) = true ↔ Mem(a, xs) {
+        match xs {
+            Nil => by ground(),
+            Cons(x, t) with (ih) => by ground(ih, A.eq_bit(a, x))
+        }
+    }
+
+    theorem has_head(xs: List<A>, a, other: A): xs.has(a) = true → xs.has(head_or(xs, other)) = true {
+        match xs {
+            Nil => λ none => impossible_ft(none),
+            Cons(x, t) => λ _ => (has_iff_mem([x, ..t], x)).mpr(Inl(Refl()))
+        }
+    }
+
+    theorem head_eq(xs: List<A>, a, x, y: A): xs.has(a) = true → head_or(xs, x) = head_or(xs, y) {
+        match xs {
+            Nil => λ none => impossible_ft(none),
+            Cons(_, _) => λ _ => Refl()
+        }
+    }
+
+    theorem has_append(xs, ys: List<A>, a: A): append(xs, ys).has(a) = (xs.has(a) || ys.has(a)) {
+        match xs {
+            Nil => Refl(),
+            Cons(x, t) with (ih) => by ground(ih)
+        }
+    }
+
+    theorem has_filter(xs: List<A>, p: A → Bool, a: A): filter(xs, p).has(a) = (xs.has(a) && p(a)) {
+        match xs {
+            Nil => Refl(),
+            Cons(x, t) with (ih) => by ground(ih, A.eq_bit(a, x))
+        }
+    }
+
+    theorem has_insert_new(xs: List<A>, x, a: A): xs.insert_new(x).has(a) = [x, ..xs].has(a) {
+        match xs {
+            Nil => Refl(),
+            Cons(y, t) with (ih) => by ground(List::insert_new, ih, A.eq_bit(x, y))
+        }
+    }
+
+    theorem insert_new_lt({ x, y: A }, h: x < y, t: List<A>): [y, ..t].insert_new(x) = [x, y, ..t] { trans(_, _, _, Condition::skipped(A.ne_of_lt(h)), Condition::taken(A.le_of_lt(h))) }
+
+    theorem insert_new_eq({ x, y: A }, h: x = y, t: List<A>): [y, ..t].insert_new(x) = [y, ..t] { Condition::taken(h) }
+
+    theorem insert_new_gt({ x, y: A }, h: y < x, t: List<A>): [y, ..t].insert_new(x) = [y, ..t.insert_new(x)] { trans(_, _, _, Condition::skipped(λ e => A.ne_of_lt(h, sym(_, _, e))), Condition::skipped(A.not_le_of_lt(h))) }
+
+    theorem has_distinct(xs: List<A>, a: A): xs.distinct().has(a) = xs.has(a) {
+        match xs {
+            Nil => Refl(),
+            Cons(x, t) with (ih) => {
+                rw(has_insert_new(t.distinct(), x));
+                by ground(ih)
+            }
+        }
+    }
+}
+
+namespace Increasing<A: Compare> {
+    theorem sorted({ xs: List<A> }, h: Increasing(xs)): Sorted(xs) { pairwise_mono(xs, A.lt, A.le, λ x y lt => A.le_of_lt(lt), h) }
+
+    // `y` goes to the front if it is below the first element, and so below all of them.
+    theorem cons({ x, y: A }, { t: List<A> }, lt: x < y, h: Increasing([y, ..t])): Increasing([x, y, ..t]) {
+        ⟨λ z m => match m {
+            Inl(e) => {
+                rw(e);
+                lt
+            },
+            Inr(m) => A.lt_trans(lt, h.fst(z, m)),
+        }, h⟩
+    }
+
+    theorem insert_new(xs: List<A>, x: A): Increasing(xs) → Increasing(xs.insert_new(x)) {
+        match xs {
+            Nil => λ h => ⟨λ y none => match none {}, Triv⟩,
+            Cons(y, t) with (ih) => λ h => {
+                have later: (y < x → ∀ z: A, Mem(z, t.insert_new(x)) → y < z) := λ lt z m => {
+                    have there: [x, ..t].has(z) = true := {
+                        rw(-List::has_insert_new(t, x, z));
+                        (List::has_iff_mem(t.insert_new(x), z)).mpr(m)
+                    };
+                    match (List::has_iff_mem([x, ..t], z)).mp(there) {
+                        Inl(e) => {
+                            rw(e);
+                            lt
+                        },
+                        Inr(m) => h.fst(z, m),
+                    }
+                };
+                match A.compare(x, y) {
+                    Inl(lt) => {
+                        rw(List::insert_new_lt(lt, t));
+                        cons(lt, h)
+                    },
+                    Inr(Inl(e)) => {
+                        rw(List::insert_new_eq(e, t));
+                        h
+                    },
+                    Inr(Inr(gt)) => {
+                        rw(List::insert_new_gt(gt, t));
+                        ⟨later(gt), ih(h.snd)⟩
+                    },
+                }
+            }
+        }
+    }
+
+    theorem distinct(xs: List<A>): Increasing(xs.distinct()) {
+        match xs {
+            Nil => Triv,
+            Cons(x, t) with (ih) => insert_new(t.distinct(), x, ih)
+        }
+    }
+
+    theorem head_new({ x: A }, { t: List<A> }, h: Increasing([x, ..t])): t.has(x) = false {
+        Condition::is_false(t.has(x), λ again => A.lt_irrefl(x, h.fst(x, (List::has_iff_mem(t, x)).mp(again))))
+    }
+
+    // In such a list, `count` says no more than `has`.
+    theorem count(xs: List<A>, a: A): Increasing(xs) → xs.count(a) = (if xs.has(a) { 1 } else { 0 }) {
+        match xs {
+            Nil => λ h => Refl(),
+            Cons(x, t) with (ih) => λ h => by ground(ih(h.snd), head_new(h), A.eq_bit(a, x))
+        }
+    }
+
+    theorem unique(xs, ys: List<A>, hx: Increasing(xs), hy: Increasing(ys), same: ∀ a: A, xs.has(a) = ys.has(a)): xs = ys {
+        Sorted::unique(xs, ys, sorted(hx), sorted(hy), λ a => by rw(count(xs, a, hx), count(ys, a, hy), same(a)))
+    }
+
+    theorem distinct_distinct({ xs: List<A> }, h: Increasing(xs)): xs.distinct() = xs {
+        unique(xs.distinct(), xs, distinct(xs), h, List::has_distinct(xs))
+    }
+
+    fn dec(xs: List<A>) → Increasing(xs) ∨ ¬Increasing(xs) {
+        match List::eq_dec(xs.distinct(), xs) {
+            Inl(e) => Inl({
+                rw(-e);
+                distinct(xs)
+            }),
+            Inr(no) => Inr(λ h => no(distinct_distinct(h))),
+        }
+    }
+
+    // A hidden proof can be found again.
+    theorem recover({ xs: List<A> }, h: ∥Increasing(xs)∥): Increasing(xs) { Squash::recover_with(h, dec(xs)) }
+}
+
+// Whether `p` holds for each element, and for some element.
+fn List::all<A>(xs: List<A>, p: A → Bool) → Bool {
+    match xs {
+        Nil => true,
+        Cons(x, t) with (ih) => p(x) && ih
+    }
+}
+
+fn List::any<A>(xs: List<A>, p: A → Bool) → Bool {
+    match xs {
+        Nil => false,
+        Cons(x, t) with (ih) => p(x) || ih
+    }
+}
+
+theorem List::all_iff<A>(xs: List<A>, p: A → Bool): xs.all(p) = true ↔ (∀ a: A, Mem(a, xs) → p(a) = true) {
+    match xs {
+        Nil => ⟨λ _ a none => match none {}, λ _ => Refl()⟩,
+        Cons(x, t) with (ih) => ⟨λ h a m => match m {
+            Inl(e) => by ground(),
+            Inr(m) => ih.mp(by ground())(a, m),
+        }, λ h => {
+            have rest: t.all(p) = true := ih.mpr(λ a m => h(a, Inr(m)));
+            by ground(h(x, Inl(Refl())), rest)
+        }⟩
+    }
+}
+
+theorem List::any_iff<A>(xs: List<A>, p: A → Bool): xs.any(p) = true ↔ (∃ a: A, Mem(a, xs) ∧ p(a) = true) {
+    match xs {
+        Nil => ⟨λ h => by ground(), λ h => match h.proof.left {}⟩,
+        Cons(x, t) with (ih) => ⟨λ h => if here: p(x) = true { ⟨x, Inl(Refl()), here⟩ } else {
+            let ⟨a, m, yes⟩ := ih.mp(by ground());
+            ⟨a, Inr(m), yes⟩
+        }, λ h => {
+            let ⟨a, m, yes⟩ := h;
+            match m {
+                Inl(e) => by ground(),
+                Inr(m) => {
+                    have rest: t.any(p) = true := ih.mpr(⟨a, m, yes⟩);
+                    by ground()
+                },
+            }
+        }⟩
+    }
+}
+
+// Lists of any type in which nothing occurs twice, turned around and taken apart.
+theorem List::mem_rev_iff<A>(xs: List<A>, a: A): Mem(a, rev(xs)) ↔ Mem(a, xs) {
+    ⟨mem_rev(xs, a), λ m => mem_rev(rev(xs), a, {
+        rw(rev_involutive(xs));
+        m
+    })⟩
+}
+
+theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(rev(xs)) {
+    match xs {
+        Nil => λ h => h,
+        Cons(x, t) with (ih) => λ h => nodup_append(rev(t), [x], λ a m same => match same {
+            Inl(e) => h.fst({
+                rw(-e);
+                mem_rev(t, a, m)
+            }),
+            Inr(none) => none,
+        }, ih(h.snd), ⟨λ none => none, Triv⟩)
+    }
+}
+
+theorem List::nodup_later<A>(xs, ys: List<A>): NoDup(append(xs, ys)) → NoDup(ys) {
+    match xs {
+        Nil => λ h => h,
+        Cons(_, _) with (ih) => λ h => ih(h.snd)
+    }
+}
+
+theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(append(xs, ys)) → Mem(x, xs) → ¬Mem(x, ys) {
+    match xs {
+        Nil => λ _ none => match none {},
+        Cons(z, t) with (ih) => λ h m there => match m {
+            Inl(e) => h.fst({
+                rw(-e);
+                mem_append_r(x, t, ys, there)
+            }),
+            Inr(m) => ih(h.snd, m, there),
+        }
+    }
+}

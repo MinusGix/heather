@@ -31,6 +31,8 @@ impl Ground<'_, '_, '_> {
         let Some(rule) = rule else { return Ok(false) };
         // Without variables it is an equation or an implication.
         if rule.vars.is_empty() { return Ok(false) }
+        // `0 + x == x` computes, so it says nothing.
+        if rule.left == rule.right { return Ok(true) }
         self.rules.push(rule);
         // `f(x) == f(g(x))` only comes to an end from right to left.
         if self.repeats(self.rules.len() - 1)? && let Some(turned) = self.rule_from(f, !back)? {
@@ -67,12 +69,16 @@ impl Ground<'_, '_, '_> {
         Ok(())
     }
 
+    /// Whether `a` is what a rule assumes, in `a → b`. What `b` mentions is a value
+    /// to find, also if its type is a variable and so could be a claim.
+    fn is_condition(&mut self, a: Local, b: Local) -> Result<bool> { Ok(self.el.a.is_closed(b) && self.claims(a)?) }
+
     fn offer_from(&mut self, f: Fact, loose: Vec<u16>) -> Result<Option<Rule>> {
         let (mut vars, mut conditions, mut memo) = (vec![], vec![], HashMap::default());
         let (mut prop, mut proof) = (self.unfilled(f.prop, &mut vars, &mut memo)?, self.unfilled(f.proof, &mut vars, &mut memo)?);
         while let N::Pi(a, b) = self.el.a.get(prop) {
             let x = self.variable(a)?;
-            if self.claims(a)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
+            if self.is_condition(a, b)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
             prop = self.el.a.sub(b, x)?;
             proof = self.el.a.put(N::App(proof, x))?;
         }
@@ -140,7 +146,7 @@ impl Ground<'_, '_, '_> {
             match self.el.a.get(prop) {
                 N::Pi(a, b) => {
                     let x = self.variable(a)?;
-                    if self.claims(a)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
+                    if self.is_condition(a, b)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
                     prop = self.el.a.sub(b, x)?;
                     proof = self.el.a.put(N::App(proof, x))?;
                 }

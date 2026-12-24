@@ -45,3 +45,7 @@ It stopped a `fast_pow` for every semiring, so the one in `lib/std/number/modula
 ## Done when
 
 The second file checks, as a test in `crates/k1-modules`.
+
+## Log
+
+- 2026-12-24: Both files check on `claude/next` at c0f470174. On `master` (4ca446c0e) the second is still refused. I tried only these two files and did not look for the commit that changed it.

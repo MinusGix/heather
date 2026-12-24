@@ -1,0 +1,257 @@
+// The table depends only on what is in use, and not on how that came to be. So does the block
+// that `take` picks.
+import std::word;
+import std::num;
+import std::data::bitvec::bits;
+import std::memory::lists;
+import self::bits;
+import self::sizes;
+import self::table;
+import self::blocks;
+import self::pages;
+import self::right;
+
+// A word of the table is in one of its four parts.
+theorem first_part(n, i, k: Nat, low: i < 8 * n, small: k < 64): 64 * i + k < 512 * n ∧ (64 * i + k) / 64 = i { ⟨by omega, by omega⟩ }
+
+theorem second_part(n, i, k: Nat, low: 8 * n <= i, high: i < 8 * n + 136, small: k < 64): ∃ c, j: Nat, c < 17 ∧ j < 512 ∧ 8 * n + 8 * c + j / 64 = i ∧ (∃ w: Nat, j = 64 * w + k) { ⟨(i - 8 * n) / 8, 64 * (i - 8 * n - 8 * ((i - 8 * n) / 8)) + k, by omega, by omega, by omega, i - 8 * n - 8 * ((i - 8 * n) / 8), Refl()⟩ }
+
+theorem third_part(n, r, i, k: Nat, low: 8 * n + 136 <= i, high: i < 8 * n + 136 + 18 * r, small: k < 64): ∃ q, set: Nat, set < 18 ∧ 64 * q + k < 64 * r ∧ 8 * n + 136 + 18 * ((64 * q + k) / 64) + set = i { ⟨(i - 8 * n - 136) / 18, i - 8 * n - 136 - 18 * ((i - 8 * n - 136) / 18), by omega, by omega, by omega⟩ }
+
+theorem fourth_part(n, q, r, i, k: Nat, low: 8 * n + 136 + 18 * q <= i, high: i < 8 * n + 136 + 18 * (q + r), small: k < 64): ∃ t, set: Nat, set < 18 ∧ 64 * t + k < 64 * r ∧ 8 * n + 136 + 18 * (q + (64 * t + k) / 64) + set = i ∧ (64 * t + k) % 64 = k { ⟨(i - 8 * n - 136 - 18 * q) / 18, i - 8 * n - 136 - 18 * q - 18 * ((i - 8 * n - 136 - 18 * q) / 18), by omega, by omega, by omega, (parts_of(_, _, k, Refl(), small)).right⟩ }
+
+theorem next_is(c: Nat): Succ(c) = c + 1 { by omega }
+
+theorem last_bits(w, k: Nat, small: k < 64): (64 * w + k) % 64 = k { (parts_of(64 * w + k, w, k, Refl(), small)).right }
+
+theorem same_when({ a, b: Bool }, left: a = true → b = true, right: b = true → a = true): a = b {
+    match a generalizing (left, right) {
+        true => sym(_, _, left(Refl())),
+        false => sym(_, _, not_true(b, λ on => clash(right(on))))
+    }
+}
+
+namespace Pages({ count: u64 }) {
+    theorem has_at(s: Pages(count), { i, j, k, m: Nat }, word: i = j, bit: k = m): s.has(i, k) = s.has(j, m) { by rw(word, bit) }
+
+    theorem same_sets({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), set, p: Nat, small: set < 18, low: p < 64 * (rows(count)).toNat()): t.in_set(set, p) = s.in_set(set, p) {
+        match lt_or_ge(p, count.toNat()) {
+            Inr(past) => trans(_, _, _, b.past(set, p, small, past, low), sym(_, _, a.past(set, p, small, past, low))),
+            Inl(here) => match set generalizing (small) {
+                Zero => trans(_, _, _, b.free(p, here), sym(_, _, a.free(p, here))),
+                Succ(c) => {
+                    have at: t.in_set(c + 1, p) = s.in_set(c + 1, p) := trans(_, _, _, b.open(c, p, by omega, here), sym(_, _, a.open(c, p, by omega, here)));
+                    eq_subst_l(λ(set: Nat) => t.in_set(set, p) = s.in_set(set, p), next_is(c), at)
+                }
+            }
+        }
+    }
+
+    // So have the bits on top.
+    theorem top_shows({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), set, r: Nat, small: set < 18, low: r < 64 * (tops(count)).toNat(), on: s.on_top(set, r) = true): t.on_top(set, r) = true {
+        have ⟨under, j, few, yes⟩ := a.above.found(set, r, small, low, on);
+        have row: (64 * r + j) / 64 = r := (parts_of(64 * r + j, r, j, Refl(), few)).left;
+        have in_rows: 64 * r + j < 64 * (rows(count)).toNat() := word_below(_, r, _, row, under);
+        eq_subst_r(λ(r: Nat) => t.on_top(set, r) = true, row, b.above.shows(set, 64 * r + j, small, in_rows, trans(_, _, _, same_sets(a, b, set, _, small, in_rows), yes)))
+    }
+
+    theorem same_tops({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), set, r: Nat, small: set < 18, low: r < 64 * (tops(count)).toNat()): t.on_top(set, r) = s.on_top(set, r) { same_when(λ on => top_shows(b, a, set, r, small, low, on), λ on => top_shows(a, b, set, r, small, low, on)) }
+
+    theorem same_bits({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), i, k: Nat, low: i < table_end(count.toNat()), small: k < 64): t.has(i, k) = s.has(i, k) {
+        let n := count.toNat();
+        match lt_or_ge(i, 8 * n) {
+            Inl(first) => {
+                have ⟨x_low, word⟩ := first_part(n, i, k, first, small);
+                have bit: (64 * i + k) % 64 = k := last_bits(i, k, small);
+                have same: t.used(64 * i + k) = s.used(64 * i + k) := trans(_, _, _, b.used(_, x_low), sym(_, _, a.used(_, x_low)));
+                trans(_, _, _, t.has_at(sym(_, _, word), sym(_, _, bit)), trans(_, _, _, same, s.has_at(word, bit)))
+            },
+            Inr(behind) => match lt_or_ge(i, 8 * n + 136) {
+                Inl(second) => {
+                    have ⟨c, j, c_low, j_low, word, w, j_is⟩ := second_part(n, i, k, behind, second, small);
+                    have bit: j % 64 = k := trans(_, _, _, cong(λ(j: Nat) => j % 64, _, _, j_is), last_bits(w, k, small));
+                    have same: t.starts(c, j) = s.starts(c, j) := trans(_, _, _, b.starts(c, j, c_low, j_low), sym(_, _, a.starts(c, j, c_low, j_low)));
+                    trans(_, _, _, t.has_at(sym(_, _, word), sym(_, _, bit)), trans(_, _, _, same, s.has_at(word, bit)))
+                },
+                Inr(behind) => match lt_or_ge(i, 8 * n + 136 + 18 * ((n + 63) / 64)) {
+                    Inl(third) => {
+                        have ⟨q, set, set_low, p_low, word⟩ := third_part(n, (n + 63) / 64, i, k, behind, third, small);
+                        have bit: (64 * q + k) % 64 = k := last_bits(q, k, small);
+                        have in_rows: 64 * q + k < 64 * (rows(count)).toNat() := eq_subst_l(λ(r: Nat) => 64 * q + k < 64 * r, s.region.rows_is(), p_low);
+                        have same: t.in_set(set, 64 * q + k) = s.in_set(set, 64 * q + k) := same_sets(a, b, set, _, set_low, in_rows);
+                        trans(_, _, _, t.has_at(sym(_, _, word), sym(_, _, bit)), trans(_, _, _, same, s.has_at(word, bit)))
+                    },
+                    Inr(fourth) => {
+                        have ⟨q, set, set_low, r_low, word, bit⟩ := fourth_part(n, (n + 63) / 64, ((n + 63) / 64 + 63) / 64, i, k, fourth, low, small);
+                        have in_tops: 64 * q + k < 64 * (tops(count)).toNat() := eq_subst_l(λ(r: Nat) => 64 * q + k < 64 * r, s.region.tops_is(), r_low);
+                        have same: t.on_top(set, 64 * q + k) = s.on_top(set, 64 * q + k) := same_tops(a, b, set, _, set_low, in_tops);
+                        trans(_, _, _, t.has_at(sym(_, _, word), sym(_, _, bit)), trans(_, _, _, same, s.has_at(word, bit)))
+                    }
+                }
+            }
+        }
+    }
+
+    // Two heaps with the same blocks in use have the same table, word for word.
+    theorem same_table({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), i: Nat, low: i < table_end(count.toNat())): nth(t.words, i) = nth(s.words, i) {
+        have inside: i < 512 * count.toNat() := lt_of_lt_of_le(_, _, _, low, le_trans(_, _, _, end_before(count.toNat()), size_in(count.toNat(), s.region.some)));
+        have words: at(t.words, i, t.in_words(inside)) = at(s.words, i, s.in_words(inside)) := BitVec::ext_bit_at(64, _, _, λ k small => trans(_, _, _, sym(_, _, bit_at_word(t.words, i, t.in_words(inside), k)), trans(_, _, _, same_bits(a, b, i, k, low, small), bit_at_word(s.words, i, s.in_words(inside), k))));
+        trans(_, _, _, at_nth(t.words, i, t.in_words(inside)), trans(_, _, _, cong(λ(w: u64) => Some(w), _, _, words), sym(_, _, at_nth(s.words, i, s.in_words(inside)))))
+    }
+}
+
+// # The same answers
+// A loop that takes the same steps ends the same.
+theorem same_pass<S, R>({ m: S → Nat }, { s: S }, p: Pass<S, R>(m, s), run: S → R, end: R): Pass::fold(m, s, p, λ t _ => run(t)) = end → Pass::Keeps(m, s, p, λ t => run(t) = end, λ r => r = end) {
+    match p {
+        Again(_) => λ is => is,
+        Done(_) => λ is => is
+    }
+}
+
+theorem same_loop<S, R>(k, l: Loop<S, R>, agree: ∀ s: S, ∀ run: S → R, Loop::fix(k, s, λ t _ => run(t)) = Loop::fix(l, s, λ t _ => run(t)), s: S): Loop::run(k, s) = Loop::run(l, s) {
+    let end := Loop::run(l, s);
+    Loop::rule(k, λ t => Loop::run(l, t) = end, λ r => r = end, λ t is => same_pass(k.step(t), Loop::run(l), end, trans(_, _, _, agree(t, Loop::run(l)), trans(_, _, _, sym(_, _, Loop::run_unfold(l, t)), is))), s, Refl())
+}
+
+theorem look_same(count: u64, word, other: (i: u64) → i < count → u64, same: ∀ i: u64, ∀ low: i < count, word(i, low) = other(i, low), i: u64): find_from(count, word, i) = find_from(count, other, i) {
+    if low: i < count {
+        rw(same(i, _));
+        Refl()
+    } else { Refl() }
+}
+
+theorem first_set_same(count: u64, word, other: (i: u64) → i < count → u64, same: ∀ i: u64, ∀ low: i < count, word(i, low) = other(i, low)): first_set(count, word) = first_set(count, other) {
+    same_loop(Loop::mk(words_left(count), λ i => find_from(count, word, i)), Loop::mk(words_left(count), λ i => find_from(count, other, i)), λ i run => cong(λ(p: Pass<u64, Option<u64>>(words_left(count), i)) => Pass::fold(words_left(count), i, p, λ t _ => run(t)), _, _, look_same(count, word, other, same, i)), 0)
+}
+
+theorem same_get({ count: u64 }, { s, t: Pages(count) }, table: ∀ i: Nat, i < table_end(count.toNat()) → nth(t.words, i) = nth(s.words, i), i: u64, h, k: i.toNat() < 512 * count.toNat(), at: Nat, is: i.toNat() = at, low: at < table_end(count.toNat())): t.get(i, h) = s.get(i, k) {
+    have here: nth(t.words, i.toNat()) = nth(s.words, i.toNat()) := table(i.toNat(), eq_subst_l(λ(j: Nat) => j < table_end(count.toNat()), is, low));
+    Option::some_inj(_, _, trans(_, _, _, sym(_, _, at_nth(t.words, i.toNat(), t.in_words(h))), trans(_, _, _, here, at_nth(s.words, i.toNat(), s.in_words(k)))))
+}
+
+theorem used_word_low(n, p, i: Nat, page: p < n, low: i < 8): 8 * p + i < table_end(n) {
+    have all: 8 * p + i < 8 * n + 136 + 18 * rows_and_tops(n) := by omega;
+    all
+}
+
+theorem starts_word_low(n, c, i: Nat, class: c < 17, low: i < 8): 8 * n + 8 * c + i < table_end(n) {
+    have all: 8 * n + 8 * c + i < 8 * n + 136 + 18 * rows_and_tops(n) := by omega;
+    all
+}
+
+theorem row_word_low(n, r, set: Nat, row: r < (n + 63) / 64, low: set < 18): 8 * n + 136 + 18 * r + set < table_end(n) {
+    have all: 8 * n + 136 + 18 * r + set < 8 * n + 136 + 18 * ((n + 63) / 64 + ((n + 63) / 64 + 63) / 64) := by omega;
+    all
+}
+
+theorem top_word_low(n, t, set: Nat, row: t < ((n + 63) / 64 + 63) / 64, low: set < 18): 8 * n + 136 + 18 * ((n + 63) / 64 + t) + set < table_end(n) {
+    have all: 8 * n + 136 + 18 * ((n + 63) / 64 + t) + set < 8 * n + 136 + 18 * ((n + 63) / 64 + ((n + 63) / 64 + 63) / 64) := by omega;
+    all
+}
+
+fn in_region(count: u64, place: Option<u64>) → Option<u64> {
+    match place {
+        None => None,
+        Some(b) => if b >> 9 < count { Some(b) } else { None }
+    }
+}
+
+// The answer of `take` without the heap after it, for a place that was found.
+fn first_of(count, n: u64, place: Option<u64>) → Option<u64> { if n <= 512 { in_region(count, place) } else { None } }
+
+theorem page_word_is(count, p, i: u64, fits: (512 * count).toNat() = 512 * count.toNat(), page: p < count, low: i.toNat() < 8): (8 * p + i).toNat() = 8 * p.toNat() + i.toNat() { by omega }
+
+namespace Pages({ count: u64 }) {
+    fn SameTable(s, t: Pages(count)) → Type { ∀ i: Nat, i < table_end(count.toNat()) → nth(t.words, i) = nth(s.words, i) }
+
+    theorem same_used_word({ s, t: Pages(count) }, table: SameTable(s, t), p, i: u64, h: p < count, low: i.toNat() < 8): t.used_word(p, i, h, low) = s.used_word(p, i, h, low) { same_get(table, _, _, _, _, page_word_is(count, p, i, s.region.fits, h, low), used_word_low(count.toNat(), p.toNat(), i.toNat(), h, low)) }
+
+    theorem same_starts_word({ s, t: Pages(count) }, table: SameTable(s, t), c, i: u64, h: c.toNat() < 17, low: i.toNat() < 8): t.starts_word(c, i, h, low) = s.starts_word(c, i, h, low) { same_get(table, _, _, _, _, s.region.pattern_is(c, i, h, low), starts_word_low(count.toNat(), c.toNat(), i.toNat(), h, low)) }
+
+    theorem same_row_word({ s, t: Pages(count) }, table: SameTable(s, t), set, r: u64, h: set.toNat() < 18, low: r < rows(count)): t.row(set, r, h, low) = s.row(set, r, h, low) { same_get(table, _, _, _, _, s.region.row_is(set, r, h, low), row_word_low(count.toNat(), r.toNat(), set.toNat(), eq_subst_r(λ(n: Nat) => r.toNat() < n, s.region.rows_is(), low), h)) }
+
+    theorem same_top_word({ s, t: Pages(count) }, table: SameTable(s, t), set, r: u64, h: set.toNat() < 18, low: r < tops(count)): t.top(set, r, h, low) = s.top(set, r, h, low) { same_get(table, _, _, _, _, s.region.top_is(set, r, h, low), top_word_low(count.toNat(), r.toNat(), set.toNat(), eq_subst_r(λ(n: Nat) => r.toNat() < n, s.region.tops_is(), low), h)) }
+
+    theorem same_page_in_row({ s, t: Pages(count) }, table: SameTable(s, t), set, r: u64, h: set.toNat() < 18): t.page_in_row(set, r, h) = s.page_in_row(set, r, h) {
+        if low: r < rows(count) {
+            rw(same_row_word(table, set, r, h, _));
+            Refl()
+        } else { Refl() }
+    }
+
+    // What `page_in` does with the row that it finds.
+    fn page_on(s: Pages(count), set: u64, h: set.toNat() < 18, row: Option<u64>) → Option<u64> {
+        match row {
+            None => None,
+            Some(r) => s.page_in_row(set, r, h)
+        }
+    }
+
+    theorem same_page_on({ s, t: Pages(count) }, table: SameTable(s, t), set: u64, h: set.toNat() < 18, row: Option<u64>): t.page_on(set, h, row) = s.page_on(set, h, row) {
+        match row {
+            None => Refl(),
+            Some(r) => same_page_in_row(table, set, r, h)
+        }
+    }
+
+    theorem same_page_in({ s, t: Pages(count) }, table: SameTable(s, t), set: u64, h: set.toNat() < 18): t.page_in(set, h) = s.page_in(set, h) { trans(_, _, _, same_page_on(table, set, h, _), cong(s.page_on(set, h), _, _, first_set_same(tops(count), _, _, λ r low => same_top_word(table, set, r, h, low)))) }
+
+    theorem same_place_in({ s, t: Pages(count) }, table: SameTable(s, t), c, p: u64, h: c.toNat() < 17, k: p < count): t.place_in(c, p, h, k) = s.place_in(c, p, h, k) {
+        first_set_same(8, _, _, λ i low => {
+            have starts: t.starts_word(c, i, h, low) = s.starts_word(c, i, h, low) := same_starts_word(table, c, i, h, low);
+            have used: t.used_word(p, i, k, low) = s.used_word(p, i, k, low) := same_used_word(table, p, i, k, low);
+            trans(_, _, _, cong(λ(x: u64) => x & (t.used_word(p, i, k, low)).complement(), _, _, starts), cong(λ(x: u64) => s.starts_word(c, i, h, low) & x.complement(), _, _, used))
+        })
+    }
+
+    theorem same_page_for({ s, t: Pages(count) }, table: SameTable(s, t), c: u64, next: (c + 1).toNat() < 18, zero: (0: u64).toNat() < 18): t.page_for(c, next, zero) = s.page_for(c, next, zero) {
+        have open: t.page_in(c + 1, next) = s.page_in(c + 1, next) := same_page_in(table, c + 1, next);
+        have free: t.page_in(0, zero) = s.page_in(0, zero) := same_page_in(table, 0, zero);
+        rw(open, free);
+        Refl()
+    }
+
+    // What `place_for` does with the page that it finds.
+    fn place_on(s: Pages(count), c: u64, h: c.toNat() < 17, page: Option<u64>) → Option<u64> {
+        match page {
+            None => None,
+            Some(p) => if low: p < count {
+                match s.place_in(c, p, h, low) {
+                    None => None,
+                    Some(j) => Some(512 * p + j)
+                }
+            } else { None }
+        }
+    }
+
+    theorem same_place_on({ s, t: Pages(count) }, table: SameTable(s, t), c: u64, h: c.toNat() < 17, page: Option<u64>): t.place_on(c, h, page) = s.place_on(c, h, page) {
+        match page {
+            None => Refl(),
+            Some(p) => if low: p < count {
+                rw(same_place_in(table, c, p, h, _));
+                Refl()
+            } else { Refl() }
+        }
+    }
+
+    theorem same_place_for({ s, t: Pages(count) }, table: SameTable(s, t), c: u64, h: c.toNat() < 17): t.place_for(c, h) = s.place_for(c, h) { trans(_, _, _, same_place_on(table, c, h, _), cong(s.place_on(c, h), _, _, same_page_for(table, c, _, _))) }
+
+    theorem answer_is(s: Pages(count), n: u64, place: Option<u64>): (s.take_at(n, place)).fst = in_region(count, place) {
+        match place {
+            None => Refl(),
+            Some(b) => if b >> 9 < count { Refl() } else { Refl() }
+        }
+    }
+
+    theorem first_is(s: Pages(count), n: u64): (Pages::take(s, n)).fst = first_of(count, n, s.place_for(class_of(n), class_small(n))) {
+        if small: n <= 512 { s.answer_is(n, _) } else { Refl() }
+    }
+
+    // `take` picks the same block in two heaps where the same blocks are in use, whatever was
+    // done with them before.
+    theorem take_same({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), n: u64): (Pages::take(t, n)).fst = (Pages::take(s, n)).fst {
+        have place: t.place_for(class_of(n), class_small(n)) = s.place_for(class_of(n), class_small(n)) := same_place_for(same_table(a, b), class_of(n), class_small(n));
+        trans(_, _, _, t.first_is(n), trans(_, _, _, cong(first_of(count, n), _, _, place), sym(_, _, s.first_is(n))))
+    }
+}

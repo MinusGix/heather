@@ -27,36 +27,345 @@ import native::machine::place;
 import native::machine::routine;
 import native::machine::called;
 import native::machine::called_back;
+import native::machine::alone;
 import native::machine::encoded;
 import native::machine::finished;
 import native::machine::target;
 import native::machine::parts;
 import native::machine::program;
 import native::machine::compiled;
+import native::compile;
+import native::machine::no_plan;
 import native::machine::guarded;
 import native::machine::separate;
 import native::machine::handed;
 import self::format;
 import self::write;
 import self::linked;
+import self::placed;
 import self::exported;
+import self::direction;
 
 namespace Native {
-    // ## The code of a function with a guard
-    // First the call of the guard and the stop, then what the guard is for, and then the guard.
-    fn guard_convention(f: Routine) → Convention { looking(f.ways) }
+    // ## The names of a file
+    // A function that other files can call. A call clears the direction flag first. If the
+    // function has guards, the call goes through a stub for each of them then: the one that
+    // tests whether the buffers are separate, and the one for the preconditions. The guards are routines of the file like all others, and here are
+    // their names.
+    struct Export {
+        name: List<u8>,
+        f: Routine,
+        separate: Option<Nat>,
+        asks: Option<Nat>
+    }
 
-    fn compile_guard(parts: List<Part>) → Compiled { compile(Target::usual, guard_convention, parts) }
+    // The guard for the buffers takes the six words that can be in registers, and as many on
+    // the stack as `f` has there. So functions with up to six words can share one.
+    fn guard_words(f: Routine) → Nat { 6 + sub(args_count(f), 6) }
 
-    fn guard_start(inner: List<u8>) → Nat { guard_size + List::length(inner) }
+    fn separate_of(name: Nat, f: Routine) → Routine { guard_of(name, raw(guard_words(f))) }
 
-    fn guarded_bytes(inner: List<u8>, d: Compiled) → List<u8> { append(bytes_of_lines(guard_lines(guard_start(inner))), append(inner, d.bytes)) }
+    fn separate_guard(f: Routine, name: Option<Nat>) → Option<Routine> { map_option(λ(name: Nat) => separate_of(name, f))(name) }
 
-    // The compiler tests this of the guard `g` in `d`, before code for the function `f` of `c`.
-    fn guard_ok(c: Compiled, inner: List<u8>, d: Compiled, asking: List<Part>, f, g: Routine) → Bool { and_then(d.ok, and_then(same(d.layout.start(g), 0), and_then(no_recursion(d, asking), and_then(well_encoded(Target::usual, guard_lines(guard_start(inner))), and_then(leb(args_count(f), 6), same(len((d.layout.sums(g)).wrote), 0)))))) }
+    fn asking_guard(e: Export) → Option<Routine> { map_option(λ(name: Nat) => guard_of(name, e.f))(e.asks) }
+
+    fn guard_part({ A: Sort }, { f: A }, { n: NativeCode(A, f) }, g: GuardCode(A, f, n)) → Part { Part::mk(guard_of(g.name, n.routine), g.code) }
+
+    // ## The stubs
+    // A stub at `at_` for a guard, if there is one, and then what is at `next`.
+    fn start_with(g: Option<Routine>, at_, next: Nat) → Nat {
+        match g {
+            None => next,
+            Some(_) => at_
+        }
+    }
+
+    fn size_with(g: Option<Routine>) → Nat {
+        match g {
+            None => 0,
+            Some(_) => stub_size
+        }
+    }
+
+    fn lines_with(o: Layout, g: Option<Routine>, at_, next: Nat) → List<AsmLine> {
+        match g {
+            None => Nil,
+            Some(g) => stub_lines(from_to(at_, 5, o.start(g)), from_to(at_, stop_at, next))
+        }
+    }
+
+    fn Export::tests(e: Export) → Nat { size_with(separate_guard(e.f, e.separate)) + size_with(asking_guard(e)) }
+
+    // After the flag is clear, the stubs follow. If there are none, the code jumps to the function.
+    fn go_on(tests, at_, to: Nat) → List<AsmLine> {
+        match tests {
+            Zero => [jump_to(at_, to)],
+            Succ(_) => Nil
+        }
+    }
+
+    fn go_on_size(tests: Nat) → Nat {
+        match tests {
+            Zero => 5,
+            Succ(_) => 0
+        }
+    }
+
+    fn Export::head(e: Export, o: Layout, at_: Nat) → List<AsmLine> { append(clear_lines, go_on(e.tests, at_ + 1, o.start(e.f))) }
+
+    // Where the stubs are, if the function's code for other files is from `at_` on.
+    fn Export::stubs(e: Export, at_: Nat) → Nat { at_ + (1 + go_on_size(e.tests)) }
+
+    // Where the first stub goes on, if both are from `at_` on.
+    fn Export::then(e: Export, o: Layout, at_: Nat) → Nat { start_with(asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f)) }
+
+    fn Export::size(e: Export) → Nat { 1 + go_on_size(e.tests) + e.tests }
+
+    fn Export::stub_lines(e: Export, o: Layout, at_: Nat) → List<AsmLine> { append(lines_with(o, separate_guard(e.f, e.separate), at_, e.then(o, at_)), lines_with(o, asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f))) }
+
+    fn Export::lines(e: Export, o: Layout, at_: Nat) → List<AsmLine> { append(e.head(o, at_), e.stub_lines(o, e.stubs(at_))) }
+
+    // The code in front of all functions, one after another.
+    fn all_stubs(o: Layout, es: List<Export>) → Nat → List<u8> {
+        match es {
+            Nil => λ _ => Nil,
+            Cons(e, _) with (rest) => λ at_ => append(bytes_of_lines(e.lines(o, at_)), rest(at_ + e.size))
+        }
+    }
+
+    fn stubs_encoded(o: Layout, es: List<Export>) → Nat → Bool {
+        match es {
+            Nil => λ _ => true,
+            Cons(e, _) with (rest) => λ at_ => and_then(well_encoded(Target::usual, e.lines(o, at_)), rest(at_ + e.size))
+        }
+    }
+
+    // ## The file
+    fn file_code(all: Contents, es: List<Export>) → List<u8> { append(code_of(all), all_stubs(file_layout(all), es)(len(code_of(all)))) }
+
+    fn Export::function(e: Export, at_: Nat) → Elf::Named { Elf::Named::mk(e.name, Elf::What::function, at_, e.size) }
+
+    fn functions_from(es: List<Export>) → Nat → List<Elf::Named> {
+        match es {
+            Nil => λ _ => Nil,
+            Cons(e, _) with (rest) => λ at_ => Cons(e.function(at_), rest(at_ + e.size))
+        }
+    }
+
+    fn functions(all: Contents, es: List<Export>) → List<Elf::Named> { functions_from(es)(len(code_of(all))) }
+
+    // The names for people: the tables, and each routine that has no name for other files.
+    fn named_there(fs: List<Elf::Named>, start: Nat) → Bool {
+        match fs {
+            Nil => false,
+            Cons(f, _) with (rest) => if same(f.start, start) { true } else { rest }
+        }
+    }
+
+    fn routine_names(fs: List<Elf::Named>, all: List<Placed>) → List<Elf::Named> {
+        match all {
+            Nil => Nil,
+            Cons(x, _) with (rest) => if named_there(fs, x.start) { rest } else { Cons(Elf::Named::mk(x.name, Elf::What::function, x.start, len(x.code)), rest) }
+        }
+    }
+
+    fn table_names(tables: List<u8>) → List<Elf::Named> {
+        match tables {
+            Nil => Nil,
+            Cons(_, _) => [Elf::Named::mk(b"tables", Elf::What::data, 0, len(tables))]
+        }
+    }
+
+    fn given_names(cs: List<Given>) → Nat → List<Elf::Named> {
+        match cs {
+            Nil => λ _ => Nil,
+            Cons(c, _) with (rest) => λ at_ => Cons(Elf::Named::mk(Given::label(c), Elf::What::function, at_, len(Given::bytes(c))), rest(at_ + len(Given::bytes(c))))
+        }
+    }
+
+    fn names_inside(all: Contents, es: List<Export>) → List<Elf::Named> { append(table_names(all.tables), append(given_names(all.given)(len(in_front(all.tables))), routine_names(functions(all, es), all.placed))) }
+
+    // What the compiler tests of a file as a whole. That each routine is right has a theorem
+    // of its own.
+    fn file_ok(all: Contents, es: List<Export>, file: List<u8>) → Bool {
+        let o := file_layout(all);
+        and_then(laid_out(o, all.placed)(len(all.front)), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) {
+            None => false,
+            Some(made) => same_line(made)(file)
+        }))
+    }
+
+    struct FileMade(all: Contents, es: List<Export>, file: List<u8>) {
+        fits: FileFits(all),
+        encoded: stubs_encoded(file_layout(all), es)(len(code_of(all))) = true,
+        written: Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) = Some(file)
+    }
+
+    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, all.given, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
+        let a := both_true(_, _, ok);
+        let b := both_true(_, _, a.snd);
+        have written: ((made: Option<List<u8>>) → (match made {
+            None => false,
+            Some(made) => same_line(made)(file)
+        }) = true → made = Some(file)) := λ made => match made {
+            None => λ no => impossible_ft(no),
+            Some(made) => λ h => map_eq(λ(xs: List<u8>) => Some(xs), _, _, same_line_right(made)(file, h))
+        };
+        FileMade::mk(FileFits::mk(rules, all_made, a.fst), b.fst, written(_, b.snd))
+    }
+
+    // ## In memory
+    theorem plain_there(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all))): FileThere(own, base, all) {
+        FileThere::mk(file_answers(own, base, all, ok, there), λ f c found => {
+            let x := found_is(all, f, c, found);
+            let at_ := placed_at(own, base, all, ok, there, _, x.x, x.is_);
+            low_at(_, _, map_eq(λ(p: Part) => after_bytes(base, (file_layout(all)).start(p.f)), _, _, flip(x.part)), low_first(own, _, _, at_.there))
+        })
+    }
+
+    // The stub for a guard is there, if there is one.
+    struct With(own: Rights, base: Linear, o: Layout, g: Option<Routine>, at_, next: Nat) {
+        encoded: well_encoded(Target::usual, lines_with(o, g, at_, next)) = true,
+        there: Elf::Loaded(own, after_bytes(base, at_), bytes_of_lines(lines_with(o, g, at_, next)))
+    }
+
+    struct ExportThere(own: Rights, base: Linear, all: Contents, e: Export, at_: Nat, fs: List<Elf::Named>) {
+        head: Lines(own, after_bytes(base, at_), e.head(file_layout(all), at_)),
+        separate: With(own, base, file_layout(all), separate_guard(e.f, e.separate), e.stubs(at_), e.then(file_layout(all), e.stubs(at_))),
+        asks: With(own, base, file_layout(all), asking_guard(e), e.stubs(at_) + size_with(separate_guard(e.f, e.separate)), (file_layout(all)).start(e.f)),
+        named: Mem(e.function(at_), fs)
+    }
+
+    theorem encoded_parts(xs, ys: List<AsmLine>): well_encoded(Target::usual, append(xs, ys)) = true → Pair<well_encoded(Target::usual, xs) = true, well_encoded(Target::usual, ys) = true> {
+        match xs {
+            Nil => λ h => (Refl(), h),
+            Cons(x, xs) with (ih) => λ h => {
+                let a := both_true(_, _, h);
+                let b := ih(a.snd);
+                (both_hold(_, _, a.fst, b.fst), b.snd)
+            }
+        }
+    }
+
+    theorem bytes_append(xs, ys: List<AsmLine>): bytes_of_lines(append(xs, ys)) = append(bytes_of_lines(xs), bytes_of_lines(ys)) {
+        match xs {
+            Nil => Refl(),
+            Cons(x, xs) with (ih) => chain(map_eq(append(x.bytes), _, _, ih), flip(append_assoc(x.bytes, _, _)))
+        }
+    }
+
+    theorem lines_size(o: Layout, g: Option<Routine>, at_, next: Nat): len(bytes_of_lines(lines_with(o, g, at_, next))) = size_with(g) {
+        chain(flip(Elf::length_same(_)), chain(size_bytes(_), match g {
+            None => Refl(),
+            Some(g) => stub_sized(_, _)
+        }))
+    }
+
+    theorem both_sums_same(a, b, c, d: Nat, h: a = c, g: b = d): a + b = c + d { by omega }
+
+    theorem go_on_sized(tests, at_, to: Nat): code_size(go_on(tests, at_, to)) = go_on_size(tests) {
+        match tests {
+            Zero => Refl(),
+            Succ(_) => Refl()
+        }
+    }
+
+    theorem encoded_on(tests, at_, to: Nat): From_encoder(go_on(tests, at_, to)) {
+        match tests {
+            Zero => (Inl(Refl()), ()),
+            Succ(_) => ()
+        }
+    }
+
+    theorem head_size(e: Export, o: Layout, at_: Nat): len(bytes_of_lines(e.head(o, at_))) = 1 + go_on_size(e.tests) { chain(flip(Elf::length_same(_)), chain(size_bytes(_), chain(size_append(clear_lines, _), map_eq(λ(n: Nat) => 1 + n, _, _, go_on_sized(_, _, _))))) }
+
+    theorem two_sizes(o: Layout, xs, ys: List<AsmLine>, m, n: Nat, h: len(bytes_of_lines(xs)) = m, g: len(bytes_of_lines(ys)) = n): len(bytes_of_lines(append(xs, ys))) = m + n { chain(map_eq(λ(xs: List<u8>) => len(xs), _, _, bytes_append(_, _)), chain(len_append(_, _), both_sums_same(_, _, _, _, h, g))) }
+
+    theorem export_size(o: Layout, e: Export, at_: Nat): len(bytes_of_lines(e.lines(o, at_))) = e.size { two_sizes(o, _, _, _, _, head_size(e, o, at_), two_sizes(o, _, _, _, _, lines_size(o, _, _, _), lines_size(o, _, _, _))) }
+
+    // The code after `n` bytes, when those are `xs`.
+    theorem after_first(own: Rights, base: Linear, at_: Nat, xs, ys: List<u8>, n: Nat, size: len(xs) = n, h: Elf::Loaded(own, BitVec::add(after_bytes(base, at_), BitVec::ofNat(len(xs))), ys)): Elf::Loaded(own, after_bytes(base, at_ + n), ys) { eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, ys), chain(after_two(base, at_, len(xs)), map_eq(λ(n: Nat) => after_bytes(base, at_ + n), _, _, size)), h) }
+
+    theorem lines_parts(own: Rights, la: Linear, xs, ys: List<AsmLine>, h: Elf::Loaded(own, la, bytes_of_lines(append(xs, ys)))): Pair<Elf::Loaded(own, la, bytes_of_lines(xs)), Elf::Loaded(own, BitVec::add(la, BitVec::ofNat(len(bytes_of_lines(xs)))), bytes_of_lines(ys))> { Elf::loaded_parts(own, la, _, _, eq_subst_r(λ(bs: List<u8>) => Elf::Loaded(own, la, bs), bytes_append(xs, ys), h)) }
+
+    theorem export_there(own: Rights, base: Linear, all: Contents, es: List<Export>): (at_: Nat) → stubs_encoded(file_layout(all), es)(at_) = true → Elf::Loaded(own, after_bytes(base, at_), all_stubs(file_layout(all), es)(at_)) → (i: Nat) → (e: Export) → nth(es, i) = Some(e) → Exists<Nat>(λ k => ExportThere(own, base, all, e, k, functions_from(es)(at_))) {
+        let o := file_layout(all);
+        match es {
+            Nil => λ _ _ _ i e no => false_elim(none_is_some(_, no)),
+            Cons(d, es) with (ih) => λ at_ ok there i e is_ => {
+                let ok := both_true(_, _, ok);
+                let two := Elf::loaded_parts(own, _, bytes_of_lines(d.lines(o, at_)), all_stubs(o, es)(at_ + d.size), there);
+                match i generalizing (is_) {
+                    Zero => {
+                        let b := d.stubs(at_);
+                        let sep := lines_with(o, separate_guard(d.f, d.separate), b, d.then(o, b));
+                        let asks := lines_with(o, asking_guard(d), b + size_with(separate_guard(d.f, d.separate)), o.start(d.f));
+                        let enc := encoded_parts(d.head(o, at_), _, ok.fst);
+                        let enc' := encoded_parts(sep, asks, enc.snd);
+                        let parts := lines_parts(own, _, d.head(o, at_), append(sep, asks), two.fst);
+                        let parts' := lines_parts(own, _, sep, asks, after_first(own, base, at_, _, _, _, head_size(d, o, at_), parts.snd));
+                        ⟨at_, eq_subst_r(λ(e: Export) => ExportThere(own, base, all, e, at_, functions_from(Cons(d, es))(at_)), some_same(_, _, is_), ExportThere::mk(code_there(own, Target::usual, parts.fst.offers, _, _, encoded_both(clear_lines, _, encoded_lines(_), encoded_on(_, _, _)), enc.fst, parts.fst.there), With::mk(enc'.fst, parts'.fst), With::mk(enc'.snd, after_first(own, base, b, _, _, _, lines_size(o, separate_guard(d.f, d.separate), b, d.then(o, b)), parts'.snd)), Inl(Refl())))⟩
+                    },
+                    Succ(i) => {
+                        let found := ih(at_ + d.size, ok.snd, after_first(own, base, at_, _, _, _, export_size(o, d, at_), two.snd), i, e, is_);
+                        ⟨found.witness, ExportThere::mk(found.proof.head, found.proof.separate, found.proof.asks, Inr(found.proof.named))⟩
+                    }
+                }
+            }
+        }
+    }
+
+    // ## The start of a function
+    theorem goes_on(own: Rights, base: Linear, o: Layout, f: Routine, s, g: Option<Routine>, at_: Nat, h: Lines(own, after_bytes(base, at_ + 1), go_on(size_with(s) + size_with(g), at_ + 1, o.start(f)))): Joins(own, after_bytes(base, at_ + 1), after_bytes(base, start_with(s, at_ + (1 + go_on_size(size_with(s) + size_with(g))), start_with(g, at_ + (1 + go_on_size(size_with(s) + size_with(g))) + size_with(s), o.start(f))))) {
+        match s generalizing (h) {
+            None => match g generalizing (h) {
+                None => jump_joins(own, base, at_ + 1, o.start(f), h),
+                Some(_) => Joins::here(map_eq(after_bytes(base), _, _, flip(Elf::plus_none(at_ + 1))))
+            },
+            Some(_) => Joins::here(Refl())
+        }
+    }
+
+    theorem first_low(own: Rights, base: Linear, o: Layout, g: Option<Routine>, at_, next: Nat, h: With(own, base, o, g, at_, next), low: Low(after_bytes(base, next))): Low(after_bytes(base, start_with(g, at_, next))) {
+        match g generalizing (h) {
+            None => low,
+            Some(_) => low_first(own, _, _, h.there)
+        }
+    }
+
+    theorem export_clears(own: Rights, base: Linear, all: Contents, e: Export, at_: Nat, { fs: List<Elf::Named> }, h: ExportThere(own, base, all, e, at_, fs), low: Low(after_bytes(base, e.then(file_layout(all), e.stubs(at_))))): Clears(own, after_bytes(base, at_), after_bytes(base, start_with(separate_guard(e.f, e.separate), e.stubs(at_), e.then(file_layout(all), e.stubs(at_))))) {
+        let o := file_layout(all);
+        let two := lines_append(own, after_bytes(base, at_), clear_lines, _, h.head);
+        have past: after_bytes(after_bytes(base, at_), 1) = after_bytes(base, at_ + 1) := after_two(base, at_, 1);
+        have on: Lines(own, after_bytes(base, at_ + 1), go_on(e.tests, at_ + 1, o.start(e.f))) := eq_subst_r(λ(a: Linear) => Lines(own, a, go_on(e.tests, at_ + 1, o.start(e.f))), past, two.snd);
+        Clears::mk(two.fst, Elf::same_claim(λ(a: Linear) => Joins(own, a, after_bytes(base, start_with(separate_guard(e.f, e.separate), e.stubs(at_), e.then(o, e.stubs(at_))))), flip(past), goes_on(own, base, o, e.f, separate_guard(e.f, e.separate), asking_guard(e), at_, on)), first_low(own, base, o, _, _, _, h.separate, low))
+    }
+
+    // ## A guard in the file
+    theorem none_there(xs: List<Nat>, h: same(len(xs), 0) = true): xs = Nil {
+        match xs generalizing (h) {
+            Nil => Refl(),
+            Cons(_, _) => impossible_ft(h)
+        }
+    }
+
+    // The compiler tests this of the guard `g`.
+    fn guard_ok(all: Contents, g: Routine) → Bool { and_then(is_guard(find(all, g)), and_then(calls_end(callees(routines(all)), len(routines(all)))(g), same(len(((file_layout(all)).sums(g)).wrote), 0))) }
+
+    struct GuardOk(all: Contents, g: Routine) {
+        guard: is_guard(find(all, g)) = true,
+        ends: calls_end(callees(routines(all)), len(routines(all)))(g) = true,
+        changes: ((file_layout(all)).sums(g)).wrote = Nil
+    }
+
+    theorem guard_ok_right(all: Contents, g: Routine, h: guard_ok(all, g) = true): GuardOk(all, g) {
+        let a := both_true(_, _, h);
+        let b := both_true(_, _, a.snd);
+        GuardOk::mk(a.fst, b.fst, none_there(_, b.snd))
+    }
 
     // The guard uses the words that the function has for itself, and may need more.
-    fn guard_room(c, d: Compiled, asking: List<Part>, f, g: Routine) → Nat { sub(Succ(d.layout.slots(g)) + room(d, len(asking))(g), c.layout.slots(f)) }
+    fn guard_room(all: Contents, facts: Facts, g: Routine) → Nat { sub(Succ((file_layout(all)).slots(g)) + room_in(file_layout(all), routines(all), len(routines(all)))(g), facts.slots) }
 
     fn larger_stack(words: Nat, stack: Option<Nat>) → Option<Nat> {
         match stack {
@@ -65,150 +374,183 @@ namespace Native {
         }
     }
 
-    // The function `f` of `c` with one more guard. `asking` are its routine `g` and what that
-    // calls.
-    fn with_guard(c: Compiled, f: Routine, inner: CodeFor, asking: List<Part>, g: Routine) → Option<CodeFor> {
-        let d := compile_guard(asking);
-        if guard_ok(c, inner.bytes, d, asking, f, g) { Some(CodeFor::mk(larger_stack(guard_room(c, d, asking, f, g), inner.stack), guarded_bytes(inner.bytes, d))) } else { None }
-    }
-
-    // The routine that tests the preconditions.
-    fn guard_part({ A: Sort }, { f: A }, { n: NativeCode(A, f) }, g: GuardCode(A, f, n)) → Part { Part::mk(guard_of(g.name, n.routine), g.code) }
-
-    // The routine that tests whether the buffers are separate.
-    fn separate_guard → Routine { guard_of(0, raw) }
-
-    fn separate_part(o: Layout, f: Routine) → Part { Part::mk(separate_guard, separate_code(mixable(o, f))) }
-
-    struct GuardOk(c: Compiled, inner: List<u8>, d: Compiled, asking: List<Part>, f, g: Routine) {
-        guard: d.ok = true,
-        guard_start_: d.layout.start(g) = 0,
-        none: no_recursion(d, asking) = true,
-        encoded: well_encoded(Target::usual, guard_lines(guard_start(inner))) = true,
-        fits: args_count(f) <= 6,
-        changes: (d.layout.sums(g)).wrote = Nil
-    }
-
-    theorem none_there(xs: List<Nat>, h: same(len(xs), 0) = true): xs = Nil {
-        match xs generalizing (h) {
-            Nil => Refl(),
-            Cons(_, _) => impossible_ft(h)
+    fn stack_with(all: Contents, facts: Facts, g: Option<Routine>, stack: Option<Nat>) → Option<Nat> {
+        match g {
+            None => stack,
+            Some(g) => larger_stack(guard_room(all, facts, g), stack)
         }
     }
 
-    theorem guard_ok_right(c: Compiled, inner: List<u8>, d: Compiled, asking: List<Part>, f, g: Routine, h: guard_ok(c, inner, d, asking, f, g) = true): GuardOk(c, inner, d, asking, f, g) {
-        let c := both_true(_, _, h);
-        let d := both_true(_, _, c.snd);
-        let e := both_true(_, _, d.snd);
-        let k := both_true(_, _, e.snd);
-        let l := both_true(_, _, k.snd);
-        GuardOk::mk(c.fst, same_sound(_, _, d.fst), e.fst, k.fst, le_of_leb(_, _, l.fst), none_there(_, l.snd))
+    // The words of stack that a caller leaves free below the function's own.
+    fn export_stack(all: Contents, facts: Facts, e: Export) → Option<Nat> { stack_with(all, facts, separate_guard(e.f, e.separate), stack_with(all, facts, asking_guard(e), stack_below(file_layout(all), routines(all), e.f))) }
+
+    // ## What `looking` says
+    theorem more_words(words: Nat, h: 6 < words): sub(words, 5) = Succ(sub(words, 6)) { by omega }
+
+    theorem few_words(words: Nat, h: words <= 6): sub(words, 6) = 0 { by omega }
+
+    // The words that a guard gives back are those from the return address to the last
+    // argument.
+    theorem over_is(words: Nat): Or<Pair<sub(words, 6) = 0, way(leb(words, 6), 0, sub(words, 5)) = 0>, way(leb(words, 6), 0, sub(words, 5)) = Succ(sub(words, 6))> {
+        match bool_dec(leb(words, 6)) {
+            Inl(yes) => Inl((few_words(words, le_of_leb(_, _, yes)), way_true(_, _, _, yes))),
+            Inr(no) => Inr(chain(way_false(_, _, _, no), more_words(words, lt_of_not_le(6, words, λ e => impossible_tf(chain(flip(leb_true(_, _, e)), no))))))
+        }
     }
 
-    theorem usual_regs(ways: Ways()): of_regs(system_v(ways)) = true {
-        match ways {
-            Nil => Refl(),
-            Cons(_, more) => match more {
-                Nil => Refl(),
-                Cons(_, _) => Refl()
+    theorem stack_given(k, over: Nat, h: Or<Pair<k = 0, over = 0>, over = Succ(k)>): all_given(over, places_from(k)(16)) = true {
+        match h {
+            Inl(h) => eq_subst_l(λ(k: Nat) => all_given(over, places_from(k)(16)) = true, h.fst, Refl()),
+            Inr(h) => given_from(over, k)(1, no_more_than(_, _, h))
+        }
+    }
+
+    theorem guard_regs(words: Nat): of_regs(looking(words, [[Ty::bit]])) = true {
+        let k := sub(words, 6);
+        let over := way(leb(words, 6), 0, sub(words, 5));
+        let reg := λ(p: Nat)(h: is_reg(p) = true) => reg_in(over, p, h);
+        have stack: all_given(over, places_from(over)(15)) = true := given_from(over, over)(0, whole_run(over));
+        have args: all_given(over, (looking(words, [[Ty::bit]])).args) = true := both_hold(_, _, reg(4, Refl()), both_hold(_, _, reg(3, Refl()), both_hold(_, _, reg(2, Refl()), both_hold(_, _, reg(1, Refl()), both_hold(_, _, reg(5, Refl()), both_hold(_, _, reg(6, Refl()), stack_given(k, over, over_is(words))))))));
+        have kept: all_given(over, (looking(words, [[Ty::bit]])).kept) = true := both_hold(_, _, reg(4, Refl()), both_hold(_, _, reg(3, Refl()), both_hold(_, _, reg(2, Refl()), both_hold(_, _, reg(1, Refl()), both_hold(_, _, reg(5, Refl()), both_hold(_, _, reg(6, Refl()), both_hold(_, _, reg(9, Refl()), both_hold(_, _, reg(10, Refl()), both_hold(_, _, reg(11, Refl()), both_hold(_, _, reg(12, Refl()), both_hold(_, _, reg(13, Refl()), both_hold(_, _, reg(14, Refl()), stack))))))))))));
+        both_hold(_, _, args, both_hold(_, _, Refl(), kept))
+    }
+
+    theorem one_above(i: Nat): 15 + i + Succ(0) = 16 + i { by omega }
+
+    theorem first_of_all(m: Nat): m + 0 = m { by omega }
+
+    // The place `m + i` is among `k` places from `m` on, if `i` is below `k`.
+    theorem among(k: Nat): (m, i: Nat) → i < k → within(m + i, places_from(k)(m)) = true {
+        match k {
+            Zero => λ _ i small => false_elim(below_zero(i, small)),
+            Succ(k) with (ih) => λ m i small => match bool_dec(same(m, m + i)) {
+                Inl(yes) => way_true(_, _, _, yes),
+                Inr(no) => chain(way_false(_, _, _, no), match i generalizing (small, no) {
+                    Zero => impossible_tf(chain(flip(eq_subst_l(λ(p: Nat) => same(m, p) = true, first_of_all(m), same_self(m))), no)),
+                    Succ(i) => eq_subst_l(λ(p: Nat) => within(p, places_from(k)(Succ(m))) = true, step_over(m, i), ih(Succ(m), i, below_pred(i, k, small)))
+                })
             }
         }
     }
 
-    // ## In memory
-    struct Pieces(own: Rights, base: Linear, inner: List<u8>, d: Compiled) {
-        front: Lines(own, base, guard_lines(guard_start(inner))),
-        code: Elf::Loaded(own, after_bytes(base, guard_size), inner),
-        guard: Loaded(own, after_bytes(base, guard_start(inner)), d.bytes),
-        end: Low(after_bytes(base, guard_size)),
-        low: Low(after_bytes(base, guard_start(inner)))
+    theorem guard_stays(words: Nat): (i: Nat) → i < (looking(words, [[Ty::bit]])).over → within(15 + i, (looking(words, [[Ty::bit]])).kept) = true { λ i small => within_last(15 + i, [4, 3, 2, 1, 5, 6, 9, 10, 11, 12, 13, 14], _, among((looking(words, [[Ty::bit]])).over)(15, i, small)) }
+
+    // The guard finds each word of the arguments where the routine has it, seen from before
+    // the routine takes its slots.
+    theorem places_before(k: Nat): (i: Nat) → all_inside(0, places_from(k)(15 + i)) = places_from(k)(16 + i) {
+        match k {
+            Zero => λ _ => Refl(),
+            Succ(k) with (ih) => λ i => cong_args(λ(p: Nat)(ps: List<Nat>) => Cons(p, ps), chain(way_true(_, _, _, leb_true(_, _, slot_first(i))), one_above(i)), ih(Succ(i)))
+        }
     }
 
-    theorem first_low(a, n, top: Nat, h: a + n < top): a < top { by omega }
+    theorem usual_same(words: Nat, ways: Ways()): SameArgs(words, system_v(words, ways), looking(words, [[Ty::bit]])) {
+        let v := system_v(words, ways);
+        let k := sub(words, 6);
+        have all: all_inside(0, v.args) = (looking(words, [[Ty::bit]])).args := map_eq(λ(ps: List<Nat>) => append([4, 3, 2, 1, 5, 6], ps), _, _, places_before(k)(0));
+        λ i _ => (chain(map_eq(λ(ps: List<Nat>) => nth_place(ps)(i), _, _, flip(all)), nth_inside(0, v.args)(i)), nth_given(k, v.args, (both_true(_, _, usual_regs(words, ways))).fst)(i))
+    }
 
-    theorem low_first(own: Rights, la: Linear, xs: List<u8>, h: Elf::Loaded(own, la, xs)): Low(la) { first_low(_, len(xs), _, h.low) }
+    theorem back_from(v: Convention, k: Nat): (i: Nat) → each_is(gives_back(v), places_from(k)(15 + i)) = true {
+        match k {
+            Zero => λ _ => Refl(),
+            Succ(k) with (ih) => λ i => both_hold(_, _, way_true(_, _, _, leb_true(_, _, slot_first(i))), ih(Succ(i)))
+        }
+    }
 
-    theorem pieces(own: Rights, base: Linear, inner: List<u8>, d: Compiled, encoded: well_encoded(Target::usual, guard_lines(guard_start(inner))) = true, h: Elf::Loaded(own, base, guarded_bytes(inner, d))): Pieces(own, base, inner, d) {
-        let front := bytes_of_lines(guard_lines(guard_start(inner)));
-        have size: len(front) = guard_size := chain(flip(Elf::length_same(front)), size_bytes(guard_lines(guard_start(inner))));
-        let one := Elf::loaded_parts(own, base, front, append(inner, d.bytes), h);
-        let two := Elf::loaded_parts(own, _, inner, d.bytes, one.snd);
-        have code_at: after_bytes(base, len(front)) = after_bytes(base, guard_size) := map_eq(after_bytes(base), _, _, size);
-        have guard_at_: after_bytes(after_bytes(base, len(front)), len(inner)) = after_bytes(base, guard_start(inner)) := chain(cong_args(after_bytes, code_at, flip(Elf::length_same(inner))), after_two(base, guard_size, List::length(inner)));
-        have code: Elf::Loaded(own, after_bytes(base, guard_size), inner) := eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, inner), code_at, two.fst);
-        have guard: Elf::Loaded(own, after_bytes(base, guard_start(inner)), d.bytes) := eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, d.bytes), guard_at_, two.snd);
-        Pieces::mk(code_there(own, Target::usual, base, _, encoded, one.fst.there), code, Elf::loaded(own, _, _, guard), low_first(own, _, _, code), low_first(own, _, _, guard))
+    theorem usual_back(words: Nat, ways: Ways()): each_is(gives_back(looking(words, [[Ty::bit]])), append((system_v(words, ways)).kept, (system_v(words, ways)).args)) = true { back_from(looking(words, [[Ty::bit]]), sub(words, 6))(0) }
+
+    theorem over_fits(words: Nat, h: Or<Pair<sub(words, 6) = 0, way(leb(words, 6), 0, sub(words, 5)) = 0>, way(leb(words, 6), 0, sub(words, 5)) = Succ(sub(words, 6))>): way(leb(words, 6), 0, sub(words, 5)) <= Succ(sub(words, 6)) {
+        match h {
+            Inl(h) => eq_subst_l(λ(k: Nat) => k <= Succ(sub(words, 6)), h.snd, nothing_less(_)),
+            Inr(h) => no_more_than(_, _, flip(h))
+        }
+    }
+
+    theorem usual_words(m, n: Nat, ways: Ways(), h: sub(m, 6) = sub(n, 6)): system_v(m, ways) = system_v(n, ways) {
+        map_eq(λ(k: Nat) => Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(k)(15)), match ways {
+            Cons(_, Nil) => [0, 2, 1, 3, 4, 5, 6, 7, 8],
+            _ => [2, 1, 3, 4, 5, 6, 7, 8]
+        }, [9, 10, 11, 12, 13, 14], k), _, _, h)
+    }
+
+    // A guard fits a routine if it takes as many words on the stack.
+    theorem usual_guards(o: Layout, g: Routine, words: Nat, ways: Ways(), same_: sub(args_count(g), 6) = sub(words, 6), conv: o.conv(g) = looking(args_count(g), [[Ty::bit]]), changes: (o.sums(g)).wrote = Nil): Guards(o, g, system_v(words, ways)) {
+        let n := args_count(g);
+        let at_ := λ(P: Convention → Sort)(h: P(looking(n, [[Ty::bit]]))) => eq_subst_l(P, conv, h);
+        eq_subst_r(λ(v: Convention) => Guards(o, g, v), usual_words(n, words, ways, same_), Guards::mk(Looks::mk(at_(λ v => of_regs(v) = true, guard_regs(n)), at_(λ v => (i: Nat) → i < v.over → within(15 + i, v.kept) = true, guard_stays(n)), changes), at_(λ v => v.over <= Succ(sub(n, 6)), over_fits(n, over_is(n))), at_(λ v => SameArgs(n, system_v(n, ways), v), usual_same(n, ways)), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), append((system_v(n, ways)).kept, (system_v(n, ways)).args)) = true, usual_back(n, ways)), usual_regs(n, ways)))
     }
 
     theorem enough_room(n, m, s, b: Nat, h: sub(n + m, s) <= b): n + m <= b + s { by omega }
 
-    // The guard `guard_of(name, q)` is there, before the code of `f`.
-    theorem guarded_at(parts, asking: List<Part>, f, q: Routine, name: Nat, inner: List<u8>, ok: GuardOk(compile_native(Target::usual, parts), inner, compile_guard(asking), asking, f, guard_of(name, q)), own: Rights, base: Linear, p: Pieces(own, base, inner, compile_guard(asking)), below: Nat, more: guard_room(compile_native(Target::usual, parts), compile_guard(asking), asking, f, guard_of(name, q)) <= below): Guarded(own, (compile_native(Target::usual, parts)).layout, below, base, f, q, (compile_guard(asking)).layout, name, room(compile_guard(asking), len(asking))(guard_of(name, q)), guard_start(inner)) { Guarded::mk(ok.fits, Guards::mk(Looks::mk(Refl(), ok.changes), Refl(), Refl(), Refl(), usual_regs(f.ways)), enough_room(_, _, _, _, more), p.front, p.end, p.low) }
+    // A guard's convention is the one of guards.
+    theorem as_guard(all: Contents, g: Routine, h: is_guard(find(all, g)) = true): (file_layout(all)).conv(g) = looking(args_count(g), g.ways) {
+        have by_place: ((x: Option<Placed>) → is_guard(x) = true → conv_of(x, g) = looking(args_count(g), g.ways)) := λ x => match x {
+            None => λ no => impossible_ft(no),
+            Some(x) => λ h => map_eq(λ(b: Bool) => convention_of(b, g), _, _, h)
+        };
+        by_place(_, h)
+    }
+
+    fn stub(o: Layout, base: Linear, g: Routine, at_, next: Nat) → Stub { Stub::mk(from_to(at_, 5, o.start(g)), after_bytes(base, o.start(g)), from_to(at_, stop_at, next), after_bytes(base, next)) }
+
+    theorem encoded_stub(ask, on: Bits(64)): From_encoder(stub_lines(ask, on)) { (Inl(Refl()), encoded_both(_, _, encoded_lines([compare_code(is_yes)]), (Inl(Refl()), encoded_lines([stop])))) }
+
+    theorem stub_there(own: Rights, base: Linear, o: Layout, g: Routine, at_, next: Nat, h: With(own, base, o, Some(g), at_, next), low: Low(after_bytes(base, o.start(g))), low_next: Low(after_bytes(base, next))): StubAt(own, after_bytes(base, at_), stub(o, base, g, at_, next)) { StubAt::mk(code_there(own, Target::usual, h.there.offers, _, _, encoded_stub(_, _), h.encoded, h.there.there), low_at(_, _, map_eq(after_bytes(after_bytes(base, at_)), _, _, flip(lines_size(o, Some(g), at_, next))), low_end(_, _, h.there.low)), jump_there(base, at_, 5, o.start(g)), jump_there(base, at_, stop_at, next), low, low_next) }
+
+    // The guard `guard_of(name, q)` stands before the code of `f`.
+    theorem guarded_at(all: Contents, facts: Facts, f, q: Routine, name: Nat, same_: sub(args_count(q), 6) = sub(args_count(f), 6), ok: GuardOk(all, guard_of(name, q)), own: Rights, at_: Linear, e: Stub, there: StubAt(own, at_, e), below: Nat, more: guard_room(all, facts, guard_of(name, q)) <= below): Guarded(own, facts.layout(all.tables), below, at_, f, q, file_layout(all), name, room_in(file_layout(all), routines(all), len(routines(all)))(guard_of(name, q)), e) { Guarded::mk(enough_places(args_count(f), f.ways), usual_guards(_, guard_of(name, q), args_count(f), f.ways, same_, as_guard(all, guard_of(name, q), ok.guard), ok.changes), Refl(), enough_room(_, _, _, _, more), there) }
 
     // What the guard's code says.
-    theorem guard_serves(c: Compiled, asking: List<Part>, f, q: Routine, name: Nat, inner: List<u8>, ok: GuardOk(c, inner, compile_guard(asking), asking, f, guard_of(name, q)), own: Rights, base: Linear, p: Pieces(own, base, inner, compile_guard(asking)), vs: Vals(q.params), b: Bool, h: Returns(program_of(asking))(guard_of(name, q), vs, answered(b))): Serves(own, (compile_guard(asking)).layout, room(compile_guard(asking), len(asking))(guard_of(name, q)), after_bytes(base, guard_start(inner)), guard_of(name, q), vs, answered(b)) { λ fr => Elf::serves_at(compile_guard(asking), guard_of(name, q), ok.guard_start_, own, _, p.guard, _, vs, answered(b), compiled_returns(Target::usual, guard_convention, choose_plan(guard_convention), asking, ok.guard, ok.none, guard_of(name, q), vs, answered(b), h), fr) }
+    theorem guard_serves(own: Rights, base: Linear, all: Contents, h: FileThere(own, base, all), q: Routine, name: Nat, ok: GuardOk(all, guard_of(name, q)), found: IsPart(routines(all), guard_of(name, q)), vs: Vals(q.params), b: Bool, says: Returns(program_of(routines(all)))(guard_of(name, q), vs, answered(b))): Serves_alone(own, file_layout(all), room_in(file_layout(all), routines(all), len(routines(all)))(guard_of(name, q)), base, after_bytes(base, (file_layout(all)).start(guard_of(name, q))), guard_of(name, q), vs, answered(b)) { serves_alone(own, file_layout(all), _, _, _, guard_of(name, q), vs, answered(b), Refl(), answers_there(own, base, file_layout(all), routines(all), h.answers, guard_of(name, q), found, ok.ends, vs, answered(b), says)) }
 
-    // The guard for the buffers says what it should, in every program that has it.
-    theorem separate_tells(o: Layout, f: Routine, ok: pairs_ok(mixable(o, f)) = true, at_: Nat → Bits(64)): Returns(program_of([separate_part(o, f)]))(separate_guard, first_six(at_), answered(pairs_apart(at_, mixable(o, f)))) { returns_right(program_of([separate_part(o, f)]), separate_guard, separate_code(mixable(o, f)), Refl(), first_six(at_), _, separate_goes(Returns(program_of([separate_part(o, f)])), at_, mixable(o, f), ok)) }
-
-    // ## The whole code
-    // The code with a test of the buffers in front of all else, if some could be mixed up.
-    fn code_for_pairs(c: Compiled, f: Routine, x: CodeFor, ps: List<Pair<Span, Span>>) → Option<CodeFor> {
-        match ps {
-            Nil => Some(x),
-            Cons(_, _) => if pairs_ok(mixable(c.layout, f)) { with_guard(c, f, x, [separate_part(c.layout, f)], separate_guard) } else { None }
+    // ## The guard for the buffers
+    // It has the code that tests just the pairs that could be mixed up. Without such a pair
+    // there is no guard.
+    fn Separates(all: Contents, facts: Facts, f: Routine, name: Option<Nat>) → Sort {
+        match name {
+            None => mixable(facts.layout(all.tables), f) = Nil,
+            Some(name) => program_of(routines(all))(separate_of(name, f)) = Some(separate_code(guard_words(f), mixable(facts.layout(all.tables), f)))
         }
     }
 
-    fn code_for_all(c: Compiled, f: Routine, x: CodeFor) → Option<CodeFor> { code_for_pairs(c, f, x, mixable(c.layout, f)) }
+    fn separate_part(name: Nat, facts: Facts, f: Routine) → Part { Part::mk(separate_of(name, f), separate_code(guard_words(f), mixable(facts.layout(Nil), f))) }
 
-    fn and_code(x: Option<CodeFor>, then: CodeFor → Option<CodeFor>) → Option<CodeFor> {
-        match x {
-            None => None,
-            Some(x) => then(x)
+    theorem more_words_there(n, m: Nat, le: n <= m, ss: List<Span>): SpansOk(n, ss) → SpansOk(m, ss) {
+        match ss {
+            Nil => λ _ => (),
+            Cons(_, _) with (ih) => λ h => (le_trans(_, _, _, h.fst, le), ih(h.snd))
         }
     }
 
-    // `parts` are the function's routine and what it calls.
-    fn plain_code(parts: List<Part>, f: Routine) → Option<CodeFor> { and_code(code_for(parts, f), code_for_all(compile_native(Target::usual, parts), f)) }
+    theorem all_words(n: Nat): n <= 6 + sub(n, 6) { by omega }
 
-    // `asking` are the guard `g` for the preconditions, and what it calls.
-    fn tested_code(parts: List<Part>, f: Routine, asking: List<Part>, g: Routine) → Option<CodeFor> {
-        let c := compile_native(Target::usual, parts);
-        and_code(code_for(parts, f), λ x => and_code(with_guard(c, f, x, asking, g), code_for_all(c, f)))
+    theorem separate_tells(all: Contents, facts: Facts, f: Routine, name: Nat, found: program_of(routines(all))(separate_of(name, f)) = Some(separate_code(guard_words(f), mixable(facts.layout(all.tables), f))), at_: Nat → Bits(64)): Returns(program_of(routines(all)))(separate_of(name, f), given_words(guard_words(f))(at_), answered(pairs_apart(at_, mixable(facts.layout(all.tables), f)))) {
+        let n := guard_words(f);
+        let o := facts.layout(all.tables);
+        returns_right(program_of(routines(all)), separate_of(name, f), separate_code(n, mixable(o, f)), found, given_words(n)(at_), _, separate_goes(Returns(program_of(routines(all))), n, at_, mixable(o, f), pairs_ok(n, spans(f.params)(0))(changes(o, f), more_words_there(args_count(f), n, all_words(_), spans(f.params)(0))(spans_ok(f.params)(0)))))
     }
 
-    struct AndCode(x: Option<CodeFor>, then: CodeFor → Option<CodeFor>, y: CodeFor) {
-        first: CodeFor,
-        is_: x = Some(first),
-        rest: then(first) = Some(y)
-    }
+    theorem same_beyond(n: Nat): sub(6 + sub(n, 6), 6) = sub(n, 6) { by omega }
 
-    theorem and_code_is(x: Option<CodeFor>, then: CodeFor → Option<CodeFor>, y: CodeFor, h: and_code(x, then) = Some(y)): AndCode(x, then, y) {
-        match x generalizing (h) {
-            None => Option::none_ne_some(y, h, _),
-            Some(x) => AndCode::mk(x, Refl(), h)
+    theorem separate_fits(f: Routine): sub(args_count(raw(guard_words(f))), 6) = sub(args_count(f), 6) { chain(map_eq(λ(n: Nat) => sub(n, 6), _, _, raw_count(guard_words(f))), same_beyond(args_count(f))) }
+
+    // The tests of a function's guards.
+    fn separate_ok(all: Contents, f: Routine, name: Option<Nat>) → Bool {
+        match name {
+            None => true,
+            Some(name) => guard_ok(all, separate_of(name, f))
         }
     }
 
-    // What the answer of `with_guard` says.
-    struct WithGuard(c: Compiled, f: Routine, inner: CodeFor, asking: List<Part>, g: Routine, y: CodeFor) {
-        ok: GuardOk(c, inner.bytes, compile_guard(asking), asking, f, g),
-        stack_is: larger_stack(guard_room(c, compile_guard(asking), asking, f, g), inner.stack) = y.stack,
-        bytes_are: guarded_bytes(inner.bytes, compile_guard(asking)) = y.bytes
+    fn asking_ok(all: Contents, e: Export) → Bool {
+        match asking_guard(e) {
+            None => true,
+            Some(g) => guard_ok(all, g)
+        }
     }
 
-    theorem when_guarded(ok: Bool, a, b: CodeFor, h: (if ok { Some(a) } else { None }) = Some(b)): Pair<ok = true, a = b> { by ground(h) }
-
-    theorem with_guard_is(c: Compiled, f: Routine, inner: CodeFor, asking: List<Part>, g: Routine, y: CodeFor, h: with_guard(c, f, inner, asking, g) = Some(y)): WithGuard(c, f, inner, asking, g, y) {
-        let d := compile_guard(asking);
-        let w := when_guarded(guard_ok(c, inner.bytes, d, asking, f, g), CodeFor::mk(larger_stack(guard_room(c, d, asking, f, g), inner.stack), guarded_bytes(inner.bytes, d)), y, h);
-        WithGuard::mk(guard_ok_right(c, inner.bytes, d, asking, f, g, w.fst), map_eq(λ(x: CodeFor) => x.stack, _, _, w.snd), map_eq(λ(x: CodeFor) => x.bytes, _, _, w.snd))
-    }
-
-    theorem serves_more(own: Rights, o: Layout, words, more: Nat, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways), h: words <= more, s: Serves(own, o, words, at_, g, vs, r)): Serves(own, o, more, at_, g, vs, r) { λ f slots enough => s(f, slots, le_trans(_, _, _, h, enough)) }
-
-    theorem stops_more(own: Rights, o: Layout, words, more: Nat, at_: Linear, g: Routine, vs: Vals(g.params), h: words <= more, s: Stops(own, o, words, at_, g, vs)): Stops(own, o, more, at_, g, vs) { λ f slots enough => s(f, slots, le_trans(_, _, _, h, enough)) }
+    theorem stops_more(own: Rights, o: Layout, words, more: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params), h: words <= more, s: Stops(own, o, words, home, at_, g, vs)): Stops(own, o, more, home, at_, g, vs) { λ f slots enough => s(f, slots, le_trans(_, _, _, h, enough)) }
 }
 
 namespace Elf {
@@ -231,70 +573,93 @@ namespace Elf {
         }
     }
 
-    // A guard is in memory, with what comes after it.
-    theorem guard_there({ c: Native::Compiled }, { f: Native::Routine }, { x: Native::CodeFor }, { asking: List<Native::Part> }, { g: Native::Routine }, { y: Native::CodeFor }, w: Native::WithGuard(c, f, x, asking, g, y), own: Rights, base: Linear, there: Loaded(own, base, y.bytes)): Native::Pieces(own, base, x.bytes, Native::compile_guard(asking)) { Native::pieces(own, base, x.bytes, _, w.ok.encoded, eq_subst_l(λ(b: List<u8>) => Loaded(own, base, b), w.bytes_are, there)) }
-
-    // ## The preconditions
-    // `x` is the code of the function alone, and `y` that with the guard.
-    theorem starts_tested({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), parts: List<Native::Part>, x: Native::CodeFor, asking: List<Native::Part>, g: Native::GuardCode(A, f, n), y: Native::CodeFor, made: Native::with_guard(Native::compile_native(Native::Target::usual, parts), n.routine, x, asking, Native::guard_of(g.name, n.routine)) = Some(y), found: Native::program_of(asking)(Native::guard_of(g.name, n.routine)) = Some(g.code), needs: g.needs(Native::program_of(asking)), then: (own: Rights) → (base: Linear) → Loaded(own, base, x.bytes) → Starts(own, base, parts, A, f, n, Nil, x.stack), own: Rights, base: Linear, there: Loaded(own, base, y.bytes)): Starts(own, base, parts, A, f, n, g.tested, y.stack) {
-        let c := Native::compile_native(Native::Target::usual, parts);
-        let d := Native::compile_guard(asking);
-        let q := Native::guard_of(g.name, n.routine);
-        let least := Native::guard_room(c, d, asking, n.routine, q);
-        let w := Native::with_guard_is(c, n.routine, x, asking, q, y, made);
-        let p := guard_there(w, own, base, there);
-        have says: ((vs: Native::Vals(n.routine.params)) → Native::small_all(n.routine.params)(vs) → (b: Bool) → g.asks(vs) = b → Native::Serves(own, d.layout, Native::room(d, len(asking))(q), Native::after_bytes(base, Native::guard_start(x.bytes)), q, vs, Native::answered(b))) := λ vs small b is_ => Native::guard_serves(c, asking, n.routine, n.routine, g.name, x.bytes, w.ok, own, base, p, vs, b, eq_subst_r(λ(b: Bool) => Native::Returns(Native::program_of(asking))(q, vs, Native::answered(b)), is_, g.right(Native::program_of(asking), found, needs, vs, small)));
-        Starts::mk(Native::implements_two(n.how)(f, λ vs r => WithStack(x.stack, λ words => Native::Serves(own, c.layout, words, Native::after_bytes(base, Native::guard_size), n.routine, vs, r)), λ v _ => g.asks(v) = true, λ vs r => WithStack(y.stack, λ words => Native::Serves(own, c.layout, words, base, n.routine, vs, r)), λ vs r small goes yes => same_claim(λ(s: Option<Nat>) => WithStack(s, λ words => Native::Serves(own, c.layout, words, base, n.routine, vs, r)), w.stack_is, with_larger(least, λ words more enough room serves => Native::guarded_serves(own, c.layout, more, base, n.routine, d.layout, g.name, _, _, Native::guarded_at(parts, asking, n.routine, n.routine, g.name, x.bytes, w.ok, own, base, p, more, room), vs, r, says(vs, small, true, yes), Native::serves_more(own, c.layout, words, more, _, n.routine, vs, r, enough, serves)), x.stack, goes)), (then(own, _, p.code)).serves, g.yes), Native::fails_each(n.how)(g.tested, λ v => g.asks(v) = false, λ vs => WithStack(y.stack, λ words => Native::Stops(own, c.layout, words, base, n.routine, vs)), λ vs small no => same_claim(λ(s: Option<Nat>) => WithStack(s, λ words => Native::Stops(own, c.layout, words, base, n.routine, vs)), w.stack_is, always_more(least, λ more room => Native::guarded_stops(own, c.layout, more, base, n.routine, d.layout, g.name, _, _, Native::guarded_at(parts, asking, n.routine, n.routine, g.name, x.bytes, w.ok, own, base, p, more, room), vs, says(vs, small, false, no)), x.stack)), g.no))
+    // ## The code of a function that other files can call
+    // The function without its stubs, or with some of them.
+    struct FromHere(own: Rights, tables: List<u8>, home, at_: Linear, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
+        starts: Starts(own, tables, home, at_, facts, A, f, n, tested, stack),
+        low: Native::Low(at_)
     }
 
-    // ## The buffers
-    theorem called_plainly({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), parts: List<Native::Part>, tested: List<Bool>, stack: Option<Nat>, none: Native::mixable((Native::compile_native(Native::Target::usual, parts)).layout, n.routine) = Nil, own: Rights, base: Linear, h: Starts(own, base, parts, A, f, n, tested, stack)): Called(own, base, parts, A, f, n, tested, stack) {
-        let o := (Native::compile_native(Native::Target::usual, parts)).layout;
-        have regs_: Native::all_regs_((o.conv(n.routine)).args) = true := Refl();
-        Called::mk(Native::implements_each(n.how)(f, _, _, λ vs r => with_more(λ words => Native::handles_plainly(own, o, words, base, n.routine, regs_, none, vs, r), stack), h.serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => with_more(λ words => Native::refuses_plainly(own, o, words, base, n.routine, regs_, none, vs), stack), h.stops))
+    theorem from_code({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), all: Native::Contents, facts: Native::Facts, known: Native::seen_by_callers(Native::find(all, n.routine)) = Some(facts), h: Native::LinkedCode(A, f, n, Native::program_of(Native::routines(all))), own: Rights, base: Linear, there: Native::FileThere(own, base, all)): FromHere(own, all.tables, base, Native::after_bytes(base, (Native::file_layout(all)).start(n.routine)), facts, A, f, n, Nil, Native::stack_below(Native::file_layout(all), Native::routines(all), n.routine)) { FromHere::mk(starts(n, all, facts, known, h, own, base, there), there.low(n.routine, n.code, h.found)) }
+
+    // The preconditions are tested before the code at `next`.
+    theorem from_asking({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), all: Native::Contents, facts: Native::Facts, g: Native::GuardCode(A, f, n), tests: Native::guard_ok(all, Native::guard_of(g.name, n.routine)) = true, found: Native::program_of(Native::routines(all))(Native::guard_of(g.name, n.routine)) = Some(g.code), needs: g.needs(Native::program_of(Native::routines(all))), own: Rights, base: Linear, there: Native::FileThere(own, base, all), stack: Option<Nat>, at_, next: Nat, stub_: Native::With(own, base, Native::file_layout(all), Some(Native::guard_of(g.name, n.routine)), at_, next), then: FromHere(own, all.tables, base, Native::after_bytes(base, next), facts, A, f, n, Nil, stack)): FromHere(own, all.tables, base, Native::after_bytes(base, at_), facts, A, f, n, g.tested, Native::larger_stack(Native::guard_room(all, facts, Native::guard_of(g.name, n.routine)), stack)) {
+        let r := n.routine;
+        let q := Native::guard_of(g.name, r);
+        let o := Native::file_layout(all);
+        let least := Native::guard_room(all, facts, q);
+        let ok := Native::guard_ok_right(all, q, tests);
+        let here := Native::after_bytes(base, at_);
+        let e := Native::stub(o, base, q, at_, next);
+        let stub_at := Native::stub_there(own, base, o, q, at_, next, stub_, there.low(q, g.code, found), then.low);
+        let guarded := λ(more: Nat)(room: least <= more) => Native::guarded_at(all, facts, r, r, g.name, Refl(), ok, own, here, e, stub_at, more, room);
+        have says: ((vs: Native::Vals(r.params)) → Native::small_all(r.params)(vs) → (b: Bool) → g.asks(vs) = b → Native::Serves_alone(own, o, Native::room_in(o, Native::routines(all), len(Native::routines(all)))(q), base, Native::after_bytes(base, o.start(q)), q, vs, Native::answered(b))) := λ vs small b is_ => Native::guard_serves(own, base, all, there, r, g.name, ok, ⟨_, found⟩, vs, b, eq_subst_r(λ(b: Bool) => Native::Returns(Native::program_of(Native::routines(all)))(q, vs, Native::answered(b)), is_, g.right(Native::program_of(Native::routines(all)), found, needs, vs, small)));
+        FromHere::mk(Starts::mk(Native::implements_two(n.how)(f, λ vs r_ => WithStack(stack, λ words => Native::Serves_alone(own, facts.layout(all.tables), words, base, Native::after_bytes(base, next), r, vs, r_)), λ v _ => g.asks(v) = true, λ vs r_ => WithStack(Native::larger_stack(least, stack), λ words => Native::Serves_alone(own, facts.layout(all.tables), words, base, here, r, vs, r_)), λ vs r_ small goes yes => with_larger(least, λ words more enough room serves => Native::guarded_serves(own, facts.layout(all.tables), more, base, here, r, o, g.name, _, e, guarded(more, room), vs, r_, says(vs, small, true, yes), Native::more_alone(own, facts.layout(all.tables), words, more, _, _, r, vs, r_, enough, serves)), stack, goes), then.starts.serves, g.yes), Native::fails_each(n.how)(g.tested, λ v => g.asks(v) = false, λ vs => WithStack(Native::larger_stack(least, stack), λ words => Native::Stops(own, facts.layout(all.tables), words, base, here, r, vs)), λ vs small no => always_more(least, λ more room => Native::guarded_stops(own, facts.layout(all.tables), more, base, here, r, o, g.name, _, e, guarded(more, room), vs, says(vs, small, false, no)), stack), g.no)), Native::low_first(own, _, _, stub_.there))
     }
 
-    theorem called_tested({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), parts: List<Native::Part>, tested: List<Bool>, x, y: Native::CodeFor, ok: Native::pairs_ok(Native::mixable((Native::compile_native(Native::Target::usual, parts)).layout, n.routine)) = true, made: Native::with_guard(Native::compile_native(Native::Target::usual, parts), n.routine, x, [Native::separate_part((Native::compile_native(Native::Target::usual, parts)).layout, n.routine)], Native::separate_guard) = Some(y), then: (own: Rights) → (base: Linear) → Loaded(own, base, x.bytes) → Starts(own, base, parts, A, f, n, tested, x.stack), own: Rights, base: Linear, there: Loaded(own, base, y.bytes)): Called(own, base, parts, A, f, n, tested, y.stack) {
-        let c := Native::compile_native(Native::Target::usual, parts);
-        let asking := [Native::separate_part(c.layout, n.routine)];
-        let d := Native::compile_guard(asking);
-        let least := Native::guard_room(c, d, asking, n.routine, Native::separate_guard);
-        let w := Native::with_guard_is(c, n.routine, x, asking, Native::separate_guard, y, made);
-        let p := guard_there(w, own, base, there);
-        let h := then(own, _, p.code);
-        have tells: Native::Tells(own, c.layout, n.routine, d.layout, 0, Native::room(d, 1)(Native::separate_guard), Native::after_bytes(base, Native::guard_start(x.bytes))) := λ at_ => Native::guard_serves(c, asking, n.routine, Native::raw, 0, x.bytes, w.ok, own, base, p, _, _, Native::separate_tells(c.layout, n.routine, ok, at_));
-        let at_ := λ(more: Nat)(room: least <= more) => Native::guarded_at(parts, asking, n.routine, Native::raw, 0, x.bytes, w.ok, own, base, p, more, room);
-        Called::mk(Native::implements_each(n.how)(f, _, _, λ vs r goes => same_claim(λ(s: Option<Nat>) => WithStack(s, λ words => Native::Handles(own, c.layout, words, base, n.routine, vs, r)), w.stack_is, with_larger(least, λ words more enough room serves => Native::handles_tested(own, c.layout, more, base, n.routine, d.layout, 0, _, _, at_(more, room), tells, vs, r, Native::serves_more(own, c.layout, words, more, _, n.routine, vs, r, enough, serves)), x.stack, goes)), h.serves), Native::fails_each(n.how)(tested, _, _, λ vs _ goes => same_claim(λ(s: Option<Nat>) => WithStack(s, λ words => Native::Refuses(own, c.layout, words, base, n.routine, vs)), w.stack_is, with_larger(least, λ words more enough room stops => Native::refuses_tested(own, c.layout, more, base, n.routine, d.layout, 0, _, _, at_(more, room), tells, vs, Native::stops_more(own, c.layout, words, more, _, n.routine, vs, enough, stops)), x.stack, goes)), h.stops))
-    }
-
-    theorem when_ok(ok: Bool, x: Option<Native::CodeFor>, y: Native::CodeFor, h: (if ok { x } else { None }) = Some(y)): Pair<ok = true, x = Some(y)> { by ground(h) }
-
-    theorem called({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), parts: List<Native::Part>, tested: List<Bool>, x, y: Native::CodeFor, ps: List<Pair<Native::Span, Native::Span>>, is_: Native::mixable((Native::compile_native(Native::Target::usual, parts)).layout, n.routine) = ps, made: Native::code_for_pairs(Native::compile_native(Native::Target::usual, parts), n.routine, x, ps) = Some(y), then: (own: Rights) → (base: Linear) → Loaded(own, base, x.bytes) → Starts(own, base, parts, A, f, n, tested, x.stack), own: Rights, base: Linear, there: Loaded(own, base, y.bytes)): Called(own, base, parts, A, f, n, tested, y.stack) {
-        match ps generalizing (is_, made) {
-            Nil => {
-                have same_: x = y := Option::some_inj(x, y, made);
-                same_claim(λ(y: Native::CodeFor) => Called(own, base, parts, A, f, n, tested, y.stack), same_, called_plainly(n, parts, tested, x.stack, is_, own, base, then(own, base, eq_subst_l(λ(x: Native::CodeFor) => Loaded(own, base, x.bytes), same_, there))))
-            },
-            Cons(_, _) => {
-                let w := when_ok(_, _, _, made);
-                called_tested(n, parts, tested, x, y, w.fst, w.snd, then, own, base, there)
+    // Now the buffers are tested, too, or there is nothing to mix up.
+    theorem called({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), all: Native::Contents, facts: Native::Facts, tested: List<Bool>, own: Rights, base: Linear, there: Native::FileThere(own, base, all), stack: Option<Nat>, at_, next: Nat, then: FromHere(own, all.tables, base, Native::after_bytes(base, next), facts, A, f, n, tested, stack), separate: Option<Nat>): Native::Separates(all, facts, n.routine, separate) → Native::separate_ok(all, n.routine, separate) = true → Native::With(own, base, Native::file_layout(all), Native::separate_guard(n.routine, separate), at_, next) → Called(own, all.tables, base, Native::after_bytes(base, Native::start_with(Native::separate_guard(n.routine, separate), at_, next)), facts, A, f, n, tested, Native::stack_with(all, facts, Native::separate_guard(n.routine, separate), stack)) {
+        let r := n.routine;
+        match separate {
+            None => λ none _ _ => Called::mk(Native::implements_each(n.how)(f, _, _, λ vs r_ => with_more(λ words => Native::handles_plainly(own, facts.layout(all.tables), words, _, _, r, none, vs, r_), stack), then.starts.serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => with_more(λ words => Native::refuses_plainly(own, facts.layout(all.tables), words, _, _, r, none, vs), stack), then.starts.stops)),
+            Some(name) => λ found tests stub_ => {
+                let count := Native::guard_words(r);
+                let q := Native::separate_of(name, r);
+                let o := Native::file_layout(all);
+                let least := Native::guard_room(all, facts, q);
+                let ok := Native::guard_ok_right(all, q, tests);
+                let here := Native::after_bytes(base, at_);
+                let e := Native::stub(o, base, q, at_, next);
+                let stub_at := Native::stub_there(own, base, o, q, at_, next, stub_, there.low(q, _, found), then.low);
+                let guarded := λ(more: Nat)(room: least <= more) => Native::guarded_at(all, facts, r, Native::raw(count), name, Native::separate_fits(r), ok, own, here, e, stub_at, more, room);
+                have tells: Native::Tells(own, facts.layout(all.tables), r, count, o, name, Native::room_in(o, Native::routines(all), len(Native::routines(all)))(q), base, Native::after_bytes(base, o.start(q))) := λ words => Native::guard_serves(own, base, all, there, Native::raw(count), name, ok, ⟨_, found⟩, _, _, Native::separate_tells(all, facts, r, name, found, words));
+                Called::mk(Native::implements_each(n.how)(f, _, _, λ vs r_ => with_larger(least, λ words more enough room serves => Native::handles_tested(own, facts.layout(all.tables), more, base, here, r, count, o, name, _, e, guarded(more, room), tells, vs, r_, Native::more_alone(own, facts.layout(all.tables), words, more, _, _, r, vs, r_, enough, serves)), stack), then.starts.serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => with_larger(least, λ words more enough room stops => Native::refuses_tested(own, facts.layout(all.tables), more, base, here, r, count, o, name, _, e, guarded(more, room), tells, vs, Native::stops_more(own, facts.layout(all.tables), words, more, _, _, r, vs, enough, stops)), stack), then.starts.stops))
             }
         }
     }
 
-    // ## The file
-    // The hypotheses are all ones that the kernel computes, except `h`, which is the theorem
-    // about the function's code in the compiler's language.
-    theorem exported({ fs: List<Function> }, { file: List<u8> }, written: object(fs) = Some(file), { name, bytes: List<u8> }, in_: Mem(Function::mk(name, bytes), fs), parts: List<Native::Part>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { stack: Option<Nat> }, code: Native::plain_code(parts, n.routine) = Some(Native::CodeFor::mk(stack, bytes)), h: Native::LinkedCode(A, f, n, Native::program_of(parts))): Exported(file, name, parts, n, Nil, stack) {
-        let one := Native::and_code_is(_, _, _, code);
-        λ own address l => called(n, parts, Nil, one.first, Native::CodeFor::mk(stack, bytes), _, Refl(), one.rest, starts(n, parts, one.first, one.is_, h), own, address(name), function_there(written, l, Function::mk(name, bytes), in_))
+    // Whoever calls may have left the direction flag set.
+    theorem from_clear({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), { own: Rights }, { tables: List<u8> }, { home, la, next: Linear }, { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, c: Native::Clears(own, la, next), h: Called(own, tables, home, next, facts, A, f, n, tested, stack)): Called(own, tables, home, la, facts, A, f, n, tested, stack) {
+        let o := facts.layout(tables);
+        Called::mk(Native::implements_each(n.how)(f, _, _, λ vs r => with_more(λ words => Native::clears_handles(own, o, words, home, la, next, c, n.routine, vs, r), stack), h.serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => with_more(λ words => Native::clears_refuses(own, o, words, home, la, next, c, n.routine, vs), stack), h.stops))
     }
 
-    // The same with a guard. `parts` are the function's routine and the ones that it calls,
-    // and `asking` the guard's.
-    theorem exported_tested({ fs: List<Function> }, { file: List<u8> }, written: object(fs) = Some(file), { name, bytes: List<u8> }, in_: Mem(Function::mk(name, bytes), fs), parts: List<Native::Part>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f), asking: List<Native::Part>, g: Native::GuardCode(A, f, n), { stack: Option<Nat> }, code: Native::tested_code(parts, n.routine, asking, Native::guard_of(g.name, n.routine)) = Some(Native::CodeFor::mk(stack, bytes)), h: Native::LinkedCode(A, f, n, Native::program_of(parts)), found: Native::program_of(asking)(Native::guard_of(g.name, n.routine)) = Some(g.code), needs: g.needs(Native::program_of(asking))): Exported(file, name, parts, n, g.tested, stack) {
-        let one := Native::and_code_is(_, _, _, code);
-        let two := Native::and_code_is(_, _, _, one.rest);
-        λ own address l => called(n, parts, g.tested, two.first, Native::CodeFor::mk(stack, bytes), _, Refl(), two.rest, starts_tested(n, parts, one.first, asking, g, two.first, two.is_, found, needs, starts(n, parts, one.first, one.is_, h)), own, address(name), function_there(written, l, Function::mk(name, bytes), in_))
+    // ## The file
+    // What the proof about a file says of each function that other files can call: which one
+    // it is, what callers know of it, and the tests of its guards.
+    struct Right(all: Native::Contents, es: List<Native::Export>, e: Native::Export, facts: Native::Facts, stack: Option<Nat>) {
+        place: Nat,
+        is_: nth(es, place) = Some(e),
+        known: Native::seen_by_callers(Native::find(all, e.f)) = Some(facts),
+        separate: Native::Separates(all, facts, e.f, e.separate),
+        tests: Native::and_then(Native::separate_ok(all, e.f, e.separate), Native::asking_ok(all, e)) = true,
+        stack_is: Native::export_stack(all, facts, e) = stack
     }
+
+    // From the code with its first stubs to the claim about the file.
+    theorem in_file({ all: Native::Contents }, { es: List<Native::Export> }, { file: List<u8> }, made: Native::FileMade(all, es, file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate, asks: Option<Nat> }, { facts: Native::Facts }, { stack: Option<Nat> }, tested: List<Bool>, right: Right(all, es, Native::Export::mk(name, n.routine, separate, asks), facts, stack), then: (own: Rights) → (base: Linear) → (at_: Nat) → Native::FileThere(own, base, all) → Native::With(own, base, Native::file_layout(all), Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), at_, (Native::file_layout(all)).start(n.routine)) → FromHere(own, all.tables, base, Native::after_bytes(base, Native::start_with(Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), at_, (Native::file_layout(all)).start(n.routine))), facts, A, f, n, tested, Native::stack_with(all, facts, Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), Native::stack_below(Native::file_layout(all), Native::routines(all), n.routine)))): Exported(file, all.tables, name, n, facts, tested, stack) {
+        let e := Native::Export::mk(name, n.routine, separate, asks);
+        let o := Native::file_layout(all);
+        λ own address l => {
+            let base := l.code;
+            let c := code_there(made.written, l);
+            let two := loaded_parts(own, base, Native::code_of(all), Native::all_stubs(o, es)(len(Native::code_of(all))), c.there);
+            let there := Native::plain_there(own, base, all, made.fits, two.fst);
+            let found := Native::export_there(own, base, all, es)(len(Native::code_of(all)), made.encoded, two.snd, right.place, e, right.is_);
+            let at_ := found.witness;
+            let h := found.proof;
+            let b := e.stubs(at_);
+            let then := then(own, base, _, there, h.asks);
+            have there: Called(own, all.tables, base, Native::after_bytes(base, at_), facts, A, f, n, tested, Native::export_stack(all, facts, e)) := from_clear(n, Native::export_clears(own, base, all, e, at_, h, then.low), called(n, all, facts, tested, own, base, there, _, b, e.then(o, b), then, separate, right.separate, (Native::both_true(_, _, right.tests)).fst, h.separate));
+            same_claim(λ(stack: Option<Nat>) => Called(own, all.tables, base, address(name), facts, A, f, n, tested, stack), right.stack_is, same_claim(λ(a: Linear) => Called(own, all.tables, base, a, facts, A, f, n, tested, Native::export_stack(all, facts, e)), flip(c.at_(e.function(at_), h.named)), there))
+        }
+    }
+
+    // **A function in a file that `heather build` writes.** The hypotheses are all ones that
+    // the kernel computes, except `h`, which is the theorem about the function's code in the
+    // compiler's language.
+    theorem exported({ all: Native::Contents }, { es: List<Native::Export> }, { file: List<u8> }, made: Native::FileMade(all, es, file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate: Option<Nat> }, { facts: Native::Facts }, { stack: Option<Nat> }, right: Right(all, es, Native::Export::mk(name, n.routine, separate, None), facts, stack), h: Native::LinkedCode(A, f, n, Native::program_of(Native::routines(all)))): Exported(file, all.tables, name, n, facts, Nil, stack) { in_file(made, n, Nil, right, λ own base _ there _ => from_code(n, all, facts, right.known, h, own, base, there)) }
+
+    // The same with tests of preconditions.
+    theorem exported_tested({ all: Native::Contents }, { es: List<Native::Export> }, { file: List<u8> }, made: Native::FileMade(all, es, file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), g: Native::GuardCode(A, f, n), { name: List<u8> }, { separate: Option<Nat> }, { facts: Native::Facts }, { stack: Option<Nat> }, right: Right(all, es, Native::Export::mk(name, n.routine, separate, Some(g.name)), facts, stack), h: Native::LinkedCode(A, f, n, Native::program_of(Native::routines(all))), found: Native::program_of(Native::routines(all))(Native::guard_of(g.name, n.routine)) = Some(g.code), needs: g.needs(Native::program_of(Native::routines(all)))): Exported(file, all.tables, name, n, facts, g.tested, stack) { in_file(made, n, g.tested, right, λ own base at_ there stub_ => from_asking(n, all, facts, g, (Native::both_true(_, _, right.tests)).snd, found, needs, own, base, there, _, at_, _, stub_, from_code(n, all, facts, right.known, h, own, base, there))) }
 }

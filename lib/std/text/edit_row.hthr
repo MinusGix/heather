@@ -1,0 +1,93 @@
+// The edit distance of two lists of bytes, with one row of the table. This is the
+// program of `bench/programs/levenshtein`. `EditRow::distance_is`, in
+// `edit_row_is.hthr`, says that it computes `xs.distance(ys)`.
+//
+// The table has a line for each beginning of `xs` and a column for each beginning
+// of `ys`. An entry needs three others: the one above, the one on its left, and the
+// one in the corner between them. So one row is enough. It is overwritten from the
+// left, and `corner` keeps the entry that was overwritten last.
+import std::word;
+import std::core::condition;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import std::data::list::list;
+import std::data::list::buffer;
+
+namespace EditRow {
+    fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
+
+    fn distance(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)) → u32 {
+        let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
+        let mut k: u64 = 0;
+        while k.toNat() < len(ys) {
+            r[k] := k.resize(32);
+            k := k + 1;
+        }
+        if k.toNat() < Succ(len(ys)) {
+            r[k] := k.resize(32);
+        }
+        let mut i: u32 = 0;
+        for x in xs {
+            let mut corner = i;
+            i := i + 1;
+            let mut left = i;
+            r[0] := i;
+            let mut j: u64 = 0;
+            while j.toNat() < len(ys) {
+                let above = r[j + 1];
+                left := smaller(smaller(above, left) + 1, corner + if x == ys[j] { 0 } else { 1 });
+                r[j + 1] := left;
+                corner := above;
+                j := j + 1;
+            }
+        }
+        if k.toNat() < Succ(len(ys)) { r[k] } else { 0 }
+    }
+
+    // # One row
+    // The number at `j`.
+    fn entry({ n: ℕ }, r: Buffer(u32, n), j: ℕ) → ℕ { (or_pad(nth(r.items, j), 0)).toNat() }
+
+    theorem entry_get({ n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { h: j < n }): (Buffer::get(n, r, j, h)).toNat() = entry(r, j) {
+        have found: nth(r.items, j) = Some(Buffer::get(n, r, j, h)) := (read_index(r.items, j, _)).found;
+        sym(_, _, cong(λ o => (or_pad(o, 0)).toNat(), _, _, found))
+    }
+
+    theorem entry_here({ n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { v: u32 }, { h: j < n }): entry(Buffer::set(n, r, j, v, h), j) = v.toNat() { cong(λ o => (or_pad(o, 0)).toNat(), _, _, nth_put_at_same(r.items, j, v, _)) }
+
+    theorem entry_other({ n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { v: u32 }, { h: j < n }, k: ℕ, other: ¬(k = j)): entry(Buffer::set(n, r, j, v, h), k) = entry(r, k) { cong(λ o => (or_pad(o, 0)).toNat(), _, _, nth_put_at_other(r.items, j, v, _, k, other)) }
+
+    theorem smaller_is(a, b: u32): (smaller(a, b)).toNat() = min(a.toNat(), b.toNat()) { if h: a < b { by omega } else { by omega } }
+
+    fn cost(x, y: u8) → u32 { if x == y { 0 } else { 1 } }
+
+    theorem cost_known(x, y: u8): (x = y ∧ cost(x, y) = 0) ∨ (¬(x = y) ∧ cost(x, y) = 1) { if h: x == y { Inl(⟨h, Refl()⟩) } else { Inr(⟨h, Refl()⟩) } }
+
+    // The new entry, without words: nothing overflows.
+    theorem entry_is(above, left, corner, price: u32, u: above.toNat() < 0xffffffff, l: left.toNat() < 0xffffffff, c: corner.toNat() < 0xffffffff, one: price.toNat() <= 1): (smaller(smaller(above, left) + 1, corner + price)).toNat() = min(min(above.toNat(), left.toNat()) + 1, corner.toNat() + price.toNat()) {
+        let first := smaller_is(above, left);
+        let second := smaller_is(smaller(above, left) + 1, corner + price);
+        by omega
+    }
+
+    // `new` is the row `old` with the number `v` at the place `p`.
+    fn Put({ n: ℕ }, old, new: Buffer(u32, n), p: ℕ, v: u32) → Sort { entry(new, p) = v.toNat() ∧ ∀ k: ℕ, ¬(k = p) → entry(new, k) = entry(old, k) }
+
+    theorem put_set({ n: ℕ }, { r: Buffer(u32, n) }, { p: ℕ }, { v: u32 }, { h: p < n }): Put(r, Buffer::set(n, r, p, v, h), p, v) { ⟨entry_here(), λ k other => entry_other(k, other)⟩ }
+
+    // What the program does with the last place, before and after the rounds.
+    fn put_last({ n: ℕ }, r: Buffer(u32, n), k: u64) → Buffer(u32, n) { if h: k.toNat() < n { Buffer::set(n, r, k.toNat(), k.resize(32), h) } else { r } }
+
+    theorem put_last_is({ n: ℕ }, r: Buffer(u32, n), k: u64, h: k.toNat() < n): Put(r, put_last(r, k), k.toNat(), k.resize(32)) {
+        Condition::if_rule(yes := λ h => Buffer::set(n, r, k.toNat(), k.resize(32), h), no := r, λ t => Put(r, t, k.toNat(), k.resize(32)), λ h => put_set(), λ no => false_elim(no(h)))
+    }
+
+    fn last({ n: ℕ }, r: Buffer(u32, n), k: u64) → u32 { if h: k.toNat() < n { r[k] } else { 0 } }
+
+    theorem word_at({ n: ℕ }, r: Buffer(u32, n), k: u64, h: k.toNat() < n): (r[k]).toNat() = entry(r, k.toNat()) { entry_get() }
+
+    theorem last_is({ n: ℕ }, r: Buffer(u32, n), k: u64, h: k.toNat() < n): (last(r, k)).toNat() = entry(r, k.toNat()) {
+        Condition::if_rule(yes := λ h => r[k], no := (0: u32), λ v => v.toNat() = entry(r, k.toNat()), λ h => word_at(r, k, h), λ no => false_elim(no(h)))
+    }
+}

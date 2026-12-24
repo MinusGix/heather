@@ -1,0 +1,66 @@
+// `memcpy` with one repeated string instruction, which the processor may interrupt and go on with as
+// often as it likes. The code is bytes that the full model decodes. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Copy;
+import x86::Thread::Decoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+namespace RepMovs {
+    // RDI is where to, RSI where from, RDX how many.
+    fn code → Code { [asm([0x48, 0x89, 0xF8], Asm::mov(Size::b64, Gpr::rax, Gpr::rdi)), asm([0x48, 0x89, 0xD1], Asm::mov(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0xF3, 0xA4], Asm::repMovs(Size::b8)), asm([0xC3], Asm::ret)] }
+
+    theorem right: Code::AllRight(code) { Code::decoded(code, Refl(), |_, _| Refl(), |_, _| Refl()) }
+
+    fn count(v: View) → Nat { Bits::toNat(v.gpr.rdx) }
+
+    fn source(v: View) → Range { Range::mk(v.gpr.rsi, count(v)) }
+
+    fn target(v: View) → Range { Range::mk(v.gpr.rdi, count(v)) }
+
+    // What it may assume.
+    record Given(own: Rights, v: View) {
+        call: Called(own, v),
+        reads: Rights::Reads(own, source(v)),
+        writes: Rights::Writes(own, target(v)),
+        apart: Range::Apart(source(v), target(v)),
+        // The return address isn't written over.
+        below: Range::Apart(View::top(v), target(v))
+    }
+
+    // What it owes.
+    record Done(v, w: View) {
+        returned: HasReturned(v, w),
+        result: w.gpr.rax == v.gpr.rdi,
+        memory: (a: Linear) → w.mem(a) == (Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, count(v)))(a)
+    }
+
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(own, Done(v), v) {
+        let n = count(v);
+        let m = Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, n);
+        have back: Bytewise::word(m, 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, |a, at| Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at)));
+        have up: (! v.flags.df) == true = map_eq(|b: Bool| ! b, _, _, g.call.up);
+        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (up, (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsi, n, g.reads), (Range::both_far(v.gpr.rsi, v.gpr.rdi, n, g.apart), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), flip(back), g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = Refl(), memory = |_| Refl()))))))))
+    }
+}

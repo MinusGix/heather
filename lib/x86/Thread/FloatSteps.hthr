@@ -1,0 +1,96 @@
+// The steps of floating-point instructions, for `VecSteps`. A step computes some lanes from words that
+// the instruction has read, and perhaps from an operand that it reads itself: the model may read an
+// operand in memory twice, once for the exceptions and once for the result. This file is ours.
+import std::num;
+import x86::Arith::FloatArith;
+import x86::Arith::FloatCompare;
+import x86::Arith::Ieee;
+import x86::Arith::Lanes;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::State::Mxcsr;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::Thread::Made;
+import x86::Thread::Spans;
+import x86::Thread::View;
+
+// Where the operand comes from that the step reads itself.
+inductive FloatRead {
+    // There is none.
+    nowhere,
+    // A register, or memory: a whole vector, or one element.
+    source(s: VecShape::Shape, w: Span, x: VecSource),
+    scalar(s: VecShape::Shape, x: VecSource)
+}
+
+namespace FloatRead {
+    fn bits(r: FloatRead) → Nat {
+        match r {
+            nowhere => 0,
+            source(_, w, _) => Span::bits(w),
+            scalar(s, _) => Size::bits(s.lane)
+        }
+    }
+
+    fn faults(r: FloatRead) → Bool {
+        match r {
+            nowhere => false,
+            _ => true
+        }
+    }
+}
+
+// `each` is the model's own function of a lane. It gets the words, the operand, MXCSR and the number
+// of the lane. The other lanes of the result are those of `rest`.
+record FloatAsk {
+    from: FloatRead,
+    rounding: Rounding,
+    lanes: List<Nat>,
+    widths: List<Nat>,
+    n: Nat,
+    w: Nat,
+    rest: Words(widths) → Bits(n),
+    each: Words(widths) → Bits(FloatRead::bits(from)) → Mxcsr → Nat → FloatResult(w),
+    // Half precision may raise more than its results say.
+    wide: beq(w, 16) == false,
+    // The exceptions that were raised before make no difference.
+    steady: (t: Words(widths), y: Bits(FloatRead::bits(from)), c: Mxcsr, i: Nat) → each(t, y, Mxcsr::settings(c), i) == each(t, y, c, i)
+}
+
+namespace Mxcsr {
+    // No exception of a vector instruction faults. The ABI starts a program this way.
+    fn masksAll(c: Mxcsr) → Bool { List::all(FloatException::all, Table::get(c.masked)) }
+}
+
+namespace FloatLanes {
+    // The result, where `c` is MXCSR: `each` in some lanes, and `rest` in the others.
+    fn result({ widths: List<Nat> }, { n, w, k: Nat }, lanes: List<Nat>, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(k) → Mxcsr → Nat → FloatResult(w), c: Mxcsr) → Words(Cons(k, widths)) → Bits(n) { |t| Lanes::setLanes(rest(t.snd), List::zip(lanes, List::map(|i| (each(t.snd, t.fst, c, i)).value, lanes))) }
+}
+
+namespace FloatAsk {
+    fn value(a: FloatAsk, c: Mxcsr, y: Bits(FloatRead::bits(a.from)), t: Words(a.widths)) → Bits(a.n) { Made::by (widths := Cons(FloatRead::bits(a.from), a.widths), FloatLanes::result(a.lanes, a.rest, a.each, Rounding::apply(c, a.rounding)), (y, t)) }
+}
+
+// How two numbers compare.
+namespace FloatOrder {
+    fn compared(p: SsePrecision, c: Mxcsr, x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))) → FloatOrder {
+        let t = Precision::format(SsePrecision::precision(p));
+        Ieee::compare(Ieee::unpack(t, c, Bits::zext(FloatFormat::width(t), x)), Ieee::unpack(t, c, Bits::zext(FloatFormat::width(t), y)))
+    }
+
+    theorem same_as(p: SsePrecision, c: Mxcsr): Sigma(|g: (x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))) → FloatOrder| (x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))) → g(x, y) == compared(p, c, x, y)) { (compared(p, c), |_, _| Refl()) }
+
+    // The same, folded as in `Made`.
+    fn seen(p: SsePrecision, c: Mxcsr, x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))) → FloatOrder { (same_as(p, c)).fst(x, y) }
+
+    theorem seen_is(p: SsePrecision, c: Mxcsr, x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))): seen(p, c, x, y) == compared(p, c, x, y) { (same_as(p, c)).snd(x, y) }
+}

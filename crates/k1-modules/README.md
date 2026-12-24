@@ -18,7 +18,9 @@ links them for wire and object output.
 ## Names
 
 A declaration belongs to the module that declares it, so two modules can use
-the same name. A name in a source file means, in order:
+the same name. In its own definition a declaration's name is the declaration
+itself, and nothing else. There `half` can't be the library's, which is still
+`std::num::nat::half`. Otherwise a name in a source file means, in order:
 
 1. a declaration of the module itself,
 2. a name chosen with `import a::b::{name};`,
@@ -34,6 +36,49 @@ Constructors may share a name too. If two types in one namespace declare the
 same constructor, each is published only as `Type::name`. A bare name still
 works where the expected type picks the constructor, as it does in patterns.
 A constructor whose name nothing else declares stays available on its own.
+
+A module uses the instances that it declares and those in the modules that it
+imports, directly or through others, unless they are `priv`. What else is loaded
+beside it changes nothing.
+
+**If instances of several modules fit, they have to be the same.** An import can
+make a line an error, but it never changes what the line means, and the order of
+the imports doesn't matter:
+
+- What the file itself declares comes first. So to choose one of two, declare it
+  again: `inst fn mine → C<Nat> { nine }`.
+- Of the others, all that fit have to be equal by computing. Otherwise it is an
+  error at the use, which names two of them and their modules. An instance for
+  every type isn't weaker than one for `Nat` in another module. Two that only
+  prove their laws in different ways are fine.
+- If they are equal, the one of the oldest module is taken. A module is older
+  than all that import it.
+- If the type isn't known yet and instances of two modules fit, that is an error
+  too. Taking one would choose the type.
+
+Two instances are not compared if whoever has the one has the other too: both
+are in one module, or come with the type that they are for. Then the more special
+one is taken, and after that the last. So a type's own `Decide` comes before one
+that fits every type like it.
+
+Operators, `0` and `1`, `-x`, `x⁻¹`, `xs[i]`, `x ^ n`, `for` and `U.get(u)` follow
+the same rule, also when two classes give them, or a class and a function such as
+`fn Matrix::mul as *`. Only a `designation` doesn't: it
+goes before all instances, [wherever it is from](../../issues/x86-import-changes-number-operators.md).
+The rule is in `crates/elab-v2-arena/src/instance.rs`, and for operators in `declared.rs`.
+
+`priv` keeps a declaration in its module. Importers can't use its name, and an
+instance, a symbol such as `fn pow as ^`, a `designation`, a class with operators
+or a `register` line that is `priv` does nothing for them, also through a second
+module. A rule that is registered for a private theorem is private too. Public
+functions can still use all of these inside. So does the default of an argument:
+importers elaborate it again, with the instances and operators that its own
+module knows and no others.
+
+No two declarations of a module have one full name, and the parts of a type
+count: with a field `x` in `P`, nothing else can be called `P::x`. Importers
+find a declaration by that name, so with two of them a theorem about one would
+be about the other.
 
 Elaborated declarations refer to global slots. Names never reach the wire
 format or the kernels. `crates/elab-v2-arena/src/names.rs` holds the rules.
@@ -59,6 +104,28 @@ Ordinary `register grind` entries retain their table and eligible equalities
 also participate in rewriting. The left-hand constant supplies the trigger.
 The sidecar stores the target slot and typed metadata. Each importer uses
 its own relocated registry view and records the tables it reads.
+
+## An importer has what was checked
+
+Importers take a theorem without its proof. They find it by name, give it another
+number, and sometimes elaborate a text again. If any of that went wrong, a theorem
+would say one thing where it is proved and another where it is used, and no kernel
+would notice, since each of them checks only what it is given.
+
+So each declaration has a hash of its *content* (`src/content.rs`): all that the
+kernel goes by, which is its universes, its type, its body if that unfolds, and its
+part in a data type, with its module and name. In place of each constant
+stands the content of that one. The hash is taken from the kernel that checked the
+declaration, and `Contents::check` compares:
+
+- **Every kernel that has imports**, once a module is done and before anything is
+  taken from it. That is each thread on its own, and the editor.
+  It doesn't matter how an import got there.
+- **Every module from the cache.** Its segment names the imports that its statements,
+  definitions and proofs mention, with one hash for what they were. If that isn't what they
+  are now, the module is checked again, whatever its key says.
+
+The keys below use the same hashes. The library takes as long to check as without all this.
 
 ## Incremental builds
 
@@ -87,7 +154,8 @@ on what was loaded, or when. `Segment::hydrated` counts the loaded slots on a
 miss. A cache hit reports zero. Nominal families include their generated
 slots.
 
-The initial selection comes from the client's symbols and operators. The
+The initial selection comes from the client's symbols and operators, without
+those of its import lines, which name modules. The
 loader follows the constants in signatures, whole nominal blocks and the
 bodies that can unfold. While a declaration is elaborated, the module asks
 `Imports` about each name and each instance search. If a slot that could
@@ -101,11 +169,16 @@ each instance once its class and its types are loaded.
 A theorem from `register omega` counts as asked for when `omega` needs facts
 and every name in the term that it is about is loaded.
 
-Some imports can't come late: a declaration with default arguments, which is
-elaborated from source among the names before it, the generated arithmetic
-helpers, and `grind` rules, whose order matters. Then the driver begins the
-module again with everything that it had asked for. `Segment::restarts` counts
-these, and a full replay after a failed selection. No module of `std` needs one.
+Some imports can't come late: the generated arithmetic helpers, and `grind`
+rules, whose order matters. Then the driver begins the module again with
+everything that it had asked for. `Segment::restarts` counts these, and a
+second check because two threads found different statements. No module of the
+library needs one, and `scripts/test` fails if one does.
+
+There is no other way to load imports, so an error is what the module is refused
+for. An error about a type first comes without the terms, because most of
+them only mean that an import is missing. If that isn't so, the declaration is
+elaborated once more to print them.
 Imported tactics audit original proofs for assumptions. Other checks keep
 proofs and module-local unfoldings opaque. The arena checks all published
 rows. Full project verification still replays the closed graph.
@@ -132,21 +205,65 @@ known before.
 
 In the end all have to agree on every definition and statement, and each proof comes
 from the thread that found it. If something differs, one thread checks the module
-again. The cache has the same bytes either way. A module that uses `grind` or its own
+again. After an error, the others go on as far as that declaration, so the module
+fails with its first error. The cache has the same bytes either way. A module that uses `grind` or its own
 tactics stays on one thread, because those look at whether something is proved.
 
 The loader takes what a checked declaration doesn't say, such as labels and
-parameter modes, from the syntax of its module. It elaborates source again only
-for default arguments. Generated derivations and compact checks that fail use
-full replay, which also reports the errors.
-An already checked root arena can transfer to one child. Independent
-flat dependencies and their empty forwarding facades support per-slot
+parameter modes, from the syntax of its module. The syntax doesn't say
+everything:
+
+```heather
+fn plus(n: Nat, by: Nat := start) -> Nat { n + by }   // which `start`?
+fn sum<A>(xs: List<A>, one: Nat) -> Nat { … for x in xs { … } … }
+```
+
+The value of a default means what its own module says, and the parameters of
+`sum::loop` are those that the loop turned out to use. The segment keeps both
+(`Learned` in `crates/elab-v2-arena/src/hydration.rs`), and they count for the
+interface of the declaration. So no import is ever elaborated again.
+
+Independent flat dependencies and their empty forwarding facades support per-slot
 read validation. The slots that a client reads include all that its imports can
 unfold to. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The cache key (`KEY` in `src/lib.rs`) covers the linked slot order and spacing that affects
+Every key in the cache starts with `KEY` (`src/lib.rs`), a hash of the checker's own sources.
+`build.rs` computes it, so nobody has to change it by hand, and two branches can't
+choose the same one. Any change to these empties the cache, comments included:
+
+- `src`, `build.rs` and `Cargo.toml` of this crate and of each crate that it is built
+  from. The build script follows the `path` dependencies, so a new crate counts by itself.
+- `vendor/cadical/src`, which `heather-sat` compiles.
+- `Cargo.toml` and `Cargo.lock` of the workspace.
+- The version of Rust, and the target it builds for.
+
+The build stops if one of these crates gets a Cargo feature, or a dependency that the script
+can't follow. It would have to learn about that first. No source is generated by a build today.
+Left out are what should never decide a result: debug or release, compiler flags, the C++
+compiler, and what only tests or documentation use.
+
+A change to `src/editor.rs` or to the elaborator's `info.rs` empties the cache too, although it
+should change no result. A list of exceptions would be a promise that nobody checks, and one that is
+wrong keeps old results. The other way costs one more check. What is in a crate of its own,
+such as `heather-k1-lsp`, doesn't count.
+
+To see whether a change to the checker changes any result, build both versions with
+`HEATHER_CACHE_KEY=same cargo build ...` and compare their caches, each filled from empty.
+Without it every file differs. Such a build is for comparing only: it reuses
+results of any other build with the same value.
+
+Each version of the checker has a folder of its own in the cache, `checker-<hash>`. The
+project's cache and the one that all projects share for the library (`Caches`) each have one. A check
+deletes those of other versions, except the two used last, for people who go back and forth
+between branches (`src/folder.rs`). A full folder for std, x86 and native has 94 MB. A
+process holds a lock on the folder that it uses, and a folder in use is left alone. Only
+files with names that the cache itself gives are deleted, and links are never followed.
+On systems other than Unix nothing is deleted. `segments` and `receipts` directly in the cache come from
+versions before 2026-12-24. Nothing reads them any more, so delete them by hand.
+
+The rest of a key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. For the names that a module can see, it has one hash
 for each module they come from, and which generated helpers another import already had. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
@@ -163,8 +280,8 @@ slots, seven Acc support slots and 12 NatOrder slots. The Acc family,
 constructor and recursor share a nominal block. Each measured function owns
 its step, definition and opaque equation. The reserved module `#tactics`
 gives siblings stable names such as `#omega/0` and `#order/0` for linking.
-On demand, the builder regenerates checked arithmetic support and compares
-it with the pinned segment. It stages sibling prefixes so structural addition, NatOrder
+On demand, the builder regenerates checked arithmetic support, which is compared
+like all imports. It stages sibling prefixes so structural addition, NatOrder
 and omega retain their original meanings. Both verifiers share one copy of
 each block and check duplicate rows against it.
 
@@ -198,9 +315,13 @@ scripts/test -p heather-k1-modules --test read_back -- --nocapture
 
 ## Repeated client edits
 
-For a non-exporting client, `build.with_client(name, |client| ...)` prepares
+`open` and `open_files` build, and keep the parsed texts to ask questions with.
+For a non-exporting client, `opened.with_client(name, |client| ...)` prepares
 one index over the build's pinned dependencies. `client.check(source)` checks
 an edit and returns its imported slot count. It does not write a segment.
+The next edit starts from the imports that this one has loaded, and gets the
+same answer as alone. Only one that uses `grind` begins anew, since that tactic
+tries every rule in scope.
 Use a fresh build for import changes, dependency edits or publication.
 Ordinary `build` and `build_file` calls include source discovery, parsing,
 signature validation and complete slot planning on each invocation.

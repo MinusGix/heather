@@ -48,6 +48,18 @@ After a comment before the first field, the last field goes too far to the right
     }
 ```
 
+In a list it is the other way round: after a comment before the first element, all but the first go 4 spaces too far, up to the next comment.
+`lib/x86/Thread/Programs/Hello.hthr` has its comments at the ends of lines for that reason.
+
+```heather
+    [
+        // One.
+        f(1),
+        f(2),               // written back with 12 spaces
+        f(3)                // and this one
+    ]
+```
+
 And `λ n (le: 0 <= n) => le` becomes `λ n(le: 0 <= n) => le`, which looks like a call. `λ (m: ℕ) => …` becomes `λ(m: ℕ) => …`.
 
 Nearly every statement in `lib/std/cost` that begins with `let` is affected, since the cost of a run is stated as "let this be the run; then …". They are written with

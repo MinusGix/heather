@@ -200,12 +200,11 @@ namespace LittleO<K: OrderedRing>({ f, g, h: ℕ → K }) {
         LittleO { start: self.start, bound: λ c n le => by linarith(K.mul_le(self.bound(c, n, le), hh(n))) }
     }
 
-    // If even `n * f(n)` is at most a multiple of `g(n)`, then `f` is small. `mul` is
-    // `*` in the spelling that computes (`issues/nat-times-sealed-in-refl.md`).
+    // If even `n * f(n)` is at most a multiple of `g(n)`, then `f` is small.
     fn of_times_n(factor: ℕ, pos: 0 < factor, hf: ∀ n: ℕ, 0 <= f(n), bound: ∀ n: ℕ, K.of_nat(n) * f(n) <= K.of_nat(factor) * g(n)) → LittleO(f, g) {
         LittleO {
-            start: λ c => mul(c, factor),
-            bound: λ c n(le: mul(c, factor) <= n) => {
+            start: λ c => c * factor,
+            bound: λ c n(le: c * factor <= n) => {
                 have times: K.of_nat(c) * K.of_nat(factor) <= K.of_nat(n) := by linarith(K.of_nat_le(le), K.of_nat_mul(c, factor));
                 K.le_of_mul_le(K.of_nat_pos(pos), by linarith(K.mul_le(times, hf(n)), bound(n)))
             },
@@ -315,7 +314,7 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     fn pow_below_two_pow(k: ℕ) → LittleO(λ n => K.of_nat(n) ^ k, λ n => (2: K) ^ n) {
-        LittleO::of_times_n(mul(fact(Succ(k)), 2 ^ Succ(k)), mul_pos(_, _, fact_pos(Succ(k)), Nat::two_pow_pos(Succ(k))), λ n => K.pow_nonneg(K.of_nat_nonneg(n), k), λ n => {
+        LittleO::of_times_n(fact(Succ(k)) * 2 ^ Succ(k), mul_pos(_, _, fact_pos(Succ(k)), Nat::two_pow_pos(Succ(k))), λ n => K.pow_nonneg(K.of_nat_nonneg(n), k), λ n => {
             let factor := K.trans(K.of_nat_mul(fact(Succ(k)), 2 ^ Succ(k)), K.mul_congr(K.refl(_), K.of_nat_pow(2, Succ(k))));
             by linarith(pow_le_two_pow(Succ(k), n), K.mul_congr(factor, K.refl(2 ^ n)))
         })
@@ -409,9 +408,9 @@ fn example_steps<K: OrderedRing>(n: ℕ) → K { 3 * K.of_nat(n) ^ 2 + 100 * K.o
 
 // Each term is at most its factor times `n ^ 2`, from 1 on.
 fn example_from_1<K: OrderedRing>() → BigO(example_steps::<K>, λ n => K.of_nat(n) ^ 2) {
-    let square = BigO::refl(f := λ n => K.of_nat(n) ^ 2).scale(3, by linarith);
-    let line = K.pow_below_pow(j := 1, k := 2, by omega).big_o().scale(100, by linarith);
-    let point = K.pow_below_pow(j := 0, k := 2, by omega).big_o().scale(500, by linarith);
+    let square := BigO::refl(f := λ n => K.of_nat(n) ^ 2).scale(3, by linarith);
+    let line := K.pow_below_pow(j := 1, k := 2, by omega).big_o().scale(100, by linarith);
+    let point := K.pow_below_pow(j := 0, k := 2, by omega).big_o().scale(500, by linarith);
     square.add(line).add(point).under(λ n => by linarith)
 }
 
@@ -432,7 +431,7 @@ theorem example_factor: example_from_1::<Int>().factor = 603 ∧ example_from_1:
 
 theorem starts_for_100:
     OrderedRing::log2_below_n::<Int>().start(100) = 16384
-    ∧ (OrderedRing::pow_below_two_pow::<Int>(2)).start(100) = 4800
+    ∧ OrderedRing::pow_below_two_pow::<Int>(2).start(100) = 4800
     ∧ OrderedRing::two_pow_below_fact::<Int>().start(100) = 400
 {
     ⟨Refl(), Refl(), Refl()⟩

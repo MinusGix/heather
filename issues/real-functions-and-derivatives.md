@@ -10,48 +10,45 @@ updated: 2026-12-24
 
 Someone who proves something about softmax, about gradient descent or about an error
 bound with `exp` in it needs `exp`, `log`, `sin` and `cos` as functions on the reals,
-with their laws and derivatives. Today there is only `exp_rat`, `sin_rat` and `cos_rat`:
-real numbers made from a *rational* argument, with almost no laws
-(`lib/std/float/elementary/`). `exp(x + y) ≈ exp(x) * exp(y)` can't be said at real `x`.
+with their laws and derivatives.
 
-The general calculus is there, for every ordered field: `Deriv` with sum, product, chain,
-quotient, powers and polynomials, the mean value theorem, Taylor's theorem, integrals and
-both directions of the fundamental theorem (`lib/std/analysis/calculus/`).
+They are in [lib/std/analysis/functions](../lib/std/analysis/functions/README.md), for every
+complete Archimedean ordered field: `exp`, `log`, `power(x, r)`, `sqrt`, `sin`, `cos` and
+`pi`, each with its laws, its order and its derivative, and that a derivative is unique.
+`approx(x, n)` computes them ([[interval-log-and-reduction]]).
+
+`exp`, `sin` and `cos` are sums of `c(n) * x^n / n!`, and the derivative of such a sum is the
+sum with the coefficients moved by one. The laws follow from the derivatives: `f(x) * f(-x)`
+or `sin(x) * cos(y - x) + …` has derivative `0`, so it is the same everywhere. That
+replaces the products of series in the previous library.
 
 ## What the previous library had and today's doesn't
 
-- **The functions at real arguments:** `CReal::exp`, `sin`, `cos`, `log`, with
-  `*_respects`.
-- **Laws of exp:** `exp_zero`, `exp_add`, `exp_neg_mul`, `exp_pos`, `exp_lt`, `exp_le`,
-  `exp_inj`, `exp_dev` (how far `exp` moves), and the same at rationals (`exp_rat_add`, …).
-- **Laws of log:** `exp_log`, `log_exp`, `log_mul`, `log_one`, `log_le`, `log_respects`,
-  `exp_ln2`, `exp_atanh`.
-- **Laws of sin and cos:** `sin_add`, `cos_add`, `sin_neg`, `cos_neg`,
-  `sin² + cos² ≈ 1`, bounds and Lipschitz bounds.
-- **Derivatives:** `exp_deriv`, `atanh_deriv`, and the rule they came from,
-  `DerivOn::of_approx`: a uniform limit of functions whose derivatives converge
-  uniformly has the limit as its derivative.
-
-Old files: `git show legacy-final-2026-12:lib/std/num/float/exp_law.hthr`, `trig_law.hthr`
-and `elementary_real.hthr` in the same folder, and
-`lib/std/analysis/real/{real_exp,real_atanh,real_log,real_log_law,real_fn_limit}.hthr`.
-[[elementary-functions-at-reals]] (closed) tells how the proofs went: the laws first at
-rationals, from the product of two series, then at reals by continuity.
-
-Eight files of the old library and its tests used `CReal::exp`, and six each mention `real_exp` and `real_log`.
-The old proofs are about 5,300 lines in nine files, and `exp` with its derivative can come before `log`, `sin` and `cos`.
-
-Today's `lib/std/analysis/real/{exp,log,log_law}.hthr` has part of the way: slopes and
-strict growth of `exp_series` at rational arguments.
+- `atanh` with its derivative, and `exp_atanh`: `exp(2 * atanh(x)) ≈ (1 + x) / (1 - x)`. Old file:
+  `git show legacy-final-2026-12:lib/std/analysis/real/real_atanh.hthr`.
 
 ## Never written
 
-- Derivatives of `log`, `sin`, `cos`, `sqrt` and `tanh`, and an inverse function rule.
-- That a derivative is unique.
+- `tan` and `tanh`, `asin`, `acos` and `atan`.
+- **A rule for the derivative of an inverse function.** `log::deriv` and `sqrt::deriv` each
+  have their own estimate (`log_error`, `root_error`), and one rule could replace both.
+- **Fewer intervals in the calculus.** `Deriv(Interval(a, b), f, p)` is what the mean value
+  theorem and the integrals use, and `HasDeriv(f, p)` is the same on the whole line. A
+  function with a condition, such as `log`, has `DerivOn` as a third form. One notion with a
+  domain does all of it, and Minus agreed on 2026-12-24:
 
-It comes after the reals have their class instances ([[real-completeness-interfaces]]);
-without them no statement here can use `+` or `Deriv`.
+  ```heather
+  theorem exp::deriv: HasDeriv(exp, exp)                                            // on the whole line, if nothing is said
+  theorem log::deriv: HasDeriv(λ x => log(x), λ x => 1 / x, on = λ x => 0 < x)
+  ```
 
-Done when the lists above are theorems at `CReal`, stated with operators.
+  `positivity` finds the proofs of `0 < x`, as it does in `log(x)`. The rules for sums, products and compositions are then proved once. An interval
+  is worth a short way to write it, such as `on = Interval(a, b)`.
+- The older `lib/std/analysis/real/{exp,log,log_law}.hthr` prove a part of this for `exp_series`
+  at rational numbers. They can go when nothing uses them.
+
+## Done when
+
+The rule for inverse functions is there and `log` and `sqrt` use it, and the older files are gone.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/real-functions-and-derivatives.md`.

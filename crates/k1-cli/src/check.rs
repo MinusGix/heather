@@ -1,5 +1,5 @@
 use heather_k1::hash::HashSet;
-use super::{Args, Workspace, check_output, files, ms, project::{self, Work}, publish_wire};
+use super::{Args, Failures, Workspace, check_output, files, ms, project::{self, Work}, publish_wire};
 use heather_k1::wire;
 use heather_trace as trace;
 use std::{collections::BTreeMap, fs, path::Path, time::Instant};
@@ -10,13 +10,16 @@ struct Count { declarations: usize, files: usize }
 
 fn number(n: usize, what: &str) -> String { format!("{n} {what}{}", if n == 1 { "" } else { "s" }) }
 
-pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
+pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> { measured(args, || check(args, out)) }
+
+/// Do the work of a command, and say where the time went if `--timings` or `--profile` asks for it.
+pub fn measured(args: &Args, work: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let profile = args.get("--profile");
     if profile.is_some() || args.has("--timings") {
         trace::start()
     }
     let job = trace::job("main", String::new);
-    let result = check(args, out);
+    let result = work();
     drop(job);
     let jobs = trace::take();
     if args.has("--timings") {
@@ -43,6 +46,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     let mut axioms = Vec::new();
     let (mut own, mut library) = (Count::default(), Count::default());
     let (mut hits, mut misses) = (0, 0);
+    let mut failed = Failures::default();
     let json = args.has("--json");
     // Within a project a file has one name, so its files are checked
     // together. Each list has imports before their users.
@@ -68,8 +72,13 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
         }
         let building = trace::phase("build");
         // Only linking needs the declarations of files that did not change.
-        let build = if out.is_some() { workspace.build(&files)? } else { workspace.check(&files)? };
+        let build = workspace.check(&files, out.is_some())?;
         drop(building);
+        let build = match build {
+            Ok(build) => build,
+            // The files of the other projects are still checked.
+            Err(found) => { failed.join(found); continue }
+        };
         if args.has("--timings") {
             timings(&build)
         }
@@ -103,6 +112,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
             }
         }
     }
+    if !failed.is_empty() { return Err(failed.report()) }
     let files = seen.len();
     let count = own.declarations + library.declarations;
     if json {
@@ -146,6 +156,11 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
 fn phases(jobs: &[trace::Job]) {
     let mut own: BTreeMap<String, f64> = BTreeMap::new();
     for p in jobs.iter().flat_map(|j| &j.phases).filter(|p| p.name != "build") {
+        // What is done twice is worth a line however short it is, with all
+        // that happens in it. `scripts/test` looks for the first of these.
+        if ["start over", "check again on one core"].contains(&p.name) {
+            eprintln!("{:9.2} s  {} {}, in all", p.total as f64 / 1e9, p.name, p.detail)
+        }
         let name = if p.name == "tactic" { p.detail.clone() } else { format!("{} {}", p.name, p.detail) };
         *own.entry(name).or_default() += p.own as f64 / 1e9;
     }

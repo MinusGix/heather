@@ -1,0 +1,223 @@
+// What `uf_union` does to the classes.
+//
+// Two elements are in one class if `uf_find` gives the same root for both. After
+// `uf_union(s, a, b)`, the class of `a` and the class of `b` are one, and nothing else
+// has changed (`union_joins`).
+//
+// `lib/std/cost/union_find.hthr` has what stays true of the trees (`Forest`), and shows
+// that `uf_find` takes at most `log₂ n` steps.
+import std::cost::run;
+import std::cost::union_find;
+import std::data::uf::union_find;
+import std::tactic::core::support;
+import std::tactic::ground;
+
+namespace UnionFind {
+    // If every element agrees with its parent, it agrees with its root.
+    theorem find_root({ s: UnionFind }, { root: ℕ → ℕ }, forest: Forest(s, root), { i: ℕ }, inside: i < s.n): uf_find(s, i) = root(i) {
+        let top := uf_find_is_root(s, i, forest.ranked, inside);
+        sym(_, _, trans(_, _, _, uf_find_den(s, i, root, forest.up), forest.top(_, top)))
+    }
+
+    theorem find_inside({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { i: ℕ }, inside: i < n): uf_find(s, i) < n {
+        let ⟨size, ⟨_, forest⟩⟩ := made_forest(made);
+        rw(-size) in inside;
+        rw(-size);
+        (uf_find_is_root(s, i, forest.ranked, inside)).fst
+    }
+
+    theorem find_compress({ s: UnionFind }, { root: ℕ → ℕ }, forest: Forest(s, root), { i, j: ℕ }, in_i: i < s.n, in_j: j < s.n): uf_find(uf_find_compress(s, i).fst, j) = uf_find(s, j) {
+        trans(_, _, _, find_root(compress_keeps(forest, in_i), in_j), sym(_, _, find_root(forest, in_j)))
+    }
+
+    // Hanging the root `a` below `b` takes no other link away.
+    theorem unattach<A>({ parents: List<ℕ> }, { a, b: ℕ }, top: a = uf_read(parents, a), inside: a < len(parents), value: ℕ → A, h: UFParents(uf_set(parents, a, b), value)): UFParents(parents, value) ∧ value(a) = value(b) {
+        ⟨λ i => match eq_dec(i, a) {
+            Inl(same) => {
+                rw(same, -top);
+                Refl()
+            },
+            Inr(other) => trans(_, _, _, h(i), cong(value, _, _, uf_read_other(parents, a, b, i, other))),
+        }, trans(_, _, _, h(a), cong(value, _, _, uf_read_set(parents, a, b, inside)))⟩
+    }
+
+    theorem unlink<A>({ s: UnionFind }, { a, b: ℕ }, top_a: UFRoot(s, a), top_b: UFRoot(s, b), parents: len(s.parent) = s.n, value: ℕ → A, h: UFParents(uf_link(s, a, b).parent, value)): UFParents(s.parent, value) ∧ value(a) = value(b) {
+        have ⟨small_a, small_b⟩ := (⟨top_a.fst, top_b.fst⟩: a < s.n ∧ b < s.n);
+        match equal: same(a, b) {
+            true => ⟨h, cong(value, _, _, same_sound(a, b, equal))⟩,
+            false => match leb(Succ(uf_read(s.rank, a)), uf_read(s.rank, b)) {
+                true => unattach(top_a.snd, by omega, value, h),
+                false => {
+                    let ⟨all, same⟩ := unattach(top_b.snd, by omega, value, h);
+                    ⟨all, sym(_, _, same)⟩
+                },
+            },
+        }
+    }
+
+    // The new roots were roots before.
+    theorem attach_top({ s: UnionFind }, { a, b: ℕ }, inside: a < len(s.parent), apart: ¬(a = b), j: ℕ, h: j = uf_read(uf_set(s.parent, a, b), j)): j = uf_read(s.parent, j) {
+        match eq_dec(j, a) {
+            Inl(same) => {
+                rw(same, uf_read_set(s.parent, a, b, inside)) in h;
+                match apart(h) {}
+            },
+            Inr(other) => trans(_, _, _, h, uf_read_other(s.parent, a, b, j, other)),
+        }
+    }
+
+    theorem link_top({ s: UnionFind }, { a, b: ℕ }, top_a: UFRoot(s, a), top_b: UFRoot(s, b), parents: len(s.parent) = s.n, j: ℕ, h: UFRoot(uf_link(s, a, b), j)): UFRoot(s, j) {
+        let good = λ(t: UnionFind) => UFRoot(t, j) → UFRoot(s, j);
+        have in_a: a < len(s.parent) := {
+            rw(parents);
+            top_a.fst
+        };
+        have in_b: b < len(s.parent) := {
+            rw(parents);
+            top_b.fst
+        };
+        (either_branch(same(a, b), good, λ _ h => h, λ no => {
+            have apart: ¬(a = b) := by ground(no, same_reflects(a, b));
+            have linked: good(uf_link_distinct(s, a, b)) := either_branch(_, good, λ _ h => (h.fst, attach_top(in_a, apart, j, h.snd)), λ _ h => (h.fst, attach_top(in_b, λ e => apart(sym(_, _, e)), j, h.snd)));
+            linked
+        }))(h)
+    }
+
+    // What agrees along the links after `uf_union(s, a, b)` agrees in every class of `s`,
+    // and at `a` and `b`.
+    theorem union_agrees<A>({ s: UnionFind }, { root: ℕ → ℕ }, forest: Forest(s, root), { a, b: ℕ }, in_a: a < s.n, in_b: b < s.n, value: ℕ → A, h: UFParents(uf_union(s, a, b).parent, value)):
+        (∀ i: ℕ, i < s.n → value(i) = value(uf_find(s, i))) ∧ value(a) = value(b)
+    {
+        let first := compress_keeps(forest, in_a);
+        let second := compress_keeps(first, in_b);
+        let stays := compress_top(first, in_b);
+        let top_a := stays(_).mpr(compress_top(forest, in_a, _).mpr(compress_finds(forest, in_a)));
+        let top_b := stays(_).mpr(compress_finds(first, in_b));
+        have yes: both(uf_inside(s, a), uf_inside(s, b)) = true := by ground(leb_reflects(Succ(a), s.n), leb_reflects(Succ(b), s.n));
+        let first_step := uf_find_compress(s, a);
+        let second_step := uf_find_compress(first_step.fst, b);
+        have linked: uf_union(s, a, b) = uf_link(second_step.fst, first_step.snd, second_step.snd) := either_branch(both(uf_inside(s, a), uf_inside(s, b)), λ t => t = uf_link(second_step.fst, first_step.snd, second_step.snd), λ _ => Refl(), λ no => by ground(yes, no));
+        rw(linked) in h;
+        let ⟨along, ends⟩ := unlink(top_a, top_b, second.parents, value, h);
+        have roots: (∀ i: ℕ, i < s.n → value(i) = value(uf_find(s, i))) := λ i inside => trans(_, _, _, uf_find_den(second_step.fst, i, value, along), cong(value, _, _, trans(_, _, _, find_compress(first, in_b, inside), find_compress(forest, in_a, inside))));
+        have root_a: first_step.snd = uf_find(s, a) := uf_compress_root(s.n, s.parent, a);
+        have root_b: second_step.snd = uf_find(s, b) := trans(_, _, _, uf_compress_root(first_step.fst.n, first_step.fst.parent, b), find_compress(forest, in_a, in_b));
+        rw(root_a, root_b) in ends;
+        ⟨roots, trans(_, _, _, roots(a, in_a), trans(_, _, _, ends, sym(_, _, roots(b, in_b))))⟩
+    }
+
+    // What agrees along the links of `s`, and at `a` and `b`, agrees in the new classes.
+    theorem agrees_union<A>({ s: UnionFind }, a, b: ℕ, value: ℕ → A, h: UFParents(s.parent, value), ends: value(a) = value(b), { i, j: ℕ }, same: uf_find(uf_union(s, a, b), i) = uf_find(uf_union(s, a, b), j)): value(i) = value(j) {
+        let t := uf_union(s, a, b);
+        let along := uf_union_parents(s, a, b, value, h, ends);
+        calc {
+            value(i) = value(uf_find(t, i)) := uf_find_den(t, i, value, along),
+            = value(uf_find(t, j)) := cong(value, _, _, same),
+            = value(j) := sym(_, _, uf_find_den(t, j, value, along)),
+        }
+    }
+
+    fn Together(root: ℕ → ℕ, a, b, i, j: ℕ) → Sort { root(i) = root(j) ∨ (root(i) = root(a) ∧ root(j) = root(b)) ∨ (root(i) = root(b) ∧ root(j) = root(a)) }
+
+    inst fn Together::test({ root: ℕ → ℕ }, { a, b, i, j: ℕ }) → Decide<Together(root, a, b, i, j)> { Decide::or_dec }
+
+    theorem together_joined(root: ℕ → ℕ, a, b, i, j: ℕ, same: joined(root, root(a), root(b), i) = joined(root, root(a), root(b), j)): Together(root, a, b, i, j) { by ground(joined, same) }
+
+    // After `uf_union(s, a, b)` two elements are together if they were before, or if one
+    // was with `a` and the other one with `b`.
+    theorem union_joins({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { a, b, i, j: ℕ }, in_a: a < n, in_b: b < n, in_i: i < n, in_j: j < n): uf_find(uf_union(s, a, b), i) = uf_find(uf_union(s, a, b), j) ↔ Together(uf_find(s), a, b, i, j) {
+        let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
+        let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
+        have old: ∀ k: ℕ, k < n → uf_find(s, k) = root(k) := λ k inside => find_root(forest, {
+            rw(size);
+            inside
+        });
+        have new: ∀ k: ℕ, k < n → uf_find(uf_union(s, a, b), k) = root_t(k) := λ k inside => find_root(forest_t, {
+            rw(size_t);
+            inside
+        });
+        let ⟨roots, ends⟩ := union_agrees(forest, {
+            rw(size);
+            in_a
+        }, {
+            rw(size);
+            in_b
+        }, root_t, forest_t.up);
+        have kept: ∀ k: ℕ, k < n → root_t(k) = root_t(uf_find(s, k)) := λ k inside => roots(k, {
+            rw(size);
+            inside
+        });
+        let value := joined(root, root(a), root(b));
+        have ends_meet: value(a) = value(b) := by ground(joined);
+        ⟨λ same => {
+            let there := together_joined(root, a, b, i, j, agrees_union(a, b, value, λ k => cong(λ r => if r = root(a) { root(b) } else { r }, _, _, forest.up(k)), ends_meet, same));
+            by ground(Together, there, old(a, in_a), old(b, in_b), old(i, in_i), old(j, in_j))
+        }, λ h => by ground(Together, h, ends, new(i, in_i), new(j, in_j), kept(a, in_a), kept(b, in_b), kept(i, in_i), kept(j, in_j))⟩
+    }
+
+    theorem union_top({ s: UnionFind }, { root: ℕ → ℕ }, forest: Forest(s, root), a, b, j: ℕ, h: UFRoot(uf_union(s, a, b), j)): UFRoot(s, j) {
+        either_branch(both(uf_inside(s, a), uf_inside(s, b)), λ(t: UnionFind) => UFRoot(t, j) → UFRoot(s, j), λ yes h => {
+            let in_a := leb_reflects(Succ(a), s.n).yes(both_left(_, _, yes));
+            let in_b := leb_reflects(Succ(b), s.n).yes(both_right(_, _, yes));
+            let first := compress_keeps(forest, in_a);
+            let second := compress_keeps(first, in_b);
+            let stays := compress_top(first, in_b);
+            let top_a := stays(_).mpr(compress_top(forest, in_a, _).mpr(compress_finds(forest, in_a)));
+            let top_b := stays(_).mpr(compress_finds(first, in_b));
+            (compress_top(forest, in_a, j)).mp((stays(j)).mp(link_top(top_a, top_b, second.parents, j, h)))
+        }, λ _ h => h)(h)
+    }
+
+    // A class that wasn't joined keeps its root.
+    theorem union_elsewhere({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { a, b, i: ℕ }, in_a: a < n, in_b: b < n, in_i: i < n, not_a: ¬(uf_find(s, i) = uf_find(s, a)), not_b: ¬(uf_find(s, i) = uf_find(s, b))): uf_find(uf_union(s, a, b), i) = uf_find(s, i) {
+        let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
+        let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
+        let t := uf_union(s, a, b);
+        have top: UFRoot(t, uf_find(t, i)) := uf_find_is_root(t, i, forest_t.ranked, {
+            rw(size_t);
+            in_i
+        });
+        have inside: uf_find(t, i) < n := {
+            let here := top.fst;
+            rw(size_t) in here;
+            here
+        };
+        have again: uf_find(t, uf_find(t, i)) = uf_find(t, i) := uf_walk_fixed(t.n, t.parent, uf_find(t, i), top.snd);
+        have before: uf_find(s, uf_find(t, i)) = uf_find(t, i) := uf_walk_fixed(s.n, s.parent, uf_find(t, i), (union_top(forest, a, b, _, top)).snd);
+        have together: Together(uf_find(s), a, b, uf_find(t, i), i) := (union_joins(made, in_a, in_b, inside, in_i)).mp(again);
+        by ground(Together, together, before, not_a, not_b)
+    }
+
+    // A new element is alone, and the others keep their roots.
+    theorem push_finds({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { i: ℕ }, inside: i < n): uf_find(uf_push(s).fst, i) = uf_find(s, i) {
+        let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
+        rw(-size) in inside;
+        rw(find_root(push_keeps(forest), le_succ_r(_, _, inside)), find_root(forest, inside));
+        grown_old(root, inside)
+    }
+
+    theorem push_alone({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): uf_find(uf_push(s).fst, n) = n {
+        let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
+        rw(-size);
+        rw(find_root(push_keeps(forest), le_refl(Succ(s.n))));
+        grown_new(root, s.n)
+    }
+
+    // `uf_connected` tells whether there is one root, and never says so of numbers outside.
+    theorem connected_iff(s: UnionFind, { a, b: ℕ }, in_a: a < s.n, in_b: b < s.n): uf_connected(s, a, b) = true ↔ uf_find(s, a) = uf_find(s, b) {
+        ⟨λ yes => same_sound(_, _, both_right(_, _, yes)), λ one => {
+            have there_a: uf_inside(s, a) = true := leb_true(Succ(a), s.n, in_a);
+            have there_b: uf_inside(s, b) = true := leb_true(Succ(b), s.n, in_b);
+            have all: both(both(uf_inside(s, a), uf_inside(s, b)), same(uf_find(s, a), uf_find(s, b))) = true := {
+                rw(there_a, there_b, one);
+                same_self(uf_find(s, b))
+            };
+            all
+        }⟩
+    }
+
+    theorem connected_inside(s: UnionFind, { a, b: ℕ }, h: uf_connected(s, a, b) = true): a < s.n ∧ b < s.n {
+        let inside := both_left(_, _, h);
+        ⟨le_of_leb(_, _, both_left(_, _, inside)), le_of_leb(_, _, both_right(_, _, inside))⟩
+    }
+}

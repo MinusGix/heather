@@ -1,0 +1,139 @@
+// Sets of places, as lists of their numbers with the largest first. The newest value is the
+// one that is defined next to where it is looked for, so most questions are answered at the
+// front. The order makes that fast. What is proved here doesn't depend on it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import self::join;
+
+namespace Native {
+    namespace Optimize {
+        namespace Places {
+            fn merge(xs: List<Nat>) → List<Nat> → List<Nat> {
+                match xs {
+                    Nil => |ys| ys,
+                    Cons(x, xs) with (ih) => |ys| match ys {
+                        Nil => Cons(x, xs),
+                        Cons(y, ys) with (after) => one_of(same(x, y), Cons(x, ih(ys)), one_of(leb(x, y), Cons(y, after), Cons(x, ih(Cons(y, ys)))))
+                    }
+                }
+            }
+
+            // In both.
+            fn shared(xs: List<Nat>) → List<Nat> → List<Nat> {
+                match xs {
+                    Nil => |_| Nil,
+                    Cons(x, _) with (ih) => |ys| match ys {
+                        Nil => Nil,
+                        Cons(y, ys) with (after) => one_of(same(x, y), Cons(x, ih(ys)), one_of(leb(x, y), after, ih(Cons(y, ys))))
+                    }
+                }
+            }
+
+            // Without the numbers from `k` on.
+            fn below(k: Nat, xs: List<Nat>) → List<Nat> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, xs) with (ih) => one_of(leb(k, x), ih, Cons(x, xs))
+                }
+            }
+
+            fn has(n: Nat, xs: List<Nat>) → Bool {
+                match xs {
+                    Nil => false,
+                    Cons(x, _) with (ih) => one_of(same(n, x), true, ih)
+                }
+            }
+
+            fn all_of(xs: List<Nat>) → List<Nat> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, _) with (ih) => merge([x])(ih)
+                }
+            }
+
+            fn somes(xs: List<Option<Nat>>) → List<Nat> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, _) with (ih) => match x {
+                        None => ih,
+                        Some(n) => merge([n])(ih)
+                    }
+                }
+            }
+        }
+
+        // Whatever is in the first is in the second.
+        fn Subset(xs, ys: List<Nat>) → Sort { (n: Nat) → Places::has(n, xs) == true → Places::has(n, ys) == true }
+
+        theorem subset_after(xs, ys, zs: List<Nat>, a: Subset(xs, ys), b: Subset(ys, zs)): Subset(xs, zs) { |n, h| b(n, a(n, h)) }
+
+        theorem or_after(b, z: Bool, h: z == true): one_of(b, true, z) == true {
+            match b {
+                true => Refl(),
+                false => h
+            }
+        }
+
+        theorem or_first(b, z: Bool, h: b == true): one_of(b, true, z) == true { carry(|b: Bool| one_of(b, true, z) == true, true, b, flip(h), Refl()) }
+
+        theorem or_same(b, y, z: Bool, f: y == true → z == true): one_of(b, true, y) == true → one_of(b, true, z) == true {
+            match b {
+                true => |_| Refl(),
+                false => f
+            }
+        }
+
+        theorem or_split(b, y: Bool): one_of(b, true, y) == true → Or<b == true, y == true> {
+            match b {
+                true => |_| Inl(Refl()),
+                false => |h| Inr(h)
+            }
+        }
+
+        theorem has_left(n: Nat, xs: List<Nat>): (ys: List<Nat>) → Places::has(n, xs) == true → Places::has(n, Places::merge(xs)(ys)) == true {
+            match xs {
+                Nil => |_, h| impossible_ft(h),
+                Cons(x, xs) with (ih) => |ys| match ys {
+                    Nil => |h| h,
+                    Cons(y, ys) with (after) => |h| {
+                        let P = |zs: List<Nat>| Places::has(n, zs) == true;
+                        one_of_is(P, same(x, y), _, _, or_same(same(n, x), _, _, ih(ys), h), one_of_is(P, leb(x, y), _, _, or_after(same(n, y), _, after(h)), or_same(same(n, x), _, _, ih(Cons(y, ys)), h)))
+                    }
+                }
+            }
+        }
+
+        theorem has_right(n: Nat, xs: List<Nat>): (ys: List<Nat>) → Places::has(n, ys) == true → Places::has(n, Places::merge(xs)(ys)) == true {
+            match xs {
+                Nil => |_, h| h,
+                Cons(x, xs) with (ih) => |ys| match ys {
+                    Nil => |h| impossible_ft(h),
+                    Cons(y, ys) with (after) => |h| {
+                        let P = |zs: List<Nat>| Places::has(n, zs) == true;
+                        one_of_true(P, same(x, y), _, _, |q| carry(|z: Nat| P(Cons(z, Places::merge(xs)(ys))), y, x, flip(same_sound(x, y, q)), or_same(same(n, y), _, _, ih(ys), h)), one_of_is(P, leb(x, y), _, _, or_same(same(n, y), _, _, after, h), or_after(same(n, x), _, ih(Cons(y, ys), h))))
+                    }
+                }
+            }
+        }
+
+        theorem subset_left(xs, ys: List<Nat>): Subset(xs, Places::merge(xs)(ys)) { |n| has_left(n, xs)(ys) }
+
+        theorem subset_right(xs, ys: List<Nat>): Subset(ys, Places::merge(xs)(ys)) { |n| has_right(n, xs)(ys) }
+
+        theorem same_first(n: Nat): Places::has(n, [n]) == true { or_first(same(n, n), false, same_self(n)) }
+
+        theorem apart_from(k, n, x: Nat, low: n < k, e: n == x, h: k <= x): Empty { by omega }
+
+        theorem has_below(k, n: Nat, low: n < k, xs: List<Nat>): Places::has(n, xs) == true → Places::has(n, Places::below(k, xs)) == true {
+            match xs {
+                Nil => |h| h,
+                Cons(x, xs) with (ih) => |h| one_of_true(|zs: List<Nat>| Places::has(n, zs) == true, leb(k, x), _, _, |q| match or_split(same(n, x), _, h) {
+                    Inl(e) => false_elim(apart_from(k, n, x, low, same_sound(n, x, e), le_of_leb(k, x, q))),
+                    Inr(h) => ih(h)
+                }, h)
+            }
+        }
+    }
+}

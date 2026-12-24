@@ -9,13 +9,13 @@ import std::core::loop;
 
 struct Prime(p: ℕ) {
     large: 2 <= p,
-    only: ∀ d: ℕ, Divides(d, p) → d = 1 ∨ d = p,
+    only: ∀ d: ℕ, d ∣ p → d = 1 ∨ d = p,
 }
 
 // The least number from `d` on that divides `n`. It looks no further than the square
 // root: with two factors from `d` on, `n` is at least `d * d`.
 fn factor_from(n, d: ℕ) → ℕ decreases n + 1 - d {
-    if n < mul(d, d) { n } else {
+    if n < d * d { n } else {
         if n % d = 0 { d } else {
             have more: d <= d * d := Nat::le_square(d);
             factor_from(n, d + 1)
@@ -24,29 +24,29 @@ fn factor_from(n, d: ℕ) → ℕ decreases n + 1 - d {
 }
 
 theorem factor_from_stop(n, d: ℕ, h: n < d * d): factor_from(n, d) = n {
-    have small: n < mul(d, d) := by omega;
+    have small: n < d * d := by omega;
     chain(factor_from_eq(n, d), Condition::taken(small))
 }
 
 theorem factor_from_found(n, d: ℕ, h: d * d <= n, g: n % d = 0): factor_from(n, d) = d {
-    have large: ¬(n < mul(d, d)) := by omega;
+    have large: ¬(n < d * d) := by omega;
     chain(factor_from_eq(n, d), chain(Condition::skipped(large), Condition::taken(g)))
 }
 
 theorem factor_from_next(n, d: ℕ, h: d * d <= n, g: ¬(n % d = 0)): factor_from(n, d) = factor_from(n, d + 1) {
-    have large: ¬(n < mul(d, d)) := by omega;
+    have large: ¬(n < d * d) := by omega;
     chain(factor_from_eq(n, d), chain(Condition::skipped(large), Condition::skipped(g)))
 }
 
 // `p` is the least number from `2` on that divides `n`.
 struct LeastFactor(p, n: ℕ) {
     large: 2 <= p,
-    divides: Divides(p, n),
-    least: ∀ d: ℕ, 2 <= d → Divides(d, n) → p <= d,
+    divides: p ∣ n,
+    least: ∀ d: ℕ, 2 <= d → d ∣ n → p <= d,
 }
 
 // If `d * k = n < b * b`, then `d` and `k` can't both be `b` or more.
-theorem least_factor_self({ n, b: ℕ }, large: 2 <= n, short: n < b * b, tried: ∀ d: ℕ, 2 <= d → Divides(d, n) → b <= d): LeastFactor(n, n) {
+theorem least_factor_self({ n, b: ℕ }, large: 2 <= n, short: n < b * b, tried: ∀ d: ℕ, 2 <= d → d ∣ n → b <= d): LeastFactor(n, n) {
     ⟨large, Divides::refl(n), λ d from_two h => le_of_not_lt(d, n, λ less => {
         have ⟨k, more, hk⟩ := Divides::cofactor(h, less);
         have swap: d * k = k * d := by ring;
@@ -55,7 +55,7 @@ theorem least_factor_self({ n, b: ℕ }, large: 2 <= n, short: n < b * b, tried:
     })⟩
 }
 
-theorem factor_from_least(gap, n, b: ℕ, room: n < b + gap, large: 2 <= n, start: 2 <= b, tried: ∀ d: ℕ, 2 <= d → Divides(d, n) → b <= d): LeastFactor(factor_from(n, b), n) {
+theorem factor_from_least(gap, n, b: ℕ, room: n < b + gap, large: 2 <= n, start: 2 <= b, tried: ∀ d: ℕ, 2 <= d → d ∣ n → b <= d): LeastFactor(factor_from(n, b), n) {
     match gap generalizing (room) {
         0 => {
             have square: b <= b * b := Nat::le_square(b);
@@ -112,7 +112,7 @@ theorem least_factor_least({ n: ℕ }, large: 2 <= n): LeastFactor(least_factor(
 
 theorem least_factor_prime({ n: ℕ }, large: 2 <= n): Prime(least_factor(n)) { (least_factor_least(large)).prime }
 
-theorem least_factor_divides({ n: ℕ }, large: 2 <= n): Divides(least_factor(n), n) { (least_factor_least(large)).divides }
+theorem least_factor_divides({ n: ℕ }, large: 2 <= n): least_factor(n) ∣ n { (least_factor_least(large)).divides }
 
 // A number that isn't its own least factor has another one, which is no smaller.
 theorem LeastFactor::square({ p, n: ℕ }, h: LeastFactor(p, n), pos: 0 < n, other: ¬(p = n)): p * p <= n {
@@ -156,11 +156,11 @@ theorem ninety_seven: Prime(97) { Prime::by_test(Refl()) }
 
 theorem ninety_one: ¬Prime(91) { Prime::not_by_test(Refl()) }
 
-theorem divides_fact(n: ℕ, { d: ℕ }, pos: 0 < d, h: d <= n): Divides(d, fact(n)) {
+theorem divides_fact(n: ℕ, { d: ℕ }, pos: 0 < d, h: d <= n): d ∣ fact(n) {
     match n generalizing (h) {
         0 => false_elim(by omega),
         k + 1 => {
-            have parts: fact(Succ(k)) = Succ(k) * fact(k) := sym(_, _, Nat::mul_eq(Succ(k), fact(k)));
+            have parts: fact(Succ(k)) = Succ(k) * fact(k) := Refl();
             rw(parts);
             match eq_dec(d, Succ(k)) {
                 Inl(same) => {
@@ -178,12 +178,12 @@ theorem infinitely_many_primes(n: ℕ): ∃ p: ℕ, n < p ∧ Prime(p) {
     let p: ℕ := least_factor(fact(n) + 1);
     have pos: 0 < fact(n) := fact_pos(n);
     have large: 2 <= fact(n) + 1 := by omega;
-    have divides: Divides(p, fact(n) + 1) := least_factor_divides(large);
+    have divides: p ∣ fact(n) + 1 := least_factor_divides(large);
     have prime: Prime(p) := least_factor_prime(large);
     ⟨p, ?beyond, prime⟩;
     ?beyond := lt_of_not_le(n, p, λ small => {
-        have all: Divides(p, fact(n)) := divides_fact(n, Divides::pos(divides, by omega), small);
-        have one: Divides(p, 1) := Divides::of_add(all, divides);
+        have all: p ∣ fact(n) := divides_fact(n, Divides::pos(divides, by omega), small);
+        have one: p ∣ 1 := Divides::of_add(all, divides);
         have least: p <= 1 := Divides::le(one, by omega);
         have two: 2 <= p := prime.large;
         by omega
@@ -193,7 +193,7 @@ theorem infinitely_many_primes(n: ℕ): ∃ p: ℕ, n < p ∧ Prime(p) {
 namespace Prime {
     theorem pos({ p: ℕ }, h: Prime(p)): 0 < p { lt_of_lt_of_le(0, 2, p, by omega, h.large) }
 
-    theorem coprime({ p, a: ℕ }, h: Prime(p), g: ¬Divides(p, a)): Coprime(p, a) {
+    theorem coprime({ p, a: ℕ }, h: Prime(p), g: ¬(p ∣ a)): Coprime(p, a) {
         Coprime::of(λ d left right => match h.only(d, left) {
             Inl(one) => one,
             Inr(same) => {
@@ -204,7 +204,7 @@ namespace Prime {
     }
 
     theorem coprime_below({ p, k: ℕ }, h: Prime(p), pos: 0 < k, small: k < p): Coprime(k, p) {
-        have apart: ¬Divides(p, k) := λ divides => {
+        have apart: ¬(p ∣ k) := λ divides => {
             have down: p <= k := Divides::le(divides, pos);
             by omega
         };
@@ -212,7 +212,7 @@ namespace Prime {
     }
 
     // Euclid's lemma. A prime that doesn't divide `a` is coprime to it.
-    theorem divides_mul({ p, a, b: ℕ }, h: Prime(p), g: Divides(p, a * b)): Divides(p, a) ∨ Divides(p, b) {
+    theorem divides_mul({ p, a, b: ℕ }, h: Prime(p), g: p ∣ a * b): p ∣ a ∨ p ∣ b {
         match eq_dec(a % p, 0) {
             Inl(yes) => Inl(yes),
             Inr(no) => Inr(Coprime::divides_of_mul(coprime(h, no), g)),
@@ -220,7 +220,7 @@ namespace Prime {
     }
 
     // A prime that divides another one is that one.
-    theorem same_of_divides({ p, q: ℕ }, h: Prime(p), g: Prime(q), divides: Divides(p, q)): p = q {
+    theorem same_of_divides({ p, q: ℕ }, h: Prime(p), g: Prime(q), divides: p ∣ q): p = q {
         match g.only(p, divides) {
             Inl(one) => {
                 have large: 2 <= p := h.large;

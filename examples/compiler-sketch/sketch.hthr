@@ -361,17 +361,17 @@ fn find_env(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Vals(find_scope())
 
 fn round_env(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), s: Vals([Ty::word(64)])) → Vals(both([Ty::word(64)], Cons(Ty::word(64), find_scope()))) { beside([Ty::word(64)], Cons(Ty::word(64), find_scope()), s, (BitVec::zero(), find_env(xs, n, c))) }
 
-theorem find_round(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), fits: BitVec::toNat(n) <= size(xs), i: Word(), more: Tested(below_bit(64, i, n)), found: Tested(hit(xs, c, i))): Goes(_, _, find_body(), round_env(xs, n, c, held(i)), turn(|i| sub(BitVec::toNat(n), BitVec::toNat(i)), i, held, answer, find_pass(xs, n, c, i, more, found))) {
-    match more {
+theorem find_round(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), fits: BitVec::toNat(n) <= size(xs), i: Word()): Goes(_, _, find_body(), round_env(xs, n, c, held(i)), turn(|i| sub(BitVec::toNat(n), BitVec::toNat(i)), i, held, answer, find_step(xs, n, c, i))) {
+    match split(below_bit(64, i, n)) {
         Inr(h) => ((), take_no(_, _, _, h, Refl())),
-        Inl(h) => ((), take_yes(_, _, _, h, (le_trans(_, _, _, below_means(i, n, h), fits), ((), match found {
+        Inl(h) => ((), take_yes(_, _, _, h, (le_trans(_, _, _, below_means(i, n, h), fits), ((), match split(hit(xs, c, i)) {
             Inl(g) => take_yes(_, _, _, g, Refl()),
             Inr(g) => take_no(_, _, _, g, ((), ((), Refl())))
         }))))
     }
 }
 
-theorem find_goes(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), fits: BitVec::toNat(n) <= size(xs)): Goes(_, _, find_code(), find_env(xs, n, c), answer(find(xs, n, c))) { ((), loop_goes(find_loop(xs, n, c), held, answer, |s, x| Goes(_, _, find_body(), round_env(xs, n, c, s), x), |i| find_round(xs, n, c, fits, i, split(below_bit(64, i, n)), split(hit(xs, c, i))), BitVec::zero())) }
+theorem find_goes(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), fits: BitVec::toNat(n) <= size(xs)): Goes(_, _, find_code(), find_env(xs, n, c), answer(find(xs, n, c))) { ((), loop_goes(find_loop(xs, n, c), held, answer, |s, x| Goes(_, _, find_body(), round_env(xs, n, c, s), x), |i| find_round(xs, n, c, fits, i), BitVec::zero())) }
 
 // ## Moving code to another scope
 fn pick<A>(ts, us: List<A>, t: A, x: In<A>(us, t)) → Places<A>(ts, us) → In<A>(ts, t) {

@@ -58,28 +58,14 @@ import x86::Thread::Update;
 import x86::Thread::View::{ View };
 import x86::Thread::Insn::Common;
 import x86::Thread::Insn::Bits;
+import x86::Thread::Insn::ByCount;
 import x86::Thread::Insn::NoShift;
 import x86::Thread::Words;
+import x86::Thread::InstrRecipe;
+import x86::Thread::Recipe;
+import x86::Thread::Insn::Recipes;
 
 namespace Follows {
-    // A processor may leave out the store of an update that changes nothing.
-    theorem skip_store(cx: Running, sz: Size, a: Address, f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), h: (x: Bits(Size::bits(sz))) → f(x) == x): Follows(cx, false, true, ReadWrite::readMem(sz, a), |_| Act::update(RegMem::mem(a), f)) {
-        |v, p, s, m, w, same, clean, met| {
-            let v' = (Act::address(a)(v)).view;
-            let at = (Act::address(a)(v)).value;
-            let old = Bytewise::word(v'.mem, Size::bits(sz), Size::bytes(sz), at);
-            have needs: Meets(cx.own, (Act::readMem(sz, a)(v)).needs) = {
-                let k = each_append((Act::address(a)(v)).needs, _, met(Undefined::some));
-                each_join((Act::address(a)(v)).needs, _, k.fst, (k.snd.fst, ()))
-            };
-            Prog::runs_mono(own := cx.own, |x, s', m', k| {
-                let g = k.snd;
-                have mem: SameBytes(m', Bytewise::write(v'.mem, Size::bytes(sz), at, f(old))) = |la| chain(g.mem(la), chain(flip(Bytewise::write_back(v'.mem, Size::bits(sz), Size::bytes(sz), at, eight_bytes(sz), la)), map_eq(|x: Bits(Size::bits(sz))| Bytewise::write(v'.mem, Size::bytes(sz), at, x, la), _, _, flip(h(old)))));
-                (k.fst, Good(value = g.value, regs = working_mem(cx, v', x.snd, g.regs, Bytewise::write(v'.mem, Size::bytes(sz), at, f(old))), mem = mem, clean = |e| impossible_tf(e)))
-            }, |e, s', m', k| k, ReadWrite::readMem(sz, a)(cx.env, p), s, m, read_mem(cx, sz, a)(v, p, s, m, w, same, clean, |_| needs))
-        }
-    }
-
     fn freed(free: Bool) → Undefined { Undefined(flags = Undefined::some.flags, free = free) }
 
     theorem loose(cx: Running, { b: Bool }, n, k: Nat, op: ShiftOp): Follows(cx, b, b, ShiftOp::loose(n, k, op), |u| Act::pure(Act::loose(u, n, k, op))) {
@@ -112,44 +98,12 @@ namespace Follows {
 
     fn shiftDoes(op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect, k: Nat, u: Undefined) → Act(Unit) { Act::bind(Act::update(d, |a| ShiftOp::apply(a, k, op)), |a| if beq(k, 0) { Act::pure(()) } else { Act::effect(u.flags, shiftChange(sz, op, k, ShiftCount::isDirect(c, Ndd::inPlace(d)), a, ShiftOp::apply(a, k, op), Act::loose(u, Size::bits(sz), k, op)), e) }) }
 
-    // Without a count of zero, the store is never left out.
-    theorem shift_by_zero(cx: Running, sz: Size, d: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), h: (x: Bits(Size::bits(sz))) → f(x) == x): Follows(cx, false, true, Shift::shiftBy(0, f, Ndd::inPlace(d)), |_| Act::update(d, f)) {
-        match d {
-            reg(r) => modify(cx, RegMem::reg(r), f),
-            mem(a) => |v| shown(cx := cx, a := false, b := true, Choice::shiftByZeroSkipsStore, |skips| if skips { ReadWrite::readMem(sz, a) } else { ReadWrite::modifyMem(Lock::unlocked, a, f) }, |_| Act::update(RegMem::mem(a), f), v, |skips| match skips {
-                true => skip_store(cx, sz, a, f, h)(v),
-                false => modify(cx, RegMem::mem(a), f)(v)
-            })
-        }
-    }
-
-    theorem shift_more(cx: Running, op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect, j: Nat, v: View, h: From(cx, false, true, v, Sem::bind(Sem::when(ShiftCount::isConstant(c), RmwDest::flagsFirst(|a| Sem::bind(ShiftOp::loose(Size::bits(sz), Succ(j), op), |l| FlagEffect::write(shiftChange(sz, op, Succ(j), ShiftCount::isDirect(c, Ndd::inPlace(d)), a, ShiftOp::apply(a, Succ(j), op), l), e)), RegMem::rmwDest(Lock::unlocked, d))), |_| Sem::bind(RmwDest::modify(RegMem::rmwDest(Lock::unlocked, d), |a| ShiftOp::apply(a, Succ(j), op)), |a| Sem::bind(ShiftOp::loose(Size::bits(sz), Succ(j), op), |l| FlagEffect::write(shiftChange(sz, op, Succ(j), ShiftCount::isDirect(c, Ndd::inPlace(d)), a, ShiftOp::apply(a, Succ(j), op), l), e)))), |u| Act::updateFlags(u, d, |a| ShiftOp::apply(a, Succ(j), op), |u, a| Act::effected(u.flags, shiftChange(sz, op, Succ(j), ShiftCount::isDirect(c, Ndd::inPlace(d)), a, ShiftOp::apply(a, Succ(j), op), Act::loose(u, Size::bits(sz), Succ(j), op)), e)))): From(cx, false, true, v, shiftBody(op, sz, d, c, e, Succ(j)), shiftDoes(op, sz, d, c, e, Succ(j))) {
-        match d generalizing (h) {
-            reg(r) => h,
-            mem(a) => h
-        }
-    }
-
     theorem shift_known(cx: Running, op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect, k: Nat, v: View, keeps: (u: Undefined) → Persists(cx, (shiftDoes(op, sz, d, c, e, k, u)(v)).view.flags)): From(cx, false, true, v, shiftBody(op, sz, d, c, e, k), shiftDoes(op, sz, d, c, e, k)) {
-        let f = |k: Nat| |a: Bits(Size::bits(sz))| ShiftOp::apply(a, k, op);
+        let f = |k: Nat, a: Bits(Size::bits(sz))| ShiftOp::apply(a, k, op);
         let direct = ShiftCount::isDirect(c, Ndd::inPlace(d));
-        match k generalizing (keeps) {
-            Zero => then(cx := cx, a := false, b := true, c := true, Shift::shiftBy(0, f(0), Ndd::inPlace(d)), |_| Sem::pure(()), Act::update(d, f(0)), |_, _| Act::pure(()), shift_by_zero(cx, sz, d, f(0), shift_none(sz, op)), |_| pure(cx := cx, b := true, ()))(v),
-            Succ(j) => {
-                let k = Succ(j);
-                let flags = |a, x: Bits(Size::bits(sz))| Sem::bind(ShiftOp::loose(Size::bits(sz), k, op), |l| FlagEffect::write(shiftChange(sz, op, k, direct, a, x, l), e));
-                let g = |u: Undefined, a: Bits(Size::bits(sz))| Act::effected(u.flags, shiftChange(sz, op, k, direct, a, f(k)(a), Act::loose(u, Size::bits(sz), k, op)), e);
-                have h: From(cx, false, true, v, Sem::bind(Sem::when(ShiftCount::isConstant(c), RmwDest::flagsFirst(|a| flags(a, f(k)(a)), RegMem::rmwDest(Lock::unlocked, d))), |_| Sem::bind(RmwDest::modify(RegMem::rmwDest(Lock::unlocked, d), f(k)), |a| flags(a, f(k)(a)))), |u| Act::updateFlags(u, d, f(k), g)) = modify_flags_when(cx, ShiftCount::isConstant(c), d, f(k), flags, g, |b, a| shift_flags(cx, b := b, sz, op, k, direct, a, f(k)(a), e), v, keeps);
-                shift_more(cx, op, sz, d, c, e, j, v, h)
-            }
-        }
-    }
-
-    theorem count(cx: Running, c: ShiftCount): Follows(cx, false, false, ShiftCount::read(c), |_| Act::count(c)) {
-        match c {
-            cl => read_gpr(cx := cx, b := false, Size::b8, Gpr::rcx),
-            imm(k) => pure(cx := cx, b := false, k)
-        }
+        let flags = |k: Nat, a, x: Bits(Size::bits(sz))| Sem::bind(ShiftOp::loose(Size::bits(sz), k, op), |l| FlagEffect::write(shiftChange(sz, op, k, direct, a, x, l), e));
+        let g = |k: Nat, u: Undefined, a: Bits(Size::bits(sz))| Act::effected(u.flags, shiftChange(sz, op, k, direct, a, f(k, a), Act::loose(u, Size::bits(sz), k, op)), e);
+        shift_with_flags(cx, d, c, k, f, shift_none(sz, op), flags, g, |b, a| shift_flags(cx, b := b, sz, op, k, direct, a, f(k, a), e), v, keeps)
     }
 
     theorem shift_masked(cx: Running, op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect, v: View, keeps: (u: Undefined) → Persists(cx, (Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e))(v)).view.flags)): From(cx, false, true, v, Shift::run(Shift::shift(op, sz, Ndd::inPlace(d), c, e)), |u| Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e))) {
@@ -178,15 +132,15 @@ namespace Follows {
         then(cx := cx, a := false, b := false, c := false, RegMem::read(src), |x| ReadWrite::writeGpr(sz, dst, value(x)), Act::readRegMem(src), |x, _| Act::writeGpr(sz, dst, value(x)), read_reg_mem(cx, src), |x| write_gpr(cx := cx, b := false, sz, dst, value(x)))
     }
 
-    theorem shift(cx: Running, i: Shift, v: View, keeps: Instr::savesFlags(Instr::shift(i)) == true → (u: Undefined) → Persists(cx, (Act::shift(u, i)(v)).view.flags)): From(cx, false, true, v, Shift::run(i), |u| Act::shift(u, i)) {
+    theorem shift(cx: Running, i: Shift, v: View, keeps: Stays(cx, Instr::savesFlags(Instr::shift(i)), Instr::tears(Instr::shift(i)), |u| Act::shift(u, i), v)): From(cx, false, true, v, Shift::run(i), |u| Act::shift(u, i)) {
         match i generalizing (keeps) {
             shift(op, sz, d, c, e) => match d generalizing (keeps) {
-                inPlace(d) => shift_masked(cx, op, sz, d, c, e, v, keeps(Refl())),
+                inPlace(d) => shift_masked(cx, op, sz, d, c, e, v, keeps.flags(Refl())),
                 into(dst, src) => never(cx := cx, a := false, b := true, Shift::run(Shift::shift(op, sz, Ndd::into(dst, src), c, e)), ())(v)
             },
             shiftx(plain, size, dst, src, c) => later(cx := cx, a := false, code := Shift::run(Shift::shiftx(plain, size, dst, src, c)), x := |u| Act::shift(u, Shift::shiftx(plain, size, dst, src, c)), shiftx(cx, plain, size, dst, src, c))(v),
             rorx(size, dst, src, c) => later(cx := cx, a := false, code := Shift::run(Shift::rorx(size, dst, src, c)), x := |u| Act::shift(u, Shift::rorx(size, dst, src, c)), rorx(cx, size, dst, src, c))(v),
-            _ => never(cx := cx, a := false, b := true, Shift::run(i), ())(v)
+            _ => described(cx, Shift::run(i), Shift::recipe(i), Shift::recipe_runs(i), Instr::recipe_fits(Instr::shift(i)), v, keeps)
         }
     }
 }

@@ -122,7 +122,7 @@ private def Respects (R : TestRel) (G : Ctx) (U S T : Expr) :=
   ∀ u, U = .Sort u → (R G S ↔ R G T)
 
 set_option maxHeartbeats 800000 in
-theorem conv_of_residual
+theorem conv_of_residual [Bare D]
     (step : ∀ {G S T}, Step D S T → (R G S ↔ R G T))
     (pi : ∀ {G A B}, R G (.Pi A B) ↔ R (A :: G) B)
     (residual : ∀ {G u S T}, HasType D G S (.Sort u) → HasType D G T (.Sort u) →
@@ -169,8 +169,9 @@ theorem conv_of_residual
   · rename_i c d _ _
     rw [eq] at a b
     exact residual a b (.app c d eq)
+  · exact (Bare.struct (by assumption)).elim
 
-theorem reject_conv (ok : Stable D R) {u} (h : Conv D G (.Sort u) S T) :
+theorem reject_conv [Bare D] (ok : Stable D R) {u} (h : Conv D G (.Sort u) S T) :
     Reject D R G S ↔ Reject D R G T :=
   conv_of_residual reject_step reject_pi ok.residual ok.binder h
 
@@ -202,7 +203,7 @@ structure Frames (D : Signature) (R : TestRel) : Prop extends Stable D R where
     HasType D G s (natStep m) → HasType D G n .Nat →
     NatDiagram (Reject D R G (.App m .Zero)) (Reject D R G (.App m n))
 
-private theorem cross (ok : Frames D R) (c : TypeMatch D G S T)
+private theorem cross [Bare D] (ok : Frames D R) (c : TypeMatch D G S T)
     (h : Reject D R G T) : Reject D R G S := by
   rcases c with rfl | ⟨_,v⟩
   · exact h
@@ -215,7 +216,7 @@ private theorem change {e} (h : Direct D G e S) (c : TypeMatch D G S T) : HasTyp
 
 /-- Propagate failure down the entire search path. Typing the hole
 lets us reconstruct all intermediate witnesses without normalizing them. -/
-theorem reject_need (ok : Frames D R) (d : Need D G T) {e} (h : HasType D G e T) :
+theorem reject_need [Bare D] (ok : Frames D R) (d : Need D G T) {e} (h : HasType D G e T) :
     Reject D R G T := by
   induction d generalizing e with
   | goal => exact .loop no_k_section
@@ -286,7 +287,7 @@ theorem rejected_seed (ng : ∀ i, D.arity i = none) (s : Seed D G S)
   | diag => exact False.elim (canonical .diag r)
   | strict => exact False.elim (canonical .strict r)
 
-theorem hit_boundary (ng : ∀ i, D.arity i = none) (ok : Frames D R) (h : Hit D) :
+theorem hit_boundary [Bare D] (ng : ∀ i, D.arity i = none) (ok : Frames D R) (h : Hit D) :
     ∃ G T S, Need D G T ∧ TypeMatch D G S T ∧ Reject D R G S ∧ Boundary D G S := by
   obtain ⟨G,T,S,d,c,s⟩ := h
   obtain ⟨_,a⟩ := seed_direct s
@@ -306,7 +307,7 @@ structure Invariant (D : Signature) (R : TestRel) : Prop extends Frames D R wher
     Reject D R G (.App m t) → Reject D R G (.SEmpty u)
 
 set_option maxHeartbeats 1000000 in
-theorem reject_sound (ng : ∀ i, D.arity i = none) (ok : Invariant D R)
+theorem reject_sound [Bare D] (ng : ∀ i, D.arity i = none) (ok : Invariant D R)
     {e} (h : HasType D G e T) : ¬ Reject D R G T := by
   apply HasType.rec
     (motive_1 := fun g _ t _ => ¬ Reject D R g t)
@@ -340,7 +341,7 @@ theorem reject_sound (ng : ∀ i, D.arity i = none) (ok : Invariant D R)
   · rename_i p ih; exact fun r => ih (ok.unpack p r)
   · rename_i m _ s n _ ih _ _; exact fun r => ih (reject_zero (ok.nat m s n) r)
 
-theorem no_hit_of_invariant (ng : ∀ i, D.arity i = none) (ok : Invariant D R) : ¬ Hit D := by
+theorem no_hit_of_invariant [Bare D] (ng : ∀ i, D.arity i = none) (ok : Invariant D R) : ¬ Hit D := by
   intro h
   obtain ⟨G,T,S,_,_,r,b⟩ := hit_boundary ng ok.toFrames h
   cases b with

@@ -1,0 +1,181 @@
+// The values that come in at a label or at the start of a round, as classes of the graph.
+// And what a new loop carries besides the values of the old one: more values that are
+// computed from them, so that a round can take them over from the round before.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::same;
+import self::terms;
+import self::pieces;
+import self::graph;
+import self::write;
+import self::find;
+import self::join;
+import self::matching;
+import self::ask;
+import self::grow;
+import self::emit;
+
+namespace Native {
+    namespace Optimize {
+        // ## The values that come in
+        namespace Graph {
+            // Values of which nothing is known. They are at the places from number `k` on.
+            fn incoming(p: Property, us: List<Ty>) → (k: Nat) → Graph(p) → Placed(p) {
+                match us {
+                    Nil => |_, G| Placed::mk(G, Nil),
+                    Cons(u, _) with (ih) => |k, G| placed_after(p, G.classes.size, ih(k + 1, fresh(p, G, u, p.unknown(u), k)))
+                }
+            }
+        }
+
+        theorem incoming_are(p: Property, vals: Table<Value>, us: List<Ty>): (k: Nat) → (v: Vals(us)) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → From(vals, us)(k, v) → PlacedIs(p, g, vals, us, v, Graph::incoming(p, us)(k, G)) {
+            match us {
+                Nil => |_, _, g, G, h, _| PlacedIs::mk(later_self(p, g, vals, G, h), ()),
+                Cons(u, _) with (ih) => |k, v, g, G, h, a| {
+                    let w = Value::mk(u, v.fst);
+                    let r = ih(k + 1, v.snd, Table::push(g, w), _, fresh_holds(p, g, vals, G, h, u, _, k, v.fst, p.unknown_right(u, v.fst), a.fst), a.snd);
+                    PlacedIs::mk(Later::mk(r.later.now, grows_after(g, _, _, grows_push(g, w), r.later.more), r.later.holds), (r.later.more(_, _, next_is(p, g, vals, G, h, w)), r.here))
+                }
+            }
+        }
+
+        // ## Two lists of values as one
+        fn join_vals(us, cs: List<Ty>) → Vals(us) → Vals(cs) → Vals(append(us, cs)) {
+            match us {
+                Nil => |_, c| c,
+                Cons(_, _) with (ih) => |v, c| (v.fst, ih(v.snd, c))
+            }
+        }
+
+        theorem held_join(g: Table<Value>, us, cs: List<Ty>): (ns, ms: List<Nat>) → (v: Vals(us)) → (c: Vals(cs)) → HeldAll(g, us)(ns, v) → HeldAll(g, cs)(ms, c) → HeldAll(g, append(us, cs))(append(ns, ms), join_vals(us, cs)(v, c)) {
+            match us {
+                Nil => |ns, ms, v, c| match ns {
+                    Nil => |_, b| b,
+                    Cons(_, _) => |a, _| false_elim(a)
+                },
+                Cons(u, _) with (ih) => |ns, ms, v, c| match ns {
+                    Nil => |a, _| false_elim(a),
+                    Cons(n, ns) => |a, b| (a.fst, ih(ns, ms, v.snd, c, a.snd, b))
+                }
+            }
+        }
+
+        // The number of the place behind these.
+        fn behind(us: List<Ty>) → Nat → Nat {
+            match us {
+                Nil => |k| k,
+                Cons(_, _) with (ih) => |k| ih(k + 1)
+            }
+        }
+
+        theorem from_joined(vals: Table<Value>, us, cs: List<Ty>): (k: Nat) → (v: Vals(us)) → (c: Vals(cs)) → From(vals, append(us, cs))(k, join_vals(us, cs)(v, c)) → Pair<From(vals, us)(k, v), From(vals, cs)(behind(us)(k), c)> {
+            match us {
+                Nil => |_, _, _, a| ((), a),
+                Cons(_, _) with (ih) => |k, v, c, a| {
+                    let r = ih(k + 1, v.snd, c, a.snd);
+                    ((a.fst, r.fst), r.snd)
+                }
+            }
+        }
+
+        // ## More values
+        // Values that are computed from others: from those of a round, and from some that the loop
+        // finds at the places `from` of the old program. The operations in it are always allowed.
+        record More(us: List<Ty>) {
+            cs: List<Ty>,
+            from: List<Nat>,
+            ts: List<Ty>,
+            news: Terms(append(us, cs), ts),
+            fine: (v: Vals(append(us, cs))) → Allowed(news, v)
+        }
+
+        fn no_more(us: List<Ty>) → More(us) { More::mk(Nil, Nil, Nil, Terms::none, |_| ()) }
+
+        // A test that may hold at the start of every round, of the same kinds of values.
+        record Guess(us: List<Ty>) {
+            cs: List<Ty>,
+            from: List<Nat>,
+            test: Terms(append(us, cs), [Ty::bit]),
+            fine: (v: Vals(append(us, cs))) → Allowed(test, v)
+        }
+
+        // What a new loop carries besides the values of the old one: how to find the classes of
+        // more values from the classes of those.
+        struct Extra(p: Property, us: List<Ty>) {
+            ts: List<Ty>,
+            place: List<Nat> → Graph(p) → Placed(p)
+        }
+
+        fn no_extra(p: Property, us: List<Ty>) → Extra(p, us) { Extra::mk(Nil, |_, G| Placed::mk(G, Nil)) }
+
+        // The classes that `E` finds are those of `worth`, as long as the graph knows what it does in `g`.
+        fn Right(p: Property, g: Table<Value>, us: List<Ty>, E: Extra(p, us), worth: Vals(us) → Vals(E.ts)) → Sort { (vals, h: Table<Value>) → (G: Graph(p)) → (ns: List<Nat>) → (v: Vals(us)) → Grows(g, h) → Holds(p, h, vals, G) → HeldAll(h, us)(ns, v) → PlacedIs(p, h, vals, E.ts, worth(v), E.place(ns, G)) }
+
+        theorem right_later(p: Property, g, h: Table<Value>, m: Grows(g, h), us: List<Ty>, E: Extra(p, us), worth: Vals(us) → Vals(E.ts), a: Right(p, g, us, E, worth)): Right(p, h, us, E, worth) { |vals, k, G, ns, v, l| a(vals, k, G, ns, v, grows_after(g, h, k, m, l)) }
+
+        // Where the values from before the loop have the classes `ks`.
+        fn extra_of(p: Property, make: Maker(p), us: List<Ty>, m: More(us), ks: List<Nat>) → Extra(p, us) { Extra::mk(m.ts, |ns, G| Graph::place(p, make, append(us, m.cs), m.ts, m.news)(append(ns, ks), G)) }
+
+        theorem extra_of_right(p: Property, make: Maker(p), makes: (vals: Table<Value>) → Makes(p, vals, make), us: List<Ty>, m: More(us), ks: List<Nat>, c: Vals(m.cs), g: Table<Value>, a: HeldAll(g, m.cs)(ks, c)): Right(p, g, us, extra_of(p, make, us, m, ks), |v| worth(m.news, join_vals(us, m.cs)(v, c))) { |vals, h, G, ns, v, l, i, b| place_is(p, vals, make, makes(vals), append(us, m.cs), m.ts, m.news)(append(ns, ks), join_vals(us, m.cs)(v, c), h, G, i, held_join(h, us, m.cs)(ns, ks, v, c, b, all_grows(g, h, l, m.cs)(ks, c, a)), m.fine(_)) }
+
+        // All that the new loop carries.
+        fn with_extra(p: Property, us: List<Ty>, E: Extra(p, us)) → List<Ty> { append(us, E.ts) }
+
+        fn all_worth(p: Property, us: List<Ty>, E: Extra(p, us), worth: Vals(us) → Vals(E.ts), v: Vals(us)) → Vals(with_extra(p, us, E)) { join_vals(us, E.ts)(v, worth(v)) }
+
+        namespace Graph {
+            // The classes of all that is carried, from those of the old values.
+            fn carried_on(p: Property, us: List<Ty>, E: Extra(p, us), ns: List<Nat>, G: Graph(p)) → Placed(p) {
+                let P = E.place(ns, G);
+                Placed::mk(P.graph, append(ns, P.ns))
+            }
+
+            // The classes of these are at the places from number `k` on.
+            fn hold_each(p: Property, ns: List<Nat>) → (k: Nat) → Graph(p) → Graph(p) {
+                match ns {
+                    Nil => |_, G| G,
+                    Cons(n, _) with (ih) => |k, G| ih(k + 1, hold(p, G, n, k))
+                }
+            }
+
+            // At the start of a round: the classes of the old values. All that is carried is at
+            // the places from number `k` on.
+            fn arrive(p: Property, us: List<Ty>, E: Extra(p, us), k: Nat, G: Graph(p)) → Placed(p) {
+                let A = incoming(p, us)(k, G);
+                let P = E.place(A.ns, A.graph);
+                Placed::mk(hold_each(p, P.ns)(behind(us)(k), P.graph), A.ns)
+            }
+        }
+
+        theorem hold_each_holds(p: Property, g, vals: Table<Value>, us: List<Ty>): (ns: List<Nat>) → (k: Nat) → (v: Vals(us)) → (G: Graph(p)) → Holds(p, g, vals, G) → HeldAll(g, us)(ns, v) → From(vals, us)(k, v) → Holds(p, g, vals, Graph::hold_each(p, ns)(k, G)) {
+            match us {
+                Nil => |ns, k, v, G, h| match ns {
+                    Nil => |_, _| h,
+                    Cons(_, _) => |a, _| false_elim(a)
+                },
+                Cons(u, _) with (ih) => |ns, k, v, G, h| match ns {
+                    Nil => |a, _| false_elim(a),
+                    Cons(n, ns) => |a, b| ih(ns, k + 1, v.snd, _, hold_holds(p, g, vals, G, h, n, k, _, a.fst, b.fst), a.snd, b.snd)
+                }
+            }
+        }
+
+        theorem carried_on_is(p: Property, vals: Table<Value>, us: List<Ty>, E: Extra(p, us), worth: Vals(us) → Vals(E.ts), g, h: Table<Value>, right: Right(p, g, us, E, worth), more: Grows(g, h), ns: List<Nat>, v: Vals(us), G: Graph(p), i: Holds(p, h, vals, G), a: HeldAll(h, us)(ns, v)): PlacedIs(p, h, vals, with_extra(p, us, E), all_worth(p, us, E, worth, v), Graph::carried_on(p, us, E, ns, G)) {
+            let r = right(vals, h, G, ns, v, more, i, a);
+            PlacedIs::mk(r.later, held_join(r.later.now, us, E.ts)(ns, _, v, _, all_grows(h, _, r.later.more, us)(ns, v, a), r.here))
+        }
+
+        theorem arrive_is(p: Property, vals: Table<Value>, us: List<Ty>, E: Extra(p, us), worth: Vals(us) → Vals(E.ts), g, h: Table<Value>, right: Right(p, g, us, E, worth), more: Grows(g, h), k: Nat, v: Vals(us), G: Graph(p), i: Holds(p, h, vals, G), a: From(vals, with_extra(p, us, E))(k, all_worth(p, us, E, worth, v))): PlacedIs(p, h, vals, us, v, Graph::arrive(p, us, E, k, G)) {
+            let b = from_joined(vals, us, E.ts)(k, v, _, a);
+            let r = incoming_are(p, vals, us)(k, v, h, G, i, b.fst);
+            let j = right(vals, r.later.now, _, _, v, grows_after(g, h, _, more, r.later.more), r.later.holds, r.here);
+            PlacedIs::mk(Later::mk(j.later.now, grows_after(h, _, _, r.later.more, j.later.more), hold_each_holds(p, j.later.now, vals, E.ts)(_, behind(us)(k), _, _, j.later.holds, j.here, b.snd)), all_grows(r.later.now, _, j.later.more, us)(_, v, r.here))
+        }
+    }
+}

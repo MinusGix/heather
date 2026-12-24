@@ -25,12 +25,27 @@ impl Place {
         assert!(good, "{args:?}\n{said}");
         said
     }
+    /// The same for files that import one another.
+    fn beside(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather")).args(args).args(["--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
+            .env("HEATHER_LIB_DIR", format!("{ROOT}/lib")).current_dir(&self.0).output().unwrap();
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(out.status.success(), "{args:?}\n{said}");
+        said
+    }
     fn write(&self, name: &str, text: &str) { fs::write(self.0.join(name), text).unwrap() }
     fn read(&self, name: &str) -> String { fs::read_to_string(self.0.join(name)).unwrap() }
     fn run(&self, program: &str, args: &[&str]) {
         let out = Command::new(program).args(args).current_dir(&self.0).output().unwrap();
         assert!(out.status.success(), "{program} {args:?}: {}\n{}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.stderr.is_empty(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    /// The names in an object file, sorted. `T` are those that other files can use.
+    fn symbols(&self, file: &str) -> Vec<String> {
+        let out = Command::new("nm").arg(file).current_dir(&self.0).output().unwrap();
+        let mut names: Vec<_> = String::from_utf8(out.stdout).unwrap().lines().map(|l| l[17..].to_owned()).collect();
+        names.sort();
+        names
     }
 }
 impl Drop for Place { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
@@ -52,9 +67,18 @@ static uint8_t *room(uint64_t n) {
     if (p == MAP_FAILED || mprotect(p + 4096, 4096, PROT_NONE)) return NULL;
     return p + 4096 - n;
 }
+/* Nobody may call a C function while the direction flag is set. Ours clear it, and leave it so. */
+static uint8_t careless(const uint8_t *xs, uint64_t n, uint64_t *flags) {
+    uint64_t total;
+    __asm__ volatile("leaq -128(%%rsp), %%rsp\n\tstd\n\tcall *%[f]\n\tpushfq\n\tpopq %[flags]\n\tcld\n\tleaq 128(%%rsp), %%rsp"
+        : "=a"(total), [flags] "=&r"(*flags), "+D"(xs), "+S"(n) : [f] "r"(sum)
+        : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc",
+          "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
+    return (uint8_t)total;
+}
 
 int main(void) {
-    uint64_t n = 0;
+    uint64_t n = 0, flags;
     CHECK(sum(NULL, 0) == 0);
     CHECK(memchr(NULL, 0, 0, 7).way == memchr_None);
     CHECK(memcmp(NULL, 0, NULL, 0, 0) == memcmp_same);
@@ -77,6 +101,7 @@ int main(void) {
             total += xs[i];
         }
         CHECK(sum(xs, n) == total);
+        CHECK(careless(xs, n, &flags) == total && !(flags & 0x400));
 
         for (at = 0; at < count && xs[at] != c; at++) {}
         struct memchr_result found = memchr(xs, n, count, c), same = wide(xs, n, count, 0xabcdef0123456700u | c);
@@ -99,6 +124,17 @@ int main(void) {
 }
 "#;
 
+/// `Pages::new`, `take` and `give` are larger than the other functions here. All three have many
+/// sums with constants in the places of the table.
+#[test]
+fn the_heap_runs_in_c() {
+    let place = Place::new("heap");
+    let from = format!("{ROOT}/examples/compiler-sketch/heap_for_c");
+    place.ok(&["build", &format!("{from}.hthr"), "--export", "empty_heap", "--export", "take", "--export", "give", "--obj", "heap.o", "--header", "heap.h"]);
+    place.run("cc", &["-O2", "-I.", "-o", "heap", &format!("{from}.c"), "heap.o"]);
+    place.run("./heap", &["check"]);
+}
+
 #[test]
 fn a_c_program_links_and_calls_proved_code() {
     let at = Place::new("call");
@@ -111,26 +147,33 @@ fn a_c_program_links_and_calls_proved_code() {
     for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {
         let place = if layout == "-pie" { "-fPIE" } else { "-fno-pie" };
         at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-fno-builtin", level, place, layout, "-Wl,--fatal-warnings", "caller.c", "found.o", "-o", "caller"]);
-        at.run("./caller", &[]);
+        // This `memcmp` takes the place of the C library's, also for the library itself (see the README
+        // of the CLI). A static program calls it when it starts, to compare the paths in this variable.
+        let out = Command::new("./caller").env_remove("LD_LIBRARY_PATH").current_dir(&at.0).output().unwrap();
+        assert!(out.status.success(), "{level} {layout}: {}\n{}", out.status, String::from_utf8_lossy(&out.stdout));
     }
     // The file asks for no stack that can run, and has nothing else in it.
-    let symbols = Command::new("nm").arg("found.o").current_dir(&at.0).output().unwrap();
-    let symbols = String::from_utf8(symbols.stdout).unwrap();
-    assert_eq!(symbols.lines().map(|l| l[17..].to_owned()).collect::<Vec<_>>(), ["T lower_bound", "T memchr", "T memcmp", "T sum"]);
+    let names = at.symbols("found.o");
+    let (shared, inside): (Vec<_>, Vec<_>) = names.iter().partition(|name| name.starts_with('T'));
+    assert_eq!(shared, ["T lower_bound", "T memchr", "T memcmp", "T sum"]);
+    // What C calls is the start of each function. The rest, and the tests, have names for people.
+    let known: Vec<_> = ["lower_bound", "lower_bound::preconditions", "memchr", "memchr::preconditions", "memcmp", "memcmp::preconditions", "sum"]
+        .iter().map(|f| format!("t native::examples::buffers::{f}")).collect();
+    assert_eq!(inside, known.iter().collect::<Vec<_>>());
 
     // Anyone can check the proof again. It holds for these bytes only.
     assert!(at.ok(&["check", "--deny-axioms", "found.hthr"]).contains("found.hthr: checked "));
     let proof = at.read("found.hthr");
-    let (start, end) = (proof.find("fn file").unwrap(), proof.find("theorem written").unwrap());
+    let (start, end) = (proof.find("fn file").unwrap(), proof.find("theorem file_right").unwrap());
     let bytes: Vec<_> = proof[start..end].match_indices("\\x").map(|(i, _)| start + i + 2).collect();
     let object: Vec<_> = bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
     assert_eq!(object, fs::read(at.0.join("found.o")).unwrap());
-    // The first symbol's value: `sum` would start one byte later.
-    let byte = bytes[384 + 24 + 8];
-    assert_eq!(&proof[byte..byte + 2], "00");
-    at.write("wrong.hthr", &format!("{}01{}", &proof[..byte], &proof[byte + 2..]));
+    // `sum` is the first symbol for others, after `object[172]` rows, and would start one byte later.
+    let byte = bytes[384 + 24 * usize::from(object[172]) + 8];
+    let later = u8::from_str_radix(&proof[byte..byte + 2], 16).unwrap() + 1;
+    at.write("wrong.hthr", &format!("{}{later:02x}{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
-    assert!(!good && said.contains("theorem written: "), "{said}");
+    assert!(!good && said.contains("theorem file_right: "), "{said}");
 }
 
 /// One function for each form that a header can have.
@@ -159,6 +202,12 @@ fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= len(to), fits: n.toNat
     }
     out.items
 }
+fn odds → List<u16> { [1, 3, 5, 7, 65535] }
+fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
+fn the_odds(n: u64) → List<u16> { odds() }
+fn odd_or(xs: List<u16>, some: 5 <= len(xs), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
+fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
+fn tenth(x: u64) → u64 { Native::high_half(x, 14757395258967641293) >> 3 }
 "#;
 const SHAPES_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
@@ -194,15 +243,75 @@ int main(void) {
     CHECK(to[0] == 1 && to[1] == 2 && to[2] == 65535 && to[3] == 9 && to[4] == 9);
     c = copied(NULL, 0, NULL, 0, 0);
     CHECK(c.items == NULL && c.length == 0);
+
+    /* Tables of constants. */
+    const uint16_t odds[5] = {1, 3, 5, 7, 65535};
+    struct the_odds_result o = the_odds(0);
+    CHECK(o.length == 5);
+    for (uint64_t i = 0; i < 5; i++) {
+        CHECK(odd(i) == odds[i] && o.items[i] == odds[i]);
+        CHECK(odd_or(to, 5, true, i) == odds[i] && odd_or(to, 5, false, i) == to[i]);
+    }
+
+    uint64_t x = 88172645463325252u, y = 1;
+    for (int i = 0; i < 20000; i++) {
+        struct both_halves_result p = both_halves(x, y);
+        __extension__ unsigned __int128 all = (unsigned __int128)x * y;
+        CHECK(p.first == (uint64_t)all && p.second == (uint64_t)(all >> 64) && tenth(x) == x / 10);
+        y = x;
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+    }
     return 0;
 }
 "#;
+
+const FACTS: &str = "fn low(x, y: u64) → u64 { (x + y) & 255 }
+fn sum_of(x, y: u64) → u64 { x + y }
+fn mixed(n, k, x: u64) → u64 {
+    let both = x + k;
+    let mut s: u64 = 0;
+    for i in n {
+        s := (i * k) & 65535 ⊕ s;
+    }
+    s ⊕ (both & 255)
+}
+fn either(n, k: u64) → u64 {
+    let mut s: u64 = 0;
+    for i in n {
+        s := s ⊕ ((i * k) & 65535);
+    }
+    for j in n {
+        s := s + ((j * k) & 65535);
+    }
+    s
+}
+";
+
+/// What it says for each function is in `lib/native/examples/missing.hthr`.
+#[test]
+fn the_facts_that_would_have_helped_are_named() {
+    let at = Place::new("facts");
+    at.write("facts.hthr", &format!("{IMPORTS}{FACTS}"));
+    let line = |part: &str| format!("facts.hthr:{}:", format!("{IMPORTS}{FACTS}").lines().position(|l| l.contains(part)).unwrap() + 1);
+    let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--obj", "facts.o"];
+    let said = at.ok(&[&build[..], &["--missing-facts"]].concat());
+    // With the place of the expression and the name of the rule, which is a theorem.
+    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`");
+    assert!(said.contains(&format!("low:\n  {}27: {}\nsum_of: no fact is missing", line("fn low"), low("x + y", 255))), "{said}");
+    // In the order of the source. A name stands for its value, and `v4` for `i`.
+    let mixed = said.split("mixed:\n").nth(1).unwrap().lines().take(2).collect::<Vec<_>>();
+    assert!(mixed[0].contains(&format!("{}14: ", line("(i * k)"))) && mixed[0].ends_with("* k) <= 65535`"), "{said}");
+    assert_eq!(mixed[1], format!("  {}10: {}", line("(both & 255)"), low("x + k", 255)));
+    // Two loops have such an expression, so it names neither.
+    assert!(said.split("either:\n").nth(1).unwrap().starts_with("  `("), "{said}");
+    assert!(!at.ok(&build).contains("is known"));
+}
 
 #[test]
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
     at.write("shapes.hthr", &format!("{IMPORTS}{SHAPES}"));
-    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied"].map(|name| ["--export", name]).concat();
+    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
     for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
@@ -246,9 +355,18 @@ fn copied(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat
     for i in n { out[i] := from[i]; }
     out.items
 }
+fn doubled(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u32> {
+    let mut out = Buffer::mk(to, room);
+    for i in n { out[i] := from[i] + from[i]; }
+    out.items
+}
 struct Digit { value: u64, small: value < 10 }
 fn digit(d: Digit, low: d.value < 5) → u64 { d.value }
 fn listed(xs: List<u8>, h: xs == [1, 2]) → u64 { 7 }
+struct Rows<m: Nat, n: Nat, K> { items: List<K>, full: len(items) == m * n }
+fn entry(R: Rows<2, 3, u32>, i: u64, inside: i.toNat() < len(R.items)) → u32 { R.items[i] }
+struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }
+fn known(k: Known) → u64 { k.value }
 ";
 const TESTED_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
@@ -272,6 +390,14 @@ int main(void) {
     STOPS(joined(NULL, 0, NULL, 0, 0, 0));
     CHECK(halved(8) == 4 && halved(10) == 6);
     STOPS(halved(9));
+    /* A struct with a proof inside is made of words that any caller can pass. */
+    CHECK(digit(4) == 4);
+    STOPS(digit(5));
+    STOPS(digit(12));
+    const uint32_t rows[6] = {1, 2, 3, 4, 5, 6};
+    CHECK(entry(rows, 6, 5) == 6);
+    STOPS(entry(rows, 6, 6));
+    STOPS(entry(rows, 5, 1));
     CHECK(fibonacci(20, 1) == 6765);
     STOPS(fibonacci(20, 2));
     /* Nothing is written before the test. */
@@ -294,6 +420,11 @@ int main(void) {
     STOPS(copied(a, 8, (const uint32_t *)(const void *)((const char *)(a + 8) - 1), 7, 7));
     STOPS(copied(a, 16, a + 4, 1, 0));
     CHECK(a[0] == 8 && a[7] == 15 && a[8] == 8 && a[15] == 15);
+    /* The same test is there for a function with the same buffers. */
+    STOPS(doubled(a, 8, a + 7, 8, 8));
+    doubled(a, 1, a + 8, 1, 1);
+    CHECK(a[0] == 16);
+    a[0] = 8;
     /* No bytes, so none in common, wherever the pointer goes. */
     copied(a, 16, a + 4, 0, 0);
     copied(a, 16, NULL, 0, 0);
@@ -314,10 +445,13 @@ int main(void) {
 fn preconditions_are_tested_before_anything_else() {
     let at = Place::new("tested");
     at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
-    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "digit", "listed"].map(|name| ["--export", name]).concat();
+    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "doubled", "digit", "listed", "entry", "known"].map(|name| ["--export", name]).concat();
     let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
-    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2]\n",
-        "c: 3 <= len(ys); to has no byte in common with xs or ys\n"] {
+    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: what is passed for d is of type Digit; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2] (not tested: this proposition has no `Decide` instance",
+        "c: 3 <= len(ys); to has no byte in common with xs or ys\n",
+        "\n  entry: what is passed for R is of type Rows<2, 3, u32>; inside: i.toNat() < len(R.items)\n",
+        // One proof of two isn't enough, and the output names the other.
+        "; what is passed for k is of type Known (not tested: the field `all`: this proposition has no `Decide` instance"] {
         assert!(said.contains(part), "{part}\n{said}");
     }
     at.write("caller.c", TESTED_CALLER);
@@ -325,9 +459,60 @@ fn preconditions_are_tested_before_anything_else() {
         at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "tested.o", "-o", "caller"]);
         at.run("./caller", &[]);
     }
+    // An order on `Bool` is a second way to decide `b == true`, and the test must not get
+    // lost by that (issues/import-takes-the-test-of-a-precondition.md).
+    at.write("ordered.hthr", &format!("{IMPORTS}import std::finite::orders;\nfn yes(b: Bool, h: b == true) → u64 {{ 7 }}\n"));
+    let said = at.ok(&["build", "ordered.hthr", "--obj", "ordered.o", "--header", "ordered.h", "--export", "yes"]);
+    assert!(said.contains("doesn't hold:\n  yes: h: b == true\n"), "{said}");
 }
 
-/// Two files have native code of the same name, and a file calls both.
+/// Other ways to decide what the library decides. The first two have no code, since no
+/// register holds the number. The last one has.
+const DECIDED: &str = "import std::word;
+import std::finite::compare;
+fn rank(b: Bool) → Nat { if b { 1 } else { 0 } }
+theorem high(b: Bool): 1 <= rank(b) ↔ b = true {
+    match b { true => ⟨λ _ => Refl(), λ _ => le_refl(1)⟩, false => ⟨λ h => { by omega }, λ h => impossible_ft(h)⟩ }
+}
+fn slowly<P>(d: Decide<P>) → Decide<P> {
+    Decide::along(⟨λ h => Condition::yes(d, (high(d.bit)).mp(h)), λ h => (high(d.bit)).mpr(decide_bit_of(d, h))⟩, Nat::le_decide(m = 1, n = rank(d.bit)))
+}
+inst fn slow_equal({ a, b: Bool }) → Decide<a = b> { slowly(Decide::eq_dec) }
+inst fn slow_less({ n: Nat }, { a, b: BitVec(n) }) → Decide<a < b> { slowly(Nat::le_decide) }
+inst fn twice_equal({ a, b: u64 }) → Decide<a = b> { Decide::along(⟨λ h => h.left, λ h => ⟨h, h⟩⟩, Decide::and_dec) }
+";
+
+#[test]
+fn an_import_never_decides_what_is_tested() {
+    let source = "fn halved(n: u64, h: even(n) == true) → u64 { n / 2 }
+fn between(a, b, c: u64, h: a < b ∧ b < c) → u64 { b - a }
+fn same(a, b: u64, h: a = b) → u64 { a }
+fn odd(n: u64, h: ¬even(n) = true) → u64 { n / 2 }
+fn below(n: u64, h: 1 <= rank(n < 5)) → u64 { n }
+";
+    let exports = ["halved", "between", "same", "odd"].map(|name| ["--export", name]).concat();
+    let [plain, more] = [("plain", ""), ("more", "import decided;\n")].map(|(name, import)| {
+        let at = Place::new(name);
+        at.write("decided.hthr", DECIDED);
+        // What a body tests is up to the instances of its own file.
+        at.write("even.hthr", "import std::word;\nfn even(n: u64) → Bool { n % 2 == 0 }\n");
+        let own = if import.is_empty() { &source[..source.find("fn below").unwrap()] } else { source };
+        at.write("tested.hthr", &format!("import std::word;\nimport even;\n{import}{own}"));
+        let said = at.beside(&[&["build", "tested.hthr", "--obj", "tested.o"], &exports[..]].concat());
+        for part in ["halved: h: even(n) == true\n", "between: h: a < b ∧ b < c\n", "same: h: a = b\n", "odd: h: ¬even(n) = true\n"] { assert!(said.contains(part), "{part}\n{said}") }
+        assert!(!said.contains("Assumed"), "{said}");
+        at
+    });
+    assert!(fs::read(plain.0.join("tested.o")).unwrap() == fs::read(more.0.join("tested.o")).unwrap());
+
+    // Here nothing else decides it, and the output names what is missing.
+    let said = more.beside(&["build", "tested.hthr", "--obj", "below.o", "--export", "below", "--header", "below.h"]);
+    for part in ["Assumed about the caller:\n  below: h: 1 <= rank(n < 5) (not tested: `read` can't make code for `", "`: no word holds this number", "(in `rank`"] { assert!(said.contains(part), "{part}\n{said}") }
+    assert!(fs::read_to_string(more.0.join("below.h")).unwrap().contains(" *   - h: 1 <= rank(n < 5)\n"));
+}
+
+/// Two files have native code of the same name, and a file calls both. Several functions
+/// call the same ones, and one of those is exported, too.
 const HELPER: &str = "
 fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 fn mix_native → Native(mix) { by read }
@@ -368,7 +553,7 @@ int main(void) {
 "#;
 
 #[test]
-fn functions_that_call_others_have_them_in_their_code() {
+fn a_file_has_each_function_once() {
     let at = Place::new("calls");
     at.write("helper.hthr", &format!("{IMPORTS}{HELPER}"));
     at.write("other.hthr", &format!("{IMPORTS}{OTHER}"));
@@ -376,31 +561,233 @@ fn functions_that_call_others_have_them_in_their_code() {
     at.write("caller.c", CALLS_CALLER);
     let library = format!("{ROOT}/lib");
     let built = Command::new(env!("CARGO_BIN_EXE_heather"))
-        .args(["build", "calls.hthr", "--export", "both", "--export", "four", "--export", "fibonacci", "--export", "far", "--obj", "calls.o", "--header", "calls.h", "--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
+        .args(["build", "calls.hthr", "--export", "both", "--export", "four", "--export", "fibonacci", "--export", "far", "--obj", "calls.o", "--header", "calls.h", "--proof", "proof.hthr", "--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
         .env("HEATHER_LIB_DIR", library).current_dir(&at.0).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let proof = at.read("proof.hthr");
+    let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
+    assert_eq!(parts, ["helper::mix_native", "other::mix_native", "calls::fibonacci_native", "both_native", "helper::twice_native", "four_native", "far_native"].map(|n| format!("Native::part({n})")));
+    // A debugger can name the others, too.
+    assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t calls::both", "t calls::far", "t calls::fibonacci", "t calls::four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
     assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
     at.run("./caller", &[]);
 }
 
+/// More words of arguments than C has registers for. The others are on the
+/// stack, from C, between our own functions, and in a loop.
+const MANY: &str = r#"
+fn eight(a: u8, b: u16, c: u32, d: u64, e: u8, f: u64, g: u16, h: Bool) → u64 { if h { d - f + a.resize(64) + b.resize(64) + c.resize(64) + e.resize(64) + g.resize(64) } else { g.resize(64) } }
+fn eight_native → Native(eight) { by read }
+register native eight_native;
+
+// Its own arguments on the stack go to those of the function that it calls, in another order.
+fn turned(a, b, c, d, e, f, g, h, i: u64) → u64 { let x := eight(i.resize(8), h.resize(16), g.resize(32), f, e.resize(8), d, c.resize(16), b < a); x + eight(1, 2, 3, i, 5, h, 7, true) * i + g }
+fn turned_native → Native(turned) { by read }
+register native turned_native;
+
+// Four buffers, so the last one and more are on the stack. The tests of the preconditions
+// find them there.
+fn four(a, b, c, d: List<u8>, i: u64, ha: i.toNat() < len(a), hb: i.toNat() < len(b), hc: i.toNat() < len(c), hd: i.toNat() < len(d)) → u8 { a[i] + b[i] * 2 + c[i] * 4 + d[i] * 8 }
+
+// A buffer on the stack that changes, a test of the others against it, and a number after it.
+fn added(a, b, c, to: List<u16>, n: u64, room: n.toNat() <= len(to), fa: n.toNat() <= len(a), fb: n.toNat() <= len(b), fc: n.toNat() <= len(c)) → List<u16> {
+    let mut out = Buffer::mk(to, room);
+    for i in n { out[i] := a[i] + b[i] + c[i]; }
+    out.items
+}
+
+fn sum_turned(n, a, b, c, d, e, f, g: u64) → u64 {
+    let mut s: u64 = 0;
+    for i in n {
+        s := s + turned(i, a, b, c, d, e, f, g, s);
+    }
+    s + g
+}
+"#;
+const MANY_CALLER: &str = r#"
+#define _DEFAULT_SOURCE
+#include "many.h"
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#define STOPS(x, code) do { int how; pid_t child = fork(); if (!child) { (void)(x); _exit(0); } \
+    if (waitpid(child, &how, 0) != child || !WIFSIGNALED(how) || WTERMSIG(how) != SIGILL) return code; } while (0)
+static uint64_t plain_eight(uint8_t a, uint16_t b, uint32_t c, uint64_t d, uint8_t e, uint64_t f, uint16_t g, bool h) { return h ? d - f + a + b + c + e + g : g; }
+static uint64_t plain_turned(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return plain_eight(i, h, g, f, e, d, c, b < a) + plain_eight(1, 2, 3, i, 5, h, 7, 1) * i + g; }
+static uint64_t x = 88172645463325252u;
+static uint64_t next(void) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x; }
+int main(void) {
+    for (int k = 0; k < 20000; k++) {
+        uint64_t a[9]; for (int j = 0; j < 9; j++) a[j] = next();
+        if (eight(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] & 1) != plain_eight(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] & 1)) return 1;
+        if (turned(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]) != plain_turned(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8])) return 2;
+        uint8_t p[3] = {a[0], a[1], a[2]}, q[4] = {a[3], a[4], a[5], 1}, s[5] = {a[6], a[7], a[8], 2, 3}, t[6] = {a[1], 7, a[2]};
+        for (uint64_t i = 0; i < 3; i++) if (four(p, 3, q, 4, s, 5, t, 6, i) != (uint8_t)(p[i] + q[i] * 2 + s[i] * 4 + t[i] * 8)) return 3;
+        uint64_t n = k % 7, want = 0;
+        for (uint64_t i = 0; i < n; i++) want += plain_turned(i, a[0], a[1], a[2], a[3], a[4], a[5], a[6], want);
+        if (sum_turned(n, a[0], a[1], a[2], a[3], a[4], a[5], a[6]) != want + a[6]) return 4;
+    }
+    uint8_t p[3] = {1, 2, 3}, q[4] = {4, 5, 6, 7};
+    STOPS(four(p, 3, q, 4, q, 4, q, 4, 3), 5);
+    STOPS(four(q, 4, q, 4, q, 4, p, 3, 3), 6);
+    uint16_t *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    for (uint16_t i = 0; i < 40; i++) m[i] = i;
+    added(m, 10, m + 5, 10, m, 10, m + 20, 10, 10);
+    for (uint16_t i = 0; i < 40; i++) if (m[i] != (i >= 20 && i < 30 ? 3 * (i - 20) + 5 : i)) return 7;
+    STOPS(added(m, 10, m + 5, 10, m, 10, m + 20, 10, 11), 8);
+    STOPS(added(m, 10, m + 5, 10, m, 10, m + 9, 10, 10), 9);
+    STOPS(added(m + 12, 10, m, 10, m, 10, m + 20, 10, 0), 10);
+    STOPS(added(m, 10, m, 10, m + 29, 10, m + 20, 10, 10), 11);
+    return m[9] != 9 || m[29] != 32;
+}
+"#;
+
+#[test]
+fn arguments_on_the_stack_are_where_c_has_them() {
+    let at = Place::new("many");
+    at.write("many.hthr", &format!("{IMPORTS}import std::data::list::buffer;\n{MANY}"));
+    at.write("caller.c", MANY_CALLER);
+    let exports = ["eight", "turned", "four", "sum_turned", "added"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "many.hthr", "--obj", "many.o", "--header", "many.h"], &exports[..]].concat());
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "many.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+}
+
+/// The library's `copy_over` is a routine that the compiler doesn't make. The file has it once, after
+/// the tables. Lists of all lengths are copied, with other values around the call.
+const COPIES: &str = "import std::word;
+import std::data::list::copied;
+fn over(to, from: List<u8>) → List<u8> { copy_over(to, from) }
+fn small → List<u8> { [5, 6, 255] }
+fn twice(to, from: List<u8>, a, b: u8) → List<u8> {
+    let first := copy_over(to, small());
+    let c := a * b;
+    let mut out := copy_over(first, from);
+    if h: 0 < len(out) { out[0] := out[0] + c + a; }
+    out
+}
+";
+const COPIES_CALLER: &str = r#"
+#include <assert.h>
+#include <string.h>
+#include "copies.h"
+int main(void) {
+    static uint8_t from[300], to[300], want[300];
+    for (int n = 0; n < 40; n++) for (int m = 0; m < 40; m++) for (int both = 0; both < 2; both++) {
+        for (int i = 0; i < 300; i++) { from[i] = (uint8_t)(i * 7 + 1); to[i] = want[i] = (uint8_t)(i * 5 + 2); }
+        if (both) memcpy(want + 100, "\5\6\377", (size_t)(n < 3 ? n : 3));
+        memcpy(want + 100, from + 100, (size_t)(n < m ? n : m));
+        if (both && n) want[100] = (uint8_t)(want[100] + 77 * m + 77);
+        if (both) twice(to + 100, (uint64_t)n, from + 100, (uint64_t)m, 77, (uint8_t)m);
+        else over(to + 100, (uint64_t)n, from + 100, (uint64_t)m);
+        assert(!memcmp(to, want, 300));
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn a_copy_is_one_instruction() {
+    let at = Place::new("copies");
+    at.write("copies.hthr", COPIES);
+    at.write("caller.c", COPIES_CALLER);
+    at.ok(&["build", "copies.hthr", "--export", "over", "--export", "twice", "--obj", "copies.o", "--header", "copies.h", "--proof", "proof.hthr"]);
+    assert_eq!(at.symbols("copies.o").iter().filter(|name| *name == "t Native::Given::copy").count(), 1);
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "copies.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+    at.ok(&["check", "proof.hthr"]);
+}
+
+/// What a function has is one of two buffers, or of a buffer and a table, or its own buffer
+/// after a call of itself. Tables are used by functions, by one that they call, and by a test
+/// of a precondition. The file has each table once.
+const CHOSEN: &str = r#"
+fn pick(xs, ys: List<u8>, n: u64) → List<u8> { if n == 0 { ys } else { xs } }
+fn first_of(xs, ys: List<u8>, n: u64) → u8 {
+    let zs := if n == 0 { ys } else { xs };
+    if h: 0 < len(zs) { zs[0] } else { 0 }
+}
+fn down(xs: List<u64>, n: u64) → List<u64> decreases n.toNat() {
+    if n == 0 { xs } else {
+        let mut ys := xs;
+        if h: 0 < len(ys) { ys[0] := ys[0] * 3 + n; }
+        down(ys, n - 1)
+    }
+}
+fn small → List<u8> { [5, 6, 255] }
+fn or_small(xs: List<u8>, b: Bool) → List<u8> { if b { small() } else { xs } }
+fn at(i: u64) → u8 { if h: i.toNat() < 3 { small()[i] } else { 0 } }
+fn at_native → Native(at) { by read }
+register native at_native;
+fn odds → List<u16> { [1, 3, 5, 7, 65535] }
+fn odd(i: u64, h: at(i) == 6) → u16 { if h: i.toNat() < 5 { odds()[i] } else { 0 } }
+"#;
+const CHOSEN_CALLER: &str = r#"
+#define _GNU_SOURCE
+#include "chosen.h"
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void) {
+    uint8_t p[3] = {1, 2, 3}, q[2] = {8, 9};
+    struct pick_result a = pick(p, 3, q, 2, 0), b = pick(p, 3, q, 2, 5);
+    if (a.items != q || a.length != 2 || b.items != p || b.length != 3) return 1;
+    if (first_of(p, 3, q, 2, 0) != 8 || first_of(p, 3, q, 2, 1) != 1 || first_of(p, 3, q, 0, 0) != 0) return 2;
+    uint64_t xs[2] = {7, 70}, want = 7;
+    for (uint64_t n = 9; n > 0; n--) want = want * 3 + n;
+    struct down_result d = down(xs, 2, 9);
+    if (d.items != xs || d.length != 2 || xs[0] != want || xs[1] != 70) return 3;
+    struct or_small_result s = or_small(p, 3, false), t = or_small(p, 3, true);
+    if (s.items != p || t.length != 3 || t.items[0] != 5 || t.items[2] != 255) return 4;
+    if (at(0) != 5 || at(2) != 255 || at(3) != 0 || odd(1) != 3) return 5;
+    pid_t child = fork();
+    if (child == 0) { odd(2); _exit(0); }
+    int status;
+    waitpid(child, &status, 0);
+    return !(WIFSIGNALED(status) && WTERMSIG(status) == SIGILL);
+}
+"#;
+
+#[test]
+fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
+    let at = Place::new("chosen");
+    at.write("chosen.hthr", &format!("{IMPORTS}import std::data::list::buffer;\n{CHOSEN}"));
+    at.write("caller.c", CHOSEN_CALLER);
+    let exports = ["pick", "first_of", "down", "or_small", "at", "odd"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "chosen.hthr", "--obj", "chosen.o", "--header", "chosen.h"], &exports[..]].concat());
+    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(3).filter(|w| *w == [5, 6, 255]).count();
+    assert_eq!(count, 1);
+    // `odd` tests its precondition first, and its own code has another name.
+    let names = at.symbols("chosen.o");
+    assert!(["T odd", "t chosen::odd", "t chosen::odd::preconditions", "t tables"].iter().all(|name| names.iter().any(|n| n == name)), "{names:?}");
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "chosen.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+}
+
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(i: u64, h: i.toNat() < 3) → u16 { small()[i] }", "it has a table of constants"),
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(i: u64, h: i.toNat() < 3) → u16 { small()[i] }\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(x, h) + 1 }", "it calls a function without machine code: it has a table of constants"),
-    ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
+    ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    let a := if h: 0 < len(xs) { xs[0] } else { 0 };\n    if h: 0 < len(zs) { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
-    ("fn f(x, y: u64) → u64 { LONG }", "it is too long"),
+    ("fn f(x, y: u64) → u64 { LONG }", "more than the 100 million steps that one proof may take"),
 ];
 const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
 
 #[test]
 fn a_function_without_code_is_refused_with_the_reason() {
     let at = Place::new("refused");
-    let long = (0..60).map(|i| format!("(x * {i} + y)")).collect::<Vec<_>>().join(" ⊕ ");
+    let long = (0..200).map(|i| format!("(x * {i} + y)")).collect::<Vec<_>>().join(" ⊕ ");
     std::thread::scope(|scope| for (i, (source, why)) in REFUSED.iter().enumerate() {
         let (at, long) = (&at, &long);
         scope.spawn(move || {
@@ -438,6 +825,10 @@ fn wrong_requests_are_refused() {
     }
     let (good, said) = at.heather(&["build", "axiom.hthr", "--export", "inc", "--obj", "f.o"]);
     assert!(!good && said.contains("axiom.hthr has the axiom `trusted`"), "{said}");
+    // It shows every error, and counts no file that isn't there.
+    at.write("wrong.hthr", &format!("{IMPORTS}fn inc(x: u8) → u8 {{ true }}\nfn dec(x: u8) → u8 {{ false }}\n"));
+    let (good, said) = at.heather(&["build", "wrong.hthr", "--export", "inc", "--obj", "f.o"]);
+    assert!(!good && said.matches(": error: ").count() == 2 && said.trim_end().ends_with("\n2 errors in 1 file"), "{said}");
     // A precondition may mention a `spec fn`.
     let (good, said) = at.heather(&["build", "f.hthr", "--export", "small", "--obj", "small.o"]);
     assert!(good, "{said}");

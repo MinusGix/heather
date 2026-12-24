@@ -80,7 +80,7 @@ namespace Path {
                     have placed: Code::Placed(own, base + bv(k + n, 64), rest) = eq_subst_r(|a: Linear| Code::Placed(own, a, rest), Linear::plus_plus(base, k, n), set.placed.snd);
                     have held: Rights::Holds(own, w.rip, l.bytes) = eq_subst_r(|a: Linear| Rights::Holds(own, a, l.bytes), flip(here), set.placed.fst);
                     have ends: w.rip + bv(n, 64) == base + bv(k + n, 64) = chain(map_eq(|a: Linear| a + bv(n, 64), _, _, here), Linear::plus_plus(base, k, n));
-                    line(own, sound, base, lines, stops, Q, More, more, k + n, rest, w, l, Around::mk(whole, Code::Set::mk(set.right.snd, placed), AsmLine::Here::mk(set.right.fst, held), ends), |u, us| h(Undefined::first(u, us)))
+                    line(own, sound, base, lines, stops, Q, More, more, k + n, rest, w, l, Around::mk(whole, Code::Set::mk(set.right.snd, placed), AsmLine::HereWith::mk(set.right.fst, held), ends), |u, us| h(Undefined::first(u, us)))
                 }
             }
         }
@@ -90,22 +90,22 @@ namespace Path {
 // The thread's program has these lines at `base`.
 record Program(own: Rights, base: Linear, lines: Code) {
     sound: Rights::Sound(own),
-    right: Code::AllRight(lines),
+    right: Code::RightWith(own.features, lines),
     placed: Code::Placed(own, base, lines)
 }
 
 namespace Program {
     // What to show to get from the place `k` bytes in to `Q`, stopping at each place in `stops`.
-    fn Leads(own: Rights, base: Linear, lines: Code, stops: List<Nat>, Q: Views, k: Nat, v: View) → Sort { (us: Nat → Undefined) → Path::Asks(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), State::of(v)) }
+    fn Leads(own: Rights, base: Linear, lines: Code, stops: List<Nat>, Q: Views, k: Nat, v: View) → Sort { (us: Nat → Undefined) → Path::Asks(own, lines, stops, base, Q, List::length(lines), us, Nil, k, Code::from(lines, k), State::of(v)) }
 
     theorem run({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), stops: List<Nat>, Q: Views, k: Nat, v: View, here: v.rip == base + bv(k, 64), h: Leads(own, base, lines, stops, Q, k, v)): Eventually(own, Q, v) {
         let whole: Code::Set(own, base, 0, lines) = Code::Set::mk(p.right, eq_subst_r(|a: Linear| Code::Placed(own, a, lines), flip(Linear::plus_zero(base)), p.placed));
-        Path::leads(own, p.sound, base, lines, whole, stops, Q, List::length(lines), k, Code::from(lines, k), v, here, Code::Set::mk(Code::right_from(lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), |us| eq_subst_r(|v: View| Path::Leads(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, List::length(lines), k, Code::from(lines, k), State::of(v), h, us)))
+        Path::leads(own, p.sound, base, lines, whole, stops, Q, List::length(lines), k, Code::from(lines, k), v, here, Code::Set::mk(Code::right_from(own.features, lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), |us| eq_subst_r(|v: View| Path::Leads(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, List::length(lines), k, Code::from(lines, k), State::of(v), h, us)))
     }
 }
 
 // Every place in the program where an instruction starts can be jumped to.
-theorem Program::lands({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), k: Nat, some: Meets(own, Path::landing(base + bv(k, 64), Code::from(lines, k)))): Lt(Bits::toNat(base + bv(k, 64)), pow(2, 47)) { Code::lands(own, p.sound, base + bv(k, 64), Code::from(lines, k), Code::placed_from(own, base, lines, k, p.placed), Code::right_from(lines, k, p.right), some) }
+theorem Program::lands({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), k: Nat, some: Meets(own, Path::landing(base + bv(k, 64), Code::from(lines, k)))): Lt(Bits::toNat(base + bv(k, 64)), pow(2, 47)) { Code::lands(own, p.sound, base + bv(k, 64), Code::from(lines, k), Code::placed_from(own, base, lines, k, p.placed), Code::right_from(own.features, lines, k, p.right), some) }
 
 // The same for its first instruction.
 theorem Program::begins({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), some: Meets(own, Path::landing(base + bv(0, 64), Code::from(lines, 0)))): Lt(Bits::toNat(base), pow(2, 47)) { eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some)) }

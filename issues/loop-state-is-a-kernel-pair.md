@@ -39,6 +39,9 @@ A related surprise: `f::loop` takes only the parameters that the loop reads. `co
 
 Seen in `lib/std/cost/binary_counter.hthr`, where the invariant of `count_to` is about `s.0` and `s.1`.
 
+Its type can be written: `Sigma(λ(_: u64) => Bool)`. `round` in [utf8_check.hthr](../lib/std/text/utf8_check.hthr) returns it, so that a lemma about one round fits the loop. With `Pair` in its place
+the error was "type mismatch" at the name of the theorem, without the two types, because the wrong type stood inside a `∃`.
+
 ## Done when
 
 `b` and `c` check. Best would be the names of the variables: `λ i ⟨a, b⟩ => a = i` ([[lambda-takes-a-pattern]]), or a state with fields `a` and `b`.

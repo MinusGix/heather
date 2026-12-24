@@ -1,0 +1,52 @@
+// The bits of a word in which a part was replaced, and what is read of it afterwards. This file is
+// ours.
+import std::core::loop::{ chain, flip };
+import std::data::bitvec;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Bool;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Arith;
+import x86::Thread::Bytes;
+import x86::Thread::Machine::Lists;
+
+theorem Bool::xor_back(a, b: Bool): Bool::xor(a, Bool::xor(a, b)) == b {
+    match a {
+        true => match b {
+            _ => Refl()
+        },
+        false => match b {
+            _ => Refl()
+        }
+    }
+}
+
+theorem Bool::xor_none(a: Bool): Bool::xor(a, false) == a {
+    match a {
+        _ => Refl()
+    }
+}
+
+theorem below_some(lo, i, n: Nat, h: Lt(lo + i, n)): Lt(i, n) { by omega }
+
+namespace Bits {
+    theorem slice_bit({ n: Nat }, x: Bits(n), lo, m, i: Nat, h: Lt(i, m)): bit(slice(x, lo, m), i) == bit(x, lo + i) { chain(zext_bit(m, x >> lo, i, h), shr_bit(x, lo, i)) }
+
+    // What a splice changes.
+    fn change({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m)) → Bits(m) { slice(x, lo, m) ⊕ y }
+
+    theorem spliced_from({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m), i: Nat, h: Lt(lo + i, n)): bit(splice(x, lo, y), lo + i) == Bool::xor(bit(x, lo + i), bit(change(x, lo, y), i)) { chain(BitVec::bit_at_bxor(n, x, zext(n, change(x, lo, y)) << lo, lo + i), map_eq(Bool::xor(bit(x, lo + i)), _, _, chain(shl_high(zext(n, change(x, lo, y)), lo, i, h), zext_bit(n, change(x, lo, y), i, below_some(lo, i, n, h))))) }
+
+    theorem splice_in({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m), i: Nat, inside: Lt(i, m), h: Lt(lo + i, n)): bit(splice(x, lo, y), lo + i) == bit(y, i) {
+        have changed: bit(change(x, lo, y), i) == Bool::xor(bit(x, lo + i), bit(y, i)) = chain(BitVec::bit_at_bxor(m, slice(x, lo, m), y, i), map_eq(|b: Bool| Bool::xor(b, bit(y, i)), _, _, slice_bit(x, lo, m, i, inside)));
+        chain(spliced_from(x, lo, y, i, h), chain(map_eq(Bool::xor(bit(x, lo + i)), _, _, changed), Bool::xor_back(bit(x, lo + i), bit(y, i))))
+    }
+
+    theorem splice_above({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m), i: Nat, above: Le(m, i), h: Lt(lo + i, n)): bit(splice(x, lo, y), lo + i) == bit(x, lo + i) { chain(spliced_from(x, lo, y, i, h), chain(map_eq(Bool::xor(bit(x, lo + i)), _, _, BitVec::bit_at_ge(m, change(x, lo, y), i, above)), Bool::xor_none(bit(x, lo + i)))) }
+
+    theorem splice_below({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m), i: Nat, below: Lt(i, lo), h: Lt(i, n)): bit(splice(x, lo, y), i) == bit(x, i) { chain(BitVec::bit_at_bxor(n, x, zext(n, change(x, lo, y)) << lo, i), chain(map_eq(Bool::xor(bit(x, i)), _, _, shl_low(zext(n, change(x, lo, y)), lo, i, h, below)), Bool::xor_none(bit(x, i)))) }
+}

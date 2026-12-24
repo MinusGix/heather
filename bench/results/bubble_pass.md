@@ -1,28 +1,22 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-This is the form that stores both words in every round. The form with an `if` around the stores is refused. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay.
+The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: the next index is computed apart, and there is a jump over its move. That isn't what makes it slow. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. With an index the load waits four cycles, and Rust's code does the same. [By hand, with two `lea`](../what-if/address/bubble_pass.s), it is 1.8 cycles. **This was written for older machine code, with 10.95 instructions.**
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 3.02 (5.46) | 1.08 (1.40) | 1.13 (2.07) | 4.43 (5.19) |
-| 131,072 | 4.52 (6.04) | 1.14 (1.88) | 1.14 (2.67) | 4.83 (5.66) |
-| 2,097,152 | 5.35 (6.59) | 1.86 (2.72) | 1.79 (3.31) | 5.22 (6.39) |
-| instructions | 17.90 | 8.93 | 8.93 | 8.47 |
-| bytes of code | 97 | 40 | 40 | 136 |
+| 4,096 | 1.61 (1.67) | 1.21 (1.25) | 1.20 (1.26) | 4.86 (4.92) |
+| 131,072 | 1.56 (1.64) | 1.14 (1.16) | 1.15 (1.21) | 4.69 (4.91) |
+| 2,097,152 | 2.10 (2.16) | 1.59 (1.71) | 1.57 (1.66) | 5.12 (5.29) |
+| instructions | 11.95 | 8.93 | 8.93 | 8.47 |
+| bytes of code | 138 | 40 | 40 | 136 |
 
-The compiler refuses `bubble_pass`:
-
-```
-it needs a buffer as it was before it changed, in a loop or after a call
-```
-
-## Heather, `bubble_pass_always` is measured
+## Heather, `bubble_pass` is measured
 
 ```heather
 // One pass of bubble sort: the largest word goes to the end.
@@ -77,40 +71,51 @@ void bubble_pass(uint32_t *xs, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                      gcc -O2
-       ·  sub rdx,0x1                               ·  cmp rsi,0x1
-       ·  mov rax,0x0                               ·  jbe L3
-L1:                                                 ·  lea rcx,[rdi+rsi*4-0x4]
-    1.00  cmp rax,rdx                               ·  nop DWORD PTR [rax+rax*1+0x0]
-    1.00  jae L6                             L1:
-    1.00  mov rcx,rax                            1.00  mov eax,DWORD PTR [rdi]
-    1.00  add rcx,0x1                            1.00  mov edx,DWORD PTR [rdi+0x4]
-    1.00  mov r8d,DWORD PTR [rdi+rax*4]          1.00  cmp edx,eax
-    1.00  mov r9d,DWORD PTR [rdi+rcx*4]          1.00  jae L2
-    1.00  cmp r9d,r8d                            0.97  mov DWORD PTR [rdi],edx
-    1.00  jae L2                                 0.97  mov DWORD PTR [rdi+0x4],eax
-    0.97  mov r10,r9                         L2:
-    0.97  jmp L3                                 1.00  add rdi,0x4
-L2:                                              1.00  cmp rdi,rcx
-    0.03  mov r10,r8                             1.00  jne L1
-L3:                                          L3:
-    1.00  mov DWORD PTR [rdi+rax*4],r10d            ·  ret
-    1.00  cmp r9d,r8d                                  nop DWORD PTR [rax+rax*1+0x0]
-    1.00  jae L4
-    0.97  mov rax,r8
-    0.97  jmp L5
+Heather                                    gcc -O2
+L1:                                               ·  cmp rsi,0x1
+       ·  sub rdx,0x1                             ·  jbe L3
+       ·  mov eax,0x0                             ·  lea rcx,[rdi+rsi*4-0x4]
+       ·  cmp rax,rdx                             ·  nop DWORD PTR [rax+rax*1+0x0]
+       ·  jae L4                           L1:
+L2:                                            1.00  mov eax,DWORD PTR [rdi]
+    1.00  lea rcx,[rdi+rax*4]                  1.00  mov edx,DWORD PTR [rdi+0x4]
+    1.00  mov ecx,DWORD PTR [rcx]              1.00  cmp edx,eax
+    1.00  lea r8,[rax+0x1]                     1.00  jae L2
+    1.00  mov r9d,DWORD PTR [rdi+r8*4]         0.97  mov DWORD PTR [rdi],edx
+    1.00  cmp r9d,ecx                          0.97  mov DWORD PTR [rdi+0x4],eax
+    1.00  jae L3                           L2:
+    0.97  mov DWORD PTR [rdi+rax*4],r9d        1.00  add rdi,0x4
+    0.97  lea rax,[rdi+r8*4]                   1.00  cmp rdi,rcx
+    0.97  mov DWORD PTR [rax],ecx              1.00  jne L1
+    0.97  mov rax,r8                       L3:
+    0.97  cmp rax,rdx                             ·  ret
+    0.97  jb L2                                      nop DWORD PTR [rax+rax*1+0x0]
+       ·  jmp L4
+L3:
+    0.03  mov rax,r8
+    0.03  cmp rax,rdx
+    0.03  jb L2
 L4:
-    0.03  mov rax,r9
-L5:
-    1.00  mov DWORD PTR [rdi+rcx*4],eax
-    1.00  mov rax,rcx
-    1.00  jmp L1
-L6:
        ·  mov rax,rdi
        ·  mov rdx,rsi
        ·  ret
-          cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax+rax*1+0x0]
+L5:
+       ·  mov eax,0x0
+       ·  cmp rdx,rsi
+       ·  setbe al
+       ·  mov r10d,0x0
+       ·  mov r11d,0x0
+       ·  cmp r10,rdx
+       ·  setb r11b
+       ·  and eax,r11d
+       ·  ret
+a call starts here:
+       ·  cld
+       ·  call L5
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
+          nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `501d7f600b760f30` for this machine code.
+`instructions` in bench/programs.toml is 11.95 for this machine code.

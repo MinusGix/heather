@@ -41,6 +41,8 @@ enum Entered {
 /// Definitions this small are read as their bodies.
 const SMALL: usize = 90;
 const WRAPPER: usize = 24;
+/// Evaluation needs less stack for a level than other nested calls do.
+const LEVELS: usize = 12;
 const FEW: usize = 6;
 
 impl Ground<'_, '_, '_> {
@@ -48,7 +50,18 @@ impl Ground<'_, '_, '_> {
     pub(super) fn value(&mut self, x: Local) -> Result<Local> {
         if let Some(&y) = self.values.get(&x) { return Ok(y) }
         self.el.a.tick(self.d)?;
-        let y = match self.el.a.get(x) {
+        crate::ensure(self.inside < LEVELS * heather_k1::nesting::limit(), "depth")?;
+        self.inside += 1;
+        let y = self.normal(x);
+        self.inside -= 1;
+        let y = y?;
+        self.values.insert(x, y);
+        self.values.insert(y, y);
+        Ok(y)
+    }
+
+    fn normal(&mut self, x: Local) -> Result<Local> {
+        Ok(match self.el.a.get(x) {
             N::App(..) | N::Global(..) | N::Rec(..) | N::Fst(_) | N::Snd(_) | N::ElimNat(..) | N::J(..) => self.head(x)?,
             N::Zero => self.el.a.put(N::Lit(0))?,
             N::Succ(n) => {
@@ -73,10 +86,7 @@ impl Ground<'_, '_, '_> {
                 let node = node.map(|y, _| self.value(y))?;
                 self.el.a.put(node)?
             }
-        };
-        self.values.insert(x, y);
-        self.values.insert(y, y);
-        Ok(y)
+        })
     }
 
     fn body(&mut self, id: u32, levels: u32) -> Result<Option<Local>> {
@@ -261,10 +271,6 @@ impl Ground<'_, '_, '_> {
     fn step(&mut self, id: u32, levels: u32, args: &[Local]) -> Result<Option<Local>> {
         if let Some(&k) = self.known.get(&id) {
             match k {
-                Known::Add if args.len() == 2 => {
-                    if let Some(y) = self.computed(id, levels, args)? { return Ok(Some(y)) }
-                    return self.body(id, levels)?.map(|f| self.applied(f, args)).transpose();
-                }
                 Known::Beq if args.len() == 4 => return self.compared(args),
                 Known::Le | Known::Lt => return Ok(None),
                 Known::Number if args.len() == 2 && matches!(self.el.a.head_of(args[1]), N::Global(c, _) if self.el.module.built_by(c).is_some()) => {}
@@ -279,7 +285,10 @@ impl Ground<'_, '_, '_> {
                     let Some(test) = self.number_test.flatten() else { return Ok(None) };
                     return self.beq(nat, test, args[0], args[1]).map(Some);
                 }
-                Known::Plus | Known::Product | Known::Times | Known::Arithmetic | Known::Same | Known::Over | Known::Rest | Known::Minus | Known::AtMost =>
+                // Both go down on their first argument.
+                Known::Plus if args.len() == 2 && matches!(self.el.a.get(args[0]), N::Lit(0)) => return Ok(Some(args[1])),
+                Known::Times if args.len() == 2 && matches!(self.el.a.get(args[0]), N::Lit(0)) => return Ok(Some(args[0])),
+                Known::Plus | Known::Times | Known::Arithmetic | Known::Same | Known::Over | Known::Rest | Known::Minus | Known::AtMost =>
                     return self.computed(id, levels, args),
                 _ => {}
             }
@@ -303,8 +312,8 @@ impl Ground<'_, '_, '_> {
         if args.is_empty() || !args.iter().all(|&a| matches!(self.el.a.get(a), N::Lit(_) | N::Big(_))) { return Ok(None) }
         if let (Some(&k), &[a, b]) = (self.known.get(&id), args) && let (N::Lit(a), N::Lit(b)) = (self.el.a.get(a), self.el.a.get(b)) {
             let number = match k {
-                Known::Add | Known::Plus => a.checked_add(b),
-                Known::Times | Known::Product => a.checked_mul(b),
+                Known::Plus => a.checked_add(b),
+                Known::Times => a.checked_mul(b),
                 Known::Minus => Some(a.saturating_sub(b)),
                 Known::Over => a.checked_div(b),
                 Known::Rest => a.checked_rem(b),
@@ -653,6 +662,8 @@ impl Ground<'_, '_, '_> {
                         }
                         _ => false,
                     },
+                    // Another name for a type, such as `u8`.
+                    N::Global(ty, _) if params == 0 => self.el.module.families.contains_key(&ty) && self.is_wrapper(body),
                     // Another way to write a call or two.
                     _ => params > 0 && self.is_wrapper(body),
                 }

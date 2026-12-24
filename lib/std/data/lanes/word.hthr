@@ -1,0 +1,112 @@
+// The loops as a processor runs them: a word counts the places.
+//
+// On the left of each theorem is what `for` or `while` stands for, and on the right the loop that takes `n`
+// places in a round. All of them are `rounds`, with one thing or another in it.
+import std::algebra::algebra;
+import std::core::condition;
+import std::core::loop;
+import std::core::range;
+import std::data::bitvec::bitwise;
+import std::data::bitvec::order;
+import std::data::bitvec::ring;
+import std::word;
+import super::list::buffer;
+import super::list::loop;
+import super::list::total;
+import super::list::written;
+import self::core;
+import self::fold;
+import self::rounds;
+import self::write;
+
+namespace Lanes {
+    // Going over the numbers below `m`, with `n` totals side by side.
+    fn count_by<A>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), op: A → A → A, unit: A, value: (i: Nat) → i < m → A, start: A) → A {
+        rounds(n, m, some, fits, λ i there totals => both(op, totals, of(n, λ j less => value(i + j, in_block(there, less)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, value(i, h)), all(n, unit))
+    }
+
+    // Going over a list. `f` is what is added for an item.
+    fn each_by<A, B>(n: Nat, some: 0 < n, op: B → B → B, unit: B, f: A → B, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)) → B {
+        rounds(n, len(xs), some, fits, λ i there totals => both(op, totals, each(f, load(xs, i, n, there))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
+    }
+
+    // The same with `n` totals of `g` neighbours each.
+    fn each_groups_by<A, B>(n, g: Nat, some: 0 < n * g, op: B → B → B, unit: B, f: A → B, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)) → B {
+        rounds(n * g, len(xs), some, fits, λ i there totals => both(op, totals, neighbours(n, g, op, unit, each(f, load(xs, i, n * g, there)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
+    }
+}
+
+// `op` is how the loop collects, and `value` or `f` what it adds. Heather finds both by looking at the loop,
+// and then the laws of `op`, if somebody has stated them.
+namespace Loop {
+    theorem count_in_lanes<A>(n, m: Nat, some: 0 < n, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, start: A, fits: m < pow(2, 64)):
+        Loop::run(Loop::count(m, λ i total h => op(total, value(i, h))), (0, start)) = Lanes::count_by(n, m, some, fits, op, laws.laws.monoid.unit, value, start)
+    {
+        count_widened(some, fits, Widened::add(Gives::of(n, m, value), start))
+    }
+
+    theorem each_in_lanes<A, B>(n: Nat, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
+        Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start)) = Lanes::each_by(n, some, op, laws.laws.monoid.unit, f, xs, start, fits)
+    {
+        each_widened(some, xs, fits, Widened::add(Gives::each(f, Gives::load(n, len(xs), xs)), start))
+    }
+
+    theorem each_in_groups<A, B>(n, g: Nat, some: 0 < n * g, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
+        Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start)) = Lanes::each_groups_by(n, g, some, op, laws.laws.monoid.unit, f, xs, start, fits)
+    {
+        each_widened(some, xs, fits, Widened::groups(Gives::each(f, Gives::load(n * g, len(xs), xs)), start))
+    }
+}
+
+// # Writing
+namespace Lanes {
+    // `out[i] := value(i, out[i])` for all places.
+    fn write_by<A>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), value: (i: Nat) → i < m → A → A, block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n>, out: Buffer(A, m)) → Buffer(A, m) {
+        rounds(n, m, some, fits, λ i there out => store(out, i, block(i, there, present(n, out, i, there)), there), λ out => out, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), out)
+    }
+}
+
+namespace Lanes {
+    // The new values for `n` places, one lane at a time. A compiler takes this apart with the equations about `of`.
+    fn change<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, i: Nat, there: i + n <= m, now: Lanes<A, n>) → Lanes<A, n> { of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less))) }
+
+    theorem change_gives<A>(n, m: Nat, value: (i: Nat) → i < m → A → A): GivesNew(n, m, value, change(n, m, value)) {
+        λ b i j there h less => {
+            let now := present(n, b, i, there);
+            have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) := at_of_nth(_, _, _, _, chain(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less), at_nth(b.items, i + j, _)));
+            chain(nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less), binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
+        }
+    }
+}
+
+namespace Loop {
+    // `out[i] := value(i, out[i])`. `here` and `there` are the proofs that the place is in the buffer.
+    theorem change_in_lanes<A>(n, m: Nat, some: 0 < n, out: Buffer(A, m), value: (i: Nat) → i < m → A → A, { here, there: ∀ i: Nat, i < m → i < m }, fits: m < pow(2, 64)):
+        Loop::run(Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, here(i, h))), there(i, h))), (0, out)) = Lanes::write_by(n, m, some, fits, value, Lanes::change(n, m, value), out)
+    {
+        chain(count_same(_, _, Refl(), Refl(), λ i out h => binary(λ g h' => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, g)), h'), _, _, _, _, le_unique(_, _, _, h), le_unique(_, _, _, h)), out), count_widened(some, fits, Widened::change(value, Lanes::change_gives(n, m, value), out)))
+    }
+
+    // `out[i] := value(i)`
+    theorem write_in_lanes<A>(n, m: Nat, some: 0 < n, out: Buffer(A, m), { value: (i: Nat) → i < m → A }, { there: ∀ i: Nat, i < m → i < m }, fits: m < pow(2, 64)):
+        Loop::run(Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h), there(i, h))), (0, out)) = Lanes::write_by(n, m, some, fits, λ i h _ => value(i, h), λ i there _ => Lanes::of(n, λ j less => value(i + j, Lanes::in_block(there, less))), out)
+    {
+        change_in_lanes(n, m, some, out, λ i h _ => value(i, h), here := λ i h => h, fits)
+    }
+}
+
+// # One round of either loop
+// For whoever follows them step by step, as a proof about a program does.
+namespace Lanes<S, T>({ n, m: Nat }, { some: 0 < n }, { fits: m < pow(2, 64) }) {
+    theorem next_round({ round: (i: Nat) → i + n <= m → T → T }, t: T, i: u64, there: i.toNat() + n <= m): Loop::run(rounds::loop(n, m, some, fits, round), (t, i)) = Loop::run(rounds::loop(n, m, some, fits, round), (round(i.toNat(), there, t), i + BitVec::ofNat(n))) {
+        Loop::next_is(rounds::loop(n, m, some, fits, round), Refl(), (t, i), (round(i.toNat(), there, t), i + BitVec::ofNat(n)), there, λ h => cong_fn(λ h => ((round(i.toNat(), h, t), i + BitVec::ofNat(n)): Sigma(λ(_: T) => u64)), le_unique(_, _, _, there)))
+    }
+
+    theorem no_round({ round: (i: Nat) → i + n <= m → T → T }, t: T, i: u64, no: ¬(i.toNat() + n <= m)): Loop::run(rounds::loop(n, m, some, fits, round), (t, i)) = (t, i) { Loop::ends(rounds::loop(n, m, some, fits, round), Refl(), (t, i), no) }
+
+    theorem next_one({ one: (i: Nat) → S → i < m → S }, i: u64, s: S, there: i.toNat() < m): Loop::run(rounds::loop2(m, fits, one), (i, s)) = Loop::run(rounds::loop2(m, fits, one), (i + 1, one(i.toNat(), s, there))) {
+        Loop::next_is(rounds::loop2(m, fits, one), Refl(), (i, s), (i + 1, one(i.toNat(), s, there)), there, λ h => cong_fn(λ h => ((i + 1, one(i.toNat(), s, h)): Sigma(λ(_: u64) => S)), le_unique(_, _, _, there)))
+    }
+
+    theorem no_more({ one: (i: Nat) → S → i < m → S }, i: u64, s: S, no: ¬(i.toNat() < m)): Loop::run(rounds::loop2(m, fits, one), (i, s)) = (i, s) { Loop::ends(rounds::loop2(m, fits, one), Refl(), (i, s), no) }
+}

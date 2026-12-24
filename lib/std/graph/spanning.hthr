@@ -1,0 +1,30 @@
+// Spanning graphs and forests, for graphs whose edges can be walked both ways.
+//
+// `std::graph::kruskal` finds a spanning forest, and the cheapest one if the edges cost something.
+export import self::path;
+import std::tactic::ground;
+
+// Every edge can be walked both ways.
+fn Undirected<V: Compare>(g: Graph<V>) → Sort { g.reverse() = g }
+
+theorem Undirected::turn<V: Compare>({ g: Graph<V> }, h: Undirected(g), a, b: V): g.edge(a, b) = g.edge(b, a) {
+    have back: g.reverse().edge(a, b) = g.edge(b, a) := Graph::edge_reverse(g, a, b);
+    rw(h) in back;
+    back
+}
+
+theorem Undirected::back<V: Compare>({ g: Graph<V> }, h: Undirected(g), { a, b: V }, way: Reaches(g, a, b)): Reaches(g, b, a) {
+    have back: Reaches(g.reverse(), b, a) := Reaches::reverse(way);
+    rw(h) in back;
+    back
+}
+
+// `h` has the nodes of `g` and some of its edges, and still connects the same nodes.
+struct Spanning<V: Compare>(h, g: Graph<V>) {
+    nodes: h.nodes = g.nodes,
+    edges: ∀ a, b: V, h.edge(a, b) = true → g.edge(a, b) = true,
+    connects: ∀ a, b: V, Reaches(g, a, b) ↔ Reaches(h, a, b),
+}
+
+// An undirected graph without circles: whoever leaves out an edge cuts something off.
+fn Forest<V: Compare>(g: Graph<V>) → Sort { ∀ h: Graph<V>, Undirected(h) → Spanning(h, g) → h = g }

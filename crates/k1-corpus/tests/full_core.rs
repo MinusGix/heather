@@ -63,10 +63,10 @@ fn project() {
             ("std::core::bool", 150, 110),
             ("std::core::clone", 22, 6),
             ("std::core::common", 0, 0),
-            ("std::core::condition", 32, 17),
+            ("std::core::condition", 40, 23),
             ("std::core::erased", 2, 1),
             ("std::core::logic", 67, 50),
-            ("std::core::loop", 115, 75),
+            ("std::core::loop", 117, 77),
             ("std::core::option", 29, 16),
             ("std::core::option_result", 3, 2),
             ("std::core::pair", 3, 1),
@@ -76,7 +76,7 @@ fn project() {
             ("std::core::world", 60, 13),
             ("std::data::list::core", 1, 0),
             ("std::data::store::support", 24, 10),
-            ("std::num::nat", 473, 386),
+            ("std::num::nat", 475, 386),
             ("std::num::sub_repr", 16, 7)
         ]
     );

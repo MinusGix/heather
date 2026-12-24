@@ -1,6 +1,6 @@
 ---
 title: An instance named as a field of its type breaks every import of the file
-status: open
+status: closed
 labels: [bug,modules,names]
 area: language
 created: 2026-12-24
@@ -39,3 +39,18 @@ The error comes from `compare` in `crates/k1-modules/src/lib.rs`, which only fin
 their meaning through an import. [[constructor-hidden-by-function]] and [[constructors-shadow-functions]] are about the same kind of clash.
 
 It came up with the first version of `lib/std/cost/operation.hthr`. The message names a theorem that is fine, so it took a while to find.
+
+## Log
+
+- 2026-12-24: Still there on `claude/next` at c0f470174, which has 4cb9d5e2c. So the cause is another one than in [[import-fails-if-a-proof-fixes-a-universe]].
+- 2026-12-24: Closed: done. The name is refused where it is declared: "`Counting` has a field `judge`, so nothing else can be called
+  `Counting::judge`". The cause: the field and the instance are two declarations with one full name, `counting::Counting::judge`, and an
+  importer finds a declaration by its full name. So what was about the field became about the instance.
+
+  This was worse than a broken import. With `struct P { x: Nat } fn P::x(p: P) → Nat { 3 }` and `theorem four(): (P { x: 4 }).x = 4`,
+  an importer could prove `3 = 4` as `four()`, also with `--deny-axioms`, on master at cb42571a8. The kernel was right each time. The
+  importer gave it another statement than the one that was proved. `heather check --wire-out` did refuse the file, with "duplicate slot".
+
+  All parts of a type count now: fields, parents, `mk`, `rec` and `corec`, in either order. A segment with one name twice isn't written
+  either (`expand` in `crates/k1-modules/src/storage.rs`), whatever the elaborator accepts. No file in `lib/` had such a name.
+  Tests: `no_two_declarations_have_one_name` in `crates/k1-cli/tests/meanings.rs`.

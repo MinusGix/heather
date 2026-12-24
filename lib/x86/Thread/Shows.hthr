@@ -1,5 +1,6 @@
 // When a machine shows a thread's view: its memory is mapped and holds the view, for every way that the
 // processor reads it. This file is ours.
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -25,11 +26,6 @@ import x86::Std::List;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import std::num;
-
-namespace Rights {
-    // The byte belongs to the thread.
-    fn Owned(own: Rights, la: Linear) → Sort { Or::<Readable(own, la), Sigma(|b: Byte| own.code(la) == Some(b))> }
-}
 
 // The thread's addresses are in the lower half, below 2^47, and it can't write its own code.
 record Rights::Sound(own: Rights) {
@@ -101,7 +97,7 @@ record EarlyRight(own: Rights, f: Frames, mem: Bytewise, x: ReadAhead) {
 // Where the thread's bytes are. Different bytes are in different places, and none is in a page table.
 record Placed(own: Rights, f: Frames, t: Tables) {
     sound: Rights::Sound(own),
-    apart: (la, lb: Linear) → Rights::Owned(own, la) → Rights::Owned(own, lb) → Frames::place(f, la) == Frames::place(f, lb) → la == lb,
+    apart: Frames::Apart(own, f),
     outside: (la: Linear, b: PAddr) → Rights::Owned(own, la) → Tables::Holds(t, b) → Le(b, Frames::place(f, la)) → Lt(Frames::place(f, la), b + 8) → Empty,
     aligned: (a: PAddr) → Tables::Holds(t, a) → a % 8 == 0
 }
@@ -135,6 +131,7 @@ fn Cached(cpu: CpuModel, r: Paging, t: Tables, tlb: Tlb) → Sort { (w: Walk) �
 // `f`, mapped by the tables `t`, and nothing that the processor keeps of them or read early is wrong.
 record Backed(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Frames, t: Tables, j: Fin(n), c: Processor, m: Memory<Fin(n)>, mem: Bytewise) {
     placed: Placed(own, f, t),
+    offers: Offers(own.features, cpu, Regs::switches(c.regs)),
     mapped: Mapped(cpu, isRam, own, Regs::paging(c.regs), f, t),
     holding: Holding(_, own, f, t, j, m, mem),
     cached: Cached(cpu, Regs::paging(c.regs), t, c.tlb),

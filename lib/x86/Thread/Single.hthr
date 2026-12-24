@@ -3,6 +3,8 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Config::Feature;
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -53,6 +55,7 @@ import x86::Machine::Request;
 import x86::Syntax::Instr;
 import x86::Thread::Insn::Branches;
 import x86::Thread::Memory;
+import x86::Thread::Mends;
 import x86::Insn::ExecUnit;
 import x86::Isa;
 import x86::Machine::Processor;
@@ -88,7 +91,7 @@ namespace Follows {
         Cycle::runFetched(start, i)
     }
 
-    theorem cycle_from(cx: Running, user: InUser(cx.env.start), q: Regs, v: View, i: Instr, bytes: List<Byte>, decodes: Decodes(bytes, i), here: Rights::Holds(cx.own, v.rip, bytes), keeps: Instr::savesFlags(i) == true → (u: Undefined) → Persists(cx, (Act::next(u, i, List::length(bytes))(v)).view.flags)): From(cx, false, true, v, cycleFrom(Regs::asUser(q)), |u| Act::next(u, i, List::length(bytes))) {
+    theorem cycle_from(cx: Running, user: InUser(cx.env.start), q: Regs, v: View, i: Instr, whole: Instr::resumes(i) == false, bytes: List<Byte>, decodes: DecodesWith(cx.own.features, bytes, i), here: Rights::Holds(cx.own, v.rip, bytes), keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::next(u, i, List::length(bytes)), v)): From(cx, false, true, v, cycleFrom(Regs::asUser(q)), |u| Act::next(u, i, List::length(bytes))) {
         let start = Regs::asUser(q);
         let n = List::length(bytes);
         let d = dialect(cx, q);
@@ -96,8 +99,8 @@ namespace Follows {
         let fetches = |u: Undefined| Act::bind(fetched(i, n), |_| ran(u));
         let long = |u: Undefined| Act::bind(Act::pure(()), |_| Act::bind(Act::pure(d), |_| fetches(u)));
         let w = v with { rip = v.rip + bv(n, 64) };
-        have runs: From(cx, false, true, w, Cycle::runFetched(start, Some(i)), ran) = with_traps(cx, user, i, q, w, keeps);
-        have gets: From(cx, false, false, v, fetchFrom(start, d), |_| fetched(i, n)) = fetch_all(cx, i, bytes, Decoder::decode(d), decodes(cx.env.cpu, q.cr4.osxsave && q.xcr0.apx), v, here, Nil, Nil, ());
+        have runs: From(cx, false, true, w, Cycle::runFetched(start, Some(i)), ran) = with_traps(cx, user, i, q, w, whole, Stays(flags = keeps.flags, mem = keeps.mem));
+        have gets: From(cx, false, false, v, fetchFrom(start, d), |_| fetched(i, n)) = fetch_all(cx, i, bytes, Decoder::decode(d), decodes(cx.env.cpu, q.cr4.osxsave && q.xcr0.apx, cx.offers.has), v, here, Nil, Nil, ());
         have rest: From(cx, false, true, v, Sem::bind(fetchFrom(start, d), Cycle::runFetched(start)), fetches) = step(cx := cx, a := false, b := false, c := true, fetchFrom(start, d), Cycle::runFetched(start), fetched(i, n), |_, u| ran(u), v, gets, runs);
         have after: From(cx, false, true, v, Sem::bind(Fetch::dialectOf(start), |d| Sem::bind(fetchFrom(start, d), Cycle::runFetched(start))), |u| Act::bind(Act::pure(d), |_| fetches(u))) = step(cx := cx, a := false, b := false, c := true, Fetch::dialectOf(start), |d| Sem::bind(fetchFrom(start, d), Cycle::runFetched(start)), Act::pure(d), |_, u| fetches(u), v, dialect_of(cx, q)(v), rest);
         covered_from(cx := cx, a := false, b := true, v, cycleFrom(start), long, |u| Act::next(u, i, n), |u| covers(long(u)(v), Act::next(u, i, n)(v), Refl(), Refl(), |met| met), step(cx := cx, a := false, b := false, c := true, Cycle::beforeFetch(start), |_| Sem::bind(Fetch::dialectOf(start), |d| Sem::bind(fetchFrom(start, d), Cycle::runFetched(start))), Act::pure(()), |_, u| Act::bind(Act::pure(d), |_| fetches(u)), v, before_fetch(cx, q)(v), after))
@@ -108,43 +111,42 @@ namespace Follows {
     // What a user's registers do may be shown for each choice of them.
     theorem for_each(cx: Running, v: View, code: Sem(Unit), code': Regs → Sem(Unit), x: Undefined → Act(Unit), tree: (env: Env, r: Regs) → code(env, r) == code'(r)(env, r), h: (q: Regs) → From(cx, false, true, v, code'(Regs::asUser(q)), x)): From(cx, false, true, v, code, x) { at_user_from(cx := cx, a := false, b := true, v, code, x, |q, s, m, w, same, clean| eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Attains(cx, true, v, x, t, s, m), flip(tree(cx.env, Regs::asUser(q))), h(q)(Regs::asUser(q), s, m, w, same, clean))) }
 
-    theorem cycle(cx: Running, user: InUser(cx.env.start), v: View, i: Instr, bytes: List<Byte>, decodes: Decodes(bytes, i), here: Rights::Holds(cx.own, v.rip, bytes), keeps: Instr::savesFlags(i) == true → (u: Undefined) → Persists(cx, (Act::next(u, i, List::length(bytes))(v)).view.flags)): From(cx, false, true, v, Cycle::cycleWithin(every), |u| Act::next(u, i, List::length(bytes))) { for_each(cx, v, Cycle::cycleWithin(every), cycleFrom, |u| Act::next(u, i, List::length(bytes)), cycle_tree, |q| cycle_from(cx, user, q, v, i, bytes, decodes, here, keeps)) }
+    theorem cycle(cx: Running, user: InUser(cx.env.start), v: View, i: Instr, whole: Instr::resumes(i) == false, bytes: List<Byte>, decodes: DecodesWith(cx.own.features, bytes, i), here: Rights::Holds(cx.own, v.rip, bytes), keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::next(u, i, List::length(bytes)), v)): From(cx, false, true, v, Cycle::cycleWithin(every), |u| Act::next(u, i, List::length(bytes))) { for_each(cx, v, Cycle::cycleWithin(every), cycleFrom, |u| Act::next(u, i, List::length(bytes)), cycle_tree, |q| cycle_from(cx, user, q, v, i, whole, bytes, decodes, here, keeps)) }
 }
 
 namespace View {
     // How the thread's instructions run, whatever the processor and wherever its pages are.
-    fn running(own: Rights, sound: Rights::Sound(own), cpu: CpuModel, r: Regs, f: Frames, again: Views) → Running {
+    fn running(own: Rights, sound: Rights::Sound(own), cpu: CpuModel, r: Regs, f: Frames, again: Views, offers: Offers(own.features, cpu, Regs::switches(r))) → Running {
         Running(own = own, env = Env(cpu = cpu, start = r), frames = f, again = again, low = |kind, la, may| sound.low(la, match kind generalizing (may) {
             read => Inl(may),
             write => Inl(Inr(may)),
             execute => Inr(may),
             _ => false_elim(may)
-        }))
+        }), offers = offers)
     }
 
-    // The instruction may start again from a view with any flags that it saved.
-    theorem restarts_flags(v: View, i: Instr, n: Nat, u: Undefined, saves: Instr::savesFlags(i) == true, w: View, h: Restarts(v, i, n)(w)): Restarts(v, i, n)(w with { flags = (Act::next(u, i, n)(v)).view.flags }) {
-        let f = (Act::next(u, i, n)(v)).view.flags;
-        match h {
-            Inl(e) => Inr(Flagged(saves = saves, u = u, at = map_eq(|w: View| w with { flags = f }, _, _, e))),
-            Inr(g) => Inr(Flagged(saves = saves, u = u, at = map_eq(|w: View| w with { flags = f }, _, _, g.at)))
-        }
+    theorem restarts_here(own: Rights, v: View, i: Instr, n: Nat): Restarts(own, v, i, n, v) { Restarts(rip = Refl(), same = |_| View::Alike::same(_), needs = |_, met| met) }
+
+    // It may start again from a view with any flags that it saved.
+    theorem restarts_flags(own: Rights, v: View, i: Instr, n: Nat, w, w': View, h: Restarts(own, v, i, n, w), h': Restarts(own, v, i, n, w'), saves: Instr::savesFlags(i) == true, u: Undefined): Restarts(own, v, i, n, w' with { flags = (Act::next(u, i, n)(w)).view.flags }) {
+        let f = (Act::next(u, i, n)(w)).view.flags;
+        have now: (Act::next(u, i, n)(w')).view.flags == f = chain(h'.same(u).flags, flip(h.same(u).flags));
+        have same: (u': Undefined) → Act::next(u', i, n)(w' with { flags = f }) == Act::next(u', i, n)(w') = |u'| eq_subst_r(|f: Flags| Act::next(u', i, n)(w' with { flags = f }) == Act::next(u', i, n)(w'), now, Again::instr(i, saves)(u, u', w' with { rip = w'.rip + bv(n, 64) }));
+        Restarts(rip = h'.rip, same = |u'| eq_subst_r(|o: Outcome<Unit>| View::Alike(o.view, (Act::next(u', i, n)(v)).view), flip(same(u')), h'.same(u')), needs = |u', met| eq_subst_r(|o: Outcome<Unit>| Meets(own, o.needs), flip(same(u')), h'.needs(u', met)))
     }
 
-    // It then does the same.
-    theorem restarts_same(v: View, i: Instr, n: Nat, w: View, h: Restarts(v, i, n)(w), u: Undefined): Act::next(u, i, n)(w) == Act::next(u, i, n)(v) {
-        match h {
-            Inl(e) => map_eq(Act::next(u, i, n), _, _, e),
-            Inr(g) => chain(map_eq(Act::next(u, i, n), _, _, g.at), Again::instr(i, g.saves)(g.u, u, v with { rip = v.rip + bv(n, 64) }))
-        }
+    // It may start again from a view in which some of its store is done.
+    theorem restarts_mem(own: Rights, v: View, i: Instr, n: Nat, w, w': View, h: Restarts(own, v, i, n, w), h': Restarts(own, v, i, n, w'), tears: Instr::tears(i) == true, u: Undefined, m: Bytewise, between: Bytewise::Between(w'.mem, (Act::next(u, i, n)(w)).view.mem, m)): Restarts(own, v, i, n, w' with { mem = m }) {
+        have now: (la: Linear) → (Act::next(u, i, n)(w)).view.mem(la) == (Act::next(u, i, n)(w')).view.mem(la) = |la| chain(h.same(u).mem(la), flip(h'.same(u).mem(la)));
+        have either: Bytewise::Between(w'.mem, (Act::next(u, i, n)(w')).view.mem, m) = |la| match between(la) {
+            Inl(e) => Inl(e),
+            Inr(e) => Inr(chain(e, now(la)))
+        };
+        have same: (u': Undefined) → Outcome::Alike(Act::next(u', i, n)(w' with { mem = m }), Act::next(u', i, n)(w')) = |u'| Mends::instr(i, tears)(u, u', w' with { rip = w'.rip + bv(n, 64) }, m, either);
+        Restarts(rip = h'.rip, same = |u'| View::Alike::then(same(u').view, h'.same(u')), needs = |u', met| eq_subst_r(|ns: List<Need>| Meets(own, ns), flip(same(u').needs), h'.needs(u', met)))
     }
 
-    theorem restarts_rip(v: View, i: Instr, n: Nat, w: View, h: Restarts(v, i, n)(w)): w.rip == v.rip {
-        match h {
-            Inl(e) => map_eq(|w: View| w.rip, _, _, e),
-            Inr(g) => map_eq(|w: View| w.rip, _, _, g.at)
-        }
-    }
+    theorem registers_alike({ a, b: View }, { r: Regs }, h: View::Alike(a, b), regs: View::Registers(a, r)): View::Registers(b, r) { Follows::registers_at(b, r, regs.user, |g, x, at| regs.gpr(g, x, chain(map_eq(|v: Gprs| Gprs::get(v, g), _, _, h.gpr), at)), chain(regs.flags, h.flags), chain(regs.rip, h.rip), eq_subst_r(|w: Vecs| Vecs::Are(r.vec, w), h.vec, regs.vec), chain(regs.kept, h.kept)) }
 }
 
 namespace InstrAt {
@@ -159,28 +161,31 @@ namespace InstrAt {
         map_eq(|b: Bool| if b { Sem::run(Cycle::cycleWithin(Follows::every), cpu, r) } else { guestCase(cpu, r) }, _, _, plainly)
     }
 
-    theorem runs(own: Rights, sound: Rights::Sound(own), v: View, i: Instr, bytes: List<Byte>, decodes: Decodes(bytes, i), here: Rights::Holds(own, v.rip, bytes), met: needs(own, v, i, List::length(bytes)), w: View, again: View::Restarts(v, i, List::length(bytes))(w), cpu: CpuModel, f: Frames, r: Regs, regs: View::Registers(w, r)): Prog::Runs(own, Frames::place(f), |r', _, m| Ends(View::Next(v, i, List::length(bytes)), r, r', m), |e, r', m| Refused(own, View::Restarts(v, i, List::length(bytes)), r, e, r', m), Sem::run(Cycle::cycleWithin(Follows::every), cpu, r), r, w.mem) {
+    theorem runs(own: Rights, sound: Rights::Sound(own), v: View, i: Instr, whole: Instr::resumes(i) == false, bytes: List<Byte>, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: needs(own, v, i, List::length(bytes)), w: View, again: View::Restarts(own, v, i, List::length(bytes), w), cpu: CpuModel, f: Frames, r: Regs, regs: View::Registers(w, r), offers: Offers(own.features, cpu, Regs::switches(r))): Prog::Runs(own, Frames::place(f), |r', _, m| Ends(View::Next(v, i, List::length(bytes)), r, r', m), |e, r', m| Refused(own, |w| View::Restarts(own, v, i, List::length(bytes), w), r, e, r', m), Sem::run(Cycle::cycleWithin(Follows::every), cpu, r), r, w.mem) {
         let n = List::length(bytes);
-        let I = View::Restarts(v, i, n);
+        let I = |w: View| View::Restarts(own, v, i, n, w);
         let K = View::Next(v, i, n);
-        let cx = View::running(own, sound, cpu, r, f, I);
+        let cx = View::running(own, sound, cpu, r, f, I, offers);
         let y = |u: Undefined| Act::next(u, i, n);
-        have same: (u: Undefined) → y(u)(w) == y(u)(v) = View::restarts_same(v, i, n, w, again);
-        have at: Rights::Holds(own, w.rip, bytes) = eq_subst_r(|la: Linear| Rights::Holds(own, la, bytes), flip(View::restarts_rip(v, i, n, w, again)), here);
-        have keeps: Instr::savesFlags(i) == true → (u: Undefined) → Follows::Persists(cx, (y(u)(w)).view.flags) = |saves, u| eq_subst_r(|o: Outcome<Unit>| Follows::Persists(cx, o.view.flags), flip(same(u)), |w', h| View::restarts_flags(v, i, n, u, saves, w', h));
-        have needed: (u: Undefined) → Meets(own, (y(u)(w)).needs) = |u| eq_subst_r(|o: Outcome<Unit>| Meets(own, o.needs), flip(same(u)), met(u));
+        have at: Rights::Holds(own, w.rip, bytes) = eq_subst_r(|la: Linear| Rights::Holds(own, la, bytes), flip(again.rip), here);
+        have keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), y, w) = Stays(flags = |saves, u, w', h| View::restarts_flags(own, v, i, n, w, w', again, h, saves, u), mem = |tears, u, w', h, m, between| View::restarts_mem(own, v, i, n, w, w', again, h, tears, u, m, between));
+        have needed: (u: Undefined) → Meets(own, (y(u)(w)).needs) = |u| again.needs(u, met(u));
         have start: Clean(cx, r, w.mem) = Follows::ends_at(I, r, r, w.mem, w, Refl(), regs, |_| Refl(), again);
         Prog::runs_bind(|x: Pair<Unit, Regs>| Prog::ret(x.snd), Cycle::cycleWithin(Follows::every)(cx.env, r), r, w.mem, Prog::runs_mono(own := own, |x, s, m, h| {
             let g = h.snd;
-            Follows::ends_at(K, r, x.snd, m, (y(h.fst)(w)).view, g.regs.paging, g.regs.regs, g.mem, (h.fst, map_eq(|o: Outcome<Unit>| o.view, _, _, same(h.fst))))
-        }, |e, s, m, h| h, Cycle::cycleWithin(Follows::every)(cx.env, r), r, w.mem, Follows::cycle(cx, regs.user, w, i, bytes, decodes, at, keeps)(r, r, w.mem, Follows::working_at(w, r, Refl(), regs), |_| Refl(), |_| start, needed)))
+            have alike: View::Alike((y(h.fst)(w)).view, (y(h.fst)(v)).view) = again.same(h.fst);
+            Follows::ends_at(K, r, x.snd, m, (y(h.fst)(v)).view, g.regs.switches, View::registers_alike(alike, g.regs.regs), |la| chain(g.mem(la), alike.mem(la)), (h.fst, Refl()))
+        }, |e, s, m, h| h, Cycle::cycleWithin(Follows::every)(cx.env, r), r, w.mem, Follows::cycle(cx, regs.user, w, i, whole, bytes, decodes, at, keeps)(r, r, w.mem, Follows::working_at(w, r, Refl(), regs), |_| Refl(), |_| start, needed)))
     }
 
     // Every run of the instruction ends in one of its next views, or starts again after a page fault.
-    theorem steps(own: Rights, sound: Rights::Sound(own), v: View, i: Instr, bytes: List<Byte>, decodes: Decodes(bytes, i), here: Rights::Holds(own, v.rip, bytes), met: needs(own, v, i, List::length(bytes)), w: View, again: View::Restarts(v, i, List::length(bytes))(w)): Steps(own, w, View::Restarts(v, i, List::length(bytes)), View::Next(v, i, List::length(bytes))) {
-        |cpu, f, r, regs| {
-            let n = List::length(bytes);
-            eq_subst_r(|t: Prog<Regs>| Prog::Runs(own, Frames::place(f), |r', _, m| Ends(View::Next(v, i, n), r, r', m), |e, r', m| Refused(own, View::Restarts(v, i, n), r, e, r', m), t, r, w.mem), flip(plain_isa(cpu, r, regs.user)), runs(own, sound, v, i, bytes, decodes, here, met, w, again, cpu, f, r, regs))
+    theorem steps(own: Rights, sound: Rights::Sound(own), v: View, i: Instr, whole: Instr::resumes(i) == false, bytes: List<Byte>, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: needs(own, v, i, List::length(bytes)), w: View, again: View::Restarts(own, v, i, List::length(bytes), w)): Steps(own, w, |w| View::Restarts(own, v, i, List::length(bytes), w), View::Next(v, i, List::length(bytes))) {
+        |cpu, f, r, regs, offers, _| {
+            let I = |w: View| View::Restarts(own, v, i, List::length(bytes), w);
+            let K = View::Next(v, i, List::length(bytes));
+            let code = Sem::run(Cycle::cycleWithin(Follows::every), cpu, r);
+            let bad = |e: Exception, r': Regs, m: Bytewise| Refused(own, I, r, e, r', m);
+            eq_subst_r(|t: Prog<Regs>| Prog::Runs(own, Frames::place(f), |r', _, m| Stops(I, K, r, r', m), bad, t, r, w.mem), flip(plain_isa(cpu, r, regs.user)), Prog::runs_mono(own := own, |_, _, _, h| Stops::ends(h), |_, _, _, h| h, code, r, w.mem, runs(own, sound, v, i, whole, bytes, decodes, here, met, w, again, cpu, f, r, regs, offers)))
         }
     }
 }

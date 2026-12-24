@@ -3,6 +3,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -51,6 +52,7 @@ import x86::Thread::Machine::Walker;
 import x86::Thread::Machine::Walks;
 import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
+import x86::Thread::SysCall;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::Machine::Replies;
@@ -69,15 +71,18 @@ record At(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, V: Views, f
 }
 
 // Processor `j` is in the middle of an instruction, and `rest` is left of it. However it goes on, it
-// ends at a view in `K`, or in a page fault at a view in `I`.
-record Running(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, I, K: Views, f: Frames, t: Tables, j: Fin(n), c: Processor, m: Memory<Fin(n)>, rest: Prog<Regs>) {
+// ends at a view in `K`, or with a system call at a view in `A`, or in a page fault or a stall at a view in
+// `I`. `resumed` is the resume flag
+// with which it started.
+record Running(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, I, K, A: Views, resumed: Bool, f: Frames, t: Tables, j: Fin(n), c: Processor, m: Memory<Fin(n)>, rest: Prog<Regs>) {
     start: Regs,
     mem: Bytewise,
     backed: Backed(_, cpu, isRam, own, f, t, j, c, m, mem),
     plain: Plain(Regs::paging(c.regs)),
     status: c.status == Status::running(EntryPoint::instruction, rest),
-    paging: Regs::paging(c.regs) == Regs::paging(start),
-    runs: Prog::Runs(own, Frames::place(f), |r', _, m| Ends(K, start, r', m), |e, r', m| Refused(own, I, start, e, r', m), rest, c.regs, mem)
+    flag: start.systemFlags.rf == resumed,
+    switches: Regs::switches(c.regs) == Regs::switches(start),
+    runs: Prog::Runs(own, Frames::place(f), |r', _, m| SysCall::Comes(I, K, A, start, r', m), |e, r', m| Refused(own, I, start, e, r', m), rest, c.regs, mem)
 }
 
 namespace ProcessorEvent {
@@ -125,19 +130,30 @@ namespace ProcessorEvent {
     }
 }
 
+// With `r` the thread has asked the kernel for something, at a view in `A`, whose bytes processor `j` still
+// sees.
+record Asks(n: Nat, own: Rights, A: Views, f: Frames, j: Fin(n), r: Regs, m: Memory<Fin(n)>) {
+    view: View,
+    entered: SysCall::Entered(view, r),
+    data: (la: Linear) → Rights::Readable(own, la) → seenAt(m, j, f, la) == view.mem(la),
+    holds: A(view)
+}
+
 // What a step of the thread's processor does in the middle of an instruction.
-inductive Turn(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, I, K: Views, f: Frames, t: Tables, j: Fin(n), c: Processor, m: Memory<Fin(n)>, rest: Prog<Regs>, e: ProcessorEvent, c': Processor, m': Memory<Fin(n)>) {
-    idle(now: Running(_, cpu, isRam, own, I, K, f, t, j, c', m', rest), quiet: ProcessorEvent::executes(e) == false),
-    replied(q: Req, k: Req::Ans(q) → Prog<Regs>, a: Req::Ans(q), asked: rest == Prog::ask(q, k), now: Running(_, cpu, isRam, own, I, K, f, t, j, c', m', k(a)), goes: ProcessorEvent::ends(e) == false),
-    finished(r: Regs, is: e == ProcessorEvent::commit(EntryPoint::instruction, r), now: At(_, cpu, isRam, own, K, f, t, j, c', m'), ready: c'.status == Status::ready),
+inductive Turn(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, I, K, A: Views, resumed: Bool, f: Frames, t: Tables, j: Fin(n), c: Processor, m: Memory<Fin(n)>, rest: Prog<Regs>, e: ProcessorEvent, c': Processor, m': Memory<Fin(n)>) {
+    idle(now: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c', m', rest), quiet: ProcessorEvent::executes(e) == false),
+    replied(q: Req, k: Req::Ans(q) → Prog<Regs>, a: Req::Ans(q), asked: rest == Prog::ask(q, k), now: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c', m', k(a)), goes: ProcessorEvent::ends(e) == false),
+    finished(r: Regs, is: e == ProcessorEvent::commit(EntryPoint::instruction, r), now: At(_, cpu, isRam, own, K, f, t, j, c', m'), ready: c'.status == Status::ready, user: InUser(r)),
+    stalled(r: Regs, is: e == ProcessorEvent::commit(EntryPoint::instruction, r), fresh: resumed == false, resumes: r.systemFlags.rf == true, regs: c'.regs == r, now: At(_, cpu, isRam, own, I, f, t, j, c', m'), ready: c'.status == Status::ready, user: InUser(r)),
+    asked(r: Regs, is: e == ProcessorEvent::commit(EntryPoint::instruction, r), asks: Asks(_, own, A, f, j, r, m')),
     refused(x: Exception, is: e == ProcessorEvent::raise(x), la: Linear, kind: AccessKind, cause: PageFaultCause, fault: x == Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause), may: Rights::Permits(own, kind, la), was: At(_, cpu, isRam, own, I, f, t, j, c, m))
 }
 
 // What a step of the thread's processor does between instructions. Here every start from `I` leads on
-// to `K`.
-inductive Begin(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, I, K: Views, f: Frames, t: Tables, j: Fin(n), c: Processor, m: Memory<Fin(n)>, e: ProcessorEvent, c': Processor, m': Memory<Fin(n)>) {
-    idle(now: At(_, cpu, isRam, own, I, f, t, j, c', m'), ready: c'.status == Status::ready, quiet: ProcessorEvent::executes(e) == false),
-    begun(rest: Prog<Regs>, now: Running(_, cpu, isRam, own, I, K, f, t, j, c', m', rest), goes: ProcessorEvent::ends(e) == false),
+// to `K` or `A`.
+inductive Begin(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, I, K, A: Views, f: Frames, t: Tables, j: Fin(n), c: Processor, m: Memory<Fin(n)>, e: ProcessorEvent, c': Processor, m': Memory<Fin(n)>) {
+    idle(now: At(_, cpu, isRam, own, I, f, t, j, c', m'), ready: c'.status == Status::ready, regs: c'.regs == c.regs, quiet: ProcessorEvent::executes(e) == false),
+    begun(rest: Prog<Regs>, now: Running(_, cpu, isRam, own, I, K, A, c.regs.systemFlags.rf, f, t, j, c', m', rest), goes: ProcessorEvent::ends(e) == false),
     interrupted(x: Accepted, is: e == ProcessorEvent::interrupt(x))
 }
 
@@ -177,20 +193,21 @@ namespace Status {
 }
 
 namespace Running {
-    theorem of_idle({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { rest: Prog<Regs> }, { e: ProcessorEvent }, c': Processor, m': Memory<Fin(n)>, h: Running(_, cpu, isRam, own, I, K, f, t, j, c, m, rest), i: Idle(_, cpu, isRam, own, f, t, j, c, h.mem, e, c', m')): Turn(_, cpu, isRam, own, I, K, f, t, j, c, m, rest, e, c', m') { Turn::idle(Running(start = h.start, mem = h.mem, backed = i.backed, plain = eq_subst_l(|r: Regs| Plain(Regs::paging(r)), i.regs, h.plain), status = chain(i.status, h.status), paging = chain(same_image(Regs::paging, i.regs), h.paging), runs = eq_subst_l(|r: Regs| Prog::Runs(own, Frames::place(f), |r', _, m| Ends(K, h.start, r', m), |e, r', m| Refused(own, I, h.start, e, r', m), rest, r, h.mem), i.regs, h.runs)), i.quiet) }
+    theorem of_idle({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K, A: Views }, { resumed: Bool }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { rest: Prog<Regs> }, { e: ProcessorEvent }, c': Processor, m': Memory<Fin(n)>, h: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest), i: Idle(_, cpu, isRam, own, f, t, j, c, h.mem, e, c', m')): Turn(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest, e, c', m') { Turn::idle(Running(start = h.start, mem = h.mem, backed = i.backed, plain = eq_subst_l(|r: Regs| Plain(Regs::paging(r)), i.regs, h.plain), status = chain(i.status, h.status), flag = h.flag, switches = chain(same_image(Regs::switches, i.regs), h.switches), runs = eq_subst_l(|r: Regs| Prog::Runs(own, Frames::place(f), |r', _, m| SysCall::Comes(I, K, A, h.start, r', m), |e, r', m| Refused(own, I, h.start, e, r', m), rest, r, h.mem), i.regs, h.runs)), i.quiet) }
 
     // The bytes of the view at the end are those in memory.
-    theorem ended({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { V: Views }, { j: Fin(n) }, c, c': Processor, { m, m': Memory<Fin(n)> }, { f: Frames }, { t: Tables }, { mem: Bytewise }, start: Regs, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), same: m' == m, tlb: c'.tlb == c.tlb, ahead: c'.readAhead == c.readAhead, paging: Regs::paging(c.regs) == Regs::paging(start), h: Ends(V, start, c'.regs, mem)): At(_, cpu, isRam, own, V, f, t, j, c', m') {
-        have pages: Regs::paging(c'.regs) == Regs::paging(c.regs) = chain(h.paging, flip(paging));
+    theorem ended({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { V: Views }, { j: Fin(n) }, c, c': Processor, { m, m': Memory<Fin(n)> }, { f: Frames }, { t: Tables }, { mem: Bytewise }, start: Regs, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), same: m' == m, tlb: c'.tlb == c.tlb, ahead: c'.readAhead == c.readAhead, switches: Regs::switches(c.regs) == Regs::switches(start), h: Ends(V, start, c'.regs, mem)): At(_, cpu, isRam, own, V, f, t, j, c', m') {
+        have same_switches: Regs::switches(c'.regs) == Regs::switches(c.regs) = chain(h.switches, flip(switches));
+        have pages: Regs::paging(c'.regs) == Regs::paging(c.regs) = same_image(|s: Switches| s.paging, same_switches);
         have mapped: Mapped(cpu, isRam, own, Regs::paging(c'.regs), f, t) = eq_subst_l(|r: Paging| Mapped(cpu, isRam, own, r, f, t), pages, b.mapped);
         have cached: Cached(cpu, Regs::paging(c'.regs), t, c'.tlb) = eq_subst_l(|r: Paging| Cached(cpu, r, t, c'.tlb), pages, eq_subst_l(|tlb: Tlb| Cached(cpu, Regs::paging(c.regs), t, tlb), tlb, b.cached));
         have early: EarlyRight::All(own, f, h.view.mem, c'.readAhead) = |x, held| EarlyRight::same_mem(h.mem, b.early(x, chain(flip(ahead), held)));
-        At(view = h.view, backed = Backed::make(c', m', b.placed, mapped, Holding::same_mem(h.mem, Holding::still(b.holding, same)), cached, early), regs = h.regs, holds = h.post)
+        At(view = h.view, backed = Backed::make(c', m', b.placed, eq_subst_l(Offers(own.features, cpu), same_switches, b.offers), mapped, Holding::same_mem(h.mem, Holding::still(b.holding, same)), cached, early), regs = h.regs, holds = h.post)
     }
 
-    theorem steps({ n: Nat }, { isa: Isa }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { rest: Prog<Regs> }, { e: ProcessorEvent }, h: Running(_, cpu, isRam, own, I, K, f, t, j, c, m, rest), s: Processor::Step(isa, p, cpu, isRam, c, e, c'), served: Served(_, own, f, t, j, m, h.mem, e, m')): Turn(_, cpu, isRam, own, I, K, f, t, j, c, m, rest, e, c', m') {
+    theorem steps({ n: Nat }, { isa: Isa }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K, A: Views }, { resumed: Bool }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { rest: Prog<Regs> }, { e: ProcessorEvent }, h: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest), s: Processor::Step(isa, p, cpu, isRam, c, e, c'), served: Served(_, own, f, t, j, m, h.mem, e, m')): Turn(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest, e, c', m') {
         let place = Frames::place(f);
-        let done = |r': Regs, x: Regs, m: Bytewise| Ends(K, h.start, r', m);
+        let done = |r': Regs, x: Regs, m: Bytewise| SysCall::Comes(I, K, A, h.start, r', m);
         let fault = |e: Exception, r': Regs, m: Bytewise| Refused(own, I, h.start, e, r', m);
         have runs_as: (entry: EntryPoint, rest': Prog<Regs>) → c.status == Status::running(entry, rest') → Prog::Runs(own, place, done, fault, rest', c.regs, h.mem) = |entry, rest', now| eq_subst_r(|x: Prog<Regs>| Prog::Runs(own, place, done, fault, x, c.regs, h.mem), Status::same_rest(h.status, now), h.runs);
         have not_ready: c.status == Status::ready → Empty = |now| impossible_tf(chain(flip(same_image(Status::isRunning, h.status)), same_image(Status::isRunning, now)));
@@ -199,22 +216,31 @@ namespace Running {
             answer(entry, q, k, a, e, c'', asking, answer) => {
                 let w = Replied::replies(k, h.backed, h.plain, runs_as(entry, Prog::ask(q, k), asking), answer, served);
                 let after = c'' with { status = Status::running(entry, k(a)), readAhead = Option::bind(c.readAhead, |x| ReadAhead::after(x, Regs::paging(c.regs), ProcessorEvent::isWalkUpdate(e), q)) };
-                have mapped: Mapped(cpu, isRam, own, Regs::paging(c''.regs), f, t) = eq_subst_l(|r: Paging| Mapped(cpu, isRam, own, r, f, t), w.paging, h.backed.mapped);
-                have cached: Cached(cpu, Regs::paging(c''.regs), t, c''.tlb) = eq_subst_l(|r: Paging| Cached(cpu, r, t, c''.tlb), w.paging, w.cached);
-                Turn::replied(q, k, a, Status::same_rest(h.status, asking), Running(start = h.start, mem = w.mem, backed = Backed::make(after, m', h.backed.placed, mapped, w.holding, cached, w.early), plain = eq_subst_l(Plain, w.paging, h.plain), status = same_image(|entry| Status::running(entry, k(a)), Status::same_entry(h.status, asking)), paging = chain(w.paging, h.paging), runs = w.runs), ProcessorEvent::answer_goes(answer))
+                have pages: Regs::paging(c''.regs) == Regs::paging(c.regs) = same_image(|s: Switches| s.paging, w.switches);
+                have mapped: Mapped(cpu, isRam, own, Regs::paging(c''.regs), f, t) = eq_subst_l(|r: Paging| Mapped(cpu, isRam, own, r, f, t), pages, h.backed.mapped);
+                have cached: Cached(cpu, Regs::paging(c''.regs), t, c''.tlb) = eq_subst_l(|r: Paging| Cached(cpu, r, t, c''.tlb), pages, w.cached);
+                Turn::replied(q, k, a, Status::same_rest(h.status, asking), Running(start = h.start, mem = w.mem, backed = Backed::make(after, m', h.backed.placed, eq_subst_l(Offers(own.features, cpu), w.switches, h.backed.offers), mapped, w.holding, cached, w.early), plain = eq_subst_l(Plain, pages, h.plain), status = same_image(|entry| Status::running(entry, k(a)), Status::same_entry(h.status, asking)), flag = h.flag, switches = chain(w.switches, h.switches), runs = w.runs), ProcessorEvent::answer_goes(answer))
             },
             answerEarly(entry, q, k, a, e, x, asking, held, answer) => {
                 have next: Prog::Runs(own, place, done, fault, k(a), c.regs, h.mem) = Replied::replies_early(q, k, a, e, x, h.backed, runs_as(entry, Prog::ask(q, k), asking), held, answer);
                 let after = c with { status = Status::running(entry, k(a)), readAhead = Some(ReadAhead::pop(x)) };
-                Turn::replied(q, k, a, Status::same_rest(h.status, asking), Running(start = h.start, mem = h.mem, backed = Backed::make(after, m', h.backed.placed, h.backed.mapped, Holding::still(h.backed.holding, served), h.backed.cached, EarlyRight::some(EarlyRight::popped(h.backed.early(x, held)))), plain = h.plain, status = same_image(|entry| Status::running(entry, k(a)), Status::same_entry(h.status, asking)), paging = h.paging, runs = next), Refl())
+                Turn::replied(q, k, a, Status::same_rest(h.status, asking), Running(start = h.start, mem = h.mem, backed = Backed::make(after, m', h.backed.placed, h.backed.offers, h.backed.mapped, Holding::still(h.backed.holding, served), h.backed.cached, EarlyRight::some(EarlyRight::popped(h.backed.early(x, held)))), plain = h.plain, status = same_image(|entry| Status::running(entry, k(a)), Status::same_entry(h.status, asking)), flag = h.flag, switches = h.switches, runs = next), Refl())
             },
-            commit(entry, r, now) => Turn::finished(r, same_image(|entry| ProcessorEvent::commit(entry, r), Status::same_entry(h.status, now)), ended(c, c with { regs = r, status = Status::ready }, h.start, h.backed, served, Refl(), Refl(), h.paging, runs_as(entry, Prog::ret(r), now)), Refl()),
+            commit(entry, r, now) => {
+                let c' = c with { regs = r, status = Status::ready };
+                have is: ProcessorEvent::commit(entry, r) == ProcessorEvent::commit(EntryPoint::instruction, r) = same_image(|entry| ProcessorEvent::commit(entry, r), Status::same_entry(h.status, now));
+                match runs_as(entry, Prog::ret(r), now) {
+                    asks(a) => Turn::asked(r, is, Asks(view = a.view, entered = a.entered, data = λ la may => chain(map_eq(λ(m: Memory<Fin(n)>) => seenAt(m, j, f, la), _, _, served), chain(h.backed.holding.data(la, may), a.mem(la))), holds = a.holds)),
+                    stops(ends(e)) => Turn::finished(r, is, ended(c, c', h.start, h.backed, served, Refl(), Refl(), h.switches, e), Refl(), e.regs.user),
+                    stops(stalls(fresh, resumes, e)) => Turn::stalled(r, is, chain(flip(h.flag), fresh), resumes, Refl(), ended(c, c', h.start, h.backed, served, Refl(), Refl(), h.switches, e), Refl(), e.regs.user)
+                }
+            },
             stop(entry, s, now) => false_elim(runs_as(entry, Prog::exit(Exit::stop(s)), now)),
             resume(entry, now) => false_elim(runs_as(entry, Prog::exit(Exit::resume), now)),
             wake(masked, now) => impossible_tf(chain(flip(same_image(Status::isRunning, h.status)), same_image(Status::isRunning, now))),
             raise(entry, x, now) => {
                 let w = runs_as(entry, Prog::exit(Exit::raise(x)), now);
-                Turn::refused(x, Refl(), w.la, w.kind, w.cause, w.what, w.may, ended(c, c, h.start, h.backed, Refl(), Refl(), Refl(), h.paging, w.again))
+                Turn::refused(x, Refl(), w.la, w.kind, w.cause, w.what, w.may, ended(c, c, h.start, h.backed, Refl(), Refl(), Refl(), h.switches, w.again))
             },
             interrupt(x, _, admitted, _) => impossible_ft(eq_subst_r(|s: Status| Status::accepts(s, x) == true, h.status, admitted)),
             receive(x) => of_idle(c with { apic = Apic::receive(c.apic, x) }, m', h, Idle::hears(m', h.backed, x, Apic::receive(c.apic, x), served)),
@@ -230,20 +256,20 @@ namespace Running {
 }
 
 namespace At {
-    theorem of_idle({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { e: ProcessorEvent }, c': Processor, m': Memory<Fin(n)>, h: At(_, cpu, isRam, own, I, f, t, j, c, m), ready: c.status == Status::ready, i: Idle(_, cpu, isRam, own, f, t, j, c, h.view.mem, e, c', m')): Begin(_, cpu, isRam, own, I, K, f, t, j, c, m, e, c', m') { Begin::idle(At(view = h.view, backed = i.backed, regs = eq_subst_l(View::Registers(h.view), i.regs, h.regs), holds = h.holds), chain(i.status, ready), i.quiet) }
+    theorem of_idle({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K, A: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { e: ProcessorEvent }, c': Processor, m': Memory<Fin(n)>, h: At(_, cpu, isRam, own, I, f, t, j, c, m), ready: c.status == Status::ready, i: Idle(_, cpu, isRam, own, f, t, j, c, h.view.mem, e, c', m')): Begin(_, cpu, isRam, own, I, K, A, f, t, j, c, m, e, c', m') { Begin::idle(At(view = h.view, backed = i.backed, regs = eq_subst_l(View::Registers(h.view), i.regs, h.regs), holds = h.holds), chain(i.status, ready), i.regs, i.quiet) }
 
     theorem not_running({ s: Status }, { entry: EntryPoint }, { rest: Prog<Regs> }, h: s == Status::ready, k: s == Status::running(entry, rest)): Empty { impossible_ft(chain(flip(same_image(Status::isRunning, h)), same_image(Status::isRunning, k))) }
 
     // How the next instruction begins and ends from any registers that show a view in `I`.
-    fn Leads(isa: Isa, cpu: CpuModel, own: Rights, I, K: Views) → Sort { (v: View, f: Frames, r: Regs) → I(v) → View::Registers(v, r) → Prog::Runs(own, Frames::place(f), |r', _, m| Ends(K, r, r', m), |e, r', m| Refused(own, I, r, e, r', m), isa(cpu, r, EntryPoint::instruction), r, v.mem) }
+    fn Leads(isa: Isa, cpu: CpuModel, own: Rights, I, K, A: Views) → Sort { (v: View, f: Frames, r: Regs) → I(v) → View::Registers(v, r) → Offers(own.features, cpu, Regs::switches(r)) → Frames::Apart(own, f) → Prog::Runs(own, Frames::place(f), |r', _, m| SysCall::Comes(I, K, A, r, r', m), |e, r', m| Refused(own, I, r, e, r', m), isa(cpu, r, EntryPoint::instruction), r, v.mem) }
 
-    theorem steps({ n: Nat }, { isa: Isa }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { e: ProcessorEvent }, leads: Leads(isa, cpu, own, I, K), h: At(_, cpu, isRam, own, I, f, t, j, c, m), ready: c.status == Status::ready, s: Processor::Step(isa, p, cpu, isRam, c, e, c'), served: Served(_, own, f, t, j, m, h.view.mem, e, m')): Begin(_, cpu, isRam, own, I, K, f, t, j, c, m, e, c', m') {
+    theorem steps({ n: Nat }, { isa: Isa }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K, A: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { e: ProcessorEvent }, leads: Leads(isa, cpu, own, I, K, A), h: At(_, cpu, isRam, own, I, f, t, j, c, m), ready: c.status == Status::ready, s: Processor::Step(isa, p, cpu, isRam, c, e, c'), served: Served(_, own, f, t, j, m, h.view.mem, e, m')): Begin(_, cpu, isRam, own, I, K, A, f, t, j, c, m, e, c', m') {
         let b = h.backed;
         have plain: Plain(Regs::paging(c.regs)) = InUser::plain(c.regs, h.regs.user);
         match s generalizing (served) {
             start(_) => {
                 let c' = c with { status = Status::running(EntryPoint::instruction, isa(cpu, c.regs, EntryPoint::instruction)) };
-                Begin::begun(isa(cpu, c.regs, EntryPoint::instruction), Running(start = c.regs, mem = h.view.mem, backed = Backed::make(c', m', b.placed, b.mapped, Holding::still(b.holding, served), b.cached, b.early), plain = plain, status = Refl(), paging = Refl(), runs = leads(h.view, f, c.regs, h.holds, h.regs)), Refl())
+                Begin::begun(isa(cpu, c.regs, EntryPoint::instruction), Running(start = c.regs, mem = h.view.mem, backed = Backed::make(c', m', b.placed, b.offers, b.mapped, Holding::still(b.holding, served), b.cached, b.early), plain = plain, status = Refl(), flag = Refl(), switches = Refl(), runs = leads(h.view, f, c.regs, h.holds, h.regs, b.offers, b.placed.apart)), Refl())
             },
             answer(_, _, _, _, _, _, now, _) => false_elim(not_running(ready, now)),
             answerEarly(_, _, _, _, _, _, now, _, _) => false_elim(not_running(ready, now)),

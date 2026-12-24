@@ -8,23 +8,14 @@ export import std::core::condition;
 import std::core::loop;
 
 namespace Nat {
-    // workaround: [[nat-times-sealed-in-refl]]. `*` is another function than the
-    // `mul` that `/`, `%` and `^` speak of. This says that they agree.
-    theorem mul_eq(a, b: ℕ): a * b = mul(a, b) { by omega }
-
-    theorem times_comm(a, b: ℕ): a * b = b * a { by ring }
-
-    theorem times_assoc(a, b, c: ℕ): a * b * c = a * (b * c) { by ring }
-
     // A proof for `n` may use the claim for every smaller number.
-    theorem strong_induction(P: ℕ → Sort, step: ∀ n: ℕ, (∀ m: ℕ, m < n → P(m)) → P(n), n: ℕ): P(n) {
+    theorem strong_induction.[u](P: ℕ → Sort(u), step: ∀ n: ℕ, (∀ m: ℕ, m < n → P(m)) → P(n), n: ℕ): P(n) {
         measure_induction(λ m => m, P, step, Succ(n), n, by omega)
     }
 
     theorem le_split({ a, b: ℕ }, h: a <= b): ∃ k: ℕ, b = a + k { ⟨b - a, by omega⟩ }
 
     theorem mul_le({ a, b, c, d: ℕ }, h: a <= b, g: c <= d): a * c <= b * d {
-        rw(mul_eq(a, c), mul_eq(b, d));
         mul_le_mono(_, _, _, _, h, g)
     }
 
@@ -64,7 +55,7 @@ namespace Nat {
     }
 
     theorem div_add_mod(n, d: ℕ): d * (n / d) + n % d = n {
-        have swap: d * (n / d) = mul(n / d, d) := trans(_, _, _, mul_eq(d, n / d), mul_comm(d, n / d));
+        have swap: d * (n / d) = (n / d) * d := mul_comm(d, n / d);
         rw(swap);
         div_mul_add_mod(n, d)
     }
@@ -89,7 +80,7 @@ namespace Nat {
     // The quotient and the remainder are the only two numbers with this.
     theorem div_mod_unique({ n, d, q, r: ℕ }, parts: n = d * q + r, small: r < d): n / d = q ∧ n % d = r {
         have swap: d * q = q * d := by ring;
-        div_mod_unique(n, d, q, r, by omega, small)
+        std::num::nat::div_mod_unique(n, d, q, r, by omega, small)
     }
 
     theorem mul_pos({ a, b: ℕ }, h: 0 < a, g: 0 < b): 0 < a * b {
@@ -178,5 +169,5 @@ namespace Nat {
         (div_mod_unique(parts, by omega)).left
     }
 
-    theorem pow_sum(a, m, n: ℕ): a ^ (m + n) = a ^ m * a ^ n { by rw(pow_add(a, m, n), mul_eq(a ^ m, a ^ n)) }
+    theorem pow_sum(a, m, n: ℕ): a ^ (m + n) = a ^ m * a ^ n { pow_add(a, m, n) }
 }

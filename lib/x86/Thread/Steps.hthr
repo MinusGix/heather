@@ -1,4 +1,5 @@
 // What the next instruction does to a thread, and where a thread gets to. This file is ours.
+import x86::Thread::Features;
 import x86::Base::Prelude;
 import x86::Base::Size;
 import x86::Base::Address;
@@ -21,13 +22,18 @@ import x86::Thread::View;
 import std::num;
 
 // From view `v`, every way to run one instruction of the full model leads to a view in `K`, unless
-// a page fault first sends the thread back to a view in `I`.
-fn Steps(own: Rights, v: View, I, K: Views) → Sort { (cpu: CpuModel, f: Frames, r: Regs) → View::Registers(v, r) → Prog::Runs(own, Frames::place(f), |r', _, m| Ends(K, r, r', m), |e, r', m| Refused(own, I, r, e, r', m), Isa::x86Isa(cpu, r, EntryPoint::instruction), r, v.mem) }
+// it first sends the thread back to a view in `I`, by a page fault or a stall.
+fn Steps(own: Rights, v: View, I, K: Views) → Sort { (cpu: CpuModel, f: Frames, r: Regs) → View::Registers(v, r) → Offers(own.features, cpu, Regs::switches(r)) → Frames::Apart(own, f) → Prog::Runs(own, Frames::place(f), |r', _, m| Stops(I, K, r, r', m), |e, r', m| Refused(own, I, r, e, r', m), Isa::x86Isa(cpu, r, EntryPoint::instruction), r, v.mem) }
 
 // Every run of the thread from `v` gets to a view in `Q`.
 inductive Eventually(own: Rights, Q: Views): View → Sort(1) {
     now(v: View, holds: Q(v)): Eventually(own, Q, v),
-    // `I` holds the views from which the instruction may start again after a page fault. It is just
-    // `v`, except where a processor may save new flags before the fault.
+    // `I` holds the views from which the instruction may start again. It is just `v`, except where a
+    // processor may save new flags, a count or something stored before a page fault.
     step(v: View, I, K: Views, here: I(v), steps: (w: View) → I(w) → Steps(own, w, I, K), next: (w: View) → K(w) → Eventually(own, Q, w)): Eventually(own, Q, v)
+}
+
+namespace Eventually {
+    // The same view, said in another way.
+    theorem along({ own: Rights }, { Q: Views }, { v, w: View }, e: v == w, h: Eventually(own, Q, v)): Eventually(own, Q, w) { J(|w: View, q: v == w| Eventually(own, Q, w), h, e) }
 }

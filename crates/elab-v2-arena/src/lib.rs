@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, elaboration experiment.
+mod blame;
 mod block;
 mod condition;
 mod loops;
@@ -38,22 +39,26 @@ mod declared;
 mod guess;
 mod operators;
 mod notation;
+mod two_types;
 mod registrations;
 mod hydration;
 mod info;
 mod stop;
 pub use stop::Stop;
-pub use hydration::{BlockForm, Form, Imports};
+pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, Slots};
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
+mod missing;
 mod names;
 pub use names::Access;
 use heather_trace as trace;
 use heather_k1::hash::HashMap;
 use names::Names;
 mod nominal;
+mod values;
+mod arms;
 pub use nominal::parents;
 mod side;
 mod solve;
@@ -77,6 +82,10 @@ pub struct Error {
     /// Text for the reader in place of `message`, naming the terms involved.
     shown: Option<Box<str>>,
 }
+const HOLE: &str = "unsolved hole `";
+const REJECTED: &str = "K1 rejected declaration";
+const HAS_HOLE: &str = "this declaration has a hole";
+
 // `message` is the stable reason. The shown text depends on local names.
 impl PartialEq for Error {
     fn eq(&self, other: &Self) -> bool {
@@ -85,6 +94,10 @@ impl PartialEq for Error {
 }
 impl Error {
     pub fn is_resource_error(&self) -> bool { self.resource }
+    /// Whether this is about a hole that someone wrote, such as `?goal`.
+    pub fn is_hole(&self) -> bool { self.message.starts_with(HOLE) }
+    /// Whether this says no more than that there was a hole. See [Module::list_holes].
+    pub fn is_from_hole(&self) -> bool { self.is_hole() || [HAS_HOLE, solve::UNSOLVED].contains(&&*self.message) }
 
     /// The cases that one proof fails in, as one error.
     fn each(by: &str, failed: Vec<(String, Box<Error>)>, of: usize, what: &str) -> Option<Box<Error>> {
@@ -287,7 +300,8 @@ pub struct Module {
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
     names: Names,
-    importing: bool,
+    /// The loops in functions, and their equations.
+    loops: heather_k1::hash::HashSet<u32>,
     scope: String,
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     /// The functions and fields that take something as `&mut`.
@@ -308,15 +322,23 @@ pub struct Module {
     links: HashMap<String, (u32, String)>,
     // Operators that the module being replayed knows nothing of.
     unlinked: Vec<String>,
-    // Classes that declare operators, functions with a symbol, and those of
-    // both that a replayed module doesn't know.
+    // Classes that declare operators, and functions with a symbol.
     operator_classes: Vec<u32>,
     notations: Vec<(&'static str, u32)>,
-    hidden_classes: Vec<u32>,
+    /// Those of both that a replayed module doesn't know, and instances.
+    unknown: heather_k1::hash::HashSet<u32>,
+    /// What is declared as `priv`. See [Module::knows].
+    private: heather_k1::hash::HashSet<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
     format_on_demand: bool,
+    /// Whether an error left that out. See [Self::told_less].
+    told_less: std::cell::Cell<bool>,
+    /// What isn't there because its declaration failed. See [Self::leave_out].
+    missing: missing::Missing,
+    /// The holes found so far, if someone wants all of them. See [Self::list_holes].
+    holes: Option<std::cell::RefCell<Vec<Error>>>,
     // Record on-demand editor info (goals, types, block scopes). Off by default.
     record_info: bool,
     info: std::cell::RefCell<Vec<InfoItem>>,
@@ -331,6 +353,10 @@ pub struct Module {
     /// Whether a default ran a tactic, which the source here doesn't mention.
     asked: std::cell::Cell<bool>,
     certain: bool,
+    /// A refusal that belongs where the source of a function is, and the
+    /// expressions of the function that is looked at for that.
+    blamed: std::cell::RefCell<Option<blame::Blamed>>,
+    written: std::cell::RefCell<Option<blame::Written>>,
 }
 impl Default for Module {
     fn default() -> Self {
@@ -364,7 +390,7 @@ impl Module {
             arities: HashMap::default(),
             db: db.into(),
             names: Names::default(),
-            importing: false,
+            loops: Default::default(),
             scope: String::new(),
             defaults: HashMap::default(),
             lends: HashMap::default(),
@@ -385,9 +411,13 @@ impl Module {
             unlinked: vec![],
             operator_classes: vec![],
             notations: vec![],
-            hidden_classes: vec![],
+            unknown: Default::default(),
+            private: Default::default(),
             explaining: false,
             format_on_demand: false,
+            told_less: Default::default(),
+            missing: Default::default(),
+            holes: None,
             record_info: false,
             info: Default::default(),
             stop: None,
@@ -396,6 +426,8 @@ impl Module {
             presumed: std::cell::Cell::new(false),
             asked: std::cell::Cell::new(false),
             certain: false,
+            blamed: Default::default(),
+            written: Default::default(),
         }
     }
 }
@@ -407,27 +439,12 @@ impl Module {
         })
     }
 
-    /// Replay checked dependencies with module-local unfoldings sealed.
-    pub fn extend_import(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked))
-        -> std::result::Result<(), Error>
-    {
-        self.importing = true;
-        let result = self.extend_with(ast, accept);
-        self.importing = false;
-        result
-    }
-
-    /// The same as [Self::extend_with], or with `imported` as
-    /// [Self::extend_import], for syntax that can change on the way. It is as
-    /// before afterwards. Use this to elaborate a file one declaration at a
-    /// time: the others copy the file if a declaration in it has class bounds.
-    pub fn extend_in_place(&mut self, ast: &mut s::Ast<'_>, imported: bool, accept: impl FnMut(Checked))
-        -> std::result::Result<(), Error>
-    {
+    /// The same as [Self::extend_with] for syntax that can change on the way. It
+    /// is as before afterwards. Use this to elaborate a file one declaration at
+    /// a time: the others copy the file if a declaration in it has class bounds.
+    pub fn extend_in_place(&mut self, ast: &mut s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         let mut tree = Cow::Owned(std::mem::take(ast));
-        self.importing = imported;
         let result = self.extend_tree(&mut tree, accept);
-        self.importing = false;
         *ast = tree.into_owned();
         result
     }
@@ -436,6 +453,31 @@ impl Module {
     pub fn stop_when(&mut self, stop: Option<Stop>) { self.stop = stop; }
 
     pub fn set_format_on_demand(&mut self, on: bool) { self.format_on_demand = on; }
+
+    /// Whether an error since the last call said less than it can with
+    /// [Self::set_format_on_demand]. Most errors with imports on demand only
+    /// mean that one is missing, and formatting them takes long.
+    pub fn told_less(&self) -> bool { self.told_less.take() }
+
+    fn tells_all(&self) -> bool {
+        let all = !self.on_demand() || self.format_on_demand;
+        if !all { self.told_less.set(true) }
+        all
+    }
+
+    /// Go on after a hole, as if a value was there, and keep what it says. A
+    /// declaration with a hole still fails.
+    pub fn list_holes(&mut self, on: bool) { self.holes = on.then(Default::default); }
+
+    /// The holes since the last call, each once.
+    pub fn take_holes(&mut self) -> Vec<Error> {
+        let mut found: Vec<Error> = vec![];
+        // A declaration can be tried in several ways. The last one knows most.
+        for e in self.holes.as_mut().map(|h| std::mem::take(h.get_mut())).unwrap_or_default().into_iter().rev() {
+            if !found.iter().any(|old| old.span == e.span) { found.push(e) }
+        }
+        found
+    }
 
     pub fn set_recording_info(&mut self, on: bool) {
         self.record_info = on;
@@ -493,7 +535,7 @@ impl Module {
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         let mut ast = Cow::Borrowed(ast);
         if ast.has_sections() { ast.to_mut().splice_sections(); }
-        if let Some((span, message)) = ast.unread() { return Err(Error { span, message: message.into(), .."unread form".into() }) }
+        if let Some((span, message)) = ast.unread().into_iter().next() { return Err(Error { span, message, .."unread form".into() }) }
         self.extend_tree(&mut ast, accept)
     }
 
@@ -502,21 +544,21 @@ impl Module {
             return Err(Error { span: e.span, .."parse error".into() });
         }
         if ast.has_sections() { ast.to_mut().splice_sections(); }
+        if ast.has_rules() { ast.to_mut().add_rules(); }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
         self.grind.begin(ast, self.count);
         let roots = ast.roots.clone();
         let mut scratch = self.scratch.take().unwrap_or_default();
-        scratch.arena.levels.stop = self.stop.clone().filter(|_| !self.importing);
+        scratch.arena.levels.stop = self.stop.clone();
         // A file can introduce prerequisites before its first omega proof.
         // Stage their IDs too: switching arenas after publication is unsafe.
         if self.auto_intern && self.is_empty()
             && ((ast.symbols.contains(&"omega")
-                && omega::requested(ast, Span { start: 0, end: u32::MAX }).1)
+                && omega::requested(ast, Span { start: 0, end: u32::MAX }).omega)
                 || decreases::has_decreases(ast))
         {
             let mut candidate = Self::with_interning(true);
-            candidate.importing = self.importing;
             candidate.grind.begin(ast, 0);
             candidate.producers.clone_from(&self.producers);
             let mut staged = vec![];
@@ -533,7 +575,7 @@ impl Module {
             }
             // Rebuild any accepted prefix in the original arena on failure.
         }
-        let _phase = (!self.importing).then(|| trace::phase("elaborate"));
+        let _phase = trace::phase("elaborate");
         let result = self.items(ast, &roots, &mut accept, &mut scratch);
         self.steps += scratch.arena.levels.take_steps();
         if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
@@ -615,24 +657,23 @@ impl Module {
             let expansion = self.expand_bounds(ast, root);
             let first = self.count as u32;
             let outer = trace::watched();
-            let mut timed = (!self.importing).then(|| trace::declaration(|| self.title(ast, root)));
+            let mut timed = trace::declaration(|| self.title(ast, root));
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
-            let started = if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, &mut emit, scratch) };
+            let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, &mut emit, scratch) };
             let result = started
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_forward(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
-            if let Some(timed) = &mut timed {
-                timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
-            }
+            timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
+            if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
             let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
             expansion.undo(ast);
-            result.map_err(|e| e.at(ast[root].span))?;
+            result.map_err(|e| self.blame(ast, e).at(ast[root].span))?;
             self.derivations.append(first, &mut published);
         }
         Ok(())
@@ -667,7 +708,9 @@ impl Module {
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.certain = false;
-        result.map_err(|_| original)
+        // If a hole has no other answer than the guess that the kernel refused,
+        // the hole is what to look at.
+        result.map_err(|again| if original.message == REJECTED && again.is_hole() { again } else { original })
     }
 
     /// The kernel rejects a whole declaration. Elaborate it again, comparing
@@ -677,13 +720,17 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
     ) -> Result<()> {
-        if rejected.message != "K1 rejected declaration" || rejected.resource || (self.on_demand() && !self.format_on_demand) {
+        // Nothing asks the kernel about a declaration with a hole, so something
+        // else in it can be wrong too.
+        let hole = self.holes.is_some() && rejected.is_from_hole();
+        if !hole && (rejected.message != REJECTED || rejected.resource) || !self.tells_all() {
             return Err(rejected);
         }
         self.explaining = true;
         let again = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.explaining = false;
+        if hole { return again.map_err(|found| if found.is_from_hole() { rejected } else { found }) }
         again.map_err(|found| match found.shown {
             Some(_) => Box::new(Error { message: rejected.message, ..*found }),
             None => rejected,
@@ -709,8 +756,8 @@ impl Module {
             Item::Axiom(..) if let Some(request) = derive_wire::request(ast, root)? => {
                 return self.generate(request, accept)
             }
-            Item::Register(table, path) => return self.register_entry(ast, *table, path),
-            Item::LinkedDesignation(op, path) => return self.link(ast, *op, path),
+            Item::Register(table, path) => return self.register_entry(ast, root, *table, path),
+            Item::LinkedDesignation(op, path) => return self.link(ast, root, *op, path),
             _ => {}
         }
         let Scratch { arena, ctx, memo, children } = scratch;
@@ -764,9 +811,10 @@ impl Module {
             && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
         let name = if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
-        self.fresh(&name).map_err(|e| e.at(h.name.span))?;
+        if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
         arena.levels.bind(ast, h)?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
+        el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;
         let function = matches!(item, Item::Fn(..));
         let defaults = el.header(h, function && !instance)?;
@@ -778,6 +826,7 @@ impl Module {
                 el.own = Some((h.name.kind, lends.clone()));
             }
             el.a.finish_statement(el.module)?;
+            if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
             el.proving = matches!(item, Item::Theorem(..));
             // Only a direct match body can use its minors as the
@@ -789,8 +838,9 @@ impl Module {
                     el.recursive_defaults = &defaults;
                 }
             }
-            let mut body = if anonymous {
-                let Some(X::Call(_, fields)) = b.map(|i| &ast[i].kind) else { return Err("instance fields".into()) };
+            // An import can come without its body.
+            let mut body = if anonymous && let Some(i) = b {
+                let X::Call(_, fields) = &ast[i].kind else { return Err("instance fields".into()) };
                 Some(el.dictionary(ty, fields)?)
             } else if let Some(i) = b && !function && let X::Block(ss, tail) = &ast[i].kind
                 && let own = el.changed_params(i, &h.params)? && !own.is_empty()
@@ -812,7 +862,9 @@ impl Module {
                     Err(e) => return Err(e),
                 })
             } else { None };
-            el.resolve()?;
+            let resolved = el.resolve();
+            el.describe_passed();
+            resolved?;
             el.all_filled()?;
             el.link_universes()?;
             if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
@@ -836,54 +888,78 @@ impl Module {
         let univ_params = arena.levels.generalize()?;
         if matches!(item, Item::Theorem(..)) { arena.settle_proof(ty)?; }
         arena.finish()?;
-        let named = match (item, b) {
+        let mut named = match (item, b) {
             (Item::Fn(..), Some(b)) if !instance => self.named_loops(ast, h, &name, b, &mut found, arena)?,
             _ => vec![],
         };
+        if let Some(mut written) = self.written.take() {
+            let loops: Vec<_> = named.iter().filter_map(|l| Some((l.found.term, self.names.get(&l.name)?, ast[l.found.stmt].span))).collect();
+            let end = written.finish(self, ast, arena, &loops);
+            *self.written.get_mut() = Some(written);
+            return Err(end)
+        }
         let ty = arena.zonk(ty)?;
-        let body = body.map(|x| arena.zonk(x)).transpose()?;
-        let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
+        let mut body = body.map(|x| arena.zonk(x)).transpose()?;
+        if !named.is_empty() {
+            let same = &mut loops::Settled::default();
+            for loops::Named { found, .. } in &mut named {
+                for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = arena.settled(*x, same, 0)? }
+            }
+            body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
+        }
         self.settled()?;
-        let cp = self.db.get_mut().checkpoint();
-        let exporting = trace::phase("export");
-        let inputs = (|| {
-            let loops = self.export_loops(&named, sealed, arena, memo, univ_params)?;
-            let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
-            let mut export = |x| arena.export(self, x, memo, 0);
-            let mut ty = export(ty)?;
-            let mut body = body.map(export).transpose()?;
-            // Export each domain independently of the depth of the telescope.
-            for &(_, dom) in ctx.iter().rev() {
-                let dom = arena.zonk(dom)?;
-                let dom = arena.export(self, dom, memo, 0)?;
-                ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
-                if let Some(x) = body {
-                    body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
+        // With variables for some `let`s first. A type can need the value of one.
+        let waiting = self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty());
+        let mut bound = match body {
+            Some(x) if matches!(item, Item::Fn(..)) && named.is_empty() && !waiting && arena.has_lets && arena.repeats(self, x)? => Some(arena.bind_lets(self, x, &mut HashMap::default(), 0)?).filter(|&y| y != x),
+            _ => None,
+        };
+        let (id, ty, decl, checked, defaults) = loop {
+            let cp = self.db.get_mut().checkpoint();
+            let exporting = trace::phase("export");
+            let inputs = (|| {
+                let loops = self.export_loops(&named, arena, memo, univ_params)?;
+                let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
+                let mut export = |x| arena.export(self, x, memo, 0);
+                let mut ty = export(ty)?;
+                let mut body = bound.or(body).map(export).transpose()?;
+                // Export each domain independently of the depth of the telescope.
+                for &(_, dom) in ctx.iter().rev() {
+                    let dom = arena.zonk(dom)?;
+                    let dom = arena.export(self, dom, memo, 0)?;
+                    ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
+                    if let Some(x) = body {
+                        body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
+                    }
                 }
-            }
-            Ok((ty, body, defaults, loops))
-        })();
-        let (ty, body, defaults, loops) = match inputs {
-            Ok(pair) => pair,
-            Err(e) => {
-                self.db.get_mut().rewind(cp).expect("unpublished inputs");
-                return Err(e);
-            }
-        };
-        let decl = match body {
-            Some(b) if matches!(item, Item::Fn(..)) && !sealed => Decl::Def(ty, b),
-            Some(b) => Decl::Theorem(ty, b),
-            None => Decl::Axiom(ty),
-        };
-        let checked = Checked::Term(CheckedTerm { decl, univ_params });
-        drop(exporting);
-        let checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
-        let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &loops, &checked, arena.fuel, accept)
-                .map(|range| range.start)
-                .inspect_err(|_| self.db.get_mut().rewind(cp).expect("unpublished batch"))
-        } else {
-            self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
+                Ok((ty, body, defaults, loops))
+            })();
+            let holes = self.holes.as_ref().is_some_and(|found| !found.borrow().is_empty());
+            let (ty, body, defaults, loops) = match if holes { Err(HAS_HOLE.into()) } else { inputs } {
+                Ok(pair) => pair,
+                Err(e) => {
+                    self.db.get_mut().rewind(cp).expect("unpublished inputs");
+                    return Err(e);
+                }
+            };
+            let decl = match body {
+                Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+                Some(b) => Decl::Theorem(ty, b),
+                None => Decl::Axiom(ty),
+            };
+            let checked = Checked::Term(CheckedTerm { decl, univ_params });
+            drop(exporting);
+            let checking = trace::phase_of(trace::KERNEL, "declarations");
+            let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+                self.publish(univ_params, &loops, &checked, arena.fuel, accept)
+                    .map(|range| range.start)
+                    .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
+            } else {
+                self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
+            };
+            drop(checking);
+            if id.is_err() && bound.take().is_some() { memo.clear(); continue }
+            break (id, ty, decl, checked, defaults)
         };
         self.count_opened("declarations");
         let id = id.map_err(|e| {
@@ -891,10 +967,9 @@ impl Module {
                     "K1 depth limit exceeded checking declaration"
                 } else if e == k::Error::Fuel && arena.fuel == CERTIFICATE_GAS {
                     LONG_CERTIFICATE
-                } else { "K1 rejected declaration" };
+                } else { REJECTED };
                 Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
             })?;
-        drop(checking);
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
         }
@@ -976,6 +1051,8 @@ struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     function: Option<(&'a s::Header, Index)>,
+    /// The declaration that is being made: its name, and what it is once its type is known.
+    naming: Option<(SymId, &'static str)>,
     // Whether it calls itself on parts of parts.
     deep: bool,
     recursive_defaults: &'b [(usize, defaults::Given)],
@@ -1027,6 +1104,11 @@ struct Elab<'a, 'b> {
     ends: Vec<(Index, std::rc::Rc<lend::Ending>)>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
+    // The names of the equations in `match h: x { … }` around this place.
+    equations: Vec<SymId>,
+    // Where the context has the equations of the arms around this place, and
+    // which come from a `match` that doesn't name them.
+    arms: Vec<(usize, bool)>,
     // The names declared with `mut`.
     vars: Vec<SymId>,
     // The operators that the class being declared gives a meaning to, with the
@@ -1037,6 +1119,8 @@ struct Elab<'a, 'b> {
     /// The next term to check is an argument, and what it leaves open can wait
     /// for the arguments after it.
     leaves: bool,
+    /// Holes that were passed, to say more about them at the end.
+    passed: Vec<tactics::Passed>,
     /// Where the context has the argument of an operator on functions.
     points: Vec<usize>,
     /// Operands that are no functions, found out for the operator around them.
@@ -1057,6 +1141,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             notes: vec![],
             block_end: 0,
             function: None,
+            naming: None,
             deep: false,
             recursive_defaults: &[],
             recursive_parent: None,
@@ -1082,9 +1167,12 @@ impl<'a, 'b> Elab<'a, 'b> {
             open: vec![],
             ends: vec![],
             moved: vec![],
+            equations: vec![],
+            arms: vec![],
             vars: vec![],
             guessed: vec![],
             leaves: false,
+            passed: vec![],
             starts: vec![],
             points: vec![],
             values: heather_k1::hash::HashSet::default(),
@@ -1158,6 +1246,7 @@ impl<'a> Elab<'a, '_> {
     fn check_now(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         let (base, leave) = ((self.late.len(), self.guesses.len()), std::mem::take(&mut self.leaves));
         let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
+        if let Ok(x) = x { self.wrote(x, i) }
         if !leave || x.is_err() { return self.close(base, x, d) }
         self.settle(base, true, d)?;
         x
@@ -1225,8 +1314,9 @@ impl<'a> Elab<'a, '_> {
     /// Whether this is a number of a type that something else has to tell.
     /// It is one of `Nat` if nothing does.
     fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
-        let others = self.has_declared() || self.module.library(operators::HOME, "Operator::Literal").is_some();
-        if !others || !self.only_numbers(i) { return Ok(false) }
+        // Looking for a name imports it, so that comes last.
+        let others = |el: &Self| el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some();
+        if !self.only_numbers(i) || !others(self) { return Ok(false) }
         let t = self.a.whnf(self.module, t, d)?;
         Ok(self.a.open_head(t))
     }
@@ -1241,6 +1331,18 @@ impl<'a> Elab<'a, '_> {
     /// Match the sides noted since `base`, as far as they are still open. Those
     /// for outer calls come last and say more about the holes.
     fn guess(&mut self, base: usize) -> Result<()> {
+        if self.guesses.len() > base && !self.module.certain && !self.module.explaining {
+            // If this fills only some holes, matching the sides costs more than before.
+            let filled = self.tried(|el| {
+                ensure(el.a.presume_functions(el.module)?, "nothing to presume")?;
+                for i in base..el.guesses.len() {
+                    let (_, x, y) = el.guesses[i];
+                    ensure(el.a.unsolved(x)? + el.a.unsolved(y)? == 0, "open sides")?;
+                }
+                Ok(())
+            })?;
+            if filled.is_ok() { self.module.presumed.set(true); }
+        }
         for (scope, x, y) in self.guesses.split_off(base).into_iter().rev() {
             if self.a.unsolved(x)? + self.a.unsolved(y)? == 0 { continue }
             if trace::watched() {
@@ -1348,7 +1450,8 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len()];
+        let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
         let undone = undo(&result);
@@ -1374,6 +1477,10 @@ impl<'a> Elab<'a, '_> {
             self.starts.truncate(sizes[12]);
             self.splits.truncate(sizes[13]);
             self.notes.truncate(sizes[14]);
+            if let Some(w) = &mut *self.module.written.borrow_mut() { w.truncate(written); }
+            self.equations.truncate(sizes[15]);
+            self.arms.truncate(sizes[16]);
+            self.passed.truncate(sizes[17]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1450,8 +1557,10 @@ impl<'a> Elab<'a, '_> {
                 continue;
             }
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
-            if let X::Hole(Some(name)) = self.ast[source].kind { return Err(self.hole(Some(name.kind), ty).at(self.ast[source].span)) }
+            if let X::Hole(Some(name)) = self.ast[source].kind { self.pass_hole(name.kind, ty, source)?; continue }
             if matches!(self.ast[source].kind, X::Hole(None)) {
+                // It is known if nothing in it is open. Computing it can take long.
+                if self.a.unsolved(hole)? == 0 { continue }
                 let found = self.a.whnf(self.module, hole, d)?;
                 if self.a.open_head(found) { self.leave_open(source, ty, hole, proof, None); }
                 continue;
@@ -1492,7 +1601,10 @@ impl<'a> Elab<'a, '_> {
         self.a.tick(d)?;
         if !self.guessed.is_empty() { self.reconsider(i, t, d)? }
         match &self.ast[i].kind {
+            X::Path(path) if let [name] = path.as_slice() && self.equations.contains(&name.kind)
+                && let Some(x) = self.settled_equation(name.kind, t, d)? => return Ok(x),
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
+            X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
@@ -1509,7 +1621,8 @@ impl<'a> Elab<'a, '_> {
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
             X::By(block) => return self.by(*block, t, d + 1),
-            X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
+            X::Hole(None) => return Err(self.hole(None, t)),
+            &X::Hole(Some(name)) => { self.pass_hole(name.kind, t, i)?; return self.a.fresh(self.ctx, t) }
             // This call ran before its statement.
             X::Call(..) if self.ran.iter().any(|r| r.0 == i) => {}
             &X::Group(x) => {
@@ -1586,6 +1699,13 @@ impl<'a> Elab<'a, '_> {
                     let x = self.a.shorter(x, y)?;
                     return self.a.put(Refl(a, x));
                 }
+                if !open && !self.arms.is_empty() && self.tried(|el| el.equate(x, y))?.is_err() {
+                    let (next, steps) = self.arm_steps(t, d)?;
+                    if !steps.is_empty() && let Id(a, x, y) = self.a.get(next) && self.tried(|el| el.equate(x, y))?.is_ok() {
+                        let same = self.a.put(Refl(a, x))?;
+                        return self.step_back(same, &steps)
+                    }
+                }
                 let compared = if open { self.match_sides(scope, x, y) } else if self.module.explaining { self.equate(x, y) } else { Ok(()) };
                 if compared.is_err_and(|e| e.message == "type mismatch") {
                     return Err(self.unequal(t, x, y, d));
@@ -1618,11 +1738,19 @@ impl<'a> Elab<'a, '_> {
                     ensure(self.ast[p.kind.name.kind] == "_"
                         || !self.ctx[start..].iter().any(|x| x.0 == Some(p.kind.name.kind)), "bad parameter")?;
                     if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) {
-                        ensure(self.ctx.len() < 63 && p.kind.mode == Mode::Explicit, "bad parameter")?;
+                        ensure(p.kind.mode == Mode::Explicit, "bad parameter")?;
                         self.ctx.push((Some(p.kind.name.kind), dom));
                     } else {
                         self.params(std::slice::from_ref(p), d)?;
-                        self.equate(self.ctx.last().unwrap().1, dom)?;
+                        // `λ => e`, where the parser put both at the `λ`.
+                        let unwritten = self.ast[p.kind.ty].span == p.kind.name.span;
+                        let given = self.ctx.last().unwrap().1;
+                        if unwritten && self.tried(|el| el.equate(given, dom))?.is_err() {
+                            let ty = self.format_local(dom, self.ctx.len() - 1);
+                            return Err(tactics::err(format!("`λ =>` makes a function of `Unit`, and this one takes a `{ty}`. If the argument isn't used, write `λ _ =>`"))
+                                .at(p.kind.name.span))
+                        }
+                        self.equate(given, dom)?;
                     }
                     goal = cod;
                 }
@@ -1657,8 +1785,8 @@ impl<'a> Elab<'a, '_> {
                 init,
                 fields,
             } => return self.corec(target, *init, fields, t, d + 1),
-            X::Match(x, n, motive, arms) => {
-                return self.cases((*x, n), arms, *motive, Some(t), d + 1).map(|r| r.0);
+            X::Match(..) => {
+                return self.cases(i, Some(t), d + 1).map(|r| r.0);
             }
             _ => (),
         }
@@ -1700,7 +1828,6 @@ impl<'a> Elab<'a, '_> {
         for _ in 0..left_out {
             goal = self.a.whnf(self.module, goal, d)?;
             let Pi(dom, rest) = self.a.get(goal) else { break };
-            if self.ctx.len() >= 63 { break }
             self.ctx.push((None, dom));
             goal = rest;
             let filled = self.tried(|el| {
@@ -1727,13 +1854,14 @@ impl<'a> Elab<'a, '_> {
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
         if body && !self.module.explaining && matches!(self.a.get(t), Id(..)) && matches!(self.a.get(u), Id(..))
-            && self.a.finish().is_ok()
+            && self.arms.is_empty() && self.a.finish().is_ok()
         {
             return Ok(x);
         }
         // An explicit reflexivity proof can have convertible endpoints
         // (e.g. a projection of a constructed record). Check its carrier
-        // here and leave endpoint reduction to the kernel.
+        // here and leave endpoint reduction to the kernel. A name says what
+        // it proves, so that has to fit.
         if self.module.has_parents && let Global(from, _) = self.a.head_of(u)
             && self.module.families.get(&from).is_some_and(|f| !f.parents.is_empty())
             && let Global(to, _) = self.a.head_of(t) && from != to
@@ -1747,7 +1875,8 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
-        if let Refl(carrier, _) = self.a.get(x)
+        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
+        if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
         {
@@ -1907,6 +2036,7 @@ impl<'a> Elab<'a, '_> {
     fn infer(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         let base = (self.late.len(), self.guesses.len());
         let x = self.infer_open(i, d);
+        if let Ok((x, _)) = x { self.wrote(x, i) }
         self.close(base, x, d)
     }
 
@@ -1943,8 +2073,8 @@ impl<'a> Elab<'a, '_> {
                 self.block_end = prev;
                 return out;
             }
-            X::Match(x, n, motive, arms) if n.is_empty() => {
-                return self.cases((*x, n), arms, *motive, None, d);
+            X::Match(_, n, ..) if n.is_empty() => {
+                return self.cases(i, None, d);
             }
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), None, d),
             X::Project(..) | X::Generic(..) | X::Universes(..) | X::Unary(s::Unary::Explicit, _) => return self.call(i, &[], false, d),
@@ -1973,7 +2103,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Unary(s::Unary::Neg, a) => return self.negated(*a, None, d),
             &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
-                | Binary::Gt | Binary::Ge), a, b) => return self.arithmetic(op, a, b, None, d),
+                | Binary::Gt | Binary::Ge | Binary::Divides), a, b) => return self.arithmetic(op, a, b, None, d),
             &X::Binary(Binary::Compose, g, f) => return self.composed(g, f, d),
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;
@@ -2046,8 +2176,7 @@ impl<'a> Elab<'a, '_> {
         let [head] = path.as_slice() else { return false };
         self.ast[head.kind] == name && self.local(head.kind).is_none()
             && !self.lets.iter().any(|l| l.0 == Some(head.kind))
-            && !(self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
-            && self.module.lookup(name).is_none()
+            && !self.is_own(path) && self.module.lookup(name).is_none()
     }
     /// Whether this is `Squash::mk` of the built-in `Squash`.
     fn packs(&self, i: Index) -> bool {

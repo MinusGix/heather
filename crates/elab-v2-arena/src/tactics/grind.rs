@@ -132,6 +132,8 @@ impl Elab<'_, '_> {
                 && let Some((i, _)) = self.local(path[0].kind)
             {
                 proofs.push(var(i));
+            } else if self.is_own(path) {
+                return Err(self.itself(&name, self.module.lookup(&name)).at(arg.span));
             } else if let Some(id) = self.module.lookup(&name) {
                 proofs.push(constant(id));
             } else if let Some(e) = self.module.ambiguity(&name) {
@@ -147,10 +149,12 @@ impl Elab<'_, '_> {
             if group.as_deref().is_some_and(|g| g != rule.group) {
                 continue;
             }
-            simp.insert_proof(constant(row.decl_id))?;
+            // Not every equation can be used from left to right.
+            let _ = simp.insert_proof(constant(row.decl_id));
         }
+        // This can run out of steps for a goal that the rules prove.
         if let Id(t, x, y) = &*goal
-            && simp.convertible(x, y)?
+            && let Ok(true) = simp.convertible(x, y)
         {
             return Ok(Refl(t.clone(), x.clone()).expr());
         }

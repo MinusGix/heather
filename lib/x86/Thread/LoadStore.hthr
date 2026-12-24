@@ -129,16 +129,16 @@ namespace Stored {
 }
 
 namespace Prog {
-    theorem quiet_split({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, cpu: CpuModel, isStore: Bool, la: Linear, n: Nat): Quiet(own, place, m, fault, |ps| Cover(place, la, n, ps), Physical::split(cpu, Atomicity::ordinary, isStore, Piece(offset = 0, loc = List::map(place, Linear::span(la, n))))) {
+    theorem looks_split({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, cpu: CpuModel, isStore: Bool, la: Linear, n: Nat): Looks(own, place, see, fault, |ps| Cover(place, la, n, ps), Physical::split(cpu, Atomicity::ordinary, isStore, Piece(offset = 0, loc = List::map(place, Linear::span(la, n))))) {
         let p: Piece = Piece(offset = 0, loc = List::map(place, Linear::span(la, n)));
-        have asks: (d: Option<Choice>) → Quiet(own, place, m, fault, |_| Unit, match d {
+        have asks: (d: Option<Choice>) → Looks(own, place, see, fault, |_| Unit, match d {
             None => Prog::pure(false),
             Some(d) => Prog::shows(d)
         }) = |d| match d {
             None => (),
             Some(d) => |_| ()
         };
-        have grain: (skew, size: Nat) → Quiet(own, place, m, fault, |_| Unit, Physical::grain(Atomicity::ordinary, isStore, skew, size)) = |skew, size| |fine| match fine {
+        have grain: (skew, size: Nat) → Looks(own, place, see, fault, |_| Unit, Physical::grain(Atomicity::ordinary, isStore, skew, size)) = |skew, size| |fine| match fine {
             true => |_| (),
             false => match isStore {
                 true => |_| (),
@@ -146,18 +146,20 @@ namespace Prog {
             }
         };
         let start = List::headD(p.loc, 0);
-        quiet_then(_, Physical::tears(cpu, Atomicity::ordinary, start, List::length(p.loc)), asks(Physical::tearing(cpu, Atomicity::ordinary, start, List::length(p.loc))), |torn, _| match torn {
+        looks_then(_, Physical::tears(cpu, Atomicity::ordinary, start, List::length(p.loc)), asks(Physical::tearing(cpu, Atomicity::ordinary, start, List::length(p.loc))), |torn, _| match torn {
             false => Cover::whole(place, la, n),
-            true => quiet_then(_, Physical::grain(Atomicity::ordinary, isStore, Physical::lineOffset(start), List::length(p.loc)), grain(_, _), |starts, _| quiet_mono(|ys, same| Cover::reordered(Physical::cut(starts, p), ys, same, Cover::of_cut(place, la, n, starts)), _, quiet_shuffle(own := own, place := place, m := m, fault := fault, if isStore { Choice::storesReorder } else { Choice::loadsReorder }, Physical::cut(starts, p))))
+            true => looks_then(_, Physical::grain(Atomicity::ordinary, isStore, Physical::lineOffset(start), List::length(p.loc)), grain(_, _), |starts, _| looks_mono(|ys, same| Cover::reordered(Physical::cut(starts, p), ys, same, Cover::of_cut(place, la, n, starts)), _, looks_shuffle(own := own, place := place, see := see, fault := fault, if isStore { Choice::storesReorder } else { Choice::loadsReorder }, Physical::cut(starts, p))))
         })
     }
 
-    theorem quiet_load({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, cpu: CpuModel, w, n: Nat, la: Linear, wide: w == 8 * n, may: (j: Nat) → Lt(j, n) → Rights::Readable(own, la + bv(j, 64))): Quiet(own, place, m, fault, |x| x == Bytewise::word(m, w, n, la), Physical::load(cpu, Atomicity::ordinary, w, List::map(place, Linear::span(la, n)))) {
-        quiet_then(_, _, quiet_split(cpu, false, la, n), |ps, cover| quiet_then(_, mapM(Physical::loadPiece(w), ps), quiet_mapM(Physical::loadPiece(w), Bytewise::part(m, w, la), ps, |p, i| {
+    theorem looks_load({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, cpu: CpuModel, w, n: Nat, la: Linear, wide: w == 8 * n, may: (j: Nat) → Lt(j, n) → Pair<Rights::Readable(own, la + bv(j, 64)), see.sure(la + bv(j, 64))>): Looks(own, place, see, fault, |x| x == Bytewise::word(see.mem, w, n, la), Physical::load(cpu, Atomicity::ordinary, w, List::map(place, Linear::span(la, n)))) {
+        looks_then(_, _, looks_split(cpu, false, la, n), |ps, cover| looks_then(_, mapM(Physical::loadPiece(w), ps), looks_mapM(Physical::loadPiece(w), Bytewise::part(see.mem, w, la), ps, |p, i| {
             let s = cover.each(p, i);
-            (Linear::span(la + bv(p.offset, 64), List::length(p.loc)), ((s.loc, each_span(Rights::Readable(own), _, _, |j, l| eq_subst_r(Rights::Readable(own), flip(Linear::plus_plus(la, p.offset, j)), may(p.offset + j, piece_below(p.offset, j, _, n, l, s.fits))))), Refl()))
-        }), |xs, hxs| chain(map_eq(|xs: List<Bits(w)>| List::foldl(|a, b| a | b, bv(0, w), xs), _, _, hxs), Bytewise::parts_whole(m, w, n, la, wide, ps, cover))))
+            (Linear::span(la + bv(p.offset, 64), List::length(p.loc)), ((s.loc, each_span(|a: Linear| Pair<Rights::Readable(own, a), see.sure(a)>, _, _, |j, l| eq_subst_r(|a: Linear| Pair<Rights::Readable(own, a), see.sure(a)>, flip(Linear::plus_plus(la, p.offset, j)), may(p.offset + j, piece_below(p.offset, j, _, n, l, s.fits))))), Refl()))
+        }), |xs, hxs| chain(map_eq(|xs: List<Bits(w)>| List::foldl(|a, b| a | b, bv(0, w), xs), _, _, hxs), Bytewise::parts_whole(see.mem, w, n, la, wide, ps, cover))))
     }
+
+    theorem quiet_load({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, cpu: CpuModel, w, n: Nat, la: Linear, wide: w == 8 * n, may: (j: Nat) → Lt(j, n) → Rights::Readable(own, la + bv(j, 64))): Quiet(own, place, m, fault, |x| x == Bytewise::word(m, w, n, la), Physical::load(cpu, Atomicity::ordinary, w, List::map(place, Linear::span(la, n)))) { looks_load(own := own, place := place, see := Seen::all(m), fault := fault, cpu, w, n, la, wide, |j, l| (may(j, l), ())) }
 
     theorem same_members_twice<α>(xs: List<α>): SameMembers(append(xs, xs), xs) {
         |x| ⟨λ h => match Member::split(xs, xs, h) {
@@ -166,16 +168,16 @@ namespace Prog {
         }, λ h => Member::left(xs, xs, h)⟩
     }
 
-    theorem quiet_mayRepeat<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, w: Nat, ps: List<α>): Quiet(own, place, m, fault, |qs| SameMembers(qs, ps), Physical::mayRepeat(w, ps)) {
+    theorem looks_mayRepeat<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, w: Nat, ps: List<α>): Looks(own, place, see, fault, |qs| SameMembers(qs, ps), Physical::mayRepeat(w, ps)) {
         have pick: (twice: Bool) → SameMembers(if twice { append(ps, ps) } else { ps }, ps) = |twice| match twice {
             true => same_members_twice(ps),
             false => |x| ⟨λ h => h, λ h => h⟩
         };
-        have asked: (b: Bool) → Quiet(own, place, m, fault, |_| Unit, showsIf(Choice::wideStoresRepeat, b)) = |b| match b {
+        have asked: (b: Bool) → Looks(own, place, see, fault, |_| Unit, showsIf(Choice::wideStoresRepeat, b)) = |b| match b {
             true => |_| (),
             false => ()
         };
-        quiet_then(_, showsIf(Choice::wideStoresRepeat, blt(64, w) && blt(1, List::length(ps))), asked(_), |twice, _| pick(twice))
+        looks_then(_, showsIf(Choice::wideStoresRepeat, blt(64, w) && blt(1, List::length(ps))), asked(_), |twice, _| pick(twice))
     }
 
     // Each byte is as wanted already, or in one of the pieces still to store.
@@ -209,7 +211,7 @@ namespace Prog {
                         }
                     }
                 };
-                (put, (((Refl(), bytes), mine), runs_pieces(old, n, la, v, may, small, r, then, rest, |q, i| each(q, Member::tail(p, rest, i)), Stored::after(put, m), still)))
+                (put, ((bytes, mine), runs_pieces(old, n, la, v, may, small, r, then, rest, |q, i| each(q, Member::tail(p, rest, i)), Stored::after(put, m), still)))
             }
         }
     }
@@ -229,7 +231,7 @@ namespace Prog {
     }
 
     theorem runs_store({ own: Rights }, { place: Placement }, { done: Unit → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, cpu: CpuModel, { w: Nat }, n: Nat, la: Linear, v: Bits(w), may: (j: Nat) → Lt(j, n) → own.writes(la + bv(j, 64)) == true, small: Le(n, pow(2, 64)), r: Regs, m: Bytewise, then: (m': Bytewise) → ((a: Linear) → m'(a) == Bytewise::write(m, n, la, v)(a)) → done((), r, m')): Runs(own, place, done, fault, Physical::store(cpu, Atomicity::ordinary, StoreKind::plain, List::map(place, Linear::span(la, n)), v), r, m) {
-        runs_look(r, _, _, quiet_split(cpu, true, la, n), |ps, cover| runs_look(r, _, _, quiet_mayRepeat(w, ps), |qs, same| {
+        runs_look(r, _, _, looks_split(cpu, true, la, n), |ps, cover| runs_look(r, _, _, looks_mayRepeat(w, ps), |qs, same| {
             let all = Cover::reordered(ps, qs, same, cover);
             runs_pieces(m, n, la, v, may, small, r, then, qs, all.each, m, left_all(m, n, la, v, qs, all))
         }))

@@ -2,6 +2,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -122,9 +123,9 @@ namespace Follows {
 
     theorem user_at(p: Regs, switches: p == Regs::asUser(p), host: Virt::inGuest(p.virt) == false): InUser(p) { InUser(switches = switches, host = host) }
 
-    theorem registers_at(v: View, p: Regs, user: InUser(p), gpr: (g: Gpr, x: Bits(64)) → Gprs::get(v.gpr, g) == Some(x) → Table::get(p.gpr, g) == x, flags: p.flags == v.flags, rip: p.rip == v.rip, kept: Regs::kept(p) == v.kept): View::Registers(v, p) { View::Registers(user = user, gpr = gpr, flags = flags, rip = rip, kept = kept) }
+    theorem registers_at(v: View, p: Regs, user: InUser(p), gpr: (g: Gpr, x: Bits(64)) → Gprs::get(v.gpr, g) == Some(x) → Table::get(p.gpr, g) == x, flags: p.flags == v.flags, rip: p.rip == v.rip, vec: Vecs::Are(p.vec, v.vec), kept: Regs::kept(p) == v.kept): View::Registers(v, p) { View::Registers(user = user, gpr = gpr, flags = flags, rip = rip, vec = vec, kept = kept) }
 
-    theorem working_at({ cx: Running }, v: View, p: Regs, paging: Regs::paging(p) == Regs::paging(cx.env.start), regs: View::Registers(v, p)): Working(cx, v, p) { Working(paging = paging, regs = regs) }
+    theorem working_at({ cx: Running }, v: View, p: Regs, switches: Regs::switches(p) == Regs::switches(cx.env.start), regs: View::Registers(v, p)): Working(cx, v, p) { Working(switches = switches, regs = regs) }
 
     theorem working_gpr({ cx: Running }, { v: View }, { p: Regs }, w: Working(cx, v, p), g: Gpr, x: Bits(64), { old: Bits(64) }, there: Gprs::get(v.gpr, g) == Some(old)): Working(cx, v with { gpr = Gprs::set(v.gpr, g, x) }, p with { gpr = Table::set(p.gpr, g, x) }) {
         have reads: (k: Gpr, y: Bits(64)) → Gprs::get(Gprs::set(v.gpr, g, x), k) == Some(y) → Table::get(Table::set(p.gpr, g, x), k) == y = |k, y, e| {
@@ -134,7 +135,7 @@ namespace Follows {
             };
             by_same(beq(k, g), chain(flip(Gprs::get_set(v.gpr, g, x, k, there)), e))
         };
-        working_at(v with { gpr = Gprs::set(v.gpr, g, x) }, p with { gpr = Table::set(p.gpr, g, x) }, w.paging, registers_at(v with { gpr = Gprs::set(v.gpr, g, x) }, p with { gpr = Table::set(p.gpr, g, x) }, user_at(p with { gpr = Table::set(p.gpr, g, x) }, map_eq(|q: Regs| q with { gpr = Table::set(p.gpr, g, x) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), reads, w.regs.flags, w.regs.rip, w.regs.kept))
+        working_at(v with { gpr = Gprs::set(v.gpr, g, x) }, p with { gpr = Table::set(p.gpr, g, x) }, w.switches, registers_at(v with { gpr = Gprs::set(v.gpr, g, x) }, p with { gpr = Table::set(p.gpr, g, x) }, user_at(p with { gpr = Table::set(p.gpr, g, x) }, map_eq(|q: Regs| q with { gpr = Table::set(p.gpr, g, x) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), reads, w.regs.flags, w.regs.rip, w.regs.vec, w.regs.kept))
     }
 
     theorem set_gpr({ cx: Running }, { b: Bool }, g: Gpr, x: Bits(64)): Follows(cx, b, b, Registers::setGpr(g, x), |_| Act::setGpr(g, x)) {
@@ -147,7 +148,7 @@ namespace Follows {
         }
     }
 
-    theorem working_flags({ cx: Running }, { v: View }, { p: Regs }, w: Working(cx, v, p), f: Flags → Flags): Working(cx, v with { flags = f(v.flags) }, p with { flags = f(p.flags) }) { working_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, w.paging, registers_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, user_at(p with { flags = f(p.flags) }, map_eq(|q: Regs| q with { flags = f(p.flags) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, map_eq(f, _, _, w.regs.flags), w.regs.rip, w.regs.kept)) }
+    theorem working_flags({ cx: Running }, { v: View }, { p: Regs }, w: Working(cx, v, p), f: Flags → Flags): Working(cx, v with { flags = f(v.flags) }, p with { flags = f(p.flags) }) { working_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, w.switches, registers_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, user_at(p with { flags = f(p.flags) }, map_eq(|q: Regs| q with { flags = f(p.flags) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, map_eq(f, _, _, w.regs.flags), w.regs.rip, w.regs.vec, w.regs.kept)) }
 
     theorem set_flags({ cx: Running }, { b: Bool }, f: Flags → Flags): Follows(cx, b, b, Registers::setFlags(f), |_| Act::setFlags(f)) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = working_flags(w, f), mem = same, clean = clean)) }
 

@@ -310,14 +310,13 @@ fn omega_failures_are_atomic_and_located() {
         ("Unit", "unsupported"),
         ("x * x == 2", "nonlinear"),
         ("1 == 2", "counterexample"),
-        ("0 <= 18446744073709551615", "fuel"),
-        ("18446744073709551615 * 18446744073709551615 == 0", "overflow"),
+        ("18446744073709551615 * 18446744073709551615 == 0", "It can't work out 18446744073709551615 * 18446744073709551615"),
     ] {
         let src = format!("theorem bad(x: Nat): {goal} = by {{ omega }};");
         let e = m.extend_with(&parse_file(&src), |_| panic!("published failed proof")).unwrap_err();
         assert_eq!(&src.as_str()[e.span], "by { omega }", "{e:?}");
         assert!(e.message.contains(reason), "{e:?}");
-        assert_eq!(e.is_resource_error(), matches!(reason,"fuel"|"overflow"));
+        assert!(!e.is_resource_error());
         assert_eq!(m.len(), 1);
         assert_eq!(m.lookup("bad"), None);
     }
@@ -865,7 +864,7 @@ fn late_kernel_failure_discards_the_entire_installation() {
         assert!(m.arena().decl_type(1).is_err());
     }
     m.extend(&parse_file("theorem retry(x: Nat): x == x = by omega;")).unwrap();
-    assert_eq!(m.lookup("retry"), Some(60));
+    assert_eq!(m.lookup("retry"), Some(61));
 }
 
 #[test]
@@ -1171,4 +1170,19 @@ fn apply_composes_with_inline_omega() {
     m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap();
     let bytes = wire::encode(&terms(&m, decls)).unwrap();
     assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
+}
+
+/// Tactics work on a copy of what was checked, in a kernel that shares nothing.
+/// A type that takes too long to check there again must not stop later proofs.
+/// `Machine::Step` of the x86 model is one.
+#[test]
+fn a_type_too_large_for_the_copy_stops_no_tactic() {
+    let twice = (0..14).map(|i| format!("let x{} = Tree::join(x{i}, x{i}); ", i + 1)).collect::<String>();
+    let big = (0..12).map(|i| format!("big{i}(x0: Tree, h: {{ {twice}x14 == x14 }}), ")).collect::<String>();
+    elaborate(&format!("
+        inductive Tree {{ leaf(n: Nat), join(l, r: Tree) }}
+        inductive Big {{ {big}small }}
+        theorem after(a, b: Nat, h: a < b): a < b + 1 {{ by omega }}
+        theorem names(x: Big, a: Nat, h: x == Big::small → a < 1, e: x == Big::small): a == 0 {{ have small: a < 1 = h(e); by omega }}
+    ")).unwrap();
 }

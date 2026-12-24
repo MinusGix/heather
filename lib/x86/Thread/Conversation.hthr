@@ -1,0 +1,231 @@
+// The system calls that a thread makes in a run of the full machine, one after another. A thread may never
+// end: a server goes on for as long as it is asked. So this says of every run which calls it has made so far
+// (`Made`), and which one comes next (`AsksNext`).
+//
+// `Undisturbed` (Thread/Assumptions) says what the machine must respect, and `Heeds` what the kernel does
+// with a call. The theorem for a whole program is in Thread/WholeRun. This file is ours.
+import std::num;
+import x86::Base::Lts;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Isa;
+import x86::Machine::Label;
+import x86::Machine::Machine;
+import x86::Machine::Memory;
+import x86::Machine::Processor;
+import x86::Machine::Step;
+import x86::State::Interrupt;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::Fin::{ Fin };
+import x86::Std::List;
+import x86::Thread::Assumptions;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Features;
+import x86::Thread::Machine::Arith;
+import x86::Thread::Machine::Journey;
+import x86::Thread::Machine::Moment;
+import x86::Thread::Machine::Progress;
+import x86::Thread::Machine::Turn;
+import x86::Thread::Shows;
+import x86::Thread::Steps;
+import x86::Thread::SysCall;
+import x86::Thread::SysCallRuns;
+import x86::Thread::Talks;
+import x86::Thread::Theorem;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+// What the thread at `h` has in these registers and in memory.
+fn Sight::at({ n: Nat }, m: Memory<Fin(n)>, h: Home(n), gpr: Table<Gpr, Bits(64)>) → Sight { Sight(gpr = gpr, mem = seenAt(m, h.processor, h.frames)) }
+
+// The first system call from time `u` on is at time `x`, from `j`, and leaves the registers `r`.
+record NextCall(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), u, x: Nat, j: Home(n), r: Regs) {
+    later: u <= x,
+    first: (z: Nat, k: Home(n)) → u <= z → z < x → calm.runs(z) = Some(k) → ¬LeavesUser(k.processor, run.label(z)),
+    runs: calm.runs(x) = Some(j),
+    asks: run.label(x) = Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r)),
+    leaves: beq(r.cpl, Segment::ring3) = false,
+}
+
+// The kernel has the thread from time `x`, and gives it back at time `y`, at `k`.
+record GivenBack(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), x, y: Nat, k: Home(n)) {
+    later: x < y,
+    away: (z: Nat) → x < z → z < y → calm.runs(z) = None,
+    runs: calm.runs(y) = Some(k),
+}
+
+// What it asks at time `x`, and what it has at time `y`.
+fn Sight::asked({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, run: Lts::Run<_, _>(Step::machine(isa, cfg)), x: Nat, j: Home(n), r: Regs) → Sight { Sight::at((run.state(x + 1)).mem, j, r.gpr) }
+
+fn Sight::back({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, run: Lts::Run<_, _>(Step::machine(isa, cfg)), y: Nat, k: Home(n)) → Sight { Sight::at((run.state(y)).mem, k, (Table::get((run.state(y)).processors, k.processor)).regs.gpr) }
+
+// From time `t` to time `u` the thread makes these calls and has an answer to each, the last one just now.
+inductive Made(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), t: Nat): History → Nat → Sort {
+    none: Made(n, cfg, own, run, calm, t, Nil, t),
+    more(calls: History, u: Nat, before: Made(n, cfg, own, run, calm, t, calls, u), x: Nat, j: Home(n), r: Regs, call: NextCall(n, cfg, own, run, calm, u, x, j, r), y: Nat, k: Home(n), back: GivenBack(n, cfg, own, run, calm, x, y, k)): Made(n, cfg, own, run, calm, t, Cons(Answered(asked = Sight::asked(run, x, j, r), answer = Sight::back(run, y, k)), calls), y),
+}
+
+// Assumed of the kernel: if a thread is back from a call that `kernel` knows, it shows a view that is an
+// answer to it. Whether it is ever back is left open.
+record Heeds(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel) {
+    answers: (x: Nat, j: Home(n), r: Regs, v: View)
+        → calm.runs(x) = Some(j)
+        → run.label(x) = Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r))
+        → SysCall::Entered(v, r)
+        → Sight::Of(own, v, Sight::asked(run, x, j, r))
+        → kernel.knows(v)
+        → (y: Nat, k: Home(n)) → GivenBack(n, cfg, own, run, calm, x, y, k)
+        → Sigma(λ(w: View) => Pair<kernel.answers(v, w), Stands(n, cfg, own, run, calm, y, w)>),
+}
+
+// After the calls `h`, at time `u`, the thread makes another one, which `Says` allows. On the way there no
+// processor that runs it is ever stuck or stopped.
+record AsksNext(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Says: History → Sight → Sort, h: History, u: Nat) {
+    time: Nat,
+    home: Home(n),
+    regs: Regs,
+    call: NextCall(n, cfg, own, run, calm, u, time, home, regs),
+    says: Says(h, Sight::asked(run, time, home, regs)),
+    going: (z: Nat, k: Home(n)) → u <= z → z < time → calm.runs(z) = Some(k) → Status::runnable(statusAt(run.state(z), k.processor)) = true,
+}
+
+// The same with what is known of the program: its view as it asks, and how it goes on.
+record Asks(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel, Says: History → Sight → Sort, Q: History → Views, h: History, u: Nat): Sort(1) {
+    next: AsksNext(n, cfg, own, run, calm, Says, h, u),
+    view: View,
+    entered: SysCall::Entered(view, next.regs),
+    sight: Sight::Of(own, view, Sight::asked(run, next.time, next.home, next.regs)),
+    known: kernel.knows(view),
+    then: (w: View, s': Sight) → kernel.answers(view, w) → Sight::Of(own, w, s') → Talks(own, kernel, Says, Q, Cons(Answered(asked = Sight::asked(run, next.time, next.home, next.regs), answer = s'), h), w),
+}
+
+// The program asks for something, or gets to `Q` without.
+inductive Speaks(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel, Says: History → Sight → Sort, Q: History → Views, h: History, u: Nat): Sort(1) {
+    asks(asks: Asks(n, cfg, own, run, calm, kernel, Says, Q, h, u)),
+    ends(there: Reached(n, Isa::x86Isa, cfg, own, run, calm, Q(h), u)),
+}
+
+namespace Undisturbed {
+    // The next call from `x` on is the next one from `u` on, if the thread gets to `x` without a call.
+    theorem call_later({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), u, x: Nat, from: u <= x, safe: Safe(n, Isa::x86Isa, cfg, own, run, calm, u, x), { t: Nat }, { j: Home(n) }, { r: Regs }, c: NextCall(n, cfg, own, run, calm, x, t, j, r)): NextCall(n, cfg, own, run, calm, u, t, j, r) {
+        NextCall(later = le_trans(u, x, t, from, c.later), first = λ z k after before runs => match lt_or_ge(z, x) {
+            Inl(sooner) => (safe(z, k, after, sooner, runs)).snd,
+            Inr(later) => c.first(z, k, later, before, runs)
+        }, runs = c.runs, asks = c.asks, leaves = c.leaves)
+    }
+
+    // The thread's processors are never stuck from `u` up to `t`.
+    fn Going(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), u, t: Nat) → Sort { (z: Nat, k: Home(n)) → u <= z → z < t → calm.runs(z) = Some(k) → Status::runnable(statusAt(run.state(z), k.processor)) = true }
+
+    theorem going_later({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), u, x: Nat, safe: Safe(n, Isa::x86Isa, cfg, own, run, calm, u, x), { t: Nat }, going: Going(n, cfg, own, run, calm, x, t)): Going(n, cfg, own, run, calm, u, t) {
+        λ z k after before runs => match lt_or_ge(z, x) {
+            Inl(sooner) => (safe(z, k, after, sooner, runs)).fst,
+            Inr(later) => going(z, k, later, before, runs)
+        }
+    }
+
+    theorem speaks_later({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { Q: History → Views }, { h: History }, u, x: Nat, from: u <= x, safe: Safe(n, Isa::x86Isa, cfg, own, run, calm, u, x), then: Speaks(n, cfg, own, run, calm, kernel, Says, Q, h, x)): Speaks(n, cfg, own, run, calm, kernel, Says, Q, h, u) {
+        match then {
+            asks(a) => Speaks::asks(Asks(next = AsksNext(time = a.next.time, home = a.next.home, regs = a.next.regs, call = call_later(calm, u, x, from, safe, a.next.call), says = a.next.says, going = going_later(calm, u, x, safe, a.next.going)), view = a.view, entered = a.entered, sight = a.sight, known = a.known, then = a.then)),
+            ends(r) => Speaks::ends(Reached(until = r.until, from = le_trans(u, x, r.until, from, r.from), safe = λ z k after before runs => match lt_or_ge(z, x) {
+                Inl(sooner) => safe(z, k, after, sooner, runs),
+                Inr(later) => r.safe(z, k, later, before, runs)
+            }, back = r.back))
+        }
+    }
+
+    // What the thread asks at a view is what the view says.
+    theorem sight_of({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { x: Nat }, { A: Views }, a: AsksAt(n, Isa::x86Isa, cfg, own, run, calm, A, x)): Sight::Of(own, a.asks.view, Sight::asked(run, x, a.home, a.regs)) { Sight::Of(gpr = a.asks.entered.gpr, mem = a.asks.data) }
+
+    // A program that talks to the kernel gets to its next call, or to its end.
+    theorem speaks({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { Q: History → Views }, sound: Rights::Sound(own), uses: List::contains(own.features, Feature::syscall) = true, h: History, v: View, talks: Talks(own, kernel, Says, Q, h, v), u: Nat, at: Stands(n, cfg, own, run, calm, u, v)): Speaks(n, cfg, own, run, calm, kernel, Says, Q, h, u) {
+        match talks generalizing (u, at) {
+            done(h, v, holds) => Speaks::ends(Reached(until = u, from = le_refl(u), safe = λ x k from before runs => false_elim(no_time(from, before)), back = Back(home = at.home, runs = at.runs, at = At(view = v, backed = at.shows.backed, regs = at.shows.regs, holds = holds), ready = at.ready))),
+            runs(h, v, K, gets, _) with (rec) => {
+                let r := gets_to(calm, K, v, gets, u, at.home, at.runs, at.ready, at.shows);
+                let w := r.back.at;
+                speaks_later(calm, u, r.until, r.from, r.safe, rec(w.view, w.holds, r.until, Stands(home = r.back.home, runs = r.back.runs, ready = r.back.ready, shows = Shows(backed = w.backed, regs = w.regs))))
+            },
+            asks(h, v, here, known, says, next) => {
+                let I: Views := λ w => w = v;
+                have start: Back(n, Isa::x86Isa, cfg, own, run, calm, I, u) := Back(home = at.home, runs = at.runs, at = At(view = v, backed = at.shows.backed, regs = at.shows.regs, holds = Refl()), ready = at.ready);
+                have all: (w: View) → w = v → Calls(own, w, I, I) := λ w is => eq_subst_l(λ(w: View) => Calls(own, w, I, I), is, SysCall::calls(own, sound, uses, v, here));
+                match instruction(calm, I, λ _ => Empty, I, λ j w f r is regs offers apart => Prog::runs_mono(own := own, λ _ _ _ asks => SysCall::Comes::asks(asks), λ _ _ _ h => h, Isa::x86Isa(cfg.cpu(j.processor), r, EntryPoint::instruction), r, w.mem, all(w, is)(cfg.cpu(j.processor), f, r, regs, offers, apart)), u, start) {
+                    Inl(there) => false_elim(there.back.at.holds),
+                    Inr(a) => {
+                        let at := a.asks;
+                        have sees: Sight::Of(own, at.asks.view, Sight::asked(run, a.until, at.home, at.regs)) := sight_of(calm, at);
+                        have same: at.asks.view = v := at.asks.holds;
+                        have entered: SysCall::Entered(v, at.regs) := eq_subst_r(λ(w: View) => SysCall::Entered(w, at.regs), same, at.asks.entered);
+                        have sight: Sight::Of(own, v, Sight::asked(run, a.until, at.home, at.regs)) := eq_subst_r(λ(w: View) => Sight::Of(own, w, Sight::asked(run, a.until, at.home, at.regs)), same, sees);
+                        let call := NextCall(later = a.from, first = λ z k after before runs => (a.safe(z, k, after, before, runs)).snd, runs = at.runs, asks = at.label, leaves = entered.ring);
+                        Speaks::asks(Asks(next = AsksNext(time = a.until, home = at.home, regs = at.regs, call = call, says = says(_, sight), going = λ z k after before runs => (a.safe(z, k, after, before, runs)).fst), view = v, entered = entered, sight = sight, known = known, then = λ w s' answers back => next(w, _, s', answers, sight, back)))
+                    }
+                }
+            }
+        }
+    }
+
+    // The next call of the thread is at one time only, from one place, with the same registers.
+    theorem one_call({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { u, x, x': Nat }, { j, j': Home(n) }, { r, r': Regs }, c: NextCall(n, cfg, own, run, calm, u, x, j, r), d: NextCall(n, cfg, own, run, calm, u, x', j', r')): x = x' ∧ j = j' ∧ r = r' {
+        have no_later: (x, x': Nat) → (j': Home(n)) → (r': Regs) → NextCall(n, cfg, own, run, calm, u, x', j', r') → (j: Home(n)) → (r: Regs) → NextCall(n, cfg, own, run, calm, u, x, j, r) → x < x' → Empty := λ x x' j' r' d j r c sooner => d.first(x, j, c.later, sooner, c.runs, (r, (c.asks, c.leaves)));
+        have time: x = x' := match lt_or_ge(x, x') {
+            Inl(sooner) => false_elim(no_later(x, x', j', r', d, j, r, c, sooner)),
+            Inr(h) => match lt_or_ge(x', x) {
+                Inl(sooner) => false_elim(no_later(x', x, j, r, c, j', r', d, sooner)),
+                Inr(k) => by omega
+            }
+        };
+        have home: j = j' := same_runs(calm, c.runs, eq_subst_l(λ(x: Nat) => calm.runs(x) = Some(j'), time, d.runs));
+        have event: ProcessorEvent::commit(EntryPoint::instruction, r) = ProcessorEvent::commit(EntryPoint::instruction, r') := Label::same_event(c.asks, eq_subst_l(λ(j: Home(n)) => run.label(x) = Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r')), home, eq_subst_l(λ(x: Nat) => run.label(x) = Label::processor(j'.processor, ProcessorEvent::commit(EntryPoint::instruction, r')), time, d.asks)));
+        have regs: r = r' := same_image(λ(e: ProcessorEvent) => match e {
+            commit(_, r) => r,
+            _ => r
+        }, event);
+        ⟨time, home, regs⟩
+    }
+
+    // What is known of the program after the calls `h`, at time `u`.
+    record Now(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel, Says: History → Sight → Sort, State: History → Views, h: History, u: Nat): Sort(1) {
+        view: View,
+        at: Stands(n, cfg, own, run, calm, u, view),
+        talks: Talks(own, kernel, Says, State, h, view),
+    }
+
+    // A thread that is back has what its view says.
+    theorem back_sight({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { y: Nat }, { w: View }, at: Stands(n, cfg, own, run, calm, y, w), k: Home(n), runs: calm.runs(y) = Some(k)): Sight::Of(own, w, Sight::back(run, y, k)) {
+        have here: Sight::Of(own, w, Sight::back(run, y, at.home)) := Sight::Of(gpr = λ g x _ => at.shows.regs.gpr(g, x), mem = at.shows.backed.holding.data);
+        eq_subst_r(λ(k: Home(n)) => Sight::Of(own, w, Sight::back(run, y, k)), same_runs(calm, at.runs, runs), here)
+    }
+
+    // One more call, and its answer.
+    theorem answered({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { State: History → Views }, heeds: Heeds(n, cfg, own, run, calm, kernel), h: History, u: Nat, a: Asks(n, cfg, own, run, calm, kernel, Says, State, h, u), y: Nat, k: Home(n), back: GivenBack(n, cfg, own, run, calm, a.next.time, y, k)): Now(n, cfg, own, run, calm, kernel, Says, State, Cons(Answered(asked = Sight::asked(run, a.next.time, a.next.home, a.next.regs), answer = Sight::back(run, y, k)), h), y) {
+        let next := a.next;
+        let got := heeds.answers(next.time, next.home, next.regs, a.view, next.call.runs, next.call.asks, a.entered, a.sight, a.known, y, k, back);
+        let at := got.snd.snd;
+        Now(view = got.fst, at = at, talks = a.then(got.fst, _, got.snd.fst, back_sight(calm, at, k, back.runs)))
+    }
+
+    // After every call that was answered, all is as `Says` wants it, and the program goes on.
+    // `Holds` says for which histories it does.
+    theorem still({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), { kernel: Kernel }, { Says: History → Sight → Sort }, { State: History → Views }, heeds: Heeds(n, cfg, own, run, calm, kernel), Holds: History → Sort, before: (c: Answered, h: History) → Holds(Cons(c, h)) → Holds(h), asks: (h: History, u: Nat) → Holds(h) → Now(n, cfg, own, run, calm, kernel, Says, State, h, u) → Asks(n, cfg, own, run, calm, kernel, Says, State, h, u), { t: Nat }, start: Now(n, cfg, own, run, calm, kernel, Says, State, Nil, t), { h: History }, { u: Nat }, made: Made(n, cfg, own, run, calm, t, h, u), holds: Holds(h)): Now(n, cfg, own, run, calm, kernel, Says, State, h, u) {
+        match made generalizing (holds) {
+            none => start,
+            more(h, u, _, x, j, r, call, y, k, back) with (now) => {
+                let ok := before(_, h, holds);
+                let a := asks(h, u, ok, now(ok));
+                let next := a.next;
+                let same := one_call(calm, next.call, call);
+                let Then := λ(x: Nat)(j: Home(n))(r: Regs) => GivenBack(n, cfg, own, run, calm, x, y, k) → Now(n, cfg, own, run, calm, kernel, Says, State, Cons(Answered(asked = Sight::asked(run, x, j, r), answer = Sight::back(run, y, k)), h), y);
+                have there: Then(next.time, next.home, next.regs) := answered(calm, heeds, h, u, a, y, k);
+                have time: Then(x, next.home, next.regs) := J(λ(x: Nat) _ => Then(x, next.home, next.regs), there, same.left);
+                have home: Then(x, j, next.regs) := J(λ(j: Home(n)) _ => Then(x, j, next.regs), time, same.right.left);
+                J(λ(r: Regs) _ => Then(x, j, r), home, same.right.right)(back)
+            }
+        }
+    }
+}

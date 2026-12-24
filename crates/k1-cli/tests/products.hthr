@@ -1,0 +1,123 @@
+// `*` on `ℕ` computes, and `mul(a, b)` is the same thing written as a function.
+import std::algebra;
+import std::core;
+import std::num;
+import std::num::facts;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+import std::word;
+
+theorem small: 3 * 5 = 15 { Refl() }
+
+theorem large: 123456789 * 987654321 = 121932631112635269 { Refl() }
+
+theorem powers: 2 ^ 100 * 2 ^ 100 = 2 ^ 200 { Refl() }
+
+theorem sum_of_products: (∑ i < 10, 2 ^ i * (1000 / 2 ^ i)) = 9120 { Refl() }
+
+theorem next(a, b: ℕ): Succ(a) * b = b + a * b { Refl() }
+
+theorem open(x: ℕ): x + 100000 * x = 100001 * x { Refl() }
+
+// ## One product under two names
+
+theorem same(a, b: ℕ): mul(a, b) = a * b { Refl() }
+
+theorem same_function: mul = (λ(a: ℕ, b: ℕ) => a * b) { Refl() }
+
+theorem rewritten(a, b, c: ℕ, h: mul(a, b) = c): a * b + 1 = c + 1 { by rw(h) }
+
+theorem rewritten_back(a, b, c: ℕ, h: a * b = c): mul(a, b) + 1 = c + 1 { by rw(h) }
+
+theorem in_a_fact(a, b, c: ℕ, h: mul(b, a) < c): a * b < c {
+    rw(mul_comm(b, a)) in h;
+    h
+}
+
+theorem sum_too(a, b, c: ℕ, h: add(a, b) = c): a + b + 1 = c + 1 { by rw(h) }
+
+// ## The solvers
+
+theorem omega_both(a, b, c: ℕ, h: a * b + 1 < c): mul(a, b) < c { by omega }
+
+theorem omega_large(a, b: ℕ, h: 1000 * a <= 1000 * b + 999): a <= b { by omega }
+
+theorem omega_literals: 1000000 * 1000000 = 1000000000000 { by omega }
+
+theorem omega_quotient(n: ℕ, h: 1 < n): 0 < n / 2 ∧ n / 2 * 2 <= n { ⟨by omega, by omega⟩ }
+
+fn scaled(n: ℕ) → ℕ { 1000000 * n }
+
+fn square(n: ℕ) → ℕ { n * n }
+
+theorem omega_through_a_definition(n: ℕ): scaled(n) + 1 = n * 1000000 + 1 { by omega }
+
+theorem omega_square(a: ℕ, h: square(a) < 5): a * a + 1 < 6 { by omega }
+
+theorem ring_square(a, b: ℕ): (a + b) * (a + b) = a * a + 2 * mul(a, b) + b * b { by ring }
+
+theorem grind_large(x, y: ℕ, h: x = y): 100000 * x = 100000 * y { by grind }
+
+theorem words(x: u8): 2 * x.toNat() < 511 { by bv_decide }
+
+theorem ground_both(a, b: ℕ, h: mul(a, 3) = b): a * 3 + 1 = b + 1 { by ground(h) }
+
+// ## `ground` knows what a product does
+
+theorem ground_zero(a, b: ℕ, P: ℕ → ℕ): P(a + 0 * b) = P(a + b * 0) { by ground() }
+
+theorem ground_turned(a: ℕ, P: ℕ → ℕ): P(a * 7) = P(7 * a) { by ground() }
+
+theorem ground_product(a, b, c: ℕ, P: ℕ → ℕ, h: a * b = 0, g: a * b < c): P(a * b) = P(0) ∧ 0 < c { by ground(h, g) }
+
+fn among(xs: Pair<ℕ, ℕ>, n: ℕ) → Bool { if xs.fst = n { true } else { if xs.snd = n { true } else { false } } }
+
+theorem ground_idle_law(a, b: ℕ, xs: Pair<ℕ, ℕ>, h: b = 0, g: among(xs, a) = true): among(xs, b + a) = true { by ground(h, g, add_left_zero) }
+
+// ## Numbers of another type
+
+theorem of_nat_product<K: OrderedRing>(m, n: ℕ): K.of_nat(m * n) ≈ K.of_nat(m) * K.of_nat(n) { by ring }
+
+theorem of_nat_law<K: OrderedRing>(m, n: ℕ): K.of_nat(m * n) ≈ K.of_nat(m) * K.of_nat(n) { K.of_nat_mul(m, n) }
+
+theorem of_nat_double<K: OrderedRing>(m, n: ℕ, h: m <= 2 * n): K.of_nat(m) <= 2 * K.of_nat(n) { by linarith(K.of_nat_le(h)) }
+
+theorem of_nat_two<K: OrderedRing>(c, d: ℕ, h: K.of_nat(c * d) <= 5, g: K.of_nat(c * d) ≈ K.of_nat(c) * K.of_nat(d)): K.of_nat(c) * K.of_nat(d) <= 5 { by linarith(h, g) }
+
+// ## A product inside a `match`
+// To see the product, `omega` has to evaluate `room`, and that goes on to take
+// `640 * n` apart into 640 sums.
+inductive Shelf {
+    Plain,
+    Boxes(n: ℕ)
+}
+
+fn Shelf::room(s: Shelf) → ℕ {
+    match s {
+        Plain => 8,
+        Boxes(n) => 640 * n
+    }
+}
+
+theorem room_of_boxes(n, x: ℕ, h: x < 1 + (Boxes(n)).room()): x <= 640 * n { by omega }
+
+theorem room_in_an_arm(s: Shelf, x: ℕ): x < s.room() → 0 < s.room() {
+    match s {
+        Plain => λ _ => by omega,
+        Boxes(n) => λ h => by omega
+    }
+}
+
+// ## Large numbers
+// `omega` first knows only how they compare, and computes with them if that isn't enough.
+theorem written: 4096 < 18446744073709551616 { by omega }
+
+theorem three_times(n: ℕ, h: n < 2 ^ 32): 3 * n < 15000000000 { by omega }
+
+theorem beyond_a_word(n: ℕ, h: n < 18446744073709551616): 4 * n < 73786976294838206464 { by omega }
+
+theorem one_more(n: ℕ): 1000000 * n + n = 1000001 * n { by omega }
+
+theorem byte_offset(i: u64, h: i < 32): (i * 32).toNat() = i.toNat() * 32 { by omega }
+
+theorem far_offset(i: u64, h: i < 100000000): (i * 32).toNat() = i.toNat() * 32 { by omega }

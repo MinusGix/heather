@@ -9,12 +9,12 @@ fn induction(T: Tree -> Sort, F: Forest -> Sort,
     empty: F(Empty),
     link: Pi(|t: Tree, xs: Forest| T(t) -> F(xs) -> F(Link(t, xs)))) ->
     Sigma(|trees: Pi(|t: Tree| T(t))| Pi(|xs: Forest| F(xs))) {
-    (|t: Tree| match t : (|u: Tree| T(u), |ys: Forest| F(ys)) {
+    (|t: Tree| match t as (|u: Tree| T(u), |ys: Forest| F(ys)) {
         Node(n, xs) with (ih) => node(n, xs, ih),
         Empty => empty,
         Link(u, ys) with (a, b) => link(u, ys, a, b)
     },
-    |xs: Forest| match xs : (|u: Tree| T(u), |ys: Forest| F(ys)) {
+    |xs: Forest| match xs as (|u: Tree| T(u), |ys: Forest| F(ys)) {
         Node(n, ys) with (ih) => node(n, ys, ih),
         Empty => empty,
         Link(u, ys) with (a, b) => link(u, ys, a, b)
@@ -45,7 +45,7 @@ theorem chain(A: Sort, implicit x: A, implicit y: A, implicit z: A,
     J(|w: A, e: y == w| x == w, p, q);
 
 theorem rightUnit(xs: Forest): append(xs, Empty) == xs {
-    match xs : (|t: Tree| Unit, |ys: Forest| append(ys, Empty) == ys) {
+    match xs as (|t: Tree| Unit, |ys: Forest| append(ys, Empty) == ys) {
         Node(_, _) => (),
         Empty => Refl(),
         Link(t, _) with (_, ih) => cong(Forest, Forest, Link(t), ih)
@@ -53,7 +53,7 @@ theorem rightUnit(xs: Forest): append(xs, Empty) == xs {
 }
 theorem assoc(xs: Forest, ys: Forest, zs: Forest):
     append(append(xs, ys), zs) == append(xs, append(ys, zs)) {
-    match xs : (|t: Tree| Unit, |ws: Forest|
+    match xs as (|t: Tree| Unit, |ws: Forest|
         append(append(ws, ys), zs) == append(ws, append(ys, zs))) {
         Node(_, _) => (),
         Empty => Refl(),
@@ -65,7 +65,7 @@ theorem sym(A: Sort, implicit x: A, implicit y: A, p: x == y): y == x =
     J(|z: A, e: x == z| z == x, Refl(), p);
 theorem reverseAppend(xs: Forest, ys: Forest):
     reflect(append(xs, ys)) == append(reflect(ys), reflect(xs)) {
-    match xs : (|t: Tree| Unit, |ws: Forest|
+    match xs as (|t: Tree| Unit, |ws: Forest|
         reflect(append(ws, ys)) == append(reflect(ys), reflect(ws))) {
         Node(_, _) => (),
         Empty => sym(Forest, rightUnit(reflect(ys))),
@@ -134,7 +134,7 @@ inductive Path {
     Frame(n: Nat, left: Forest, right: Forest, up: Path)
 }
 fn restore(left: Forest, right: Forest) -> Forest {
-    match left : (|t: Tree| Unit, |xs: Forest| Forest -> Forest) {
+    match left as (|t: Tree| Unit, |xs: Forest| Forest -> Forest) {
         Node(_, _) => (),
         Empty => identity,
         Link(t, _) with (_, k) => |acc: Forest| k(Link(t, acc))
@@ -181,7 +181,7 @@ fn flipPath(p: Path) -> Path {
     }
 }
 theorem siblingsTwice(xs: Forest): siblings(siblings(xs)) == xs {
-    match xs : (|t: Tree| Unit, |ys: Forest| siblings(siblings(ys)) == ys) {
+    match xs as (|t: Tree| Unit, |ys: Forest| siblings(siblings(ys)) == ys) {
         Node(_, _) => (),
         Empty => Refl(),
         Link(t, _) with (_, ih) => linkEq(mirrorTwice(t), ih)
@@ -199,7 +199,7 @@ theorem flipTwice(p: Path): flipPath(flipPath(p)) == p {
 theorem restoreAppend(xs: Forest):
     Pi(|ys: Forest, zs: Forest|
         restore(xs, append(ys, zs)) == append(restore(xs, ys), zs)) {
-    match xs : (|t: Tree| Unit, |ws: Forest|
+    match xs as (|t: Tree| Unit, |ws: Forest|
         Pi(|ys: Forest, zs: Forest|
             restore(ws, append(ys, zs)) == append(restore(ws, ys), zs))) {
         Node(_, _) => (),
@@ -209,7 +209,7 @@ theorem restoreAppend(xs: Forest):
 }
 theorem restoreMirror(xs: Forest):
     Pi(|acc: Forest| restore(siblings(xs), acc) == append(reflect(xs), acc)) {
-    match xs : (|t: Tree| Unit, |ws: Forest|
+    match xs as (|t: Tree| Unit, |ws: Forest|
         Pi(|acc: Forest| restore(siblings(ws), acc) == append(reflect(ws), acc))) {
         Node(_, _) => (),
         Empty => |acc: Forest| Refl(),
@@ -221,7 +221,7 @@ theorem restoreMirror(xs: Forest):
 
 theorem reflectRestore(l: Forest):
     Pi(|r: Forest| reflect(restore(l, r)) == append(reflect(r), siblings(l))) {
-    match l : (|t: Tree| Unit, |xs: Forest|
+    match l as (|t: Tree| Unit, |xs: Forest|
         Pi(|r: Forest| reflect(restore(xs, r)) == append(reflect(r), siblings(xs)))) {
         Node(_, _) => (),
         Empty => |r: Forest| sym(Forest, rightUnit(reflect(r))),

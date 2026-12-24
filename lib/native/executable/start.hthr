@@ -1,0 +1,128 @@
+// The code that a program starts with. It calls one function with arguments that are written
+// into the program, and writes what the function returns to the output.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Act;
+import x86::Thread::Limbs;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::op;
+import native::machine::does::{ Native::Arg };
+import native::machine::encoded;
+import native::machine::frame;
+import native::machine::ins;
+import native::machine::laid;
+import native::machine::place;
+import native::machine::slots;
+import native::machine::words;
+import native::machine::x86;
+import native::object::direction;
+
+namespace Elf {
+    // ## The code
+    fn ins_lines(is_: List<Native::Ins>) → List<AsmLine> {
+        match is_ {
+            Nil => Nil,
+            Cons(i, _) with (rest) => append(Native::lines_of(Native::ins_code(i)), rest)
+        }
+    }
+
+    // It asks Linux for something. Register 0 says what.
+    fn ask_linux → List<AsmLine> { Native::lines_of([Instr::far(FarInstr::syscall)]) }
+
+    // The registers in which a C function gets its first six words, in this order. Those that carry
+    // nothing get a zero.
+    fn give_words(ws: List<Bits(64)>) → List<Native::Ins> { map([(4, 0), (3, 1), (2, 2), (1, 3), (5, 4), (6, 5)], λ p => Native::Ins::copy(p.fst, Native::Arg::imm(Native::word_at(ws, p.snd)))) }
+
+    // The registers that a call leaves for its caller. If there is just one way to return, the
+    // words of the result are in them in this order. If there are more, the first one has the
+    // number of the way, and the words of the result come after it.
+    fn answer_places → List<Nat> { [0, 2, 1, 3, 4, 5, 6, 7, 8] }
+
+    // These registers go to memory, one after another, from `k` bytes after the address in
+    // register 9 on.
+    fn keep_words(ps: List<Nat>) → Nat → List<Native::Ins> {
+        match ps {
+            Nil => λ _ => Nil,
+            Cons(p, _) with (rest) => λ k => Cons(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), rest(8 + k))
+        }
+    }
+
+    // Request 1 writes to the output, which is file 1. The bytes are `size` ones from `home` on.
+    fn write_request(home: Linear, size: Nat) → List<Native::Ins> { map([(0, BitVec::ofNat(1)), (4, BitVec::ofNat(1)), (3, home), (2, BitVec::ofNat(size))], λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd))) }
+
+    // Request 60 ends the program.
+    fn end_request → List<Native::Ins> { map([(0, BitVec::ofNat(60)), (4, BitVec::ofNat(0))], λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd))) }
+
+    fn answer_code(home: Linear, size: Nat) → List<Native::Ins> { Cons(Native::Ins::copy(9, Native::Arg::imm(home)), append(keep_words(answer_places)(0), write_request(home, size))) }
+
+    fn after_call(home: Linear, size: Nat) → List<AsmLine> { append(ins_lines(answer_code(home, size)), append(ask_linux, append(ins_lines(end_request), ask_linux))) }
+
+    // Up to the call. The flag for the direction is clear in all of our code.
+    fn first_lines(ws: List<Bits(64)>) → List<AsmLine> { append(Native::clear_lines, ins_lines(give_words(ws))) }
+
+    // The function starts `start` bytes after this code.
+    fn start_lines(ws: List<Bits(64)>, home: Linear, size, start: Nat) → List<AsmLine> {
+        let first := first_lines(ws);
+        let last := after_call(home, size);
+        let n := Native::code_size(first);
+        append(first, append([Native::call_line(Native::from_to(n, 5, n + (5 + Native::code_size(last)) + start))], last))
+    }
+
+    theorem encoded_ins(is_: List<Native::Ins>): Native::From_encoder(ins_lines(is_)) {
+        match is_ {
+            Nil => (),
+            Cons(_, _) with (ih) => Native::encoded_both(_, _, Native::encoded_lines(_), ih)
+        }
+    }
+
+    theorem encoded_ask: Native::From_encoder(ask_linux) { Native::encoded_lines([Instr::far(FarInstr::syscall)]) }
+
+    theorem encoded_after(home: Linear, size: Nat): Native::From_encoder(after_call(home, size)) { Native::encoded_both(ins_lines(answer_code(home, size)), _, encoded_ins(_), Native::encoded_both(ask_linux, _, encoded_ask, Native::encoded_both(ins_lines(end_request), ask_linux, encoded_ins(_), encoded_ask))) }
+
+    theorem encoded_call(by_: Bits(64), ls: List<AsmLine>, h: Native::From_encoder(ls)): Native::From_encoder(append([Native::call_line(by_)], ls)) { (Inl(Refl()), h) }
+
+    // The start code is what the encoder gives, except for the call, whose bytes are written by hand.
+    theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: Nat): Native::From_encoder(start_lines(ws, home, size, start)) { Native::encoded_both(first_lines(ws), _, Native::encoded_both(Native::clear_lines, _, Native::encoded_lines(_), encoded_ins(_)), encoded_call(_, _, encoded_after(home, size))) }
+
+    // ## Instructions one after another
+    theorem ins_run({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>): (la: Linear) → (s: Native::Mach) → (v: View) → Native::Runs_(own, f, is_, s) → Native::Holds(own, f, s, v) → v.rip = la → Native::Lines(own, la, ins_lines(is_)) → Native::Gets(own, Native::frame_shown(f), v, Native::after_bytes(la, Native::code_size(ins_lines(is_))), Native::after_all(is_)(s)) {
+        match is_ {
+            Nil => λ la s v _ h at_ _ => Eventually::now(v, (h, chain(at_, flip(Native::after_none(la))))),
+            Cons(i, is_) with (ih) => λ la s v runs h at_ there => {
+                let one := Native::lines_of(Native::ins_code(i));
+                let ok := Native::both_true(_, _, runs.ok);
+                let two := Native::lines_append(own, la, one, ins_lines(is_), there);
+                have end: Native::after_bytes(Native::after_bytes(la, Native::code_size(one)), Native::code_size(ins_lines(is_))) = Native::after_bytes(la, Native::code_size(ins_lines(Cons(i, is_)))) := chain(Native::after_two(la, _, _), map_eq(Native::after_bytes(la), _, _, flip(Native::size_append(one, ins_lines(is_)))));
+                Eventually::then(Native::ins_runs(f, i, la, s, v, (ok.fst, runs.mem.fst), h, at_, two.fst), λ w g => Native::gets_same(own, Native::frame_shown(f), _, w, _, _, end, ih(_, _, w, Native::Runs_::mk(ok.snd, runs.mem.snd), g.fst, chain(g.snd, Native::past_size(la, one)), two.snd)))
+            }
+        }
+    }
+
+    // ## Registers in memory
+    theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x { map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a)) }
+
+    // Where the store with number `k` goes.
+    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { chain(no_index(s.at(9), _), map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(k)), _, _, base)) }
+
+    theorem words_kept(home: Linear, ps: List<Nat>): (k: Nat) → (s: Native::Mach) → s.at(9) = home → Native::after_all(keep_words(ps)(k))(s) = Native::Mach::mk(s.at, Native::Memory::mk(Bytewise::store(s.mem.bytes, home, k, map(ps, s.at)), s.mem.world)) {
+        match ps {
+            Nil => λ _ _ _ => Refl(),
+            Cons(p, ps) with (ih) => λ k s base => chain(map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, a, s.at(p)))), _, _, chain(kept_at(s, home, base, k), flip(Bytewise::spot_is(home, k)))), ih(8 + k, Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, Bytewise::spot(home, k), s.at(p))), base))
+        }
+    }
+}

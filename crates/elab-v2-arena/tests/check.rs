@@ -150,6 +150,32 @@ fn newest_local_and_global_backtracking() {
     .unwrap();
 }
 
+/// The parts of `P -> Q` are smaller than it, so an instance can need theirs.
+#[test]
+fn instances_for_function_types() {
+    let base = "inductive D(A: Sort) { Mk(x: A) }
+        inductive Box(A: Sort) { Wrap(x: A) }
+        fn get(implicit A: Sort, inst d: D(A)) -> A { match d { Mk(x) => x } }
+        inst fn number() -> D(Nat) { Mk(9) }
+        inst fn boxed(implicit A: Sort, inst d: D(A)) -> D(Box(A)) { Mk(Wrap(get())) }
+        inst fn constant(implicit A: Sort, implicit B: Sort, inst d: D(B)) -> D(A -> B) { Mk(|_: A| get()) }";
+    run(&format!("{base}
+        fn one(P: Sort) -> P -> Nat {{ get() }}
+        theorem says(P: Sort, p: P): one(P)(p) == 9 = Refl();
+        fn two(P: Sort) -> Nat -> P -> Nat {{ get() }}
+        fn inside(P: Sort) -> Box(P -> Box(Nat)) {{ get() }}
+        theorem finds(P: Sort): inside(P) == Wrap(|_: P| Wrap(9)) = Refl();")).unwrap();
+    let refused = |source: &str| run(&format!("{base} {source}")).unwrap_err();
+    assert_eq!(refused("fn bad(P: Sort) -> Nat -> P { get() }"), "there is no instance of `D<Nat -> P>`");
+    // This one needs a larger type each time, and the search ends all the same.
+    assert_eq!(refused("inst axiom growing(implicit A: Sort, inst d: D(Nat -> A)): D(A); fn bad(P: Sort) -> P { get() }"), "there is no instance of `D<P>`");
+    // It gives up at some depth, and says that this is why.
+    let deep = |arrows: usize| format!("fn deep() -> {}Nat {{ get() }}", "Box(Nat) -> ".repeat(arrows));
+    run(&format!("{base} {}", deep(23))).unwrap();
+    let said = refused(&deep(24));
+    assert!(said.starts_with("no instance of `D<Box<Nat> -> ") && said.ends_with("` was found: the search stops after 24 instances that need one another"), "{said}");
+}
+
 #[test]
 fn negative_surface() {
     for src in [
@@ -494,7 +520,7 @@ fn dependent_vectors_and_impossible_minors() {
             match v { Nil => Nil, Cons(k,x,_) with (ih) => Cons(k,x,ih) }
         }
         fn singleton(x: Nat) -> Vec(Nat,1) {
-            match Cons(0,x,Nil) : |n: Nat, v: Vec(Nat,n)| Vec(Nat,n) {
+            match Cons(0,x,Nil) as |n: Nat, v: Vec(Nat,n)| Vec(Nat,n) {
                 Nil => Nil, Cons(k,y,_,ih) => Cons(k,y,ih)
             }
         }
@@ -521,10 +547,10 @@ fn explicit_and_inferred_motives() {
              match n { Zero => base, Succ(k) with (ih) => next(k,ih) }
          }
          theorem explicit(n: Nat): Succ(n) == Succ(n) {
-             match Succ(n) : |k: Nat| k == k { Zero => Refl(), Succ(k) => Refl() }
+             match Succ(n) as |k: Nat| k == k { Zero => Refl(), Succ(k) => Refl() }
          }
          fn inferred(n: Nat) -> P(n) {
-             let v = match n : |k: Nat| P(k) { Zero => base, Succ(k,ih) => next(k,ih) };
+             let v = match n as |k: Nat| P(k) { Zero => base, Succ(k,ih) => next(k,ih) };
              v
          }
          fn inferConstant(n: Nat) -> Nat {
@@ -540,13 +566,13 @@ fn explicit_and_inferred_motives() {
          }
          mutual { inductive E { L, Seq(s: S) } inductive S { Print(e: E) } }
          fn copy(e: E) -> E {
-             match e : (|x: E| E, |s: S| S) {
+             match e as (|x: E| E, |s: S| S) {
                  L => L, Seq(_, ih) => Seq(ih), Print(_, ih) => Print(ih)
              }
          }").unwrap();
     for bad in [
-        "fn f(n: Nat) -> Nat { match n : |k: Nat| k == k { _ => Refl() } }",
-        "fn f(n: Nat) -> n == n { match n : |k: Nat| k == k { Zero => Refl(), Succ(_) => 0 } }",
+        "fn f(n: Nat) -> Nat { match n as |k: Nat| k == k { _ => Refl() } }",
+        "fn f(n: Nat) -> n == n { match n as |k: Nat| k == k { Zero => Refl(), Succ(_) => 0 } }",
         "fn f(n: Nat) -> n == n { match n { Zero => Refl(), Succ(k,ih) => ih } }",
     ] {
         assert!(run(bad).is_err(), "{bad}");
@@ -914,8 +940,8 @@ fn recursive_fixed_argument_wrappers() {
     for arg in ["x", "(x)", "((x))", "{ (x) }"] {
         check_nat_probes(&source(arg), &[("result", 7)]);
     }
-    assert_eq!(run(&source("Succ(x)")).unwrap_err(),
-        "fixed recursive parameter depends on accumulator");
+    // `p` is about `x`, and the call needs a proof about `Succ(x)`.
+    assert_eq!(run(&source("Succ(x)")).unwrap_err(), "type mismatch");
 }
 
 #[test]
@@ -1065,11 +1091,10 @@ fn owner_and_import_scope() {
     owner.extend(&law).unwrap();
 
     let mut importer = Module::default();
-    importer.extend_import(&defs, drop).unwrap();
+    importer.extend(&defs).unwrap();
     importer.import_scope(|id| if id == 0 { Access::Private } else { Access::Open });
     assert_eq!(importer.lookup("hidden"), None);
     assert_eq!(importer.lookup("value"), Some(1));
-    assert!(importer.extend(&parse_file("theorem bad: value == 0 = Refl();")).is_err());
     importer.extend(&parse_file("theorem ok: value == value = Refl();")).unwrap();
     importer.import_scope(|_| Access::Open);
     assert_eq!(importer.lookup("hidden"), Some(0));

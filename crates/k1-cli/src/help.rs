@@ -50,8 +50,12 @@ In a project, checks every file in src, or only the ones you name.
 
 `import std::…;` reads Heather's library, which `heather --version` shows.
 Directories select .hthr files recursively. `self::` and `super::` import
-relative to the importing file. The first error is printed as
-path:line:column with the source line.
+relative to the importing file.
+
+Every error and every ?hole is printed as path:line:column with the source
+line, 100 of them at most, and then how many there are. What uses something
+with an error gets no error of its own: a note names it. A file that imports
+one with errors isn't checked.
 
   heather check
   heather check src/main.hthr",
@@ -67,8 +71,8 @@ the --root directory. Press Ctrl-C to stop.",
     Page {
         name: "run",
         summary: "Call a function and print the answer",
-        text: "heather run <module::function> [<argument>...]
-       heather run <file.hthr>::<function> [<argument>...]
+        text: "heather run [options] <module::function> [<argument>...]
+       heather run [options] <file.hthr>::<function> [<argument>...]
 
 Compiles the function and calls it. An argument is a number, true or false, or
 a list of numbers such as 10,20,12.
@@ -76,6 +80,9 @@ a list of numbers such as 10,20,12.
 A function on machine words, Bool and lists of words, such as u64 and List<u8>,
 gets the same machine code as from `heather build`. Any other is refused, and the
 message says why.
+
+  --timings         Print where the time went
+  --profile <file>  Write every phase and module with its time, as JSON
 
   heather run main::sum 10,20,12",
     },
@@ -96,6 +103,8 @@ target/<name>.o, with a C header beside it:
   --header <file>    Also write a C header
   --proof <file>     Also write the proof about the object file, as a module
                      that `heather check` can check again
+  --missing-facts    Also say which facts would have made the code better, such
+                     as `x <= 255`. After an `if` that tests one, it is known
   --root <dir>       Import root (default: as for `heather check`)
   --cache <dir>      Keep checked modules here (default: as for `heather check`)
 

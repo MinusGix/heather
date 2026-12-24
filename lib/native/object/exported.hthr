@@ -23,34 +23,30 @@ import native::machine::place;
 import native::machine::routine;
 import native::machine::called;
 import native::machine::called_back;
+import native::machine::alone;
 import native::machine::finished;
 import native::machine::target;
 import native::machine::parts;
 import native::machine::program;
 import native::machine::compiled;
 import native::guard;
+import native::machine::x86;
+import native::machine::convention;
 import native::machine::guarded;
 import native::machine::handed;
 import self::format;
 import self::write;
 import self::linked;
+import self::placed;
 
 namespace Native {
     // How many words of stack a routine needs below its own, for the routines that it calls.
-    // `None` if a routine calls itself, since then it depends on the arguments.
-    fn stack_below(c: Compiled, parts: List<Part>, f: Routine) → Option<Nat> { if no_recursion(c, parts) { Some(room(c, len(parts))(f)) } else { None } }
+    // `None` if one of them can come back to itself, since then it depends on the arguments.
+    fn stack_below(o: Layout, parts: List<Part>, f: Routine) → Option<Nat> { if calls_end(callees(parts), len(parts))(f) { Some(room_in(o, parts, len(parts))(f)) } else { None } }
 
-    // A program that starts with `f`: the stack that it needs, and its bytes.
-    struct CodeFor {
-        stack: Option<Nat>,
-        bytes: List<u8>
-    }
-
-    // The compiler's answer, if its tests passed.
-    fn code_for(parts: List<Part>, f: Routine) → Option<CodeFor> {
-        let c := compile_native(Target::usual, parts);
-        if c.ok && same(c.layout.start(f), 0) { Some(CodeFor::mk(stack_below(c, parts, f), c.bytes)) } else { None }
-    }
+    // The layout of a file as a caller of one function sees it, when the file starts with
+    // these tables of constants.
+    fn Facts::layout(x: Facts, tables: List<u8>) → Layout { Layout::mk(plain_convention, λ _ => x.summary, λ _ => x.slots, λ _ => 0, tables, false) }
 
     // What holds of all calls, for a stronger claim about each.
     theorem implements_each.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (f: A) → (K: Vals(ps) → Left(ways) → Sort(u)) → (L: Vals(ps) → Left(ways) → Sort(w)) → ((v: Vals(ps)) → (r: Left(ways)) → K(v, r) → L(v, r)) → Implements(how)(f, K) → Implements(how)(f, L) {
@@ -63,13 +59,6 @@ namespace Native {
 }
 
 namespace Elf {
-    theorem low_end(la: Linear, code: List<u8>, h: BitVec::toNat(la) + len(code) < pow(2, 47)): Native::Low(Native::after_bytes(la, List::length(code))) {
-        have n: BitVec::toNat(Native::after_bytes(la, List::length(code))) = BitVec::toNat(la) + len(code) := chain(map_eq(λ(n: Nat) => BitVec::toNat(BitVec::add(la, BitVec::ofNat(n))), _, _, length_same(code)), place_number(la, len(code), h));
-        eq_subst_l(λ(k: Nat) => Lt(k, pow(2, 47)), n, h)
-    }
-
-    theorem loaded(own: Rights, la: Linear, code: List<u8>, h: Loaded(own, la, code)): Native::Loaded(own, la, code) { Native::Loaded::mk(h.there, low_end(la, code, h.low)) }
-
     // The same, of something equal. `eq_subst_r` can't say it of claims about all rights.
     theorem same_claim.[u]<A>({ a, b: A }, P: A → Sort(u), p: a = b, h: P(a)): P(b) { J(λ(x: A)(_: a = x) => P(x), h, p) }
 
@@ -87,28 +76,29 @@ namespace Elf {
     }
 
     // ## What a call does
-    // The function `f` is at `base`, for callers whose buffers are separate. `parts` are its
-    // routine and the ones that it calls, and `tested` says which preconditions are tested.
-    struct Starts(own: Rights, base: Linear, parts: List<Native::Part>, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
-        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Serves(own, (Native::compile_native(Native::Target::usual, parts)).layout, words, base, n.routine, vs, r))),
-        stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Stops(own, (Native::compile_native(Native::Target::usual, parts)).layout, words, base, n.routine, vs)))
+    // Calls of `f` that go to `at_`, by callers whose buffers are separate. `tested` says which
+    // parameters are tested, and the tables start at `home`.
+    struct Starts(own: Rights, tables: List<u8>, home, at_: Linear, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
+        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Serves_alone(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
+        stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Stops(own, facts.layout(tables), words, home, at_, n.routine, vs)))
     }
 
     // The same for all callers.
-    struct Called(own: Rights, base: Linear, parts: List<Native::Part>, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
+    struct Called(own: Rights, tables: List<u8>, home, at_: Linear, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
         // The call returns what `f` returns. But if a buffer that changes has a byte in
         // common with another one, it stops the program.
-        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Handles(own, (Native::compile_native(Native::Target::usual, parts)).layout, words, base, n.routine, vs, r))),
-        // If a tested precondition doesn't hold, it stops the program.
-        stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Refuses(own, (Native::compile_native(Native::Target::usual, parts)).layout, words, base, n.routine, vs)))
+        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
+        // If what is passed for one of these can't be right, it stops the program.
+        stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Refuses(own, facts.layout(tables), words, home, at_, n.routine, vs)))
     }
 
     // **What whoever links and loads `file` and calls `name` gets**, for all arguments, and
     // wherever the file and the stack are. The caller leaves `stack` words free below the
-    // routine's own. The arguments and the results are where a C compiler puts them.
-    fn Exported(file, name: List<u8>, parts: List<Native::Part>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) → Sort(1) { (own: Rights) → (address: List<u8> → Linear) → Linked(file, own, address) → Called(own, address(name), parts, A, f, n, tested, stack) }
-
-    theorem when_coded(ok, first: Bool, a, b: Native::CodeFor, h: (if ok && first { Some(a) } else { None }) = Some(b)): Pair<Pair<ok = true, first = true>, a = b> { by ground(h) }
+    // routine's own. The arguments and the results are where a C compiler puts them, and
+    // `facts` says which buffers change. The function may change the arguments that are on the
+    // stack. `tables` are the constants of all functions in the file. They are the first bytes
+    // of its code, and the caller lets the thread read them.
+    fn Exported(file, tables, name: List<u8>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f), facts: Native::Facts, tested: List<Bool>, stack: Option<Nat>) → Sort(1) { (own: Rights) → (address: List<u8> → Linear) → (l: Linked(file, own, address)) → Called(own, tables, l.code, address(name), facts, A, f, n, tested, stack) }
 
     theorem with_more({ K, L: Nat → Sort(1) }, each: (words: Nat) → K(words) → L(words), stack: Option<Nat>): WithStack(stack, K) → WithStack(stack, L) {
         match stack {
@@ -116,34 +106,55 @@ namespace Elf {
             None => λ h => SomeStack::mk(h.words, each(h.words, h.enough))
         }
     }
+}
 
-    // What the code's theorem says, for code at `base`.
-    theorem serves_at(c: Native::Compiled, f: Native::Routine, start_: c.layout.start(f) = 0, own: Rights, base: Linear, there: Native::Loaded(own, base, c.bytes), words: Nat, vs: Native::Vals(f.params), r: Native::Left(f.ways), h: Native::Answers(c, words, f, vs, r)): Native::Serves(own, c.layout, words, base, f, vs, r) {
-        have at_: Native::after_bytes(base, c.layout.start(f)) = base := chain(map_eq(Native::after_bytes(base), _, _, start_), Native::after_none(base));
-        same_claim(λ(a: Linear) => Native::Serves(own, c.layout, words, a, f, vs, r), at_, λ fr => h(own, base, fr.sound, there, fr))
-    }
-
-    // The compiled routine answers whatever the function returns, with that much stack.
-    theorem answers_all(parts: List<Native::Part>, f: Native::Routine, ok: (Native::compile_native(Native::Target::usual, parts)).ok = true, vs: Native::Vals(f.params), r: Native::Left(f.ways), goes: Native::Returns(Native::program_of(parts))(f, vs, r)): WithStack(Native::stack_below(Native::compile_native(Native::Target::usual, parts), parts, f), λ words => Native::Answers(Native::compile_native(Native::Target::usual, parts), words, f, vs, r)) {
-        let c := Native::compile_native(Native::Target::usual, parts);
-        let K := λ(words: Nat) => Native::Answers(c, words, f, vs, r);
-        match Native::bool_dec(Native::no_recursion(c, parts)) {
-            Inl(none) => same_claim(λ(b: Bool) => WithStack(if b { Some(Native::room(c, len(parts))(f)) } else { None }, K), flip(none), Native::compiled_returns(Native::Target::usual, Native::usual_convention, Native::choose_plan(Native::usual_convention), parts, ok, none, f, vs, r, goes)),
-            Inr(some) => same_claim(λ(b: Bool) => WithStack(if b { Some(Native::room(c, len(parts))(f)) } else { None }, K), flip(some), SomeStack::mk(Native::room(c, goes.witness)(f), Native::compiled_right(Native::Target::usual, Native::usual_convention, Native::choose_plan(Native::usual_convention), parts, ok, goes.witness, f, vs, r, Native::runs_next(Native::program_of(parts), goes.witness)(f, vs, r, goes.proof))))
+namespace Native {
+    // ## The code of the function alone
+    // What callers know of it, if it is one that they can call.
+    fn seen_by_callers(x: Option<Placed>) → Option<Facts> {
+        match x {
+            None => None,
+            Some(x) => match x.guard {
+                true => None,
+                false => Some(x.facts)
+            }
         }
     }
 
-    // Nothing to test.
-    theorem starts({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), parts: List<Native::Part>, x: Native::CodeFor, code: Native::code_for(parts, n.routine) = Some(x), h: Native::LinkedCode(A, f, n, Native::program_of(parts)), own: Rights, base: Linear, there: Loaded(own, base, x.bytes)): Starts(own, base, parts, A, f, n, Nil, x.stack) {
-        let c := Native::compile_native(Native::Target::usual, parts);
-        let w := when_coded(c.ok, same(c.layout.start(n.routine), 0), Native::CodeFor::mk(Native::stack_below(c, parts, n.routine), c.bytes), x, code);
-        have start_: c.layout.start(n.routine) = 0 := same_sound(_, _, w.fst.snd);
-        have stack_is: Native::stack_below(c, parts, n.routine) = x.stack := map_eq(λ(x: Native::CodeFor) => x.stack, _, _, w.snd);
-        have bytes_are: c.bytes = x.bytes := map_eq(λ(x: Native::CodeFor) => x.bytes, _, _, w.snd);
-        have there: Native::Loaded(own, base, c.bytes) := loaded(own, _, _, eq_subst_l(λ(b: List<u8>) => Loaded(own, base, b), bytes_are, there));
-        Starts::mk(Native::implements_each(n.how)(f, λ v r => Native::Returns(Native::program_of(parts))(n.routine, v, r), λ vs r => WithStack(x.stack, λ words => Native::Serves(own, c.layout, words, base, n.routine, vs, r)), λ vs r goes => {
-            let K := λ(words: Nat) => Native::Serves(own, c.layout, words, base, n.routine, vs, r);
-            same_claim(λ(s: Option<Nat>) => WithStack(s, K), stack_is, with_more(λ words => serves_at(c, n.routine, start_, own, base, there, words, vs, r), _, answers_all(parts, n.routine, w.fst.fst, vs, r, goes)))
-        }, Native::runs(n, Native::program_of(parts), h)), Native::fails_never(n.how)(_))
+    // All that a caller has to do with is in the facts.
+    theorem serves_callers(own: Rights, all: Contents, f: Routine, facts: Facts, known: seen_by_callers(find(all, f)) = Some(facts), words: Nat, home, at_: Linear, vs: Vals(f.params), r: Left(f.ways), h: Serves_alone(own, file_layout(all), words, home, at_, f, vs, r)): Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r) {
+        let one := λ(x: Option<Placed>) => Layout::mk(λ f => conv_of(x, f), λ f => sum_of(x, f), λ _ => (facts_of(x)).slots, λ _ => 0, all.tables, false);
+        have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → Serves_alone(own, one(x), words, home, at_, f, vs, r) → Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
+            None => λ no _ => false_elim(none_is_some(_, no)),
+            Some(x) => match x {
+                Placed::mk(name, part, guard, start, seen, code) => match guard {
+                    true => λ no _ => false_elim(none_is_some(_, no)),
+                    false => λ is_ h => Elf::same_claim(λ(x: Facts) => Serves_alone(own, x.layout(all.tables), words, home, at_, f, vs, r), some_same(_, _, is_), h)
+                }
+            }
+        };
+        by_place(_, known, h)
     }
+
+    // The code of a file, in memory from `base` on.
+    struct FileThere(own: Rights, base: Linear, all: Contents) {
+        answers: AnswersTo(own, base, file_layout(all), routines(all)),
+        low: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(routines(all))(f) = Some(c) → Low(after_bytes(base, (file_layout(all)).start(f)))
+    }
+
+    // A routine answers whatever the function returns, with that much stack.
+    theorem answers_all(own: Rights, base: Linear, all: Contents, h: FileThere(own, base, all), f: Routine, found: IsPart(routines(all), f), vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(routines(all)))(f, vs, r)): Elf::WithStack(stack_below(file_layout(all), routines(all), f), λ words => Serves_alone(own, file_layout(all), words, base, after_bytes(base, (file_layout(all)).start(f)), f, vs, r)) {
+        let o := file_layout(all);
+        let parts := routines(all);
+        let K := λ(words: Nat) => Serves_alone(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
+        match bool_dec(calls_end(callees(parts), len(parts))(f)) {
+            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(ends), serves_alone(own, o, _, _, _, f, vs, r, Refl(), answers_there(own, base, o, parts, h.answers, f, found, ends, vs, r, goes))),
+            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(more), Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), serves_alone(own, o, _, _, _, f, vs, r, Refl(), h.answers(goes.witness, f, found, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof)))))
+        }
+    }
+}
+
+namespace Elf {
+    // Nothing is tested yet.
+    theorem starts({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), all: Native::Contents, facts: Native::Facts, known: Native::seen_by_callers(Native::find(all, n.routine)) = Some(facts), h: Native::LinkedCode(A, f, n, Native::program_of(Native::routines(all))), own: Rights, base: Linear, there: Native::FileThere(own, base, all)): Starts(own, all.tables, base, Native::after_bytes(base, (Native::file_layout(all)).start(n.routine)), facts, A, f, n, Nil, Native::stack_below(Native::file_layout(all), Native::routines(all), n.routine)) { Starts::mk(Native::implements_each(n.how)(f, _, _, λ vs r goes => with_more(λ words => Native::serves_callers(own, all, n.routine, facts, known, words, _, _, vs, r), _, Native::answers_all(own, base, all, there, n.routine, ⟨_, h.found⟩, vs, r, goes)), Native::runs(n, Native::program_of(Native::routines(all)), h)), Native::fails_never(n.how)(_)) }
 }

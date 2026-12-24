@@ -1,6 +1,6 @@
 ---
 title: codata is accepted and declares an inductive type
-status: open
+status: closed
 labels: [bug, codata, elaborator, lost-in-cutover]
 area: language
 created: 2026-12-24
@@ -34,3 +34,9 @@ fn nats(n: Nat) → Stream(Nat) { corec Stream n { head => |n: Nat| n, tail => |
 ## Done when
 
 The first example is refused with a message that names `codata`, or `none` is refused because `Stream<A>` is coinductive.
+
+## Log
+
+- 2026-12-24: Closed: refused since b602307ba, "`codata` is not supported. Write `coinductive`, which has fields instead of constructors".
+  `crates/k1-cli/tests/unread_syntax.rs` has the test. What is missing for the old meaning (a self-call under a constructor, `match` on such a
+  value, types with several constructors) is in [[codata-up-to-friends-round-2]] and [[coinductive-tree-types]].

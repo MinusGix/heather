@@ -62,10 +62,10 @@ namespace Follows {
         }
     }
 
-    theorem read_reg_imm(cx: Running, { sz: Size }, x: RegImm(sz)): Follows(cx, false, false, RegImm::read(x), |_| Act::readRegImm(x)) {
+    theorem read_reg_imm(cx: Running, { b: Bool }, { sz: Size }, x: RegImm(sz)): Follows(cx, b, b, RegImm::read(x), |_| Act::readRegImm(x)) {
         match x {
-            reg(r) => read_reg(r),
-            imm(k) => pure(k)
+            reg(r) => read_reg(cx := cx, b := b, r),
+            imm(v) => pure(cx := cx, b := b, v)
         }
     }
 

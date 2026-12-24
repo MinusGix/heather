@@ -3,6 +3,7 @@
 // that is not covered needs `never`. Values and flags come from the model's own arithmetic.
 // `Follows` proves that the full model does this and nothing else. This file is ours.
 import std::num;
+import x86::Config::Feature;
 import x86::Arith::Scalar;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -14,8 +15,11 @@ import x86::Insn::General::Arithmetic;
 import x86::Insn::General::BitOps;
 import x86::Insn::General::FlagChange;
 import x86::Insn::General::Shift;
+import x86::Insn::ExecUnit;
 import x86::Insn::ReadWrite;
+import x86::Sem::Physical;
 import x86::State::Control;
+import x86::State::Mxcsr;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -23,9 +27,20 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::Thread::FloatSteps;
 import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
+import x86::Thread::Made;
+import x86::Thread::Spans;
+import x86::Thread::Vecs;
+import x86::Thread::VecSteps;
+import x86::Thread::Recipe;
+import x86::Thread::InstrRecipe;
+import x86::Thread::VecRecipe;
 import x86::Thread::Tree;
 import x86::Thread::View;
 
@@ -37,6 +52,8 @@ inductive Need {
     lands(la: Linear),
     // The values allow it: a divisor is not zero, a quotient fits.
     holds(b: Bool),
+    // The thread may use the vector registers that this feature stands for: `sse2` or `avx`.
+    uses(f: Feature),
     never
 }
 
@@ -47,6 +64,7 @@ namespace Need {
             writes(la, bytes) => (j: Nat) → Lt(j, bytes) → own.writes(la + bv(j, 64)) == true,
             lands(la) => Lt(Bits::toNat(la), pow(2, 47)),
             holds(b) => b == true,
+            uses(f) => List::contains(own.features, f) == true,
             never => Empty
         }
     }
@@ -89,6 +107,11 @@ namespace Gprs {
             _ => g
         }
     }
+}
+
+namespace Bytewise {
+    // `m`, but the `n` bytes from `to` on are those of `f`, which gives the byte at a distance from `to`.
+    fn spread(m: Bytewise, to: Linear, n: Nat, f: Linear → Byte) → Bytewise { |a| if blt(Bits::toNat(a - to), n) { f(a - to) } else { m(a) } }
 }
 
 namespace Act {
@@ -264,6 +287,13 @@ namespace Act {
         }
     }
 
+    fn count(c: ShiftCount) → Act(Bits(8)) {
+        match c {
+            cl => readGpr(Size::b8, Gpr::rcx),
+            imm(k) => pure(k)
+        }
+    }
+
     // ## Flags
     fn undefined(own: Flags, xs: List<Flag>, f: Flags) → Flags { List::foldl(|f, x| Flags::set(f, Flags::get(own, x), x), f, xs) }
 
@@ -284,8 +314,228 @@ namespace Act {
 
     fn effect(own: Flags, c: FlagChange, e: FlagEffect) → Act(Unit) { setFlags(effected(own, c, e)) }
 
+    // ## Vectors
+    // The view has no register from XMM16 on, and no bit from 256 on.
+    fn known(b: Bool) → List<Need> { if b { Nil } else { [Need::never] } }
+
+    // `x` is the register, if the view has it.
+    fn partOf(x: Option<Xmm>, w: Span, v: View) → Outcome<Bits(Span::bits(w))> {
+        match x {
+            Some(x) => Outcome(value = Ymm::part(w, Vecs::get(v.vec, x)), view = v, needs = known(Span::known(w))),
+            None => Outcome(value = bv(0, Span::bits(w)), view = v, needs = [Need::never])
+        }
+    }
+
+    fn part(w: Span, r: VReg) → Act(Bits(Span::bits(w))) { |v| partOf(Xmm::of(r), w, v) }
+
+    fn setVecOf(x: Option<Xmm>, e: Encoding, l: Length, y: Bits(Length::bits(l)), v: View) → Outcome<Unit> {
+        match x {
+            Some(x) => Outcome(value = (), view = v with { vec = Vecs::set(v.vec, x, Ymm::written(e, l, Vecs::get(v.vec, x), y)) }, needs = known(Length::known(l))),
+            None => Outcome(value = (), view = v, needs = [Need::never])
+        }
+    }
+
+    // SSE keeps what is above its 128 bits, and AVX clears it.
+    fn setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))) → Act(Unit) { |v| setVecOf(Xmm::of(r), e, l, y, v) }
+
+    // The low half of the register stays, and the rest becomes zero.
+    fn clearUpper(rs: List<VReg>) → Act(Unit) {
+        match rs {
+            Nil => pure(()),
+            Cons(r, rest) => bind(part(Span::vec(Length::v128), r), |x| bind(setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+        }
+    }
+
+    // The view has no mask registers.
+    fn unmasked<α>(z: Masking, a: α, x: Act(α)) → Act(α) {
+        match z {
+            none => x,
+            _ => never(a)
+        }
+    }
+
+    fn loadSpan(w: Span, la: Linear) → Act(Bits(Span::bits(w))) { |v| Outcome(value = Bytewise::word(v.mem, Span::bits(w), Span::bits(w) / 8, la), view = v, needs = if Span::loads(w) { [Need::reads(la, Span::bits(w) / 8)] } else { [Need::never] }) }
+
+    fn storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))) → Act(Unit) { |v| Outcome(value = (), view = v with { mem = Bytewise::write(v.mem, Length::bits(l) / 8, la, x) }, needs = [Need::writes(la, Length::bits(l) / 8)]) }
+
+    // The address of an operand must be a multiple of `n`.
+    fn multiple(n: Nat, a: Address) → Act(Unit) { bind(address(a), |la| need(Need::holds(beq(Bits::toNat(la) % n, 0)))) }
+
+    // SSE forms want this of a 128-bit operand in memory.
+    fn sseAligned(b: Bool, a: Address) → Act(Unit) { if b { multiple(16, a) } else { pure(()) } }
+
+    fn readSource(s: VecShape::Shape, w: Span, x: VecSource) → Act(Bits(Span::bits(w))) {
+        match x {
+            reg(r) => part(w, r),
+            mem(a) => unmasked(s.masking, bv(0, Span::bits(w)), bind(sseAligned(beq(s.encoding, Encoding::legacy) && beq(Span::bits(w), 128), a), |_| bind(address(a), loadSpan(w)))),
+            broadcast(_) => never(bv(0, Span::bits(w)))
+        }
+    }
+
+    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Act(Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>) { bind(part(Span::vec(s.length), left), |x| bind(readSource(s, Span::vec(s.length), right), |y| pure((x, y)))) }
+
+    fn moveAligned(x: Alignment, n: Nat, a: Address) → Act(Atomicity) {
+        match x {
+            aligned => bind(multiple(n, a), |_| pure(Atomicity::alignedMove)),
+            unaligned => pure(Atomicity::move)
+        }
+    }
+
+    fn readScalar(s: VecShape::Shape, x: VecSource) → Act(Bits(Size::bits(s.lane))) {
+        match x {
+            reg(r) => part(Span::low(s.lane), r),
+            mem(a) => unmasked(s.masking, bv(0, Size::bits(s.lane)), readMem(s.lane, a)),
+            broadcast(_) => never(bv(0, Size::bits(s.lane)))
+        }
+    }
+
+    fn readGeneral(sz: Size, x: GprMem) → Act(Bits(Size::bits(sz))) {
+        match x {
+            reg(g) => readGpr(sz, g),
+            mem(a) => readMem(sz, a),
+            anyRsp => never(bv(0, Size::bits(sz)))
+        }
+    }
+
+    // `Bits::zext`, and just the value where it has 64 bits.
+    fn widened(sz: Size, x: Bits(Size::bits(sz))) → Bits(64) {
+        match sz generalizing (x) {
+            b64 => x,
+            _ => Bits::zext(64, x)
+        }
+    }
+
+    fn writeGeneral(sz: Size, x: GprMem, y: Bits(Size::bits(sz))) → Act(Unit) {
+        match x {
+            reg(g) => setGpr(g, widened(sz, y)),
+            mem(a) => writeMem(sz, a, y),
+            anyRsp => never(())
+        }
+    }
+
+    // ## Numbers
+    // The view has MXCSR without the flags of the exceptions that were raised. No instruction here can see
+    // them, but one that raises an exception faults unless MXCSR masks it. So each asks for all to be
+    // masked.
+    fn settings → Act(Mxcsr) { |v| Outcome(value = v.kept.mxcsr, view = v, needs = [Need::holds(Mxcsr::masksAll(v.kept.mxcsr))]) }
+
+    fn readFloat(r: FloatRead) → Act(Bits(FloatRead::bits(r))) {
+        match r {
+            nowhere => pure(bv(0, 0)),
+            source(s, w, x) => readSource(s, w, x),
+            scalar(s, x) => readScalar(s, x)
+        }
+    }
+
+    fn float(a: FloatAsk, t: Words(a.widths)) → Act(Bits(a.n)) { bind(readFloat(a.from), |y| bind(settings, |c| pure(FloatAsk::value(a, c, y, t)))) }
+
+    fn order(p: SsePrecision, e: Encoding, left: VReg, right: VecMem) → Act(FloatOrder) {
+        let lane = Precision::lane(SsePrecision::precision(p));
+        bind(settings, |c| bind(part(Span::low(lane), left), |x| bind(readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right)), |y| pure(FloatOrder::seen(p, c, x, y)))))
+    }
+
+    fn vecAsked(a: VecAsk, x: VecAsk::In(a)) → Act(VecAsk::Out(a)) {
+        match a generalizing (x) {
+            part(w, r) => part(w, r),
+            source(s, w, x) => readSource(s, w, x),
+            pair(s, left, right) => readPair(s, left, right),
+            alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
+            load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
+            scalar(s, x) => readScalar(s, x),
+            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
+            general(sz, x) => readGeneral(sz, x),
+            float(a) => float(a, x),
+            order(_, p, e, left, right) => order(p, e, left, right)
+        }
+    }
+
+    fn vecTold(t: VecTell, x: VecTell::In(t)) → Act(Unit) {
+        match t generalizing (x) {
+            lanes(s, r) => unmasked(s.masking, (), setVec(s.encoding, s.length, r, x)),
+            whole(e, l, r) => setVec(e, l, r, x),
+            scalar(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, x)),
+            half(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, Bits::zext(128, x))),
+            store(s, a) => unmasked(s.masking, (), bind(address(a), |la| storeVec(s.length, la, x.snd))),
+            general(sz, d) => writeGeneral(sz, d, x),
+            gpr(g) => setGpr(g, x),
+            clearUpper => clearUpper(VecTell::named)
+        }
+    }
+
+    // The kernel must have switched on the registers that an instruction uses.
+    fn entered(e: Encoding) → Act(Unit) {
+        match e {
+            legacy => need(Need::uses(Feature::sse2)),
+            vex => need(Need::uses(Feature::avx)),
+            evex => never(())
+        }
+    }
+
+    fn enter(x: ExecUnit) → Act(Unit) {
+        match x {
+            general => pure(()),
+            simd(e) => entered(e),
+            simdDistinct(e, repeated) => if repeated { never(()) } else { entered(e) },
+            _ => never(())
+        }
+    }
+
+    // ## Recipes
+    // The flags after a bit test: CF is the bit. The others are undefined, ZF too, though it stays as it
+    // was on most processors.
+    fn bitTested(own: Flags, bit: Bool, f: Flags) → Flags { own with { cf = bit, df = f.df } }
+
+    fn asked(a: Ask, x: Ask::In(a)) → Act(Ask::Out(a)) {
+        match a generalizing (x) {
+            flags => flags,
+            gpr(g) => gpr(g),
+            reg(_, r) => readReg(r),
+            regImm(_, x) => readRegImm(x),
+            regMem(_, x) => readRegMem(x),
+            count(c) => count(c),
+            update(_, t) => update(t, x),
+            bitAt(sz, a) => bind(readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
+            made(_, _, f) => pure(Made::by (f, x)),
+            vector(a) => vecAsked(a, x)
+        }
+    }
+
+    fn told(u: Undefined, t: Tell, x: Tell::In(t)) → Act(Unit) {
+        match t generalizing (x) {
+            reg(_, r) => writeReg(r, x),
+            mem(sz, a) => writeMem(sz, a, x),
+            flags => effect(u.flags, x.fst, x.snd),
+            setFlags => setFlags(x),
+            bitTest => setFlags(bitTested(u.flags, x)),
+            bitChange(op, sz, a) => bind(update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), |w| BtOp::apply(w, BitString::place(sz, x), op)), |w| setFlags(bitTested(u.flags, Bits::bit(w, BitString::place(sz, x))))),
+            // A count of zero keeps the flags. One above the width, which only 16-bit operands allow,
+            // leaves everything undefined, and is not covered.
+            shiftIn(direction, size, d, _, e) => bind(need(Need::holds(ble(x.fst, Size16Up::bits(size)))), |_| bind(update(d, |a| Direction::shiftIn(a, x.snd, x.fst, direction)), |a| if beq(x.fst, 0) { pure(()) } else { effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) })),
+            vector(t) => vecTold(t, x)
+        }
+    }
+
+    fn recipe({ steps: List<Step> }, u: Undefined, r: Recipe(steps)) → Act(Unit) {
+        match r {
+            done => pure(()),
+            ask(a, _, x, _) with (rest) => bind(asked(a, x), rest),
+            tell(t, _, x, _, _) with (rest) => bind(told(u, t, x), |_| rest),
+            last(t, x) => told(u, t, x)
+        }
+    }
+
+    fn described(u: Undefined, d: Option<Described>) → Act(Unit) {
+        match d {
+            Some(d) => recipe(u, d.recipe),
+            None => never(())
+        }
+    }
+
+    // An instruction that needs more than the general registers.
+    fn dispatched(u: Undefined, x: ExecUnit, d: Option<Described>) → Act(Unit) { bind(enter(x), |_| described(u, d)) }
+
     // ## Instructions
-    fn move(i: Move) → Act(Unit) {
+    fn move(u: Undefined, i: Move) → Act(Unit) {
         match i {
             mov(_, p) => bind(readRight(p), writeRegMem(TwoOperands::left(p))),
             extend(sign, size, dst, _, src) => bind(readRegMem(src), |x| writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign))),
@@ -294,7 +544,7 @@ namespace Act {
             // The source is read even if the condition fails.
             cmovcc(cond, size, inPlace(dst), src) => bind(flags, |f| bind(readGpr(Size16Up::size(size), dst), |old| bind(readRegMem(src), |new| writeGpr(Size16Up::size(size), dst, if Cond::holds(f, cond) { new } else { old })))),
             nop => pure(()),
-            _ => never(())
+            _ => described(u, Move::recipe(i))
         }
     }
 
@@ -350,14 +600,7 @@ namespace Act {
                 let remainder = Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
                 bind(need(Need::holds(! (beq(Bits::toNat(b), 0) || Sign::overflows(sign, Size::bits(size), quotient)))), |_| bind(writeGpr(size, Gpr::rax, Bits::zext(Size::bits(size), quotient)), |_| bind(writeReg(Arithmetic::upperHalf(size), Bits::zext(Size::bits(size), remainder)), |_| effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(size) + Size::bits(size), b)]), e))))
             }))),
-            _ => never(())
-        }
-    }
-
-    fn count(c: ShiftCount) → Act(Bits(8)) {
-        match c {
-            cl => readGpr(Size::b8, Gpr::rcx),
-            imm(k) => pure(k)
+            _ => described(u, Arithmetic::recipe(i))
         }
     }
 
@@ -381,7 +624,7 @@ namespace Act {
             }),
             shiftx(plain, size, dst, src, c) => bind(gpr(c), |c| bind(readRegMem(src), |x| writeGpr(Size32Up::size(size), dst, ShiftOp::apply(x, Bits::field(c, 0, Scalar::countBits(Size32Up::size(size))), PlainShift::op(plain))))),
             rorx(size, dst, src, c) => bind(readRegMem(src), |x| writeGpr(Size32Up::size(size), dst, ShiftOp::apply(x, Bits::toNat(c), ShiftOp::ror))),
-            _ => never(())
+            _ => described(u, Shift::recipe(i))
         }
     }
 
@@ -396,7 +639,7 @@ namespace Act {
             countZeros(start, size, dst, src, e) => bind(readRegMem(src), |x| bind(writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), Half::zeros(x, start))), |_| effect(u.flags, FlagChange::leaving(|f: Flags| f with { cf = beq(Bits::toNat(x), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
             popcnt(size, dst, src, e) => bind(readRegMem(src), |x| bind(writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), List::length(Bits::onePositions(x)))), |_| effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(Bits::toNat(x), 0))), e))),
             setcc(cond, dst) => bind(flags, |f| writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)))),
-            _ => never(())
+            _ => described(u, BitOps::recipe(i))
         }
     }
 
@@ -433,16 +676,82 @@ namespace Act {
         }
     }
 
+    // ## String instructions
+    // How many elements the instruction handles, and what it leaves in RCX.
+    fn times(t: Times, rcx: Bits(64)) → Nat {
+        match t {
+            once => 1,
+            counted => Bits::toNat(rcx)
+        }
+    }
+
+    fn timesLeft(t: Times, rcx: Bits(64)) → Bits(64) {
+        match t {
+            once => rcx,
+            counted => bv(0, 64)
+        }
+    }
+
+    // The bytes of `count` elements, in their shortest form.
+    fn span(sz: Size, count: Nat) → Nat {
+        match sz {
+            b8 => count,
+            _ => count * Size::bytes(sz)
+        }
+    }
+
+    // The byte at distance `d`, where `x` is stored again and again.
+    fn tiled(sz: Size, x: Bits(Size::bits(sz)), d: Linear) → Byte {
+        match sz generalizing (x) {
+            b8 => x,
+            _ => Bits::lane(x, 8, Bits::toNat(d) % Size::bytes(sz))
+        }
+    }
+
+    // MOVS copies from RSI to RDI, once or RCX times. The two operands have no byte in common, as each
+    // starts at least their size after the other. The direction flag is clear.
+    fn copyString(sz: Size, t: Times) → Act(Unit) {
+        |v| {
+            let g = v.gpr;
+            let n = span(sz, times(t, g.rcx));
+            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rsi = g.rsi + bv(n, 64), rdi = g.rdi + bv(n, 64) }, mem = Bytewise::spread(v.mem, g.rdi, n, |d| v.mem(g.rsi + d)) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n), Need::reads(g.rsi, n), Need::holds(ble(n, Bits::toNat(g.rdi - g.rsi)) && ble(n, Bits::toNat(g.rsi - g.rdi)))])
+        }
+    }
+
+    // STOS stores the low part of RAX at RDI, once or RCX times.
+    fn fillString(sz: Size, t: Times) → Act(Unit) {
+        |v| {
+            let g = v.gpr;
+            let n = span(sz, times(t, g.rcx));
+            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rdi = g.rdi + bv(n, 64) }, mem = Bytewise::spread(v.mem, g.rdi, n, tiled(sz, low(sz, g.rax))) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n)])
+        }
+    }
+
+    fn string(s: StringInstr) → Act(Unit) {
+        match s.addressSize {
+            b64 => match s.op {
+                movs(seg, t) => if flat(seg) { copyString(s.size, t) } else { never(()) },
+                stos(t) => fillString(s.size, t),
+                _ => never(())
+            },
+            _ => never(())
+        }
+    }
+
     // What the instruction does once the instruction pointer has moved past it.
     fn run(u: Undefined, i: Instr) → Act(Unit) {
         match i {
-            move(i) => move(i),
+            move(i) => move(u, i),
             stack(i) => stack(i),
             arithmetic(i) => arithmetic(u, i),
             shift(i) => shift(u, i),
             bitOps(i) => bitOps(u, i),
             branch(i) => branch(i),
-            _ => never(())
+            exchange(i) => described(u, Exchange::recipe(i)),
+            flag(i) => described(u, FlagInstr::recipe(i)),
+            string(i) => string(i),
+            // Families that are described by recipes only. One without a recipe is never done.
+            _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }
     }
 }

@@ -30,8 +30,9 @@ projects of a user. Deleting either folder is safe.
 
 `run` prints the answer of one function. An argument is a number, `true` or
 `false`, or a list such as `10,20,12`. The function is compiled as
-by `heather build`, and the kernel checks the same proof before anything starts. `src/run/start.rs`
-puts the code in a small Linux program that calls the function, so neither a C compiler nor
+by `heather build`, and the kernel checks the same proof before anything starts. The
+compiler also writes the small Linux program that calls the function, with a theorem about
+it, and `src/run/start.rs` starts it. So neither a C compiler nor
 a linker is needed. `watch` takes what `check` takes, looks
 for changed files five times a second, and checks again after a change to a
 file under `src` or to `heather.toml`.
@@ -65,12 +66,32 @@ then one graph, and each module is checked once, as soon as its imports are.
 longest chain of imports, which no number of cores can shorten.
 `--profile FILE` writes what each phase and each declaration took as JSON,
 and `--watch NAME` adds what was done for one declaration of the input
-(see [perf/README.md](../../perf/README.md)).
+(see [perf/README.md](../../perf/README.md)). `heather run` takes the first two
+as well, before the name of the function.
 A wire output requires one entry and includes its imports. A denied
 axiom anywhere in the import graph prevents publication. Without `--cache`,
 the modules of a file in no project are kept in a temporary directory.
 
-Errors print as `path:line:column: error: message` with the source line.
+Errors print as `path:line:column: error: message` with the source line. `heather
+check` goes on after an error:
+
+```
+$ heather check main.hthr
+main.hthr:1:18: error: unknown name `nothing`
+fn f(n: ℕ) → ℕ { nothing(n) }
+                 ^^^^^^^
+main.hthr:3:13: error: unknown name `missing`
+theorem h : missing = 3 { Refl() }
+            ^^^^^^^
+main.hthr:1:1: note: `g` was not checked, since it uses `f`
+2 errors in 1 file. 1 other file was not checked, since it imports one with errors
+```
+
+- A theorem whose proof fails can still be used, since it says the same.
+- Every `?hole` is an error with its goal, also several in one proof.
+- A file that can't be read to its end, or with an import that leads nowhere, shows only
+  those errors. The rest would be about what is missing.
+- Files come in the order of their imports, and at most 100 errors are printed.
 
 Check JSON reports numeric `checked_decls` (source declarations), `files`,
 `cache_hits`, `cache_misses`, `axioms` and `elapsed_ms`. Shared files count
@@ -117,11 +138,15 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
   uses, unless it calls itself, since then that depends on the arguments.
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
 - A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
-- C can't pass proofs. So the code tests the preconditions that it can before anything else, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
-  What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both.
+- C can't pass proofs. So before anything else the code tests the preconditions that it can, the proofs inside of a struct such as `struct Digit { value: u64, small: value < 10 }`, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
+  What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both, and if a proof can't be tested, the output says which field or function is the reason.
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
+- `--missing-facts` also says which facts would have made the code better, for example that `(x + y) & 255` is `x + y`, if `(x + y) <= 255` is known, with the place in your file and the theorem behind it. It names the rules that fit but for a
+  condition that the compiler doesn't know, and work that stays in a loop since it may not be allowed before it. After an `if` that tests a condition, it is known.
+  A name such as `v5` stands for a value of a loop.
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
-  `-fno-builtin`, or choose another name.
-- If one function can't be compiled, nothing is written, and the message names it and says why. A function on `Nat` is refused, since a `Nat` can be larger than any register: use `u64`. Not yet: tables of
-  constants, more than six words of arguments, results that C can't receive in two registers, and very long functions.
+  `-fno-builtin`, or choose another name. In a static program the C library calls the new one too, with its own arguments, and `memcmp` can then crash. So choose
+  another name there.
+- If one function can't be compiled, nothing is written, and the message names it and says why. A function on `Nat` is refused, since a `Nat` can be larger than any register: use `u64`. Not yet: changing a
+  table of constants, a buffer as it was before it changed, results that C can't receive in two registers, and very long functions.

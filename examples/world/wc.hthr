@@ -1,0 +1,130 @@
+// `wc`: how many lines, words and bytes an input has.
+import std::world;
+import std::text::decimal;
+import std::tactic::ground;
+
+struct Counts {
+    lines: Nat,
+    words: Nat,
+    bytes: Nat,
+}
+
+fn is_space(c: u8) → Bool { c == b' ' || c == b'\n' || c == b'\t' }
+
+fn wc<R: Read>(input: &mut R) → Counts {
+    let mut lines := 0;
+    let mut words := 0;
+    let mut bytes := 0;
+    let mut inside := false;
+    for piece in &mut input {
+        for c in piece {
+            if c == b'\n' {
+                lines := lines + 1;
+            }
+            if ! is_space(c) && ! inside {
+                words := words + 1;
+            }
+            inside := ! is_space(c);
+            bytes := bytes + 1;
+        }
+    }
+    Counts { lines: lines, words: words, bytes: bytes }
+}
+
+// A word may be cut in two where one piece ends and the next begins.
+theorem poem: {
+    let mut input := [b"Roses are r", b"ed,\nviolets", b" are blue.\n"];
+    wc(&mut input) = Counts { lines: 2, words: 6, bytes: 33 }
+} { Refl() }
+
+// # What it counts
+fn starts_word(t: Text) → Bool {
+    match t {
+        Nil => false,
+        Cons(c, _) => ! is_space(c),
+    }
+}
+
+fn words(t: Text) → List<Text> {
+    match t {
+        Nil => [],
+        Cons(c, rest) => if is_space(c) { words(rest) } else if starts_word(rest) { onto(c, words(rest)) } else { Cons([c], words(rest)) },
+    }
+}
+
+theorem words_of_a_poem: words(b"Roses are red,\nviolets") = [b"Roses", b"are", b"red,", b"violets"] { Refl() }
+
+// How many words begin in `t`, where the first letters may belong to one that has begun.
+fn begun(t: Text, inside: Bool) → Nat {
+    match t {
+        Nil => 0,
+        Cons(c, rest) => if ! is_space(c) && ! inside { 1 + begun(rest, true) } else { begun(rest, ! is_space(c)) },
+    }
+}
+
+theorem len_onto(c: u8, ws: List<Text>, some: 0 < len(ws)): len(onto(c, ws)) = len(ws) {
+    match ws {
+        Nil => by omega,
+        Cons(_, _) => Refl(),
+    }
+}
+
+theorem begun_words(t: Text): begun(t, false) = len(words(t)) ∧ begun(t, true) + (if starts_word(t) { 1 } else { 0 }) = len(words(t)) {
+    match t {
+        Nil => ⟨Refl(), Refl()⟩,
+        Cons(c, rest) => by ground(begun_words(rest), len_onto(c, words(rest))),
+    }
+}
+
+theorem wc_counts<R: Read>(input: R): {
+    let all := contents(input);
+    wc(&mut input) = Counts { lines: count(all, λ c => c == b'\n'), words: len(words(all)), bytes: len(all) }
+} {
+    // The counts, with what the bytes that are left will add.
+    let same := Loop::each_same(wc::loop2, Refl(), λ rest now => match now {
+        (lines, words, bytes, inside) => Counts { lines: lines + count(rest, λ c => c == b'\n'), words: words + begun(rest, inside), bytes: bytes + len(rest) }
+    }, λ c rest now => match now {
+        (lines, words, bytes, inside) => by ground(is_space, len, begun, count)
+    }, contents(input), (0, (0, (0, false))));
+    by ground(wc, each_byte(wc::loop, wc::loop2, Refl(), Refl(), coming(input), _), same, begun_words(contents(input)))
+}
+
+// # The program
+fn Counts::text(self: Counts) → Text { decimal(self.lines) ++ b" " ++ decimal(self.words) ++ b" " ++ decimal(self.bytes) ++ b"\n" }
+
+fn main<R: Read, W: Write, E: Write>(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8 {
+    match args {
+        Nil => {
+            let counts := wc(&mut input);
+            out.write(counts.text);
+            0
+        },
+        _ => {
+            errors.write(b"usage: wc < FILE\n");
+            2
+        },
+    }
+}
+
+fn counts(t: Text) → Counts { Counts { lines: count(t, λ c => c == b'\n'), words: len(words(t)), bytes: len(t) } }
+
+theorem main_adds<R: Read, W: Writes, E: Write>(input: R, out: W, errors: E): {
+    let was := out.text;
+    let all := contents(input);
+    let _ := main([], &mut input, &mut out, &mut errors);
+    out.text = was ++ (counts(all)).text
+} {
+    rw(main, wc_counts(input));
+    W.adds(out, _)
+}
+
+// `wc < file > found`: if the status is 0, then these are the counts of the whole file.
+theorem wc_on_linux<R: Gives, W: Takes, E: Write>(input: R, out: W, errors: E): {
+    let mut found := File { raw: out };
+    let status := run(Program { main: main([]) }, File { raw: input }, &mut found, &mut errors);
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ (counts(R.rest(input))).text
+} {
+    let from := Input::new(File { raw: input });
+    let to := File { raw: out };
+    zero_means_all(Program { main: main([]) }, λ t => (counts(t)).text, File { raw: input }, to, errors, λ _ => ⟨Refl(), main_adds(from, writer(to), errors)⟩)
+}

@@ -1,0 +1,36 @@
+//! Matrices of different sizes, written as in a book, and what is said where the sizes or the types don't fit.
+mod programs;
+use programs::{check, wrong_refusals};
+
+const PROGRAM: &str = include_str!("matrices.hthr");
+
+#[test]
+fn matrices_are_written_as_in_a_book() {
+    let (ok, text) = check("matrices", &[PROGRAM.to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// Each source, after the program above, and what its message has to say.
+const REFUSED: &[(&str, &str)] = &[
+    // Goals are printed with the symbols. An entry shows as what the instance of `Index` does.
+    ("theorem t<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, i, j: ℕ, hi: i < m, hj: j < p): (2 * A * B)ᵀ[j, i] ≈ 0 { ?goal }",
+        "goal: (2 * A * B)ᵀ.entry(j, i) ≈ 0\n"),
+    ("theorem t<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): A * B * C ≈ A * (B * C) { rw(-Matrix::mul_assoc); ?goal }",
+        "goal: A * B * C ≈ A * B * C\n"),
+    ("fn t({ m, n, p, q: ℕ }, A: Matrix<m, n, Int>, B: Matrix<p, q, Int>) → Matrix<m, q, Int> {\n    A * B\n}",
+        ":9: error: type mismatch\n"),
+    ("fn t({ m, n: ℕ }, A: Matrix<m, n, Int>, i: ℕ, h: i < m) → Int { A[i, 2] }",
+        "nothing here shows that this position is in range: counterexample to 2 < n [n = 0"),
+    ("theorem t<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B, C, D: Matrix<n, p, K>, h: B ≈ C): A * B ≈ A * D { rw(h) }",
+        "after `rw` this is left to prove. Write `rw(…);` and then its proof\n"),
+    // Which functions can be written like this.
+    ("fn first as *<K: Semiring>(x, y: K) → K { x }",
+        ":13: error: a function is written `*` for the types that its two values name, and this one names none."),
+    ("fn first as ᵀ<K>(x, y: K) → K { x }",
+        ":13: error: `ᵀ` takes one value, and this function takes 2\n"),
+    ("fn first as *<K>({ m, n: ℕ }, A, B: Matrix<m, n, K>) → Matrix<m, n, K> { A } fn t(A: Matrix<2, 2, Int>) → Matrix<2, 2, Int> { A * A }",
+        "error: `*` has two meanings here, `Matrix::mul` from this file and `first` from this file, and they aren't equal by computing\n"),
+];
+
+#[test]
+fn what_does_not_fit_is_told() { wrong_refusals("matrices-refused", PROGRAM, REFUSED) }

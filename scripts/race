@@ -44,50 +44,46 @@ def parallel(work, items):
 def build_forms(programs):
     """Compile all forms of the Heather functions, and return {form: {ok, said, code, header}}.
     What was compiled before with the same compiler and library is taken from target/race."""
-    library = digest(HEATHER, *sorted(p for d in ("std", "native", "x86") for p in (ROOT / "lib" / d).rglob("*.hthr")))
+    library = digest(Path(__file__), HEATHER, *sorted(p for d in ("std", "native", "x86") for p in (ROOT / "lib" / d).rglob("*.hthr")))
     forms = {f: p for p, about in programs.items() for f in about["forms"]}
     keys = {f: OUT / "forms" / f"{f}-{digest(library, BENCH / 'programs' / p / f'{p}.hthr')}.json" for f, p in forms.items()}
     (OUT / "forms").mkdir(parents=True, exist_ok=True)
-    known = json.loads((RESULTS / "results.json").read_text())["programs"] if (RESULTS / "results.json").exists() else {}
-    refused = {f for about in known.values() for f in about["refused"]}
     todo = [f for f in forms if not keys[f].exists()]
-    # Loading the compiler takes longer than running it, so several functions are built at
-    # once. One that is refused stops the others, so those that we expect to be go alone.
-    good = [f for f in todo if f not in refused]
-    groups = [g for g in (good[i::2] for i in range(2)) if g] + [[f] for f in todo if f in refused]
 
-    def build(group):
-        place = OUT / "projects" / group[0]
-        while group:
-            shutil.rmtree(place, ignore_errors=True)
-            (place / "src").mkdir(parents=True)
-            for f in group: shutil.copy(BENCH / "programs" / forms[f] / f"{forms[f]}.hthr", place / "src")
-            (place / "heather.toml").write_text(f'[package]\nname = "race"\n\n[build]\nexports = {json.dumps([f"{forms[f]}::{f}" for f in group])}\n')
-            done = subprocess.run([ROOT / "scripts/capped", HEATHER, "build", "--cache", CACHE], cwd=place, capture_output=True, text=True, env={**os.environ, "CPU_SECONDS": "600"})
-            if done.returncode == 0:
-                for f in group: keys[f].write_text(json.dumps({"ok": True, "said": "", "code": cut(place / "target/race.o", f), "header": (place / "target/race.h").read_text()}))
-                break
+    def build(f):
+        """Each function has a project of its own, so that where its code starts doesn't depend on others."""
+        place = OUT / "projects" / f
+        shutil.rmtree(place, ignore_errors=True)
+        (place / "src").mkdir(parents=True)
+        shutil.copy(BENCH / "programs" / forms[f] / f"{forms[f]}.hthr", place / "src")
+        (place / "heather.toml").write_text(f'[package]\nname = "race"\n\n[build]\nexports = ["{forms[f]}::{f}"]\n')
+        done = subprocess.run([ROOT / "scripts/capped", HEATHER, "build", "--cache", CACHE], cwd=place, capture_output=True, text=True, env={**os.environ, "CPU_SECONDS": "600"})
+        if done.returncode == 0:
+            found = {"ok": True, "said": "", **machine_code(place / "target/race.o", f), "header": (place / "target/race.h").read_text()}
+        else:
             said = (done.stdout + done.stderr).strip()
-            bad = next((f for f in group if f"cannot compile {f}:" in said or f"cannot compile {forms[f]}::{f}:" in said), group[0] if len(group) == 1 else None)
-            if bad is None: bad = next((f for f in group if f"/{forms[f]}.hthr" in said), None)
-            if bad is None: sys.exit(f"heather build {' '.join(group)}\n{said}")
-            keys[bad].write_text(json.dumps({"ok": False, "said": said.split(f"{bad}: ", 1)[-1].removeprefix("src/"), "code": "", "header": ""}))
-            group = [f for f in group if f != bad]
-    # With a new compiler or library, the first group checks it for all others.
+            found = {"ok": False, "said": said.split(f"{f}: ", 1)[-1].removeprefix("src/"), "code": "", "header": ""}
+        keys[f].write_text(json.dumps(found))
+    # With a new compiler or library, the first build checks it for all others.
     seen = OUT / f"checked-{library}"
-    if groups and not seen.exists(): build(groups.pop(0))
+    if todo and not seen.exists(): build(todo.pop(0))
     seen.touch()
-    parallel(build, groups)
+    parallel(build, todo)
     return {f: json.loads(k.read_text()) for f, k in keys.items()}
 
 
-def cut(obj, name):
-    """The bytes of one function. Each gets a file of its own, so that where it starts
-    doesn't depend on what was compiled with it."""
-    at = next(line.split() for line in sh("nm", "-S", obj).splitlines() if line.endswith(f" {name}"))
+def machine_code(obj, name):
+    """All the code of the file, and where a call of the function starts. Other routines can come before that:
+    the function's own, if the call first tests its buffers, and those that it calls."""
+    start = next(int(line.split()[0], 16) for line in sh("nm", obj).splitlines() if line.endswith(f" {name}"))
     text = obj.with_suffix(".text")
     sh("objcopy", "-O", "binary", "--only-section=.text", obj, text)
-    return text.read_bytes()[int(at[0], 16):][:int(at[1], 16)].hex()
+    return {"code": text.read_bytes().hex(), "start": start}
+
+
+def parts(symbol):
+    """The names that the code of a function has in our executables: all before the place where a call starts, and the rest."""
+    return f"{symbol}.before", symbol
 
 
 def executables(name, about, forms, also, peers):
@@ -111,8 +107,11 @@ def executables(name, about, forms, also, peers):
         link(version, place / f"{version}.o", symbol, f'-DHEATHER="{place / version}.h"', f"-DFORM_{symbol}")
     if form:
         code = bytes.fromhex(forms[form]["code"])
-        lines = "\n".join(".byte " + ",".join(map(str, code[i:i + 16])) for i in range(0, len(code), 16))
-        ours("heather", f".globl {form}\n.type {form}, @function\n.p2align 6\n{form}:\n{lines}\n.size {form}, .-{form}\n", forms[form]["header"])
+        start = forms[form]["start"]
+        lines = [f".globl {form}", ".p2align 6"]
+        for part, piece in zip(parts(form), (code[:start], code[start:])):
+            if piece: lines += [f".type {part}, @function", f"{part}:", *(".byte " + ",".join(map(str, piece[i:i + 16])) for i in range(0, len(piece), 16)), f".size {part}, .-{part}"]
+        ours("heather", "\n".join(lines) + "\n", forms[form]["header"])
     for label, folder in also.items():
         if (folder / f"{name}.s").exists():
             header = folder.parent / f"{name}.h"
@@ -131,7 +130,7 @@ def executables(name, about, forms, also, peers):
 
 def count(exe, symbol, at):
     """How often each instruction runs, at a small size: {items, all, listing}. This is the same each time."""
-    kept = OUT / "counts" / f"{digest(exe, symbol, at)}.json"
+    kept = OUT / "counts" / f"{digest(Path(__file__), exe, symbol, at)}.json"
     if kept.exists(): return json.loads(kept.read_text())
     items, elsewhere, times = 0, 0, {}
     for line in sh(exe, "count", at).splitlines():
@@ -144,8 +143,9 @@ def count(exe, symbol, at):
     # `run` and what the driver does aren't the program's.
     ran = {f: sum(times.get(a, 0) for a, _ in code) for f, code in functions.items()}
     own = {f: n for f, n in ran.items() if n and f not in ("main", "run", "stopped", "count") and not f.startswith("__restore")}
-    found = {"items": int(items), "all": sum(own.values()) + int(elsewhere), "others": {f: n for f, n in own.items() if f != symbol},
-             "listing": [(hex(a)[2:], text, times.get(a, 0)) for a, text in functions[symbol]]}
+    found = {"items": int(items), "all": sum(own.values()) + int(elsewhere), "others": {f: n for f, n in own.items() if f not in parts(symbol)},
+             "start": hex(functions[symbol][0][0])[2:],
+             "listing": [(hex(a)[2:], text, times.get(a, 0)) for part in parts(symbol) for a, text in functions.get(part, [])]}
     kept.parent.mkdir(exist_ok=True)
     kept.write_text(json.dumps(found))
     return found
@@ -214,7 +214,7 @@ def main():
 
     found = {}
     for p in chosen:
-        found[p] = {"form": built[p][1], "code": digest(forms[built[p][1]]["code"]) if built[p][1] else None, "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
+        found[p] = {"form": built[p][1], "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
         for v in built[p][0]:
             c, t = counts[p, v], times[p, v]
             sizes = [{"size": r[0][0], "cycles": min(x[1] for x in r), "worst": max(x[1] for x in r), "half": min(x[2] for x in r)} for r in zip(*t)]
@@ -225,7 +225,7 @@ def main():
 
 def code_size(version):
     exe, symbol = version
-    return next(int(l.split()[1], 16) for l in sh("nm", "-S", exe).splitlines() if l.endswith(f" {symbol}"))
+    return sum(int(l.split()[1], 16) for l in sh("nm", "-S", exe).splitlines() if l.split()[-1] in parts(symbol))
 
 
 def show(found):
@@ -289,11 +289,18 @@ def difference(name, before, now):
 def speed(f, version): return f["versions"][version]["sizes"][0]["cycles"]
 
 
+def changed_much(then, now):
+    """What an explanation was written for, if the code for an item has changed since. A jump at the start of a function doesn't count, or a register."""
+    if then is None or now is None: return "" if then == now else "before it compiled" if now else f"with {then:.2f} instructions"
+    return f"with {then:.2f} instructions" if abs(then - now) > now / 100 else ""
+
+
 def page(name, about, f, facts):
     source, versions, form = BENCH / "programs" / name, f["versions"], f["form"]
     out = [f"# {name}: {about['asks'][0].lower() + about['asks'][1:]}\n", facts]
-    old = "why" in about and about.get("code") != f["code"]
-    out.append(about.get("why", "Nobody has looked into this one yet.") + (" **This was written for older machine code.**" if old else "") + "\n")
+    now = versions["heather"]["instructions"] if form else None
+    old = "why" in about and changed_much(about.get("instructions"), now)
+    out.append(about.get("why", "Nobody has looked into this one yet.") + (f" **This was written for older machine code, {old}.**" if old else "") + "\n")
     out.append(f"Cycles for one {about['item']}: the best round, and the worst in brackets.\n\n| size | " + " | ".join(NAMES[v] for v in versions) + " |\n|--:|" + "--:|" * len(versions))
     for i, s in enumerate(versions["gcc"]["sizes"]):
         out.append(f"| {s['size']:,} | " + " | ".join(f"{r['sizes'][i]['cycles']:.2f} ({r['sizes'][i]['worst']:.2f})" for r in versions.values()) + " |")
@@ -307,7 +314,7 @@ def page(name, about, f, facts):
     rows = max(len(s[1]) for s in sides)
     lines = ["".join(h.ljust(wide) for h, _ in sides).rstrip()] + ["".join((s[i] if i < len(s) else "").ljust(wide) for _, s in sides).rstrip() for i in range(rows)]
     out.append("## Machine code\n\nIn front of each instruction is how often it runs for one " + about["item"] + ". A dot stands for a few times in all, and nothing for never.\n\n```\n" + "\n".join(lines) + "\n```\n")
-    if form: out.append(f"`code` in bench/programs.toml is `{f['code']}` for this machine code.\n")
+    if form: out.append(f"`instructions` in bench/programs.toml is {now:.2f} for this machine code.\n")
     return "\n".join(out)
 
 
@@ -315,11 +322,12 @@ def listing(counts):
     """A function's instructions, with names for the places that it jumps to."""
     lines, items = [], counts["items"]
     at = {a for a, _, _ in counts["listing"]}
-    targets = sorted({m[1] for _, text, _ in counts["listing"] if (m := re.match(r"j\w+ ([0-9a-f]+)", text)) and m[1] in at}, key=lambda a: int(a, 16))
+    targets = sorted({m[1] for _, text, _ in counts["listing"] if (m := re.match(r"(?:j\w+|call) ([0-9a-f]+)", text)) and m[1] in at}, key=lambda a: int(a, 16))
     names = {a: f"L{i + 1}" for i, a in enumerate(targets)}
-    for a, text, n in counts["listing"]:
+    for i, (a, text, n) in enumerate(counts["listing"]):
+        if i and a == counts["start"]: lines.append("a call starts here:")
         if a in names: lines.append(f"{names[a]}:")
-        text = re.sub(r"(?<=^j)(\w+) ([0-9a-f]+)( <.*>)?", lambda m: f"{m[1]} {names.get(m[2], (m[3] or m[2]).strip())}", text)
+        text = re.sub(r"^(j\w+|call) ([0-9a-f]+)( <.*>)?", lambda m: f"{m[1]} {names.get(m[2], (m[3] or m[2]).strip())}", text)
         lines.append(f"{often(n / items):>8}  {text}")
     for f, n in counts["others"].items(): lines.append(f"{often(n / items):>8}  in {f}")
     return lines

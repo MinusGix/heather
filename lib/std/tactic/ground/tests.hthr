@@ -174,3 +174,59 @@ theorem finds_a_value(c: Color, h: c == Color::red): Some(Color::green) == after
     let found := comes_after(c, _, by ground(h, after));
     by ground(found)
 }
+
+// `Shade` is `Color`, also where a rule is about one of them and the goal about the other.
+fn Shade → Sort { Color }
+
+theorem named_type(nothing: (xs: List<Color>) → xs ++ Nil = xs, shades: List<Shade>): shades ++ Nil = shades { by ground(nothing(_)) }
+
+// `Unit` is a claim like any other, and easy to prove.
+theorem nothing_to_prove(n: Nat, h: n = 1): n = 1 ∧ Unit { by ground() }
+
+// `*` doesn't compute, so a product of two numbers takes a law.
+theorem numbers_multiply(n: Nat, h: n < 3): n <= 3 * (0 + 1) ∧ 30 * 20 = 600 ∧ 1000000 * 1000000 = 1000000000000 { by ground() }
+
+// `x` and `y` are values, though nobody knows what `S` is.
+theorem rule_for_any_type<S>(f: S → S → Nat, rule: ∀ x, y: S, f(x, y) = 3, m, n: S): f(m, n) = 3 { by ground(rule) }
+
+// A rule for every type of a class. Which type is meant shows where it is used. With an
+// instance for lists of such a type there is no end to what `?` in `Marked<?>` could be.
+class Marked<A: Type> {
+    mark: A → Bool
+}
+
+instance Marked<Bool> { mark := λ b => b }
+
+instance Marked<Nat> { mark := λ n => true }
+
+inst fn List::marked<A: Marked> → Marked<List<A>> {
+    Marked {
+        mark: λ xs => match xs {
+            Nil => false,
+            Cons(x, _) => A.mark(x)
+        }
+    }
+}
+
+fn keep_marked<A: Marked>(x, other: A) → A { if A.mark(x) = true { x } else { other } }
+
+theorem keep_marked_twice<A: Marked>(x: A): keep_marked(x, x) = x { by ground(keep_marked) }
+
+theorem rule_for_every_instance(n: Nat, xs: List<Nat>): keep_marked(n, n) = n ∧ keep_marked(xs, xs) = xs { by ground(keep_marked_twice) }
+
+// What the test on two numbers says about them, with and without an `if`.
+theorem not_one(m: ℕ, h: m < 2, e: same(m, 1) = false): m = 0 { by ground() }
+
+theorem is_one(m, n: ℕ, h: same(m + n, 1) = true): n <= 1 { by ground() }
+
+// Two claims about a call contradict each other, whatever the function says.
+fn count(a, b, c, d: Bool) → Nat { (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 3 } else { 0 }) + (if d { 4 } else { 0 }) }
+
+theorem no_need_to_count(a, b, c, d, e: Bool, h: count(a, b, c, d) < 5, k: 5 <= count(a, b, c, d)): e == true { by ground(h, k, count) }
+
+// A fact may have a condition that is an `∧` or an `∨` of things that are known.
+theorem known_both({ x, y, z, p, q: ℕ }, e: y = z, h: x = x ∧ y = z → p = q): p = q { by ground(h, e) }
+
+theorem known_one({ x, y, p, q: ℕ }, h: x = 3 ∨ (x = x ∧ y = y) → p = q): p = q { by ground(h) }
+
+theorem known_other({ a, b: Bool }, { x, y: ℕ }, h: (a = true ↔ x = y ∨ (x = x ∧ b = true)), known: b = true): a = true { by ground(h, known) }

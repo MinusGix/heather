@@ -1,0 +1,144 @@
+// Running out of memory as a second way to return, in the code that the compiler makes
+// today. docs/native/ran-out.md explains it. Nothing imports this.
+//
+// The user writes `both`. It says nothing about memory. The rest is what the compiler
+// would write for it: `both_code` asks for memory, and `both_right` joins the two.
+import std::word;
+import std::num;
+import std::data::list::buffer;
+import std::memory::lists;
+import native::native;
+import native::native::{ Native };
+import native::forms;
+
+// # What the user writes
+// A `Box` is one item in memory of its own. Its value is the item.
+struct Box<A> {
+    item: A
+}
+
+fn both(x, y: u64) → Pair<Box<u64>, Box<u64>> { (Box { item: x }, Box { item: y }) }
+
+// # A heap, as small as possible
+// Memory from `top` to `end` is free. A box takes one word of it, and what was taken last
+// is given back by setting `top` to it.
+inductive NewBox(end: u64) {
+    done(mem: Buffer(u64, end.toNat()), top, a: u64),
+    ran_out(mem: Buffer(u64, end.toNat()), top: u64)
+}
+
+fn new_box(end: u64, mem: Buffer(u64, end.toNat()), top, x: u64) → NewBox(end) {
+    if top < end {
+        let mut mem := mem;
+        mem[top] := x;
+        NewBox::done(mem, top + 1, top)
+    } else { NewBox::ran_out(mem, top) }
+}
+
+fn new_box_native → Native(new_box) { by read }
+
+register native new_box_native;
+
+// # What the compiler writes for `both`
+inductive Both(end: u64) {
+    done(mem: Buffer(u64, end.toNat()), top, a, b: u64),
+    ran_out(mem: Buffer(u64, end.toNat()), top: u64)
+}
+
+fn both_code(end: u64, mem: Buffer(u64, end.toNat()), top, x, y: u64) → Both(end) {
+    match new_box(end, mem, top, x) {
+        ran_out(mem, top) => Both::ran_out(mem, top),
+        done(mem, top, a) => match new_box(end, mem, top, y) {
+            // Give the first box back.
+            ran_out(mem, _) => Both::ran_out(mem, a),
+            done(mem, top, b) => Both::done(mem, top, a, b)
+        }
+    }
+}
+
+fn both_native → Native(both_code) { by read }
+
+// # Why it is right
+// What memory holds at `i`.
+fn holds({ n: Nat }, mem: Buffer(u64, n), i: u64) → Option<u64> { nth(mem.items, i.toNat()) }
+
+// Memory that was in use before is as it was.
+fn Kept({ n: Nat }, top: u64, before, after: Buffer(u64, n)) → Type { ∀ i: u64, i < top → holds(after, i) = holds(before, i) }
+
+fn NewBoxRight({ end: u64 }, mem: Buffer(u64, end.toNat()), top, x: u64, r: NewBox(end)) → Type {
+    match r {
+        done(after, top2, a) => holds(after, a) = Some(x) ∧ a = top ∧ top.toNat() < end.toNat() ∧ top2.toNat() = top.toNat() + 1 ∧ Kept(top, mem, after),
+        ran_out(after, top2) => after = mem ∧ top2 = top ∧ end.toNat() < top.toNat() + 1
+    }
+}
+
+// What a list holds after one item was replaced.
+theorem stored_here<A>(xs: List<A>, i: Nat, x: A, fits: i < len(xs)): nth(put_at(xs, i, x, fits), i) = Some(x) {
+    have here: i = i := Refl();
+    trans(_, _, _, List::nth_replace(xs, x, i, i, fits), Condition::taken(here))
+}
+
+theorem stored_elsewhere<A>(xs: List<A>, i, j: Nat, x: A, fits: i < len(xs), low: j < i): nth(put_at(xs, i, x, fits), j) = nth(xs, j) {
+    have other: ¬(j = i) := λ e => by omega;
+    trans(_, _, _, List::nth_replace(xs, x, i, j, fits), Condition::skipped(other))
+}
+
+theorem next_word(end, top: u64, h: top < end): (top + 1).toNat() = top.toNat() + 1 { by omega }
+
+theorem new_box_right(end: u64, mem: Buffer(u64, end.toNat()), top, x: u64): NewBoxRight(mem, top, x, new_box(end, mem, top, x)) {
+    have room: (∀ h: top < end, NewBoxRight(mem, top, x, NewBox::done(Buffer::set(_, mem, top.toNat(), x, h), top + 1, top))) := λ h => {
+        have fits: top.toNat() < len(mem.items) := lt_of_lt_of_le(_, _, _, h, mem.room);
+        ⟨stored_here(mem.items, top.toNat(), x, fits), Refl(), h, next_word(end, top, h), λ i low => stored_elsewhere(mem.items, top.toNat(), i.toNat(), x, fits, low)⟩
+    };
+    have full: (¬(top < end) → NewBoxRight(mem, top, x, NewBox::ran_out(mem, top))) := λ past => ⟨Refl(), Refl(), by omega⟩;
+    Bool::if_rule(_, _, _, NewBoxRight(mem, top, x), λ h => room(Condition::yes(Nat::le_decide, h)), λ h => full(Condition::no(Nat::le_decide, h)))
+}
+
+// `both_code` does what `both` says, or it ran out.
+fn BothRight({ end: u64 }, mem: Buffer(u64, end.toNat()), top: u64, want: Pair<Box<u64>, Box<u64>>, r: Both(end)) → Type {
+    match r {
+        done(after, top2, a, b) => (holds(after, a) = Some(want.fst.item) ∧ holds(after, b) = Some(want.snd.item)) ∧ Kept(top, mem, after),
+        ran_out(after, top2) => (top2 = top ∧ Kept(top, mem, after)) ∧ end.toNat() < top.toNat() + 2
+    }
+}
+
+theorem kept_twice(end, top, more: u64, m1, m2, m3: Buffer(u64, end.toNat()), one: Kept(top, m1, m2), two: Kept(more, m2, m3), up: top <= more): Kept(top, m1, m3) { λ i low => trans(_, _, _, two(i, by omega), one(i, low)) }
+
+theorem both_right(end: u64, mem: Buffer(u64, end.toNat()), top, x, y: u64): BothRight(mem, top, both(x, y), both_code(end, mem, top, x, y)) {
+    have second: (∀ m1: Buffer(u64, end.toNat()), ∀ t1, a: u64, NewBoxRight(mem, top, x, NewBox::done(m1, t1, a)) → ∀ r: NewBox(end), NewBoxRight(m1, t1, y, r) → BothRight(mem, top, both(x, y), match r {
+        ran_out(mem, _) => Both::ran_out(mem, a),
+        done(mem, top, b) => Both::done(mem, top, a, b)
+    })) := λ m1 t1 a h => {
+        have ⟨here, at_top, fits, up, kept⟩ := h;
+        λ r => match r {
+            done(m2, t2, b) => λ g => {
+                have ⟨there, _, _, _, kept2⟩ := g;
+                ⟨⟨trans(_, _, _, kept2(a, by omega), here), there⟩, kept_twice(end, top, t1, mem, m1, m2, kept, kept2, by omega)⟩
+            },
+            ran_out(m2, t2) => λ g => {
+                have ⟨same, _, less⟩ := g;
+                ⟨⟨at_top, {
+                    rw(same);
+                    kept
+                }⟩, by omega⟩
+            }
+        }
+    };
+    have first: (∀ r: NewBox(end), NewBoxRight(mem, top, x, r) → BothRight(mem, top, both(x, y), match r {
+        ran_out(mem, top) => Both::ran_out(mem, top),
+        done(mem, top, a) => match new_box(end, mem, top, y) {
+            ran_out(mem, _) => Both::ran_out(mem, a),
+            done(mem, top, b) => Both::done(mem, top, a, b)
+        }
+    })) := λ r => match r {
+        done(m1, t1, a) => λ h => second(m1, t1, a, h, _, new_box_right(end, m1, t1, y)),
+        ran_out(m1, t1) => λ h => {
+            have ⟨same, at_top, less⟩ := h;
+            ⟨⟨at_top, {
+                rw(same);
+                λ i low => Refl()
+            }⟩, by omega⟩
+        }
+    };
+    first(_, new_box_right(end, mem, top, x))
+}

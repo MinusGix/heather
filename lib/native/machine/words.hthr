@@ -61,8 +61,29 @@ namespace Native {
         shift(o: ShiftOp, size: Size, x: Arg, k: Bits(8)),
         shift_by(o: ShiftOp, size: Size, x, y: Arg),
         extend(sign: Sign, from: Size32Down, x: Arg),
-        sum(x: Arg, a: Bits(64)),
+        // An address, and nothing is read there.
+        address(r: At),
         load(size: Size, r: At)
+    }
+
+    // Values of 128 bits. Such a value is two words next to each other, and the number of the first
+    // one is its name.
+    inductive VecOp {
+        vec_two(o: VecTwo, x, y: Nat),
+        // Four words of 32 bits, each one of the four in `x`.
+        vec_shuffle(x, which: Nat),
+        // A word, with zeros above it.
+        vec_from(x: Arg),
+        vec_load(r: At)
+    }
+
+    inductive VecIns {
+        vec_def(d: Nat, o: VecOp),
+        // The low half.
+        vec_to(d, x: Nat),
+        // The highest bit of each byte, as a word.
+        vec_signs(d, x: Nat),
+        vec_store(r: At, x: Nat)
     }
 
     inductive WordIns {
@@ -70,8 +91,9 @@ namespace Native {
         // Several words at once get the values that the others had before.
         moves(ms: List<Pair<Nat, Arg>>),
         store(size: Size, r: At, x: Arg),
-        // `d` gets the quotient or the remainder of the low halves, or of whole words.
-        divide(rest: Bool, sign: Sign, wide: Bool, d: Nat, x, y: Arg)
+        // `d` gets the first or the second result, for the low halves or for whole words.
+        pair(k: Paired, second: Bool, d: Nat, x, y: Arg),
+        vector(v: VecIns)
     }
 
     // ## What they compute
@@ -102,8 +124,8 @@ namespace Native {
             shift(o, size, x, k) => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), Bits::field(k, 0, Scalar::countBits(size)), o)),
             shift_by(o, size, x, y) => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, arg_value(s, y)), o)),
             extend(sign, from, x) => Sign::extend(64, Act::low(Size32Down::size(from), arg_value(s, x)), sign),
-            sum(x, a) => BitVec::add(arg_value(s, x), a),
-            load(size, r) => Bits::zext(64, Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), at_address(s, r)))
+            address(r) => at_address(s, r),
+            load(size, r) => Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), at_address(s, r)))
         }
     }
 
@@ -132,17 +154,47 @@ namespace Native {
 
     fn moved_to(ms: List<Pair<Nat, Arg>>, s: Mach, k: Nat) → Bits(64) { arg_or(move_for(ms, k), s, k) }
 
-    fn part_of({ n: Nat }, rest: Bool, sign: Sign, x, y: BitVec(n)) → BitVec(n) { way(rest, remainder_of(sign, x, y), quotient_of(sign, x, y)) }
+    fn one_result(k: Paired, second: Bool, x, y: Bits(half_bits(k))) → Bits(half_bits(k)) { way(second, second_result(k)(x, y), first_result(k)(x, y)) }
 
     // As a whole word, with zeros above a half.
     fn grown(wide: Bool, x: Bits(long_bits(wide))) → Bits(64) { Act::merged(long(wide), BitVec::ofNat(0), x) }
+
+    fn vec_value(o: VecOp, s: Mach) → Bits(128) {
+        match o {
+            vec_two(o, x, y) => two_value(o, both_at(s.at, x), both_at(s.at, y)),
+            vec_shuffle(x, which) => ShuffleOp::apply(BitVec::ofNat(which), both_at(s.at, x), ShuffleOp::pshufd),
+            vec_from(x) => Bits::zext(128, arg_value(s, x)),
+            vec_load(r) => Bytewise::word(s.mem.bytes, 128, 16, at_address(s, r))
+        }
+    }
+
+    fn vec_after(v: VecIns, s: Mach) → Mach {
+        match v {
+            vec_def(d, o) => put_both(s, d, vec_value(o, s)),
+            vec_to(d, x) => Mach::set(s, d, s.at(x)),
+            vec_signs(d, x) => Mach::set(s, d, byte_signs(both_at(s.at, x))),
+            vec_store(r, x) => Mach::mk(s.at, Memory::write(s.mem, 16, at_address(s, r), both_at(s.at, x)))
+        }
+    }
+
+    fn VecFine({ own: Rights }, f: Frame(own), v: VecIns, s: Mach) → Sort {
+        match v {
+            vec_def(_, o) => match o {
+                vec_load(r) => CanRead(f, Range::mk(at_address(s, r), 16)),
+                _ => Unit
+            },
+            vec_store(r, _) => CanWrite(f, Range::mk(at_address(s, r), 16)),
+            _ => Unit
+        }
+    }
 
     fn word_after(i: WordIns, s: Mach) → Mach {
         match i {
             def(d, o) => Mach::set(s, d, op_value(o, s)),
             moves(ms) => Mach::mk(moved_to(ms, s), s.mem),
-            store(size, r, x) => Mach::mk(s.at, Bytewise::write(s.mem, Size::bytes(size), at_address(s, r), Act::low(size, arg_value(s, x)))),
-            divide(rest, sign, wide, d, x, y) => Mach::set(s, d, grown(wide, part_of(rest, sign, Act::low(long(wide), arg_value(s, x)), Act::low(long(wide), arg_value(s, y)))))
+            store(size, r, x) => Mach::mk(s.at, Memory::write(s.mem, Size::bytes(size), at_address(s, r), Act::low(size, arg_value(s, x)))),
+            pair(k, second, d, x, y) => Mach::set(s, d, grown(is_wide(k), one_result(k, second, Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y))))),
+            vector(v) => vec_after(v, s)
         }
     }
 
@@ -151,7 +203,8 @@ namespace Native {
             def(_, o) => OpMem(f, o, s),
             moves(_) => Unit,
             store(size, r, _) => CanWrite(f, Range::mk(at_address(s, r), Size::bytes(size))),
-            divide(_, sign, wide, _, x, y) => CanDivide(sign, Act::low(long(wide), arg_value(s, x)), Act::low(long(wide), arg_value(s, y)))
+            pair(k, _, _, x, y) => Possible(k)(Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y))),
+            vector(v) => VecFine(f, v, s)
         }
     }
 
@@ -164,7 +217,7 @@ namespace Native {
         d: Nat
     }
 
-    struct WordsBack(c: WordCall, s: Mach, ys: Nat → Bits(64), m: Bytewise, u: Mach) {
+    struct WordsBack(c: WordCall, s: Mach, ys: Nat → Bits(64), m: Memory, u: Mach) {
         others: (k: Nat) → k < c.d → u.at(k) = s.at(k),
         results: (i: Nat) → i < results_count(c.c.f) → u.at(c.d + i) = ys(i),
         mem: u.mem = m
@@ -182,14 +235,16 @@ namespace Native {
     fn word_step_runs({ own: Rights }, f: Frame(own), K: Calls, i: WordStep(), s: Mach) → (Mach → Sort) → Sort {
         match i {
             simple(i) => λ Q => Pair<WordFine(f, i, s), Q(word_after(i, s))>,
-            call(c) => word_call_runs(K, c, s)
+            call(c) => word_call_runs(K, c, s),
+            address(d, k) => λ Q => Q(Mach::set(s, d, constant_at(K.home, k)))
         }
     }
 
     theorem word_step_weaken({ own: Rights }, f: Frame(own), K: Calls, i: WordStep(), s: Mach, P, Q: Mach → Sort, h: (t: Mach) → P(t) → Q(t)): word_step_runs(f, K, i, s)(P) → word_step_runs(f, K, i, s)(Q) {
         match i {
             simple(i) => λ r => (r.fst, h(_, r.snd)),
-            call(c) => λ r => ⟨r.witness, (r.proof.fst, K.weaken(c.c, r.witness, s.mem, _, _, λ ys m g u back => h(u, g(u, back)), r.proof.snd))⟩
+            call(c) => λ r => ⟨r.witness, (r.proof.fst, K.weaken(c.c, r.witness, s.mem, _, _, λ ys m g u back => h(u, g(u, back)), r.proof.snd))⟩,
+            address(d, k) => h(_)
         }
     }
 
@@ -222,7 +277,7 @@ namespace Native {
             shift(o, size, _, k) => WordOp::shift(o, size, at_(0), k),
             shift_by(o, size, _, _) => WordOp::shift_by(o, size, at_(0), at_(1)),
             extend(sign, from, _) => WordOp::extend(sign, from, at_(0)),
-            sum(_, a) => WordOp::sum(at_(0), a),
+            address(r) => WordOp::address(at_with(r, at_(0), at_(1))),
             load(size, r) => WordOp::load(size, at_with(r, at_(0), at_(1)))
         }
     }
@@ -249,7 +304,7 @@ namespace Native {
             shift(_, _, x, _) => [x],
             shift_by(_, _, x, y) => [x, y],
             extend(_, _, x) => [x],
-            sum(x, _) => [x],
+            address(r) => at_args(r),
             load(_, r) => at_args(r)
         }
     }
@@ -295,8 +350,8 @@ namespace Native {
             shift(o, size, x, k) => map_eq(λ(a: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), Bits::field(k, 0, Scalar::countBits(size)), o)), _, _, h.fst),
             shift_by(o, size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, b), o)), h.fst, h.snd.fst),
             extend(sign, from, x) => map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, h.fst),
-            sum(x, a) => map_eq(λ(b: Bits(64)) => BitVec::add(b, a), _, _, h.fst),
-            load(size, r) => cong_args(λ(m: Bytewise)(a: Linear) => Bits::zext(64, Bytewise::word(m, Size::bits(size), Size::bytes(size), a)), mem, same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd))
+            address(r) => same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd),
+            load(size, r) => cong_args(λ(m: Memory)(a: Linear) => Bits::zext(64, Bytewise::word(m.bytes, Size::bits(size), Size::bytes(size), a)), mem, same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd))
         }
     }
 
@@ -384,10 +439,59 @@ namespace Native {
 
     fn test_for(q: Ask) → Test { Test::mk(q.cond, q.size, place_of(q.left), q.right) }
 
-    // `d` is where the result goes. The operand that it is put over has to be there.
+    // The processor extends 32-bit constants with their sign.
+    fn short(size: Size, c: Bits(64)) → Bool {
+        match size {
+            b64 => BitVec::eq_bit(Bits::sext(64, Bits::zext(32, c)), c),
+            _ => true
+        }
+    }
+
+    // A constant that is added to a whole word. The processor can do that with a word that
+    // is somewhere else, and in one instruction.
+    fn far_sum(o: AluOp, size: Size, y: Arg) → Option<Bits(64)> {
+        match y {
+            at_(_) => None,
+            imm(c) => match size {
+                b64 => match o {
+                    add => way(short(Size::b64, c), Some(c), None),
+                    sub => way(short(Size::b64, BitVec::neg(c)), Some(BitVec::neg(c)), None),
+                    _ => None
+                },
+                _ => None
+            }
+        }
+    }
+
+    theorem short_sum(c: Bits(64), o: Option<Bits(64)>, b: Bool, is_: way(b, Some(c), None) = o): (k: Bits(64)) → o = Some(k) → k = c {
+        match b generalizing (is_) {
+            true => λ k e => flip(Option::some_inj(_, _, chain(is_, e))),
+            false => λ k e => false_elim(none_is_some(k, chain(is_, e)))
+        }
+    }
+
+    theorem far_sum_right(o: AluOp, size: Size, y: Arg, k: Bits(64), a: Bits(64), s: Mach, is_: far_sum(o, size, y) = Some(k)): BitVec::add(a, k) = put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o)) {
+        match y generalizing (is_) {
+            at_(_) => false_elim(none_is_some(k, is_)),
+            imm(c) => match size generalizing (is_) {
+                b64 => match o generalizing (is_) {
+                    add => map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, short_sum(c, _, _, Refl())(k, is_)),
+                    sub => chain(map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, short_sum(BitVec::neg(c), _, _, Refl())(k, is_)), flip(BitVec::sub_eq_add_neg(a, c))),
+                    _ => false_elim(none_is_some(k, is_))
+                },
+                _ => false_elim(none_is_some(k, is_))
+            }
+        }
+    }
+
+    // `d` is where the result goes. The operand that it is put over has to be there, but for
+    // a sum with a constant.
     fn emit_ok(o: WordOp, d: Nat) → Bool {
         match o {
-            alu(_, _, x, _) => owns(x, d),
+            alu(o, size, x, y) => match far_sum(o, size, y) {
+                None => owns(x, d),
+                Some(_) => is_at(x)
+            },
             times(_, x, y) => and_then(owns(x, d), is_at(y)),
             scan(_, x, y) => and_then(owns(x, d), is_at(y)),
             flip_bits(_, x) => owns(x, d),
@@ -397,14 +501,17 @@ namespace Native {
             shift(_, _, x, _) => owns(x, d),
             shift_by(_, _, x, y) => and_then(owns(x, d), owns(y, 1)),
             extend(_, _, x) => is_at(x),
-            sum(x, _) => is_at(x),
+            address(r) => at_ok(r),
             load(_, r) => at_ok(r)
         }
     }
 
     fn emit(o: WordOp, d: Nat) → List<Ins> {
         match o {
-            alu(o, size, _, y) => [Ins::alu(o, size, d, y)],
+            alu(o, size, x, y) => match far_sum(o, size, y) {
+                None => [Ins::alu(o, size, d, y)],
+                Some(c) => way(owns(x, d), [Ins::alu(o, size, d, y)], [Ins::address(d, Ref::mk(place_of(x), None, c))])
+            },
             times(size, _, y) => [Ins::times(size, d, place_of(y))],
             scan(from, _, y) => [Ins::scan(from, d, place_of(y))],
             flip_bits(size, _) => [Ins::flip_bits(size, d)],
@@ -414,7 +521,7 @@ namespace Native {
             shift(o, size, _, k) => [Ins::shift(o, size, d, Some(k))],
             shift_by(o, size, _, _) => [Ins::shift(o, size, d, None)],
             extend(sign, from, x) => [Ins::extend(sign, from, d, place_of(x))],
-            sum(x, a) => [Ins::sum(d, place_of(x), a)],
+            address(r) => [Ins::address(d, ref_for(r))],
             load(size, r) => [Ins::load(size, d, ref_for(r))]
         }
     }
@@ -460,9 +567,32 @@ namespace Native {
     // In place of the word at `d`, the operand that is there.
     theorem owned(g: Bits(64) → Bits(64), a: Arg, d: Nat, s: Mach, h: owns(a, d) = true): g(s.at(d)) = g(arg_value(s, a)) { map_eq(λ(a: Arg) => g(arg_value(s, a)), Arg::at_(d), a, flip(owns_right(a, d, h))) }
 
+    theorem alu_emits({ own: Rights }, f: Frame(own), o: AluOp, size: Size, x, y: Arg, d: Nat, s: Mach, far: Option<Bits(64)>, is_: far_sum(o, size, y) = far, ok: emit_ok(WordOp::alu(o, size, x, y), d) = true): Pair<AllMem(f, emit(WordOp::alu(o, size, x, y), d))(s), Got(s, after_all(emit(WordOp::alu(o, size, x, y), d))(s), d, op_value(WordOp::alu(o, size, x, y), s))> {
+        let value := λ(a: Bits(64)) => put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o));
+        let Fits := λ(far: Option<Bits(64)>) => match far {
+            None => owns(x, d),
+            Some(_) => is_at(x)
+        } = true;
+        let code := λ(far: Option<Bits(64)>) => match far {
+            None => [Ins::alu(o, size, d, y)],
+            Some(c) => way(owns(x, d), [Ins::alu(o, size, d, y)], [Ins::address(d, Ref::mk(place_of(x), None, c))])
+        };
+        let Good := λ(is_: List<Ins>) => Pair<AllMem(f, is_)(s), Got(s, after_all(is_)(s), d, value(arg_value(s, x)))>;
+        have there: owns(x, d) = true → Good([Ins::alu(o, size, d, y)]) := λ h => (((), ()), got_set(s, d, _, _, owned(value, x, d, s, h)));
+        have ok': Fits(far) := eq_subst_r(Fits, is_, ok);
+        have good: Good(code(far)) := match far generalizing (is_, ok') {
+            None => there(ok'),
+            Some(c) => match bool_dec(owns(x, d)) {
+                Inl(e) => eq_subst_l(Good, way_true(_, _, _, e), there(e)),
+                Inr(e) => eq_subst_l(Good, way_false(_, _, _, e), (((), ()), got_set(s, d, _, _, chain(map_eq(λ(a: Bits(64)) => BitVec::add(a, c), _, _, chain(Linear::plus_zero(s.at(place_of(x))), at_value(x, s, ok'))), far_sum_right(o, size, y, c, arg_value(s, x), s, is_)))))
+            }
+        };
+        eq_subst_l(λ(far: Option<Bits(64)>) => Good(code(far)), is_, good)
+    }
+
     theorem emit_right({ own: Rights }, f: Frame(own), o: WordOp, d: Nat, s: Mach, ok: emit_ok(o, d) = true, mem: OpMem(f, o, s)): Pair<AllMem(f, emit(o, d))(s), Got(s, after_all(emit(o, d))(s), d, op_value(o, s))> {
         match o generalizing (ok, mem) {
-            alu(o, size, x, y) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o)), x, d, s, ok))),
+            alu(o, size, x, y) => alu_emits(f, o, size, x, y, d, s, _, Refl(), ok),
             times(size, x, y) => {
                 let b := both_true(_, _, ok);
                 (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), s.at(place_of(y))))), x, d, s, b.fst), map_eq(λ(c: Bits(64)) => put_over(Size16Up::size(size), arg_value(s, x), product_low(Size16Up::size(size), Act::low(Size16Up::size(size), arg_value(s, x)), Act::low(Size16Up::size(size), c))), _, _, at_value(y, s, b.snd)))))
@@ -488,8 +618,8 @@ namespace Native {
                 (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, s.at(1)), o)), x, d, s, b.fst), owned(λ c => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, c), o)), y, 1, s, b.snd))))
             },
             extend(sign, from, x) => (((), ()), got_set(s, d, _, _, map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, at_value(x, s, ok)))),
-            sum(x, a) => (((), ()), got_set(s, d, _, _, map_eq(λ(b: Bits(64)) => BitVec::add(b, a), _, _, at_value(x, s, ok)))),
-            load(size, r) => ((eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(λ(a: Linear) => Bits::zext(64, Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
+            address(r) => (((), ()), got_set(s, d, _, _, ref_same(r, s, ok))),
+            load(size, r) => ((eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(λ(a: Linear) => Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
         }
     }
 }

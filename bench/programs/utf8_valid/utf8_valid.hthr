@@ -1,5 +1,6 @@
 // Whether bytes are valid UTF-8 (the table in section 3.9 of the Unicode standard).
 import std::word;
+import std::text::utf8_check;
 
 fn follows(b: u8) → Bool { b & 0xc0 == 0x80 }
 
@@ -25,3 +26,6 @@ fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Bool {
     }
     good
 }
+
+// It is the library's `Utf8::valid`, which says yes for every text and for nothing else.
+theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)): utf8_valid(xs, n, fits) = true ↔ Utf8::IsText(take(xs, n.toNat())) { Utf8::valid_iff(xs, n, fits) }

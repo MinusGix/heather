@@ -1,0 +1,93 @@
+// The recipe of every instruction that has one. The views and the theorems about them take it from
+// here, so one more family of instructions is one more line here, one more in `recipe_fits`, and one in
+// `Insn/InstrRecipes`, which says that the model takes the same steps. This file is ours.
+import std::num;
+import x86::Init::Basic;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::CryptoRecipe;
+import x86::Thread::FloatRecipe;
+import x86::Thread::Recipe;
+import x86::Thread::VecRecipe;
+
+namespace Instr {
+    fn recipe(i: Instr) → Option<Described> {
+        match i {
+            move(i) => Move::recipe(i),
+            arithmetic(i) => Arithmetic::recipe(i),
+            shift(i) => Shift::recipe(i),
+            bitOps(i) => BitOps::recipe(i),
+            exchange(i) => Exchange::recipe(i),
+            flag(i) => FlagInstr::recipe(i),
+            simdMove(i) => SimdMove::recipe(i),
+            simdInt(i) => SimdInt::recipe(i),
+            simdCompare(i) => SimdCompare::recipe(i),
+            simdShuffle(i) => SimdShuffle::recipe(i),
+            crypto(i) => Crypto::recipe(i),
+            state(i) => StateInstr::recipe(i),
+            simdFloat(i) => SimdFloat::recipe(i),
+            simdMath(i) => SimdMath::recipe(i),
+            simdConvert(i) => SimdConvert::recipe(i),
+            _ => None
+        }
+    }
+
+    // The steps of every recipe are in an order that the general theorems allow.
+    theorem recipe_fits(i: Instr): Described::fit(recipe(i)) == true {
+        match i {
+            move(i) => match i {
+                bswap(size, _) => match size {
+                    _ => Refl()
+                },
+                _ => Refl()
+            },
+            arithmetic(i) => match i {
+                adx(_, _, dst, _) => match dst {
+                    _ => Refl()
+                },
+                _ => Refl()
+            },
+            shift(i) => match i {
+                doubleShift(_, _, dst, _, _, _) => match dst {
+                    _ => Refl()
+                },
+                _ => Refl()
+            },
+            bitOps(i) => match i {
+                bt(_, base, _) => match base {
+                    _ => Refl()
+                },
+                bitModify(_, _, base, _) => match base {
+                    reg(_) => Refl(),
+                    mem(lock, _) => match lock {
+                        _ => Refl()
+                    }
+                },
+                _ => Refl()
+            },
+            exchange(i) => match i {
+                xchg(_, left, _) => match left {
+                    _ => Refl()
+                },
+                xadd(_, dst, _) => match dst {
+                    _ => Refl()
+                },
+                _ => Refl()
+            },
+            flag(i) => match i {
+                _ => Refl()
+            },
+            simdMove(i) => SimdMove::recipe_fits(i),
+            simdInt(i) => SimdInt::recipe_fits(i),
+            simdCompare(i) => SimdCompare::recipe_fits(i),
+            simdShuffle(i) => SimdShuffle::recipe_fits(i),
+            crypto(i) => Crypto::recipe_fits(i),
+            state(i) => StateInstr::recipe_fits(i),
+            simdFloat(i) => SimdFloat::recipe_fits(i),
+            simdMath(i) => SimdMath::recipe_fits(i),
+            simdConvert(i) => SimdConvert::recipe_fits(i),
+            _ => Refl()
+        }
+    }
+}

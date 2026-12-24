@@ -10,13 +10,13 @@ fn add(n: Nat, m: Nat) -> Nat {
     match n { Zero => m, Succ(_, ih) => Succ(ih) }
 }
 fn map(implicit A: Sort, implicit B: Sort, implicit n: Nat, f: A -> B, xs: Vec(A, n)) -> Vec(B, n) {
-    match xs : |k: Nat, v: Vec(A, k)| Vec(B, k) {
+    match xs as |k: Nat, v: Vec(A, k)| Vec(B, k) {
         Nil => Nil,
         Cons(k, x, _, ih) => Cons(k, f(x), ih)
     }
 }
 fn append(implicit A: Sort, implicit n: Nat, implicit m: Nat, xs: Vec(A, n), ys: Vec(A, m)) -> Vec(A, add(n, m)) {
-    match xs : |k: Nat, v: Vec(A, k)| Vec(A, add(k, m)) {
+    match xs as |k: Nat, v: Vec(A, k)| Vec(A, add(k, m)) {
         Nil => ys,
         Cons(k, x, _, ih) => Cons(add(k, m), x, ih)
     }
@@ -31,7 +31,7 @@ fn tail(implicit A: Sort, implicit n: Nat, xs: Vec(A, Succ(n))) -> Vec(A, n) {
 
 // Fold the bound witness into an accessor so the vector shrinks with it.
 fn access(implicit A: Sort, implicit n: Nat, i: Fin(n)) -> Vec(A, n) -> A {
-    match i : |k: Nat, j: Fin(k)| Vec(A, k) -> A {
+    match i as |k: Nat, j: Fin(k)| Vec(A, k) -> A {
         First(k) => |v: Vec(A, Succ(k))| head(v),
         Next(k, _, ih) => |v: Vec(A, Succ(k))| ih(tail(v))
     }
@@ -63,7 +63,7 @@ fn offset(implicit n: Nat, i: Fin(n)) -> Nat {
     match i { First(_) => 0, Next(_, _, ih) => Succ(ih) }
 }
 theorem in_bounds(implicit n: Nat, i: Fin(n)): Below(offset(i), n) {
-    match i : |k: Nat, j: Fin(k)| Below(offset(j), k) {
+    match i as |k: Nat, j: Fin(k)| Below(offset(j), k) {
         First(k) => Base(k),
         Next(k, j, ih) => Step(offset(j), k, ih)
     }

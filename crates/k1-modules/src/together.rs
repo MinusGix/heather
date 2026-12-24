@@ -9,12 +9,13 @@
 //!
 //! In the end all walkers must have found the same definitions and the same
 //! statements, and each proof comes from the walker that claimed it. If they
-//! differ, the module is checked again by one. So the outcome, and what is
+//! differ, the module is checked again by one. If one finds an error, the others
+//! go on until there, and the first error counts. So the outcome, and what is
 //! written to the cache, never depends on timing.
-use super::{Result, invalid, trace};
+use super::{Result, invalid, io::Error, trace};
 use heather_k1::nesting;
 use heather_k1::Expr;
-use std::{cell::Cell, collections::BTreeMap, panic, sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError, atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}}, thread, time::{Duration, Instant}};
+use std::{cell::Cell, collections::BTreeMap, panic, sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError, atomic::{AtomicUsize, Ordering::Relaxed}}, thread, time::{Duration, Instant}};
 
 /// The threads of one build.
 pub(super) struct Crew {
@@ -57,7 +58,8 @@ struct Share<'c> {
     /// How many theorems have no owner.
     left: AtomicUsize,
     walkers: AtomicUsize,
-    failed: AtomicBool,
+    /// The first declaration with an error so far.
+    failed: AtomicUsize,
     /// The universes and the type of theorems whose proof decides on them.
     statements: Mutex<BTreeMap<usize, (u16, Expr)>>,
     news: Condvar,
@@ -66,10 +68,10 @@ struct Share<'c> {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> { mutex.lock().unwrap_or_else(PoisonError::into_inner) }
 
 impl Share<'_> {
-    fn fail(&self) {
+    fn fail(&self, at: usize) {
         // With the lock, so that nobody begins to wait just now.
         let _known = lock(&self.statements);
-        self.failed.store(true, Relaxed);
+        self.failed.fetch_min(at, Relaxed);
         self.news.notify_all();
     }
 }
@@ -81,8 +83,11 @@ pub(super) struct Walker<'scope, 'env: 'scope, F, T> {
     scope: &'scope thread::Scope<'scope, 'env>,
     share: &'env Share<'env>,
     walk: &'env Walk<'env, F, T>,
-    found: &'env Mutex<Vec<(usize, Result<T>)>>,
+    found: &'env Mutex<Vec<(usize, T)>>,
+    errors: &'env Mutex<BTreeMap<usize, Error>>,
     me: usize,
+    /// The declaration that it is at.
+    at: Cell<usize>,
     /// The end of what this one has claimed.
     reach: Cell<usize>,
 }
@@ -96,7 +101,8 @@ impl<'scope, 'env, F: Send + 'scope, T: Send> Walker<'scope, 'env, F, T> {
     /// a walker can have to begin again.
     pub fn turn(&self, i: usize) -> Result<Turn> {
         let share = self.share;
-        if share.failed.load(Relaxed) { return Err(invalid("another walker failed")) }
+        self.at.set(i);
+        if share.failed.load(Relaxed) <= i { return Err(invalid("another walker failed")) }
         share.loading.get_or_init(|| share.start.elapsed());
         let ahead = i < self.reach.get();
         let (left, crowded) = (share.left.load(Relaxed), share.crew.busy.load(Relaxed) > share.crew.width);
@@ -129,7 +135,7 @@ impl<'scope, 'env, F: Send + 'scope, T: Send> Walker<'scope, 'env, F, T> {
         let _phase = trace::phase("wait for a statement");
         let _idle = share.crew.idle();
         loop {
-            if share.failed.load(Relaxed) { return Err(invalid("another walker failed")) }
+            if share.failed.load(Relaxed) <= i { return Err(invalid("another walker failed")) }
             if let Some(found) = known.get(&i) { return Ok(found.clone()) }
             known = share.news.wait(known).unwrap_or_else(PoisonError::into_inner);
         }
@@ -141,7 +147,7 @@ impl<'scope, 'env, F: Send + 'scope, T: Send> Walker<'scope, 'env, F, T> {
     /// Let another walker join if one is due. `fork` makes the place where it
     /// begins, which has to be the same as where this one is.
     pub fn hire(&self, fork: impl FnOnce() -> F) {
-        let Self { scope, share, walk, found, .. } = *self;
+        let Self { scope, share, walk, found, errors, .. } = *self;
         let crew = share.crew;
         let loading = share.loading.get().map_or(0, Duration::as_nanos);
         let due = if crew.eager { crew.width } else { (share.start.elapsed().as_nanos().saturating_sub(loading) / (PATIENCE * loading).max(1)) as usize };
@@ -155,15 +161,22 @@ impl<'scope, 'env, F: Send + 'scope, T: Send> Walker<'scope, 'env, F, T> {
         nesting::spawn(scope, move || {
             let _busy = busy;
             let _job = trace::job("proofs", || share.name.to_owned());
-            Walker { scope, share, walk, found, me, reach: Cell::new(0) }.go(Some(fork))
+            Walker { scope, share, walk, found, errors, me, at: Cell::new(0), reach: Cell::new(0) }.go(Some(fork))
         });
     }
 
     fn go(&self, fork: Option<F>) {
         let result = panic::catch_unwind(panic::AssertUnwindSafe(|| (self.walk)(self, fork)));
+        let at = self.at.get();
+        let failed = match result {
+            Ok(Ok(found)) => { lock(self.found).push((self.me, found)); return }
+            // One that stops because of another's error comes after that one.
+            Ok(Err(e)) => { lock(self.errors).entry(at).or_insert(e); None }
+            Err(panic) => Some(panic),
+        };
         // Someone could be waiting for a statement from here.
-        if !matches!(result, Ok(Ok(_))) { self.share.fail(); }
-        lock(self.found).push((self.me, result.unwrap_or_else(|e| panic::resume_unwind(e))));
+        self.share.fail(at);
+        if let Some(panic) = failed { panic::resume_unwind(panic) }
     }
 }
 
@@ -173,18 +186,17 @@ pub(super) fn run<F: Send, T: Send>(crew: &Crew, name: &str, theorems: &[bool],
     walk: impl for<'w, 'scope, 'env> Fn(&'w Walker<'scope, 'env, F, T>, Option<F>) -> Result<T> + Sync) -> Result<(Vec<T>, Vec<usize>)>
 {
     let share = Share { crew, name, start: Instant::now(), loading: OnceLock::new(), theorems, owners: theorems.iter().map(|_| AtomicUsize::new(0)).collect(),
-        left: AtomicUsize::new(theorems.iter().filter(|t| **t).count()), walkers: AtomicUsize::new(1), failed: AtomicBool::new(false),
+        left: AtomicUsize::new(theorems.iter().filter(|t| **t).count()), walkers: AtomicUsize::new(1), failed: AtomicUsize::new(usize::MAX),
         statements: Mutex::default(), news: Condvar::new() };
-    let found = Mutex::new(Vec::new());
+    let (found, errors) = (Mutex::new(Vec::new()), Mutex::new(BTreeMap::new()));
     let mut idle = None;
     thread::scope(|scope| {
-        Walker { scope, share: &share, walk: &walk, found: &found, me: 1, reach: Cell::new(0) }.go(None);
+        Walker { scope, share: &share, walk: &walk, found: &found, errors: &errors, me: 1, at: Cell::new(0), reach: Cell::new(0) }.go(None);
         idle = Some((crew.idle(), trace::phase("wait for helpers")));
     });
     drop(idle);
     let mut found = found.into_inner().unwrap_or_else(PoisonError::into_inner);
     found.sort_by_key(|(me, _)| *me);
-    // Whoever failed first makes the others stop.
-    let found = found.into_iter().map(|(_, result)| result).collect::<Result<_>>()?;
-    Ok((found, share.owners.into_iter().map(|owner| owner.into_inner().saturating_sub(1)).collect()))
+    if let Some((_, e)) = errors.into_inner().unwrap_or_else(PoisonError::into_inner).pop_first() { return Err(e) }
+    Ok((found.into_iter().map(|(_, found)| found).collect(), share.owners.into_iter().map(|owner| owner.into_inner().saturating_sub(1)).collect()))
 }

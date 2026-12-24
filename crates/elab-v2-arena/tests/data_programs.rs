@@ -455,7 +455,7 @@ fn an_instance_gives_operators_a_meaning() {
     accept(&format!("{bit}theorem a(x: Bit): (0 + x) == xor(off, x) {{ Refl() }} theorem b: (on + on) == off {{ Refl() }}"));
     let other = "class Meet<K> { meet as +: K -> K -> K }";
     accept(&format!("{bit}{other} instance Meet<Bit> {{ meet := xor }} fn a(x: Bit) -> Bit {{ x + x }}"));
-    refuse(&format!("{bit}{other} instance Meet<Bit> {{ meet := λ x y => x }} fn a(x: Bit) -> Bit {{ x + x }}"), "`+` has two meanings here");
+    refuse(&format!("{bit}{other} instance Meet<Bit> {{ meet := λ x y => x }} fn a(x: Bit) -> Bit {{ x + x }}"), "`+` has two meanings on `Bit`, one from this file and one from this file, and they aren't equal by computing");
     refuse(&format!("{bit}inductive Other {{ o }} fn a(x: Other) -> Other {{ x + x }}"), "no class gives `+` a meaning for `Other`");
     refuse(&format!("{bit}fn a(x: Bit) -> Sort {{ x ≈ x }}"), "no class gives");
 }
@@ -638,7 +638,10 @@ fn section_parameters_go_in_front_of_every_declaration() {
             namespace Deep<B>(b: B) {{ fn first<C>(c: C) -> K {{ x }} }}
         }}
         section<K: Ring>({{ d: K -> Sort }}, all: ∀ x: K, d(x)) {{ theorem at(x: K): d(x) {{ all(x) }} }}
-        section<K: Ring>({{ y: K }}) {{ theorem unused(x: K): 0 + x ≈ x {{ K.zero_add(x) }} }}
+        section<K: Ring>({{ y: K }}) {{
+            theorem unused(x: K): 0 + x ≈ x {{ K.zero_add(x) }}
+            theorem mentioned(h: y ≈ 0): y ≈ 0 {{ h }}
+        }}
         struct Under<K: Ring>(x, y: K) {{ below: x ≈ y }}
         theorem under<K: Ring>({{ x, y: K }}, h: Under(x, y)): x ≈ y {{ h.below }}
         theorem written<K: Ring>({{ x, y: K }}, h: Under<K>(x, y)): x ≈ y {{ under(h) }}
@@ -684,7 +687,7 @@ fn deeply_nested_type_arguments() {
 #[test]
 fn have_forgets_the_value() {
     accept("theorem t: 3 == 3 { let n: Nat := 3; let h: n == 3 := Refl(); h }");
-    refuse("theorem t: 3 == 3 { have n: Nat := 3; let h: n == 3 := Refl(); h }", "rejected");
+    refuse("theorem t: 3 == 3 { have n: Nat := 3; let h: n == 3 := Refl(); h }", "type mismatch");
     accept("theorem t(a, b: Nat, h: a == b): b == a { have g: a == b := h; have back: b == a := J(|x, _| x == a, Refl(), g); back }");
     // The statement of a later one can mention an earlier one.
     accept("theorem t(P: Nat -> Type, a: Nat, h: P(a)): P(a) { have n: P(a) := h; have m: n == n := Refl(); n }");
@@ -692,7 +695,7 @@ fn have_forgets_the_value() {
     let some = "struct Some(P: Nat -> Type) { of: Nat, proof: P(of) }
         fn one -> Some(λ n => n == 3) { ⟨3, Refl()⟩ }";
     accept(&format!("{some} theorem t: Some(λ n => n == 3) {{ have ⟨n, h⟩ := one(); ⟨n, h⟩ }}"));
-    refuse(&format!("{some} theorem t: 3 == 3 {{ have ⟨n, h⟩ := one(); let k: n == 3 := Refl(); k }}"), "rejected");
+    refuse(&format!("{some} theorem t: 3 == 3 {{ have ⟨n, h⟩ := one(); let k: n == 3 := Refl(); k }}"), "type mismatch");
     // Without a type to prove, the value takes the place of the name again.
     accept("fn f(a: Nat) -> Nat { have n: Nat := a; let m := { have k: Nat := n; k }; m }
         theorem t(a: Nat): f(a) == a { Refl() }");

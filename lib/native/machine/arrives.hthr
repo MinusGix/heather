@@ -1,0 +1,124 @@
+// Where a thread gets to, if it may ask the outside for something on its way.
+//
+// `Eventually` says that a thread gets somewhere by itself. `Walk` is the same with system
+// calls as steps: `World` has the answers that are still to come, and each call takes one.
+// Every way there has an end, since the answers after the last one in a list are known as well.
+//
+//   Walk      the thread gets there, if the outside answers as this world says
+//             (`Proceeds` in lib/x86/Thread is for runs that may wait for an answer)
+//   Arrives   the same for the states of the compiler, which have a world in them
+//   silent    a program that can't ask for anything gets there by itself
+//
+// docs/native/compiler-design.md, section 10, "System calls", explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Linux;
+import x86::Thread::Proceeds;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCall;
+import x86::Thread::SysCallRuns;
+import x86::Thread::Talks;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::outside;
+
+namespace Native {
+    // What a routine may change besides words: the bytes of its memory, and what the outside will
+    // answer. No instruction changes the second.
+    struct Memory {
+        bytes: Bytewise,
+        world: World
+    }
+
+    fn Memory::write({ w: Nat }, m: Memory, n: Nat, la: Linear, x: Bits(w)) → Memory { Memory::mk(Bytewise::write(m.bytes, n, la, x), m.world) }
+
+    // The name of a thing in the theorems about Linux.
+    fn Lent::about(k: Lent) → About {
+        match k {
+            output => About::output,
+            input => About::input,
+            errors => About::errors,
+            disk => About::disk,
+            clock => About::clock
+        }
+    }
+
+    // Nobody can lend it, such as a file that the program opened itself, or its end.
+    fn Unlent(i: About) → Sort { (k: Lent) → i = Lent::about(k) → Empty }
+
+    // The three files that are open from the start still have their numbers. A program that the
+    // compiler makes never closes them, and Linux gives their numbers to no other file.
+    struct Standing(o: World) {
+        input: o.numbers.file(BitVec::ofNat(0)) = Some(0),
+        output: o.numbers.file(BitVec::ofNat(1)) = Some(1),
+        errors: o.numbers.file(BitVec::ofNat(2)) = Some(2)
+    }
+
+    // With `asks = false` the program has no code that asks the outside.
+    inductive Walk(own: Rights, asks: Bool, Q: World → Views): World → View → Sort(1) {
+        there(o: World, v: View, holds: Q(o)(v)): Walk(own, asks, Q, o, v),
+        // `K` isn't empty. `gets` alone would also hold if the processor started the same
+        // instruction again for ever.
+        on_its_own(o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v),
+        // It is at a SYSCALL that comes back, and asks something of the thing `i`. That the
+        // request is about this one may need that the files have their numbers, and then they
+        // have them afterwards too.
+        calls(o: World, v: View, i: About, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns = true, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(World::ask(o, i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
+    }
+
+    namespace Walk {
+        theorem then({ own: Rights }, { asks: Bool }, { K, Q: World → Views }, { o: World }, { v: View }, first: Walk(own, asks, K, o, v), next: (o: World) → (w: View) → K(o)(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v) {
+            match first {
+                there(o, v, h) => next(o, v, h),
+                on_its_own(o, v, K', some, gets, _) with (later) => Walk::on_its_own(o, v, K', some, gets, later),
+                calls(o, v, i, may, call, back, about, stays, _) with (later) => Walk::calls(o, v, i, may, call, back, about, stays, later)
+            }
+        }
+
+        // The same world, said in another way.
+        theorem along({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o, p: World }, { v: View }, e: o = p, h: Walk(own, asks, Q, o, v)): Walk(own, asks, Q, p, v) { J(λ(p: World)(_: o = p) => Walk(own, asks, Q, p, v), h, e) }
+
+        theorem silent({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, never: asks = false, h: Walk(own, asks, Q, o, v)): Eventually(own, Q(o), v) {
+            match h {
+                there(o, v, h) => Eventually::now(v, h),
+                on_its_own(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
+                calls(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(chain(flip(never), may)))
+            }
+        }
+    }
+
+    // ## With the states of the compiler
+    // Such a state has a world in it. The thread gets to a view and a state that are in `R`.
+    fn Arrives<S>(own: Rights, asks: Bool, world: S → World, R: S → Views, s: S, v: View) → Sort(1) { Walk(own, asks, λ o w => Exists<S>(λ t => Pair<world(t) = o, R(t)(w)>), world(s), v) }
+
+    namespace Arrives {
+        theorem now<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { R: S → Views }, s: S, v: View, h: R(s)(v)): Arrives(own, asks, world, R, s, v) { Walk::there(world(s), v, ⟨s, (Refl(), h)⟩) }
+
+        // What it does by itself leaves the world as it is.
+        theorem runs<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K: Views }, { R: S → Views }, s: S, v: View, some: Exists<View>(K), h: Eventually(own, K, v), next: (w: View) → K(w) → Arrives(own, asks, world, R, s, w)): Arrives(own, asks, world, R, s, v) { Walk::on_its_own(world(s), v, K, some, h, next) }
+
+        theorem then<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K, R: S → Views }, s: S, v: View, h: Arrives(own, asks, world, K, s, v), next: (t: S) → (w: View) → K(t)(w) → Arrives(own, asks, world, R, t, w)): Arrives(own, asks, world, R, s, v) {
+            Walk::then(h, λ o w g => match g {
+                ⟨t, g⟩ => Walk::along(g.fst, next(t, w, g.snd))
+            })
+        }
+
+        // The same way, seen from states of another kind.
+        theorem as_<S, T>({ own: Rights }, { asks: Bool }, { world: S → World }, { world': T → World }, { K: S → Views }, { R: T → Views }, s: S, t: T, v: View, same_: world(s) = world'(t), h: Arrives(own, asks, world, K, s, v), all: (s: S) → (w: View) → K(s)(w) → Exists<T>(λ t => Pair<world'(t) = world(s), R(t)(w)>)): Arrives(own, asks, world', R, t, v) {
+            Walk::along(same_, Walk::then(h, λ o w g => match g {
+                ⟨x, g⟩ => Walk::there(o, w, eq_subst_r(λ(o: World) => Exists<T>(λ t => Pair<world'(t) = o, R(t)(w)>), g.fst, all(x, w, g.snd)))
+            }))
+        }
+
+        theorem weaken<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K, R: S → Views }, s: S, v: View, h: Arrives(own, asks, world, K, s, v), all: (t: S) → (w: View) → K(t)(w) → R(t)(w)): Arrives(own, asks, world, R, s, v) { Arrives::then(s, v, h, λ t w g => Arrives::now(t, w, all(t, w, g))) }
+    }
+}

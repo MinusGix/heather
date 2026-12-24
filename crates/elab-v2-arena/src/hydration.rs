@@ -13,6 +13,9 @@ use std::{cell::RefCell, collections::BTreeSet, sync::Arc};
 /// Something that was asked for is still to come, and then this starts again.
 pub(super) const VACANT: &str = "an import isn't loaded yet";
 
+/// The slots here of the constants in a stored term.
+pub type Slots<'a> = dyn FnMut(u32) -> k::Result<u32> + 'a;
+
 /// Everything a module can import, by slot.
 pub trait Imports: Send + Sync {
     /// The slots that a name could mean here, apart from private ones. The
@@ -20,6 +23,8 @@ pub trait Imports: Send + Sync {
     fn named(&self, name: &str, found: &mut dyn FnMut(u32));
     /// The instances that a search for this class and these heads could try.
     fn instances(&self, key: &[String], found: &mut dyn FnMut(u32));
+    /// The classes that have an operation or a law with this name.
+    fn classes_with(&self, _member: &str, _found: &mut dyn FnMut(u32)) {}
     /// The theorems for `omega` whose terms have only names that are loaded.
     fn facts(&self, _loaded: &dyn Fn(u32) -> bool, _found: &mut dyn FnMut(u32)) {}
     fn has_facts(&self) -> bool { false }
@@ -44,6 +49,8 @@ impl Demand {
     /// and then using it is an error.
     pub fn name(&self, name: &str) { self.offer.named(name, &mut |slot| self.want(slot)) }
 
+    pub fn classes_with(&self, member: &str) { self.offer.classes_with(member, &mut |slot| self.want(slot)) }
+
     /// How to enter a name that is imported.
     pub fn access(&self, id: u32) -> Option<Access> { ((id as usize) < self.loaded.len()).then(|| self.offer.access(id)) }
 }
@@ -52,23 +59,42 @@ impl Demand {
 /// checked type.
 #[derive(Debug, Clone, Default)]
 pub struct Form {
-    /// The parameters as written, unless all of them are explicit. A theorem
-    /// always has them, since its goals are named after them.
+    /// The parameters as written, unless all of them are explicit and none has
+    /// a default. A theorem always has them, since its goals are named after them.
     pub params: Vec<(Mode, String)>,
     /// How many of them are generic. Dictionaries for bounds follow those.
     pub generic: usize,
     pub lends: Option<Lends>,
     pub instance: bool,
-    /// The tactics that prove parameters which a call leaves out. All of the
-    /// parameters are listed then.
-    pub tactics: Vec<(usize, String)>,
+    /// Whether it is `priv`.
+    pub private: bool,
     /// The symbol it was declared with, as in `fn pow as ^(…)`.
     pub notation: Option<String>,
 }
 
-/// The same for a nominal declaration, and its names.
+/// What importers have to know about a declaration and only its elaboration
+/// tells. Its module keeps this for them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Learned {
+    /// How to call a loop, which takes what it uses from around it. A name is
+    /// empty if it has none.
+    pub params: Vec<(Mode, String)>,
+    /// What a call can leave out, by position among all parameters with the
+    /// dictionaries for bounds, or among all of a constructor's.
+    pub defaults: Vec<(u16, LeftOut)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftOut {
+    /// A closed function of the parameters before it.
+    Value(k::Expr),
+    /// This tactic proves it at each call.
+    Tactic(String),
+}
+
+/// The same as a [Form] for a nominal declaration, and its names.
 #[derive(Debug, Clone)]
-pub struct BlockForm(Vec<MemberForm>);
+pub struct BlockForm { members: Vec<MemberForm>, private: bool }
 
 #[derive(Debug, Clone)]
 struct MemberForm {
@@ -96,15 +122,12 @@ struct CtorForm {
 }
 
 impl BlockForm {
-    /// Read it off a declaration in a namespace such as `A::B::`. Default
-    /// arguments have to be elaborated, so there is no form with them.
-    pub fn of(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Option<Self> {
+    /// Read it off a nominal declaration in a namespace such as `A::B::`.
+    pub fn of(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Self {
         let members = if let Item::Mutual(ids) = &ast[id].kind.item { ids } else { std::slice::from_ref(&id) };
-        let default = |i: Index| ast.defaults.iter().any(|d| d.0 == i);
-        members.iter().map(|&id| {
+        let members = members.iter().map(|&id| {
             let item = &ast[id].kind.item;
-            let (Item::Inductive(h, ..) | Item::Struct(h, ..) | Item::Coinductive(h, ..)) = item else { return None };
-            if h.params.iter().any(|p| default(p.kind.ty)) { return None }
+            let (Item::Inductive(h, ..) | Item::Struct(h, ..) | Item::Coinductive(h, ..)) = item else { unreachable!("not nominal") };
             let own = ast[h.name.kind];
             let mut form = MemberForm {
                 name: format!("{scope}{own}"),
@@ -122,7 +145,6 @@ impl BlockForm {
                     }
                 })),
                 Item::Struct(_, _, fs) | Item::Coinductive(_, _, fs) => {
-                    if fs.iter().any(|f| default(f.kind.value)) { return None }
                     let parents = nominal::parents(ast, h);
                     form.parents = parents.len();
                     form.projections = parents.iter().map(|p| p.0).chain(fs.iter().map(|f| f.kind.name.kind))
@@ -142,8 +164,9 @@ impl BlockForm {
                 }
                 _ => unreachable!(),
             }
-            Some(form)
-        }).collect::<Option<_>>().map(Self)
+            form
+        }).collect();
+        Self { members, private: Module::modifier(ast, id) == Some("priv") }
     }
 }
 
@@ -231,22 +254,52 @@ impl Module {
         if within { self.db.get_mut().close().map_err(|e| Error::kernel(e, "import slot"))?; }
         self.count = end.max(next);
         let result = result?;
-        if next < self.count { self.arrived_late(slot) }
+        if within { self.arrived_late(slot) }
         if let Some(d) = &mut self.names.demand {
             for loaded in d.loaded.iter_mut().take(next).skip(slot as usize) { *loaded = true; }
         }
         Ok(result)
     }
 
-    /// Import a declaration that was checked before, from its checked term.
-    pub fn import_term(&mut self, slot: u32, name: &str, form: &Form,
-        decode: impl FnOnce(&mut k1_arena::Arena) -> k::Result<(u16, Decl)>) -> std::result::Result<(), Error>
+    /// What importers of a declaration have to know besides its form.
+    pub fn learned(&self, id: u32) -> std::result::Result<Learned, Error> {
+        let params = if self.loops.contains(&id) { self.modes.get(&id) } else { None };
+        let mut learned = Learned { params: params.into_iter().flatten().map(|p| (p.mode, p.label().unwrap_or_default().to_owned())).collect(), defaults: vec![] };
+        for (i, d) in self.defaults.get(&id).into_iter().flatten().enumerate() {
+            let default = if let Some(value) = d.value {
+                LeftOut::Value(self.db.borrow().export(value).map_err(|e| *Error::kernel(e, "default"))?)
+            } else if let Some(tactic) = &d.tactic { LeftOut::Tactic(tactic.clone()) } else { continue };
+            learned.defaults.push((i as u16, default));
+        }
+        Ok(learned)
+    }
+
+    /// Give the parameters of an import, which have these names, their defaults.
+    fn import_defaults<'n>(&mut self, id: u32, names: impl Iterator<Item = &'n str>, learned: Option<&Learned>, global: &mut Slots<'_>) -> Result<()> {
+        let Some(learned) = learned.filter(|l| !l.defaults.is_empty()) else { return Ok(()) };
+        let mut defaults: Vec<_> = names.map(defaults::DefaultArg::none).collect();
+        for (i, default) in &learned.defaults {
+            let arg = defaults.get_mut(*i as usize).ok_or("import defaults")?;
+            match default {
+                LeftOut::Value(x) => arg.value = Some(self.db.get_mut().import_at(x, global).map_err(|e| Error::kernel(e, "import default"))?),
+                LeftOut::Tactic(name) => arg.tactic = Some(name.clone()),
+            }
+        }
+        self.defaults.insert(id, defaults);
+        Ok(())
+    }
+
+    /// Import a declaration that was checked before, from the bytes of its
+    /// checked term. `global` gives the slots here of the constants in it.
+    pub fn import_term(&mut self, slot: u32, name: &str, form: &Form, learned: Option<&Learned>, bytes: &[u8],
+        global: &mut Slots<'_>) -> std::result::Result<(), Error>
     {
         self.at(slot, |m| {
             let cp = m.db.get_mut().checkpoint();
-            let (arity, decl) = decode(m.db.get_mut()).map_err(|e| Error::kernel(e, "import term"))?;
-            let _kernel = trace::phase_of(trace::KERNEL, "imports");
+            let (arity, decl) = m.db.get_mut().decode_local(bytes, global).map_err(|e| Error::kernel(e, "import term"))?;
+            let kernel = trace::phase_of(trace::KERNEL, "imports");
             let id = m.db.get_mut().add_checked(cp, arity, decl, CERTIFICATE_GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
+            drop(kernel);
             m.record_params(id..id + 1, arity);
             m.count = id as usize + 1;
             m.derivations.insert(id, Checked::Term(CheckedTerm { decl, univ_params: arity }));
@@ -257,24 +310,19 @@ impl Module {
                 let key = m.head_key(ty, modes.len(), false, arity)?;
                 m.instances.insert(key, id, modes.iter().map(|p| p.mode).collect());
             }
-            if !form.tactics.is_empty() {
-                let bounds = modes.len() - form.params.len();
-                let mut defaults: Vec<_> = form.params.iter().map(|p| defaults::DefaultArg::none(&p.1)).collect();
-                for (i, tactic) in &form.tactics { defaults[*i].tactic = Some(tactic.clone()); }
-                defaults.splice(form.generic..form.generic, (0..bounds).map(|_| defaults::DefaultArg::none("$bound")));
-                m.defaults.insert(id, defaults);
-            }
+            m.import_defaults(id, modes.iter().map(|p| p.label().unwrap_or("$bound")), learned, global)?;
             m.register(name, id, modes);
+            if form.private { m.private.insert(id); }
             if let Some(symbol) = &form.notation { m.import_notation(symbol, id); }
             if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }
             Ok(())
         }).map_err(|e| *e)
     }
 
-    /// Import a nominal declaration that was checked before. `global` gives the
-    /// slots here of the constants in it.
-    pub fn import_block(&mut self, slot: u32, form: &BlockForm, block: &k::Decl,
-        global: &mut dyn FnMut(u32) -> k::Result<u32>) -> std::result::Result<(), Error>
+    /// The same for a nominal declaration. `learned` has what is known about
+    /// its slots, counted from the first one.
+    pub fn import_block<'l>(&mut self, slot: u32, form: &BlockForm, block: &k::Decl, learned: impl Fn(usize) -> Option<&'l Learned>,
+        global: &mut Slots<'_>) -> std::result::Result<(), Error>
     {
         self.at(slot, |m| {
             let checked = omega::input(m.db.get_mut(), block, global).map_err(|e| Error::kernel(e, "import block"))?;
@@ -285,8 +333,9 @@ impl Module {
                     drop(checking);
                     let mut ctor = range.start + b.members.len() as u32;
                     let mut members = vec![];
-                    ensure(form.0.len() == b.members.len(), "import block")?;
-                    for (f, decl) in form.0.iter().zip(&b.members) {
+                    ensure(form.members.len() == b.members.len(), "import block")?;
+                    if form.private { m.private.extend(range.clone()); }
+                    for (f, decl) in form.members.iter().zip(&b.members) {
                         ensure(f.ctors.len() == decl.ctors.len(), "import constructors")?;
                         let params = f.expanded(b.params.len())?;
                         let ty = m.db.borrow().decl_type(ctor).ok();
@@ -309,14 +358,23 @@ impl Module {
                             operators: f.operators.iter().map(|(op, i)| (m.field_operator(op, &decl.ctors[0].fields[*i]).0.to_owned(), *i)).collect(),
                         });
                     }
-                    let lends = form.0.iter().flat_map(|f| f.lends.iter().cloned()).collect();
-                    m.register_block(range, b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
+                    let lends = form.members.iter().flat_map(|f| f.lends.iter().cloned()).collect();
+                    m.register_block(range.clone(), b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
+                    for (i, f) in form.members.iter().enumerate() {
+                        let params = f.expanded(b.params.len())?;
+                        let labels = params.iter().map(|p| p.1.as_str());
+                        m.import_defaults(range.start + i as u32, labels.clone(), learned(i), global)?;
+                        // Only a record has defaults for its fields, and it stands alone.
+                        if i == 0 { m.import_defaults(range.start + 1, labels.chain(f.projections.iter().map(String::as_str)), learned(1).filter(|_| !f.projections.is_empty()), global)?; }
+                    }
                 }
                 Checked::Coind(b) => {
                     let _kernel = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_coind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
-                    let [f] = form.0.as_slice() else { return Err("import block".into()) };
+                    let [f] = form.members.as_slice() else { return Err("import block".into()) };
                     let params = f.expanded(b.params.len())?;
+                    let first = range.start;
+                    m.import_defaults(first, params.iter().map(|p| p.1.as_str()), learned(0), global)?;
                     m.register_coind(range, b, Member {
                         name: f.name.clone(), class: false, parents: vec![], projections: f.projections.clone(),
                         modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
@@ -328,19 +386,6 @@ impl Module {
             }
             m.derivations.insert(slot, checked);
             Ok(())
-        }).map_err(|e| *e)
-    }
-
-    /// Import a declaration by elaborating it again as part of its own module,
-    /// where it saw the slots that `scope` opens.
-    pub fn import_source(&mut self, slot: u32, module: &str, scope: impl Fn(u32) -> Access, ast: &mut s::Ast<'_>,
-        accept: impl FnMut(Checked)) -> std::result::Result<(), Error>
-    {
-        self.at(slot, |m| {
-            let client = m.names.visit(module, scope);
-            let result = m.extend_in_place(ast, true, accept);
-            m.names.leave(client);
-            result.map_err(Box::new)
         }).map_err(|e| *e)
     }
 
@@ -356,14 +401,15 @@ impl Module {
         if !self.families.get(&class).is_some_and(|f| f.projections.iter().any(|p| p == method)) {
             return Err("unknown designation method".into());
         }
-        self.links.insert(row.op.clone(), (class, method.into()));
+        let (op, _) = Self::linked_operator(row).ok_or("unknown designation")?;
+        self.links.insert(op.into(), (class, method.into()));
         Ok(())
     }
 
     // The checked type already has the dictionaries that follow the generics
     // for their bounds. Only the domains of a class at one of those are such.
     fn calling(&self, &Form { ref params, generic, .. }: &Form, ty: K) -> Vec<Parameter> {
-        let mut modes: Vec<_> = params.iter().map(|(mode, name)| Parameter::named(mode.calling(), name)).collect();
+        let mut modes: Vec<_> = params.iter().map(|(mode, name)| if name.is_empty() { Parameter::unnamed(*mode) } else { Parameter::named(mode.calling(), name) }).collect();
         if !params.iter().any(|p| p.0 == Mode::Annotated) { return modes }
         let db = self.db.borrow();
         let mut domains = vec![];

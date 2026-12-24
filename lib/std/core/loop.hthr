@@ -180,6 +180,15 @@ theorem Condition::choose_bit_is<P, A>(d: Decide<P>, yes: P → A, no, x: A, hel
 // What an `if` gives is what each branch gives, where it is taken.
 theorem Condition::choose_is<P, A>(d: Decide<P>, yes: P → A, no, x: A, held: (h: P) → x == yes(h), failed: ¬P → x == no): x == Condition::choose(d, yes, no) { Condition::choose_bit_is(d, yes, no, x, held, failed, d.bit, Refl()) }
 
+// What holds for each branch, where it is taken, holds for the `if`.
+theorem Condition::if_rule<P, A>({ d: Decide<P> }, { yes: P → A }, { no: A }, Q: A → Sort, taken: ∀ h: P, Q(yes(h)), skipped: ¬P → Q(no)): Q(Condition::choose(d, yes, no)) {
+    have at: (∀ bit: Bool, ∀ e: d.bit = bit, Q(Condition::choose_bit(d, yes, no, bit, e))) := λ bit => match bit {
+        false => λ e => skipped(Condition::no(d, e)),
+        true => λ e => taken(Condition::yes(d, e))
+    };
+    at(d.bit, Refl())
+}
+
 theorem Condition::choose_bit_same<P, A>(d: Decide<P>, f, g: P → A, a, b: A, held: (h: P) → f(h) == g(h), failed: ¬P → a == b, bit: Bool): (e: d.bit == bit) → Condition::choose_bit(d, f, a, bit, e) == Condition::choose_bit(d, g, b, bit, e) {
     match bit {
         false => λ e => failed(Condition::no(d, e)),
@@ -278,13 +287,22 @@ theorem each_keeps<A, S>(body: A → S → S, I: List<A> → S → Sort, keeps: 
 // What holds with `rest` to go, for each `rest`, holds at the end for `Nil`.
 theorem Loop::each_rule<A, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l == Loop::each(body), I: List<A> → S → Sort, keeps: (a: A) → (rest: List<A>) → (s: S) → I(Cons(a, rest), s) → I(rest, body(a, s)), list: List<A>, s: S, start: I(list, s)): I(Nil, Loop::run(l, (list, s))) { eq_subst_l(λ l => I(Nil, Loop::run(l, (list, s))), same, each_keeps(body, I, keeps, list, s, start)) }
 
+// What no round changes is the same at the end. `what` may look at the rest of the list,
+// and so it can be what is done already together with what the rest will do.
+theorem Loop::each_same<A, S, B>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), what: List<A> → S → B, round: ∀ a: A, ∀ rest: List<A>, ∀ s: S, what(rest, body(a, s)) = what(Cons(a, rest), s), list: List<A>, s: S): what(Nil, Loop::run(l, (list, s))) = what(list, s) {
+    Loop::each_rule(l, same, λ rest now => what(rest, now) = what(list, s), λ a rest now h => {
+        rw(round(a, rest, now));
+        h
+    }, list, s, Refl())
+}
+
 fn FixpointExt<A, B>(m: A → Nat, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B) → Sort { (a: A) → (h1, h2: (b: A) → m(b) < m(a) → B) → ((b: A) → (p: m(b) < m(a)) → h1(b, p) == h2(b, p)) → F(a, h1) == F(a, h2) }
 
 theorem join_eq<A>(x, y, z: A, xy: x == y, yz: y == z): x == z { by rw(xy, yz) }
 
 theorem reverse<A>(a, b: A, e: a == b): b == a { by rw(e) }
 
-theorem measure_induction<A>(m: A → Nat, P: A → Sort, step: (a: A) → ((b: A) → m(b) < m(a) → P(b)) → P(a), k: Nat): (a: A) → m(a) < k → P(a) {
+theorem measure_induction.[u]<A>(m: A → Nat, P: A → Sort(u), step: (a: A) → ((b: A) → m(b) < m(a) → P(b)) → P(a), k: Nat): (a: A) → m(a) < k → P(a) {
     match k {
         Zero => λ a h => false_elim(below_zero(m(a), h)),
         Succ(j) with (ih) => λ a h => step(a, λ b p => ih(b, descend(m(b), m(a), j, p, h))),

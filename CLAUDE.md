@@ -110,10 +110,10 @@ Useful mechanics:
   next full check. [How Heather is tested](docs/infrastructure/testing-architecture-design.md)
   has the details.
 - **The module cache**: `--cache` reuses a module when its source and the
-  interfaces it read are unchanged. A change to what the elaborator produces
-  needs a new key in `crates/k1-modules/src/lib.rs` (`K1DB/modules…`), or old
-  segments hide it. Two branches that choose the same key merge without a
-  conflict, so take a new one after merging both.
+  interfaces it read are unchanged. Each version of the checker has a folder of
+  its own there. Its name comes from the checker's sources, so nobody changes a
+  key by hand, and old results never hide a change
+  (`crates/k1-modules/README.md`).
 - **Unfinished proofs**: `?goal` prints the goal and the hypotheses in scope.
   Errors print as `path:line:column` with the source line.
 - **Cloud prebuild**: `scripts/session-start` may be prebuilding in the

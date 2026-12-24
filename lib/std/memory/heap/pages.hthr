@@ -1,0 +1,208 @@
+// The pages of a heap: blocks of at most a page, from a piece of memory, and back again.
+// Larger ones are in `room.hthr`.
+//
+//     let mut h := Pages::new(words, room, region);   // 3 pages of 512 words
+//     h.take(3)            // Some(512): words 512, 513 and 514 are yours
+//     h.take(3)            // Some(515)
+//     h.take(4)            // Some(1024): another size, so another page
+//     h.give(515, 3);      // with the size that it was asked for
+//     h.take(3)            // Some(515)
+//     h.take(513)          // None: that is more than a page
+//
+// It means a map from the beginnings of the blocks in use to their sizes, `live`, and
+// `Right(count, h, first, live)` says that the heap agrees with it. `new_right`, `take_right`
+// and `give_right` say what each operation does to `live`: a new block lies in the memory
+// behind the table, and has no word in common with the others. `take_kept` and `give_kept`
+// say that only words of the table are written. So a block holds what it held, and a new one
+// holds what was there before.
+//
+// Sizes are rounded up to one of 17 classes: 1, 2, 3, 4, 6, 8, 12, … 192, 256 and 512 words.
+// A page has blocks of a single class, until all of them are given back. Then any class can
+// have it. The heap says no when all pages with blocks of the class are full and no page is
+// free (`Full`). `needs.hthr` makes a number of that: how many pages are always enough for a
+// list of requests.
+//
+// Which block one gets depends only on what is in use (`take_same`), and not on what was
+// done before.
+//
+// The table takes a little more than 1/64 of the memory. `take` and `give` look at 18 words
+// of it, some of them twice, and at two more if a page is new in a set or leaves it. `take`
+// has to find a page too: one word tells which of 64 rows have one, and a row has the bits
+// of 64 pages. That is 2 words for up to 16 MiB, and up to 65 for 1 GiB, and as many again
+// if the class has no page with room. Before there was a word for 64 rows, a `take` and a
+// `give` of a small block were some 360 instructions, about three times the time of `malloc`
+// and `free` (`examples/compiler-sketch/heap_for_c.c`).
+//
+// Nobody can be given a block that somebody has, whatever is asked for. But `give` believes
+// what it is told: given a place where no block begins, or another size, it writes down
+// something wrong. `State::give` checks that and does nothing, and in a compiled program the
+// owner of a block knows its size. Somebody who can choose the sizes, and what is given back,
+// can leave one small block in each page. Then no page is free with little in use.
+import std::word;
+import std::num;
+import std::memory::lists;
+import self::bits;
+import self::sizes;
+import self::table;
+
+theorem still_room({ n: Nat }, xs: List<u64>, i: Nat, x: u64, h: i < len(xs), room: n <= len(xs)): n <= len(put_at(xs, i, x, h)) { by omega }
+
+theorem in_memory(b, count: u64, low: b >> 9 < count): b.toNat() < 512 * count.toNat() { by omega }
+
+// `count` pages of 512 words, with their table in front.
+struct Pages(count: u64) {
+    words: List<u64>,
+    room: 512 * count.toNat() <= len(words),
+    region: Region(count)
+}
+
+namespace Pages({ count: u64 }) {
+    // # Words and bits
+    theorem in_words(s: Pages(count), { at: Nat }, h: at < 512 * count.toNat()): at < len(s.words) { lt_of_lt_of_le(_, _, _, h, s.room) }
+
+    fn get(s: Pages(count), i: u64, h: i.toNat() < 512 * count.toNat()) → u64 { at(s.words, i.toNat(), s.in_words(h)) }
+
+    fn set(self: &mut Pages(count), i, x: u64, h: i.toNat() < 512 * count.toNat()) {
+        self := Pages::mk(put_at(self.words, i.toNat(), x, self.in_words(h)), still_room(self.words, i.toNat(), x, self.in_words(h), self.room), self.region);
+    }
+
+    // Bit `b % 64` of word `at`.
+    fn put(self: &mut Pages(count), at, b: u64, on: Bool, h: at.toNat() < 512 * count.toNat()) {
+        self.set(at, with_bit(self.get(at, h), b, on), h);
+    }
+
+    // # The table
+    // Bits `64 * i` to `64 * i + 63` of page `p`: where a block in use begins.
+    fn used_word(s: Pages(count), p, i: u64, h: p < count, k: i.toNat() < 8) → u64 { s.get(8 * p + i, by omega) }
+
+    // The same for a page of class `c`: where a block can begin.
+    fn starts_word(s: Pages(count), c, i: u64, h: c.toNat() < 17, k: i.toNat() < 8) → u64 { s.get(pattern_at(count, c, i), s.region.pattern_in(c, i, h, k)) }
+
+    // Which of the pages `64 * r` to `64 * r + 63` are in a set. Set 0 has the free pages, and
+    // set `c + 1` those with blocks of class `c` that have room for more.
+    fn row(s: Pages(count), set, r: u64, h: set.toNat() < 18, k: r < rows(count)) → u64 { s.get(row_at(count, set, r), s.region.row_in(set, r, h, k)) }
+
+    // Which of the rows `64 * t` to `64 * t + 63` of a set aren't 0.
+    fn top(s: Pages(count), set, t: u64, h: set.toNat() < 18, k: t < tops(count)) → u64 { s.get(top_at(count, set, t), s.region.top_in(set, t, h, k)) }
+
+    // Give a row the word `now`, where page `p` is, and write down on top of it whether that is 0.
+    fn put_row(self: &mut Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count) {
+        self.set(row_at(count, set, p >> 6), now, self.region.row_in(set, p >> 6, h, self.region.row_of(p, k)));
+        self.put(top_at(count, set, p >> 6 >> 6), p >> 6, now != 0, self.region.top_in(set, p >> 6 >> 6, h, self.region.top_of(p >> 6, self.region.row_of(p, k))));
+    }
+
+    // Most often the bit is as it should be, and then there is nothing to write.
+    fn put_page(self: &mut Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count) {
+        let row := self.row(set, p >> 6, h, self.region.row_of(p, k));
+        let now := with_bit(row, p, on);
+        if now == row { () } else { self.put_row(set, p, now, h, k) }
+    }
+
+    // # Setting it up
+    fn clear(self: &mut Pages(count), n: u64, h: n.toNat() <= 512 * count.toNat()) {
+        for i in n {
+            self.set(i, 0, by omega);
+        }
+    }
+
+    // Write down where the blocks of class `c` can begin in a page.
+    fn draw(self: &mut Pages(count), c: u64, h: c.toNat() < 17) {
+        let size := size_word(c);
+        have some: 1 <= size.toNat() ∧ size.toNat() <= 512 := size_word_low(c, h);
+        let mut j: u64 := 0;
+        while j <= 512 - size {
+            self.put(pattern_at(count, c, j >> 6), j, true, self.region.pattern_in(c, j >> 6, h, by omega));
+            j := j + size;
+        }
+    }
+
+    // A heap in `words`, whatever is in them now. All pages after the table are free.
+    fn new(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → Pages(count) {
+        let mut s := Pages::mk(words, room, region);
+        s.clear(table_words(count), region.words_in());
+        for c in(17: u64) {
+            s.draw(c, by omega);
+        }
+        for p in count {
+            s.put_page(0, p, table_words(count) <= 512 * p, by omega, by omega);
+        }
+        s
+    }
+
+    // # Finding room
+    fn some_used(s: Pages(count), p: u64, k: p < count) → Option<u64> { first_set(8, λ i low => s.used_word(p, i, k, low)) }
+
+    // A place in page `p` where a block of class `c` can begin.
+    fn place_in(s: Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count) → Option<u64> { first_set(8, λ i low => s.starts_word(c, i, h, low) & (s.used_word(p, i, k, low)).complement()) }
+
+    // The first page in row `r` of a set.
+    fn page_in_row(s: Pages(count), set, r: u64, h: set.toNat() < 18) → Option<u64> { if low: r < rows(count) { Some(64 * r + (s.row(set, r, h, low)).ctz()) } else { None } }
+
+    // The first page in a set: the first row that isn't 0, and then the first bit in it.
+    fn page_in(s: Pages(count), set: u64, h: set.toNat() < 18) → Option<u64> {
+        match first_set(tops(count), λ t low => s.top(set, t, h, low)) {
+            None => None,
+            Some(r) => s.page_in_row(set, r, h)
+        }
+    }
+
+    // A page for a block of class `c`: one that has some already and room for more, or else a
+    // free one.
+    fn page_for(s: Pages(count), c: u64, next: (c + 1).toNat() < 18, zero: (0: u64).toNat() < 18) → Option<u64> {
+        match s.page_in(c + 1, next) {
+            Some(p) => Some(p),
+            None => s.page_in(0, zero)
+        }
+    }
+
+    fn place_for(s: Pages(count), c: u64, h: c.toNat() < 17) → Option<u64> {
+        match s.page_for(c, by omega, by omega) {
+            None => None,
+            Some(p) => if low: p < count {
+                match s.place_in(c, p, h, low) {
+                    None => None,
+                    Some(j) => Some(512 * p + j)
+                }
+            } else { None }
+        }
+    }
+
+    // # Changing it
+    fn put_used(self: &mut Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat()) {
+        self.put(b >> 6, b, on, by omega);
+    }
+
+    // Write down again whether page `p` is free, and whether it has room for class `c`.
+    fn settle(self: &mut Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count) {
+        let used := (self.some_used(p, k)).is_some();
+        let room := (self.place_in(c, p, h, k)).is_some();
+        self.put_page(0, p, ! used, by omega, k);
+        self.put_page(c + 1, p, used && room, by omega, k);
+    }
+
+    // Write down whether a block of class `c` begins at `b`.
+    fn mark(self: &mut Pages(count), c, b: u64, on: Bool, h: c.toNat() < 17, k: b.toNat() < 512 * count.toNat()) {
+        self.put_used(b, on, k);
+        self.settle(c, b >> 9, h, by omega);
+    }
+
+    // `n` words that nobody has, or `None`.
+    fn take(self: &mut Pages(count), n: u64) → Option<u64> {
+        if n <= 512 {
+            match self.place_for(class_of(n), class_small(n)) {
+                None => None,
+                Some(b) => if low: b >> 9 < count {
+                    self.mark(class_of(n), b, true, class_small(n), in_memory(b, count, low));
+                    Some(b)
+                } else { None }
+            }
+        } else { None }
+    }
+
+    // Give back the `n` words at `b`.
+    fn give(self: &mut Pages(count), b, n: u64) {
+        if low: b >> 9 < count {
+            self.mark(class_of(n), b, false, class_small(n), in_memory(b, count, low));
+        }
+    }
+}

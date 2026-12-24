@@ -6,6 +6,7 @@
 //! several imported modules supply it, using it is an error and the full
 //! module path (`std::num::bounded::fits`) selects one.
 use super::*;
+use std::sync::Arc;
 
 /// How the importing module sees a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +26,6 @@ pub(super) struct Names {
     pub demand: Option<hydration::Demand>,
     // The module that is speaking, unless it is the last one in `origins`.
     current: Option<Box<str>>,
-    visiting: bool,
     short: HashMap<[u8; 12], u32>,
     long: HashMap<Box<str>, u32>,
     // Open names with several imported origins, sorted by slot.
@@ -33,6 +33,8 @@ pub(super) struct Names {
     hidden: HashMap<Box<str>, Vec<(u32, Access)>>,
     // First slot of each run of declarations from one module.
     origins: Vec<(u32, Box<str>)>,
+    /// All that an imported module rests on.
+    behind: Arc<HashMap<String, Arc<[String]>>>,
 }
 
 impl Names {
@@ -88,12 +90,28 @@ impl Names {
 
     /// Without module boundaries every slot belongs to one flat module.
     pub fn own(&self, id: u32) -> bool {
-        self.current.as_ref().or(self.origins.last().map(|(_, name)| name)).is_none_or(|current| self.origin(id) == Some(current))
+        self.current().is_none_or(|current| self.origin(id) == Some(current))
+    }
+
+    fn current(&self) -> Option<&str> { self.current.as_ref().or(self.origins.last().map(|(_, name)| name)).map(|name| &**name) }
+
+    /// How old a module is. It is younger than all that it rests on, and apart
+    /// from that the order of imports has no influence.
+    pub fn age<'a>(&self, module: &'a str) -> (usize, &'a str) {
+        if self.current() == Some(module) { return (usize::MAX, module) }
+        let known = self.behind.get(module).map(|all| all.len());
+        (known.or_else(|| self.origins.iter().position(|(_, name)| **name == *module)).unwrap_or(usize::MAX), module)
+    }
+
+    /// Whether whoever imports one of these has the other too. What this module
+    /// imports isn't tied to it: another import would change that.
+    pub fn brings(&self, modules: &[&str], other: &str) -> bool {
+        modules.iter().any(|m| *m == other || self.behind.get(*m).is_some_and(|all| all.iter().any(|name| name == other)))
     }
 
     /// A local declaration takes precedence over any import of that name.
     pub fn insert(&mut self, name: &str, id: u32) {
-        if !self.visiting && let Some(access) = self.demand.as_ref().and_then(|d| d.access(id)) {
+        if let Some(access) = self.demand.as_ref().and_then(|d| d.access(id)) {
             match access {
                 Access::Open => self.admit(name, id),
                 other => self.hide(name, id, other),
@@ -166,22 +184,6 @@ impl Names {
         if let Some(name) = self.current.take() { self.origins.push((first, name)) }
     }
 
-    /// See the imports as another module does, until [Self::leave].
-    pub fn visit(&mut self, module: &str, scope: impl Fn(u32) -> Access) -> Option<Box<str>> {
-        self.visiting = true;
-        self.rescope(scope);
-        self.current.replace(module.into())
-    }
-
-    pub fn leave(&mut self, current: Option<Box<str>>) {
-        self.visiting = false;
-        self.current = current;
-        if let Some(d) = self.demand.take() {
-            self.rescope(|id| d.access(id).unwrap_or(Access::Open));
-            self.demand = Some(d);
-        }
-    }
-
     /// A declaration of another module, if it is loaded.
     pub fn imported(&self, home: &str, name: &str) -> Option<u32> {
         self.reachable(name).find(|&id| self.origin(id) == Some(home))
@@ -222,6 +224,10 @@ impl Module {
         }
     }
 
+    /// Say what each import rests on. Of two instances that are the same, the
+    /// one from the older module is taken.
+    pub fn rest_on(&mut self, behind: Arc<HashMap<String, Arc<[String]>>>) { self.names.behind = behind; }
+
     /// The module that declared a slot.
     pub fn origin(&self, id: u32) -> Option<&str> { self.names.origin(id) }
 
@@ -234,8 +240,40 @@ impl Module {
     }
 
     pub(super) fn fresh(&self, name: &str) -> Result<()> {
-        if !self.declared(name) { return Ok(()) }
-        Err(tactics::err(format!("`{name}` is already declared in this module")))
+        if self.declared(name) { return Err(tactics::err(format!("`{name}` is already declared in this module"))) }
+        // These have slots of their own, though only the syntax for them finds them.
+        let Some((owner, part)) = name.rsplit_once("::") else { return Ok(()) };
+        let Some(family) = self.names.peek(owner).filter(|&id| self.names.own(id)).and_then(|id| self.families.get(&id)) else { return Ok(()) };
+        if family.projections.iter().any(|p| p == part) {
+            return Err(tactics::err(format!("`{owner}` has a field `{part}`, so nothing else can be called `{name}`")))
+        }
+        if part == if family.co { "corec" } else { "rec" } && !family.eta {
+            return Err(tactics::err(format!("`{name}` is the recursion that comes with `{owner}`, so nothing else can have this name")))
+        }
+        Ok(())
+    }
+
+    /// The same for the parts that a type is about to get.
+    pub(super) fn fresh_parts(&self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<()> {
+        let twice = |at: s::Name| Err(tactics::err(format!("every type has a `{0}` of its own already. Choose another name than `{0}`", ast[at.kind])).at(at.span));
+        let (h, parts) = match &ast[root].kind.item {
+            Item::Mutual(ids) => return ids.iter().try_for_each(|&id| self.fresh_parts(ast, id)),
+            Item::Struct(h, _, fields) => {
+                if let Some(f) = fields.iter().find(|f| ast[f.kind.name.kind] == "mk") { return twice(f.kind.name) }
+                (h, nominal::parents(ast, h).iter().map(|p| p.0).chain(fields.iter().map(|f| f.kind.name.kind)).map(|n| ast[n]).collect())
+            }
+            Item::Coinductive(h, _, fields) => (h, fields.iter().map(|f| ast[f.kind.name.kind]).chain(["corec"]).collect()),
+            Item::Inductive(h, _, cs) => {
+                if let Some(c) = cs.iter().find(|c| ast[c.kind.name.kind] == "rec" && ast.shares_name(c.kind.name)) { return twice(c.kind.name) }
+                (h, vec!["rec"])
+            }
+            _ => return Ok(()),
+        };
+        let owner = self.qualified(ast[h.name.kind]);
+        match parts.into_iter().find(|part| self.declared(&format!("{owner}::{part}"))) {
+            Some(part) => Err(tactics::err(format!("`{owner}::{part}` is already declared in this module, and `{owner}` would have a part with that name")).at(h.name.span)),
+            None => Ok(()),
+        }
     }
 
     fn find(&self, name: &str) -> Found {
@@ -246,6 +284,9 @@ impl Module {
         }
     }
 
+    /// Whether this module would have declared the name, if that hadn't failed.
+    fn left_out(&self, name: &str) -> bool { !self.declared(name) && self.missing.has_name(name) }
+
     // Search enclosing namespaces from the inside out. An ambiguous inner
     // name must not fall through to an unrelated outer declaration.
     fn search(&self, name: &str) -> (Found, Cow<'_, str>) {
@@ -253,10 +294,25 @@ impl Module {
         while let Some(parent) = scope.strip_suffix("::") {
             let key = format!("{scope}{name}");
             let found = self.find(&key);
+            if self.left_out(&key) { return (Found::Absent, key.into()) }
             if !matches!(found, Found::Absent) { return (found, key.into()) }
             scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
         }
-        (self.find(name), Cow::Owned(name.to_owned()))
+        (if self.left_out(name) { Found::Absent } else { self.find(name) }, Cow::Owned(name.to_owned()))
+    }
+
+    /// Whether a name will mean `own`, once that is declared. It is the full
+    /// name of a declaration in the scope that is open now.
+    pub(super) fn will_mean(&self, name: &str, own: &str) -> bool {
+        if !own.ends_with(name) { return false }
+        let mut scope = self.scope.as_str();
+        loop {
+            let key = format!("{scope}{name}");
+            if key == own { return true }
+            let Some(parent) = scope.strip_suffix("::") else { return false };
+            if !matches!(self.find(&key), Found::Absent) { return false }
+            scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
+        }
     }
 
     /// The type that a constructor builds.
@@ -326,6 +382,7 @@ impl Module {
     // Methods are declared under the type's name. With several types of that
     // name, use the ones declared beside this type.
     pub(super) fn method(&self, owner: Option<u32>, key: &str) -> Option<u32> {
+        if self.left_out(key) { return None }
         if let Some(home) = owner.and_then(|id| self.origin(id))
             && (!self.names.clashes.is_empty() || !self.names.hidden.is_empty())
             && let Some(id) = self.names.reachable(key).find(|&id| self.origin(id) == Some(home))
@@ -336,8 +393,24 @@ impl Module {
         self.names.get(key).or_else(|| self.lookup(key))
     }
 
+    /// The record and the position of the field that a projection gives.
+    pub(super) fn projection(&self, id: u32) -> Option<(u32, usize)> {
+        let &(family, _) = self.observations.get(&id)?;
+        // A record has its constructor before the projections.
+        Some((family, (id - family - if self.families[&family].co { 1 } else { 2 }) as usize))
+    }
+
+    /// The name that a stored module has for this slot.
     pub(super) fn global_name(&self, id: u32) -> String {
-        self.names.name(id).map_or_else(|| format!("#{id}"), str::to_owned)
+        if let Some(name) = self.names.name(id) { return name.to_owned() }
+        // Projections and recursors are written in other ways, so no scope has them.
+        let part = if let Some((family, field)) = self.projection(id) {
+            let family = &self.families[&family];
+            Some((family, family.projections[field].as_str()))
+        } else {
+            self.recursors.get(&id).map(|of| &self.families[of]).map(|family| (family, if family.co { "corec" } else { "rec" }))
+        };
+        part.map_or_else(|| format!("#{id}"), |(family, name)| format!("{}::{name}", family.owner))
     }
 
     /// The shortest spelling that resolves to this slot here.

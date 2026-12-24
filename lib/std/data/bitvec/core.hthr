@@ -246,7 +246,7 @@ namespace BitVec {
 
     fn add_nat({ n: Nat }, a: BitVec(n), offset: Nat) → BitVec(n) { add(a, ofNat(offset)) }
 
-    fn mul({ n: Nat }, a, b: BitVec(n)) → BitVec(n) { ofNat(mul(toNat(a), toNat(b))) }
+    fn mul({ n: Nat }, a, b: BitVec(n)) → BitVec(n) { ofNat(std::num::nat::mul(toNat(a), toNat(b))) }
 
     fn pow({ n: Nat }, a: BitVec(n), k: Nat) → BitVec(n) {
         match k {

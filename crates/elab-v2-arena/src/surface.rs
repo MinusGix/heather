@@ -41,6 +41,32 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
+    /// Whether a path is the name of the declaration that is being made.
+    pub(super) fn is_own(&self, path: &[s::Name]) -> bool {
+        let Some((own, _)) = self.naming.filter(|&(own, _)| path.last().is_some_and(|n| n.kind == own)) else { return false };
+        let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+        self.module.will_mean(&name, &self.module.qualified(self.ast[own]))
+    }
+
+    /// The declaration's own name stands where no recursion is recognized. It
+    /// never means another declaration with that name, which is `other`.
+    #[cold]
+    pub(super) fn itself(&self, name: &str, other: Option<u32>) -> Box<Error> {
+        let (own, what) = self.naming.unwrap();
+        let mut text = format!("`{name}` is {} here", if what == "declaration" { "being declared".to_owned() } else { format!("the {what} that is being declared") });
+        text.push_str(&match what {
+            "function" | "theorem" if self.ast[own] != name && (self.measured.is_some() || !self.children.is_empty()) => format!(". A recursive call is written `{}`", self.ast[own]),
+            "function" => ". It can call itself in the arms of a `match` on a parameter, if that is the whole body. Otherwise write after its type what gets smaller, as in `decreases n`".to_owned(),
+            "theorem" => ". It can use itself only in the arms of a `match` on a parameter, if that is the whole proof".to_owned(),
+            _ => ", so it can't be part of its own type".to_owned(),
+        });
+        // A file outside the project has a path that nobody can write.
+        if let Some(id) = other && let Some(home) = self.module.origin(id).filter(|home| !home.starts_with("::")) {
+            text.push_str(&format!(". For the one that was there before, write `{home}::{}`", self.module.global_name(id)));
+        }
+        tactics::err(text)
+    }
+
     /// The parser lowers an anonymous instance to named fields.
     pub(super) fn dictionary(&mut self, goal: E, fields: &[s::Node<s::Arg>]) -> Result<E> {
         let class = match self.a.head_args(goal).0 { Global(id, _) => self.module.families.get(&id), _ => None };
@@ -275,8 +301,7 @@ impl Elab<'_, '_> {
                     global = Some(id);
                     self.global(id, levels)?
                 } else {
-                    if matches!(self.a.get(ty), Sort(_)) && matches!(self.a.get(v), Var(_))
-                        && let Some(pair) = self.bound_receiver(v, field)? {
+                    if matches!(self.a.get(ty), Sort(_)) && let Some(pair) = self.class_receiver(v, field)? {
                         (v, ty) = pair;
                         bound = true;
                     }
@@ -291,25 +316,15 @@ impl Elab<'_, '_> {
                         return self.positional(pair.0, pair.1, args, types, d);
                     }
                     // For a type that is a parameter, its bounds have the methods.
-                    if matches!(self.a.get(ty), Var(_)) && let Some((class, of)) = self.bound_receiver(ty, field)?
-                        && let Global(id, _) = self.a.head_of(of)
-                        && let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field)
-                    {
+                    if matches!(self.a.get(ty), Var(_)) && let Some(class) = self.bound_receiver(ty, field)?
+                        && let Some(op) = self.operation_of(class, (v, ty), (whole, *f), d)? {
                         ensure(!decorated, "expected global")?;
-                        if self.module.record_info { self.note_member(f.span, id); }
-                        self.may_change(whole, id + 2 + i as u32, 0)?;
-                        let (x, t) = self.project(class, of, field)?;
-                        let t = self.a.whnf(self.module, t, d)?;
-                        let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };
-                        self.a.attempt(self.module, ty, dom, true).map_err(|e| self.mismatch(e, dom, ty))?;
-                        let (x, t) = (self.a.put(App(x, v))?, self.a.sub(cod, v)?);
-                        return self.positional(x, t, args, types, d);
+                        return self.positional(op.0, op.1, args, types, d);
                     }
                     let head = self.a.head_of(ty);
                     let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
                     let owner = match head {
-                        Global(id, _) => {
-                            let Some(family) = self.module.families.get(&id) else { return Err(self.no_method((v, written), field).at(f.span)) };
+                        Global(id, _) if let Some(family) = self.module.families.get(&id) => {
                             if family.projections.iter().any(|s| s == field) {
                                 ensure(!decorated, "expected global")?;
                                 if self.module.record_info { self.note_member(f.span, id); }
@@ -322,15 +337,32 @@ impl Elab<'_, '_> {
                                 if self.module.record_info && let Global(id, _) = self.a.head_of(ty) { self.note_member(f.span, id); }
                                 return self.field_call((parent, ty), field, args, types, whole, d);
                             }
-                            family.owner.as_str()
+                            Some(family.owner.as_str())
                         }
-                        Nat => "Nat",
-                        Squash(_) => "Squash",
-                        _ => return Err(self.no_method((v, written), field).at(f.span)),
+                        Nat => Some("Nat"),
+                        Squash(_) => Some("Squash"),
+                        _ => None,
                     };
-                    let key = format!("{owner}::{field}");
-                    let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
-                        .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
+                    let key = owner.map(|owner| format!("{owner}::{field}"));
+                    let found = key.as_ref().and_then(|key| self.module.method(receiver_type, key));
+                    // A method that stands beside its type goes before one from elsewhere.
+                    let beside = |id| receiver_type.is_some_and(|owner| self.module.origin(owner) == self.module.origin(id));
+                    if let Some(key) = &key && self.naming.is_some_and(|(own, _)| self.module.qualified(self.ast[own]) == *key) && !found.is_some_and(beside) {
+                        return Err(self.itself(key, found).at(f.span));
+                    }
+                    let Some(id) = found else {
+                        let error = match (owner, &key) {
+                            (Some(owner), Some(key)) => self.module.ambiguity(key)
+                                .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))),
+                            _ => self.no_method((v, written), field).at(f.span),
+                        };
+                        // What a type has itself goes before what its classes have.
+                        if let Some(class) = self.instance_receiver(written, field)? && let Some(op) = self.operation_of(class, (v, written), (whole, *f), d)? {
+                            ensure(!decorated, "expected global")?;
+                            return self.positional(op.0, op.1, args, types, d);
+                        }
+                        return Err(error)
+                    };
                     if self.module.record_info { self.note_member(f.span, id); }
                     slot = receiver_type.and_then(|owner| self.module.receiver_slot(id, owner)).unwrap_or(0);
                     self.may_change(whole, id, slot)?;
@@ -401,7 +433,12 @@ impl Elab<'_, '_> {
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
                     return self.recursive_call(h, header, args, types, d);
-                } else if let Some(mut id) = self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
+                } else if lexical.is_none() && self.is_own(p) {
+                    return Err(self.itself(&name, self.module.lookup(&name)).at(head_span));
+                } else if let Some(mut id) = match self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
+                    None => self.module.called_by(&name).map_err(|e| e.at(head_span))?,
+                    id => id,
+                } {
                     let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
                         .is_some_and(|t| t.kind == s::Kind::LBrace);
                     if named
@@ -435,7 +472,9 @@ impl Elab<'_, '_> {
                         }
                     }
                     global = Some(id);
-                    self.global(id, levels)?
+                    // `mul(a, b)` is `a * b`. Alone, `mul` keeps its name.
+                    let operator = if args.len() == 2 { self.module.operator_named(id) } else { None };
+                    self.global(operator.unwrap_or(id), levels)?
                 } else if let Some(e) = self.module.ambiguity(&name).or_else(|| self.module.withheld(&name)) {
                     return Err(e.at(head_span));
                 } else if sequence {
@@ -613,10 +652,9 @@ impl Elab<'_, '_> {
                     }
                 }
             } else {
-                let offset = (self.ctx.len() - i) as u32;
-                let ty = self.a.shift(self.ctx[i].1, offset)?;
+                let (value, ty) = self.at_position(i)?;
                 self.equate(ty, dom)?;
-                self.a.put(Var(offset - 1))?
+                value
             };
             values.push(value);
             if i < u64::BITS as usize && self.children[0].varied & (1 << i) != 0 {
@@ -624,6 +662,11 @@ impl Elab<'_, '_> {
             }
             // A field that is a function gives a smaller value at any arguments.
             let (head, applied) = self.a.head_args(value);
+            // A parameter that a match inside this one took apart.
+            if i != self.children[0].parameter && self.split_at(0, self.now_at(i)).is_some() {
+                let (now, _) = self.at_position(i)?;
+                if self.a.alike(now, value)? { continue }
+            }
             let Var(index) = head else {
                 // `Succ(k)`, written out where the part was split into it.
                 let field = if i == self.children[0].parameter { self.split_child(value)? } else { None };
@@ -634,7 +677,7 @@ impl Elab<'_, '_> {
             if i == self.children[0].parameter {
                 child = Some((pos, applied))
             } else {
-                ensure(applied.is_empty() && pos == i, "changed recursive parameter")?
+                ensure(applied.is_empty() && (pos == i || pos == self.now_at(i)), "changed recursive parameter")?
             }
         }
 
@@ -670,6 +713,20 @@ impl Elab<'_, '_> {
             ty = self.a.sub(cod,x)?;
         }
         Ok((term,ty))
+    }
+
+    /// Where a parameter is now, after the matches that moved it.
+    fn now_at(&self, mut pos: usize) -> usize {
+        for &(old, new) in &self.moved { if old == pos { pos = new } }
+        pos
+    }
+
+    /// What a parameter is now, with its type.
+    fn at_position(&mut self, pos: usize) -> Result<(E, E)> {
+        let pos = self.now_at(pos);
+        if self.split_at(0, pos).is_some() && let Some(k) = self.standing(0)?.iter().rev().find(|k| k.pos == pos) { return Ok((k.value, k.ty)) }
+        let offset = (self.ctx.len() - pos) as u32;
+        Ok((self.a.put(Var(offset - 1))?, self.a.shift(self.ctx[pos].1, offset)?))
     }
 
     fn split_child(&mut self, value: E) -> Result<Option<usize>> {
@@ -803,10 +860,10 @@ impl Elab<'_, '_> {
     {
         let X::Path(path) = &self.ast[h].kind else { return Ok(None) };
         if args.iter().any(|a| a.kind.name.is_some()) { return Ok(None) }
+        if self.is_own(path) { return Ok(None) }
         let [head] = path.as_slice() else { return self.owned_expected(path, args, goal, d) };
         let sym = head.kind;
-        if self.local(sym).is_some() || self.lets.iter().any(|l| l.0 == Some(sym))
-            || self.function.is_some_and(|(f, _)| f.name.kind == sym) { return Ok(None) }
+        if self.local(sym).is_some() || self.lets.iter().any(|l| l.0 == Some(sym)) { return Ok(None) }
         // Several types can share a constructor name. The expected type tells
         // which one is meant, so a constructor of another type gives way.
         let mut known = self.module.lookup(self.ast[sym]);
@@ -848,6 +905,20 @@ impl Elab<'_, '_> {
         let (x, result) = self.positional(x, ty, args, &[], d)?;
         self.equate(result, goal)?;
         Ok(x)
+    }
+
+    /// `x.f`, for an operation of a class at the type of `x`. A law isn't one.
+    fn operation_of(&mut self, (class, of): (E, E), (x, ty): (E, E), (whole, f): (Index, s::Name), d: usize) -> Result<Option<(E, E)>> {
+        let field = self.ast[f.kind];
+        let Global(id, _) = self.a.head_of(of) else { return Ok(None) };
+        let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field) else { return Ok(None) };
+        if self.module.record_info { self.note_member(f.span, id); }
+        self.may_change(whole, id + 2 + i as u32, 0)?;
+        let (g, t) = self.project(class, of, field)?;
+        let t = self.a.whnf(self.module, t, d)?;
+        let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };
+        self.a.attempt(self.module, ty, dom, true).map_err(|e| self.mismatch(e, dom, ty))?;
+        Ok(Some((self.a.put(App(g, x))?, self.a.sub(cod, x)?)))
     }
 
     /// `x.field(args)`, where the field can have arguments in braces, and names

@@ -16,10 +16,25 @@ target/release/heather check examples/first-steps/sums.hthr
 | [`omega_broken.hthr`](first-steps/omega_broken.hthr) | A false claim, refused with a counterexample |
 | [`omega_fixed.hthr`](first-steps/omega_fixed.hthr) | The same claim with the missing hypothesis |
 | [`hole.hthr`](first-steps/hole.hthr) | An unfinished proof, refused with its goal |
-| [`sums.hthr`](first-steps/sums.hthr) | 0 + 1 + … + n, with `ring` and rewriting |
+| [`sums.hthr`](first-steps/sums.hthr) | 0 + 1 + … + n, with `ring` |
 | [`recursion.hthr`](first-steps/recursion.hthr) | Recursion with a measure, and how to prove things about it |
 | [`loops.hthr`](first-steps/loops.hthr) | `while` and `for`, and three ways to prove things about them |
 | [`sum.hthr`](first-steps/sum.hthr), [`main.c`](first-steps/main.c) | A function built to an object and called from C |
+
+[`world`](world) has programs that read files, print and ask, each with the theorem that
+its user would want. They use [`std::world`](../lib/std/world), which is explained in
+[the outside world](../docs/language/outside-world-design.md).
+
+| File | Shows |
+|---|---|
+| [`cat.hthr`](world/cat.hthr) | Files one after the other, where one may be missing |
+| [`grep.hthr`](world/grep.hthr) | The lines with a word in them, of a file larger than memory |
+| [`wc.hthr`](world/wc.hthr) | Lines, words and bytes, wherever the input is cut into pieces |
+| [`ask.hthr`](world/ask.hthr) | A question that is asked until the answer is a number |
+| [`copy.hthr`](world/copy.hthr) | A copy that is never half written, and why writing over the old file is no such copy |
+| [`timed.hthr`](world/timed.hthr) | How long the copying took, and that the number is about the copying |
+| [`world/shop.hthr`](world/shop.hthr) | Confirms orders, and has each one in its log before |
+| [`unheard.hthr`](world/unheard.hthr) | Refused: it writes to a file, and nobody would hear that something went wrong |
 
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.

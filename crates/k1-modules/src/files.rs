@@ -16,11 +16,17 @@ pub struct Source {
     pub imports: Vec<String>,
     /// Whether it is part of the library, and not of what is checked.
     pub library: bool,
+    /// Imports that lead nowhere, and lines among them that can't be read. Only
+    /// [discover_every] returns a file that has any.
+    pub refused: Vec<(Span, String)>,
 }
 
 struct Frame {
     file: Source,
     pending: std::vec::IntoIter<(PathBuf, Span)>,
+}
+impl Frame {
+    fn paths(&self) -> Vec<PathBuf> { self.pending.as_slice().iter().map(|(path, _)| path.clone()).collect() }
 }
 
 /// The folders where imports start. A project has its own files and the
@@ -198,6 +204,10 @@ fn resolve_import(roots: &Roots, path: &Path, names: &[&str]) -> Result<PathBuf,
     Ok(resolved)
 }
 
+fn text(path: &Path, overlays: &BTreeMap<PathBuf, String>) -> std::io::Result<String> {
+    overlays.get(path).map_or_else(|| fs::read_to_string(path), |text| Ok(text.clone()))
+}
+
 fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
     if text.len() > u32::MAX as usize {
         return Err(format!(
@@ -206,11 +216,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
         ));
     }
     let ast = syntax::parse_imports(&text);
-    let label = label(&path);
-    if let Some(e) = ast.errors.first() {
-        let message = e.describe(&text);
-        return Err(diagnostic(&label, &text, e.span, &message));
-    }
+    let mut refused: Vec<_> = ast.errors.iter().map(|e| (e.span, e.describe(&text))).collect();
     let mut pending = Vec::new();
     for &id in &ast.roots {
         let Item::Import(parts) = &ast[id].kind.item else {
@@ -218,9 +224,10 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
         };
         let span = ast[id].span;
         let names: Vec<_> = parts.iter().map(|n| ast[n.kind]).collect();
-        let resolved = resolve_import(roots, &path, &names)
-            .map_err(|reason| diagnostic(&label, &text, span, &reason))?;
-        pending.push((resolved, span));
+        match resolve_import(roots, &path, &names) {
+            Ok(resolved) => pending.push((resolved, span)),
+            Err(reason) => refused.push((span, reason)),
+        }
     }
     let name = module_name(roots, &path);
     Ok(Frame {
@@ -230,6 +237,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
             text,
             name,
             imports: Vec::new(),
+            refused,
         },
         pending: pending.into_iter(),
     })
@@ -371,8 +379,14 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
 }
 
 /// Several entries as one list. Each file is read once.
-pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
-    let mut found = Search::new(roots.into())?;
+pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> { discover_entries(entries, Search::new(roots.into())?) }
+
+/// The same, also with files that have an import that leads nowhere.
+pub fn discover_every(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
+    discover_entries(entries, Search { every: true, ..Search::new(roots.into())? })
+}
+
+fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Vec<Source>, String> {
     let roots = &found.roots;
     let frames = super::schedule::map(entries, |entry| {
         let text = fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
@@ -399,7 +413,10 @@ pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<So
 
 struct Search {
     roots: Roots,
-    /// Entries that nothing has imported so far.
+    /// Go on after a file with imports that lead nowhere.
+    every: bool,
+    /// Files that were read before their turn. An entry stays here until
+    /// something imports it.
     read: HashMap<PathBuf, Frame>,
     /// The place on the stack, or nothing once the file is in `order`.
     visited: HashMap<PathBuf, Option<usize>>,
@@ -408,7 +425,7 @@ struct Search {
 
 impl Search {
     fn new(roots: Roots) -> Result<Self, String> {
-        Ok(Self { roots: roots.canonical()?, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
+        Ok(Self { roots: roots.canonical()?, every: false, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
     }
 
     fn visit(&mut self, entry: Frame) -> Result<(), String> {
@@ -420,7 +437,32 @@ impl Search {
         self.visit_inner(entry, Some(root_name), overlays)
     }
 
+    /// Read what a file imports on all cores. One that can't be read is left
+    /// for its turn, which says what is wrong and where.
+    fn read_ahead(&mut self, entry: &Frame, overlays: &BTreeMap<PathBuf, String>) {
+        let mut next = entry.paths();
+        loop {
+            next.sort_unstable();
+            next.dedup();
+            next.retain(|path| !self.visited.contains_key(path) && !self.read.contains_key(path));
+            if next.is_empty() { return }
+            let roots = &self.roots;
+            let frames = super::schedule::map(&next, |path| frame(roots, path.clone(), text(path, overlays).ok()?).ok());
+            next = frames.iter().flatten().flat_map(Frame::paths).collect();
+            self.read.extend(frames.into_iter().flatten().map(|frame| (frame.file.path.clone(), frame)));
+        }
+    }
+
+    fn accept(&self, file: &Source) -> Result<(), String> {
+        match file.refused.first() {
+            Some((span, message)) if !self.every => Err(diagnostic(&label(&file.path), &file.text, *span, message)),
+            _ => Ok(()),
+        }
+    }
+
     fn visit_inner(&mut self, entry: Frame, root_name: Option<&str>, overlays: &BTreeMap<PathBuf, String>) -> Result<(), String> {
+        self.accept(&entry.file)?;
+        self.read_ahead(&entry, overlays);
         let base = usize::from(root_name.is_some());
         self.visited.insert(entry.file.path.clone(), Some(base));
         let mut stack = vec![entry];
@@ -458,20 +500,18 @@ impl Search {
                     let child = match self.read.remove(&path) {
                         Some(frame) => frame,
                         None => {
-                            let text = match overlays.get(&path) {
-                                Some(overlay) => overlay.clone(),
-                                None => fs::read_to_string(&path).map_err(|e| {
-                                    diagnostic(
-                                        &label(&top.file.path),
-                                        &top.file.text,
-                                        span,
-                                        &format!("cannot read {}: {e}", path.display()),
-                                    )
-                                })?,
-                            };
+                            let text = text(&path, overlays).map_err(|e| {
+                                diagnostic(
+                                    &label(&top.file.path),
+                                    &top.file.text,
+                                    span,
+                                    &format!("cannot read {}: {e}", path.display()),
+                                )
+                            })?;
                             frame(&self.roots, path.clone(), text)?
                         }
                     };
+                    self.accept(&child.file)?;
                     self.visited.insert(path, Some(base + stack.len()));
                     stack.push(child);
                 }
@@ -492,6 +532,12 @@ pub fn label(path: &Path) -> String {
         .into_owned()
 }
 
+/// The line and the column of a byte in a source, both counted from 1.
+pub fn position(source: &str, at: usize) -> (usize, usize) {
+    let before = &source[..source.floor_char_boundary(at)];
+    (before.matches('\n').count() + 1, before.rsplit('\n').next().unwrap().chars().count() + 1)
+}
+
 /// Further lines of the message, such as a goal and its context, follow the
 /// excerpt so that the location and its source stay together.
 pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
@@ -500,9 +546,8 @@ pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String
         .map_or((message, String::new()), |(m, rest)| (m, format!("\n{rest}")));
     let start = source.floor_char_boundary(span.start as usize);
     let before = &source[..start];
-    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let (line, col) = position(source, start);
     let prefix = before.rsplit('\n').next().unwrap();
-    let col = prefix.chars().count() + 1;
     let text = source[start - prefix.len()..].lines().next().unwrap_or("");
     let pad: String = prefix
         .chars()

@@ -1,0 +1,55 @@
+// A balanced tree isn't deep. Each step down leaves at most three quarters of the
+// weight, so a tree with n entries has at most log(n + 1) / log(4 / 3) nodes on a
+// way down. For a million entries that is 48.
+export import self::tree_map;
+import std::finite::product;
+import std::tactic::ground;
+
+theorem pow_succ(a, n: ℕ): a ^ Succ(n) = a * a ^ n { by ring }
+
+namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
+    // The nodes on the longest way down.
+    fn depth(t: Tree<K, V, M>) → ℕ {
+        match t {
+            leaf => 0,
+            node(_, _, _, _, _, _) with (left, right) => Succ(max(left, right))
+        }
+    }
+
+    // `w` is what one side weighs, at most three quarters of the whole.
+    theorem three_quarters({ p, q, w, other: ℕ }, h: p <= q * w, near: w <= 3 * other): 4 * p <= 3 * q * (w + other) {
+        have room: (∀ rest: ℕ, q * (3 * w + (w + rest)) = 4 * (q * w) + q * rest) := λ rest => by ring;
+        have near: 3 * other = w + (3 * other - w) := by ground();
+        have whole: 3 * q * (w + other) = q * (3 * w + 3 * other) := by ring;
+        rw(whole, near, room(3 * other - w));
+        by ground()
+    }
+
+    theorem one_deeper({ d, w, other: ℕ }, h: 4 ^ d <= 3 ^ d * w, near: w <= 3 * other): 4 ^ Succ(d) <= 3 ^ Succ(d) * (w + other) {
+        rw(pow_succ(4, d), pow_succ(3, d));
+        three_quarters(h, near)
+    }
+
+    theorem depth_bound(t: Tree<K, V, M>): Balanced(t) → 4 ^ t.depth() <= 3 ^ t.depth() * t.weight() {
+        match t {
+            leaf => λ _ => by ground(pow, weight, size),
+            node(n, s, l, k, v, r) with (left, right) => λ h => {
+                let ⟨⟨total, _⟩, near, hl, hr⟩ := h;
+                have whole: (node(n, s, l, k, v, r)).weight() = l.weight() + r.weight() := by ground(weight, size, total);
+                if deeper: l.depth() <= r.depth() {
+                    have level: (node(n, s, l, k, v, r)).depth() = Succ(r.depth()) := by ground(depth, max, deeper);
+                    rw(level, whole, add_comm(l.weight(), r.weight()));
+                    one_deeper(right(hr), near.right)
+                } else {
+                    have level: (node(n, s, l, k, v, r)).depth() = Succ(l.depth()) := by ground(depth, max, deeper);
+                    rw(level, whole);
+                    one_deeper(left(hl), near.left)
+                }
+            }
+        }
+    }
+}
+
+theorem SummaryMap::depth_bound<K: Compare, V, M: Summary<K, V>>(m: SummaryMap<K, V, M>): 4 ^ m.tree.depth() <= 3 ^ m.tree.depth() * (m.size() + 1) {
+    Squash::recover_with(squash_map(m.balanced, λ b => Tree::depth_bound(m.tree, b)), nat_le_dec(_, _))
+}

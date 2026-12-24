@@ -6,7 +6,7 @@
 // In order: a machine that changes memory, the check, whole routines, why the check is
 // right (`in_place_right` is the theorem), and programs, some of them refused.
 //
-// Left out: constant tables, freeing a block, lending a part of a buffer, and running out
+// Left out: calls to the outside, constant tables, freeing a block, lending a part of a buffer, and running out
 // of memory (`Roomy` says that there is always a free block). Memory is blocks of numbers
 // here, not bytes at addresses. The guesses look at the body of a loop several times, so
 // deeply nested loops take long. The compiler would use versions for that.
@@ -64,13 +64,17 @@ namespace Native {
         }
     }
 
+    // What a program is lent from outside isn't in this sketch: no program here asks for anything.
+    fn no_thing → Thing { Thing::mk(Nil, Nil) }
+
     // What the number `c` means as a value of this type. For a buffer that is what its
     // block holds now.
     fn seen(t: Ty, c: Nat, mem: Memory()) → Val(t) {
         match t {
             word(w) => BitVec::ofNat(c),
             bit => same(c, 1),
-            buffer(w) => words(bits(w), or_nil(mem(c)))
+            buffer(w) => words(bits(w), or_nil(mem(c))),
+            thing(_) => no_thing()
         }
     }
 
@@ -106,7 +110,8 @@ namespace Native {
         match t {
             word(_) => |v, _, mem| (BitVec::toNat(v), mem),
             bit => |v, _, mem| (of_bit(v), mem),
-            buffer(_) => |v, b, mem| (b, change(mem, b, Some(contents(v))))
+            buffer(_) => |v, b, mem| (b, change(mem, b, Some(contents(v)))),
+            thing(_) => |_, _, mem| (0, mem)
         }
     }
 
@@ -571,6 +576,9 @@ namespace Native {
         match o {
             store(_) => store_effect(may, h, v),
             data(_, _) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            // A part of a buffer is a second name for it. This sketch has no such thing.
+            prefix(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            suffix(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             _ => Effect::mk(None, Nil, [Held::other])
         }
     }
@@ -950,6 +958,7 @@ namespace Native {
         match t {
             word(_) => |v, _, c, _| c == BitVec::toNat(v),
             bit => |v, _, c, _| c == of_bit(v),
+            thing(_) => |v, _, _, _| v == no_thing(),
             buffer(_) => |v, h, c, mem| match h {
                 is_(_) => mem(c) == Some(contents(v)),
                 _ => Unit
@@ -971,6 +980,7 @@ namespace Native {
         match t generalizing (v, s) {
             word(_) => chain(flip(p), s),
             bit => chain(flip(p), s),
+            thing(_) => s,
             buffer(w) => match g generalizing (still) {
                 is_(a) => {
                     let was = still(a, Refl());
@@ -1092,6 +1102,7 @@ namespace Native {
         match u generalizing (h) {
             word(_) => (),
             bit => (),
+            thing(_) => (),
             buffer(_) => {
                 let a = area_there(holds(k), k, |_| None)(h);
                 ⟨a.witness, a.proof.fst⟩
@@ -1117,6 +1128,7 @@ namespace Native {
                 let one: seen(u, cs(0), mem) == vs.fst = match u generalizing (vs, there, h) {
                     word(_) => chain(mapped(|c: Nat| BitVec::ofNat(c), h.fst), BitVec::ofNat_toNat(vs.fst)),
                     bit => chain(mapped(|c: Nat| same(c, 1), h.fst), bit_back(vs.fst)),
+                    thing(_) => flip(h.fst),
                     buffer(w) => chain(mapped(|o: Option<List<Nat>>| words(bits(w), or_nil(o)), carry(|h: Held| Shown(Ty::buffer(w))(vs.fst)(h)(cs(0))(mem), hs(0), Held::is_(there.fst.witness), there.fst.proof, h.fst)), words_back(vs.fst))
                 };
                 both_same(one, ih(vs.snd, |i| hs(Succ(i)), |i| cs(Succ(i)), mem, there.snd, h.snd))
@@ -1130,6 +1142,7 @@ namespace Native {
             Cons(u, _) with (ih) => |vs, hs, cs, mem, there, h| (match u generalizing (vs, there, h) {
                 word(_) => (),
                 bit => (),
+                thing(_) => (),
                 buffer(w) => ⟨contents(vs.fst), carry(|h: Held| Shown(Ty::buffer(w))(vs.fst)(h)(cs(0))(mem), hs(0), Held::is_(there.fst.witness), there.fst.proof, h.fst)⟩
             }, ih(vs.snd, |i| hs(Succ(i)), |i| cs(Succ(i)), mem, there.snd, h.snd))
         }
@@ -1446,9 +1459,11 @@ namespace Native {
 }
 
 namespace Native {
-    fn is_buffer(t: Ty) → Bool {
+    // A word and a bit are only a number.
+    fn is_more(t: Ty) → Bool {
         match t {
             buffer(_) => true,
+            thing(_) => true,
             _ => false
         }
     }
@@ -1457,24 +1472,29 @@ namespace Native {
 
     // An operation leaves memory alone, or it is a store, or a constant table.
     inductive Kind(may: Nat → Bool, h: Held, v: Nat): Op → Sort {
-        keeps(o: Op, none: effect(may, o, h, v) == no_effect(), plain: is_buffer(gives(o)) == false, real: is_data(o) == false): Kind(may, h, v, o),
+        keeps(o: Op, none: effect(may, o, h, v) == no_effect(), plain: is_more(gives(o)) == false, real: is_data(o) == false): Kind(may, h, v, o),
         stores(w: Width): Kind(may, h, v, Op::store(w)),
-        constant(w: Width, xs: List<BitVec(bits(w))>): Kind(may, h, v, Op::data(w, xs))
+        constant(w: Width, xs: List<BitVec(bits(w))>): Kind(may, h, v, Op::data(w, xs)),
+        first(w: Width): Kind(may, h, v, Op::prefix(w)),
+        last(w: Width): Kind(may, h, v, Op::suffix(w))
     }
 
     theorem kind_of(may: Nat → Bool, h: Held, v: Nat, o: Op): Kind(may, h, v, o) {
         match o {
             store(w) => Kind::stores(w),
             data(w, xs) => Kind::constant(w, xs),
+            prefix(w) => Kind::first(w),
+            suffix(w) => Kind::last(w),
             _ => Kind::keeps(_, Refl(), Refl(), Refl())
         }
     }
 
-    theorem plain_placed(t: Ty, v: Val(t), b: Nat, mem: Memory(), plain: is_buffer(t) == false): Pair<(placed(t)(v, b, mem)).snd == mem, Shown(t)(v)(Held::other)((placed(t)(v, b, mem)).fst)(mem)> {
+    theorem plain_placed(t: Ty, v: Val(t), b: Nat, mem: Memory(), plain: is_more(t) == false): Pair<(placed(t)(v, b, mem)).snd == mem, Shown(t)(v)(Held::other)((placed(t)(v, b, mem)).fst)(mem)> {
         match t generalizing (v, plain) {
             word(_) => (Refl(), Refl()),
             bit => (Refl(), Refl()),
-            buffer(_) => impossible_tf(plain)
+            buffer(_) => impossible_tf(plain),
+            thing(_) => impossible_tf(plain)
         }
     }
 
@@ -1486,7 +1506,7 @@ namespace Native {
         shown: Shown(t)(v)(held_at(x.names)(0))((placed(t)(v, b, mem)).fst)((placed(t)(v, b, mem)).snd)
     }
 
-    theorem quiet_step(may: Nat → Bool, holds: Nat → Held, at_: Areas(), m: Nat, mem: Memory(), t: Ty, v: Val(t), b: Nat, plain: is_buffer(t) == false): Step(may, holds, at_, m, mem, t, v, b, no_effect()) {
+    theorem quiet_step(may: Nat → Bool, holds: Nat → Held, at_: Areas(), m: Nat, mem: Memory(), t: Ty, v: Val(t), b: Nat, plain: is_more(t) == false): Step(may, holds, at_, m, mem, t, v, b, no_effect()) {
         let two = plain_placed(t, v, b, mem, plain);
         Step::mk(|i, a, p| false_elim(other_not(i, a, p)), |_, h| impossible_ft(h), carry(|now: Memory()| Came(may, holds, at_, m, Nil, mem, held_at([Held::other]), |_| (placed(t)(v, b, mem)).fst, now), mem, _, flip(two.fst), quiet_came(may, holds, at_, m, mem, _)), carry(|now: Memory()| Shown(t)(v)(Held::other)((placed(t)(v, b, mem)).fst)(now), mem, _, flip(two.fst), two.snd))
     }
@@ -1510,7 +1530,9 @@ namespace Native {
         match kind_of(may, h, n, o) generalizing (v, ok) {
             keeps(o, none, plain, real) => (real, carry(|x: Effect| Step(may, holds, at_, m, mem, gives(o), v, b, x), no_effect(), effect(may, o, h, n), flip(none), quiet_step(may, holds, at_, m, mem, gives(o), v, b, plain))),
             stores(wide) => (Refl(), store_step(w, wide, v, b, h, n, link)(ok)),
-            constant(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
+            constant(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            first(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
         }
     }
 
@@ -1710,7 +1732,8 @@ namespace Native {
                 Zero => match u {
                     buffer(_) => |p| chain(flip(same_name(p)), flip(no_step(j))),
                     word(_) => |p| false_elim(not_area(Held::other, a, |no| no, p)),
-                    bit => |p| false_elim(not_area(Held::other, a, |no| no, p))
+                    bit => |p| false_elim(not_area(Held::other, a, |no| no, p)),
+                    thing(_) => |p| false_elim(not_area(Held::other, a, |no| no, p))
                 },
                 Succ(i) => |p| chain(ih(Succ(j), i, a, p), name_shift(j, i))
             }
@@ -1738,7 +1761,8 @@ namespace Native {
                 Zero => match u generalizing (there) {
                     buffer(_) => |_| there.fst,
                     word(_) => |p| false_elim(not_area(Held::other, a, |no| no, p)),
-                    bit => |p| false_elim(not_area(Held::other, a, |no| no, p))
+                    bit => |p| false_elim(not_area(Held::other, a, |no| no, p)),
+                    thing(_) => |p| false_elim(not_area(Held::other, a, |no| no, p))
                 },
                 Succ(i) => |p| ih(|i| hs(Succ(i)), there.snd, Succ(j), i, a, p)
             }
@@ -2067,7 +2091,43 @@ namespace Native {
         }, all.came.apart, |b, h| all.came.frame(b, fewer(b, h))))
     }
 
-    theorem once_right(D: Does(), M: DoesInPlace(), deal: Routine → Deal, good: Good(D, M, deal), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, ok: (c: Code(f.ways, Table::of_list(f.params))) → body == Some(c) → check_routine(deal, f, c) == None, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), w: Begins(f, deal(f), cs, mem), h: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem)): RunsOnce(D, f, body, vs, x) → Kept(|f_, cs, mem, x| ActsOnce(M, f, body, cs, mem, x), f, deal(f), cs, mem, x) {
+    // ## Runs that ask nothing from outside
+    // `Returns` of the compiler also has the routines that a program doesn't bring along, such as a
+    // system call. This sketch has no machine for these, so here such a call has no result.
+    fn OnceAlone(D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, vs: Vals(f.params), x: Left(f.ways)) → Sort {
+        match body {
+            None => Empty,
+            Some(c) => Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), x)
+        }
+    }
+
+    fn AloneTo(p: Program(), depth: Nat) → Does() {
+        match depth {
+            Zero => |_, _, _| Empty,
+            Succ(_) with (ih) => |f, vs, x| OnceAlone(ih, f, p(f), vs, x)
+        }
+    }
+
+    fn ReturnsAlone(p: Program()) → Does() { |f, vs, x| Exists<Nat>(|n| AloneTo(p, n)(f, vs, x)) }
+
+    theorem once_alone(D, E: Does(), w: Within(D, E), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, vs: Vals(f.params), x: Left(f.ways)): OnceAlone(D, f, body, vs, x) → RunsOnce(E, f, body, vs, x) {
+        match body {
+            None => |h| false_elim(h),
+            Some(c) => goes_within(D, E, w, f.ways, Table::of_list(f.params), c)(start(f.params, vs), x)
+        }
+    }
+
+    theorem alone_runs(p: Program(), n: Nat): Within(AloneTo(p, n), RunsTo(p, n)) {
+        match n {
+            Zero => |f, vs, x, h| false_elim(h),
+            Succ(k) with (ih) => |f, vs, x| once_alone(AloneTo(p, k), RunsTo(p, k), ih, f, p(f), vs, x)
+        }
+    }
+
+    // It is a run as the compiler means it.
+    theorem alone_returns(p: Program()): Within(ReturnsAlone(p), Returns(p)) { |f, vs, x, h| ⟨h.witness, alone_runs(p, h.witness)(f, vs, x, h.proof)⟩ }
+
+    theorem once_right(D: Does(), M: DoesInPlace(), deal: Routine → Deal, good: Good(D, M, deal), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, ok: (c: Code(f.ways, Table::of_list(f.params))) → body == Some(c) → check_routine(deal, f, c) == None, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), w: Begins(f, deal(f), cs, mem), h: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem)): OnceAlone(D, f, body, vs, x) → Kept(|f_, cs, mem, x| ActsOnce(M, f, body, cs, mem, x), f, deal(f), cs, mem, x) {
         match body generalizing (ok) {
             None => |goes| false_elim(goes),
             Some(c) => |goes| {
@@ -2077,11 +2137,11 @@ namespace Native {
         }
     }
 
-    theorem all_good(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), depth: Nat): Good(RunsTo(p, depth), ActsTo(p, depth), deal) {
+    theorem all_good(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), depth: Nat): Good(AloneTo(p, depth), ActsTo(p, depth), deal) {
         match depth {
             Zero => |_, _, _, _, _, _, _, goes| false_elim(goes),
             Succ(n) with (ih) => |f, vs, x, cs, mem, w, h, goes| {
-                let k = once_right(RunsTo(p, n), ActsTo(p, n), deal, ih, f, p(f), ok(f), vs, x, cs, mem, w, h)(goes);
+                let k = once_right(AloneTo(p, n), ActsTo(p, n), deal, ih, f, p(f), ok(f), vs, x, cs, mem, w, h)(goes);
                 Kept::mk(k.out, k.runs, k.arrives, k.came)
             }
         }
@@ -2093,9 +2153,50 @@ namespace Native {
     // The theorem. When each routine of a program passes the check, the machine that changes
     // memory returns what the functions return, and it leaves every block alone that wasn't
     // lent for changing.
-    theorem in_place_right(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), f: Routine, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), begins: Begins(f, deal(f), cs, mem), shown: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem), goes: Returns(p)(f, vs, x)): Kept(ReturnsInPlace(p), f, deal(f), cs, mem, x) {
+    theorem in_place_right(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), f: Routine, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), begins: Begins(f, deal(f), cs, mem), shown: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem), goes: ReturnsAlone(p)(f, vs, x)): Kept(ReturnsInPlace(p), f, deal(f), cs, mem, x) {
         let k = all_good(p, deal, ok, goes.witness)(f, vs, x, cs, mem, begins, shown, goes.proof);
         Kept::mk(k.out, ⟨goes.witness, k.runs⟩, k.arrives, k.came)
+    }
+
+    // Code that calls nobody asks nothing from outside.
+    fn calls_nobody({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Bool {
+        match c {
+            jump(_, _, _, _, _) => true,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => yes && no,
+            block(_, _, _, _, _) with (first, then) => first && then,
+            repeat(_, _, _, _, _) with (body) => body,
+            call(_, _, _, _, _) => false
+        }
+    }
+
+    theorem two_true({ a, b: Bool }, h: (a && b) == true): Pair<a == true, b == true> {
+        match a generalizing (h) {
+            true => (Refl(), h),
+            false => impossible_ft(h)
+        }
+    }
+
+    theorem goes_alone(D, E: Does(), outs: Ways(), ts: Scope(), c: Code(outs, ts)): calls_nobody(c) == true → (e: Env(ts)) → (r: Left(outs)) → Goes(D, outs, ts, c)(e, r) → Goes(E, outs, ts, c)(e, r) {
+        match c {
+            jump(_, _, _, _, _) => |_, e, r, h| h,
+            set(outs, ts, o, xs, _) with (rest) => |q, e, r, h| (h.fst, rest(q, _, r, h.snd)),
+            branch(outs, ts, c, _, _) with (yes, no) => |q, e, r| taken_maps(_, _, _, _, _, _, Refl(), yes((two_true(q)).fst, e, r), no((two_true(q)).snd, e, r)),
+            block(outs, ts, us, _, _) with (first, then) => |q, e, r, h| ⟨h.witness, (first((two_true(q)).fst, e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then((two_true(q)).snd, push_vals(us)(ts, e, v), r))(h.proof.snd))⟩,
+            repeat(outs, ts, us, begin_, _) with (body) => |q, e, r, h| rounds_same(_, _, |s, x| body(q, push_vals(us)(ts, e, s), x), _, r, h),
+            call(_, _, _, _, _) => |q, _, _, _| impossible_ft(q)
+        }
+    }
+
+    theorem alone_by_itself(p: Program(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), here: p(f) == Some(c), quiet: calls_nobody(c) == true, vs: Vals(f.params), x: Left(f.ways), goes: Returns(p)(f, vs, x)): ReturnsAlone(p)(f, vs, x) {
+        let once: (n: Nat) → RunsTo(p, n)(f, vs, x) → AloneTo(p, 1)(f, vs, x) = |n| match n {
+            Zero => |h| false_elim(h),
+            Succ(n) => |h| {
+                let ran: RunsOnce(RunsTo(p, n), f, Some(c), vs, x) = carry(|b: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(p, n), f, b, vs, x), p(f), Some(c), here, h);
+                carry(|b: Option<Code(f.ways, Table::of_list(f.params))>| OnceAlone(AloneTo(p, 0), f, b, vs, x), Some(c), p(f), flip(here), goes_alone(RunsTo(p, n), AloneTo(p, 0), f.ways, Table::of_list(f.params), c)(quiet, start(f.params, vs), x, ran))
+            }
+        };
+        ⟨1, once(goes.witness, goes.proof)⟩
     }
 
     // ## The machine has one way to go
@@ -2175,7 +2276,7 @@ namespace Native {
     }
 
     // So whatever a run does, it is what `in_place_right` says.
-    theorem each_run_right(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), f: Routine, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), begins: Begins(f, deal(f), cs, mem), shown: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem), goes: Returns(p)(f, vs, x), out: Out, runs: ReturnsInPlace(p)(f, cs, mem, out)): Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(out.label)(out.vals)(out.mem), Came(may_in(len(f.params), deal(f)), param_holds(f.params), cs, len(f.params), (deal(f)).taken, mem, held_at((deal(f)).back(out.label)), out.vals, out.mem)> {
+    theorem each_run_right(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), f: Routine, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), begins: Begins(f, deal(f), cs, mem), shown: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem), goes: ReturnsAlone(p)(f, vs, x), out: Out, runs: ReturnsInPlace(p)(f, cs, mem, out)): Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(out.label)(out.vals)(out.mem), Came(may_in(len(f.params), deal(f)), param_holds(f.params), cs, len(f.params), (deal(f)).taken, mem, held_at((deal(f)).back(out.label)), out.vals, out.mem)> {
         let k = in_place_right(p, deal, ok, f, vs, x, cs, mem, begins, shown, goes);
         carry(|o: Out| Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(o.label)(o.vals)(o.mem), Came(may_in(len(f.params), deal(f)), param_holds(f.params), cs, len(f.params), (deal(f)).taken, mem, held_at((deal(f)).back(o.label)), o.vals, o.mem)>, k.out, out, in_place_one(p)(f, cs, mem, k.out, out, k.runs, runs), (k.arrives, k.came))
     }
@@ -2247,7 +2348,7 @@ namespace Native {
 
     // For a routine that takes one buffer and some words, and returns the buffer: the
     // block of the argument holds the result, and every other block is as it was.
-    theorem lent_back(p: Program(), ok: AllChecked(p, |_| lends_first()), name: Nat, w: Width, us: List<Ty>, plain: (i, a: Nat) → held_at(param_names(us)(1))(i) == Held::is_(a) → Empty, xs, ys: List<BitVec(bits(w))>, vs: Vals(us), goes: Returns(p)(Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]), (xs, vs), Inl((ys, ()))), cs: Regs(), mem: Memory(), here: mem(cs(0)) == Some(contents(xs)), others: AllShown(us)(vs)(held_at(param_names(us)(1)))(|i| cs(Succ(i)))(mem), out: Out, runs: ReturnsInPlace(p)(Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]), cs, mem, out)): Pair<out.mem(cs(0)) == Some(contents(ys)), (c: Nat) → (cs(0) == c → Empty) → Filled(mem(c)) → out.mem(c) == mem(c)> {
+    theorem lent_back(p: Program(), ok: AllChecked(p, |_| lends_first()), name: Nat, w: Width, us: List<Ty>, plain: (i, a: Nat) → held_at(param_names(us)(1))(i) == Held::is_(a) → Empty, xs, ys: List<BitVec(bits(w))>, vs: Vals(us), goes: ReturnsAlone(p)(Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]), (xs, vs), Inl((ys, ()))), cs: Regs(), mem: Memory(), here: mem(cs(0)) == Some(contents(xs)), others: AllShown(us)(vs)(held_at(param_names(us)(1)))(|i| cs(Succ(i)))(mem), out: Out, runs: ReturnsInPlace(p)(Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]), cs, mem, out)): Pair<out.mem(cs(0)) == Some(contents(ys)), (c: Nat) → (cs(0) == c → Empty) → Filled(mem(c)) → out.mem(c) == mem(c)> {
         let f = Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]);
         let first = only_first(param_names(us)(1), plain);
         let begins: Begins(f, lends_first(), cs, mem) = World::mk(|i, a, p| mapped(cs, chain((first(i, a, p)).fst, flip((first(i, a, p)).snd))), |i, a, p| carry(|a: Nat| a < Succ(len(us)), 0, a, flip((first(i, a, p)).snd), succ_above(len(us))), |i, a, p| carry(|a: Nat| Filled(mem(cs(a))), 0, a, flip((first(i, a, p)).snd), ⟨contents(xs), here⟩), |i, j, a, b, p, q, _, no, _| no(chain((first(i, a, p)).snd, flip((first(j, b, q)).snd))));
@@ -2284,7 +2385,7 @@ theorem no_more(i, a: Nat): Native::held_at([Native::Held::other, Native::Held::
 }
 
 // `fill` in place: the block that held `xs` holds `fill(xs, n, v)` after any run.
-theorem fill_in_place(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs), size: len(xs) < pow(2, 64), b: Nat, mem: Native::Memory(), here: mem(b) == Some(Native::contents(xs)), out: Native::Out, runs: Native::ReturnsInPlace(program())(fill_native().routine, Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, out)): Pair<out.mem(b) == Some(Native::contents(fill(xs, n, v, room))), (c: Nat) → (b == c → Empty) → Native::Filled(mem(c)) → out.mem(c) == mem(c)> { Native::lent_back(program(), fill_checked, _, _, _, no_more, xs, fill(xs, n, v, room), (n, (v, ())), Native::runs(fill_native(), program(), Native::link(fill_native(), program(), Refl(), ()))(xs, (size, ()))(n, ((), ()))(v, ((), ()))(room), Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, here, (Refl(), (Refl(), ())), out, runs) }
+theorem fill_in_place(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs), size: len(xs) < pow(2, 64), b: Nat, mem: Native::Memory(), here: mem(b) == Some(Native::contents(xs)), out: Native::Out, runs: Native::ReturnsInPlace(program())(fill_native().routine, Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, out)): Pair<out.mem(b) == Some(Native::contents(fill(xs, n, v, room))), (c: Nat) → (b == c → Empty) → Native::Filled(mem(c)) → out.mem(c) == mem(c)> { Native::lent_back(program(), fill_checked, _, _, _, no_more, xs, fill(xs, n, v, room), (n, (v, ())), Native::alone_by_itself(program(), fill_native().routine, fill_native().code, Refl(), Refl(), (xs, (n, (v, ()))), Inl((fill(xs, n, v, room), ())), Native::runs(fill_native(), program(), Native::link(fill_native(), program(), Refl(), ()))(xs, (size, ()))(n, ((), ()))(v, ((), ()))(room)), Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, here, (Refl(), (Refl(), ())), out, runs) }
 
 fn owns({ A: Sort }, { f: A }, n: Native(f), d: Native::Deal) → Option<Native::Refused> { Native::check_routine(|_| d, n.routine, n.code) }
 

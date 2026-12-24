@@ -3,6 +3,7 @@
 import std::core::bool::{ impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Thread::Features;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Table;
@@ -34,12 +35,13 @@ record Running {
     frames: Frames,
     again: Views,
     // The thread's addresses are in the lower half.
-    low: (kind: AccessKind, la: Linear) → Rights::Permits(own, kind, la) → Lt(Bits::toNat(la), pow(2, 47))
+    low: (kind: AccessKind, la: Linear) → Rights::Permits(own, kind, la) → Lt(Bits::toNat(la), pow(2, 47)),
+    offers: Offers(own.features, env.cpu, Regs::switches(env.start))
 }
 
 // The working registers are the view's.
 record Working(cx: Running, v: View, p: Regs) {
-    paging: Regs::paging(p) == Regs::paging(cx.env.start),
+    switches: Regs::switches(p) == Regs::switches(cx.env.start),
     regs: View::Registers(v, p)
 }
 

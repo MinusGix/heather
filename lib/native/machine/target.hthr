@@ -1,8 +1,10 @@
 // The processor that the compiler writes code for.
 // docs/native/compiler-design.md, section 10, explains the levels.
-import std::text;
+import std::text::string;
 import x86::Base::Prelude;
 import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Std::List;
 import x86::Encode::Portable;
 
 namespace Native {
@@ -23,13 +25,24 @@ namespace Native {
             }
         }
 
+        // What all processors of the target have, apart from the 64-bit instructions that no
+        // processor in 64-bit mode lacks. The model asks for `cmov` and `sse2` by name.
+        fn features(t: Target) → List<Feature> {
+            match t {
+                x86_64 => [Feature::cmov, Feature::sse2]
+            }
+        }
+
         // The least of the processors that the code has to run on. Every line that the
         // compiler writes is one that this processor can read.
         fn least(t: Target) → Dialect {
             match t {
-                x86_64 => Portable::baseline(Mode::long64, [])
+                x86_64 => Portable::baseline(Mode::long64, features(Target::x86_64))
             }
         }
+
+        // Who may use these features may use all that the target has.
+        fn Offered(t: Target, may: List<Feature>) → Sort { (f: Feature) → List::contains(features(t), f) = true → List::contains(may, f) = true }
 
         // What a command that compiles has to print.
         fn assumed(t: Target) → String {

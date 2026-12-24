@@ -1,0 +1,150 @@
+// The natural logarithm: `log(y)` is the number with `exp(log(y)) ≈ y`, for `0 < y`.
+//
+// `log(y)` finds the proof of `0 < y` by `positivity`, like `1 / y` does.
+export import std::analysis::functions::exp;
+import std::analysis::closed_interval;
+
+// If `e * n ≈ 1` and `e` is at least `1 / y`, then `n` is at most `y`.
+theorem le_of_large_inverse<K: OrderedField>({ y, t, e, n: K }, hy: 0 < y, ht: y * t ≈ 1, he: t <= e, hn: 0 <= n, inv: e * n ≈ 1): n <= y {
+    have large: 1 <= y * e := by linarith(K.mul_nonneg(K.le_of_lt(hy), K.sub_nonneg(he)), ht);
+    by linarith(K.mul_nonneg(K.sub_nonneg(large), hn), K.mul_congr(K.refl(y), inv))
+}
+
+// `exp` is at most `y` at `-1 / y` and at least `y` at `y`, so it is `y` in between.
+theorem exp::onto<K: OrderedField + Archimedean + CauchyComplete>({ y: K }, h: 0 < y): ∃ x: K, exp(x) ≈ y {
+    have ⟨t, pos, one⟩ := (⟨1 / y, by positivity, by ring⟩: ∃ t: K, 0 < t ∧ y * t ≈ 1);
+    have low: exp(-t) <= y := le_of_large_inverse(h, one, by linarith(exp::add_one_le(t), K.zero_lt_one), exp::nonneg(-t), exp::mul_neg(t));
+    have high: y <= exp(y) := by linarith(exp::add_one_le(y), K.zero_lt_one);
+    have ⟨x, _, zero⟩ := UnifCont::ivt(
+        a = -t,
+        b = y,
+        f = λ x => exp(x) - y,
+        exp::deriv.sub(HasDeriv::constant(y)).continuous(_, _),
+        λ a b _ _ ab => by linarith(exp::lt_iff(a, b).mpr(ab)),
+        by linarith,
+        by linarith,
+        by linarith,
+    );
+    ⟨x, by linarith(zero)⟩
+}
+
+fn log<K: OrderedField + Archimedean + CauchyComplete>(y: K, h: 0 < y := by positivity) → K { exp::onto(h).witness }
+
+theorem exp_log<K: OrderedField + Archimedean + CauchyComplete>({ y: K }, h: 0 < y): exp(log(y)) ≈ y { exp::onto(h).proof }
+
+theorem log_exp<K: OrderedField + Archimedean + CauchyComplete>(x: K): log(exp(x)) ≈ x { exp::same_iff(_, _).mp(exp_log(exp::pos(x))) }
+
+// Each law is a law of `exp`, read backwards.
+namespace log<K: OrderedField + Archimedean + CauchyComplete>({ x, y: K }) {
+    theorem unique(h: 0 < y, same: exp(x) ≈ y): log(y) ≈ x { exp::same_iff(_, _).mp(by linarith(same, exp_log(h))) }
+
+    theorem congr(hx: 0 < x, hy: 0 < y, same: x ≈ y): log(x) ≈ log(y) { unique(hx, by linarith(exp_log(hy), same)) }
+
+    theorem lt_iff(hx: 0 < x, hy: 0 < y): log(x) < log(y) ↔ x < y {
+        ⟨λ h => by linarith(exp::lt_iff(_, _).mpr(h), exp_log(hx), exp_log(hy)), λ h => exp::lt_iff(_, _).mp(by linarith(exp_log(hx), exp_log(hy)))⟩
+    }
+
+    theorem le_iff(hx: 0 < x, hy: 0 < y): log(x) <= log(y) ↔ x <= y {
+        ⟨λ h => by linarith(exp::le_iff(_, _).mpr(h), exp_log(hx), exp_log(hy)), λ h => exp::le_iff(_, _).mp(by linarith(exp_log(hx), exp_log(hy)))⟩
+    }
+
+    theorem mul(hx: 0 < x, hy: 0 < y): log(x * y) ≈ log(x) + log(y) {
+        unique(by positivity, calc {
+            exp(log(x) + log(y)) ≈ exp(log(x)) * exp(log(y)) := exp::add(_, _),
+            ≈ x * y := K.mul_congr(exp_log(hx), exp_log(hy)),
+        })
+    }
+
+    theorem div(hx: 0 < x, hy: 0 < y): log(x / y) ≈ log(x) - log(y) {
+        have whole: log(x / y * y) ≈ log(x / y) + log(y) := mul(by positivity, hy);
+        by linarith(whole, congr(by positivity, hx, (by ring: x / y * y ≈ x)))
+    }
+
+    theorem pow(hx: 0 < x, n: ℕ): log(x ^ n) ≈ K.of_nat(n) * log(x) {
+        unique(by positivity, K.trans(exp::mul_nat(n, log(x)), K.pow_congr(exp_log(hx), n)))
+    }
+
+    theorem le_sub_one(hx: 0 < x): log(x) <= x - 1 { by linarith(exp::add_one_le(log(x)), exp_log(hx)) }
+
+    // Between `x` and `y` the slope of `log` is between `1 / y` and `1 / x`.
+    theorem sub_le(hx: 0 < x, hy: 0 < y): log(y) - log(x) <= (y - x) / x {
+        by linarith(le_sub_one((by positivity: 0 < y / x)), div(hy, hx), (by ring: y / x - 1 ≈ (y - x) / x))
+    }
+}
+
+// With `c = 1 / a`, `i = 1 / x` and `j = 1 / y`, and `s` and `t` for the logarithms.
+theorem log_error<K: OrderedField>(
+    { x, y, h, e, a, c, i, j, s, t: K },
+    hxy: |y - x| <= h,
+    small: h <= e * a * a,
+    hc: a * c ≈ 1,
+    hi: x * i ≈ 1,
+    hj: y * j ≈ 1,
+    bi: |i| <= c,
+    bj: |j| <= c,
+    high: t - s <= (y - x) * i,
+    low: s - t <= (x - y) * j,
+): |t - s - i * (y - x)| <= e * h
+{
+    have error: |(y - x) * (y - x) * (i * j)| <= h * h * (c * c) := hxy.mul(hxy).mul(bi.mul(bj));
+    have less: h * (h * (c * c)) <= e * a * a * (h * (c * c)) := K.mul_le(small, K.mul_nonneg(hxy.nonneg, K.square_nonneg(c)));
+    have size: e * a * a * (h * (c * c)) ≈ e * h := by ring(hc);
+    have gap: (y - x) * i - (y - x) * j ≈ (y - x) * (y - x) * (i * j) := by ring(hi, hj);
+    by linarith(high, low, error, less, size, gap)
+}
+
+namespace log<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem one(h: K.zero < 1 := by positivity): log<K>(1, h) ≈ 0 { unique(h, exp::zero) }
+
+    // `1 / x`
+    fn slope({ x: K }, hx: 0 < x) → K { K.inv(x, Inr(hx)) }
+
+    // By `sub_le` from both sides, the error is at most `(y - x)^2 / (x * y)`.
+    theorem deriv({ a: K }, ha: 0 < a): DerivOn(λ x => a <= x, λ x hx => log(x, K.lt_of_lt_of_le(ha, hx)), λ x hx => slope(K.lt_of_lt_of_le(ha, hx))) {
+        λ e he => ⟨e * a * a, by positivity, λ x y h s small => {
+            let px: 0 < x := K.lt_of_lt_of_le(ha, s.dx);
+            let py: 0 < y := K.lt_of_lt_of_le(ha, s.dy);
+            let hc := K.mul_inv(a, Inr(ha));
+            let hi := K.mul_inv(x, Inr(px));
+            let hj := K.mul_inv(y, Inr(py));
+            // workaround: [[linarith-inverse-proofs]]. `sub_le` has other proofs of `0 < x` than `hi`, so `ring` replaces them.
+            let high := K.le_congr(sub_le(px, py), K.refl(_), (by ring: (y - x) / x ≈ (y - x) * K.inv(x, Inr(px))));
+            let low := K.le_congr(sub_le(py, px), K.refl(_), (by ring: (x - y) / y ≈ (x - y) * K.inv(y, Inr(py))));
+            log_error(s.near, small, hc, hi, hj, inverse_bound(ha, s.dx, hc, hi), inverse_bound(ha, s.dy, hc, hj), high, low)
+        }⟩
+    }
+}
+
+// `x` to the power `r`, for a real number `r`.
+fn power<K: OrderedField + Archimedean + CauchyComplete>(x, r: K, h: 0 < x := by positivity) → K { exp(r * log(x)) }
+
+theorem power::pos<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, hx: 0 < x, r: K): 0 < power(x, r) { exp::pos(_) }
+
+register positivity power::pos;
+
+namespace power<K: OrderedField + Archimedean + CauchyComplete>({ x, y: K }) {
+    theorem log_eq(hx: 0 < x, r: K): log(power(x, r), pos(hx, r)) ≈ r * log(x) { log::unique(_, K.refl(_)) }
+
+    theorem congr(hx: 0 < x, hy: 0 < y, h: x ≈ y, { r, s: K }, same: r ≈ s): power(x, r) ≈ power(y, s) { exp::congr(K.mul_congr(same, log::congr(hx, hy, h))) }
+
+    theorem add(hx: 0 < x, r, s: K): power(x, r + s) ≈ power(x, r) * power(x, s) { K.trans(exp::congr(by ring), exp::add(_, _)) }
+
+    theorem mul(hx: 0 < x, r, s: K): power(x, r * s) ≈ power(power(x, r), s) {
+        exp::congr(by linarith(K.mul_congr(K.refl(s), log_eq(hx, r))))
+    }
+
+    theorem mul_base(hx: 0 < x, hy: 0 < y, r: K): power(x * y, r) ≈ power(x, r) * power(y, r) {
+        K.trans(exp::congr(by linarith(K.mul_congr(K.refl(r), log::mul(hx, hy)))), exp::add(_, _))
+    }
+
+    // The same as `x ^ n`, where that has a meaning.
+    theorem of_nat(hx: 0 < x, n: ℕ): power(x, K.of_nat(n)) ≈ x ^ n {
+        K.trans(exp::mul_nat(n, log(x)), K.pow_congr(exp_log(hx), n))
+    }
+
+    // Above `1`, a larger exponent gives a larger number.
+    theorem lt(hx: 1 < x, { r, s: K }, h: r < s): power(x, r, K.lt_trans(K.zero_lt_one, hx)) < power(x, s, K.lt_trans(K.zero_lt_one, hx)) {
+        have grows: 0 < log(x, K.lt_trans(K.zero_lt_one, hx)) := by linarith(log::lt_iff(K.zero_lt_one, _).mpr(hx), log::one(K.zero_lt_one));
+        exp::lt_iff(_, _).mpr(by linarith(K.mul_pos(K.sub_pos(h), grows)))
+    }
+}

@@ -16,9 +16,9 @@ theorem word_rep_mul({ n: Nat }, { a, b: BitVec(n) }, { x, y: Nat }, p: WordRep(
 theorem word_rep_const(n, x: Nat): WordRep(BitVec::ofNat(x, n := n), x) { BitVec::toNat_ofNat_mod(n, x) }
 
 namespace BitVec {
-    theorem mul_assoc({ n: Nat }, a, b, c: BitVec(n)): mul(mul(a, b), c) == mul(a, mul(b, c)) { word_rep_equal(word_rep_mul(word_rep_mul(word_rep(a), word_rep(b)), word_rep(c)), word_rep_mul(word_rep(a), word_rep_mul(word_rep(b), word_rep(c))), mul_assoc(toNat(a), toNat(b), toNat(c))) }
+    theorem mul_assoc({ n: Nat }, a, b, c: BitVec(n)): mul(mul(a, b), c) == mul(a, mul(b, c)) { word_rep_equal(word_rep_mul(word_rep_mul(word_rep(a), word_rep(b)), word_rep(c)), word_rep_mul(word_rep(a), word_rep_mul(word_rep(b), word_rep(c))), std::num::nat::mul_assoc(toNat(a), toNat(b), toNat(c))) }
 
-    theorem mul_comm({ n: Nat }, a, b: BitVec(n)): mul(a, b) == mul(b, a) { word_rep_equal(word_rep_mul(word_rep(a), word_rep(b)), word_rep_mul(word_rep(b), word_rep(a)), mul_comm(toNat(a), toNat(b))) }
+    theorem mul_comm({ n: Nat }, a, b: BitVec(n)): mul(a, b) == mul(b, a) { word_rep_equal(word_rep_mul(word_rep(a), word_rep(b)), word_rep_mul(word_rep(b), word_rep(a)), std::num::nat::mul_comm(toNat(a), toNat(b))) }
 
     theorem one_mul({ n: Nat }, a: BitVec(n)): mul(ofNat(1), a) == a { word_rep_equal(word_rep_mul(word_rep_const(n, 1), word_rep(a), n := n, a := ofNat(1, n := n), b := a, x := 1, y := toNat(a)), word_rep(a), mul_left_one(toNat(a))) }
 
@@ -38,9 +38,9 @@ theorem word_rep_add({ n: Nat }, { a, b: BitVec(n) }, { x, y: Nat }, p: WordRep(
 theorem word_sub_add(a, b, p: Nat, pos: 0 < p, h: b < p, l: a < p): mod(mod(bv_diff(a, p, b), p) + b, p) == a { nchain(mod_add_mod(bv_diff(a, p, b), b, p, pos), nchain(nunder(|v: Nat| mod(v, p), sub_add_cancel(b, a + p, le_trans(b, p, a + p, le_of_lt(b, p, h), le_add_r(a, p)))), nchain(bv_reduce_one(a, p, pos), mod_of_lt(a, p, l)))) }
 
 namespace BitVec {
-    theorem add_assoc({ n: Nat }, a, b, c: BitVec(n)): add(add(a, b), c) == add(a, add(b, c)) { word_rep_equal(word_rep_add(word_rep_add(word_rep(a), word_rep(b)), word_rep(c)), word_rep_add(word_rep(a), word_rep_add(word_rep(b), word_rep(c))), add_assoc(toNat(a), toNat(b), toNat(c))) }
+    theorem add_assoc({ n: Nat }, a, b, c: BitVec(n)): add(add(a, b), c) == add(a, add(b, c)) { word_rep_equal(word_rep_add(word_rep_add(word_rep(a), word_rep(b)), word_rep(c)), word_rep_add(word_rep(a), word_rep_add(word_rep(b), word_rep(c))), std::num::nat::add_assoc(toNat(a), toNat(b), toNat(c))) }
 
-    theorem add_comm({ n: Nat }, a, b: BitVec(n)): add(a, b) == add(b, a) { word_rep_equal(word_rep_add(word_rep(a), word_rep(b)), word_rep_add(word_rep(b), word_rep(a)), add_comm(toNat(a), toNat(b))) }
+    theorem add_comm({ n: Nat }, a, b: BitVec(n)): add(a, b) == add(b, a) { word_rep_equal(word_rep_add(word_rep(a), word_rep(b)), word_rep_add(word_rep(b), word_rep(a)), std::num::nat::add_comm(toNat(a), toNat(b))) }
 
     theorem zero_add({ n: Nat }, a: BitVec(n)): add(ofNat(0), a) == a { word_rep_equal(word_rep_add(word_rep_const(n, 0), word_rep(a), n := n, a := ofNat(0, n := n), b := a, x := 0, y := toNat(a)), word_rep(a), add_left_zero(toNat(a))) }
 
@@ -58,9 +58,9 @@ namespace BitVec {
 
     theorem add_sub_cancel({ n: Nat }, a, b: BitVec(n)): sub(add(a, b), b) == a { trans(sub(add(a, b), b), add(add(a, b), neg(b)), a, sub_eq_add_neg(add(a, b), b), add_add_neg(a, b)) }
 
-    theorem mul_add_distr({ n: Nat }, a, b, c: BitVec(n)): mul(a, add(b, c)) == add(mul(a, b), mul(a, c)) { word_rep_equal(word_rep_mul(word_rep(a), word_rep_add(word_rep(b), word_rep(c))), word_rep_add(word_rep_mul(word_rep(a), word_rep(b)), word_rep_mul(word_rep(a), word_rep(c))), mul_add_distr(toNat(a), toNat(b), toNat(c))) }
+    theorem mul_add_distr({ n: Nat }, a, b, c: BitVec(n)): mul(a, add(b, c)) == add(mul(a, b), mul(a, c)) { word_rep_equal(word_rep_mul(word_rep(a), word_rep_add(word_rep(b), word_rep(c))), word_rep_add(word_rep_mul(word_rep(a), word_rep(b)), word_rep_mul(word_rep(a), word_rep(c))), std::num::nat::mul_add_distr(toNat(a), toNat(b), toNat(c))) }
 
-    theorem add_mul_distr({ n: Nat }, a, b, c: BitVec(n)): mul(add(a, b), c) == add(mul(a, c), mul(b, c)) { word_rep_equal(word_rep_mul(word_rep_add(word_rep(a), word_rep(b)), word_rep(c)), word_rep_add(word_rep_mul(word_rep(a), word_rep(c)), word_rep_mul(word_rep(b), word_rep(c))), add_mul_distr(toNat(a), toNat(b), toNat(c))) }
+    theorem add_mul_distr({ n: Nat }, a, b, c: BitVec(n)): mul(add(a, b), c) == add(mul(a, c), mul(b, c)) { word_rep_equal(word_rep_mul(word_rep_add(word_rep(a), word_rep(b)), word_rep(c)), word_rep_add(word_rep_mul(word_rep(a), word_rep(c)), word_rep_mul(word_rep(b), word_rep(c))), std::num::nat::add_mul_distr(toNat(a), toNat(b), toNat(c))) }
 
     fn word_add(n: Nat, a, b: BitVec(n)) → BitVec(n) { add(a, b) }
 

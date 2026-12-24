@@ -41,6 +41,7 @@ import std::data::list::list;
 import std::data::list::facts;
 import std::data::uf::union_find;
 import std::tactic::core::support;
+import std::tactic::ground;
 
 namespace UnionFind {
     // How often `uf_walk` goes on to a parent. It is the same recursion. The two
@@ -445,26 +446,21 @@ namespace UnionFind {
     }
 
     theorem new_forest(n: ℕ): Forest(uf_new(n), uf_read(uf_new(n).parent)) {
-        let zero: 0 = uf_read(uf_new(n).parent, 0) := match n {
+        let root := uf_read(uf_new(n).parent);
+        have size := uf_new_size(n);
+        have zero: root(0) = 0 := match n {
             0 => Refl(),
-            _ + 1 => Refl(),
+            _ + 1 => Refl()
         };
-        have up: ∀ i: ℕ, uf_read(uf_new(n).parent, i) = uf_read(uf_new(n).parent, uf_read(uf_new(n).parent, i)) := λ i => match lt_or_ge(i, n) {
-            Inl(inside) => cong(uf_read(uf_new(n).parent), _, _, uf_new_root(n, i, inside)),
-            Inr(outside) => {
-                have past: uf_read(uf_new(n).parent, i) = 0 := cong(λ o => Option::unwrap_or(o, 0), _, _, nth_past_end(_, _, {
-                    rw(uf_new_size(n));
-                    outside
-                }));
-                rw(past);
-                zero
-            },
-        };
+        have outside: ∀ i: ℕ, n <= i → root(i) = 0 := λ i past => cong(λ o => Option::unwrap_or(o, 0), _, _, nth_past_end(_, i, by omega));
         Forest {
             ranked: uf_new_ranked(n),
-            parents: uf_new_size(n),
+            parents: size,
             ranks: len_replicate(n, 0),
-            up: up,
+            up: λ i => if inside: i < n { cong(root, _, _, uf_new_root(n, i, inside)) } else {
+                rw(outside(i, by omega));
+                sym(_, _, zero)
+            },
             top: λ i h => sym(_, _, h.snd),
             large: λ i h => {
                 rw(uf_new_rank(n, i, h.fst));
@@ -494,26 +490,120 @@ namespace UnionFind {
         either_branch(_, good, λ _ => either_branch(_, good, λ _ => Refl(), λ _ => either_branch(_, good, λ _ => Refl(), λ _ => Refl())), λ _ => Refl())
     }
 
+    // The roots after `uf_push`, which adds the element `n`. A number outside has the
+    // root of 0.
+    fn grown(root: ℕ → ℕ, n, i: ℕ) → ℕ {
+        let k := if i <= n { i } else { 0 };
+        if k = n { n } else { root(k) }
+    }
+
+    theorem grown_old(root: ℕ → ℕ, { n, i: ℕ }, inside: i < n): grown(root, n, i) = root(i) { by ground(grown, inside) }
+
+    theorem grown_new(root: ℕ → ℕ, n: ℕ): grown(root, n, n) = n { by ground(grown) }
+
+    theorem grown_outside(root: ℕ → ℕ, { n, i: ℕ }, outside: n < i): grown(root, n, i) = grown(root, n, 0) { by ground(grown, outside) }
+
+    theorem members_agree({ root, other: ℕ → ℕ }, r, m: ℕ, same: ∀ i: ℕ, i < m → root(i) = other(i)): members(root, r, m) = members(other, r, m) {
+        match m {
+            0 => Refl(),
+            k + 1 with (ih) => by ground(members, ih(λ i inside => same(i, by omega)), same(k, by omega)),
+        }
+    }
+
+    theorem push_parent({ s: UnionFind }, parents: len(s.parent) = s.n, i: ℕ): uf_read(uf_push(s).fst.parent, i) = if i < s.n { uf_read(s.parent, i) } else if i = s.n { s.n } else { 0 } {
+        if inside: i < s.n {
+            uf_snoc_old(s.parent, s.n, s.n, i, parents, inside)
+        } else if new: i = s.n {
+            rw(new);
+            uf_snoc_new(s.parent, s.n, s.n, parents)
+        } else {
+            cong(λ o => Option::unwrap_or(o, 0), _, _, nth_past_end(_, _, {
+                rw(uf_snoc_len(s.parent, s.n, s.n, parents));
+                by omega
+            }))
+        }
+    }
+
+    // The new element is a tree of its own.
+    theorem push_keeps({ s: UnionFind }, { root: ℕ → ℕ }, forest: Forest(s, root)): Forest(uf_push(s).fst, grown(root, s.n)) {
+        // `uf_push_edge` and `uf_push_rank` want to know the number of trees too.
+        let counted := UnionFind::mk(s.n, s.parent, s.rank, uf_count_roots(s.parent, s.n));
+        have valid: UFValid(counted) := (forest.ranked, (forest.parents, (forest.ranks, Refl())));
+        have ranked: UFRanked(uf_push(s).fst) := (uf_push_edge(counted, valid), uf_push_rank(counted, valid));
+        Forest {
+            ranked: ranked,
+            parents: uf_snoc_len(s.parent, s.n, s.n, forest.parents),
+            ranks: uf_snoc_len(s.rank, 0, s.n, forest.ranks),
+            up: λ i => {
+                rw(push_parent(forest.parents, i));
+                if inside: i < s.n {
+                    let ⟨above, _⟩ := forest.ranked.fst(i, inside);
+                    rw(grown_old(root, inside), grown_old(root, above));
+                    forest.up(i)
+                } else if new: i = s.n {
+                    by rw(new)
+                } else {
+                    grown_outside(root, by omega)
+                }
+            },
+            top: λ i h => {
+                let ⟨below, here⟩ := h;
+                rw(push_parent(forest.parents, i)) in here;
+                if inside: i < s.n {
+                    rw(grown_old(root, inside));
+                    forest.top(i, ⟨inside, by ground(here, inside)⟩)
+                } else {
+                    have new: i = s.n := by omega;
+                    rw(new);
+                    grown_new(root, s.n)
+                }
+            },
+            large: λ i h => {
+                let ⟨below, here⟩ := h;
+                rw(push_parent(forest.parents, i)) in here;
+                if inside: i < s.n {
+                    let size := forest.large(i, ⟨inside, by ground(here, inside)⟩);
+                    have rank: uf_read(uf_push(s).fst.rank, i) = uf_read(s.rank, i) := uf_snoc_old(s.rank, 0, s.n, i, forest.ranks, inside);
+                    have apart: ¬(grown(root, s.n, s.n) = i) := λ e => {
+                        rw(grown_new(root, s.n)) in e;
+                        by omega
+                    };
+                    rw(rank, members_other(grown(root, s.n), apart), members_agree(i, s.n, λ j low => grown_old(root, low)));
+                    size
+                } else {
+                    have new: i = s.n := by omega;
+                    rw(new, uf_snoc_new(s.rank, 0, s.n, forest.ranks));
+                    members_pos(grown(root, s.n), le_refl(Succ(s.n)), grown_new(root, s.n))
+                }
+            },
+        }
+    }
+
     // The union-finds over `n` elements that a program can get to.
-    inductive Made(n: ℕ): UnionFind → Sort {
-        New: Made(n, uf_new(n)),
-        Union(s: UnionFind, made: Made(n, s), a, b: ℕ): Made(n, uf_union(s, a, b)),
-        Compress(s: UnionFind, made: Made(n, s), i: ℕ, inside: i < n): Made(n, uf_find_compress(s, i).fst),
+    inductive Made: ℕ → UnionFind → Sort {
+        New(n: ℕ): Made(n, uf_new(n)),
+        Union(n: ℕ, s: UnionFind, made: Made(n, s), a, b: ℕ): Made(n, uf_union(s, a, b)),
+        Compress(n: ℕ, s: UnionFind, made: Made(n, s), i: ℕ, inside: i < n): Made(n, uf_find_compress(s, i).fst),
+        Push(n: ℕ, s: UnionFind, made: Made(n, s)): Made(Succ(n), uf_push(s).fst),
     }
 
     theorem made_forest({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): s.n = n ∧ ∃ root: ℕ → ℕ, Forest(s, root) {
         match made {
-            New => ⟨Refl(), ⟨_, new_forest(n)⟩⟩,
-            Union(s, _, a, b) with (ih) => {
+            New(n) => ⟨Refl(), ⟨_, new_forest(n)⟩⟩,
+            Union(_, s, _, a, b) with (ih) => {
                 let ⟨size, ⟨root, forest⟩⟩ := ih;
                 ⟨trans(_, _, _, union_size(s, a, b), size), union_keeps(forest, a, b)⟩
             },
-            Compress(s, _, i, inside) with (ih) => {
+            Compress(_, s, _, i, inside) with (ih) => {
                 let ⟨size, ⟨root, forest⟩⟩ := ih;
                 ⟨size, ⟨root, compress_keeps(forest, {
                     rw(size);
                     inside
                 })⟩⟩
+            },
+            Push(_, s, _) with (ih) => {
+                let ⟨size, ⟨root, forest⟩⟩ := ih;
+                ⟨cong(λ k => Succ(k), _, _, size), ⟨_, push_keeps(forest)⟩⟩
             },
         }
     }
@@ -562,7 +652,7 @@ namespace UnionFind {
                 leb_reflects(Succ(b), s.n).yes(both_right(_, _, yes))
             };
             let first := find_steps(made, in_a);
-            let second := find_steps(Compress(s, made, a, in_a), in_b);
+            let second := find_steps(Compress(_, s, made, a, in_a), in_b);
             by omega
         }, λ no => nonneg(_))
     }
@@ -580,7 +670,7 @@ namespace UnionFind {
             Nil => nonneg(_),
             Cons(join, more) with (ih) => {
                 let first := union_steps_le(made, join.fst, join.snd);
-                let rest := ih(_, Union(s, made, join.fst, join.snd));
+                let rest := ih(_, Union(_, s, made, join.fst, join.snd));
                 have one_more: ∀ m, c: ℕ, Succ(m) * c = c + m * c := λ m c => by ring;
                 rw(one_more(len(more), 2 * n.log2()));
                 add_le_mono(_, _, _, _, first, rest)

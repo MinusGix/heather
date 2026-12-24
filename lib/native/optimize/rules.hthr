@@ -1,0 +1,425 @@
+// A rule out of a theorem. `rule theorem` reads both sides and the conditions into code, with
+// the proof that it computes them. Here the code becomes expressions, and the theorem the
+// proof of the rule. What can't be a rule is refused, with the reason.
+// docs/native/compiler-design.md, section 9, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import self::same;
+import self::terms;
+import self::pieces;
+import self::graph;
+import self::find;
+import self::join;
+import self::places;
+import self::entering;
+
+namespace Native {
+    // A condition that says nothing. A rule with `h: Constant(c)` is only for constants `c`, and
+    // the compiler computes what depends on constants alone.
+    fn Constant({ n: Nat }, _: BitVec(n)) → Sort { Unit }
+}
+
+namespace Native {
+    namespace Optimize {
+        theorem not_true(b: Bool, h: Bool::not(b) == true): b == false {
+            match b generalizing (h) {
+                true => impossible_ft(h),
+                false => Refl()
+            }
+        }
+
+        theorem same_false(b: Bool, h: Bool::same(b, false) == true): b == false {
+            match b generalizing (h) {
+                true => impossible_ft(h),
+                false => Refl()
+            }
+        }
+
+        inductive Refusal {
+            // A side has a test with two arms, or a loop.
+            turns,
+            // It calls a function that has its own native code.
+            calls,
+            // It uses a buffer, and those operations stay in order.
+            buffers,
+            // The left side is a variable or a constant.
+            no_operation,
+            // The left side doesn't mention this variable, but another part does.
+            loose(n: Nat),
+            // The proof doesn't belong to the code. The reader doesn't make such a thing.
+            odd
+        }
+
+        // The rules that this declaration makes.
+        fn named(name: List<u8>, xs: Rules()) → Rules() { map(xs, |x| x with { name = name }) }
+
+        // What `by rules` gives: the rules of every `rule theorem` in scope, with their names.
+        fn all_rules(xs: List<Rules()>) → Rules() {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => append(x, ih)
+            }
+        }
+
+        // ## An expression for each value in scope
+        inductive Source(vars: List<Ty>): Ty → Sort {
+            given(t: Ty, x: In<Ty>(vars, t)): Source(vars, t),
+            made(o: Op, xs: Terms(vars, takes(o))): Source(vars, gives(o))
+        }
+
+        struct Written(vars: List<Ty>) {
+            t: Ty,
+            from: Source(vars, t)
+        }
+
+        fn source_worth(vars: List<Ty>, t: Ty, s: Source(vars, t), v: Vals(vars)) → Val(t) {
+            match s {
+                given(t, x) => var_in(vars, t, x)(v),
+                made(o, xs) => compute(o)(worth(xs, v))
+            }
+        }
+
+        fn source_allowed(vars: List<Ty>, t: Ty, s: Source(vars, t), v: Vals(vars)) → Sort {
+            match s {
+                given(_, _) => Unit,
+                made(o, xs) => Pair<Allowed(xs, v), Fine(o)(worth(xs, v))>
+            }
+        }
+
+        fn source_before(vars: List<Ty>, t: Ty, s: Source(vars, t), us: List<Ty>, rest: Terms(vars, us)) → Terms(vars, Cons(t, us)) {
+            match s {
+                given(t, x) => Terms::var (t, us, x, rest),
+                made(o, xs) => Terms::op(o, us, xs, rest)
+            }
+        }
+
+        // Each value is what its expression is worth, and everything in that is allowed.
+        fn WrittenAre(vars: List<Ty>, v: Vals(vars), g: Table<Written(vars)>, vals: Table<Value>) → Sort { (n: Nat) → (w: Written(vars)) → Table::get(g, n) == Some(w) → Pair<Table::get(vals, n) == Some(Value::mk(w.t, source_worth(vars, w.t, w.from, v))), source_allowed(vars, w.t, w.from, v)> }
+
+        fn one_more(vars: List<Ty>, u: Ty, us: List<Ty>, w: Option<Written(vars)>, rest: Option<Terms(vars, us)>) → Option<Terms(vars, Cons(u, us))> {
+            match w {
+                None => None,
+                Some(w) => match rest {
+                    None => None,
+                    Some(rest) => match same_ty(w.t, u) {
+                        None => None,
+                        Some(p) => Some(carry(|t: Ty| Terms(vars, Cons(t, us)), w.t, u, p, source_before(vars, w.t, w.from, us, rest)))
+                    }
+                }
+            }
+        }
+
+        fn terms_at(vars: List<Ty>, g: Table<Written(vars)>, us: List<Ty>) → List<Nat> → Option<Terms(vars, us)> {
+            match us {
+                Nil => |_| Some(Terms::none),
+                Cons(u, us) with (ih) => |ns| match ns {
+                    Nil => None,
+                    Cons(n, ns) => one_more(vars, u, us, Table::get(g, n), ih(ns))
+                }
+            }
+        }
+
+        // These are the values, and all is allowed.
+        fn Come(vars: List<Ty>, v: Vals(vars), us: List<Ty>, c: Terms(vars, us), xs: Vals(us)) → Sort { Pair<worth(c, v) == xs, Allowed(c, v)> }
+
+        theorem before_comes(vars: List<Ty>, v: Vals(vars), t: Ty, s: Source(vars, t), us: List<Ty>, rest: Terms(vars, us), xs: Vals(us)): source_allowed(vars, t, s, v) → Come(vars, v, us, rest, xs) → Come(vars, v, Cons(t, us), source_before(vars, t, s, us, rest), (source_worth(vars, t, s, v), xs)) {
+            match s {
+                given(t, x) => |_, h| (mapped(|xs: Vals(us)| (var_in(vars, t, x)(v), xs), h.fst), h.snd),
+                made(o, ys) => |a, h| (mapped(|xs: Vals(us)| (compute(o)(worth(ys, v)), xs), h.fst), (a, h.snd))
+            }
+        }
+
+        theorem one_more_comes(vars: List<Ty>, v: Vals(vars), g: Table<Written(vars)>, vals: Table<Value>, are: WrittenAre(vars, v, g, vals), u: Ty, us: List<Ty>, n: Nat, x: Val(u), held: Table::get(vals, n) == Some(Value::mk(u, x)), rest: Option<Terms(vars, us)>, xs: Vals(us), ih: (c: Terms(vars, us)) → rest == Some(c) → Come(vars, v, us, c, xs)): (o: Option<Written(vars)>) → Table::get(g, n) == o → (c: Terms(vars, Cons(u, us))) → one_more(vars, u, us, o, rest) == Some(c) → Come(vars, v, Cons(u, us), c, (x, xs)) {
+            |o| match o {
+                None => |_, _, q| false_elim(Option::none_ne_some(_, q)(_)),
+                Some(w) => |at_| match rest generalizing (ih) {
+                    None => |_, q| false_elim(Option::none_ne_some(_, q)(_)),
+                    Some(rest) => {
+                        let is = are(n, w, at_);
+                        let same_: Value::mk(w.t, source_worth(vars, w.t, w.from, v)) == Value::mk(u, x) = Option::some_inj(_, _, chain(flip(is.fst), held));
+                        let whole = before_comes(vars, v, w.t, w.from, us, rest, xs, is.snd, ih(rest, Refl()));
+                        let go: (p: Option<w.t == u>) → (c: Terms(vars, Cons(u, us))) → (match p {
+                            None => None,
+                            Some(p) => Some(carry(|t: Ty| Terms(vars, Cons(t, us)), w.t, u, p, source_before(vars, w.t, w.from, us, rest)))
+                        }) == Some(c) → Come(vars, v, Cons(u, us), c, (x, xs)) = |p| match p {
+                            None => |_, q| false_elim(Option::none_ne_some(_, q)(_)),
+                            Some(p) => |c, q| {
+                                let on: (t: Ty) → (p: w.t == t) → (y: Val(t)) → Value::mk(w.t, source_worth(vars, w.t, w.from, v)) == Value::mk(t, y) → Come(vars, v, Cons(t, us), carry(|t: Ty| Terms(vars, Cons(t, us)), w.t, t, p, source_before(vars, w.t, w.from, us, rest)), (y, xs)) = |t, p| J(|t: Ty, p: w.t == t| (y: Val(t)) → Value::mk(w.t, source_worth(vars, w.t, w.from, v)) == Value::mk(t, y) → Come(vars, v, Cons(t, us), carry(|t: Ty| Terms(vars, Cons(t, us)), w.t, t, p, source_before(vars, w.t, w.from, us, rest)), (y, xs)), |y, q| carry(|y: Val(w.t)| Come(vars, v, Cons(w.t, us), source_before(vars, w.t, w.from, us, rest), (y, xs)), _, _, Value::inj(w.t, _, y, q), whole), p);
+                                carry(|c: Terms(vars, Cons(u, us))| Come(vars, v, Cons(u, us), c, (x, xs)), _, c, Option::some_inj(_, _, q), on(u, p, x, same_))
+                            }
+                        };
+                        go(same_ty(w.t, u))
+                    }
+                }
+            }
+        }
+
+        theorem terms_come(vars: List<Ty>, v: Vals(vars), g: Table<Written(vars)>, vals: Table<Value>, are: WrittenAre(vars, v, g, vals), us: List<Ty>): (ns: List<Nat>) → (xs: Vals(us)) → HeldAll(vals, us)(ns, xs) → (c: Terms(vars, us)) → terms_at(vars, g, us)(ns) == Some(c) → Come(vars, v, us, c, xs) {
+            match us {
+                Nil => |_, xs, _, c, q| carry(|c: Terms(vars, Nil)| Come(vars, v, Nil, c, xs), Terms::none, c, Option::some_inj(_, _, q), (Refl(), ())),
+                Cons(u, us) with (ih) => |ns| match ns {
+                    Nil => |_, a| false_elim(a),
+                    Cons(n, ns) => |xs, a, c, q| one_more_comes(vars, v, g, vals, are, u, us, n, xs.fst, a.fst, terms_at(vars, g, us)(ns), xs.snd, ih(ns, xs.snd, a.snd), _, Refl(), c, q)
+                }
+            }
+        }
+
+        // ## Straight code
+        // Expressions for what goes to one of the labels.
+        fn Reached(vars: List<Ty>, outs: Ways()) → Sort {
+            match outs {
+                Nil => Empty,
+                Cons(us, _) with (ih) => Or<Terms(vars, us), ih>
+            }
+        }
+
+        fn reach(vars: List<Ty>, outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Terms(vars, us) → Reached(vars, outs) {
+            match l {
+                here(_, _) => |c| Inl(c),
+                there(_, _, _, _) with (ih) => |c| Inr(ih(c))
+            }
+        }
+
+        fn ReachedIs(vars: List<Ty>, v: Vals(vars), outs: Ways()) → Reached(vars, outs) → Left(outs) → Sort {
+            match outs {
+                Nil => |_, _| Empty,
+                Cons(us, _) with (ih) => |x, r| match x {
+                    Inl(c) => match r {
+                        Inl(xs) => Come(vars, v, us, c, xs),
+                        Inr(_) => Empty
+                    },
+                    Inr(x) => match r {
+                        Inl(_) => Empty,
+                        Inr(r) => ih(x, r)
+                    }
+                }
+            }
+        }
+
+        theorem reach_is(vars: List<Ty>, v: Vals(vars), outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): (c: Terms(vars, us)) → (xs: Vals(us)) → Come(vars, v, us, c, xs) → ReachedIs(vars, v, outs)(reach(vars, outs, us, l)(c), leave(outs, us, l)(xs)) {
+            match l {
+                here(_, _) => |_, _, h| h,
+                there(_, _, _, _) with (ih) => ih
+            }
+        }
+
+        fn jump_reached(vars: List<Ty>, outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us), c: Option<Terms(vars, us)>) → Or<Refusal, Reached(vars, outs)> {
+            match c {
+                None => Inl(Refusal::odd),
+                Some(c) => Inr(reach(vars, outs, us, l)(c))
+            }
+        }
+
+        fn set_reached(vars: List<Ty>, outs: Ways(), o: Op, g: Table<Written(vars)>, slow: Bool, xs: Option<Terms(vars, takes(o))>, rest: Table<Written(vars)> → Or<Refusal, Reached(vars, outs)>) → Or<Refusal, Reached(vars, outs)> {
+            match slow {
+                true => Inl(Refusal::buffers),
+                false => match xs {
+                    None => Inl(Refusal::odd),
+                    Some(xs) => rest(Table::push(g, Written::mk(gives(o), Source::made(o, xs))))
+                }
+            }
+        }
+
+        fn straight(vars: List<Ty>, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Table<Written(vars)> → Or<Refusal, Reached(vars, outs)> {
+            match c {
+                jump(outs, ts, us, l, xs) => |g| jump_reached(vars, outs, us, l, terms_at(vars, g, us)(numbers(ts, us)(xs))),
+                set(outs, ts, o, xs, _) with (rest) => |g| set_reached(vars, outs, o, g, in_order(o), terms_at(vars, g, takes(o))(numbers(ts, takes(o))(xs)), rest),
+                branch(_, _, _, _, _) => |_| Inl(Refusal::turns),
+                block(_, _, _, _, _) => |_| Inl(Refusal::turns),
+                repeat(_, _, _, _, _) => |_| Inl(Refusal::turns),
+                call(_, _, _, _, _) => |_| Inl(Refusal::calls)
+            }
+        }
+
+        theorem written_push(vars: List<Ty>, v: Vals(vars), g: Table<Written(vars)>, vals: Table<Value>, size: g.size == vals.size, w: Written(vars), are: WrittenAre(vars, v, g, vals), ok: source_allowed(vars, w.t, w.from, v)): WrittenAre(vars, v, Table::push(g, w), Table::push(vals, Value::mk(w.t, source_worth(vars, w.t, w.from, v)))) {
+            |n, u, q| match split(n, g.size, Table::get_below(Table::push(g, w), n, u, q)) {
+                before(low) => {
+                    let is = are(n, u, chain(flip(Table::get_older(g, w, n, low)), q));
+                    (chain(Table::get_older(vals, _, n, carry(|k: Nat| n < k, _, _, size, low)), is.fst), is.snd)
+                },
+                last(e) => {
+                    let same_: w == u = Option::some_inj(w, u, chain(flip(Table::get_newest(g, w)), chain(mapped(Table::get(Table::push(g, w)), flip(e)), q)));
+                    let w_ = Value::mk(w.t, source_worth(vars, w.t, w.from, v));
+                    carry(|u: Written(vars)| Pair<Table::get(Table::push(vals, w_), n) == Some(Value::mk(u.t, source_worth(vars, u.t, u.from, v))), source_allowed(vars, u.t, u.from, v)>, w, u, same_, (chain(mapped(Table::get(Table::push(vals, w_)), chain(e, size)), Table::get_newest(vals, w_)), ok))
+                }
+            }
+        }
+
+        theorem no_code<A>(r: Refusal, x: A, q: Inl::<Refusal, A>(r) == Inr(x)): Empty { Or::inl_ne_inr<Refusal, A>(r, x)(q) }
+
+        theorem straight_is(vars: List<Ty>, v: Vals(vars), D: Does(), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (g: Table<Written(vars)>) → (e: Env(ts)) → g.size == ts.size → WrittenAre(vars, v, g, e.vals) → (x: Reached(vars, outs)) → straight(vars, outs, ts, c)(g) == Inr(x) → (r: Left(outs)) → Goes(D, outs, ts, c)(e, r) → ReachedIs(vars, v, outs)(x, r) {
+            match c {
+                jump(outs, ts, us, l, xs) => |g, e, _, are, x| {
+                    let ns = numbers(ts, us)(xs);
+                    let vs = read(us, e)(xs);
+                    let go: (o: Option<Terms(vars, us)>) → terms_at(vars, g, us)(ns) == o → jump_reached(vars, outs, us, l, o) == Inr(x) → (r: Left(outs)) → leave(outs, us, l)(vs) == r → ReachedIs(vars, v, outs)(x, r) = |o| match o {
+                        None => |_, q| false_elim(no_code(_, _, q)),
+                        Some(c) => |p, q, r, k| carry(|x: Reached(vars, outs)| ReachedIs(vars, v, outs)(x, r), _, x, Or::inr_inj<Refusal, Reached(vars, outs)>(_, _, q), carry(ReachedIs(vars, v, outs)(reach(vars, outs, us, l)(c)), _, r, k, reach_is(vars, v, outs, us, l)(c, vs, terms_come(vars, v, g, e.vals, are, us)(ns, vs, numbers_are(us, ts, e)(xs), c, p))))
+                    };
+                    go(_, Refl())
+                },
+                set(outs, ts, o, xs, rest) with (ih) => |g, e, size, are, x| {
+                    let ns = numbers(ts, takes(o))(xs);
+                    let vs = read(takes(o), e)(xs);
+                    let w = compute(o)(vs);
+                    let Then: Sort = (r: Left(outs)) → Pair<Fine(o)(vs), Goes(D, outs, _, rest)(push(e, w), r)> → ReachedIs(vars, v, outs)(x, r);
+                    let go: (slow: Bool) → (c: Option<Terms(vars, takes(o))>) → terms_at(vars, g, takes(o))(ns) == c → set_reached(vars, outs, o, g, slow, c, straight(vars, outs, _, rest)) == Inr(x) → Then = |slow| match slow {
+                        true => |_, _, q| false_elim(no_code(_, _, q)),
+                        false => |c| match c {
+                            None => |_, q| false_elim(no_code(_, _, q)),
+                            Some(c) => |p, q, r, h| {
+                                let is = terms_come(vars, v, g, e.vals, are, takes(o))(ns, vs, numbers_are(takes(o), ts, e)(xs), c, p);
+                                let same_size: g.size == e.vals.size = chain(size, flip(env_size(e)));
+                                let more = written_push(vars, v, g, e.vals, same_size, Written::mk(gives(o), Source::made(o, c)), are, (is.snd, carry(Fine(o), _, _, flip(is.fst), h.fst)));
+                                ih(_, push(e, w), mapped(|n: Nat| n + 1, size), carry(|x: Val(gives(o))| WrittenAre(vars, v, Table::push(g, Written::mk(gives(o), Source::made(o, c))), Table::push(e.vals, Value::mk(gives(o), x))), _, w, mapped(compute(o), is.fst), more), x, q, r, h.snd)
+                            }
+                        }
+                    };
+                    go(in_order(o), _, Refl())
+                },
+                branch(_, _, _, _, _) => |_, _, _, _, x, q| false_elim(no_code(_, x, q)),
+                block(_, _, _, _, _) => |_, _, _, _, x, q| false_elim(no_code(_, x, q)),
+                repeat(_, _, _, _, _) => |_, _, _, _, x, q| false_elim(no_code(_, x, q)),
+                call(_, _, _, _, _) => |_, _, _, _, x, q| false_elim(no_code(_, x, q))
+            }
+        }
+
+        // ## The variables
+        fn given_from(vars, us: List<Ty>) → ((t: Ty) → In<Ty>(us, t) → In<Ty>(vars, t)) → Table<Written(vars)> → Table<Written(vars)> {
+            match us {
+                Nil => |_, g| g,
+                Cons(u, us) with (ih) => |put, g| ih(|t, x| put(t, In::there(us, t, u, x)), Table::push(g, Written::mk(u, Source::given(u, put(u, In::here(us, u))))))
+            }
+        }
+
+        theorem given_size(vars, us: List<Ty>): (put: (t: Ty) → In<Ty>(us, t) → In<Ty>(vars, t)) → (g: Table<Written(vars)>) → (ts: Scope()) → g.size == ts.size → (given_from(vars, us)(put, g)).size == (Table::push_all(us)(ts)).size {
+            match us {
+                Nil => |_, _, _, q| q,
+                Cons(u, _) with (ih) => |_, _, ts, q| ih(_, _, Table::push(ts, u), mapped(|n: Nat| n + 1, q))
+            }
+        }
+
+        theorem given_are(vars: List<Ty>, v: Vals(vars), us: List<Ty>): (put: (t: Ty) → In<Ty>(us, t) → In<Ty>(vars, t)) → (g: Table<Written(vars)>) → (ts: Scope()) → (e: Env(ts)) → (w: Vals(us)) → g.size == ts.size → ((t: Ty) → (x: In<Ty>(us, t)) → var_in(vars, t, put(t, x))(v) == var_in(us, t, x)(w)) → WrittenAre(vars, v, g, e.vals) → WrittenAre(vars, v, given_from(vars, us)(put, g), push_vals(us)(ts, e, w).vals) {
+            match us {
+                Nil => |_, _, _, _, _, _, _, are| are,
+                Cons(u, us) with (ih) => |put, g, ts, e, w, size, same_, are| {
+                    let first = In::here(us, u);
+                    let more = written_push(vars, v, g, e.vals, chain(size, flip(env_size(e))), Written::mk(u, Source::given(u, put(u, first))), are, ());
+                    ih(_, _, Table::push(ts, u), push(e, w.fst), w.snd, mapped(|n: Nat| n + 1, size), |t, x| same_(t, In::there(us, t, u, x)), carry(|x: Val(u)| WrittenAre(vars, v, Table::push(g, Written::mk(u, Source::given(u, put(u, first)))), Table::push(e.vals, Value::mk(u, x))), _, w.fst, same_(u, first), more))
+                }
+            }
+        }
+
+        // The scope of a rule: its variables.
+        fn variables(vars: List<Ty>) → Table<Written(vars)> { given_from(vars, vars)(|_, x| x, Table::empty()) }
+
+        fn read_terms(vars, us: List<Ty>, c: Code([us], Table::of_list(vars))) → Or<Refusal, Reached(vars, [us])> { straight(vars, [us], _, c)(variables(vars)) }
+
+        fn the_terms(vars, us: List<Ty>, x: Reached(vars, [us])) → Terms(vars, us) {
+            match x {
+                Inl(c) => c,
+                Inr(x) => false_elim(x)
+            }
+        }
+
+        theorem read_terms_come(vars, us: List<Ty>, D: Does(), c: Code([us], Table::of_list(vars)), x: Reached(vars, [us]), q: read_terms(vars, us, c) == Inr(x), v: Vals(vars), xs: Vals(us), h: Goes(D, [us], Table::of_list(vars), c)(start(vars, v), Inl(xs))): Come(vars, v, us, the_terms(vars, us, x), xs) {
+            let are = given_are(vars, v, vars)(|_, x| x, Table::empty(), Table::empty(), no_values(), v, Refl(), |_, _| Refl(), |n, w, q| false_elim(Option::none_ne_some(w, q)(_)));
+            let is = straight_is(vars, v, D, [us], _, c)(variables(vars), start(vars, v), given_size(vars, vars)(_, _, Table::empty(), Refl()), are, x, q, Inl(xs), h);
+            let go: (x: Reached(vars, [us])) → ReachedIs(vars, v, [us])(x, Inl(xs)) → Come(vars, v, us, the_terms(vars, us, x), xs) = |x| match x {
+                Inl(_) => |h| h,
+                Inr(x) => false_elim(x)
+            };
+            go(x, is)
+        }
+
+        // The variables of an expression, by number.
+        fn var_number(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → Nat {
+            match x {
+                here(_, _) => 0,
+                there(_, _, _, _) with (ih) => ih + 1
+            }
+        }
+
+        fn mentions({ vars, ts: List<Ty> }, c: Terms(vars, ts)) → List<Nat> {
+            match c {
+                none => Nil,
+                var (t, _, x, _) with (rest) => Places::merge([var_number(vars, t, x)])(rest),
+                op(_, _, _, _) with (xs, rest) => Places::merge(xs)(rest)
+            }
+        }
+
+        fn first_missing(xs, there_: List<Nat>) → Option<Nat> {
+            match xs {
+                Nil => None,
+                Cons(x, _) with (ih) => one_of(Places::has(x, there_), ih, Some(x))
+            }
+        }
+
+        // ## A theorem as a rule
+        // What the reader proved: for these values of the variables, `when` gives these bits. If
+        // all are true, both sides give the same.
+        record Stated(vars: List<Ty>, t: Ty, n: Nat, left, right: Code([[t]], Table::of_list(vars)), when: Code([tests(n)], Table::of_list(vars))) {
+            does: Does(),
+            bits: Vals(vars) → Vals(tests(n)),
+            asked: (v: Vals(vars)) → Goes(does, _, _, when)(start(vars, v), Inl(bits(v))),
+            old: (v: Vals(vars)) → AllTrue(n)(bits(v)) → Val(t),
+            new: (v: Vals(vars)) → AllTrue(n)(bits(v)) → Val(t),
+            same: (v: Vals(vars)) → (h: AllTrue(n)(bits(v))) → old(v, h) == new(v, h),
+            old_goes: (v: Vals(vars)) → (h: AllTrue(n)(bits(v))) → Goes(does, _, _, left)(start(vars, v), Inl((old(v, h), ()))),
+            new_goes: (v: Vals(vars)) → (h: AllTrue(n)(bits(v))) → Goes(does, _, _, right)(start(vars, v), Inl((new(v, h), ())))
+        }
+
+        theorem stated_right(vars: List<Ty>, t: Ty, n: Nat, left, right: Code([[t]], Table::of_list(vars)), when: Code([tests(n)], Table::of_list(vars)), s: Stated(vars, t, n, left, right, when), a: Reached(vars, [[t]]), p: read_terms(vars, [t], left) == Inr(a), b: Reached(vars, [[t]]), q: read_terms(vars, [t], right) == Inr(b), c: Reached(vars, [tests(n)]), r: read_terms(vars, tests(n), when) == Inr(c), v: Vals(vars), h: AllTrue(n)(worth(the_terms(vars, tests(n), c), v))): Replaces(the_terms(vars, [t], a), the_terms(vars, [t], b), v) {
+            |_| {
+                let asked = read_terms_come(vars, tests(n), s.does, when, c, r, v, s.bits(v), s.asked(v));
+                let h = carry(AllTrue(n), _, _, asked.fst, h);
+                let old = read_terms_come(vars, [t], s.does, left, a, p, v, _, s.old_goes(v, h));
+                let new = read_terms_come(vars, [t], s.does, right, b, q, v, _, s.new_goes(v, h));
+                (new.snd, chain(new.fst, chain(mapped(|x: Val(t)| (x, ()), flip(s.same(v, h))), flip(old.fst))))
+            }
+        }
+
+        // The rule from its sides. The left one has to be an operation on something, and mention
+        // all variables.
+        fn equation_of(known: List<Bool>, vars, ts: List<Ty>, old: Terms(vars, ts)) → (n: Nat) → (when: Terms(vars, tests(n))) → (new: Terms(vars, ts)) → ((v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)) → Or<Refusal, Checked> {
+            match old {
+                none => |_, _, _, _| Inl(Refusal::odd),
+                var (_, _, _, _) => |_, _, _, _| Inl(Refusal::no_operation),
+                op(o, ts, xs, rest) => match rest {
+                    none => |n, when, new, right| match is_nil(takes(o)) {
+                        true => Inl(Refusal::no_operation),
+                        false => match first_missing(Places::merge(mentions(new))(mentions(when)), mentions(xs)) {
+                            Some(k) => Inl(Refusal::loose(k)),
+                            None => Inr(Checked::mk(Sides::mk(known, vars, o, xs, n, when, new), right))
+                        }
+                    },
+                    _ => |_, _, _, _| Inl(Refusal::odd)
+                }
+            }
+        }
+
+        fn stated(known: List<Bool>, vars: List<Ty>, t: Ty, n: Nat, left, right: Code([[t]], Table::of_list(vars)), when: Code([tests(n)], Table::of_list(vars)), s: Stated(vars, t, n, left, right, when)) → Or<Refusal, Checked> {
+            let go: (a: Or<Refusal, Reached(vars, [[t]])>) → read_terms(vars, [t], left) == a → (b: Or<Refusal, Reached(vars, [[t]])>) → read_terms(vars, [t], right) == b → (c: Or<Refusal, Reached(vars, [tests(n)])>) → read_terms(vars, tests(n), when) == c → Or<Refusal, Checked> = |a| match a {
+                Inl(why) => |_, _, _, _, _| Inl(why),
+                Inr(a) => |p, b| match b {
+                    Inl(why) => |_, _, _| Inl(why),
+                    Inr(b) => |q, c| match c {
+                        Inl(why) => |_| Inl(why),
+                        Inr(c) => |r| equation_of(known, vars, [t], the_terms(vars, [t], a))(n, the_terms(vars, tests(n), c), the_terms(vars, [t], b), stated_right(vars, t, n, left, right, when, s, a, p, b, q, c, r))
+                    }
+                }
+            };
+            go(_, Refl(), _, Refl(), _, Refl())
+        }
+    }
+}

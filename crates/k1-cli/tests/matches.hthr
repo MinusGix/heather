@@ -1,0 +1,455 @@
+// What an arm of a `match` or an `if` knows. The value is replaced by what the
+// arm says it is, in the goal and in every fact that mentions it.
+import std::core;
+import std::data::list::list;
+import std::num::nat;
+
+fn zero(n: ℕ) → Bool {
+    match n {
+        0 => true,
+        _ + 1 => false
+    }
+}
+
+// ## Facts about a variable
+
+theorem pred_lt(n: ℕ, h: 0 < n): n - 1 < n {
+    match n {
+        0 => by omega,
+        k + 1 => by omega
+    }
+}
+
+// `q` is about `p`, and `p` is about `n`.
+theorem facts_of_facts(n: ℕ, P: ℕ → Sort, Q: ∀ m: ℕ, P(m) → Sort, p: P(n), q: Q(n, p), done: ∀ x: P(0), Q(0, x) → 3 = 4, next: ∀ k: ℕ, ∀ x: P(Succ(k)), Q(Succ(k), x) → 3 = 4): 3 = 4 {
+    match n {
+        0 => done(p, q),
+        k + 1 => next(k, p, q)
+    }
+}
+
+theorem nested(a, b: ℕ, h: a < b, g: b < 2): a = 0 {
+    match a {
+        0 => Refl(),
+        i + 1 => match b {
+            0 => by omega,
+            j + 1 => by omega
+        }
+    }
+}
+
+// The name of the value means what the arm says as well.
+theorem by_its_name(n: ℕ, P: ℕ → Sort, z: P(0), s: ∀ k: ℕ, P(Succ(k))): P(n) {
+    match n {
+        0 => z,
+        k + 1 => {
+            have same: P(n) := s(k);
+            same
+        }
+    }
+}
+
+theorem of_any_type<A>(xs: List<A>, P: List<A> → Sort, h: P(xs), nil: P(Nil) → 3 = 4, cons: ∀ x: A, ∀ rest: List<A>, P(Cons(x, rest)) → 3 = 4): 3 = 4 {
+    match xs {
+        Nil => nil(h),
+        Cons(x, rest) => cons(x, rest, h)
+    }
+}
+
+// With `with (ih)`, the hypothesis is about every proof of the fact.
+theorem ih_takes_facts(n: ℕ, h: n < 5): n < 6 {
+    match n {
+        0 => by omega,
+        k + 1 with (ih) => {
+            have low: k < 6 := ih(by omega);
+            by omega
+        }
+    }
+}
+
+// A fact that no arm uses leaves nothing in the term. If this were a function
+// of `h`, the two sides would differ.
+fn unused(n: ℕ, h: 0 < n) → ℕ {
+    match n {
+        0 => 7,
+        k + 1 => k
+    }
+}
+
+theorem unused_is_gone(n: ℕ, h, g: 0 < n): unused(n, h) = unused(n, g) { Refl() }
+
+// ## Values that aren't variables
+
+theorem in_the_goal(n: ℕ, P: Bool → Sort, x: P(true), y: P(false)): P(zero(n)) {
+    match zero(n) {
+        true => x,
+        false => y
+    }
+}
+
+theorem in_a_fact(n: ℕ, P: Bool → Sort, h: P(zero(n)) → 3 = 4, x: P(true), y: P(false)): 3 = 4 {
+    match zero(n) {
+        true => h(x),
+        false => h(y)
+    }
+}
+
+theorem of_a_literal(P: Bool → Sort, h: P(zero(3)), y: P(false) → 3 = 4, x: P(true) → 3 = 4): 3 = 4 {
+    match zero(3) {
+        true => x(h),
+        false => y(h)
+    }
+}
+
+theorem of_two(n, m: ℕ, h: zero(n) = zero(m), P: Sort, x: true = false → P, y: false = true → P, z: P): P {
+    match (zero(n), zero(m)) {
+        (true, true) => z,
+        (true, false) => x(h),
+        (false, true) => y(h),
+        (false, false) => z
+    }
+}
+
+// Here the goal would make no sense for another value, so it stays.
+theorem stays(n: ℕ, Q: Bool → Sort, q: ∀ m: ℕ, Q(zero(m)), R: ∀ b: Bool, Q(b) → Sort, r: R(zero(n), q(n))): R(zero(n), q(n)) {
+    match zero(n) {
+        true => r,
+        false => r
+    }
+}
+
+// `have` needs no type where the proof says it. Then the fact is in scope like any other.
+theorem in_a_fact_without_a_type(n: ℕ, P: Bool → Sort, all: ∀ k: ℕ, P(zero(k)) → 3 = 4, x: P(true), y: P(false)): 3 = 4 {
+    have h := all(n);
+    match zero(n) {
+        true => h(x),
+        false => h(y)
+    }
+}
+
+// The goal takes the pair apart in the type of a proof, and not only in a function.
+theorem in_the_parts<R>(next: R → Pair<Option<ℕ>, R>, from: R, P: Pair<R, R> → Sort, h: ∀ r: R, P((r, from))): P(match next(from) {
+    (None, after) => (after, from),
+    (Some(_), after) => (after, from)
+}) {
+    match next(from) {
+        (None, after) => h(after),
+        (Some(_), after) => h(after)
+    }
+}
+
+// The goal has the function under the name of its class, and the value under its own.
+class Next<R> {
+    next: R → Option<R>
+}
+
+fn below(n: ℕ) → Option<ℕ> { if n = 0 { None } else { Some(n - 1) } }
+
+instance Next<ℕ> { next := below }
+
+fn ends<R: Next>(r: R) → Bool {
+    match R.next(r) {
+        None => true,
+        Some(_) => false
+    }
+}
+
+theorem by_its_own_name(n: ℕ, P: Bool → Sort, x: P(true), y: P(false)): P(ends(n)) {
+    rw(ends);
+    match below(n) {
+        None => x,
+        Some(_) => y
+    }
+}
+
+// ## The equation of an arm
+
+theorem pick(c: Bool, P, Q: Sort, yes: c = true → P, no: c = false → Q): P ∨ Q {
+    match h: c {
+        true => Inl(yes(h)),
+        false => Inr(no(h))
+    }
+}
+
+theorem pick_of(n: ℕ, P, Q: Sort, yes: zero(n) = true → P, no: zero(n) = false → Q): P ∨ Q {
+    match h: zero(n) {
+        true => Inl(yes(h)),
+        false => Inr(no(h))
+    }
+}
+
+// It is about the value as it was, for whatever isn't in scope.
+theorem zero_true(n: ℕ, h: zero(n) = true): n = 0 {
+    match n {
+        0 => Refl(),
+        k + 1 => by decide
+    }
+}
+
+theorem zero_false(n: ℕ, h: zero(n) = false): 0 < n {
+    match n {
+        0 => by decide,
+        k + 1 => by omega
+    }
+}
+
+theorem with_lemmas(n: ℕ): n = 0 ∨ 0 < n {
+    match h: zero(n) {
+        true => Inl(zero_true(n, h)),
+        false => Inr(zero_false(n, h))
+    }
+}
+
+fn first<A>(xs: List<A>) → Option<A> {
+    match xs {
+        Nil => None,
+        Cons(x, _) => Some(x)
+    }
+}
+
+theorem of_a_pattern(xs: List<ℕ>, P: Sort, some: ∀ x: ℕ, first(xs) = Some(x) → P, none: first(xs) = None → P): P {
+    if let h: Some(x) = first(xs) { some(x, h) } else { none(h) }
+}
+
+// ## A goal that computes by the value
+
+fn side(b: Bool) → b = true ∨ b = false {
+    match b {
+        true => Inl(Refl()),
+        false => Inr(Refl())
+    }
+}
+
+fn half(b: Bool) → ℕ {
+    match side(b) {
+        Inl(_) => 1,
+        Inr(_) => 2
+    }
+}
+
+theorem halves(b: Bool): half(b) = 1 ∨ half(b) = 2 {
+    match side(b) {
+        Inl(_) => Inl(Refl()),
+        Inr(_) => Inr(Refl())
+    }
+}
+
+fn count(n: ℕ, p: ℕ → Bool) → ℕ {
+    match n {
+        0 => 0,
+        k + 1 => match p(k) {
+            true => count(k, p) + 1,
+            false => count(k, p)
+        }
+    }
+}
+
+// The goal goes on with `count(k, p)`, and not with what that does.
+theorem count_le(n: ℕ, p: ℕ → Bool): count(n, p) <= n {
+    match n {
+        0 => by omega,
+        k + 1 => {
+            have low: count(k, p) <= k := count_le(k, p);
+            match p(k) {
+                true => by omega,
+                false => by omega
+            }
+        }
+    }
+}
+
+fn walk(d, n: ℕ) → ℕ {
+    match d {
+        0 => 0,
+        k + 1 => match n {
+            0 => 0,
+            m + 1 => Succ(walk(k, n))
+        }
+    }
+}
+
+theorem walk_shape(d, n: ℕ): walk(d, n) = (match n {
+    0 => 0,
+    _ + 1 => d
+}) {
+    match d {
+        0 => match n {
+            0 => Refl(),
+            m + 1 => Refl()
+        },
+        k + 1 => match n {
+            0 => Refl(),
+            m + 1 => {
+                let same := walk_shape(k, n);
+                by omega
+            }
+        },
+    }
+}
+
+// ## The same for `if`
+
+fn least(a, b: ℕ) → ℕ { if a <= b { a } else { b } }
+
+fn most(a, b: ℕ) → ℕ { if a <= b { b } else { a } }
+
+theorem least_le_l(a, b: ℕ): least(a, b) <= a { if h: a <= b { le_refl(a) } else { by omega } }
+
+theorem least_le_r(a, b: ℕ): least(a, b) <= b { if h: a <= b { h } else { le_refl(b) } }
+
+theorem le_least(a, b, c: ℕ, h: c <= a, g: c <= b): c <= least(a, b) { if a <= b { h } else { g } }
+
+theorem le_most_l(a, b: ℕ): a <= most(a, b) { if h: a <= b { h } else { by omega } }
+
+theorem le_most_r(a, b: ℕ): b <= most(a, b) { if h: a <= b { by omega } else { by omega } }
+
+theorem most_le(a, b, c: ℕ, h: a <= c, g: b <= c): most(a, b) <= c { if a <= b { g } else { h } }
+
+// The test is in the arm that the pair chooses, once the pair is known.
+fn at_most(got: Pair<Option<ℕ>, ℕ>, k: ℕ) → ℕ {
+    match got {
+        (None, _) => 0,
+        (Some(v), _) => if v <= k { v } else { k }
+    }
+}
+
+theorem at_most_le(f: ℕ → Pair<Option<ℕ>, ℕ>, k: ℕ): at_most(f(k), k) <= k {
+    match f(k) {
+        (None, _) => by omega,
+        (Some(v), _) => if h: v <= k { h } else { le_refl(k) }
+    }
+}
+
+// A call stays as it is written if the choice is in its argument.
+fn size(xs: List<ℕ>) → ℕ {
+    match xs {
+        Nil => 0,
+        Cons(_, _) with (n) => n + 1
+    }
+}
+
+theorem size_of_either(xs: List<ℕ>, k: ℕ, same: ∀ xs: List<ℕ>, size(xs) = 3): size(if k = 0 { Nil } else { xs }) = 3 {
+    if k = 0 { same(Nil) } else {
+        rw(same(xs));
+        Refl()
+    }
+}
+
+// ## Without a type from outside
+
+fn without_type(a: ℕ) → ℕ {
+    let x := match h: a {
+        0 => 1,
+        _ + 1 => {
+            have same: a = a := h;
+            2
+        }
+    };
+    x
+}
+
+fn without_type_of(a: ℕ) → ℕ {
+    let x := match h: zero(a) {
+        true => 1,
+        false => {
+            have same: zero(a) = false := h;
+            2
+        }
+    };
+    x
+}
+
+// ## Facts that come later, and calls that change what they pass on
+
+fn place(s, b: ℕ) → ℕ { if b = s { 0 } else { b + 1 } }
+
+theorem later(s, a, b: ℕ, h: ¬(b = s) → a < place(s, b)): b = s ∨ a < place(s, b) {
+    if first: b = s { Inl(first) } else { Inr(h(first)) }
+}
+
+fn halved(n: ℕ) → Option<ℕ> { if n % 2 = 0 { Some(n / 2) } else { None } }
+
+fn size_of(x: ℕ) → ℕ {
+    match halved(x) {
+        Some(k) => k,
+        None => 0
+    }
+}
+
+theorem earlier(s, a, b: ℕ, h: a < place(s, b)): b = s ∨ a < b + 1 {
+    if first: b = s { Inl(first) } else { Inr(h) }
+}
+
+theorem by_have(s, a, b: ℕ, h: ¬(b = s) → a < place(s, b)): b = s ∨ a < place(s, b) {
+    if first: b = s { Inl(first) } else {
+        have less: a < place(s, b) := h(first);
+        have same: place(s, b) = b + 1 := Refl();
+        have one: a <= b := by omega;
+        Inr(by omega)
+    }
+}
+
+theorem later_within(s, t, b: ℕ, h: ¬(b = s) → ¬(b = t) → place(s, b) < place(t, b)): b = s ∨ b = t ∨ b + 1 < b + 1 {
+    if first: b = s { Inl(first) } else { if second: b = t { Inr(Inl(second)) } else { Inr(Inr(h(first, second))) } }
+}
+
+theorem late(x: ℕ, h: size_of(x) < 10): (match halved(x) {
+    Some(k) => k,
+    None => 3
+}) < 10 {
+    match halved(x) {
+        Some(_) => h,
+        None => by omega
+    }
+}
+
+theorem late_lemma(x: ℕ, h: ∀ y: ℕ, size_of(y) < 10): (match halved(x) {
+    Some(k) => k,
+    None => 3
+}) < 10 {
+    match halved(x) {
+        Some(_) => h(x),
+        None => by omega
+    }
+}
+
+fn count_from(n, a, b: ℕ) → ℕ {
+    match n generalizing (b) {
+        0 => 0,
+        _ + 1 with (more) => if a <= b { more(b + 1) + 1 } else { more(b + 1) }
+    }
+}
+
+theorem count_step(n, a, b: ℕ, h: a <= b): count_from(Succ(n), a, b) = count_from(n, a, b + 1) + 1 { Condition::taken(h) }
+
+theorem count_two(n, a, b: ℕ, soon: a <= b + 1): a <= b ∨ count_from(Succ(Succ(n)), a, b) = count_from(n, a, b + 1 + 1) + 1 {
+    if now: a <= b { Inl(now) } else {
+        rw(count_step(n, a, b + 1, soon));
+        Inr(Refl())
+    }
+}
+
+fn small(n: ℕ) → ℕ { if n < 5 { 0 } else { n } }
+
+theorem fact_before(n, m: ℕ, h: small(n) = m): 0 = m ∨ n = m { if n < 5 { Inl(h) } else { Inr(h) } }
+
+inductive Tree {
+    leaf,
+    node(left: Tree, value: ℕ, right: Tree)
+}
+
+fn weight(t: Tree) → ℕ {
+    match t {
+        leaf => 0,
+        node(l, _, r) => weight(l) + weight(r) + 1
+    }
+}
+
+theorem left_of_pair(l, r: Tree): weight((l, r).fst) < weight(node(l, 3, r)) { by omega }
+
+struct Is(n: ℕ) { any: ℕ }
+
+theorem doubles(k: ℕ → ℕ, x: ℕ, h: Is(k(x)), one: k(1) = 2, two: k(2) = 4): k(2) = 4 { two }
+
+// `k(x)` is `x + x`, so `k` is `λ x. x + x` or `λ _. x + x`. Only the first one fits here.
+theorem found(x: ℕ, h: Is(x + x)): 4 = 4 { doubles(_, x, h, Refl(), Refl()) }

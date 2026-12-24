@@ -136,7 +136,7 @@ namespace SInt {
     theorem ne_of_eq_bit(n: Nat, a, b: SInt(n), h: eq_bit(a, b) == false): ¬(a == b) { |e: a == b| ne_of_same(BitVec::toNat(a.bits), BitVec::toNat(b.bits), h, map_eq(|x: SInt(n)| BitVec::toNat(x.bits), a, b, e)) }
 
     fn eq_dec({ n: Nat }, a, b: SInt(n)) → Or::<a == b, ¬(a == b)> {
-        match eq_dec(BitVec::toNat(a.bits), BitVec::toNat(b.bits)) {
+        match std::num::nat::eq_dec(BitVec::toNat(a.bits), BitVec::toNat(b.bits)) {
             Inl(h) => Inl(eq_of_bits(n, a, b, BitVec::toNat_inj(a.bits, b.bits, h))),
             Inr(h) => Inr(|e: a == b| h(map_eq(|x: SInt(n)| BitVec::toNat(x.bits), a, b, e))),
         }

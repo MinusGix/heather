@@ -14,7 +14,9 @@ import x86::Thread::Arith;
 import x86::Thread::Count;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Fetch::{ Decodes };
-import x86::Thread::Follows::{ Meets };
+import x86::Thread::Follows::{ Meets, Undefined::some };
+import x86::Thread::Insn::Run;
+import x86::Thread::Insn::StringSteps;
 import x86::Thread::Instruction;
 import x86::Thread::Next;
 import x86::Thread::Pieces;
@@ -25,8 +27,6 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 
 namespace Eventually {
-    theorem along({ own: Rights }, { Q: Views }, { v, w: View }, e: v == w, h: Eventually(own, Q, v)): Eventually(own, Q, w) { J(|w: View, q: v == w| Eventually(own, Q, w), h, e) }
-
     // Code that gets to `P`, then code that gets from there to `Q`.
     theorem then({ own: Rights }, { P, Q: Views }, { v: View }, first: Eventually(own, P, v), next: (w: View) → P(w) → Eventually(own, Q, w)): Eventually(own, Q, v) {
         match first {
@@ -37,11 +37,22 @@ namespace Eventually {
 
     theorem weaken({ own: Rights }, { P, Q: Views }, { v: View }, first: Eventually(own, P, v), implies: (w: View) → P(w) → Q(w)): Eventually(own, Q, v) { then(own := own, P := P, Q := Q, v := v, first, |w, h| Eventually::now(w, implies(w, h))) }
 
-    // One instruction. What follows has to work for every choice of what it leaves undefined.
-    theorem instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: Decodes(bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) {
+    // One instruction that runs as a whole.
+    theorem whole_instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, whole: Instr::resumes(i) == false, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) {
         let n = List::length(bytes);
-        Eventually::step(v, View::Restarts(v, i, n), View::Next(v, i, n), Inl(Refl()), |w, again| InstrAt::steps(own, sound, v, i, bytes, decodes, here, met, w, again), |w, k| along(own := own, Q := Q, flip(k.snd), then(k.fst)))
+        Eventually::step(v, |w| View::Restarts(own, v, i, n, w), View::Next(v, i, n), View::restarts_here(own, v, i, n), |w, again| InstrAt::steps(own, sound, v, i, whole, bytes, decodes, here, met, w, again), |w, k| along(own := own, Q := Q, flip(k.snd), then(k.fst)))
     }
+
+    // One instruction. What follows has to work for every choice of what it leaves undefined.
+    theorem instr_with({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) {
+        match i generalizing (decodes, met, then) {
+            string(s) => Strings::instr(own := own, sound, Q := Q, v, bytes, s, decodes, here, met(Undefined::some), then(Undefined::some)),
+            _ => whole_instr(own := own, sound, Q := Q, v, bytes, i, Refl(), decodes, here, met, then)
+        }
+    }
+
+    // One that every processor has.
+    theorem instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: Decodes(bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) { instr_with(own := own, sound, Q := Q, v, bytes, i, Decodes::with_features(own.features, bytes, i, decodes), here, met, then) }
 
     // Done, or at the head of the loop again with a smaller measure.
     inductive Around(Inv: Nat → Views, Q: Views, k: Nat, w: View) {

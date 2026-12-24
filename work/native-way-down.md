@@ -6,33 +6,46 @@ reviewed: 2026-12-24
 Every function that `by read` accepts compiles to x86-64 bytes, with a theorem that calling the bytes gives what the function gives. A C program can link the result.
 
 ## Evidence
-- `sum` over a list of bytes is 92 bytes of machine code, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
+- `sum` over a list of words is 42 bytes of machine code, the same loop as gcc's, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
 - `twice_right` says the same for a routine that calls another, and `fibonacci_room` how much stack a recursive one needs: two words for each level.
 - `needs_no_plan`: the choice of registers is never a reason to refuse a routine. If a plan doesn't pass, there is code that keeps each word in a slot of its own.
-- 65 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
+- Every routine in `lib/native/examples` compiles, among them those with calls.
+- Tables of constants lie in front of the code, once in each file. `crc32` with its table of 1024 bytes gave the same as a plain C version for 3,000 buffers. `constants_there`: every table that a program uses is found.
+- Arguments beyond the sixth word are on the stack, as in C. Functions of 8 to 11 words that call each other gave the same as C for 20,000 random inputs each.
+- Preconditions and overlapping buffers are tested at a call from C also for functions with more than six words of arguments. The test finds the others on the stack, and gives them back. It may use a table of constants.
+- A buffer may be one of several, depending on a test, in a loop that swaps two, or after a recursive call. The compiler knows which ones it can be, and a C program has chosen between buffers and tables.
+- Words that only wait for the end of a loop are saved before it. `matmul_32` has no saves in its loops, and runs in 3.3 cycles for a product and not 4.1.
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
-- `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
-- For the byte loops the code takes 1.5 to 3 times as long as gcc `-O2` without vectors, and for binary search 5.6 times. Most of the difference is in the code that arrives: loops are there two or three times.
+- `sum`, `memchr`, `memcmp`, `memcpy`, binary search, `sort`, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
+- All 24 programs of [the race](../bench/results/README.md) compile, with the reader and the optimizer as they are on master.
+- The pieces of a routine may stand in any order (`order_right`), so a loop has one jump in each round. A word that is clear above isn't cleared again. `x / 10` on `u64` can be a product: `both_halves` and `tenth` gave the same as C for 2 million inputs.
+- A whole program is proved, too: `hello` (243 bytes) and `cat` (370) of `lib/native/examples` run on Linux without C, a linker or `libc`, and `main_works` says what they ask for, whatever Linux answers. Their code is written in the compiler's language, since the reader doesn't make system calls yet ([[native-reader-calls-to-the-outside]]).
+- A function may hand on a part of a buffer: `prefix` and `suffix` are operations, and the part keeps the number of the whole one.
+- A short test of a loop stands at the end of each arm that goes on with it, a stored word that the next round reads has its address first, and a constant is stored without a register. `bubble_pass` went from 4.9 cycles for each item to 1.7 (gcc 1.3), and `utf8_valid` from 3.8 to 1.7. None of these can make code wrong: they are guesses before the proof.
+- If the direction flag was clear at the call, it's clear at the return, and nothing is assumed about the caller (`Still_up` in `frame`).
+- Values of 128 bits go to the vector registers (from the x86 session).
+- The last full `scripts/test` of this branch was on aaa30d337: 1193 passed, 4 failed, 17 ignored. One failure was from here and is fixed. The other three failed on `claude/next` 8f2e3dd66 without this branch, too.
+- `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
 
 ## Remaining
-- Refused: tables of constants (2), and `sort` and `planned`, which the reader reads twice.
-- The reader also makes a call for each result, so a callee that changes a buffer and gives back a word can't be called.
-- More than six words of arguments, or eight of results.
-- Some tests on a program are still ours and should be theorems, such as that the summaries of routines settle. Section 10 of the design lists every test that can refuse a program.
-- Words that live across a call always go to the stack, and a last call isn't a jump.
-- Nothing follows the processor model yet.
+- Refused: changing a table of constants.
+- More than eight words of results.
+- Three tests on a program are still ours and should be theorems: that a store goes to a buffer that the callers know of, that the encoder has bytes for each line, and at most 8 words of results. Section 10 of the design lists every test that can refuse a program.
+- Outside loops, words that live across a call go to the stack. A last call isn't a jump. A word is moved more often than needed [around a call to the outside](../issues/native-moves-around-given-calls.md) and [in the rounds of SHA-256](../issues/native-moves-in-sha256-rounds.md).
+- Nothing follows the processor model yet, and nobody chooses where a loop starts ([[native-loop-placement]]).
 - Object files are in a [note of their own](native-object-files.md).
 
 ## Decision
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order, since a program that is refused is worse than a slow one: tables of constants, more than six words of arguments. Then the tests that should be theorems, and last calls as jumps.
+In this order: `copy` as `cld; rep movsb` (question 170), which is 29 times slower than C today; the moves in `sha256`; a constant that is written twice; a product with a constant that is loaded first; last calls as jumps; short jumps (a list of guesses, and long ones if a guess is wrong, as with plans).
 
-The reader has a session of its own (`claude/reader`). A change that reads every loop and call once is on `claude/fervent-gauss-9xhxga`, with [its issue](../issues/native-reader-one-loop-for-all-values.md).
+The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 
 ## Handoff
-- `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine).
-- Calls: `convention` (what a routine changes and keeps), `across` (what a call means to the caller), `callee` and `called_back` (that the call instruction does this), `parts` (a program and its stack), `program` (`compile`) and `compiled` (the theorem).
+- `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `order` (which piece comes next, a guess), `place` and `laid` (jumps, for any order), `high` (which bits are clear), `divide` (division and long products), `encoded` (bytes), `called` (the frame and the return), `direction` (the flag DF), `ahead` (addresses before a stored word), `room` and `main` (a whole program), `given` and `given_right` (system calls), `wide` and `row` (vector registers), `finished` (one routine), `no_plan` (`needs_no_plan`).
+- Buffers: `names` (which ones a number may mean), `renamed` (what that says about stores), `landed` (at labels).
+- Calls: `convention` (what a routine changes and keeps), `across` (what a call means to the caller), `callee` and `called_back` (that the call instruction does this), `parts` (a program and its stack), `program` (`compile`) `agrees` and `settled` (the look ahead is right), and `compiled` (the theorem).
 - [[native-reader-one-loop-for-all-values]], [[x86-import-changes-number-operators]] and [[constructor-pattern-depends-on-loaded-modules]] came up on the way.
 - To see bytes or listings, write a definition and print it: `scripts/capped target/release/examples/print lib target/k1-cache FILE NAME,NAME` (`crates/k1-bench/examples/print.rs`).

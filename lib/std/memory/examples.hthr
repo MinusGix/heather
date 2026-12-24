@@ -1,0 +1,134 @@
+// Small programs with memory of their own, and what they do.
+import std::core;
+import std::core::loop;
+import self::vec;
+import self::hash_map;
+import std::finite::sorted;
+
+fn squares(n: Nat) → Vec<Nat> {
+    let mut v := Vec::with_room(n);
+    for i in n {
+        v.push(i * i);
+    }
+    v
+}
+
+// What it should be, without a vector and without a loop.
+fn first_squares(n: Nat) → List<Nat> {
+    match n {
+        0 => Nil,
+        i + 1 with (before) => append(before, [i * i])
+    }
+}
+
+theorem squares_right(n: Nat): squares(n).items = first_squares(n) {
+    Loop::count_rule(squares::loop(n), Refl(), λ i v => v.items = first_squares(i), λ i v _ same => by rw(same), Vec::new(), Refl())
+}
+
+// # Counting words
+fn or_zero(n: Option<Nat>) → Nat {
+    match n {
+        None => 0,
+        Some(n) => n
+    }
+}
+
+// One more than there was.
+fn HashMap::count_in<K: Hash + Compare>(self: &mut HashMap<K, Nat>, word: K) {
+    let _ := self.insert(word, or_zero(self.get(word)) + 1);
+}
+
+// How often each word occurs.
+fn count_words<K: Hash + Compare>(words: List<K>) → HashMap<K, Nat> {
+    let mut m := HashMap::new;
+    for word in words {
+        m.count_in(word);
+    }
+    m
+}
+
+// What `count_words` should say about a word that occurs `n` times.
+fn times(n: Nat) → Option<Nat> {
+    match n {
+        0 => None,
+        _ + 1 => Some(n)
+    }
+}
+
+// The same if there were some before.
+fn more(before: Option<Nat>, n: Nat) → Option<Nat> {
+    match n {
+        0 => before,
+        _ + 1 => match before {
+            None => Some(n),
+            Some(b) => Some(b + n)
+        }
+    }
+}
+
+theorem more_same(before: Option<Nat>, n: Nat): more(Some(or_zero(before) + 1), n) = more(before, 1 + n) {
+    match n {
+        0 => match before {
+            None => Refl(),
+            Some(_) => Refl()
+        },
+        j + 1 => match before {
+            None => cong(Some, _, _, by omega),
+            Some(b) => cong(Some, _, _, by omega)
+        }
+    }
+}
+
+// Counting one word in is right for what was there and what is still to come.
+theorem more_after<K: Hash + Compare>(m: HashMap<K, Nat>, w: K, rest: List<K>, k: K): more((HashMap::count_in(m, w)).get(k), rest.count(k)) = more(m.get(k), [w, ..rest].count(k)) {
+    have count: ([w, ..rest].count(k) = (if k = w { 1 } else { 0 }) + rest.count(k)) := Refl();
+    rw(count, HashMap::get_insert(m, w, _, k));
+    if h: k = w {
+        rw(h);
+        more_same(m.get(w), rest.count(w))
+    } else {
+        Refl()
+    }
+}
+
+theorem count_words_right<K: Hash + Compare>(words: List<K>, k: K): count_words(words).get(k) = times(words.count(k)) {
+    have start: more((HashMap::new<K, Nat>).get(k), words.count(k)) = times(words.count(k)) := {
+        rw(HashMap::get_new(k));
+        match words.count(k) {
+            0 => Refl(),
+            _ + 1 => Refl()
+        }
+    };
+    Loop::each_rule(count_words::loop, Refl(), λ rest m => more(m.get(k), rest.count(k)) = times(words.count(k)), λ w rest m so_far => trans(_, _, _, more_after(m, w, rest, k), so_far), words, HashMap::new, start)
+}
+
+// The order of the words makes no difference, not even to where they are in memory.
+theorem any_order<K: Hash + Compare>({ words, others: List<K> }, same: Perm(K, words, others)): count_words(words) = count_words(others) {
+    HashMap::ext(FinMap::ext(λ k => {
+        rw(-HashMap::get_map(_, k), -HashMap::get_map(_, k), count_words_right, count_words_right, List::count_perm(same, k));
+        Refl()
+    }))
+}
+
+// The table grows with its entries, and is small again when they are gone.
+fn filled(n: Nat) → HashMap<Nat, Nat> {
+    let mut m := HashMap::new;
+    for i in n {
+        let _ := m.insert(i, i + 100);
+    }
+    m
+}
+
+theorem grows: map([0, 3, 4, 6, 7, 12, 13], λ n => (filled(n)).level) = [0, 0, 1, 1, 2, 2, 3] { Refl() }
+
+theorem finds: map([0, 5, 12, 13], (filled(13)).get) = [Some(100), Some(105), Some(112), None] { Refl() }
+
+fn emptied → HashMap<Nat, Nat> {
+    let mut m := filled(7);
+    for i in 6 {
+        let _ := m.remove(i);
+    }
+    m
+}
+
+theorem small_again: emptied.level = 0 ∧ emptied.len() = 1 ∧ emptied.get(6) = Some(106) { ⟨Refl(), Refl(), Refl()⟩ }

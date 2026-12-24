@@ -37,10 +37,13 @@ import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Tree;
 import x86::Thread::View;
 import native::table;
+import self::direction;
 import self::flow;
 import self::laid;
+import self::arrives;
 import self::place;
 import self::frame;
+import self::row;
 import self::convention;
 import native::machine::does::{ Native::Does };
 import self::does;
@@ -53,19 +56,21 @@ import self::plan;
 import self::routine;
 
 namespace Native {
-    // `w` is as `v` but for the stack pointer, the flags and where the thread is.
+    // `w` is as `v` but for the stack pointer, the flags but DF, and where the thread is.
     struct Resized(v, w: View, sp: Linear) {
         regs: all_regs(w.gpr) = all_regs(v.gpr),
         sp: w.gpr.rsp = sp,
         mem: w.mem = v.mem,
-        kept: w.kept = v.kept
+        kept: w.kept = v.kept,
+        vec: w.vec = v.vec,
+        up: w.flags.df = v.flags.df
     }
 
     fn stack_ins(o: AluOp, n: Nat) → Instr { Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::ofNat(8 * n)))), FlagEffect::set)) }
 
-    theorem stack_added(own: Rights, v: View, n: Nat, u: Undefined): Does(own, Act::run(u, stack_ins(AluOp::add, n)), v, λ _ w => Resized(v, w, BitVec::add(v.gpr.rsp, BitVec::ofNat(8 * n)))) { ((), Resized::mk(Refl(), Refl(), Refl(), Refl())) }
+    theorem stack_added(own: Rights, v: View, n: Nat, u: Undefined): Does(own, Act::run(u, stack_ins(AluOp::add, n)), v, λ _ w => Resized(v, w, BitVec::add(v.gpr.rsp, BitVec::ofNat(8 * n)))) { ((), Resized::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())) }
 
-    theorem stack_taken(own: Rights, v: View, n: Nat, u: Undefined): Does(own, Act::run(u, stack_ins(AluOp::sub, n)), v, λ _ w => Resized(v, w, BitVec::sub(v.gpr.rsp, BitVec::ofNat(8 * n)))) { ((), Resized::mk(Refl(), Refl(), Refl(), Refl())) }
+    theorem stack_taken(own: Rights, v: View, n: Nat, u: Undefined): Does(own, Act::run(u, stack_ins(AluOp::sub, n)), v, λ _ w => Resized(v, w, BitVec::sub(v.gpr.rsp, BitVec::ofNat(8 * n)))) { ((), Resized::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())) }
 
     // The thread is back at the caller: the return address is off the stack.
     struct Back(v, w: View, to: Linear) {
@@ -73,23 +78,29 @@ namespace Native {
         sp: w.gpr.rsp = BitVec::add(v.gpr.rsp, BitVec::ofNat(8)),
         rip: w.rip = to,
         mem: w.mem = v.mem,
-        kept: w.kept = v.kept
+        kept: w.kept = v.kept,
+        vec: w.vec = v.vec,
+        up: w.flags.df = v.flags.df
     }
 
-    theorem ret_does(own: Rights, v: View, to: Linear, low: Low(to), may: Rights::Reads(own, Range::mk(v.gpr.rsp, 8)), there: Bytewise::word(v.mem, 64, 8, v.gpr.rsp) = to, u: Undefined): Does(own, Act::run(u, Asm::ret), v, λ _ w => Back(v, w, to)) { ((Rights::reading(v.gpr.rsp, 8, may), (low_at(_, _, there, low), ())), Back::mk(Refl(), Refl(), there, Refl(), Refl())) }
+    theorem back_some(v: View, to: Linear): Exists<View>(λ w => Back(v, w, to)) { ⟨v with { gpr = v.gpr with { rsp = BitVec::add(v.gpr.rsp, BitVec::ofNat(8)) }, rip = to }, Back::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩ }
+
+    theorem ret_does(own: Rights, v: View, to: Linear, low: Low(to), may: Rights::Reads(own, Range::mk(v.gpr.rsp, 8)), there: Bytewise::word(v.mem, 64, 8, v.gpr.rsp) = to, u: Undefined): Does(own, Act::run(u, Asm::ret), v, λ _ w => Back(v, w, to)) { ((Rights::reading(v.gpr.rsp, 8, may), (low_at(_, _, there, low), ())), Back::mk(Refl(), Refl(), there, Refl(), Refl(), Refl(), Refl())) }
 
     // ## Room on the stack
+    theorem resized_some(v: View, sp, to: Linear): Exists<View>(λ w => Pair<Resized(v, w, sp), w.rip = to>) { ⟨v with { gpr = v.gpr with { rsp = sp }, rip = to }, (Resized::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()), Refl())⟩ }
+
     theorem make_room(own: Rights, sound: Rights::Sound(own), sp: Linear, v: View, la: Linear, n: Nat, top: BitVec::add(sp, BitVec::ofNat(8 * n)) = v.gpr.rsp, at_: v.rip = la, there: Lines(own, la, lines_of(stack_by(AluOp::sub, n)))): Eventually(own, λ w => Pair<Resized(v, w, sp), w.rip = past_lines(la, lines_of(stack_by(AluOp::sub, n)))>, v) {
         match n generalizing (top, there) {
-            Zero => Eventually::now(v, (Resized::mk(Refl(), chain(flip(top), Linear::plus_zero(sp)), Refl(), Refl()), at_)),
-            Succ(n) => Eventually::weaken(line_does(own, sound, λ w => Resized(View::at(v, past_line(v.rip, or_none(encoded(stack_ins(AluOp::sub, Succ(n)))))), w, _), v, la, _, stack_ins(AluOp::sub, Succ(n)), Refl(), at_, there, λ u => stack_taken(own, _, Succ(n), u)), λ w g => (Resized::mk(g.fst.regs, chain(g.fst.sp, chain(map_eq(λ(a: Linear) => BitVec::sub(a, BitVec::ofNat(8 * Succ(n))), _, _, flip(top)), BitVec::add_sub_cancel(sp, _))), g.fst.mem, g.fst.kept), g.snd))
+            Zero => Eventually::now(v, (Resized::mk(Refl(), chain(flip(top), Linear::plus_zero(sp)), Refl(), Refl(), Refl(), Refl()), at_)),
+            Succ(n) => Eventually::weaken(line_does(own, sound, λ w => Resized(View::at(v, past_line(v.rip, or_none(encoded(stack_ins(AluOp::sub, Succ(n)))))), w, _), v, la, _, stack_ins(AluOp::sub, Succ(n)), Refl(), at_, there, λ u => stack_taken(own, _, Succ(n), u)), λ w g => (Resized::mk(g.fst.regs, chain(g.fst.sp, chain(map_eq(λ(a: Linear) => BitVec::sub(a, BitVec::ofNat(8 * Succ(n))), _, _, flip(top)), BitVec::add_sub_cancel(sp, _))), g.fst.mem, g.fst.kept, g.fst.vec, g.fst.up), g.snd))
         }
     }
 
     theorem give_back(own: Rights, sound: Rights::Sound(own), v: View, la: Linear, n: Nat, at_: v.rip = la, there: Lines(own, la, lines_of(stack_by(AluOp::add, n)))): Eventually(own, λ w => Pair<Resized(v, w, BitVec::add(v.gpr.rsp, BitVec::ofNat(8 * n))), w.rip = past_lines(la, lines_of(stack_by(AluOp::add, n)))>, v) {
         match n generalizing (there) {
-            Zero => Eventually::now(v, (Resized::mk(Refl(), flip(Linear::plus_zero(v.gpr.rsp)), Refl(), Refl()), at_)),
-            Succ(n) => Eventually::weaken(line_does(own, sound, λ w => Resized(View::at(v, past_line(v.rip, or_none(encoded(stack_ins(AluOp::add, Succ(n)))))), w, _), v, la, _, stack_ins(AluOp::add, Succ(n)), Refl(), at_, there, λ u => stack_added(own, _, Succ(n), u)), λ w g => (Resized::mk(g.fst.regs, g.fst.sp, g.fst.mem, g.fst.kept), g.snd))
+            Zero => Eventually::now(v, (Resized::mk(Refl(), flip(Linear::plus_zero(v.gpr.rsp)), Refl(), Refl(), Refl(), Refl()), at_)),
+            Succ(n) => Eventually::weaken(line_does(own, sound, λ w => Resized(View::at(v, past_line(v.rip, or_none(encoded(stack_ins(AluOp::add, Succ(n)))))), w, _), v, la, _, stack_ins(AluOp::add, Succ(n)), Refl(), at_, there, λ u => stack_added(own, _, Succ(n), u)), λ w g => (Resized::mk(g.fst.regs, g.fst.sp, g.fst.mem, g.fst.kept, g.fst.vec, g.fst.up), g.snd))
         }
     }
 
@@ -106,6 +117,13 @@ namespace Native {
         (two.fst, eq_subst_l(λ(a: Linear) => Lines(own, a, lines_of(ys)), past_size(la, lines_of(xs)), two.snd))
     }
 
+    // The code at `la` starts with `cld`. The rest of it can count on DF.
+    theorem from_here_up({ own: Rights }, sound: Rights::Sound(own), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([clear_up])), { Q: Views }, then: Eventually(own, Q, View::at(going_up(v), past_lines(la, lines_of([clear_up]))))): Eventually(own, Q, v) {
+        let bytes := or_none(encoded(clear_up));
+        let next := λ(a: Linear) => View::at(going_up(v), past_line(a, bytes));
+        Eventually::then(line_does(own, sound, λ w => next(v.rip) = w, v, la, bytes, clear_up, Refl(), at_, there, λ u => ((), Refl())), λ w h => Eventually::along(chain(map_eq(next, _, _, flip(at_)), h.fst), then))
+    }
+
     fn tag_code(many: Bool, k: Nat) → List<Instr> { way(many, [Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k)))))], Nil) }
 
     fn tagged(many: Bool, k: Nat, s: Mach) → Mach { way(many, Mach::set(s, 0, way_number(k)), s) }
@@ -117,44 +135,27 @@ namespace Native {
         }
     }
 
-    // ## The caller's part of the stack
-    // The return address is right above the frame.
-    fn top({ own: Rights }, f: Frame(own)) → Linear { BitVec::add(f.sp, BitVec::ofNat(8 * f.slots)) }
+    // ## The return address
+    // It is right above the `n` slots of the routine's own, in the slot `n` of its frame.
+    theorem next_slot({ own: Rights }, f: Frame(own), n: Nat): BitVec::add(slot_at(f, n), BitVec::ofNat(8)) = slot_at(f, Succ(n)) { chain(Linear::plus_plus(f.sp, 8 * n, 8), map_eq(λ(k: Nat) => BitVec::add(f.sp, BitVec::ofNat(k)), _, _, (by omega: 8 * n + 8 = 8 * Succ(n)))) }
 
-    fn return_range({ own: Rights }, f: Frame(own)) → Range { Range::mk(top(f), 8) }
-
-    theorem above_small(i, n, p, q: Nat, i8: i < 8, small: 8 * n < p, up: p + 8 <= q): 8 * n + i < q { by omega }
-
-    theorem not_inside(i, n, o: Nat, p: o = 8 * n + i, h: o < 8 * n): Empty { by omega }
-
-    theorem above_frame({ own: Rights }, f: Frame(own), a: Linear, in_: Range::Has(return_range(f), a), h: Range::Has(frame_range(f), a)): Empty {
-        let i := Bits::toNat(BitVec::sub(a, top(f)));
-        let n := f.under + f.slots;
-        have a_is: BitVec::add(f.low, BitVec::ofNat(8 * n + i)) = a := chain(flip(from_low(f, f.slots, i)), Linear::reach(top(f), a));
-        have far: Bits::toNat(BitVec::sub(a, f.low)) = 8 * n + i := chain(flip(map_eq(λ(x: Linear) => Bits::toNat(BitVec::sub(x, f.low)), _, _, a_is)), Linear::between(f.low, 8 * n + i, above_small(i, n, _, _, in_, f.small, le_of_leb(pow(2, 31) + 8, pow(2, 64), Refl()))));
-        not_inside(i, n, _, far, h)
-    }
-
-    // The thread has returned to `to`: the registers and the program's memory are as `s`
-    // says, and the stack is as before the call.
-    struct Home(own: Rights, f: Frame(own), s: Mach, to: Linear, w: View) {
+    // The thread has returned to `to`: the registers, the slots and the program's memory are
+    // as `s` says, and the stack is as before the call.
+    struct Home(own: Rights, f: Frame(own), n: Nat, s: Mach, to: Linear, w: View) {
         rip: w.rip = to,
-        sp: w.gpr.rsp = BitVec::add(top(f), BitVec::ofNat(8)),
+        sp: w.gpr.rsp = slot_at(f, Succ(n)),
         regs: (l: Nat) → l < 15 → nth(all_regs(w.gpr), l) = Some(s.at(l)),
-        mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → w.mem(a) = s.mem(a),
-        kept: w.kept = f.kept
+        slots: (j: Nat) → j < f.slots → Bytewise::word(w.mem, 64, 8, slot_at(f, j)) = s.at(15 + j),
+        mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → w.mem(a) = s.mem.bytes(a),
+        kept: w.kept = f.kept,
+        row: Second(s.at, w),
+        up: Still_up(f, w)
     }
 
-    // What the caller left there: the address to return to.
-    struct Caller(own: Rights, f: Frame(own), to: Linear) {
-        low: Low(to),
-        reads: Rights::Reads(own, return_range(f))
-    }
-
-    theorem ret_runs({ own: Rights }, f: Frame(own), to: Linear, c: Caller(own, f, to), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::ret])), sp: v.gpr.rsp = top(f), back: Bytewise::word(v.mem, 64, 8, top(f)) = to): Eventually(own, λ w => Back(v, w, to), v) {
+    theorem ret_runs({ own: Rights }, f: Frame(own), n: Nat, own_: n < f.slots, to: Linear, low: Low(to), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::ret])), sp: v.gpr.rsp = slot_at(f, n), back: Bytewise::word(v.mem, 64, 8, slot_at(f, n)) = to): Eventually(own, λ w => Back(v, w, to), v) {
         step_lines(own, f.sound, _, v, la, _, Asm::ret, at_, there, λ u => {
-            let r := ret_does(own, View::at(v, past_line(v.rip, or_none(encoded(Asm::ret)))), to, c.low, eq_subst_l(λ(a: Linear) => Rights::Reads(own, Range::mk(a, 8)), sp, c.reads), eq_subst_l(λ(a: Linear) => Bytewise::word(v.mem, 64, 8, a) = to, sp, back), u);
-            (r.fst, Eventually::now(_, Back::mk(r.snd.regs, r.snd.sp, r.snd.rip, r.snd.mem, r.snd.kept)))
+            let r := ret_does(own, View::at(v, past_line(v.rip, or_none(encoded(Asm::ret)))), to, low, eq_subst_l(λ(a: Linear) => Rights::Reads(own, Range::mk(a, 8)), sp, λ a in_ => Inr(f.writes(a, slot_inside(f, n, own_, a, in_)))), eq_subst_l(λ(a: Linear) => Bytewise::word(v.mem, 64, 8, a) = to, sp, back), u);
+            (r.fst, Eventually::now(_, Back::mk(r.snd.regs, r.snd.sp, r.snd.rip, r.snd.mem, r.snd.kept, r.snd.vec, r.snd.up)))
         })
     }
 
@@ -165,13 +166,28 @@ namespace Native {
         }
     }
 
-    theorem return_runs({ own: Rights }, f: Frame(own), to: Linear, c: Caller(own, f, to), many: Bool, k: Nat, s: Mach, v: View, la: Linear, h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, lines_of(return_code(f.slots, many, k))), back: Bytewise::word(s.mem, 64, 8, top(f)) = to): Eventually(own, λ w => Home(own, f, tagged(many, k, s), to, w), v) {
+    // The number of the way is in register 0, and changes no slot.
+    theorem tagged_slot(many: Bool, k: Nat, s: Mach, j: Nat): (tagged(many, k, s)).at(15 + j) = s.at(15 + j) {
+        match many {
+            true => put_other(s.at, 0, 15 + j, way_number(k), reg_not_slot(0, j, le_of_leb(1, 15, Refl()))),
+            false => Refl()
+        }
+    }
+
+    theorem home_some({ own: Rights }, f: Frame(own), n: Nat, s: Mach, to: Linear, v: View): Exists<View>(λ w => Home(own, f, n, s, to, w)) {
+        let some := has_view(f, s, v);
+        let w := some.witness;
+        let h := some.proof.fst;
+        ⟨w with { gpr = w.gpr with { rsp = slot_at(f, Succ(n)) }, rip = to }, Home::mk(Refl(), Refl(), h.regs, h.slots, h.mem, h.kept, h.row, h.up)⟩
+    }
+
+    theorem return_runs({ own: Rights }, f: Frame(own), n: Nat, own_: n < f.slots, to: Linear, low: Low(to), many: Bool, k: Nat, s: Mach, v: View, la: Linear, h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, lines_of(return_code(n, many, k))), back: s.at(15 + n) = to): Eventually(own, λ w => Home(own, f, n, tagged(many, k, s), to, w), v) {
         let a := two_parts(own, la, tag_code(many, k), _, there);
-        let b := two_parts(own, _, stack_by(AluOp::add, f.slots), [Asm::ret], a.snd);
-        Eventually::then(tag_right(f, many, k, s, v, la, h, at_, a.fst), λ x g => Eventually::then(give_back(own, f.sound, x, _, f.slots, g.snd, b.fst), λ y r => {
-            have sp: y.gpr.rsp = top(f) := chain(r.fst.sp, map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * f.slots)), _, _, g.fst.sp));
-            have there: Bytewise::word(y.mem, 64, 8, top(f)) = to := chain(Bytewise::same_word(_, _, 64, 8, _, λ a in_ => chain(map_eq(λ(m: Bytewise) => m(a), _, _, r.fst.mem), chain(g.fst.mem(a, above_frame(f, a, in_)), map_eq(λ(m: Bytewise) => m(a), _, _, tagged_mem(many, k, s))))), back);
-            Eventually::weaken(ret_runs(f, to, c, y, _, r.snd, b.snd, sp, there), λ z q => Home::mk(q.rip, chain(q.sp, map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp)), λ l below_ => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, chain(q.regs, r.fst.regs)), g.fst.regs(l, below_)), λ a out => chain(map_eq(λ(m: Bytewise) => m(a), _, _, chain(q.mem, r.fst.mem)), g.fst.mem(a, out)), chain(q.kept, chain(r.fst.kept, g.fst.kept))))
+        let b := two_parts(own, _, stack_by(AluOp::add, n), [Asm::ret], a.snd);
+        Eventually::then(tag_right(f, many, k, s, v, la, h, at_, a.fst), λ x g => Eventually::then(give_back(own, f.sound, x, _, n, g.snd, b.fst), λ y r => {
+            have sp: y.gpr.rsp = slot_at(f, n) := chain(r.fst.sp, map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * n)), _, _, g.fst.sp));
+            have there: Bytewise::word(y.mem, 64, 8, slot_at(f, n)) = to := chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, n)), _, _, r.fst.mem), chain(g.fst.slots(n, own_), chain(tagged_slot(many, k, s, n), back)));
+            Eventually::weaken(ret_runs(f, n, own_, to, low, y, _, r.snd, b.snd, sp, there), λ z q => Home::mk(q.rip, chain(q.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, n))), λ l below_ => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, chain(q.regs, r.fst.regs)), g.fst.regs(l, below_)), λ j below_ => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, chain(q.mem, r.fst.mem)), g.fst.slots(j, below_)), λ a out => chain(map_eq(λ(m: Bytewise) => m(a), _, _, chain(q.mem, r.fst.mem)), g.fst.mem(a, out)), chain(q.kept, chain(r.fst.kept, g.fst.kept)), row_seen(g.fst.row, chain(q.vec, r.fst.vec)), λ was => chain(q.up, chain(r.fst.up, g.fst.up(was)))))
         }))
     }
 
@@ -220,38 +236,42 @@ namespace Native {
 
     // ## A call
     // What the thread has when the routine is called.
-    struct Called(own: Rights, f: Frame(own), base: Linear, lines: List<AsmLine>, s: Mach, v: View) {
+    struct Called(own: Rights, f: Frame(own), n: Nat, base: Linear, lines: List<AsmLine>, s: Mach, v: View) {
         at_: v.rip = base,
         there: Lines(own, base, lines),
         low: Low(after_bytes(base, code_size(lines))),
-        sp: top(f) = v.gpr.rsp,
+        sp: slot_at(f, n) = v.gpr.rsp,
         regs: (l: Nat) → l < 15 → nth(all_regs(v.gpr), l) = Some(s.at(l)),
         slots: (j: Nat) → j < f.slots → Bytewise::word(v.mem, 64, 8, slot_at(f, j)) = s.at(15 + j),
-        mem: v.mem = s.mem,
-        kept: v.kept = f.kept
+        mem: v.mem = s.mem.bytes,
+        kept: v.kept = f.kept,
+        row: Second(s.at, v),
+        up: Still_up(f, v)
     }
 
-    theorem whole_runs({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, at_: Site, to: Linear, c: Caller(own, f, to), flow: PlaceFlow(), many: Bool, count: Nat, base: Linear, calls: CallsRun(f, conv, K, base, at_), s: Mach, v: View, h: Called(own, f, base, whole_lines(at_, f.slots, flow, many, count), s, v), Q: Nat → Mach → Sort, e: Ends(machine(f, conv, K), flow)(Q)(s), good: (l: Nat) → (t: Mach) → Q(l)(t) → Pair<l < count, Bytewise::word(t.mem, 64, 8, top(f)) = to>): Eventually(own, λ w => Exists<Nat>(λ l => Exists<Mach>(λ t => Pair<Q(l)(t), Home(own, f, tagged(many, l, t), to, w)>)), v) {
-        let start := lines_of(stack_by(AluOp::sub, f.slots));
+    theorem whole_runs({ own: Rights }, f: Frame(own), n: Nat, own_: n < f.slots, conv: Routine → Convention, K: Calls, at_: Site, to: Linear, low: Low(to), flow: PlaceFlow(), many: Bool, count: Nat, base: Linear, program: InProgram(own, f, conv, K, base, at_), s: Mach, v: View, h: Called(own, f, n, base, whole_lines(at_, n, flow, many, count), s, v), Q: Nat → Mach → Sort, e: Ends(machine(f, conv, K), flow)(Q)(s), good: (l: Nat) → (t: Mach) → Q(l)(t) → Pair<l < count, t.at(15 + n) = to>): Comes_to(own, frame_shown(f), λ t w => Exists<Nat>(λ l => Pair<Q(l)(t), Home(own, f, n, tagged(many, l, t), to, w)>), s, v) {
+        let start := lines_of(stack_by(AluOp::sub, n));
         let size := code_size(start);
-        let rs := returns(f.slots, many, count)(0);
-        let end := size + flow_length(flow);
-        let body := flow_lines(at_, flow)(size, starts(rs)(end), Some(0));
-        let z := sizes(f, conv, K, base, at_, calls);
+        let rs := returns(n, many, count)(0);
+        let rows := ordered(flow);
+        let s_ := starts_of(step_sizing, rows)(size);
+        let end := s_.end;
+        let body := stand(step_coding(at_), rows, s_, starts(rs)(end), size);
+        let z := sizes(f, conv, K, base, at_, program);
         let a := lines_append(own, base, start, append(body, all_lines(rs)), h.there);
         let b := lines_at(own, base, size, body, all_lines(rs), a.snd);
-        have long: code_size(body) = flow_length(flow) := place_size(own, base, z, flow)(size, starts(rs)(end), Some(0));
-        have rest_: Lines(own, after_bytes(base, end), all_lines(rs)) := eq_subst_r(λ(n: Nat) => Lines(own, after_bytes(base, size + n), all_lines(rs)), long, b.snd);
-        have all: code_size(whole_lines(at_, f.slots, flow, many, count)) = end + code_size(all_lines(rs)) := chain(size_append(start, _), chain(map_eq(λ(n: Nat) => size + n, _, _, chain(size_append(body, all_lines(rs)), map_eq(λ(n: Nat) => n + code_size(all_lines(rs)), _, _, long))), add_assoc_r(size, _, _)));
+        have long: size + code_size(body) = end := flow_sized(at_, flow, size, starts(rs)(end));
+        have rest_: Lines(own, after_bytes(base, end), all_lines(rs)) := eq_subst_r(λ(n: Nat) => Lines(own, after_bytes(base, n), all_lines(rs)), long, b.snd);
+        have all: code_size(whole_lines(at_, n, flow, many, count)) = end + code_size(all_lines(rs)) := chain(size_append(start, _), chain(map_eq(λ(n: Nat) => size + n, _, _, size_append(body, all_lines(rs))), chain(add_assoc_r(size, _, _), map_eq(λ(n: Nat) => n + code_size(all_lines(rs)), _, _, long))));
         have lows: (l: Nat) → Low(after_bytes(base, starts(rs)(end, l))) := starts_low(own, f.sound, base, rs)(end, rest_, low_at(_, _, map_eq(after_bytes(base), _, _, flip(all)), h.low));
-        have low_end: Low(after_bytes(base, end)) := low_at(_, _, map_eq(after_bytes(base), _, _, first_start(rs, end)), lows(0));
-        have laid: Laid(own, written(f, conv, K, base, at_, calls), flow)(after_bytes(base, size), λ l => after_bytes(base, starts(rs)(end, l))) := place_joined(own, f.sound, base, z, flow)(size, starts(rs)(end), λ l => after_bytes(base, starts(rs)(end, l)), λ l => Refl(), Some(0), lows, low_end, first_start(rs, end), b.fst);
-        Eventually::then(make_room(own, f.sound, f.sp, v, base, f.slots, h.sp, h.at_, a.fst), λ x g => {
-            have now: Holds(own, f, s, x) := Holds::mk(λ l below_ => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, g.fst.regs), h.regs(l, below_)), g.fst.sp, λ j below_ => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, g.fst.mem), h.slots(j, below_)), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, chain(g.fst.mem, h.mem)), chain(g.fst.kept, h.kept));
-            Eventually::then(laid_runs(own, f.sound, written(f, conv, K, base, at_, calls), flow)(Q, s, e, after_bytes(base, size), λ l => after_bytes(base, starts(rs)(end, l)), x, laid, lows, now, chain(g.snd, past_size(base, start))), λ y g => match g {
-                ⟨l, t, r⟩ => {
+        have laid: Laid(own, written(f, conv, K, base, at_, program), flow)(after_bytes(base, size), λ l => [after_bytes(base, starts(rs)(end, l))]) := order_right(own, f.sound, base, z, flow, good_order(flow), starts(rs)(end), size, lows, first_start(rs, end), b.fst);
+        have low_there: LowLabels(λ l => [after_bytes(base, starts(rs)(end, l))]) := λ l a in_ => low_at(_, _, only_one(a, _, in_), lows(l));
+        Arrives::runs(s, v, resized_some(v, f.sp, _), make_room(own, f.sound, f.sp, v, base, n, h.sp, h.at_, a.fst), λ x g => {
+            have now: Holds(own, f, s, x) := Holds::mk(λ l below_ => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, g.fst.regs), h.regs(l, below_)), g.fst.sp, λ j below_ => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, g.fst.mem), h.slots(j, below_)), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, chain(g.fst.mem, h.mem)), chain(g.fst.kept, h.kept), row_seen(h.row, g.fst.vec), λ was => chain(g.fst.up, h.up(was)));
+            Arrives::then(s, x, laid_runs(own, f.sound, written(f, conv, K, base, at_, program), flow)(Q, s, e, after_bytes(base, size), λ l => [after_bytes(base, starts(rs)(end, l))], x, laid, low_there, now, chain(g.snd, past_size(base, start))), λ t y g => match g {
+                ⟨l, r⟩ => {
                     let k := good(l, t, r.fst);
-                    Eventually::weaken(return_runs(f, to, c, many, l, t, y, _, r.snd.fst, r.snd.snd, eq_subst_r(λ(k: Nat) => Lines(own, after_bytes(base, starts(rs)(end, l)), lines_of(return_code(f.slots, many, k))), flip(from_zero_(l)), returns_there(own, base, f.slots, many, count)(0, end, rest_, l, k.fst)), k.snd), λ w home => ⟨l, t, (r.fst, home)⟩)
+                    Arrives::runs(t, y, home_some(f, n, _, to, y), return_runs(f, n, own_, to, low, many, l, t, y, _, r.snd.fst, only_one(_, _, r.snd.snd), eq_subst_r(λ(k: Nat) => Lines(own, after_bytes(base, starts(rs)(end, l)), lines_of(return_code(n, many, k))), flip(from_zero_(l)), returns_there(own, base, n, many, count)(0, end, rest_, l, k.fst)), k.snd), λ w home => Arrives::now(t, w, ⟨l, (r.fst, home)⟩))
                 }
             })
         })

@@ -49,7 +49,7 @@ Order:
 2. One hash table. Robin Hood is simpler: `rh_set` and `rh_remove` have no lookup laws
    today. The Swiss table also needs its word functions, which match a tag against
    eight control bytes in one `u64`.
-3. `heap/indexed_heap.hthr`, which `graph/dijkstra.hthr` would use again, and
+3. `heap/priority_queue.hthr`, which Dijkstra's algorithm uses, in an array, and
    `set/sparse.hthr`.
 4. `hash/xor_filter.hthr`.
 
@@ -69,3 +69,7 @@ lists.
 
 Other laws are [[search-trees-and-maps-laws]] and
 [[heaps-sequences-and-range-trees-laws]].
+
+## Log
+
+- 2026-12-24: Item 2 has an answer in another place: [lib/std/memory](../lib/std/memory/README.md) has a hash table for any keys and values, stored in slots with marks, and `insert`, `remove` and `get` are proved to do what a finite map does. It isn't Robin Hood or a Swiss table, so those two still have no storage here. What stood in the way: [[two-buffers]], [[equation-of-a-function-with-proof-arguments]], [[compare-at-a-known-type]], [[rules-for-an-if-that-uses-its-test]], [[rw-leaves-a-place-whose-universe-is-open]].

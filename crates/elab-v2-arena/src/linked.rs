@@ -11,6 +11,9 @@ pub const OPERATOR_PRELUDE: &str = "
     class Ord(A: Sort) { le: A -> A -> Sort }
 ";
 
+/// How a table row says that only its own module has the operator.
+const PRIVATE: &str = "priv ";
+
 // The parser turns these into calls headed by the symbol.
 pub(super) const BIT_OPERATORS: [&str; 5] = ["&", "|", "⊕", "<<", ">>"];
 
@@ -28,11 +31,30 @@ impl Module {
         self.families.get(&id)?.projections.iter().any(|f| f == method).then_some((id, method))
     }
 
-    /// Keep the operators whose class `known` accepts. A module is replayed
-    /// beside others that may have given `+` a meaning it never saw.
+    /// Keep the operators and the instances that `known` accepts. A module is
+    /// replayed beside others that may have given `+` a meaning it never saw.
     pub fn scope_operators(&mut self, known: impl Fn(u32) -> bool) {
         self.unlinked = self.links.iter().filter(|(_, (class, _))| !known(*class)).map(|(op, _)| op.clone()).collect();
-        self.scope_operator_classes(known);
+        self.unknown = self.operator_classes.iter().copied().chain(self.notations.iter().map(|n| n.1)).chain(self.instances.ids())
+            .filter(|&id| !known(id)).collect();
+    }
+
+    /// Whether the source here can use an instance or an operator of this
+    /// declaration. What is private serves only the module that declares it.
+    pub(super) fn knows(&self, id: u32) -> bool {
+        !self.unknown.contains(&id) && (!self.private.contains(&id) || self.names.own(id))
+    }
+
+    /// The module that keeps a declaration for itself.
+    pub(super) fn keeper(&self, id: u32) -> Option<&str> {
+        if self.private.contains(&id) && !self.names.own(id) { self.origin(id) } else { None }
+    }
+
+    /// The operator that a row is about, unless the row is for another table.
+    /// The flag says that importers don't get it.
+    pub fn linked_operator(row: &DesignationRow) -> Option<(&str, bool)> {
+        if Self::declares(row) { return None }
+        Some(row.op.strip_prefix(PRIVATE).map_or((&row.op, false), |op| (op, true)))
     }
 
     pub fn registry_delta(&self) -> &RegistryDelta { &self.delta }
@@ -56,7 +78,17 @@ impl Module {
         }
     }
 
-    pub(super) fn register_entry(&mut self, ast: &s::Ast<'_>, table: s::Name, path: &[s::Name]) -> Result<()> {
+    pub(super) fn register_entry(&mut self, ast: &s::Ast<'_>, root: s::DeclId, table: s::Name, path: &[s::Name]) -> Result<()> {
+        let before = self.delta.entries.len();
+        self.register_here(ast, table, path)?;
+        // Importers don't get to know of what is private.
+        if Self::modifier(ast, root) == Some("priv") || self.delta.entries[before..].iter().any(|row| self.private.contains(&row.decl_id)) {
+            self.delta.entries.truncate(before);
+        }
+        Ok(())
+    }
+
+    fn register_here(&mut self, ast: &s::Ast<'_>, table: s::Name, path: &[s::Name]) -> Result<()> {
         let target = path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
         if registry::LAWS.contains(&ast[table.kind]) { return self.register_law(ast[table.kind], &target) }
         let id = self.resolve_global(&target, "unknown register target")?;
@@ -66,7 +98,7 @@ impl Module {
         if self.register_typed(name, &head, id)? { return Ok(()) }
         // A new table needs a reader first.
         match name {
-            "native" => {}
+            "native" | "rule" => {}
             "grind" => return Err(tactics::err(format!("`grind` can't use `{target}`. It takes an equation whose left side is a call of a definition")).at(table.span)),
             _ => {
                 let laws: String = registry::LAWS.iter().map(|l| format!("`{l}`, ")).collect();
@@ -74,7 +106,7 @@ impl Module {
             }
         }
         self.settled()?;
-        self.registrations.native.push(id);
+        if name == "rule" { self.registrations.optimizer.push(id) } else { self.registrations.native.push(id) }
         self.delta.entries.push(RegistryRow { table: name.to_owned(), payload_hash: sha::digest(head.as_bytes()), head, decl_id: id, priority: 0 });
         Ok(())
     }
@@ -83,7 +115,7 @@ impl Module {
     /// code of it. An import brings its own rows.
     pub(super) fn mark_spec(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<()> {
         let s::Item::Fn(h, ..) = &ast[root].kind.item else { return Ok(()) };
-        if self.importing || Self::modifier(ast, root) != Some("spec") { return Ok(()) }
+        if Self::modifier(ast, root) != Some("spec") { return Ok(()) }
         let head = self.qualified(ast[h.name.kind]);
         let decl_id = self.resolve_global(&head, "expected the `spec fn`")?;
         self.registrations.spec.push(decl_id);
@@ -91,7 +123,7 @@ impl Module {
         Ok(())
     }
 
-    pub(super) fn link(&mut self, ast: &s::Ast<'_>, op: s::Name, path: &[s::Name]) -> Result<()> {
+    pub(super) fn link(&mut self, ast: &s::Ast<'_>, root: s::DeclId, op: s::Name, path: &[s::Name]) -> Result<()> {
         let op = ast[op.kind];
         ensure(matches!(op, "+" | "-" | "*" | "/" | "%" | "<" | "<=" | "==" | "!" | "&&" | "||" | "≫" | "∘")
             || BIT_OPERATORS.contains(&op), "unsupported designation")?;
@@ -108,7 +140,8 @@ impl Module {
             "conflicting designation")?;
         self.settled()?;
         self.links.insert(op.into(), (class, method.into()));
-        self.delta.designations.push(DesignationRow { op: op.into(), class_sym, method_sym });
+        let hidden = Self::modifier(ast, root) == Some("priv") || self.private.contains(&class);
+        self.delta.designations.push(DesignationRow { op: if hidden { format!("{PRIVATE}{op}") } else { op.into() }, class_sym, method_sym });
         Ok(())
     }
 

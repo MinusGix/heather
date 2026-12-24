@@ -1,0 +1,685 @@
+// Whose turn it is, on the short table: a name whose row says `mine` may still be used by the
+// rules too. So an operation ends all the names that it has to end. The theorem to look at is
+// `turn_right`.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import self::rules;
+import self::rules_right;
+import self::table;
+import self::table_right;
+
+namespace Places {
+    namespace Short {
+        // `T` is what the rules say. Of two names the short table has to say just as much as they
+        // do: `up` ends a name in one place, and saves another one in the next.
+        fn Frees(k: Nat, t: Rows(), free: Name → Name → Bool) → Sort { (i, j: Nat) → (i == j → Empty) → Here(row_at(t, i)) → Here(row_at(t, j)) → free(name(k, i), name(k, j)) == Bool::not(pair_of(t, i, j).up) }
+
+        struct Turns(k: Nat, t: Rows(), T: Turn) {
+            mine: (i: Nat) → is_mine(row_at(t, i)) == true → T.mine(name(k, i)) == true,
+            free: Frees(k, t, T.free)
+        }
+
+        // ## Names and numbers
+        theorem less_same(a, b: Nat, h: Succ(a) <= Succ(b)): a <= b { by omega }
+
+        theorem not_zero(a: Nat, h: Succ(a) <= 0): Empty { by omega }
+
+        theorem up_down(k, i: Nat): k <= i → up(k, down(k)(i)) == i {
+            match k generalizing (i) {
+                Zero => |_| Refl(),
+                Succ(k) with (ih) => |h| match i {
+                    Zero => false_elim(not_zero(_, h)),
+                    Succ(i) => mapped(|n: Nat| Succ(n), ih(i, less_same(_, _, h)))
+                }
+            }
+        }
+
+        theorem number_of(k, i: Nat): number(k, name(k, i)) == Some(i) {
+            match below_or_ge(i, k) {
+                Inl(low) => chain(mapped(number(k), side_true(_, _, _, leb_true(_, _, low))), owner_number(k, i, low)),
+                Inr(over) => chain(mapped(number(k), side_false(_, _, _, leb_false(_, _, below_succ_(_, _, over)))), mapped(|n: Nat| Some(n), up_down(k, i, over)))
+            }
+        }
+
+        theorem name_reg(k, r: Nat): name(k, up(k, r)) == Name::reg(r) { name_number(k, Name::reg(r), up(k, r), Refl()) }
+
+        theorem same_number(k, i, j: Nat, h: same_name(name(k, i), name(k, j)) == true): i == j { Option::some_inj(_, _, chain(flip(number_of(k, i)), chain(mapped(number(k), name_eq(_, _, h)), number_of(k, j)))) }
+
+        theorem other_name(k, i, j: Nat, no: i == j → Empty): same_name(name(k, i), name(k, j)) == false { not_true(_, |yes| no(same_number(k, i, j, yes))) }
+
+        // ## Who stays
+        theorem remains_or(k, y, x: Nat, a: Kind, s: Says, h: remains(k, y, x, a, s) == true, no: x == y → Empty): Or<Pair<only_reads(a) == false, Pair<s.up == true, s.down == false>>, Pair<Or<x < k, s.to == Know::apart>, Pair<Or<y < k, s.back == Know::apart>, s.both == false>>> {
+            match told_bool(Bool::and(Bool::or(same(x, y), Bool::not(only_reads(a))), Bool::and(s.up, Bool::not(s.down)))) {
+                Inl(yes) => {
+                    let one = and_parts_(_, _, yes);
+                    let two = and_parts_(_, _, one.snd);
+                    Inl((not_not(_)(or_right(_, _, not_same(_, _, no), one.fst)), (two.fst, not_not(_)(two.snd))))
+                },
+                Inr(no) => {
+                    let one = and_parts_(_, _, chain(mapped(|b: Bool| Bool::or(b, Bool::and(Bool::or(leb(Succ(x), k), is_apart(s.to)), Bool::and(Bool::or(leb(Succ(y), k), is_apart(s.back)), Bool::not(s.both)))), flip(no)), h));
+                    let two = and_parts_(_, _, one.snd);
+                    Inr((or_low(x, k, _, one.fst), (or_low(y, k, _, two.fst), not_not(_)(two.snd))))
+                }
+            }
+        }
+
+        theorem when_over<A>(k, i: Nat, h: k <= i, o: Or<i < k, A>): A {
+            match o {
+                Inl(low) => false_elim(not_over(_, _, low, h)),
+                Inr(a) => a
+            }
+        }
+
+        theorem apart_yes(a, b: Know, p: a == b, h: b == Know::apart): is_apart(a) == true { mapped(is_apart, chain(p, h)) }
+
+        theorem clear_names(f: Facts, x, y: Name, to: is_a_reg(x) == true → is_apart(f.know(y, x)) == true, back: is_a_reg(y) == true → is_apart(f.know(x, y)) == true, owners: (i, j: Nat) → x == Name::root(i) → y == Name::root(j) → f.split(i, j) == true): clear(f, x, y) == true {
+            match x generalizing (to, back, owners) {
+                reg(_) => match y generalizing (to, back, owners) {
+                    reg(_) => and_true(_, _, back(Refl()), to(Refl())),
+                    root(_) => to(Refl())
+                },
+                root(i) => match y generalizing (to, back, owners) {
+                    reg(_) => back(Refl()),
+                    root(j) => owners(i, j, Refl(), Refl())
+                }
+            }
+        }
+
+        theorem reg_big(k: Nat, x: Name, i: Nat, e: number(k, x) == Some(i), h: is_a_reg(x) == true): k <= i {
+            match x generalizing (e, h) {
+                reg(r) => along(|n: Nat| k <= n, Option::some_inj(_, _, e), owners_first(k, r)),
+                root(_) => impossible_ft(h)
+            }
+        }
+
+        theorem clear_says({ k: Nat }, { t: Rows() }, G: Good(k, t), x, y: Name, i, j: Nat, e: number(k, x) == Some(i), g: number(k, y) == Some(j), h: Here(row_at(t, i)), l: Here(row_at(t, j)), a: Or<i < k, pair_of(t, j, i).to == Know::apart>, b: Or<j < k, pair_of(t, j, i).back == Know::apart>, c: pair_of(t, j, i).both == false): clear(facts(k, t), x, y) == true {
+            clear_names(facts(k, t), x, y, |q| apart_yes(_, _, read_pair(k, t, y, x, j, i, g, e, l, h), when_over(k, i, reg_big(k, x, i, e, q), a)), |q| apart_yes(_, _, chain(read_pair(k, t, x, y, i, j, e, g, h, l), flip(pair_back(G, j, i, l, h))), when_over(k, j, reg_big(k, y, j, g, q), b)), |n, m, p, q| {
+                let one = root_number(k, n, i)(chain(mapped(number(k), flip(p)), e));
+                let two = root_number(k, m, j)(chain(mapped(number(k), flip(q)), g));
+                along(|n: Nat| (facts(k, t)).split(n, m) == true, flip(one.fst), along(|m: Nat| (facts(k, t)).split(i, m) == true, flip(two.fst), and_true(_, _, and_true(_, _, leb_true(_, _, along(|n: Nat| n < k, one.fst, one.snd)), leb_true(_, _, along(|n: Nat| n < k, two.fst, two.snd))), and_true(_, _, and_true(_, _, here_there(_, h), here_there(_, l)), mapped(Bool::not, chain(both_ways(G, i, j, h, l), c))))))
+            })
+        }
+
+        // Who stays by the short table stays by the rules.
+        theorem remains_stays({ k: Nat }, { t: Rows() }, free: Name → Name → Bool, G: Good(k, t), says: Frees(k, t, free), i, j: Nat, a: Kind, h: Here(row_at(t, i)), l: Here(row_at(t, j)), r: remains(k, j, i, a, pair_of(t, j, i)) == true): stays(facts(k, t), free, name(k, i), name(k, j), a) == true {
+            match eq_dec(i, j) {
+                Inl(p) => or_left_(_, _, along(|j: Nat| same_name(name(k, i), name(k, j)) == true, p, same_name_self(_))),
+                Inr(no) => or_right_(_, _, match remains_or(k, j, i, a, _, r, no) {
+                    Inl(c) => or_right_(_, _, and_true(_, _, mapped(Bool::not, c.fst), and_true(_, _, mapped(Bool::not, chain(says(j, i, |p| no(flip(p)), l, h), mapped(Bool::not, c.snd.fst))), chain(says(i, j, no, h, l), mapped(Bool::not, chain(mapped(|s: Says| s.up, G.paired(i, j, no, h, l)), c.snd.snd)))))),
+                    Inr(c) => or_left_(_, _, clear_says(G, name(k, i), name(k, j), i, j, number_of(k, i), number_of(k, j), h, l, c.fst, c.snd.fst, c.snd.snd))
+                })
+            }
+        }
+
+        // Knowing more ends no more.
+        theorem only_apart(a: Know, h: (p, q: Path()) → Fact(a, p, q) → Apart(p, q)): is_apart(a) == true {
+            match a generalizing (h) {
+                apart => Refl(),
+                nothing => false_elim((h([0], [0], ())).left(under_self([0]))),
+                beside => false_elim((h([0], [0], not_below_self([0]))).left(under_self([0])))
+            }
+        }
+
+        theorem apart_more({ f, g: Facts }, W: Weaker(f, g), x, y: Name, h: is_apart(f.know(x, y)) == true): is_apart(g.know(x, y)) == true { only_apart(_, |p, q, a| along(|c: Know| Fact(c, p, q), is_apart_(_, h), W.know(x, y, p, q, a))) }
+
+        theorem clear_more({ f, g: Facts }, W: Weaker(f, g), x, y: Name): clear(f, x, y) == true → clear(g, x, y) == true {
+            match x {
+                reg(a) => match y {
+                    reg(b) => |h| {
+                        let two = and_parts_(_, _, h);
+                        and_true(_, _, apart_more(W, _, _, two.fst), apart_more(W, _, _, two.snd))
+                    },
+                    root(_) => |h| apart_more(W, _, _, h)
+                },
+                root(i) => match y {
+                    reg(_) => |h| apart_more(W, _, _, h),
+                    root(j) => |h| W.split(i, j, h)
+                }
+            }
+        }
+
+        theorem or_middle(a, b, c, d: Bool, h: b == true → c == true): Bool::or(a, Bool::or(b, d)) == true → Bool::or(a, Bool::or(c, d)) == true {
+            match a {
+                true => |_| Refl(),
+                false => match b generalizing (h) {
+                    true => |_| or_left_(_, _, h(Refl())),
+                    false => |g| or_right_(_, _, g)
+                }
+            }
+        }
+
+        theorem stays_more({ f, g: Facts }, W: Weaker(f, g), free: Name → Name → Bool, x, y: Name, a: Kind): stays(f, free, x, y, a) == true → stays(g, free, x, y, a) == true { or_middle(_, _, _, _, clear_more(W, x, y)) }
+
+        // ## What each name is
+        fn kinds(k: Nat, t: Rows()) → Name → Kind { |x| from_arg(number(k, x), Kind::none, |i| kind_in(row_at(t, i))) }
+
+        fn Kinds(k: Nat, t: Rows(), kind: Name → Kind) → Sort { (i: Nat) → Here(row_at(t, i)) → kind(name(k, i)) == kind_in(row_at(t, i)) }
+
+        theorem kinds_right(k: Nat, t: Rows()): Kinds(k, t, kinds(k, t)) { |i, _| from_some(_, Kind::none, |i| kind_in(row_at(t, i)), i, number_of(k, i)) }
+
+        theorem kinds_used({ k: Nat }, { t: Rows() }, { y: Nat }, { u: Use }, { v: Rows() }, U: Used(k, t, y, u, v), { kind: Name → Kind }, K: Kinds(k, t, kind)): Kinds(k, v, kind) { |i, h| chain(K(i, U.was(i, h)), flip(U.kind(i, h))) }
+
+        // ## Using a name
+        // What the short table keeps when `y` is used is kept by the rules.
+        theorem held({ k: Nat }, { t: Rows() }, free: Name → Name → Bool, { kind: Name → Kind }, G: Good(k, t), says: Frees(k, t, free), K: Kinds(k, t, kind), g: Facts, W: Weaker(facts(k, t), g), i, y: Nat, u: Use, h: Here(row_at(t, i)), l: Here(row_at(t, y)), r: Held_by(k, y, i, u, pair_of(t, y, i), row_at(t, i))): Bool::or(Bool::not(hits(u, kind(name(k, i)))), stays(g, free, name(k, i), name(k, y), kind(name(k, i)))) == true {
+            along(|a: Kind| Bool::or(Bool::not(hits(u, a)), stays(g, free, name(k, i), name(k, y), a)) == true, flip(K(i, h)), match told_bool(hits(u, kind_in(row_at(t, i)))) {
+                Inl(yes) => or_right_(_, _, stays_more(W, free, _, _, _)(remains_stays(free, G, says, i, y, _, h, l, r(yes)))),
+                Inr(no) => or_left_(_, _, mapped(Bool::not, no))
+            })
+        }
+
+        theorem turn_use({ k: Nat }, { t: Rows() }, { y: Nat }, { u: Use }, { v: Rows() }, { T: Turn }, { kind: Name → Kind }, U: Used(k, t, y, u, v), G: Good(k, t), h: Here(row_at(t, y)), R: Turns(k, t, T), K: Kinds(k, t, kind), g: Facts, W: Weaker(facts(k, t), g)): Turns(k, v, used(g, kind, T, name(k, y), u)) {
+            Turns::mk(|i, m| {
+                let two = U.mine(i, m);
+                and_true(_, _, R.mine(i, two.fst), held(T.free, G, R.free, K, g, W, i, y, u, mine_here(_)(two.fst), h, two.snd))
+            }, |i, j, no, a, b| chain(R.free(i, j, no, U.was(i, a), U.was(j, b)), mapped(|s: Says| Bool::not(s.up), flip(U.near(i, j, a, b)))))
+        }
+
+        // ## A new name
+        theorem turn_new({ k: Nat }, { t: Rows() }, { uses: Use }, { use_, mine: Bool }, { of_: Kind }, { xs: List<Near> }, { from: List<Source> }, { v: Rows() }, { T: Turn }, E: Entered(k, t, uses, use_, mine, of_, xs, from, v), R: Turns(k, t, T), d: Nat, size: t.size == up(k, d), mine2: Bool, free2: Name → Bool, m: mine == true → mine2 == true, up_: (j: Nat) → j < t.size → Here(row_at(t, j)) → free2(name(k, j)) == Bool::not(about(xs, j).up), down_: (j: Nat) → about(xs, j).down == false): Turns(k, v, new_name(T, d, mine2, free2)) {
+            let N = new_name(T, d, mine2, free2);
+            let is_new: name(k, t.size) == Name::reg(d) = chain(mapped(name(k), size), name_reg(k, d));
+            let is_old: (i: Nat) → i < t.size → is_reg(d, name(k, i)) == false = |i, less| number_old(k, d, name(k, i), i, number_of(k, i), along(|n: Nat| i < n, size, less));
+            let row_ = E.row.proof;
+            Turns::mk(|i, h| match E.which(i, mine_here(_)(h)) {
+                Inl(p) => chain(side_true(_, _, _, along(|x: Name| is_reg(d, x) == true, flip(chain(mapped(name(k), p), is_new)), same_self(d))), m(chain(flip(mapped(is_mine, row_)), along(|i: Nat| is_mine(row_at(v, i)) == true, p, h)))),
+                Inr(p) => chain(side_false(_, _, _, is_old(i, p.fst)), R.mine(i, (E.mine_old(i, p.fst, h)).fst))
+            }, |i, j, no, a, b| match E.which(i, a) {
+                Inl(p) => match E.which(j, b) {
+                    Inl(q) => false_elim(no(chain(p, flip(q)))),
+                    Inr(q) => chain(side_true(_, _, _, along(|x: Name| is_reg(d, x) == true, flip(chain(mapped(name(k), p), is_new)), same_self(d))), chain(up_(j, q.fst, q.snd), mapped(|s: Says| Bool::not(s.up), flip(along(|i: Nat| pair_of(v, i, j) == about(xs, j), flip(p), E.to(j, q.fst, b))))))
+                },
+                Inr(p) => chain(side_false(_, _, _, is_old(i, p.fst)), match E.which(j, b) {
+                    Inl(q) => chain(side_true(_, _, _, along(|x: Name| is_reg(d, x) == true, flip(chain(mapped(name(k), q), is_new)), same_self(d))), flip(mapped(Bool::not, chain(mapped(|s: Says| s.up, along(|j: Nat| pair_of(v, i, j) == flipped(about(xs, i)), flip(q), E.back(i, p.fst, a))), down_(i))))),
+                    Inr(q) => chain(side_false(_, _, _, is_old(j, q.fst)), chain(R.free(i, j, no, p.snd, q.snd), mapped(|s: Says| Bool::not(s.up), flip(E.old(i, j, p.fst, q.fst, a, b)))))
+                })
+            })
+        }
+
+        // ... which is used as it is made.
+        theorem turn_taken({ k: Nat }, { t: Rows() }, { uses: Use }, { use_, mine: Bool }, { of_: Kind }, { xs: List<Near> }, { from: List<Source> }, { v: Rows() }, E: Entered(k, t, uses, use_, mine, of_, xs, from, v), { N: Turn }, R: Turns(k, v, N), d: Nat, size: t.size == up(k, d), g: Facts, W: Weaker(facts(k, v), g), as_: uses == use_of(of_)): Turns(k, v, used(g, kinds(k, v), N, Name::reg(d), use_of(kinds(k, v)(Name::reg(d))))) {
+            let K = kinds_right(k, v);
+            let is_new: name(k, t.size) == Name::reg(d) = chain(mapped(name(k), size), name_reg(k, d));
+            let new_here: Here(row_at(v, t.size)) = along(Here, flip(E.row.proof), ());
+            let how: uses == use_of(kinds(k, v)(name(k, t.size))) = chain(as_, mapped(use_of, flip(chain(K(t.size, new_here), mapped(kind_in, E.row.proof)))));
+            along(|x: Name| Turns(k, v, used(g, kinds(k, v), N, x, use_of(kinds(k, v)(x)))), is_new, along(|u: Use| Turns(k, v, used(g, kinds(k, v), N, name(k, t.size), u)), how, Turns::mk(|i, h| {
+                let here_ = mine_here(_)(h);
+                and_true(_, _, R.mine(i, h), held(N.free, E.good, R.free, K, g, W, i, t.size, uses, here_, new_here, match E.which(i, here_) {
+                    Inl(p) => |_| along(|i: Nat| remains(k, t.size, i, kind_in(row_at(v, i)), pair_of(v, t.size, i)) == true, flip(p), itself_stays(k, t.size, _, _, along(OfItself, flip(E.own), OfItself::mk(Refl(), Refl(), Refl())))),
+                    Inr(p) => along(|a: Kind| hits(uses, a) == true → remains(k, t.size, i, a, pair_of(v, t.size, i)) == true, flip(E.kind_old(i, p.fst, here_)), along(|s: Says| hits(uses, kind_in(row_at(t, i))) == true → remains(k, t.size, i, kind_in(row_at(t, i)), s) == true, flip(E.to(i, p.fst, here_)), (E.mine_old(i, p.fst, h)).snd))
+                }))
+            }, R.free)))
+        }
+
+        theorem from_right({ k: Nat }, { t: Rows() }, { T: Turn }, G: Good(k, t), R: Frees(k, t, T.free), i, j: Nat, h: Here(row_at(t, i)), l: Here(row_at(t, j))): free_from(T, name(k, i), name(k, j)) == Bool::not(pair_of(t, i, j).up) {
+            match eq_dec(i, j) {
+                Inl(p) => along(|j: Nat| free_from(T, name(k, i), name(k, j)) == Bool::not(pair_of(t, i, j).up), p, chain(mapped(|b: Bool| Bool::and(Bool::not(b), T.free(name(k, i), name(k, i))), same_name_self(_)), flip(mapped(Bool::not, (G.self_(i, h)).up)))),
+                Inr(no) => chain(mapped(|b: Bool| Bool::and(Bool::not(b), T.free(name(k, i), name(k, j))), other_name(k, i, j, no)), R(i, j, no, h, l))
+            }
+        }
+
+        // ### Your own proofs
+        theorem same_up(k, a, b: Nat): same(up(k, a), up(k, b)) == same(a, b) {
+            match k {
+                Zero => Refl(),
+                Succ(_) with (ih) => ih
+            }
+        }
+
+        theorem or_again(a, b: Bool): Bool::or(a, b) == Bool::or(a, Bool::or(a, b)) {
+            match a {
+                true => Refl(),
+                false => Refl()
+            }
+        }
+
+        theorem or_turns(a, b, c: Bool): Bool::or(a, Bool::or(b, c)) == Bool::or(b, Bool::or(a, c)) {
+            match a {
+                true => flip(or_right_(b, true, Refl())),
+                false => Refl()
+            }
+        }
+
+        theorem has_put(n: Nat, xs: List<Nat>, m: Nat): has(put_number(n, xs), m) == Bool::or(same(n, m), has(xs, m)) {
+            match xs {
+                Nil => Refl(),
+                Cons(x, xs) with (ih) => on_either(leb(Succ(x), n), |ys: List<Nat>| has(ys, m) == Bool::or(same(n, m), has(Cons(x, xs), m)), Refl(), side_when(same(x, n), |ys: List<Nat>| has(ys, m) == Bool::or(same(n, m), has(Cons(x, xs), m)), |q| along(|y: Nat| has(Cons(x, xs), m) == Bool::or(same(y, m), has(Cons(x, xs), m)), same_sound(_, _, q), or_again(_, _)), |_| chain(mapped(Bool::or(same(x, m)), ih), or_turns(_, _, _))))
+            }
+        }
+
+        theorem shown_reg(k, q: Nat, far: List<Name>): shown(far, Name::reg(q)) == has(numbers(k, far), up(k, q)) {
+            match far {
+                Nil => Refl(),
+                Cons(n, far) with (ih) => match n {
+                    reg(a) => chain(mapped(Bool::or(same(q, a)), ih), flip(chain(has_put(up(k, a), numbers(k, far), up(k, q)), mapped(|b: Bool| Bool::or(b, has(numbers(k, far), up(k, q))), chain(same_up(k, a, q), same_swaps_(a, q)))))),
+                    root(j) => chain(ih, flip(side_when(leb(Succ(j), k), |o: Option<Nat>| has(from_arg(o, numbers(k, far), |i| put_number(i, numbers(k, far))), up(k, q)) == has(numbers(k, far), up(k, q)), |low| chain(has_put(j, numbers(k, far), up(k, q)), mapped(|b: Bool| Bool::or(b, has(numbers(k, far), up(k, q))), not_same(_, _, low_ne(j, k, _, le_of_leb(_, _, low), owners_first(k, q))))), |_| Refl())))
+                }
+            }
+        }
+
+        theorem shown_root(j: Nat, far: List<Name>): shown(far, Name::root(j)) == false {
+            match far {
+                Nil => Refl(),
+                Cons(_, _) with (ih) => ih
+            }
+        }
+
+        theorem shown_has(k, n: Nat, far: List<Name>): shown(far, name(k, n)) == Bool::and(leb(k, n), has(numbers(k, far), n)) {
+            match below_or_ge(n, k) {
+                Inl(low) => chain(mapped(shown(far), side_true(_, _, _, leb_true(_, _, low))), chain(shown_root(n, far), flip(mapped(|b: Bool| Bool::and(b, has(numbers(k, far), n)), leb_false(k, n, low))))),
+                Inr(over) => {
+                    let n_is = up_down(k, n, over);
+                    chain(along(|m: Nat| shown(far, name(k, n)) == has(numbers(k, far), m), n_is, along(|x: Name| shown(far, x) == has(numbers(k, far), up(k, down(k)(n))), flip(side_false(_, _, _, leb_false(_, _, below_succ_(_, _, over)))), shown_reg(k, down(k)(n), far))), flip(mapped(|b: Bool| Bool::and(b, has(numbers(k, far), n)), leb_true(_, _, over))))
+                }
+            }
+        }
+
+        theorem aside_up(o, h: Bool, s: Says): Bool::or(Bool::and(o, h), Bool::not(s.up)) == Bool::not((aside_says(o, h, s)).up) {
+            match h {
+                true => match o {
+                    true => Refl(),
+                    false => Refl()
+                },
+                false => mapped(|b: Bool| Bool::or(b, Bool::not(s.up)), (match o {
+                    true => Refl(),
+                    false => Refl()
+                }
+                : Bool::and(o, false) == false))
+            }
+        }
+
+        theorem aside_down(o, h: Bool, s: Says, d: s.down == false): (aside_says(o, h, s)).down == false {
+            match h {
+                true => match o {
+                    true => Refl(),
+                    false => d
+                },
+                false => d
+            }
+        }
+
+        // What a list says after `except`, if the rule says as much as the list.
+        theorem except_up(k: Nat, far: List<Name>, xs: List<Near>, n: Nat, b: Bool, h: b == Bool::not(about(xs, n).up)): Bool::or(shown(far, name(k, n)), b) == Bool::not(about(except(k, numbers(k, far), xs), n).up) { chain(mapped(|c: Bool| Bool::or(c, b), shown_has(k, n, far)), chain(mapped(Bool::or(Bool::and(leb(k, n), has(numbers(k, far), n))), h), chain(aside_up(leb(k, n), has(numbers(k, far), n), about(xs, n)), mapped(|s: Says| Bool::not(s.up), flip(about_except(k, numbers(k, far), down_numbers(k, far), xs, n)))))) }
+
+        theorem except_down(k: Nat, far: List<Name>, xs: List<Near>, n: Nat, h: about(xs, n).down == false): about(except(k, numbers(k, far), xs), n).down == false { chain(mapped(|s: Says| s.down, about_except(k, numbers(k, far), down_numbers(k, far), xs, n)), aside_down(leb(k, n), has(numbers(k, far), n), about(xs, n), h)) }
+
+        // ## Each operation
+        theorem turn_plain(k: Nat, t: Rows(), T: Turn, d: Nat, G: Good(k, t), R: Turns(k, t, T), size: t.size == up(k, d)): Turns(k, enter(k, t, Use::none, true, true, Kind::none, Nil, Nil), new_name(T, d, true, |_| true)) { turn_new(entered_right(k, t, Use::none, true, true, Kind::none, Nil, Nil, G), R, d, size, true, |_| true, |_| Refl(), |_, _, _| Refl(), |_| Refl()) }
+
+        theorem cells_silent(k, j: Nat, xs: List<Near>, n: Nat): Pair<about(cells(k, j, xs), n).up == false, about(cells(k, j, xs), n).down == false> {
+            let first = Near::mk(j, Says::mk(Know::beside, Know::apart, false, false, false));
+            along(|s: Says| Pair<s.up == false, s.down == false>, flip(mapped(either(of_name(first, n)), about_cell(k, xs, n))), on_either(same(j, n), |s: Says| Pair<(either(s, cell_says(k, n, about(xs, n)))).up == false, (either(s, cell_says(k, n, about(xs, n)))).down == false>, (Refl(), Refl()), (Refl(), Refl())))
+        }
+
+        theorem turn_lend(k: Nat, t: Rows(), T: Turn, kind: Name → Kind, d, j: Nat, way: Way, G: Good(k, t), R: Turns(k, t, T), size: t.size == up(k, d), low: j < k): Turns(k, after_op(k, t, Op::lend(d, j, way)), next_turn(k, facts(k, t), after(k, facts(k, t), Op::lend(d, j, way)), kind, kinds(k, after_op(k, t, Op::lend(d, j, way))), T, Op::lend(d, j, way))) {
+            let xs = near_of(row_at(t, j));
+            let E = |way: Way| entered_right(k, t, lend_use(way), true, takes_turn(way), kind_of(way), cells(k, j, xs), [Source::own(j)], G);
+            let N = |way: Way| turn_new(E(way), R, d, size, takes_turn(way), |_| true, |h| h, |n, _, _| flip(mapped(Bool::not, (cells_silent(k, j, xs, n)).fst)), |n| (cells_silent(k, j, xs, n)).snd);
+            match way {
+                along => N(Way::along),
+                behind => N(Way::behind),
+                unwritten => N(Way::unwritten),
+                read => turn_taken(E(Way::read), N(Way::read), d, size, _, lend_right_(k, t, d, j, Way::read, G, size, low), Refl()),
+                write => turn_taken(E(Way::write), N(Way::write), d, size, _, lend_right_(k, t, d, j, Way::write, G, size, low), Refl())
+            }
+        }
+
+        theorem turn_below(k: Nat, t: Rows(), T: Turn, d, r: Nat, a: Kind, far: List<Name>, G: Good(k, t), R: Turns(k, t, T), size: t.size == up(k, d), h: Here(row_at(t, up(k, r)))): Turns(k, made_below(k, t, row_at(t, up(k, r)), a, far), used(far_facts(below_facts(facts(k, t), d, r), d, far), kinds(k, made_below(k, t, row_at(t, up(k, r)), a, far)), new_name(T, d, true, |y| Bool::or(shown(far, y), free_from(T, Name::reg(r), y))), Name::reg(d), use_of(kinds(k, made_below(k, t, row_at(t, up(k, r)), a, far))(Name::reg(d))))) {
+            let xs = near_of(row_at(t, up(k, r)));
+            let E = entered_right(k, t, use_of(a), usable(row_at(t, up(k, r))), true, a, except(k, numbers(k, far), each(below, xs)), from_of(row_at(t, up(k, r))), G);
+            turn_taken(E, turn_new(E, R, d, size, true, |y| Bool::or(shown(far, y), free_from(T, Name::reg(r), y)), |h| h, |n, _, l| except_up(k, far, each(below, xs), n, _, chain(along(|x: Name| free_from(T, x, name(k, n)) == Bool::not(pair_of(t, up(k, r), n).up), name_reg(k, r), from_right(G, R.free, up(k, r), n, h, l)), mapped(|s: Says| Bool::not(s.up), flip(about_below(xs, n))))), |n| except_down(k, far, each(below, xs), n, mapped(|s: Says| s.down, about_below(xs, n)))), d, size, _, below_right_(k, t, d, r, a, far, G, size, h), Refl())
+        }
+
+        theorem turn_use_reg({ k: Nat }, { t: Rows() }, { T: Turn }, { kind: Name → Kind }, r: Nat, u: Use, G: Good(k, t), h: Here(row_at(t, up(k, r))), R: Turns(k, t, T), K: Kinds(k, t, kind), g: Facts, W: Weaker(facts(k, t), g)): Turns(k, use_one(k, t, up(k, r), u), used(g, kind, T, Name::reg(r), u)) { along(|x: Name| Turns(k, use_one(k, t, up(k, r), u), used(g, kind, T, x, u)), name_reg(k, r), turn_use(used_right(k, t, up(k, r), u, G, h), G, h, R, K, g, W)) }
+
+        // ### A loaded reference
+        theorem yes_when(a, b: Bool, there_: a == true → b == true, back: b == true → a == true): a == b {
+            match a generalizing (there_, back) {
+                true => flip(there_(Refl())),
+                false => flip(not_true(_, |yes| impossible_ft(back(yes))))
+            }
+        }
+
+        theorem listed_all(p: Nat → Bool, js: List<Nat>): ((j: Nat) → Listed(js, j) → p(j) == true) → all_homes(p, js) == true {
+            match js {
+                Nil => |_| Refl(),
+                Cons(j, js) with (ih) => |h| and_true(_, _, h(j, Inl(Refl())), ih(|i, l| h(i, Inr(l))))
+            }
+        }
+
+        // `js` are the owners that aren't out.
+        theorem homes_every(k: Nat, js: List<Nat>, out, p, q: Nat → Bool, home: (j: Nat) → j < k → out(j) == false → Listed(js, j), away: (j: Nat) → Listed(js, j) → Pair<j < k, out(j) == false>, one: (j: Nat) → j < k → q(j) == p(j)): every(k, |j| Bool::or(out(j), q(j))) == all_homes(p, js) {
+            yes_when(_, _, |yes| listed_all(_, js)(|j, i| {
+                let two = away(j, i);
+                chain(flip(one(j, two.fst)), chain(flip(mapped(|b: Bool| Bool::or(b, q(j)), two.snd)), every_one(k, _)(yes, j, two.fst)))
+            }), |yes| all_every(k, _)(|j, low| match told_bool(out(j)) {
+                Inl(out) => or_left_(_, _, out),
+                Inr(no) => or_right_(_, _, chain(one(j, low), all_listed(_, js, j)(yes, home(j, low, no))))
+            }))
+        }
+
+        theorem not_two(a, b: Bool): Bool::and(Bool::not(a), Bool::not(b)) == Bool::not(Bool::or(a, b)) {
+            match a {
+                true => Refl(),
+                false => Refl()
+            }
+        }
+
+        theorem merged_up(f: Nat → List<Near>, n: Nat, js: List<Nat>): all_homes(|j| Bool::not(about(f(j), n).up), js) == Bool::not(about(merge_all(f, js), n).up) {
+            match js {
+                Nil => Refl(),
+                Cons(j, js) with (ih) => chain(mapped(Bool::and(Bool::not(about(f(j), n).up)), ih), chain(not_two(_, _), mapped(|s: Says| Bool::not(s.up), flip(about_merge(f(j), n)(merge_all(f, js))))))
+            }
+        }
+
+        theorem merged_down(f: Nat → List<Near>, n: Nat, js: List<Nat>, h: (j: Nat) → about(f(j), n).down == false): about(merge_all(f, js), n).down == false {
+            match js {
+                Nil => Refl(),
+                Cons(j, js) with (ih) => chain(mapped(|s: Says| s.down, about_merge(f(j), n)(merge_all(f, js))), or_false(_, _, h(j), ih))
+            }
+        }
+
+        // One entry that says so is enough.
+        theorem none_both(j: Nat, xs: List<Near>): every_near(|e: Near| Bool::not(Bool::and(same(j, e.who), e.says.both)), xs) == true → about(xs, j).both == false {
+            match xs {
+                Nil => |_| Refl(),
+                Cons(e, xs) with (ih) => |h| {
+                    let two = and_parts_(_, _, h);
+                    or_false(_, _, match eq_dec(e.who, j) {
+                        Inl(p) => chain(mapped(|s: Says| s.both, of_same(e, j, p)), along(|b: Bool| Bool::and(b, e.says.both) == false, same_yes(j, e.who, flip(p)), not_not(_)(two.fst))),
+                        Inr(no) => mapped(|s: Says| s.both, of_other(e, j, not_same(_, _, no)))
+                    }, ih(two.snd))
+                }
+            }
+        }
+
+        theorem stored_up(k, j: Nat, xs: List<Near>, n: Nat, own: j == n → about(xs, n).up == true): about(stored(k, j, xs), n).up == about(xs, n).up {
+            let first = Near::mk(j, Says::mk(Know::apart, Know::beside, true, false, false));
+            chain(mapped(|s: Says| s.up, about_stored(k, j, xs, n)), match eq_dec(j, n) {
+                Inl(p) => chain(mapped(|s: Says| Bool::or(s.up, about(xs, n).up), of_same(first, n, p)), flip(own(p))),
+                Inr(no) => mapped(|s: Says| Bool::or(s.up, about(xs, n).up), of_other(first, n, not_same(_, _, no)))
+            })
+        }
+
+        theorem stored_down(k, j: Nat, xs: List<Near>, n: Nat): about(stored(k, j, xs), n).down == false { chain(mapped(|s: Says| s.down, about_stored(k, j, xs, n)), on_either(same(j, n), |s: Says| Bool::or(s.down, false) == false, Refl(), Refl())) }
+
+        // `v` is the table after `r` was used.
+        theorem alone_right({ k: Nat }, { t, v: Rows() }, G: Good(k, t), j: Nat, low: j < k, kind_: kind_in(row_at(v, j)) == kind_in(row_at(t, j)), near_: pair_of(v, j, j) == pair_of(t, j, j), h: not_twice(row_at(v, j), j) == true): alone(facts(k, t), Name::root(j), kinds(k, t)(Name::root(j))) == true {
+            along(|a: Kind| Bool::or(only_reads(a), (facts(k, t)).split(j, j)) == true, flip(from_some(_, Kind::none, |i| kind_in(row_at(t, i)), j, owner_number(k, j, low))), match told_bool(only_reads(kind_in(row_at(v, j)))) {
+                Inl(yes) => or_left_(_, _, along(|a: Kind| only_reads(a) == true, kind_, yes)),
+                Inr(no) => {
+                    let l = here_there(_, G.owners(j, low));
+                    let low = leb_true(_, _, low);
+                    or_right_(_, _, and_true(_, _, and_true(_, _, low, low), and_true(_, _, and_true(_, _, l, l), mapped(Bool::not, chain(mapped(|s: Says| s.both, flip(near_)), none_both(j, near_of(row_at(v, j)))(or_right(_, _, no, h)))))))
+                }
+            })
+        }
+
+        theorem turn_load(k: Nat, t: Rows(), T: Turn, d, r: Nat, far: List<Name>, G: Good(k, t), R: Turns(k, t, T), size: t.size == up(k, d), h: Here(row_at(t, up(k, r)))): Turns(k, after_op(k, t, Op::load_ref(d, r, far)), next_turn(k, facts(k, t), after(k, facts(k, t), Op::load_ref(d, r, far)), kinds(k, t), kinds(k, after_op(k, t, Op::load_ref(d, r, far))), T, Op::load_ref(d, r, far))) {
+            let f = facts(k, t);
+            let js = homes(k, near_of(row_at(t, up(k, r))));
+            let v = use_one(k, t, up(k, r), Use::read);
+            let U = used_right(k, t, up(k, r), Use::read, G, h);
+            let S = used(f, kinds(k, t), T, Name::reg(r), Use::read);
+            let V: Turns(k, v, S) = turn_use_reg(r, Use::read, G, h, R, kinds_right(k, t), f, weaker_self(f));
+            let root_: (j: Nat) → j < k → name(k, j) == Name::root(j) = |j, low| side_true(_, _, _, leb_true(_, _, low));
+            let in_v: (j: Nat) → j < k → Here(row_at(v, j)) = (U.good).owners;
+            let know_: (j: Nat) → (low: j < k) → f.know(Name::reg(r), Name::root(j)) == about(near_of(row_at(t, up(k, r))), j).to = |j, low| read_pair(k, t, Name::reg(r), Name::root(j), up(k, r), j, Refl(), owner_number(k, j, low), h, G.owners(j, low));
+            let home: (j: Nat) → j < k → not_in(f, r, j) == false → Listed(js, j) = |j, low, no| homes_all(k, j, low, near_of(row_at(t, up(k, r))))(chain(mapped(is_apart, flip(know_(j, low))), no));
+            let away: (j: Nat) → Listed(js, j) → Pair<j < k, not_in(f, r, j) == false> = |j, l| {
+                let two = homes_are(k, j, near_of(row_at(t, up(k, r))))(l);
+                (two.fst, chain(mapped(is_apart, know_(j, two.fst)), two.snd))
+            };
+            let of_ = |j: Nat| stored(k, j, near_of(row_at(v, j)));
+            let ys = merge_all(of_, js);
+            let mine_: Nat → Bool = |j| Bool::and(is_mine(row_at(v, j)), not_twice(row_at(v, j), j));
+            let free2: Name → Bool = |y| every(k, |j| Bool::or(not_in(f, r, j), free_from(S, Name::root(j), y)));
+            let one: (j, n: Nat) → j < k → Here(row_at(v, n)) → free_from(S, Name::root(j), name(k, n)) == Bool::not(about(of_(j), n).up) = |j, n, low, l| chain(along(|x: Name| free_from(S, x, name(k, n)) == Bool::not(pair_of(v, j, n).up), root_(j, low), from_right(U.good, V.free, j, n, in_v(j, low), l)), mapped(Bool::not, flip(stored_up(k, j, near_of(row_at(v, j)), n, |p| along(|n: Nat| pair_of(v, j, n).up == true, p, ((U.good).self_(j, in_v(j, low))).up)))));
+            let all: (n: Nat) → Here(row_at(v, n)) → free2(name(k, n)) == Bool::not(about(ys, n).up) = |n, l| chain(homes_every(k, js, not_in(f, r), |j| Bool::not(about(of_(j), n).up), |j| free_from(S, Name::root(j), name(k, n)), home, away, |j, low| one(j, n, low, l)), merged_up(of_, n, js));
+            let a_ = seen_as(kind_in(row_at(t, up(k, r))), kind_all(t, js));
+            let E = entered_right(k, v, use_of(a_), all_homes(|j| usable(row_at(v, j)), js), all_homes(mine_, js), a_, except(k, numbers(k, far), ys), joined(|j| from_of(row_at(v, j)), js), U.good);
+            turn_taken(E, turn_new(E, V, d, chain(U.size, size), every(k, |j| Bool::or(not_in(f, r, j), may(f, kinds(k, t), S, Name::root(j)))), |y| Bool::or(shown(far, y), free2(y)), |yes| all_every(k, _)(|j, low| match told_bool(not_in(f, r, j)) {
+                Inl(out) => or_left_(_, _, out),
+                Inr(no) => {
+                    let two = and_parts_(_, _, all_listed(mine_, js, j)(yes, home(j, low, no)));
+                    let l = in_v(j, low);
+                    or_right_(_, _, and_true(_, _, along(|x: Name| S.mine(x) == true, root_(j, low), V.mine(j, two.fst)), alone_right(G, j, low, U.kind(j, l), U.near(j, j, l, l), two.snd)))
+                }
+            }), |n, _, l| except_up(k, far, ys, n, _, all(n, l)), |n| except_down(k, far, ys, n, merged_down(of_, n, js, |j| stored_down(k, j, near_of(row_at(v, j)), n)))), d, chain(U.size, size), _, load_right_(k, t, d, r, far, G, size, h), Refl())
+        }
+
+        // ### A stored reference
+        // What an owner was taken from, once a place went into it.
+        fn filled_up(whole, in_, old, new: Bool) → Bool { Bool::or(Bool::and(Bool::not(Bool::and(whole, in_)), old), Bool::and(in_, new)) }
+
+        // `Into` says what is known then. This says whose turn it is.
+        struct Turns_in(k: Nat, whole: Bool, x: Row, t: Rows(), js: List<Nat>, v: Rows()) {
+            mine: (i: Nat) → Or<whole == false, Listed(js, i) → Empty> → is_mine(row_at(v, i)) == true → is_mine(row_at(t, i)) == true,
+            mine_x: (i: Nat) → Listed(js, i) → is_mine(row_at(v, i)) == true → is_mine(x) == true,
+            up: (i, n: Nat) → (i == n → Empty) → Here(row_at(v, i)) → Here(row_at(v, n)) → pair_of(v, i, n).up == filled_up(whole, has(js, i), pair_of(t, i, n).up, about(near_of(x), n).up)
+        }
+
+        theorem filled_none(whole, old, new: Bool): old == filled_up(whole, false, old, new) {
+            match whole {
+                true => match old {
+                    true => Refl(),
+                    false => Refl()
+                },
+                false => match old {
+                    true => Refl(),
+                    false => Refl()
+                }
+            }
+        }
+
+        theorem or_nothing(a: Bool): Bool::or(a, false) == a {
+            match a {
+                true => Refl(),
+                false => Refl()
+            }
+        }
+
+        theorem or_again_(a, b: Bool): Bool::or(a, b) == Bool::or(Bool::or(a, b), b) {
+            match a {
+                true => Refl(),
+                false => match b {
+                    true => Refl(),
+                    false => Refl()
+                }
+            }
+        }
+
+        theorem filled_first(over, whole, in_: Bool, s, x: Says, old: Bool, alone: whole == true → in_ == false, was: s.up == filled_up(whole, in_, old, x.up)): (filled_says(over, false, whole, s, x)).up == filled_up(whole, true, old, x.up) {
+            match whole generalizing (alone, was) {
+                true => Refl(),
+                false => chain(mapped(|b: Bool| Bool::or(b, x.up), was), chain(match in_ {
+                    true => flip(or_again_(old, x.up)),
+                    false => mapped(|b: Bool| Bool::or(b, x.up), or_nothing(old))
+                }, Refl()))
+            }
+        }
+
+        theorem and_yes(a: Bool): Bool::and(a, true) == a {
+            match a {
+                true => Refl(),
+                false => Refl()
+            }
+        }
+
+        theorem filled_down(over, whole: Bool, s, x: Says): (filled_says(over, false, whole, s, x)).down == s.down {
+            match whole {
+                true => or_nothing(s.down),
+                false => or_nothing(s.down)
+            }
+        }
+
+        theorem turns_none(k: Nat, whole: Bool, x: Row, t: Rows()): Turns_in(k, whole, x, t, Nil, t) { Turns_in::mk(|_, _, h| h, |_, h| false_elim(h), |i, n, _, _, _| filled_none(whole, _, _)) }
+
+        theorem turns_one(k, j: Nat, whole: Bool, x: Row, { t: Rows() }, { js: List<Nat> }, { v: Rows() }, F: Into(k, whole, x, t, js, v), I: Turns_in(k, whole, x, t, js, v), low: j < k, alone: whole == true → js == Nil, new: (n: Nat) → t.size <= n → about(near_of(x), n) == quiet()): Turns_in(k, whole, x, t, Cons(j, js), fill_owner(k, j, whole, x, v)) {
+            let go: (r: Row) → row_at(v, j) == r → Turns_in(k, whole, x, t, Cons(j, js), match r {
+                gone(_) => v,
+                here(u, m, a, near, from) => set_row(v, j, on_side(whole, usable(x), Bool::and(u, usable(x))), Bool::and(is_mine(x), on_side(whole, true, m)), on_side(whole, kind_in(x), kind_or(a, kind_in(x))), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), also_from(from_of(x), from)))
+            }) = |r| match r {
+                gone(_) => |is_| false_elim(along(Here, is_, (F.good).owners(j, low))),
+                here(u, m, a, near, from) => |is_| {
+                    let m2 = Bool::and(is_mine(x), on_side(whole, true, m));
+                    let u2 = on_side(whole, usable(x), Bool::and(u, usable(x)));
+                    let from2 = on_side(whole, from_of(x), also_from(from_of(x), from));
+                    let a2 = on_side(whole, kind_in(x), kind_or(a, kind_in(x)));
+                    let w = set_row(v, j, u2, m2, a2, filled(k, j, whole, near, near_of(x)), from2);
+                    let R = fill_row(k, j, whole, x, v, u, m, a, near, from, F.good, low, |n, big| new(n, along(|m: Nat| m <= n, F.size, big)), is_, u2, m2, a2, from2);
+                    let j_in: Here(row_at(v, j)) = (F.good).owners(j, low);
+                    let N: (n: Nat) → about(near, n) == pair_of(v, j, n) = |n| mapped(|r: Row| about(near_of(r), n), flip(is_));
+                    let says: (n: Nat) → (j == n → Empty) → about(filled(k, j, whole, near, near_of(x)), n) == filled_says(leb(k, n), false, whole, pair_of(v, j, n), about(near_of(x), n)) = |n, no| chain(about_filled(k, j, whole, near, near_of(x), n), chain(mapped(|b: Bool| filled_says(leb(k, n), b, whole, about(near, n), about(near_of(x), n)), not_same(_, _, no)), mapped(|s: Says| filled_says(leb(k, n), false, whole, s, about(near_of(x), n)), N(n))));
+                    let row_ = R.row.proof;
+                    let was: (i: Nat) → Here(row_at(w, i)) → Here(row_at(v, i)) = |i, h| match eq_dec(j, i) {
+                        Inl(p) => along(|i: Nat| Here(row_at(v, i)), p, j_in),
+                        Inr(no) => (R.rows(i, no)).here_(h)
+                    };
+                    let past: (i: Nat) → (j == i → Empty) → has(js, i) == has(Cons(j, js), i) = |i, no| flip(mapped(|b: Bool| Bool::or(b, has(js, i)), not_same(_, _, no)));
+                    Turns_in::mk(|i, kept, h| match eq_dec(j, i) {
+                        Inl(p) => {
+                            let part: whole == false = match kept {
+                                Inl(q) => q,
+                                Inr(no) => false_elim(no(Inl(p)))
+                            };
+                            let m_yes: m == true = along(|b: Bool| on_side(b, true, m) == true, part, (and_parts_(_, _, chain(flip(mapped(is_mine, row_)), along(|i: Nat| is_mine(row_at(w, i)) == true, flip(p), h)))).snd);
+                            I.mine(i, Inl(part), along(|i: Nat| is_mine(row_at(v, i)) == true, p, chain(mapped(is_mine, is_), m_yes)))
+                        },
+                        Inr(no) => I.mine(i, match kept {
+                            Inl(q) => Inl(q),
+                            Inr(out) => Inr(|l| out(Inr(l)))
+                        }, chain(flip((R.rows(i, no)).mine), h))
+                    }, |i, l, h| match eq_dec(j, i) {
+                        Inl(p) => (and_parts_(_, _, chain(flip(mapped(is_mine, row_)), along(|i: Nat| is_mine(row_at(w, i)) == true, flip(p), h)))).fst,
+                        Inr(no) => I.mine_x(i, match l {
+                            Inl(p) => false_elim(no(p)),
+                            Inr(l) => l
+                        }, chain(flip((R.rows(i, no)).mine), h))
+                    }, |i, n, differ, h, g| match eq_dec(j, i) {
+                        Inl(p) => {
+                            let no: j == n → Empty = |q| differ(chain(flip(p), q));
+                            let in_: has(Cons(j, js), i) == true = or_left_(_, _, same_yes(_, _, p));
+                            let first: pair_of(w, j, n).up == filled_up(whole, true, pair_of(t, j, n).up, about(near_of(x), n).up) = chain(mapped(|s: Says| s.up, chain(R.to(n), says(n, no))), filled_first(leb(k, n), whole, has(js, j), pair_of(v, j, n), about(near_of(x), n), pair_of(t, j, n).up, |yes| along(|xs: List<Nat>| has(xs, j) == false, flip(alone(yes)), Refl()), I.up(j, n, no, j_in, was(n, g))));
+                            along(|b: Bool| pair_of(w, i, n).up == filled_up(whole, b, pair_of(t, i, n).up, about(near_of(x), n).up), flip(in_), along(|i: Nat| pair_of(w, i, n).up == filled_up(whole, true, pair_of(t, i, n).up, about(near_of(x), n).up), p, first))
+                        },
+                        Inr(no) => along(|b: Bool| pair_of(w, i, n).up == filled_up(whole, b, pair_of(t, i, n).up, about(near_of(x), n).up), past(i, no), match eq_dec(j, n) {
+                            Inl(q) => along(|n: Nat| pair_of(w, i, n).up == filled_up(whole, has(js, i), pair_of(t, i, n).up, about(near_of(x), n).up), q, {
+                                let no2: i == j → Empty = |p| no(flip(p));
+                                chain(mapped(|s: Says| s.up, R.back(i, no, h)), chain(mapped(|s: Says| s.down, says(i, no)), chain(filled_down(leb(k, i), whole, pair_of(v, j, i), about(near_of(x), i)), chain(mapped(|s: Says| s.up, flip((F.good).paired(i, j, no2, was(i, h), j_in))), I.up(i, j, no2, was(i, h), j_in)))))
+                            }),
+                            Inr(no2) => chain(mapped(|s: Says| s.up, R.rest(i, n, no, no2)), I.up(i, n, differ, was(i, h), was(n, g)))
+                        })
+                    })
+                }
+            };
+            go(row_at(v, j))(Refl())
+        }
+
+        theorem turns_all(k: Nat, x: Row, { t: Rows() }, G: Good(k, t), new: (n: Nat) → t.size <= n → about(near_of(x), n) == quiet(), js: List<Nat>): ((j: Nat) → Listed(js, j) → j < k) → Turns_in(k, false, x, t, js, fill_each(k, false, x, t, js)) {
+            match js {
+                Nil => |_| turns_none(k, false, x, t),
+                Cons(j, js) with (ih) => |low| turns_one(k, j, false, x, into_all(k, x, G, new, js)(|i, h| low(i, Inr(h))), ih(|i, h| low(i, Inr(h))), low(j, Inl(Refl())), |w| impossible_ft(w), new)
+            }
+        }
+
+        theorem turns_into(k: Nat, whole: Bool, x: Row, { t: Rows() }, G: Good(k, t), new: (n: Nat) → t.size <= n → about(near_of(x), n) == quiet(), js: List<Nat>, low: (j: Nat) → Listed(js, j) → j < k, one: whole == true → Exists<Nat>(|j| js == [j])): Turns_in(k, whole, x, t, js, fill_each(k, whole, x, t, js)) {
+            match whole generalizing (one) {
+                false => turns_all(k, x, G, new, js)(low),
+                true => {
+                    let j = (one(Refl())).witness;
+                    let p = (one(Refl())).proof;
+                    along(|js: List<Nat>| Turns_in(k, true, x, t, js, fill_each(k, true, x, t, js)), flip(p), turns_one(k, j, true, x, into_none(true, x, G), turns_none(k, true, x, t), low(j, along(|js: List<Nat>| Listed(js, j), flip(p), Inl(Refl()))), |_| Refl(), new))
+                }
+            }
+        }
+
+        theorem turn_store(k: Nat, t: Rows(), T: Turn, r, x: Nat, G: Good(k, t), R: Turns(k, t, T), h: Here(row_at(t, up(k, r))), g: Here(row_at(use_one(k, t, up(k, r), Use::write), up(k, x))), some: homes(k, near_of(row_at(t, up(k, r)))) == Nil → Empty): Turns(k, after_op(k, t, Op::store_ref(r, x)), next_turn(k, facts(k, t), after(k, facts(k, t), Op::store_ref(r, x)), kinds(k, t), kinds(k, after_op(k, t, Op::store_ref(r, x))), T, Op::store_ref(r, x))) {
+            let f = facts(k, t);
+            let xs = near_of(row_at(t, up(k, r)));
+            let js = homes(k, xs);
+            let whole = all_of_one(xs, js);
+            let new = row_at(t, up(k, x));
+            let X = |n: Nat| about(near_of(new), n).up;
+            let t1 = use_one(k, t, up(k, r), Use::write);
+            let e = use_of(kind_in(new));
+            let U = used_right(k, t, up(k, r), Use::write, G, h);
+            let V = used_right(k, t1, up(k, x), e, U.good, g);
+            let hx: Here(new) = U.was(up(k, x), g);
+            let u = use_one(k, t1, up(k, x), e);
+            let S1 = used(f, kinds(k, t), T, Name::reg(r), Use::write);
+            let S = used(f, kinds(k, t), S1, Name::reg(x), e);
+            let one: Turns(k, t1, S1) = turn_use_reg(r, Use::write, G, h, R, kinds_right(k, t), f, weaker_self(f));
+            let two: Turns(k, u, S) = turn_use_reg(x, e, U.good, g, one, kinds_used(U, kinds_right(k, t)), f, used_weaker(U));
+            let v = fill_each(k, whole, new, u, js);
+            let low: (j: Nat) → Listed(js, j) → j < k = |j, l| (homes_are(k, j, xs)(l)).fst;
+            let fresh_: (n: Nat) → u.size <= n → about(near_of(new), n) == quiet() = |n, big| G.fresh(up(k, x), n, along(|m: Nat| m <= n, chain(V.size, U.size), big));
+            let one_: whole == true → Exists<Nat>(|j| js == [j]) = |w| {
+                let one = all_one(xs, js)(w);
+                ⟨one.witness, one.proof.fst⟩
+            };
+            let F: Into(k, whole, new, u, js, v) = into_right(k, whole, new, V.good, fresh_, js, low, one_);
+            let I: Turns_in(k, whole, new, u, js, v) = turns_into(k, whole, new, V.good, fresh_, js, low, one_);
+            let home: (i: Nat) → i < k → Home(whole, js, i, is_all_of(k, f, r, i), not_in(f, r, i)) = |i, less| home_of(k, t, r, G, h, some, i, less);
+            let N = next_turn(k, f, after(k, f, Op::store_ref(r, x)), kinds(k, t), kinds(k, after_op(k, t, Op::store_ref(r, x))), T, Op::store_ref(r, x));
+            let not_reg: (i: Nat) → k <= i → Listed(js, i) → Empty = |i, big, l| not_over(_, _, low(i, l), big);
+            let reg_: (i: Nat) → k <= i → name(k, i) == Name::reg(down(k)(i)) = |i, big| side_false(_, _, _, leb_false(_, _, below_succ_(_, _, big)));
+            let root_: (i: Nat) → i < k → name(k, i) == Name::root(i) = |i, less| side_true(_, _, _, leb_true(_, _, less));
+            Turns::mk(|i, m| match below_or_ge(i, k) {
+                Inr(big) => along(|x: Name| N.mine(x) == true, flip(reg_(i, big)), along(|x: Name| S.mine(x) == true, reg_(i, big), two.mine(i, I.mine(i, Inr(not_reg(i, big)), m)))),
+                Inl(less) => {
+                    let old: Or<whole == false, Listed(js, i) → Empty> → S.mine(Name::root(i)) == true = |kept| along(|x: Name| S.mine(x) == true, root_(i, less), two.mine(i, I.mine(i, kept, m)));
+                    along(|x: Name| N.mine(x) == true, flip(root_(i, less)), match home(i, less) {
+                        only(_, _, all) => or_left_(_, _, all),
+                        one_of(_, part, _, _) => or_right_(_, _, old(Inl(part))),
+                        other(no, _, _) => or_right_(_, _, old(Inr(no)))
+                    })
+                }
+            }, |i, n, no, a, b| {
+                let y = name(k, n);
+                let old = two.free(i, n, no, F.here_(i, a), F.here_(n, b));
+                let of_x: free_from(S, Name::reg(x), y) == Bool::not(X(n)) = along(|z: Name| free_from(S, z, y) == Bool::not(X(n)), name_reg(k, x), from_right(G, R.free, up(k, x), n, hx, U.was(n, V.was(n, F.here_(n, b)))));
+                let c = pair_of(u, i, n).up;
+                let now_: Bool::not(filled_up(whole, has(js, i), c, X(n))) == Bool::not(pair_of(v, i, n).up) = mapped(Bool::not, flip(I.up(i, n, no, a, b)));
+                let stays_: (Listed(js, i) → Empty) → Bool::not(c) == Bool::not(filled_up(whole, has(js, i), c, X(n))) = |out| mapped(Bool::not, along(|e: Bool| c == filled_up(whole, e, c, X(n)), flip(not_true(_, |yes| false_elim(out(has_listed(js, i)(yes))))), filled_none(whole, c, X(n))));
+                chain(match below_or_ge(i, k) {
+                    Inr(big) => chain(along(|z: Name| N.free(z, y) == S.free(z, y), flip(reg_(i, big)), Refl()), chain(old, stays_(not_reg(i, big)))),
+                    Inl(less) => {
+                        let old: S.free(Name::root(i), y) == Bool::not(c) = along(|z: Name| S.free(z, y) == Bool::not(c), root_(i, less), old);
+                        along(|z: Name| N.free(z, y) == Bool::not(filled_up(whole, has(js, i), c, X(n))), flip(root_(i, less)), match home(i, less) {
+                            only(l, w, all) => chain(side_true(_, _, _, all), chain(of_x, mapped(Bool::not, flip(chain(mapped(|b: Bool| filled_up(b, has(js, i), c, X(n)), w), mapped(|b: Bool| filled_up(true, b, c, X(n)), listed_has(js, i)(l))))))),
+                            one_of(l, part, not_all, in_it) => chain(side_false(_, _, _, not_all), chain(mapped(|b: Bool| Bool::and(S.free(Name::root(i), y), Bool::or(b, free_from(S, Name::reg(x), y))), in_it), chain(mapped(|b: Bool| Bool::and(b, free_from(S, Name::reg(x), y)), old), chain(mapped(Bool::and(Bool::not(c)), of_x), chain(not_two(c, X(n)), mapped(Bool::not, flip(chain(mapped(|b: Bool| filled_up(b, has(js, i), c, X(n)), part), mapped(|b: Bool| filled_up(false, b, c, X(n)), listed_has(js, i)(l)))))))))),
+                            other(out, not_all, away) => chain(side_false(_, _, _, not_all), chain(mapped(|b: Bool| Bool::and(S.free(Name::root(i), y), Bool::or(b, free_from(S, Name::reg(x), y))), away), chain(and_yes(_), chain(old, stays_(out)))))
+                        })
+                    }
+                }, now_)
+            })
+        }
+
+        // After each operation it is only the turn of names that may still be used by the rules.
+        theorem turn_right(k: Nat, t: Rows(), T: Turn, o: Op, G: Good(k, t), R: Turns(k, t, T), fits: Fits(k, t, o)): Turns(k, after_op(k, t, o), next_turn(k, facts(k, t), after(k, facts(k, t), o), kinds(k, t), kinds(k, after_op(k, t, o)), T, o)) {
+            match o generalizing (fits) {
+                word(d, _, _) => turn_plain(k, t, T, d, G, R, fits),
+                filled(d, _) => turn_plain(k, t, T, d, G, R, fits.fst),
+                lend(d, j, way) => turn_lend(k, t, T, _, d, j, way, G, R, fits.fst, fits.snd),
+                same(d, r, _) => turn_below(k, t, T, d, r, _, Nil, G, R, fits.fst, fits.snd),
+                step(d, r, _, _, far) => turn_below(k, t, T, d, r, _, far, G, R, fits.fst, fits.snd),
+                full(d, r) => {
+                    let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
+                    turn_plain(k, _, _, d, U.good, turn_use_reg(r, Use::read, G, fits.snd, R, kinds_right(k, t), _, weaker_self(_)), chain(U.size, fits.fst))
+                },
+                load_word(d, r) => {
+                    let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
+                    turn_plain(k, _, _, d, U.good, turn_use_reg(r, Use::read, G, fits.snd, R, kinds_right(k, t), _, weaker_self(_)), chain(U.size, fits.fst))
+                },
+                load_ref(d, r, far) => turn_load(k, t, T, d, r, far, G, R, fits.fst, fits.snd),
+                store_word(r, _) => turn_use_reg(r, Use::write, G, fits, R, kinds_right(k, t), _, weaker_self(_)),
+                store_ref(r, x) => turn_store(k, t, T, r, x, G, R, fits.fst, fits.snd.fst, fits.snd.snd)
+            }
+        }
+    }
+}

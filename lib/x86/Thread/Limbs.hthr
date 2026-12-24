@@ -1,0 +1,217 @@
+// Numbers of many words in memory. One word of a row `r + a * b`, with two chains of carries, and how
+// words add up to numbers. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import std::tactic::bv_decide;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Calls;
+import x86::Thread::Carry;
+import x86::Thread::Ranges;
+import x86::Thread::Tree::{ Linear, Bytewise };
+
+theorem nothing_below(r: Nat, h: r < 0): Empty { by omega }
+
+theorem no_more(w, a: Nat, h: a < Succ(w)): a <= w { by omega }
+
+theorem most_of(w, r, p, q, K, x, k, W: Nat, hr: r <= w, hp: p <= q, hk: K <= w, e: x + k == r + p + K, square: W == Succ(w + q + w)): k < W { by omega }
+
+theorem chains_add(x, lo, hi, A, y, r, o, o', c, c', h: Nat, m: lo + hi == A, first: y + o' == r + h + o, second: x + c' == y + lo + c): x + (hi + c' + o') == r + A + (h + c + o) { by omega }
+
+theorem rests_add(x, k, K, r, R, p, s, X: Nat, first: x + K == r + p + k, rest: X == R + s + K): x + X == (r + R) + (p + s) + k { by omega }
+
+theorem wraps_add(z, q, y, p, h, c, o: Nat, first: y + p == h + 0 + c, second: z + q == y + 0 + o): z + (q + p) == h + c + o { by omega }
+
+theorem le_more(n: Nat): n <= 8 + n { by omega }
+
+theorem nothing_yet(r: Nat): r + 0 == r + 0 + 0 { by omega }
+
+theorem plus_more(w, q: Nat): Succ(w) + (w + q) == Succ(w + q + w) { by omega }
+
+theorem too_large(W, y, m, x: Nat, h: y + (W + m) == x, g: x < W): Empty { by omega }
+
+theorem nothing_more(y, x: Nat, h: y + 0 == x): y == x { by omega }
+
+namespace Limbs {
+    theorem spread(a, b, c, W: Nat): (a + b + c) * W == a * W + b * W + c * W { chain(add_mul_distr(a + b, c, W), map_eq(|x: Nat| x + c * W, _, _, add_mul_distr(a, b, W))) }
+
+    theorem turn(S, b, W: Nat): (S * b) * W == (S * W) * b { chain(mul_assoc(S, b, W), chain(map_eq(|x: Nat| S * x, _, _, mul_comm(b, W)), flip(mul_assoc(S, W, b)))) }
+
+    theorem two_chains(W, lo, hi, A, y, x, r, o, o', c, c', h: Nat, m: lo + hi * W == A, first: y + o' * W == r + h + o, second: x + c' * W == y + lo + c): x + (hi + c' + o') * W == r + A + (h + c + o) { chain(map_eq(|z: Nat| x + z, _, _, spread(hi, c', o', W)), chains_add(x, lo, hi * W, A, y, r, o, o' * W, c, c' * W, h, m, first, second)) }
+
+    // A word on top of the others.
+    theorem up(W, x, K, r, a, b, k, X, R, S: Nat, first: x + K * W == r + a * b + k, rest: X == R + S * b + K): x + X * W == (r + R * W) + (a + S * W) * b + k {
+        have high: X * W == R * W + (S * W) * b + K * W = chain(map_eq(|z: Nat| z * W, _, _, rest), chain(spread(R, S * b, K, W), map_eq(|z: Nat| R * W + z + K * W, _, _, turn(S, b, W))));
+        chain(rests_add(x, k, K * W, r, R * W, a * b, (S * W) * b, X * W, first, high), map_eq(|z: Nat| (r + R * W) + z + k, _, _, flip(add_mul_distr(a, S * W, b))))
+    }
+
+    theorem square(w: Nat): Succ(w) * Succ(w) == Succ(w + w * w + w) { chain(map_eq(|z: Nat| Succ(w) + z, _, _, mul_comm(w, Succ(w))), plus_more(w, w * w)) }
+
+    // What a word hands up fits into a word.
+    theorem fits(W, x, K', r, a, b, K: Nat, e: x + K' * W == r + a * b + K, hr: r < W, ha: a < W, hb: b < W, hk: K < W): K' < W {
+        match W generalizing (e, hr, ha, hb, hk) {
+            Zero => false_elim(nothing_below(r, hr)),
+            Succ(w) => lt_of_mul_lt_mul_r(K', Succ(w), Succ(w), most_of(w, r, a * b, w * w, K, x, K' * Succ(w), Succ(w) * Succ(w), no_more(w, r, hr), mul_le_mono(a, w, b, w, no_more(w, a, ha), no_more(w, b, hb)), no_more(w, K, hk), e, square(w)))
+        }
+    }
+
+    theorem no_wrap(W, y, p, x: Nat, h: y + p * W == x, g: x < W): y == x {
+        match p generalizing (h) {
+            Zero => nothing_more(y, x, h),
+            Succ(q) => false_elim(too_large(W, y, q * W, x, h, g))
+        }
+    }
+
+    theorem two_wraps(W, z, q, y, p, h, c, o: Nat, first: y + p * W == h + 0 + c, second: z + q * W == y + 0 + o): z + (q + p) * W == h + c + o { chain(map_eq(|t: Nat| z + t, _, _, add_mul_distr(q, p, W)), wraps_add(z, q * W, y, p * W, h, c, o, first, second)) }
+
+    // The number that these words write, from the lowest on.
+    fn value({ n: Nat }, ws: List<Bits(n)>) → Nat {
+        match ws {
+            Nil => 0,
+            Cons(w, ws) => Bits::toNat(w) + value(ws) * pow(2, n)
+        }
+    }
+
+    // What the word below hands up: `h` and two carries.
+    fn handed({ n: Nat }, h: Bits(n), c, o: Bool) → Nat { Bits::toNat(h) + Carry::one(c) + Carry::one(o) }
+
+    // MULX multiplies `b` by a word of memory, in this order.
+    theorem times({ n: Nat }, a, b: Bits(n)): Bits::toNat(Product::low(b, a)) + Bits::toNat(Product::high(b, a)) * pow(2, n) == Bits::toNat(a) * Bits::toNat(b) { chain(Product::parts(b, a), mul_comm(Bits::toNat(b), Bits::toNat(a))) }
+
+    // The word of the row, and the carries out of it.
+    fn word({ n: Nat }, r, a, b, h: Bits(n), c, o: Bool) → Bits(n) { Carry::sum(Carry::sum(r, h, o), Product::low(b, a), c) }
+
+    fn carry({ n: Nat }, r, a, b, h: Bits(n), c, o: Bool) → Bool { Carry::flag(Carry::sum(r, h, o), Product::low(b, a), word(r, a, b, h, c, o)) }
+
+    fn over({ n: Nat }, r, h: Bits(n), o: Bool) → Bool { Carry::flag(r, h, Carry::sum(r, h, o)) }
+
+    theorem word_is({ n: Nat }, r, a, b, h: Bits(n), c, o: Bool, some: Lt(0, n)): Bits::toNat(word(r, a, b, h, c, o)) + handed(Product::high(b, a), carry(r, a, b, h, c, o), over(r, h, o)) * pow(2, n) == Bits::toNat(r) + Bits::toNat(a) * Bits::toNat(b) + handed(h, c, o) { two_chains(pow(2, n), _, _, _, _, _, _, Carry::one(o), Carry::one(over(r, h, o)), Carry::one(c), Carry::one(carry(r, a, b, h, c, o)), Bits::toNat(h), times(a, b), Carry::adds(r, h, o, some), Carry::adds(Carry::sum(r, h, o), Product::low(b, a), c, some)) }
+
+    theorem word_fits({ n: Nat }, r, a, b, h: Bits(n), c, o: Bool, some: Lt(0, n), k: handed(h, c, o) < pow(2, n)): handed(Product::high(b, a), carry(r, a, b, h, c, o), over(r, h, o)) < pow(2, n) { fits(pow(2, n), _, _, _, _, _, _, word_is(r, a, b, h, c, o, some), BitVec::toNat_lt_pow(r), BitVec::toNat_lt_pow(a), BitVec::toNat_lt_pow(b), k) }
+
+    // The last word takes both carries, and nothing is left over.
+    fn last({ n: Nat }, h: Bits(n), c, o: Bool) → Bits(n) { Carry::sum(Carry::sum(h, bv(0, n), c), bv(0, n), o) }
+
+    theorem last_is({ n: Nat }, h: Bits(n), c, o: Bool, some: Lt(0, n), k: handed(h, c, o) < pow(2, n)): Bits::toNat(last(h, c, o)) == handed(h, c, o) {
+        let y = Carry::sum(h, bv(0, n), c);
+        have none: Bits::toNat(bv(0, n)) == 0 = BitVec::toNat_ofNat(n, 0, pow_two_pos(n));
+        have first: Bits::toNat(y) + Carry::one(Carry::flag(h, bv(0, n), y)) * pow(2, n) == Bits::toNat(h) + 0 + Carry::one(c) = eq_subst_r(|z: Nat| Bits::toNat(y) + Carry::one(Carry::flag(h, bv(0, n), y)) * pow(2, n) == Bits::toNat(h) + z + Carry::one(c), none, Carry::adds(h, bv(0, n), c, some));
+        have second: Bits::toNat(last(h, c, o)) + Carry::one(Carry::flag(y, bv(0, n), last(h, c, o))) * pow(2, n) == Bits::toNat(y) + 0 + Carry::one(o) = eq_subst_r(|z: Nat| Bits::toNat(last(h, c, o)) + Carry::one(Carry::flag(y, bv(0, n), last(h, c, o))) * pow(2, n) == Bits::toNat(y) + z + Carry::one(o), none, Carry::adds(y, bv(0, n), o, some));
+        no_wrap(pow(2, n), _, _, _, two_wraps(pow(2, n), _, _, _, _, _, _, _, first, second), k)
+    }
+
+    // The words of a row above the lowest, and what is left over. Each word has its `r` and its `a`.
+    fn row({ n: Nat }, ps: List<Pair<Bits(n), Bits(n)>>, b, h: Bits(n), c, o: Bool) → List<Bits(n)> {
+        match ps generalizing (h, c, o) {
+            Nil => [last(h, c, o)],
+            Cons(p, ps) => Cons(word(p.fst, p.snd, b, h, c, o), row(ps, b, Product::high(b, p.snd), carry(p.fst, p.snd, b, h, c, o), over(p.fst, h, o)))
+        }
+    }
+
+    fn firsts({ n: Nat }, ps: List<Pair<Bits(n), Bits(n)>>) → List<Bits(n)> { List::map(|p: Pair<Bits(n), Bits(n)>| p.fst, ps) }
+
+    fn seconds({ n: Nat }, ps: List<Pair<Bits(n), Bits(n)>>) → List<Bits(n)> { List::map(|p: Pair<Bits(n), Bits(n)>| p.snd, ps) }
+
+    theorem row_is({ n: Nat }, ps: List<Pair<Bits(n), Bits(n)>>, b, h: Bits(n), c, o: Bool, some: Lt(0, n), k: handed(h, c, o) < pow(2, n)): value(row(ps, b, h, c, o)) == value(firsts(ps)) + value(seconds(ps)) * Bits::toNat(b) + handed(h, c, o) {
+        match ps generalizing (h, c, o, k) {
+            Nil => chain(plus_zero_right(Bits::toNat(last(h, c, o))), last_is(h, c, o, some, k)),
+            Cons(p, ps) => up(pow(2, n), _, _, _, _, Bits::toNat(b), _, _, _, _, word_is(p.fst, p.snd, b, h, c, o, some), row_is(ps, b, Product::high(b, p.snd), carry(p.fst, p.snd, b, h, c, o), over(p.fst, h, o), some, word_fits(p.fst, p.snd, b, h, c, o, some, k)))
+        }
+    }
+
+    // A whole row. Nothing is handed to its lowest word.
+    fn whole({ n: Nat }, r, a: Bits(n), ps: List<Pair<Bits(n), Bits(n)>>, b: Bits(n)) → List<Bits(n)> {
+        let x = Carry::sum(r, Product::low(b, a), false);
+        Cons(x, row(ps, b, Product::high(b, a), Carry::flag(r, Product::low(b, a), x), false))
+    }
+
+    theorem whole_is({ n: Nat }, r, a: Bits(n), ps: List<Pair<Bits(n), Bits(n)>>, b: Bits(n), some: Lt(0, n)): value(whole(r, a, ps, b)) == value(Cons(r, firsts(ps))) + value(Cons(a, seconds(ps))) * Bits::toNat(b) {
+        let x = Carry::sum(r, Product::low(b, a), false);
+        let c = Carry::flag(r, Product::low(b, a), x);
+        have lowest: Bits::toNat(x) + handed(Product::high(b, a), c, false) * pow(2, n) == Bits::toNat(r) + Bits::toNat(a) * Bits::toNat(b) + 0 = two_chains(pow(2, n), _, _, _, Bits::toNat(r), _, _, 0, 0, 0, Carry::one(c), 0, times(a, b), nothing_yet(Bits::toNat(r)), Carry::adds(r, Product::low(b, a), false, some));
+        have small: handed(Product::high(b, a), c, false) < pow(2, n) = fits(pow(2, n), _, _, _, _, _, 0, lowest, BitVec::toNat_lt_pow(r), BitVec::toNat_lt_pow(a), BitVec::toNat_lt_pow(b), pow_two_pos(n));
+        chain(up(pow(2, n), _, _, _, _, Bits::toNat(b), 0, _, _, _, lowest, row_is(ps, b, Product::high(b, a), c, false, some, small)), plus_zero_right(_))
+    }
+}
+
+namespace Bytewise {
+    // `k` bytes after `la`, as addresses compute.
+    fn spot(la: Linear, k: Nat) → Linear {
+        match k {
+            Zero => la,
+            Succ(_) => la + bv(k, 64)
+        }
+    }
+
+    theorem spot_is(la: Linear, k: Nat): spot(la, k) == la + bv(k, 64) {
+        match k {
+            Zero => flip(Linear::plus_zero(la)),
+            Succ(_) => Refl()
+        }
+    }
+
+    theorem eight_on(la: Linear, k: Nat): (la + bv(k, 64)) + bv(8, 64) == la + bv(8 + k, 64) { chain(Linear::plus_plus(la, k, 8), map_eq(|j: Nat| la + bv(j, 64), _, _, add_comm(k, 8))) }
+
+    // `n` words of memory from `k` bytes after `la` on.
+    fn words(m: Bytewise, la: Linear, k, n: Nat) → List<Bits(64)> {
+        match n generalizing (k) {
+            Zero => Nil,
+            Succ(n) => Cons(word(m, 64, 8, spot(la, k)), words(m, la, 8 + k, n))
+        }
+    }
+
+    // Memory after these words were stored there.
+    fn store(m: Bytewise, la: Linear, k: Nat, ws: List<Bits(64)>) → Bytewise {
+        match ws generalizing (m, k) {
+            Nil => m,
+            Cons(w, ws) => store(write(m, 8, spot(la, k), w), la, 8 + k, ws)
+        }
+    }
+
+    fn sizeOf(ws: List<Bits(64)>) → Nat {
+        match ws {
+            Nil => 0,
+            Cons(_, ws) => 8 + sizeOf(ws)
+        }
+    }
+
+    theorem front(la: Linear, n, m: Nat, h: Le(m, n)): Range::Inside(Range::mk(la, m), Range::mk(la, n)) { |_, x| lt_of_lt_of_le(_, m, n, x, h) }
+
+    // The words after the first one are apart from what all of them are apart from.
+    theorem others_apart(la: Linear, k, n: Nat, r: Range, h: Range::Apart(Range::mk(la + bv(k, 64), 8 + n), r)): Range::Apart(Range::mk(la + bv(8 + k, 64), n), r) { |a, x, y| h(a, Range::part(la + bv(k, 64), 8 + n, 8, n, le_refl(8 + n), a, eq_subst_r(|s: Linear| Range::Has(Range::mk(s, n), a), flip(eight_on(la, k)), x)), y) }
+
+    theorem store_elsewhere(m: Bytewise, la: Linear, k: Nat, ws: List<Bits(64)>, r: Range, h: Range::Apart(Range::mk(la + bv(k, 64), sizeOf(ws)), r)): Agree(store(m, la, k, ws), m, r) {
+        match ws generalizing (m, k, h) {
+            Nil => |_, _| Refl(),
+            Cons(w, ws) => {
+                have here: Range::Apart(Range::mk(spot(la, k), 8), r) = eq_subst_r(|s: Linear| Range::Apart(Range::mk(s, 8), r), flip(spot_is(la, k)), |a, x, y| h(a, front(la + bv(k, 64), 8 + sizeOf(ws), 8, le_of_leb(8, 8 + sizeOf(ws), Refl()), a, x), y));
+                |a, in'| chain(store_elsewhere(write(m, 8, spot(la, k), w), la, 8 + k, ws, r, others_apart(la, k, sizeOf(ws), r, h), a, in'), write_elsewhere(m, 8, spot(la, k), w, r, here, a, in'))
+            }
+        }
+    }
+
+    theorem back_eight(la: Linear): la - (la + bv(8, 64)) == bv(18446744073709551608, 64) { by bv_decide }
+
+    theorem on_eight(la: Linear): (la + bv(8, 64)) - la == bv(8, 64) { by bv_decide }
+
+    theorem eight_less(n: Nat, h: Le(8 + n, pow(2, 64))): Le(n, 18446744073709551608) { le_of_leb(n, 18446744073709551608, leb_true(8 + n, pow(2, 64), h)) }
+
+    theorem next_apart(la: Linear, n: Nat, h: Le(8 + n, pow(2, 64))): Range::Apart(Range::mk(la + bv(8, 64), n), Range::mk(la, 8)) { Range::apart(Range::mk(la + bv(8, 64), n), Range::mk(la, 8), eq_subst_r(|d: Linear| Le(n, Bits::toNat(d)), flip(back_eight(la)), eight_less(n, h)), eq_subst_r(|d: Linear| Le(8, Bits::toNat(d)), flip(on_eight(la)), le_refl(8))) }
+
+    // What was stored is there.
+    theorem words_stored(m: Bytewise, la: Linear, k: Nat, ws: List<Bits(64)>, h: Le(sizeOf(ws), pow(2, 64))): words(store(m, la, k, ws), la, k, List::length(ws)) == ws {
+        match ws generalizing (m, k, h) {
+            Nil => Refl(),
+            Cons(w, ws) => {
+                let m' = write(m, 8, spot(la, k), w);
+                let s = la + bv(k, 64);
+                have apart: Range::Apart(Range::mk(la + bv(8 + k, 64), sizeOf(ws)), Range::mk(s, 8)) = eq_subst_r(|t: Linear| Range::Apart(Range::mk(t, sizeOf(ws)), Range::mk(s, 8)), eight_on(la, k), next_apart(s, sizeOf(ws), h));
+                have later: word(store(m', la, 8 + k, ws), 64, 8, s) == word(m', 64, 8, s) = same_word(store(m', la, 8 + k, ws), m', 64, 8, s, store_elsewhere(m', la, 8 + k, ws, Range::mk(s, 8), apart));
+                have first: word(store(m', la, 8 + k, ws), 64, 8, spot(la, k)) == w = chain(eq_subst_r(|t: Linear| word(store(m', la, 8 + k, ws), 64, 8, t) == word(m', 64, 8, t), flip(spot_is(la, k)), later), word_kept(m, spot(la, k), w));
+                cong_args(|x: Bits(64), xs: List<Bits(64)>| Cons(x, xs), first, words_stored(m', la, 8 + k, ws, le_trans(sizeOf(ws), 8 + sizeOf(ws), pow(2, 64), le_more(sizeOf(ws)), h)))
+            }
+        }
+    }
+}

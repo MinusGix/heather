@@ -57,10 +57,13 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "positivity" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
-        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
+        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read" | "rule" | "rules")
 }
 
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
+
+/// A named hole with what was around it.
+pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option<s::SymId>, Local)>, lets: Vec<(Option<s::SymId>, usize, Local, Local)> }
 
 impl Elab<'_, '_> {
     #[cold]
@@ -74,9 +77,21 @@ impl Elab<'_, '_> {
         result
     }
     fn call_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
-        self.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d))
+        // `defer` and `apply` put new goals up, and `ground` reads what it's given.
+        if self.arms.is_empty() || matches!(name, "defer" | "apply" | "ground" | "read") {
+            return self.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d))
+        }
+        self.in_arms(goal, |el| el.claims_around(d), |el, goal| el.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d)), d)
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        let (instances, types) = self.set_aside(goal)?;
+        let result = self.run_alone(name, args, goal, d);
+        self.pending.splice(0..0, instances);
+        self.inferred.splice(0..0, types);
+        result
+    }
+
+    fn run_alone(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
             return self.produce(producer.as_ref(), args, goal, d);
         }
@@ -90,18 +105,30 @@ impl Elab<'_, '_> {
             "bv_decide" => return self.bv_decide(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
+            "rule" => return self.optimizer_rules(args, goal, d),
+            "rules" => return self.every_rule(args, d),
             "positivity" => {
                 if let Some(a) = args.first() { return Err(err("positivity takes no arguments. It uses what is in scope").at(a.span)) }
                 return self.positivity(goal, d)
             }
             _ => {}
         }
+        // What fails is then about one half.
+        if name == "omega" && args.is_empty() && let Some((make, [left, right])) = self.both_parts(goal, d)? {
+            let first = self.run_tactic(name, args, left, d + 1)?;
+            let second = self.run_tactic(name, args, right, d + 1)?;
+            let make = self.a.put(make)?;
+            return self.a.apply(make, &[left, right, first, second])
+        }
         self.synchronized()?;
         self.resolve()?;
-        let failed = match self.tactic(name, goal, args, d) {
+        // What a rule leaves open would stand in the way of the next try.
+        let result = if name == "rw" { self.tried(|el| el.tactic(name, goal, args, d))? } else { self.tactic(name, goal, args, d) };
+        let failed = match result {
             Ok(proof) => return self.a.proof(self.module, &proof, &mut Default::default(), d),
             Err(e) => e,
         };
+        if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, d)? { return Ok(proof) }
         if name != "omega" || failed.is_resource_error() { return Err(failed) }
         // What was proved with a name before can be what is missing.
         let facts = self.claims_in_scope(d)?;
@@ -111,6 +138,29 @@ impl Elab<'_, '_> {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
         })
+    }
+
+    /// The two halves of a goal that is an `∧`, perhaps by a name for it.
+    fn both_parts(&mut self, goal: Local, d: usize) -> Result<Option<(super::solve::Node, [Local; 2])>> {
+        let orders = self.orders();
+        let and = self.module.library("std::core::logic", "And");
+        let goal = self.a.beta(goal)?;
+        let goal = self.a.expose(self.module, goal, &|id| orders.contains(&id) || and == Some(id), d)?;
+        Ok(self.both(goal))
+    }
+
+    /// The claims in the context, and those of [Self::claims_in_scope].
+    fn claims_around(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
+        let mut facts = self.claims_in_scope(d)?;
+        let n = self.ctx.len();
+        for i in 0..n {
+            let by = (n - i) as u32;
+            let ty = self.a.shift(self.ctx[i].1, by)?;
+            if self.a.unsolved(ty)? != 0 { continue }
+            let ty = self.a.zonk(ty)?;
+            if self.is_claim(ty, d)? { facts.push((self.a.put(super::solve::Node::Var(by - 1))?, ty)) }
+        }
+        Ok(facts)
     }
 
     /// The names that `let` and `have` gave to proofs about numbers, with what they prove.
@@ -174,7 +224,7 @@ impl Elab<'_, '_> {
         // Ask the owning module to synchronize at a declaration boundary,
         // before elaborating any part of the arithmetic telescope.
         let res = self.by_call(name, args, goal, d);
-        if matches!(name, "defer" | "apply" | "read") {
+        if matches!(name, "defer" | "apply" | "read" | "rule" | "rules") {
             res.map_err(|e| e.at(self.ast[call].span))
         } else {
             res
@@ -201,7 +251,7 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn report_goal(&mut self, label: &str, expected: Local) -> Box<Error> {
-        let goal = self.format_local(expected, self.ctx.len());
+        let goal = self.format_plain(expected, self.ctx.len());
         let ctx = self.format_context(&goal);
         err(if ctx.is_empty() {
             format!("{label}: {goal}\ncontext: (empty)")
@@ -213,12 +263,33 @@ impl Elab<'_, '_> {
     #[cold]
     pub(super) fn hole(&mut self, name: Option<s::SymId>, expected: Local) -> Box<Error> {
         let name = name.map_or_else(|| "_".into(), |n| format!("?{}", self.ast[n].trim_start_matches('?')));
-        self.report_goal(&format!("unsolved hole `{name}`\ngoal"), expected)
+        self.report_goal(&format!("{}{name}`\ngoal", crate::HOLE), expected)
+    }
+
+    /// Report a named hole, or keep it and go on if all are wanted.
+    #[cold]
+    pub(super) fn pass_hole(&mut self, name: s::SymId, expected: Local, i: Index) -> Result<()> {
+        let e = self.hole(Some(name), expected).at(self.ast[i].span);
+        let Some(found) = &self.module.holes else { return Err(e) };
+        found.borrow_mut().push(*e);
+        self.passed.push(Passed { name, i, ty: expected, ctx: self.ctx.clone(), lets: self.lets.clone() });
+        Ok(())
+    }
+
+    /// In `K.le_trans(?low, g)` only what comes after `?low` tells what it is
+    /// between. So its goal is printed again when everything is there.
+    pub(super) fn describe_passed(&mut self) {
+        for Passed { name, i, ty, ctx, lets } in std::mem::take(&mut self.passed) {
+            let around = (std::mem::replace(self.ctx, ctx), std::mem::replace(&mut self.lets, lets));
+            let e = self.hole(Some(name), ty).at(self.ast[i].span);
+            (*self.ctx, self.lets) = around;
+            if let Some(found) = &self.module.holes { found.borrow_mut().push(*e) }
+        }
     }
 
     #[cold]
     pub(super) fn mismatch(&mut self, mut e: Box<Error>, expected: Local, found: Local) -> Box<Error> {
-        if e.message == "type mismatch" && (!self.module.on_demand() || self.module.format_on_demand) {
+        if e.message == "type mismatch" && self.module.tells_all() {
             let found = self.a.beta(found).unwrap_or(found);
             let [expected, found] = self.format_both(expected, found);
             e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
@@ -237,10 +308,6 @@ impl Elab<'_, '_> {
             values.push(self.computed(term, d).map(|v| format!("\n{side}: {v}")));
         }
         if let [Some(l), Some(r)] = &values[..] { text += l; text += r }
-        let sealed = [x, y].into_iter().any(|t| {
-            matches!(self.a.head_of(t), super::solve::Node::Global(id, _) if self.module.arith_op(id) == Some("*"))
-        });
-        if sealed { text += "\nNat `*` does not compute here. Use `by ring`, or `by omega` for literals" }
         e.shown = Some(text.into());
         e
     }
@@ -429,13 +496,13 @@ impl Elab<'_, '_> {
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
             if self.ctx[idx].0.is_none() { continue }
-            let ty = self.format_local(self.ctx[idx].1, idx);
+            let ty = self.format_plain(self.ctx[idx].1, idx);
             lines.push((name.ends_with('✝'), name, ty));
         }
         for id in 0..self.lets.len() {
             let Some(sym) = self.lets[id].0 else { continue };
             if self.visible(sym) != Some(id) { continue }
-            let ty = self.format_local(self.lets[id].3, self.lets[id].1);
+            let ty = self.format_plain(self.lets[id].3, self.lets[id].1);
             lines.push((false, self.ast[sym].to_owned(), ty));
         }
         // From the last, since a type only mentions what is before it.
@@ -603,7 +670,11 @@ impl Elab<'_, '_> {
                     _ => std::slice::from_ref(&first.kind.value),
                 };
                 for &x in xs {
-                    let id = if let X::Path(p) = &self.ast[x].kind { self.module.lookup(&p.iter().map(|n|self.ast[n.kind]).collect::<Vec<_>>().join("::")) } else { None }
+                    let id = if let X::Path(p) = &self.ast[x].kind {
+                        let name = p.iter().map(|n|self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                        if self.is_own(p) { return Err(self.itself(&name, self.module.lookup(&name)).at(self.ast[x].span)) }
+                        self.module.lookup(&name)
+                    } else { None }
                         .filter(|&id|matches!(self.state().env.decl(id).map(|d|&d.kind),Ok(Kind::Def(_))))
                         .ok_or_else(||err("expected reducible definition").at(self.ast[x].span))?;
                     folds.push(id);
@@ -613,6 +684,8 @@ impl Elab<'_, '_> {
                 }
                 rest
             }
+            "ring" if !args.is_empty() && !self.has_ring() => return Err(err(
+                "`ring` needs `import std::tactic::arith::ring;` to use equations").at(args[0].span)),
             "ring" if !args.is_empty() => return Err(err(
                 "`ring` can use equations for a type with a `CommRing` instance, and there is none here").at(args[0].span)),
             "ext_pi"|"omega" if !args.is_empty() =>
@@ -660,11 +733,19 @@ impl Elab<'_, '_> {
         };
         let goal = self.kernel_term(expected)?;
         if name=="omega" {
-            // Numbers alone first. Then with what is known about other terms.
-            if !self.module.has_facts() { return self.omega(&goal, &[]) }
+            // Numbers alone first. Then with what is known about other terms,
+            // and with the parts of a hypothesis.
             let domains = self.domains()?;
-            if let Ok(proof) = self.omega_in(&domains, &goal, &[], true) { return Ok(proof) }
-            return self.omega_facts(&goal)
+            let more = self.module.has_facts() || self.takes_apart(&domains);
+            return match self.omega_once(&domains, &goal, &[], more, false) {
+                Err(_) if more => self.omega_facts(&goal),
+                // The numbers in the goal can still be too large to count up to, or
+                // the counterexample can have a product that isn't one.
+                Err(first) if self.module.operations().is_some() => self.omega_facts(&goal).map_err(|e| {
+                    if first.resource || e.message.contains("can't work out") { e } else { first }
+                }),
+                done => done,
+            }
         }
         // Match branches can leave the motive applied to a constructor.
         // Keep predicate applications intact for occurrence selection.
@@ -749,8 +830,7 @@ impl Elab<'_, '_> {
                 };
                 if self.rat_goal(&goal) {
                     let ids = self.rat_ids()?;
-                    let (raw, path) = self.state().omega.as_ref().ok_or_else(||err("missing Nat arithmetic"))?.product();
-                    simp.with_names(&goal, |s, g| s.rat_ring(g, ids, &laws, Some((raw, path))))
+                    simp.with_names(&goal, |s, g| s.rat_ring(g, ids, &laws))
                 } else {
                     simp.with_names(&goal, |s, g| s.nat_ring(g, &laws))
                 }.map_err(ProofError::from)
@@ -969,6 +1049,9 @@ impl Elab<'_, '_> {
             ProofError::Kernel(k) => {
                 let message = match k {
                     k::Error::Mismatch => format!("{name} could not prove the equality"),
+                    k::Error::Fuel if name == "ring" && !self.has_ring() =>
+                        "ring takes only small numbers and few terms here. `import std::tactic::arith::ring;` for any size".into(),
+                    k::Error::Fuel if matches!(name, "ring" | "abel") => format!("{name} failed: too many terms"),
                     k::Error::Fuel => format!("{name} exhausted its rewrite or kernel budget"),
                     k::Error::Expected(what) => format!("{name} expected a {what}"),
                     _ => format!("{name} failed: {k:?}"),
@@ -1031,7 +1114,7 @@ impl Elab<'_, '_> {
 
     fn omega(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
         let domains = self.domains()?;
-        self.omega_in(&domains, goal, cuts, false)
+        self.omega_once(&domains, goal, cuts, false, false)
     }
 
     /// The proof without a check of its own, for a tactic that needs many. The
@@ -1042,62 +1125,16 @@ impl Elab<'_, '_> {
         self.omega_once(&domains, goal, &[], true, true)
     }
 
-    /// Prove the goal in this context: the current one, and then what the
-    /// cases of a hypothesis add. If `plain`, give up on other terms.
-    fn omega_in(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut], plain: bool) -> Result<E> {
-        let failed = match self.omega_once(domains_in, goal, cuts, plain, false) {
-            Err(e) if cuts.is_empty() && !e.is_resource_error() && domains_in.len() < self.ctx.len() + 8 => e,
-            done => return done,
-        };
-        // One case at a time, if a hypothesis has two. Two facts also split.
-        let [or, and] = ["Or", "And"].map(|name| self.module.library("std::core::logic", name));
-        let env = &self.state().env;
-        for (level, t) in domains_in.iter().enumerate().rev() {
-            let (head, args) = t.spine();
-            let (Const(id, ls), [p, q]) = (&**head, args.as_slice()) else { continue };
-            // A case that is assumed already was split before.
-            let known = |c: &E| -> Result<bool> {
-                for (i, t) in domains_in.iter().enumerate().skip(level + 1) {
-                    if *t == k::Fuel::new(GAS).shift(c, i - level, 0)? { return Ok(true) }
-                }
-                Ok(false)
-            };
-            if Some(*id) != or && Some(*id) != and || known(p)? || known(q)? { continue }
-            let up = |t: &E, by| k::Fuel::new(GAS).shift(t, by, 0);
-            let by = domains_in.len() - level;
-            if Some(*id) == and {
-                let mut domains = domains_in.to_vec();
-                domains.extend([up(p, by)?, up(q, by + 1)?]);
-                let proof = self.omega_in(&domains, &up(goal, 2)?, cuts, plain)?;
-                let part = |i| -> Result<E> {
-                    let field = (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
-                        .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i));
-                    let (field, _) = field.ok_or_else(||err("omega: facts"))?;
-                    Ok(Const(field, ls.clone()).expr().apps([up(p, by)?, up(q, by)?, var(by - 1)]))
-                };
-                return Ok(k::Fuel::new(GAS).replace(&proof, &[part(0)?, part(1)?], 0, 0)?);
-            }
-            let mut cases = vec![];
-            for case in [p, q] {
-                let mut domains = domains_in.to_vec();
-                domains.push(up(case, by)?);
-                let proof = self.omega_in(&domains, &up(goal, 1)?, cuts, plain)?;
-                cases.push(Lam(domains.pop().unwrap(), proof).expr());
-            }
-            let k::Kind::Ctor { rec, .. } = env.decl(id + 1)?.kind else { return Err(failed) };
-            let mut ls = ls.clone();
-            ls.push(L::zero());
-            let motive = Lam(up(t, by)?, up(goal, 1)?).expr();
-            return Ok(Const(rec, ls).expr().apps([up(p, by)?, up(q, by)?, motive]).apps(cases).app(var(by - 1)));
-        }
-        Err(failed)
+    /// Whether an assumption is an `And` or an `Or`.
+    fn takes_apart(&self, domains: &[E]) -> bool {
+        let parts = ["Or", "And"].map(|name| self.module.library("std::core::logic", name));
+        domains.iter().any(|t| matches!(**t.spine().0, Const(id, _) if parts.contains(&Some(id))))
     }
 
+    /// If `plain`, give up on terms that aren't numbers.
     /// If `large`, constants can be of any size, and the proof isn't checked.
     fn omega_once(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut], plain: bool, large: bool) -> Result<E> {
-        // The cases of a hypothesis have no name in the source.
-        let extra = domains_in.len() - self.ctx.len();
-        let shown = |t: &E| self.tactic_term(&k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); extra], 0, 0).unwrap_or_else(|_| t.clone()));
+        let shown = |t: &E| self.tactic_term(t);
         let laws = self.state().omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
         // Expose applied match motives and aliases without unfolding the
         // arithmetic constants that the producer recognizes syntactically.
@@ -1311,7 +1348,7 @@ fn context(goal: &E, proofs: &[E], domains: &[E]) -> Result<Vec<E>> {
 }
 
 // Elaborate the induction proofs in isolation. Inline only closed bodies,
-// about the recursive operations. Then carry each law over to the sealed `*`.
+// about the operations of `omega`.
 // No helper names or axioms enter the caller's module.
 fn ring_laws(laws: &NatArithLemmas) -> Result<Vec<E>> {
     fn inline(t: &E, defs: &[E]) -> k::Result<E> {
@@ -1320,31 +1357,21 @@ fn ring_laws(laws: &NatArithLemmas) -> Result<Vec<E>> {
         }
         Ok(t.map(&mut (), |_, x, _| inline(x, defs), |_, l| Ok(l.clone()))?.expr())
     }
-    // The statement, as a function of the multiplication.
-    fn about(t: &E, raw: u32, depth: u32) -> k::Result<E> {
-        if matches!(**t, Const(i, _) if i == raw) { return Ok(Var(depth).expr()) }
-        Ok(t.map(&mut (), |_, x, d| about(x, raw, depth + d), |_, l| Ok(l.clone()))?.expr())
-    }
-    let (raw, path) = laws.product();
     let mut module = super::Module::default();
     let mut batch = vec![];
     module.extend_with(&s::parse_file(include_str!("ring.hthr")), |d| batch.push(d))?;
     let [add, mul] = ["add", "mul"].map(|name| module.lookup(name));
-    let (mut defs, mut types) = (vec![], vec![]);
+    let mut defs = vec![];
     for (i, decl) in module.reference_batch(0, &batch)?.into_iter().enumerate() {
-        let k::Decl::Def { body, ty, .. } = decl else { return Err(err("expected ring definition")) };
-        types.push(inline(&ty, &defs)?);
+        let k::Decl::Def { body, .. } = decl else { return Err(err("expected ring definition")) };
         defs.push(if Some(i as u32) == add { Const(laws.add, vec![]).expr() }
-            else if Some(i as u32) == mul { Const(raw, vec![]).expr() }
+            else if Some(i as u32) == mul { Const(laws.mul, vec![]).expr() }
             else { inline(&body, &defs)? });
     }
-    let binary = bind(&[Nat.expr(), Nat.expr()], Nat.expr(), false);
-    let same = Id(binary.clone(), Const(raw, vec![]).expr(), var(0)).expr();
     let mut found = vec![Const(laws.add, vec![]).expr(), Const(laws.mul, vec![]).expr()];
     for name in ["az","za","next","aa","ac","mz","ms","ma","mc","dist"] {
         let i = module.lookup(name).ok_or_else(||err("missing ring law"))? as usize;
-        let motive = bind(&[binary.clone(), same.clone()], about(&types[i], raw, 1)?, true);
-        found.push(if name.starts_with(['m', 'd']) { J(motive, defs[i].clone(), path.clone()).expr() } else { defs[i].clone() });
+        found.push(defs[i].clone());
     }
     Ok(found)
 }

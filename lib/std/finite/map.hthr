@@ -1,0 +1,126 @@
+// Finite maps. `m.get(k)` is `Some(v)` or `None`, and two maps that agree at
+// every key are equal:
+//
+//     (∀ k: K, m.get(k) = n.get(k)) → m = n
+//
+// A map keeps its entries in the order of the keys, so this is a real equation.
+// The `get_` theorems say what each operation does, at every key.
+//
+// Only the keys are compared. The values can be of any type.
+export import self::entries;
+export import self::set;
+import std::tactic::ground;
+
+struct FinMap<K: Compare, V> {
+    entries: List<Pair<K, V>>,
+    ordered: ∥Increasing(entries.keys())∥,
+}
+
+namespace FinMap<K: Compare, V> {
+    // The first entry for a key counts.
+    fn of(xs: List<Pair<K, V>>) → FinMap<K, V> { FinMap { entries: xs.by_key(), ordered: Squash::mk(List::keys_by_key(xs)) } }
+
+    fn get(m: FinMap<K, V>, k: K) → Option<V> { m.entries.lookup(k) }
+
+    theorem get_of(xs: List<Pair<K, V>>, k: K): of(xs).get(k) = xs.lookup(k) { List::lookup_by_key(xs, k) }
+
+    theorem eq_of_entries({ m, n: FinMap<K, V> }, h: m.entries = n.entries): m = n {
+        eq_subst_r(λ es => ∀ o: ∥Increasing(es.keys())∥, m = FinMap::mk(es, o), h, λ _ => Refl())(n.ordered)
+    }
+
+    // The keys, as a set.
+    fn keys(m: FinMap<K, V>) → FinSet<K> { FinSet { elems: m.entries.keys(), increasing: m.ordered } }
+
+    theorem has_keys(m: FinMap<K, V>, k: K): m.keys().has(k) = m.get(k).is_some() { List::has_keys(m.entries, k) }
+
+    theorem ext({ m, n: FinMap<K, V> }, same: ∀ k: K, m.get(k) = n.get(k)): m = n {
+        have keys: m.keys() = n.keys() := FinSet::ext(λ k => by ground(has_keys(m, k), has_keys(n, k), same(k)));
+        have elems: m.entries.keys() = n.entries.keys() := cong(λ s => s.elems, m.keys(), n.keys(), keys);
+        eq_of_entries(List::eq_of_lookup(m.entries, n.entries, elems, Increasing::recover(m.ordered), same))
+    }
+
+    theorem of_entries(m: FinMap<K, V>): of(m.entries) = m { ext(λ k => get_of(m.entries, k)) }
+}
+
+// The operations.
+namespace FinMap<K: Compare, V> {
+    fn empty → FinMap<K, V> { of(Nil) }
+
+    theorem get_empty(k: K): empty.get(k) = None<V> { Refl() }
+
+    fn insert(m: FinMap<K, V>, k: K, v: V) → FinMap<K, V> { of([(k, v), ..m.entries]) }
+
+    theorem get_insert(m: FinMap<K, V>, k: K, v: V, a: K): m.insert(k, v).get(a) = (if a = k { Some(v) } else { m.get(a) }) { get_of(_, a) }
+
+    fn keep(m: FinMap<K, V>, p: K → Bool) → FinMap<K, V> { of(filter(m.entries, λ e => p(e.fst))) }
+
+    theorem get_keep(m: FinMap<K, V>, p: K → Bool, a: K): m.keep(p).get(a) = (if p(a) { m.get(a) } else { None }) {
+        trans(_, _, _, get_of(_, a), List::lookup_filter(m.entries, p, a))
+    }
+
+    fn remove(m: FinMap<K, V>, k: K) → FinMap<K, V> { m.keep(λ a => if a = k { false } else { true }) }
+
+    theorem get_remove(m: FinMap<K, V>, k, a: K): m.remove(k).get(a) = (if a = k { None } else { m.get(a) }) {
+        rw(get_keep(m, λ a => if a = k { false } else { true }, a));
+        by ground()
+    }
+
+    // Only the keys in `s`.
+    fn restrict(m: FinMap<K, V>, s: FinSet<K>) → FinMap<K, V> { m.keep(s.has) }
+
+    theorem get_restrict(m: FinMap<K, V>, s: FinSet<K>, a: K): m.restrict(s).get(a) = (if s.has(a) { m.get(a) } else { None }) { get_keep(m, s.has, a) }
+
+    // Both maps, and `m` where they differ.
+    fn merge(m, n: FinMap<K, V>) → FinMap<K, V> { of(append(m.entries, n.entries)) }
+
+    theorem get_merge(m, n: FinMap<K, V>, a: K): m.merge(n).get(a) = m.get(a).or(n.get(a)) {
+        trans(_, _, _, get_of(_, a), List::lookup_append(m.entries, n.entries, a))
+    }
+
+    // Each value, changed by `f`, which may look at the key.
+    fn map_values<W>(m: FinMap<K, V>, f: K → V → W) → FinMap<K, W> { FinMap::of(map(m.entries, λ e => (e.fst, f(e.fst, e.snd)))) }
+
+    theorem get_map_values<W>(m: FinMap<K, V>, f: K → V → W, a: K): m.map_values(f).get(a) = m.get(a).map(f(a)) {
+        trans(_, _, _, FinMap::get_of(_, a), List::lookup_map(m.entries, f, a))
+    }
+
+    // The map with `f(k)` at every key `k` in `s`.
+    fn tabulate(s: FinSet<K>, f: K → V) → FinMap<K, V> { of(map(s.elems, λ k => (k, f(k)))) }
+
+    theorem get_tabulate(s: FinSet<K>, f: K → V, a: K): tabulate(s, f).get(a) = (if s.has(a) { Some(f(a)) } else { None }) {
+        rw(get_of(map(s.elems, λ k => (k, f(k))), a));
+        List::lookup_tabulate(s.elems, f, a)
+    }
+
+    fn size(m: FinMap<K, V>) → Nat { len(m.entries) }
+}
+
+// The laws, each one checked at every key.
+namespace FinMap<K: Compare, V> {
+    theorem insert_insert(m: FinMap<K, V>, k: K, v, w: V): m.insert(k, v).insert(k, w) = m.insert(k, w) {
+        ext(λ a => by ground(get_insert(m.insert(k, v), k, w, a), get_insert(m, k, v, a), get_insert(m, k, w, a)))
+    }
+
+    theorem insert_comm(m: FinMap<K, V>, { j, k: K }, h: ¬(j = k), v, w: V): m.insert(j, v).insert(k, w) = m.insert(k, w).insert(j, v) {
+        ext(λ a => {
+            rw(get_insert(m.insert(j, v), k, w, a), get_insert(m, j, v, a), get_insert(m.insert(k, w), j, v, a), get_insert(m, k, w, a));
+            by ground(K.eq_bit(a, j), K.eq_bit(a, k), h)
+        })
+    }
+
+    theorem merge_assoc(m, n, l: FinMap<K, V>): m.merge(n).merge(l) = m.merge(n.merge(l)) {
+        ext(λ a => by ground(get_merge(m.merge(n), l, a), get_merge(m, n, a), get_merge(m, n.merge(l), a), get_merge(n, l, a)))
+    }
+
+    theorem empty_merge(m: FinMap<K, V>): empty.merge(m) = m { ext(λ a => get_merge(empty, m, a)) }
+
+    // A new entry on the left is a new entry of both, and so is one on the right if
+    // the left side has none for its key.
+    theorem insert_merge(m, n: FinMap<K, V>, k: K, v: V): m.insert(k, v).merge(n) = m.merge(n).insert(k, v) {
+        ext(λ a => by ground(get_merge(m.insert(k, v), n, a), get_insert(m, k, v, a), get_insert(m.merge(n), k, v, a), get_merge(m, n, a)))
+    }
+
+    theorem merge_insert({ m: FinMap<K, V> }, n: FinMap<K, V>, { k: K }, new: m.get(k) = None, v: V): m.merge(n.insert(k, v)) = m.merge(n).insert(k, v) {
+        ext(λ a => by ground(get_merge(m, n.insert(k, v), a), get_insert(n, k, v, a), get_insert(m.merge(n), k, v, a), get_merge(m, n, a), K.eq_bit(a, k), new))
+    }
+}

@@ -1,0 +1,250 @@
+// Numbers for buffers. In `if b { xs } else { ys }` the result is one of two, and nobody
+// knows which before the program runs. So a buffer that comes to a label gets a new number
+// there, and the compiler keeps which other numbers may mean the same buffer.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import self::laid;
+
+namespace Native {
+    // ## Lists of numbers
+    fn nth_place(ps: List<Nat>) → Nat → Nat {
+        match ps {
+            Nil => λ _ => 0,
+            Cons(p, _) with (rest) => λ k => match k {
+                Zero => p,
+                Succ(k) => rest(k)
+            }
+        }
+    }
+
+    fn within(a: Nat, xs: List<Nat>) → Bool {
+        match xs {
+            Nil => false,
+            Cons(x, _) with (rest) => way(same(x, a), true, rest)
+        }
+    }
+
+    fn together(xs, ys: List<Nat>) → List<Nat> {
+        match xs {
+            Nil => ys,
+            Cons(x, _) with (rest) => way(within(x, ys), rest, Cons(x, rest))
+        }
+    }
+
+    // Those below `k`.
+    fn only_below(k: Nat, xs: List<Nat>) → List<Nat> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => way(leb(k, x), rest, Cons(x, rest))
+        }
+    }
+
+    fn moved_up(k: Nat, xs: List<Nat>) → List<Nat> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => Cons(k + x, rest)
+        }
+    }
+
+    // ## Which numbers may mean the same buffer
+    // For each number, others that were there before it and may mean the same. The numbers
+    // of a routine's own parameters aren't here: they mean themselves.
+    fn Names → Sort { List<Pair<Nat, List<Nat>>> }
+
+    fn near_of(names: Names(), i: Nat) → List<Nat> {
+        match names {
+            Nil => Nil,
+            Cons(x, _) with (rest) => way(same(x.fst, i), x.snd, rest)
+        }
+    }
+
+    // May `i` and `j` mean the same buffer?
+    fn meets(names: Names(), i, j: Nat) → Bool { way(same(i, j), true, way(within(j, near_of(names, i)), true, within(i, near_of(names, j)))) }
+
+    fn those_near(names: Names(), b: Nat) → List<Nat> {
+        match names {
+            Nil => Nil,
+            Cons(x, _) with (rest) => way(within(b, x.snd), Cons(x.fst, rest), rest)
+        }
+    }
+
+    // All numbers that may mean the same buffer as `b`. A store through `b` can change each
+    // of them.
+    fn contacts(names: Names(), b: Nat) → List<Nat> { Cons(b, append(near_of(names, b), those_near(names, b))) }
+
+    // ## At a label
+    // What is known of a buffer that comes to a label: the older numbers that may mean the
+    // same, and which of the buffers before it at this label may.
+    struct Maybe {
+        near: List<Nat>,
+        twins: List<Nat>
+    }
+
+    // One for each buffer that goes there.
+    fn Homes → Sort { List<Maybe> }
+
+    fn numbers_below(k: Nat) → List<Nat> {
+        match k {
+            Zero => Nil,
+            Succ(k) with (rest) => Cons(k, rest)
+        }
+    }
+
+    fn any_from(k, n: Nat) → Nat → Homes() {
+        match n {
+            Zero => λ _ => Nil,
+            Succ(_) with (rest) => λ j => Cons(Maybe::mk(numbers_below(k), numbers_below(j)), rest(Succ(j)))
+        }
+    }
+
+    // Of `n` buffers nothing is known: each may be any older one, and any before it here.
+    fn any_homes(k, n: Nat) → Homes() { any_from(k, n)(0) }
+
+    fn nth_maybe(a: Homes()) → Nat → Maybe {
+        match a {
+            Nil => λ _ => Maybe::mk(Nil, Nil),
+            Cons(x, _) with (rest) => λ j => match j {
+                Zero => x,
+                Succ(j) => rest(j)
+            }
+        }
+    }
+
+    // The places of those among the first `n` that may mean the same as `a`.
+    fn twins_of(names: Names(), a: Nat, all: List<Nat>) → (j, n: Nat) → List<Nat> {
+        match all {
+            Nil => λ _ _ => Nil,
+            Cons(b, _) with (rest) => λ j n => match n {
+                Zero => Nil,
+                Succ(n) => way(meets(names, b, a), Cons(j, rest(Succ(j), n)), rest(Succ(j), n))
+            }
+        }
+    }
+
+    // If the buffers `xs` go to a label, which are the ones in `all` from `j` on.
+    fn homes_sent(names: Names(), all, xs: List<Nat>) → Nat → Homes() {
+        match xs {
+            Nil => λ _ => Nil,
+            Cons(x, _) with (rest) => λ j => Cons(Maybe::mk(contacts(names, x), twins_of(names, x, all)(0, j)), rest(Succ(j)))
+        }
+    }
+
+    // From one place or from another.
+    fn joined_homes(a: Homes()) → Homes() → Homes() {
+        match a {
+            Nil => λ b => b,
+            Cons(x, a) with (rest) => λ b => match b {
+                Nil => Cons(x, a),
+                Cons(y, b) => Cons(Maybe::mk(together(x.near, y.near), together(x.twins, y.twins)), rest(b))
+            }
+        }
+    }
+
+    // As seen from where only the numbers below `k` mean something.
+    fn homes_below(k: Nat, a: Homes()) → Homes() {
+        match a {
+            Nil => Nil,
+            Cons(x, _) with (rest) => Cons(Maybe::mk(only_below(k, x.near), x.twins), rest)
+        }
+    }
+
+    // The buffers at a label get the numbers from `k` on. `q` is the next one.
+    fn named(k: Nat, a: Homes()) → Nat → Names() → Names() {
+        match a {
+            Nil => λ _ names => names,
+            Cons(x, _) with (rest) => λ q names => rest(Succ(q), Cons((q, append(x.near, moved_up(k, x.twins))), names))
+        }
+    }
+
+    fn names_with(names: Names(), k: Nat, a: Homes()) → Names() { named(k, a)(k, names) }
+
+    // ## Going to a label
+    // What the numbers mean there. Those from `k` on are new, and mean what was sent.
+    fn renamed(who: Nat → Nat, k: Nat, sent: List<Nat>) → Nat → Nat { λ i => way(leb(k, i), who(nth_place(sent)(sub(i, k))), who(i)) }
+
+    // Each of `xs` is below `k`, and among `ys`, or doesn't matter there.
+    fn all_near(k: Nat, xs, ys: List<Nat>) → Bool {
+        match xs {
+            Nil => true,
+            Cons(x, _) with (rest) => way(way(leb(k, x), true, within(x, ys)), rest, false)
+        }
+    }
+
+    // Of the first `n` that are sent, those that may mean the same as `x` are known to.
+    fn twins_known(names, to: Names(), x, q: Nat, all: List<Nat>) → (p, n: Nat) → Bool {
+        match all {
+            Nil => λ _ _ => true,
+            Cons(b, _) with (rest) => λ p n => match n {
+                Zero => true,
+                Succ(n) => way(way(meets(to, p, q), true, Bool::not(meets(names, b, x))), rest(Succ(p), n), false)
+            }
+        }
+    }
+
+    // The names at the label allow what is sent there: `xs`, which are those in `all` from
+    // `j` on.
+    fn names_fit(names, to: Names(), k: Nat, all, xs: List<Nat>) → Nat → Bool {
+        match xs {
+            Nil => λ _ => true,
+            Cons(x, _) with (rest) => λ j => way(way(all_near(k, contacts(names, x), near_of(to, k + j)), twins_known(names, to, x, k + j, all)(k, j), false), rest(Succ(j)), false)
+        }
+    }
+
+    // ## Calls
+    // The caller's numbers for buffers that the callee knows by the numbers `xs`.
+    fn all_contacts(names: Names(), areas, xs: List<Nat>) → List<Nat> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => append(contacts(names, nth_place(areas)(x)), rest)
+        }
+    }
+
+    // May one of `xs` and another one of `ys` be the same buffer for the caller?
+    fn some_meets(names: Names(), areas: List<Nat>, x: Nat, ys: List<Nat>) → Bool {
+        match ys {
+            Nil => false,
+            Cons(y, _) with (rest) => way(way(same(x, y), false, meets(names, nth_place(areas)(x), nth_place(areas)(y))), true, rest)
+        }
+    }
+
+    fn any_meets(names: Names(), areas, xs, ys: List<Nat>) → Bool {
+        match xs {
+            Nil => false,
+            Cons(x, _) with (rest) => way(some_meets(names, areas, x, ys), true, rest)
+        }
+    }
+
+    // Of the first `n` buffers that come back, those that may be the same as the one with
+    // the callee's number `q`. `inner` and `few` are the callee's names and its first new number.
+    fn called_twins(names: Names(), areas: List<Nat>, inner: Names(), few: Nat, near: List<Nat>, q: Nat, all: Homes()) → (j, n: Nat) → List<Nat> {
+        match all {
+            Nil => λ _ _ => Nil,
+            Cons(y, _) with (rest) => λ j n => match n {
+                Zero => Nil,
+                Succ(n) => way(way(meets(inner, few + j, q), true, any_meets(names, areas, y.near, near)), Cons(j, rest(Succ(j), n)), rest(Succ(j), n))
+            }
+        }
+    }
+
+    fn homes_back(names: Names(), areas: List<Nat>, inner: Names(), few: Nat, all, xs: Homes()) → Nat → Homes() {
+        match xs {
+            Nil => λ _ => Nil,
+            Cons(x, _) with (rest) => λ j => Cons(Maybe::mk(all_contacts(names, areas, x.near), called_twins(names, areas, inner, few, x.near, few + j, all)(0, j)), rest(Succ(j)))
+        }
+    }
+
+    // What the caller knows of the buffers that come back, if the callee knows `a` of them.
+    // `areas` are the caller's numbers for the callee's own ones.
+    fn called_homes(names: Names(), areas: List<Nat>, a: Homes()) → Homes() { homes_back(names, areas, names_with(Nil, len(areas), a), len(areas), a, a)(0) }
+
+    // The caller's numbers for `n` of them, if the callee's mean `inner`.
+    fn those_back(areas: List<Nat>, inner: Nat → Nat, n: Nat) → Nat → List<Nat> {
+        match n {
+            Zero => λ _ => Nil,
+            Succ(_) with (rest) => λ q => Cons(nth_place(areas)(inner(q)), rest(Succ(q)))
+        }
+    }
+}

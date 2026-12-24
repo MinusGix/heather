@@ -6,7 +6,7 @@ export import self::subtract;
 
 // Adding a multiple of `n` changes nothing mod `n`. With `n * inverse + 1` a multiple of
 // `r`, this one makes `t` a multiple of `r`.
-fn montgomery_sum(n, r, inverse, t: ℕ) → ℕ { t + mul(mul(t % r, inverse) % r, n) }
+fn montgomery_sum(n, r, inverse, t: ℕ) → ℕ { t + (((t % r) * inverse) % r) * n }
 
 // `t / r` mod `n`.
 fn redc(n, r, inverse, t: ℕ) → ℕ { subtract_once(n, montgomery_sum(n, r, inverse, t) / r) }
@@ -17,36 +17,36 @@ fn montgomery_inverse(n, r: ℕ) → ℕ { toNat(-bezout(n, r).fst % OfNat(r)) }
 // `13 * 256` and `1000` both leave `30` mod `97`.
 theorem redc_example: montgomery_inverse(97, 256) = 95 ∧ redc(97, 256, 95, 1000) = 13 { ⟨Refl(), Refl()⟩ }
 
-theorem montgomery_sum_divides({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1), t: ℕ): Divides(r, montgomery_sum(n, r, inverse, t)) {
+theorem montgomery_sum_divides({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, t: ℕ): r ∣ montgomery_sum(n, r, inverse, t) {
     have ⟨k, hk⟩ := Divides::factor(h);
     let low: ℕ := t % r;
-    let m: ℕ := mul(low, inverse);
-    have same: mul(n, inverse) + 1 = mul(r, k) := by omega;
-    have whole: OfNat(mul(n, inverse) + 1) = OfNat(mul(r, k)) := by rw(same);
-    have parts: OfNat(t + mul(m % r, n)) = OfNat(0) + OfNat(r) * (OfNat(t) * OfNat(k) - OfNat(t / r) * OfNat(inverse) * OfNat(n) - OfNat(m / r) * OfNat(n)) := {
+    let m: ℕ := low * inverse;
+    have same: n * inverse + 1 = r * k := by omega;
+    have whole: OfNat(n * inverse + 1) = OfNat(r * k) := by rw(same);
+    have parts: OfNat(t + (m % r) * n) = OfNat(0) + OfNat(r) * (OfNat(t) * OfNat(k) - OfNat(t / r) * OfNat(inverse) * OfNat(n) - OfNat(m / r) * OfNat(n)) := {
         by ring(whole, Int::of_nat_div_add_mod(t, r), Int::of_nat_div_add_mod(m, r))
     };
     Nat::mod_eq(_, parts)
 }
 
 // The sum is below `2 * (r * n)`, so a word that holds this is large enough.
-theorem montgomery_sum_lt({ n, r, inverse, t: ℕ }, h: Divides(r, n * inverse + 1), small: t < r * n): montgomery_sum(n, r, inverse, t) < 2 * (r * n) {
-    let m: ℕ := mul(t % r, inverse) % r;
+theorem montgomery_sum_lt({ n, r, inverse, t: ℕ }, h: r ∣ n * inverse + 1, small: t < r * n): montgomery_sum(n, r, inverse, t) < 2 * (r * n) {
+    let m: ℕ := ((t % r) * inverse) % r;
     have pos: 0 < r := Divides::pos(h, by omega);
     have least: m * n <= r * n := Nat::mul_le(by omega, le_refl(n));
-    have value: t + mul(m, n) < 2 * (r * n) := by omega;
+    have value: t + m * n < 2 * (r * n) := by omega;
     value
 }
 
 // `redc` gives `t / r` mod `n`.
-theorem redc_mod({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1), t: ℕ): (redc(n, r, inverse, t) * r) % n = t % n {
+theorem redc_mod({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, t: ℕ): (redc(n, r, inverse, t) * r) % n = t % n {
     let sum: ℕ := montgomery_sum(n, r, inverse, t);
-    let m: ℕ := mul(t % r, inverse) % r;
+    let m: ℕ := ((t % r) * inverse) % r;
     have divided: sum / r * r = sum := calc {
-        sum / r * r = r * (sum / r) := Nat::times_comm(sum / r, r),
+        sum / r * r = r * (sum / r) := mul_comm(sum / r, r),
         _ = sum := Divides::mul_div(montgomery_sum_divides(h, t)),
     };
-    have parts: OfNat(t + mul(m, n)) = OfNat(t) + OfNat(n) * OfNat(m) := by ring;
+    have parts: OfNat(t + m * n) = OfNat(t) + OfNat(n) * OfNat(m) := by ring;
     calc {
         (redc(n, r, inverse, t) * r) % n = (sum / r * r) % n := Nat::mod_eq_mul(subtract_once_mod(n, sum / r), r),
         _ = sum % n := by rw(divided),
@@ -54,7 +54,7 @@ theorem redc_mod({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1), t: ℕ)
     }
 }
 
-theorem redc_lt({ n, r, inverse, t: ℕ }, h: Divides(r, n * inverse + 1), small: t < r * n): redc(n, r, inverse, t) < n {
+theorem redc_lt({ n, r, inverse, t: ℕ }, h: r ∣ n * inverse + 1, small: t < r * n): redc(n, r, inverse, t) < n {
     have below: montgomery_sum(n, r, inverse, t) < r * (n + n) := calc {
         montgomery_sum(n, r, inverse, t) < 2 * (r * n) := montgomery_sum_lt(h, small),
         _ = r * (n + n) := by ring,
@@ -62,14 +62,14 @@ theorem redc_lt({ n, r, inverse, t: ℕ }, h: Divides(r, n * inverse + 1), small
     subtract_once_lt(div_lt_of_lt_mul(_, r, n + n, by omega), le_refl(n))
 }
 
-theorem montgomery_coprime({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1)): Coprime(n, r) {
+theorem montgomery_coprime({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1): Coprime(n, r) {
     Coprime::of(λ d left right => {
-        have both: Divides(d, 1) := Divides::of_add(Divides::mul_right(left, inverse), Divides::trans(right, h));
+        have both: d ∣ 1 := Divides::of_add(Divides::mul_right(left, inverse), Divides::trans(right, h));
         Coprime::common(Coprime::one(d), Divides::refl(d), both)
     })
 }
 
-theorem montgomery_unique({ n, r, inverse, x, z: ℕ }, h: Divides(r, n * inverse + 1), small: z < n, same: (z * r) % n = (x * r) % n): z = x % n {
+theorem montgomery_unique({ n, r, inverse, x, z: ℕ }, h: r ∣ n * inverse + 1, small: z < n, same: (z * r) % n = (x * r) % n): z = x % n {
     calc {
         z = z % n := by rw(mod_of_lt(z, n, small)),
         _ = x % n := Coprime::mod_cancel(montgomery_coprime(h), same),
@@ -77,26 +77,25 @@ theorem montgomery_unique({ n, r, inverse, x, z: ℕ }, h: Divides(r, n * invers
 }
 
 // `a` is written as `a * r`. Then a product needs one `redc`.
-fn montgomery_form(n, r, a: ℕ) → ℕ { mul(a, r) % n }
+fn montgomery_form(n, r, a: ℕ) → ℕ { (a * r) % n }
 
-theorem montgomery_form_eq(n, r, a: ℕ): montgomery_form(n, r, a) = (a * r) % n { by rw(Nat::mul_eq(a, r)) }
+theorem montgomery_form_eq(n, r, a: ℕ): montgomery_form(n, r, a) = (a * r) % n { Refl() }
 
-fn montgomery_mul(n, r, inverse, a, b: ℕ) → ℕ { redc(n, r, inverse, mul(a, b)) }
+fn montgomery_mul(n, r, inverse, a, b: ℕ) → ℕ { redc(n, r, inverse, a * b) }
 
-theorem montgomery_mul_mod({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1), a, b: ℕ): (montgomery_mul(n, r, inverse, a, b) * r) % n = (a * b) % n {
-    rw(Nat::mul_eq(a, b));
-    redc_mod(h, mul(a, b))
+theorem montgomery_mul_mod({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, a, b: ℕ): (montgomery_mul(n, r, inverse, a, b) * r) % n = (a * b) % n {
+    redc_mod(h, a * b)
 }
 
 // One factor may be as large as `r`, so a product is a factor of the next one.
-theorem montgomery_mul_lt({ n, r, inverse, a, b: ℕ }, h: Divides(r, n * inverse + 1), left: a <= r, right: b < n): montgomery_mul(n, r, inverse, a, b) < n {
+theorem montgomery_mul_lt({ n, r, inverse, a, b: ℕ }, h: r ∣ n * inverse + 1, left: a <= r, right: b < n): montgomery_mul(n, r, inverse, a, b) < n {
     have wide: a * b <= r * b := Nat::mul_le(left, le_refl(b));
     have pos: 0 < r := Divides::pos(h, by omega);
     have over: r * b < r * n := Nat::mul_lt(pos, right);
     redc_lt(h, by omega)
 }
 
-theorem montgomery_mul_form({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1), pos: 0 < n, le: n <= r, a, b: ℕ): montgomery_mul(n, r, inverse, montgomery_form(n, r, a), montgomery_form(n, r, b)) = montgomery_form(n, r, a * b) {
+theorem montgomery_mul_form({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, pos: 0 < n, le: n <= r, a, b: ℕ): montgomery_mul(n, r, inverse, montgomery_form(n, r, a), montgomery_form(n, r, b)) = montgomery_form(n, r, a * b) {
     let x: ℕ := montgomery_form(n, r, a);
     let y: ℕ := montgomery_form(n, r, b);
     have small: montgomery_mul(n, r, inverse, x, y) < n := montgomery_mul_lt(h, by omega, by omega);
@@ -111,7 +110,7 @@ theorem montgomery_mul_form({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 
 }
 
 // Into the form, with one `redc` and the constant `r * r % n`.
-theorem montgomery_enter({ n, r, inverse, a: ℕ }, h: Divides(r, n * inverse + 1), pos: 0 < n, le: a <= r): montgomery_mul(n, r, inverse, a, montgomery_form(n, r, r)) = montgomery_form(n, r, a) {
+theorem montgomery_enter({ n, r, inverse, a: ℕ }, h: r ∣ n * inverse + 1, pos: 0 < n, le: a <= r): montgomery_mul(n, r, inverse, a, montgomery_form(n, r, r)) = montgomery_form(n, r, a) {
     let y: ℕ := montgomery_form(n, r, r);
     have small: montgomery_mul(n, r, inverse, a, y) < n := montgomery_mul_lt(h, le, by omega);
     have swap: a * (r * r) = a * r * r := by ring;
@@ -125,7 +124,7 @@ theorem montgomery_enter({ n, r, inverse, a: ℕ }, h: Divides(r, n * inverse + 
 }
 
 // Out of it.
-theorem montgomery_leave({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1), pos: 0 < n, a: ℕ): redc(n, r, inverse, montgomery_form(n, r, a)) = a % n {
+theorem montgomery_leave({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, pos: 0 < n, a: ℕ): redc(n, r, inverse, montgomery_form(n, r, a)) = a % n {
     let x: ℕ := montgomery_form(n, r, a);
     have some: 0 < r := Divides::pos(h, by omega);
     have more: n * 1 <= n * r := Nat::mul_le(le_refl(n), by omega);
@@ -137,15 +136,14 @@ theorem montgomery_leave({ n, r, inverse: ℕ }, h: Divides(r, n * inverse + 1),
     })
 }
 
-theorem montgomery_inverse_exact({ n, r: ℕ }, h: Coprime(n, r), pos: 0 < r): Divides(r, n * montgomery_inverse(n, r) + 1) {
+theorem montgomery_inverse_exact({ n, r: ℕ }, h: Coprime(n, r), pos: 0 < r): r ∣ n * montgomery_inverse(n, r) + 1 {
     let x: Int := bezout(n, r).fst;
     let y: Int := bezout(n, r).snd;
     let i: ℕ := montgomery_inverse(n, r);
     have value: OfNat(i) = -x % OfNat(r) := ofNat_toNat(_, Int::mod_nonneg(-x, pos));
-    have parts: OfNat(mul(n, i) + 1) = OfNat(0) + OfNat(r) * (y - OfNat(n) * (-x / OfNat(r))) := {
+    have parts: OfNat(n * i + 1) = OfNat(0) + OfNat(r) * (y - OfNat(n) * (-x / OfNat(r))) := {
         by ring(value, Coprime::bezout_one(h), Int::div_add_mod(-x, OfNat(r)))
     };
-    rw(Nat::mul_eq(n, i));
     Nat::mod_eq(_, parts)
 }
 

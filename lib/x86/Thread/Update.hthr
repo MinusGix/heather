@@ -3,6 +3,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -38,6 +39,7 @@ import x86::Thread::Locate;
 import x86::Thread::Low;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Memory;
+import x86::Thread::Mends;
 import x86::Thread::Operands;
 import x86::Thread::Pieces;
 import x86::Thread::Quiet;
@@ -159,13 +161,16 @@ namespace Follows {
     // The views from which the instruction may start again include those with the new flags.
     fn Persists(cx: Running, f: Flags) → Sort { (w: View) → cx.again(w) → cx.again(w with { flags = f }) }
 
+    // They include those with a part of the new memory `m`, when a store was stopped halfway.
+    fn Endures(cx: Running, m: Bytewise) → Sort { (w: View) → cx.again(w) → (m': Bytewise) → Bytewise::Between(w.mem, m, m') → cx.again(w with { mem = m' }) }
+
     theorem rebuilt<α>({ cx: Running }, { c: Bool }, { o: Outcome<α> }, x: Pair<α, Regs>, { s: Regs }, { m: Bytewise }, g: Good<_>(cx, c, o, x, s, m)): Good<_>(cx, c, o, (x.fst, x.snd), s, m) {
         match x generalizing (g) {
             (a, r) => g
         }
     }
 
-    theorem ends_at(K: Views, start, r: Regs, m: Bytewise, view: View, paging: Regs::paging(r) == Regs::paging(start), regs: View::Registers(view, r), mem: (la: Linear) → m(la) == view.mem(la), post: K(view)): Ends(K, start, r, m) { Ends(view = view, paging = paging, regs = regs, mem = mem, post = post) }
+    theorem ends_at(K: Views, start, r: Regs, m: Bytewise, view: View, switches: Regs::switches(r) == Regs::switches(start), regs: View::Registers(view, r), mem: (la: Linear) → m(la) == view.mem(la), post: K(view)): Ends(K, start, r, m) { Ends(view = view, switches = switches, regs = regs, mem = mem, post = post) }
 
     // A fault after which new flags are saved.
     theorem fault_with_flags(cx: Running, v: View, flags: Sem(Unit), g: Undefined → Flags → Flags, h: Follows(cx, false, false, flags, |u| Act::setFlags(g(u))), keeps: (u: Undefined) → Persists(cx, g(u, v.flags)), p: Regs, w: Working(cx, v, p), s: Regs, m: Bytewise, { done: Pair<Unit, Regs> → Regs → Bytewise → Sort }, e: Exception, refused: Refused(cx.own, cx.again, cx.env.start, e, s, m)): Prog::Runs(cx.own, Frames::place(cx.frames), done, |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), Sem::bind(Sem::bind(flags, |_| ReadWrite::persistFlags), |_| Sem::raise(α := Unit, e))(cx.env, p), s, m) {
@@ -178,8 +183,8 @@ namespace Follows {
             let f = x.snd.flags;
             have now: g(k.fst, v.flags) == f = flip(k.snd.regs.regs.flags);
             have post: cx.again(c.view with { flags = f }) = eq_subst_r(|f: Flags| cx.again(c.view with { flags = f }), now, keeps(k.fst, c.view, c.post));
-            have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) = registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(|q: Regs| q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.kept);
-            have again: Ends(cx.again, cx.env.start, s' with { flags = f }, m') = ends_at(cx.again, cx.env.start, s' with { flags = f }, m', c.view with { flags = f }, c.paging, regs, c.mem, post);
+            have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) = registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(|q: Regs| q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.vec, c.regs.kept);
+            have again: Ends(cx.again, cx.env.start, s' with { flags = f }, m') = ends_at(cx.again, cx.env.start, s' with { flags = f }, m', c.view with { flags = f }, c.switches, regs, c.mem, post);
             (Refl(), Refused(la = refused.la, kind = refused.kind, cause = refused.cause, what = refused.what, may = refused.may, again = again))
         };
         have clean: false == false → Clean(cx, s, m) = |_| refused.again;
@@ -210,4 +215,10 @@ namespace Follows {
             Prog::runs_bind(handle, Prog::bind(Prog::attempt(Prog::bind(inner, drop)), mark), s, m, Prog::runs_bind(mark, Prog::attempt(Prog::bind(inner, drop)), s, m, Prog::runs_attempt(own := cx.own, place := place, done := caught, fault := bad, Prog::bind(inner, drop), s, m, packed)))
         }
     }
+}
+
+// What an instruction that does `x` from view `v` needs of the views from which it may start again.
+record Stays(cx: Running, saves, tears: Bool, x: Undefined → Act(Unit), v: View) {
+    flags: saves == true → (u: Undefined) → Follows::Persists(cx, (x(u, v)).view.flags),
+    mem: tears == true → (u: Undefined) → Follows::Endures(cx, (x(u, v)).view.mem)
 }

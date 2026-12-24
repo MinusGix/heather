@@ -2,6 +2,7 @@
 //! copy the indices, then return only the slots they inherited.
 use super::{lend::Ending, *};
 use s::Stmt;
+use heather_k1::hash::HashSet;
 
 impl Arena {
     /// A `let` in front of others in a block, as `closed_block` writes it:
@@ -12,6 +13,216 @@ impl Arena {
         let Lam(_, body) = self.get(f) else { return None };
         let Lam(unit, same) = self.get(body) else { return None };
         (matches!(self.get(unit), Unit(_)) && self.get(same) == Var(0)).then_some((f, value, rest))
+    }
+}
+
+/// The value of each `let`, and its type.
+type Lets = Vec<(E, E)>;
+
+/// Where the values of some `let`s are used.
+#[derive(Default)]
+struct Uses {
+    values: Vec<E>,
+    /// Whether to look for it. A type or a function costs nothing to compute.
+    wanted: Vec<bool>,
+    /// Whether it needs a variable.
+    bound: Vec<bool>,
+    /// The values as they are written under so many binders.
+    shifted: Vec<HashMap<E, usize>>,
+    seen: HashSet<(E, u32, Runs)>,
+}
+
+/// How often a place in a function runs each time that the function does.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Runs { Once, Often }
+
+impl Arena {
+    /// The value `x` after these `let`s, each with its value and its type:
+    /// `(λ _: T. x)(v)`. If there are earlier ones, it is
+    /// `(λ _: Unit. λ _: T. x)(before)(v)`, where `before` is
+    /// `(λ _: T1. λ u: Unit. u)(v1)(…)` and ends with `triv`. So no value is
+    /// under a binder, and no type is written twice. If each `let` had a
+    /// binder over the rest, everything after it would be copied.
+    fn after_lets(&mut self, lets: &[(E, E)], x: E) -> Result<E> {
+        // Uses share the actual value. Keep even discarded versions and
+        // unused proofs in the term so K1 checks deferred conversions.
+        let Some((&(value, ty), before)) = lets.split_last() else { return Ok(x) };
+        self.has_lets = true;
+        let mut f = self.shift(x, 1)?;
+        f = self.put(Lam(ty, f))?;
+        if !before.is_empty() {
+            let (unit, same) = (self.put(Unit(0))?, self.put(Var(0))?);
+            let same = self.put(Lam(unit, same))?;
+            let mut all = self.put(Triv(0))?;
+            for &(v, t) in before.iter().rev() {
+                let g = self.put(Lam(t, same))?;
+                let g = self.put(App(g, v))?;
+                all = self.put(App(g, all))?;
+            }
+            f = self.shift(f, 1)?;
+            f = self.put(Lam(unit, f))?;
+            f = self.put(App(f, all))?;
+        }
+        self.put(App(f, value))
+    }
+
+    /// The `let`s in front of a term, as [Self::after_lets] writes them.
+    fn lets_before(&mut self, x: E) -> Result<Option<(Lets, E)>> {
+        let App(f, value) = self.get(x) else { return Ok(None) };
+        let (f, mut rest) = match self.get(f) {
+            App(f, all) if let Lam(unit, inner) = self.get(f) && matches!(self.get(unit), Unit(_)) && !self.mentions(inner, 0, 0)? => (inner, Some(all)),
+            _ => (f, None),
+        };
+        // It stands for variables that nothing mentions.
+        let any = E::NAT;
+        let Lam(ty, body) = self.get(f) else { return Ok(None) };
+        if self.mentions(body, 0, 0)? { return Ok(None) }
+        let (mut lets, last) = (vec![], if rest.is_some() { (value, self.sub(ty, any)?) } else { (value, ty) });
+        while let Some(all) = rest && let Some((f, v, others)) = self.earlier_let(all) {
+            let Lam(ty, _) = self.get(f) else { return Ok(None) };
+            lets.push((v, ty));
+            rest = Some(others);
+        }
+        lets.push(last);
+        let mut body = self.sub(body, any)?;
+        if rest.is_some() { body = self.sub(body, any)?; }
+        Ok(Some((lets, body)))
+    }
+
+    /// `x` with a variable for each `let` that is used where it runs often, such
+    /// as in `λ i => rows[i]`. The kernel remembers a value only for the same
+    /// variables around it, so it would compute it again for each `i`.
+    pub(super) fn bind_lets(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        self.tick(d)?;
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        // Each value is part of those after it. From the first one on, none is deep.
+        let before = self.lets_before(x)?;
+        if let Some((lets, _)) = &before {
+            for &(v, _) in lets { self.bind_lets(module, v, memo, d + 1)?; }
+        }
+        let node = self.get(x).map(|y, _| self.bind_lets(module, y, memo, d + 1))?;
+        let mut y = self.put(node)?;
+        let now = if y == x { before } else { self.lets_before(y)? };
+        if let Some((lets, body)) = now {
+            let mut uses = Uses { bound: vec![false; lets.len()], ..Uses::default() };
+            for &(v, ty) in &lets {
+                uses.values.push(v);
+                uses.wanted.push(self.loose(v) != 0 && matches!(self.get(v), App(..)) && !matches!(self.get(ty), Sort(_)));
+            }
+            if uses.wanted.contains(&true) {
+                for &(v, _) in &lets { self.note_uses(module, v, 0, Runs::Once, &mut uses)?; }
+                self.note_uses(module, body, 0, Runs::Once, &mut uses)?;
+            }
+            if uses.bound.contains(&true) {
+                let (mut after, mut rest) = (vec![], body);
+                for (&(v, ty), &bound) in lets.iter().zip(&uses.bound).rev() {
+                    if !bound { after.insert(0, (v, ty)); continue }
+                    rest = self.after_lets(&after, rest)?;
+                    after.clear();
+                    let body = self.in_place_of(v, rest)?;
+                    let f = self.put(Lam(ty, body))?;
+                    rest = self.put(App(f, v))?;
+                }
+                y = self.after_lets(&after, rest)?;
+            }
+        }
+        memo.insert(x, y);
+        Ok(y)
+    }
+
+    /// Whether an arm of this match runs once each time that the match does.
+    /// Those of a recursion run for each part of the value.
+    fn runs_arms_once(&self, module: &Module, head: solve::Node) -> bool {
+        matches!(head, Rec(id, _) if module.recursors.get(&id).is_some_and(|f| !module.families[f].co && !module.families[f].recursive()))
+    }
+
+    /// Whether anything in `x` can run more than once: a function that isn't an
+    /// arm of a match or given its argument right there.
+    pub(super) fn repeats(&mut self, module: &Module, x: E) -> Result<bool> {
+        let mut seen = HashSet::default();
+        // With whether the body of the first `λ`s runs once.
+        let mut todo = vec![(x, true)];
+        while let Some((mut x, once)) = todo.pop() {
+            while once && let Lam(_, body) = self.get(x) { x = body; }
+            if !seen.insert(x) { continue }
+            self.tick(0)?;
+            match self.get(x) {
+                Lam(..) => return Ok(true),
+                App(..) => {
+                    let (head, args) = self.head_args(x);
+                    let arms = self.runs_arms_once(module, head);
+                    todo.extend(args.into_iter().map(|y| (y, arms)));
+                    let mut f = x;
+                    while let App(g, _) = self.get(f) { f = g; }
+                    todo.push((f, true));
+                }
+                node => { node.map(|y, _| { todo.push((y, false)); Ok(y) })?; }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Find the `wanted` values in `x` that are at a place that can run often.
+    fn note_uses(&mut self, module: &Module, x: E, depth: u32, runs: Runs, uses: &mut Uses) -> Result<()> {
+        self.tick(depth as usize)?;
+        // The values have variables from outside, so a term without one has none of them.
+        if self.loose(x) <= depth || !uses.seen.insert((x, depth, runs)) { return Ok(()) }
+        if runs == Runs::Often {
+            while uses.shifted.len() <= depth as usize {
+                let k = uses.shifted.len() as u32;
+                let mut here = HashMap::default();
+                for (i, &v) in uses.values.iter().enumerate().filter(|&(i, _)| uses.wanted[i]) { here.insert(self.shift(v, k)?, i); }
+                uses.shifted.push(here);
+            }
+            // It will be computed once, with everything in it.
+            if let Some(&i) = uses.shifted[depth as usize].get(&x) { uses.bound[i] = true; return Ok(()) }
+        }
+        match self.get(x) {
+            App(..) => {
+                let (head, args) = self.head_args(x);
+                let args = args.to_vec();
+                let arms = self.runs_arms_once(module, head);
+                for y in args { self.note_part(module, y, arms, depth, runs, uses)? }
+                // `(λ y. b)(v)` runs `b` once.
+                let mut f = x;
+                while let App(g, _) = self.get(f) { f = g; }
+                self.note_part(module, f, true, depth, runs, uses)
+            }
+            _ => self.note_part(module, x, false, depth, runs, uses),
+        }
+    }
+
+    /// A part of a call. If it runs `once`, that holds for the bodies of its first `λ`s.
+    fn note_part(&mut self, module: &Module, mut x: E, once: bool, mut depth: u32, runs: Runs, uses: &mut Uses) -> Result<()> {
+        while once && let Lam(ty, body) = self.get(x) {
+            self.note_uses(module, ty, depth, runs, uses)?;
+            (x, depth) = (body, depth + 1);
+        }
+        match self.get(x) {
+            App(..) => self.note_uses(module, x, depth, runs, uses),
+            Lam(ty, body) => {
+                self.note_uses(module, ty, depth, runs, uses)?;
+                self.note_uses(module, body, depth + 1, Runs::Often, uses)
+            }
+            node => node.map(|y, under| { self.note_uses(module, y, depth + under, runs, uses)?; Ok(y) }).map(|_| ()),
+        }
+    }
+
+    /// `x` one binder further in, with that variable in the place of `v`.
+    fn in_place_of(&mut self, v: E, x: E) -> Result<E> {
+        fn go(a: &mut Arena, v: E, x: E, depth: u32, memo: &mut HashMap<(E, u32), E>) -> Result<E> {
+            a.tick(depth as usize)?;
+            if a.loose(x) <= depth { return Ok(x) }
+            if a.loose(x) == a.loose(v) + depth && matches!(a.get(x), App(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
+            if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
+            let y = match a.get(x) {
+                Var(i) => a.put(Var(i + 1))?,
+                node => { let node = node.map(|y, under| go(a, v, y, depth + under, memo))?; a.put(node)? }
+            };
+            memo.insert((x, depth), y);
+            Ok(y)
+        }
+        go(self, v, x, 0, &mut HashMap::default())
     }
 }
 
@@ -49,25 +260,8 @@ impl Elab<'_, '_> {
     /// under a binder, and no type is written twice. If each `let` had a
     /// binder over the rest, everything after it would be copied.
     pub(super) fn closed_block(&mut self, start: usize, x: E) -> Result<E> {
-        // Uses share the actual value. Keep even discarded versions and
-        // unused proofs in the term so K1 checks deferred conversions.
-        let Some((&(_, _, value, ty), before)) = self.lets[start..].split_last() else { return Ok(x) };
-        let mut f = self.a.shift(x, 1)?;
-        f = self.a.put(Lam(ty, f))?;
-        if !before.is_empty() {
-            let (unit, same) = (self.a.put(Unit(0))?, self.a.put(Var(0))?);
-            let same = self.a.put(Lam(unit, same))?;
-            let mut all = self.a.put(Triv(0))?;
-            for &(_, _, v, t) in before.iter().rev() {
-                let g = self.a.put(Lam(t, same))?;
-                let g = self.a.put(App(g, v))?;
-                all = self.a.put(App(g, all))?;
-            }
-            f = self.a.shift(f, 1)?;
-            f = self.a.put(Lam(unit, f))?;
-            f = self.a.put(App(f, all))?;
-        }
-        self.a.put(App(f, value))
+        let lets: Vec<_> = self.lets[start..].iter().map(|&(_, _, value, ty)| (value, ty)).collect();
+        self.a.after_lets(&lets, x)
     }
 
     /// A block with a value. The parameters at `own` may change in it.
@@ -124,6 +318,90 @@ impl Elab<'_, '_> {
         Ok((self.a.put(App(x, v))?, self.a.sub(found, v)?))
     }
 
+    /// `let (a, b) := v; …` in a proof, where `a` is the first part of `v` and
+    /// `b` the second. A match would forget that. It still is one if the pair is
+    /// from a theorem, as nothing more is known about that, and for other types.
+    pub(super) fn named_parts(&mut self, (x, ty): (E, E), arm: &s::Arm, goal: Option<E>, d: usize) -> Result<Option<(E, E)>> {
+        let (x, ty) = (self.a.zonk(x)?, self.a.zonk(ty)?);
+        if let Global(id, _) = self.a.head_of(x) && self.module.built_by(id).is_none() && self.proves(id) { return Ok(None) }
+        let mut parts = vec![];
+        if !self.parts_of(arm.pat, (x, ty), &mut parts, d)? { return Ok(None) }
+        let start = self.lets.len();
+        // The kernel sees all of the value, also where a part has no name.
+        self.lets.push((None, self.ctx.len(), x, ty));
+        for (name, x, ty) in parts {
+            self.define(name.kind, x, ty);
+            if self.module.record_info { self.note_inferred(name.span, ty); }
+        }
+        let (body, ty) = match goal {
+            Some(goal) => (self.check(arm.body, goal, d)?, goal),
+            None => self.infer(arm.body, d)?,
+        };
+        Ok(Some((self.close_block(start, body)?, ty)))
+    }
+
+    /// The names in a pattern, with what each one is. False if the pattern
+    /// can fail, or if a type isn't a record.
+    fn parts_of(&mut self, pat: s::PatId, (x, ty): (E, E), out: &mut Vec<(s::Name, E, E)>, d: usize) -> Result<bool> {
+        let ast = self.ast;
+        let pats = match &ast[pat].kind {
+            s::Pattern::Wild | s::Pattern::Rest => return Ok(true),
+            s::Pattern::Path(path, None) if let &[name] = &path[..] => {
+                let free = matches!(self.field_constructor(ty, ast[name.kind], d), Ok(false));
+                if free { out.push((name, x, ty)); }
+                return Ok(free)
+            }
+            s::Pattern::Tuple(pats) => pats,
+            _ => return Ok(false),
+        };
+        let (mut x, mut ty) = (x, ty);
+        let ordered;
+        let mut left = &pats[..];
+        if self.by_name(pats) {
+            ty = self.a.whnf(self.module, ty, d)?;
+            let Global(id, _) = self.a.head_of(ty) else { return Ok(false) };
+            let Some(family) = self.module.families.get(&id).filter(|f| f.eta) else { return Ok(false) };
+            ordered = self.in_order(("mk", &family.projections), family.projections.len(), pats).map_err(|e| e.at(ast[pat].span))?;
+            left = &ordered;
+        }
+        // In `(a, b, c)` the last part is itself `(b, c)`.
+        while !left.is_empty() {
+            self.a.tick(d)?;
+            let Some(fields) = self.record_parts(x, ty, d)? else { return Ok(false) };
+            if fields.len() < 2 || left.len() < fields.len() { return Ok(false) }
+            let last = fields.len() - 1;
+            let more = left.len() > fields.len();
+            for (&pat, &field) in left.iter().zip(&fields[..if more { last } else { last + 1 }]) {
+                if !self.parts_of(pat, field, out, d)? { return Ok(false) }
+            }
+            if !more { break }
+            left = &left[last..];
+            (x, ty) = fields[last];
+        }
+        Ok(true)
+    }
+
+    /// The parts of a pair or of another record, with their types.
+    fn record_parts(&mut self, x: E, ty: E, d: usize) -> Result<Option<Vec<(E, E)>>> {
+        let ty = self.a.whnf(self.module, ty, d)?;
+        if let Sigma(first, second) = self.a.get(ty) {
+            let (a, b) = match self.a.get(x) { Pair(_, a, b) => (a, b), _ => (self.a.put(Fst(x))?, self.a.put(Snd(x))?) };
+            let second = self.a.supply(self.module, second, a)?;
+            return Ok(Some(vec![(a, first), (b, second)]))
+        }
+        let Global(id, _) = self.a.head_of(ty) else { return Ok(None) };
+        let Some(family) = self.module.families.get(&id).filter(|f| f.eta && f.indices == 0) else { return Ok(None) };
+        // The parts of a record that is written out are those written there.
+        let (head, args) = self.a.head_args(x);
+        let written = matches!(head, Global(id, _) if family.has_constructor(id)) && args.len() == family.params.len() + family.projections.len();
+        let mut fields = vec![];
+        for (i, name) in family.projections.iter().enumerate() {
+            let (part, ty) = self.a.projection(self.module, x, ty, name)?;
+            fields.push((if written { args[family.params.len() + i] } else { part }, ty));
+        }
+        Ok(Some(fields))
+    }
+
     pub(super) fn statements(&mut self, ss: &[s::StmtId], slots: &mut Vec<usize>, tail: Option<(Index, E)>,
         d: usize) -> Result<()>
     {
@@ -167,6 +445,9 @@ impl Elab<'_, '_> {
                     self.update(slots, vec![body], None, |el, inner, _| el
                         .library_loop(id, loops::Head::While(cond, measure), body, inner, d + 1)
                         .map_err(|e| e.at(stmt.span)))?;
+                }
+                Stmt::For { iter, capture, body } if let Some(from) = self.marked(iter) => {
+                    self.source_loop(id, from, capture.kind, body, slots, d).map_err(|e| e.at(stmt.span))?;
                 }
                 Stmt::For { iter, capture, body } => {
                     self.lending(iter, slots, d, |el, slots| el.update(slots, vec![body], Some(capture.kind),

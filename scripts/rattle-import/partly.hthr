@@ -1,0 +1,37 @@
+// A register that was seen: its place in `Observe::view`, the bits of it that were not seen, and
+// its value, where those bits are 0.
+record Look {
+    place: Nat,
+    unseen: Nat,
+    value: Nat
+}
+
+namespace Partly {
+    fn without(x, unseen: Nat) → Nat { if beq(unseen, 0) { x } else { Bits::toNat(Bits::ofNat(64, x) & (BitVec::complement(Bits::ofNat(64, unseen)))) } }
+
+    // For each of `looks` what `view` has there, whose first place is `k`. They are in the order of
+    // their places. This takes the registers one after another, so the kernel works out each once.
+    fn found(k: Nat, view: List<Nat>, looks: List<Look>) → List<Pair<Nat, Look>> {
+        match view generalizing (k, looks) {
+            Nil => Nil,
+            Cons(now, view) => match looks {
+                Nil => Nil,
+                Cons(x, later) => if beq(x.place, k) { Cons((without(now, x.unseen), x), found(k + 1, view, later)) } else { found(k + 1, view, looks) }
+            }
+        }
+    }
+
+    fn compare(s: Scope, l: Loaded, kind: Nat, looks: List<Look>, memory, unseen: List<Run>, e: End) → List<Nat> {
+        append(if beq(Observe::faultKind(e.stop), kind) { Nil } else { [1000] }, append(List::flatten(List::map(|x| if beq(x.fst, x.snd.value) { Nil } else { [x.snd.place] }, found(0, Observe::view(s, e.regs), looks))), Observe::strayPages(l, List::foldl(|pages, x| Page::put(pages, x), e.pages, unseen), append(memory, unseen))))
+    }
+
+    // As `Observe::differences`, for a recording that has only some registers and bytes. `kind` is the
+    // number of `Observe::faultKind`, and 0 for INT3. `unseen` has a run of zeros for bytes whose value
+    // was not seen. All other bytes are as `memory` says, or as they were.
+    fn differences(t: Tested, s: Scope, answers: List<Nat>, l: Loaded, kind: Nat, looks: List<Look>, memory, unseen: List<Run>) → List<Nat> { compare(s, l, kind, looks, memory, unseen, Observe::end(t, Fill::chip, answers, l)) }
+
+    fn seen(s: Scope, looks: List<Look>, memory: List<Run>, e: End) → List<Nat> { append(List::map(|x| x.fst, found(0, Observe::view(s, e.regs), looks)), List::map(|x| Page::at(e.pages, x.at, x.length), memory)) }
+
+    // As `Observe::open`, for what was seen of the registers and for these runs of bytes.
+    fn open(t: Tested, s: Scope, answers: List<Nat>, l: Loaded, looks: List<Look>, memory: List<Run>) → List<Nat> { append(seen(s, looks, memory, Observe::end(t, Fill::zeros, answers, l)), seen(s, looks, memory, Observe::end(t, Fill::ones, answers, l))) }
+}

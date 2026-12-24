@@ -4,7 +4,7 @@ status: open
 labels: [kernel,performance,sharing]
 area: kernel
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `crates/k1` infers the type of a subterm again each time it meets it, even when it is the same node in the same
@@ -32,7 +32,7 @@ fn call_all<F: Operation<ℕ, ℕ>>(f: &mut F, n: &mut ℕ, xs: List<ℕ>) { for
 ```
 
 20 million steps aren't enough for one of its entries. Without `n` all of the file is replayed. I haven't looked at the term, so the cause is a guess. Seven such equations in `lib/std/cost`,
-for instance `push_all::loop_eq` and `merge#agrees`, and what rests on them, are most of the 32 that `costs_in_the_small_kernel` leaves unfinished.
+for instance `push_all::loop_eq` and `merge#agrees`, and what rests on them, are most of the 29 that `costs_in_the_small_kernel` leaves unfinished.
 
 The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
 
@@ -40,3 +40,20 @@ The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
 
 The two cases in `growth.rs` no longer carry this issue, or we decide that the cost is acceptable and say so in the
 kernel's documentation.
+
+## Log
+
+- 2026-12-24: How much this is in `std::world` and what it imports. 66 of its 5,383 declarations don't finish in 5 million steps, and 41 don't in 50 million. I tried two changes to the small kernel, without keeping them, and counted again at 5 million:
+
+  | Change | Unfinished |
+  | --- | --- |
+  | none | 66 |
+  | `infer` remembers the type of a node in its context (this issue) | 55 |
+  | structures are compared by their spelling first ([[small-kernel-opens-structures-first]]) | 66 |
+
+  Among the 11 that finish then are `Loop::each_unfold` and `StarT::trans`. Of the others, `Error::text` is a `match` on numbers up to 28, which goes one step at a time, and the closed computations compute with bytes. `each_append` in
+  [text.hthr](../lib/std/world/text.hthr) is neither: a general statement with a proof of a few lines, unfinished after 50 million steps and with both changes. It is a good one to start with.
+- 2026-12-24: `clear_of_iff` in [regalloc.hthr](../lib/std/sys/regalloc.hthr) doesn't finish in 100 million steps, and no other declaration of that file and its imports is left at that number. It is an induction over a list, and its cases are
+  calls of lemmas about `SummaryMap`. Whether shared terms are the reason isn't shown: it could be structures that are opened first ([[small-kernel-opens-structures-first]]), too. Question 101 in [questions.md](../docs/questions.md) is about a repair.
+- 2026-12-24: `std/data/lanes` and SHA-2 by four add 37 proofs that the small kernel doesn't finish in 5 million steps, all about loops over buffers, so the limit of `the_rest_of_std` went from 474 to 511. With their imports they are 47 unfinished and 17 that depend on those at 5 million (`heather replay --partial` of `std/data/lanes`).
+- 2026-12-24: AES, GCM and GHASH (std/crypto/aes, gcm, ghash) add 92 proofs that the small kernel doesn't finish in 5 million steps, and the loops with lanes that count with a u64 add 19, so the limit of the_rest_of_std went from 558 to 669. In AES these are the examples of FIPS 197, facts about all 256 bytes that are computed one by one, loops, and what is proved with them, such as that decrypting undoes encrypting. In GHASH they are about words of 128 bits.

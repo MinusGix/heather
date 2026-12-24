@@ -1,0 +1,95 @@
+// `Vec<A>` is a list that grows at its end.
+//
+//     let mut v := Vec::new();
+//     v.push(3);
+//     v.push(4);
+//     v[0] := 5;
+//
+// Its value is the list `v.items` and nothing else. On a machine it is a pointer, a
+// length and the room that it has, and `push` takes a larger block when the room is
+// used up. Nobody can see that here: two vectors with the same items are equal, also
+// if one of them has more room.
+//
+// What each operation does is a theorem about `items`.
+import self::lists;
+
+struct Vec<A> {
+    items: List<A>
+}
+
+namespace Vec<A> {
+    fn new() → Vec<A> { Vec { items: Nil } }
+
+    // Takes room for `n` items at once. It is the empty vector, like `new`.
+    fn with_room(n: Nat) → Vec<A> { new }
+
+    // Takes room for `n` more, so that the next `n` pushes don't have to.
+    fn reserve(self: &mut Vec<A>, n: Nat) {}
+
+    fn len(self: Vec<A>) → Nat { std::data::store::support::len(self.items) }
+
+    fn get(self: Vec<A>, i: Nat) → Option<A> { nth(self.items, i) }
+
+    fn push(self: &mut Vec<A>, x: A) {
+        self.items := self.items ++ [x];
+    }
+
+    // Takes the last item away.
+    fn pop(self: &mut Vec<A>) → Option<A> {
+        let (rest, last) := List::split_last(self.items);
+        self.items := rest;
+        last
+    }
+
+    fn extend(self: &mut Vec<A>, xs: List<A>) {
+        self.items := self.items ++ xs;
+    }
+
+    // Keeps the first `n` items, and the room.
+    fn truncate(self: &mut Vec<A>, n: Nat) {
+        self.items := take(self.items, n);
+    }
+
+    fn clear(self: &mut Vec<A>) {
+        self.items := Nil;
+    }
+}
+
+// `v[i]` and `v[i] := x`. `omega` finds that `i` is in range.
+instance<A, I: Operator::Position> Operator::Index<Vec<A>, I, A> {
+    within := λ v i => I.position(i) < v.len(),
+    get := λ v i h => at(v.items, I.position(i), h)
+}
+
+instance<A, I: Operator::Position> Operator::Store<Vec<A>, I, A> {
+    room := λ v i => I.position(i) < v.len(),
+    put := λ v i x h => Vec { items: put_at(v.items, I.position(i), x, h) }
+}
+
+// # Room can't be seen
+theorem Vec::with_room_is_new<A>(n: Nat): Vec::with_room(n) = Vec::new<A>() { Refl() }
+
+theorem Vec::reserve_keeps<A>(v: Vec<A>, n: Nat): let was := v; v.reserve(n); v = was { Refl() }
+
+theorem Vec::ext<A>({ v, w: Vec<A> }, same: v.items = w.items): v = w { cong(Vec::mk, v.items, w.items, same) }
+
+// # What each operation does
+theorem Vec::len_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); v.len() = was.len() + 1 { len_append(v.items, [x]) }
+
+theorem Vec::get_push<A>(v: Vec<A>, x: A, i: Nat): let was := v; v.push(x); v.get(i) = if i = was.len() { Some(x) } else { was.get(i) } { List::nth_append_last(v.items, x, i) }
+
+// `pop` gives back what was pushed last, and leaves the vector from before.
+theorem Vec::pop_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); let last := v.pop(); last = Some(x) ∧ v = was {
+    let split := List::split_last_append(v.items, x);
+    ⟨cong(λ s => s.snd, _, _, split), cong(λ s => Vec::mk(s.fst), _, _, split)⟩
+}
+
+theorem Vec::pop_new<A>: Vec::pop(Vec::new<A>()) = (None, Vec::new()) { Refl() }
+
+theorem Vec::get_set<A>(v: Vec<A>, i: Nat, x: A, h: i < v.len(), j: Nat): {
+    let was := v;
+    v[i] := x;
+    v.get(j) = if j = i { Some(x) } else { was.get(j) }
+} { List::nth_replace(v.items, x, i, j, h) }
+
+theorem Vec::get_at<A>(v: Vec<A>, i: Nat, h: i < v.len()): v.get(i) = Some(v[i]) { read_index(v.items, i, _).found }
