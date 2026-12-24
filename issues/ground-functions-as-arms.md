@@ -1,0 +1,42 @@
+---
+title: ground unfolds a recursive function wrongly when its arms are functions
+status: open
+labels: [ground,tactics]
+area: tactics
+milestone: [none]
+created: 2026-12-24
+updated: 2026-12-24
+---
+
+A recursive function whose arms are functions is unfolded wrongly by `by ground` when its first argument is a number:
+
+```heather
+import std::core;
+import std::num;
+import std::tactic::ground;
+
+fn half(n: Nat) → Nat → Nat {
+    match n {
+        Zero => λ _ => 7,
+        Succ(_) with (ih) => λ i => match i {
+            Zero => 5,
+            Succ(i) => ih(i)
+        }
+    }
+}
+
+theorem by_looking: half(1)(1) = 7 { Refl() }
+
+theorem by_ground: half(1)(1) = 7 { by ground(half) }
+```
+
+`by_looking` holds. `by_ground` fails with ``ground: can't prove `7(0) == 7` ``. So `7`, which is no function, still has an argument: it looks as if the argument
+of the inner call isn't used up. For `half(2)(1)` it is `7(0, 0, 0)`, where the answer is 5. `half(1)(0)` works, as no inner call is left there.
+
+With `Option` as the result, the wrong term reaches the kernel, which refuses it: `error: K1 rejected declaration`, with no hint that `ground` made it. That happens for a list with `None`s and
+a lookup, `theorem t(x: Nat, no: slot_at(nothing(2))(1) = Some(x)): Empty { by ground(slot_at, nothing) }`, where both functions are written as in
+[memory.hthr](../examples/compiler-sketch/memory.hthr) (`never_written` there goes around it). Nothing false is accepted.
+
+## Done when
+
+`by_ground` above holds, the second example holds, and both are tests. A proof by `ground` that the kernel refuses should also say that `ground` made it.
