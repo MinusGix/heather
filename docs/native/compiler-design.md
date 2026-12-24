@@ -1203,6 +1203,11 @@ compiler it means:
   about Linux that it uses.
 - **A loop without a reason to end is a `Run`**: a coinductive list of states.
 
+### Memory
+
+**Proposed:** [Memory: who gives it, and what happens when there is none left](memory-design.md). `v.push(x)` says nothing about memory, and the compiled program is right or stops because it needs more than there is.
+`h.attempt(…)` is the one place that asks. [`memory.hthr`](../../examples/compiler-sketch/memory.hthr) proves it for a small machine.
+
 ### Calls
 
 A routine that calls another uses the other's theorem, never its code. So `Goes` takes one more argument: what
