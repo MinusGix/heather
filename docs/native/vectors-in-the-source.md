@@ -475,7 +475,7 @@ A `while` such as in `memchr` is the harder half. Its test, its step and its sta
 *A loop with several of these in it* is `Loop::each_widened(some, xs, fits, body)` or `Loop::count_widened(some, fits, body)`. The body is made of the parts [above](#one-program): `add` for a total, `write` or `change` for a buffer, and `both` for two of them. All bodies in the table are one such part, so these two would be enough for the first five rows.
 A block on the right is `Lanes::of(n, λ j => …)`, except for the first and the third, which read the list. `of_both`, `of_each`, `of_all`, `of_load`, `of_load_at` and `of_lanes` take it apart.
 
-**Second answer of the reader (2026-12-24): a form can ask for an instance now. And if the parts of a loop are instances too, two equations are enough for the first five rows, with nothing to write down.**
+**Second answer of the reader (2026-12-24): a form can ask for an instance now. And if the parts of a loop are instances too, two equations are enough for three of the six rows above, and for several such things in one loop, with nothing to write down.** These are the rows for totals over a list, totals over a count, and `out[i] := value(i)`.
 
 *In the reader.* It is built, and [totals.hthr](../../lib/native/totals.hthr) uses it: `foldr(xs, op, s)` becomes a loop if `op` has the laws. If nothing else can read an expression, the refusal says which instance would have helped ([the design](compiler-design.md#7-reading-a-function), at "A form can ask for laws").
 
@@ -504,9 +504,14 @@ error: there is no instance of `Round<u64>(4, len(xs), |n, x, h| mixed(x, at(xs,
 
 For this the search had to learn one thing. In `Block(n, m, λ i h => ?f(?x(i, h)))` for `λ i h => xs[i].resize(64)`, nothing said what `?f` is. Now `?f` takes what it can't see, which is all that depends on `i`. So it is `λ a. a.resize(64)`.
 
+*What it doesn't find:*
+
+- **`out[i] := out[i] ⊕ key`.** I tried an instance for `Widened::change`. The search would have to see that `out[i] ⊕ key` is a `value` of `out[i]`, while `out` is what changes in each round. It says that there is no instance of `Round(4, m, λ i out h => out with out[i] ⊕ key at i, out)`. So such a loop needs `value` from whoever uses it, as today, or a `Block` that may look at what is in the place.
+- **Neighbours added up first,** `Loop::each_in_groups`. I haven't tried it. It has the same loop on its left as a plain total, so something else has to choose between the two.
+
 *What I'd like you to do:*
 
-- **Move `Round` and `Block` into `lib/std/data/lanes`,** in your words. A new kind of part is then one more instance, such as `change`, or two neighbours at a time.
+- **Move `Round` and `Block` into `lib/std/data/lanes`,** in your words. A new kind of part is then one more instance.
 - **Say how many lanes.** The loop in the source doesn't, and a form may only leave out what the left side or an instance gives. I would use a class: `Lanes::Count<A> { count: Nat, some: 0 < count }`, with 32 for `u8` and 4 for `u64`. Then a faster processor is another instance.
 
 *What I do then:* the two equations in `lib/native`, next to `totals.hthr`, once the compiler has [the operations on lanes](#which-files-change). Without these there is nothing that the right side could be read as. A search is an equation of its own, `Loop::search_in_lanes`, and a `while` that also writes has to wait: its test and its body are one expression.
