@@ -905,7 +905,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules16/notation-objects-generate-1";
+const KEY: &[u8] = b"K1DB/modules17/function-instances-1";
 
 /// The folders of a cache.
 const SEGMENTS: &str = "segments";
