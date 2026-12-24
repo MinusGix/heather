@@ -92,9 +92,9 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 
 | Shown in Lean | Not covered |
 | --- | --- |
-| The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
+| The core rules can't prove falsehood, in `Sort(0)` to `Sort(2)` | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
-| A checker written in Lean follows the core rules | the two Rust kernels |
+| A checker written in Lean follows all of these rules, and [runs on the library](../lean/k1/README.md#a-checker-that-runs) | the two Rust kernels, and the proofs it is too slow for |
 | Definitions, inductive types, structures and coinductive records keep the logic consistent, in the lowest universes ([how](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) | **that the Rust kernels follow these rules** |
 
 The last row matters most, because nearly all of the library uses data types. The theorem
@@ -106,15 +106,22 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
 1. **Nobody proved that `crates/k1` follows the rules.** They were written down in Lean by hand. If the program has
    a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
    types and reductions on three examples. The rest is reading and other tests.
-2. **Universes from `Sort(3)` on** are left out. The library writes nothing above `Sort(1)`, but nobody measured at which
-   levels its generic definitions are used.
+   A declaration that the [checker in Lean](../lean/k1/README.md#a-checker-that-runs) accepts doesn't need this step:
+   that checker is proved to follow the rules. It accepts 20,414 of the 20,498 declarations of `std`, and 20,300 of them
+   use nothing that it hasn't accepted. The others need [more time than we gave it](../issues/k1-lean-checker-too-slow.md). It refused none.
+2. **Universes from `Sort(3)` on** are left out. Nothing in `lib/` needs them. The test `the_library_needs_no_sort_3`
+   starts from every declaration (43,189 on 2026-12-24) and follows each generic definition to the levels it is used at. The highest
+   sort is `Sort(2)`, once: for `Category.[1]`, the type that the category of small setoids has. Everything else stays at `Sort(1)`
+   or below, except eliminators into `Sort(1)`, whose types name `Sort(2)`. So the theorem covers the whole
+   library. If a declaration goes higher one day, that test fails.
 3. **Axioms.** The theorem allows none, so it says nothing about a development that has one.
 4. **`heather check` runs the fast kernel**, `k1-arena`. Only tests connect it with `k1`.
 5. **Lean.** You trust its kernel, and its three standard axioms.
 
 ### 2. The kernel program
 
-No proof says either Rust kernel follows the rules. The evidence is that they are
+No proof says either Rust kernel follows the rules. The [checker in Lean](../lean/k1/README.md#a-checker-that-runs) has
+such a proof, but it is slow. A test runs it on `std/core` where Lean is installed. For everything else, the evidence for the Rust kernels is that they are
 small, have never disagreed on a library proof that both could finish, and pass tests
 that feed them bad proofs. Some tests break library proofs at random, or make up terms
 and types, and compare the two kernels' answers. The
@@ -322,8 +329,10 @@ assumptions. They use no axioms. They rest on:
   [13,396 cases](native/rattle-x86-port.md#checking-it-against-real-processors), and 134 more are
   undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
   proofs also rely on, were not compared with a processor.
-- **The program starts as the proof says**: its bytes, its registers and its memory are in
-  place (`Shows`).
+- **The program starts as the proof says.** For a routine, its bytes, its registers and its memory are in
+  place (`Shows`). For a whole program, Linux gives it what the file says, a stack and its arguments
+  (`Linux::Begins` in `Thread/Start`, with [a line for each point and where it is written down](language/outside-world-design.md#14-what-machine-code-has-to-give)).
+  `Elf::Started` above follows from it ([`Files`](../lib/x86/Thread/Programs/Files.hthr)).
 - **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
   or page tables while it runs, and the kernel brings it back as it was after each interrupt.
 - **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in

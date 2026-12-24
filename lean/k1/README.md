@@ -1,14 +1,14 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 58 modules
-use only Lean and Std. The audit lists all 1,619 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 64 modules
+use only Lean and Std. The audit lists all 1,711 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Finite'
   echo 'import K1.Generated'
   echo 'import K1.Nominal'
-  echo 'import K1.CheckSound'
+  echo 'import K1.Write'
   echo 'import K1.GpdSlot'
   echo 'import K1.GpdNat'
   echo 'import K1.RawConv'
@@ -29,7 +29,7 @@ lake clean && lake build
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); n=ns $2; sub(/.*_root_\./, "", n); print "#print axioms " n}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,Rename,Thin,Count,Checker,Accept,Read,Write,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -55,7 +55,7 @@ import K1.GpdRawCoherence
 import K1.GpdRawMain
 import K1.GpdRawOpen
 import K1.GpdRawRelease
-import K1.CheckSound
+import K1.Write
 import K1.Generated
 import K1.Finite
 open Lean
@@ -146,24 +146,25 @@ J whose path computes to the loop slot. All three cases remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,619 public theorems are checked without admitted proofs or project axioms.
+All 1,711 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| None | 56 | 37 | 6 | 0 | 0 | 4 | 4 |
-| `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
-| `propext` | 27 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 1,255 | 235 | 13 | 134 | 89 | 584 | 19 |
+| None | 66 | 37 | 6 | 0 | 0 | 4 | 4 |
+| `Quot.sound` | 25 | 21 | 5 | 1 | 1 | 0 | 0 |
+| `propext` | 35 | 3 | 2 | 0 | 0 | 5 | 0 |
+| `propext`, `Quot.sound` | 1,316 | 234 | 13 | 136 | 89 | 584 | 19 |
 | `propext`, `Classical.choice` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Classical.choice`, `Quot.sound` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `propext`, `Classical.choice`, `Quot.sound` | 256 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,619 | 296 | 26 | 135 | 90 | 593 | 23 |
+| `propext`, `Classical.choice`, `Quot.sound` | 267 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Total | 1,711 | 295 | 26 | 137 | 90 | 593 | 23 |
 
 On 2026-12-24 the consistency proof got [data types](#data-types), in ten new modules, and three more
-connect it with [what the kernel checks](#one-check-for-all-levels). Both audits above
-passed with Lean 4.19.0, over 14,898 declarations in 58 modules. `K1.Sets`, `K1.Model` and the new modules
-use choice. The 1,137 public theorems and 8,409 declarations in the 36 Gpd*, Raw* and Nominal modules don't.
+connect it with [what the kernel checks](#one-check-for-all-levels). A [checker that runs](#a-checker-that-runs) replaced
+the one for the core rules. Both audits above
+passed with Lean 4.19.0, over 17,067 declarations in 64 modules. `K1.Sets`, `K1.Model`, `K1.Rename`, `K1.Accept` and the new modules
+of the consistency proof use choice. The 1,138 public theorems and 8,409 declarations in the 36 Gpd*, Raw* and Nominal modules don't.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
 private helpers. All 11 use exactly `propext` and `Quot.sound`. The
@@ -441,6 +442,11 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Model.ZFSet | `streamSet_mem_ULevel`, `stream_destruct`, `stream_final` |
 | K1.Model.ZFSet | `list_nil`, `list_cons`, `listSet_mem_ULevel`, `list_initial` |
 | K1.Model.ZFSet | `w_sup`, `wSet_mem_ULevel`, `w_initial` |
+| K1 | `Conv.put`, `Direct.rename`, `Conv.rename`, `HasType.rename`, `Signature.Closed.extend`, `Signature.Closed.declare` |
+| K1.Count | `at_known`, `add`, `mul`, `pow`, `sub`, `leb`, `same`, `digit`, `divmod` |
+| K1.Thin | `up_down`, `typed`, `equal`, `becomes` |
+| K1.Checker | `push_signature`, `append_signature`, `good_all` |
+| K1.Checker.Dev | `good_empty`, `good_push`, `good_append` |
 | K1 | `LevelSubst.ok`, `levels_shift`, `levels_subst`, `levels_fresh`, `levels_branch`, `levels_natStep`, `levels_scope` |
 | K1 | `Step.substLevel`, `Conv.substLevel`, `HasType.substLevel` |
 | K1.Model | `ind_valid`, `struct_valid`, `co_valid`, `low_valid`, `iota_eval`, `observe_eval` |
@@ -481,7 +487,6 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw.Space.Display | `j_rel`, `j_beta` |
 | K1.GpdRaw.Space | `pathCode_transport`, `pathCode_faithful` |
 | K1.GpdRaw.Space | `display_subst`, `display_realize`, `discrete_obstruction`, `loop_transport` |
-| K1.CheckSound | `infer_sound`, `convert_sound`, `convertAt_sound`, `check_sound` |
 | K1.Gpd | `J_refl`, `seq_irrel` |
 | K1.Gpd.BZ2 | `J_loop`, `two_paths`, `loop_ne_refl`, `no_K`, `no_UIP`, `no_strict_transport` |
 | K1.Gpd.GpdFam | `reindex_id`, `reindex_comp`, `J_refl` |
@@ -3791,55 +3796,75 @@ rigid. Forcing can reduce a stuck eliminator's operand where Rust retains
 the original. Linking these traces to typed conversion and proving executable
 Rust checker refinement remain open.
 
-## Executable checker
+## A checker that runs
 
-`K1.CheckSound` covers every constructor of `K1.Expr`, including strict
-equality, both empty eliminators, `UnsquashEmpty` and globals. For any
-signature D, depth n and context G, the four guarantees are
+`check` is a program that checks real declarations of the library, data types included. What it accepts follows
+the rules, by a proof. Both Rust kernels lack that.
 
-* `infer D n G e = some A` implies `HasType D G e A`.
-* `check D n G e A = true` implies `HasType D G e A`.
-* `convert D n G A B = some u` implies `Conv D G (.Sort u) A B`.
-* `convertAt D n G T a b = true` implies `Conv D G T a b`.
+```sh
+heather-k1 check lib/std/core/range.hthr --root lib --wire-out range.k1   # from the root of the repository
+lake build check                                                       # here
+.lake/build/bin/check range.k1
+```
 
-Synthesis returns a direct derivation internally. Checking accepts an
-exact type match or uses typed conversion. The compiler erases the proofs.
-The `#guard` examples in the module run during the build.
+The last command prints `1069 declarations, 1201 globals. Part 0 of 1: 0 refused, 0 not finished, all others accepted`.
+It takes about a second. A second argument limits the steps for each declaration (1,000,000 if there is none).
+Large files need a large stack: `ulimit -s 1000000`.
 
-Type comparison follows weak-head steps on either side at a common sort.
-It compares Pi and Sigma codomains under the left domain and checks the
-right codomain again under the right domain. It descends into Squash,
-Id and SEq. Id and SEq compare endpoints at the left carrier and recheck
-the right endpoints at the right carrier. Matching applications and
-projections can also compare as types when their congruence yields a sort.
+**What is proved.** Each function returns its answer together with a proof, and the compiler erases the proof:
 
-Term comparison checks the endpoints at the requested type, even for
-reflexivity and irrelevance. It uses irrelevance at Unit, Empty, SEmpty,
-SEq and Squash. It compares functions (including lambdas) by application
-to a fresh variable and pairs by projections, using the left first
-projection in the second component's type. It compares successors and
-unfolds Nat literals one layer against Zero or Succ. Congruence covers
-App, Fst, Snd, Refl, J, ElimNat and both empty eliminators. A change of
-comparison type requires a typed conversion path and endpoint typings
-at both types. A raw reduction alone never justifies conversion.
+| Function | What its answer proves |
+| --- | --- |
+| `infer G e` | a type `A`, and `Direct D G e A` |
+| `verify G e A` | `HasType D G e A` |
+| `sameType G A B` | `Conv D G (.Sort u) A B`, for some `u` |
+| `sameTerm G T a b` | `Conv D G T a b` |
+| `accept budget d x` | if the declarations `d` are `Checked`, then so are `d` and `x` together |
 
-`fuel` suggests depth 64. Each synthesis or comparison layer calls the
-preceding layer, with zero returning `none` (Boolean queries report `false`).
-Depth does not bound total work, structural traversals or signature calls.
-Failure is inconclusive. Formation and elimination require syntactically
-visible heads, including a literal Sigma annotation for pairs. Search
-does not try the special `freshApp` rule. It suppresses eta while comparing
-application heads and projection operands to avoid immediately repeating
-a neutral comparison. It does not enumerate intermediate terms or try
-all possible types for congruence. For example, a dependent comparison
-can fail when the right term cannot be rechecked at the left result type.
+`good_all` puts the last one together for a whole file, in any order, so several processes can share a file. Then `Checked.empty_needs`
+([one check for all levels](#one-check-for-all-levels)) says that a proof of `Empty` in it would need `Sort(3)`.
 
-The implications require no extra hypotheses. As with the judgments,
-callers supply a valid signature and well-formed context for the intended
-interpretation. Lookup checks arity and level validity and trusts the
-instantiated types and bodies. Checking does not separately validate an
-exactly matching expected type. Completeness, correspondence to the
-abstract traces or Rust, and soundness in the bounded model remain open.
+**What isn't proved.**
+
+* That it finds an answer when there is one. A refusal can be a gap in the search.
+* That it ends. That's why there is a limit on steps.
+* That `Read.lean` reads the file correctly. But `Write.lean` writes what was read in the same format, and `check` stops unless that is the
+  same file, byte by byte. So nothing in the file is left out or exchanged. A mistake that both have in common would stay.
+* That the elaborator wrote what the source says.
+* You also trust Lean's kernel and its compiler, which makes the program from the proved functions.
+
+**How it works.** `Checker.lean` has typing and comparison, `Accept.lean` has declarations. A term computes only as far as
+a question needs, and a definition unfolds when nothing else is left. When two calls have the same head, their arguments are compared first.
+Each term on the way is typed again, because nobody has proved for these rules that computation keeps
+types. That is most of the work. `Memo` keeps the types and comparisons that are known already.
+
+**Short contexts** (`Rename.lean`, `Thin.lean`). The same comparison often comes up at many places inside a proof, each with other
+variables around it. For `x + 0 = x` under `λ (A: Type) (x: Nat) (h: P(A)) => …`, only `x` matters. So the checker first drops the variables
+that a question doesn't use, answers it there, and keeps that answer for all such places. `Conv.rename` proves that the answer holds in the long
+context too: a derivation stays one when its variables get other names, if the declarations are closed. `Tidy.add` checks that for each
+declaration. If one weren't closed, the checker would work as before, with long contexts.
+
+**Known numbers** (`Count.lean`). By the rules, `1000 * 2345` takes 1000 steps, each with an addition. The checker does it in one, where the
+definition has the right equations. For multiplication they are `f 0 y = 0` and `f (x+1) y = y + f x y`. It checks them once in each declaration that needs
+them, on unknown `x` and `y`. `Conv.put` proves that they then hold for all numbers, and `Count.mul` concludes `f 1000 2345 = 2345000` by induction.
+There are theorems for `+`, `*`, `-`, powers, `≤`, `=`, division with remainder, and halving. The fast Rust kernel uses equations of this
+kind too, but there the last conclusion is an argument on paper. Here it is a proof, so it adds nothing to trust.
+
+**Compared with the small Rust kernel.** On 19,000 damaged declarations of `std/core` the two gave the same answer, except for 17 where the
+Rust kernel ran out of steps and this one refused.
+
+**On the library** (2026-12-24). `std/core` with its imports (2,003 declarations) is accepted in 3 seconds. The full test suite does that where Lean
+is installed (`crates/k1-cli/tests/lean_checker.rs`), and says so where it isn't. All of `std` had 20,498 declarations at `622ac901a`:
+
+| Steps for each | Accepted | Not finished | Refused | Rest only on accepted ones |
+| ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 20,372 | 126 | 0 | 20,155 |
+| 1,000,000 for those 126 | 20,414 | 84 | 0 | 20,300 |
+
+The first row takes about 15 minutes of computing time. With long contexts 920 didn't finish, and 214 before the theorems about
+numbers. Most of the 84 compute with machine words: [the list by cause](../../issues/k1-lean-checker-too-slow.md).
+
+The `#guard` examples at the end of these files run during the build. They include declarations that it has to refuse.
 
 ## Scope
 

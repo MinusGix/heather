@@ -1,6 +1,6 @@
 ---
 title: An arm that goes on with a loop jumps to the loop's test, and that jumps back
-status: open
+status: closed
 labels: [k1,native,machine-code,performance]
 area: heather-in-heather
 milestone: [none]
@@ -31,3 +31,7 @@ scripts/race --with bottom=bench/what-if/bottom utf8_valid
 The test is two instructions here, but a loop's test can be longer, so it needs a limit. The optimizer can't say it, since the test is a part of the round and not of the arm.
 
 **Done when** `utf8_valid` takes one jump for a letter, and the race gets no longer code elsewhere without being faster.
+
+## Log
+
+- 2026-12-24: The test stands at the end of each arm if it has at most two instructions (`with_tests` in `machine/order`). `order_right` holds for any list of pieces, so nothing new had to be proved. `utf8_valid` with 16 KB takes 1.70 cycles for a byte and not 3.81, and 7.76 instructions and not 8.64. No program of the race has more instructions.
