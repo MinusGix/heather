@@ -11,7 +11,7 @@ milestone: [none]
 Results in `--cache` are used again as long as a constant in the code stays the same:
 
 ```rust
-const KEY: &[u8] = b"K1DB/modules10/elab57";   // crates/k1-modules/src/lib.rs
+const KEY: &[u8] = b"K1DB/modules10/goals-3"; // crates/k1-modules/src/lib.rs
 ```
 
 Someone who changes the elaborator, a tactic or a kernel has to remember to change it. If they forget, `heather check` says
@@ -40,3 +40,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/module-int
 
 - [[cache-verdicts-omit-check-settings]]: The case that happened: a file accepted under one setting for warnings and limits was reported as accepted under a stricter one, because the key had only the text.
 - [[image-store-identity-overwrite]]: Two programs built from different sources that share one cache directory must not replace each other's entries, or each run of one makes the other start from nothing.
+- [[review-lints-cache-key]]: If a strict mode with extra warnings comes ([[lint-review-only-mode]]), a file checked without it must not count as checked with it. The old cache hid the warnings that way.
