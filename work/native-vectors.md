@@ -16,7 +16,7 @@ The same from a source that has only a `Vec` and knows of no memory. The step th
 Step 4 waits for the reader's form for `Vec` and for the proof of the step, both in ownership ([how `push` gets to memory](../docs/native/push-to-memory.md)). When they are there, `heather build` has to call the step. The compiler takes `take`, `give` and `Pages::new` of the heap, and a test runs them from C (`the_heap_runs_in_c`).
 
 ## Handoff
-Later on 2026-12-24: a routine can have a second entrance ([[entrances-in-a-program-in-pieces]]), so code that knows the start and the size of its memory works on memory that gets longer. `Watched` counts what a program asks for: the primes below 500 ask six times (`asks_six_times`), and `squares(n)` once (`squares_ask_once`). The system calls for files and the one for memory are side by side, and a program can have both.
+Later on 2026-12-24: a routine can have a second entrance ([[entrances-in-a-program-in-pieces]]), so code that knows the start and the size of its memory works on memory that gets longer. `Watched` counts what a program asks for: the primes below 500 ask six times (`asks_six_times`), and `squares(n)` once (`squares_ask_once`). The system calls for files and the one for memory are side by side in the compiler. `main` can be lent the memory, and not a disk yet.
 
 On the same day `print_primes_on<M: Memory>` was written once for three memories: one that asks Linux, a fixed room, and an arena ([one page about it](../docs/native/program-memory.md)). All three are proved in the source, and the fixed room is compiled. With `claude/next` 5a7dd570b the full `scripts/test` passed on c8ea7efa3: 1300 passed, 0 failed, 12 ignored.
 
