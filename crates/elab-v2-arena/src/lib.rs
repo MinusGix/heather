@@ -1933,7 +1933,11 @@ impl<'a> Elab<'a, '_> {
         }
         // It may need the operations that instances supply.
         if !self.pending.is_empty() { self.resolve_known()?; }
-        let mut comparison = self.equate(u, t);
+        let told = !self.pending.is_empty() && self.tried(|el| {
+            ensure(el.instances_of_sides(u, t)?, "nothing new")?;
+            el.equate(u, t)
+        })?.is_ok();
+        let mut comparison = if told { Ok(()) } else { self.equate(u, t) };
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
@@ -1958,6 +1962,23 @@ impl<'a> Elab<'a, '_> {
             comparison.map_err(|e| self.mismatch(e, t, u))?;
         }
         Ok(x)
+    }
+
+    /// Find the instances that one side of an equation tells and the other needs. In
+    /// `fold(op, xs) == fold_by(op, laws.unit, xs)`, the left side says what `op` is, and only
+    /// its laws say what `laws.unit` is. Without them the right side would be unfolded.
+    /// Whether there were any.
+    fn instances_of_sides(&mut self, u: E, t: E) -> Result<bool> {
+        let (u, t) = (self.a.solved(u), self.a.solved(t));
+        let (Id(_, a, b), Id(_, x, y)) = (self.a.get(u), self.a.get(t)) else { return Ok(false) };
+        for (a, x) in [(a, x), (b, y)] {
+            if self.a.unsolved(a)? + self.a.unsolved(x)? == 0 { continue }
+            self.a.scope = self.ctx.iter().map(|&(_, ty)| ty).collect();
+            let compared = self.a.within(|solver| solver.attempt(self.module, a, x, true));
+            self.a.scope.clear();
+            if compared.is_ok() && self.resolve_known()? { return Ok(true) }
+        }
+        Ok(false)
     }
 
     /// `_(first = x, second = y)`, a value of the record that is expected here.
