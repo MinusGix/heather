@@ -290,21 +290,22 @@ places, on a machine with 4 cores and nothing else to do (2026-12-24).
 
 ## 10. Open questions for Minus
 
-- **Q50 (Goal display in Zed beyond hover):** Since Zed extensions cannot add
-  a custom side panel today, hover + `?hole` diagnostics are the native way to
-  read goals in Zed. Would you also want either (a) optional inlay hints showing
-  the remaining goal at the end of proof lines when inlay hints are enabled, or
-  (b) an opt-in server setting that mirrors the goal at the last hovered/edited
-  position to a temporary `.heather-goal.md` file so you can open it in Zed's
-  built-in Markdown preview pane (the `zed-lean4` pattern)? For now we proceed
-  with hover + `?hole` diagnostics + `heather/goal` (for VS Code).
-- **Q51 (Default limits in `heather lsp`):** We default the worker to 8 GiB
-  virtual address space (`--memory-gib 8`, matching `scripts/capped`) and 30 s
-  per declaration (`--timeout-secs 30`). Let us know if you prefer tighter or
-  looser defaults for large library proofs (for example, `lib/std` files with
-  heavy `bv_decide` or `omega` proofs).
-- **Q52 (Auto-import style on completion):** When completing a symbol from an
-  unimported module (e.g., `List` from `std::data::list`), we insert a plain
-  `import std::data::list;` at the end of the file's import block (matching the
-  dominant style in `lib/`), rather than selective `import std::data::list::{List};`.
-  Let us know if you prefer selective imports.
+- **130. Where does the server keep the checked modules of files in no project,
+  such as those of `lib/`?** Today in a folder that goes away with the server,
+  unless `--cache` names one. The first file of `lib/native` that is opened then
+  waits until everything behind it is checked. *Recommended:* the same place as
+  in question 25, one for the library for all projects.
+- **131. May `heather check` go on after an error the way the editor does?** Then
+  it reports every error, and there is one way to go on
+  ([issue](../../issues/check-reports-every-error.md)). *Recommended:* yes, right
+  after this.
+- **132. How does Zed show the goal?** An extension can't have a panel there. It
+  shows with the hover, and an open `?goal` as an error. A file with the goal
+  at the cursor, open in a preview beside the text, would be possible.
+  *Recommended:* only the hover, and the panel in VS Code (step 7).
+- **133. What does completion write for a name that isn't imported yet?** Today
+  `import std::data::list;`, as most of `lib/` does, and not
+  `import std::data::list::{List};`. *Recommended:* leave it.
+
+The limits are 8 GiB of memory and 30 s for one declaration, both options of
+`heather lsp`.
