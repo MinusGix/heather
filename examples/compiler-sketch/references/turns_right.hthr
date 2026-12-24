@@ -479,13 +479,13 @@ namespace Places {
         theorem turns_one(k, j: Nat, whole: Bool, x: Row, { t: Rows() }, { js: List<Nat> }, { v: Rows() }, F: Into(k, whole, x, t, js, v), I: Turns_in(k, whole, x, t, js, v), low: j < k, alone: whole == true → js == Nil, new: (n: Nat) → t.size <= n → about(near_of(x), n) == quiet()): Turns_in(k, whole, x, t, Cons(j, js), fill_owner(k, j, whole, x, v)) {
             let go: (r: Row) → row_at(v, j) == r → Turns_in(k, whole, x, t, Cons(j, js), match r {
                 gone(_) => v,
-                here(u, m, near, from) => set_row(v, j, on_side(whole, usable(x), Bool::and(u, usable(x))), Bool::and(is_mine(x), on_side(whole, true, m)), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), append(from_of(x), from)))
+                here(u, m, near, from) => set_row(v, j, on_side(whole, usable(x), Bool::and(u, usable(x))), Bool::and(is_mine(x), on_side(whole, true, m)), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), also_from(from_of(x), from)))
             }) = |r| match r {
                 gone(_) => |is_| false_elim(along(Here, is_, (F.good).owners(j, low))),
                 here(u, m, near, from) => |is_| {
                     let m2 = Bool::and(is_mine(x), on_side(whole, true, m));
                     let u2 = on_side(whole, usable(x), Bool::and(u, usable(x)));
-                    let from2 = on_side(whole, from_of(x), append(from_of(x), from));
+                    let from2 = on_side(whole, from_of(x), also_from(from_of(x), from));
                     let w = set_row(v, j, u2, m2, filled(k, j, whole, near, near_of(x)), from2);
                     let R = fill_row(k, j, whole, x, v, u, m, near, from, F.good, low, |n, big| new(n, along(|m: Nat| m <= n, F.size, big)), is_, u2, m2, from2);
                     let j_in: Here(row_at(v, j)) = (F.good).owners(j, low);
