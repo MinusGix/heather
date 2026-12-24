@@ -299,7 +299,7 @@ one of its variables are each noticed.
 [`contexts.rs`](../../crates/k1-arena/tests/contexts.rs) has the same term in two places where its variables have
 different types, up to 140 binders deep, and claims the wrong type for one of the two. Such a claim is *accepted* when a
 type is remembered from too far out, or outlives its variable. So a mistake here isn't only refused by luck.
-`scripts/kernel-mutants --kind chosen` puts in 14 such mistakes, and a test notices each. `scripts/kernel-damage --fast`
+`scripts/kernel-mutants --kind chosen` puts in 14 such mistakes, and five for calls, and a test notices each. `scripts/kernel-damage --fast`
 compares two versions of this kernel on damaged declarations of std. It can't tell anything about the far bits, since the library
 hardly nests so deep.
 
@@ -353,7 +353,13 @@ A wrong key would therefore be worse than for types: `a_wrong_call_would_prove_a
 **Tests.** `remembered.rs` doubts the calls like the types. Wherever a call was found in another environment, it is
 written out in both, and has to be the same term. If somebody computed it, it is computed once more in the second one, and
 has to be the same in every part. For that, calls go by their whole environment, so nothing remembered from elsewhere
-gets into the comparison. On 2026-12-24 these were 27.0 million calls, 10.0 million of them computed again.
+gets into the comparison. On 2026-12-24 these were 27.0 million calls, 10.0 million of them computed again. A type is worked
+out again without remembered calls, too. Otherwise a wrong call could hide a wrong type.
+
+`contexts.rs` has calls whose arguments differ near, far, or only outside of the innermost variable, calls in two universes, and types
+that are calls themselves. Of the 14 mistakes above and five more for calls, one says something about how far a check of the
+library can be trusted: a kernel that forgets the universes of a remembered call checks all of std, x86 and native, and still accepts a function
+from `Unit.{0}` to `Unit.{1}`. No test of this kernel had noticed it.
 
 **What it gives.** The kernel takes 10.0 % fewer steps for std, 10.3 % for x86 and 6.0 % for native. One proof takes
 noticeably more, `Cat::whole` with 7.5 million steps for 5.0. In time that is little: to check one file with its imports
