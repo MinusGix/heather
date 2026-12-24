@@ -3854,7 +3854,7 @@ kind too, but there the last conclusion is an argument on paper. Here it is a pr
 Rust kernel ran out of steps and this one refused.
 
 **On the library** (2026-12-24). `std/core` with its imports (2,003 declarations) is accepted in 3 seconds. The full test suite does that where Lean
-is installed (`crates/k1-cli/tests/lean_checker.rs`), and says so where it isn't. All of `std` has 20,498 declarations:
+is installed (`crates/k1-cli/tests/lean_checker.rs`), and says so where it isn't. All of `std` had 20,498 declarations at `622ac901a`:
 
 | Steps for each | Accepted | Not finished | Refused | Rest only on accepted ones |
 | ---: | ---: | ---: | ---: | ---: |

@@ -9,7 +9,7 @@ updated: 2026-12-24
 ---
 
 The [checker in Lean](../lean/k1/README.md#a-checker-that-runs) is the only one with a proof that what it accepts follows the
-rules. With 100,000 steps for each declaration it accepts 20,372 of the 20,498 in `std` and refuses none. With 1,000,000 steps for the other
+rules. With 100,000 steps for each declaration it accepts 20,372 of the 20,498 in `std` (at `622ac901a`) and refuses none. With 1,000,000 steps for the other
 126, it accepts 42 more. 84 are left. `x86` and `native` haven't been tried.
 
 **The small Rust kernel doesn't finish these 84 either** (it had 20 million steps for each, and left 741). Only the fast kernel has
