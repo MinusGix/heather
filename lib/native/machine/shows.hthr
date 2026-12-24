@@ -30,6 +30,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::convention;
 import self::does;
 import self::ins;
 import self::words;

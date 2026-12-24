@@ -23,6 +23,7 @@ import native::value;
 import native::op;
 import self::laid;
 import self::frame;
+import self::convention;
 import self::ins;
 import self::words;
 
