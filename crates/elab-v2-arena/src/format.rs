@@ -17,6 +17,8 @@ impl Module {
 
     pub(super) fn show_class(&self) -> Option<u32> { self.library(HOME, "Show") }
 
+    pub(super) fn text(&self) -> Option<u32> { self.library(TEXT, "Text") }
+
     /// Whether an instance that gives a call of this says it with a name, as in
     /// `Error::text(why)`. Another one has the text itself in it, or a `match`. A
     /// goal would be hard to read with that in the place of the value.

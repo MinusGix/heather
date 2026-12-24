@@ -765,7 +765,7 @@ impl<'a> Printer<'a> {
                 let (x, y) = (self.term(x, l, known), self.term(y, r, true));
                 (own, format!("{x} ^ {y}"))
             }
-            notation::JOINED if let Some(text) = self.formatted(id, x, y) => text,
+            notation::JOINED if let &[item, ..] = args && let Some(text) = self.formatted((id, item), x, y) => text,
             notation::JOINED => {
                 let (own, l, r) = powers(symbol);
                 let (x, y) = (self.term(x, l, known), self.term(y, r, known));
@@ -1461,12 +1461,20 @@ impl<'a> Printer<'a> {
         None
     }
 
+    /// What a `Text` is a list of.
+    fn text_item(&mut self) -> Option<E> {
+        let text = self.a.put(Global(self.m.text()?, 0)).ok()?;
+        let list = self.a.unfold(self.m, text).ok()?;
+        self.a.head_args(list).1.pop()
+    }
+
     /// `f"cat: {name}"` for `b"cat: " ++ name`. They are the same term. A text before the first
-    /// words stays outside, as in `was ++ f"cat: {name}"`.
-    fn formatted(&mut self, join: u32, x: E, y: E) -> Option<(u8, String)> {
-        if self.full || self.max < 16 || self.m.show_class().is_none_or(|id| !self.m.knows(id)) { return None }
+    /// words stays outside, as in `was ++ f"cat: {name}"`. A list of `BitVec(8)` keeps its `++`, since
+    /// the items of a text are called `u8`.
+    fn formatted(&mut self, (join, item): (u32, E), x: E, y: E) -> Option<(u8, String)> {
+        if self.full || self.max < 16 || self.m.show_class().is_none_or(|id| !self.m.knows(id)) || self.text_item()? != item { return None }
         let (mut pieces, mut rest) = (vec![x], y);
-        while let (Global(id, _), args) = self.a.head_args(rest) && id == join && let [_, x, y] = args[..] { pieces.push(x); rest = y; }
+        while let (Global(id, _), args) = self.a.head_args(rest) && id == join && let [of, x, y] = args[..] && of == item { pieces.push(x); rest = y; }
         pieces.push(rest);
         enum Piece { Words(String), Value(E), Text(E) }
         let mut readable = false;
@@ -1825,7 +1833,7 @@ impl Itself {
     fn written(&self, a: &Arena, head: &str, args: &[E]) -> Option<(String, Vec<E>)> {
         let &(ref name, arity) = self.names.iter().find(|n| n.0 == head)?;
         let Some(first) = self.together else { return (args.len() == arity + 1).then(|| (name.clone(), args[..arity].to_vec())) };
-        let &[w, _] = args else { return None };
+        let (&[w] | &[w, _]) = args else { return None };
         let (Global(ctor, _), given) = a.head_args(w) else { return None };
         let &(ref name, arity) = self.names.get(ctor.checked_sub(first)? as usize)?;
         (given.len() == arity).then(|| (name.clone(), given))
