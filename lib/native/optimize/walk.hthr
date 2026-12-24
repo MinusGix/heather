@@ -649,4 +649,97 @@ namespace Native {
             }
         }
     }
+
+    fn call_at(os: Ways(), ts: Scope(), f: Routine, xs: Option<Places(ts, f.params)>, ls: Routes(os, f.ways)) → Option<Code(os, ts)> {
+        match xs {
+            None => None,
+            Some(xs) => Some(Code::call(os, ts, f, xs, ls))
+        }
+    }
+
+    // The exits for the ways that a routine returns.
+    fn exits_of(p: Property, outs, os: Ways(), L: Exits(p, outs, os), ws: Ways()) → Routes(outs, ws) → Exits(p, ws, os) {
+        match ws {
+            Nil => |_| (),
+            Cons(o, _) with (ih) => |ls| (exit_of(p, outs, os, o, ls.fst)(L), ih(ls.snd))
+        }
+    }
+
+    theorem exits_of_end(p: Property, D: Does(), outs, os: Ways(), L: Exits(p, outs, os), g: Table<Value>, Q: Left(os) → Sort, ws: Ways()): (ls: Routes(outs, ws)) → (z: Left(ws)) → ExitsEnd(p, D, os, g, Q, outs)(L, route(outs, ws)(ls, z)) → ExitsEnd(p, D, os, g, Q, ws)(exits_of(p, outs, os, L, ws)(ls), z) {
+        match ws {
+            Nil => |_, z, _| false_elim(z),
+            Cons(o, _) with (ih) => |ls, z| match z {
+                Inl(v) => exit_of_ends(p, D, os, g, Q, outs, o, ls.fst)(L, v),
+                Inr(z) => ih(ls.snd, z)
+            }
+        }
+    }
+
+    fn walk_call(p: Property, outs: Ways(), us: Scope(), f: Routine, xs: Places(us, f.params), ls: Routes(outs, f.ways)) → Walk(p, outs) { |to, os, L, ts, G| find_each(p, os, need(p, os, 1000), args(f.params, us, to)(xs))(ts, G, |ts, G, ms| landing(p, os, ts, G, f.ways)(exits_of(p, outs, os, L, f.ways)(ls), os, own(os), |qs, _, rs| call_at(qs, ts, f, places_at(ts, f.params)(ms), rs))) }
+
+    theorem call_ends(D: Does(), os: Ways(), ts: Scope(), f: Routine, ms: List<Nat>, ls: Routes(os, f.ways), e: Env(ts), Q: Left(os) → Sort, v: Vals(f.params), a: HeldAll(e.vals, f.params)(ms, v), z: Left(f.ways), did: D(f, v, z), k: Q(route(os, f.ways)(ls, z))): Ends(D, os, ts, call_at(os, ts, f, places_at(ts, f.params)(ms), ls))(e, Q) {
+        let go: (xs: Option<Places(ts, f.params)>) → Perhaps(|xs: Places(ts, f.params)| read(f.params, e)(xs) == v, xs) → Ends(D, os, ts, call_at(os, ts, f, xs, ls))(e, Q) = |xs| match xs {
+            None => |_| (),
+            Some(xs) => |q| ⟨route(os, f.ways)(ls, z), (⟨z, (carry(|v: Vals(f.params)| D(f, v, z), v, _, flip(q), did), Refl())⟩, k)⟩
+        };
+        go(_, places_at_are(e, f.params)(ms, v, a))
+    }
+
+    theorem walk_call_ends(p: Property, D: Does(), outs: Ways(), us: Scope(), f: Routine, xs: Places(us, f.params), ls: Routes(outs, f.ways)): WalkEnds(p, D, outs, us, |d, x| Exists<Left(f.ways)>(|z| Pair<D(f, read(f.params, d)(xs), z), route(outs, f.ways)(ls, z) == x>), walk_call(p, outs, us, f, xs, ls)) {
+        |to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits| {
+            let v = read(f.params, d)(xs);
+            find_each_ends(p, D, os, g, Q, need(p, os, 1000), need_finds(p, D, os, g, Q, 1000), f.params)(_, v, args_are(f.params, us, to, g, d, named)(xs), ts, e, G, _, h, |ts2, e2, G2, ms, _, h2, a| landing_ends(p, D, os, ts2, e2, G2, g, h2, Q, f.ways)(exits_of(p, outs, os, L, f.ways)(ls), os, own(os), Q, |r, t| carry(Q, t.witness, r, chain(flip(route_own(os)(t.witness)), t.proof.fst), t.proof.snd), _, Inl(was.witness), exits_of_end(p, D, outs, os, L, g, Q, f.ways)(ls, was.witness, carry(ExitsEnd(p, D, os, g, Q, outs)(L), x, _, flip(was.proof.snd), exits)), |qs, _, rs, N, n| call_ends(D, qs, ts2, f, ms, rs, e2, N, v, a, was.witness, was.proof.fst, n)))
+        }
+    }
+
+    // ## Jumps
+    fn walk_jump(p: Property, outs: Ways(), us: Scope(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)) → Walk(p, outs) { |to, os, L, ts, G| exit_now(p, os, exit_of(p, outs, os, vs, l)(L), ts, G, args(vs, us, to)(xs)) }
+
+    theorem walk_jump_ends(p: Property, D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)): WalkEnds(p, D, outs, us, |d, x| leave(outs, vs, l)(read(vs, d)(xs)) == x, walk_jump(p, outs, us, vs, l, xs)) {
+        |to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits| {
+            let v = read(vs, d)(xs);
+            exit_now_ends(p, D, os, g, Q, vs, _, v, exit_of_ends(p, D, os, g, Q, outs, vs, l)(L, v, carry(ExitsEnd(p, D, os, g, Q, outs)(L), x, _, flip(was), exits)), ts, e, G, _, h, args_are(vs, us, to, g, d, named)(xs))
+        }
+    }
+
+    // ## The walk
+    fn walk(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), c: Code(outs, us)) → Plan → Walk(p, outs) {
+        match c {
+            jump(outs, us, vs, l, xs) => |_| walk_jump(p, outs, us, vs, l, xs),
+            set(outs, us, o, xs, _) with (rest) => |n| walk_set(p, w, outs, us, o, xs, Plan::wanted(n), rest(Plan::first(n))),
+            branch(outs, us, c, _, _) with (yes, no) => |n| walk_branch(p, t, w, outs, c.n, yes(Plan::first(n)), no(Plan::second(n))),
+            block(outs, us, vs, _, _) with (first, then) => |n| walk_block(p, t, w, outs, vs, Plan::is_inline(n), Plan::needs(n), Plan::door(n, vs), first(Plan::first(n)), then(Plan::second(n))),
+            repeat(outs, us, vs, start, _) with (body) => |n| walk_loop(p, t, w, outs, us, vs, start, Plan::needs(n), Plan::door(n, vs), Plan::peel(n), Plan::turns(n), body(Plan::first(n))),
+            call(outs, us, f, xs, ls) => |_| walk_call(p, outs, us, f, xs, ls)
+        }
+    }
+
+    theorem walk_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), c: Code(outs, us)): (n: Plan) → WalkEnds(p, D, outs, us, Goes(D, outs, us, c), walk(p, t, w, outs, us, c)(n)) {
+        match c {
+            jump(outs, us, vs, l, xs) => |_| walk_jump_ends(p, D, outs, us, vs, l, xs),
+            set(outs, us, o, xs, rest) with (ih) => |n| walk_set_ends(p, D, w, works, outs, us, o, xs, Plan::wanted(n), walk(p, t, w, outs, _, rest)(Plan::first(n)), Goes(D, outs, _, rest), ih(Plan::first(n))),
+            branch(outs, us, c, yes, no) with (a, b) => |n| walk_branch_ends(p, D, t, w, works, outs, us, c, walk(p, t, w, outs, us, yes)(Plan::first(n)), walk(p, t, w, outs, us, no)(Plan::second(n)), Goes(D, outs, us, yes), Goes(D, outs, us, no), a(Plan::first(n)), b(Plan::second(n))),
+            block(outs, us, vs, first, then) with (a, b) => |n| walk_block_ends(p, D, t, w, works, outs, us, vs, Plan::is_inline(n), Plan::needs(n), Plan::door(n, vs), walk(p, t, w, _, us, first)(Plan::first(n)), walk(p, t, w, outs, _, then)(Plan::second(n)), Goes(D, _, us, first), Goes(D, outs, _, then), a(Plan::first(n)), b(Plan::second(n))),
+            repeat(outs, us, vs, start, body) with (a) => |n| walk_loop_ends(p, D, t, w, works, outs, us, vs, start, Plan::needs(n), Plan::door(n, vs), Plan::peel(n), Plan::turns(n), walk(p, t, w, _, _, body)(Plan::first(n)), Goes(D, _, _, body), a(Plan::first(n))),
+            call(outs, us, f, xs, ls) => |_| walk_call_ends(p, D, outs, us, f, xs, ls)
+        }
+    }
+
+    // ## A whole program
+    // How many steps deep the consequences of one new thing are followed.
+    fn steps_deep → Nat { 3 }
+
+    // The program `c` with the parameters `vs`, or nothing if the plan can't be done.
+    fn optimized(p: Property, t: Tools(p), outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs)), n: Plan) → Option<Code(outs, Table::of_list(vs))> {
+        let A = Graph::results(p, vs)(0, Graph::empty(p));
+        walk(p, t, worker(p, t, steps_deep()), outs, _, c)(n)(Table::push_all(A.ns)(Table::empty()), outs, exits_to(p, outs, outs)(own(outs)), Table::of_list(vs), A.graph)
+    }
+
+    // If the old program leaves in some way, the new one does too.
+    theorem optimized_ends(p: Property, t: Tools(p), D: Does(), outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs)), n: Plan, v: Vals(vs), x: Left(outs), was: Goes(D, outs, _, c)(start(vs, v), x)): Ends(D, outs, _, optimized(p, t, outs, vs, c, n))(start(vs, v), |r| r == x) {
+        let e = start(vs, v);
+        let a = results_are(p, e.vals, vs)(0, v, Table::empty(), Graph::empty(p), empty_holds(p, e.vals), pushed_from(vs)(Table::empty(), no_values(), v));
+        let named = named_all(a.later.now, vs)(_, Table::empty(), Table::empty(), no_values(), v, Named::mk(Refl(), |_, w, q| Option::none_ne_some(w, q)(_)), a.here);
+        walk_ends(p, D, t, worker(p, t, steps_deep()), |vals| worker_works(p, t, vals, steps_deep()), outs, _, c)(n)(_, outs, _, _, e, _, a.later.now, e, x, |r| r == x, a.later.holds, named, was, exits_to_end(p, D, outs, a.later.now, |r| r == x, outs)(own(outs), x, route_own(outs)(x)))
+    }
 }
