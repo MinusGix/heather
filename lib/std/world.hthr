@@ -1,5 +1,6 @@
 // Programs that read, write, take arguments and ask for the time.
 // `std::world::pretend` has a Linux for tests.
+export import std::data::list::equal;
 export import self::world::text;
 export import self::world::error;
 export import self::world::write;

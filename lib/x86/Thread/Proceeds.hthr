@@ -9,7 +9,7 @@
 import std::core::bool::{ impossible_ft };
 import std::data::list::list;
 import std::num;
-import std::world::linux::{ Answer };
+import std::world::answer::{ Answer };
 import std::world::thing;
 import x86::Base::Bits;
 import x86::Init::Basic;

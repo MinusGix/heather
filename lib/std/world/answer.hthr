@@ -1,0 +1,31 @@
+// What one call of Linux says. It stands alone since the compiler needs it, and nothing else of
+// what is built on these calls.
+import self::error;
+import std::data::list::list;
+import std::num;
+import std::word;
+
+// It did something, or a signal came before it could, or it says why it can't.
+inductive Answer<A> {
+    did(a: A),
+    interrupted,
+    failed(why: Error),
+}
+
+// How it says that in a register: the numbers from -4095 to -1 are errors, and 4 is a signal.
+fn Answer::of(rax: u64) → Answer<Nat> {
+    let number := (-rax).toNat();
+    if 1 <= number && number <= 4095 {
+        if number = 4 { Answer::interrupted } else { Answer::failed(Error { number: number }) }
+    } else { Answer::did(rax.toNat()) }
+}
+
+theorem reads_registers: map([12, 0, -4, -28], λ(rax: u64) => Answer::of(rax)) = [Answer::did(12), Answer::did(0), Answer::interrupted, Answer::failed(Error::full)] { Refl() }
+
+// `left` is how often a signal will still come in this run. Only proofs look at it.
+fn Answer::Less<F, A>(left: F → Nat, from: F, got: Pair<Answer<A>, F>) → Sort {
+    match got {
+        (Answer::interrupted, after) => left(after) < left(from),
+        _ => Unit,
+    }
+}

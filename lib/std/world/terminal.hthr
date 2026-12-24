@@ -16,6 +16,7 @@ import self::write;
 import self::read;
 import self::lines;
 import std::core::source::{ Next };
+import std::data::list::equal;
 import std::num;
 import std::tactic::ground;
 

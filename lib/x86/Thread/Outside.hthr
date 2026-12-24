@@ -3,8 +3,9 @@
 import std::core::loop::{ chain, flip };
 import std::data::list::list;
 import std::num;
+import std::world::answer::{ Answer };
 import std::world::error::{ Error };
-import std::world::linux::{ Answer, Receive, Received::Less, Send };
+import std::world::linux::{ Receive, Received::Less, Send };
 import x86::Base::Bits;
 import x86::Config::Config;
 import x86::Config::Feature;

@@ -8,6 +8,7 @@
 // the last one, and a run has only had finitely many answers at any time. This file is ours.
 import std::core::loop::{ chain, flip };
 import std::data::bitvec;
+import std::data::list::equal;
 import std::data::list::list;
 import std::num;
 import x86::Base::Bits;

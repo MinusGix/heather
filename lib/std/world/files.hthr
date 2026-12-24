@@ -9,6 +9,7 @@ import self::error;
 import self::write;
 import self::read;
 import std::core::result;
+import std::data::list::equal;
 import std::text::decimal;
 import std::tactic::ground;
 

@@ -2,7 +2,8 @@
 import std::core::loop::{ chain, flip };
 import std::data::list::list;
 import std::num;
-import std::world::linux::{ Answer, Moment, Tell, Ticking };
+import std::world::answer::{ Answer };
+import std::world::linux::{ Moment, Tell, Ticking };
 import x86::Base::Bits;
 import x86::Init::Basic;
 import x86::State::Regs;
