@@ -177,3 +177,29 @@ struct Kept(P, Q: Sort) {
 }
 
 theorem no_second_bars(P, Q: Sort, h: ∥Kept(P, Q)∥): ∥Q∥ { h.second }
+
+// ## `ground`, with an equation about what a proof in bars is about
+
+// The type of `k` has `len(xs)` in it, so `a` can't change alone in `Place { at: a, inside: h }`.
+struct Place(n: ℕ) {
+    at: ℕ,
+    inside: ∥at < n∥
+}
+
+theorem found_place(xs: List<ℕ>, a: ℕ, h: ∥a < len(xs)∥, k: Place(len(xs)), e: (if a = 3 { None } else { Some(Place { at: a, inside: h }) }) = Some(k)): k.at = a { by ground }
+
+theorem found_place_by_a_rule(f: ℕ → ℕ, xs: List<ℕ>, a, b: ℕ, h: ∥a < len(update(xs, b, f))∥, k: Place(len(update(xs, b, f))), e: (if a = b { None } else { Some(Place { at: a, inside: h }) }) = Some(k)): nth(update(xs, b, f), k.at) = nth(xs, a) { by ground(nth_update_other(xs, b, f, a)) }
+
+theorem place_with_the_same_number(m: ℕ → ℕ, a, b: ℕ, h: ∥a < m(b)∥, k: Place(m(b)), e: Some(Place { at: a, inside: h }) = Some(k), g: ℕ → ℕ, same: a = b): g(k.at) = g(a) { by ground }
+
+// The rule fits `m(n)` in the type of `k`, where it has to stay.
+theorem place_in_a_type_with_a_rule(m: ℕ → ℕ, same: ∀ x: ℕ, m(x) = x, n, a: ℕ, h: ∥a < m(n)∥, k: Place(m(n)), e: Place { at: a, inside: h } = k): k.at = a { by ground(same) }
+
+// The branches use the proof that the test gives.
+theorem branch_with_its_proof(x: Bool, f: x = true → ℕ, y: x = true): (if h: x { f(h) } else { 0 }) = f(y) { by ground }
+
+theorem branch_with_its_proof_in_bars(x: Bool, f: ∥x = true∥ → ℕ, y: x = true): (if h: x { f(h) } else { 0 }) = f(y) { by ground }
+
+theorem not_that_branch(i, j: ℕ, g: (j: ℕ) → j != i → ℕ, e: (if h: j = i { 3 } else { g(j, h) }) = 4): j != i { by ground }
+
+theorem not_that_branch_in_bars(i, j: ℕ, g: (j: ℕ) → ∥j != i∥ → ℕ, e: (if h: j = i { 3 } else { g(j, h) }) = 4): j != i { by ground }
