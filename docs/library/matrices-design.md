@@ -100,42 +100,56 @@ Blocks need nothing more. `A.beside(B)` has the size `m × (n + p)`, and `(A.bes
 | `(A * B) * C`, `1 * A`, `A * (B + C)` | `Semiring`, so also `ℕ`, as for counting paths |
 | `(A * B)ᵀ`, `dot(A * x, y)` | `CommSemiring`, a semiring with `a * b ≈ b * a`. It is new: `CommRing` would leave out `ℕ`. Every `CommRing` has an instance (checked) |
 | `-A` | `Ring` |
-| elimination | `Field`, and a test for zero |
+| elimination | `CommRing + DecidableField`: each number is 0, or the program finds its inverse |
 
 Matrices of size `n × n` are a `Semiring` themselves (checked), so `A + B`, `A ^ 2` and `0` work there, and `A * B` is the same term as the general product.
 
 ## Elimination
 
-Checked, in the [fourth trial](matrices/4-solve.hthr). `solve` answers every system `A * x ≈ b`, for all sizes and over every field whose zero can be tested. It
-never gives up, and the answer proves itself, whichever it is:
+[solve.hthr](../../lib/std/linear/solve.hthr) answers every system `A * x ≈ b`, for all sizes. It never gives up, and the answer proves itself, whichever it is:
 
 ```heather
-inductive Solution<m: ℕ, n: ℕ, K: Field>(A: Matrix<m, n, K>, b: Vector<m, K>) {
-    solved(x: Vector<n, K>, right: A * x ≈ b),
-    none(y: Vector<m, K>, orthogonal: Aᵀ * y ≈ 0, apart: ¬(dot(b, y) ≈ 0)),
+inductive Solved<m: ℕ, n: ℕ, K: CommRing>(A: Matrix<m, n, K>, b: Vector<m, K>) {
+    solution(x: Vector<n, K>, right: A * x ≈ b),
+    none(y: Vector<m, K>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1),
 }
 
-fn solve<K: Field>(test: ∀ x: K, x ≈ 0 ∨ ¬(x ≈ 0), { m: ℕ }, n: ℕ) → (A: Matrix<m, n, K>) → (b: Vector<m, K>) → Solution<m, n, K>(A, b)
+fn solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>, b: Vector<m, K>) → Solved<m, n, K>(A, b)
 ```
 
-The second case says why there is no solution. If `A * x ≈ b`, then `dot(b, y) ≈ dot(A * x, y) ≈ dot(x, Aᵀ * y) ≈ 0`, which is `dot_transpose` (`none_is_right`).
+The second case says why there is no solution: `y[i]` times equation `i`, all added up, is `0 = 1`. If `A * x ≈ b`, then `1 ≈ dot(b, y) ≈ dot(A * x, y) ≈ dot(x, Aᵀ * y) ≈ 0`
+(`none_is_right`, with `dot_transpose`).
 
-The recursion is on the columns. A row `p` whose first number isn't 0 is subtracted from all rows, `c(i)` times from row `i`, and the other columns are a system with one unknown
-less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows of `A` by one theorem about sums, `sum_back`, which serves the first column, the others and `b`.
+The recursion is on the columns. A row `p` whose first number isn't 0 is subtracted from all rows, `c(i)` times from row `i` (`take_row`), and the other columns are a system with one unknown
+less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows of `A` by one theorem, `dot_put_back`, which serves the first column, the others and `b`.
 
-Mod 7 it finds `x = 2, y = 1` for `2x + y = 5, x + 3y = 5`, and for `2x + y = 5, 4x + 2y = 1` the reason `(5, 1)`: five times the first row and once the second are 0 on the left and 5
-on the right. Both are `Refl()`.
+**What the numbers have to do.** `solve` asks one question: is `x` 0, and if not, what is its inverse? That is the class `DecidableField` in
+[field.hthr](../../lib/std/algebra/field.hthr), with this as its only field. The rational numbers and the numbers mod a prime have it. The real numbers can't, since nothing decides whether one is 0.
 
-Each step is kept as rows (`Matrix::kept`), and `Solution::move` takes the answer back to the matrix that was meant. So a system with 16 unknowns computes in the kernel, and one with 20
-runs out of steps. As functions alone it was 7 and 8. The rows have to be an argument: bound by `let`, they were no better than functions
-([[let-before-a-matrix-computed-for-each-entry]]).
+I first wanted `Field`, with an instance for `Rat`, and `DecidableRel` for the test. But `Rat` is an `OrderedField`, whose `⁻¹` asks for `x < 0 ∨ 0 < x`, and the one of `Field` asks for `¬(x ≈ 0)`.
+With both instances, `1 / 3` in `Rat` has two meanings, and is refused. A class without a symbol can't collide, and one question is easier to answer than two.
 
-What has to happen before it goes into the library:
+**What it computes.** Each step is kept as rows (`Matrix::kept`), and `Solved::replace` takes the answer back to the matrix that was meant. In the kernel, a system mod 7 with 16 unknowns works and
+one with 20 runs out of steps. Over `Rat` it is 6, for the matrices `1 / (i + j + 1)`: nobody reduces the fractions. The rows have to be an argument: bound by `let`, they are no better
+than functions ([[let-before-a-matrix-computed-for-each-entry]]).
 
-- **A test for zero.** `test` is an argument now. `Mod(p)` has one in `Mod::decide`. A class for it is better, so that one writes `solve(A, b)`. Planned.
-- **`Field<Rat>`.** `Rat` is only an `OrderedField` today. Real numbers can't be used, since nothing decides whether one is zero.
+## The inverse, and the dimension
 
-The rank and the determinant don't fall out of this: `solve` doesn't return the steps that it took.
+| Theorem or function | What it says |
+| --- | --- |
+| `A.inverse` in [inverse.hthr](../../lib/std/linear/inverse.hthr) | `B` with `A * B ≈ 1` and `B * A ≈ 1`, or a `y` with `Aᵀ * y ≈ 0` and a 1 in it |
+| `Matrix::other_side` | For square matrices, `A * B ≈ 1` gives `B * A ≈ 1` |
+| `Matrix::more_unknowns` in [unknowns.hthr](../../lib/std/linear/unknowns.hthr) | With fewer equations than unknowns, `A * x ≈ 0` has an answer with a 1 in it |
+| `Matrix::inverse_is_square` | If `A * B ≈ 1` and `B * A ≈ 1`, then `A` has as many rows as columns |
+
+**The dimension doesn't need a choice.** A basis of `n` vectors for a space `V` is a pair of linear maps between `V` and `Vector<n, K>` that undo each other. Two bases, of `m` and of `n` vectors, give
+linear maps between `Vector<m, K>` and `Vector<n, K>` that undo each other. As matrices, that is `inverse_is_square`, so `m = n`. The dimension is the relation "`V` has a basis of `n` vectors", and
+the theorem is that there is at most one such `n`. Nobody has to pick a basis to say it, or to compare two of them. Two things are missing:
+
+- a class for a space over `K`, with `c * v`, which also asks for the symbol ([[matrix-symbols]]);
+- that a linear map from `Vector<n, K>` to `Vector<m, K>` is a matrix: column `j` is what it makes of the vector with a 1 at `j`. This is one sum.
+
+A basis for the solutions of `A * x ≈ 0` is more work, and so are the rank and the determinant: `solve` doesn't return the steps that it took.
 
 ## What is missing in the language
 
@@ -146,7 +160,7 @@ In the order in which I would like them. I leave all of them to whoever has the 
 2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them.
 3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. The same is refused today for `∑ i < len(xs), xs[i]`.
 4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`.
-5. [[calc-along-an-instance-of-setoid]]: `calc` doesn't chain `A ≈ B ≈ C` for matrices, though it does for numbers.
+5. [[calc-along-an-instance-of-setoid]]: `calc` chains `A ≈ B ≈ C` for matrices only with an instance that says so (`Matrix::steps`).
 6. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
 
 The first file does without them, with `A.mul(B)` and `A.transpose`. When the symbols come, only the spelling changes.

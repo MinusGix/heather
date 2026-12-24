@@ -47,8 +47,8 @@ theorem r: same((power(12)).entry(0, 0), (power(12)).entry(0, 1) + (power(12)).e
 **Cause.** Not known. Smaller programs don't show it: a recursion over `ℕ → ℕ`, or over a struct with one such field, where each step binds a number or a list by `let` and reads the
 step before at two places, checks for 40 steps. So it isn't every `let`. Different here are the implicit and class parameters around the `let`, and the rows inside of rows. I didn't try these one by one.
 
-**What it costs.** `solve` in `docs/library/matrices/4-solve.hthr` answers a system with 16 unknowns in the kernel with the rows as an argument. With `let` it stops at 7.
-There, `Matrix::reading` is a function of its own only for this reason.
+**What it costs.** `solve` in `lib/std/linear/solve.hthr` answers a system with 16 unknowns in the kernel with the rows as an argument. With `let` it stops at 7.
+In `lib/std/linear/matrix.hthr`, `Matrix::kept` goes through the function `Matrix::from_rows` for this reason.
 
 ## Done when
 
