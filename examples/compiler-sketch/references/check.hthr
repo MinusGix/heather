@@ -338,7 +338,7 @@ namespace Places {
             }
         }
 
-        fn only(l: Nat, t: Known) → List<Option<Known>> {
+        fn only_there(l: Nat, t: Known) → List<Option<Known>> {
             match l {
                 Zero => [Some(t)],
                 Succ(_) with (ih) => Cons(None, ih)
@@ -352,7 +352,7 @@ namespace Places {
             })
         }
 
-        fn both_ways(k: Nat, t: Known, a, b: Found) → Found { and_if(a, |n, xs| and_if(b, |o, ys| Found::ok(join_exit(k, t, n, o), join_exits(k, t, xs, ys)))) }
+        fn either_way(k: Nat, t: Known, a, b: Found) → Found { and_if(a, |n, xs| and_if(b, |o, ys| Found::ok(join_exit(k, t, n, o), join_exits(k, t, xs, ys)))) }
 
         fn closed(k: Nat, t: Known, r: Found) → Found { and_if(r, |n, xs| Found::ok(join_exit(k, t, n, at_or(xs, None)(0)), tail(xs))) }
 
@@ -408,9 +408,9 @@ namespace Places {
                 op(o) => |t| unless(no_op(k, open, t, o), Found::ok(Some(do_op(k, t, o)), Nil)),
                 call(c) => |t| unless(no_call(k, firm, t, G(c.routine), c), Found::ok(Some(do_call(k, t, G(c.routine), c)), Nil)),
                 seq(_, _) with (first, then) => |t| and_then(k, t, first(t), then),
-                branch(_, _, _) with (yes, no) => |t| both_ways(k, t, yes(t), no(t)),
+                branch(_, _, _) with (yes, no) => |t| either_way(k, t, yes(t), no(t)),
                 block(_) with (body) => |t| closed(k, t, body(t)),
-                leave(l) => |t| Found::ok(None, only(l, t)),
+                leave(l) => |t| Found::ok(None, only_there(l, t)),
                 repeat(a) with (body) => |t| settle(k, writes(a), t, body, tries(k, t))(join(k, writes(a), t, t, t))
             }
         }
