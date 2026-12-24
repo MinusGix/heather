@@ -1,0 +1,98 @@
+// The same tactics as requests to the elaborator whose answers are typed. A tactic for P is a value of `Ask<P>`.
+// It checks here, and nothing runs it: the elaborator can't answer these requests yet.
+// docs/metaprogramming/tactics-in-heather-design.md compares it with the others.
+import std::core;
+import std::core::loop;
+import std::num;
+import std::data::list::core;
+import std::data::list::list;
+import std::text::string;
+import self::monoid;
+
+// What a statement looks like from outside, and how to prove it from its parts.
+inductive Shape(P: Sort): Sort(2) {
+    both(A, B: Sort, back: A ∧ B → P),
+    implies(A, B: Sort, back: (A → B) → P),
+    other,
+}
+
+// What x looks like as a product.
+inductive Factors<A>(one: A, mul: A → A → A, x: A) { nothing(e: one = x), product(a, b: A, e: mul(a, b) = x), single }
+
+inductive Ask(A: Sort): Sort(2) {
+    done(value: A),
+    look(P: Sort, next: Shape(P) → Ask<A>),
+    factors(M: Type, one: M, mul: M → M → M, x: M, next: Factors<M>(one, mul, x) → Ask<A>),
+    same_term(M: Type, x, y: M, next: Option<x = y> → Ask<A>),
+    known(P: Sort, next: Option<P> → Ask<A>),
+    leave(P: Sort, next: P → Ask<A>),
+    // Which constructor a value of X was made with. The elaborator writes that function.
+    case_number(X: Type, next: (X → Nat) → Ask<A>),
+    fail(why: String),
+}
+
+fn then({ A, B: Sort }, t: Ask<A>, f: A → Ask<B>) → Ask<B> {
+    match t {
+        done(a) => f(a),
+        look(P, _) with (go) => look(P, go),
+        factors(M, one, mul, x, _) with (go) => factors(M, one, mul, x, go),
+        same_term(M, x, y, _) with (go) => same_term(M, x, y, go),
+        known(P, _) with (go) => known(P, go),
+        leave(P, _) with (go) => leave(P, go),
+        case_number(X, _) with (go) => case_number(X, go),
+        fail(why) => fail(why),
+    }
+}
+
+// Splits every `and`, uses what is in scope, and leaves the rest to the caller.
+fn split(fuel: Nat, P: Sort) → Ask<P> {
+    match fuel generalizing (P) {
+        Zero => fail("too deep"),
+        Succ(_) with (next) => known(P, λ found => match found {
+            Some(p) => done(p),
+            None => look(P, λ shape => match shape {
+                both(A, B, back) => then(next(A), λ a => then(next(B), λ b => done(back(⟨a, b⟩)))),
+                _ => leave(P, λ p => done(p)),
+            }),
+        }),
+    }
+}
+
+// Finds a word whose value is x, and the proof that it is.
+fn letter_of<M: CommMonoid>(xs: List<M>, x: M, i: Nat) → Ask<Reads<M>(xs, x)> {
+    match i {
+        Zero => fail("this is none of the letters"),
+        Succ(j) with (next) => same_term(M, letters(xs, j), x, λ found => match found {
+            Some(e) => done(Reads::mk(letter(j), e)),
+            None => next,
+        }),
+    }
+}
+
+fn read<M: CommMonoid>(xs: List<M>, fuel: Nat, x: M) → Ask<Reads<M>(xs, x)> {
+    match fuel generalizing (x) {
+        Zero => fail("too deep"),
+        Succ(_) with (next) => factors(M, M.one, M.mul, x, λ shape => match shape {
+            nothing(e) => done(Reads::mk(unit, e)),
+            product(a, b, e) => then(next(a), λ p => then(next(b), λ q =>
+                done(Reads::mk(times(p.word, q.word), chain(cong_args(M.mul, p.means, q.means), e))))),
+            single => letter_of(xs, x, len(xs)),
+        }),
+    }
+}
+
+// a · (1 · b) = b · a, and every other equation between products.
+fn by_monoid<M: CommMonoid>(xs: List<M>, fuel: Nat, x, y: M) → Ask<x = y> {
+    then(read(xs, fuel, x), λ a => then(read(xs, fuel, y), λ b => match solve(Equation::mk(a.word, b.word)) {
+        always(proof) => done(calc { x = value(letters(xs), a.word) := flip(a.means), = value(letters(xs), b.word) := balanced_holds(letters(xs), Equation::mk(a.word, b.word), proof), = y := b.means, }),
+        fails(_, _) => fail("a letter occurs more often on one side"),
+    }))
+}
+
+// Two values that were made with different constructors differ.
+fn differ<X>(x, y: X) → Ask<¬(x = y)> {
+    case_number(X, λ number => match eq_dec(number(x), number(y)) {
+        Inr(no) => done(λ e => no(cong_fn(number, e))),
+        Inl(_) => fail("both were made with the same constructor"),
+    })
+}

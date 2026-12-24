@@ -28,3 +28,7 @@ A short note should answer:
 [[memory-bound-certificates]] is about the memory that a program uses, which is a cost too.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/cost-aware-semantics.md`.
+
+## Log
+
+- 2026-12-24: Answered by `docs/library/cost-design.md`. The separation is a definition in the library and needs no change to the kernel: what is counted is an operation that is lent to the program (`Operation` in `lib/std/cost/operation.hthr`). The program's behaviour is its run with `Plain`, its cost the run with `Counting`, and one theorem covers both. The examples are merge sort and Euclid, and binary search, a growing vector, a binary counter and union-find beside them. This can be closed when Minus has answered question 190.

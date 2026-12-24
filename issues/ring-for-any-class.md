@@ -47,3 +47,7 @@ Old text: `git show legacy-final-2026-12:docs/tactics/nonlinear-arithmetic-desig
 
 - The audit counts `linarith` 1,045 times in 50 files, `nlinarith` 63 times in 6 and `positivity` twice. Old code: `crates/elab/src/linarith.rs`.
 - `b <= a ⊢ ¬(a < b)` fails with "endpoint mismatch", although a premise of that form is read. That is a small fix.
+
+## Log
+
+- 2026-12-24: Another row, from `lib/std/cost/recurrence.hthr`: `x ≈ y ⊢ c * x <= c * y` with `linarith(h)` fails. An equation may be multiplied by anything, so no sign is needed. `3 * x <= 3 * y` works, and so does `linarith((by ring(h): c * x ≈ c * y))`. Two proofs for one `x⁻¹` are [[linarith-two-proofs-of-one-inverse]].

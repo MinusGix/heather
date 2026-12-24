@@ -9,7 +9,8 @@ use heather_k1::hash::{HashMap, HashSet};
 use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, sync::OnceLock, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::OnceLock, time::Duration};
+pub mod editor;
 pub mod files;
 mod nominal;
 mod lazy;
@@ -164,10 +165,26 @@ fn symbol(module: &str, name: &str) -> Symbol {
 // Stored as an opaque definition, opened only for the owner's own checks.
 const MODULE_OPAQUE: u8 = 6;
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Filter {
     export: bool,
     selection: Option<BTreeSet<String>>,
+}
+
+impl Filter {
+    /// What an import statement lets through.
+    fn of(ast: &s::Ast<'_>, id: s::DeclId) -> Self {
+        let selection = ast.selections.iter().find(|(root, _)| *root == id).map(|(_, names)| {
+            names.iter().map(|name| {
+                let prefix = ast.syntax.iter().find_map(|item| match item {
+                    s::Surface::Qualifier(n, path) if n == name => Some(path.as_slice()),
+                    _ => None,
+                }).unwrap_or_default();
+                prefix.iter().chain([name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::")
+            }).collect()
+        });
+        Self { export: ast[id].kind.public, selection }
+    }
 }
 
 /// How to import a root from its checked declarations. With default arguments
@@ -178,6 +195,8 @@ enum Shape {
     Terms(Form, bool),
     Block(BlockForm),
 }
+
+const LATE_IMPORT: &str = "imports must come before the first declaration";
 
 struct Unit<'a> {
     label: String,
@@ -200,13 +219,16 @@ struct Unit<'a> {
 
 /// The tactics that calls in this source can run without mentioning them.
 fn implied<'a>(ast: &s::Ast<'_>, deps: &'a [Import<'_>]) -> HashSet<&'a str> {
+    implied_by(ast, deps.iter().flat_map(|d| &d.unit.runs).map(|r| (r.0, &r.1)))
+}
+
+fn implied_by<'a>(ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'a str, &'a Vec<String>)>) -> HashSet<&'a str> {
+    let mut runs = runs.peekable();
     let mut found = HashSet::default();
-    if deps.iter().all(|d| d.unit.runs.is_empty()) { return found }
+    if runs.peek().is_none() { return found }
     let mut names: HashSet<_> = ast.symbols.iter().copied().collect();
     if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Binary(s::Binary::Div, ..))) { names.insert("/"); }
-    for (_, tactics) in deps.iter().flat_map(|d| &d.unit.runs).filter(|r| names.contains(r.0)) {
-        found.extend(tactics.iter().map(String::as_str));
-    }
+    for (_, tactics) in runs.filter(|r| names.contains(r.0)) { found.extend(tactics.iter().map(String::as_str)); }
     found
 }
 
@@ -276,17 +298,8 @@ impl<'a> Unit<'a> {
             let hidden = modifier == Some("priv");
             let (h, tag) = match &decl.kind.item {
                 Item::Import(p) => {
-                    if !scope.is_empty() || !widths.is_empty() { return Err(refuse(decl.span, "imports must come before the first declaration")) }
-                    let selection = ast.selections.iter().find(|(root, _)| *root == id).map(|(_, names)| {
-                        names.iter().map(|name| {
-                            let prefix = ast.syntax.iter().find_map(|item| match item {
-                                s::Surface::Qualifier(n, path) if n == name => Some(path.as_slice()),
-                                _ => None,
-                            }).unwrap_or_default();
-                            prefix.iter().chain([name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::")
-                        }).collect()
-                    });
-                    filters.push(Filter { export: decl.kind.public, selection });
+                    if !scope.is_empty() || !widths.is_empty() { return Err(refuse(decl.span, LATE_IMPORT)) }
+                    filters.push(Filter::of(&ast, id));
                     import_spans.push(decl.span);
                     imports.push(p.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
                     continue
@@ -886,12 +899,18 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules12/division-6";
+const KEY: &[u8] = b"K1DB/modules12/object-files-1";
+
+/// The folders of a cache.
+const SEGMENTS: &str = "segments";
+const RECEIPTS: &str = "receipts";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);
 struct File<'a> {
     label: String,
+    /// In the library's folder, if that is another one.
+    library: bool,
     source: &'a str,
     imports: Vec<String>,
     unit: OnceLock<Unit<'a>>,
@@ -913,7 +932,7 @@ impl<'a> std::ops::Index<&str> for Project<'a> {
 impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
     fn from_iter<T: IntoIterator<Item = (String, Unit<'a>)>>(units: T) -> Self {
         Self(units.into_iter().map(|(name, unit)| {
-            (name, File { label: unit.label.clone(), source: unit.source, imports: unit.imports.clone(), unit: unit.into() })
+            (name, File { label: unit.label.clone(), library: false, source: unit.source, imports: unit.imports.clone(), unit: unit.into() })
         }).collect())
     }
 }
@@ -944,22 +963,39 @@ fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut HashSet<Symb
 fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
     -> Result<(Option<HashSet<Symbol>>, HashSet<Symbol>)>
 {
-    let facade = unit.filters.iter().any(|f| f.export);
+    let own: HashSet<&str> = unit.rows.iter().map(|r| r.0.as_str()).collect();
+    let mut errors = Vec::new();
+    let out = visibility_of(&unit.imports, &unit.filters, &unit.import_spans, &own, done, slots, &mut errors);
+    if let Some((span, msg)) = errors.into_iter().next() {
+        return Err(refuse(span, msg));
+    }
+    Ok(out)
+}
+
+fn visibility_of(
+    imports: &[String],
+    filters: &[Filter],
+    import_spans: &[s::Span],
+    own: &HashSet<&str>,
+    done: &impl Finished,
+    slots: &[Symbol],
+    errors: &mut Vec<(s::Span, String)>,
+) -> (Option<HashSet<Symbol>>, HashSet<Symbol>) {
+    let facade = filters.iter().any(|f| f.export);
     let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
-    let own: HashSet<_> = unit.rows.iter().map(|r| r.0.as_str()).collect();
     // Importing a module gives each name the meaning it has there, so its
     // own declaration also hides an import of that name from its importers.
     let shadowed = || slots.iter().filter(source).filter(|s| own.contains(s.name.as_str())).cloned();
     let mut names = HashSet::default();
-    if !facade && unit.filters.iter().all(|f| f.selection.is_none())
-        && unit.imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
+    if !facade && filters.iter().all(|f| f.selection.is_none())
+        && imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
         && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
-    { return Ok((None, shadowed().collect())) }
+    { return (None, shadowed().collect()) }
     let mut chosen = HashSet::default();
     let mut scope = HashSet::default();
     let mut hidden: HashSet<_> = slots.iter().cloned().collect();
     let mut globs = HashSet::default();
-    for ((dep, filter), &span) in unit.imports.iter().zip(&unit.filters).zip(&unit.import_spans) {
+    for ((dep, filter), &span) in imports.iter().zip(filters).zip(import_spans) {
         let parent = &done[dep.as_str()];
         let mut missing = filter.selection.clone().unwrap_or_default();
         let public = parent.slots.iter().filter(|s| !parent.hidden.contains(*s));
@@ -982,8 +1018,8 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
             scope.insert(*sym);
             if !facade || filter.export { hidden.remove(sym); }
         }
-        if let Some(name) = missing.first() {
-            return Err(refuse(span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")))
+        for name in missing {
+            errors.push((span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")));
         }
     }
     // Selecting a name settles which module supplies it here.
@@ -994,19 +1030,31 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
         keep
     });
     // A glob loses to an explicit name or another origin with that name.
-    let mut taken: HashSet<_> = unit.rows.iter().map(|r| &r.0).chain(scope.iter().map(|s| &s.name)).collect();
+    let mut taken: HashSet<_> = own.iter().copied().chain(scope.iter().map(|s| s.name.as_str())).collect();
     let mut clashes = HashSet::default();
     for sym in &globs {
-        if !taken.insert(&sym.name) { clashes.insert(&sym.name); }
+        if !taken.insert(sym.name.as_str()) { clashes.insert(sym.name.as_str()); }
     }
     for sym in globs {
-        if !clashes.contains(&sym.name) || scope.contains(sym) {
+        if !clashes.contains(sym.name.as_str()) || scope.contains(sym) {
             hidden.remove(sym);
             scope.insert(*sym);
         }
     }
     hidden.extend(shadowed());
-    Ok((Some(scope), hidden))
+    (Some(scope), hidden)
+}
+
+/// The modules behind these imports, each after those that it uses.
+fn import_order<'n>(imports: impl IntoIterator<Item = &'n String>, done: &impl Finished) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut order = Vec::new();
+    for dep in imports {
+        for module in done[dep.as_str()].dependencies.iter().chain([dep]) {
+            if seen.insert(module.clone()) { order.push(module.clone()) }
+        }
+    }
+    order
 }
 
 fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Finished)
@@ -1039,8 +1087,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
 {
     let planning = trace::phase("plan imports");
     let unit = &project[name];
-    let mut seen = BTreeSet::new();
-    let mut order = Vec::new();
+    let order = import_order(&unit.imports, done);
     // Declaration flags record the local tactic installations seen so far.
     let mut context = KEY.to_vec();
     field(&mut context, name.as_bytes());
@@ -1051,11 +1098,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
             context.extend((names.len() as u64).to_le_bytes());
             for name in names { field(&mut context, name.as_bytes()); }
         }
-        let seg = &done[dep.as_str()];
         field(&mut context, dep.as_bytes());
-        for module in seg.dependencies.iter().chain([dep]) {
-            if seen.insert(module) { order.push(module.clone()) }
-        }
     }
     let (slots, deps) = import_plan(&order, project, done)?;
     context.extend((deps.len() as u64).to_le_bytes());
@@ -1172,10 +1215,10 @@ pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
     let mut project = Project(BTreeMap::new());
     for &(name, source) in sources {
         let imports = parse_unit(name, source)?.imports;
-        let file = File { label: name.to_owned(), source, imports, unit: OnceLock::new() };
+        let file = File { label: name.to_owned(), library: false, source, imports, unit: OnceLock::new() };
         if project.0.insert(name.into(), file).is_some() { return Err(invalid(("duplicate", name))) }
     }
-    build_project(cache, &project, true)
+    build_project(cache.into(), &project, true)
 }
 
 /// Build the reachable flat and nominal declarations with persistent K1DB segments.
@@ -1186,21 +1229,51 @@ pub fn build_file(cache: &Path, entry: &Path, root: Option<&Path>) -> Result<Bui
     build_files(cache, &files)
 }
 
+/// Where checked modules are kept. All projects can share those of the library.
+#[derive(Clone, Copy)]
+pub struct Caches<'a> { pub own: &'a Path, pub library: &'a Path }
+
+impl<'a> From<&'a Path> for Caches<'a> {
+    fn from(dir: &'a Path) -> Self { Self { own: dir, library: dir } }
+}
+impl<'a> From<&'a PathBuf> for Caches<'a> {
+    fn from(dir: &'a PathBuf) -> Self { dir.as_path().into() }
+}
+impl Caches<'_> {
+    fn of(&self, file: &File<'_>) -> &Path { if file.library { self.library } else { self.own } }
+}
+
+/// How many of these files a check may have to look at. Imports come first.
+pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
+    let mut offers = HashMap::default();
+    for file in files {
+        let text = digest(file.text.as_bytes());
+        let imports: Option<Vec<_>> = file.imports.iter().map(|name| Some((name.as_str(), *offers.get(name.as_str())?))).collect();
+        let dir = if file.library { caches.library } else { caches.own };
+        if let (Some(imports), Some(old)) = (imports, Receipt::read(&dir.join(RECEIPTS), &file.name))
+            && old.text == text && old.matches(receipt::stamp(&file.name, text, &imports))
+        {
+            offers.insert(file.name.as_str(), old.offer);
+        }
+    }
+    files.len() - offers.len()
+}
+
 /// Build a source snapshot that was already discovered.
-pub fn build_files(cache: &Path, files: &[files::Source]) -> Result<Build> {
-    build_project(cache, &project(files)?, true)
+pub fn build_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> {
+    build_project(caches.into(), &project(files)?, true)
 }
 
 /// As `build_files`, but `modules` leaves out those that an earlier check
 /// found correct, unless a changed one needs their declarations.
-pub fn check_files(cache: &Path, files: &[files::Source]) -> Result<Build> {
-    build_project(cache, &project(files)?, false)
+pub fn check_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> {
+    build_project(caches.into(), &project(files)?, false)
 }
 
 fn project(files: &[files::Source]) -> Result<Project<'_>> {
     let mut project = Project(BTreeMap::new());
     for file in files {
-        let entry = File { label: files::label(&file.path), source: &file.text, imports: file.imports.clone(), unit: OnceLock::new() };
+        let entry = File { label: files::label(&file.path), library: file.library, source: &file.text, imports: file.imports.clone(), unit: OnceLock::new() };
         if project.0.insert(file.name.clone(), entry).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
         }
@@ -1208,7 +1281,7 @@ fn project(files: &[files::Source]) -> Result<Project<'_>> {
     Ok(project)
 }
 
-fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build> {
+fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result<Build> {
     let mut pending = BTreeMap::new();
     let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut ready = Vec::new();
@@ -1234,8 +1307,9 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
     }
     let blocked: Vec<_> = pending.iter().filter(|(_, n)| **n > 0).collect();
     if !blocked.is_empty() { return Err(invalid(("import cycle blocks", blocked))) }
-    let dirs = ["segments", "receipts"].map(|dir| cache.join(dir));
-    dirs.iter().try_for_each(fs::create_dir_all)?;
+    for cache in [caches.own, caches.library] {
+        for dir in [SEGMENTS, RECEIPTS] { fs::create_dir_all(cache.join(dir))? }
+    }
     // A text with a receipt was parsed before. All others are parsed first,
     // since no module is checked while one doesn't parse.
     let files: Vec<_> = project.0.iter().collect();
@@ -1243,7 +1317,7 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
         let _job = trace::job("parse", || (*name).clone());
         let reading = trace::phase("read receipts");
         let text = digest(file.source.as_bytes());
-        let old = if all || trace::rechecks(name) { None } else { Receipt::read(&dirs[1], name) }.filter(|old| old.text == text);
+        let old = if all || trace::rechecks(name) { None } else { Receipt::read(&caches.of(file).join(RECEIPTS), name) }.filter(|old| old.text == text);
         drop(reading);
         if old.is_none() { file.parse()?; }
         Ok((name.as_str(), (text, old)))
@@ -1261,7 +1335,7 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
         let first = result.batches.iter().flatten().find_map(|name| failed.iter().position(|(n, _)| n == name));
         return Err(failed.swap_remove(first.unwrap()).1)
     }
-    schedule::run(&mut result, project, &dirs, receipts)?;
+    schedule::run(&mut result, project, caches, receipts)?;
     Ok(result)
 }
 

@@ -22,6 +22,13 @@ const PLACES: &[(&str, &[&str])] = &[
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
 ];
 
+/// The names for a goal `Guard(…)`. Without them there is no such goal.
+const GUARD: &[(&str, &[&str])] = &[
+    ("native::guard", &["GuardCode", "GuardCode::mk", "both_yes", "first_no", "later_no"]),
+    ("std::core::bool", &["Bool::and", "decide_bit_of", "decide_bit_of_not"]),
+    ("std::core::logic", &["Exists", "Exists::mk"]),
+];
+
 /// What the reader uses of the standard library.
 const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim", "Or", "Option", "Some"];
 
@@ -36,7 +43,7 @@ impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
     pub fn read_names() -> impl Iterator<Item = String> {
         // Constructors and fields come with their type.
-        PLACES.iter().flat_map(|&(module, names)| names.iter().flat_map(move |name| {
+        PLACES.iter().chain(GUARD).flat_map(|&(module, names)| names.iter().flat_map(move |name| {
             [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| full(module, name))
         })).chain(BASICS.iter().map(|&name| name.to_owned()))
     }
@@ -102,7 +109,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         // Ask for everything before giving up. A compact import loads what was
         // missing and tries again.
         let (mut globals, mut missing) = (HashMap::default(), None);
-        for &(module, names) in PLACES {
+        for &(module, names) in PLACES.iter().chain(GUARD) {
             for &name in names {
                 let found = el.module.lookup(&full(module, name)).or_else(|| {
                     let (owner, part) = name.rsplit_once("::")?;
@@ -113,6 +120,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
                 });
                 match found {
                     Some(id) => { globals.insert(name, id); }
+                    None if module == GUARD[0].0 => {}
                     None => { missing.get_or_insert_with(|| full(module, name)); }
                 }
             }
@@ -174,6 +182,8 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     }
 
     pub fn id(&self, name: &'static str) -> u32 { *self.globals.get(name).unwrap_or_else(|| panic!("{name} isn't listed")) }
+
+    pub fn optional(&self, name: &'static str) -> Option<u32> { self.globals.get(name).copied() }
 
     pub fn global(&mut self, name: &'static str) -> Result<Local> { self.global_id(self.id(name)) }
 
@@ -431,7 +441,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         self.call("Val", &[t])
     }
 
-    fn list_of(&mut self, elem: Local, xs: &[Local]) -> Result<Local> {
+    pub fn list_of(&mut self, elem: Local, xs: &[Local]) -> Result<Local> {
         let family = self.known("List")?;
         let family = &self.el.module.families[&family];
         let (nil, cons) = (family.named_constructor("Nil").unwrap(), family.named_constructor("Cons").unwrap());

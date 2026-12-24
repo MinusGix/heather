@@ -1019,8 +1019,8 @@ be encoded without a displacement, the planner keeps the separate
 address calculation. In a leaf that permits spills, `Top::indexed_pair`
 tries both placements together after reloading the inputs. If the
 load would require a spill between them, the ordinary planner takes
-over. See the [word](native-benchmarking.md#reading-the-generated-assembly)
-and [byte](native-benchmarking.md#indexed-byte-loads) assembly comparisons.
+over. See the [word](../archive/native-benchmarking.md#reading-the-generated-assembly)
+and [byte](../archive/native-benchmarking.md#indexed-byte-loads) assembly comparisons.
 
 **Indexed read-modify-write.** The [register planner](../../lib/native/bytes_level/bytes_level_plan.hthr)
 can request a single `or [base + index*8], source` by marking eight
@@ -1038,7 +1038,7 @@ requires eight readable and writable bytes, advances RIP by four and
 sets the logical flags. The register file stays unchanged. Subsequent
 lowering must therefore work without the eliminated results. See
 [examples of refused matches](../../lib/_tests/native/bytes_level/bytes_level_update_tests.hthr)
-and the [measured effect](native-benchmarking.md#checked-loop-versioning-and-indexed-or).
+and the [measured effect](../archive/native-benchmarking.md#checked-loop-versioning-and-indexed-or).
 
 A separate [word rule](../../lib/native/function_ir/function_ir_rules.hthr),
 `mask_after_narrow`, removes the round trip through an unsigned
@@ -1071,7 +1071,7 @@ touching the input. After each iteration, the state moves fall through
 to the comparison. The test reads the new state, including any register
 permutation. For a run of *n* iterations this saves *n − 1* dynamic
 branches. Empty input pays one extra jump. The
-[measurements](native-benchmarking.md#loop-rotation) separate the
+[measurements](../archive/native-benchmarking.md#loop-rotation) separate the
 mask builder, prepared scan and CRC32 update.
 
 Heather chooses the layout in `choose_loop`. The guard must compare
@@ -1299,7 +1299,7 @@ with one XOR. Ordinary liveness drops the unused AND and OR. The
 companion `xor_or_mask` bypasses a live XOR for one consumer. A policy
 that only considers rewrites deleting instructions would miss that win.
 
-The [larger saving](native-benchmarking.md#shortening-the-levenshtein-recurrence)
+The [larger saving](../archive/native-benchmarking.md#shortening-the-levenshtein-recurrence)
 needs a coordinated edit. The [standard mask pass](../../lib/native/bytes_level/bytes_level_polarity.hthr)
 recognizes a shifted mask and a consumer that inverts it. For arbitrary
 64-bit words the two programs below give the same `ph` and `result`.
@@ -1451,7 +1451,7 @@ cover budget exhaustion, overlapping reads and writes, rejected matches
 beside valid ones and both execution orders. The
 [native examples](../../examples/owned-native/word_scheduling.hthr)
 exercise a pair of Myers columns and a sum that frees a register.
-See the [measurements](native-benchmarking.md#multiple-windows-and-register-pressure).
+See the [measurements](../archive/native-benchmarking.md#multiple-windows-and-register-pressure).
 
 ### 12.3 Loop invariants and call arguments
 
@@ -1627,7 +1627,7 @@ literal. The lowering already knows how to record a bit without
 emitting an instruction. For a loop parameter copied back to its own
 slot, search can instead keep the copy. Replay checks that its source
 is available. Register allocation can then keep the value in place.
-This [removes two moves](native-benchmarking.md#eliminating-the-two-constant-moves)
+This [removes two moves](../archive/native-benchmarking.md#eliminating-the-two-constant-moves)
 from the fast builder while retaining the facts needed to prune the
 guard.
 
@@ -1852,7 +1852,7 @@ the intervening leaf into each arm. The standard recognizer limits that
 leaf to two instructions before spending any work on fact transfer.
 This covers an update and a repeated comparison. The underlying proof
 works for longer leaves too. See the [runtime and
-replay measurements](native-benchmarking.md#fusing-the-mask-table-guards).
+replay measurements](../archive/native-benchmarking.md#fusing-the-mask-table-guards).
 
 ### What does a library author write?
 

@@ -30,16 +30,22 @@ struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
-        for path in ["lib/std", "examples/first-steps", "examples/compiler-sketch", "book/src/examples", "web/worlds"] {
+        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_heather"), dir.join("target/release/heather")).unwrap();
+        // Checking the compiler takes a minute, and other tests have done it.
+        let checked = Path::new(REPO).join("target/k1-cache");
+        fs::create_dir_all(&checked).unwrap();
+        fs::create_dir(dir.join("../cache")).unwrap();
+        std::os::unix::fs::symlink(checked.canonicalize().unwrap(), dir.join("../cache/heather")).unwrap();
         Self(dir)
     }
 
     fn run(&self, command: &str) -> (bool, String) {
-        let out = Command::new("sh").args(["-c", command]).current_dir(&self.0).output().unwrap();
+        let out = Command::new("sh").args(["-c", command]).env("XDG_CACHE_HOME", self.0.join("../cache").canonicalize().unwrap())
+            .current_dir(&self.0).output().unwrap();
         (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
     }
 
@@ -120,7 +126,8 @@ fn working_examples_check() {
         "examples/compiler-sketch/sketch.hthr".into(), "examples/compiler-sketch/world.hthr".into(),
         "examples/compiler-sketch/in_place.hthr".into(), "examples/compiler-sketch/memory.hthr".into(),
         "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into(),
-        "examples/compiler-sketch/references.hthr".into()];
+        "examples/compiler-sketch/references.hthr".into(), "examples/compiler-sketch/places.hthr".into(),
+        "examples/compiler-sketch/meaning.hthr".into()];
     for entry in fs::read_dir(checkout.0.join("examples/first-steps")).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         if name.ends_with(".hthr") { files.push(format!("examples/first-steps/{name}")); }
@@ -134,6 +141,9 @@ fn working_examples_check() {
         assert_eq!(ok, !refused, "{file}: {output}");
         assert!(ok || output.starts_with(&format!("{file}:")), "{output}");
     }
+    // These import each other, so imports start in their own folder.
+    let (ok, output) = checkout.run("target/release/heather check --cache target/k1-cache --deny-axioms examples/tactics-sketch");
+    assert!(ok, "{output}");
 }
 
 #[test]
