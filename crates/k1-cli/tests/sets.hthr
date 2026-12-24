@@ -70,19 +70,38 @@ theorem of_sums(xs, ys: List<ℕ>): ∑ x ∈ xs, ∑ y ∈ ys, x * y = xs.sum(�
 
 theorem computed: ∑ x ∈ [1, 2, 3], x = 6 { Refl() }
 
-// `if a ∈ s` finds its test by itself.
-fn FinSet::Holds as ∈<A: Compare>(s: FinSet<A>, a: A) → Sort { s.has(a) = true }
-
-inst fn FinSet::holds_test<A: Compare>({ s: FinSet<A> }, { a: A }) → Decide<a ∈ s> {
-    Decide::of(match h: s.has(a) {
-        true => Inl(h),
-        false => Inr(λ g => by ground)
-    })
+// The sign can belong to a test. In a statement it then says that the test is true.
+struct Bag<A: Compare> {
+    items: FinSet<A>
 }
 
-fn count(s: FinSet<ℕ>) → ℕ { if 2 ∈ s && 3 ∉ s { 1 } else { 0 } }
+namespace Bag<A: Compare> {
+    fn has as ∈(s: Bag<A>, a: A) → Bool { s.items.has(a) }
 
-theorem counted(s: FinSet<ℕ>, h: 2 ∈ s, g: 3 ∉ s): count(s) = 1 { if 2 ∈ s && 3 ∉ s { Refl() } else { by ground } }
+    fn union as ∪(s, t: Bag<A>) → Bag<A> { Bag { items: s.items.union(t.items) } }
+
+    theorem same_term(s: Bag<A>, a: A, h: a ∈ s): s.has(a) = true { h }
+
+    theorem not_in(s: Bag<A>, a: A, h: s.has(a) = false): a ∉ s { λ g => by ground }
+}
+
+fn count(s: Bag<ℕ>) → ℕ { if 2 ∈ s && ! (3 ∈ s) { 1 } else { 0 } }
+
+theorem counted(s: Bag<ℕ>, h: 2 ∈ s, g: 3 ∉ s): count(s) = 1 { if 2 ∈ s && ! (3 ∈ s) { Refl() } else { by ground } }
+
+fn both_in(s: Bag<ℕ>) → Bool { 2 ∈ s && 3 ∈ s }
+
+// `if a ∈ s` finds the test of a proposition by itself.
+struct Evens {}
+
+fn Evens::Has as ∈(s: Evens, n: ℕ) → Sort { n % 2 = 0 }
+
+inst fn Evens::test({ s: Evens }, { n: ℕ }) → Decide<n ∈ s> { Decide::of(eq_dec(n % 2, 0)) }
+
+fn half(s: Evens, n: ℕ) → ℕ { if n ∈ s { n / 2 } else { 0 } }
+
+// In `x ∈ xs` for a list, the function takes the value first.
+theorem in_list(xs: List<ℕ>, h: 1 ∈ xs): Mem(1, xs) ∧ 2 ∈ [1, 2] { ⟨h, Inr(Inl(Refl()))⟩ }
 
 // Operators can stand in angle brackets.
 fn power_test(x, y: ℕ) → Decide<x ^ 2 = y> { Decide::of(eq_dec(x ^ 2, y)) }

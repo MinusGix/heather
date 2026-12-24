@@ -17,7 +17,8 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(s, t, u: Set<ℕ>, h: 2 ∈ s ∪ (t ∩ (u ∖ s)), g: 3 ∉ s): s ∪ (t ∪ u) ⊆ (s ∪ t) ∩ u { ?goal }",
         &["\ngoal: s ∪ (t ∪ u) ⊆ (s ∪ t) ∩ u\n", "\n  h: 2 ∈ s ∪ t ∩ (u ∖ s)\n", "\n  g: 3 ∉ s"]),
     ("theorem t(xs: List<ℕ>, s: FinSet<ℕ>, f: ℕ → ℕ): ∑ x ∈ xs, (f(x) + 1) * 2 = (∑ x ∈ s, ∑ y ∈ xs, x * y) + xs.sum(f) { ?goal }",
-        &["\ngoal: (∑ x ∈ xs, (f(x) + 1) * 2) == (∑ x ∈ s, ∑ y ∈ xs, x * y) + List::sum(xs, f)\n"]),
+        &["\ngoal: (∑ x ∈ xs, (f(x) + 1) * 2) == (∑ x ∈ s, (∑ y ∈ xs, x * y)) + List::sum(xs, f)\n"]),
+    ("theorem t(s: Bag<ℕ>, xs: List<ℕ>, h: 1 ∈ s, g: 2 ∉ s): 3 ∈ s ∨ 4 ∈ xs { ?goal }", &["\ngoal: 3 ∈ s ∨ 4 ∈ xs\n", "\n  h: 1 ∈ s\n", "\n  g: 2 ∉ s"]),
     // The set says what the value is, and the first set what the second is.
     ("theorem t(s: Set<ℕ>, x: Bool): x ∈ s { ?goal }", &["type mismatch\n", "\nexpected: Nat\n   found: Bool"]),
     ("theorem t(s: Set<ℕ>, t: Set<Bool>): s ⊆ t { ?goal }", &["type mismatch\n", "\nexpected: Set<Nat>\n   found: Set<Bool>"]),
@@ -31,8 +32,8 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("fn f(s: Set<ℕ>) → ℕ { if 1 ∈ s { 1 } else { 0 } }", &["this proposition has no `Decide` instance, so it can't be tested: 1 ∈ s"]),
     ("theorem t(s: Set<ℕ>): ∑ x ∈ s, x = 0 { ?goal }", &["unknown field or method `sum` on `Set`"]),
     // Which functions can have a sign.
-    ("fn Other as ∈(a: ℕ, s: Set<ℕ>) → Sort { s.holds(a) }",
-        &["a function is written `∈` for the type that its first value names, and this one names none. The set comes first: `a ∈ s` is a call with `s` and then `a`"]),
+    ("fn Other as ∈(a, b: ℕ) → Sort { a = b }", &["a function is written `∈` for the type that one of its values names, and this one names none"]),
+    ("fn other as ∪(a: ℕ, s: Set<ℕ>) → Set<ℕ> { s }", &["a function is written `∪` for the type that its first value names, and this one names none"]),
     ("fn other as ∪(s: Set<ℕ>) → Set<ℕ> { s }", &["`∪` takes two values, and this function takes 1"]),
     ("fn other as ∪(s, t: Set<ℕ>) → Set<ℕ> { s }\ntheorem t(s: Set<ℕ>): s ∪ s = s { ?goal }", &["`∪` has two meanings here, `Set::union` and `other`"]),
     ("theorem t(n: ℕ): ∑ i = n, i = 0 { ?goal }", &["expected `<`, `<=` or `∈` after the name, found `=`"]),

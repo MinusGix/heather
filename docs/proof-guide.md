@@ -169,9 +169,11 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
+- Where a proposition is expected, a test says that it is true: `h: g.edge(a, b)` is `h: g.edge(a, b) = true`, the same term, so `rw(h)` and `ground` work as before. Goals show it
+  without `= true` too. The signs there are `∧`, `∨` and `¬`. `&&`, `||` and `!` are for tests, and refused in a statement.
 - `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as
-  `fn Has as ∈(s: Set<A>, a: A) → Sort`. The set comes first, so `a ∈ s` is `s.Has(a)`, and `rw`, `ground` and theorems see that call. `∩` and `∖`
-  bind tighter than `∪`. `if a ∈ s { … }` needs an instance of `Decide<a ∈ s>`.
+  `fn has as ∈(s: FinSet<A>, a: A) → Bool`. So `a ∈ s` is `s.has(a)`: a test in a program, and in a statement that it is true. `rw`, `ground` and theorems see the call. `∩` and `∖`
+  bind tighter than `∪`. For a list, `x ∈ xs` is `Mem(x, xs)` from `std::data::list::annotate`. In an editor that uses `heather lsp`, type `\in`, `\cup`, `\cap`, `\setminus` or `\subseteq`.
 - `∑ x ∈ s, f(x)` is `s.sum(λ x => f(x))`, for every type that has a `sum`, and `∏ x ∈ s, f(x)` is `s.prod(…)`.
 - `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, and beside another set, as in `s ∪ [1, 2]`. An
   instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show the function that made it. Where nothing says which is meant, as in

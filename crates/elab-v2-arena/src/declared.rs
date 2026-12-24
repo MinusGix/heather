@@ -318,19 +318,21 @@ impl Elab<'_, '_> {
 
     /// `P ∧ Q`, `P ∨ Q` and `P ↔ Q`, as the library's `And`, `Or` and `Iff`.
     pub(super) fn connective(&mut self, op: Binary, a: Index, b: Index, d: usize) -> Result<Option<(E, E)>> {
-        let (name, symbol, test) = match op {
-            Binary::Conj => ("And", "∧", "&&"), Binary::Disj => ("Or", "∨", "||"), _ => ("Iff", "↔", "=="),
-        };
+        let (name, symbol) = match op { Binary::Conj => ("And", "∧"), Binary::Disj => ("Or", "∨"), _ => ("Iff", "↔") };
         let Some(id) = self.module.library("std::core::logic", name) else {
             return if op == Binary::Iff { Ok(None) } else { Err(tactics::err(format!("`{symbol}` needs `{name}` from `std::core::logic`"))) }
         };
         let (mut f, mut t) = self.global(id, None)?;
         for side in [a, b] {
-            let (x, ty) = self.infer(side, d)?;
-            let ty = self.a.whnf(self.module, ty, d)?;
+            let (mut x, ty) = self.infer(side, d)?;
+            let mut ty = self.a.whnf(self.module, ty, d)?;
             if !matches!(self.a.get(ty), Sort(_)) {
-                let ty = self.format_local(ty, self.ctx.len());
-                return Err(tactics::err(format!("`{symbol}` joins propositions, and this is a `{ty}`. For `Bool` write `{test}`")).at(self.ast[side].span))
+                let Some(claim) = self.as_claim(side, x, ty, d)? else {
+                    let ty = self.format_local(ty, self.ctx.len());
+                    return Err(tactics::err(format!("`{symbol}` joins propositions, and this is a `{ty}`")).at(self.ast[side].span))
+                };
+                let level = self.carrier_level(claim, d)?;
+                (x, ty) = (claim, self.a.put(Sort(level))?);
             }
             if !self.pending.is_empty() { self.resolve_known()?; }
             let Pi(domain, rest) = self.a.get(t) else { return Err("connective arity".into()) };

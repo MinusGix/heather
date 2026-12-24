@@ -21,6 +21,14 @@ enum About { Anything, Nat, Named(u32) }
 /// A function that is written with a sign, and what its two values are about.
 pub(super) struct Times { pub(super) id: u32, about: [About; 2] }
 
+impl Times {
+    /// Which value is the set, or the like, for the signs of [sets].
+    pub(super) fn whole(&self) -> usize { whole(&self.about) }
+}
+
+/// The first value whose type has a name. In `Mem(x: A, xs: List<A>)` that is the second.
+fn whole(about: &[About]) -> usize { about.iter().position(|a| matches!(a, About::Named(_))).unwrap_or(0) }
+
 /// A value with its type, or an expression that the type of the parameter
 /// decides about, such as a number.
 #[derive(Clone, Copy)]
@@ -48,13 +56,16 @@ impl Module {
         found
     }
 
+    /// [Times::whole] of a function.
+    pub(super) fn whole(&self, id: u32) -> usize { whole(&self.about(id)) }
+
     /// Why a function can't be written with this sign.
     pub(super) fn refuses_sign(&self, symbol: &str, id: u32) -> Option<String> {
         let about = self.about(id);
         if symbol != TIMES {
-            if matches!(about[..], [About::Named(_), _]) { return None }
-            return Some(format!("a function is written `{symbol}` for the type that its first value names, and this one names none{}",
-                if symbol == sets::MEMBER { ". The set comes first: `a ∈ s` is a call with `s` and then `a`" } else { "" }))
+            if matches!(about[..], [About::Named(_), _]) || symbol == sets::MEMBER && matches!(about[..], [_, About::Named(_)]) { return None }
+            return Some(format!("a function is written `{symbol}` for the type that {} names, and this one names none",
+                if symbol == sets::MEMBER { "one of its values" } else { "its first value" }))
         }
         if about.iter().any(|a| matches!(a, About::Named(_))) { return None }
         Some("a function is written `*` for the types that its two values name, and this one names none. An instance of a class gives `*` its meaning for two values of one type".into())
@@ -111,20 +122,25 @@ impl Elab<'_, '_> {
 
     /// Keep the functions whose parameter `at` can be about `ty`.
     pub(super) fn keep_fitting(&mut self, found: &mut Vec<Times>, at: usize, ty: E, d: usize) -> Result<()> {
-        let names: Vec<_> = found.iter().filter_map(|f| match f.about[at] { About::Named(id) => Some(id), _ => None }).collect();
+        self.keep_fitting_at(found, |_| at, ty, d)
+    }
+
+    pub(super) fn keep_fitting_at(&mut self, found: &mut Vec<Times>, at: impl Fn(&Times) -> usize, ty: E, d: usize) -> Result<()> {
+        let names: Vec<_> = found.iter().filter_map(|f| match f.about[at(f)] { About::Named(id) => Some(id), _ => None }).collect();
         let nat = self.is_nat(ty, d)?;
         let head = if nat || names.is_empty() { None } else {
             let ty = self.a.expose(self.module, ty, &|id| names.contains(&id), d)?;
             match self.a.head_of(ty) { Global(id, _) => Some(id), _ => None }
         };
-        found.retain(|f| match f.about[at] { About::Anything => true, About::Nat => nat, About::Named(id) => head == Some(id) });
+        found.retain(|f| match f.about[at(f)] { About::Anything => true, About::Nat => nat, About::Named(id) => head == Some(id) });
         Ok(())
     }
 
     /// The function at two values. What they are says what its other arguments
     /// are, or what is expected does.
     pub(super) fn multiplied(&mut self, id: u32, factors: [Factor; 2], at: [Index; 2], expected: Option<E>, d: usize) -> Result<(E, E)> {
-        let modes: Vec<_> = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice).iter().map(|p| p.mode).collect();
+        // Without hidden parameters, nothing is recorded.
+        let modes = self.module.modes.get(&id).map_or(vec![Mode::Explicit; 2], |ps| ps.iter().map(|p| p.mode).collect());
         let (mut f, mut ty) = self.global(id, None)?;
         let mut factors = factors.into_iter().zip(at);
         let mut open = vec![];

@@ -76,6 +76,7 @@ started) or **discuss**.
 | `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
 | `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
+| `h: g.edge(a, b)` for `h: g.edge(a, b) = true` | done in the language. The library still writes `= true` | [[bool-as-proposition]] |
 | `∈ ∉ ∪ ∩ ∖ ⊆`, `∑ x ∈ s, f(x)`, and `[1, 2]` where a set is expected, as a library declares them | done in the language. `lib/std/finite` doesn't declare them yet | [[finite-set-notation]] |
 | `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
 | `λ => e` for a function of `Unit` | done | |

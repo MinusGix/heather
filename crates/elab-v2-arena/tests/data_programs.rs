@@ -423,7 +423,8 @@ fn connectives_join_propositions() {
         fn there(P, Q: Sort, h: P ↔ Q, p: P) -> Q {{ h.mp(p) }}
         fn weaker(P, Q, R: Sort, h: P ∨ Q ↔ R) -> Iff<Or<P, Q>, R> {{ h }}"));
     accept(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a = b ∧ b = a }}"));
-    refuse(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a ∧ b }}"), "joins propositions");
+    accept(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a ∧ b }} fn g(a: Bool, h: f(a, a)) -> a = true {{ h.left }}"));
+    refuse(&format!("{LOGIC}fn f(a, b: Nat) -> Sort {{ a ∧ b }}"), "joins propositions");
     refuse("fn f(P, Q: Sort) -> Sort { P ∧ Q }", "needs `And`");
 }
 

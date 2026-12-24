@@ -1229,8 +1229,9 @@ impl<'a> Elab<'a, '_> {
         self.proving = outer;
         let (x, t) = found?;
         let t = self.a.whnf(self.module, t, d)?;
-        let Sort(l) = self.a.get(t) else {
-            return Err("expected type".into());
+        let (x, l) = if let Sort(l) = self.a.get(t) { (x, l) } else {
+            let claim = self.as_claim(i, x, t, d)?.ok_or("expected type")?;
+            (claim, self.carrier_level(claim, d)?)
         };
         // A term checked against this type must see which instances it uses.
         if !self.pending.is_empty() { self.resolve_known()?; }
@@ -1607,7 +1608,7 @@ impl<'a> Elab<'a, '_> {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
-            X::Path(_) | X::Call(..) if let Some(x) = self.from_listed(i, t, d)? => return Ok(x),
+            X::Path(_) | X::Call(..) if let Some(x) = self.made_from_list(i, t, d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
                 let x = self.check(a, t, d + 1)?;
@@ -1877,7 +1878,17 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
-        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
+        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") {
+            let goal = self.a.whnf(self.module, t, d)?;
+            if matches!(self.a.get(goal), Sort(_)) && let Some(claim) = self.as_claim(i, x, u, d)? {
+                let level = self.carrier_level(claim, d)?;
+                let sort = self.a.put(Sort(level))?;
+                self.equate(sort, goal)?;
+                return Ok(claim)
+            }
+            self.refuse_claim(i, goal)?;
+            if let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
+        }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")

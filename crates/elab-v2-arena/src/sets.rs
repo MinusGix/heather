@@ -1,13 +1,14 @@
 //! `a ∈ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t`, as functions declare them:
 //!
 //! ```text
-//! fn FinSet::Has as ∈<A: Compare>(s: FinSet<A>, a: A) → Sort { … }
+//! fn FinSet::has as ∈<A: Compare>(s: FinSet<A>, a: A) → Bool { … }
 //! fn FinSet::union as ∪<A: Compare>(s, t: FinSet<A>) → FinSet<A> { … }
 //! ```
 //!
-//! The set comes first in each, as in every method, so that `a ∈ s` is
-//! `s.Has(a)`. Its type decides which function is meant, and the other value is
-//! then checked against what that one takes.
+//! The type of the set decides which function is meant, and the other value is
+//! then checked against what that one takes. For `∈` the set is the first value
+//! whose type has a name, so `Mem(x: A, xs: List<A>)` can have the sign too.
+//! The function can give a proposition or a test ([Elab::as_claim]).
 //!
 //! `[a, b, c]` is a list, unless something else is expected and an instance of
 //! `Operator::FromList` says how that is made from a list.
@@ -42,14 +43,13 @@ impl Elab<'_, '_> {
     }
 
     /// Such a literal where something other than a list is expected.
-    pub(super) fn from_listed(&mut self, i: Index, t: E, d: usize) -> Result<Option<E>> {
+    pub(super) fn made_from_list(&mut self, i: Index, t: E, d: usize) -> Result<Option<E>> {
         if !self.only_listed(i) { return Ok(None) }
         if let Some(w) = self.notated(i) { return self.notation(i, w, Some(t), d).map(|x| Some(x.0)) }
         if self.module.library(LIST, "Operator::FromList").is_none() { return Ok(None) }
         let list = self.module.library(LIST, "List");
         let found = self.a.expose(self.module, t, &|id| Some(id) == list, d)?;
         match self.a.head_of(found) { Global(id, _) if Some(id) != list => {}, _ => return Ok(None) }
-        // Without an instance, nothing is left of the search.
         let class = self.tried(|el| {
             let sort = el.a.put(Sort(0))?;
             let item = el.implicit(sort)?;
@@ -70,31 +70,42 @@ impl Elab<'_, '_> {
         if found.is_empty() {
             return Err(tactics::err(format!("`{sign}` has no meaning here: nothing that is imported declares it, as `fn name as {sign}(…)` would. `import std::finite;` has the one on finite sets")))
         }
-        let at = if sign == MEMBER { [b, a] } else { [a, b] };
+        if sign == MEMBER {
+            let (s, t) = self.typed(b, d)?;
+            self.keep_fitting_at(&mut found, two_types::Times::whole, t, d)?;
+            let f = self.only_meaning(sign, &found, t)?;
+            let order = |x, y| if f.whole() == 0 { [x, y] } else { [y, x] };
+            return self.multiplied(f.id, order(Factor::Value(s, t), Factor::Open(a)), if f.whole() == 0 { [b, a] } else { [a, b] }, None, d)
+        }
+        let at = [a, b];
         let open = at.map(|x| self.only_listed(x));
-        if sign != MEMBER && open == [true, true] {
+        if open == [true, true] {
             let Some(t) = expected.filter(|_| sign != WITHIN) else {
                 return Err(tactics::err(format!("nothing here says what `{sign}` joins, since `[…]` can be a list or a set. Write the type of one, as in `([1, 2]: FinSet<ℕ>)`")))
             };
             self.keep_fitting(&mut found, 0, t, d)?;
-            let id = self.only_meaning(sign, &found, t)?;
+            let id = self.only_meaning(sign, &found, t)?.id;
             return self.multiplied(id, at.map(Factor::Open), at, Some(t), d)
         }
         // The one that has a type of its own.
-        let first = usize::from(sign != MEMBER && open[0]);
-        let (x, t) = self.infer(at[first], d)?;
-        if !self.pending.is_empty() { self.resolve_known()?; }
-        let t = self.a.zonk(t)?;
+        let first = usize::from(open[0]);
+        let (x, t) = self.typed(at[first], d)?;
         self.keep_fitting(&mut found, 0, t, d)?;
-        let id = self.only_meaning(sign, &found, t)?;
+        let id = self.only_meaning(sign, &found, t)?.id;
         let mut values = at.map(Factor::Open);
         values[first] = Factor::Value(x, t);
         self.multiplied(id, values, at, None, d)
     }
 
-    fn only_meaning(&mut self, sign: &str, found: &[two_types::Times], t: E) -> Result<u32> {
+    fn typed(&mut self, i: Index, d: usize) -> Result<(E, E)> {
+        let (x, t) = self.infer(i, d)?;
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        Ok((x, self.a.zonk(t)?))
+    }
+
+    fn only_meaning<'t>(&mut self, sign: &str, found: &'t [two_types::Times], t: E) -> Result<&'t two_types::Times> {
         match found {
-            [f] => Ok(f.id),
+            [f] => Ok(f),
             [] => {
                 let ty = self.format_local(t, self.ctx.len());
                 Err(tactics::err(format!("`{sign}` has no meaning on `{ty}`. A function about that type can have it, as `fn name as {sign}(…)`")))
