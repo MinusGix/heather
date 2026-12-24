@@ -69,5 +69,12 @@ namespace Lanes {
         theorem with_known<A, B, C>(f: A → B → C, x: Lanes<A, n>, c: B): each(λ a => f(a, c), x) = both(f, x, all(n, c)) { chain(two_of_one(f, λ a => a, λ _ => c, x), cong_args(both(f), same_one(x), known_of_one(c, x))) }
 
         theorem known_with<A, B, C>(f: A → B → C, c: A, x: Lanes<B, n>): each(λ b => f(c, b), x) = both(f, all(n, c), x) { chain(two_of_one(f, λ _ => c, λ b => b, x), cong_args(both(f), known_of_one(c, x), same_one(x))) }
+
+        // No operation does it. Then each lane is done on its own.
+        theorem each_alone<A, B>(f: A → B, x: Lanes<A, n>): each(f, x) = of(n, λ j h => f(x.lane(j, h))) { flip(chain(of_each(f, λ j h => x.lane(j, h)), cong_fn(each(f), of_lanes(x)))) }
+
+        theorem both_alone<A, B, C>(f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>): both(f, x, y) = of(n, λ j h => f(x.lane(j, h), y.lane(j, h))) { flip(chain(of_both(f, λ j h => x.lane(j, h), λ j h => y.lane(j, h)), cong_args(both(f), of_lanes(x), of_lanes(y)))) }
+
+        theorem together_alone<A>(op: A → A → A, unit: A, x: Lanes<A, n>): together(op, unit, x) = foldr(list_of(n, λ j h => x.lane(j, h)), op, unit) { cong_fn(together(op, unit), flip(of_lanes(x))) }
     }
 }

@@ -3,8 +3,10 @@
 // `lanes_forms` has the same for all lanes. These are apart, since who imports it needn't see what
 // `bv_decide` brings along.
 import std::core;
+import std::core::loop::{ flip };
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
+import std::data::list::list;
 import std::num::operators;
 import std::tactic::bv_decide;
 import self::value;
@@ -96,6 +98,35 @@ namespace Native {
                 w64 => match w generalizing (h) {
                     _ => impossible_ft(h)
                 }
+            }
+        }
+
+        // ## A test as a word
+        fn one_or_zero(w: Width, b: Bool) → BitVec(bits(w)) { word_of(b) }
+
+        fn is_one(w: Width, a: BitVec(bits(w))) → Bool { BitVec::eq_bit(a, BitVec::ofNat(1)) }
+
+        theorem asked_word(w: Width, b: Bool): is_one(w, one_or_zero(w, b)) == b {
+            match w {
+                w8 => match b {
+                    _ => Refl()
+                },
+                w16 => match b {
+                    _ => Refl()
+                },
+                w32 => match b {
+                    _ => Refl()
+                },
+                w64 => match b {
+                    _ => Refl()
+                }
+            }
+        }
+
+        theorem all_asked(w: Width, xs: List<Bool>): xs == map(map(xs, one_or_zero(w)), is_one(w)) {
+            match xs {
+                Nil => Refl(),
+                Cons(b, _) with (ih) => cong_args(|a: Bool, ys: List<Bool>| Cons(a, ys), flip(asked_word(w, b)), ih)
             }
         }
     }

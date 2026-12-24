@@ -5,6 +5,9 @@ use super::*;
 /// The functions that give a function to lanes, and to how many of them at a time.
 const GIVEN: [(&str, usize); 2] = [("Lanes::each", 1), ("Lanes::both", 2)];
 
+/// The equations that do each lane on its own. They take what the function takes.
+const ALONE: [(&str, &str); 3] = [("Lanes::each", "Lanes::apart::each_alone"), ("Lanes::both", "Lanes::apart::both_alone"), ("Lanes::together", "Lanes::apart::together_alone")];
+
 /// A function that an operation does to all lanes at once: its first arguments are the same for all, and
 /// the last one or two are in the lanes. `body` is the function's definition. The source says `a < b` with
 /// what `<` means for words, which is the definition of `unsigned_lt_bit` and not its name.
@@ -29,6 +32,58 @@ impl Reader<'_, '_, '_> {
         let found = found.map(|x| Some(self.t.src(x))).collect();
         let rule = self.named_rule(name)?;
         Ok(Some((rule, found)))
+    }
+
+    /// The equation that does each lane on its own, for a function that no operation does. `args` are
+    /// all arguments of `name`.
+    pub(super) fn alone(&mut self, name: &str, args: &[Local]) -> Result<(Rc<Rule>, forms::Found)> {
+        let &(_, rule) = ALONE.iter().find(|a| a.0 == name).unwrap();
+        let found = args.iter().map(|&x| Some(self.t.src(x))).collect();
+        Ok((self.named_rule(rule)?, found))
+    }
+
+    /// Lanes whose values are written out, each read on its own. `x` is `Lanes::mk(…, items, full)`.
+    pub(super) fn made_of(&mut self, x: Local, w: Width, count: u64, line: &mut Line) -> Result<Held> {
+        if let Some(held) = self.look(x)? { return Ok(held) }
+        let (head, args) = self.t.el.a.head_args(x);
+        let [a, n, mut items, full] = args[..] else { return Err(err("`read`: these lanes aren't written out")) };
+        let (mut places, mut values, mut conses) = (vec![], vec![], vec![]);
+        for _ in 0..count {
+            items = self.t.whnf(items)?;
+            let (cons, parts) = self.t.el.a.head_args(items);
+            let [_, first, rest] = parts[..] else { return self.refuse(items, "the values of these lanes aren't written out one by one") };
+            let e = self.t.exp(first);
+            let held = self.value(&e, a, line)?;
+            values.push(self.held(held.term)?);
+            places.push((held.at[0], self.placed[held.at[0].0]));
+            conses.push(cons);
+            items = rest;
+        }
+        // The same lanes, with the values that are in registers.
+        for (cons, &first) in conses.into_iter().zip(&values).rev() {
+            let cons = self.t.put(cons)?;
+            items = self.t.apply(cons, &[a, first, items])?;
+        }
+        let head = self.t.put(head)?;
+        let x = self.t.apply(head, &[a, n, items, full])?;
+        let row = self.t.tuple(&vec![Ty::Word(w); values.len()], &values)?;
+        let w1 = self.t.width(w)?;
+        let op = self.t.call("LaneOp::gather_lanes", &[w1])?;
+        let op = self.t.call("Op::lanes", &[n, op])?;
+        let proof = self.t.global("Form::lanes::made")?;
+        let args = [n, w1, row, full].into_iter().map(|x| Ok(Reason::Is(self.t.name(x)?))).collect::<Result<Vec<_>>>()?;
+        self.set(op, places, x, Ty::Lanes(count, w), (Reason::By(proof, args.into()), None), line)
+    }
+
+    /// The equation that says how answers are made from words, for answers that are written out.
+    pub(super) fn answers_of(&mut self, x: Local, count: u64) -> Result<Option<(Rc<Rule>, forms::Found)>> {
+        let (_, args) = self.t.el.a.head_args(x);
+        let [_, n, items, full] = args[..] else { return Err(err("`read`: these lanes aren't written out")) };
+        // The narrowest words that fill whole registers.
+        let Some(w) = [Width::W8, Width::W16, Width::W32, Width::W64].into_iter().find(|w| (count * w.bits() as u64).is_multiple_of(128)) else { return Ok(None) };
+        let w = self.t.width(w)?;
+        let found = [n, w, items, full].into_iter().map(|x| Some(self.t.src(x))).collect();
+        Ok(Some((self.named_rule("Form::answers::made")?, found)))
     }
 
     /// What the body of `f` comes to.
