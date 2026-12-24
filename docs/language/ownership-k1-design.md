@@ -1019,7 +1019,7 @@ Each step is useful if the next one never comes.
 | | Step | Strong when | Touches | Needs |
 | --- | --- | --- | --- | --- |
 | 1 | **The reader makes one loop** for all values | `sort` compiles, and no loop, call or `if` appears twice | reader's files | `claude/reader`. [Settled](../../issues/native-reader-one-loop-for-all-values.md) |
-| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorems of §7 for it. Five nested loops check quickly, and so do 100 names. The prototype has all of that for its small language, so this step is moving `table.hthr` and `check.hthr` over, with their proofs, and adding what the real language has more of. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [thirteen operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader (**none**, 2026-12-24), optimizer and machine code |
+| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorems of §7 for it. Five nested loops check quickly, and so do 100 names. The prototype has all of that for its small language. [The plan for the move](#the-plan-for-the-move) has the parts. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; one constructor each in `op.hthr` and `value.hthr`, for [the operations on places](../native/place-operations.md) | no objections from reader (**none**, 2026-12-24), optimizer and machine code |
 | 3 | **`&T`, types with several shapes, `move`.** The prototype has the first two, and which version of a function reads or takes a plain parameter | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
 | 4 | **Down to addresses:** the code after the check, and the table as facts | a load moves over a store only with `apart`. Then no second check, by a theorem | `lib/native/owning/`, then `optimize/` and `machine/` by their threads | steps 2 and 3, calls in machine code |
 | 5 | **The surface:** references in results and fields, `move`, messages with source lines, the `T → T` reading | the messages of §5 from the command line. `iter_mut` in a proof is a `map` | elaborator, `lend.rs` | the notation thread |
@@ -1029,10 +1029,150 @@ Each step is useful if the next one never comes.
 
 The reader has read the operations and asked for two things. Both are right, and they are part of step 2:
 
-- **`nowhere`, a thirteenth operation.** It takes nothing and gives a place where nothing is. In `let mut last: Option<&mut Node> = None;` a loop has to carry *some* place next to the bit that says `None`. On the machine it is 0. In the table it is a name like a number: its row is empty, so it has nothing to do with any other name, and the check lets it be used. I had written here that it may not be used. That was wrong: where a loop comes round, only what both ways allow stays, so `last` could never be used after it. What keeps one from using it is the bit. A program that writes to `nowhere` has no meaning, so it is up to the ordinary proof that a load or store is allowed (`Fine`), and not to ownership. For that `nowhere` must be a value that no owner has ([how](../native/place-operations.md#the-table)). `sets_last` in the examples is this loop.
+- **`nowhere`, one more operation.** It takes nothing and gives a place where nothing is. In `let mut last: Option<&mut Node> = None;` a loop has to carry *some* place next to the bit that says `None`. On the machine it is 0. In the table it is a name like a number: its row is empty, so it has nothing to do with any other name, and the check lets it be used. I had written here that it may not be used. That was wrong: where a loop comes round, only what both ways allow stays, so `last` could never be used after it. What keeps one from using it is the bit. A program that writes to `nowhere` has no meaning, so it is up to the ordinary proof that a load or store is allowed (`Fine`), and not to ownership. For that `nowhere` must be a value that no owner has ([how](../native/place-operations.md#the-table)). `sets_last` in the examples is this loop.
 - **The length of a buffer or slice is a word next to the place,** and no operation that asks `owners`. In `while o < len(to) { out[o] := 7; … }` the name `to` is from before the loop. An operation would ask an old value of `owners`, and the check would refuse it, though the length can't have changed (the reader's branch has an issue for it, `native-length-of-changed-buffer`). A word has no such question. It fits slices too, which are a place, a start and a length.
 
-Step 2 should start by moving the prototype's `Path`, `Apart`, table and check over as they are. The proof about calls is the part to keep.
+### The plan for the move
+
+This is step 2, and the part of step 4 without which no program runs. Nothing of it has begun: `lib/native` waits for Minus's yes. Each part ends in something that checks.
+
+**The idea.** The prototype has a small language of its own: registers, blocks that one leaves, and places. The compiler's language has types, values in scope, and labels that take values. One can prove everything again for the second one, or *translate*. I propose to translate, for the check only:
+
+```text
+the compiler's code                    its outline, which the check reads
+v3 := step(v1, 0)                      r3 := &mut (*r1)[0]
+v4 := v2 * 3 + 1                       r4 := a number
+jump 'next(v3)                         r9 := r3;  r2 := r9;  leave 0
+```
+
+The outline is the same program with everything left out that the check doesn't ask about: types, widths, and what a number is. The check, the table and the big theorem then stay **as they are**, but for two small additions (part 2), since they speak of the small language. New is the proof that a program and its outline do the same.
+
+Why this way? I counted what the 20,000 lines of the prototype talk about:
+
+| | Lines |
+| --- | ---: |
+| only the table: names, rows, what is known | 14,600 |
+| values: trees and places | 2,600 |
+| memory: addresses and blocks | 2,500 |
+
+Proving again would touch nearly all of it, most of it only to say the same with other names. That would be the disease of the old checker.
+
+**What could have gone wrong, and is tried:** labels. In the small language a jump hands over nothing. [`outline.hthr`](../../examples/compiler-sketch/references/outline.hthr) translates code with labels that take values, without the types, and runs the check as it is. `append`, a loop over an iterator, `last = Some(x)` carried
+round a loop, and two places that change names in every round all pass. `swap` in a loop with an old place is refused, and so is one `&mut` that is handed over twice. I compared the cost for two of them: `append` takes three times as many steps (457,000, where a proof may take 10 million), and the iterator about as many as before. That the outline is *right* isn't proved. It is part 5.
+
+#### The parts
+
+| | Part | Ends in | Touches |
+| --- | --- | --- | --- |
+| 1 | **Move the prototype** as it is | `references_right` and `never_restless` in `lib`, with all programs and all refusals | new files only |
+| 2 | **What the outline needs from the small language** | `last = None`, handed to a label, has a meaning, and the theorems hold again | `owning/` |
+| 3 | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and 74 lines in 18 files |
+| 4 | **The outline of real code** | the programs of §3 that need no slices, as the compiler's code, pass or are refused with the reason | `owning/` |
+| 5 | **The outline is right** | theorem: when a program returns, its outline does too, with the same places | `owning/` |
+| 6 | **Down to addresses** | theorem: the code with loads and stores returns the same, and memory holds what the owners are | `owning/`, `value.hthr`, **`op.hthr`** for the second and last time |
+| 7 | **Loads and stores in machine code** | their bytes do that | `machine/`, by its thread |
+| 8 | **The reader makes such code** | `*x += 1` for each `x` of a list, from the source | reader's files, by its thread |
+| 9 | **Together** | `append(xs: &mut List, ys: &mut List)` hangs one list on the end of the other, from the source to the bytes, and one theorem says so. It needs no new memory | `compile.hthr` |
+
+Parts 1 and 2 disturb nobody. After 3, the reader can start on 8 while I do 4 to 6. After 6, machine code can start on 7.
+
+#### Which file goes where
+
+| In the sketch | In `lib/native/owning/` | Lines | |
+| --- | --- | ---: | --- |
+| `rules` | `rules` | 1,680 | as it is, but for part 2 |
+| `table`, `check` | `table`, `check` | 1,450 | as they are. This is what runs |
+| `table_right`, `calls_right`, `turns_right`, `call_turns_right` | `proofs/`, same names | 5,830 | as they are |
+| `named_right`, `flow_right`, `check_right`, `one_at_a_time` | the same | 2,590 | as they are |
+| `settles` | the same | 1,440 | as it is |
+| `rules_right`, `built_in_right`, `own_right`, `opened_right` | the same | 4,940 | as they are, but for part 2 |
+| `alike`, `reads` | the same | 630 | as they are. Part 5 uses `alike` |
+| `programs`, `slices`, `compare` | `examples/` | 1,120 | as they are. Part 4 adds the same programs as real code |
+| `places` (one folder up) | types to `value.hthr`, the rest to `things` and `op` | 970 | changes, see below |
+| `outline` | `outline` | 180 | written again for typed code |
+| `append_in_place` | stays, until part 9 replaces it | 280 | |
+
+`entry.hthr` imports `check` and `outline`, and a build loads no proof, as with the optimizer's rules. All files of the folder check in 6 seconds from nothing.
+
+**Theorems that move as they are:** all in the table with "as it is". Among them are `references_right`, `one_at_a_time`, `never_restless` and `call_world`, the hard one about calls.
+
+**Theorems that change:** in part 2, those that go through the operations one by one: `op_right`, and one lemma each in `named_right`, `table_right`, `turns_right`, `one_at_a_time`, `reads` and `settles`. The laws of `places.hthr` (`get_put`, `get_over_put`, `outside_stays`) keep their proofs, but `nowhere` gives each a case more.
+
+**New theorems:** parts 5 and 6. `references_right` stands between them, and nobody has to open it.
+
+```text
+the program on values  →  its outline on values  →  its outline on the machine  →  loads and stores
+                   part 5                references_right                     part 6
+```
+
+#### Part 2: what the small language lacks
+
+- **Copying what is there.** `same` copies a place, and not a `None` or a slice. A label gets whichever it is. This is one more case for `None` and one for slices.
+- **`&` and `&mut` are two types.** A copy of an `&` is an `&`, and the outline has to know which to write. For a value that a label takes, only its type can say it. So the compiler's language gets `place` and `look`, and the reader knows which from the source.
+
+#### Part 3: what exactly comes into `op.hthr`
+
+**One constructor, and not thirteen.** The operations on places get a type of their own, and the compiler's language takes it in as a whole. The types do the same:
+
+```heather
+inductive Op {
+    …,
+    known,
+    owning(o: Owning::Op)
+}
+
+inductive Ty {
+    …,
+    owning(k: Owning::Kind)      // place, look, owners. Later slices
+}
+```
+
+`takes`, `gives`, `compute` and `Fine` get one line each, which leads to the function of the same name in `owning/op.hthr`. Slices, shapes and whatever comes later then change `owning/op.hthr` and no file of another thread.
+
+I tried this on a copy, and all of `lib/native` checks. Outside of `value.hthr` (77 lines, nearly all of them the types themselves), `op.hthr` (12) and `owning/`, it took **74 lines in 18 files**. The optimizer's say "nothing is known of this", and machine code's say "refused", since neither ever gets such code. With thirteen constructors, the lines about operations would be thirteen
+times as many. `Width` has to stay in `value.hthr`: the reader asks for it by its full name.
+
+**The table of operations changes before it goes in.** The three threads agreed to [the old one](../native/place-operations.md#what-changed-after-the-answers), so they should look at this:
+
+- **`step` in place of `part`, `item` and `inside`.** The prototype has one operation from an owned pointer, or a slice, to a cell of what it leads to. The proofs know no place for "the whole block", which is what `inside` gives. For machine code it is a load and an addition, or for a slice only the addition.
+- **A place is one cell**: one word or one reference. A struct is lent as its fields. So `step` has the size of an element in bytes and also in cells: field `b` of `xs[i]`, for `struct { a, b, c: u64 }`, is the cell `3·i + 1`, `24·i + 8` bytes in.
+- **`nowhere`,** and `place` means `Option<Place>`, as the reader asked. **`look`,** from part 2, and `share` to make one.
+
+#### The order with the other branches
+
+1. **Machine code's `Ty::thing` first.** It changes `value.hthr` and many of the same places as part 3, 43 of 67 when I tried. They are easy to join by hand, but it should be done once. It doesn't change `op.hthr`.
+2. **The optimizer's `cmov` doesn't matter.** It uses `select`, which is there, and none of its changes meets one of part 3. It may come before or after.
+3. **Part 3 is the first step of mine that touches `op.hthr`.** It is one commit, made on the `master` of that day, with a full test. The three threads merge it before they go on. Until then I work on parts 1 and 2, which can start at any time.
+4. **Part 6 is the second,** with `memory` as a type, and a load and a store at an address. These two aren't dull lines: machine code has to prove them. So its thread should say when.
+
+#### Who does what
+
+| Part | Reader | Optimizer | Machine code |
+| --- | --- | --- | --- |
+| 1, 2 | – | – | – |
+| 3 | looks at the new table. Merges | the same | the same |
+| 4, 5 | may start on 8. Around a call it writes `lend`, `into`, the call, `take_back`, `out_of`, always in this order, since the outline makes one call of the five. If one is missing, the check refuses | – | – |
+| 6 | – | one line in `in_order` for each of the two. The laws `load` after `store` as rules, when it likes. The theorem that code which passes `newest` ([§8](#8-optimizer-and-machine)) still does afterwards | agrees to the two operations. `memory` is one area with a version |
+| 7 | – | – | `load` and `store` at an address, with the fact that the bytes are ours and outside of the frame. Addresses that wait until they are used, so that `step` costs no instruction of its own |
+| 8 | `&mut` parameters, `&mut` of a field or element. For each type in memory, the theorem that says what lies where | – | – |
+| 9 | – | – | the theorem about bytes, for a routine that is lent memory |
+
+#### Sizes
+
+My estimates have been too low by half or more nearly every time. So here are two numbers: what I would have written before, and what I expect after that experience.
+
+| Part | At first sight | More likely | Why |
+| --- | ---: | ---: | --- |
+| 1 | 0 new, 19,700 moved | 100 | imports and names |
+| 2 | 150 | 400 | two cases in about ten proofs |
+| 3 | 200 | 400 | 163 lines are measured. The rest is `step` and `nowhere` in the laws |
+| 4 | 300 | 700 | half of it is calls, with several ways to return |
+| 5 | 1,000 | 2,500 | calls again: what is lent, seen from both sides |
+| 6 | 1,200 | 3,000 | words become bytes, and a cell gets a size |
+
+**Parts 5 and 6 are what I am least sure of.** If 5 passes 3,000 lines, something is wrong, and I stop and say so. The likely reason would be that a call in the outline is one thing and in the code five, and then a call should become one construct in the code too.
+
+**What comes after part 9 and not before:** a function's own variables in memory, which need a place in the frame (machine code), new nodes (`fresh`, which needs [the memory design](../native/memory-design.md)), and slices in the compiler's language, though their proofs are there from part 1 on.
 
 ### Open
 
