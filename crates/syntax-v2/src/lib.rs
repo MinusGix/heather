@@ -77,6 +77,8 @@ pub struct Ast<'s> {
     pub equations: Vec<(ExprId, Name)>,
     /// The `match`es that were written as `let (a, b) := v;`, in order.
     pub parts: Vec<ExprId>,
+    /// Whether `return` or `e?` is anywhere.
+    pub exits: bool,
     /// Sparse syntax annotations for forms without a dedicated core variant.
     pub syntax: Vec<Surface>,
     pub stmts: Vec<Node<Stmt>>,
@@ -355,10 +357,15 @@ pub enum Expr {
     Path(Path),
     Nat(SymId),
     Str(SymId),
+    /// `f"…{x}…{y}…"`: the text before each value, and the text at the end. A piece has
+    /// its quote or braces, `}…{`.
+    Format(Vec<(SymId, ExprId)>, SymId),
     Hole(Option<Name>),
     InferredSort,
     /// The type of `i` in `i < n` or `i ∈ s`, for `∀ i < n, …`.
     Ranged(ExprId),
+    /// What `∃ i < n, P` says of `i`, as a function from `i < n` to `P`.
+    Within(ExprId),
     /// A declaration by its number. Only the elaborator writes this.
     Known(u32),
     Sort(Option<ExprId>),

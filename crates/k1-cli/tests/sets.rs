@@ -26,7 +26,11 @@ const REFUSED: &[(&str, &[&str])] = &[
     // Where nothing says that a set is meant, and where it can't be made.
     ("theorem t: [1, 2] ⊆ [1] { ?goal }", &["nothing here says what `⊆` joins, since `[…]` can be a list or a set. Write the type of one, as in `([1, 2]: FinSet<ℕ>)`"]),
     ("theorem t: [1, 2] ∪ [1] = [1, 2] { ?goal }", &["nothing here says what `∪` joins"]),
-    ("fn f() → Pair<ℕ, ℕ> { [1, 2] }", &["type mismatch\n", "\nexpected: Pair<Nat, Nat>"]),
+    ("fn f() → ℕ × ℕ { [1, 2] }", &["type mismatch\n", "\nexpected: Nat × Nat"]),
+    // The other operand and the expected type say what the literal is, so they have to fit.
+    ("theorem t(p: Pile<ℕ>): [true] + p = p { ?goal }", &["type mismatch\n", "\nexpected: Nat\n   found: Bool"]),
+    ("fn f(n: ℕ) → Option<Pile<ℕ>> { match n { 0 => None, _ + 1 => Some([true]) } }", &["type mismatch\n", "\nexpected: Nat\n   found: Bool"]),
+    ("fn f → Option<ℕ> { Some([1]) }", &["type mismatch\n", "\nexpected: Nat\n   found: List"]),
     // Types without such a function, and sets without a test or a sum.
     ("theorem t(n: ℕ): 1 ∈ n { ?goal }", &["`∈` has no meaning on `Nat`. A function about that type can have it, as `fn name as ∈(…)`"]),
     ("fn f(s: Set<ℕ>) → ℕ { if 1 ∈ s { 1 } else { 0 } }", &["this proposition has no `Decide` instance, so it can't be tested: 1 ∈ s"]),

@@ -1,0 +1,78 @@
+// What is typed, or comes from the program before, as Linux gives it to a program.
+//
+// The bytes need a place, so the input has a page of its own. Each call fills it anew, and what
+// `receive` gives is the first part of it. Nothing is copied.
+//
+//   for piece in &mut input { … }        `input` is an `Input::new(File { raw: … })` of this
+import self::linux;
+import self::text;
+import self::thing;
+import std::core::loop;
+import std::data::list::list;
+import std::num;
+import std::word;
+
+struct StandardInput {
+    thing: Thing,
+    page: Text,
+}
+
+namespace StandardInput {
+    // The word that Linux answers. As much as fits into the page may be new then.
+    fn fill(self: &mut StandardInput) → u64 {
+        let answer := self.thing.ask(Linux::Request::read(0, len(self.page)));
+        self.page := Linux::in_buffer(answer.bytes, len(self.page));
+        answer.word
+    }
+
+    // What this answer says about the page.
+    fn given(answer: Answer<u64>, page: Text) → Answer<Text> {
+        match answer {
+            Answer::did(n) => if n.toNat() <= len(page) { Answer::did(take(page, n.toNat())) } else { Answer::failed(Error::impossible) },
+            Answer::interrupted => Answer::interrupted,
+            Answer::failed(why) => Answer::failed(why),
+        }
+    }
+
+    fn receive(self: &mut StandardInput) → Answer<Text> {
+        let word := self.fill();
+        given(Answer::of(word), self.page)
+    }
+
+    fn left(input: StandardInput) → Nat { len(input.thing.answers) }
+
+    theorem end(from: StandardInput, page: Text, after: StandardInput): Received::Less(left, from, (given(Answer::did(0), page), after)) {
+        match page {
+            Nil => (),
+            Cons(_, _) => (),
+        }
+    }
+
+    // The answers end. If there is none left, that is the end of the input.
+    theorem fewer(input: StandardInput): Received::Less(left, input, receive(input)) {
+        match input {
+            StandardInput::mk(thing, page) => match thing {
+                Thing::mk(answers, asked) => match answers {
+                    Nil => end(_, Linux::in_buffer(Nil, len(page)), _),
+                    Cons(a, rest) => {
+                        let from := StandardInput { thing: Thing { answers: Cons(a, rest), asked: asked }, page: page };
+                        let after := (receive(from)).snd;
+                        have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
+                            Answer::did(Nil) => (),
+                            Answer::did(Cons(_, _)) => le_refl(Succ(len(rest))),
+                            Answer::interrupted => le_refl(Succ(len(rest))),
+                            Answer::failed(_) => (),
+                        };
+                        any((receive(from)).fst)
+                    },
+                },
+            },
+        }
+    }
+}
+
+instance Receive<StandardInput> {
+    receive := StandardInput::receive,
+    left := StandardInput::left,
+    less := StandardInput::fewer,
+}

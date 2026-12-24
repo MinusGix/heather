@@ -113,7 +113,7 @@ namespace ByteTotals {
 
     // PSADBW with zero, on a register of any size. If the register holds these bytes, the result holds
     // the totals of eight neighbours, as `std::data::lanes::core::Lanes::neighbours` has them.
-    theorem totals({ m: Nat }, x: Bits(m), bytes: List<u8>, holds: ∀ i: Nat, ∀ h: i < len(bytes), Bits::lane(x, 8, i) == at(bytes, i, h), n, j: Nat, h: j < n, all: (8 * j) + 8 <= len(bytes), there: Lt(j, m / 64)):
+    theorem totals({ m: Nat }, x: Bits(m), bytes: List<u8>, holds: ∀ i < len(bytes), Bits::lane(x, 8, i) == at(bytes, i, _), n, j: Nat, h: j < n, all: (8 * j) + 8 <= len(bytes), there: Lt(j, m / 64)):
         nth(group_totals(BitVec::word_add(64), 0, 8, n, map(bytes, λ v => v.resize(64))), j) == Some(Bits::lane(Lanes::zipLanes(64, Packed::byteDistance(64), x, bv(0, m)), 64, j))
     {
         let wide := map(bytes, λ v => v.resize(64));

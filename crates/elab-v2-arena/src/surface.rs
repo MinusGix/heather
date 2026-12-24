@@ -92,6 +92,17 @@ impl Elab<'_, '_> {
         self.peeked(|el| el.action_bind(action, d))
     }
 
+    /// Why `let x <- e` can't be read.
+    #[cold]
+    fn no_bind(&mut self, action: Index, d: usize) -> Result<Box<Error>> {
+        let (_, ty) = self.infer(action, d)?;
+        let ty = self.a.zonk(ty)?;
+        let shown = self.format_local(ty, self.ctx.len());
+        let name = if let Global(id, _) = self.a.head_of(ty) { self.module.display_name(id) } else if self.a.get(ty) == Nat { Some("Nat".into()) } else { None };
+        let wants = name.map_or("a function `bind` for its type".into(), |name| format!("`{name}::bind`"));
+        Ok(tactics::err(format!("`<-` needs {wants}, and there is none. This is a `{shown}`. `let x := …;` names a value as it is")).at(self.ast[action].span))
+    }
+
     /// Whether a `bind` can take an action whose type has this name.
     fn takes_action(&mut self, bind: u32, owner: &str) -> Result<bool> {
         let at = self.module.modes.get(&bind).map_or(0, |m| m.iter().take_while(|p| p.mode != Mode::Explicit).count());
@@ -483,9 +494,15 @@ impl Elab<'_, '_> {
                         && let Some(method) = family.projections.iter().find(|s| matches!(s.as_str(), "seq" | "bind"))
                         && let [value, cont] = args && !named && types.is_empty() && !decorated
                     {
-                        return self.linked_call(class, method, [value.kind.value, cont.kind.value], d);
+                        let action = self.ast[value.kind.value].span;
+                        let result = self.linked_call(class, method, [value.kind.value, cont.kind.value], d);
+                        return match result {
+                            Err(e) if e.message == "type mismatch" && e.span == action => Err(self.no_bind(value.kind.value, d)?),
+                            result => result,
+                        }
                     }
-                    return Err(Box::<Error>::from("missing bind or Bind::seq").at(head_span));
+                    let action = args.first().map_or(h, |a| a.kind.value);
+                    return Err(self.no_bind(action, d)?);
                 } else if call && p.len() == 1 && (tactics::is_tactic(&name) || self.module.producers.contains_key(name.as_ref())) {
                     return Err(Box::new(Error {
                         message: format!("tactic `{name}` requires an expected type (e.g. `let h: P = {name}();`)"),
@@ -615,7 +632,7 @@ impl Elab<'_, '_> {
         for arg in args {
             let i = if let Some(name) = arg.kind.name {
                 let i = header.params.iter().position(|p| p.kind.name.kind == name.kind)
-                    .ok_or("unexpected named argument")?;
+                    .ok_or_else(|| no_parameter(self.ast[name.kind]))?;
                 named_explicit |= matches!(header.params[i].kind.mode, Mode::Explicit | Mode::Mut);
                 i
             } else {
@@ -1013,7 +1030,7 @@ impl Elab<'_, '_> {
     ) -> Result<(E, E)> {
         let mut left = Telescope::new(t);
         for arg in types.iter().chain(args) {
-            ensure(arg.kind.name.is_none(), "unexpected named argument")?;
+            if let Some(name) = arg.kind.name { return Err(no_parameter(self.ast[name.kind])) }
             let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
             let v = self.argument(arg.kind.value, (a, left.after(b)), d)?;
             x = self.a.put(App(x, v))?;
@@ -1023,6 +1040,9 @@ impl Elab<'_, '_> {
     }
 }
 
+/// What to say about `f(name = value)` where nothing has that name. It is easy
+/// to write that for a statement.
+#[cold]
 fn no_parameter(name: &str) -> Box<Error> {
     tactics::err(format!("there is no parameter `{name}` here. If this argument is an equation, write it in parentheses: `({name} = …)`"))
 }

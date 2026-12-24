@@ -155,10 +155,10 @@ The operators come from small classes ([operators.hthr](../../lib/std/num/operat
 instance says, so neither the reader nor a proof meets the class. A user's own type can have the same operators, numbers, `xs[i]` and `for`.
 
 *The third* has two halves. The operator classes are the first: a program over any type that has them. The second is
-one proof for all of them. [`NatArith`](../../lib/std/num/bounded.hthr) describes that: a type that maps into `Nat`, with
-operations that are right when the result fits. It is still a record that callers pass by hand. We looked at making it
-the class behind `+`, and it is the wrong home: its operations take a proof that the result fits, and `+` on words
-has none and wraps. It should become a class again for *proofs* about such types, when the first library needs it.
+one proof for all of them. [`Natural<N>`](../../lib/std/num/natural.hthr) is that: a type that maps into `Nat`, with the
+operators, and laws that say what they do to the number. `+` on words takes no proof that the result fits, and wraps. The law says so: the
+sum is the remainder by the limit of the type, and `Nat` has the limit 0, where the remainder is the number itself. [Binary search](../library/cost-design.md#one-program-for-every-kind-of-number)
+is the first program over it, and gives the same machine code at `u64` as the one written for `u64`.
 
 *Large numbers* keep a small value in the word itself, with a one-bit tag, and only otherwise
 point to memory. They need multiplication and division that change method with size. Their rules
@@ -314,7 +314,7 @@ operations they are.
 ```heather
 fn mix(a, b: BitVec(64)) → BitVec(64) { BitVec::bxor(BitVec::add(a, b), b) }
 
-fn mix_native → Native(mix) { by read }
+fn mix::native → Native(mix) { by read }
 ```
 
 `Native(f)` holds a routine, how arguments and results are passed, the code, what the code needs of the program it is in, and a proof
@@ -562,7 +562,7 @@ something a user can see in the program. It can't mean "the compiler didn't refu
 out finds each routine by computing, so linking is checked by `Refl()`:
 
 ```heather
-theorem twice_runs: Native::Runs(twice_native, both_of) { … Native::link(…, Refl(), …) … }
+theorem twice_runs: Native::Runs(twice::native, both_of) { … Native::link(…, Refl(), …) … }
 ```
 
 No theorem about a caller looks into the code of what it calls. A program with one routine missing can't be linked.
@@ -572,12 +572,12 @@ No theorem about a caller looks into the code of what it calls. A program with o
 **Agreed:** optimizations are theorems, anyone can add them, and we go to e-graphs directly. **Built** in
 [`lib/native/optimize`](../../lib/native/optimize/walk.hthr): the graph, rules from theorems, facts, and the walk over a program that uses them.
 [`compile_native`](../../lib/native/compile.hthr) runs it on every routine, and there is no way around it. Its theorem says that *the bytes* return what
-*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out, stepping along a line (strength reduction), splitting on a test and writing out a few known rounds are built. `heather build --missing-facts` says which facts would have helped.
+*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out, stepping along a line (strength reduction), splitting on a test and writing out a few known rounds are built. `heather build --report` says what the optimizer did and which facts would have helped.
 
 ```heather
 // The machine code of a program. `rules` are what the optimizer may use.
-compile_native(target, usual_rules, [part(sum_native)])      // the rules of the library
-compile_native(target, by rules, [part(sum_native)])         // all rules that are in scope
+compile_native(target, usual_rules, [part(sum::native)])      // the rules of the library
+compile_native(target, by rules, [part(sum::native)])         // all rules that are in scope
 ```
 
 `heather build` takes the second: every `rule theorem` in the files that a program imports.
@@ -1181,7 +1181,7 @@ and no memory has changed but this part of the stack and the buffers that `f` wr
 For `sum` this joins up with what the reader proves, and the whole chain is one statement. The `0` is the stack for calls:
 
 ```heather
-theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, usual_rules, [part(sum_native)]), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ())))
+theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, usual_rules, [part(sum::native)]), 0, sum::native.routine, (xs, ()), Inl((sum(xs), ())))
 ```
 
 ### The stages, and what each gives the next
@@ -1539,7 +1539,7 @@ fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 
 fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
 
-theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, usual_rules, [part(twice_native()), part(mix_native())]), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ())))
+theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, usual_rules, [part(twice::native()), part(mix::native())]), 1, twice::native().routine, (a, (b, ())), Inl((twice(a, b), ())))
 ```
 
 `mix` and `twice` lie one after the other in the bytes. The `1` is one word of stack, for the address that `mix` returns to.
@@ -1693,7 +1693,7 @@ changes and comes back. So the choice of registers, the test for separate buffer
 | the thread may read and write there | `Areas`, as for every call |
 | the return address isn't in `to` | the same |
 
-`copy_over` itself has code in the compiler's language, one `Code::call` written by hand with its proof (`copy_native`). It is registered, so the reader calls it like any function with code, and needed no change.
+`copy_over` itself has code in the compiler's language, one `Code::call` written by hand with its proof (`copy_over::native`). It is registered, so the reader calls it like any function with code, and needed no change.
 
 An object file has the code of `copy` once, after the tables of constants and before the routines (`Contents.given`). There its place is known before any routine is compiled, and the distance in a `call` needs that.
 
@@ -1701,38 +1701,62 @@ In the race the program `copy` takes 0.02 cycles for a byte with 16 KB, as gcc's
 
 *Open:* `copy_over` for words that are wider than a byte, and `fill` (`rep stosb`), which would be one more given routine.
 
+**How `read` makes these calls.** [`Output` and `Errors`](../../lib/std/world/output.hthr) are types of their own, each with a `Thing` inside. So the type says which one it is, and nothing has to be known about the number of a file when the program runs.
+`read` knows two things about them: such a value has the type `Ty::thing(…)`, and it can't be made or put into a choice, since no operation gives one. It knows nothing about system calls. [`lent`](../../lib/native/lent.hthr) has the code of `Output::write`, written by hand
+with its proof and registered like any other `Native`, and all else is made from it: `out.send(t)` is `Answer::of(out.write(t))`. One more system call is one more function in that file.
+
+```heather
+fn greet<F: Send>(out: &mut F) { let _ := out.send(b"Hello!\n"); }
+
+fn main(out: &mut Output) { greet(&mut out) }       // a call of `write`
+```
+
 #### A whole program
 
 *Built (2026-12-24)*, in [`machine/main`](../../lib/native/machine/main.hthr) and [`whole`](../../lib/native/whole.hthr). Linux doesn't call a program. It starts a thread at one address, with the stack full of arguments. So a whole program has a few instructions
 of its own in front:
 
 ```
-lea  rsp, [rsp - 4096]     room for a buffer, if the program wants one
-mov  rdi, rsp              where it is
-mov  esi, 4096             and how long
+mov  edi, 0x10000000       where its memory is, if it has some
+mov  esi, 4096             and how many words
 call main
+movzx edi, al              the exit status, or `xor edi, edi` if `main` returns none
 mov  eax, 231              the number of `exit_group`
-xor  edi, edi
 syscall
 ```
 
-`Standalone` says what such a program is: its routines, which one is `main`, how large its buffer is, and which things of the outside it is lent. `main` is an ordinary function from the things before to the things afterwards. What was in the buffer at first isn't known, so the theorem
-about `main` has to hold for whatever is in it (`Standalone::Does`).
+`Standalone` says what such a program is: its routines, which one is `main`, what memory it has (`Room`), which things of the outside it is lent, and whether it returns the exit status. `main` is an ordinary function from the things before to the things afterwards. What was in the memory at first isn't known, so the theorem
+about `main` has to hold for whatever is in it (`Standalone::Does`). `ok` tests the program, also that nothing in it calls itself. So the stack that it takes is one number for all runs.
 
-The smallest useful program is a `cat` with one buffer, `Pass::main` of [`Programs/Pass`](../../lib/x86/Thread/Programs/Pass.hthr). [`examples/pass`](../../lib/native/examples/pass.hthr) has it in the compiler's language, and two theorems about it:
+*The memory* is a row of words at a fixed address. It is a part of the file that has only a size: Linux makes it, all zeros, before the first instruction ([`room`](../../lib/native/machine/room.hthr)). It has nothing to do with the stack, so it can be up to 32 GiB, and it is where a program has its [heap](program-memory.md).
+
+`heather build main.hthr` writes such a program from its source, with this proof (`crates/k1-cli/src/build/native/program.rs`). `Standalone::Made` is the theorem about the file, and [`hello`](../../lib/native/examples/hello.hthr) shows the steps in one place. *Example:* `fn main() → u8 { 42 }` ends with 42.
+
+The smallest program that reads is a `cat` from its input to its output, [`examples/pass`](../../lib/native/examples/pass.hthr). It is an ordinary loop, and there are two theorems about it:
 
 ```heather
-theorem pass_right: pass_program.Does(leaves_both(Pass::main))      // the program does what the function says
-theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Planned(Pass::plan), calls, u)
+fn pass<R: Read>(input: &mut R, out: &mut Output) { for piece in &mut input { let _ := File::send_all(&mut out, piece); } }
+theorem pass_right: pass_program.Does(pass_main)      // the program does what the function says
+theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main)), calls, u)
 ```
 
-The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got. The file has 370 bytes, and on Linux it copied 100,000 random bytes.
+The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got.
+
+*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. Linux gives a program memory with unknown bytes in it, and what `main` does may not depend on them.
+So `heather build` puts a function in front of `main` that fills the page with zeros and makes the `Input`. The proof shows that this gives the same for whatever was there. *Example:* `main(input, out)` becomes `started(copy_over(page, zero_page), …)`, and `copy_over(page, zero_page) = zero_page`. The zeros are a table in the file, so it has 4096 bytes more than its code.
+
+*A loop over what comes.* `for piece in &mut input { … }` is a loop over the list of all pieces that will come, and afterwards `input` is what is left. No program has that list. [`source_in_turns`](../../lib/native/forms.hthr) proves that asking for one piece at a time gives the same loop and the same input afterwards, and it is registered as a pair: `(the loop, the input afterwards) == one loop that gives both`. The reader computes both when it comes to the first.
 
 *A part of a buffer.* `read` says how many bytes came, and the next `write` sends that many. For that there are two operations, `prefix` (the first `n`) and `suffix` (all but the first `n`). They make no new buffer: the part has the number and the version of the whole one, so a store
 into the whole one makes the part old. Both are allowed only if `n` is at most the length. So `prefix` is no instruction at all, since `n` is the new length, and `suffix` is an addition and a subtraction, with a shift before them if the items are wider than a byte ([`part_of_buffer`](../../lib/native/machine/part_of_buffer.hthr)).
 
-**What is left.** The reader doesn't make these calls yet, so the code of both examples is written by hand ([what it needs](../../issues/native-reader-calls-to-the-outside.md)). The code around a call moves words that could stay where they are
-([measured](../../issues/native-moves-around-given-calls.md)).
+In Heather these are `take(xs, n)` and `drop(xs, n)`, with a test in front unless it's known that `n` is at most the length. *Example:* the rest of a text after Linux took `n` bytes is `drop(t, n.toNat())`.
+
+*An answer is a word.* `Answer::did(n)` has the word that Linux gave, and so has `Error`. So a program can compute with both: `Answer::failed(why) => BitVec::resize(why.number, 8)` ends it with the number of the error.
+
+*A text to its end.* Linux may take a part of a text, and a signal can come first. `File::send_all` deals with both and calls itself after each. [`sending`](../../lib/native/sending.hthr) proves that it is two loops, one inside the other, and the reader reads those in its place. So it needs no stack.
+
+**What is left.** Files, arguments and an output with a buffer ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 
@@ -1826,7 +1850,11 @@ What happens in a loop happens in every round, so the plan looks at a whole loop
 whether there is a call.
 
 - **More words than registers.** A word that the loop never reads, and that is only needed after it, goes to a slot *before* the loop, and not in each round. One of these is what the caller has in `rbx`.
+  Code that only runs when the loop is left can stand inside it, and what it reads isn't read by the loop.
 - **A call in the loop.** The words that the loop reads and needs again after the call get registers that the callee keeps. What those held before goes to slots, again before the loop.
+
+An instruction with two operands puts its result over one of them. If the first one is needed later, the result goes over the second one, for `add`, `and`, `or`, `xor` and `imul`. If both are, a sum of two whole words is one
+`lea`, and only the rest is copied first. In `sha256_block` the three rules together took 84 instructions for a byte to 70, and gcc has 61.5.
 
 In the inner loop of a matrix product, nothing is saved any more. With the change that reads each loop once, and `scripts/race` on one Xeon:
 
@@ -1931,7 +1959,11 @@ This list was written before the optimizer, from the code that the reader gave. 
   right or made wider.
 - *Keep each buffer in one line of stores.* Every store must go to the newest version. Moving a load from before a store to after it is refused here, even if the indices differ, until
   the optimizer has rewritten it to read the new buffer.
-- *Don't choose places.* Fewer values that live at the same time is the most useful thing an optimizer can do for this stage. More than about 13 in a loop go to the stack.
+- *Don't sort operands for my sake.* `a + b` and `b + a` cost the same: the result goes over the one that isn't needed later. A comparison may have its constant on either side.
+- *Leave a product with a constant as one operation.* 3, 5 and 9 become an address with 2 cycles, and the others an `imul` with 3. Shifts and sums in place of one `imul` pay only for a
+  power of two, and for a constant next to one.
+- *Code after a loop may stand in the branch that leaves it.* It doesn't count as code of the loop.
+- *Don't choose places.* Fewer values that live at the same time is the most useful thing an optimizer can do for this stage. There are 15 registers. A word that the loop only passes on waits on the stack and costs nothing in a round, and from the 16th that a round uses, each use costs.
 
 **Costs for the choice of a form**, until the model does it. The unit is one simple instruction. Latencies are the range over the seven
 processors in the tables, and the counts are what this stage makes of the operation:
@@ -1942,7 +1974,7 @@ processors in the tables, and the counts are what this stage makes of the operat
 | compare | 1 with the branch or choice that uses it, 3 when kept as a value | |
 | `size`, `resize` to a smaller width, a constant, a bit that is known | 0 | |
 | `resize` to a larger width | 0 or 1 | nothing if the bits above are [clear already](#clearing-what-is-clear): after a load, an operation on 32 bits, or a shift to the right |
-| multiply | 1, with a latency of 3 or 4 | |
+| multiply | 1, with a latency of 3 or 4 | by 3, 5 or 9 it is 2 cycles, or 1 on some processors |
 | `high_product` | 1 to 3, with a latency of 3 or 4 | takes `rax` and `rdx`, so often a move before it and one after |
 | shift by a variable | 2 | the count must be in `rcx` |
 | load | 1, with a latency of 4 or 5 | |
@@ -2139,11 +2171,10 @@ and that the buffers are as long as the caller says.
 
 ### Who makes sure of a precondition
 
-`memcpy(to, from, n, …)` in Heather asks for proofs that `n` is no more than either length. C passes no proofs. So the code tests what it can before it computes anything:
+`memcpy(to, from, n, …)` in Heather asks for proofs that `n` is no more than either length. C passes no proofs. So the code tests what it can before it does anything else:
 
 ```text
-memcpy:  cld                 string instructions count upwards, whatever the caller did
-         call  separate      do to and from have a byte in common?
+memcpy:  call  separate      do to and from have a byte in common?
          cmp   eax, 0
          jne   next
          ud2                 yes: the program stops here
@@ -2176,11 +2207,10 @@ has code: first those from `std::core` and from the modules that declare what th
 has code, the precondition is assumed, and the output says what is missing for the first one: ``not tested: `read` can't make code for … (in `rank`)``. `by read(1)` asks for this about the second parameter, and fails with the reason.
 
 **The theorem covers them.** It has no hypothesis that the preconditions hold or that the buffers are separate. If a test fails, the program stops at the `ud2`, and nothing in the buffers has changed. If all of them succeed, the function has the proofs that it asked for.
-`memcpy` has 47 bytes, 33 for the drawing above, and 191 for the two tests.
-
-**What C calls is this start, not the function's own code.** If there is nothing to test, it is `cld` and a jump, 6 bytes. A C program may only call while the direction flag is clear, but nothing checks it. So the start clears the flag
-([who makes sure of it](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear)), and the theorem holds for a caller who left it set, too ([direction.hthr](../../lib/native/object/direction.hthr)). The program that `heather run` starts
-begins with `cld` for the same reason. In a file, `memcpy` is the start, and the function's own code has its whole name for people, such as `native::examples::buffers::memcpy`.
+A function without anything to test has no extra code, and its name is at its code.
+Nothing here is about the direction flag. A C program may only call while it is clear, but a caller who left it set gets the right answer, too: `cld` stands right in front of each string instruction
+([who makes sure of it](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear)).
+ `memcpy` has 47 bytes, 32 for the drawing above, and 191 for the two tests.
 
 **The tests take the same arguments as the function**, wherever they are. A test gives back each register that has an argument. Arguments beyond the sixth word stay on the stack, and the test
 reads them there. When it starts, two return addresses lie below them, its own and the function's:
@@ -2207,7 +2237,7 @@ A call from Heather has the proofs, so it needs no tests and goes to the functio
 
 **A file has each routine once.** Its code is one program: the exported functions, all that they call, directly or not, and the tests. The command finds what is called
 in the `needs` of the code (§7). If five functions call `mix`, or `mix` is exported, too, there is one `mix`. Functions that take the same buffers share one test for them. Calls inside of a
-file are finished when it is written, so no linker has to join them. The starts of the exported functions come last, with 16 bytes for each test.
+file are finished when it is written, so no linker has to join them. The calls and the jumps in the drawing come last, 16 bytes for each test.
 
 **Each routine has a theorem of its own**, since the kernel can't evaluate a whole file in one proof. They fit together because the file says beforehand what it claims
 ([placed.hthr](../../lib/native/object/placed.hthr)). For each routine it lists

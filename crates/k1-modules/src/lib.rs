@@ -27,7 +27,7 @@ pub use heather_elab_v2_arena::registry;
 mod registry_cache;
 use heather_elab_v2_arena::sha;
 mod reference;
-pub use reference::{Report, reference};
+pub use reference::{Report, reference, reference_where};
 mod receipt;
 mod schedule;
 mod storage;
@@ -373,7 +373,7 @@ impl<'a> Unit<'a> {
                     }
                     let tag = if req.kind == "ext" { 2 } else { 1 };
                     rows.push((req.name(), tag, digest(req.kind.as_bytes())));
-                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind == "decidable_eq", ..Form::default() }, false));
+                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind != "ext", ..Form::default() }, false));
                     widths.push(1);
                     derives.push(req);
                     continue

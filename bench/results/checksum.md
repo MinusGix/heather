@@ -1,20 +1,20 @@
 # checksum: what do the vector registers bring?
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:43 UTC, commit 5bda407bb  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The sum again, written with `Lanes<u32, 16>`: 16 words in a round, in four vector registers, with a theorem that this is what the loop of `sum` gives. gcc and rustc have the plain loop. rustc takes 8 words in a round at `-O`, and gcc none at `-O2`.
+The sum again, written with `Lanes<u32, 16>`: 16 words in a round, in four vector registers, with a theorem that this is what the loop of `sum` gives. gcc and rustc have the plain loop. rustc takes 8 words in a round at `-O`, and gcc none at `-O2`. **This was written for older machine code, with 0.99 instructions.**
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.17 (0.21) | 1.41 (1.91) | 0.19 (0.20) | 0.22 (0.23) |
-| 131,072 | 0.25 (0.28) | 1.40 (1.97) | 0.18 (0.18) | 0.26 (0.26) |
-| 4,194,304 | 0.45 (0.65) | 1.76 (2.31) | 0.42 (0.48) | 0.53 (0.96) |
-| instructions | 0.99 | 4.02 | 0.61 | 0.95 |
-| bytes of code | 204 | 35 | 246 | 116 |
+| 4,096 | 0.14 (0.15) | 1.00 (1.00) | 0.12 (0.15) | 0.17 (0.17) |
+| 131,072 | 0.17 (0.17) | 0.97 (0.98) | 0.11 (0.13) | 0.17 (0.17) |
+| 4,194,304 | 0.52 (0.64) | 1.21 (1.45) | 0.48 (0.55) | 0.48 (0.65) |
+| instructions | 0.91 | 4.02 | 0.61 | 0.95 |
+| bytes of code | 190 | 35 | 246 | 116 |
 
 ## Heather
 
@@ -104,40 +104,37 @@ In front of each instruction is how often it runs for one word. A dot stands for
 
 ```
 Heather                                               gcc -O2
-L1:                                                          ·  test rsi,rsi
-       ·  lea rax,[rsi-0x10]                                 ·  je L2
-       ·  mov ecx,0x0                                        ·  lea rdx,[rdi+rsi*4]
-       ·  movq xmm0,rcx                                      ·  xor eax,eax
-       ·  pshufd xmm0,xmm0,0x0                               ·  nop DWORD PTR [rax+rax*1+0x0]
-       ·  mov ecx,0x0                                 L1:
-       ·  movdqa xmm1,xmm0                                1.00  add eax,DWORD PTR [rdi]
-       ·  movdqa xmm2,xmm0                                1.00  add rdi,0x4
-       ·  movdqa xmm3,xmm0                                1.00  cmp rdi,rdx
-       ·  mov edx,0x10                                    1.00  jne L1
-       ·  cmp rdx,rsi                                        ·  ret
-       ·  ja L4                                                 nop DWORD PTR [rax+0x0]
-L2:                                                   L2:
-    0.07  cmp rcx,rax                                           xor eax,eax
-    0.07  ja L3                                                 ret
-    0.06  movdqu xmm4,XMMWORD PTR [rdi+rcx*4]                   cs nop WORD PTR [rax+rax*1+0x0]
-    0.06  movdqu xmm5,XMMWORD PTR [rdi+rcx*4+0x10]              nop DWORD PTR [rax]
-    0.06  movdqu xmm6,XMMWORD PTR [rdi+rcx*4+0x20]
-    0.06  movdqu xmm7,XMMWORD PTR [rdi+rcx*4+0x30]
+       ·  lea rax,[rsi-0x10]                                 ·  test rsi,rsi
+       ·  mov ecx,0x0                                        ·  je L2
+       ·  movq xmm0,rcx                                      ·  lea rdx,[rdi+rsi*4]
+       ·  pshufd xmm0,xmm0,0x0                               ·  xor eax,eax
+       ·  mov ecx,0x0                                        ·  nop DWORD PTR [rax+rax*1+0x0]
+       ·  movdqa xmm1,xmm0                            L1:
+       ·  movdqa xmm2,xmm0                                1.00  add eax,DWORD PTR [rdi]
+       ·  movdqa xmm3,xmm0                                1.00  add rdi,0x4
+       ·  cmp rsi,0x10                                    1.00  cmp rdi,rdx
+       ·  jb L3                                           1.00  jne L1
+L1:                                                          ·  ret
+    0.07  cmp rcx,rax                                           nop DWORD PTR [rax+0x0]
+    0.07  ja L2                                       L2:
+    0.06  movdqu xmm4,XMMWORD PTR [rdi+rcx*4]                   xor eax,eax
+    0.06  movdqu xmm5,XMMWORD PTR [rdi+rcx*4+0x10]              ret
+    0.06  movdqu xmm6,XMMWORD PTR [rdi+rcx*4+0x20]              cs nop WORD PTR [rax+rax*1+0x0]
+    0.06  movdqu xmm7,XMMWORD PTR [rdi+rcx*4+0x30]              nop DWORD PTR [rax]
     0.06  paddd xmm0,xmm4
     0.06  paddd xmm2,xmm5
     0.06  paddd xmm1,xmm6
     0.06  paddd xmm3,xmm7
     0.06  add rcx,0x10
-    0.06  mov edx,0x10
-    0.06  cmp rdx,rsi
-    0.06  jbe L2
-          jmp L4
-L3:
+    0.06  cmp rsi,0x10
+    0.06  jae L1
+          jmp L3
+L2:
        ·  mov rax,rcx
-       ·  jmp L5
-L4:
+       ·  jmp L4
+L3:
           mov rax,rcx
-L5:
+L4:
        ·  paddd xmm0,xmm1
        ·  paddd xmm2,xmm3
        ·  paddd xmm0,xmm2
@@ -147,20 +144,17 @@ L5:
        ·  paddd xmm0,xmm1
        ·  movq rcx,xmm0
        ·  cmp rax,rsi
-       ·  jae L7
-L6:
+       ·  jae L6
+L5:
           mov edx,DWORD PTR [rdi+rax*4]
           add rax,0x1
           add ecx,edx
           cmp rax,rsi
-          jb L6
-L7:
+          jb L5
+L6:
        ·  mov rax,rcx
        ·  ret
-a call starts here:
-       ·  cld
-       ·  jmp L1
-          nop DWORD PTR [rax+0x0]
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 0.99 for this machine code.
+`instructions` in bench/programs.toml is 0.91 for this machine code.

@@ -1,6 +1,6 @@
 ---
 title: An equation needs parentheses in the type of a have and as an argument
-status: open
+status: closed
 labels: [syntax,parser,ergonomics]
 area: language
 created: 2026-12-24
@@ -39,8 +39,10 @@ The same types are fine as the statement of a theorem. All of them check with pa
 
 ## Done when
 
-`a`, `b`, `d` and `f` check.
+`a`, `b`, `d` and `f` check, and `g` says what to write.
 
 ## Log
 
-- 2026-12-24: Also in the body of a `fn` that returns a `Sort`, behind an arrow in parentheses: `fn f(G: Sort, a, b: ℕ) → Sort { G ∧ (a <= b → a = b) }` says "expected type" at the second `a`. The same type is read in the statement of a theorem, and with `(a = b)` in parentheses. Found in lib/std/cost/native/notes.hthr, where a struct with two fields reads better anyway.
+- 2026-12-24: Done. In the type of a `have` or `let`, every `=` before the `:=` belongs to the equation. In a call only `f(name = v)` names a parameter, so `holds(x + 0 = b, e)` and `holds(p.fst = b, e)` are equations. `holds(x = b, e)` says that no parameter is named `x`, and that an equation has its own parentheses. Tests: `crates/k1-cli/tests/claims.hthr` and `claims.rs`.
+- 2026-12-24: Also in the body of a `fn` that returns a `Sort`, behind an arrow in parentheses: `fn f(G: Sort, a, b: ℕ) → Sort { G ∧ (a <= b → a = b) }` says "expected type" at the second `a`. The same type is read in the statement of a theorem, and with `(a = b)` in parentheses. Found in lib/std/cost/native/notes.hthr, where a struct with two fields reads better anyway. It is read now too.
+- 2026-12-24: One more: `have h: i + 0 = if i = i { i } else { 0 } := by omega;` says "expected ;, found `:=`" at the `:=`, also with parentheses around the `if`. `(if i = i { i } else { 0 }) = i := …` and `i + 0 = (i) := …` do parse. Found in [paths.hthr](../lib/std/linear/paths.hthr). It is read now, and so is a `match` there.

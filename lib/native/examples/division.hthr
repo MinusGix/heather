@@ -6,15 +6,15 @@ import native::forms;
 
 fn quotient_8(x, y: u8) → u8 { x / y }
 
-fn quotient_8_native → Native(quotient_8) { by read }
+fn quotient_8::native → Native(quotient_8) { by read }
 
 fn remainder_16(x, y: u16) → u16 { x % y }
 
-fn remainder_16_native → Native(remainder_16) { by read }
+fn remainder_16::native → Native(remainder_16) { by read }
 
 fn divided_mix(a, b, c, d: u32) → u32 { ((a / b) ⊕ (c % b)) + a % d + d / c + (a ⊕ b ⊕ c ⊕ d) }
 
-fn divided_mix_native → Native(divided_mix) { by read }
+fn divided_mix::native → Native(divided_mix) { by read }
 
 fn divided_often(a, b, c, d, e, g: u64) → u64 {
     let p := a / b;
@@ -26,39 +26,39 @@ fn divided_often(a, b, c, d, e, g: u64) → u64 {
     (p ⊕ q) + (r ⊕ s) + (t ⊕ u) + a + b + c + d + e + g + a / (g ⊕ p)
 }
 
-fn divided_often_native → Native(divided_often) { by read }
+fn divided_often::native → Native(divided_often) { by read }
 
 // The compiler divides by a constant with a multiplication.
 fn digit(x: u32) → Pair<u32, u32> { (x / 10, x % 10) }
 
-fn digit_native → Native(digit) { by read }
+fn digit::native → Native(digit) { by read }
 
 fn weekday(day: u32) → u32 { day % 7 }
 
-fn weekday_native → Native(weekday) { by read }
+fn weekday::native → Native(weekday) { by read }
 
 fn thousands(x: u16) → u16 { x / 1000 }
 
-fn thousands_native → Native(thousands) { by read }
+fn thousands::native → Native(thousands) { by read }
 
 // The two halves of a product of 128 bits.
 fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
 
-fn both_halves_native → Native(both_halves) { by read }
+fn both_halves::native → Native(both_halves) { by read }
 
 // The factor for 10 is a word, the one for 7 has a bit more, and for 14 a shift comes first.
 fn tenth(x: u64) → u64 { x / 10 }
 
-fn tenth_native → Native(tenth) { by read }
+fn tenth::native → Native(tenth) { by read }
 
 fn weeks(days: u64) → u64 { days / 7 }
 
-fn weeks_native → Native(weeks) { by read }
+fn weeks::native → Native(weeks) { by read }
 
 fn fortnights(days: u64) → u64 { days / 14 }
 
-fn fortnights_native → Native(fortnights) { by read }
+fn fortnights::native → Native(fortnights) { by read }
 
 fn below_second(nanoseconds: u64) → u64 { nanoseconds % 1000000000 }
 
-fn below_second_native → Native(below_second) { by read }
+fn below_second::native → Native(below_second) { by read }

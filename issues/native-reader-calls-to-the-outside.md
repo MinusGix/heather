@@ -1,6 +1,6 @@
 ---
 title: `by read` for a program that reads and writes
-status: open
+status: closed
 labels: [k1,native,reader]
 area: heather-in-heather
 milestone: [none]
@@ -8,15 +8,15 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-For the reader. Whole programs compile, with a theorem from the function to the machine ([design](../docs/native/compiler-design.md#a-whole-program)). But the code in the compiler's language is written by hand in [examples/pass](../lib/native/examples/pass.hthr) and `examples/hello`, for the `cat` 241 lines with their proof. What the reader has to turn into what:
+For the reader. Whole programs compile, with a theorem from the function to the machine ([design](../docs/native/compiler-design.md#a-whole-program)). But the code in the compiler's language is written by hand in [examples/pass](../lib/native/examples/pass.hthr), 241 lines with their proof. `by read` makes the calls that write (`lib/native/lent.hthr`), so [examples/hello](../lib/native/examples/hello.hthr) comes from its source. What is left is the input and its buffer. What the reader has to turn into what:
 
 | In the source | In the compiler's language |
 | --- | --- |
-| `out.send(t)` | a call of `Given::routine(Given::write(Sink::output))`, with the thing and the buffer. It gives the answer as a word, and the thing |
+| `out.send(t)` *(works)* | a call of `Given::routine(Given::write(Sink::output))`, with the thing and the buffer. It gives the answer as a word, and the thing |
 | `input.receive()` | a call of `Given::routine(Given::receive)`, with the thing and a buffer of the program. It gives the answer, the thing and the buffer |
 | the bytes that came | `Op::prefix(w8)` of that buffer |
 | `drop(t, n)`, for what is still to be sent | `Op::suffix(w8)` |
-| `main(input, out)` | a routine with the parameters `main_params(room, lends)`: the buffer first, if the program has one, and then the things |
+| `main(input, out)` | a routine with the parameters `main_params(room, lent)`: the buffer first, if the program has one, and then the things |
 
 Two points where the source and the code differ:
 

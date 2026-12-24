@@ -96,8 +96,6 @@ halfway.
 - **After a system call it's cleared again**, since our machine says nothing of the flags there. That is one byte.
 - **The programs written by hand** in [`lib/x86/Thread/Programs`](../../lib/x86/Thread/Programs) are called as the calling rules say. So a clear flag is part of `Called`, and it's part of `HasReturned` that they give it back ([Calls.hthr](../../lib/x86/Thread/Calls.hthr)).
 
-There is also a `cld` at the start of a program and of each function that C may call. It was built before the decision, does no harm, and goes away.
-
 The library's `copy` can then be `rep movsb` without a test (question 170). [A loop that copies by hand](../../issues/optimizer-loop-that-copies.md) comes after it.
 
 ## What checking costs

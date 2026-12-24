@@ -19,7 +19,7 @@ fn search(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
     lo
 }
 
-fn search_native → Native(search) { by read }
+fn search::native → Native(search) { by read }
 
 // The same without it. The chosen word says from where the next round loads, so it is a jump.
 fn search_plain(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
@@ -36,7 +36,7 @@ fn search_plain(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u
     lo
 }
 
-fn search_plain_native → Native(search_plain) { by read }
+fn search_plain::native → Native(search_plain) { by read }
 
 // The mark changes nothing for proofs. In the arm `omega` knows `i < n`, and the function is the
 // same as without the mark.
@@ -44,13 +44,13 @@ fn next_or_first(xs: List<u64>, n, i: u64, fits: n.toNat() <= len(xs), some: 0 <
     if Native::unguessable(i < n) { xs[i] } else { xs[0] }
 }
 
-fn next_or_first_native → Native(next_or_first) { by read }
+fn next_or_first::native → Native(next_or_first) { by read }
 
 fn below_ten(x, y: u64) → u64 { if Native::unguessable(x < 10) { ((x * y) ⊕ 5) + 1 } else { y } }
 
 theorem below_ten_is(x, y: u64): below_ten(x, y) == if x < 10 { ((x * y) ⊕ 5) + 1 } else { y } { Refl() }
 
-fn below_ten_native → Native(below_ten) { by read }
+fn below_ten::native → Native(below_ten) { by read }
 
 // A bit is marked as `use == true`. An arm that loads has to stay behind a jump, since the load is only
 // allowed there.
@@ -62,7 +62,7 @@ fn loaded(xs: List<u64>, i: u64, use: Bool) → u64 {
     }
 }
 
-fn loaded_native → Native(loaded) { by read }
+fn loaded::native → Native(loaded) { by read }
 
 // The second part costs enough for a jump of its own, but the first one can't be guessed.
 fn either(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u32 {
@@ -75,4 +75,4 @@ fn either(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u3
     t
 }
 
-fn either_native → Native(either) { by read }
+fn either::native → Native(either) { by read }

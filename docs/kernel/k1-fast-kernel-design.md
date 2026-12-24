@@ -323,6 +323,43 @@ the cache:
 A node takes 32 bytes, and not 24. The most memory that a check of std or x86 needs changed less than it does from run
 to run.
 
+### The value of a call
+
+The evaluator keeps one delayed argument for each open call and environment, so a call that is written twice in one body
+is worked out once. Since 2026-12-24 (question 104) it goes by the environment **from the innermost variable that the
+call mentions**, too. In
+
+```heather
+let rows := table(4, λ i => table(4, m(i)));
+λ i j => entry(rows, i, j)
+```
+
+the value of `rows` is written out where it is used, below `i` and `j`. It mentions neither, so it is now computed once.
+Before, it was computed again for each `i` and `j`, and in a recursion that multiplied.
+
+**Why the key says enough.** It is simpler than for types, since nothing has to be inferred:
+
+- What a call computes depends on the term, on the entries of the variables in it, and on the universes that the
+  environment came with. `lookup` is the only way from a term to its environment, and it takes the entry of the variable
+  that is written there. The delayed parts of a call get the same environment.
+- An environment is a list from the inside out, and what it says is never changed. So the row of the innermost variable fixes
+  every entry outside of it, and the universes, which are those of the end of the list.
+- The same term with the same row therefore looks up the same entries. What is farther in is never looked up.
+
+The kernel now takes two calls as equal in more cases without computing them, since they are the same delayed argument.
+A wrong key would therefore be worse than for types: `a_wrong_call_would_prove_a_false_equation` in
+[`recheck.rs`](../../crates/k1-arena/src/recheck.rs) damages one, and `g(0)(1) = g(0)(2)` passes.
+
+**Tests.** `remembered.rs` doubts the calls like the types. Wherever a call was found in another environment, it is
+written out in both, and has to be the same term. If somebody computed it, it is computed once more in the second one, and
+has to be the same in every part. For that, calls go by their whole environment, so nothing remembered from elsewhere
+gets into the comparison. On 2026-12-24 these were 27.0 million calls, 10.0 million of them computed again.
+
+**What it gives.** The kernel takes 10.0 % fewer steps for std, 10.3 % for x86 and 6.0 % for native. One proof takes
+noticeably more, `Cat::whole` with 7.5 million steps for 5.0. In time that is little: to check one file with its imports
+in the cache takes 1.3 % fewer instructions for `Parsed.hthr`, 0.4 % and 0.3 % fewer for `table.hthr` and `Slots.hthr`,
+and 0.7 % more for `Memory.hthr`. What counts is that no `let` can multiply the work anymore, whatever stands around it.
+
 ## 7. Comparing terms
 
 Order of attempts for two terms of a known type:

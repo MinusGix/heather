@@ -1,49 +1,67 @@
-use heather_syntax_v2::{Ast, DeclId, Item, Surface};
-use std::collections::BTreeSet;
+//! A part of the library, from its source to the independent kernel.
+use super::arena::Module;
+use heather_k1::{Env, Kind, Node, wire};
+use heather_k1_modules::files;
+use heather_syntax_v2::{Item, parse_file};
+use std::{fs, path::Path, time::Instant};
 
-// Count the promoted declarations and theorems, including K1 helpers.
-pub fn count(ast: &Ast<'_>, counts: &mut (usize, usize)) {
-    let mut names = BTreeSet::new();
-    for (name, item) in named_items(ast) {
-        if matches!(item, Item::Theorem(..)) {
-            counts.1 += 1;
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
+
+/// Elaborate a file of `lib/` and all that it imports, and replay it.
+///
+/// Nothing here is a number that somebody wrote down. A count of declarations
+/// changes in each branch that adds one, and then no two of them fit together.
+/// What is counted is in the source, so the source says how many there are.
+pub fn load(entry: &str) -> (Module, Env) {
+    let root = Path::new(ROOT);
+    let path = root.join(entry);
+    let sources = files::discover(&path, Some(root), fs::read_to_string(&path).unwrap()).unwrap();
+    let mut module = Module::default();
+    let mut decls = Vec::new();
+    for (i, file) in sources.iter().enumerate() {
+        for import in &file.imports {
+            assert!(sources[..i].iter().any(|s| s.name == *import), "{} imports {import}, which isn't there", file.name);
         }
-        counts.0 += 1;
-        // An instance has no name of its own.
-        let unnamed = ast.syntax.iter().any(|s| matches!(s, Surface::Instance(id) if std::ptr::eq(&ast[*id].kind.item, item)));
-        assert!(unnamed || names.insert(name.clone()), "two declarations are called {name}");
+        for word in ["sorry", "defer("] { assert!(!file.text.contains(word), "{}: {word}", file.name) }
+        let mut ast = parse_file(&file.text);
+        assert!(ast.errors.is_empty(), "{}: {:?}", file.name, ast.errors.first());
+        // The parser has read the whole file, and left nothing out.
+        let written = file.text.lines().filter(|line| line.trim_start().trim_start_matches("priv ").starts_with("theorem ")).count();
+        let read = ast.decls.iter().filter(|d| matches!(d.kind.item, Item::Theorem(..))).count();
+        assert_eq!(read, written, "{}: theorems", file.name);
+        ast.roots.drain(..file.imports.len());
+        module.extend_with(&ast, |d| decls.push(d))
+            .unwrap_or_else(|e| panic!("{}", files::diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message)));
     }
+    let bytes = wire::encode(&decls).unwrap();
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    assert_eq!(env.len(), module.env().len());
+    assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
+    eprintln!("{entry}: {} files, {} globals, {} bytes", sources.len(), env.len(), bytes.len());
+    (module, env)
 }
 
-/// `generate decidable_eq(T);`, which is parsed as an axiom with a mark.
-pub fn generated(ast: &Ast<'_>, id: DeclId) -> bool { ast.syntax.contains(&Surface::Generate(id)) }
-
-// A reopened namespace shares its qualified names with earlier blocks.
-pub fn named_items<'a>(ast: &'a Ast<'_>) -> Vec<(String, &'a Item)> {
-    fn visit<'a>(ast: &'a Ast<'_>, ids: &[DeclId], prefix: &str, out: &mut Vec<(String, &'a Item)>) {
-        for &id in ids {
-            let item = &ast[id].kind.item;
-            let header = match item {
-                Item::Namespace(ns, members) => {
-                    visit(ast, members, &format!("{prefix}{}::", ast[ns.kind]), out);
-                    continue;
-                }
-                Item::Import(..) | Item::Register(..) => continue,
-                _ if generated(ast, id) => continue,
-                Item::Theorem(h, ..) | Item::Fn(h, ..) | Item::Inductive(h, ..) | Item::Struct(h, ..) => h,
-                Item::Axiom(..) => panic!("axiom in library"),
-                _ => panic!("unexpected declaration"),
-            };
-            // `fn A::f` is `f` in the namespace `A`.
-            let owner = ast.syntax.iter().find_map(|s| match s {
-                Surface::Qualifier(n, path) if *n == header.name => Some(path.as_slice()),
-                _ => None,
-            }).unwrap_or_default();
-            let name = owner.iter().chain([&header.name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
-            out.push((format!("{prefix}{name}"), item));
+/// Load a part of the library, and compute these programs of it.
+pub fn run(entry: &'static str, programs: &'static [(&str, bool)], bench: bool) {
+    let test = move || {
+        let (module, env) = load(entry);
+        let global = |name: &str| Node::Const(module.lookup(name).unwrap_or_else(|| panic!("{entry} has no `{name}`")), vec![]).expr();
+        for &(name, expected) in programs {
+            let call = global(name);
+            let answer = global(if expected { "true" } else { "false" });
+            let mut times: Vec<_> = (0..if bench { 6 } else { 1 }).map(|_| {
+                let start = Instant::now();
+                let value = env.whnf(0, &call, 100_000_000).unwrap_or_else(|err| panic!("{name}: {err:?}"));
+                let time = start.elapsed().as_nanos();
+                assert_eq!(value, answer, "{name}");
+                time
+            }).collect();
+            eprintln!("{name}={expected} first ns {}", times[0]);
+            if bench {
+                times[1..].sort_unstable();
+                eprintln!("{name} median ns {}", times[3]);
+            }
         }
-    }
-    let mut items = Vec::new();
-    visit(ast, &ast.roots, "", &mut items);
-    items
+    };
+    std::thread::Builder::new().stack_size(128 << 20).spawn(test).unwrap().join().unwrap();
 }

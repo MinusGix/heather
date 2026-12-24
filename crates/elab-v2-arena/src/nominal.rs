@@ -1090,6 +1090,9 @@ impl Arena {
         self.given_fields(module, ty, &mut HashMap::default(), 0)
     }
 
+    /// `r.x` as what `x` was given, for each record in a term that shows its fields.
+    pub(super) fn fields_shown(&mut self, module: &Module, x: E) -> Result<E> { self.given_fields(module, x, &mut HashMap::default(), 0) }
+
     fn given_fields(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.tick(d)?;
@@ -1183,7 +1186,7 @@ impl Arena {
         stack.truncate(extra);
         Ok(Some(value))
     }
-    fn index_domains(
+    pub(super) fn index_domains(
         &mut self,
         module: &Module,
         id: u32,
@@ -1224,7 +1227,7 @@ impl Arena {
         self.parts.retain(|p| p.0 < start);
         Ok(body)
     }
-    fn bind_pi(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
+    pub(super) fn bind_pi(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
         for &(name, t) in ds.iter().rev() { body = self.binder(Pi(t, body), name)? }
         Ok(body)
     }
@@ -1810,6 +1813,7 @@ impl Elab<'_, '_> {
                                 }
                             }
                             Pattern::Path(..) => row.columns.push((pos, Test::Path(p))),
+                            Pattern::Tuple(_) if self.only_value(p, self.ctx[pos].1, d)? => {}
                             Pattern::Tuple(_) => row.columns.push((pos, Test::Tuple(p, 0))),
                             Pattern::Field(..) | Pattern::Rest => return Err("expected a constructor around this field".into()),
                         }
@@ -2042,6 +2046,11 @@ impl Elab<'_, '_> {
         } else if self.deep {
             self.part_children(x, n, &[(0, 0, 0)]);
         }
+    }
+
+    /// Whether this is `()` for a value of `Unit`, which has no other.
+    fn only_value(&mut self, pat: s::PatId, ty: E, d: usize) -> Result<bool> {
+        Ok(matches!(&self.ast[pat].kind, Pattern::Tuple(ps) if ps.is_empty()) && matches!(self.a.whnf(self.module, ty, d)?, t if matches!(self.a.get(t), Unit(_))))
     }
 
     /// Refuse a pattern that can't be about a value of this type.
@@ -2408,7 +2417,7 @@ impl Elab<'_, '_> {
     }
 
     // The induction hypotheses of a constructor with its fields at `start`.
-    fn push_children(
+    pub(super) fn push_children(
         &mut self, children: &[(usize, u16, usize)], start: usize, motives: &[E], params: usize,
     ) -> Result<()> {
         for &(pos, child, arity) in children {
@@ -2905,6 +2914,7 @@ impl Elab<'_, '_> {
                         }
                     }
                     Pattern::Path(..) if i < fields => row.columns.push((start + i, Test::Path(p))),
+                    Pattern::Tuple(_) if i < fields && self.only_value(p, self.ctx[start + i].1, d)? => continue,
                     Pattern::Tuple(_) if i < fields => row.columns.push((start + i, Test::Tuple(p, 0))),
                     _ => return Err("expected binder or constructor".into()),
                 }

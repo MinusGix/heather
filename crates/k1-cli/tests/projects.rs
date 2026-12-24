@@ -144,7 +144,7 @@ fn init_keeps_what_is_there() {
     assert_eq!(home.read("old/src/deep/facts.hthr"), "import std::data::bitvec::core;\nfn three -> u64 { 3 }\n");
     assert!(home.ok("old", &["check"]).starts_with("old: checked 1 declaration in 1 file"));
     assert!(home.ok("old", &["run", "deep::facts::three"]).starts_with("3\n"));
-    home.refuses("old", &["build"], &["lists no functions to build", "exports = [\"main::sum\"]"]);
+    home.refuses("old", &["build"], &["this project has nothing to build", "exports = [\"main::sum\"]"]);
     home.refuses("old", &["init"], &["is a project"]);
     home.refuses(".", &["new", "old"], &["already exists and is not empty", "`heather init`"]);
 
@@ -325,6 +325,20 @@ fn of_known(k: Known) → u64 { 1 }
     ] {
         home.refuses("hello", &[&["run"], args].concat(), &[says]);
     }
+
+    // A project can have a program and functions for C.
+    home.refuses("hello", &["run"], &["src/main.hthr: this file has no `fn main`"]);
+    home.edit("hello/src/main.hthr", "import std::word;\n", "import std::word;\nimport std::world::output;\n");
+    home.edit("hello/src/main.hthr", "// Both sides", "fn main(out: &mut Output) → u8 { let _ := out.send(if sum([1, 2]) = 3 { b\"three\\n\" } else { b\"no\\n\" }); 5 }\n\n// Both sides");
+    let out = home.heather("hello/src").env("PATH", "").arg("run").output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(5), &b"three\n"[..], &b""[..]));
+    home.refuses("hello", &["build", "--proof", "proof.hthr"], &["--proof takes one of them"]);
+    // The report is about the functions for C. A script gets nothing but JSON.
+    let said = home.ok("hello", &["build", "--report", "--json"]);
+    assert!(said.starts_with("[{\"function\":\"main::sum\"") && said.trim_end().ends_with("}]"), "{said}");
+    home.ok("hello", &["build"]);
+    assert_eq!(home.names("hello/target"), ["cache", "hello", "hello.h", "hello.o"]);
+    assert_eq!(Command::new(home.0.join("hello/target/hello")).output().unwrap().stdout, b"three\n");
 }
 
 /// A run asks the compiler five questions, and each starts from what the ones before it have

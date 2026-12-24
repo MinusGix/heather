@@ -43,3 +43,5 @@ and `ground` could do both cases of `UfImage::right_join` with it. They are writ
 ## Done when
 
 `in_either` and `in_same` are one `by ground` each, and `one` and `two` are proved.
+
+A premise about a value of `Unit` is [[ground-one-value-of-unit]].

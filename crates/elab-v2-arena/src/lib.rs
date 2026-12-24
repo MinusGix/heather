@@ -2,12 +2,15 @@
 //! Declaration-local, elaboration experiment.
 mod blame;
 mod block;
+mod leave;
 mod condition;
 mod loops;
 mod lend;
 pub use lend::Lends;
 mod bridge;
 pub mod derive_wire;
+mod derive_show;
+mod format;
 mod decreases;
 mod tactics;
 mod plainer;
@@ -167,6 +170,8 @@ impl From<&'static str> for Box<Error> {
 }
 type Result<T> = std::result::Result<T, Box<Error>>;
 const PAIR: &str = "std::core::pair";
+/// `A × B`, the type of a pair. The parser makes it a call.
+const PRODUCT: &str = "×";
 const NOT_A_PART: &str = "expected recursive child";
 
 fn strip_groups(ast: &s::Ast<'_>, mut id: Index) -> Index {
@@ -290,8 +295,12 @@ pub struct Module {
     // Imported slots that were filled after later ones, in that order.
     late: Vec<u32>,
     derivations: derive_wire::Prefix,
+    /// The type that `generate show` writes an instance for right now.
+    generating: Option<u32>,
     tactics: Option<Box<omega::State>>,
     guesses: std::cell::RefCell<guess::Guesses>,
+    /// The classes that say how a term is read, taken apart.
+    ways: std::cell::RefCell<HashMap<u32, std::sync::Arc<tactics::reading::Ways>>>,
     intern: bool,
     auto_intern: bool,
     scratch: Option<Box<Scratch>>,
@@ -390,6 +399,7 @@ impl Module {
             producers: Default::default(),
             tactics: None,
             guesses: Default::default(),
+            ways: Default::default(),
             intern,
             auto_intern: false,
             // A de Bruijn index is syntax. Its type is still checked in
@@ -414,6 +424,7 @@ impl Module {
             observations: HashMap::default(),
             instances: Trie::default(),
             derivations: Default::default(),
+            generating: None,
             delta: RegistryDelta::default(),
             reads: Default::default(),
             head_names: Default::default(),
@@ -823,7 +834,8 @@ impl Module {
         };
         let anonymous = ast[root].kind.instance && ast[h.name.kind] == "instance"
             && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
-        let name = if anonymous { format!("$instance{}", self.len()).into() }
+        let name = if anonymous && let Some(target) = self.generating { format!("{}::show", self.global_name(target)).into() }
+            else if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
         if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
         arena.levels.bind(ast, &[h])?;
@@ -839,6 +851,8 @@ impl Module {
                 ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
                 el.own = Some((h.name.kind, lends.clone()));
             }
+            if !function { el.settle_statement()?; }
+            if !el.unfilled.is_empty() { el.fill_statement()?; }
             el.a.finish_statement(el.module)?;
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
@@ -1116,7 +1130,10 @@ struct Elab<'a, 'b> {
     // The `&mut` arguments and the head of the call that is running.
     open: Vec<Index>,
     // How the arms of the matches around this place end.
-    ends: Vec<(Index, std::rc::Rc<lend::Ending>)>,
+    ends: Vec<(Index, std::rc::Rc<leave::Ended<'a>>)>,
+    // What this place can leave: the function, and the loops in it that can
+    // end early. Nothing in a function without `return` or `?`.
+    targets: Vec<leave::Target>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
@@ -1182,6 +1199,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ran: vec![],
             open: vec![],
             ends: vec![],
+            targets: vec![],
             moved: vec![],
             equations: vec![],
             arms: vec![],
@@ -1292,7 +1310,7 @@ impl<'a> Elab<'a, '_> {
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
-            _ if self.is_open_number(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
+            _ if self.is_open_literal(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
             // `Some(0)` still has a number that waits for its type.
             _ => match self.while_waiting(true, |el| el.first_tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
                 Ok(x) => return Ok(x),
@@ -1328,12 +1346,30 @@ impl<'a> Elab<'a, '_> {
         if matches!(self.ast[i].kind, X::Hole(None)) || self.a.unsolved(t)? != 0 { self.argument(i, (t, rest.into()), d) } else { self.check(i, t, d) }
     }
 
-    /// Whether this is a number of a type that something else has to tell.
-    /// It is one of `Nat` if nothing does.
-    fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
+    /// `(a, b, c)` as a value of `t`, which has to be `A × (B × C)`.
+    fn tuple(&mut self, i: Index, xs: &[Index], t: E, d: usize) -> Result<E> {
+        let [first, others @ ..] = xs else { return Err("expected a pair".into()) };
+        if others.is_empty() { return self.check(*first, t, d + 1) }
+        let goal = self.a.built(self.module, t, d)?;
+        let Some((make, ty)) = self.library_pair(goal)? else {
+            let ty = self.format_local(t, self.ctx.len());
+            return Err(tactics::err(format!("`(a, b, c)` is `(a, (b, c))`, and here the last {} parts have to make one `{ty}`", xs.len())).at(self.ast[i].span))
+        };
+        let Pi(a, rest) = self.a.get(ty) else { return Err("expected a pair".into()) };
+        let x = self.component_of(*first, (a, rest), d + 1)?;
+        let rest = self.a.supply(self.module, rest, x)?;
+        let Pi(b, _) = self.a.get(rest) else { return Err("expected a pair".into()) };
+        let y = self.tuple(i, others, b, d + 1)?;
+        self.a.apply(make, &[x, y])
+    }
+
+    /// Whether this is a number, or `[a, b]`, of a type that something else has
+    /// to tell. It is one of `Nat`, or a list, if nothing does.
+    fn is_open_literal(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
         // Looking for a name imports it, so that comes last.
         let others = |el: &Self| el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some();
-        if !self.only_numbers(i) || !others(self) { return Ok(false) }
+        let open = if self.only_numbers(i) { others(self) } else { self.only_listed(i) && self.others_from_lists() };
+        if !open { return Ok(false) }
         let t = self.a.whnf(self.module, t, d)?;
         Ok(self.a.open_head(t))
     }
@@ -1465,9 +1501,9 @@ impl<'a> Elab<'a, '_> {
     ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
         // `f` can take entries off these, as well as add some.
-        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
+        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len()];
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
@@ -1478,7 +1514,7 @@ impl<'a> Elab<'a, '_> {
         }
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undone {
-            (self.pending, self.inferred, self.late, self.unfilled, self.guesses) = kept;
+            (self.pending, self.inferred, self.late, self.unfilled, self.guesses, self.targets) = kept;
             self.ctx.truncate(sizes[0]);
             self.lets.truncate(sizes[1]);
             self.locals.truncate(sizes[2]);
@@ -1498,6 +1534,7 @@ impl<'a> Elab<'a, '_> {
             self.equations.truncate(sizes[15]);
             self.arms.truncate(sizes[16]);
             self.passed.truncate(sizes[17]);
+            self.facts.truncate(sizes[18]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1539,7 +1576,7 @@ impl<'a> Elab<'a, '_> {
                     (X::Hole(_), _) => 5,
                     (X::Lambda(ps, _), _) if self.awaits_domain(ps, ty, d)? => 3,
                     _ if self.a.unsolved(ty)? == 0 => 0,
-                    _ if self.is_open_number(source, ty, d)? => 2,
+                    _ if self.is_open_literal(source, ty, d)? => 2,
                     _ => 1,
                 };
                 best = best.min((rank, i));
@@ -1642,7 +1679,7 @@ impl<'a> Elab<'a, '_> {
             X::Hole(None) => return Err(self.hole(None, t)),
             &X::Hole(Some(name)) => { self.pass_hole(name.kind, t, i)?; return self.a.fresh(self.ctx, t) }
             // This call ran before its statement.
-            X::Call(..) if self.ran.iter().any(|r| r.0 == i) => {}
+            X::Call(..) | X::Try(_) if self.ran.iter().any(|r| r.0 == i) => {}
             &X::Group(x) => {
                 if self.is_named_goal(i, x) { self.only_a_proof(i, t)?; }
                 return self.check_at(x, t, d + 1, body)
@@ -1657,6 +1694,12 @@ impl<'a> Elab<'a, '_> {
             X::Tuple(xs) if xs.is_empty() => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
+            }
+            // `(a, b, c)` is `(a, (b, c))`.
+            X::Tuple(xs) if xs.len() > 2 => {
+                let goal = self.a.built(self.module, t, d)?;
+                if self.library_pair(goal)?.is_none() { return self.check_inferred(i, t, d, body) }
+                return self.tuple(i, xs, t, d);
             }
             X::Tuple(xs) if xs.len() == 2 => {
                 let mut goal = self.a.built(self.module, t, d)?;
@@ -1726,7 +1769,7 @@ impl<'a> Elab<'a, '_> {
                 }
                 let compared = if open { self.match_sides(scope, x, y) } else if self.module.explaining { self.equate(x, y) } else { Ok(()) };
                 if compared.is_err_and(|e| e.message == "type mismatch") {
-                    return Err(self.unequal(t, x, y, d));
+                    return Err(self.unequal("Refl()", t, x, y, d));
                 }
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 // Either end will do. The other may be a long computation, which K1
@@ -1772,7 +1815,7 @@ impl<'a> Elab<'a, '_> {
                     }
                     goal = cod;
                 }
-                let mut x = self.check(*body, goal, d + 1)?;
+                let mut x = self.own_body(*body, goal, d + 1)?;
                 for &(name, dom) in self.ctx[start..].iter().rev() { x = self.a.binder(Lam(dom, x), name)?; }
                 self.ctx.truncate(start);
                 self.locals.retain(|&i| i < start);
@@ -2049,7 +2092,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if (self.only_numbers(x) && !self.only_numbers(y) || self.only_listed(x) && !self.only_listed(y)) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
+        } else if self.second_tells(x, y) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
@@ -2085,13 +2128,14 @@ impl<'a> Elab<'a, '_> {
     fn infer_inner(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         self.a.tick(d)?;
         let d = d + 1;
-        if matches!(self.ast[i].kind, X::Call(..)) {
+        if matches!(self.ast[i].kind, X::Call(..) | X::Try(_)) {
             if !self.ran.is_empty() && let Some(answer) = self.answered(i)? { return Ok(answer) }
             if let Some(place) = self.marked(i) { return self.lent_here(i, place, d) }
         }
         let (x, t) = match &self.ast[i].kind {
             X::By(block) => return self.by_alone(*block, d),
             X::Hole(_) => return Err("unsolved hole (its type is not known here)".into()),
+            X::Try(_) => return Err(self.cannot_leave("?")),
             &X::Group(x) => {
                 let found = self.infer_open(x, d)?;
                 if self.is_named_goal(i, x) { self.only_a_proof(i, found.1)?; }
@@ -2123,8 +2167,15 @@ impl<'a> Elab<'a, '_> {
                 let t = self.a.put(Sigma(a, b))?;
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
+            X::Tuple(xs) if xs.len() > 2 && self.module.library(PAIR, "Pair::mk").is_some() => {
+                let parts = xs.iter().map(|&x| self.infer(x, d)).collect::<Result<Vec<_>>>()?;
+                let mut parts = parts.into_iter().rev();
+                let last = parts.next().unwrap();
+                return parts.try_fold(last, |rest, x| self.paired(x, rest));
+            }
             X::Nat(n) => (self.a.number(literal(self.ast[*n])?)?, Nat),
             X::Str(s) => return self.text(self.ast[*s], d),
+            X::Format(values, end) => return self.formatted(values, *end, d),
             X::Unary(s::Unary::Not, a) if let Some((class, method)) = self.module.operator("!") => {
                 return self.linked_call(class, method, [*a], d);
             }
@@ -2150,6 +2201,7 @@ impl<'a> Elab<'a, '_> {
                 let (b, r) = self.ty(*b, d)?;
                 (Pi(a, self.a.shift(b, 1)?), Sort(self.a.levels.max(l, r)?))
             }
+            &X::Within(family) => return self.within_range(family, d),
             X::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Iff), a, b)
                 if let Some(term) = self.connective(*op, *a, *b, d)? => return Ok(term),
             X::Binary(Binary::Iff, a, b) => {
@@ -2166,7 +2218,7 @@ impl<'a> Elab<'a, '_> {
             X::Lambda(ps, b) => {
                 let n = self.ctx.len();
                 self.params(ps, d)?;
-                let (mut x, mut t) = self.infer(*b, d)?;
+                let (mut x, mut t) = self.outside(|el| el.infer(*b, d))?;
                 for &(name, a) in self.ctx[n..].iter().rev() {
                     x = self.a.binder(Lam(a, x), name)?;
                     t = self.a.binder(Pi(a, t), name)?;
@@ -2192,6 +2244,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
             X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),
+            X::Call(h, args) if self.name(*h) == Some(PRODUCT) => return self.product([args[0].kind.value, args[1].kind.value], d),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
             X::Call(h, args) if let [a] = args.as_slice() && self.unbound(*h, declared::INVERSE) => {
                 let x = self.infer(a.kind.value, d)?;

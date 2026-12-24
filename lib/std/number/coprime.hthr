@@ -8,6 +8,20 @@ theorem nine_and_sixteen: Coprime(9, 16) { Refl() }
 namespace Coprime {
     theorem one(a: ℕ): Coprime(a, 1) { gcd_one(a) }
 
+    theorem of_multiples({ g, q, r: ℕ }, pos: 0 < g, greatest: gcd(g * q, g * r) = g): Coprime(q, r) {
+        Nat::mul_cancel(pos, calc {
+            g * gcd(q, r) = gcd(g * q, g * r) := sym(_, _, gcd_mul(g, q, r)),
+            = g := greatest,
+            = g * 1 := by ring,
+        })
+    }
+
+    // What is left when both are divided by their greatest common divisor.
+    theorem quotients({ a, b: ℕ }, some: 0 < b): Coprime(a / gcd(a, b), b / gcd(a, b)) {
+        have ⟨left, right⟩ := gcd_divides(a, b);
+        of_multiples(gcd_pos(a, b, some), by rw(left.times_quotient, right.times_quotient))
+    }
+
     theorem symm({ a, b: ℕ }, h: Coprime(a, b)): Coprime(b, a) {
         have same: gcd(b, a) = gcd(a, b) := gcd_comm(b, a);
         rw(h) in same;

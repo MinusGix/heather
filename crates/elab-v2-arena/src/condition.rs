@@ -52,6 +52,8 @@ impl Module {
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk"]),
+            (&["?", "return", "break", "continue"], &["Leaving", "Leaving::then", "Lower", "Lower::mk", "Loop::repeat_until", "Loop::repeat_until_unfold", "Loop::repeat_until_next",
+                "Loop::count_until", "Loop::count_until_unfold", "Loop::count_until_next", "Loop::count_by_until", "Loop::count_by_until_unfold", "Loop::count_by_until_next", "Loop::each_until", "Loop::each_until_unfold"]),
             (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List", "Operator::Source", "coming", "ended"]),
             (&["!", "!="], &["Bool::not", "Condition::not", "Condition::not_not"]),
             (&["&&"], &["Bool::and", "Condition::and", "Condition::left", "Condition::right", "Condition::not_both", "Or"]),
@@ -74,9 +76,10 @@ impl Module {
 /// The expressions directly inside an expression, and its statements.
 pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mut Vec<s::StmtId>) {
     match &ast[i].kind {
-        X::Group(x) | X::Unary(_, x) | X::Project(x, _) | X::Try(x) | X::By(x) | X::Lambda(_, x) => out.push(*x),
+        X::Group(x) | X::Unary(_, x) | X::Project(x, _) | X::Try(x) | X::By(x) | X::Lambda(_, x) | X::Within(x) => out.push(*x),
         X::Binary(_, a, b) => out.extend([*a, *b]),
         X::Tuple(xs) => out.extend(xs),
+        X::Format(values, _) => out.extend(values.iter().map(|v| v.1)),
         X::Generic(f, args, _) | X::Call(f, args) => {
             out.push(*f);
             out.extend(args.iter().map(|a| a.kind.value));
@@ -592,8 +595,8 @@ impl Elab<'_, '_> {
         let mut facts = vec![];
         if matches!(c.shape, Shape::Bit) {
             facts.push(e);
-            if let Some(m) = self.measured {
-                let m = self.a.shift(m.measure, (self.ctx.len() - m.header.params.len()) as u32)?;
+            if let Some(m) = self.measured && m.by.is_none() && let Some(measure) = m.measure {
+                let m = self.a.shift(measure, (self.ctx.len() - m.header.params.len()) as u32)?;
                 facts.extend(self.positive_measure(&c, yes, e, m)?);
             }
         } else {
@@ -624,9 +627,15 @@ impl Elab<'_, '_> {
     /// Choose between two arms, elaborated by `body`.
     pub(super) fn choose(&mut self, c: &Condition, goal: E, arms: [Index; 2], name: Option<SymId>,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
+    { self.choose_with(c, goal, arms, false, name, body, d) }
+
+    /// The same, where an arm goes on with something that `wants` its facts.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn choose_with(&mut self, c: &Condition, goal: E, arms: [Index; 2], wants: bool, name: Option<SymId>,
+        body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
     {
         // In a proof, a fact can need the step that this arm allows.
-        let proof = self.proving && self.says_something(goal)? && !self.holds_data(goal, &mut vec![], d)?;
+        let proof = wants || self.proving && self.says_something(goal)? && !self.holds_data(goal, &mut vec![], d)?;
         let [yes, no] = arms.map(|i| proof || self.wants_facts(i));
         let yes = self.side(c, true, yes, name, goal, body)?;
         let no = self.side(c, false, no, name, goal, body)?;

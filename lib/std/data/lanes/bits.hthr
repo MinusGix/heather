@@ -1,0 +1,90 @@
+// The answers of all lanes as the bits of one word, so that a program can count them or find the first.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::data::bitvec::bits;
+import std::data::bitvec::core;
+import std::data::bitvec::count;
+import std::data::bitvec::shift_nat;
+import std::word;
+import self::core;
+
+namespace Lanes {
+    // Whether lane `j` passes. Past the last lane nothing does.
+    fn passes({ n: Nat }, x: Lanes<Bool, n>, j: Nat) → Bool {
+        match nth(x.items, j) {
+            Some(b) => b,
+            None => false
+        }
+    }
+
+    // Bit `j` is lane `j`. The type that is wanted says how long the word is.
+    fn bits({ n, m: Nat }, x: Lanes<Bool, n>) → BitVec(m) { BitVec::tabulate(m, passes(x)) }
+
+    namespace passes({ n: Nat }, x: Lanes<Bool, n>) {
+        theorem of_nth(j: Nat, { b: Bool }, h: nth(x.items, j) = Some(b)): passes(x, j) = b {
+            cong_fn(λ(o: Option<Bool>) => match o {
+                Some(b) => b,
+                None => false
+            }, h)
+        }
+
+        theorem of_lane(j: Nat, less: j < n): passes(x, j) = x.lane(j, less) { of_nth(x, j, at_nth(x.items, j, _)) }
+
+        theorem nth_is(j: Nat, less: j < n): nth(x.items, j) = Some(passes(x, j)) { chain(at_nth(x.items, j, _), cong_fn(λ b => Some(b), flip(of_lane(x, j, less)))) }
+
+        theorem past(j: Nat, over: n <= j): passes(x, j) = false {
+            match o: nth(x.items, j) {
+                None => cong_fn(λ(o: Option<Bool>) => match o {
+                    Some(b) => b,
+                    None => false
+                }, o),
+                Some(b) => {
+                    have inside: j < len(x.items) := nth_some_below(x.items, j, b, o);
+                    have full: len(x.items) = n := x.full;
+                    false_elim(by omega)
+                }
+            }
+        }
+
+        theorem within(j: Nat, yes: passes(x, j) = true): j < n {
+            match lt_or_ge(j, n) {
+                Inl(less) => less,
+                Inr(over) => false_elim(impossible_tf(chain(flip(yes), past(x, j, over))))
+            }
+        }
+
+        theorem none(j: Nat, no: any(x) = false): passes(x, j) = false {
+            match lt_or_ge(j, n) {
+                Inl(less) => any_bit_refute(x.items, λ b => b, no)(_, nth_mem(x.items, j, _)(nth_is(x, j, less))),
+                Inr(over) => past(x, j, over)
+            }
+        }
+
+        theorem some(yes: any(x) = true): ∃ j: Nat, passes(x, j) = true {
+            let one := any_bit_sound(x.items, λ b => b, yes);
+            let place := mem_to_nth(x.items, one.witness, one.proof.fst);
+            ⟨place.witness, chain(of_nth(x, place.witness, place.proof.snd), one.proof.snd)⟩
+        }
+    }
+
+    theorem bits_at({ n, m: Nat }, x: Lanes<Bool, n>, j: Nat, less: j < m): BitVec::bit_at(bits(x, m := m), j) = passes(x, j) { BitVec::bit_at_tabulate(m, passes(x), j, less) }
+
+    // Lane `k` is the first one that passes.
+    record FirstLane(n: Nat, x: Lanes<Bool, n>, k: Nat) {
+        there: k < n,
+        here: nth(x.items, k) = Some(true),
+        before: ∀ j: Nat, j < k → nth(x.items, j) = Some(false)
+    }
+
+    // The zeros below the lowest one of the word are the lanes that don't pass.
+    theorem first_lane({ n, m: Nat }, x: Lanes<Bool, n>, fits: n <= m, some: any(x) = true): FirstLane(n, x, BitVec::trailing_zeros(bits(x, m := m))) {
+        let word := bits(x, m := m);
+        let ⟨j, yes⟩ := passes::some(x, some);
+        have inside: j < n := passes::within(x, j, yes);
+        have low: BitVec::trailing_zeros(word) <= j := BitVec::trailing_zeros_le_of_bit_true(m, word, j, chain(bits_at(x, j, by omega), yes));
+        have there: BitVec::trailing_zeros(word) < n := by omega;
+        FirstLane(there = there, here = chain(passes::nth_is(x, _, there), cong_fn(λ b => Some(b), chain(flip(bits_at(x, _, by omega)), BitVec::bit_at_trailing_zeros(m, word, by omega)))), before = λ j less => {
+            chain(passes::nth_is(x, j, by omega), cong_fn(λ b => Some(b), chain(flip(bits_at(x, j, by omega)), BitVec::bit_at_under_trailing_zeros(m, word, j, less))))
+        })
+    }
+}

@@ -131,7 +131,7 @@ namespace Native {
 
             // ## Finding the factor
             // `let x <- a; …` goes on with what `a` found.
-            fn bind<A, B>(o: Option<A>, next: A → Option<B>) → Option<B> { Option::and_then(o, next) }
+            fn bind<A, B>(o: Option<A>, next: A → Option<B>) → Option<B> { Option::bind(o, next) }
 
             record Shown(P: Sort) {
                 is: P

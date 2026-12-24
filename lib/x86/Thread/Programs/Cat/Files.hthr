@@ -260,8 +260,8 @@ namespace Cat {
                         next(whole, _, _) => false_elim(wrong(whole)),
                         tells(_, rip2, r9, same2) => {
                             have m := mid(same2);
-                            have is: r.trouble = Some(Error::mk(Bits::toNat(w2.gpr.r9))) := chain(is, map_eq(λ(x: Bits(64)) => Some(Error::mk(Bits::toNat(x))), _, _, flip(r9)));
-                            have owes3: World::Owes(plan, answers, o2, (Left::telling(s1, name, Some(Error::mk(Bits::toNat(w2.gpr.r9))), more)).things) := eq_subst_r(λ(t: Option<Error>) => World::Owes(plan, answers, o2, (Left::telling(s1, name, t, more)).things), is, owes2);
+                            have is: r.trouble = Some(Error::mk(w2.gpr.r9)) := chain(is, map_eq(λ(x: Bits(64)) => Some(Error::mk(x)), _, _, flip(r9)));
+                            have owes3: World::Owes(plan, answers, o2, (Left::telling(s1, name, Some(Error::mk(w2.gpr.r9)), more)).things) := eq_subst_r(λ(t: Option<Error>) => World::Owes(plan, answers, o2, (Left::telling(s1, name, t, more)).things), is, owes2);
                             J(λ t _ => Goal(t), tells_round(c, more, name, s1, marked, o2, w2, rip2, Mid(same = m.same, only = m.only, stand = m.stand, owes = owes3)), flip(is))
                         }
                     }

@@ -1,6 +1,7 @@
 # Tactics written in Heather
 
-Status: **agreed, 2026-12-24,** and not built yet: nothing in the elaborator or the checker is there for it. Minus chose design 6 after a comparison of several ways, and said yes to 280 to 284.
+Status: **agreed, 2026-12-24, and the first four steps of [section 9](#9-recommendation-and-the-order-of-work) are built:** a library can write a tactic like `ring`, with its own message. Minus chose design 6 after a comparison of several ways, and said yes to 280 to 284.
+[What building it showed](#what-building-it-showed) corrects the plan in four places.
 [Section 10](#10-what-minus-said-and-what-follows) has the answers and what they add, and [section 11](#11-the-count) counts what 30 long proofs need. Question 285 stays open.
 
 Code marked *checked* is in [`examples/tactics-sketch`](../../examples/tactics-sketch), without axioms, and `scripts/test` checks it. Code marked *sketch* has never run.
@@ -392,7 +393,7 @@ Because `tidy_same` is about all `xs`, it holds under the binder without any tri
 | a counterexample | `Answer(e)`, with `fails(…)` | §3 |
 | what is left | `Step(env, P)` | `sets.hthr` |
 | a bound | `fn bound(p: Program) → ∃ n: Nat, cost(p) <= n` | no |
-| a program | `fn mix_native → Native(mix) { by read }` gives machine code with its proof | yes, in `lib/native` |
+| a program | `fn mix::native → Native(mix) { by read }` gives machine code with its proof | yes, in `lib/native` |
 | a suggestion | `List<Part>`, text with terms in it | `explain` in `monoid.hthr` |
 
 ## 6. Side by side
@@ -425,7 +426,7 @@ fn balanced(a, b: List<u8>) → Bool {
     for c in (32: u8) { if occurs(a, c) != occurs(b, c) { ok := false; } }
     ok
 }
-fn balanced_native → Native(balanced) { by read }
+fn balanced::native → Native(balanced) { by read }
 ```
 
 This was checked by hand on 2026-12-24 and isn't in the examples, because it needs `lib/native`. A compiled solver would be a fast *finder*. Whether its answer may also count as a proof is question 285.
@@ -480,10 +481,10 @@ Each step is useful if the next one never comes.
 
 | | Step | Then one can write | Touches |
 | --- | --- | --- | --- |
-| 1 | **`by compute`** evaluates a goal `f(x) = true`. As a default of a parameter it already runs at each call (`h: … := by decide` does, but `decide` gives up too early here) | `monoid([a, b])` | a small tactic |
-| 2 | **The answer is printed.** If a type has an instance of `Explain`, a refusal shows what it says | the message of §3 | errors |
-| 3 | **`by name` for a theorem,** where the unknowns are collected and not listed: `monoid(letters xs: List<M>, …)` | `by monoid` | reader, instance search |
-| 4 | **A fast reader,** that also goes under binders ([through `→`](../../issues/instances-for-function-types.md) it does since 2026-12-24) | `by sets`, sums | instance search |
+| 1, built | **`by compute`** evaluates a goal `f(x) = true`. As a default of a parameter it already runs at each call (`h: … := by decide` does, but `decide` gives up too early here) | `monoid([a, b])` | a small tactic |
+| 2, built | **The answer is printed.** The theorem says with `OrSay(P, why)` what a refusal shows. The plan was a class `Explain` | the message of §3 | errors |
+| 3, built | **`by name` for a theorem,** where the unknowns are collected and not listed: `monoid({ xs: List<M> }, …)` | `by monoid` | reader, instance search |
+| 4, built but for binders | **A fast reader,** that also goes under binders | `by sets`, sums | instance search |
 | 5 | **What is left becomes goals:** an argument `rest: Each(…)` is evaluated and then shown as goals. The facts in scope are read too | `by sets { … }` for the rest | goals |
 | 6 | **`Described` for each type,** written by the elaborator. `decidable_eq` and `ext` move from Rust to the library. | generators without generated code | `crates/k1-derive` |
 | 7 | **`Ask<P>`** with patterns and quotations, when a tactic needs it | tactics for any goal | the requests of today are replaced |
@@ -493,7 +494,7 @@ Steps 1 and 2 are small, and show on `monoid` whether this is pleasant to use. T
 
 ### What would change my mind
 
-- **The reader stays slow.** If a fast loop over instances isn't at least five times faster than instance search now, small goals are better served by Rust.
+- **The reader stays slow.** If a fast loop over instances isn't at least five times faster than instance search now, small goals are better served by Rust. *Done: it takes 430 steps for `x + y`, and the search 18,800.*
 - **Few goals fit a small language.** I'd take 30 proofs from `lib/` that have more than ten lines and look what they need. If fewer than half are of a kind that somebody can write down, start with step 7. *Done: [it is fewer than half](#11-the-count).*
 - **Types with awkward descriptions.** If fields that depend on others, or families like `Vec(n)`, make `Described` hard to use, then functions that return declarations are needed as well.
 - **Proofs inside `solve` slow the kernel down.** In `sets.hthr` they are never evaluated, only carried along. If that changes for large problems, use design 4 for the inner loop, with design 6 around it.
@@ -542,7 +543,7 @@ theorem le_of_mul_le({ c, x, y: K }, hc: 0 < c, h: c * x <= c * y): x <= y {
 | `apply f; ?up := …; ?down := …;` | `f(up, down)` | a call whose arguments are written below it |
 
 These are control flow. Nothing is searched, each one is an ordinary expression, and there is no theorem to prove about them: the type of the rest says it all. They are the "metafunctions", since they look at the type that is wanted. They belong to the *language*
-and exist today in proofs. Whether each also works in the body of a function, with the same words, is to be tried.
+and exist today in proofs. Whether each also works in the body of a function, with the same words, was tried later: `rw` does and [`apply` doesn't](#what-building-it-showed).
 
 ### Solvers compute a result
 
@@ -561,7 +562,7 @@ So the general form of a solver isn't "prove `P`" but **"find a result that has 
 ```heather
 fn solve(e: Equation) → Answer(e)                          // yes or a counterexample
 fn search(…) → Step(env, P)                                // what is left, and why that is enough
-fn mix_native → Native(mix) { by read }                    // machine code that computes `mix`: this is so today
+fn mix::native → Native(mix) { by read }                    // machine code that computes `mix`: this is so today
 fn derive(f: Formula) → (p: Formula, right: Deriv(all, value(f), value(p)))         // sketch
 ```
 
@@ -584,6 +585,40 @@ One thing stays outside of all functions: *reading*, that is, how the argument w
   If it is much slower, we know it before anything is built on it.
 - **Before that, the count:** 30 proofs of `lib/` with more than ten lines. Which need a step, which a solver, and which solver doesn't exist? [Section 11](#11-the-count) has the answer.
 - **Spelling.** The examples here and in `examples/tactics-sketch` write `a * b` and `1`: the class gives its operations these signs (`mul as *: A → A → A`), as the rings in the library do. A test finds `M.mul(a, b)` in the library, the examples and the documents that one reads first, and shows the line with the sign.
+
+### What building it showed
+
+`ring` was the test (2026-12-24). How it reads `+` or `^` now stands in `ring.hthr`, one instance for each operation, and a general loop in the elaborator follows them. It is faster than the Rust it replaces: over the whole library 0.94 s and not 1.19 s.
+[`by_name.hthr`](../../crates/k1-cli/tests/by_name.hthr) has two tactics that no Rust knows about. One is for `++`. The other does what `by ring` does, in about the same time.
+
+So the plan holds. Four things in it were wrong or missing:
+
+**1. `apply` doesn't work in programs yet.** The table of steps above says that `apply f; rest` is `f(rest)` everywhere. This is an error today, in a `fn` and in a theorem:
+
+```heather
+fn a(n: Nat) → Option<Nat> { apply Some; n + 1 }           // expected Option<Nat>, found ?0 → Option<?0>
+```
+
+`apply` divides the arguments of `f` in two. A proof can be left for the rest of the block. A value, such as a number, is only ever *found*, from the goal or from what is in scope. For proofs that is what one wants: in `apply le_trans` nobody wants to be asked for the number in the middle if the goal says it.
+In a program the value is the point. A rule that would do for both: a value that nothing determines is left for the rest, like a proof. The [plan for `apply` with loops](../../issues/apply-finds-what-the-goal-says-about-a-value.md) has that as its first step, so this is one piece of work.
+`rw(h); x` works on data already, and computes.
+
+**2. A refusal is a result too.** "What does it compute?" has a second half: what does it compute when the answer is no? `ring` knows by how much the sides differ, a comparison of lists knows the first place where they do. The theorem says it, next to the condition:
+
+```heather
+theorem equal_sums<K: CommRing>({ xs: List<K> }, { x, y: K }, inst a: RingExpr::Reads<K>(xs, x), inst b: RingExpr::Reads<K>(xs, y),
+    h: OrSay(norm(a.expr) = norm(b.expr), ("the two sides differ by ", show(xs, norm(RSub(a.expr, b.expr))))) := by compute): x ≈ y
+```
+
+`OrSay(P, why)` *is* `P`, so nothing in a proof changes. If a call has no proof of it, `why` is worked out for that call: "the two sides differ by 3 - 2 * x ^ 3 * f(x)". It isn't only for tactics. `h: OrSay(n % 2 = 0, (n, " has to be even"))` in a function `half` makes `half(7)` say that 7 has to be even.
+A class `Explain` was the plan. It would have needed one type for each tactic, only to hang a message on it, and it wouldn't know the names of the unknowns.
+
+**3. Less Rust knows about rings, but there isn't less Rust.** What only `ring` uses went from 743 lines to 528. The loop that every reader shares is new and has 617. The next tactic gets it for nothing, and that is where it pays.
+Still in Rust are: using given equations (`by ring(h, g)`), inverses, fractions where `ring.hthr` isn't imported, and trying again with definitions unfolded. The first is a search for factors, so it could become a function with a theorem as well.
+
+**4. Reading needs no trust, but it has a price in the small kernel.** Each instance brings a proof that the data means the term, and these proofs are nested like the term. The small kernel checks a shared proof again at every place where it stands, so with a proof for every operation some goals took it 15 times more steps.
+Often there is nothing to prove, since the data *computes* to the term: `value(RAdd(a, b), xs)` is `value(a, xs) + value(b, xs)`. The elaborator tries that once for each instance, and then writes no proof where it is so. Some goals still take the small kernel up to four times more steps than before, and all of the library's proofs that it finished, it still finishes.
+For whoever writes a reader: let `value` compute to exactly what was written, and it costs nothing.
 
 ### Compiled answers (question 285)
 

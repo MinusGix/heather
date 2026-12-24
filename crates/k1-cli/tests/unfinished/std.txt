@@ -134,6 +134,10 @@ std::data::lanes::word::Loop::each_in_lanes
 std::data::lanes::word::Loop::write_in_lanes
 std::data::lanes::write::Lanes::write::loop2_eq
 std::data::lanes::write::Lanes::write::loop_eq
+std::data::lanes::write::Lanes::write_same
+std::data::list::loop::each_from
+std::data::list::loop::each_step
+std::data::list::loop::each_until_from
 std::data::list::window::window_window
 std::data::map::examples::entries
 std::data::map::examples::found
@@ -218,6 +222,12 @@ std::graph::shortest::small_apart
 std::graph::shortest::small_distance
 std::graph::shortest::small_distances
 std::graph::ways::Link::ways_right
+# std::linear: three examples that compute, `fast_pow`, where instances of `Semiring` are compared (issues/small-kernel-opens-structures-first.md), and the rule for loops that count with a word, for the same reason as std::data::lanes
+std::linear::inverse::Matrix::example_inverse_is
+std::linear::power::Matrix::example_hundredth
+std::linear::rows::Rows::fill_rule
+std::linear::solve::Matrix::hilbert_answer
+std::linear::solve::Matrix::textbook_answer
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
 std::memory::examples::count_words::loop_eq
 std::memory::examples::count_words_right
@@ -474,6 +484,7 @@ std::memory::store::store::Store::get_right
 std::memory::store::store::Store::room_says
 std::memory::store::table::Rows::pour::loop_eq
 std::memory::store::table::not_home
+# std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::vec::examples::after::loop_eq
 std::memory::vec::examples::places_are
 std::memory::vec::examples::six::loop_eq
@@ -496,6 +507,7 @@ std::number::coprime::nine_and_sixteen
 std::number::divides::seven_divides
 std::number::euler::totient_of_12
 std::number::factorization::factors_of_360
+std::number::fractions::Rat::reduced_example
 std::number::gcd::bezout_computes
 std::number::gcd::gcd_computes
 std::number::gcd::lcm_computes
@@ -599,7 +611,9 @@ std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
+std::text::edit_row::EditRow::distance::loop
 std::text::edit_row::EditRow::distance::loop2_eq
+std::text::edit_row::EditRow::distance::loop3
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
@@ -620,6 +634,7 @@ std::text::regex::utf8::Regex::ascii_denotes
 std::text::regex::utf8::Regex::bytes_1
 std::text::regex::utf8_string::Regex::encode_char_bytes
 std::text::regex::utf8_string::Regex::encode_chars_bytes
+std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
 std::text::utf8::Utf8::decode_chars#agrees
@@ -663,18 +678,21 @@ std::text::utf8_check::Utf8::valid_up_to_is
 std::world::answer::reads_registers
 std::world::console::Screen::write_true
 std::world::console::cut_parts
-std::world::error::Error::text
+std::world::error::Error::told
 std::world::error::says_another
 std::world::error::says_missing
 std::world::error::says_number
+std::world::input::StandardInput::end
+std::world::input::StandardInput::fewer
 std::world::lines::Lines::gather_eq
 std::world::lines::cut_append
-std::world::lines::joined_lines
+std::world::lines::flatten_lines
 std::world::lines::lines_cut
 std::world::lines::lines_not_empty
 std::world::lines::lines_of_a_poem
 std::world::linux::File::send_all#agrees
 std::world::linux::File::send_all_eq
+std::world::linux::drop_shorter
 std::world::main::worse_is_not_zero
 std::world::number::before_newline_digits
 std::world::number::decimal_is_digits
@@ -683,9 +701,14 @@ std::world::number::number_empty
 std::world::number::number_maybe
 std::world::number::number_of_decimal
 std::world::number::number_seven
+std::world::output::$instance
+std::world::output::Thing::fewer
+std::world::pretend::$instance
+std::world::pretend::calls_so_far
+std::world::pretend::disk_full
 std::world::pretend::in_parts
 std::world::pretend::in_turn
+std::world::pretend::not_believed
 std::world::terminal::ask_until_eq
 std::world::terminal::says_hello
 std::world::text::each_append
-std::world::write::greet_adds

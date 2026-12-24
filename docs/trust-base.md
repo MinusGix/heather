@@ -109,7 +109,7 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
    a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
    types and reductions on three examples. The rest is reading and other tests.
    A declaration that the [checker in Lean](../lean/k1/README.md#a-checker-that-runs) accepts doesn't need this step:
-   that checker is proved to follow the rules. It accepts 20,414 of the 20,498 declarations of `std`, and 20,300 of them
+   that checker is proved to follow the rules. It accepts 20,444 of the 20,498 declarations of `std`, and 20,388 of them
    use nothing that it hasn't accepted. The others need [more time than we gave it](../issues/k1-lean-checker-too-slow.md). It refused none.
 2. **Universes from `Sort(3)` on** are left out. Nothing in `lib/` needs them. The test `the_library_needs_no_sort_3`
    starts from every declaration (43,189 on 2026-12-24) and follows each generic definition to the levels it is used at. The highest
@@ -335,9 +335,13 @@ plain C. It is there to check these assumptions.
 file, the program gets to the system call that writes the function's result, or it stops because a precondition doesn't hold. It uses no axioms. Instead of a linker, a caller and a header, it rests on these:
 
 - **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr). Linux puts each segment in memory at its address
-  and with its rights, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
+  and with its rights, fills it up with zeros if it is larger there than in the file, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
 - **There is enough stack.** The theorem names the number of words, except for functions that call themselves.
 - **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest.
+
+**A program made from `fn main`** has a theorem about the whole run (`Standalone::Made` in [`lib/native/whole`](../lib/native/whole.hthr)): from the first instruction on it asks Linux for what `main` asks for,
+in the same order for each of the output and the errors, and then for its end with the status that `main` returns. It rests on the first two points, on what Linux does with a system call (`Heeds`, below), and not on Rust code. What the theorem doesn't say
+is in which order it asks the output and the errors, since `main` has them as two values that know nothing of each other.
 
 ### Proofs about machine code in `lib/x86/Thread`
 

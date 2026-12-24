@@ -20,8 +20,22 @@ instructions = 5.02
 asks = "What do the vector registers bring?"
 item = "word"
 forms = ["checksum"]
-why = """The sum again, written with `Lanes<u32, 16>`: 16 words in a round, in four vector registers, with a theorem that this is what the loop of `sum` gives. gcc and rustc have the plain loop. rustc takes 8 words in a round at `-O`, and gcc none at `-O2`."""
-instructions = 0.99
+why = """The sum again, with the library's loop for `Lanes<u32, 16>`: 16 words in a round, in four vector registers. The program and its proof are a line each. gcc and rustc have the plain loop: gcc makes no vectors for it at `-O2`, and rustc takes 8 words in a round at `-O`."""
+instructions = 1.05
+
+[checksum_by_hand]
+asks = "Does the library's loop cost anything?"
+item = "word"
+forms = ["checksum_by_hand"]
+why = """`checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time."""
+instructions = 0.98
+
+[xor_into]
+asks = "Two buffers, and a store in each round"
+item = "byte"
+forms = ["xor_into"]
+why = """64 bytes in a round, with the library's loop for writing. gcc has one byte in a round at `-O2`. With `-O3` and AVX2 it is faster by a half while everything is in the cache, and rustc is as fast as Heather. That the two buffers have nothing in common is tested at the start, where C and Rust trust the caller."""
+instructions = 0.51
 
 [dot]
 asks = "Two lists in step, and a multiplication"
@@ -62,8 +76,15 @@ instructions = 4.56
 asks = "A loop with two ways out"
 item = "byte"
 forms = ["find_byte"]
-why = """As fast as gcc, with two tests in a round, as the source has them. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either."""
+why = """As fast as gcc, with two tests in a round, as the source has them. gcc makes no vectors for it. `find_in_lanes` has them."""
 instructions = 6.03
+
+[find_in_lanes]
+asks = "Do the vector registers help with two ways out?"
+item = "byte"
+forms = ["find_in_lanes"]
+why = """`find_byte` again, 64 bytes in a round, with a theorem that it is the plain loop. It is 10 to 14 times as fast as gcc and rustc, who have the plain loop: they make no vectors where a loop may stop early. It is also as fast as the `memchr` with AVX2 that is proved from its bytes (`lib/x86/Thread/Programs/MemchrAvx.hthr`), although it uses only what every processor has. That of the C library is about twice as fast while everything is in the cache."""
+instructions = 0.52
 
 [count_bits]
 asks = "An instruction that not every processor has"
@@ -90,8 +111,8 @@ instructions = 10.03
 asks = "Eight values that change places, rotations, and too few registers"
 item = "byte"
 forms = ["sha256_block"]
-why = """There are more values than registers, so [six moves in a round](../../issues/native-moves-in-sha256-rounds.md) go to the stack and eight reads come back. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now."""
-instructions = 84.00
+why = """All words of a round are in registers, and the six that wait for the end are saved once before it. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now."""
+instructions = 70.23
 
 [lower_bound]
 asks = "Branches that nobody can predict"
@@ -111,8 +132,8 @@ instructions = 39.41
 asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
-why = """One loop with one load, and 14 instructions for a digit, where gcc has 16. The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it."""
-instructions = 169.59
+why = """One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it."""
+instructions = 159.83
 
 [utf8_valid]
 asks = "Many tests in a row"

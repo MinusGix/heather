@@ -46,28 +46,6 @@ namespace Native {
         }
     }
 
-    // What is in a buffer of `n` bytes that Linux filled. It says all of them, also those that it
-    // left as they were. So the program sees the buffer as an answer, whatever was in it.
-    fn buffer_filled(bytes: List<BitVec(8)>, n: Nat) → List<BitVec(8)> {
-        match n generalizing (bytes) {
-            Zero => Nil,
-            Succ(_) with (rest) => match bytes {
-                Nil => Cons(BitVec::ofNat(0), rest(Nil)),
-                Cons(b, bytes) => Cons(b, rest(bytes))
-            }
-        }
-    }
-
-    theorem buffer_filled_length(bytes: List<BitVec(8)>, n: Nat): len(buffer_filled(bytes, n)) == n {
-        match n generalizing (bytes) {
-            Zero => Refl(),
-            Succ(_) with (rest) => match bytes {
-                Nil => mapped(|k: Nat| Succ(k), rest(Nil)),
-                Cons(_, bytes) => mapped(|k: Nat| Succ(k), rest(bytes))
-            }
-        }
-    }
-
     // The system calls.
     inductive LinuxCall {
         // `out.send(text)`
@@ -115,7 +93,7 @@ namespace Native {
                 },
                 receive => |v| {
                     let got = Thing::ask(v.fst, request(LinuxCall::receive)(v));
-                    Inl((got.fst.word, (got.snd, (buffer_filled(got.fst.bytes, len(v.snd.fst)), ()))))
+                    Inl((got.fst.word, (got.snd, (Linux::in_buffer(got.fst.bytes, len(v.snd.fst)), ()))))
                 }
             }
         }
