@@ -15,16 +15,27 @@ pub(super) enum View {
     Op(Rc<Rule>, forms::Found),
     /// A number that a word holds, by its theorem.
     Word(Rc<Rule>, forms::Found),
+    /// Nothing gets here: a proof of `Empty`, and the value it stands for.
+    Never(Local, Local),
+    /// Code has to run before this value or a field of it can be used. The key
+    /// is how the source writes it. Once it has run, `known` has the value
+    /// under that key, so the same expression never runs twice.
+    Run(Key, Run),
+}
+
+/// What there is to run.
+pub(super) enum Run {
     /// Another way to write it.
     Same(Rc<Rule>, forms::Found),
     /// A match on something that is only known at run time.
     Cases(Box<Cases>),
     /// `Loop::run<S, R>(l, s)`
     Loop { s: Local, r: Local, l: Src, start: Src },
+    /// `J(motive, base, proof)`: `base`, with a type that says the same about
+    /// something equal.
+    Cast { motive: Local, base: Src, proof: Local },
     /// A function that has code to call.
     Call { f: Local, by: Callee, args: Vec<Src> },
-    /// Nothing gets here: a proof of `Empty`, and the value it stands for.
-    Never(Local, Local),
 }
 
 #[derive(Clone)]
@@ -45,22 +56,22 @@ pub(super) struct Cases {
     pub extra: Vec<Src>,
 }
 
-impl View {
-    /// Whether code has to compute it before a field of it can be used.
-    fn stored(&self) -> bool { matches!(self, View::Cases(_) | View::Loop { .. } | View::Call { .. } | View::Same(..)) }
-}
+/// What comes after a `let`: a body, whose innermost variable is the value.
+/// Before the end of a block, the value is written out instead, in the `let`s
+/// that follow and in the body.
+#[derive(Clone, Copy)]
+struct Later { value: Option<(Local, Local)>, body: Local }
 
 impl Reader<'_, '_, '_> {
-    /// The type of something that is stored.
-    fn type_of_view(&mut self, view: &View) -> Result<Local> {
-        let ty = match view {
-            View::Loop { r, .. } => return Ok(*r),
-            View::Same(rule, found) => {
+    fn type_of_run(&mut self, run: &Run) -> Result<Local> {
+        let ty = match run {
+            Run::Loop { r, .. } => return Ok(*r),
+            Run::Same(rule, found) => {
                 let forms::Does::Same { ty, .. } = rule.does else { unreachable!() };
                 let env = self.filled(found);
                 self.t.term(&Src { x: ty, ..env })?
             }
-            View::Cases(c) => {
+            Run::Cases(c) => {
                 let on = self.view_term(&c.on)?;
                 let mut ty = self.t.apply(c.motive, &[on])?;
                 for x in &c.extra {
@@ -71,7 +82,16 @@ impl Reader<'_, '_, '_> {
                 }
                 ty
             }
-            View::Call { f, args, .. } => {
+            Run::Cast { motive, proof, .. } => {
+                // Its type has the other end of the equation in it.
+                let N::Var(i) = self.t.el.a.get(*proof) else { return self.refuse(*proof, "a value that this equation changes the type of is matched on. Give it a name with `let` first") };
+                let says = self.t.ctx[self.t.level() - 1 - i as usize];
+                let says = self.t.shift(says, i as usize + 1)?;
+                let says = self.t.whnf(says)?;
+                let N::Id(_, _, end) = self.t.el.a.get(says) else { return Err(err("`read`: this isn't an equation")) };
+                self.t.apply(*motive, &[end, *proof])?
+            }
+            Run::Call { f, args, .. } => {
                 let N::Global(id, ls) = self.t.el.a.get(*f) else { return Err(err("`read`: a call of something else than a function")) };
                 let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid function")?;
                 let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
@@ -84,7 +104,6 @@ impl Reader<'_, '_, '_> {
                 }
                 ty
             }
-            _ => return Err(err("`read`: a field of something without a type")),
         };
         self.t.whnf(ty)
     }
@@ -96,21 +115,22 @@ impl Reader<'_, '_, '_> {
             View::Opaque(x) | View::Number(x) | View::Never(_, x) => return Ok(*x),
             View::Make { head, params, fields } => (self.t.apply(*head, params)?, fields.clone()),
             View::ToNat(n, x) => { let f = self.t.global_id(self.to_nat)?; (self.t.apply(f, &[*n])?, vec![x.clone()]) }
-            View::Op(rule, found) | View::Word(rule, found) | View::Same(rule, found) => {
+            View::Op(rule, found) | View::Word(rule, found) | View::Run(_, Run::Same(rule, found)) => {
                 let mut x = self.t.global_id(rule.head)?;
                 let env = self.filled(found);
                 for &a in &rule.args { let a = self.t.term(&Src { x: a, ..env.clone() })?; x = self.t.apply(x, &[a])?; }
                 (x, vec![])
             }
-            View::Cases(c) => {
+            View::Run(_, Run::Cases(c)) => {
                 let mut args = c.arms.clone();
                 let on = self.view_term(&c.on)?;
                 args.push(self.t.src(on));
                 args.extend(c.extra.iter().cloned());
                 (c.head, args)
             }
-            View::Loop { s, r, l, start } => (self.t.call("Loop::run", &[*s, *r])?, vec![l.clone(), start.clone()]),
-            View::Call { f, args, .. } => (*f, args.clone()),
+            View::Run(_, Run::Loop { s, r, l, start }) => (self.t.call("Loop::run", &[*s, *r])?, vec![l.clone(), start.clone()]),
+            View::Run(_, Run::Cast { motive, base, proof }) => { let base = self.t.term(base)?; (self.t.put(N::J(*motive, base, *proof))?, vec![]) }
+            View::Run(_, Run::Call { f, args, .. }) => (*f, args.clone()),
         };
         for a in args { let a = self.t.term(&a)?; x = self.t.apply(x, &[a])?; }
         Ok(x)
@@ -129,27 +149,86 @@ impl Reader<'_, '_, '_> {
         if let N::Unit(_) = self.t.el.a.get(ty) {
             // The first `let`s of a block. The last is the next argument.
             let mut arg = arg.clone();
-            while let Some((f, value, rest)) = self.t.el.a.earlier_let(arg.x) && let N::Lam(ty, body) = self.t.el.a.get(f) {
-                let (first, value) = (self.t.child(&arg, f), self.t.child(&arg, value));
-                self.open(&first, ty, body, &value, line)?;
+            while let Some((f, value, rest)) = self.t.el.a.earlier_let(arg.x) && let N::Lam(ty, _) = self.t.el.a.get(f) {
+                self.bound(&self.t.child(&arg, f), ty, &self.t.child(&arg, value), Later { value: Some((value, rest)), body }, line)?;
                 arg = self.t.child(&arg, rest);
             }
             if let N::Triv(_) = self.t.el.a.get(arg.x) { return Ok(self.t.bind(lam, body, arg.x)) }
         }
-        let x = if let N::Var(i) = self.t.el.a.get(arg.x) { self.t.stands_for(arg, i as usize)? } else {
-            let ty = self.t.term(&self.t.child(lam, ty))?;
-            if self.runs(ty)? && self.choices(ty)?.is_none() {
-                let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
-                self.held(held.term)?
-            } else {
-                let x = self.t.term(arg)?;
-                let key = self.key(x)?;
-                self.held(key)?
-            }
-        };
+        let x = self.bound(lam, ty, arg, Later { value: None, body }, line)?;
         Ok(self.t.bind(lam, body, x))
     }
 
+    /// The value of a `let`, computed if it is there at run time.
+    fn bound(&mut self, lam: &Src, ty: Local, arg: &Src, later: Later, line: &mut Line) -> Result<Local> {
+        if let N::Var(i) = self.t.el.a.get(arg.x) { return self.t.stands_for(arg, i as usize) }
+        let ty = self.t.term(&self.t.child(lam, ty))?;
+        // `true` and `false` decide matches. They are put into a register where one is used.
+        if self.machine(ty)? == Some(Ty::Bit) && !self.t.is_open(arg) {
+            let x = self.t.term(arg)?;
+            if self.t.el.a.is_closed(x) && let Some(x) = self.decided(x)? { return Ok(x) }
+        }
+        // A choice that is only matched on, right away, needs no tag.
+        if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
+            let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
+            return self.held(held.term)
+        }
+        let x = self.t.term(arg)?;
+        let key = self.key(x)?;
+        self.held(key)
+    }
+
+    /// The values of a row of `let`s and then `body`, each with how many binders
+    /// are around it.
+    fn one_by_one(&self, mut lets: Local, body: Local) -> Vec<(Local, u32)> {
+        let mut out = vec![];
+        while let Some((_, value, rest)) = self.t.el.a.earlier_let(lets) { out.push((value, 0)); lets = rest; }
+        if !matches!(self.t.el.a.get(lets), N::Triv(_)) { out.push((lets, 0)); }
+        out.push((body, 1));
+        out
+    }
+
+    /// Whether what comes next is a match on the value, and nothing else
+    /// mentions it.
+    fn matched_next(&mut self, later: Later) -> Result<bool> {
+        let (value, all) = match later.value {
+            Some((value, rest)) => (value, self.one_by_one(rest, later.body)),
+            None => (self.t.var(0)?, match self.t.el.a.get(later.body) {
+                N::App(f, lets) if let N::Lam(unit, body) = self.t.el.a.get(f) && let N::Unit(_) = self.t.el.a.get(unit) => self.one_by_one(lets, body),
+                _ => vec![(later.body, 0)],
+            }),
+        };
+        let (next, under) = all[0];
+        let (head, args) = self.t.el.a.head_args(next);
+        let N::Rec(id, _) = head else { return Ok(false) };
+        let family = self.t.el.module.recursors[&id];
+        let shape = &self.t.el.module.families[&family];
+        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let on = params + 1 + shape.constructor_count() + shape.indices;
+        if args.get(on) != Some(&self.t.shift(value, under as usize)?) { return Ok(false) }
+        let mut seen = HashMap::default();
+        for (i, &x) in args.iter().enumerate() { if i != on && self.mentions(x, under, value, None, &mut seen)? { return Ok(false) } }
+        for &(x, under) in &all[1..] { if self.mentions(x, under, value, Some(all[0]), &mut seen)? { return Ok(false) } }
+        Ok(true)
+    }
+
+    /// Whether `x` has `value` in it, not counting copies of `known`.
+    fn mentions(&mut self, x: Local, under: u32, value: Local, known: Option<(Local, u32)>, seen: &mut HashMap<(Local, u32), bool>) -> Result<bool> {
+        if x == self.t.shift(value, under as usize)? { return Ok(true) }
+        if self.t.el.a.is_closed(x) && !self.t.el.a.is_closed(value) { return Ok(false) }
+        if let Some((y, at)) = known && under >= at && x == self.t.shift(y, (under - at) as usize)? { return Ok(false) }
+        if let Some(&found) = seen.get(&(x, under)) { return Ok(found) }
+        self.t.el.a.tick(0)?;
+        let mut kids = vec![];
+        self.t.el.a.get(x).map(|y, binds| { kids.push((y, binds)); Ok(y) })?;
+        let mut found = false;
+        for (y, binds) in kids { found = found || self.mentions(y, under + binds, value, known, seen)?; }
+        seen.insert((x, under), found);
+        Ok(found)
+    }
+
+    /// What `e` is once functions and matches are opened. For messages, the
+    /// reader is then at the spot where that was found.
     pub(super) fn view(&mut self, mut e: Exp, line: &mut Line) -> Result<View> {
         if !matches!(self.t.el.a.get(e.head.x), N::Var(_)) || !e.args.is_empty() {
             let x = self.t.whole(&e)?;
@@ -159,8 +238,8 @@ impl Reader<'_, '_, '_> {
         e.args.reverse();
         loop {
             self.t.el.a.tick(0)?;
-            self.inside = e.head.of.clone();
             let head = e.head.clone();
+            if e.args.is_empty() { self.read_at(&head); }
             match self.t.el.a.get(head.x) {
                 N::App(f, x) => {
                     e.args.push(self.t.child(&head, x));
@@ -175,7 +254,7 @@ impl Reader<'_, '_, '_> {
                             for i in 0..level { let x = self.t.term(&e.args[e.args.len() - 1 - i])?; same &= x == self.t.var(self.t.level() - 1 - i)?; }
                             if same {
                                 let context = Self::take(&mut e, level);
-                                if let Some(view) = self.again(&mut e) { return Ok(view) }
+                                if let Some(view) = self.again(&mut e)? { return Ok(view) }
                                 e.args.extend(context.into_iter().rev());
                             }
                         }
@@ -187,20 +266,20 @@ impl Reader<'_, '_, '_> {
                     let x = self.t.stands_for(&head, i as usize)?;
                     if e.args.is_empty() && let Some(held) = self.look(x)? { return Ok(View::Held(held)) }
                     let fun = self.t.as_fun(x);
-                    if let Some(own) = &self.recursion && fun == Some(own.callback) && let Some(view) = self.again(&mut e) { return Ok(view) }
+                    if let Some(own) = &self.recursion && fun == Some(own.callback) && let Some(view) = self.again(&mut e)? { return Ok(view) }
                     // A named value: go on with what it is.
                     e.head = match fun {
                         Some(v) => {
                             let mut body = v.f;
                             for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { unreachable!() }; body = b; }
-                            Src { x: body, env: None, level: v.level, of: head.of }
+                            Src { x: body, env: None, level: v.level, of: None }
                         }
                         None if matches!(self.t.el.a.get(x), N::Var(_)) => {
                             e.head = self.t.src(x);
                             e.args.reverse();
                             return Ok(View::Opaque(self.t.whole(&e)?))
                         }
-                        None => Src { of: head.of, ..self.t.src(x) },
+                        None => self.t.src(x),
                     };
                 }
                 N::Global(id, ls) => {
@@ -214,8 +293,8 @@ impl Reader<'_, '_, '_> {
                     match self.view(Exp { head: self.t.child(&head, p), args: vec![] }, line)? {
                         View::Make { fields, .. } => e.head = fields[usize::from(!first)].clone(),
                         view => {
-                            let x = if view.stored() {
-                                let ty = self.type_of_view(&view)?;
+                            let x = if let View::Run(_, run) = &view {
+                                let ty = self.type_of_run(run)?;
                                 let held = self.value_of(view, ty, line)?;
                                 self.held(held.term)?
                             } else { self.view_term(&view)? };
@@ -232,6 +311,7 @@ impl Reader<'_, '_, '_> {
                 N::Zero | N::Succ(_) | N::Lit(_) | N::Big(_) => { let x = self.t.term(&head)?; return Ok(View::Number(x)) }
                 N::ElimNat(motive, zero, next, n) => {
                     let n = self.t.term(&self.t.child(&head, n))?;
+                    let written = n;
                     let n = self.t.whnf(n)?;
                     e.head = match self.t.el.a.get(n) {
                         N::Zero | N::Lit(0) => self.t.child(&head, zero),
@@ -239,9 +319,16 @@ impl Reader<'_, '_, '_> {
                             let m = match self.t.el.a.get(n) { N::Succ(m) => m, N::Lit(k) => self.t.put(N::Lit(k - 1))?, _ => unreachable!() };
                             let parts = [motive, zero, next].iter().map(|&x| self.t.term(&self.t.child(&head, x))).collect::<Result<Vec<_>>>()?;
                             let below = self.t.put(N::ElimNat(parts[0], parts[1], parts[2], m))?;
-                            e.args.push(self.t.src(below));
+                            let below = self.result(self.t.child(&head, next).x, 1, below)?;
+                            e.args.push(below);
                             e.args.push(self.t.src(m));
                             self.t.child(&head, next)
+                        }
+                        _ if self.is_one_less(head.x) => {
+                            let one = self.t.put(N::Lit(1))?;
+                            e.args.extend([self.t.src(one), self.t.src(written)]);
+                            let sub = self.t.global("sub")?;
+                            self.t.src(sub)
                         }
                         _ => return self.refuse(n, "this is a match on a number, which no word holds. Test a word instead"),
                     };
@@ -251,25 +338,84 @@ impl Reader<'_, '_, '_> {
                     e.args.reverse();
                     return Ok(View::Never(h, self.t.whole(&e)?))
                 }
-                N::J(_, base, proof) => {
-                    let p = self.t.term(&self.t.child(&head, proof))?;
-                    let p = self.t.whnf(p)?;
-                    if !matches!(self.t.el.a.get(p), N::Refl(..)) { return self.refuse(p, "this equation changes the type of a value, and there is no form for that") }
-                    e.head = self.t.child(&head, base);
+                N::J(motive, base, proof) => {
+                    let proof = self.t.term(&self.t.child(&head, proof))?;
+                    let p = self.t.whnf(proof)?;
+                    let base = self.t.child(&head, base);
+                    if matches!(self.t.el.a.get(p), N::Refl(..)) { e.head = base; continue }
+                    if !e.args.is_empty() { return self.refuse(p, "this equation changes the type of a function, and there is no form for that") }
+                    let motive = self.t.term(&self.t.child(&head, motive))?;
+                    let key = self.spelled(&e)?;
+                    if let Some(held) = self.known.get(&key) { return Ok(View::Held(held.clone())) }
+                    return Ok(View::Run(key, Run::Cast { motive, base, proof }))
                 }
                 _ => { e.args.reverse(); return Ok(View::Opaque(self.t.whole(&e)?)) }
             }
         }
     }
 
+    /// The result `x` for a smaller part, which an arm gets as its input `at`. If the
+    /// arm doesn't use it, it has a name and no code.
+    fn result(&mut self, arm: Local, at: usize, x: Local) -> Result<Src> {
+        let (src, mut body, mut under) = (self.t.src(x), arm, 0);
+        while let N::Lam(_, inner) = self.t.el.a.get(body) && under <= at { (body, under) = (inner, under + 1); }
+        if under <= at || self.asks(body, 0)? { return Ok(src) }
+        let named = self.t.var(0)?;
+        Ok(self.t.bind(&src, named, x))
+    }
+
+    /// Whether `x` can ask for its variable `i` when it runs. A match can be handed what
+    /// is in scope around it, and that counts only if one of its arms uses it.
+    fn asks(&mut self, x: Local, i: u32) -> Result<bool> {
+        if !self.t.el.a.depends_on(x, i, self.t.d)? { return Ok(false) }
+        let (h, mut args) = self.t.el.a.head_args(x);
+        let arms = match h {
+            N::Lam(..) => vec![(self.t.put(h)?, 0)],
+            N::ElimNat(_, zero, next, n) if !self.t.el.a.depends_on(n, i, self.t.d)? => vec![(zero, 0), (next, 2)],
+            N::Global(id, _) if let Some(&family) = self.t.el.module.recursors.get(&id) => {
+                let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+                let shape = &self.t.el.module.families[&family];
+                let (first, ctors) = (params + 1, shape.constructor_count());
+                let count = first + ctors + shape.indices + 1;
+                if args.len() < count { return Ok(true) }
+                let arms = (0..ctors).map(|k| (args[first + k], shape.inputs_of(k))).collect();
+                if self.t.el.a.depends_on(args[count - 1], i, self.t.d)? { return Ok(true) }
+                args.drain(..count);
+                arms
+            }
+            _ => return Ok(true),
+        };
+        for (mut arm, inputs) in arms {
+            if self.t.el.a.depends_on(arm, i, self.t.d)? { return Ok(true) }
+            for k in 0..inputs + args.len() {
+                let N::Lam(_, body) = self.t.el.a.get(arm) else { return Ok(true) };
+                if k >= inputs && self.t.el.a.depends_on(args[k - inputs], i, self.t.d)? && self.asks(body, 0)? { return Ok(true) }
+                arm = body;
+            }
+        }
+        Ok(false)
+    }
+
     /// The function being read, called from its own code.
-    fn again(&mut self, e: &mut Exp) -> Option<View> {
-        let own = self.recursion.as_ref()?;
+    fn again(&mut self, e: &mut Exp) -> Result<Option<View>> {
+        let own = self.recursion.as_ref().unwrap();
         let (f, count) = (own.f, own.count + 1);
-        if e.args.len() != count { return None }
+        if e.args.len() != count { return Ok(None) }
         let mut args = Self::take(e, count);
-        let less = args.pop()?;
-        Some(View::Call { f, by: Callee::Itself(less), args })
+        let less = args.pop().unwrap();
+        // The proof that the arguments are smaller is not part of what is called.
+        let mut x = f;
+        for a in &args { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
+        let key = self.key(x)?;
+        if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+        Ok(Some(View::Run(key, Run::Call { f, by: Callee::Itself(less), args })))
+    }
+
+    /// What an expression is known by, with its first argument last.
+    fn spelled(&mut self, e: &Exp) -> Result<Key> {
+        let mut x = self.t.term(&e.head)?;
+        for a in e.args.iter().rev() { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
+        self.key(x)
     }
 
     /// The next `count` arguments, first one first.
@@ -282,7 +428,6 @@ impl Reader<'_, '_, '_> {
 
     fn applied(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
         let have = e.args.len();
-        let of = e.head.of.clone();
         if let Some(family) = self.t.el.module.built_by(id) {
             let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
             let args = Self::take(e, have);
@@ -297,26 +442,42 @@ impl Reader<'_, '_, '_> {
         }
         if let Some(rules) = self.rules.get(&id).cloned() {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            // A sum has a rule of its own, after those for numbers in words.
+            let sums = rules.iter().any(|r| r.sums());
+            let numbers = rules.iter().any(|r| matches!(r.does, forms::Does::Holds { .. }));
+            let known = numbers && {
+                let mut m = self.t.term(&e.head)?;
+                for a in &args { let a = self.t.term(a)?; m = self.t.apply(m, &[a])?; }
+                self.is_known(m)?
+            };
             for rule in rules {
+                if known { break }
                 if let Some(found) = self.applies(&rule, &args)? {
+                    if sums && !rule.sums() && !self.has_words(&rule, &found)? { continue }
                     ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
                     return Ok(Some(match rule.does {
                         forms::Does::Op { .. } => View::Op(rule, found),
                         forms::Does::Holds { .. } => View::Word(rule, found),
-                        forms::Does::Same { .. } => View::Same(rule, found),
+                        forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
                     }))
                 }
             }
         }
         // A loop that no theorem puts in another form.
         if id == self.t.id("Loop::run") && have == 4 {
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
             let mut args = Self::take(e, 4);
             let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
-            return Ok(Some(View::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start }))
+            return Ok(Some(View::Run(key, Run::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start })))
         }
         if let Some(&native) = self.natives.get(&id) {
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
             let args = Self::take(e, have);
-            return Ok(Some(View::Call { f: self.t.put(N::Global(id, ls))?, by: Callee::Native(native), args }))
+            return Ok(Some(View::Run(key, Run::Call { f: self.t.put(N::Global(id, ls))?, by: Callee::Native(native), args })))
         }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.
@@ -330,7 +491,7 @@ impl Reader<'_, '_, '_> {
                 match view {
                     View::Make { mut fields, .. } => e.head = fields.swap_remove((id - of_struct - 2) as usize),
                     view => {
-                        let x = if view.stored() {
+                        let x = if let View::Run(..) = view {
                             let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
                             let ty = self.t.put(N::Global(of_struct, ls))?;
                             let ty = self.t.apply(ty, &inputs)?;
@@ -362,7 +523,7 @@ impl Reader<'_, '_, '_> {
             e.args.reverse();
             return Ok(Some(View::Opaque(self.t.whole(e)?)))
         };
-        e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: of })) };
+        e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: self.spot.clone() })) };
         Ok(None)
     }
 
@@ -391,6 +552,8 @@ impl Reader<'_, '_, '_> {
             e.args.reverse();
             return Ok(Some(View::Opaque(self.t.whole(e)?)))
         }
+        let key = self.spelled(e)?;
+        if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
         let front = Self::take(e, params + 1);
         let arms = Self::take(e, ctors);
         Self::take(e, indices);
@@ -398,19 +561,21 @@ impl Reader<'_, '_, '_> {
         let front = front.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let rec = self.t.term(&head)?;
         let rec = self.t.apply(rec, &front)?;
-        let mut view = self.view(Exp { head: on, args: vec![] }, line)?;
+        let mut view = self.reading(&on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line))?;
+        // From here on, a message is about what is matched on.
+        self.read_at(&on);
         let made = |ctor: u32| (ctor - shape.first_constructor()) as usize;
-        if let View::Held(held) = &view && family != self.boolean {
-            // The fields of a struct, or a constant that was named.
-            let x = self.held(held.term)?;
-            let x = self.t.whnf(x)?;
+        if let View::Held(held) = &view {
+            // The fields of a struct, or a constant that was named or is in a register.
+            // What is held as a choice is asked, and not worked out again.
+            let mut x = self.held(held.term)?;
+            if family != self.boolean && (held.at.is_empty() || shape.eta) { x = self.t.whnf(x)?; }
             let (h, args) = self.t.el.a.head_args(x);
             if let N::Global(c, _) = h && self.t.el.module.built_by(c) == Some(family) {
                 let head = self.t.put(h)?;
                 view = View::Make { head, params: args[..params].to_vec(), fields: args[params..].iter().map(|&a| self.t.src(a)).collect() };
             }
         }
-        self.inside = head.of;
         match view {
             View::Make { head: c, fields, .. } => {
                 let N::Global(c, _) = self.t.el.a.get(c) else { return Err(err("`read`: a match on a pair")) };
@@ -418,14 +583,14 @@ impl Reader<'_, '_, '_> {
                 // The results for the smaller parts come after the fields.
                 let children = shape.children_of(k);
                 let mut inputs = fields.clone();
-                for (field, arity) in children {
+                for (j, &(field, arity)) in children.iter().enumerate() {
                     if arity != 0 { let x = self.t.term(&fields[field])?; return self.refuse(x, "this match recurs on a function") }
                     let mut x = rec;
                     for a in &arms { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
                     if indices != 0 { return self.refuse(x, "this recurs on a type with indices") }
                     let part = self.t.term(&fields[field])?;
                     let x = self.t.apply(x, &[part])?;
-                    inputs.push(self.t.src(x));
+                    inputs.push(self.result(arms[k].x, fields.len() + j, x)?);
                 }
                 e.args.extend(inputs.into_iter().rev());
                 e.head = arms[k].clone();
@@ -441,8 +606,11 @@ impl Reader<'_, '_, '_> {
                     e.head = arms[0].clone();
                     return Ok(None)
                 }
+                let or = self.t.known("Or")?;
                 self.refuse(x, if family == self.word { "no register holds a word of this width. Use 8, 16, 32 or 64 bits" }
-                    else { "this is matched on, but it is not there at run time. A choice between constructors can't be passed or stored, only matched on where it is made" })
+                    else if family == or { "this is matched on, but a disjunction is a proof, and proofs are not there at run time. Test a word or a `Bool` instead" }
+                    else if plain.is_none() { "this is matched on, but values of its type have others of the same type in them, and there is no form for that. Keep them in a buffer, and use places in it" }
+                    else { "this is matched on, but it is not there at run time" })
             }
             view => {
                 let struct_ = ctors == 1 && shape.eta;
@@ -461,7 +629,7 @@ impl Reader<'_, '_, '_> {
                     return self.refuse(x, "this takes a buffer or word apart one piece at a time. Use a loop over its places")
                 }
                 let extra = Self::take(e, e.args.len());
-                Ok(Some(View::Cases(Box::new(Cases { family, head: rec, motive: front[params], arms, on: view, extra }))))
+                Ok(Some(View::Run(key, Run::Cases(Box::new(Cases { family, head: rec, motive: front[params], arms, on: view, extra })))))
             }
         }
     }
