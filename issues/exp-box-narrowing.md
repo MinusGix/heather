@@ -41,3 +41,7 @@ has part of the first one. The closed [[exp-log-grid-gap]] tells how it was foun
   rounding at precision `p`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/exp-box-narrowing.md`.
+
+## From merged issues
+
+- [[log-grid-gap]]: For log, flean reads the distance through exp, and only at the two ends of the cell that holds a rational approximation. The old law for reading log at a rational was `CReal::exp_log_rat` in `lib/std/analysis/real/real_log.hthr`.
