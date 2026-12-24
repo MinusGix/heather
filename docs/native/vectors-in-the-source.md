@@ -2,7 +2,7 @@
 
 Status: **the library is there, the compiler is proposed, 2026-12-24, please object.** Nothing in `lib/native` has changed.
 [`lib/std/data/lanes.hthr`](../../lib/std/data/lanes.hthr) has the loops, each beside the plain one, and
-[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. [The second row of registers](#the-second-row-of-registers) is designed, its first step is built, and the next is tried [beside the compiler](../../examples/compiler-sketch/second_row.hthr). The times come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), since our compiler makes no vector code yet.
+[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. [The second row of registers](#the-second-row-of-registers) is designed, and [two of its five steps are built](#which-files-change). The times come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), since our compiler makes no vector code yet.
 
 ## In short
 
@@ -222,7 +222,7 @@ The function in `lib/std` is the meaning, and whoever calls it writes nothing sp
 
 ## The second row of registers
 
-*2026-12-24.* This is the design for `lib/native/machine`, with a trial for each part that I wasn't sure of. **Its first step is built:** the compiler's proofs know what the vector registers hold ([`row.hthr`](../../lib/native/machine/row.hthr)). No instruction uses them yet, and every program compiles to the bytes that it had before.
+*2026-12-24.* This is the design for `lib/native/machine`, with a trial for each part that I wasn't sure of. **Its first two steps are built.** The compiler's proofs know what the vector registers hold ([`row.hthr`](../../lib/native/machine/row.hthr)), it has instructions for them ([`wide.hthr`](../../lib/native/machine/wide.hthr)), and its plan chooses registers for values of 128 bits. Nothing makes such values from a function yet, so every program compiles to the bytes that it had before.
 
 ### One program, from the loop to its bytes
 
@@ -268,17 +268,39 @@ An instruction that writes two places isn't new either: `Ins::pair` writes regis
 - **The row from 15, and the slots above it.** About 230 lines say 15 today.
 - **A second part of the state.** It would be in every theorem about a step.
 
-**What else is needed is tried** in [`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr), with the compiler's own `Holds`, `Frame` and `Does`:
+### Instructions
 
-| Theorem | Says |
+A value is two neighbouring words of the word code too, and the number of the first one is its name. There are eight things to do with one:
+
+| Word code | Instruction |
 | --- | --- |
-| `set_row`, `holds_above` | a new value in a vector register leaves the registers and the slots alone. The other way round is in the compiler now, as `row_elsewhere` |
-| `two_does` | *every* instruction with two registers does its function on two pairs of places. `lanes_does` is the case "this on each lane", for all of them and every width |
-| `load_does` | reading 16 bytes gives two places |
-| `save_does`, `back_does` | a register goes to two neighbouring slots in one instruction, and back |
-| `both_shows` | if each register of a value is right, so is the value, for any number of lanes and registers |
+| `vec_two(o, x, y)`, one of the operations below | one, which writes over the register of `x` |
+| `vec_shuffle(x, which)` | `pshufd` |
+| `vec_from(x)`, a word with zeros above it, and `vec_to(d, x)`, the low half | `movq` |
+| `vec_signs(d, x)`, the highest bit of each byte as a word | `pmovmskb` |
+| `vec_load(at)`, `vec_store(at, x)` | `movdqu` |
 
-It is 220 lines, with [90 more](../../lib/x86/Thread/TwoWords.hthr) in `lib/x86`: that 16 bytes in memory are two words, to read and to write.
+| Operation on two values | On x86-64 |
+| --- | --- |
+| `two_lanes(op, lane)` | `padd`, `psub`, `pmull`, `pmin`, `pmax`, `pand`, `por`, `pxor` and the others that work lane by lane |
+| `two_equal(lane)`, `two_greater(lane)` | `pcmpeq`, `pcmpgt` |
+| `two_mixed(half, lane)` | `punpckl`, `punpckh` |
+| `two_packed(sign, size)` | `packus`, `packss` |
+| `two_distance` | `psadbw`, which also adds up bytes |
+| `two_shifted(op, lane, count)` | `psll`, `psrl`, `psra` by a constant. It doesn't look at the second value |
+
+**One theorem is behind the whole second table,** and behind `pshufd`: `two_does` says that an instruction with two registers does its function on two pairs of places, for any function. An operation more is a name, its function from the processor's rules, its instruction, and one line of proof.
+The function comes straight from those rules, so nothing here says again what `paddd` does.
+
+[`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr) has what the next steps need, tried beside the compiler: a value of `n` lanes in as many registers as it takes. `Shows` says that each register has its part of the lanes.
+
+- `for_each_fills`: a list with one instruction for each register gives each its value, and leaves the words before it and the memory alone. It is one theorem for any operation and any number of registers.
+- `lane_op` chooses the instruction for one of the compiler's operations and the width of a lane, and `lane_op_right` says that it does that operation on each lane. PAND, POR and PXOR go by lanes of 64 bits and are right for every width (`bitwise_lanes`). Of the products, SSE2 only has the one of 16 bits.
+- `each_code_shows`: so "this on each lane" is `count` instructions, and the result shows `Lanes::both(f, x, y)`, where `f` is the operation as the source has it.
+- `load_code_shows`: `count` loads, 16 bytes apart, show `Lanes::load(xs, i, n)` for a buffer `xs` that lies in memory as the compiler says it does (`Lies`), whatever the width of its words.
+- `all_code_shows`: one word in every lane takes `movd` or `movq` and one shuffle. 8 and 16 bits are doubled first, with `punpcklbw` and `punpcklwd`. One register does for the whole value.
+- `together_code_shows`: `together` of a full register is `2 * log2 n` instructions, and the lowest lane is the result. Each step moves the upper half down and adds it to the lower one. It is one induction for every width of a word and every operation that `lane_op` has and that has the laws.
+- `compare_shows` and `none_shows` are for the fourth step. A comparison leaves all ones or all zeros in a lane (`Masks`), and `none` asks whether PMOVMSKB gives zero. SSE2 compares for equality and with a sign, for 8, 16 and 32 bits.
 
 ### Types and operations
 
@@ -298,7 +320,7 @@ inductive Ty {
 | `Op` | Its meaning | On x86-64 |
 | --- | --- | --- |
 | `each(n, o)` | `o` on each lane, for an `o` that takes and gives words or bits | one instruction for each register, or the sequence below |
-| `all(n, k)` | the same word in each lane | `movd` or `movq`, then `pshufd`. A byte is multiplied by `0x0101…` first |
+| `all(n, k)` | the same word in each lane | `movd` or `movq`, then `pshufd`. 8 and 16 bits are doubled first |
 | `load(n, w)` | `Lanes::load(xs, i, n, …)`. It may run if `i + n <= len(xs)` | `movdqu` |
 | `store(n, w)` | the `n` words go to `out` from `i` on, with the same condition | `movdqu` |
 | `together(n, k, w)` | `Lanes::together`, for `+`, `*`, `&`, `\|` and `⊕` | half of the lanes on the other half, `log2 n` times |
@@ -313,10 +335,21 @@ inductive Ty {
 
 ### The plan
 
-- **A second list of free registers,** for pairs of places. `some_register` and `last_used` get it as an argument. A single word never goes to half a register, so the two lists don't mix.
-- **If all 16 are in use,** the pair that is needed last goes to two neighbouring slots. `slot_for` looks for two then. 16 registers are eight values of 32 bytes, and in the trial `sum` uses three registers.
-- **The number of slots** isn't known while the plan is made. Today the plan is made with 2^24 slots, and `lower` moves what is above them down. It has to leave the row alone.
-- **Nobody has to prove any of this.** A plan is a guess, and `assign` tests it with `know`. A pair is two facts of the kind that `know` has.
+*Built.* [`examples/vectors.hthr`](../../lib/native/examples/vectors.hthr) has loops written in word code, with the length of what comes out. The round of the sum is five instructions:
+
+```
+1c: movdqu xmm1, [rdi+rax*4]
+21: paddd  xmm0, xmm1
+25: lea    rax, [rax+4]
+29: cmp    rax, rsi
+2c: jb     1c
+```
+
+- **A second list of free registers,** for pairs of places. A single word never goes to half a register, so the two lists don't mix. The plan knows at each point which words are halves of a value (`Later.vecs`).
+- **If all 16 are in use,** the one whose value is needed last goes to two neighbouring slots. Such pairs start at every second slot, so two of them are the same or apart.
+- **The number of slots** isn't known while the plan is made. The plan is made with 2^24 slots, and `lower` moves what is above them down. It leaves the row alone.
+- **Nobody has to prove any of this.** A plan is a guess, and `assign` tests it with `know`. A pair is two facts of the kind that `know` had before. If a plan doesn't pass, the routine keeps its values in slots, and that is proved for every operation.
+- **A value costs the plan and its test less than two words do.** With 8, 16 and 24 values at once they take 1.6, 1.5 and 1.9 times the steps that they take with as many words.
 
 ### Calls
 
@@ -328,17 +361,17 @@ Lanes can't be the argument of a routine at first, nor its result. Loops don't n
 
 ### Which files change
 
-The first step is done, and the other lines are guesses. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
+The first two steps are done, and the other lines are guesses. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
 
 | Files in `lib/native` | Today | What changes | New lines |
 | --- | ---: | --- | ---: |
 | `value`, `op` | 471 | one type, six operations and what they mean, as in the trial | 180 |
 | `row`, `frame`, `called`, `called_back`, `guarded`, `finished`, `handed`, `given_right`, `alone`, `compiled`, and `executable/answer` | 3,100 | the new field, and the state after a jump, a system call and the start of a program | *done:* 221 |
-| `ins`, `words`, `know`, `assign` | 1,993 | instructions on pairs: two registers, a constant (`pshufd`, shifts), read, write, to a word and back. The proofs are the trial's | 550 |
-| `plan`, `slots` | 1,927 | the second list, pairs of slots, and what one instruction of words becomes | 350 |
+| `ins`, `wide`, `words`, `know` | 1,993 | instructions on pairs: two registers, a constant (`pshufd`, shifts), read, write, to a word and back | *done:* 740 |
+| `plan`, `slots` | 1,927 | the second list, pairs of slots, and what one instruction of words becomes | *done:* 520 |
 | `select` | 1,068 | which instructions an operation gets | 200 |
 | `shows`, `facts`, `landed` | 2,042 | that they do what the operation means, with `InLanes` for each register | 450 |
-| `convention`, `calling`, `x86`, `encoded`, `target` | 984 | the bytes, and what the processor must have | 100 |
+| `x86`, `target`, `frame` and four others | 984 | that the processor has SSE2 | *done:* 30 |
 | ten others that name every type or operation | | a line or two each | 40 |
 | `optimize/`: `derive`, `same`, `missing`, `join`, `grow` | | the same | 60 |
 | a new file for "each lane on its own" | | | 250 |
@@ -346,7 +379,7 @@ The first step is done, and the other lines are guesses. `Ty::thing`, a type tha
 **In this order,** and after each step the compiler does all that it did before:
 
 1. *Done:* the row in `Holds`, and the end of `stays_put`. No instruction uses it yet.
-2. The instructions, the plan and the slots, tested with code for words by hand.
+2. *Done:* the instructions, the plan and the slots, tested with word code by hand.
 3. The type, `each`, `all`, `load` and `together`. Then `sum` compiles when it is written with `Lanes::each_by`.
 4. Lanes of bits and `none` for `memchr`, and `store` for loops that write.
 5. "Each lane on its own", so that nothing is refused.
@@ -359,12 +392,21 @@ The first step is done, and the other lines are guesses. `Ty::thing`, a type tha
 - **`Resized` and `Back` need a line too:** that taking slots, giving them back and returning leave the vector registers alone. It is `Refl()` for each instruction.
 - **`omega` never comes back on `pow(2, 32) + x`** when the x86 model is imported. This is [an issue](../../issues/omega-large-power-with-x86-imported.md). The facts are stated for any number `w` instead.
 
+**The second step** has about 1,300 new lines, where I had guessed 1,000. What I learned from it:
+
+- **The names of constructors are visible in all of `Native`.** `from_word` was taken, so they begin with `wide_`, `vec_` and `two_`.
+- **A frame says now that the thread may use what the target offers** (`Frame.offers`). A routine's proof needs it for each vector instruction, and the start of a program and each call hand it on.
+- **`sse2` belongs to the target** (`Target::features`). So the theorem about a compiled program asks that the system has switched SSE on, also for a program without vectors. System V passes floating-point numbers in these registers, so it is on wherever such a program can run.
+- **A list of copies can hold both kinds.** A copy that has a vector register on either side takes both halves, and any other takes one word. So labels, loops and calls needed nothing new.
+
+**For the third step,** `each` for the operations of `Arith`, `all`, `load` and `together` are proved from what they mean in the source to their word code, in `second_row.hthr`. What it still needs is the type in `value` and `op`, a description of a value of lanes in `Desc`, and the arms of `select` and `landed` that use these theorems. The word code of a comparison, comparisons without a sign, shifts by a constant and values wider than one register for `together` are open too.
+
 ## Recommendation
 
 **Lanes as an ordinary type, and the compiler finds them in plain loops through the library's theorems.** No new kind of `fn`: this replaces the `simd fn` of the [vision](../compilation-vision.md). In this order:
 
 1. *Done:* the type, its operations and the loops in the library, with several things in one loop, SHA-256, AES and GCM.
-2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**. [Its five steps](#which-files-change).
+2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**. [Its five steps](#which-files-change), of which two are done.
 3. The equations in the reader, for sums, searches and loops that write, and the lines in the output.
 4. Newer processors, then the instructions for SHA-256 and AES.
 

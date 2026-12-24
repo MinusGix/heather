@@ -1,6 +1,6 @@
 ---
 title: The profile of one watched declaration sometimes has two trees
-status: open
+status: closed
 labels: [testing,perf]
 area: infrastructure
 created: 2026-12-24
@@ -22,3 +22,11 @@ If the helper does the proof of `six` and `module` does it again, find out why: 
 ## Done when
 
 The test passes 200 times in a row with two and with four threads.
+
+## Log
+
+- 2026-12-24: No time is lost. In the profile of the failed run, `module` proved `six` (134 steps of the kernel, with `twice` opened), and the helper only checked what it states (10 steps). Threads that share a module each do this for every theorem. `scripts/perf why` already takes the tree with the proof, and says how much time the other threads took.
+
+  So the profile stays as it is. The test now wants one tree with the proof, and allows trees for the statement beside it.
+
+  With four threads the old test failed 10 times in 400, and the new one never. With two threads the new one passed 200 of 200 times, and in 100 checks with two threads there was never a second tree.

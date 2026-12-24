@@ -85,6 +85,9 @@ sides at once are `A * X ≈ B`, and the inverse is one of these.
 
 The price is `A.row(i)` for a row, since `A[i]` with one number is only there for vectors.
 
+**To be tried: a type of its own.** Minus, 2026-12-24: "so Vector gets its own linear algebra focused type". The list of `n` items is called `Array<A, n>` from now on, so the name `Vector` is free for this one. As a type of its own, `struct Vector<K, n> { entry: … }`, it has no `entry(i, 0)`, no
+`match j` in `Vector::ext`, and goals that say `Vector`. Then `A * x` is a second product, and `(A * B) * x ≈ A * (B * x)` is a second theorem. The next trial shows how much is needed twice.
+
 ## Sizes
 
 | Sizes | Today | Then |

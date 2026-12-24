@@ -102,3 +102,7 @@ the value, such as `h: P(t)`: each arm then knows `h` for its case, and `ih` ask
 A name in a proof inside a function counts like any other. No function in `lib/` has one.
 
 If the name gets the new meaning everywhere one day, nothing that is accepted now will change.
+
+## Log
+
+- 2026-12-24: Another one of these: `only_these` in `examples/compiler-sketch/references/programs.hthr`, a function that changes one kind of node in a program and leaves the others. The arm `_ => c` gave back the whole program at every node. It is written with one arm for each constructor now.

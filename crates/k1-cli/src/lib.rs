@@ -45,8 +45,9 @@ impl Workspace {
 
     fn caches(&self) -> Caches<'_> { Caches { own: &self.own, library: &self.library } }
 
-    fn build(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
-        heather_k1_modules::build_files(self.caches(), files).map_err(|e| failures(e).map_or_else(|e| e, |found| found.report()))
+    /// To ask with the file `questions`, which nobody wrote.
+    fn open<'a>(&self, files: &'a [files::Source], questions: &str) -> Result<heather_k1_modules::Opened<'a>, String> {
+        heather_k1_modules::open_files(self.caches(), files).map_err(|e| failures(e).map_or_else(|e| e, |found| found.without(questions).report()))
     }
 
     /// What is wrong in these files is not an error of the check itself.
@@ -124,10 +125,15 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             [] => new::init(),
             _ => Err(usage("`heather init` takes nothing: it works on this folder. `heather new <name>` makes a folder.".into())),
         },
-        "run" => match rest {
-            [function, args @ ..] if !function.starts_with('-') => run::run(function, args),
-            _ => Err(usage("expected a function, as in `heather run main::sum 10,20,12`".into())),
-        },
+        "run" => {
+            // All that follows the function belongs to it.
+            let mut at = 0;
+            while let Some(option) = rest.get(at).filter(|a| a.starts_with('-')) { at += if *option == "--profile" { 2 } else { 1 } }
+            let (options, call) = rest.split_at(at.min(rest.len()));
+            let options = Args::parse(options, &["--timings"], &["--profile"]).map_err(usage)?;
+            let [function, args @ ..] = call else { return Err(usage("expected a function, as in `heather run main::sum 10,20,12`".into())) };
+            check::measured(&options, || run::run(function, args))
+        }
         "watch" => {
             let args = Args::parse(rest, CHECK.0, CHECK.1).map_err(usage)?;
             watch::run(rest, args.get("--root"))
