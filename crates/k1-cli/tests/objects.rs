@@ -286,14 +286,14 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
-    ("fn f(x, y: u64) → u64 { LONG }", "it is too long"),
+    ("fn f(x, y: u64) → u64 { LONG }", "more than the 100 million steps that one proof may take"),
 ];
 const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
 
 #[test]
 fn a_function_without_code_is_refused_with_the_reason() {
     let at = Place::new("refused");
-    let long = (0..60).map(|i| format!("(x * {i} + y)")).collect::<Vec<_>>().join(" ⊕ ");
+    let long = (0..200).map(|i| format!("(x * {i} + y)")).collect::<Vec<_>>().join(" ⊕ ");
     std::thread::scope(|scope| for (i, (source, why)) in REFUSED.iter().enumerate() {
         let (at, long) = (&at, &long);
         scope.spawn(move || {
