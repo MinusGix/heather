@@ -1,6 +1,6 @@
 ---
 title: ring and linarith don't open K.of_nat(m * n)
-status: open
+status: closed
 labels: [tactics,arith,casts]
 area: tactics
 milestone: [tac-arith]
@@ -44,3 +44,7 @@ Maps between number types in general are [[cast-carrier-reader]].
 ## Done when
 
 All six check.
+
+## Log
+
+- 2026-12-24: All six check, since `ℕ` has one product. Tests in `crates/k1-cli/tests/products.hthr`.

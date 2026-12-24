@@ -10,8 +10,9 @@ file for arithmetic and check it from the repository root:
 target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 ```
 
-- `Refl()` proves an equality whose sides compute to the same value. Nat `*`
-  does not compute this way. Use `by ring`.
+- `Refl()` proves an equality whose sides compute to the same value, such as
+  `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
+  `a * b = b * a` doesn't compute. Use `by ring`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope.
 - `by ring` proves polynomial identities. For `=` it takes no arguments and does
   not accept function applications such as `f(n)` as unknowns. State the identity
