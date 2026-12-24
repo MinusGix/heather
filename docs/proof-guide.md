@@ -49,6 +49,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `have h := lemma(…);` needs no type, since the lemma says it, and `have ⟨x, h⟩ := lemma(…);`
   is the same for an `∃`. With `let ⟨x, h⟩`, the whole call is there once for each part, and
   again in their types. An arm of a `match` changes what a `have` says and not what a `let` says.
+- `let (a, b) := f(x);` in a proof names the parts of a pair or another record: `a` is `f(x).fst`, so what is
+  proved about one is proved about the other. If the goal should say `(a, b)` where it says `f(x)`, take
+  `match f(x) { (a, b) => … }`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
@@ -167,6 +170,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   brings the `Setoid` along, and `class OrderedRing<A> extends CommRing<A>, Order<A>`
   gives `Order` the one from the ring. A law about only numbers needs a type,
   `(0: A) < 1`, or it is about `Nat`.
+- With `instance Has<U>`, `U.get(u)` and `u.get` are the operation of the class, and `U.same(u)` its law,
+  as with `A.get(a)` for `<A: Has>`. A theorem `Has::twice<A: Has>` is `U.twice(u)`. After the dot of a value, what `U` has
+  itself comes first. If two classes with an instance at `U` have a `get`, it is an error that names both. Goals
+  show the operation in the same way.
 - `match h {}` proves anything from `h: Empty`.
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
@@ -201,7 +208,8 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - A call without any `&mut` is the plain function: `next(3) == (3, 4)`. Goals show calls this way, and you can write them back like that.
 - A method with `self: &mut T` lends what stands before the dot: `app.note()`. `T::note(x)` is the plain function.
 - A class field can lend too: `class Write<W> { write: &mut W → Text → Unit }`. Its type is `W → Text → W`, so an instance is still
-  `Write::mk(|w, t| …)`. With `W: Write`, one calls `w.write(t)`.
+  `Write { write := λ w t => … }`, which gives back the new `w`. With `W: Write`, one calls `w.write(t)`, and with
+  `instance Write<Text>` also `text.write(b"Hello")` for `text: &mut Text`.
 - It works in `if`, `match`, `while` and `for`, and with recursion of both kinds. A value from a branch that lends needs its type:
   `let r: Nat = if b { next(&mut x) } else { 0 };`.
 - **Theorems use the same step.** Statements can stand before the claim, as above. They may change the theorem's parameters, and the claim is about the values at the

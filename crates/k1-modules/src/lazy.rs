@@ -96,6 +96,10 @@ impl Imports for Catalog {
         }
     }
 
+    fn classes_with(&self, member: &str, found: &mut dyn FnMut(u32)) {
+        for class in self.instances.keys() { self.named(&format!("{class}::{member}"), found) }
+    }
+
     fn facts(&self, loaded: &dyn Fn(u32) -> bool, found: &mut dyn FnMut(u32)) {
         self.facts.iter().filter(|fact| applies(fact, loaded)).for_each(|(_, id)| found(*id))
     }
