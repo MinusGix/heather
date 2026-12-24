@@ -25,6 +25,7 @@ import native::given;
 import native::outside;
 import self::convention;
 import self::names;
+import self::direction;
 import self::encoded;
 import self::x86;
 
@@ -71,10 +72,13 @@ namespace Native {
             }
         }
 
-        // The instructions in front of the SYSCALL. After it there is only a return.
+        // The instructions in front of the SYSCALL.
         fn before(c: Given) → List<Instr> { [Asm::movImm(Size::b32, Gpr::rdi, file(c)), Asm::movImm(Size::b32, Gpr::rax, call(c))] }
 
-        fn bytes(c: Given) → List<Byte> { append(bytes_of_lines(lines_of(before(c))), append(SysCall::bytes, bytes_of_lines(lines_of([Asm::ret])))) }
+        // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
+        fn after → List<Instr> { [clear_up, Asm::ret] }
+
+        fn bytes(c: Given) → List<Byte> { append(bytes_of_lines(lines_of(before(c))), append(SysCall::bytes, bytes_of_lines(lines_of(after)))) }
 
         theorem named_self(c: Given): named(name(c)) = Some(c) {
             match c {

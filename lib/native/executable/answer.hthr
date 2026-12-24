@@ -193,19 +193,19 @@ namespace Elf {
     }
 
     // The stack as the function sees it.
-    fn Ready::inner({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) { Native::Frame::mk(h.sound, h.low, under, BitVec::add(h.low, BitVec::ofNat(8 * under)), Refl(), slots, h.stack, h.small, x.kept, false) }
+    fn Ready::inner({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) { Native::Frame::mk(h.sound, h.low, under, BitVec::add(h.low, BitVec::ofNat(8 * under)), Refl(), slots, h.stack, h.small, x.kept, false, x.flags.df) }
 
     // And as the code that calls it does. It uses none of it itself.
     fn Ready::outer({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) {
         have all: under + slots = under + slots + 0 := at_start(_);
-        Native::Frame::mk(h.sound, h.low, under + slots, x.gpr.rsp, h.top, 0, eq_subst_r(λ(n: Nat) => Rights::Writes(own, Range::mk(h.low, 8 * n)), all, h.stack), eq_subst_r(λ(n: Nat) => 8 * n < pow(2, 31), all, h.small), x.kept, false)
+        Native::Frame::mk(h.sound, h.low, under + slots, x.gpr.rsp, h.top, 0, eq_subst_r(λ(n: Nat) => Rights::Writes(own, Range::mk(h.low, 8 * n)), all, h.stack), eq_subst_r(λ(n: Nat) => 8 * n < pow(2, 31), all, h.small), x.kept, false, x.flags.df)
     }
 
     theorem same_stack({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::frame_range(h.inner) = Native::frame_range(h.outer) { map_eq(λ(n: Nat) => Range::mk(h.low, 8 * n), _, _, at_start(under + slots)) }
 
     fn seen(x: View) → Native::Mach { Native::Mach::mk(Native::with_row(Native::word_at(Native::all_regs(x.gpr)), x), Native::bare(x.mem)) }
 
-    theorem seen_holds({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::Holds(own, h.outer, seen(x), x) { Native::Holds::mk(λ l small => chain(nth_word(Native::all_regs(x.gpr))(l, small), map_eq(λ(w: Bits(64)) => Some(w), _, _, flip(Native::below_row(_, x, l, small)))), Refl(), λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), Refl(), Native::row_there(_, x)) }
+    theorem seen_holds({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::Holds(own, h.outer, seen(x), x) { Native::Holds::mk(λ l small => chain(nth_word(Native::all_regs(x.gpr))(l, small), map_eq(λ(w: Bits(64)) => Some(w), _, _, flip(Native::below_row(_, x, l, small)))), Refl(), λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), Refl(), Native::row_there(_, x), λ was => was) }
 
     theorem buffers_place(buffers: List<u8>): Range::Inside(Range::mk(buffers_at, len(buffers)), Range::mk(home, kept_size + len(buffers))) { Range::part(home, kept_size + len(buffers), kept_size, len(buffers), le_refl(_)) }
 
@@ -257,7 +257,7 @@ namespace Elf {
         Native::HandedOver::mk(h.areas, Native::HasConstants::mk(Refl(), Refl()), λ i => match i {
             Zero => λ on => impossible_ft(chain(flip(kept), on)),
             Succ(_) => λ _ => Native::write_part(f, _, _, buffers_place(buffers), (h.data_writes, h.data_out))
-        }, Native::Arrived::mk(Refl(), flip(down_), Native::row_seen(now.row, Refl()), now.regs, now.kept, low, Native::called_view(w, _, back, to, down_), tables_there), arguments_there(h.areas.at_, buffers_at, Native::found_words(f, o, g, s.at, c.mem), g.params)(plain, vs, Nil, buffers, Refl(), at_most_below(_, _, _, most_of(kept_size, _), h.few_buffers), buffers_there, λ _ => Refl(), _, 0, words))
+        }, Native::Arrived::mk(Refl(), flip(down_), Native::row_seen(now.row, Refl()), now.regs, now.kept, low, Native::called_view(w, _, back, to, down_), tables_there, now.up), arguments_there(h.areas.at_, buffers_at, Native::found_words(f, o, g, s.at, c.mem), g.params)(plain, vs, Nil, buffers, Refl(), at_most_below(_, _, _, most_of(kept_size, _), h.few_buffers), buffers_there, λ _ => Refl(), _, 0, words))
     }
 
     // ## After the call
@@ -290,7 +290,7 @@ namespace Elf {
         let m := Bytewise::store(w.mem, home, 0, ws);
         let last := Native::after_all(write_request(home, size))(Native::Mach::mk(s'.at, Native::Memory::mk(m, t.mem.world)));
         have top: w.gpr.rsp = x.gpr.rsp := chain(came.home.sp, chain(Linear::plus_plus(h.low, 8 * under, 8 * Succ(facts.slots)), chain(map_eq(λ(k: Nat) => BitVec::add(h.low, BitVec::ofNat(k)), _, _, back_up(under, facts.slots, _, sub_none(_, 6, few))), flip(h.top))));
-        have now: Native::Holds(own, f, s, w) := Native::Holds::mk(came.home.regs, top, λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), came.home.kept, came.home.row);
+        have now: Native::Holds(own, f, s, w) := Native::Holds::mk(came.home.regs, top, λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), came.home.kept, came.home.row, came.home.up);
         have in_data: Range::Inside(Range::mk(home, kept_size), Range::mk(home, kept_size + len(buffers))) := λ a in_ => lt_of_lt_of_le(_, _, _, in_, first_of(kept_size, len(buffers)));
         have can: Native::CanWrite(f, Range::mk(home, kept_size)) := (λ a in_ => h.data_writes(a, in_data(a, in_)), λ a bad in_ => h.data_out(a, eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad), in_data(a, in_)));
         have ends: Native::after_all(is_)(s) = last := chain(after_append(keep_words(answer_places)(0), write_request(home, size))(s'), map_eq(Native::after_all(write_request(home, size)), _, _, words_kept(home, answer_places)(0, s', Refl())));

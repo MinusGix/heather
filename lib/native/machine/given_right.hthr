@@ -137,12 +137,12 @@ namespace Native {
     struct Parts(own: Rights, la: Linear, c: Given) {
         numbers: Lines(own, la, number_lines(Given::file(c), Given::call(c))),
         call: Rights::Holds(own, past_lines(la, number_lines(Given::file(c), Given::call(c))), SysCall::bytes),
-        ret: Lines(own, BitVec::add(past_lines(la, number_lines(Given::file(c), Given::call(c))), BitVec::ofNat(2)), lines_of([Asm::ret]))
+        ret: Lines(own, BitVec::add(past_lines(la, number_lines(Given::file(c), Given::call(c))), BitVec::ofNat(2)), lines_of(Given::after))
     }
 
     theorem parts_there(own: Rights, offers: Target::Offered(Target::usual, own.features), la: Linear, c: Given, h: Rights::Holds(own, la, Given::bytes(c))): Parts(own, la, c) {
         let ns := number_lines(Given::file(c), Given::call(c));
-        let ret := lines_of([Asm::ret]);
+        let ret := lines_of(Given::after);
         have read: well_encoded(Target::usual, ns) = true := match c {
             Given::write(k) => match k {
                 Sink::output => Refl(),
@@ -309,12 +309,19 @@ namespace Native {
 
     theorem after_reg({ own: Rights }, f: Frame(own), g: Gprs, v: View, m: Memory, l: Nat, below: l < 15): (entered(f, with_row(reg_words(g), v), m)).at(l) = reg_words(g)(l) { chain(entered_reg(f, with_row(reg_words(g), v), m, l, below), below_row(reg_words(g), v, l, below)) }
 
-    theorem came_home({ own: Rights }, f: Frame(own), to: Linear, v, z: View, g: Gprs, m: Memory, came: native::machine::called::Native::Back(v, z, to), regs: v.gpr = g, mem_: v.mem = m.bytes, sp: v.gpr.rsp = slot_at(f, 0), kept: v.kept = f.kept): Home(own, f, 0, entered(f, with_row(reg_words(g), v), m), to, z) {
+    theorem came_home({ own: Rights }, f: Frame(own), to: Linear, v, z: View, g: Gprs, m: Memory, came: native::machine::called::Native::Back(v, z, to), regs: v.gpr = g, mem_: v.mem = m.bytes, sp: v.gpr.rsp = slot_at(f, 0), kept: v.kept = f.kept, up: v.flags.df = false): Home(own, f, 0, entered(f, with_row(reg_words(g), v), m), to, z) {
         have mem: z.mem = m.bytes := chain(came.mem, mem_);
         have all: all_regs(z.gpr) = all_regs(g) := chain(came.regs, map_eq(all_regs, _, _, regs));
         have each: ((l: Nat) → l < 15 → nth(all_regs(z.gpr), l) = Some((entered(f, with_row(reg_words(g), v), m)).at(l))) := λ l below => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, all), chain(reg_words_right(g, l, below), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(after_reg(f, g, v, m, l, below)))));
         have above: z.gpr.rsp = slot_at(f, 1) := chain(came.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, 0)));
-        Home::mk(came.rip, above, each, λ j below => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(entered_slot(f, with_row(reg_words(g), v), m, j, below))), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, mem), chain(came.kept, kept), row_seen(row_same(row_there(reg_words(g), v), λ p big => entered_wide(f, with_row(reg_words(g), v), m, p, big)), came.vec))
+        Home::mk(came.rip, above, each, λ j below => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(entered_slot(f, with_row(reg_words(g), v), m, j, below))), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, mem), chain(came.kept, kept), row_seen(row_same(row_there(reg_words(g), v), λ p big => entered_wide(f, with_row(reg_words(g), v), m, p, big)), came.vec), λ _ => chain(came.up, up))
+    }
+
+    // Behind the SYSCALL: DF is cleared, and the thread goes back to its caller.
+    theorem clear_and_back({ own: Rights }, f: Frame(own), own_: 0 < f.slots, to: Linear, low: Low(to), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(Given::after)), sp: v.gpr.rsp = slot_at(f, 0), back: Bytewise::word(v.mem, 64, 8, slot_at(f, 0)) = to): Eventually(own, λ w => native::machine::called::Native::Back(going_up(v), w, to), v) {
+        let two := two_parts(own, la, [clear_up], [Asm::ret], there);
+        let next := past_lines(la, lines_of([clear_up]));
+        from_here_up(f.sound, v, la, at_, two.fst, Eventually::weaken(ret_runs(f, 0, own_, to, low, View::at(going_up(v), next), next, Refl(), two.snd, sp, back), λ w b => native::machine::called::Native::Back::mk(b.regs, b.sp, b.rip, b.mem, b.kept, b.vec, b.up)))
     }
 
     // The view behind the SYSCALL. `there` is where the return is.
@@ -374,10 +381,11 @@ namespace Native {
                 have asks: Asking(own, w, Given::request(c)(vs), call) := now.asks(w, there, at_call, eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, SysCall::bytes), at_call.rip, code.call));
                 Walk::answers(o, w, Given::request(c)(vs), call, Lent::about(k), asks, may_(Refl()), now.about, now.stays, λ u => {
                     let v := Linux::behind(w, call, reply_of(c, vs, k, o), u);
+                    let v' := going_up(v);
                     let b := call_behind(own, f, c, A, vs, x, o, call, k, now, own_, to, there, w, at_call, arr.sp, arr.kept, arr.back, reply_of(c, vs, k, o), u);
-                    Walk::on_its_own(world_after(c, vs, k, o), v, _, back_some(v, to), ret_runs(f, 0, own_, to, arr.to_low, v, _, b.rip, code.ret, b.sp, b.back), λ z came => {
-                        let home' := came_home(f, to, v, z, _, Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o)), came, b.regs, b.mem, b.sp, b.kept);
-                        Walk::there(world_after(c, vs, k, o), z, ⟨_, (Refl(), ⟨0, call_came(own, f, c, A, vs, x, o, call, k, now, to, regs, reg, v, z, u, home')⟩)⟩)
+                    Walk::on_its_own(world_after(c, vs, k, o), v, _, back_some(v', to), clear_and_back(f, own_, to, arr.to_low, v, _, b.rip, code.ret, b.sp, b.back), λ z came => {
+                        let home' := came_home(f, to, v', z, _, Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o)), came, b.regs, b.mem, b.sp, b.kept, Refl());
+                        Walk::there(world_after(c, vs, k, o), z, ⟨_, (Refl(), ⟨0, call_came(own, f, c, A, vs, x, o, call, k, now, to, regs, reg, v', z, u, home')⟩)⟩)
                     })
                 })
             })

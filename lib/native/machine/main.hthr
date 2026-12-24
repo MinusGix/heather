@@ -193,7 +193,7 @@ namespace Native {
 
     fn main_frame({ own: Rights }, { o: Layout }, { base, la: Linear }, { f: Routine }, { below: Nat }, { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, f, below, by_, v)) → Frame(own) {
         let low := v.gpr.rsp + Asm::back(8 * (below + Succ(o.slots(f))));
-        Frame::mk(h.sound, low, below, BitVec::add(low, BitVec::ofNat(8 * below)), Refl(), Succ(o.slots(f)), h.stack, h.small, v.kept, true)
+        Frame::mk(h.sound, low, below, BitVec::add(low, BitVec::ofNat(8 * below)), Refl(), Succ(o.slots(f)), h.stack, h.small, v.kept, true, v.flags.df)
     }
 
     // The call puts the address to return to in the last slot.
@@ -388,7 +388,7 @@ namespace Native {
         };
         let words_ := with_row(reg_words(x.gpr), x);
         have low: ((l: Nat) → l < 15 → words_(l) = reg_words(x.gpr)(l)) := λ l small => below_row(reg_words(x.gpr), x, l, small);
-        have arrived: Arrived(own, fr, n, may, A, to, back, words_, x) := Arrived::mk(Refl(), down, row_there(reg_words(x.gpr), x), λ l small => chain(reg_words_right(x.gpr, l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(low(l, small)))), Refl(), h.back, chain(map_eq(λ(a: Linear) => Bytewise::word(x.mem, 64, 8, a), _, _, down), Bytewise::word_kept(v.mem, View::down(v), back)), stocked);
+        have arrived: Arrived(own, fr, n, may, A, to, back, words_, x) := Arrived::mk(Refl(), down, row_there(reg_words(x.gpr), x), λ l small => chain(reg_words_right(x.gpr, l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(low(l, small)))), Refl(), h.back, chain(map_eq(λ(a: Linear) => Bytewise::word(x.mem, 64, 8, a), _, _, down), Bytewise::word_kept(v.mem, View::down(v), back)), stocked, λ was => was);
         have given: GivenInside(A, n, o.conv(f), f.params, main_given(room, ks, xs, world), entered(fr, words_, Memory::mk(x.mem, world))) := main_finds(fr, A, room, ks, n, o.conv(f), words_, Memory::mk(x.mem, world), v.gpr.rsp, Refl(), word_from(low(4, le_of_leb(_, _, Refl())), (passed_is(room, v, b.passed)).left), word_from(low(3, le_of_leb(_, _, Refl())), (passed_is(room, v, b.passed)).right), b.places, small_room(_, _, b.small));
         have slots: fr.slots = all_slots(n, o.conv(f)) := chain((by omega: Succ(n) = Succ(n) + 0), map_eq(λ(k: Nat) => Succ(n) + k, _, _, flip(h.plain)));
         let walk := serves(xs, bytes_count(x.mem, v.gpr.rsp, room), fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, world, x, arrived, given);

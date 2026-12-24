@@ -1188,6 +1188,10 @@ theorem clear_after(o: WordOp, s: Mach): Clear_from(high_after(o), op_value(o, s
 A description has this with it, `narrow(a, high)`, and `resize` from `v` to `w` bits makes no code if `high` is at most `v`. The theorem that every operation gives a right description has a second half for it, so no operation needs a case of its own
 there. This isn't known across labels. A total of 32 bits that a loop hands on, and that is made longer after the loop, costs one instruction there.
 
+### The direction flag
+
+String instructions such as `rep movsb` go down in memory if the flag DF is set. No instruction of ours sets it, and the frame remembers what it was at the call (`down`). So each step proves: if DF was clear at the call, it still is. A caller in C counts on that, and nothing is assumed about the caller. Whoever writes a string instruction puts `cld` in front of it. [Why there, and not at the start of each function](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear).
+
 ### `sum`, through every stage
 
 ```heather

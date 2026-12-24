@@ -141,8 +141,14 @@ namespace Native {
         small: 8 * (under + slots) < pow(2, 31),
         kept: Kept,
         // Whether the program may ask the outside for something.
-        asks: Bool
+        asks: Bool,
+        // The direction flag, DF, when all this was called.
+        down: Bool
     }
+
+    // If DF was clear at the call, it still is. That's what C expects from a function that it
+    // calls. The other way round, nothing is assumed about whoever calls.
+    fn Still_up({ own: Rights }, f: Frame(own), v: View) → Sort { f.down = false → v.flags.df = false }
 
     fn slot_at({ own: Rights }, f: Frame(own), j: Nat) → Linear { BitVec::add(f.sp, BitVec::ofNat(8 * j)) }
 
@@ -157,7 +163,8 @@ namespace Native {
         // This part of the stack isn't the program's own memory.
         mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → v.mem(a) = s.mem.bytes(a),
         kept: v.kept = f.kept,
-        row: Second(s.at, v)
+        row: Second(s.at, v),
+        up: Still_up(f, v)
     }
 
     // ## What happens to a view when a register or a slot changes
@@ -199,7 +206,7 @@ namespace Native {
 
     theorem reg_not_wide(l: Nat, h: l < 15): l < pow(2, 32) { by omega }
 
-    theorem holds_set({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, below: l < 15, x: Bits(64)): Holds(own, f, Mach::set(s, l, x), v with { gpr = Gprs::set(v.gpr, reg(l), x) }) { Holds::mk(λ k g => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, k), _, _, reg_set(v.gpr, l, x, below)), chain(nth_set(all_regs(v.gpr), x)(l, k, below), chain(map_eq(way(same(l, k), Some(x)), _, _, h.regs(k, g)), way_some(same(l, k), x, s.at(k))))), chain(rsp_set(v.gpr, l, x, below), h.sp), λ j g => chain(h.slots(j, g), flip(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)))), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl())) }
+    theorem holds_set({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, below: l < 15, x: Bits(64)): Holds(own, f, Mach::set(s, l, x), v with { gpr = Gprs::set(v.gpr, reg(l), x) }) { Holds::mk(λ k g => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, k), _, _, reg_set(v.gpr, l, x, below)), chain(nth_set(all_regs(v.gpr), x)(l, k, below), chain(map_eq(way(same(l, k), Some(x)), _, _, h.regs(k, g)), way_some(same(l, k), x, s.at(k))))), chain(rsp_set(v.gpr, l, x, below), h.sp), λ j g => chain(h.slots(j, g), flip(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)))), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up) }
 }
 
 namespace Native {
@@ -263,17 +270,23 @@ namespace Native {
         }
     }
 
-    // A thread can be in every state, at each address and with all flags. So what is said of all
-    // views that show a state is said of some.
-    theorem has_view({ own: Rights }, f: Frame(own), s: Mach, v: View): Exists<View>(λ w => Pair<Holds(own, f, s, w), Pair<w.rip = v.rip, w.flags = v.flags>>) {
-        let at_ := s.at;
-        let g := Gprs(rax = at_(0), rcx = at_(1), rdx = at_(2), rsi = at_(3), rdi = at_(4), r8 = at_(5), r9 = at_(6), r10 = at_(7), r11 = at_(8), rbx = at_(9), rbp = at_(10), r12 = at_(11), r13 = at_(12), r14 = at_(13), r15 = at_(14), rsp = f.sp);
-        let w := v with { gpr = g, vec = row_of(at_), mem = with_slots(f, s, f.slots), kept = f.kept };
-        have regs: ((l: Nat) → l < 15 → nth(all_regs(g), l) = Some(at_(l))) := for_each(15, λ l => nth(all_regs(g), l) = Some(at_(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))));
-        ⟨w, (Holds::mk(regs, Refl(), slots_in(f, s, f.slots, le_refl(f.slots)), λ a out => slots_out(f, s, a, out, f.slots, le_refl(f.slots)), Refl(), row_shows(at_, w, Refl())), (Refl(), Refl()))⟩
+    theorem up_alike(f: Flags, c: Cond): Cond::holds(f with { df = false }, c) = Cond::holds(f, c) {
+        match c {
+            _ => Refl()
+        }
     }
 
-    fn frame_shown({ own: Rights }, f: Frame(own)) → Shown<Mach>(own) { Shown::mk(λ s v => Holds(own, f, s, v), λ s v la h => Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row), λ s v => has_view(f, s, v), λ s => s.mem.world, f.asks) }
+    // A thread can be in every state, at each address and whichever conditions hold. So what is
+    // said of all views that show a state is said of some.
+    theorem has_view({ own: Rights }, f: Frame(own), s: Mach, v: View): Exists<View>(λ w => Pair<Holds(own, f, s, w), Pair<w.rip = v.rip, Alike(w.flags, v.flags)>>) {
+        let at_ := s.at;
+        let g := Gprs(rax = at_(0), rcx = at_(1), rdx = at_(2), rsi = at_(3), rdi = at_(4), r8 = at_(5), r9 = at_(6), r10 = at_(7), r11 = at_(8), rbx = at_(9), rbp = at_(10), r12 = at_(11), r13 = at_(12), r14 = at_(13), r15 = at_(14), rsp = f.sp);
+        let w := v with { gpr = g, vec = row_of(at_), mem = with_slots(f, s, f.slots), kept = f.kept, flags = v.flags with { df = false } };
+        have regs: ((l: Nat) → l < 15 → nth(all_regs(g), l) = Some(at_(l))) := for_each(15, λ l => nth(all_regs(g), l) = Some(at_(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))));
+        ⟨w, (Holds::mk(regs, Refl(), slots_in(f, s, f.slots, le_refl(f.slots)), λ a out => slots_out(f, s, a, out, f.slots, le_refl(f.slots)), Refl(), row_shows(at_, w, Refl()), λ _ => Refl()), (Refl(), λ c => up_alike(v.flags, c)))⟩
+    }
+
+    fn frame_shown({ own: Rights }, f: Frame(own)) → Shown<Mach>(own) { Shown::mk(λ s v => Holds(own, f, s, v), λ s v la h => Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row, h.up), λ s v => has_view(f, s, v), λ s => s.mem.world, f.asks) }
 
     theorem holds_slot({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), j: Nat, below: j < f.slots, x: Bits(64)): Holds(own, f, Mach::set(s, 15 + j, x), v with { mem = Bytewise::write(v.mem, 8, slot_at(f, j), x) }) {
         have slot: ((k: Nat) → k < f.slots → (b: Bool) → same(j, k) = b → Bytewise::word(Bytewise::write(v.mem, 8, slot_at(f, j), x), 64, 8, slot_at(f, k)) = way(b, x, s.at(15 + k))) := λ k g b => match b {
@@ -281,7 +294,7 @@ namespace Native {
             false => λ p => chain(Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, k), Bytewise::write_elsewhere(v.mem, 8, slot_at(f, j), x, _, slots_apart(f, j, k, below, g, ne_of_same(j, k, p)))), h.slots(k, g))
         };
         have byte: ((a: Linear) → (Range::Has(frame_range(f), a) → Empty) → Bytewise::write(v.mem, 8, slot_at(f, j), x)(a) = s.mem.bytes(a)) := λ a out => chain(Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))), h.mem(a, out));
-        Holds::mk(λ l g => chain(h.regs(l, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, flip(p)))))), h.sp, λ k g => slot(k, g, same(j, k), Refl()), byte, h.kept, row_elsewhere(h.row, 15 + j, slot_not_wide(j, f.slots, f.under, below, f.small), x, Refl()))
+        Holds::mk(λ l g => chain(h.regs(l, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, flip(p)))))), h.sp, λ k g => slot(k, g, same(j, k), Refl()), byte, h.kept, row_elsewhere(h.row, 15 + j, slot_not_wide(j, f.slots, f.under, below, f.small), x, Refl()), h.up)
     }
 
     // ## The program's memory
@@ -295,9 +308,9 @@ namespace Native {
             true => Refl(),
             false => p
         };
-        Holds::mk(h.regs, h.sp, λ j g => chain(Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(v.mem, n, la, x, _, λ a in_ at_ => out(a, slot_inside(f, j, g, a, at_), in_))), h.slots(j, g)), λ a out => byte(a, _, h.mem(a, out)), h.kept, h.row)
+        Holds::mk(h.regs, h.sp, λ j g => chain(Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(v.mem, n, la, x, _, λ a in_ at_ => out(a, slot_inside(f, j, g, a, at_), in_))), h.slots(j, g)), λ a out => byte(a, _, h.mem(a, out)), h.kept, h.row, h.up)
     }
 
-    // Flags aren't part of the state.
-    theorem holds_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), x: Flags): Holds(own, f, s, v with { flags = x }) { Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row) }
+    // The other flags aren't part of the state.
+    theorem holds_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), x: Flags, up: f.down = false → x.df = false): Holds(own, f, s, v with { flags = x }) { Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row, up) }
 }

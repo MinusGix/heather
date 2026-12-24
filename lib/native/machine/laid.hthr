@@ -52,13 +52,16 @@ namespace Native {
     // User code lies in the lower half of the addresses.
     fn Low(la: Linear) → Sort { Lt(Bits::toNat(la), pow(2, 47)) }
 
+    // No jump sees that the flags aren't the same.
+    fn Alike(f, g: Flags) → Sort { (c: Cond) → Cond::holds(f, c) = Cond::holds(g, c) }
+
     // A state of the compiler's machine, and what the thread has then.
     // `rip` isn't part of this.
     struct Shown<S>(own: Rights) {
         holds: S → View → Sort,
         moved: (s: S) → (v: View) → (la: Linear) → holds(s, v) → holds(s, View::at(v, la)),
-        // Some view shows it, wherever the thread is and with all flags.
-        some: (s: S) → (v: View) → Exists<View>(λ w => Pair<holds(s, w), Pair<w.rip = v.rip, w.flags = v.flags>>),
+        // Some view shows it, wherever the thread is and whichever conditions hold.
+        some: (s: S) → (v: View) → Exists<View>(λ w => Pair<holds(s, w), Pair<w.rip = v.rip, Alike(w.flags, v.flags)>>),
         // What the outside will answer from here on, and whether the program can ask it.
         world: S → World,
         asks: Bool
@@ -150,7 +153,7 @@ namespace Native {
     theorem tests_some<S>({ own: Rights }, shown: Shown<S>(own), s: S, v: View, to: Linear, c: Cond, b: Bool): Exists<View>(λ w => Pair<Pair<shown.holds(s, w), w.rip = to>, Cond::holds(w.flags, c) = b>) {
         let g := some_flags(c, b);
         let some := shown.some(s, View::at(v, to) with { flags = g.witness });
-        ⟨some.witness, ((some.proof.fst, some.proof.snd.fst), chain(map_eq(λ(x: Flags) => Cond::holds(x, c), _, _, some.proof.snd.snd), g.proof))⟩
+        ⟨some.witness, ((some.proof.fst, some.proof.snd.fst), chain(some.proof.snd.snd(c), g.proof))⟩
     }
 
     // The code at `la` goes on at `to`: it is there already, or a jump is.

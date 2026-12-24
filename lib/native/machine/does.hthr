@@ -38,6 +38,7 @@ import x86::Thread::View;
 import native::table;
 import self::flow;
 import self::laid;
+import self::direction;
 import self::frame;
 
 namespace Native {
@@ -233,5 +234,8 @@ namespace Native {
     // keeps the other bits.
     theorem write_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, l: Nat, below: l < 15, x: Bits(Size::bits(sz)), Q: Unit → View → Sort, then: (w: View) → Holds(own, f, Mach::set(s, l, Act::merged(sz, s.at(l), x)), w) → Q((), w)): Does(own, Act::writeGpr(sz, reg(l), x), v, Q) { Does::write_gpr(sz, reg(l), x, s.at(l), v, Q, holds_reg(h, l, below), then(_, holds_set(h, l, below, _))) }
 
-    theorem set_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), g: Flags → Flags): Does(own, Act::setFlags(g), v, λ _ w => Holds(own, f, s, w)) { ((), holds_flags(h, _)) }
+    theorem set_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), g: Flags → Flags, up: Keeps_up(g)): Does(own, Act::setFlags(g), v, λ _ w => Holds(own, f, s, w)) { ((), holds_flags(h, _, λ was => chain(up(v.flags), h.up(was)))) }
+
+    // What an instruction does to the flags, whatever it leaves undefined.
+    theorem set_effect({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), given: Flags, c: FlagChange, up: Keeps_up(sets(c))): Does(own, Act::effect(given, c, FlagEffect::set), v, λ _ w => Holds(own, f, s, w)) { set_flags(h, _, changed_up(given, c, up)) }
 }

@@ -299,7 +299,8 @@ namespace Native {
         kept: v.kept = f.kept,
         to_low: Low(to),
         back: Bytewise::word(v.mem, 64, 8, slot_at(f, n)) = to,
-        stocked: Stocked(A, v.mem)
+        stocked: Stocked(A, v.mem),
+        up: Still_up(f, v)
     }
 
     theorem slot_first(j: Nat): 15 <= 15 + j { by omega }
@@ -316,7 +317,7 @@ namespace Native {
 
     theorem entered_called({ own: Rights }, f: Frame(own), n: Nat, { may: Nat → Bool }, A: Areas(own, f, may), base, to: Linear, lines: List<AsmLine>, regs: Nat → Bits(64), v: View, o: World, h: Entry(own, f, n, may, A, base, to, lines, regs, v)): Called(own, f, n, base, lines, entered(f, regs, Memory::mk(v.mem, o)), v) {
         let m := v.mem;
-        Called::mk(h.at_, h.there, h.low, h.sp, λ l small => chain(h.regs(l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(way_true(_, _, _, leb_true(Succ(l), 15, small))))), λ j small => flip(entered_slot(f, regs, Memory::mk(m, o), j, small)), Refl(), h.kept, row_same(h.row, λ p big => entered_wide(f, regs, Memory::mk(m, o), p, big)))
+        Called::mk(h.at_, h.there, h.low, h.sp, λ l small => chain(h.regs(l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(way_true(_, _, _, leb_true(Succ(l), 15, small))))), λ j small => flip(entered_slot(f, regs, Memory::mk(m, o), j, small)), Refl(), h.kept, row_same(h.row, λ p big => entered_wide(f, regs, Memory::mk(m, o), p, big)), h.up)
     }
 
     // The routine has returned by way `l`, with the values that `r` says: they are in the
