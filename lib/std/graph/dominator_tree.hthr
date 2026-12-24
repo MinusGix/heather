@@ -172,23 +172,16 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
     theorem above_place({ a, b: V }, up: Above(g.up(t), a, b)): a = b ∨ g.place(a) < g.place(b) {
         match up {
             itself => Inl(Refl()),
-            higher(c, _) with (ih) => match (V.eq_decide(c, g.start)).dec {
-                Inl(first) => {
-                    have top: g.up(t, g.start) = g.start := by ground(h.keys(g.start), h.order.start_once());
-                    rw(first, top) in ih;
-                    rw(first);
-                    ih
-                },
-                Inr(later) => {
-                    have earlier: g.place(g.up(t, c)) < g.place(c) := (h.parent(c, later)).earlier;
-                    match ih {
-                        Inl(e) => {
-                            rw(e);
-                            Inr(earlier)
-                        },
-                        Inr(less) => Inr(by omega)
-                    }
-                }
+            higher(c, _) with (ih) => if first: c = g.start {
+                have top: g.up(t, g.start) = g.start := by ground(h.keys(g.start), h.order.start_once());
+                by ground(ih, first, top)
+            } else {
+                // workaround: [[fact-in-an-arm-does-not-fit-the-goal]]. `by ground(ih, (h.parent(c, first)).earlier)`
+                // should be enough.
+                have less: a = c ∨ g.place(a) < g.place(c) := by ground(ih, (h.parent(c, first)).earlier);
+                have place: g.place(c) = Succ(g.rest.place(c)) := Condition::skipped(first);
+                rw(place) in less;
+                less
             }
         }
     }

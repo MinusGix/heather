@@ -11,13 +11,11 @@ A solver merges things, notices a contradiction, explains it, and goes back.
 The library has the structures for that and has lost most of the proofs that
 they do it right.
 
-- **Union-find with undo** (`lib/std/data/uf/backtrack.hthr`): four small
-  theorems. The old file also proved that an explanation really connects the
-  two elements, that there is one whenever they are merged, and what undoing
-  gives back. `uf/diseq.hthr` (pairs that must stay apart) and
-  `uf/annotated.hthr` (a value per class) lost their laws in the same way.
-  The plain `uf/union_find.hthr` kept its main laws. `graph/kruskal_paths.hthr`
-  proves that a path exists, and no longer that `buf_explain` finds it.
+- **Union-find with undo** (`lib/std/data/uf`): done for the plain one, see the
+  log. `uf/diseq.hthr` (pairs that must stay apart) and `uf/annotated.hthr` (a
+  value per class) are still without their old laws, and so is `buf_push`, which
+  adds an element. `graph/kruskal_paths.hthr` proves that a path exists, and
+  no longer that `buf_explain` finds it: `UfImage::explain_right` should do it.
 - **A store with reused slots** (`lib/std/data/store/store.hthr`, on
   `hash/slot_map.hthr`): the slot map proves that a key to a freed slot reads
   nothing, and that allocating and freeing leave the other keys alone. Missing
@@ -36,17 +34,10 @@ optimizer of the native compiler, which has an e-graph of its own, and heaps
 with handles in the ownership design
 (`docs/language/ownership-k1-design.md`).
 
-The first law to bring back:
-
-```
-if buf_explain(u, x, y) == Some(steps), and every edge in u joins equal values,
-then x and y have equal values
-```
-
 ## How to divide it
 
 `uf/`, `store/` and `egraph/` can be done side by side, except that `egraph/`
-uses `uf/`. Take `uf/backtrack.hthr` first. For the e-graph, first see whether
+uses `uf/`. For the e-graph, first see whether
 the library and the native optimizer should share one.
 
 ## Done when
@@ -58,3 +49,10 @@ Old files, all under `git show legacy-final-2026-12:lib/std/data/`:
 `backtrack_union_find.hthr`, `diseq_union_find.hthr`,
 `annotated_union_find.hthr`, `store.hthr`, `store_path.hthr` and the
 `egraph*.hthr` files.
+
+## Log
+
+- 2026-12-24: Union-find. `uf/classes.hthr` says what a union does to the classes (`UnionFind::union_joins`), on the program and the proofs of
+  `lib/std/cost/union_find.hthr`. `uf/explain.hthr` proves `buf_explain` right (`UfImage::explain_right`, `explain_values`), and that a union keeps it right
+  (`buf_right_union`). `uf/equalities.hthr` is a structure that carries this proof: `Equalities::explain_walks`, `explain_given`, `walk_equal` and `equal_values`
+  have no premise about it. `buf_undo` in `uf/backtrack.hthr`: after any unions, going back to a checkpoint gives the same union-find again.
