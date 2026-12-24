@@ -315,9 +315,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
-- A proof about a loop often needs no induction. `Loop::keeps` ([keeps.hthr](../lib/std/core/keeps.hthr)) takes the loop,
+- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop,
   a claim that every round keeps, the state before the first round, and what one wants of the result.
-  `import std::word;` brings it, or `import std::core::keeps;`:
+  `import std::word;` brings it, or `import std::loop;`:
 
   ```heather
   Loop::keeps(below::loop(n), λ i s => s + i == up_to(i), (0, 0), Q = λ s => s + n == up_to(n),
@@ -337,7 +337,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   `λ` and look again ([why](../issues/goal-is-a-field-of-a-known-instance.md)).
 - `Loop::reads` is for a list whose elements stand for something that changes on the way, as the names of files do. Its
   claim is about what was read. `Loop::each_same` says that a value that no round changes is the same at the end, and
-  `Loop::each_rule` is about the rest of the list in place of the elements that are done. `Rows::fill_rule` in `std::linear::rows` is for two loops that write a matrix, row after row.
+  `Loop::each_rule` is about the rest of the list in place of the elements that are done.
+- For two loops that write a matrix, row after row, `Rows::fill_rule` in `std::linear::rows` takes the matrix, where an entry
+  belongs, and that each value is the entry.
 - In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
   `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
   `while test decreases m { … }`. `m` can be a word, and so can the `m` of a function.

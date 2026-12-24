@@ -1,6 +1,6 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 17:22 UTC, commit 0028481ef with changes  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 170.39 (203.22) | 144.48 (145.86) | 152.76 (153.61) | 143.73 (145.68) |
-| 131,072 | 243.69 (300.32) | 211.64 (215.29) | 209.77 (224.82) | 211.82 (216.68) |
-| 1,048,576 | 287.29 (301.53) | 250.23 (252.72) | 258.92 (270.92) | 252.90 (259.17) |
-| instructions | 156.26 | 89.41 | 90.86 | 94.60 |
-| bytes of code | 646 | 10 | 134 | 5 |
+| 4,096 | 176.74 (212.90) | 150.23 (199.63) | 149.67 (150.84) | 131.67 (152.02) |
+| 131,072 | 256.47 (308.85) | 222.88 (223.81) | 220.25 (227.32) | 201.42 (238.65) |
+| 1,048,576 | 303.41 (364.57) | 264.47 (276.43) | 258.53 (263.92) | 239.49 (285.75) |
+| instructions | 154.26 | 89.41 | 90.86 | 94.60 |
+| bytes of code | 626 | 10 | 134 | 5 |
 
 ## Heather
 
@@ -122,11 +122,10 @@ In front of each instruction is how often it runs for one word. A dot stands for
 ```
 Heather                                      gcc -O2
 L1:                                                 ·  mov rdx,rsi
-    1.00  sub rsp,0x10                              ·  xor esi,esi
+    1.00  sub rsp,0x8                               ·  xor esi,esi
     1.00  lea rax,[rcx-0x1]                         ·  jmp <sort>
     1.00  mov r8d,DWORD PTR [rdi+rax*4]                nop WORD PTR [rax+rax*1+0x0]
-    1.00  mov QWORD PTR [rsp],r14               89.39  in sort
-    1.00  mov QWORD PTR [rsp+0x8],r15
+    1.00  mov QWORD PTR [rsp],r15               89.39  in sort
     1.00  mov r9,rdx
     1.00  mov r10,rdx
     1.00  cmp rdx,r9
@@ -139,8 +138,8 @@ L2:
     7.82  mov r11d,DWORD PTR [rdi+r10*4]
     7.82  cmp r11d,r8d
     7.82  jae L3
-    4.00  mov r14d,DWORD PTR [rdi+r9*4]
-    4.00  mov DWORD PTR [rdi+r10*4],r14d
+    4.00  mov r15d,DWORD PTR [rdi+r9*4]
+    4.00  mov DWORD PTR [rdi+r10*4],r15d
     4.00  mov DWORD PTR [rdi+r9*4],r11d
     4.00  add r9,0x1
     4.00  add r10,0x1
@@ -154,24 +153,21 @@ L3:
           jmp L6
 L4:
     1.00  mov rdx,r9
-    1.00  mov r14,QWORD PTR [rsp]
-    1.00  mov r15,QWORD PTR [rsp+0x8]
+    1.00  mov r15,QWORD PTR [rsp]
     1.00  mov r9,rsi
     1.00  mov rsi,rdi
     1.00  mov rdi,r9
     1.00  jmp L7
 L5:
           mov rdx,r9
-          mov r14,QWORD PTR [rsp]
-          mov r15,QWORD PTR [rsp+0x8]
+          mov r15,QWORD PTR [rsp]
           mov r9,rsi
           mov rsi,rdi
           mov rdi,r9
           jmp L7
 L6:
           mov rdx,r9
-          mov r14,QWORD PTR [rsp]
-          mov r15,QWORD PTR [rsp+0x8]
+          mov r15,QWORD PTR [rsp]
           mov r9,rsi
           mov rsi,rdi
           mov rdi,r9
@@ -190,7 +186,7 @@ L8:
           mov rdx,rsi
           mov rcx,rdi
 L9:
-    1.00  add rsp,0x10
+    1.00  add rsp,0x8
     1.00  ret
 L10:
        ·  mov eax,0x0
@@ -311,6 +307,7 @@ a call starts here:
        ·  jne L17
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 156.26 for this machine code.
+`instructions` in bench/programs.toml is 154.26 for this machine code.

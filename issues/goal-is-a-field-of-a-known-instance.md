@@ -26,7 +26,7 @@ It should say `goal: ∀ x: ℕ, x < x + 1`. Whoever proves it can't know what t
 
 ## With `Loop::keeps`
 
-`Loop::keeps` (`lib/std/core/keeps.hthr`) is one theorem for all loops, and the instance for the kind of loop says what is to be proved. So the goals of every proof about a loop look like this:
+`Loop::keeps` (`lib/std/loop.hthr`) is one theorem for all loops, and the instance for the kind of loop says what is to be proved. So the goals of every proof about a loop look like this:
 
 ```
 goal: Pair<BitVec(64), u64>.Round(|i, a| a.toNat() == i)

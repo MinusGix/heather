@@ -1,6 +1,6 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 17:22 UTC, commit 0028481ef with changes  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.02 (1.02) | 1.02 (1.02) | 1.02 (1.02) | 1.02 (1.02) |
-| 131,072 | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) |
-| 4,194,304 | 1.21 (1.31) | 1.28 (2.98) | 1.21 (2.82) | 1.22 (4.89) |
+| 4,096 | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) |
+| 131,072 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.97 (0.98) |
+| 4,194,304 | 1.29 (1.30) | 1.19 (1.25) | 1.17 (1.25) | 1.24 (1.27) |
 | instructions | 6.05 | 5.02 | 5.02 | 2.44 |
 | bytes of code | 77 | 31 | 31 | 127 |
 

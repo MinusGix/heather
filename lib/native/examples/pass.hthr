@@ -32,6 +32,7 @@ import native::machine::target;
 import native::machine::arrives;
 import native::machine::compiled;
 import native::machine::main;
+import native::machine::room;
 import native::machine::names;
 import native::machine::parts;
 
@@ -55,7 +56,7 @@ fn pass_start(page: Text, input: Native::Unread, out: Output) → Pair<Native::U
 fn pass::native → Native(pass_start) { by read }
 
 namespace Native {
-    fn pass_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(copy_over::native), part(fill::native), part(write::native), part(pass::native)], name: pass::native.routine.name, buffer: 4096, lent: [Lent::input, Lent::output], status: false } }
+    fn pass_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(copy_over::native), part(fill::native), part(write::native), part(pass::native)], name: pass::native.routine.name, room: Room::mk(Width::w8, 4096), lent: [Lent::input, Lent::output], status: false } }
 
     // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first,
     // and it may take a tenth of the steps.
@@ -80,7 +81,7 @@ namespace Native {
         have fills: LinkedCode(_, _, fill::native, program) := link(fill::native, program, Refl(), Refl());
         have writes: LinkedCode(_, _, write::native, program) := link(write::native, program, Refl(), Refl());
         have linked: LinkedCode(_, _, pass::native, program) := link(pass::native, program, Refl(), (copies, (fills, (writes, ()))));
-        Standalone::Does::mk(⟨_, Refl()⟩, λ o xs long => along(λ(page: Text) => Returns(program)(pass_program.routine, main_given(pass_program.buffer, pass_program.lent, xs, o), Inl(pass_after(page, o))), zeros_over(xs, long), runs(pass::native, program, linked)(xs, (page_small(xs, long), ()), input_of(o), ((), ()), output_of(o), ((), ()))))
+        Standalone::Does::mk(⟨_, Refl()⟩, λ o xs long => along(λ(page: Text) => Returns(program)(pass_program.routine, main_given(pass_program.room, pass_program.lent, xs, o), Inl(pass_after(page, o))), zeros_over(xs, long), runs(pass::native, program, linked)(xs, (page_small(xs, long), ()), input_of(o), ((), ()), output_of(o), ((), ()))))
     }
 
     // **From `pass` to the machine.** Linux started the file with whatever arguments, and gives

@@ -1,6 +1,6 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 17:22 UTC, commit 0028481ef with changes  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 13.28 (13.28) | 11.43 (11.49) | 11.82 (11.84) | 12.71 (12.77) |
-| 8,192 | 13.76 (13.79) | 11.85 (12.00) | 12.02 (12.05) | 13.26 (13.54) |
-| 262,144 | 13.93 (14.05) | 12.16 (12.29) | 12.28 (12.56) | 13.94 (14.17) |
-| instructions | 70.22 | 61.50 | 50.38 | 62.38 |
-| bytes of code | 1121 | 568 | 527 | 493 |
+| 256 | 12.73 (12.97) | 10.98 (11.16) | 11.64 (12.23) | 12.30 (12.35) |
+| 8,192 | 13.55 (13.72) | 11.50 (11.73) | 11.84 (17.74) | 13.06 (13.21) |
+| 262,144 | 13.79 (14.74) | 11.99 (12.07) | 12.16 (17.40) | 13.45 (13.71) |
+| instructions | 70.19 | 61.50 | 50.38 | 62.38 |
+| bytes of code | 1112 | 568 | 527 | 493 |
 
 ## Heather
 
@@ -221,7 +221,7 @@ L4:                                                 0.02  mov r8d,r15d
     1.00  mov r13,rax                               1.00  rol r13d,0x7
     1.00  ror r13d,0x16                             1.00  xor eax,r13d
     1.00  xor r12d,r13d                             1.00  mov r13d,DWORD PTR [rsp+rdi*1-0x58]
-    1.00  mov r13,rcx                               1.00  add r13d,DWORD PTR [rdi+0x496140]
+    1.00  mov r13,rcx                               1.00  add r13d,DWORD PTR [rdi+0x495100]
     1.00  xor r13d,esi                              1.00  add rdi,0x4
     1.00  and r13d,eax                              1.00  add eax,r13d
     1.00  mov r14,rcx                               1.00  mov r13d,ecx
@@ -277,20 +277,18 @@ L5:                                                 1.00  mov r13d,r9d
     0.02  add rsp,0x68                              0.02  pop rbx
     0.02  ret                                       0.02  pop rbp
 L6:                                                 0.02  pop r12
-    0.02  mov eax,0x3f                              0.02  pop r13
-    0.02  mov r10d,0x0                              0.02  pop r14
-    0.02  cmp rax,rcx                               0.02  pop r15
-    0.02  setb r10b                                 0.02  ret
-    0.02  mov r11d,0x0                                    nop DWORD PTR [rax+rax*1+0x0]
-    0.02  cmp rax,r9
-    0.02  setb r11b
-    0.02  and r10d,r11d
-    0.02  mov eax,0x7
-    0.02  mov r11d,0x0
-    0.02  cmp rax,rsi
-    0.02  setb r11b
-    0.02  and r11d,r10d
-    0.02  mov rax,r11
+    0.02  mov eax,0x0                               0.02  pop r13
+    0.02  cmp rcx,0x3f                              0.02  pop r14
+    0.02  seta al                                   0.02  pop r15
+    0.02  mov r10d,0x0                              0.02  ret
+    0.02  cmp r9,0x3f                                     nop DWORD PTR [rax+rax*1+0x0]
+    0.02  seta r10b
+    0.02  and eax,r10d
+    0.02  mov r10d,0x0
+    0.02  cmp rsi,0x7
+    0.02  seta r10b
+    0.02  and r10d,eax
+    0.02  mov rax,r10
     0.02  ret
 L7:
     0.02  sub rsp,0x28
@@ -432,8 +430,7 @@ L20:
     0.02  cmp eax,0x0
     0.02  jne L1
           ud2
-          cs nop WORD PTR [rax+rax*1+0x0]
           nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 70.22 for this machine code.
+`instructions` in bench/programs.toml is 70.19 for this machine code.

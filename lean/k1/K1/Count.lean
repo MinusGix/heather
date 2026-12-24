@@ -257,8 +257,8 @@ inductive Quick (D : Signature) (i : Nat) where
   | leb (R T F : Expr) (fixed : Fixed R) (hT : Fixed T) (hF : Fixed F) (typed : Two D (.Const i []) R)
       (gives : Gives D (.Const i []) R fun a b => if a ≤ b then T else F)
   | other (R : Expr) (out : Nat → Nat → Expr) (fixed : Fixed R) (typed : Two D (.Const i []) R) (gives : Gives D (.Const i []) R out)
-  | one (R : Expr) (out : Nat → Expr) (fixed : Fixed R) (typed : One D (.Const i []) R)
-      (gives : ∀ G a, Conv D G R (.App (.Const i []) (.NatLit a)) (out a))
+  | digit (R P T F : Expr) (fixed : Fixed R) (hP : Fixed P) (typed : One D (.Const i []) R)
+      (gives : ∀ G a, Conv D G R (.App (.Const i []) (.NatLit a)) (call P (.NatLit (a / 2)) (if a % 2 = 1 then T else F)))
 
 /-- A call with two numbers that are `a` and `b`. Powers with more than a million bits stay as they are. -/
 def Quick.at2 {i : Nat} (q : Quick D i) (a b : Nat) (hx : Conv D G .Nat x (.NatLit a)) (hy : Conv D G .Nat y (.NatLit b)) :
@@ -269,12 +269,12 @@ def Quick.at2 {i : Nat} (q : Quick D i) (a b : Nat) (hx : Conv D G .Nat x (.NatL
   | .pow t g => if a.log2 * b < 1000000 then some ⟨(.Nat, .NatLit (a ^ b)), (two fixed_nat t hx hy).trans (g ..)⟩ else none
   | .leb R T F h _ _ t g => some ⟨(R, if a ≤ b then T else F), (two h t hx hy).trans (g ..)⟩
   | .other R out h t g => some ⟨(R, out a b), (two h t hx hy).trans (g ..)⟩
-  | .one .. => none
+  | .digit .. => none
 
 def Quick.at1 {i : Nat} (q : Quick D i) (a : Nat) (hx : Conv D G .Nat x (.NatLit a)) :
     Option { r : Expr × Expr // Conv D G r.1 (.App (.Const i []) x) r.2 } :=
   match q with
-  | .one R out h t g => some ⟨(R, out a), (app h (.nil (t G)) hx).trans (g ..)⟩
+  | .digit R P T F h _ t g => some ⟨(R, call P (.NatLit (a / 2)) (if a % 2 = 1 then T else F)), (app h (.nil (t G)) hx).trans (g ..)⟩
   | _ => none
 
 /-- Whether this looks like a recursion on one of its numbers. The equations decide. -/

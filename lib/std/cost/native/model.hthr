@@ -88,6 +88,10 @@ namespace Native {
         match o {
             data(w, xs) => λ _ => m.constant(data(w, xs)),
             store(_) => λ _ => from(0),
+            lanes(_, p) => match p {
+                store_lanes(_) => λ _ => from(0),
+                _ => λ _ => 0,
+            },
             prefix(_) => λ _ => from(0),
             suffix(w) => λ v => from(0) + bytes(w) * v.snd.fst.toNat(),
             _ => λ _ => 0,

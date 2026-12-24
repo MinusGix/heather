@@ -98,12 +98,12 @@ theorem sieve_from_nil(n: ℕ): sieve_from(n, Nil) = Nil { sieve_from_eq(n, Nil)
 
 theorem sieve_from_stop(n, p: ℕ, rest: List<ℕ>, h: n <= p * p): sieve_from(n, Cons(p, rest)) = Cons(p, rest) {
     have stop: n <= p * p := by omega;
-    chain(sieve_from_eq(n, Cons(p, rest)), Condition::taken(stop))
+    sieve_from_eq(n, Cons(p, rest)).trans(Condition::taken(stop))
 }
 
 theorem sieve_from_next(n, p: ℕ, rest: List<ℕ>, h: ¬(n <= p * p)): sieve_from(n, Cons(p, rest)) = Cons(p, sieve_from(n, strike(p, rest))) {
     have more: ¬(n <= p * p) := by omega;
-    chain(sieve_from_eq(n, Cons(p, rest)), Condition::skipped(more))
+    sieve_from_eq(n, Cons(p, rest)).trans(Condition::skipped(more))
 }
 
 theorem mem_sieve_from(size, n: ℕ, xs: List<ℕ>, room: len(xs) < size, h: Unstruck(n, xs), q: ℕ): Mem(q, sieve_from(n, xs)) ↔ Mem(q, xs) ∧ Prime(q) {

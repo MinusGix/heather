@@ -1,20 +1,20 @@
 # find_in_lanes: do the vector registers help with two ways out?
 
-2026-12-24 17:22 UTC, commit 0028481ef with changes  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-`find_byte` again, 64 bytes in a round, with a theorem that it is the plain loop. It is 10 to 14 times as fast as gcc and rustc, who have the plain loop: they make no vectors where a loop may stop early. It is also as fast as the `memchr` with AVX2 that is proved from its bytes (`lib/x86/Thread/Programs/MemchrAvx.hthr`), although it uses only what every processor has. That of the C library is about twice as fast while everything is in the cache.
+`find_byte` again, 64 bytes in a round, with a theorem that it is the plain loop. It is 10 to 14 times as fast as gcc and rustc, who have the plain loop: they make no vectors where a loop may stop early. It is also as fast as the `memchr` with AVX2 that is proved from its bytes (`lib/x86/Thread/Programs/MemchrAvx.hthr`), although it uses only what every processor has. That of the C library is about twice as fast while everything is in the cache. **This was written for older machine code, with 0.52 instructions.**
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.05 (0.06) | 1.01 (1.01) | 1.01 (1.01) | 1.01 (1.01) |
-| 524,288 | 0.05 (0.06) | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) |
-| 16,777,216 | 0.14 (0.19) | 2.15 (2.72) | 2.16 (2.61) | 1.85 (2.54) |
-| instructions | 0.52 | 5.01 | 5.01 | 5.01 |
-| bytes of code | 384 | 34 | 33 | 33 |
+| 16,384 | 0.05 (0.05) | 0.98 (0.99) | 0.97 (0.98) | 0.92 (0.99) |
+| 524,288 | 0.05 (0.06) | 0.98 (0.98) | 0.98 (1.22) | 0.98 (1.25) |
+| 16,777,216 | 0.13 (0.16) | 1.98 (2.12) | 1.84 (2.16) | 1.78 (1.96) |
+| instructions | 0.50 | 5.01 | 5.01 | 5.01 |
+| bytes of code | 369 | 34 | 33 | 33 |
 
 ## Heather
 
@@ -139,18 +139,17 @@ L1:                                                          ·  mov rax,rsi
        ·  punpcklwd xmm0,xmm0                                   ret
        ·  pshufd xmm0,xmm0,0x0                                  nop DWORD PTR [rax+rax*1+0x0]
        ·  mov esi,0x0                                 L1:
-       ·  mov r8d,0x40                                    1.00  add rcx,0x1
-       ·  cmp r8,rdx                                      1.00  cmp rax,rcx
-       ·  ja L5                                           1.00  je L3
-L2:                                                   L2:
-    0.02  cmp rsi,rax                                     1.00  cmp BYTE PTR [rdi+rcx*1],dl
-    0.02  ja L4                                           1.00  jne L1
-    0.02  movdqu xmm1,XMMWORD PTR [rdi+rsi*1]                ·  mov rax,rcx
-    0.02  movdqu xmm2,XMMWORD PTR [rdi+rsi*1+0x10]    L3:
-    0.02  movdqu xmm3,XMMWORD PTR [rdi+rsi*1+0x20]           ·  ret
-    0.02  movdqu xmm4,XMMWORD PTR [rdi+rsi*1+0x30]              cs nop WORD PTR [rax+rax*1+0x0]
-    0.02  pcmpeqb xmm1,xmm0                                     nop DWORD PTR [rax+0x0]
-    0.02  pcmpeqb xmm2,xmm0
+       ·  cmp rdx,0x40                                    1.00  add rcx,0x1
+       ·  jb L5                                           1.00  cmp rax,rcx
+L2:                                                       1.00  je L3
+    0.02  cmp rsi,rax                                 L2:
+    0.02  ja L4                                           1.00  cmp BYTE PTR [rdi+rcx*1],dl
+    0.02  movdqu xmm1,XMMWORD PTR [rdi+rsi*1]             1.00  jne L1
+    0.02  movdqu xmm2,XMMWORD PTR [rdi+rsi*1+0x10]           ·  mov rax,rcx
+    0.02  movdqu xmm3,XMMWORD PTR [rdi+rsi*1+0x20]    L3:
+    0.02  movdqu xmm4,XMMWORD PTR [rdi+rsi*1+0x30]           ·  ret
+    0.02  pcmpeqb xmm1,xmm0                                     cs nop WORD PTR [rax+rax*1+0x0]
+    0.02  pcmpeqb xmm2,xmm0                                     nop DWORD PTR [rax+0x0]
     0.02  pcmpeqb xmm3,xmm0
     0.02  pcmpeqb xmm4,xmm0
     0.02  por xmm1,xmm2
@@ -160,9 +159,8 @@ L2:                                                   L2:
     0.02  cmp r8d,0x0
     0.02  jne L3
     0.01  add rsi,0x40
-    0.01  mov r8d,0x40
-    0.01  cmp r8,rdx
-    0.01  jbe L2
+    0.01  cmp rdx,0x40
+    0.01  jae L2
           jmp L5
 L3:
        ·  mov rax,rsi
@@ -174,15 +172,14 @@ L5:
           mov rax,rsi
 L6:
        ·  lea rsi,[rdx-0x40]
-       ·  mov r8d,0x40
-       ·  mov r9d,0x0
-       ·  cmp r8,rdx
-       ·  setbe r9b
        ·  mov r8d,0x0
+       ·  cmp rdx,0x40
+       ·  setae r8b
+       ·  mov r9d,0x0
        ·  cmp rax,rsi
-       ·  setbe r8b
-       ·  and r9d,r8d
-       ·  cmp r9b,0x0
+       ·  setbe r9b
+       ·  and r8d,r9d
+       ·  cmp r8b,0x0
        ·  je L7
        ·  movdqu xmm0,XMMWORD PTR [rdi+rax*1]
        ·  movdqu xmm1,XMMWORD PTR [rdi+rax*1+0x10]
@@ -232,6 +229,8 @@ a call starts here:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 0.52 for this machine code.
+`instructions` in bench/programs.toml is 0.50 for this machine code.
