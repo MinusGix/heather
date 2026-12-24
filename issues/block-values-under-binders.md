@@ -55,9 +55,12 @@ that is enough.
 The small kernel (`crates/k1`) still doubles its work, so it gives up on such a program. Whether it should get the same is
 open: it is meant to stay simple.
 
+The elaborator doesn't double, but takes 6.5 times the steps for twice as many `if`s: 47,000 for 24 and 309,000 for 48. The old value is
+written again at each depth. `claude/reader` writes an `if` without that binder, which makes this case linear.
+
 ## Done when
 
-"lets in ifs" grows like the others in the small kernel too, or it is decided that it doesn't have to.
+"lets in ifs" grows like the others in the elaborator, and in the small kernel too, or it is decided that the kernel doesn't have to.
 
 ## Log
 

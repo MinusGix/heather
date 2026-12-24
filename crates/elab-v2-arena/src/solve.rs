@@ -366,8 +366,6 @@ pub(super) struct Arena {
     patient: bool,
     /// Do so in the next attempt before trying anything else.
     pub(super) expectant: bool,
-    /// Whether the declaration has a `let`.
-    pub(super) has_lets: bool,
     /// The function that is being defined by a measure, and how many arguments
     /// it takes besides the proof that the measure goes down.
     pub(super) itself: Option<super::print::Itself>,
@@ -585,7 +583,6 @@ impl Arena {
         self.questions.clear();
         self.misfits.clear();
         self.stated = 0;
-        self.has_lets = false;
         self.itself = None;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
