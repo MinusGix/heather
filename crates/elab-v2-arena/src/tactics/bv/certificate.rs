@@ -64,9 +64,15 @@ impl Front<'_, '_, '_> {
         self.circuit.lines.push(Line { gate: Kind::IsTrue.truth(), count: 1, inputs: [denied, none, none, none] });
         self.circuit.lines.extend(self.lines.iter().map(|l| l.line.clone()));
         self.circuit.stride = self.families.iter().map(|f| f.width).max().unwrap_or(0).max(self.pool.len() as u32).max(1);
-        let mut refutation = match self.circuit.decide(CONFLICTS) {
+        let decided = if heather_k1::cancel::is_active() {
+            self.circuit.decide_until(CONFLICTS, &heather_k1::cancel::stopped)
+        } else {
+            self.circuit.decide(CONFLICTS)
+        };
+        let mut refutation = match decided {
             Ok(Decision::Impossible(r)) => r,
             Ok(Decision::Possible(values)) => return Err(self.counterexample(&values, skipped)),
+            Err(heather_sat::SatError::Cancelled) => return Err("cancelled".into()),
             Err(heather_sat::SatError::Unknown) => return Err(err("bv_decide: the solver gave up. Try a smaller width, or prove part of the goal as a lemma")),
             Err(e) => return Err(err(format!("bv_decide: the solver failed ({e:?})"))),
         };

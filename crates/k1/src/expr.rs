@@ -274,6 +274,9 @@ impl Fuel {
         self.charge(1)
     }
     pub fn charge(&mut self, n: usize) -> Result<()> {
+        if (self.remaining & 0x3FF) == 0 && crate::cancel::stopped() {
+            return Err(Error::Cancelled);
+        }
         self.remaining = self.remaining.checked_sub(n as u64).ok_or(Error::Fuel)?;
         Ok(())
     }

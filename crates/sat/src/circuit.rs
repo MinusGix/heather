@@ -208,6 +208,14 @@ impl Circuit {
     /// Find values for the variables that make every line true, or show that
     /// there are none. Gives up after this many conflicts.
     pub fn decide(&self, conflicts: u32) -> Result<Decision, SatError> {
+        self.decide_inner(conflicts, None)
+    }
+
+    pub fn decide_until(&self, conflicts: u32, stop: &dyn Fn() -> bool) -> Result<Decision, SatError> {
+        self.decide_inner(conflicts, Some(stop))
+    }
+
+    fn decide_inner(&self, conflicts: u32, stop: Option<&dyn Fn() -> bool>) -> Result<Decision, SatError> {
         let (clauses, given) = self.clauses()?;
         // The solver only hears about variables that some clause mentions.
         let mut names = vec![0; self.vars() as usize];
@@ -220,7 +228,11 @@ impl Circuit {
             }
             if l.yes { *name } else { -*name }
         }).collect()).collect();
-        let steps = match solve(vars.len() as u32, &numbered, conflicts)? {
+        let solved = match stop {
+            Some(stop) => crate::solve_until(vars.len() as u32, &numbered, conflicts, stop)?,
+            None => solve(vars.len() as u32, &numbered, conflicts)?,
+        };
+        let steps = match solved {
             Answer::Satisfiable(model) => {
                 let mut values = vec![false; self.vars() as usize];
                 for (v, b) in vars.iter().zip(model) { values[*v as usize] = b }

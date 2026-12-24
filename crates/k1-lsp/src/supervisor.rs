@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 pub struct SupervisorConfig {
     pub executable: PathBuf,
     pub memory_gib: u64,
-    pub timeout_secs: u64,
+    pub timeout_ms: u64,
 }
 
 enum Event {
@@ -93,13 +93,19 @@ fn worker_command(config: &SupervisorConfig) -> Command {
             .arg(&config.executable)
             .arg("lsp")
             .arg("--worker")
-            .arg("--supervised");
+            .arg("--supervised")
+            .arg("--timeout-secs")
+            .arg(format!("{:.3}", config.timeout_ms as f64 / 1000.0));
         cmd
     }
     #[cfg(not(unix))]
     {
         let mut cmd = Command::new(&config.executable);
-        cmd.arg("lsp").arg("--worker").arg("--supervised");
+        cmd.arg("lsp")
+            .arg("--worker")
+            .arg("--supervised")
+            .arg("--timeout-secs")
+            .arg(format!("{:.3}", config.timeout_ms as f64 / 1000.0));
         cmd
     }
 }
@@ -143,7 +149,7 @@ pub fn run(config: SupervisorConfig) -> Result<(), String> {
     let mut shutting_down = false;
     let mut consecutive_crashes = 0u32;
     let mut awaiting_reinit = false;
-    let hard_timeout = Duration::from_secs(config.timeout_secs.saturating_add(5));
+    let hard_timeout = Duration::from_millis(config.timeout_ms.saturating_add(5_000));
 
     loop {
         let wait = checking.as_ref().map(|c| {

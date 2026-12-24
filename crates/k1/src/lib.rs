@@ -28,6 +28,7 @@
 //! assert_eq!(env.whnf(0, &term, 1000)?, NatLit(3).expr());
 //! # Ok::<(), heather_k1::Error>(())
 //! ```
+pub mod cancel;
 mod check;
 mod expr;
 pub mod hash;
@@ -48,6 +49,7 @@ pub enum Error {
     Fuel,
     Depth,
     Overflow,
+    Cancelled,
     Level,
     Unknown(u32),
     Unbound(u32),

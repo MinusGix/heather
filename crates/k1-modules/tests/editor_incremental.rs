@@ -1,0 +1,375 @@
+//! Step 2 incremental checking tests:
+//! - Randomized edit-vs-fresh equivalence fuzzing on real files of `lib/`
+//!   (prints the exact seed on any mismatch; override with `HEATHER_EDITOR_FUZZ_SEED`).
+//! - Proof-only edit short-circuit and checkpoint reuse.
+//! - Cooperative cancellation via `CheckControl::superseded`.
+#![forbid(unsafe_code)]
+
+use heather_k1_modules::editor::{CheckControl, EditorSession, check_document};
+use heather_k1_modules::files::Roots;
+use heather_syntax_v2::{Item, parse_file};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "heather-editor-step2-{label}-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Self(if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed })
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn range(&mut self, upper: usize) -> usize {
+        if upper == 0 { 0 } else { (self.next_u64() as usize) % upper }
+    }
+}
+
+/// Apply one small realistic edit to `current` (sometimes restoring a slice from `original`)
+/// and return `(edited_text, description)`.
+fn mutate(rng: &mut Rng, original: &str, current: &str, step: usize) -> (String, String) {
+    let ast = parse_file(current);
+    let mut theorem_bodies: Vec<(usize, usize)> = Vec::new();
+    let mut fn_spans: Vec<(usize, usize)> = Vec::new();
+    let mut decl_spans: Vec<(usize, usize)> = Vec::new();
+
+    for &root in &ast.roots {
+        let span = ast[root].span;
+        match &ast[root].kind.item {
+            Item::Import(_) => {}
+            Item::Theorem(_, _, body) => {
+                decl_spans.push((span.start as usize, span.end as usize));
+                let b = ast[*body].span;
+                theorem_bodies.push((b.start as usize, b.end as usize));
+            }
+            Item::Fn(..) => {
+                decl_spans.push((span.start as usize, span.end as usize));
+                fn_spans.push((span.start as usize, span.end as usize));
+            }
+            _ => {
+                decl_spans.push((span.start as usize, span.end as usize));
+            }
+        }
+    }
+
+    match rng.range(9) {
+        // 0: Break a random theorem's proof body (proof-only edit!).
+        0 if !theorem_bodies.is_empty() => {
+            let (s, e) = theorem_bodies[rng.range(theorem_bodies.len())];
+            let replacement = if rng.range(2) == 0 { "{ Refl() }" } else { "{ 0 }" };
+            let mut out = String::with_capacity(current.len() + 16);
+            out.push_str(&current[..s]);
+            out.push_str(replacement);
+            out.push_str(&current[e..]);
+            (out, format!("break theorem body at {s}..{e} with {replacement}"))
+        }
+        // 1: Insert a comment / blank line at a random line boundary (tests span shifting).
+        1 => {
+            let lines: Vec<&str> = current.split_inclusive('\n').collect();
+            let idx = rng.range(lines.len().max(1));
+            let mut out = String::with_capacity(current.len() + 32);
+            for (i, line) in lines.iter().enumerate() {
+                if i == idx {
+                    out.push_str(&format!("// fuzz comment {step}\n"));
+                }
+                out.push_str(line);
+            }
+            (out, format!("insert comment before line {idx}"))
+        }
+        // 2: Append a broken or valid theorem at the end of the file.
+        2 => {
+            let extra = match rng.range(3) {
+                0 => format!("\ntheorem __fuzz_ok_{step}: 0 == 0 {{ Refl() }}\n"),
+                1 => format!("\ntheorem __fuzz_bad_{step}: 0 == 1 {{ Refl() }}\n"),
+                _ => format!("\nfn __fuzz_fn_{step}(x: Nat) -> Nat {{ x }}\n"),
+            };
+            (format!("{current}{extra}"), format!("append decl {step}"))
+        }
+        // 3: Corrupt a random `fn` body to introduce a broken function (cascade test).
+        3 if !fn_spans.is_empty() => {
+            let (s, e) = fn_spans[rng.range(fn_spans.len())];
+            let slice = &current[s..e];
+            if let Some(brace) = slice.find('{') {
+                let mut out = String::with_capacity(current.len() + 32);
+                out.push_str(&current[..s + brace]);
+                out.push_str("{ __no_such_symbol_fuzz }");
+                out.push_str(&current[e..]);
+                return (out, format!("break fn body at {s}..{e}"));
+            }
+            (format!("{current}\n// noop {step}\n"), "noop".into())
+        }
+        // 4: Introduce a syntax error at a random declaration boundary.
+        4 if !decl_spans.is_empty() => {
+            let (s, _) = decl_spans[rng.range(decl_spans.len())];
+            let mut out = String::with_capacity(current.len() + 40);
+            out.push_str(&current[..s]);
+            out.push_str("fn __syntax_err(x: Nat -> Nat { x }\n");
+            out.push_str(&current[s..]);
+            (out, format!("insert syntax error before byte {s}"))
+        }
+        // 5: Delete a random declaration near the end (keeps most of file intact).
+        5 if decl_spans.len() > 2 => {
+            let idx = decl_spans.len() - 1 - rng.range(decl_spans.len().min(5));
+            let (s, e) = decl_spans[idx];
+            let mut out = String::with_capacity(current.len());
+            out.push_str(&current[..s]);
+            out.push_str(&current[e..]);
+            (out, format!("delete decl #{idx} ({s}..{e})"))
+        }
+        // 6: Revert back to original file (tests full recovery from broken states!).
+        6 => (original.to_owned(), "revert to original".into()),
+        // 7: Add spaces inside an existing declaration (tests raw_hash on broken decls).
+        7 if !decl_spans.is_empty() => {
+            let (s, e) = decl_spans[rng.range(decl_spans.len())];
+            let slice = &current[s..e];
+            if let Some(space) = slice.find(' ') {
+                let mut out = String::with_capacity(current.len() + 4);
+                out.push_str(&current[..s + space]);
+                out.push_str("   ");
+                out.push_str(&current[s + space..]);
+                return (out, format!("insert spaces inside decl at {}", s + space));
+            }
+            (format!("{current}\n"), "trailing newline".into())
+        }
+        // 8: Append a broken fn + a caller of it (tests cascade suppression incrementally).
+        _ => {
+            let extra = format!(
+                "\nfn __fuzz_broken_{step}() -> Nat {{ __missing_{step} }}\nfn __fuzz_caller_{step}() -> Nat {{ __fuzz_broken_{step}() }}\n"
+            );
+            (format!("{current}{extra}"), format!("append broken fn + caller {step}"))
+        }
+    }
+}
+
+#[test]
+fn random_edits_on_lib_files_match_fresh_open() {
+    let seed: u64 = std::env::var("HEATHER_EDITOR_FUZZ_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0x2026_1223_5eed_0001);
+    let mut rng = Rng::new(seed);
+    let root = repo_root();
+    let lib_dir = root.join("lib");
+    let cache = temp_dir("fuzz-cache");
+    let roots = Roots::new(&lib_dir, &Ok(lib_dir.clone())).unwrap();
+    let overlays = BTreeMap::new();
+    let skip = BTreeSet::new();
+    let control = CheckControl::default();
+
+    let files = [
+        lib_dir.join("std/core/bool.hthr"),
+        lib_dir.join("std/core/option.hthr"),
+        lib_dir.join("std/core/result.hthr"),
+        lib_dir.join("std/core/pair.hthr"),
+        lib_dir.join("std/core/logic.hthr"),
+        lib_dir.join("std/num/nat.hthr"),
+    ];
+
+    for path in &files {
+        let original = fs::read_to_string(path).unwrap();
+        let mut session = EditorSession::default();
+        let initial_inc = session.check(&cache, path, &original, &roots, &overlays, &skip, &control, &mut |_| {});
+        let initial_fresh = check_document(&cache, path, &original, &roots, &overlays, &skip, &mut |_| {});
+        assert_eq!(
+            initial_inc.diagnostics, initial_fresh.diagnostics,
+            "seed={seed} initial check mismatch on {}",
+            path.display()
+        );
+
+        let mut current = original.clone();
+        for step in 0..24 {
+            let (next, desc) = mutate(&mut rng, &original, &current, step);
+            current = next;
+            let inc = session.check(&cache, path, &current, &roots, &overlays, &skip, &control, &mut |_| {});
+            let fresh = check_document(&cache, path, &current, &roots, &overlays, &skip, &mut |_| {});
+            assert_eq!(
+                inc.diagnostics,
+                fresh.diagnostics,
+                "seed={seed} file={} step={step} edit=({desc})\nincremental={:#?}\nfresh={:#?}",
+                path.display(),
+                inc.diagnostics,
+                fresh.diagnostics
+            );
+        }
+    }
+
+    let _ = fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn proof_only_edit_in_large_file_short_circuits_and_matches_fresh() {
+    let root = repo_root();
+    let lib_dir = root.join("lib");
+    let path = lib_dir.join("std/core/bool.hthr");
+    let original = fs::read_to_string(&path).unwrap();
+    let cache = temp_dir("proof-only");
+    let roots = Roots::new(&lib_dir, &Ok(lib_dir.clone())).unwrap();
+    let overlays = BTreeMap::new();
+    let skip = BTreeSet::new();
+    let control = CheckControl::default();
+
+    let mut session = EditorSession::default();
+    let mut cold_decls = 0usize;
+    let first = session.check(&cache, &path, &original, &roots, &overlays, &skip, &control, &mut |_| {
+        cold_decls += 1;
+    });
+    assert!(first.diagnostics.is_empty(), "{:?}", first.diagnostics);
+    assert!(cold_decls > 20, "expected bool.hthr to have many decls, got {cold_decls}");
+
+    // Find a theorem near the middle of bool.hthr and edit ONLY its proof body.
+    let ast = parse_file(&original);
+    let theorems: Vec<_> = ast
+        .roots
+        .iter()
+        .filter_map(|&r| match &ast[r].kind.item {
+            Item::Theorem(_, _, body) => Some(ast[*body].span),
+            _ => None,
+        })
+        .collect();
+    let mid = theorems[theorems.len() / 2];
+    let mut edited = String::new();
+    edited.push_str(&original[..mid.start as usize]);
+    edited.push_str("{ Refl() }");
+    edited.push_str(&original[mid.end as usize..]);
+
+    let mut edit_decls = 0usize;
+    let inc = session.check(&cache, &path, &edited, &roots, &overlays, &skip, &control, &mut |_| {
+        edit_decls += 1;
+    });
+    let fresh = check_document(&cache, &path, &edited, &roots, &overlays, &skip, &mut |_| {});
+    assert_eq!(inc.diagnostics, fresh.diagnostics);
+    // Proof-only short-circuit checks ONLY the edited theorem (1 declaration!).
+    assert_eq!(
+        edit_decls, 1,
+        "expected proof-only edit to elaborate 1 decl, elaborated {edit_decls} (out of {cold_decls})"
+    );
+
+    let _ = fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn superseded_flag_cancels_slow_check_promptly() {
+    let dir = temp_dir("cancel");
+    let cache = dir.join("cache");
+    let path = dir.join("slow.hthr");
+    // Constant-memory O(m * n) reduction loop in `Refl()` that takes seconds if uncanceled.
+    let src = "\
+fn countdown(m: Nat, acc: Nat) -> Nat {
+    match m {
+        Zero => acc,
+        Succ(_, ih) => ih,
+    }
+}
+fn burn(n: Nat) -> Nat {
+    match n {
+        Zero => 0,
+        Succ(_, ih) => countdown(4000, ih),
+    }
+}
+theorem very_slow: burn(4000) == 0 { Refl() }
+";
+    fs::write(&path, src).unwrap();
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let overlays = BTreeMap::new();
+    let skip = BTreeSet::new();
+
+    let flag = Arc::new(AtomicBool::new(false));
+    let trigger = flag.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        trigger.store(true, Relaxed);
+    });
+
+    let started = Instant::now();
+    let mut session = EditorSession::default();
+    let control = CheckControl {
+        superseded: flag,
+        decl_timeout: None,
+    };
+    let result = session.check(&cache, &path, src, &roots, &overlays, &skip, &control, &mut |_| {});
+    let elapsed = started.elapsed();
+
+    assert!(result.cancelled, "expected check to be cancelled");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "cancellation took too long: {elapsed:?}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn per_declaration_timeout_recovers_and_checks_following_declarations() {
+    let dir = temp_dir("timeout");
+    let cache = dir.join("cache");
+    let path = dir.join("timeout.hthr");
+    let src = "\
+fn countdown(m: Nat, acc: Nat) -> Nat {
+    match m {
+        Zero => acc,
+        Succ(_, ih) => ih,
+    }
+}
+fn burn(n: Nat) -> Nat {
+    match n {
+        Zero => 0,
+        Succ(_, ih) => countdown(4000, ih),
+    }
+}
+theorem very_slow: burn(4000) == 0 { Refl() }
+theorem after_slow: 1 == 2 { Refl() }
+";
+    fs::write(&path, src).unwrap();
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let overlays = BTreeMap::new();
+    let skip = BTreeSet::new();
+    let control = CheckControl {
+        superseded: Arc::new(AtomicBool::new(false)),
+        decl_timeout: Some(Duration::from_millis(200)),
+    };
+
+    let mut session = EditorSession::default();
+    let result = session.check(&cache, &path, src, &roots, &overlays, &skip, &control, &mut |_| {});
+    assert!(!result.cancelled);
+    assert_eq!(result.diagnostics.len(), 2, "{:#?}", result.diagnostics);
+    assert!(
+        result.diagnostics[0].message.contains("time limit"),
+        "{:?}",
+        result.diagnostics[0]
+    );
+    assert!(
+        result.diagnostics[1].message.contains("Refl()"),
+        "{:?}",
+        result.diagnostics[1]
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

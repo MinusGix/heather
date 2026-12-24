@@ -260,6 +260,19 @@ pub fn discover_for_editor(
     roots: &Roots,
     overlays: &BTreeMap<PathBuf, String>,
 ) -> Result<OverlayDiscovery, String> {
+    let ast = syntax::parse_imports(text);
+    discover_for_editor_ast(entry, text, &ast, roots, overlays)
+}
+
+/// Same as [`discover_for_editor`], reusing an already-parsed AST so the
+/// caller avoids parsing the open file twice.
+pub fn discover_for_editor_ast(
+    entry: &Path,
+    text: &str,
+    ast: &syntax::Ast<'_>,
+    roots: &Roots,
+    overlays: &BTreeMap<PathBuf, String>,
+) -> Result<OverlayDiscovery, String> {
     let roots = roots.canonical()?;
     let entry_path = canonical_entry(entry)?;
     let entry_name = module_name(&roots, &entry_path);
@@ -272,7 +285,6 @@ pub fn discover_for_editor(
             errors: vec![(Span { start: 0, end: 0 }, "source exceeds 32-bit span limit".into())],
         });
     }
-    let ast = syntax::parse_file(text);
     let mut direct_imports = Vec::new();
     let mut errors = Vec::new();
     let mut found = Search::new(roots.clone())?;

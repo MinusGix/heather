@@ -32,16 +32,39 @@ fn parse_u64_opt(args: &Args, flag: &str, env_var: &str, default: u64) -> Result
     Ok(default)
 }
 
+fn parse_timeout_ms(args: &Args, flag: &str, env_var: &str, default_secs: f64) -> Result<u64, String> {
+    let raw = if let Some(v) = args.get(flag) {
+        Some(v.to_owned())
+    } else {
+        env::var(env_var).ok().filter(|v| !v.is_empty())
+    };
+    let secs = match raw {
+        Some(s) => s
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .ok_or_else(|| format!("invalid {flag}: {s} (expected a nonnegative number of seconds)"))?,
+        None => default_secs,
+    };
+    Ok((secs * 1000.0).round() as u64)
+}
+
 pub fn run(args: &Args) -> Result<(), String> {
     if !args.paths.is_empty() {
         return Err("`heather lsp` takes no file arguments".into());
     }
+    let timeout_ms = parse_timeout_ms(args, "--timeout-secs", "HEATHER_LSP_TIMEOUT_SECS", 30.0)?;
     if args.has("--worker") {
         let resolver = CliResolver;
-        return worker::run(&resolver, WorkerConfig { supervised: args.has("--supervised") });
+        return worker::run(
+            &resolver,
+            WorkerConfig {
+                supervised: args.has("--supervised"),
+                timeout_ms,
+            },
+        );
     }
     let executable = env::current_exe().map_err(|e| format!("cannot locate heather binary: {e}"))?;
     let memory_gib = parse_u64_opt(args, "--memory-gib", "HEATHER_LSP_MEMORY_GIB", 8)?;
-    let timeout_secs = parse_u64_opt(args, "--timeout-secs", "HEATHER_LSP_TIMEOUT_SECS", 30)?;
-    supervisor::run(SupervisorConfig { executable, memory_gib, timeout_secs })
+    supervisor::run(SupervisorConfig { executable, memory_gib, timeout_ms })
 }

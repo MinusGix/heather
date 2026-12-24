@@ -269,8 +269,8 @@ impl Module {
         // A decreases declaration already synchronized and staged its own
         // arithmetic. Never start a second transaction on its failure.
         if decreases::measure_for(ast,root).is_some() { return Err(original) }
-        // The proof was found and was too long. Finding it again won't help.
-        if original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
+        // The proof was found and was too long, or the check was cancelled.
+        if original.resource && (original.message == LONG_CERTIFICATE || original.message == "cancelled") { return Err(original) }
         // It starts again anyway, with what it asked for.
         if self.settled().is_err() { return Err(original) }
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;

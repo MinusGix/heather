@@ -251,14 +251,41 @@ also exposing the structured RPC for VS Code (and any future Zed panel API):
 | Self-limiting memory & crash recovery | **New** | Supervisor + `ulimit -v` worker with per-declaration timeout and crash isolation. |
 | Demand-first `DeclRecordCache` / cyclic SCC replay (`demand.rs`) | **Left out** | K1 modules are acyclic and already use `k1-modules` segments, receipts, and `lazy::Index` on-demand slot hydration; `DeclRecordCache` no longer exists. |
 
-## 9. Latency measurements (to be completed in Step 2)
+## 9. Latency measurements (Step 2)
 
-Machine load and median edit-to-diagnostic latency (ms) across small, large
-`lib/std`, and slow-proof files at top / middle / end edits:
+Measured end-to-end over LSP stdio (`target/release/heather lsp`, self-capped
+worker, warm segment cache) as the median of 3 `textDocument/didChange` →
+`textDocument/publishDiagnostics` round trips vs. fresh `didOpen` of the edited
+text. Machine: 16 CPUs, load average `7.02 5.76 4.50` (busy host running other
+work, benchmark run under `nice -n 15`).
 
-| File | Edit position | Fresh open (ms) | Incremental edit (ms) | Machine load |
+| File | Edit position | Edit kind | Fresh open (ms) | Incremental edit (ms) |
 |---|---|---|---|---|
-| *(to be measured in Step 2)* | | | | |
+| `examples/first-steps/add.hthr` (27 lines) | top | proof edit (`{ ?goal }`) | 0.6 | 0.4 |
+| `examples/first-steps/add.hthr` (27 lines) | middle | proof edit (`{ ?goal }`) | 0.3 | 0.3 |
+| `examples/first-steps/add.hthr` (27 lines) | end | proof edit (`{ ?goal }`) | 0.3 | 0.3 |
+| `lib/std/num/nat.hthr` (1,625 lines, 95 theorems) | top | proof edit (`{ ?goal }`) | 106.9 | 8.4 |
+| `lib/std/num/nat.hthr` (1,625 lines, 95 theorems) | middle | proof edit (`{ ?goal }`) | 110.2 | 8.7 |
+| `lib/std/num/nat.hthr` (1,625 lines, 95 theorems) | end | proof edit (`{ ?goal }`) | 109.0 | 9.4 |
+| `lib/std/data/list/list.hthr` (1,679 lines, 209 theorems) | top | universe-changing edit (`<A>`) | 175.8 | 147.6 |
+| `lib/std/data/list/list.hthr` (1,679 lines, 209 theorems) | middle | universe-changing edit (`<A>`) | 184.8 | 88.2 |
+| `lib/std/data/list/list.hthr` (1,679 lines, 209 theorems) | end | universe-changing edit (`<A>`) | 178.3 | 22.3 |
+| Slow-proof file (~600 ms `Refl()` in middle, 25 theorems) | top | proof edit before slow proof | 632.3 | 0.4 |
+| Slow-proof file (~600 ms `Refl()` in middle, 25 theorems) | middle | edit slow proof itself | 0.7 | 0.5 |
+| Slow-proof file (~600 ms `Refl()` in middle, 25 theorems) | end | proof edit after slow proof | 614.6 | 0.3 |
+
+Notes:
+- On `lib/std/num/nat.hthr`, proof edits anywhere in the 1,625-line file
+  short-circuit after elaborating the single edited theorem (~8–9 ms, 12–13×
+  faster than fresh open).
+- On `lib/std/data/list/list.hthr`, replacing a proof of a `<A>` theorem whose
+  original proof specialized `A : Type` with `{ ?goal }` changes its restated
+  universe arity (`0` → `1`), so the incremental checker detects the statement
+  hash change and re-checks the suffix from the nearest checkpoint before the
+  edit (8× faster at the end, 2× faster in the middle, matching fresh open
+  exactly).
+- On the slow-proof file, edits before the slow proof short-circuit in 0.4 ms
+  and edits after it resume from a post-slow checkpoint in 0.3 ms.
 
 ## 10. Open questions for Minus
 

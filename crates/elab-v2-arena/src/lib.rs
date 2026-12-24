@@ -79,6 +79,9 @@ impl Error {
     pub fn is_resource_error(&self) -> bool { self.resource }
 
     fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
+        if e == k::Error::Cancelled {
+            return Box::new("cancelled".into());
+        }
         let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
         // A limit decides nothing, so do not call the declaration rejected.
         let shown = (resource && message.starts_with("K1 ")).then(|| {
@@ -114,7 +117,7 @@ impl From<&'static str> for Error {
     fn from(message: &'static str) -> Self {
         Self {
             span: Span { start: 0, end: 0 },
-            resource: matches!(message, "fuel" | "depth" | "arena overflow" | "meta overflow"
+            resource: matches!(message, "fuel" | "depth" | "cancelled" | "arena overflow" | "meta overflow"
                 | "level overflow" | "expression overflow" | "index overflow"),
             message: message.into(),
             shown: None,
@@ -590,7 +593,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
-        if self.forward || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        if self.forward || original.message == "cancelled" || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
         self.forward = true;
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
@@ -605,7 +608,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
-        if !self.presumed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
+        if !self.presumed.get() || original.message == "cancelled" || matches!(ast[root].kind.item, Item::Namespace(..))
             || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
         self.certain = true;
         let result = self.item(ast, root, accept, scratch)

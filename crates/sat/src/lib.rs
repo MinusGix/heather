@@ -55,10 +55,32 @@ pub enum SatError {
     Proof(String),
     /// This build has no solver (a WebAssembly target; see the crate docs).
     Unavailable,
+    /// Stopped early because the caller requested cancellation.
+    Cancelled,
 }
 
 /// Decide a formula, giving up after this many conflicts.
 pub fn solve(num_vars: u32, clauses: &[Vec<i32>], conflicts: u32) -> Result<Answer, SatError> {
+    solve_inner(num_vars, clauses, conflicts, None)
+}
+
+/// As [`solve`], polling `stop` between chunks of conflicts so an editor can
+/// cancel a long SAT query without waiting for the full conflict budget.
+pub fn solve_until(
+    num_vars: u32,
+    clauses: &[Vec<i32>],
+    conflicts: u32,
+    stop: &dyn Fn() -> bool,
+) -> Result<Answer, SatError> {
+    solve_inner(num_vars, clauses, conflicts, Some(stop))
+}
+
+fn solve_inner(
+    num_vars: u32,
+    clauses: &[Vec<i32>],
+    conflicts: u32,
+    stop: Option<&dyn Fn() -> bool>,
+) -> Result<Answer, SatError> {
     if num_vars > i32::MAX as u32 {
         return Err(SatError::TooManyVariables(num_vars));
     }
@@ -70,16 +92,21 @@ pub fn solve(num_vars: u32, clauses: &[Vec<i32>], conflicts: u32) -> Result<Answ
     if let Some(k) = clauses.iter().position(|c| c.is_empty()) {
         return Ok(Answer::Refuted(vec![Step { id: clauses.len() as u64 + 1, clause: Vec::new(), hints: vec![k as u64 + 1] }]));
     }
-    solve_nonempty(num_vars, clauses, conflicts)
+    solve_nonempty(num_vars, clauses, conflicts, stop)
 }
 
 #[cfg(target_family = "wasm")]
-fn solve_nonempty(_: u32, _: &[Vec<i32>], _: u32) -> Result<Answer, SatError> {
+fn solve_nonempty(_: u32, _: &[Vec<i32>], _: u32, _: Option<&dyn Fn() -> bool>) -> Result<Answer, SatError> {
     Err(SatError::Unavailable)
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn solve_nonempty(num_vars: u32, clauses: &[Vec<i32>], conflicts: u32) -> Result<Answer, SatError> {
+fn solve_nonempty(
+    num_vars: u32,
+    clauses: &[Vec<i32>],
+    conflicts: u32,
+    stop: Option<&dyn Fn() -> bool>,
+) -> Result<Answer, SatError> {
     let mut s = ffi::Session::new();
     for c in clauses {
         for &l in c {
@@ -87,7 +114,27 @@ fn solve_nonempty(num_vars: u32, clauses: &[Vec<i32>], conflicts: u32) -> Result
         }
         s.add(0).map_err(SatError::BadLiteral)?;
     }
-    match s.solve(conflicts) {
+    let status = match stop {
+        None => s.solve(conflicts),
+        Some(stop) => {
+            const CHUNK: u32 = 4096;
+            let mut left = conflicts;
+            let mut out = 0;
+            while left > 0 {
+                if stop() {
+                    return Err(SatError::Cancelled);
+                }
+                let step = left.min(CHUNK);
+                out = s.solve(step);
+                if out != 0 {
+                    break;
+                }
+                left -= step;
+            }
+            out
+        }
+    };
+    match status {
         10 => Ok(Answer::Satisfiable((1..=num_vars as i32).map(|v| s.val(v) > 0).collect())),
         20 => {
             if s.restored() {

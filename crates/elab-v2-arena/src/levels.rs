@@ -194,6 +194,9 @@ impl Levels {
     }
     #[inline]
     pub fn charge(&mut self, n: usize) -> Result<()> {
+        if (self.fuel & 0x3FF) == 0 && heather_k1::cancel::stopped() {
+            return Err("cancelled".into());
+        }
         self.fuel = self.fuel.checked_sub(n).ok_or("fuel")?;
         Ok(())
     }

@@ -1,20 +1,24 @@
 //! LSP worker: reads JSON-RPC messages on a background thread, coalesces bursts
-//! of edits, checks open buffers declaration by declaration, and publishes
-//! diagnostics.
+//! of edits, cancels out-of-date checks immediately when a newer edit arrives,
+//! and checks open buffers incrementally via `EditorSession`.
 use crate::Resolver;
 use crate::protocol::{hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
 use heather_k1_modules::Hash;
-use heather_k1_modules::editor::{Diagnostic, Severity, check_document};
+use heather_k1_modules::editor::{CheckControl, Diagnostic, EditorSession, Severity};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, BufReader, BufWriter};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 pub struct WorkerConfig {
     pub supervised: bool,
+    pub timeout_ms: u64,
 }
 
 struct ScratchDir(PathBuf);
@@ -43,6 +47,8 @@ impl Drop for ScratchDir {
 
 pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> {
     let scratch = ScratchDir::new().map_err(|e| format!("cannot create LSP cache: {e}"))?;
+    let superseded = Arc::new(AtomicBool::new(false));
+    let reader_flag = superseded.clone();
     let (tx, rx) = mpsc::channel::<io::Result<Option<Value>>>();
     let reader_handle = thread::spawn(move || {
         let stdin = io::stdin();
@@ -50,15 +56,23 @@ pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> 
         loop {
             match read_message(&mut reader) {
                 Ok(Some(msg)) => {
+                    if matches!(
+                        msg.get("method").and_then(Value::as_str),
+                        Some("textDocument/didChange" | "textDocument/didClose" | "shutdown" | "exit")
+                    ) {
+                        reader_flag.store(true, Relaxed);
+                    }
                     if tx.send(Ok(Some(msg))).is_err() {
                         break;
                     }
                 }
                 Ok(None) => {
+                    reader_flag.store(true, Relaxed);
                     let _ = tx.send(Ok(None));
                     break;
                 }
                 Err(e) => {
+                    reader_flag.store(true, Relaxed);
                     let _ = tx.send(Err(e));
                     break;
                 }
@@ -72,8 +86,11 @@ pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> 
         resolver,
         scratch_cache: scratch.0.clone(),
         supervised: config.supervised,
+        decl_timeout: (config.timeout_ms > 0).then(|| Duration::from_millis(config.timeout_ms)),
+        superseded,
         documents: BTreeMap::new(),
         paths: BTreeMap::new(),
+        sessions: BTreeMap::new(),
         direct_imports: BTreeMap::new(),
         skip: BTreeMap::new(),
         dirty: Vec::new(),
@@ -87,6 +104,9 @@ pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> 
             Ok(Ok(None)) | Err(_) => break,
             Ok(Err(e)) => return Err(format!("read error: {e}")),
         };
+        // Clear superseded BEFORE draining the batch so any edit arriving after
+        // the drain sets it back to true and cancels the check we are about to run.
+        server.superseded.store(false, Relaxed);
         let mut batch = vec![first];
         while let Ok(item) = rx.try_recv() {
             match item {
@@ -120,8 +140,11 @@ struct Worker<'a, W: io::Write> {
     resolver: &'a dyn Resolver,
     scratch_cache: PathBuf,
     supervised: bool,
+    decl_timeout: Option<Duration>,
+    superseded: Arc<AtomicBool>,
     documents: BTreeMap<String, String>,
     paths: BTreeMap<String, PathBuf>,
+    sessions: BTreeMap<String, EditorSession>,
     direct_imports: BTreeMap<String, Vec<PathBuf>>,
     skip: BTreeMap<String, BTreeSet<Hash>>,
     dirty: Vec<String>,
@@ -196,6 +219,7 @@ impl<W: io::Write> Worker<'_, W> {
                         self.mark_importers_dirty(&path);
                     }
                     self.documents.insert(uri.clone(), text.to_owned());
+                    self.sessions.entry(uri.clone()).or_default();
                     self.mark_dirty(&uri);
                 }
             }
@@ -227,6 +251,7 @@ impl<W: io::Write> Worker<'_, W> {
             (Some("textDocument/didClose"), None) => {
                 if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) {
                     self.documents.remove(uri);
+                    self.sessions.remove(uri);
                     self.direct_imports.remove(uri);
                     let closed_path = self.paths.remove(uri);
                     self.dirty.retain(|u| u != uri);
@@ -267,8 +292,20 @@ impl<W: io::Write> Worker<'_, W> {
             .iter()
             .filter_map(|(uri, text)| Some((self.paths.get(uri)?.clone(), text.clone())))
             .collect();
+        let control = CheckControl {
+            superseded: self.superseded.clone(),
+            decl_timeout: self.decl_timeout,
+        };
 
-        for uri in dirty {
+        let mut iter = dirty.into_iter();
+        while let Some(uri) = iter.next() {
+            if self.superseded.load(Relaxed) {
+                self.mark_dirty(&uri);
+                for rest in iter {
+                    self.mark_dirty(&rest);
+                }
+                break;
+            }
             let Some(text) = self.documents.get(&uri).cloned() else { continue };
             let Some(path) = self.paths.get(&uri).cloned() else { continue };
             let (roots, project_cache) = match self.resolver.resolve(&path) {
@@ -288,13 +325,15 @@ impl<W: io::Write> Worker<'_, W> {
             let supervised = self.supervised;
             let uri_ref = uri.as_str();
             let mut notify_err: Option<io::Error> = None;
-            let result = check_document(
+            let session = self.sessions.entry(uri.clone()).or_default();
+            let result = session.check(
                 cache_dir,
                 &path,
                 &text,
                 &roots,
                 &overlays,
                 &skip,
+                &control,
                 &mut |notice| {
                     if supervised && notify_err.is_none() {
                         let msg = json!({
@@ -323,6 +362,15 @@ impl<W: io::Write> Worker<'_, W> {
                     "method": "heather/internal/idle",
                     "params": { "uri": uri_ref }
                 }))?;
+            }
+            if result.cancelled {
+                // Out-of-date edit arrived mid-check: re-queue remaining URIs
+                // and let the next batch take over immediately without emitting
+                // stale diagnostics.
+                for rest in iter {
+                    self.mark_dirty(&rest);
+                }
+                break;
             }
             self.direct_imports.insert(uri.clone(), result.direct_imports);
             self.publish_diagnostics(&uri, &text, &result.diagnostics)?;
