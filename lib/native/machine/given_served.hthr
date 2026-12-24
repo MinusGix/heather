@@ -78,7 +78,7 @@ namespace Native {
 
     theorem given_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), c: Given, start: Nat, all: List<BitVec(8)>, asks: Bool, may_: Given::asking(c) = true → asks = true, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c))): Serves(own, alone_layout(c, start, all, asks), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
         match c generalizing (may_, there, vs) {
-            Given::asks(k) => J(λ(b: Bool) _ => Serves(own, alone_layout(Given::asks(k), start, all, b), words, base, after_bytes(base, start), Given::routine(Given::asks(k)), vs, LinuxCall::does(k)(vs)), asked_serves(own, offers, k, start, all, words, base, there, vs), flip(may_(Refl()))),
+            Given::asks(k) => J(λ(b: Bool) _ => Serves(own, alone_layout(Given::asks(k), start, all, b), words, base, after_bytes(base, start), Given::routine(Given::asks(k)), vs, LinuxCall::does(k)(vs)), asked_serves(own, offers, k, start, all, words, base, there, vs), may_(Refl()).symm),
             Given::copy => copy_serves(own, offers, start, all, asks, words, base, there, vs)
         }
     }
@@ -106,7 +106,7 @@ namespace Native {
         let at_ := after_bytes(base, o.start(f));
         let Here := λ(v: Convention)(s: Summary)(n: Nat)(a: Bool) => Serves(own, Layout::mk(λ _ => v, λ _ => s, λ _ => n, λ _ => o.start(f), o.constants, a), words, base, at_, f, vs, Given::does(c)(vs));
         have there: Here(Given::convention(c), Given::summary(c), 0, o.asks) := given_serves(own, h.offers, c, o.start(f), o.constants, o.asks, h.asks, words, base, h.there, vs);
-        have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) := J(λ(v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ(s: Summary) _ => Here(Given::convention(c), s, o.slots(f), o.asks), J(λ(n: Nat) _ => Here(Given::convention(c), Given::summary(c), n, o.asks), there, flip(h.slots)), flip(h.sums)), flip(h.conv));
+        have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) := J(λ(v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ(s: Summary) _ => Here(Given::convention(c), s, o.slots(f), o.asks), J(λ(n: Nat) _ => Here(Given::convention(c), Given::summary(c), n, o.asks), there, h.slots.symm), h.sums.symm), h.conv.symm);
         CanCall::mk(serves, λ sound => given_low(own, sound, _, c, h.there), eq_subst_l(λ(v: Convention) => of_regs(v) = true, h.conv, given_regs(c)))
     }
 }

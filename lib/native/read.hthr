@@ -69,8 +69,8 @@ namespace Native {
 
     theorem small_pushed(vals: Table<Value>, new: Value, g: small_value(new), h: (n: Nat) → (v: Value) → Table::get(vals, n) == Some(v) → small_value(v), n: Nat, v: Value, p: Table::get(Table::push(vals, new), n) == Some(v)): small_value(v) {
         match split(n, vals.size, Table::get_below(Table::push(vals, new), n, v, p)) {
-            before(low) => h(n, v, chain(flip(Table::get_older(vals, new, n, low)), p)),
-            last(q) => along(small_value, Option::some_inj(new, v, chain(flip(chain(mapped(Table::get(Table::push(vals, new)), q), Table::get_newest(vals, new))), p)), g)
+            before(low) => h(n, v, Table::get_older(vals, new, n, low).symm.trans(p)),
+            last(q) => along(small_value, Option::some_inj(new, v, Eq::trans(mapped(Table::get(Table::push(vals, new)), q).trans(Table::get_newest(vals, new)), p)), g)
         }
     }
 
@@ -115,12 +115,12 @@ namespace Native {
     theorem small_compute(o: Op): (v: Vals(takes(o))) → Fine(o)(v) → small_all(takes(o))(v) → small(gives(o))(compute(o)(v)) {
         match o {
             data(_, _) => |_, h, _| h,
-            store(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst)), h.fst),
+            store(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst).symm, h.fst),
             owning(o) => |_, _, _| small_owning(o, _),
-            prefix(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(len_take(v.fst, _, f)), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
-            suffix(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(chain(len_drop(v.fst, _), index_sub_is(_, _))), less_left(_, _, _, h.fst)),
+            prefix(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, len_take(v.fst, _, f), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
+            suffix(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, len_drop(v.fst, _).trans(index_sub_is(_, _)).symm, less_left(_, _, _, h.fst)),
             lanes(_, o) => match o {
-                store_lanes(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(lanes_stored(v.fst, _, v.snd.snd.fst, f)), h.fst),
+                store_lanes(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, lanes_stored(v.fst, _, v.snd.snd.fst, f).symm, h.fst),
                 _ => |_, _, _| ()
             },
             _ => |_, _, _| ()
@@ -183,12 +183,12 @@ namespace Native {
     }
 
     // A buffer that Linux filled is as long as before.
-    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), flip(Linux::in_buffer_length(_, len(v.snd.fst))), h.snd.fst), ()))) }
+    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.fst)), h.snd.fst), ()))) }
 
     // Asked or not, the buffer is as long as before.
     theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → small_left(LinuxCall::ways(LinuxCall::fetch))(LinuxCall::does(LinuxCall::fetch)(v)) {
         |h| match LinuxCall::allowed(LinuxCall::fetch)(v) {
-            true => ((), ((), (along(|n: Nat| n < pow(2, 64), flip(Linux::in_buffer_length(_, len(v.snd.snd.fst))), h.snd.snd.fst), ()))),
+            true => ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.snd.fst)), h.snd.snd.fst), ()))),
             false => ((), ((), (h.snd.snd.fst, ())))
         }
     }
@@ -215,7 +215,7 @@ namespace Native {
                     LinuxCall::fetch => |v| small_fetched(v),
                     LinuxCall::close => |v, _| small_word(LinuxCall::close, LinuxCall::allowed(LinuxCall::close)(v), _, _, ((), ((), ())), ((), ((), ())))
                 },
-                Given::copy => |v, h| (along(|n: Nat| n < pow(2, 64), flip(copied_length(v.fst, v.snd.fst)), h.fst), ())
+                Given::copy => |v, h| (along(|n: Nat| n < pow(2, 64), copied_length(v.fst, v.snd.fst).symm, h.fst), ())
             }, f, d, is, v, h))
         }
     }
@@ -269,15 +269,15 @@ namespace Native {
     }
 
     // The value is in scope: hand it over.
-    theorem read_jump(p: Program(), outs: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(outs, us), xs: Places(ts, us), e: Env(ts), v: Vals(us), r: Left(outs), has: Has_all(us, e)(xs, v), is: leave(outs, us, l)(v) == r): Reads(p, outs, ts, Code::jump(outs, ts, us, l, xs), e, r) { |_| chain(mapped(leave(outs, us, l), read_is(us, e)(xs, v, has)), is) }
+    theorem read_jump(p: Program(), outs: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(outs, us), xs: Places(ts, us), e: Env(ts), v: Vals(us), r: Left(outs), has: Has_all(us, e)(xs, v), is: leave(outs, us, l)(v) == r): Reads(p, outs, ts, Code::jump(outs, ts, us, l, xs), e, r) { |_| mapped(leave(outs, us, l), read_is(us, e)(xs, v, has)).trans(is) }
 
     // `let x = o(…); rest`.
     theorem read_set(p: Program(), outs: Ways(), ts: Scope(), o: Op, xs: Places(ts, takes(o)), rest: Code(outs, Table::push(ts, gives(o))), e: Env(ts), v: Vals(takes(o)), x: Val(gives(o)), r: Left(outs), has: Has_all(takes(o), e)(xs, v), is: Small(e) → Computes(o, v, x), h: Reads(p, outs, Table::push(ts, gives(o)), rest, push(e, x), r)): Reads(p, outs, ts, Code::set(outs, ts, o, xs, rest), e, r) {
         |s| {
-            let now = along(|v| Computes(o, v, x), flip(read_is(takes(o), e)(xs, v, has)), is(s));
+            let now = along(|v| Computes(o, v, x), read_is(takes(o), e)(xs, v, has).symm, is(s));
             let go = |y: Val(gives(o))| Goes(Returns(p), outs, Table::push(ts, gives(o)), rest)(push(e, y), r);
             let kept = along(small(gives(o)), now.snd, small_compute(o)(_, now.fst, small_read(takes(o), e, s)(xs)));
-            (now.fst, along(go, flip(now.snd), h(small_push(e, x, s, kept))))
+            (now.fst, along(go, now.snd, h(small_push(e, x, s, kept))))
         }
     }
 
@@ -305,7 +305,7 @@ namespace Native {
     }
 
     // `if b { … } else { … }`. What each branch computes can use what the test says.
-    theorem read_if(p: Program(), outs: Ways(), ts: Scope(), c: Place(ts, Ty::bit), yes, no: Code(outs, ts), e: Env(ts), b: Bool, has: Table::get(e.vals, c.n) == Some(Value::mk(Ty::bit, b)), P: (c: Bool) → b == c → Left(outs), y: (h: b == true) → Reads(p, outs, ts, yes, e, P(true, h)), n: (h: b == false) → Reads(p, outs, ts, no, e, P(false, h))): Reads(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, P(b, Refl())) { |s| along(|c: Bool| Taken(c, Goes(Returns(p), outs, ts, yes)(e, P(b, Refl())), Goes(Returns(p), outs, ts, no)(e, P(b, Refl()))), flip(look_is(e, c, b, has)), both_ways(b, P, |r| Goes(Returns(p), outs, ts, yes)(e, r), |r| Goes(Returns(p), outs, ts, no)(e, r), |h| y(h)(s), |h| n(h)(s))(b, Refl())) }
+    theorem read_if(p: Program(), outs: Ways(), ts: Scope(), c: Place(ts, Ty::bit), yes, no: Code(outs, ts), e: Env(ts), b: Bool, has: Table::get(e.vals, c.n) == Some(Value::mk(Ty::bit, b)), P: (c: Bool) → b == c → Left(outs), y: (h: b == true) → Reads(p, outs, ts, yes, e, P(true, h)), n: (h: b == false) → Reads(p, outs, ts, no, e, P(false, h))): Reads(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, P(b, Refl())) { |s| along(|c: Bool| Taken(c, Goes(Returns(p), outs, ts, yes)(e, P(b, Refl())), Goes(Returns(p), outs, ts, no)(e, P(b, Refl()))), look_is(e, c, b, has).symm, both_ways(b, P, |r| Goes(Returns(p), outs, ts, yes)(e, r), |r| Goes(Returns(p), outs, ts, no)(e, r), |h| y(h)(s), |h| n(h)(s))(b, Refl())) }
 
     theorem turn_keeps<S, Q>(us: List<Ty>, outs: Ways(), m: S → Nat, s: S, put: S → Vals(us), out: Q → Left(outs), p: Pass<S, Q>(m, s)): small_left(Cons(us, outs))(turn(m, s, put, out, p)) → Pass::Keeps(m, s, p, |s| small_all(us)(put(s)), |_| Unit) {
         match p {
@@ -321,7 +321,7 @@ namespace Native {
             let round = |v: Vals(us), x: Or<Vals(us), Left(outs)>| Goes(Returns(p), Cons(us, outs), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), x);
             let one = |s: S, k: small_all(us)(put(s))| h(s)(small_push_all(us)(ts, e, put(s), now, k));
             let keeps = |s: S, k: small_all(us)(put(s))| turn_keeps(us, outs, l.measure, s, put, out, l.step(s))(small_goes(Returns(p), small_returns(p), Cons(us, outs), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, put(s)), _, small_push_all(us)(ts, e, put(s), now, k), one(s, k)));
-            along(|v| Rounds<Vals(us), Left(outs)>(round, v, out(Loop::run(l, s))), flip(is), loop_goes(l, put, out, round, |s| small_all(us)(put(s)), keeps, one, s, along(small_all(us), is, small_read(us, e, now)(first))))
+            along(|v| Rounds<Vals(us), Left(outs)>(round, v, out(Loop::run(l, s))), is.symm, loop_goes(l, put, out, round, |s| small_all(us)(put(s)), keeps, one, s, along(small_all(us), is, small_read(us, e, now)(first))))
         }
     }
 
@@ -329,18 +329,18 @@ namespace Native {
     theorem read_call(p: Program(), outs: Ways(), ts: Scope(), f: Routine, xs: Places(ts, f.params), ls: Routes(outs, f.ways), e: Env(ts), v: Vals(f.params), x: Left(f.ways), r: Left(outs), has: Has_all(f.params, e)(xs, v), does: small_all(f.params)(v) → Returns(p)(f, v, x), to: route(outs, f.ways)(ls, x) == r): Reads(p, outs, ts, Code::call(outs, ts, f, xs, ls), e, r) {
         |s| {
             let is = read_is(f.params, e)(xs, v, has);
-            ⟨x, (along(|v| Returns(p)(f, v, x), flip(is), does(along(small_all(f.params), is, small_read(f.params, e, s)(xs)))), to)⟩
+            ⟨x, (along(|v| Returns(p)(f, v, x), is.symm, does(along(small_all(f.params), is, small_read(f.params, e, s)(xs)))), to)⟩
         }
     }
 
     // Another way to write the same value.
-    theorem read_same<A>(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts), e: Env(ts), P: A → Left(outs), x, y: A, is: x == y, h: Reads(p, outs, ts, c, e, P(y))): Reads(p, outs, ts, c, e, P(x)) { along(|x| Reads(p, outs, ts, c, e, P(x)), flip(is), h) }
+    theorem read_same<A>(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts), e: Env(ts), P: A → Left(outs), x, y: A, is: x == y, h: Reads(p, outs, ts, c, e, P(y))): Reads(p, outs, ts, c, e, P(x)) { along(|x| Reads(p, outs, ts, c, e, P(x)), is.symm, h) }
 
     // An operation that computes `y` computes `x`.
-    theorem computes_same(o: Op, v: Vals(takes(o)), x, y: Val(gives(o)), is: x == y, h: Computes(o, v, y)): Computes(o, v, x) { along(|z: Val(gives(o))| Computes(o, v, z), flip(is), h) }
+    theorem computes_same(o: Op, v: Vals(takes(o)), x, y: Val(gives(o)), is: x == y, h: Computes(o, v, y)): Computes(o, v, x) { along(|z: Val(gives(o))| Computes(o, v, z), is, h) }
 
     // A function is its step, if both give the same.
-    theorem step_same<A>(x, step, y: A, f: x == y, s: step == y): x == step { chain(f, flip(s)) }
+    theorem step_same<A>(x, step, y: A, f: x == y, s: step == y): x == step { f.trans(s.symm) }
 
     // A reading may use that the buffers in scope fit in memory.
     theorem with_small(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts), e: Env(ts), r: Left(outs), h: Small(e) → Reads(p, outs, ts, c, e, r)): Reads(p, outs, ts, c, e, r) { |now| h(now)(now) }
@@ -505,5 +505,5 @@ namespace Native {
     theorem alike_full(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items), h: Full(ts.size, ts.items)): Full(ts.size, items) { |i, low| has_of_ty(_, _)(alike_items_find(ts.items)(items, w, i), h(i, low)) }
 
     // Values for a scope.
-    fn valued(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items)) → Env(ts) { Env::mk(Table::mk(ts.size, items, squash_map(ts.full, alike_full(ts, items, w))), Squash::mk(Fits::mk(Refl(), |n| chain(ty_below(_, _), mapped(if_below(leb(Succ(n), ts.size)), alike_items_find(ts.items)(items, w, sub(ts.size, Succ(n)))))))) }
+    fn valued(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items)) → Env(ts) { Env::mk(Table::mk(ts.size, items, squash_map(ts.full, alike_full(ts, items, w))), Squash::mk(Fits::mk(Refl(), |n| ty_below(_, _).trans(mapped(if_below(leb(Succ(n), ts.size)), alike_items_find(ts.items)(items, w, sub(ts.size, Succ(n)))))))) }
 }

@@ -100,7 +100,7 @@ namespace Hello {
     }
 
     theorem to_write({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base): Eventually(Rights::using(own, features), Writes(v, base), v) {
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Writes(v, base), 0, v, chain(start, flip(Linear::plus_zero(base))), λ us => Writes(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = chain(map_eq(λ(a: Linear) => a + bv(16, 64), _, _, Linear::plus_plus(base, 10, 7)), Linear::plus_plus(base, 17, 16)), rdx = Refl(), mem = Refl()))
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Writes(v, base), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Writes(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = map_eq(λ(a: Linear) => a + bv(16, 64), _, _, Linear::plus_plus(base, 10, 7)).trans(Linear::plus_plus(base, 17, 16)), rdx = Refl(), mem = Refl()))
     }
 
     theorem to_exit({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base + bv(24, 64)): Eventually(Rights::using(own, features), Exits(base), v) {
@@ -132,7 +132,7 @@ namespace Hello {
             let writing: Linux::Writing(Rights::using(own, features), w, bv(1, 64), text) := Linux::Writing(here = calls_at(p, w, Inl(h.rip)), number = h.rax, file = h.rdi, size = map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, h.rdx), text = there(given, w, h));
             Proceeds::writes(writing, Refl(), λ _ => then.waits, λ a _ _ u => {
                 let w' := Linux::behind(w, Linux::Service::write, a, u);
-                have back: w'.rip = base + bv(24, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip), Linear::plus_plus(base, 22, 2));
+                have back: w'.rip = base + bv(24, 64) := map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip).trans(Linear::plus_plus(base, 22, 2));
                 Proceeds::runs(after, w', Exits(base), to_exit(p, w', back), λ w e => Proceeds::exits(Linux::Exiting(here = calls_at(p, w, Inr(e.rip)), number = e.rax, status = e.rdi), λ _ => then.ends(_, World::last_to_output)))
             })
         })
@@ -143,7 +143,7 @@ namespace Hello {
         λ says => {
             have all := (says(λ _ => Nil, Refl())).whole;
             rw(silent) in all;
-            have none: Nil = World::to_output(Program::asks(main, Nil), About::output) := all(λ some => nil_cons(flip(some)), About::output);
+            have none: Nil = World::to_output(Program::asks(main, Nil), About::output) := all(λ some => nil_cons(some.symm), About::output);
             nil_cons(none)
         }
     }

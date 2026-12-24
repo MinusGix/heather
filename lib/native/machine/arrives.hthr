@@ -88,23 +88,23 @@ namespace Native {
         // A call that opens and closes nothing.
         theorem same({ o: World }, { p: World }, numbers: p.numbers = o.numbers, stand: Standing(o)): Standing(p) {
             Standing::mk(
-                chain(map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(0)), _, _, numbers), stand.input),
-                chain(map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(1)), _, _, numbers), stand.output),
-                chain(map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(2)), _, _, numbers), stand.errors),
-                chain(map_eq(λ(n: Numbers) => n.sorts, _, _, numbers), stand.sorts),
-                J(λ(n: Numbers) _ => 3 <= n.count, stand.count, flip(numbers)),
-                J(λ(n: Numbers) _ => (x: Bits(64)) → 3 <= Bits::toNat(x) → About::together(n.file(x)) = About::disk, stand.others, flip(numbers))
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(0)), _, _, numbers).trans(stand.input),
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(1)), _, _, numbers).trans(stand.output),
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(2)), _, _, numbers).trans(stand.errors),
+                map_eq(λ(n: Numbers) => n.sorts, _, _, numbers).trans(stand.sorts),
+                J(λ(n: Numbers) _ => 3 <= n.count, stand.count, numbers.symm),
+                J(λ(n: Numbers) _ => (x: Bits(64)) → 3 <= Bits::toNat(x) → About::together(n.file(x)) = About::disk, stand.others, numbers.symm)
             )
         }
 
-        theorem about({ o: World }, stand: Standing(o), x: Bits(64), large: 3 <= Bits::toNat(x)): o.numbers.sorts(o.numbers.file(x)) = About::disk { chain(map_eq(λ(sorts: Option<Nat> → About) => sorts(o.numbers.file(x)), _, _, stand.sorts), stand.others(x, large)) }
+        theorem about({ o: World }, stand: Standing(o), x: Bits(64), large: 3 <= Bits::toNat(x)): o.numbers.sorts(o.numbers.file(x)) = About::disk { map_eq(λ(sorts: Option<Nat> → About) => sorts(o.numbers.file(x)), _, _, stand.sorts).trans(stand.others(x, large)) }
 
-        theorem known({ o: World }, stand: Standing(o), x: Bits(64), { k: Nat }, has: o.numbers.file(x) = Some(k)): o.numbers.sorts(o.numbers.file(x)) = About::together(Some(k)) { chain(map_eq(o.numbers.sorts, _, _, has), map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(k)), _, _, stand.sorts)) }
+        theorem known({ o: World }, stand: Standing(o), x: Bits(64), { k: Nat }, has: o.numbers.file(x) = Some(k)): o.numbers.sorts(o.numbers.file(x)) = About::together(Some(k)) { map_eq(o.numbers.sorts, _, _, has).trans(map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(k)), _, _, stand.sorts)) }
 
         // `x` has no file, so it isn't one of the first three.
         theorem still(n: Numbers, x, y: Bits(64), new: Option<Nat>, { k: Nat }, has: n.file(y) = Some(k), free: n.file(x) = None): (if beq(y, x) { new } else { n.file(y) }) = Some(k) {
             match same_: beq(y, x) {
-                true => none_some(chain(flip(free), chain(map_eq(n.file, _, _, flip(same_bits(y, x, same_))), has))),
+                true => none_some(free.symm.trans(Eq::trans(map_eq(n.file, _, _, same_bits(y, x, same_)), has))),
                 false => has
             }
         }
@@ -131,8 +131,8 @@ namespace Native {
             Standing::mk(still(n, x, _, _, stand.input, free), still(n, x, _, _, stand.output, free), still(n, x, _, _, stand.errors, free), stand.sorts, le_succ_r(3, n.count, stand.count), λ y large => {
                 let of := λ(b: Bool) => About::together(if b { Some(n.count) } else { n.file(y) });
                 match is: beq(y, x) {
-                    true => chain(map_eq(of, _, _, is), together_large(n.count, stand.count)),
-                    false => chain(map_eq(of, _, _, is), stand.others(y, large))
+                    true => Eq::trans(map_eq(of, _, _, is), together_large(n.count, stand.count)),
+                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large))
                 }
             })
         }
@@ -155,17 +155,17 @@ namespace Native {
             have other: (k: Nat) → (k < 3) → (beq((BitVec::ofNat(k): Bits(64)), x) = false) := λ k small => match same_: beq((BitVec::ofNat(k): Bits(64)), x) {
                 true => {
                     have is_: (BitVec::ofNat(k): Bits(64)) = x := same_bits(BitVec::ofNat(k), x, same_);
-                    have same_: k = Bits::toNat(x) := chain(flip(BitVec::toNat_ofNat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl())))), map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is_));
+                    have same_: k = Bits::toNat(x) := Eq::trans(BitVec::toNat_ofNat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl()))), map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is_));
                     false_elim(by omega)
                 },
                 false => Refl()
             };
             have kept: (k: Nat) → (k < 3) → ((if beq((BitVec::ofNat(k): Bits(64)), x) { None } else { o.numbers.file(BitVec::ofNat(k)) }) = o.numbers.file(BitVec::ofNat(k))) := λ k small => map_eq(λ(b: Bool) => if b { None } else { o.numbers.file(BitVec::ofNat(k)) }, _, _, other(k, small));
-            Standing::mk(chain(kept(0, le_of_leb(_, _, Refl())), stand.input), chain(kept(1, le_of_leb(_, _, Refl())), stand.output), chain(kept(2, le_of_leb(_, _, Refl())), stand.errors), stand.sorts, stand.count, λ y large => {
+            Standing::mk(kept(0, le_of_leb(_, _, Refl())).trans(stand.input), kept(1, le_of_leb(_, _, Refl())).trans(stand.output), kept(2, le_of_leb(_, _, Refl())).trans(stand.errors), stand.sorts, stand.count, λ y large => {
                 let of := λ(b: Bool) => About::together(if b { None } else { o.numbers.file(y) });
                 match is: beq(y, x) {
                     true => map_eq(of, _, _, is),
-                    false => chain(map_eq(of, _, _, is), stand.others(y, large))
+                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large))
                 }
             })
         }
@@ -199,7 +199,7 @@ namespace Native {
             match h {
                 there(o, v, h) => Eventually::now(v, h),
                 on_its_own(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
-                calls(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(chain(flip(never), may)))
+                calls(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may)))
             }
         }
     }

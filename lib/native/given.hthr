@@ -302,7 +302,7 @@ namespace Native {
     theorem gives_one_way(f: Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x, y: Left(f.ways)): Gives(f, d, v, x) → Gives(f, d, v, y) → x == y {
         match d {
             None => |h, _| false_elim(h),
-            Some(_) => |h, g| chain(flip(h), g)
+            Some(_) => |h, g| Eq::trans(h, g)
         }
     }
 
@@ -334,13 +334,13 @@ namespace Native {
 
     theorem named_right(n: Nat, c: Given, h: Given::named(n) == Some(c)): Given::name(c) == n {
         match n generalizing (h) {
-            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            5 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            6 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            7 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            5 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            6 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            7 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
             _ => Option::none_ne_some(c, h)(_)
         }
     }
@@ -350,7 +350,7 @@ namespace Native {
             Routine::mk(name, b, w) => {
                 have by_name: ((o: Option<Given>) → Given::named(name) == o → given_as(o, Routine::mk(name, b, w)) == Some(d) → Exists<Given>(|c| Meant::mk(Given::routine(c), Given::does(c)) == Meant::mk(Routine::mk(name, b, w), d))) = |o| match o {
                     None => |_, h| Option::none_ne_some(d, h)(_),
-                    Some(c) => |p, h| ⟨c, chain(moved_meant(Given::name(c), _, b, _, w, _, _, Given::does(c), d, h), mapped(|n: Nat| Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩
+                    Some(c) => |p, h| ⟨c, moved_meant(Given::name(c), _, b, _, w, _, _, Given::does(c), d, h).trans(mapped(|n: Nat| Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩
                 };
                 by_name(_, Refl(), h)
             }
