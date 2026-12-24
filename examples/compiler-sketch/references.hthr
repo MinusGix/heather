@@ -4073,7 +4073,18 @@ namespace Places {
     // let r = longest(a, b, c); let n = *a; *r = 5;    (Rust refuses to read `*a` here.)
     theorem reads_behind_longest(): tries(2, 9, [lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), full(4, 1), full(5, 3)]) == Answer::fine { Refl() }
 
+    // Not a tree: the two nodes of a list point to each other, and one goes round.
+    // a.other = &mut b;  b.other = &mut a;  let c = &mut a.other.other;  c.rest …
+    theorem goes_round(): tries(1, 9, [let_(7, 0), let_(8, 1), lend(1, 0), step(2, 1, 7), step(3, 1, 8), step(4, 3, 7), store_ref(2, 3), store_ref(4, 1), load_ref(5, 2), step(5, 5, 7), load_ref(5, 5), step(6, 5, 8), full(0, 6)]) == Answer::fine { Refl() }
+
+    // let row = &mut rows[i]; (*row)[j] = 5; let other = &mut rows[k]; (*row)[j] = 6;
+    theorem row_of_rows(): tries(1, 9, [lend(1, 0), step(2, 1, 7), step(3, 2, 8), let_(4, 5), store(3, 4), step(5, 1, 6), step(3, 2, 8), store(3, 4)]) == Answer::fine { Refl() }
+
     // ## Refused
+    // The same, but `rows[k]` gets another row in between, and `k` could be `i`. The fresh row
+    // lies in owner 1.
+    theorem row_replaced(): tries(2, 9, [lend(1, 0), step(2, 1, 7), step(3, 2, 8), step(5, 1, 6), lend(4, 1), swap_(5, 4), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
+
     // let x = &mut a[0]; swap(a, b); *x = 5;
     theorem stale_after_swap(): tries(2, 9, [let_(7, 0), lend(1, 0), lend(2, 1), step(3, 1, 7), swap_(1, 2), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
 
