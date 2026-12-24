@@ -243,7 +243,7 @@ theorem Regex::matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w
 | Instead of | Write | Today |
 | --- | --- | --- |
 | `Regex::deriv(r, c)`, `map(line, f)`, `filter(lines(text), p)` | `r.deriv(c)`, `line.map(f)`, `text.lines.filter(p)` | works for a type's own functions, also inside of a recursion. `map`, `filter` and the folds have to move into `List`, and `lines` into `Text` |
-| `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works, but for `Iff::refl`, which has to be declared |
+| `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works |
 | `f(x) == true`, `Bool::or(a, b)`, `Bool::select(c, a, b)` | `f(x)`, `a \|\| b`, `if c { a } else { b }` | works |
 | `Cons(x, xs)`, `Nil` | `[x, ..xs]`, `[]` | works in terms and as patterns, and goals show it like this |
 | `with (x, y)` for the results of the recursion | the call itself, `a.nullable` | works. Where a parameter changes on the way, it stands behind the arrow: `fn Denotes(r: Regex) → List<ℕ> → Type` |

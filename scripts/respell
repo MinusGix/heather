@@ -3,6 +3,7 @@
 
     cargo build --release -p heather-k1-cli
     cargo build --release -p heather-syntax-v2 --example respell
+    cargo build --release -p heather-k1-modules --example same_terms
     scripts/respell [--root lib] PATH...
 
 `crates/syntax-v2/examples/respell.rs` does the rewriting, by these rules:
@@ -10,6 +11,12 @@
     lambda        |x: A| e                      λ(x: A) => e
     equal         a == b, where it is a claim   a = b
     truth         f(x) = true, where it is one  f(x)
+    list          Cons(x, Cons(y, xs)), Nil     [x, y, ..xs], []
+    cons          the same in patterns
+    bool          Bool::and(a, b), or, not      a && b, a || b, ! a
+    nat           Nat                           ℕ
+    iff           iff_refl(), iff_sym(h),       Iff::refl, h.symm,
+                  iff_trans(h, k)               h.trans(k)
     define        let x = e, have h = e, x = e  :=
     proof         theorem t: P = p;             theorem t: P { p }
     pattern       Zero, Succ(m)                 0, m + 1
@@ -20,8 +27,9 @@
     pair          Pair<A, B>                    A × B
     generalizing  match n generalizing (h) {    match n {, in theorems
 
-This checks each file as it is then. Where a declaration has an error, it looks for the rule that causes
-it, and for the places where that rule has to be left out. A proof that gets much slower without
+This checks each file as it is then, and compares the terms with those from before. Where a declaration
+has an error or is another term, it looks for the rule that causes it, and for the places where that rule
+has to be left out. A proof that gets much slower without
 `generalizing` keeps it. What was left out is listed at the end, and a file that can't be mended
 like this stays as it was.
 
@@ -35,11 +43,13 @@ import argparse, collections, concurrent.futures, json, os, pathlib, queue, re, 
 HERE = pathlib.Path(__file__).resolve().parent
 ERROR = re.compile(r"(?m)^(\S+\.hthr):(\d+):(\d+): error: (.*)")
 # The likeliest to change something come first.
-RULES = ["generalizing", "truth", "pair", "range", "equal", "logic", "exists", "forall", "pattern", "define", "proof", "lambda"]
+RULES = ["generalizing", "truth", "list", "pair", "range", "equal", "logic", "exists", "forall", "pattern", "define", "proof", "lambda", "cons", "bool", "iff", "nat"]
 
 
-def search(counts):
-    """Find what has to be left out of a declaration. Yields what to leave out, and is sent whether the rest checks."""
+def search(now):
+    """Find what has to be left out of a declaration. Yields what to leave out, and is sent whether the rest checks.
+    `now` gives how often each rule is used in the last rewrite."""
+    counts = dict(now())
     rules = [r for r in RULES if r in counts]
     out = set()
     for rule in rules:
@@ -50,7 +60,13 @@ def search(counts):
         for rule in rules:
             out = out | {rule}
             if (yield out): break
-        else: return None
+        else:
+            # Where one rule is left out, another one can apply.
+            while more := {r for r in now() if r not in out}:
+                counts.update((r, now()[r]) for r in more)
+                out = out | more
+                if (yield out): break
+            else: return None
     # Of these rules, which places?
     for rule in sorted(out, key=RULES.index):
         others, bad = out - {rule}, set(range(counts[rule]))
@@ -114,53 +130,70 @@ def main():
                 print(line)
             for i in todo: lines[i], counts[i] = [], {}
             for row in run.stdout.splitlines():
-                n, decl, line, rules = row.split("\t")
+                n, decl, line, name, rules = row.split("\t")
                 i = todo[int(n)]
-                lines[i].append((int(line), int(decl)))
+                lines[i].append((int(line), int(decl), name))
                 counts[i][int(decl)] = {r: int(c) for r, c in (x.split("=") for x in rules.split(","))}
             for n, i in enumerate(todo):
                 new[i] = (out / f"{n}.hthr").read_text(encoding="utf-8")
 
-        def alone(i, text, *options, seconds=None):
-            """Check this file with a new text, and all others as they were."""
+        def differences(i, copy, at):
+            """What is another term in this copy of a file, as `name: definition`."""
+            run = subprocess.run([HERE / "capped", "target/release/examples/same_terms", "--cache", args.cache, root, files[i], at, copy],
+                                 capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "3000"})
+            if run.returncode: sys.exit(f"{files[i]}: {run.stderr[-2000:]}")
+            return [tuple(x.split("\t")) for x in run.stdout.splitlines()]
+
+        def alone(i, text, *options, seconds=None, compare=False):
+            """Check this file with a new text, and all others as they were. Compare its terms if there is no error."""
             f = files[i]
+            def look(copy, at):
+                failed, text = heather([copy], seconds, *options, at=at)
+                return copy, failed, text, differences(i, copy, at) if compare and not failed else []
             if not f.is_relative_to(root):
                 # An example or a test, which imports from the library and from beside it.
                 with tempfile.NamedTemporaryFile("w", dir=f.parent, prefix="respell-", suffix=".hthr", encoding="utf-8") as copy:
                     copy.write(text)
                     copy.flush()
-                    return pathlib.Path(copy.name), *heather([copy.name], seconds, *options)
+                    return look(pathlib.Path(copy.name), root)
             place = places.get()
             here = place / f.relative_to(root)
             try:
                 here.write_text(text, encoding="utf-8")
-                return here, *heather([here], seconds, *options, at=place)
+                return look(here, place)
             finally:
                 here.write_text(old[i], encoding="utf-8")
                 places.put(place)
 
         def check(i):
-            try: return i, *alone(i, new[i], seconds=30 + args.seconds)
-            except subprocess.TimeoutExpired: return i, None, 1, None
+            try: return i, *alone(i, new[i], seconds=30 + args.seconds, compare=True)
+            except subprocess.TimeoutExpired: return i, None, 1, None, []
 
         def errors_in(todo):
-            """The lines with errors in each of these files, `None` for one that never ends, and the files
-            with errors that weren't shown."""
-            errors, unseen = {}, set()
+            """The declarations with errors in each of these files, `None` for one that never ends, those that are
+            another term, and the files with errors that weren't shown."""
+            errors, other, unseen = {}, {}, set()
             with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-                for i, copy, failed, text in pool.map(check, sorted(todo)):
+                for i, copy, failed, text, changed in pool.map(check, sorted(todo)):
                     if text is None: errors[i] = None
                     elif failed:
                         found = [m for m in ERROR.finditer(text) if m[1] == str(copy)]
                         if not found: sys.exit(f"{files[i]}:\n{text[-2000:]}")
-                        errors[i] = [(int(m[2]), m[4]) for m in found]
+                        errors[i] = [(declaration(i, int(m[2])), m[4]) for m in found]
                         if "of which these are the first" in text: unseen.add(i)
-            return errors, unseen
+                    # `#omega` and others like it are shared by a module, and are there if something needs them.
+                    elif changed := [(named(i, name), f"another term, {what} of {name}") for name, what in changed if name[0] != "#"]: other[i] = changed
+            return errors, other, unseen
 
         def declaration(i, line):
             """The declaration at this line, if a rule was used in it."""
-            before = [d for at, d in lines[i] if at <= line]
+            before = [d for at, d, _ in lines[i] if at <= line]
             return before[-1] if before else None
+
+        def named(i, name):
+            """The declaration that this name comes from. `T::rec` comes from `T`."""
+            found = [(len(n), d) for _, d, n in lines[i] if n and (name == n or name.startswith((n + "::", n + "#")))]
+            return max(found)[1] if found else None
 
         rewrite(i for i in range(len(files)) if i not in given_up)
         todo = {i for i in range(len(files)) if i not in given_up and new[i] != old[i]}
@@ -174,35 +207,41 @@ def main():
         def settle(todo):
             """Leave out what has to be, until none of these files has an error."""
             nonlocal n
-            active, tried, limited = {}, collections.Counter(), set()
+            active, terms, tried, limited = {}, set(), collections.Counter(), set()
             while todo:
                 n += 1
-                errors, unseen = errors_in(todo)
+                errors, other, unseen = errors_in(todo)
                 bad = collections.defaultdict(dict)
-                for i, found in errors.items():
-                    for line, message in found or []: bad[i].setdefault(declaration(i, line), message)
+                for i, found in [*errors.items(), *other.items()]:
+                    for d, message in found or []: bad[i].setdefault(d, message)
                 change = set()
                 # First what is being tried, and then what is new.
                 for (i, d), s in list(active.items()):
                     if errors.get(i, ()) is None: ok = False
                     elif d not in bad[i] and i in unseen: continue
+                    # The terms can be compared once the rest of the file has no error.
+                    elif d not in bad[i] and i in errors and (i, d) in terms: continue
                     else: ok = d not in bad[i]
                     bad[i].pop(d, None)
                     try: skip[i][d] = s.send(ok)
                     except StopIteration as end:
                         del active[i, d]
-                        if end.value is None: given_up[i] = why.get((i, d), "?")
-                        else: skip[i][d] = end.value
+                        terms.discard((i, d))
+                        if end.value is not None: skip[i][d] = end.value
+                        # What is wrong here can come from another declaration that is being tried. Then again, after it.
+                        elif any(k[0] == i for k in active): skip[i].pop(d)
+                        else: given_up[i] = why.get((i, d), "?")
                     change.add(i)
                 for i, found in bad.items():
                     for d, message in found.items():
                         if (i, d) in active: continue
-                        if d is None or tried[i, d] == 4: given_up[i] = message
+                        if d is None or tried[i, d] == 6: given_up[i] = message
                         else:
                             # Again, if it wasn't checked before, since it uses something that had an error.
                             tried[i, d] += 1
                             why[i, d] = message
-                            active[i, d] = s = search(counts[i][d])
+                            if i not in errors: terms.add((i, d))
+                            active[i, d] = s = search(lambda i=i, d=d: counts[i].get(d, {}))
                             skip[i][d] = next(s)
                         change.add(i)
                 for i, found in errors.items():
@@ -216,7 +255,7 @@ def main():
                 for i in given_up: active = {k: s for k, s in active.items() if k[0] != i}
                 rewrite(i for i in change if i not in given_up)
                 todo = (change | unseen) - set(given_up)
-                print(f"round {n}: errors in {len(errors)} files, {len(active)} declarations are being tried", flush=True)
+                print(f"round {n}: errors in {len(errors)} files, other terms in {len(other)}, {len(active)} declarations are being tried", flush=True)
 
         settle(todo)
 
@@ -244,7 +283,8 @@ def main():
         rewrite(again)
         settle(again)
 
-    for i in todo - set(given_up): files[i].write_text(new[i], encoding="utf-8")
+    done = [i for i in todo - set(given_up) if new[i] != old[i]]
+    for i in done: files[i].write_text(new[i], encoding="utf-8")
     failed, text = heather(args.paths)
     wrong = [m[0][:300] for m in ERROR.finditer(text) if pathlib.Path(m[1]).resolve() not in refused] if failed else []
     if wrong: print("wrong together, by hand:\n  " + "\n  ".join(wrong))
@@ -252,13 +292,13 @@ def main():
     for i, decls in enumerate(skip):
         if i in given_up: continue
         for d, xs in decls.items():
-            at = next((line for line, x in lines[i] if x == d), 0)
+            at = next((line for line, x, _ in lines[i] if x == d), 0)
             for x in sorted(xs): left[x.split("#")[0]].append(f"{os.path.relpath(files[i])}:{at}: {why.get((i, d), 'slower')}"[:240])
     for rule in RULES:
         if left[rule]: print(f"{rule}, left out {len(left[rule])} times:\n  " + "\n  ".join(sorted(set(left[rule]))))
     if kept: print("slower without `generalizing`:\n  " + "\n  ".join(sorted(kept)))
     for i, reason in sorted(given_up.items()): print(f"not changed: {os.path.relpath(files[i])}: {reason[:200]}")
-    print(f"{len(todo - set(given_up))} files changed")
+    print(f"{len(done)} files changed")
 
 
 def measured(profile, module):

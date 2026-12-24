@@ -10,7 +10,7 @@
 //! are, and a form gets parentheses where it needs them and nowhere else. The result is formatted.
 //!
 //! With `--out DIR` the results go to `DIR/0.hthr`, `DIR/1.hthr`, …, in the order of the files. Then each
-//! declaration with a rewrite in it gets a line `file declaration line rule=count,…`, tab-separated.
+//! declaration with a rewrite in it gets a line `file declaration line name rule=count,…`, tab-separated.
 //! `--skip FILE` has lines `file declaration rule` or `file declaration rule#n`, for the n-th place
 //! of the rule in the declaration.
 use heather_syntax_v2::{format_source, parse_file, Arg, Ast, Binary, DeclId, Expr, ExprId, Header, Item, Kind, Mode, Name, Node, Param, PatId, Pattern, Stmt, StmtId, Surface, Binary as Bin, Unary as Op};
@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[derive(Clone, Copy, PartialEq)]
 enum Reads {
     Value,
+    /// The test of an `if` or a `while`, where `==` gives a `Bool`.
+    Test,
     /// A type, so that `==` says that two things are equal and gives no `Bool`.
     Type,
     /// What a theorem or a `have` claims.
@@ -57,10 +59,16 @@ struct Respell<'a> {
     /// The declaration with its place in the file, and how often each rule was used in it.
     decl: usize,
     counts: BTreeMap<usize, (u32, BTreeMap<&'static str, usize>)>,
+    names: HashMap<usize, String>,
+    /// The namespaces around the declaration.
+    within: Vec<&'a str>,
     theorem: bool,
     lists: HashSet<PatId>,
     ranges: HashSet<ExprId>,
     each: HashSet<ExprId>,
+    /// The rest of a list that stays as it is.
+    rests: HashSet<ExprId>,
+    rest_patterns: HashSet<PatId>,
     compound: HashSet<StmtId>,
     loops: HashMap<StmtId, Vec<ExprId>>,
     extends: HashMap<DeclId, Vec<ExprId>>,
@@ -71,12 +79,12 @@ struct Respell<'a> {
 
 impl<'a> Respell<'a> {
     fn new(ast: &'a Ast<'a>, source: &'a str, skip: &'a HashSet<String>, without: &'a [String], library: &'a Library) -> Self {
-        let mut r = Respell { ast, source, skip, without, library, edits: HashMap::new(), seen: HashSet::new(), decl: 0, counts: BTreeMap::new(),
-            theorem: false, lists: HashSet::new(), ranges: HashSet::new(), each: HashSet::new(), compound: HashSet::new(),
+        let mut r = Respell { ast, source, skip, without, library, edits: HashMap::new(), seen: HashSet::new(), decl: 0, counts: BTreeMap::new(), names: HashMap::new(), within: vec![],
+            theorem: false, lists: HashSet::new(), ranges: HashSet::new(), each: HashSet::new(), rests: HashSet::new(), rest_patterns: HashSet::new(), compound: HashSet::new(),
             loops: HashMap::new(), extends: HashMap::new(), fills: HashMap::new(), named: HashMap::new(), more: HashMap::new() };
         for note in &ast.syntax {
             match note {
-                Surface::ListPattern(id, _) | Surface::BracedPattern(id) => { r.lists.insert(*id); }
+                Surface::BracedPattern(id) => { r.lists.insert(*id); }
                 Surface::Range(id, ..) | Surface::Over(id, _) => { r.ranges.insert(*id); }
                 Surface::Each(id, _) => { r.each.insert(*id); }
                 Surface::CompoundAssign(id, _) => { r.compound.insert(*id); }
@@ -115,6 +123,127 @@ impl<'a> Respell<'a> {
             Expr::Path(p) if let [n] = p.as_slice() && self.source[n.span] == *self.ast[n.kind] => self.ast[n.kind],
             _ => "",
         }
+    }
+
+    /// A name with these parts, as the source has it.
+    fn is(&self, id: ExprId, parts: &[&str]) -> bool {
+        matches!(&self.ast[id].kind, Expr::Path(p) if p.len() == parts.len() && p.iter().zip(parts).all(|(n, x)| self.ast[n.kind] == *x && self.source[n.span] == **x))
+    }
+
+    /// The function and the arguments of `f(x, y)`, written like this and without names.
+    fn called(&self, id: ExprId) -> Option<(ExprId, &'a [Node<Arg>])> {
+        let Expr::Call(f, args) = &self.ast[id].kind else { return None };
+        (matches!(self.ast[*f].kind, Expr::Path(_)) && self.first(*f) == self.first(id) && self.kind(self.last(*f) + 1) == Kind::LParen
+            && self.kind(self.last(id)) == Kind::RParen && args.iter().all(|a| a.kind.name.is_none())).then_some((*f, &args[..]))
+    }
+
+    /// The parts of `Cons(x, rest)`.
+    fn cons(&self, id: ExprId) -> Option<(ExprId, ExprId)> {
+        match self.called(id)? { (f, [x, rest]) if self.is(f, &["Cons"]) => Some((x.kind.value, rest.kind.value)), _ => None }
+    }
+
+    /// `[x, y, ..rest]` for `Cons(x, Cons(y, rest))`, and `[]` for `Nil`.
+    fn list(&mut self, id: ExprId, around: Around) -> bool {
+        if around.base || self.rests.contains(&id) { return false }
+        if self.word(id) == "Nil" {
+            if !self.may("list") { return false }
+            self.put(self.first(id), "[]");
+            return true
+        }
+        if self.cons(id).is_none() { return false }
+        let yes = self.may("list");
+        let mut at = id;
+        while let Some((x, rest)) = self.cons(at) {
+            if yes {
+                if at == id { self.put(self.first(at), "["); self.put(self.first(at) + 1, ""); } else { self.drop(self.first(at)..=self.first(at) + 1); }
+                let close = self.last(at);
+                self.put(close, if at == id { "]" } else { "" });
+                if self.kind(close - 1) == Kind::Comma { self.put(close - 1, ""); }
+                self.expr(x, FREE, Reads::Value);
+                self.seen.insert(rest);
+            }
+            self.rests.insert(rest);
+            at = rest;
+        }
+        if yes {
+            if self.word(at) == "Nil" {
+                self.put(self.first(at), "");
+                // The comma before it.
+                let mut comma = self.first(at) - 1;
+                while self.kind(comma) != Kind::Comma { comma -= 1; }
+                self.put(comma, "");
+            } else {
+                self.edits.entry(self.first(at)).or_default().before.push_str("..");
+                self.seen.remove(&at);
+                self.expr(at, FREE, Reads::Value);
+            }
+        }
+        yes
+    }
+
+    /// `a && b`, `a || b` and `! a`. `if c { a } else { b }` is another term than `Bool::select(c, a, b)`.
+    fn bool(&mut self, id: ExprId, around: Around) -> bool {
+        let Some((f, args)) = self.called(id) else { return false };
+        let (open, close) = (self.last(f) + 1, self.last(id));
+        let args: Vec<_> = args.iter().map(|a| a.kind.value).collect();
+        let trailing = self.kind(close - 1) == Kind::Comma;
+        match args[..] {
+            [a, b] => {
+                let Some((sign, left, right)) = [("and", " && ", 4, 5), ("or", " || ", 3, 4)].into_iter().find(|x| self.is(f, &["Bool", x.0])).map(|x| (x.1, x.2, x.3)) else { return false };
+                if !self.may("bool") { return false }
+                let after = self.place(id, left, right, around);
+                self.drop(self.first(id)..=open);
+                self.put(self.first(b) - 1, sign);
+                self.put(close, "");
+                self.expr(a, Around { least: 0, follow: Some(left), base: false }, Reads::Test);
+                self.expr(b, after, Reads::Test);
+            }
+            [a] if self.is(f, &["Bool", "not"]) => {
+                if !self.may("bool") { return false }
+                let after = self.place(id, ATOM, 13, around);
+                self.drop(self.first(id)..=open);
+                self.edits.entry(self.first(a)).or_default().before.push_str("! ");
+                self.put(close, "");
+                self.expr(a, after, Reads::Test);
+            }
+            _ => return false,
+        }
+        if trailing { self.put(close - 1, ""); }
+        true
+    }
+
+    /// `h.symm` and `h.trans(k)` for `iff_sym(h)` and `iff_trans(h, k)`.
+    fn iff(&mut self, id: ExprId) -> bool {
+        let Expr::Call(f, _) = self.ast[id].kind else {
+            if self.word(id) != "" && let Some(new) = iff(self.word(id)) && self.may("iff") { self.put(self.first(id), new); return true }
+            return false
+        };
+        // It has no arguments, so no `()` either.
+        let (head, types) = match &self.ast[f].kind { Expr::Generic(g, types, _) => (*g, &types[..]), _ => (f, &[][..]) };
+        if self.word(head) == "iff_refl" && self.last(id) == self.last(f) + 2 {
+            if !self.may("iff") { return false }
+            self.put(self.first(f), "Iff::refl");
+            self.drop(self.last(f) + 1..=self.last(id));
+            for t in types { self.expr(t.kind.value, FREE, Reads::Type); }
+            return true
+        }
+        let Some((f, args)) = self.called(id) else { return false };
+        let (h, rest) = match args { [h] if self.word(f) == "iff_sym" => (h.kind.value, None), [h, k] if self.word(f) == "iff_trans" => (h.kind.value, Some(k.kind.value)), _ => return false };
+        if self.is_block(h) { return false }
+        if !self.may("iff") { self.seen.insert(f); return false }
+        let close = self.last(id);
+        self.drop(self.first(id)..=self.last(f) + 1);
+        self.expr(h, Around { base: true, ..FREE }, Reads::Value);
+        match rest {
+            None => { self.put(close, ".symm"); if self.kind(close - 1) == Kind::Comma { self.put(close - 1, ""); } }
+            Some(k) => { self.put(self.first(k) - 1, ".trans("); self.expr(k, FREE, Reads::Value); }
+        }
+        true
+    }
+
+    /// What has a goal of its own, so that nothing can be asked of it: `by …`, a λ, a `match`.
+    fn is_block(&self, id: ExprId) -> bool {
+        !matches!(self.ast[self.group(id)].kind, Expr::Path(_) | Expr::Call(..) | Expr::Generic(..) | Expr::Project(..))
     }
 
     fn group(&self, mut id: ExprId) -> ExprId {
@@ -317,7 +446,7 @@ impl<'a> Respell<'a> {
                 let name = self.token(last.kind.name.span.start);
                 if ps.len() > 1 {
                     // `∀ a, i: Nat, i < n → P` is `∀ a: Nat, ∀ i < n, P`.
-                    let ty = self.text(self.first(last.kind.ty)).to_owned();
+                    let ty = if self.without.iter().any(|r| r == "nat") { self.text(self.first(last.kind.ty)) } else { "ℕ" };
                     self.put(name - 1, &format!(": {ty}, ∀ "));
                 }
                 if sign == "(" { self.put(open, "∀ "); }
@@ -397,7 +526,7 @@ impl<'a> Respell<'a> {
         if let Some(range) = range && self.may("range") {
             let name = self.token(last.kind.name.span.start);
             if let [.., before, _] = ps && before.kind.ty == last.kind.ty {
-                let ty = self.text(self.first(last.kind.ty)).to_owned();
+                let ty = if self.without.iter().any(|r| r == "nat") { self.text(self.first(last.kind.ty)) } else { "ℕ" };
                 self.put(name - 1, &format!(": {ty}, ∀ "));
             }
             self.drop(name + 1..=range.var);
@@ -434,6 +563,11 @@ impl<'a> Respell<'a> {
             return
         }
         if self.bound(id, around, reads) { return }
+        if self.list(id, around) || self.bool(id, around) || self.iff(id) { return }
+        if !around.base && self.word(id) == "Nat" {
+            if self.may("nat") { self.put(self.first(id), "ℕ"); }
+            return
+        }
         if self.each.contains(&id) {
             // `∀ i < n, P`
             let Call(_, args) = &self.ast[id].kind else { unreachable!() };
@@ -487,13 +621,13 @@ impl<'a> Respell<'a> {
             Unary(op, x) => {
                 // `-x ^ 2` is `-(x ^ 2)`.
                 let after = self.place(id, ATOM, if *op == Op::Neg { 12 } else { 13 }, around);
-                self.expr(*x, after, Reads::Value);
+                self.expr(*x, after, Reads::Test);
             }
             Binary(op, a, b) => {
                 let (left, right) = power(*op);
                 let sign = self.first(*b) - 1;
                 // `f(x) = true` says what `f(x)` says.
-                if *op == Bin::Eq && reads != Reads::Value && self.word(*b) == "true" && self.test(*a) && self.may("truth") {
+                if *op == Bin::Eq && reads != Reads::Test && self.word(*b) == "true" && self.test(*a) && self.may("truth") {
                     self.drop(sign..=self.last(*b));
                     self.expr(*a, around, Reads::Value);
                     return
@@ -502,9 +636,9 @@ impl<'a> Respell<'a> {
                 let inner = match op {
                     Bin::Arrow | Bin::Iff | Bin::Disj | Bin::Conj =>
                         if reads == Reads::Claim { reads } else { Reads::Type },
-                    _ => Reads::Value,
+                    _ => Reads::Test,
                 };
-                if *op == Bin::Eq && reads != Reads::Value && self.text(sign) == "==" && self.may("equal") { self.put(sign, "="); }
+                if *op == Bin::Eq && !matches!(reads, Reads::Value | Reads::Test) && self.text(sign) == "==" && self.may("equal") { self.put(sign, "="); }
                 self.expr(*a, Around { least: 0, follow: Some(left), base: false }, inner);
                 self.expr(*b, after, inner);
             }
@@ -515,7 +649,7 @@ impl<'a> Respell<'a> {
             Call(f, args) if let [x] = args.as_slice() && self.prefix(id, *f) => {
                 let not = self.text(self.first(id)) == "¬";
                 let after = self.place(id, ATOM, if not { 5 } else { 13 }, around);
-                self.expr(x.kind.value, after, if !not { Reads::Value } else if reads == Reads::Claim { reads } else { Reads::Type });
+                self.expr(x.kind.value, after, if !not { Reads::Test } else if reads == Reads::Claim { reads } else { Reads::Type });
             }
             Call(f, args) => {
                 self.expr(*f, Around { base: true, ..FREE }, Reads::Value);
@@ -533,7 +667,7 @@ impl<'a> Respell<'a> {
             }
             Project(x, _) | Try(x) => self.expr(*x, Around { base: true, ..FREE }, Reads::Value),
             If { cond, yes, no, .. } => {
-                self.expr(*cond, FREE, Reads::Value);
+                self.expr(*cond, FREE, Reads::Test);
                 self.expr(*yes, FREE, reads);
                 self.expr(*no, FREE, reads);
             }
@@ -591,6 +725,8 @@ impl<'a> Respell<'a> {
     /// as a proposition, and a name alone reads as if it were a proof.
     fn test(&self, id: ExprId) -> bool {
         match &self.ast[id].kind {
+            // `&&` and `!` are for tests, and a claim has `= true` behind them.
+            Expr::Call(f, _) if matches!(&self.ast[*f].kind, Expr::Path(p) if p.len() == 2 && self.ast[p[0].kind] == "Bool" && matches!(self.ast[p[1].kind], "and" | "or" | "not")) => false,
             Expr::Call(f, _) => self.sign(id).is_none() && self.binder(id).is_none() && !self.each.contains(&id) && !self.ranges.contains(&id)
                 && self.ast[*f].span.start == self.ast[id].span.start && !matches!(self.text(self.first(*f)), "¬" | "&" | "~" | "↑")
                 && matches!(self.ast[*f].kind, Expr::Path(_) | Expr::Generic(..) | Expr::Project(..)),
@@ -625,14 +761,48 @@ impl<'a> Respell<'a> {
                 self.expr(*b, FREE, Reads::Value);
             }
             Stmt::Return(x) => if let Some(x) = x { self.expr(*x, FREE, Reads::Value); },
-            Stmt::While(a, b) => { self.expr(*a, FREE, Reads::Value); self.expr(*b, FREE, Reads::Value); }
+            Stmt::While(a, b) => { self.expr(*a, FREE, Reads::Test); self.expr(*b, FREE, Reads::Value); }
             Stmt::For { iter, body, .. } => { self.expr(*iter, FREE, Reads::Value); self.expr(*body, FREE, Reads::Value); }
             Stmt::Eval(x) => self.expr(*x, FREE, Reads::Value),
         }
     }
 
+    /// The parts of the pattern `Cons(x, rest)`.
+    fn cons_pattern(&self, id: PatId) -> Option<(PatId, PatId)> {
+        match &self.ast[id].kind {
+            Pattern::Path(p, Some(args)) if let ([n], [x, rest]) = (p.as_slice(), args.as_slice()) && self.source[n.span] == *"Cons" => Some((*x, *rest)),
+            _ => None,
+        }
+    }
+
     fn pattern(&mut self, id: PatId) {
         let ast = self.ast;
+        let (first, last) = (self.token(ast[id].span.start), self.token(ast[id].span.end).max(1) - 1);
+        if self.cons_pattern(id).is_some() {
+            let yes = !self.rest_patterns.contains(&id) && self.may("cons");
+            let mut at = id;
+            while let Some((x, rest)) = self.cons_pattern(at) {
+                let (open, close) = (self.token(ast[at].span.start), self.token(ast[at].span.end) - 1);
+                self.pattern(x);
+                if yes {
+                    self.put(open, if at == id { "[" } else { "" });
+                    self.put(open + 1, "");
+                    self.put(close, if at == id { "]" } else { "" });
+                    if self.kind(close - 1) == Kind::Comma { self.put(close - 1, ""); }
+                }
+                self.rest_patterns.insert(rest);
+                at = rest;
+            }
+            let start = self.token(ast[at].span.start);
+            if !yes { self.pattern(at); }
+            else if self.source[ast[at].span] == *"Nil" { self.put(start, ""); self.put(start - 1, ""); }
+            else { self.pattern(at); self.edits.entry(start).or_default().before.insert_str(0, ".."); }
+            return
+        }
+        if first == last && self.text(first) == "Nil" {
+            if !self.rest_patterns.contains(&id) && self.may("cons") { self.put(first, "[]"); }
+            return
+        }
         match &ast[id].kind {
             Pattern::Path(path, args) if let [n] = path.as_slice() && self.source[n.span] == *ast[n.kind] => match (ast[n.kind], args.as_deref()) {
                 ("Zero", None) => { if self.may("pattern") { self.put(self.token(n.span.start), "0"); } }
@@ -669,7 +839,17 @@ impl<'a> Respell<'a> {
         let item = &ast[id].kind.item;
         if let Item::Namespace(_, ids) | Item::Mutual(ids) = item {
             for &e in self.more.get(&id).cloned().unwrap_or_default().iter() { self.expr(e, FREE, Reads::Value); }
-            return ids.iter().for_each(|&id| self.declaration(id))
+            let name = match item { Item::Namespace(n, _) if ast[n.kind] != "section" => Some(ast[n.kind]), _ => None };
+            self.within.extend(name);
+            ids.iter().for_each(|&id| self.declaration(id));
+            if name.is_some() { self.within.pop(); }
+            return
+        }
+        if let Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, _) | Item::Inductive(h, ..) | Item::Struct(h, ..) | Item::Coinductive(h, ..) = item {
+            // `Matrix` in `fn Matrix::mul`.
+            let before = ast.syntax.iter().find_map(|s| match s { Surface::Qualifier(n, path) if n.span == h.name.span => Some(path), _ => None });
+            let before = before.into_iter().flatten().map(|n| ast[n.kind]);
+            self.names.insert(id.0 as usize, self.within.iter().copied().chain(before).chain([ast[h.name.kind]]).collect::<Vec<_>>().join("::"));
         }
         self.decl = id.0 as usize;
         self.theorem = matches!(item, Item::Theorem(..));
@@ -860,9 +1040,12 @@ fn main() {
             let start = after.decls.get(decl).map_or(*start, |d| d.span.start) as usize;
             let line = new[..start.min(new.len())].matches('\n').count() + 1;
             let rules: Vec<_> = rules.iter().map(|(rule, n)| format!("{rule}={n}")).collect();
-            println!("{n}\t{decl}\t{line}\t{}", rules.join(","));
+            println!("{n}\t{decl}\t{line}\t{}\t{}", r.names.get(&decl).map_or("", |n| n), rules.join(","));
         }
         std::fs::write(format!("{dir}/{n}.hthr"), new).unwrap();
     }
 }
 
+fn iff(old: &str) -> Option<&'static str> {
+    match old { "iff_refl" => Some("Iff::refl"), "iff_sym" => Some("Iff::symm"), "iff_trans" => Some("Iff::trans"), _ => None }
+}

@@ -3,7 +3,7 @@
 The tool is ready, [`scripts/respell`](../../scripts/respell), and tried on a copy of all of `lib/`. It has not been run on `lib/` itself, apart from
 `std/algebra` and `std/analysis`, which were done by hand. The decisions are in [the surface plan](surface-plan.md), and the issue is [[one-spelling-pass]].
 
-It does the rewrites that can't change what is said. `scripts/same-terms` then shows that nothing changed. What takes judgement (`rw` in place of `J`, numerals, sums, powers) stays out and is done folder
+It does the rewrites that don't change what is said, and compares the terms of each declaration by itself. Where one is another term, it leaves the place as it was. What takes judgement (`rw` in place of `J`, numerals, sums, powers) stays out and is done folder
 by folder afterwards.
 
 ## How to run it
@@ -13,12 +13,13 @@ On a branch with changes in `lib/`, before it merges the pass, or on all of it:
 ```bash
 cargo build --release -p heather-k1-cli
 cargo build --release -p heather-syntax-v2 --example respell
+cargo build --release -p heather-k1-modules --example same_terms
 scripts/respell lib/std lib/k1 lib/native lib/x86        # or only the folders with changes
 scripts/respell --root lib/c0 --without logic lib/c0     # it has an `And` of its own
 target/release/heather fmt --write lib/std lib/k1 lib/native lib/x86 lib/c0
 ```
 
-- The library has to check before. Every file is checked as it would be then. Where a declaration has an error, the script finds the rule and the places that cause it, and leaves those as they were.
+- The library has to check before. Every file is checked as it would be then. Where a declaration has an error or is another term, the script finds the rule and the places that cause it, and leaves those as they were.
 - A second run changes nothing. It works before `scripts/equations` or after it: on `std/data/list` and on `std/number` both orders gave the same files, byte for byte.
 - A proof that takes more than twice as long without `generalizing`, and more than 50 ms, keeps it. The script lists these. The times are measured, so one near the limit can fall on the other side in another run.
 
@@ -66,6 +67,23 @@ doesn't mention the value, for a hypothesis named with `with (ih)`. `lib/` has i
 out of a copy everywhere, and putting it back where a file no longer checked, showed that nearly all of them can go.
 
 **Three more** came in since. `Pair<A, B>` is `A × B` ([[product-type-sign]]). `f(x) = true` is `f(x)` where it is a claim. And `∀ i: ℕ, i < n → P` is `∀ i < n, P`, with `∃` alike. The script does all ten rows and these.
+
+**And these came on 2026-12-24.** How often each is in the library without `std/text`:
+
+| From | To | Rule | Places | Left as it was |
+|---|---|---|---|---|
+| `Cons(x, Cons(y, xs))`, `Nil` | `[x, y, ..xs]`, `[]` | `list` | @LIST | @ |
+| the same in patterns | `[x, y, ..xs]`, `[]` | `cons` | @CONS | @ |
+| `Bool::and(a, b)`, `Bool::or(a, b)`, `Bool::not(a)` | `a && b`, `a \|\| b`, `! a` | `bool` | @BOOL | @ |
+| `Nat` | `ℕ` | `nat` | @NAT | @ |
+| `iff_refl()`, `iff_sym(h)`, `iff_trans(h, k)` | `Iff::refl`, `h.symm`, `h.trans(k)` | `iff` | @IFF | @ |
+
+- `Bool::select(c, a, b)` stays. `if c { a } else { b }` is another term, although `Refl()` proves that they are equal.
+- `&&` and `||` are another term where a module links them to a class of operators, as those in `native/optimize` do.
+- `Nil<A>`, where the type is written, stays too. `(a && b) = true` keeps its `= true`: a claim is `a ∧ b`, and that is another one.
+- In `Cons(n, x) == z` with `z: Path`, which is a name for `List<ℕ>`, the brackets would give an equation of `Path`. The comparison finds this.
+  With bf051ecb4, `[n, ..x] == z` is an equation of `List<ℕ>` too, so a run after that commit changes more of them.
+
 Not in it: `mul(a, b)` on `ℕ` to `a * b`, `Rat` to `ℚ`, and `K.of_nat(n)` or `OfNat(n)` to `↑n`. For these one has to know what a name means at its place, so they go with the folders.
 
 `Or<A, B>` with data in it stays as it is, since
