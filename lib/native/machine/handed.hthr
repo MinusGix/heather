@@ -146,21 +146,23 @@ namespace Native {
         given: GivenInside(areas, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, x.mem))
     }
 
-    // The routine returns `r`, and has changed nothing but the bytes of its buffers.
-    struct ComesBack(own: Rights, f: Frame(own), o: Layout, g: Routine, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
+    // The routine returns `r`, and has changed nothing but the bytes of its buffers. A buffer
+    // that comes back is a part of one that it got, or of the constants.
+    struct ComesBack(own: Rights, f: Frame(own), o: Layout, g: Routine, home: Linear, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
         areas: Areas(own, f, changing((o.sums(g)).wrote)),
+        constants: HasConstants(own, f, changing((o.sums(g)).wrote), areas, o.constants, home),
         exact: (i: Nat) → areas.at_(Succ(i)) = handed_ranges(f, o, g, regs, x.mem)(i),
         comes: Comes(o, g, r, f, areas, to, regs, x)
     }
 
-    struct Handled(own: Rights, f: Frame(own), o: Layout, g: Routine, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
-        separate: HandedSeparate(f, o, g, regs, x.mem) → ComesBack(own, f, o, g, r, to, regs, x),
+    struct Handled(own: Rights, f: Frame(own), o: Layout, g: Routine, home: Linear, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
+        separate: HandedSeparate(f, o, g, regs, x.mem) → ComesBack(own, f, o, g, home, r, to, regs, x),
         mixed: (HandedSeparate(f, o, g, regs, x.mem) → Empty) → Eventually(own, Stopped(own, f, x), x)
     }
 
     // **A call of `g` at `at_` with these arguments** comes back with `r` if the buffers are
     // separate, and stops the program if they aren't. The code of `g` itself starts at `home`.
-    fn Handles(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Handled(own, f, o, g, r, to, regs, x) }
+    fn Handles(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Handled(own, f, o, g, home, r, to, regs, x) }
 
     // **A call of `g` at `at_` with these arguments** stops the program, however the buffers lie.
     fn Refuses(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Eventually(own, Stopped(own, f, x), x) }
@@ -226,7 +228,7 @@ namespace Native {
     // Without a pair that could be mixed up, nothing has to be tested.
     theorem never_mixed({ own: Rights }, f: Frame(own), o: Layout, g: Routine, none: mixable(o, g) = Nil, regs: Nat → Bits(64), m: Bytewise): HandedSeparate(f, o, g, regs, m) { found_separate(f, o, g, regs, m, map_eq(pairs_apart(passed(f, o, g, regs, m)), _, _, none)) }
 
-    theorem handles_plainly(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, none: mixable(o, g) = Nil, vs: Vals(g.params), r: Left(g.ways), h: Serves(own, o, below, home, base, g, vs, r)): Handles(own, o, below, home, base, g, vs, r) { λ f slots enough to regs x call => Handled::mk(λ apart => ComesBack::mk(exact_areas(call, apart), λ i => Refl(), h(f, slots, enough, _, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))), λ no => false_elim(no(never_mixed(f, o, g, none, regs, x.mem)))) }
+    theorem handles_plainly(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, none: mixable(o, g) = Nil, vs: Vals(g.params), r: Left(g.ways), h: Serves(own, o, below, home, base, g, vs, r)): Handles(own, o, below, home, base, g, vs, r) { λ f slots enough to regs x call => Handled::mk(λ apart => ComesBack::mk(exact_areas(call, apart), exact_has(call, apart), λ i => Refl(), h(f, slots, enough, _, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))), λ no => false_elim(no(never_mixed(f, o, g, none, regs, x.mem)))) }
 
     theorem refuses_plainly(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, none: mixable(o, g) = Nil, vs: Vals(g.params), h: Stops(own, o, below, home, base, g, vs)): Refuses(own, o, below, home, base, g, vs) {
         λ f slots enough to regs x call => {
@@ -270,7 +272,7 @@ namespace Native {
                 let A := exact_areas(call, apart);
                 let arr := exact_arrived(call, apart);
                 have yes: pairs_apart(words, mixable(o, g)) = true := pairs_needed(words, spans(g.params)(0))(changes(o, g), apart);
-                ComesBack::mk(A, λ i => Refl(), after_yes(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, then, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, A, home, exact_has(call, apart), to, regs, x, arr, given_words(n)(words), raw_given(A, o, g, n, regs, x.mem), true, told(yes, tells(words)))))
+                ComesBack::mk(A, exact_has(call, apart), λ i => Refl(), after_yes(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, then, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, A, home, exact_has(call, apart), to, regs, x, arr, given_words(n)(words), raw_given(A, o, g, n, regs, x.mem), true, told(yes, tells(words)))))
             }, λ mixed => refused(own, o, g, base, e, h.stub, f, slots, regs, x, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, call.areas, home, call.has, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), false, told(found_mixed(f, o, g, regs, x.mem, mixed), tells(words)))))
         }
     }

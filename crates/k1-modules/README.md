@@ -93,7 +93,7 @@ stands the content of that one. The hash is taken from the kernel that checked t
 declaration, and `Contents::check` compares:
 
 - **Every kernel that has imports**, once a module is done and before anything is
-  taken from it. That is each thread on its own, the editor, and also a full replay.
+  taken from it. That is each thread on its own, and the editor.
   It doesn't matter how an import got there.
 - **Every module from the cache.** Its segment names the imports that its statements,
   definitions and proofs mention, with one hash for what they were. If that isn't what they
@@ -142,12 +142,16 @@ each instance once its class and its types are loaded.
 A theorem from `register omega` counts as asked for when `omega` needs facts
 and every name in the term that it is about is loaded.
 
-Some imports can't come late: a declaration with default arguments, which is
-elaborated from source among the names before it, the generated arithmetic
-helpers, and `grind` rules, whose order matters. Then the driver begins the
-module again with everything that it had asked for. `Segment::restarts` counts
-these, a full replay after a failed selection, and a second check because two
-threads found different statements. No module of `std` needs one.
+Some imports can't come late: the generated arithmetic helpers, and `grind`
+rules, whose order matters. Then the driver begins the module again with
+everything that it had asked for. `Segment::restarts` counts these, and a
+second check because two threads found different statements. No module of the
+library needs one, and `scripts/test` fails if one does.
+
+There is no other way to load imports, so an error is what the module is refused
+for. An error about a type first comes without the terms, because most of
+them only mean that an import is missing. If that isn't so, the declaration is
+elaborated once more to print them.
 Imported tactics audit original proofs for assumptions. Other checks keep
 proofs and module-local unfoldings opaque. The arena checks all published
 rows. Full project verification still replays the closed graph.
@@ -174,15 +178,25 @@ known before.
 
 In the end all have to agree on every definition and statement, and each proof comes
 from the thread that found it. If something differs, one thread checks the module
-again. The cache has the same bytes either way. A module that uses `grind` or its own
+again. After an error, the others go on as far as that declaration, so the first error
+of the module is the one that is shown. The cache has the same bytes either way. A module that uses `grind` or its own
 tactics stays on one thread, because those look at whether something is proved.
 
 The loader takes what a checked declaration doesn't say, such as labels and
-parameter modes, from the syntax of its module. It elaborates source again only
-for default arguments. Generated derivations and compact checks that fail use
-full replay, which also reports the errors.
-An already checked root arena can transfer to one child. Independent
-flat dependencies and their empty forwarding facades support per-slot
+parameter modes, from the syntax of its module. The syntax doesn't say
+everything:
+
+```heather
+fn plus(n: Nat, by: Nat := start) -> Nat { n + by }   // which `start`?
+fn sum<A>(xs: List<A>, one: Nat) -> Nat { … for x in xs { … } … }
+```
+
+The value of a default means what its own module says, and the parameters of
+`sum::loop` are those that the loop turned out to use. The segment keeps both
+(`Learned` in `crates/elab-v2-arena/src/hydration.rs`), and they count for the
+interface of the declaration. So no import is ever elaborated again.
+
+Independent flat dependencies and their empty forwarding facades support per-slot
 read validation. The slots that a client reads include all that its imports can
 unfold to. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
