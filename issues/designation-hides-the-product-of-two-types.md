@@ -16,7 +16,7 @@ class Mul<A> { mul: A → A → A }
 
 designation * := Mul::mul;
 
-theorem t(A, B: Matrix<2, 2, ℕ>): A * B ≈ A * B { (Matrix::setoid).refl(_) }
+theorem t(A, B: Matrix<ℕ, 2, 2>): A * B ≈ A * B { (Matrix::setoid).refl(_) }
 ```
 
 > error: there is no instance of `Mul<Matrix(2, 2, Nat)>`

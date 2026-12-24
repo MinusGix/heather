@@ -23,16 +23,16 @@ fn table<A>(n: ℕ, f: ℕ → A) → List<A> {
     }
 }
 
-fn by_let<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> {
+fn by_let<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>) → Matrix<K, m, n> {
     let rows := table(m, λ i => table(n, A.entry(i)));
     Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) }
 }
 
-fn reading<K: Semiring>({ m, n: ℕ }, rows: List<List<K>>) → Matrix<m, n, K> { Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) } }
+fn reading<K: Semiring>({ m, n: ℕ }, rows: List<List<K>>) → Matrix<K, m, n> { Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) } }
 
-fn by_argument<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> { reading(table(m, λ i => table(n, A.entry(i)))) }
+fn by_argument<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>) → Matrix<K, m, n> { reading(table(m, λ i => table(n, A.entry(i)))) }
 
-fn power(n: ℕ) → Matrix<2, 2, ℕ> {
+fn power(n: ℕ) → Matrix<ℕ, 2, 2> {
     match n {
         0 => Matrix::of([[1, 0], [0, 1]]),
         k + 1 with (before) => by_let(before.mul(Matrix::of([[1, 1], [1, 0]]))),

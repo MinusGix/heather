@@ -29,7 +29,7 @@ Numbers have `by ring`, so there one seldom needs it. For matrices of different 
 
 ```heather
 calc {
-    X ≈ (Matrix::identity<n, K>).mul(X) := by rw(Matrix::identity_mul),
+    X ≈ (Matrix::identity<K, n>).mul(X) := by rw(Matrix::identity_mul),
     ≈ (B.mul(A)).mul(X) := by rw(left),
     ≈ B.mul(A.mul(X)) := by rw(Matrix::mul_assoc),
     ≈ B.mul(0) := by rw(gone),
@@ -48,7 +48,7 @@ Today each of these steps is a block of four lines, `{ rw(left); (Matrix::setoid
     ```heather
     import std::linear;
 
-    theorem p(A, B: Matrix<2, 2, Rat>, h: A ≈ B): B * A ≈ B * B { by rw(h) }
+    theorem p(A, B: Matrix<Rat, 2, 2>, h: A ≈ B): B * A ≈ B * B { by rw(h) }
     ```
 
     > error: rw can't change `A` to `B` in `B * A`: no theorem says that this respects `≈`.

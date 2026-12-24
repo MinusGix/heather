@@ -23,7 +23,7 @@ theorem len_gather<A>(n: ℕ, f: ℕ → List<A>): len(gather(n, f)) = ∑ i < n
 }
 
 // A graph has the places `0`, …, `n - 1`, and a road from `i` to `j` if `road(i, j)`.
-fn Matrix::roads(n: ℕ, road: ℕ → ℕ → Bool) → Matrix<n, n, ℕ> { Matrix { entry: λ i j => if road(i, j) { 1 } else { 0 } } }
+fn Matrix::roads(n: ℕ, road: ℕ → ℕ → Bool) → Matrix<ℕ, n, n> { Matrix { entry: λ i j => if road(i, j) { 1 } else { 0 } } }
 
 // All ways of `k` steps from `i` to `j`, each as the places that it visits. The last step comes from some `l`.
 fn ways(n: ℕ, road: ℕ → ℕ → Bool, k, i, j: ℕ) → List<List<ℕ>> {

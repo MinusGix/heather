@@ -11,7 +11,7 @@ updated: 2026-12-24
 In `bench/programs/matmul/matmul.hthr`, this is checked in a moment:
 
 ```heather
-theorem matmul_32::right(to, a, b: Rows<32, 32, u32>): (matmul_32(to, a, b)).matrix ≈ a.matrix.mul(b.matrix) {
+theorem matmul_32::right(to, a, b: Rows<u32, 32, 32>): (matmul_32(to, a, b)).matrix ≈ a.matrix.mul(b.matrix) {
     have filled := Rows::fill_rule(matmul_32::loop(a, b, a.full, b.full), Refl(), a.matrix.mul(b.matrix), place_32, matmul_32::entry(a, b), Buffer::mk(to.items, to.full));
     filled
 }

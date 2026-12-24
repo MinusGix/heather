@@ -11,11 +11,11 @@ updated: 2026-12-24
 ```heather
 import std::linear;
 
-theorem natural(A, B, C: Matrix<2, 2, ℕ>): A * B * C ≈ A * (B * C) { Matrix::mul_assoc(_, _, _) }
+theorem natural(A, B, C: Matrix<ℕ, 2, 2>): A * B * C ≈ A * (B * C) { Matrix::mul_assoc(_, _, _) }
 
-theorem integers(A, B, C: Matrix<2, 2, Int>): A * B * C ≈ A * (B * C) { Matrix::mul_assoc(_, _, _) }
+theorem integers(A, B, C: Matrix<Int, 2, 2>): A * B * C ≈ A * (B * C) { Matrix::mul_assoc(_, _, _) }
 
-theorem fractions(A: Matrix<2, 2, Rat>): A ≈ A { (Matrix::setoid).refl(_) }
+theorem fractions(A: Matrix<Rat, 2, 2>): A ≈ A { (Matrix::setoid).refl(_) }
 ```
 
 `natural` checks. The other two are refused at the whole theorem, with "type mismatch" and nothing else. With `Matrix::mul_assoc(A, B, C)` and `(Matrix::setoid).refl(A)` they check, and for a variable `K: Semiring` the `_` work too.

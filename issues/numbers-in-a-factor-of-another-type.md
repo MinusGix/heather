@@ -12,7 +12,7 @@ updated: 2026-12-24
 import std::linear;
 import std::number::fractions;
 
-fn weather → Matrix<2, 2, Rat> { Matrix::of([[9 / 10, 1 / 2], [1 / 10, 1 / 2]]) }
+fn weather → Matrix<Rat, 2, 2> { Matrix::of([[9 / 10, 1 / 2], [1 / 10, 1 / 2]]) }
 
 theorem in_the_long_run: weather * Vector::of([5 / 6, 1 / 6]) ≈ Vector::of([5 / 6, 1 / 6]) { ?goal }
 ```
@@ -25,8 +25,8 @@ The numbers of the vector are read as natural numbers, before anybody looks at `
 With `+`, whose two sides have one type, the same vector on the right is read as fractions.
 
 `*` for two types infers its right side alone ([two_types.rs](../crates/elab-v2-arena/src/two_types.rs), `factors`). If one function is left after the left side is known, here `Matrix::mul` with `m = n = 2`
-and `K = Rat`, the right side can be checked against `Matrix<2, ?p, Rat>`, and the numbers are fractions. The other way round, with the literal on the left, the right side has to go first.
+and `K = Rat`, the right side can be checked against `Matrix<Rat, 2, ?p>`, and the numbers are fractions. The other way round, with the literal on the left, the right side has to go first.
 
-**Workaround**: `(Vector::of([5 / 6, 1 / 6]): Vector<2, Rat>)`, or a name for the vector.
+**Workaround**: `(Vector::of([5 / 6, 1 / 6]): Vector<Rat, 2>)`, or a name for the vector.
 
 **Done when** the example prints its goal.

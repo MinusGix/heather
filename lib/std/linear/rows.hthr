@@ -14,18 +14,18 @@ import std::data::list::buffer;
 import std::data::list::written;
 
 // The list may be longer than the matrix, and then the rest doesn't count.
-struct Rows<m: ℕ, n: ℕ, K> {
+struct Rows<K, m: ℕ, n: ℕ> {
     items: List<K>,
     full: m * n <= len(items),
 }
 
 // What a program has written.
-fn Rows::of<m: ℕ, n: ℕ, K>({ size: ℕ }, out: Buffer(K, size), room: m * n <= size) → Rows<m, n, K> { Rows { items: out.items, full: le_trans(_, _, _, room, out.room) } }
+fn Rows::of<m: ℕ, n: ℕ, K>({ size: ℕ }, out: Buffer(K, size), room: m * n <= size) → Rows<K, m, n> { Rows { items: out.items, full: le_trans(_, _, _, room, out.room) } }
 
-fn Rows::matrix<m: ℕ, n: ℕ, K: Semiring>(R: Rows<m, n, K>) → Matrix<m, n, K> { Matrix { entry: λ i j => or_pad(nth(R.items, i * n + j), 0) } }
+fn Rows::matrix<m: ℕ, n: ℕ, K: Semiring>(R: Rows<K, m, n>) → Matrix<K, m, n> { Matrix { entry: λ i j => or_pad(nth(R.items, i * n + j), 0) } }
 
 // `p` is how the program finds the place.
-theorem Rows::item_is_entry<m: ℕ, n: ℕ, K: Semiring>(R: Rows<m, n, K>, p, i, j: ℕ, { inside: p < len(R.items) }, place: p = i * n + j): at(R.items, p, inside) = R.matrix.entry(i, j) {
+theorem Rows::item_is_entry<m: ℕ, n: ℕ, K: Semiring>(R: Rows<K, m, n>, p, i, j: ℕ, { inside: p < len(R.items) }, place: p = i * n + j): at(R.items, p, inside) = R.matrix.entry(i, j) {
     rw(Rows::matrix, flip(place), (read_index(R.items, p, inside)).found);
     Refl()
 }
@@ -68,7 +68,7 @@ theorem Rows::same_place({ n, i, j, k, l: ℕ }, column: j < n, column': l < n, 
 theorem Rows::fill_rule<K: Semiring>({ w, size, M, N: ℕ }, { m, n: BitVec(w) }, { place: BitVec(w) → BitVec(w) → ℕ }, { value: (i, j: BitVec(w)) → i < m → j < n → K }, { there: ∀ i, j: BitVec(w), i < m → j < n → place(i, j) < size },
     l: Loop<Pair<BitVec(w), Buffer(K, size)>, Buffer(K, size)>,
     same: l = Loop::count_by(BitVec::op_count(n := w), m, λ i out low => Loop::run(Loop::count_by(BitVec::op_count(n := w), n, λ j out left => Buffer::set(size, out, place(i, j), value(i, j, low, left), there(i, j, low, left))), (0, out))),
-    want: Matrix<M, N, K>, places: ∀ i, j: BitVec(w), i < m → j < n → place(i, j) = i.toNat() * N + j.toNat(),
+    want: Matrix<K, M, N>, places: ∀ i, j: BitVec(w), i < m → j < n → place(i, j) = i.toNat() * N + j.toNat(),
     values: ∀ i, j: BitVec(w), ∀ low: i < m, ∀ left: j < n, value(i, j, low, left) ≈ want.entry(i.toNat(), j.toNat()), out: Buffer(K, size),
     rows: m.toNat() = M := by omega, columns: n.toNat() = N := by omega, room: M * N <= size := by omega):
     (Rows::of(Loop::run(l, (0, out)), room)).matrix ≈ want

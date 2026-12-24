@@ -22,10 +22,10 @@ theorem at_rat(x, y: Rat, h: x ≈ y): x ≈ y { plain(?goal) }
 It matters when the argument says less than `h` does. A test that is proved by computing only has `Refl()`:
 
 ```heather
-theorem Matrix::by_test<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<m, n, K> }, inst d: DecidableRel<K>(K.same), test: or_bit(Matrix::same_or_not(d, A, B)) = true): A ≈ B
+theorem Matrix::by_test<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, inst d: DecidableRel<K>(K.same), test: or_bit(Matrix::same_or_not(d, A, B)) = true): A ≈ B
 
-fn half → Matrix<1, 1, Rat> { Matrix { entry: λ _ _ => 1 / 2 } }
-fn sum → Matrix<1, 1, Rat> { Matrix { entry: λ _ _ => 1 / 3 + 1 / 6 } }
+fn half → Matrix<Rat, 1, 1> { Matrix { entry: λ _ _ => 1 / 2 } }
+fn sum → Matrix<Rat, 1, 1> { Matrix { entry: λ _ _ => 1 / 3 + 1 / 6 } }
 
 theorem t: sum ≈ half { Matrix::by_test(Refl()) }
 ```
@@ -49,7 +49,7 @@ The types of `x` and `y` would say it.
     ```heather
     import std::linear;
 
-    theorem b(A: Matrix<2, 2, ℕ>): A * A * A ≈ A { rw(Matrix::mul_assoc); ?goal }
+    theorem b(A: Matrix<ℕ, 2, 2>): A * A * A ≈ A { rw(Matrix::mul_assoc); ?goal }
     ```
 
     > error: rw takes proofs of `=` and `≈`, and this proves `?22 * ?23 * ?24 ≈ ?22 * (?23 * ?24)`

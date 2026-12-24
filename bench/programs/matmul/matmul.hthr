@@ -6,7 +6,7 @@ import std::data::bitvec::ring;
 import std::linear::rows;
 
 // Matrices of 32 rows and 32 columns.
-fn matmul_32(to, a, b: Rows<32, 32, u32>) → Rows<32, 32, u32> {
+fn matmul_32(to, a, b: Rows<u32, 32, 32>) → Rows<u32, 32, 32> {
     have p: 1024 <= len(a.items) := a.full;
     have q: 1024 <= len(b.items) := b.full;
     let mut out: Buffer(u32, 1024) := Buffer::mk(to.items, to.full);
@@ -29,7 +29,7 @@ theorem place_32(i, j: u64, low: i < 32, left: j < 32): (i * 32 + j).toNat() = i
 }
 
 // The inner loop adds up one entry of the product.
-theorem matmul_32::entry(a, b: Rows<32, 32, u32>, i, j: u64, low: i < 32, left: j < 32):
+theorem matmul_32::entry(a, b: Rows<u32, 32, 32>, i, j: u64, low: i < 32, left: j < 32):
     Loop::run(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), (0, 0)) = (a.matrix * b.matrix).entry(i.toNat(), j.toNat())
 {
     Loop::word_rule(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), Refl(), λ n total => total = ∑ k < n, a.matrix.entry(i.toNat(), k) * b.matrix.entry(k, j.toNat()), λ k total inside before => {
@@ -39,7 +39,7 @@ theorem matmul_32::entry(a, b: Rows<32, 32, u32>, i, j: u64, low: i < 32, left: 
 }
 
 // What the program computes, for the ring of the 32-bit words.
-theorem matmul_32::right(to, a, b: Rows<32, 32, u32>): (matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix {
+theorem matmul_32::right(to, a, b: Rows<u32, 32, 32>): (matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix {
     have filled := Rows::fill_rule(matmul_32::loop(a, b, a.full, b.full), Refl(), a.matrix * b.matrix, place_32, matmul_32::entry(a, b), Buffer::mk(to.items, to.full));
     filled
 }

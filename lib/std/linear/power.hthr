@@ -8,11 +8,11 @@ import std::number::division;
 
 // A matrix is a function, so it computes an entry each time that somebody asks. `A.kept` has computed all of them, writes them as short as
 // possible, and looks them up.
-fn Matrix::kept<K: Semiring + Short>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> {
+fn Matrix::kept<K: Semiring + Short>({ m, n: ℕ }, A: Matrix<K, m, n>) → Matrix<K, m, n> {
     Matrix::from_rows(List::tabulate(m, λ i => List::tabulate(n, λ j => (K.short(A.entry(i, j))).witness)))
 }
 
-theorem Matrix::kept_same<K: Semiring + Short>({ m, n: ℕ }, A: Matrix<m, n, K>): A.kept ≈ A {
+theorem Matrix::kept_same<K: Semiring + Short>({ m, n: ℕ }, A: Matrix<K, m, n>): A.kept ≈ A {
     let entry: ℕ → ℕ → K := λ i j => (K.short(A.entry(i, j))).witness;
     λ i j row column => {
         rw(Matrix::kept, Matrix::from_rows, List::nth_tabulate(m, λ i => List::tabulate(n, entry(i)), i, row));
@@ -23,12 +23,12 @@ theorem Matrix::kept_same<K: Semiring + Short>({ m, n: ℕ }, A: Matrix<m, n, K>
 
 // `A ^ k` asks for the entries of `A ^ (k - 1)` again and again. `A.fast_pow(k)` computes each matrix once, and it needs only a few for each
 // binary digit of `k`.
-fn Matrix::fast_pow<K: Semiring + Short>({ n: ℕ }, A: Matrix<n, n, K>, k: ℕ) → Matrix<n, n, K> decreases k {
+fn Matrix::fast_pow<K: Semiring + Short>({ n: ℕ }, A: Matrix<K, n, n>, k: ℕ) → Matrix<K, n, n> decreases k {
     if k = 0 { 1 } else { (fast_pow((A * A).kept, k / 2) * A ^ (k % 2)).kept }
 }
 
-theorem Matrix::pow_fast<K: Semiring + Short>({ n: ℕ }, A: Matrix<n, n, K>, k: ℕ): A ^ k ≈ A.fast_pow(k) {
-    let claim: ℕ → Sort := λ k => ∀ A: Matrix<n, n, K>, A ^ k ≈ A.fast_pow(k);
+theorem Matrix::pow_fast<K: Semiring + Short>({ n: ℕ }, A: Matrix<K, n, n>, k: ℕ): A ^ k ≈ A.fast_pow(k) {
+    let claim: ℕ → Sort := λ k => ∀ A: Matrix<K, n, n>, A ^ k ≈ A.fast_pow(k);
     Nat::strong_induction(claim, ?step, k, A);
     ?step := λ k smaller A => {
         rw(Matrix::fast_pow_eq(A, k));
@@ -49,7 +49,7 @@ theorem Matrix::pow_fast<K: Semiring + Short>({ n: ℕ }, A: Matrix<n, n, K>, k:
 }
 
 // What one step doesn't change, no number of steps does.
-theorem Matrix::pow_fixed<K: Semiring>({ n, p: ℕ }, A: Matrix<n, n, K>, X: Matrix<n, p, K>, stays: A * X ≈ X, k: ℕ): A ^ k * X ≈ X {
+theorem Matrix::pow_fixed<K: Semiring>({ n, p: ℕ }, A: Matrix<K, n, n>, X: Matrix<K, n, p>, stays: A * X ≈ X, k: ℕ): A ^ k * X ≈ X {
     match k {
         0 => Matrix::identity_mul(X),
         k + 1 with (before) => {
@@ -64,7 +64,7 @@ theorem Matrix::pow_fixed<K: Semiring>({ n, p: ℕ }, A: Matrix<n, n, K>, X: Mat
 }
 
 // `F ^ k` has Fibonacci's numbers `k + 1`, `k` and `k - 1`.
-fn Matrix::example_fibonacci → Matrix<2, 2, ℕ> { Matrix::of([[1, 1], [1, 0]]) }
+fn Matrix::example_fibonacci → Matrix<ℕ, 2, 2> { Matrix::of([[1, 1], [1, 0]]) }
 
 theorem Matrix::example_hundredth: (Matrix::example_fibonacci.fast_pow(100)).rows
     = [[573147844013817084101, 354224848179261915075], [354224848179261915075, 218922995834555169026]]

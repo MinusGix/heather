@@ -6,7 +6,7 @@ import std::core;
 import std::core::relation::props;
 
 // `x` as the last column.
-fn Matrix::with_column<K>({ n, p: ℕ }, X: Matrix<n, p, K>, x: Vector<n, K>) → Matrix<n, Succ(p), K> {
+fn Matrix::with_column<K>({ n, p: ℕ }, X: Matrix<K, n, p>, x: Vector<K, n>) → Matrix<K, n, Succ(p)> {
     Matrix {
         entry: λ i j => {
             let column: ℕ → K := if j = p { λ i => x.entry(i, 0) } else { λ i => X.entry(i, j) };
@@ -16,8 +16,8 @@ fn Matrix::with_column<K>({ n, p: ℕ }, X: Matrix<n, p, K>, x: Vector<n, K>) �
 }
 
 // `solve` for several right sides at once, the columns of `B`.
-fn solve_all<K: CommRing + DecidableField>({ m, n: ℕ }, p: ℕ, A: Matrix<m, n, K>, B: Matrix<m, p, K>) →
-    (∃ X: Matrix<n, p, K>, A * X ≈ B) ∨ (∃ y: Vector<m, K>, Aᵀ * y ≈ 0 ∧ ∃ j: ℕ, ∃ inside: j < p, dot(B.column(j), y) ≈ 1)
+fn solve_all<K: CommRing + DecidableField>({ m, n: ℕ }, p: ℕ, A: Matrix<K, m, n>, B: Matrix<K, m, p>) →
+    (∃ X: Matrix<K, n, p>, A * X ≈ B) ∨ (∃ y: Vector<K, m>, Aᵀ * y ≈ 0 ∧ ∃ j: ℕ, ∃ inside: j < p, dot(B.column(j), y) ≈ 1)
 {
     match p generalizing (B) {
         0 => Inl(⟨0, λ i j row column => false_elim(by omega)⟩),
@@ -39,9 +39,9 @@ fn solve_all<K: CommRing + DecidableField>({ m, n: ℕ }, p: ℕ, A: Matrix<m, n
 
 // # The inverse
 
-theorem dot_unit<K: CommRing>({ n: ℕ }, y: Vector<n, K>, j: ℕ, inside: j < n): dot((Matrix::identity<n, K>).column(j), y) ≈ y[j] {
+theorem dot_unit<K: CommRing>({ n: ℕ }, y: Vector<K, n>, j: ℕ, inside: j < n): dot((Matrix::identity<K, n>).column(j), y) ≈ y[j] {
     calc {
-        dot((Matrix::identity<n, K>).column(j), y) ≈ dot(y, (Matrix::identity<n, K>).column(j)) := dot_comm(_, _),
+        dot((Matrix::identity<K, n>).column(j), y) ≈ dot(y, (Matrix::identity<K, n>).column(j)) := dot_comm(_, _),
         ≈ y[j] * 1 := dot_single(y, j, 1, inside),
         ≈ y[j] := K.mul_one(_),
     }
@@ -56,7 +56,7 @@ theorem only_zero<K: CommRing>(collapse: (1: K) ≈ 0, x: K): x ≈ 0 {
 }
 
 // If `A * B` is the identity, `B * A` is, too.
-theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<n, n, K>, right: A * B ≈ Matrix::identity): B * A ≈ Matrix::identity {
+theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<K, n, n>, right: A * B ≈ Matrix::identity): B * A ≈ Matrix::identity {
     match solve_all(n, B, Matrix::identity) {
         // Then `C` is `A`, since `A * (B * C)` is both.
         Inl(⟨C, inverse⟩) => {
@@ -93,13 +93,13 @@ theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matri
     }
 }
 
-inductive Inverse<n: ℕ, K: CommRing>(A: Matrix<n, n, K>) {
-    found(B: Matrix<n, n, K>, right: A * B ≈ Matrix::identity, left: B * A ≈ Matrix::identity),
+inductive Inverse<K: CommRing, n: ℕ>(A: Matrix<K, n, n>) {
+    found(B: Matrix<K, n, n>, right: A * B ≈ Matrix::identity, left: B * A ≈ Matrix::identity),
     // `y[i]` times row `i`, all added up, is 0, and `y` isn't.
-    none(y: Vector<n, K>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1),
+    none(y: Vector<K, n>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1),
 }
 
-fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<n, n, K>) → Inverse<n, K>(A) {
+fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>) → Inverse<K, n>(A) {
     match solve_all(n, A, Matrix::identity) {
         Inl(⟨B, right⟩) => Inverse::found(B, right, A.other_side(B, right)),
         Inr(⟨y, gone, j, inside, one⟩) => Inverse::none(y, gone, j, inside, K.trans(K.symm(dot_unit(y, j, inside)), one)),
@@ -107,12 +107,12 @@ fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<n, n, K>)
 }
 
 // If there is a `y` like this, an inverse would make 1 and 0 the same.
-theorem Inverse::none_is_right<K: CommRing>({ n: ℕ }, A, B: Matrix<n, n, K>, y: Vector<n, K>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1, right: A * B ≈ Matrix::identity): (1: K) ≈ 0 {
-    Solved::none_is_right(A, (Matrix::identity<n, K>).column(j), y, gone, K.trans(dot_unit(y, j, inside), one), B.column(j), Vector::ext(λ i row => right(i, j, row, inside)))
+theorem Inverse::none_is_right<K: CommRing>({ n: ℕ }, A, B: Matrix<K, n, n>, y: Vector<K, n>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1, right: A * B ≈ Matrix::identity): (1: K) ≈ 0 {
+    Solved::none_is_right(A, (Matrix::identity<K, n>).column(j), y, gone, K.trans(dot_unit(y, j, inside), one), B.column(j), Vector::ext(λ i row => right(i, j, row, inside)))
 }
 
 // With an inverse, `A * x ≈ b` has one solution, and here it is.
-theorem Matrix::solution_iff<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<n, n, K>, inverse: A * B ≈ Matrix::identity, x, b: Vector<n, K>): A * x ≈ b ↔ x ≈ B * b {
+theorem Matrix::solution_iff<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<K, n, n>, inverse: A * B ≈ Matrix::identity, x, b: Vector<K, n>): A * x ≈ b ↔ x ≈ B * b {
     ⟨
         λ solves => calc {
             x ≈ Matrix::identity * x := (Matrix::setoid).symm(Matrix::identity_mul(x)),
@@ -131,13 +131,13 @@ theorem Matrix::solution_iff<K: CommRing + DecidableField>({ n: ℕ }, A, B: Mat
 
 // # An example
 
-fn Inverse::is<K: CommRing>({ n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<n, n, K> }, s: Inverse<n, K>(A), B: Matrix<n, n, K>) → Bool {
+fn Inverse::is<K: CommRing>({ n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, n, n> }, s: Inverse<K, n>(A), B: Matrix<K, n, n>) → Bool {
     match s {
         found(C, _, _) => or_bit(Matrix::same_or_not(test, C, B)),
         none(_, _, _, _, _) => false,
     }
 }
 
-fn Matrix::example_inverse → Inverse<3, Rat>(Matrix::of([[2, 1, 0], [1, 3, 1], [0, 1, 4]])) { Matrix::inverse(_) }
+fn Matrix::example_inverse → Inverse<Rat, 3>(Matrix::of([[2, 1, 0], [1, 3, 1], [0, 1, 4]])) { Matrix::inverse(_) }
 
 theorem Matrix::example_inverse_is: Matrix::example_inverse.is(Matrix::of([[11 / 18, -2 / 9, 1 / 18], [-2 / 9, 4 / 9, -1 / 9], [1 / 18, -1 / 9, 5 / 18]])) = true { Refl() }

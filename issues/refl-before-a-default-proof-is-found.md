@@ -31,8 +31,8 @@ theorem simple: positive(5) + 1 = 6 { Refl() }
 
 The proof that `by ground` has to find is still `?0` when `Refl()` is read. An ordinary function computes past it, since the proof isn't used. A function with `decreases` doesn't.
 
-Matrices written into an expression meet this: `((Matrix::of([[1, 1], [1, 0]]): Matrix<2, 2, ℕ>).fast_pow(100)).rows = …`, because `Matrix::of` finds the proof that its rows are equally long.
+Matrices written into an expression meet this: `((Matrix::of([[1, 1], [1, 0]]): Matrix<ℕ, 2, 2>).fast_pow(100)).rows = …`, because `Matrix::of` finds the proof that its rows are equally long.
 
-**Workaround**: give the matrix a name, `fn F → Matrix<2, 2, ℕ> { … }`.
+**Workaround**: give the matrix a name, `fn F → Matrix<ℕ, 2, 2> { … }`.
 
 **Done when** `found` checks. Either the proofs of a statement are found before its proof is read, or `Refl()` waits for them.

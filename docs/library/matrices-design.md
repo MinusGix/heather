@@ -8,22 +8,22 @@ and isn't checked yet ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-1
 ## What one writes
 
 ```heather
-fn A → Matrix<2, 3, Int> { Matrix::of([[1, 2, 3], [4, 5, 6]]) }
+fn A → Matrix<Int, 2, 3> { Matrix::of([[1, 2, 3], [4, 5, 6]]) }
 
-fn B → Matrix<3, 2, Int> { Matrix::of([[1, 2], [3, 4], [5, 6]]) }
+fn B → Matrix<Int, 3, 2> { Matrix::of([[1, 2], [3, 4], [5, 6]]) }
 
 theorem example: (A * B).rows = [[22, 28], [49, 64]] { Refl() }
 
-theorem mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): (A * B) * C ≈ A * (B * C)
+theorem mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>): (A * B) * C ≈ A * (B * C)
 
-theorem transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>): (A * B)ᵀ ≈ Bᵀ * Aᵀ
+theorem transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>): (A * B)ᵀ ≈ Bᵀ * Aᵀ
 
-theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<m, n, K>, x: Vector<n, K>, y: Vector<m, K>): dot(A * x, y) ≈ dot(x, Aᵀ * y)
+theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>): dot(A * x, y) ≈ dot(x, Aᵀ * y)
 ```
 
 All of this is checked. The first three trials still write `A.mul(B)` and `A.transpose`, since they are older than the symbols
 ([what was missing](#what-is-missing-in-the-language)). `Matrix::of` takes both sizes from the rows. A row that is too short is an error there, and so is
-`Matrix<2, 4, Int>` for `A`.
+`Matrix<Int, 2, 4>` for `A`.
 
 No statement and no proof here has a cast. `B` has `n` rows since `A` has `n` columns, and both say `n`.
 
@@ -33,10 +33,10 @@ There are two views, and a theorem that connects them.
 
 ```heather
 // For proofs. Only entries with `i < m` and `j < n` count.
-struct Matrix<m: ℕ, n: ℕ, K> { entry: ℕ → ℕ → K }
+struct Matrix<K, m: ℕ, n: ℕ> { entry: ℕ → ℕ → K }
 
 // For programs: row after row in one list.
-struct Rows<m: ℕ, n: ℕ, K> { items: List<K>, full: m * n <= len(items) }
+struct Rows<K, m: ℕ, n: ℕ> { items: List<K>, full: m * n <= len(items) }
 ```
 
 Two matrices are the same, `A ≈ B`, when all entries inside are. A product is `∑ k < n, A[i, k] * B[k, j]`, as in a book.
@@ -64,7 +64,7 @@ to show each time that places are different. Only `Rows` does that, once, in `se
 | `A` with `n + m` rows in place of `m + n` | the same function | the proofs have to be changed |
 
 What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
-and `entry` is for definitions, and for the few places where the bound isn't known, like `∀ j: ℕ, j < n → A.entry(p, j) ≈ 0` ([[all-and-some-below-a-bound]]).
+and `entry` is for definitions, and for the few places where the bound isn't known, like `∀ j: ℕ, j < n → A.entry(p, j) ≈ 0` ([[bounded-forall]]).
 So a sum is written `∑ k < n, A[i, k] * B[k, j]`, and `dot(x, y)` is `∑ i < n, x[i] * y[i]`.
 
 **This is open again.** Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times". The three rows of the table are weaknesses of our tools, more than reasons.
@@ -79,7 +79,7 @@ If the proofs don't get longer and checking doesn't get slower, the library chan
 
 ## Vectors
 
-A vector is a matrix with one column: `Vector<n, K>` is `Matrix<n, 1, K>`, and `x[i]` is its entry (checked). Then `A * x` is the product that we have,
+A vector is a matrix with one column: `Vector<K, n>` is `Matrix<K, n, 1>`, and `x[i]` is its entry (checked). Then `A * x` is the product that we have,
 `(A * B) * x ≈ A * (B * x)` needs no proof of its own, and `dot(A * x, y) ≈ dot(x, Aᵀ * y)` follows from the theorem about `(A * x)ᵀ` and from `mul_assoc`. Several right
 sides at once are `A * X ≈ B`, and the inverse is one of these.
 
@@ -120,12 +120,12 @@ Matrices of size `n × n` are a `Semiring` themselves (checked), so `A + B`, `A 
 [solve.hthr](../../lib/std/linear/solve.hthr) answers every system `A * x ≈ b`, for all sizes. It never gives up, and the answer proves itself, whichever it is:
 
 ```heather
-inductive Solved<m: ℕ, n: ℕ, K: CommRing>(A: Matrix<m, n, K>, b: Vector<m, K>) {
-    solution(x: Vector<n, K>, right: A * x ≈ b),
-    none(y: Vector<m, K>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1),
+inductive Solved<K: CommRing, m: ℕ, n: ℕ>(A: Matrix<K, m, n>, b: Vector<K, m>) {
+    solution(x: Vector<K, n>, right: A * x ≈ b),
+    none(y: Vector<K, m>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1),
 }
 
-fn solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>, b: Vector<m, K>) → Solved<m, n, K>(A, b)
+fn solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, b: Vector<K, m>) → Solved<K, m, n>(A, b)
 ```
 
 The second case says why there is no solution: `y[i]` times equation `i`, all added up, is `0 = 1`. If `A * x ≈ b`, then `1 ≈ dot(b, y) ≈ dot(A * x, y) ≈ dot(x, Aᵀ * y) ≈ 0`
@@ -221,8 +221,8 @@ When the symbols came, only the spelling changed: 73 lines by a script, and no p
 - `mul_into_right` has 35 lines, and two of its three loops only say "everything up to here is written". That is the same for each program that fills a matrix. `Rows::fill_rule` in
   [rows.hthr](../../lib/std/linear/rows.hthr) says it once. With it, the theorem of a program has two parts: where the place `(i, j)` is, and that the value written there is the entry. For `matmul_32`
   the first is arithmetic ([[omega-forgets-products-of-its-numbers]]), and the second is the inner loop.
-- The compiler. `matmul_32` of [`bench/programs`](../../bench/programs/matmul/matmul.hthr) takes and returns `Rows<32, 32, u32>`, with 64-bit words as counters, and so does a sum over
-  `Rows<1, n.toNat(), u32>`, whose size is only known when it runs. Two theorems meet there. [matmul.hthr](../../bench/programs/matmul/matmul.hthr) proves
+- The compiler. `matmul_32` of [`bench/programs`](../../bench/programs/matmul/matmul.hthr) takes and returns `Rows<u32, 32, 32>`, with 64-bit words as counters, and so does a sum over
+  `Rows<u32, 1, n.toNat()>`, whose size is only known when it runs. Two theorems meet there. [matmul.hthr](../../bench/programs/matmul/matmul.hthr) proves
   `(matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix`, and [compiled.hthr](../../bench/programs/matmul/compiled.hthr) proves the same of a call of the machine code. C passes a pointer and a
   length, and the size of the matrix is listed under "Assumed about the caller", where it was tested before ([[proof-in-an-argument-is-not-tested]]).
 

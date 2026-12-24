@@ -16,14 +16,14 @@ import std::core::relation::props;
 import std::data::list::tabulate;
 
 // An answer proves itself.
-inductive Solved<m: ℕ, n: ℕ, K: CommRing>(A: Matrix<m, n, K>, b: Vector<m, K>) {
-    solution(x: Vector<n, K>, right: A * x ≈ b),
+inductive Solved<K: CommRing, m: ℕ, n: ℕ>(A: Matrix<K, m, n>, b: Vector<K, m>) {
+    solution(x: Vector<K, n>, right: A * x ≈ b),
     // Take `y[i]` times equation `i`, and add them all up. All unknowns are gone, and what is left says `0 = 1`.
-    none(y: Vector<m, K>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1),
+    none(y: Vector<K, m>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1),
 }
 
 // If there is a `y` like this, a solution would make 0 and 1 the same: `dot(A * x, y)` is 1, and `dot(x, Aᵀ * y)` is 0.
-theorem Solved::none_is_right<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, b, y: Vector<m, K>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1, x: Vector<n, K>, right: A * x ≈ b): (1: K) ≈ 0 {
+theorem Solved::none_is_right<K: CommRing>({ m, n: ℕ }, A: Matrix<K, m, n>, b, y: Vector<K, m>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1, x: Vector<K, n>, right: A * x ≈ b): (1: K) ≈ 0 {
     have both := dot_transpose(A, x, y);
     rw(right, one, gone, dot_zero) in both;
     both
@@ -51,10 +51,10 @@ fn find_inverse<K: CommRing + DecidableField>(f: ℕ → K, m: ℕ) → (∃ p: 
 // # One unknown less
 
 // The first column, and the others.
-fn Matrix::others<K>({ m, n: ℕ }, A: Matrix<m, Succ(n), K>) → Matrix<m, n, K> { Matrix { entry: λ i j => A.entry(i, Succ(j)) } }
+fn Matrix::others<K>({ m, n: ℕ }, A: Matrix<K, m, Succ(n)>) → Matrix<K, m, n> { Matrix { entry: λ i j => A.entry(i, Succ(j)) } }
 
 // `first` above the entries of `x`.
-fn Vector::on_top<K>({ n: ℕ }, first: K, x: Vector<n, K>) → Vector<Succ(n), K> {
+fn Vector::on_top<K>({ n: ℕ }, first: K, x: Vector<K, n>) → Vector<K, Succ(n)> {
     Matrix {
         entry: λ i _ => match i {
             0 => first,
@@ -63,7 +63,7 @@ fn Vector::on_top<K>({ n: ℕ }, first: K, x: Vector<n, K>) → Vector<Succ(n), 
     }
 }
 
-theorem Matrix::mul_on_top<K: Semiring>({ m, n: ℕ }, A: Matrix<m, Succ(n), K>, first: K, x: Vector<n, K>, i: ℕ, row: i < m):
+theorem Matrix::mul_on_top<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, Succ(n)>, first: K, x: Vector<K, n>, i: ℕ, row: i < m):
     (A * Vector::on_top(first, x))[i] ≈ A[i, 0] * first + (A.others * x)[i]
 {
     K.sum_first(n, λ j => A.entry(i, j) * (Vector::on_top(first, x)).entry(j, 0))
@@ -71,7 +71,7 @@ theorem Matrix::mul_on_top<K: Semiring>({ m, n: ℕ }, A: Matrix<m, Succ(n), K>,
 
 namespace Solved<K: CommRing>({ m, n: ℕ }) {
     // If the first column is 0, the first unknown can be anything.
-    fn any_first({ A: Matrix<m, Succ(n), K> }, { b: Vector<m, K> }, zero: ∀ i: ℕ, i < m → A.entry(i, 0) ≈ 0, s: Solved<m, n, K>(A.others, b)) → Solved<m, Succ(n), K>(A, b) {
+    fn any_first({ A: Matrix<K, m, Succ(n)> }, { b: Vector<K, m> }, zero: ∀ i: ℕ, i < m → A.entry(i, 0) ≈ 0, s: Solved<K, m, n>(A.others, b)) → Solved<K, m, Succ(n)>(A, b) {
         match s {
             solution(x, right) => Solved::solution(Vector::on_top(0, x), Vector::ext(λ i row => calc {
                 (A * Vector::on_top(0, x))[i] ≈ A[i, 0] * 0 + (A.others * x)[i] := A.mul_on_top(0, x, i, row),
@@ -88,7 +88,7 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
 // # Taking a row from the others
 
 // `c(i)` times row `p` is taken from row `i`.
-fn Matrix::take_row<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, p: ℕ, c: ℕ → K) → Matrix<m, n, K> { Matrix { entry: λ i j => A.entry(i, j) - c(i) * A.entry(p, j) } }
+fn Matrix::take_row<K: CommRing>({ m, n: ℕ }, A: Matrix<K, m, n>, p: ℕ, c: ℕ → K) → Matrix<K, m, n> { Matrix { entry: λ i j => A.entry(i, j) - c(i) * A.entry(p, j) } }
 
 theorem sum_take_row<K: CommRing>(n: ℕ, f, g, h: ℕ → K, c: K): ∑ j < n, (f(j) - c * g(j)) * h(j) ≈ (∑ j < n, f(j) * h(j)) - c * ∑ j < n, g(j) * h(j) {
     match n {
@@ -98,14 +98,14 @@ theorem sum_take_row<K: CommRing>(n: ℕ, f, g, h: ℕ → K, c: K): ∑ j < n, 
 }
 
 // What the unknowns give changes in the same way as what they have to give.
-theorem Matrix::mul_take_row<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, p: ℕ, c: ℕ → K, x: Vector<n, K>): A.take_row(p, c) * x ≈ (A * x).take_row(p, c) {
+theorem Matrix::mul_take_row<K: CommRing>({ m, n: ℕ }, A: Matrix<K, m, n>, p: ℕ, c: ℕ → K, x: Vector<K, n>): A.take_row(p, c) * x ≈ (A * x).take_row(p, c) {
     λ i j _ _ => sum_take_row(n, A.entry(i), A.entry(p), λ k => x.entry(k, j), c(i))
 }
 
 // `d` at the place `p`, and 0 elsewhere.
-fn Vector::single<K: Semiring>({ m: ℕ }, p: ℕ, d: K) → Vector<m, K> { Matrix { entry: λ i _ => if i = p { d } else { 0 } } }
+fn Vector::single<K: Semiring>({ m: ℕ }, p: ℕ, d: K) → Vector<K, m> { Matrix { entry: λ i _ => if i = p { d } else { 0 } } }
 
-theorem dot_single<K: Semiring>({ m: ℕ }, v: Vector<m, K>, p: ℕ, d: K, inside: p < m): dot(v, Vector::single(p, d)) ≈ v[p] * d {
+theorem dot_single<K: Semiring>({ m: ℕ }, v: Vector<K, m>, p: ℕ, d: K, inside: p < m): dot(v, Vector::single(p, d)) ≈ v[p] * d {
     calc {
         dot(v, Vector::single(p, d)) ≈ v[p] * (if p = p { d } else { 0 }) := K.sum_single(p, inside, λ i _ other => {
             rw(Vector::single, Condition::skipped(other));
@@ -119,8 +119,8 @@ theorem dot_single<K: Semiring>({ m: ℕ }, v: Vector<m, K>, p: ℕ, d: K, insid
 }
 
 // The way back: what `c` took from the rows is taken from `y[p]`.
-fn Vector::put_back<K: CommRing>({ m: ℕ }, y: Vector<m, K>, p: ℕ, c: ℕ → K) → Vector<m, K> {
-    let taken: Vector<m, K> := Vector::single(p, ∑ i < m, c(i) * y[i]);
+fn Vector::put_back<K: CommRing>({ m: ℕ }, y: Vector<K, m>, p: ℕ, c: ℕ → K) → Vector<K, m> {
+    let taken: Vector<K, m> := Vector::single(p, ∑ i < m, c(i) * y[i]);
     Matrix { entry: λ i j => y.entry(i, j) - taken.entry(i, j) }
 }
 
@@ -138,9 +138,9 @@ theorem sum_minus_times<K: CommRing>(m: ℕ, v, c, y: ℕ → K, d: K): ∑ i < 
     }
 }
 
-theorem dot_put_back<K: CommRing>({ m: ℕ }, v, y: Vector<m, K>, p: ℕ, c: ℕ → K, inside: p < m): dot(v, y.put_back(p, c)) ≈ dot(v.take_row(p, c), y) {
+theorem dot_put_back<K: CommRing>({ m: ℕ }, v, y: Vector<K, m>, p: ℕ, c: ℕ → K, inside: p < m): dot(v, y.put_back(p, c)) ≈ dot(v.take_row(p, c), y) {
     let sum := ∑ i < m, c(i) * y[i];
-    let taken: Vector<m, K> := Vector::single(p, sum);
+    let taken: Vector<K, m> := Vector::single(p, sum);
     calc {
         dot(v, y.put_back(p, c)) ≈ dot(v, y) - dot(v, taken) := sum_minus(m, λ i => v.entry(i, 0), λ i => y.entry(i, 0), λ i => taken.entry(i, 0)),
         ≈ dot(v, y) - v[p] * sum := by ring(dot_single(v, p, sum, inside)),
@@ -150,7 +150,7 @@ theorem dot_put_back<K: CommRing>({ m: ℕ }, v, y: Vector<m, K>, p: ℕ, c: ℕ
 
 namespace Solved<K: CommRing>({ m, n: ℕ }) {
     // The same system, written in another way.
-    fn replace({ A, A': Matrix<m, n, K> }, { b, b': Vector<m, K> }, h: A ≈ A', g: b ≈ b', s: Solved<m, n, K>(A, b)) → Solved<m, n, K>(A', b') {
+    fn replace({ A, A': Matrix<K, m, n> }, { b, b': Vector<K, m> }, h: A ≈ A', g: b ≈ b', s: Solved<K, m, n>(A, b)) → Solved<K, m, n>(A', b') {
         match s {
             solution(x, right) => {
                 have right': A' * x ≈ b' := {
@@ -175,7 +175,7 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
 }
 
 namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
-    fn none_kept({ A: Matrix<m, n, K> }, { b: Vector<m, K> }, y: Vector<m, K>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1) → Solved<m, n, K>(A, b) {
+    fn none_kept({ A: Matrix<K, m, n> }, { b: Vector<K, m> }, y: Vector<K, m>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1) → Solved<K, m, n>(A, b) {
         have gone': Aᵀ * y.kept ≈ 0 := {
             rw(Matrix::kept_same);
             gone
@@ -189,8 +189,8 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
 
     // `d` is the inverse of the first number in row `p`. With `c(i) = A[i, 0] * d`, taking `c(i)` times row `p` from row `i` makes the first column 0.
     // The other columns are a system `s` with one unknown less, and row `p` says what the first unknown is.
-    fn first_from({ A: Matrix<m, Succ(n), K> }, { b: Vector<m, K> }, p: ℕ, inside: p < m, d: K, inverse: A[p, 0] * d ≈ 1,
-        s: Solved<m, n, K>(A.others.take_row(p, λ i => A.entry(i, 0) * d), b.take_row(p, λ i => A.entry(i, 0) * d))) → Solved<m, Succ(n), K>(A, b)
+    fn first_from({ A: Matrix<K, m, Succ(n)> }, { b: Vector<K, m> }, p: ℕ, inside: p < m, d: K, inverse: A[p, 0] * d ≈ 1,
+        s: Solved<K, m, n>(A.others.take_row(p, λ i => A.entry(i, 0) * d), b.take_row(p, λ i => A.entry(i, 0) * d))) → Solved<K, m, Succ(n)>(A, b)
     {
         let c: ℕ → K := λ i => A.entry(i, 0) * d;
         match s {
@@ -218,7 +218,7 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
 
 // # Elimination
 
-fn solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>, b: Vector<m, K>) → Solved<m, n, K>(A, b) {
+fn solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, b: Vector<K, m>) → Solved<K, m, n>(A, b) {
     match n generalizing (A, b) {
         // Without unknowns, equation `i` says `0 = b[i]`.
         0 => match find_inverse(λ i => b.entry(i, 0), m) {
@@ -240,7 +240,7 @@ fn solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>, b: Vec
 // # Examples
 
 // Whether `x` is the solution that was found.
-fn Solved::is<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<m, n, K> }, { b: Vector<m, K> }, s: Solved<m, n, K>(A, b), x: Vector<n, K>) → Bool {
+fn Solved::is<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, m, n> }, { b: Vector<K, m> }, s: Solved<K, m, n>(A, b), x: Vector<K, n>) → Bool {
     match s {
         solution(found, _) => or_bit(Matrix::same_or_not(test, found, x)),
         none(_, _, _) => false,
@@ -248,7 +248,7 @@ fn Solved::is<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.same), { 
 }
 
 // Whether there is none, and `y` is the reason that was found.
-fn Solved::is_none_by<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<m, n, K> }, { b: Vector<m, K> }, s: Solved<m, n, K>(A, b), y: Vector<m, K>) → Bool {
+fn Solved::is_none_by<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, m, n> }, { b: Vector<K, m> }, s: Solved<K, m, n>(A, b), y: Vector<K, m>) → Bool {
     match s {
         solution(_, _) => false,
         none(found, _, _) => or_bit(Matrix::same_or_not(test, found, y)),
@@ -257,20 +257,20 @@ fn Solved::is_none_by<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.s
 
 //     2x + 3y = 7
 //     4x -  y = 3
-fn Matrix::textbook → Solved<2, 2, Rat>(Matrix::of([[2, 3], [4, -1]]), Vector::of([7, 3])) { solve(_, _) }
+fn Matrix::textbook → Solved<Rat, 2, 2>(Matrix::of([[2, 3], [4, -1]]), Vector::of([7, 3])) { solve(_, _) }
 
 theorem Matrix::textbook_answer: Matrix::textbook.is(Vector::of([8 / 7, 11 / 7])) = true { Refl() }
 
 //      x +  y = 1
 //     2x + 2y = 3
-fn Matrix::parallel → Solved<2, 2, Rat>(Matrix::of([[1, 1], [2, 2]]), Vector::of([1, 3])) { solve(_, _) }
+fn Matrix::parallel → Solved<Rat, 2, 2>(Matrix::of([[1, 1], [2, 2]]), Vector::of([1, 3])) { solve(_, _) }
 
 // The second equation minus twice the first says `0 = 1`.
 theorem Matrix::parallel_answer: Matrix::parallel.is_none_by(Vector::of([-2, 1])) = true { Refl() }
 
 // Hilbert's matrix has the entries `1 / (i + j + 1)`. The fractions on the way stay short because `solve` reduces them.
-fn Matrix::hilbert(n: ℕ) → Matrix<n, n, Rat> { Matrix { entry: λ i j => inv_succ(i + j) } }
+fn Matrix::hilbert(n: ℕ) → Matrix<Rat, n, n> { Matrix { entry: λ i j => inv_succ(i + j) } }
 
-fn Matrix::hilbert_system → Solved<10, 10, Rat>(Matrix::hilbert(10), Matrix { entry: λ _ _ => 1 }) { solve(_, _) }
+fn Matrix::hilbert_system → Solved<Rat, 10, 10>(Matrix::hilbert(10), Matrix { entry: λ _ _ => 1 }) { solve(_, _) }
 
 theorem Matrix::hilbert_answer: Matrix::hilbert_system.is(Vector::of([-10, 990, -23760, 240240, -1261260, 3783780, -6726720, 7001280, -3938220, 923780])) = true { Refl() }

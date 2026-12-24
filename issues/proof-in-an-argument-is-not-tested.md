@@ -8,11 +8,11 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-`matmul_32` in `bench/programs/matmul` took three lists, with `room: 1024 <= len(to)` and the like as parameters. `heather build` tested these at each call from C. Now it takes `Rows<32, 32, u32>`,
+`matmul_32` in `bench/programs/matmul` took three lists, with `room: 1024 <= len(to)` and the like as parameters. `heather build` tested these at each call from C. Now it takes `Rows<u32, 32, 32>`,
 which has the proof inside:
 
 ```heather
-struct Rows<m: ℕ, n: ℕ, K> {
+struct Rows<K, m: ℕ, n: ℕ> {
     items: List<K>,
     full: m * n <= len(items),
 }
@@ -21,7 +21,7 @@ struct Rows<m: ℕ, n: ℕ, K> {
 The test is gone, and the command says instead:
 
     Assumed about the caller:
-      matmul_32: … a: Rows<32, 32, u32>, with a proof in it that isn't passed; …
+      matmul_32: … a: Rows<u32, 32, 32>, with a proof in it that isn't passed; …
 
 So the better type makes the function less safe to call. A caller in C who passes 1000 items gets no trap, and the code reads behind them.
 

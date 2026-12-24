@@ -18,7 +18,7 @@ What one wants to write about matrices, and what there is today ([design](../doc
 | `A[i, j]` | `A.entry(i, j)` |
 
 1. **`*` for two types.** A class declares `mul as *: A → A → A`. A function has a symbol with `fn pow as ^(…)`, and only `^`, `∑`, `∏`,
-   `++` and `|_| <=` are possible. With `fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K>`
+   `++` and `|_| <=` are possible. With `fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p>`
    the error is
 
    > a function can't be written as `*`

@@ -8,7 +8,7 @@ import std::num::int::ring;
 import std::num;
 import std::core;
 
-struct Matrix<m: ℕ, n: ℕ, K> {
+struct Matrix<K, m: ℕ, n: ℕ> {
     entry: (i, j: ℕ) → i < m → j < n → K
 }
 
@@ -66,8 +66,8 @@ namespace Semiring<K: Semiring> {
     }
 }
 
-namespace Matrix<m: ℕ, n: ℕ, K: Setoid> {
-    inst fn setoid → Setoid<Matrix<m, n, K>> {
+namespace Matrix<K: Setoid, m: ℕ, n: ℕ> {
+    inst fn setoid → Setoid<Matrix<K, m, n>> {
         Setoid {
             same: λ A B => ∀ i, j: ℕ, ∀ x: i < m, ∀ y: j < n, A.entry(i, j, x, y) ≈ B.entry(i, j, x, y),
             refl: λ A i j _ _ => K.refl(_),
@@ -77,13 +77,13 @@ namespace Matrix<m: ℕ, n: ℕ, K: Setoid> {
     }
 }
 
-fn Matrix::transpose<m: ℕ, n: ℕ, K>(A: Matrix<m, n, K>) → Matrix<n, m, K> { Matrix { entry: λ i j x y => A.entry(j, i, y, x) } }
+fn Matrix::transpose<m: ℕ, n: ℕ, K>(A: Matrix<K, m, n>) → Matrix<K, n, m> { Matrix { entry: λ i j x y => A.entry(j, i, y, x) } }
 
-fn Matrix::mul<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K> {
+fn Matrix::mul<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
     Matrix { entry: λ i j x y => K.sum_below(n, λ k z => A.entry(i, k, x, z) * B.entry(k, j, z, y)) }
 }
 
-theorem Matrix::mul_assoc<m: ℕ, n: ℕ, p: ℕ, q: ℕ, K: Semiring>(A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>):
+theorem Matrix::mul_assoc<m: ℕ, n: ℕ, p: ℕ, q: ℕ, K: Semiring>(A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>):
     A.mul(B).mul(C) ≈ A.mul(B.mul(C))
 {
     λ i j x y => calc {
@@ -95,14 +95,14 @@ theorem Matrix::mul_assoc<m: ℕ, n: ℕ, p: ℕ, q: ℕ, K: Semiring>(A: Matrix
     }
 }
 
-theorem Matrix::transpose_mul<m: ℕ, n: ℕ, p: ℕ, K: CommRing>(A: Matrix<m, n, K>, B: Matrix<n, p, K>):
+theorem Matrix::transpose_mul<m: ℕ, n: ℕ, p: ℕ, K: CommRing>(A: Matrix<K, m, n>, B: Matrix<K, n, p>):
     A.mul(B).transpose ≈ B.transpose.mul(A.transpose)
 {
     λ i j _ _ => K.below_congr(n, _, _, λ k _ => K.mul_comm(_, _))
 }
 
-fn turned<m: ℕ, K>(A: Matrix<m + 1, 2, K>) → Matrix<1 + m, 2, K> { Matrix { entry: λ i j x y => A.entry(i, j, by omega, y) } }
+fn turned<m: ℕ, K>(A: Matrix<K, m + 1, 2>) → Matrix<K, 1 + m, 2> { Matrix { entry: λ i j x y => A.entry(i, j, by omega, y) } }
 
-fn Matrix::beside<m: ℕ, n: ℕ, p: ℕ, K>(A: Matrix<m, n, K>, B: Matrix<m, p, K>) → Matrix<m, n + p, K> {
+fn Matrix::beside<m: ℕ, n: ℕ, p: ℕ, K>(A: Matrix<K, m, n>, B: Matrix<K, m, p>) → Matrix<K, m, n + p> {
     Matrix { entry: λ i j x y => if h: j < n { A.entry(i, j, x, h) } else { B.entry(i, j - n, x, by omega) } }
 }
