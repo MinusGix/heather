@@ -15,9 +15,13 @@ namespace Error {
 
     fn full → Error { Error { number: 28 } }
 
+    // Not from Linux: it said something that can't be, such as 5000 bytes of 4096.
+    fn impossible → Error { Error { number: 0 } }
+
     // What to tell a person.
     fn text(self: Error) → Text {
         match self.number {
+            0 => b"impossible answer",
             2 => b"no such file",
             13 => b"permission denied",
             17 => b"exists already",

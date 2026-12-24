@@ -19,7 +19,7 @@ fn complain<E: Write>(errors: &mut E, name: Text, why: Error) {
 fn show<R: Fetch, O: Write>(file: R, out: &mut O) → Option<Error> {
     let mut input := Input::new(file);
     copy(&mut input, &mut out);
-    input.trouble
+    input.close
 }
 
 // Whether it went well.

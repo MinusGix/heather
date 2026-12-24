@@ -13,7 +13,7 @@ import std::text::decimal;
 import std::tactic::ground;
 
 // `R` is an opened file.
-class Files<D, R> {
+class Files<D, out R> {
     open: &mut D → Text → Result<R, Error>,
 }
 
@@ -63,6 +63,7 @@ theorem taken_comes(t: Text): Got::Comes(λ t => t, t, taken(t)) {
 
 instance Fetch<Text> {
     fetch := taken,
+    close := λ _ => (),
     left := λ t => len(t),
     less := taken_less
 }

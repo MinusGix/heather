@@ -6,6 +6,7 @@ import std::world::write;
 import std::world::read;
 import std::world::files;
 import std::world::drafts;
+import std::world::linux;
 import std::core::result;
 import std::tactic::ground;
 
@@ -14,8 +15,9 @@ fn fill<R: Fetch, F: Attempts>(draft: F, from: R) → Pair<F, Option<Error>> {
     let mut input := Input::new(from);
     let mut out := writer(draft);
     copy(&mut input, &mut out);
+    let trouble := input.close;
     match out.close.finish {
-        complete(draft, _) => (draft, input.trouble),
+        complete(draft, _) => (draft, trouble),
         failed(draft, why, _) => (draft, Some(why)),
     }
 }
@@ -49,7 +51,7 @@ theorem fill_whole<R: Fetches, F: Attempts>(draft: F, from: R, empty: F.text(dra
     have all: out.close.text = F.text(draft) ++ contents(input) := writer_text(copy_adds(input, writer(draft)));
     rw(empty) in all;
     let came := Input::reads(from);
-    rw(fill, copy_drains(input, writer(draft)));
+    rw(fill, Input::close, copy_drains(input, writer(draft)));
     match out.close.finish {
         complete(_, whole) => match (drained(input)).trouble generalizing (came) {
             None => chain(whole, chain(all, came)),
@@ -58,6 +60,13 @@ theorem fill_whole<R: Fetches, F: Attempts>(draft: F, from: R, empty: F.text(dra
         failed(_, _, _) => (),
     }
 }
+
+// The same, said about the calls of Linux: what `read` gave is what `write` took. It needs
+// the two assumptions `Gives` and `Takes`.
+theorem fill_on_linux<R: Gives, F: Takes>(draft: F, from: R, empty: F.sent(draft) = b""): match fill(File { raw: draft }, File { raw: from }) {
+    (draft, None) => F.sent(draft.raw) = R.rest(from),
+    (_, Some(_)) => Unit,
+} { fill_whole(File { raw: draft }, File { raw: from }, empty) }
 
 // Whoever looks at `name`, before, after or meanwhile, sees a text that it held before or
 // all of the new one.
