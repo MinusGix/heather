@@ -2,7 +2,7 @@
 
 Status: **the library is there, the compiler is proposed, 2026-12-24, please object.** Nothing in `lib/native` has changed.
 [`lib/std/data/lanes.hthr`](../../lib/std/data/lanes.hthr) has the loops, each beside the plain one, and
-[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. [The second row of registers](#the-second-row-of-registers) is designed, and tried [beside the compiler](../../examples/compiler-sketch/second_row.hthr). The times come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), since our compiler makes no vector code yet.
+[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. [The second row of registers](#the-second-row-of-registers) is designed, its first step is built, and the next is tried [beside the compiler](../../examples/compiler-sketch/second_row.hthr). The times come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), since our compiler makes no vector code yet.
 
 ## In short
 
@@ -222,7 +222,7 @@ The function in `lib/std` is the meaning, and whoever calls it writes nothing sp
 
 ## The second row of registers
 
-*Proposed, 2026-12-24.* This is the design for `lib/native/machine`, with a trial for each part that I wasn't sure of. Nothing there has changed yet.
+*2026-12-24.* This is the design for `lib/native/machine`, with a trial for each part that I wasn't sure of. **Its first step is built:** the compiler's proofs know what the vector registers hold ([`row.hthr`](../../lib/native/machine/row.hthr)). No instruction uses them yet, and every program compiles to the bytes that it had before.
 
 ### One program, from the loop to its bytes
 
@@ -252,13 +252,13 @@ The compiler has to find what is written there by hand. It needs no new kind of 
 A state of the compiler maps a number to a word of 64 bits: 0 to 14 are the registers, and from 15 on come the slots of the stack. **A register of 128 bits becomes two places next to each other, with numbers that no slot has**, and with the low half first:
 
 ```heather
-fn place(x: Xmm) → Nat { pow(2, 32) + mul(2, Xmm::number(x)) }
+fn wide_place(x: Xmm) → Nat { pow(2, 32) + 2 * Xmm::number(x) }
 ```
 
-So the state gets no second part, and a fact such as "place `p` has word `w`" is stated as it is today. That is the reason for this choice. `Mach::mk` occurs 56 times in 17 files, and none of them changes.
+So the state gets no second part, and a fact such as "place `p` has word `w`" is stated as it is today. That is the reason for this choice. `Mach::mk` occurs 56 times in 17 files, and three of them changed.
 No slot has such a number, because `Frame.small` keeps a routine's part of the stack below 2^31 bytes.
 
-What ties the state to the processor is `Holds`. It gets one more field, for the 32 new places. It is built in 9 places, in five files. The same field goes into `Called`, `Home`, `Entry` and `Arrived`, which say what holds when a routine starts and when it returns.
+What ties the state to the processor is `Holds`. It has one more field for the 32 new places, `row: Second(s.at, v)`. The same field is in `Called`, `Home`, `Entry` and `Arrived`, which say what holds when a routine starts and when it returns.
 
 An instruction that writes two places isn't new either: `Ins::pair` writes registers 0 and 2.
 
@@ -268,18 +268,17 @@ An instruction that writes two places isn't new either: `Ins::pair` writes regis
 - **The row from 15, and the slots above it.** About 230 lines say 15 today.
 - **A second part of the state.** It would be in every theorem about a step.
 
-**The trial** is [`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr), about the compiler's own `Holds`, `Frame` and `Does`:
+**What else is needed is tried** in [`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr), with the compiler's own `Holds`, `Frame` and `Does`:
 
 | Theorem | Says |
 | --- | --- |
-| `slot_below` | no slot has a number of the row |
-| `row_elsewhere`, `holds_above` | a new word in a register or a slot leaves the row alone, and the other way round |
+| `set_row`, `holds_above` | a new value in a vector register leaves the registers and the slots alone. The other way round is in the compiler now, as `row_elsewhere` |
 | `two_does` | *every* instruction with two registers does its function on two pairs of places. `lanes_does` is the case "this on each lane", for all of them and every width |
 | `load_does` | reading 16 bytes gives two places |
 | `save_does`, `back_does` | a register goes to two neighbouring slots in one instruction, and back |
 | `both_shows` | if each register of a value is right, so is the value, for any number of lanes and registers |
 
-It is 250 lines, with [90 more](../../lib/x86/Thread/TwoWords.hthr) in `lib/x86`: that 16 bytes in memory are two words, to read and to write.
+It is 220 lines, with [90 more](../../lib/x86/Thread/TwoWords.hthr) in `lib/x86`: that 16 bytes in memory are two words, to read and to write.
 
 ### Types and operations
 
@@ -323,19 +322,18 @@ inductive Ty {
 
 System V keeps no vector register. So after a call nothing is known of the row, and a value that is needed later goes to its slots before.
 
-*Here is a trap.* `stays_put(v, p)` says which places a call leaves alone, and it is true today for every `p` above the arguments. The row would be among them, and the compiler would trust registers that the callee has overwritten. **It needs an upper end, `p < pow(2, 32)`.** With it `survivors` drops the row by itself. `entered` and `resumed` take the row from the registers, as they do for 0 to 14.
+*Here was a trap.* `stays_put(v, p)` says which places a call leaves alone, and it was true for every `p` above the arguments. The row would be among them, and the compiler would trust registers that the callee has overwritten. **So it has an upper end now, `p < pow(2, 32)`.** With it `survivors` drops the row by itself. `entered` and `resumed` take the row from the registers, as they do for 0 to 14.
 
 Lanes can't be the argument of a routine at first, nor its result. Loops don't need that, and System V has rules of its own for it.
 
 ### Which files change
 
-The first step is measured, and the other lines are guesses. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
+The first step is done, and the other lines are guesses. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
 
 | Files in `lib/native` | Today | What changes | New lines |
 | --- | ---: | --- | ---: |
 | `value`, `op` | 471 | one type, six operations and what they mean, as in the trial | 180 |
-| `frame`, `called`, `called_back`, `guarded`, `finished`, `handed`, `alone`, `compiled` | 2,500 | the new field, and the state after a jump | 118, measured |
-| `executable/answer` | 320 | `seen`, the state that Linux starts a program in, says what the vector registers have | 30 |
+| `row`, `frame`, `called`, `called_back`, `guarded`, `finished`, `handed`, `given_right`, `alone`, `compiled`, and `executable/answer` | 3,100 | the new field, and the state after a jump, a system call and the start of a program | *done:* 221 |
 | `ins`, `words`, `know`, `assign` | 1,993 | instructions on pairs: two registers, a constant (`pshufd`, shifts), read, write, to a word and back. The proofs are the trial's | 550 |
 | `plan`, `slots` | 1,927 | the second list, pairs of slots, and what one instruction of words becomes | 350 |
 | `select` | 1,068 | which instructions an operation gets | 200 |
@@ -347,18 +345,17 @@ The first step is measured, and the other lines are guesses. `Ty::thing`, a type
 
 **In this order,** and after each step the compiler does all that it did before:
 
-1. The row in `Holds`, and the end of `stays_put`. No instruction uses it yet.
+1. *Done:* the row in `Holds`, and the end of `stays_put`. No instruction uses it yet.
 2. The instructions, the plan and the slots, tested with code for words by hand.
 3. The type, `each`, `all`, `load` and `together`. Then `sum` compiles when it is written with `Lanes::each_by`.
 4. Lanes of bits and `none` for `memchr`, and `store` for loops that write.
 5. "Each lane on its own", so that nothing is refused.
 
-The first step touches files that are being changed for things from outside. So it starts when that is in.
-
-**The first step is tried,** in a copy of the compiler with `Ty::thing` that isn't in the branch. 123 lines are new and 52 are changed or gone, in ten files: the eight in the table, `ins` for the end of `stays_put`, and `slots`. Then all 143 files of `lib/native` check. The copy didn't have `executable/answer` yet. What I learned from it:
+**The first step** has 221 new lines, 105 of them in a file of its own, and 58 are changed or gone. The object files of all programs of [the race](../../bench/README.md) are the same as before, byte for byte. What I learned from it:
 
 - **`entered` and `resumed` get one more case, and their arguments stay.** So the theorems that mention them stay as well. But "a slot of the frame is what lies there" now needs that there is such a slot. That is known wherever it is used.
 - **Whoever calls a routine says what is in the vector registers,** as for 0 to 14 (`Arrived`). It may be anything, so this asks nothing of a caller.
+- **A state that a proof makes itself** has to say what the row holds. That is so when a program starts, and after a system call. `with_row(regs, v)` takes it from the processor's state `v`.
 - **`Resized` and `Back` need a line too:** that taking slots, giving them back and returning leave the vector registers alone. It is `Refl()` for each instruction.
 - **`omega` never comes back on `pow(2, 32) + x`** when the x86 model is imported. This is [an issue](../../issues/omega-large-power-with-x86-imported.md). The facts are stated for any number `w` instead.
 
