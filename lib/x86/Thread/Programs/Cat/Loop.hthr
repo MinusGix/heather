@@ -1,0 +1,280 @@
+// The machine code of `cat`, whole: from its first instruction, over all names, to its end. This file is ours.
+import std::core::loop::{ chain };
+import std::core::result::{ Result };
+import std::data::list::list;
+import std::num;
+import std::tactic;
+import std::world::error::{ Error };
+import std::world::error;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Conversation;
+import x86::Thread::Copy;
+import x86::Thread::Encoded;
+import x86::Thread::Exchanges::{ Reads };
+import x86::Thread::Exchanges;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Program;
+import x86::Thread::Programs::Cat::Between;
+import x86::Thread::Programs::Cat::Calls;
+import x86::Thread::Programs::Cat::Code;
+import x86::Thread::Programs::Cat::Complains;
+import x86::Thread::Programs::Cat::Digits;
+import x86::Thread::Programs::Cat::Explains;
+import x86::Thread::Programs::Cat::Files;
+import x86::Thread::Programs::Cat::Opens;
+import x86::Thread::Programs::Cat::Reads;
+import x86::Thread::Programs::Cat::Rounds;
+import x86::Thread::Programs::Cat::Tells;
+import x86::Thread::Programs::Cat::Writes;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::SendAll;
+import x86::Thread::Start;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree::{ Rights, Linear };
+import x86::Thread::View::{ View };
+import x86::Thread::View;
+import x86::Thread::WholeRun;
+
+namespace Cat {
+    // # What is left for the names after one
+    theorem before_not(j, k: Nat, old: j < k): beq(j, k) = false {
+        match same: std::num::nat::same(j, k) {
+            false => same,
+            true => {
+                have is: j = k := same_sound(j, k, same);
+                false_elim(by omega)
+            }
+        }
+    }
+
+    // Nothing is left of a file that was opened before.
+    theorem left_none(files: Nat → List<Linux::Reply>, names: List<List<Byte>>, s: Now, j: Nat, old: j < s.count): (left(files, names)(s)).file(j) = Nil {
+        match names generalizing (s, old) {
+            Nil => Refl(),
+            Cons(name, names) with (later) => {
+                let f := Opens::of(name, s.disk);
+                let s1 := s.looked(f);
+                have any: (got: Result<Bits(64), Error>) → (Left::from(files, name, got, s1, left(files, names))).file(j) = Nil := λ got => match got {
+                    Ok(number) => {
+                        let r := Reads::of(number, files(s1.count));
+                        have other: beq(j, s1.count) = false := before_not(j, s1.count, old);
+                        chain(map_eq(λ(b: Bool) => if b { r.asks ++ [Linux::Request::close(number)] } else { (left(files, names)((s1.shown(r)).told(name, r.trouble))).file(j) }, _, _, other), later((s1.shown(r)).told(name, r.trouble), by omega))
+                    },
+                    Err(why) => later(s1.told(name, Some(why)), old)
+                };
+                any(f.got)
+            }
+        }
+    }
+
+    // # Opening
+    fn Left::asking(l: Left, disk: List<Linux::Request>) → Left { l with { disk = disk } }
+
+    theorem disk_places(l: Left): World::Places(About::disk, λ disk => (l.asking(disk)).things) {
+        λ r rest i => match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => Refl()
+        }
+    }
+
+    // Nothing was opened.
+    theorem Stand::unopened({ files: Nat → List<Linux::Reply> }, { s: Now }, { o, o': World }, h: Stand(files, s, o), f: Opens, why: Error, got: f.got = Err(why), only: World::Only(About::disk, f.left, numbers(o.numbers, f.got), o, o')): Stand(files, s.looked(f), o') {
+        have same: o'.numbers = o.numbers := chain(only.numbers, map_eq(λ(got: Result<Bits(64), Error>) => numbers(o.numbers, got), _, _, got));
+        Stand(disk = only.mine, out = chain(only.others(About::output, Refl()), h.out), errors = chain(only.others(About::errors, Refl()), h.errors), out_number = h.out_number, errors_number = h.errors_number, one = {
+            rw(same);
+            h.one
+        }, two = {
+            rw(same);
+            h.two
+        }, count = {
+            rw(same);
+            h.count
+        }, others = λ j from => chain(only.others(About::file(3 + j), Refl()), h.others(j, from)))
+    }
+
+    theorem opened_other(n: Numbers, number, x: Bits(64), { m: Nat }, has: n.file(x) = Some(m), fresh: n.file(number) = None): (numbers(n, Ok(number))).file(x) = Some(m) {
+        have other: beq(x, number) = false := match here: beq(x, number) {
+            false => Refl(),
+            true => {
+                have is: x = number := BitVec::toNat_inj(x, number, same_sound(Bits::toNat(x), Bits::toNat(number), here));
+                false_elim(none_some(chain(flip(fresh), chain(map_eq(n.file, _, _, flip(is)), has))))
+            }
+        };
+        chain(map_eq(λ(b: Bool) => if b { Some(n.count) } else { n.file(x) }, _, _, other), has)
+    }
+
+    // The file `number` was opened.
+    theorem Stand::opened({ files: Nat → List<Linux::Reply> }, { s: Now }, { o, o': World }, h: Stand(files, s, o), f: Opens, number: Bits(64), got: f.got = Ok(number), fresh: Fresh(o.numbers, f.got), only: World::Only(About::disk, f.left, numbers(o.numbers, f.got), o, o')): Reading(files, s.looked(f), number, o') {
+        have same: o'.numbers = numbers(o.numbers, Ok(number)) := chain(only.numbers, map_eq(λ(got: Result<Bits(64), Error>) => numbers(o.numbers, got), _, _, got));
+        have fresh: o.numbers.file(number) = None := eq_subst_r(λ(got: Result<Bits(64), Error>) => Fresh(o.numbers, got), got, fresh);
+        Reading(disk = only.mine, out = chain(only.others(About::output, Refl()), h.out), errors = chain(only.others(About::errors, Refl()), h.errors), out_number = h.out_number, errors_number = h.errors_number, one = {
+            rw(same);
+            opened_other(o.numbers, number, bv(1, 64), h.one, fresh)
+        }, two = {
+            rw(same);
+            opened_other(o.numbers, number, bv(2, 64), h.two, fresh)
+        }, count = {
+            rw(same);
+            map_eq(λ(n: Nat) => Succ(n), _, _, h.count)
+        }, number = {
+            rw(same);
+            chain(map_eq(λ(b: Bool) => if b { Some(o.numbers.count) } else { o.numbers.file(number) }, _, _, self_nat(Bits::toNat(number))), map_eq(λ(n: Nat) => Some(n), _, _, h.count))
+        }, others = λ j from => chain(only.others(About::file(3 + j), Refl()), h.others(j, from)))
+    }
+
+    // # One name
+    fn Goal(own: Rights, base: Linear, plan: World::Plan, answers: About → List<Linux::Reply>, files: Nat → List<Linux::Reply>, rsp: Bits(64), mem: Bytewise, place: Bits(64), more: Now → Left, o: World, v: View) → Sort(1) { Proceeds(mine(own), λ o w => Sigma(λ(s: Now) => Round(base, plan, answers, files, rsp, mem, s, place, more(s), o, w)), λ o => World::Within(plan, answers, World::all_asked(o)), o, v) }
+
+    // From the opening of a file to the next name.
+    theorem name_round({ own, given: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { files: Nat → List<Linux::Reply> }, { rsp: Bits(64) }, { mem: Bytewise }, c: Whole(own, given, base, plan, rsp, mem), names: List<List<Byte>>, name: List<Byte>, s: Now, { rbx, place: Bits(64) }, marked: Linux::Marked(given, mem, rbx, name), o: World, v: View, rip: v.rip = base + bv(31, 64), m: Mid(plan, answers, files, rsp, mem, s, rbx, place, left(files, Cons(name, names))(s), o, v)): Goal(own, base, plan, answers, files, rsp, mem, place, left(files, names), o, v) {
+        let f := Opens::of(name, s.disk);
+        let s1 := s.looked(f);
+        let l := Left::from(files, name, f.got, s1, left(files, names));
+        have rbx_is: v.gpr.rbx = rbx := map_eq(λ(k: Held) => k.rbx, _, _, m.same);
+        have found: Linux::Marked(mine(own), v.mem, rbx, name) := Linux::Marked::found(Rights::Finds::then(c.finds, m.only.finds), marked);
+        have found: Linux::Marked(mine(own), v.mem, v.gpr.rbx, name) := eq_subst_l(λ(a: Linear) => Linux::Marked(mine(own), v.mem, a, name), rbx_is, found);
+        Proceeds::then(opens(at := λ disk => (l.asking(disk)).things, c.program, disk_places(l), not_last(c.last, About::disk, Refl()), name, l.disk, held(v), found, s.disk, o, m.stand.disk, m.owes, v, rip, Refl()), λ o1 w h => {
+            have mem1: (held(w) = held(v)) → (w.mem = v.mem) := λ same => map_eq(λ(k: Held) => k.mem, _, _, same);
+            have held1: (held(w) = held(v)) → (held(w) = s1.held(rbx, place, rsp, w.mem)) := λ same => eq_subst_l(λ(m: Bytewise) => held(w) = s1.held(rbx, place, rsp, m), mem1(same), chain(same, m.same));
+            have only1: (held(w) = held(v)) → Range::Only(under(rsp), mem, w.mem) := λ same => eq_subst_l(λ(m: Bytewise) => Range::Only(under(rsp), mem, m), mem1(same), m.only);
+            match h.way {
+                file(is, rip1, same) => {
+                    have owes1: World::Owes(plan, answers, o1, (Left::from(files, name, Ok(w.gpr.r10), s1, left(files, names))).things) := eq_subst_r(λ(got: Result<Bits(64), Error>) => World::Owes(plan, answers, o1, (Left::from(files, name, got, s1, left(files, names))).things), is, h.owes);
+                    let r := Reads::of(w.gpr.r10, files(s1.count));
+                    let s2 := (s1.shown(r)).told(name, r.trouble);
+                    Proceeds::mono(λ o w round => (s2, round), file_round(c, left(files, names)(s2), name, s1, left_none(files, names, s2, s1.count, le_refl(Succ(s1.count))), w.gpr.r10, marked, o1, w, rip1, Refl(), held1(same), only1(same), m.stand.opened(f, w.gpr.r10, is, h.fresh, h.only), owes1))
+                },
+                none(is, rip1, same) => {
+                    let why := Error::mk(Bits::toNat(w.gpr.r9));
+                    let s2 := s1.told(name, Some(why));
+                    have owes1: World::Owes(plan, answers, o1, (Left::from(files, name, Err(why), s1, left(files, names))).things) := eq_subst_r(λ(got: Result<Bits(64), Error>) => World::Owes(plan, answers, o1, (Left::from(files, name, got, s1, left(files, names))).things), is, h.owes);
+                    Proceeds::mono(λ o w round => (s2, round), tells_round(c, left(files, names)(s2), name, s1, marked, o1, w, rip1, Mid(same = held1(same), only = only1(same), stand = m.stand.unopened(f, why, is, h.only), owes = owes1)))
+                }
+            }
+        })
+    }
+
+    // # All names
+    // RBP is at the word `x`, wherever Linux put it.
+    theorem Whole::word({ own, given: Rights }, { base: Linear }, { plan: World::Plan }, { rsp: Bits(64) }, { mem: Bytewise }, c: Whole(own, given, base, plan, rsp, mem), { place, x: Bits(64) }, word: Linux::Word(given, mem, place, x), v: View, rip: v.rip = base + bv(14, 64), at: v.gpr.rbp = place, only: Range::Only(under(rsp), mem, v.mem)): Eventually(mine(own), Takes_name(base, held(v), x), v) {
+        have here: Linux::Word(own, v.mem, place, x) := Linux::Word::found(Rights::Finds::then(c.finds, only.finds), word);
+        have here: Linux::Word(own, v.mem, v.gpr.rbp, x) := eq_subst_l(λ(a: Linear) => Linux::Word(own, v.mem, a, x), at, here);
+        J(λ x _ => Eventually(mine(own), Takes_name(base, held(v), x), v), takes_name(c.program, v, rip, here.may), here.is)
+    }
+
+    theorem all_told(s: Now): World::Takes((Left { disk: Nil, out: Nil, errors: Nil, file: λ _ => Nil, status: status(s) }).things, About::process, Linux::Request::exit(status(s)), λ _ => Nil) {
+        λ i => match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                Succ(Succ(Succ(j))) => Refl()
+            }
+        }
+    }
+
+    // Behind the last name it ends.
+    theorem end_run({ own, given: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { files: Nat → List<Linux::Reply> }, { rsp: Bits(64) }, { mem: Bytewise }, c: Whole(own, given, base, plan, rsp, mem), s: Now, { rbx, place: Bits(64) }, o: World, v: View, rip: v.rip = base + bv(490, 64), m: Mid(plan, answers, files, rsp, mem, s, rbx, place, left(files, Nil)(s), o, v)): Proceeds(mine(own), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), o, v) {
+        Proceeds::runs(o, v, Ends(base, v), ends(c.program, v, rip), λ w h => {
+            have here: SysCall::Here(mine(own), w) := eq_subst_l(λ(a: Linear) => Rights::Holds(mine(own), a, SysCall::bytes), h.rip, (Code::placed_from(mine(own), base, code, 501, c.program.placed)).fst);
+            have r15: v.gpr.r15 = bit(s.bad) := map_eq(λ(k: Held) => k.r15, _, _, m.same);
+            have r12: v.gpr.r12 = bit(s.out.broken) := map_eq(λ(k: Held) => k.r12, _, _, m.same);
+            have is: w.gpr.rdi = status(s) := chain(h.rdi, chain(map_eq(λ(x: Bits(64)) => x | v.gpr.r12, _, _, r15), map_eq(λ(x: Bits(64)) => bit(s.bad) | x, _, _, r12)));
+            have last := m.owes.ends(Linux::Request::exit(status(s)), eq_subst_l(λ(j: About) => World::Takes((left(files, Nil)(s)).things, j, Linux::Request::exit(status(s)), λ _ => Nil), c.last, all_told(s)));
+            Proceeds::exits(Linux::Exiting(here = here, number = h.rax, status = is), λ _ => eq_subst_r(λ(j: About) => World::Within(plan, answers, World::all_asked(World::ask(o, j, Linux::Request::exit(status(s))))), c.last, last))
+        })
+    }
+
+    theorem somewhere({ given: Rights }, { mem: Bytewise }, { x: Bits(64) }, { name: List<Byte> }, marked: Linux::Marked(given, mem, x, name)): Rights::Readable(given, x) {
+        have long: len(name ++ [bv(0, 8)]) = len(name) + 1 := len_append(name, [bv(0, 8)]);
+        have some: 0 < len(name ++ [bv(0, 8)]) := by omega;
+        eq_subst_r(λ(a: Linear) => Rights::Readable(given, a), Linear::plus_zero(x), Linux::text_at(name ++ [bv(0, 8)], x, 0, marked.there, some))
+    }
+
+    // Only RBX and RBP changed.
+    theorem Mid::on({ plan: World::Plan }, { answers: About → List<Linux::Reply> }, { files: Nat → List<Linux::Reply> }, { rsp: Bits(64) }, { mem: Bytewise }, { s: Now }, { rbx, place, rbx', place': Bits(64) }, { l: Left }, { o: World }, { v, w: View }, m: Mid(plan, answers, files, rsp, mem, s, rbx, place, l, o, v), same: held(w) = (held(v)).at(rbx', place')): Mid(plan, answers, files, rsp, mem, s, rbx', place', l, o, w) {
+        have mem_is: w.mem = v.mem := map_eq(λ(k: Held) => k.mem, _, _, same);
+        have all: held(w) = s.held(rbx', place', rsp, v.mem) := chain(same, map_eq(λ(k: Held) => k.at(rbx', place'), _, _, m.same));
+        Mid(same = eq_subst_l(λ(m: Bytewise) => held(w) = s.held(rbx', place', rsp, m), mem_is, all), only = eq_subst_l(λ(m: Bytewise) => Range::Only(under(rsp), mem, m), mem_is, m.only), stand = m.stand, owes = m.owes)
+    }
+
+    theorem names_run({ own, given: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { files: Nat → List<Linux::Reply> }, { rsp: Bits(64) }, { mem: Bytewise }, c: Whole(own, given, base, plan, rsp, mem), names: List<List<Byte>>, place: Bits(64), args: Linux::Addresses(given, mem, place, names), s: Now, o: World, v: View, round: Round(base, plan, answers, files, rsp, mem, s, place, left(files, names)(s), o, v)): Proceeds(mine(own), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), o, v) {
+        match names generalizing (place, args, s, o, v, round) {
+            Nil => {
+                have rbp: v.gpr.rbp = place := map_eq(λ(k: Held) => k.rbp, _, _, round.mid.same);
+                Proceeds::runs(o, v, Takes_name(base, held(v), bv(0, 64)), c.word(args, v, round.rip, rbp, round.mid.only), λ w h => match h {
+                    none(_, rip, same) => end_run(c, s, o, w, rip, round.mid.on(same)),
+                    name(is, _, _) => false_elim(by ground(is))
+                })
+            },
+            Cons(name, names) with (ih) => {
+                have rbp: v.gpr.rbp = place := map_eq(λ(k: Held) => k.rbp, _, _, round.mid.same);
+                let x := args.fst.fst;
+                let word := args.fst.snd.fst;
+                let marked := args.fst.snd.snd;
+                Proceeds::runs(o, v, Takes_name(base, held(v), x), c.word(word, v, round.rip, rbp, round.mid.only), λ w h => match h {
+                    none(is, _, _) => {
+                        have zero: x = bv(0, 64) := BitVec::toNat_inj(x, bv(0, 64), is);
+                        false_elim(c.nowhere(eq_subst_r(λ(a: Linear) => Rights::Readable(given, a), zero, somewhere(marked))))
+                    },
+                    name(_, rip, same) => {
+                        have same: held(w) = (held(v)).at(x, place + bv(8, 64)) := chain(same, map_eq(λ(a: Linear) => (held(v)).at(x, a + bv(8, 64)), _, _, rbp));
+                        Proceeds::then(name_round(c, names, name, s, marked, o, w, rip, round.mid.on(same)), λ o w next => ih(place + bv(8, 64), args.snd, next.fst, o, w, next.snd))
+                    }
+                })
+            }
+        }
+    }
+
+    // # From its first instruction
+    // What it finds: every answer, and the first two files that it writes to.
+    fn Now::first(answers: About → List<Linux::Reply>) → Now { Now { disk: answers(About::disk), out: Sink { number: bv(1, 64), answers: answers(About::output), broken: false }, errors: Sink { number: bv(2, 64), answers: answers(About::errors), broken: false }, count: 0, bad: false } }
+
+    // What `cat` asks of each thing, for these names.
+    fn asks(names: List<List<Byte>>, answers: About → List<Linux::Reply>) → About → List<Linux::Request> { (left(λ j => answers(About::file(3 + j)), names)(Now::first(answers))).things }
+
+    theorem Stand::first(answers: About → List<Linux::Reply>): Stand(λ j => answers(About::file(3 + j)), Now::first(answers), World::start(answers)) { Stand(disk = Refl(), out = Refl(), errors = Refl(), out_number = Refl(), errors_number = Refl(), one = Refl(), two = Refl(), count = Refl(), others = λ _ _ => Refl()) }
+
+    fn held_from(rbx: Bits(64), mem: Bytewise, rbp, rsp, r12, r14, r15: Bits(64)) → Held { Held { rbx: rbx, rbp: rbp, rsp: rsp, r12: r12, r14: r14, r15: r15, mem: mem } }
+
+    theorem same_held(rbx: Bits(64), mem: Bytewise, { rbp, rsp, r12, r14, r15, rbp', rsp', r12', r14', r15': Bits(64) }, one: rbp = rbp', two: rsp = rsp', three: r12 = r12', four: r14 = r14', five: r15 = r15'): held_from(rbx, mem, rbp, rsp, r12, r14, r15) = held_from(rbx, mem, rbp', rsp', r12', r14', r15') {
+        rw(one, two, three, four, five);
+        Refl()
+    }
+
+    theorem works({ own, given: Rights }, { base: Linear }, plan: World::Plan, names: List<List<Byte>>, answers: About → List<Linux::Reply>, v: View, rip: v.rip = base + bv(0, 64), c: Whole(own, given, base, plan, v.gpr.rsp, v.mem), args: Linux::Addresses(given, v.mem, v.gpr.rsp + bv(16, 64), names), is: (i: About) → plan.asks(answers, i) = (asks(names, answers))(i)): Proceeds(mine(own), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), World::start(answers), v) {
+        let s := Now::first(answers);
+        Proceeds::runs(_, v, Starts_with(base, v), starts_with(c.program, v, rip), λ w h => {
+            have same: held(w) = s.held(w.gpr.rbx, v.gpr.rsp + bv(16, 64), v.gpr.rsp, w.mem) := same_held(w.gpr.rbx, w.mem, h.rbp, h.rsp, h.r12, h.r14, h.r15);
+            have round: Round(base, plan, answers, λ j => answers(About::file(3 + j)), v.gpr.rsp, v.mem, s, v.gpr.rsp + bv(16, 64), left(λ j => answers(About::file(3 + j)), names)(s), World::start(answers), w) := Round(rip = h.rip, mid = Mid(same = same, only = eq_subst_l(λ(m: Bytewise) => Range::Only(under(v.gpr.rsp), v.mem, m), h.mem, Range::Only::none(under(v.gpr.rsp), v.mem)), stand = Stand::first(answers), owes = (World::Owes::begins(plan, answers)).as (is)));
+            names_run(c, names, v.gpr.rsp + bv(16, 64), args, s, World::start(answers), w, round)
+        })
+    }
+}
