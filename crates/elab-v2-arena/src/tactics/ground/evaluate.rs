@@ -279,7 +279,9 @@ impl Ground<'_, '_, '_> {
                     let Some(test) = self.number_test.flatten() else { return Ok(None) };
                     return self.beq(nat, test, args[0], args[1]).map(Some);
                 }
-                Known::Plus | Known::Product | Known::Times | Known::Arithmetic | Known::Same | Known::Over | Known::Rest | Known::Minus | Known::AtMost =>
+                // `*` is sealed. `next_redex` has the equation for two literals.
+                Known::Product => return Ok(None),
+                Known::Plus | Known::Times | Known::Arithmetic | Known::Same | Known::Over | Known::Rest | Known::Minus | Known::AtMost =>
                     return self.computed(id, levels, args),
                 _ => {}
             }
@@ -304,7 +306,7 @@ impl Ground<'_, '_, '_> {
         if let (Some(&k), &[a, b]) = (self.known.get(&id), args) && let (N::Lit(a), N::Lit(b)) = (self.el.a.get(a), self.el.a.get(b)) {
             let number = match k {
                 Known::Add | Known::Plus => a.checked_add(b),
-                Known::Times | Known::Product => a.checked_mul(b),
+                Known::Times => a.checked_mul(b),
                 Known::Minus => Some(a.saturating_sub(b)),
                 Known::Over => a.checked_div(b),
                 Known::Rest => a.checked_rem(b),

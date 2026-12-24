@@ -128,7 +128,7 @@ impl Ground<'_, '_, '_> {
         let t = self.exposed(t)?;
         let t = self.value(t)?;
         let b = match self.el.a.get(t) {
-            N::Id(..) | N::Empty(_) => true,
+            N::Id(..) | N::Empty(_) | N::Unit(_) => true,
             N::Pi(a, b) => {
                 let x = self.place(a)?;
                 let b = self.el.a.sub(b, x)?;
@@ -455,6 +455,11 @@ impl Ground<'_, '_, '_> {
                     && let Some(proof) = self.law_field("same", ty, test, &[a])?
                 {
                     return Ok(Some(Equation { ty: self.boolean, left: x, right: self.truth[1], proof }));
+                }
+                if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Product) && let [a, b] = args[..]
+                    && let Some(e) = self.literal_product(x, a, b)?
+                {
+                    return Ok(Some(e));
                 }
                 if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Plus) && let [a, b] = args[..] {
                     let zero = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(0));

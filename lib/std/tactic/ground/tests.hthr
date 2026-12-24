@@ -174,3 +174,9 @@ theorem finds_a_value(c: Color, h: c == Color::red): Some(Color::green) == after
     let found := comes_after(c, _, by ground(h, after));
     by ground(found)
 }
+
+// `Unit` is a claim like any other, and easy to prove.
+theorem nothing_to_prove(n: Nat, h: n = 1): n = 1 ∧ Unit { by ground() }
+
+// `*` doesn't compute, so a product of two numbers takes a law.
+theorem numbers_multiply(n: Nat, h: n < 3): n <= 3 * (0 + 1) ∧ 30 * 20 = 600 ∧ 1000000 * 1000000 = 1000000000000 { by ground() }
