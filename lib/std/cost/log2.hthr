@@ -90,6 +90,16 @@ namespace Nat {
         }⟩
     }
 
+    // A number that is at most half as large has fewer digits.
+    theorem width_lt({ m, n: ℕ }, some: 0 < n, half: 2 * m <= n): width(m) < width(n) {
+        let digits := width_pos.mpr(some);
+        have whole: width(n) = Succ(pred(width(n))) := by omega;
+        let below := lt_pow_width(n);
+        rw(whole, two_pow_succ(pred(width(n)))) in below;
+        let fewer := width_le.mpr((by omega: m < 2 ^ pred(width(n))));
+        by omega
+    }
+
     theorem log2_le({ n, k: ℕ }): n.log2() <= k ↔ n < 2 ^ Succ(k) {
         ⟨λ h => width_le.mp(by omega), λ h => {
             let few := width_le.mpr(h);
