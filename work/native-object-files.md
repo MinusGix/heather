@@ -15,14 +15,14 @@ reviewed: 2026-12-24
 - A file names every routine and the tables for people, too: `gdb` stops at `helper::mix`, and `objdump` shows the tables as data. Nothing rests on these names.
 - A file has each routine once: the exported functions, what they call, and the tests. Each has a theorem of its own, and `file_there` joins them for the whole file.
 - A function that can't be compiled is refused by name and with the reason. So is a `spec fn`, and a file with an axiom.
-- There is one way to load imports, on demand, and a module is elaborated once. So an error is the error of the file: [[loading-on-demand-misses-facts]]. A file with one mistake that imports all 502 modules of `lib/std`, in three orders, gives that mistake each time. A refused `heather run` takes 0.85 seconds.
+- There is one way to load imports, on demand, and a module is elaborated once. So an error is the error of the file: [[loading-on-demand-misses-facts]]. A file with one mistake that imports all 502 modules of `lib/std`, in three orders, gives that mistake each time. Wrong arguments of `heather run` are refused before anything is compiled.
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
 
 ## Remaining
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
 - A called function needs `register native` in Heather first, as the reader says.
-- A build of five functions takes 5.5 seconds, and `heather run` 1.8. Most of it is for loading the compiler's proofs: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
+- A build of five functions takes 13 seconds, and `heather run` 6. Before the optimizer it was 5.5 and 1.8. Most of it is loading, and the optimizer's rules are loaded for each question: [[compiler-questions-load-the-rules-again]], [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
 - The theorem about the program of `heather run` ends at its first system call. [[executables-without-a-linker]] says what is missing for programs of one's own.
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
