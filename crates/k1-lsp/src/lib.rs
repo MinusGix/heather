@@ -7,6 +7,7 @@
 //! offending declaration until it is edited.
 
 pub mod hover;
+pub mod nav;
 pub mod protocol;
 pub mod supervisor;
 pub mod worker;

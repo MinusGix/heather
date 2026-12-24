@@ -3,6 +3,7 @@
 //! and checks open buffers incrementally via `EditorSession`.
 use crate::Resolver;
 use crate::hover::{goal_response, hover_response};
+use crate::nav::{definition, document_symbols, extract_workspace_roots, references, workspace_symbols};
 use crate::protocol::{byte_at, hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
 use heather_k1_modules::Hash;
 use heather_k1_modules::editor::{CheckControl, Diagnostic, EditorSession, Severity};
@@ -94,6 +95,7 @@ pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> 
         sessions: BTreeMap::new(),
         direct_imports: BTreeMap::new(),
         skip: BTreeMap::new(),
+        workspace_roots: Vec::new(),
         dirty: Vec::new(),
         shutdown: false,
         exited: false,
@@ -148,6 +150,7 @@ struct Worker<'a, W: io::Write> {
     sessions: BTreeMap<String, EditorSession>,
     direct_imports: BTreeMap<String, Vec<PathBuf>>,
     skip: BTreeMap<String, BTreeSet<Hash>>,
+    workspace_roots: Vec<PathBuf>,
     dirty: Vec<String>,
     shutdown: bool,
     exited: bool,
@@ -181,6 +184,9 @@ impl<W: io::Write> Worker<'_, W> {
         let id = msg.get("id").cloned();
         match (method, id) {
             (Some("initialize"), Some(id)) => {
+                if let Some(params) = msg.get("params") {
+                    self.workspace_roots = extract_workspace_roots(params);
+                }
                 self.send(json!({
                     "jsonrpc": "2.0",
                     "id": id,
@@ -192,6 +198,10 @@ impl<W: io::Write> Worker<'_, W> {
                                 "save": { "includeText": false }
                             },
                             "hoverProvider": true,
+                            "definitionProvider": true,
+                            "referencesProvider": true,
+                            "documentSymbolProvider": true,
+                            "workspaceSymbolProvider": true,
                             "experimental": {
                                 "goalProvider": "heather/goal"
                             }
@@ -284,6 +294,24 @@ impl<W: io::Write> Worker<'_, W> {
             (Some("heather/goal"), Some(id)) => {
                 self.flush_dirty()?;
                 let result = self.handle_goal(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+            }
+            (Some("textDocument/documentSymbol"), Some(id)) => {
+                let result = self.handle_document_symbol(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+            }
+            (Some("workspace/symbol"), Some(id)) => {
+                let result = self.handle_workspace_symbol(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+            }
+            (Some("textDocument/definition"), Some(id)) => {
+                self.flush_dirty()?;
+                let result = self.handle_definition(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+            }
+            (Some("textDocument/references"), Some(id)) => {
+                self.flush_dirty()?;
+                let result = self.handle_references(&msg);
                 self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
             }
             (Some(_), Some(id)) => {
@@ -412,6 +440,81 @@ impl<W: io::Write> Worker<'_, W> {
         let Some(session) = self.sessions.get_mut(&uri) else { return Value::Null };
         let items = session.info_at(&text, byte);
         goal_response(&text, items, byte)
+    }
+
+    fn open_docs_by_path(&self) -> BTreeMap<PathBuf, String> {
+        self.documents
+            .iter()
+            .filter_map(|(uri, text)| Some((self.paths.get(uri)?.clone(), text.clone())))
+            .collect()
+    }
+
+    fn effective_workspace_roots(&self, fallback_file: Option<&Path>) -> Vec<PathBuf> {
+        if !self.workspace_roots.is_empty() {
+            return self.workspace_roots.clone();
+        }
+        fallback_file
+            .and_then(Path::parent)
+            .map(|p| vec![p.to_path_buf()])
+            .unwrap_or_default()
+    }
+
+    fn handle_document_symbol(&self, msg: &Value) -> Value {
+        let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) else {
+            return json!([]);
+        };
+        let Some(text) = self.documents.get(uri) else {
+            return json!([]);
+        };
+        Value::Array(document_symbols(text))
+    }
+
+    fn handle_workspace_symbol(&self, msg: &Value) -> Value {
+        let query = msg.pointer("/params/query").and_then(Value::as_str).unwrap_or("");
+        let open_docs = self.open_docs_by_path();
+        let fallback = open_docs.keys().next().map(PathBuf::as_path);
+        let roots = self.effective_workspace_roots(fallback);
+        Value::Array(workspace_symbols(query, &open_docs, &roots))
+    }
+
+    fn handle_definition(&mut self, msg: &Value) -> Value {
+        let Some((uri, pos)) = position_params(msg) else { return Value::Null };
+        let Some(text) = self.documents.get(&uri).cloned() else { return Value::Null };
+        let Some(path) = self.paths.get(&uri).cloned() else { return Value::Null };
+        let byte = byte_at(&text, pos.0, pos.1) as u32;
+        let Some(session) = self.sessions.get_mut(&uri) else { return Value::Null };
+        let imports = session.direct_import_targets();
+        let items = session.info_at(&text, byte).to_vec();
+        let upstream = session.upstream_sources();
+        definition(&path, &text, byte, &items, upstream, &imports)
+    }
+
+    fn handle_references(&mut self, msg: &Value) -> Value {
+        let Some((uri, pos)) = position_params(msg) else { return json!([]) };
+        let Some(text) = self.documents.get(&uri).cloned() else { return json!([]) };
+        let Some(path) = self.paths.get(&uri).cloned() else { return json!([]) };
+        let include_decl = msg
+            .pointer("/params/context/includeDeclaration")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let byte = byte_at(&text, pos.0, pos.1) as u32;
+        let open_docs = self.open_docs_by_path();
+        let roots = self.effective_workspace_roots(Some(&path));
+        let Some(session) = self.sessions.get_mut(&uri) else { return json!([]) };
+        let imports = session.direct_import_targets();
+        let items = session.info_at(&text, byte).to_vec();
+        let upstream = session.upstream_sources();
+        Value::Array(references(
+            &path,
+            &text,
+            byte,
+            include_decl,
+            &items,
+            upstream,
+            &imports,
+            &open_docs,
+            &roots,
+        ))
     }
 
     fn publish_diagnostics(&mut self, uri: &str, text: &str, diags: &[Diagnostic]) -> io::Result<()> {
