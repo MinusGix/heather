@@ -1357,6 +1357,8 @@ bytes that we emit.
   - The kernel doesn't interrupt the same instruction forever. A `rep movsb` may stop halfway as often as it likes, but
     has to finish at some point.
   - Processors keep running.
+- *Of a system call* (`Heeds` in [`Conversation`](../../lib/x86/Thread/Conversation.hthr)), for programs that make some: if the thread is back
+  from one, it shows a view that is an answer to it. It may never be back.
 
 **How this fits a real Linux process:**
 
@@ -1382,6 +1384,7 @@ bytes that we emit.
 | say that ranges don't overlap, and read memory after a write | `Range::Apart`, `Bytewise::word_written`, `write_elsewhere` ([`Ranges`](../../lib/x86/Thread/Ranges.hthr)) |
 | use a proof about some memory inside more memory | `Eventually::inside`. What wasn't given for writing stays as it was ([`Inside`](../../lib/x86/Thread/Inside.hthr)) |
 | get to the full machine | `Eventually::on_machine` ([`Machine`](../../lib/x86/Thread/Programs/Machine.hthr)) |
+| say what a program asks the kernel for, also one without an end | `Talks` ([`Talks`](../../lib/x86/Thread/Talks.hthr)). `calls_of_a_run` takes it to the full machine ([`Conversation`](../../lib/x86/Thread/Conversation.hthr), and [an example](../../lib/x86/Thread/Programs/Hello.hthr)) |
 | know what an instruction can change | `Touches` ([`Touches`](../../lib/x86/Thread/Touches.hthr)) |
 
 **Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own
