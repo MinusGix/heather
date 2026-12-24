@@ -328,7 +328,8 @@ fn of_known(k: Known) → u64 { 1 }
 
     // A project can have a program and functions for C.
     home.refuses("hello", &["run"], &["src/main.hthr: this file has no `fn main`"]);
-    home.edit("hello/src/main.hthr", "// What it means", "import std::world::output;\n\nfn main(out: &mut Output) → u8 { let _ := out.send(if sum([1, 2]) = 3 { b\"three\\n\" } else { b\"no\\n\" }); 5 }\n\n// What it means");
+    home.edit("hello/src/main.hthr", "import std::word;\n", "import std::word;\nimport std::world::output;\n");
+    home.edit("hello/src/main.hthr", "// Both sides", "fn main(out: &mut Output) → u8 { let _ := out.send(if sum([1, 2]) = 3 { b\"three\\n\" } else { b\"no\\n\" }); 5 }\n\n// Both sides");
     let out = home.heather("hello/src").env("PATH", "").arg("run").output().unwrap();
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(5), &b"three\n"[..], &b""[..]));
     home.refuses("hello", &["build", "--proof", "proof.hthr"], &["--proof takes one of them"]);
