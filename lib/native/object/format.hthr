@@ -15,8 +15,6 @@ import std::data::bitvec::core;
 import std::data::list::list;
 
 namespace Elf {
-    fn Byte → Sort { BitVec(8) }
-
     // `let x <- a; …` goes on with what `a` found, and `<- check(…);` only if the test holds.
     fn bind<A, B>(o: Option<A>, next: A → Option<B>) → Option<B> {
         match o {
@@ -30,7 +28,7 @@ namespace Elf {
     // ## Rows of numbers
     // All tables of the format are rows of numbers of fixed widths. The lowest byte comes first.
     // Each of these gives what it read, and the rest of the file.
-    fn read_number(width: Nat) → List<Byte> → Option<Pair<Nat, List<Byte>>> {
+    fn read_number(width: Nat) → List<u8> → Option<Pair<Nat, List<u8>>> {
         match width {
             Zero => λ file => Some((0, file)),
             Succ(_) with (upper) => λ file => match file {
@@ -51,7 +49,7 @@ namespace Elf {
         }
     }
 
-    fn read_row(widths: List<Nat>) → List<Byte> → Option<Pair<Row(widths), List<Byte>>> {
+    fn read_row(widths: List<Nat>) → List<u8> → Option<Pair<Row(widths), List<u8>>> {
         match widths {
             Nil => λ file => Some(((), file)),
             Cons(w, _) with (more) => λ file => {
@@ -62,7 +60,7 @@ namespace Elf {
         }
     }
 
-    fn read_rows(widths: List<Nat>, count: Nat) → List<Byte> → Option<List<Row(widths)>> {
+    fn read_rows(widths: List<Nat>, count: Nat) → List<u8> → Option<List<Row(widths)>> {
         match count {
             Zero => λ _ => Some(Nil),
             Succ(_) with (more) => λ file => {
@@ -167,17 +165,17 @@ namespace Elf {
         info: Nat,
         align: Nat,
         row: Nat,
-        content: List<Byte>
+        content: List<u8>
     }
 
     // `size` bytes from a place on.
-    fn slice(file: List<Byte>, at_, size: Nat) → Option<List<Byte>> {
+    fn slice(file: List<u8>, at_, size: Nat) → Option<List<u8>> {
         <- check(leb(at_ + size, len(file)));
         Some(take(drop(file, at_), size))
     }
 
     // An object file gives no addresses. That is the linker's work.
-    fn read_part(file: List<Byte>, row: Row(section_widths)) → Option<Part> {
+    fn read_part(file: List<u8>, row: Row(section_widths)) → Option<Part> {
         let (name, kind, flags, address, at_, size, link, info, align, row, _) := row;
         let kind <- kind_of(kind);
         let use_ <- use_of(flags);
@@ -188,7 +186,7 @@ namespace Elf {
 
     // No byte of the file belongs to two sections. Here they also have to be in order, each
     // after the end of the one before.
-    fn read_parts(file: List<Byte>, rows: List<Row(section_widths)>) → Nat → Option<List<Part>> {
+    fn read_parts(file: List<u8>, rows: List<Row(section_widths)>) → Nat → Option<List<Part>> {
         match rows {
             Nil => λ _ => Some(Nil),
             Cons(row, _) with (more) => λ end => {
@@ -212,7 +210,7 @@ namespace Elf {
 
     // ## Names
     // A name goes from its place to the next zero.
-    fn read_name(names: List<Byte>) → Option<List<Byte>> {
+    fn read_name(names: List<u8>) → Option<List<u8>> {
         match names {
             Nil => None,
             Cons(b, _) with (rest) => if same(BitVec::toNat(b), 0) { Some(Nil) } else {
@@ -222,7 +220,7 @@ namespace Elf {
         }
     }
 
-    fn names_in(parts: List<Part>, k: Nat) → Option<List<Byte>> {
+    fn names_in(parts: List<Part>, k: Nat) → Option<List<u8>> {
         let part <- numbered(parts, k);
         match part.kind {
             names => Some(part.content),
@@ -232,14 +230,14 @@ namespace Elf {
 
     // ## The file as a whole
     struct Section {
-        name: List<Byte>,
+        name: List<u8>,
         use_: Use,
-        content: List<Byte>
+        content: List<u8>
     }
 
     // A function that other files can call. It starts `value` bytes after the start of its section.
     struct Symbol {
-        name: List<Byte>,
+        name: List<u8>,
         section: Nat,
         value: Nat,
         size: Nat
@@ -250,7 +248,7 @@ namespace Elf {
         symbols: List<Symbol>
     }
 
-    fn read_sections(names: List<Byte>, parts: List<Part>) → Option<List<Section>> {
+    fn read_sections(names: List<u8>, parts: List<Part>) → Option<List<Section>> {
         match parts {
             Nil => Some(Nil),
             Cons(part, _) with (more) => {
@@ -262,7 +260,7 @@ namespace Elf {
     }
 
     // 18 is a global function, and visibility 0 is the usual one. It lies inside a section.
-    fn read_symbol(names: List<Byte>, parts: List<Part>, row: Row(symbol_widths)) → Option<Symbol> {
+    fn read_symbol(names: List<u8>, parts: List<Part>, row: Row(symbol_widths)) → Option<Symbol> {
         let (name, binding, visibility, section, value, size, _) := row;
         let name <- read_name(drop(names, name));
         let part <- numbered(parts, section);
@@ -270,7 +268,7 @@ namespace Elf {
         Some(Symbol::mk(name, section, value, size))
     }
 
-    fn read_symbols(names: List<Byte>, parts: List<Part>, rows: List<Row(symbol_widths)>) → Option<List<Symbol>> {
+    fn read_symbols(names: List<u8>, parts: List<Part>, rows: List<Row(symbol_widths)>) → Option<List<Symbol>> {
         match rows {
             Nil => Some(Nil),
             Cons(row, _) with (more) => {
@@ -281,7 +279,7 @@ namespace Elf {
         }
     }
 
-    fn same_name(xs: List<Byte>) → List<Byte> → Bool {
+    fn same_name(xs: List<u8>) → List<u8> → Bool {
         match xs {
             Nil => λ ys => match ys {
                 Nil => true,
@@ -294,14 +292,14 @@ namespace Elf {
         }
     }
 
-    fn is_among(name: List<Byte>, names: List<List<Byte>>) → Bool {
+    fn is_among(name: List<u8>, names: List<List<u8>>) → Bool {
         match names {
             Nil => false,
             Cons(other, _) with (rest) => same_name(name)(other) || rest
         }
     }
 
-    fn all_differ(names: List<List<Byte>>) → Bool {
+    fn all_differ(names: List<List<u8>>) → Bool {
         match names {
             Nil => true,
             Cons(name, names) with (rest) => ! is_among(name, names) && rest
@@ -346,7 +344,7 @@ namespace Elf {
     }
 
     // What a file says, if it follows the format.
-    fn read(file: List<Byte>) → Option<Object> {
+    fn read(file: List<u8>) → Option<Object> {
         let first <- read_row(header_widths)(file);
         let header <- header_of(first.fst);
         let rows <- read_rows(section_widths, header.count)(drop(file, header.sections));

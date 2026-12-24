@@ -30,7 +30,7 @@ import self::linked;
 
 namespace Native {
     // The compiler's bytes for `f`, if its tests passed.
-    fn bytes_for({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Option<List<Byte>> {
+    fn bytes_for({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Option<List<u8>> {
         let c := compile_native(n);
         if c.ok { Some(c.bytes) } else { None }
     }
@@ -58,7 +58,7 @@ namespace Elf {
         apart: (i: Nat) → (a: Linear) → Range::Has(Native::return_range(f), a) → Range::Has(A.at_(i), a) → Empty
     }
 
-    theorem low_end(la: Linear, code: List<Byte>, h: BitVec::toNat(la) + len(code) < pow(2, 47)): Native::Low(Native::after_bytes(la, List::length(code))) {
+    theorem low_end(la: Linear, code: List<u8>, h: BitVec::toNat(la) + len(code) < pow(2, 47)): Native::Low(Native::after_bytes(la, List::length(code))) {
         have n: BitVec::toNat(Native::after_bytes(la, List::length(code))) = BitVec::toNat(la) + len(code) := chain(map_eq(λ(n: Nat) => BitVec::toNat(BitVec::add(la, BitVec::ofNat(n))), _, _, length_same(code)), place_number(la, len(code), h));
         eq_subst_l(λ(k: Nat) => Lt(k, pow(2, 47)), n, h)
     }
@@ -74,17 +74,17 @@ namespace Elf {
 
     // **Whoever links and loads `file` and calls `name` gets what `f` returns**, for all
     // arguments, and wherever the file and the stack are.
-    fn Exported(file, name: List<Byte>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f)) → Sort(1) { (own: Rights) → (address: List<Byte> → Linear) → Linked(file, own, address) → Native::Implements(n.how)(f, λ vs r => AnswersAt(n, own, address(name), vs, r)) }
+    fn Exported(file, name: List<u8>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f)) → Sort(1) { (own: Rights) → (address: List<u8> → Linear) → Linked(file, own, address) → Native::Implements(n.how)(f, λ vs r => AnswersAt(n, own, address(name), vs, r)) }
 
     // The hypotheses are all ones that the kernel computes, except `runs`, which is the theorem
     // about the function's code in the compiler's language.
-    theorem exported({ fs: List<Function> }, { file: List<Byte> }, written: object(fs) = Some(file), { name, bytes: List<Byte> }, in_: Mem(Function::mk(name, bytes), fs), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), code: Native::bytes_for(n) = Some(bytes), p: Native::Program(), h: Native::LinkedCode(A, f, n, p)): Exported(file, name, n) {
+    theorem exported({ fs: List<Function> }, { file: List<u8> }, written: object(fs) = Some(file), { name, bytes: List<u8> }, in_: Mem(Function::mk(name, bytes), fs), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), code: Native::bytes_for(n) = Some(bytes), p: Native::Program(), h: Native::LinkedCode(A, f, n, p)): Exported(file, name, n) {
         let c := Native::compile_native(n);
         have both: Pair<c.ok = true, c.bytes = bytes> := when_written(c.ok, c.bytes, bytes, code);
         λ own address l => {
             let there := function_there(written, l, Function::mk(name, bytes), in_);
             Native::implements_each(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r), λ vs r => AnswersAt(n, own, address(name), vs, r), λ vs r goes s A slots to regs x call given => {
-                have start_: Native::Start(own, s, Native::changing(c.wrote), A, address(name), to, c.bytes, regs, x) := Native::Start::mk(call.at_, eq_subst_l(λ(b: List<Byte>) => Rights::Holds(own, address(name), b), both.snd, there.there), eq_subst_l(λ(b: List<Byte>) => Native::Low(Native::after_bytes(address(name), List::length(b))), both.snd, low_end(address(name), bytes, there.low)), call.sp, call.regs, call.kept, call.caller, call.back, call.apart);
+                have start_: Native::Start(own, s, Native::changing(c.wrote), A, address(name), to, c.bytes, regs, x) := Native::Start::mk(call.at_, eq_subst_l(λ(b: List<u8>) => Rights::Holds(own, address(name), b), both.snd, there.there), eq_subst_l(λ(b: List<u8>) => Native::Low(Native::after_bytes(address(name), List::length(b))), both.snd, low_end(address(name), bytes, there.low)), call.sp, call.regs, call.kept, call.caller, call.back, call.apart);
                 Native::native_answers(n, both.fst, p, h.found, vs, r, goes)(own, s, A, slots, address(name), to, regs, x, start_, given)
             }, Native::runs(n, p, h))
         }

@@ -30,7 +30,7 @@ namespace Native {
         }
     }
 
-    fn unsupported(o: Op) → Option<List<Byte>> {
+    fn unsupported(o: Op) → Option<List<u8>> {
         match o {
             data(_, _) => Some(b"it has a table of constants"),
             unary(k, _) => if uncounted(k) { Some(b"it counts bits") } else { None },
@@ -46,7 +46,7 @@ namespace Native {
     }
 
     // The first thing in the program that the compiler has no code for.
-    fn missing({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Option<List<Byte>> {
+    fn missing({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Option<List<u8>> {
         match c {
             jump(_, _, _, _, _) => None,
             set(_, _, o, _, _) with (rest) => first_of(unsupported(o), rest),
@@ -57,7 +57,7 @@ namespace Native {
         }
     }
 
-    fn refusal({ A: Sort }, { f: A }, n: NativeCode(A, f)) → List<Byte> {
+    fn refusal({ A: Sort }, { f: A }, n: NativeCode(A, f)) → List<u8> {
         let r := n.routine;
         match missing(n.code) {
             Some(why) => why,
@@ -70,7 +70,7 @@ namespace Native {
     // ## The answer as one number
     // It starts with 1, and each byte multiplies by 256 and is added, so the evaluator
     // gives all of it at once.
-    fn as_number(bytes: List<Byte>) → Nat → Nat {
+    fn as_number(bytes: List<u8>) → Nat → Nat {
         match bytes {
             Nil => λ n => n,
             Cons(b, _) with (rest) => λ n => rest(n * 256 + BitVec::toNat(b))
@@ -87,7 +87,7 @@ namespace Native {
 namespace Elf {
     // Bytes that are written in lines, for `heather build`. One long string would be a term
     // that is nested as deeply as it has bytes, and there is a limit to that.
-    fn lines(each: List<List<Byte>>) → List<Byte> {
+    fn lines(each: List<List<u8>>) → List<u8> {
         match each {
             Nil => Nil,
             Cons(line, _) with (more) => append(line, more)
@@ -104,7 +104,7 @@ namespace Elf {
 
     // ## Two long files
     // `Refl()` goes one level deeper for each byte. This test doesn't.
-    theorem same_name_sound(xs: List<Byte>): (ys: List<Byte>) → same_name(xs)(ys) = true → xs = ys {
+    theorem same_name_sound(xs: List<u8>): (ys: List<u8>) → same_name(xs)(ys) = true → xs = ys {
         match xs {
             Nil => λ ys => match ys {
                 Nil => λ _ => Refl(),
@@ -114,23 +114,23 @@ namespace Elf {
                 Nil => λ h => by ground(h),
                 Cons(y, ys) => λ h => {
                     let b := both(same(BitVec::toNat(x), BitVec::toNat(y)), same_name(xs)(ys), h);
-                    cong_args(λ(b: Byte)(bs: List<Byte>) => Cons(b, bs), BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
+                    cong_args(λ(b: u8)(bs: List<u8>) => Cons(b, bs), BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
                 }
             }
         }
     }
 
-    fn is_file(made: Option<List<Byte>>, file: List<Byte>) → Bool {
+    fn is_file(made: Option<List<u8>>, file: List<u8>) → Bool {
         match made {
             None => false,
             Some(bytes) => same_name(bytes)(file)
         }
     }
 
-    theorem is_file_sound(made: Option<List<Byte>>, file: List<Byte>): is_file(made, file) = true → made = Some(file) {
+    theorem is_file_sound(made: Option<List<u8>>, file: List<u8>): is_file(made, file) = true → made = Some(file) {
         match made {
             None => λ h => by ground(h),
-            Some(bytes) => λ h => map_eq(λ(bs: List<Byte>) => Some(bs), _, _, same_name_sound(bytes, file, h))
+            Some(bytes) => λ h => map_eq(λ(bs: List<u8>) => Some(bs), _, _, same_name_sound(bytes, file, h))
         }
     }
 }

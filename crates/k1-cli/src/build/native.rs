@@ -267,7 +267,7 @@ fn proof(head: &str, functions: &[Compiled<'_>], object: &[u8]) -> String {
     for f in functions {
         out += &format!("    // `{0}` in the compiler's language, and its machine code.\n    fn {1}_native → Native({0}) {{ by read }}\n\n    theorem {1}_code: Native::bytes_for({1}_native) = Some({2}) {{ chain(Refl(), Refl()) }}\n\n", f.path, f.name, literal(&f.code));
     }
-    out += &format!("    fn functions → List<Elf::Function> {{ {} }}\n\n    // The object file.\n    fn file → List<Elf::Byte> {{ {} }}\n\n    theorem written: Elf::object(functions) = Some(file) {{ Elf::is_file_sound(Elf::object(functions), file, chain(Refl(), Refl())) }}\n", list(functions), literal(object));
+    out += &format!("    fn functions → List<Elf::Function> {{ {} }}\n\n    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem written: Elf::object(functions) = Some(file) {{ Elf::is_file_sound(Elf::object(functions), file, chain(Refl(), Refl())) }}\n", list(functions), literal(object));
     for (i, f) in functions.iter().enumerate() {
         let place = format!("{}Inl(Refl()){}", "Inr(".repeat(i), ")".repeat(i));
         let program = format!("Native::Program::with_native(Native::Program::empty(), {}_native)", f.name);
