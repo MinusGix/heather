@@ -182,8 +182,8 @@ pub(super) struct Values {
     pub ctx: Vec<Local>,
     /// Types so far. Closed terms are under environment 0. An open one is under
     /// the context from the innermost variable that it mentions. That fixes all
-    /// variables that it mentions, with their types: no number for a variable is
-    /// used twice, and what is outside of one never changes. See section 6 of
+    /// variables that it mentions, with their types: no two variables share an
+    /// environment, and what is outside of one never changes. See section 6 of
     /// `docs/kernel/k1-fast-kernel-design.md`.
     pub inferred: HashMap<(E, N), T>,
     /// With [Arena::doubts], the terms in each context that were looked at again.
