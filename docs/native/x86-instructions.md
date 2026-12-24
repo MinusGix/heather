@@ -89,10 +89,10 @@ halfway.
 
 ### Who makes sure that the direction flag is clear
 
-`rep movsb` copies upwards if the flag DF is clear and downwards if it's set. The calling rules on Linux promise that it's clear at each call. Compiled code doesn't believe that. Two ways not to are built and proved today, and [question 163](../questions.md) decides which one stays:
+`rep movsb` copies upwards if the flag DF is clear and downwards if it's set. The calling rules on Linux promise that it's clear at each call. Compiled code doesn't believe that. Two ways not to are built and proved today:
 
-- **At each border:** `cld` is the first instruction of a program, and of each function that others may call from C ([more](compiler-design.md#who-makes-sure-of-a-precondition)).
-- **Where it's needed:** `cld` stands right in front of the string instruction. Then nothing else in the program needs the flag, and a function without string instructions has no `cld`.
+- **Where it's needed:** `cld` stands right in front of the string instruction. Then nothing else in the program needs the flag, and a function without string instructions has no `cld`. This one stays (question 163, Minus, 2026-12-24).
+- **At each border:** `cld` is the first instruction of a program, and of each function that others may call from C ([more](compiler-design.md#who-makes-sure-of-a-precondition)). It will be taken out.
 
 A second `cld` is never wrong, only one too many. The rest is the same for both:
 
