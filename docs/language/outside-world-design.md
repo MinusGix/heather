@@ -488,7 +488,7 @@ proved, not even for a tiny program. Both come before more library.
 | | What it speaks of | In |
 | --- | --- | --- |
 | **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `terminal` `clock` `logged` |
-| **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Input`, `Console` | `write` `read` `console` |
+| **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Input`, `Console` | `write` `paged` `read` `console` |
 | **What Linux's calls answer** | It did it, a signal came first, or it failed. It may take or give less than was asked for: `Send`, `Receive`, `Open`, `Rename`, `Tell` | `linux` |
 
 `main` has what stands around a `main`, and `pretend` a Linux for tests, which answers what the test says. All three assumptions hold there, so they don't contradict each other.
@@ -573,6 +573,8 @@ So a program can measure and give up after some time, and its theorem says what 
 - **A file is given back to the disk that it came from:** `disk.close(file)`. At first a file closed itself, by a function to `Unit`. Such a function says nothing, so no theorem could tell a program that closes its files from one that doesn't, and a compiler could have left the call out ([question 153](../questions.md)).
 - **`Run` wasn't needed** ([question 150](../questions.md), §9).
 - **`Ignore` and `Undisturbed` aren't there**, since no program asked for them.
+
+**What a compiled program gets** is in `output`, `input` and `disk`: `Output`, `Errors`, `StandardInput` and `StandardDisk`, each with what Linux will answer in it. A program can be written for any of them, `R: Read` or `D: Files<R>`, or name them. `StandardDisk::opens_name` is an example of what can be said there: whatever Linux answers, `disk.open(name)` asks it to open `name`, and for nothing else.
 
 **What isn't there yet:** adding to a file, reading from the middle, folders, `stat`, the environment, the date, waiting, sockets. Without `stat`, `cat` can't refuse an output that is also one of its inputs, as GNU's does.
 `disk.close(file)` closes a file, and nothing stops a program from forgetting it. That is for the used-once condition (§6).
@@ -953,6 +955,8 @@ It speaks of all ways to cut the text, since a caller doesn't know how `cat` cut
 So the buffer remembers the first trouble, as `bufio.Writer` in Go does. `close` returns the answer *and* what is behind the buffer, since the program goes on with that also after an error.
 
 **`Buffered::given`: nobody outside sees the buffer.** If a program gave `t` to the buffer, then what is behind it was given `t`, with the answer of `close`. And if `close` says `Ok`, no write before it said anything else. With it, what is proved about `cat` for any output holds for the program that `main` runs, too.
+
+**It makes no difference how a program cuts its texts.** A buffer always sends full pages of 4096 bytes. So `write(s ++ t)` is `write(s)` and then `write(t)`: the buffer is the same afterwards, and so is what it sent, call by call (`Buffered::write_append`). A compiled program needs that, since code has no place for a joined text. It has [`Paged`](../../lib/std/world/paged.hthr), a page and how many bytes of it are used, and `Paged::same` says that this is `Buffered`.
 
 There is no theorem about the text of an open buffer any more. What should it be after a failure: what was accepted, or what arrived? It was the first, which is why the failure had to be remembered elsewhere.
 
