@@ -41,7 +41,7 @@ namespace Native {
     fn the_memory → Ty { Ty::thing(Lent::memory) }
 
     // A value that is a word, and nothing else.
-    fn plain(t: Ty) → Bool {
+    fn is_plain(t: Ty) → Bool {
         match t {
             word(_) => true,
             bit => true,
@@ -52,7 +52,7 @@ namespace Native {
     fn all_plain(us: List<Ty>) → Bool {
         match us {
             Nil => true,
-            Cons(u, _) with (rest) => Bool::and(plain(u), rest)
+            Cons(u, _) with (rest) => Bool::and(is_plain(u), rest)
         }
     }
 
@@ -179,7 +179,7 @@ namespace Native {
         }
     }
 
-    fn left_out(s: Space, start: u64, ways: Ways()) → Left(ways) → Left(ways_out(ways)) {
+    fn outcome_out(s: Space, start: u64, ways: Ways()) → Left(ways) → Left(ways_out(ways)) {
         match ways {
             Nil => |x| x,
             Cons(us, rest_) with (rest) => |x: Or<Vals(us), Left(rest_)>| match x {
@@ -215,7 +215,7 @@ namespace Native {
         there: Space::Has(v.fst, v.snd.fst, v.snd.snd.fst),
         runs: D(Entrance::inside(e), (Space::part(v.fst, v.snd.fst, v.snd.snd.fst), v.snd.snd.snd), r),
         long: left_as_long((v.snd.snd.fst: u64).toNat(), e.ways)(r),
-        is_: left_out(v.fst, v.snd.fst, e.ways)(r) == x
+        is_: outcome_out(v.fst, v.snd.fst, e.ways)(r) == x
     }
 
     fn Through(D: Does(), e: Entrance) → Vals(Entrance::params(e)) → Left(ways_out(e.ways)) → Sort { |v, x| Exists<Left(e.ways)>(|r| ThroughAs(D, e, v, x, r)) }
