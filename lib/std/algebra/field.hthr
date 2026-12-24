@@ -12,6 +12,11 @@ class Archimedean<A: OrderedField> {
     below_nat: ∀ x: A, ∃ n: Nat, x < A.of_nat(n),
 }
 
+// A field in which a program can divide: it finds the inverse of a number, or that the number is 0. The real numbers aren't one.
+class DecidableField<K: CommRing> {
+    inverse: ∀ x: K, x ≈ 0 ∨ ∃ y: K, x * y ≈ 1,
+}
+
 fn half<K: OrderedField>(x: K) → K { x * K.inv(2, Inr(K.two_pos)) }
 
 namespace OrderedField<K: OrderedField> {

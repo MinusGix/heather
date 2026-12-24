@@ -1,5 +1,6 @@
 // The numbers mod a prime are a field.
 export import self::units;
+import std::algebra::field;
 
 // Everything but `0` has an inverse. `x⁻¹` and `x / y` look for `¬(x ≈ 0)` in scope, and
 // `ring` knows what they are.
@@ -52,6 +53,16 @@ fn Mod::field({ p: ℕ }, h: Prime(p)) → Field<Mod(p)> {
         inv: λ x _ => x.inverse,
         mul_inv: λ x other => Mod::mul_inverse(h.pos, h.invertible(other)),
         one_ne_zero: h.one_ne_zero,
+    }
+}
+
+// For a program that has to find out whether a number is 0, such as `solve` in `std::linear`.
+fn Mod::decidable_field({ p: ℕ }, h: Prime(p)) → DecidableField<Mod(p)> {
+    DecidableField {
+        inverse: λ x => match (Mod::decide: Decide<x = 0>).dec {
+            Inl(zero) => Inl(zero),
+            Inr(other) => Inr(⟨x.inverse, Mod::mul_inverse(h.pos, h.invertible(other))⟩),
+        },
     }
 }
 

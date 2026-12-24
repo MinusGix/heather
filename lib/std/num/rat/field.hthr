@@ -1,6 +1,7 @@
 // The rational numbers are an ordered field.
 export import std::num::rat;
 export import std::algebra::field;
+import std::core::relation::props;
 
 fn Rat::of_nat(n: Nat) → Rat { ofInt(OfNat(n)) }
 
@@ -61,6 +62,17 @@ theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
     calc {
         x < y := h,
         <= y + z := OrderedRing::le_add(y, hz),
+    }
+}
+
+inst fn Rat::same_decidable → DecidableRel<Rat>(rSame) { DecidableRel::mk(same_dec) }
+
+inst fn Rat::decidable_field → DecidableField<Rat> {
+    DecidableField {
+        inverse: λ x => match same_dec(x, rzero()) {
+            Inl(zero) => Inl(zero),
+            Inr(other) => Inr(⟨recip(x), mul_recip(x, other)⟩),
+        },
     }
 }
 
