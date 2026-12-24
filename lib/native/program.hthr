@@ -7,6 +7,7 @@ import self::value;
 import self::scope;
 import self::op;
 import self::code;
+import self::given;
 import self::move;
 
 namespace Native {
@@ -52,12 +53,13 @@ namespace Native {
     }
 
     // ## Programs
-    // The code of each routine, where there is one.
+    // The code of each routine, where there is one. A routine that the program doesn't have can be
+    // a system call. What these do is the same for all programs.
     fn Program → Sort { (f: Routine) → Option<Code(f.ways, Table::of_list(f.params))> }
 
     fn RunsOnce(D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways)) → Sort {
         match body {
-            None => Empty,
+            None => Gives(f, given(f), v, x),
             Some(c) => Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
         }
     }
@@ -94,7 +96,7 @@ namespace Native {
 
     theorem once_one_way(D: Does(), one: OneWay(D), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x, y: Left(f.ways)): RunsOnce(D, f, body, v, x) → RunsOnce(D, f, body, v, y) → x == y {
         match body {
-            None => |h, _| false_elim(h),
+            None => gives_one_way(f, given(f), v, x, y),
             Some(c) => one_way(D, one, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, y)
         }
     }

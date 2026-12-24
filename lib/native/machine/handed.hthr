@@ -151,33 +151,6 @@ namespace Native {
         given: GivenInside(areas, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem)))
     }
 
-    // The routine returns `r`, and has changed nothing but the bytes of its buffers.
-    struct ComesBack(own: Rights, f: Frame(own), o: Layout, g: Routine, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
-        areas: Areas(own, f, changing((o.sums(g)).wrote)),
-        exact: (i: Nat) → areas.at_(first_own + i) = handed_ranges(f, o, g, regs, x.mem)(i),
-        comes: Comes_alone(o, g, r, f, areas, to, regs, x)
-    }
-
-    struct Handled(own: Rights, f: Frame(own), o: Layout, g: Routine, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
-        separate: HandedSeparate(f, o, g, regs, x.mem) → ComesBack(own, f, o, g, r, to, regs, x),
-        mixed: (HandedSeparate(f, o, g, regs, x.mem) → Empty) → Eventually(own, Stopped(own, f, x), x)
-    }
-
-    // **A call of `g` at `at_` with these arguments** comes back with `r` if the buffers are
-    // separate, and stops the program if they aren't. The code of `g` itself starts at `home`.
-    fn Handles(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Handled(own, f, o, g, r, to, regs, x) }
-
-    // **A call of `g` at `at_` with these arguments** stops the program, however the buffers lie.
-    fn Refuses(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Eventually(own, Stopped(own, f, x), x) }
-
-    // ## Separate buffers
-    // The state in which the routine finds its arguments.
-    fn found_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Mach { first_words(append((from_inside(o.slots(g), o.conv(g))).kept, (from_inside(o.slots(g), o.conv(g))).args), entered(f, regs, bare(m))) }
-
-    theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): Handed(passed(f, o, g, regs, m), Succ(len((o.conv(g)).kept)), found_words(f, o, g, regs, m)) { λ i => map_eq((entered(f, regs, bare(m))).at, _, _, argument_inside(o.slots(g), o.conv(g), i)) }
-
-    theorem handed_inside({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), i: Nat): Range::Inside(handed_ranges(f, o, g, regs, x.mem)(i), h.areas.at_(first_own + i)) { spans_inside(h.areas, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, flip(no_step(_)), h.given, i, first_own + i, Refl()) }
-
     // Number 0 has its own area, a thing has none, and the buffers have theirs.
     fn all_ranges(first: Range, own: Nat → Range) → Nat → Range {
         λ i => match i {
@@ -199,6 +172,35 @@ namespace Native {
             Succ(Succ(Succ(Succ(Succ(Succ(i)))))) => each(i)
         }
     }
+
+    // The routine returns `r`, and has changed nothing but the bytes of its buffers. A buffer
+    // that comes back is a part of one that it got, or of the constants.
+    struct ComesBack(own: Rights, f: Frame(own), o: Layout, g: Routine, home: Linear, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
+        areas: Areas(own, f, changing((o.sums(g)).wrote)),
+        constants: HasConstants(own, f, changing((o.sums(g)).wrote), areas, o.constants, home),
+        exact: (i: Nat) → areas.at_(i) = all_ranges(areas.at_(0), handed_ranges(f, o, g, regs, x.mem))(i),
+        comes: Comes_alone(o, g, r, f, areas, to, regs, x)
+    }
+
+    struct Handled(own: Rights, f: Frame(own), o: Layout, g: Routine, home: Linear, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
+        separate: HandedSeparate(f, o, g, regs, x.mem) → ComesBack(own, f, o, g, home, r, to, regs, x),
+        mixed: (HandedSeparate(f, o, g, regs, x.mem) → Empty) → Eventually(own, Stopped(own, f, x), x)
+    }
+
+    // **A call of `g` at `at_` with these arguments** comes back with `r` if the buffers are
+    // separate, and stops the program if they aren't. The code of `g` itself starts at `home`.
+    fn Handles(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Handled(own, f, o, g, home, r, to, regs, x) }
+
+    // **A call of `g` at `at_` with these arguments** stops the program, however the buffers lie.
+    fn Refuses(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Eventually(own, Stopped(own, f, x), x) }
+
+    // ## Separate buffers
+    // The state in which the routine finds its arguments.
+    fn found_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Mach { first_words(append((from_inside(o.slots(g), o.conv(g))).kept, (from_inside(o.slots(g), o.conv(g))).args), entered(f, regs, bare(m))) }
+
+    theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): Handed(passed(f, o, g, regs, m), Succ(len((o.conv(g)).kept)), found_words(f, o, g, regs, m)) { λ i => map_eq((entered(f, regs, bare(m))).at, _, _, argument_inside(o.slots(g), o.conv(g), i)) }
+
+    theorem handed_inside({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), i: Nat): Range::Inside(handed_ranges(f, o, g, regs, x.mem)(i), h.areas.at_(first_own + i)) { spans_inside(h.areas, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, flip(no_step(_)), h.given, i, first_own + i, Refl()) }
 
     // The areas that the routine's theorem is about: the constants as they are, and of each
     // buffer only its own bytes. Nobody can write to the constants, so no buffer that
@@ -247,7 +249,7 @@ namespace Native {
     // Without a pair that could be mixed up, nothing has to be tested.
     theorem never_mixed({ own: Rights }, f: Frame(own), o: Layout, g: Routine, none: mixable(o, g) = Nil, regs: Nat → Bits(64), m: Bytewise): HandedSeparate(f, o, g, regs, m) { found_separate(f, o, g, regs, m, map_eq(pairs_apart(passed(f, o, g, regs, m)), _, _, none)) }
 
-    theorem handles_plainly(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, none: mixable(o, g) = Nil, vs: Vals(g.params), r: Left(g.ways), h: Serves_alone(own, o, below, home, base, g, vs, r)): Handles(own, o, below, home, base, g, vs, r) { λ f slots enough to regs x call => Handled::mk(λ apart => ComesBack::mk(exact_areas(call, apart), λ i => Refl(), h(f, slots, enough, _, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))), λ no => false_elim(no(never_mixed(f, o, g, none, regs, x.mem)))) }
+    theorem handles_plainly(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, none: mixable(o, g) = Nil, vs: Vals(g.params), r: Left(g.ways), h: Serves_alone(own, o, below, home, base, g, vs, r)): Handles(own, o, below, home, base, g, vs, r) { λ f slots enough to regs x call => Handled::mk(λ apart => ComesBack::mk(exact_areas(call, apart), exact_has(call, apart), λ i => Refl(), h(f, slots, enough, _, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))), λ no => false_elim(no(never_mixed(f, o, g, none, regs, x.mem)))) }
 
     theorem refuses_plainly(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, none: mixable(o, g) = Nil, vs: Vals(g.params), h: Stops(own, o, below, home, base, g, vs)): Refuses(own, o, below, home, base, g, vs) {
         λ f slots enough to regs x call => {
@@ -291,7 +293,7 @@ namespace Native {
                 let A := exact_areas(call, apart);
                 let arr := exact_arrived(call, apart);
                 have yes: pairs_apart(words, mixable(o, g)) = true := pairs_needed(words, spans(g.params)(0))(changes(o, g), apart);
-                ComesBack::mk(A, λ i => Refl(), after_yes(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, then, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, A, home, exact_has(call, apart), to, regs, x, arr, given_words(n)(words), raw_given(A, o, g, n, regs, x.mem), true, told(yes, tells(words)))))
+                ComesBack::mk(A, exact_has(call, apart), λ i => Refl(), after_yes(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, then, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, A, home, exact_has(call, apart), to, regs, x, arr, given_words(n)(words), raw_given(A, o, g, n, regs, x.mem), true, told(yes, tells(words)))))
             }, λ mixed => refused(own, o, g, base, e, h.stub, f, slots, regs, x, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, call.areas, home, call.has, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), false, told(found_mixed(f, o, g, regs, x.mem, mixed), tells(words)))))
         }
     }

@@ -33,6 +33,8 @@ import native::machine::called_back;
 import native::machine::target;
 import native::machine::parts;
 import native::machine::program;
+import native::machine::given;
+import native::given;
 import native::machine::compiled;
 import native::compile;
 import native::machine::guarded;
@@ -58,6 +60,8 @@ namespace Native {
     fn Facts::summary(x: Facts) → Summary { Summary::mk(x.wrote, nth_home(x.back)) }
 
     struct Placed {
+        // What a debugger calls it. Nothing depends on that.
+        name: List<u8>,
         part: Part,
         // Whether it only looks at the arguments of another routine, and leaves them where
         // they are.
@@ -103,13 +107,33 @@ namespace Native {
     fn convention_of(guard: Bool, f: Routine) → Convention {
         match guard {
             true => looking(args_count(f), f.ways),
-            false => usual_convention(f)
+            false => plain_convention(f)
         }
     }
 
-    fn file_layout(all: Contents) → Layout { Layout::mk(λ f => convention_of(is_guard(find(all, f)), f), λ f => (facts_of(find(all, f))).summary, λ f => (facts_of(find(all, f))).slots, λ f => start_of(find(all, f)), all.tables) }
+    fn file_layout(all: Contents) → Layout { Layout::mk(λ f => convention_of(is_guard(find(all, f)), f), λ f => (facts_of(find(all, f))).summary, λ f => (facts_of(find(all, f))).slots, λ f => start_of(find(all, f)), all.tables, false) }
 
     // ## The tests
+    // A function that C calls can't ask the outside world. What it would get doesn't depend on
+    // the arguments alone.
+    fn asks_nothing(fs: List<Routine>) → Bool {
+        match calls_made_by(fs, Given::all) {
+            Nil => true,
+            Cons(_, _) => false
+        }
+    }
+
+    theorem asks_none(fs: List<Routine>, h: asks_nothing(fs) = true, c: Given, in_: Member(Given::routine(c), fs)): Empty {
+        have none: ((cs: List<Given>) → Member(c, cs) → match cs {
+            Nil => true,
+            Cons(_, _) => false
+        } = true → Empty) := λ cs in_ => match in_ {
+            Member::head(_) => λ no => impossible_ft(no),
+            Member::tail(_, _, _) => λ no => impossible_ft(no)
+        };
+        none(_, call_kept(fs, c, named_in(c, fs, in_), Given::all, in_all(c)), h)
+    }
+
     // The compiler makes these bytes of the routine, and its own tests pass. The optimizer uses
     // `rules`.
     fn made(rules: Optimize::Rules(), o: Layout, x: Placed) → Bool {
@@ -117,7 +141,7 @@ namespace Native {
         let better := Optimize::improved_part(Optimize::usual_tools(rules), x.part);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
-        and_then(m.ok, and_then((pick_code(o.conv, o.sums, o.constants, better)).fits, and_then(same(o.slots(f), m.done.slots), and_then(lines_give(Target::usual, lines)(x.code), Optimize::calls_no_more(Optimize::usual_tools(rules), x.part)))))
+        and_then(m.ok, and_then((pick_code(o.conv, o.sums, o.constants, better)).fits, and_then(same(o.slots(f), m.done.slots), and_then(lines_give(Target::usual, lines)(x.code), and_then(Optimize::calls_no_more(Optimize::usual_tools(rules), x.part), asks_nothing(calls_in(better.code)))))))
     }
 
     fn codes(all: List<Placed>) → List<u8> {
@@ -214,11 +238,18 @@ namespace Native {
     theorem file_there(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all))): InMemory(own, base, file_layout(all), choose_plan((file_layout(all)).conv), Optimize::improved_parts(ok.rules, routines(all))) {
         let t := Optimize::usual_tools(ok.rules);
         let here := λ(p: Part) => RoutineThere(own, base, file_layout(all), choose_plan((file_layout(all)).conv), p);
-        λ f c found => {
+        InMemory::mk(λ f c found => {
             let was := before_better(t, routines(all), f, c, found);
             let x := found_is(all, f, was.code, was.found);
             eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => here(Part::mk(f, c)), was.better, eq_subst_r(λ(p: Part) => here(Optimize::improved_part(t, p)), x.part, routine_there(ok.rules, own, base, _, x.x, placed_at(own, base, all, ok, there, _, x.x, x.is_))))
-        }
+        }, λ f c found g in_ _ => {
+            let was := before_better(t, routines(all), f, c, found);
+            let x := found_is(all, f, was.code, was.found);
+            let tests := both_true(_, _, (placed_at(own, base, all, ok, there, _, x.x, x.is_)).made_);
+            let last := both_true(_, _, (both_true(_, _, (both_true(_, _, tests.snd)).snd)).snd);
+            have quiet: asks_nothing(calls_in(c)) = true := eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => asks_nothing(calls_in(c)) = true, was.better, eq_subst_r(λ(p: Part) => asks_nothing(calls_in((Optimize::improved_part(t, p)).code)) = true, x.part, (both_true(_, _, last.snd)).snd));
+            match asks_none(_, quiet, g, in_) {}
+        })
     }
 
     // So its routines answer what the routines in the list return.
@@ -228,7 +259,7 @@ namespace Native {
             let x := found_is(all, f, c, found);
             let tests := both_true(_, _, (placed_at(own, base, all, ok, there, _, x.x, x.is_)).made_);
             let last := both_true(_, _, (both_true(_, _, (both_true(_, _, tests.snd)).snd)).snd);
-            eq_subst_r(λ(p: Part) => Optimize::calls_no_more(t, p) = true, x.part, last.snd)
+            eq_subst_r(λ(p: Part) => Optimize::calls_no_more(t, p) = true, x.part, (both_true(_, _, last.snd)).fst)
         };
         better_answers(ok.rules, own, base, _, _, routines(all), file_there(own, base, all, ok, there), tested)
     }

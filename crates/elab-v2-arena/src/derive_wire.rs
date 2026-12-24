@@ -48,26 +48,18 @@ fn error(e: builder::Error) -> Box<Error> {
     err
 }
 
-// Index the original accepted blocks without materializing generated terms.
-// A reference prefix is needed only for field types requiring normalization.
+// The declarations so far. Only field types that have to be computed need them
+// in the reference kernel.
 #[derive(Clone, Default)]
 pub(super) struct Prefix {
     /// By first slot, in order.
     pub(super) pending: Vec<(u32, Checked)>,
-    indexed: usize,
-    blocks: HashMap<u32, usize>,
+    /// How many of them are in `env`.
     replayed: usize,
     env: k::Env,
 }
 
 impl Prefix {
-    fn index(&mut self) {
-        for (i, (slot, d)) in self.pending.iter().enumerate().skip(self.indexed) {
-            if let Checked::Block(_) = d { self.blocks.insert(*slot, i); }
-        }
-        self.indexed = self.pending.len();
-    }
-
     pub(super) fn append(&mut self, mut slot: u32, batch: &mut Vec<Checked>) {
         for d in batch.drain(..) {
             let next = slot + d.width() as u32;
@@ -79,6 +71,7 @@ impl Prefix {
     pub(super) fn insert(&mut self, slot: u32, d: Checked) {
         let i = self.pending.partition_point(|p| p.0 < slot);
         self.pending.insert(i, (slot, d));
+        if i < self.replayed { (self.replayed, self.env) = (0, k::Env::default()); }
     }
 }
 
@@ -88,6 +81,8 @@ impl Module {
             let (slot, d) = &self.derivations.pending[self.derivations.replayed];
             let decl = self.reference_input(d, self.arity(*slot))
                 .map_err(|e| error(e.into()))?;
+            // Imports that nobody asked for are missing.
+            self.derivations.env.leave(*slot as usize);
             self.derivations.env.add(&decl, 100_000_000).map_err(|e| error(e.into()))?;
             self.derivations.replayed += 1;
         }
@@ -99,11 +94,11 @@ impl Module {
         req.target = self.families.get(&target).ok_or("expected inductive target")?.owner.clone();
         let name = req.name();
         self.fresh(&name)?;
-        self.derivations.index();
-        let &index = self.derivations.blocks.get(&target).ok_or("expected single inductive family")?;
+        let index = self.derivations.pending.binary_search_by_key(&target, |p| p.0).map_err(|_| "expected single inductive family")?;
         let d = &self.derivations.pending[index].1;
         let k::Decl::IndBlock(block) = self.reference_input(d, self.arity(target))
             .map_err(|e| error(e.into()))? else { return Err("expected inductive target".into()) };
+        self.settled()?;
         let payload_hash = payload(&block)?;
         let univ_params = block.univ_params;
         let derive = if req.kind == "ext" {

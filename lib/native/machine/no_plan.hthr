@@ -66,20 +66,30 @@ import self::parts;
 import self::called_back;
 import self::constants;
 import self::program;
+import self::given;
+import self::know;
+import native::given;
 
 namespace Native {
-    theorem either_last(a, b: Bool, h: b = true): either(a, b) = true {
-        match a {
-            true => Refl(),
-            false => h
-        }
-    }
-
-    theorem either_first(a, b: Bool, h: a = true): either(a, b) = true { map_eq(λ(a: Bool) => either(a, b), _, _, h) }
-
     // ## What C's convention has to say
     // A program can only get this wrong with more than eight words of results.
     fn few_results(f: Routine) → Bool { leb(results_count(f), len(result_places(usual_convention(f), f.ways))) }
+
+    // What holds of C's convention, and of the system calls, holds of the usual one.
+    theorem usual_cases(P: (f: Routine) → Convention → Sort, own: (f: Routine) → P(f, plain_convention(f)), theirs: (c: Given) → P(Given::routine(c), Given::convention(c)), f: Routine): P(f, usual_convention(f)) {
+        let Usual := λ(o: Option<Vals(f.params) → Left(f.ways)>) => P(f, match (match o {
+            None => None,
+            Some(_) => Given::named(f.name)
+        }) {
+            None => plain_convention(f),
+            Some(c) => Given::convention(c)
+        });
+        have by_kind: ((o: Option<Vals(f.params) → Left(f.ways)>) → native::given::Native::given(f) = o → Usual(o)) := λ o => match o {
+            None => λ _ => own(f),
+            Some(d) => λ is_ => eq_subst_r(Usual, is_, given_each(λ(f: Routine)(_: Vals(f.params) → Left(f.ways)) => P(f, usual_convention(f)), λ c => eq_subst_l(λ(v: Convention) => P(Given::routine(c), v), usual_given(c), theirs(c)), f, d, is_))
+        };
+        by_kind(_, Refl())
+    }
 
     fn calls_few(c: WordFlow()) → Bool {
         match c {
@@ -151,7 +161,12 @@ namespace Native {
     }
 
     // ## Every call can be made
-    theorem fits_usual(f: Routine, h: few_results(f) = true): fits(usual_convention(f), f) = true { chain(way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))), h) }
+    theorem fits_usual(f: Routine, h: few_results(f) = true): fits(usual_convention(f), f) = true {
+        let Fits := λ(f: Routine)(v: Convention) => leb(results_count(f), len(result_places(v, f.ways))) = true → fits(v, f) = true;
+        usual_cases(Fits, λ f h => chain(way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))), h), λ c => match c {
+            Given::write(_) => λ _ => Refl()
+        }, f)(h)
+    }
 
     theorem results_in_registers(words: Nat, ways: Ways()): all_regs_(result_places(system_v(words, ways), ways)) = true {
         match ways {
@@ -164,7 +179,10 @@ namespace Native {
     }
 
     theorem usual_can_call(up, n, m: Nat, le: up <= m, f: Routine, over: (usual_convention(f)).over <= up, h: few_results(f) = true): can_call(up, n, m, usual_convention(f), f) = true {
-        both_hold(_, _, leb_true(_, _, over), both_hold(_, _, fits_usual(f, h), both_hold(_, _, args_apart(up, n, m, le, args_count(f), f.ways, over), results_in_registers(args_count(f), f.ways))))
+        let Apart := λ(f: Routine)(v: Convention) => v.over <= up → and_then(places_apart(up, n, m, v.args), all_regs_(result_places(v, f.ways))) = true;
+        both_hold(_, _, leb_true(_, _, over), both_hold(_, _, fits_usual(f, h), usual_cases(Apart, λ f over => both_hold(_, _, args_apart(up, n, m, le, args_count(f), f.ways, over), results_in_registers(args_count(f), f.ways)), λ c => match c {
+            Given::write(_) => λ _ => Refl()
+        }, f)(over)))
     }
 
     theorem calls_made(up, n, m: Nat, le: up <= m, c: WordFlow()): flow_over(usual_convention, c) <= up → calls_few(c) = true → all_callable(up, n, m, usual_convention, c) = true {
@@ -296,5 +314,16 @@ namespace Native {
     // program itself is in the way (`picked.ok`), it and the routines that it calls have at
     // most eight words of results, and its frame is below 2 GiB. The code always fits what
     // the callers were told (`always_fits`).
-    theorem has_code(sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part, chosen: (pick_code(usual_convention, sums, all, x)).ok = true, few: leb(most_words(x.f.ways), len((usual_convention(x.f)).results)) = true, calls: calls_few((pick_code(usual_convention, sums, all, x)).code) = true, small: leb(Succ(8 * all_slots((finish(usual_convention, sums, all, plans, x)).slots, usual_convention(x.f))), pow(2, 31)) = true): built_ok(usual_convention, sums, all, plans, x) = true { both_hold(_, _, needs_no_plan(plans(x, pick_code(usual_convention, sums, all, x)), x.f.params, x.f.ways, _, chosen, few, calls), both_hold(_, _, usual_regs(args_count(x.f), x.f.ways), small)) }
+    theorem has_code(sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part, ours: given_of(x.f) = None, chosen: (pick_code(usual_convention, sums, all, x)).ok = true, few: leb(most_words(x.f.ways), len((usual_convention(x.f)).results)) = true, calls: calls_few((pick_code(usual_convention, sums, all, x)).code) = true, small: leb(Succ(8 * all_slots((finish(usual_convention, sums, all, plans, x)).slots, usual_convention(x.f))), pow(2, 31)) = true): built_ok(usual_convention, sums, all, plans, x) = true {
+        let f := x.f;
+        let picked := λ(v: Convention) => select_all(sums, changing((sums(f)).wrote), (sums(f)).back, all, edges_for(v, f.params), f.params, f.ways, x.code);
+        let done := λ(v: Convention) => finish_with(usual_convention, plans(x, picked(v)), v, f.params, f.ways, picked(v));
+        let Right := λ(v: Convention) => (picked(v)).ok = true → leb(most_words(f.ways), len(v.results)) = true → calls_few((picked(v)).code) = true → leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)) = true → and_then((done(v)).ok, and_then(of_regs(v), leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)))) = true;
+        have plain: Right(plain_convention(f)) := λ chosen few calls small => both_hold(_, _, needs_no_plan(plans(x, picked(plain_convention(f))), f.params, f.ways, _, chosen, few, calls), both_hold(_, _, usual_regs(args_count(f), f.ways), small));
+        have is_: usual_convention(f) = plain_convention(f) := map_eq(λ(o: Option<Given>) => match o {
+            None => plain_convention(f),
+            Some(c) => Given::convention(c)
+        }, _, _, ours);
+        eq_subst_l(Right, is_, plain)(chosen, few, calls, small)
+    }
 }

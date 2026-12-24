@@ -1,0 +1,113 @@
+// The arguments of a call, written into a program: words for the registers, and the bytes of the
+// buffers.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import native::value;
+import native::op;
+import native::machine::constants;
+import native::machine::convention;
+import native::machine::facts;
+import native::machine::frame;
+import native::machine::landed;
+import native::machine::select;
+import native::machine::shows;
+
+namespace Elf {
+    // A program that calls one function has nothing to lend it from the outside world.
+    fn only_data(us: List<Native::Ty>) → Bool {
+        match us {
+            Nil => true,
+            Cons(u, _) with (rest) => match u {
+                thing(_) => false,
+                _ => rest
+            }
+        }
+    }
+
+    // The items of all buffers, one buffer after another.
+    fn buffer_bytes(us: List<Native::Ty>) → Native::Vals(us) → List<u8> {
+        match us {
+            Nil => λ _ => Nil,
+            Cons(u, _) with (rest) => match u {
+                buffer(w) => λ vs => append(Native::table_bytes(w, vs.fst), rest(vs.snd)),
+                _ => λ vs => rest(vs.snd)
+            }
+        }
+    }
+
+    // The words that the arguments take, when these bytes start at `home` and the first of the
+    // buffers here is `k` bytes after that. A buffer has its address and its length.
+    fn argument_words(us: List<Native::Ty>) → Native::Vals(us) → (home: Linear) → (k: Nat) → List<Bits(64)> {
+        match us {
+            Nil => λ _ _ _ => Nil,
+            Cons(u, _) with (rest) => match u {
+                word(w) => λ vs home k => Cons(Bits::zext(64, vs.fst), rest(vs.snd, home, k)),
+                bit => λ vs home k => Cons(Native::bit_word(vs.fst), rest(vs.snd, home, k)),
+                buffer(w) => λ vs home k => Cons(Native::constant_at(home, k), Cons(BitVec::ofNat(len(vs.fst)), rest(vs.snd, home, k + len(Native::table_bytes(w, vs.fst))))),
+                thing(_) => λ vs home k => rest(vs.snd, home, k)
+            }
+        }
+    }
+
+    theorem word_kept(w: Native::Width, v: BitVec(Native::bits(w))): Native::low_part(w, Bits::zext(64, v)) = v {
+        match w {
+            w8 => BitVec::resize_round_trip(8, 64, le_of_leb(8, 64, Refl()), v),
+            w16 => BitVec::resize_round_trip(16, 64, le_of_leb(16, 64, Refl()), v),
+            w32 => BitVec::resize_round_trip(32, 64, le_of_leb(32, 64, Refl()), v),
+            w64 => BitVec::resize_self(64, v)
+        }
+    }
+
+    theorem fits_between(a, b, c, m, n: Nat, h: n = a + m, g: m = b + c): a + b <= n { by omega }
+
+    theorem part_between(front, xs, rest: List<u8>): Native::Part_of(xs, append(front, append(xs, rest)), len(front)) { Native::Part_of::mk(fits_between(_, _, _, _, _, Native::len_append(front, _), Native::len_append(xs, rest)), λ i small => chain(Native::at_second_list(front, append(xs, rest), i), Native::at_first_list(xs, rest)(i, small))) }
+
+    theorem next_word(a, i: Nat): a + 1 + i = a + Succ(i) { by omega }
+
+    theorem word_after(a, i: Nat): a + 2 + i = a + Succ(Succ(i)) { by omega }
+
+    theorem one_up(i, n: Nat, h: i < n): Succ(i) < Succ(n) { by omega }
+
+    theorem at_start(a: Nat): a = a + 0 { by omega }
+
+    // The words from number `a` on are these.
+    fn WordsAt(s: Native::Mach, a: Nat, ws: List<Bits(64)>) → Sort { (i: Nat) → i < len(ws) → s.at(a + i) = Native::word_at(ws, i) }
+
+    theorem word_first(s: Native::Mach, a: Nat, x: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, ws))): s.at(a) = x { chain(map_eq(s.at, _, _, at_start(a)), h(0, zero_below(_))) }
+
+    theorem words_later(s: Native::Mach, a: Nat, x: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, ws))): WordsAt(s, a + 1, ws) { λ i small => chain(map_eq(s.at, _, _, next_word(a, i)), h(Succ(i), one_up(_, _, small))) }
+
+    theorem words_after(s: Native::Mach, a: Nat, x, y: Bits(64), ws: List<Bits(64)>, h: WordsAt(s, a, Cons(x, Cons(y, ws)))): WordsAt(s, a + 2, ws) { λ i small => chain(map_eq(s.at, _, _, word_after(a, i)), h(Succ(Succ(i)), one_up(_, _, one_up(_, _, small)))) }
+
+    // **A routine finds the arguments** when it gets these words, and the bytes are in memory
+    // from `home` on. All buffers with a number lie among these bytes.
+    theorem arguments_there(area: Nat → Range, home: Linear, s: Native::Mach, us: List<Native::Ty>): only_data(us) = true → (vs: Native::Vals(us)) → (front: List<u8>) → (all: List<u8>) → all = append(front, buffer_bytes(us)(vs)) → len(all) < pow(2, 64) → ((i: Nat) → i < len(all) → s.mem.bytes(Native::constant_at(home, i)) = Native::word_at(all, i)) → ((j: Nat) → area(Native::first_own + j) = Range::mk(home, len(all))) → (a, k: Nat) → WordsAt(s, a, argument_words(us)(vs, home, len(front))) → Native::ParamsAt(area, us)(vs)(a)(Native::own_areas(us)(Native::first_own + k))(s) {
+        match us {
+            Nil => λ _ _ _ _ _ _ _ _ _ _ _ => (),
+            Cons(u, us) with (ih) => match u {
+                word(w) => λ plain vs front all is_ small there at_ a k h => (chain(map_eq(Native::low_part(w), _, _, word_first(_, _, _, _, h)), word_kept(w, vs.fst)), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
+                bit => λ plain vs front all is_ small there at_ a k h => (word_first(_, _, _, _, h), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
+                buffer(w) => λ plain vs front all is_ small there at_ a k h => {
+                    let xs := Native::table_bytes(w, vs.fst);
+                    let rest := buffer_bytes(us)(vs.snd);
+                    have part: Native::Part_of(xs, all, len(front)) := eq_subst_l(λ(all: List<u8>) => Native::Part_of(xs, all, len(front)), is_, part_between(front, xs, rest));
+                    have lies: Native::Lies(w, s.mem.bytes, area(Native::first_own + k), s.at(a), vs.fst) := eq_subst_l(λ(r: Range) => Native::Lies(w, s.mem.bytes, r, s.at(a), vs.fst), at_(k), eq_subst_l(λ(p: Bits(64)) => Native::Lies(w, s.mem.bytes, Range::mk(home, len(all)), p, vs.fst), word_first(_, _, _, _, h), Native::table_lies(w, vs.fst, s.mem.bytes, home, all, small, there, len(front), part)));
+                    have next: len(append(front, xs)) = len(front) + len(xs) := Native::len_append(front, xs);
+                    (Native::BufShows::mk(word_first(_, _, _, _, words_later(_, _, _, _, h)), lies), ih(plain, vs.snd, append(front, xs), all, chain(is_, flip(append_assoc(front, xs, rest))), small, there, at_, a + 2, Succ(k), eq_subst_l(λ(n: Nat) => WordsAt(s, a + 2, argument_words(us)(vs.snd, home, n)), next, words_after(_, _, _, _, _, h))))
+                },
+                thing(_) => λ no => impossible_ft(no)
+            }
+        }
+    }
+}
