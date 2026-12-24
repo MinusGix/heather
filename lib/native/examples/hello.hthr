@@ -39,7 +39,7 @@ namespace Native {
         let W := [Ty::word(Width::w64), Ty::thing(Lent::output)];
         let f := main_routine(1000, 0, [Lent::output]);
         let ts := Table::of_list(f.params);
-        let send := Given::routine(Given::write(Sink::output));
+        let send := Given::routine(Given::asks(LinuxCall::write(Sink::output)));
         let text := Op::data(Width::w8, b"Hello!\n");
         let with_text := Table::push(ts, Ty::buffer(Width::w8));
         Part::mk(f, Optimize::set_at(f.ways, ts, text, Nil, Native::Code::block(f.ways, with_text, W, Optimize::call_at(Cons(W, f.ways), with_text, send, [0, 1], (In::here(f.ways, W), ())), Optimize::jump_at(f.ways, _, _, In::here(Nil, _), [3]))))

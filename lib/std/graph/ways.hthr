@@ -1,0 +1,77 @@
+// The way between two nodes over chosen edges, for a graph whose nodes are the numbers below `n`.
+//
+//     buf_explain(f.ways(n), x, y)
+//
+// is the list of the edges in `f` that lead from `x` to `y`, if there is a way at all (`way`, `way_iff`).
+// The union-find joins the ends of each edge and remembers what the edge costs as the reason. With
+// `g.chosen()` for `f` it is the way in the tree that Kruskal's algorithm finds (`Weighted::way_iff`).
+export import self::kruskal;
+export import std::data::uf::explain;
+import std::tactic::ground;
+
+fn Link::as_reason(e: Link<ℕ>) → UfEdge<ℕ> { UfEdge { a: e.a, b: e.b, reason: e.cost } }
+
+fn UfEdge::as_link(e: UfEdge<ℕ>) → Link<ℕ> { Link { cost: e.reason, a: e.a, b: e.b } }
+
+fn List::ways(f: List<Link<ℕ>>, n: ℕ) → BacktrackUnionFind<ℕ> {
+    match f {
+        Nil => buf_new<ℕ>(n),
+        Cons(e, _) with (before) => buf_union(before, e.a, e.b, e.cost),
+    }
+}
+
+namespace Link {
+    theorem ways_right({ n: ℕ }, { f: List<Link<ℕ>> }): Within(f, FinSet::below(n)) → UfImage::Right(n, f.ways(n).current, map(f, Link::as_reason)) {
+        match f {
+            Nil => λ _ => buf_right_new(n),
+            Cons(e, t) with (ih) => λ within => {
+                let ⟨in_a, in_b⟩ := within(e, Inl(Refl()));
+                buf_right_union(n, t.ways(n), ih(λ d m => within(d, Inr(m))), e.a, e.b, e.cost, by ground(FinSet::has_below(n, e.a), in_a), by ground(FinSet::has_below(n, e.b), in_b))
+            },
+        }
+    }
+
+    // The way leads from `x` to `y`, over edges in `f`.
+    theorem way({ n: ℕ }, { f: List<Link<ℕ>> }, within: Within(f, FinSet::below(n)), { x, y: ℕ }, { path: List<UfStep<ℕ>> }, h: buf_explain(f.ways(n), x, y) = Some(path)):
+        Walk(path, x, y) ∧ (∀ s: UfStep<ℕ>, Mem(s, path) → Mem(s.edge.as_link(), f))
+    {
+        let ⟨walk, given⟩ := UfImage::explain_right(ways_right(within), h);
+        ⟨walk, λ s m => {
+            let ⟨e, there, is_e⟩ := mem_map_inv(f, Link::as_reason, s.edge, given(s, m));
+            rw(-is_e);
+            there
+        }⟩
+    }
+
+    // There is one exactly if `f` connects `x` and `y`.
+    theorem way_iff({ n: ℕ }, { f: List<Link<ℕ>> }, within: Within(f, FinSet::below(n)), { x: ℕ }, in_x: x < n, y: ℕ): (∃ path: List<UfStep<ℕ>>, buf_explain(f.ways(n), x, y) = Some(path)) ↔ f.label(x) = f.label(y) {
+        let right := ways_right(within);
+        let forest := f.ways(n).current.forest;
+        ⟨λ some => {
+            let ⟨path, h⟩ := some;
+            let ⟨walk, given⟩ := way(within, h);
+            Walk::values(path, f.label, walk, λ s m => label_mem(given(s, m)))
+        }, λ same => {
+            have together: y < n ∧ uf_find(forest, x) = uf_find(forest, y) := Reaches::keeps(λ z => z < n ∧ uf_find(forest, x) = uf_find(forest, z), λ a b here step => {
+                let ⟨e, m, ends⟩ := (edge_graph(within, a, b)).mp(step);
+                let ⟨in_a, in_b, one⟩ := right.links(e.as_reason(), mem_map(e, f, Link::as_reason, m));
+                by ground(ends, in_a, in_b, one, here)
+            }, ⟨in_x, Refl()⟩, (reaches_graph(within, x, y)).mpr(same));
+            have size: forest.n = n := (UnionFind::made_forest(right.made)).left;
+            have low_x: x < forest.n := by omega;
+            have low_y: y < forest.n := by omega;
+            ⟨_, UfImage::explain_some((UnionFind::connected_iff(forest, low_x, low_y)).mpr(together.right))⟩
+        }⟩
+    }
+}
+
+// The tree has a way exactly if the graph has one.
+theorem Weighted::way_iff({ n: ℕ }, g: Weighted<ℕ>, both: Weighted::Symmetric(g), nodes: g.graph.nodes = FinSet::below(n), { x: ℕ }, in_x: x < n, y: ℕ):
+    (∃ path: List<UfStep<ℕ>>, buf_explain(g.chosen().ways(n), x, y) = Some(path)) ↔ Reaches(g.graph, x, y)
+{
+    have within: Link::Within(g.chosen(), FinSet::below(n)) := {
+        rw(-nodes);
+        g.chosen_within()
+    };
+    iff_trans(Link::way_iff(within, in_x, y), iff_sym(iff_trans((g.spanning_forest_spans(both)).connects(x, y), Link::reaches_graph(g.chosen_within(), x, y))))
+}

@@ -1,0 +1,49 @@
+// What a `get` finds after a `put`, in the operations themselves: the two laws that the optimizer and
+// the reader use.
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::resize;
+import native::value;
+import native::owning::rules;
+import native::owning::things;
+import native::owning::op;
+import self::things_right;
+
+namespace Native {
+    namespace Owning {
+        fn stored(c: Cell, p: Val(ref_ty(false)), v: Val(cell_ty(c)), o: Thing) → Thing { compute(Op::put(c))((p, (v, (o, ())))) }
+
+        fn found(reads: Bool, c: Cell, p: Val(ref_ty(reads)), o: Thing) → Val(read_ty(reads, c)) { compute(Op::get(reads, c))((p, (o, ()))) }
+
+        // At the same place is what was written, through an `&` as through an `&mut`.
+        theorem get_put(reads: Bool, c: Cell, p: Place(), v: Val(cell_ty(c)), o: Thing, h: Is(o, p, Takes(c))): found(reads, c, as_ref(reads)(p), stored(c, p, v, o)) == read_cell(reads, c, as_thing(c)(v)) {
+            have there_ := written_there(o, p, h.snd.witness, as_thing(c)(v), h.snd.proof.fst);
+            match reads {
+                true => Places::mapped(|t: Option<Thing>| read_cell(true, c, or_gap(t)), there_),
+                false => Places::mapped(|t: Option<Thing>| read_cell(false, c, or_gap(t)), there_)
+            }
+        }
+
+        // And that is the word, or the place.
+        theorem word_back(reads: Bool, w: Width, v: BitVec(bits(w))): read_cell(reads, Cell::word(w), as_thing(Cell::word(w))(v)) == v { BitVec::resize_self(bits(w), v) }
+
+        theorem ref_back(reads, r: Bool, p: Val(ref_ty(r))): at_ref(Bool::or(reads, r))(read_cell(reads, Cell::ref(r), as_thing(Cell::ref(r))(p))) == at_ref(r)(p) {
+            match reads {
+                _ => match r {
+                    _ => Refl()
+                }
+            }
+        }
+
+        // At a place that is apart is what was there before. This holds for all that lies there, also for a
+        // whole list.
+        theorem get_over_put(reads: Bool, c, d: Cell, p, q: Place(), v: Val(cell_ty(c)), o: Thing, aside: Aside(p, q)): found(reads, d, as_ref(reads)(q), stored(c, p, v, o)) == found(reads, d, as_ref(reads)(q), o) {
+            have there_ := write_aside(o, p, q, as_thing(c)(v), aside);
+            match reads {
+                true => Places::mapped(|t: Option<Thing>| read_cell(true, d, or_gap(t)), there_),
+                false => Places::mapped(|t: Option<Thing>| read_cell(false, d, or_gap(t)), there_)
+            }
+        }
+    }
+}

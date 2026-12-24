@@ -1,0 +1,1708 @@
+// References that can be returned and stored: what programs mean, on values and on a machine
+// with addresses, and the rules that say which references may still be used.
+// docs/language/ownership-k1-design.md explains it. No program is compiled with it yet.
+//
+// A reference means a place: a path in the value of its owner. On the machine it is an address.
+//
+// In order: places, what a program means, the machine, what is known of the names (`Facts`), how each
+// operation changes that (`after`), calls, whose turn it is, and code with blocks and loops.
+//
+// To read. The programs are in `examples`, and the proofs in `proofs`, which a build doesn't load:
+// - `rules`: this file.
+// - `table`: the same rules as data. Each name has a row, with the names it may have to do with.
+// - `check`: the check of a whole program with that table. This is the program that a compiler runs.
+// - `programs`: programs that pass, and some that are refused, with the reason.
+// - `slices`: programs with slices, like quicksort on two halves, an iterator over an array, and a parser that
+//   keeps slices of its input.
+//
+// Two files are still in examples/compiler-sketch/references:
+// - `outline`: how code with typed values and labels can get to this check.
+// - `append_in_place`: one of the programs all the way, from a list to memory.
+//
+// What is proved, without axioms:
+// - `check_right`: what passes the check is right (`references_right`).
+// - `one_at_a_time`: two references are apart, or both only read, or using one of them ends the other.
+// - `reads`: `&T` means the value. What lies there doesn't change as long as the `&` may be used, and a
+//   routine that is lent `&x` does the same with a copy of `x`.
+// - `settles`: the check always ends with an answer, and never gives up on a loop.
+//
+// On the way there:
+// - `rules_right`, `built_in_right`: the rules are right, and so are the two built-in routines.
+// - `table_right`, `calls_right`: the table says no more than the rules, after an operation, a call,
+//   and where two ways meet.
+// - `turns_right`, `call_turns_right`: it ends every name that the rules end.
+// - `named_right`, `flow_right`: the same in the names of a program, for any code.
+// - `own_right`, `opened_right`: a routine may have variables of its own. The first is about the values
+//   and the machine, the second about the table.
+// - `alike`: two states with the same cells go on in the same way.
+// - `compare`: the rules and the table side by side on examples, to see that nothing is refused
+//   without a reason.
+//
+// A type with several shapes is a number that says which one it is, and the places that it holds.
+// `Option<&mut A>` is one word, and `None` is 0.
+//
+// A slice is an address, with its length as an ordinary number beside it. It can be returned, lent and
+// stored. In memory it is two cells, the address and the number.
+//
+// Left out: generics with traits, threads, freeing memory and running out of it.
+// A routine gives back the block of its own variables, and not the blocks that hang under them.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+export import self::paths;
+
+namespace Places {
+    // # What a program means
+    // A cell holds a word, a place, or owns a node with the cells `0 … last`.
+    inductive Cell {
+        none,
+        num(n: Nat),
+        ref(p: Path()),
+        node(last: Nat),
+        // A slice: `n` cells of the node at `p`, from number `a` on.
+        part(p: Path(), a, n: Nat)
+    }
+
+    // Everything that is owned, as one value: what each place holds.
+    fn Tree → Sort { Path() → Cell }
+
+    fn There(t: Tree(), c: Path()) → Sort { t(c) == Cell::none → Empty }
+
+    struct State {
+        regs: Nat → Cell,
+        tree: Tree()
+    }
+
+    // # The machine
+    // Here a place is an address, and a store changes memory.
+    struct Adr {
+        block: Nat,
+        index: Nat
+    }
+
+    inductive Word {
+        num(n: Nat),
+        adr(a: Adr)
+    }
+
+    struct Memory {
+        used: Nat → Bool,
+        at: Adr → Word,
+        // Only so many blocks are in use, so there is always a new one. Running out of memory
+        // is left out here.
+        room: Exists<Nat>(|n| (b: Nat) → n <= b → used(b) == false)
+    }
+
+    // `roots` has the address of each owner's cell. It never changes in a run.
+    struct Machine {
+        regs: Nat → Word,
+        roots: Nat → Adr,
+        mem: Memory
+    }
+
+    fn set<A>(f: Nat → A, d: Nat, v: A) → Nat → A { |r| on_side(same(r, d), v, f(r)) }
+
+    fn put(t: Tree(), p: Path(), v: Cell) → Tree() { |c| on_side(eq_path(c, p), v, t(c)) }
+
+    fn eq_adr(a, b: Adr) → Bool { Bool::and(same(a.block, b.block), same(a.index, b.index)) }
+
+    fn write(m: Memory, a: Adr, w: Word) → Memory { Memory::mk(m.used, |b| on_side(eq_adr(b, a), w, m.at(b)), m.room) }
+
+    // # Operations
+    // A register, or an owner. An owner has a place of its own, and it holds the places that
+    // are stored somewhere in it.
+    inductive Name {
+        reg(r: Nat),
+        root(j: Nat)
+    }
+
+    // `p` is a place of this value. A slice has one for each cell.
+    fn Points(v: Cell, p: Path()) → Sort {
+        match v {
+            ref(q) => q == p,
+            part(q, a, n) => Exists<Nat>(|i| Pair<i < n, Cons(a + i, q) == p>),
+            _ => Empty
+        }
+    }
+
+    fn Holds(s: State, x: Name, p: Path()) → Sort {
+        match x {
+            reg(r) => Points(s.regs(r), p),
+            root(j) => Exists<Path()>(|c| Pair<Under(c, [j]), Points(s.tree(c), p)>)
+        }
+    }
+
+    fn is_reg(d: Nat, x: Name) → Bool {
+        match x {
+            reg(r) => same(r, d),
+            root(_) => false
+        }
+    }
+
+    fn same_name(x, y: Name) → Bool {
+        match x {
+            reg(r) => is_reg(r, y),
+            root(i) => match y {
+                root(j) => same(i, j),
+                reg(_) => false
+            }
+        }
+    }
+
+    // `p` is apart from every place that one of these names holds.
+    fn Far(s: State, xs: List<Name>, p: Path()) → Sort {
+        match xs {
+            Nil => Unit,
+            Cons(x, _) with (ih) => Pair<(q: Path()) → Holds(s, x, q) → Apart(p, q), ih>
+        }
+    }
+
+    // How a reference to an owner is taken: with `&mut`, with `&`, or only to go along with a call,
+    // because something points into it. The routine may write to what goes `along`. Nobody writes to
+    // what is `behind` an `&`, or what goes along `unwritten`.
+    inductive Way {
+        write,
+        read,
+        along,
+        behind,
+        unwritten
+    }
+
+    // What goes along has no turn, and takes none.
+    fn takes_turn(way: Way) → Bool {
+        match way {
+            write => true,
+            read => true,
+            _ => false
+        }
+    }
+
+    fn writes_along(way: Way) → Bool {
+        match way {
+            along => true,
+            _ => false
+        }
+    }
+
+    // What is taken from an array or a slice: one cell, or a slice of its own. `long` is then the
+    // register with its length. `slice` says what it is taken from.
+    struct Cut {
+        slice: Bool,
+        long: Option<Nat>
+    }
+
+    // `xs[i]` of an array.
+    fn one_cell() → Cut { Cut::mk(false, None) }
+
+    // `far` is the place to put a proof of your own, where a reference is taken: what the new
+    // place is apart from.
+    inductive Op {
+        // d := f(xs), on words.
+        word(d: Nat, f: List<Nat> → Nat, xs: List<Nat>),
+        // d := &mut of the owner `j`, or `&` of it.
+        lend(d, j: Nat, way: Way),
+        // d := &mut *r, or &*r with `reads`. `r` may be a slice, or an `Option<&mut A>`.
+        same(d, r: Nat, reads: Bool),
+        // d := the cell with the number in `i`, of the node that lies at `*r`. It is an `&` if `r` is one.
+        // With a length it is a slice: the cells from `i` on. `r` can be a slice too.
+        step(d, r, i: Nat, cut: Cut, far: List<Name>),
+        // d := 1 if a node lies at `*r`, and 0 if the number 0 does.
+        full(d, r: Nat),
+        // d := 1 if `r` holds a place, and 0 if it holds the number 0. This is the test for
+        // `Option<&mut A>`, which is one word: `None` is 0.
+        filled(d, r: Nat),
+        load_word(d, r: Nat),
+        load_ref(d, r: Nat, far: List<Name>),
+        store_word(r, x: Nat),
+        store_ref(r, x: Nat)
+    }
+
+    fn Fullness(c: Cell) → Nat → Sort {
+        match c {
+            node(_) => |b| b == 1,
+            num(n) => |b| Pair<n == 0, b == 0>,
+            _ => |_| Empty
+        }
+    }
+
+    fn Filled(c: Cell) → Nat → Sort {
+        match c {
+            ref(_) => |b| b == 1,
+            part(_, _, _) => |b| b == 1,
+            num(n) => |b| Pair<n == 0, b == 0>,
+            _ => |_| Empty
+        }
+    }
+
+    // A reference, or a slice.
+    fn A_place(v: Cell) → Sort {
+        match v {
+            ref(_) => Unit,
+            part(_, _, _) => Unit,
+            _ => Empty
+        }
+    }
+
+    // A store may not go over a node, which would be lost.
+    fn Plain(c: Cell) → Sort {
+        match c {
+            num(_) => Unit,
+            ref(_) => Unit,
+            part(_, _, _) => Unit,
+            _ => Empty
+        }
+    }
+
+    fn Numbers(regs: Nat → Cell, xs, ns: List<Nat>) → Sort {
+        match xs generalizing (ns) {
+            Nil => ns == Nil<Nat>,
+            Cons(x, _) with (ih) => match ns {
+                Nil => Empty,
+                Cons(n, ns) => Pair<regs(x) == Cell::num(n), ih(ns)>
+            }
+        }
+    }
+
+    fn Words(regs: Nat → Word, xs, ns: List<Nat>) → Sort {
+        match xs generalizing (ns) {
+            Nil => ns == Nil<Nat>,
+            Cons(x, _) with (ih) => match ns {
+                Nil => Empty,
+                Cons(n, ns) => Pair<regs(x) == Word::num(n), ih(ns)>
+            }
+        }
+    }
+
+    // Cells side by side: those of a node, or of a slice.
+    inductive Row(t: Tree()): Bool → Cell → Path() → Nat → Nat → Sort {
+        node(p: Path(), last: Nat, is_: t(p) == Cell::node(last)): Row(t, false, Cell::ref(p), p, 0, Succ(last)),
+        part(q: Path(), a, n: Nat): Row(t, true, Cell::part(q, a, n), q, a, n)
+    }
+
+    fn Long(regs: Nat → Cell, long: Option<Nat>, m: Nat) → Sort {
+        match long {
+            None => m == 1,
+            Some(l) => regs(l) == Cell::num(m)
+        }
+    }
+
+    // The cells from `a` on: a reference to one of them, or a slice of `m`.
+    fn cut_at(long: Option<Nat>, q: Path(), a, m: Nat) → Cell {
+        match long {
+            None => Cell::ref(Cons(a, q)),
+            Some(_) => Cell::part(q, a, m)
+        }
+    }
+
+    // Each place of this value is apart from what these names hold.
+    fn All_far(s: State, far: List<Name>, v: Cell) → Sort { (p: Path()) → Points(v, p) → Far(s, far, p) }
+
+    inductive Does: Op → State → State → Sort {
+        word(d: Nat, f: List<Nat> → Nat, xs, ns: List<Nat>, s: State, args: Numbers(s.regs, xs, ns)): Does(Op::word(d, f, xs), s, State::mk(set(s.regs, d, Cell::num(f(ns))), s.tree)),
+        lend(d, j: Nat, way: Way, s: State, there: There(s.tree, [j])): Does(Op::lend(d, j, way), s, State::mk(set(s.regs, d, Cell::ref([j])), s.tree)),
+        same(d, r: Nat, reads: Bool, v: Cell, s: State, is_: s.regs(r) == v, place: A_place(v)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, v), s.tree)),
+        // The same with a `None`. A label takes whichever it is.
+        same_none(d, r: Nat, reads: Bool, s: State, is_: s.regs(r) == Cell::num(0)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
+        step(d, r, i, n, a, len, m: Nat, cut: Cut, q: Path(), s: State, of: Row(s.tree, cut.slice, s.regs(r), q, a, len), index: s.regs(i) == Cell::num(n), long: Long(s.regs, cut.long, m), fits: n + m <= len, far: List<Name>, far_: All_far(State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree), far, cut_at(cut.long, q, a + n, m))): Does(Op::step(d, r, i, cut, far), s, State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree)),
+        full(d, r, b: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: Fullness(s.tree(p))(b)): Does(Op::full(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
+        filled(d, r, b: Nat, s: State, is_: Filled(s.regs(r))(b)): Does(Op::filled(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
+        load_word(d, r, n: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == Cell::num(n)): Does(Op::load_word(d, r), s, State::mk(set(s.regs, d, Cell::num(n)), s.tree)),
+        // What is loaded or stored can be a slice too. That is one word, its address. The length is a number in
+        // a cell of its own.
+        load_ref(d, r: Nat, p: Path(), v: Cell, s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == v, place: A_place(v), far: List<Name>, far_: All_far(State::mk(set(s.regs, d, v), s.tree), far, v)): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, v), s.tree)),
+        // The same with a `None`.
+        load_none(d, r: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == Cell::num(0), far: List<Name>): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
+        store_word(r, x, n: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::num(n), over: Plain(s.tree(p))): Does(Op::store_word(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(n)))),
+        store_ref(r, x: Nat, p: Path(), v: Cell, s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == v, place: A_place(v), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, v))),
+        store_none(r, x: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::num(0), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(0))))
+    }
+
+    fn WordFull(w: Word) → Nat → Sort {
+        match w {
+            adr(_) => |b| b == 1,
+            num(n) => |b| Pair<n == 0, b == 0>
+        }
+    }
+
+    // Where the cells begin. A slice is the address of its first cell, and an array has it in memory.
+    fn Begins(slice: Bool, m: Machine, w: Word, x: Adr) → Sort {
+        match slice {
+            true => w == Word::adr(x),
+            false => Exists<Adr>(|a| Pair<w == Word::adr(a), m.mem.at(a) == Word::adr(x)>)
+        }
+    }
+
+    // The same operations on the machine. `far` and `way` are nothing there, and the length of a slice
+    // is only a number beside it.
+    inductive Acts: Op → Machine → Machine → Sort {
+        word(d: Nat, f: List<Nat> → Nat, xs, ns: List<Nat>, m: Machine, args: Words(m.regs, xs, ns)): Acts(Op::word(d, f, xs), m, Machine::mk(set(m.regs, d, Word::num(f(ns))), m.roots, m.mem)),
+        lend(d, j: Nat, way: Way, m: Machine): Acts(Op::lend(d, j, way), m, Machine::mk(set(m.regs, d, Word::adr(m.roots(j))), m.roots, m.mem)),
+        same(d, r: Nat, reads: Bool, m: Machine): Acts(Op::same(d, r, reads), m, Machine::mk(set(m.regs, d, m.regs(r)), m.roots, m.mem)),
+        step(d, r, i, n: Nat, cut: Cut, x: Adr, m: Machine, begins: Begins(cut.slice, m, m.regs(r), x), index: m.regs(i) == Word::num(n), far: List<Name>): Acts(Op::step(d, r, i, cut, far), m, Machine::mk(set(m.regs, d, Word::adr(Adr::mk(x.block, x.index + n))), m.roots, m.mem)),
+        full(d, r, b: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a), is_: WordFull(m.mem.at(a))(b)): Acts(Op::full(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
+        filled(d, r, b: Nat, m: Machine, is_: WordFull(m.regs(r))(b)): Acts(Op::filled(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
+        load_word(d, r: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a)): Acts(Op::load_word(d, r), m, Machine::mk(set(m.regs, d, m.mem.at(a)), m.roots, m.mem)),
+        load_ref(d, r: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a), far: List<Name>): Acts(Op::load_ref(d, r, far), m, Machine::mk(set(m.regs, d, m.mem.at(a)), m.roots, m.mem)),
+        store_word(r, x: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a)): Acts(Op::store_word(r, x), m, Machine::mk(m.regs, m.roots, write(m.mem, a, m.regs(x)))),
+        store_ref(r, x: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a)): Acts(Op::store_ref(r, x), m, Machine::mk(m.regs, m.roots, write(m.mem, a, m.regs(x))))
+    }
+
+    // # What the check knows
+    // About the places `p` of one name and `q` of another.
+    inductive Know {
+        nothing,
+        // `p` doesn't lie below `q`.
+        beside,
+        // Neither lies in the other.
+        apart
+    }
+
+    fn Fact(k: Know, p, q: Path()) → Sort {
+        match k {
+            nothing => Unit,
+            beside => Below(p, q) → Empty,
+            apart => Apart(p, q)
+        }
+    }
+
+    fn Spot(s: State, y: Name, q: Path()) → Sort {
+        match y {
+            reg(r) => Points(s.regs(r), q),
+            root(j) => q == [j]
+        }
+    }
+
+    // Where a place can come from: it is one that a name held at the start, or an owner's own
+    // place, or it lies below one of these.
+    inductive Source {
+        name(x: Name),
+        own(j: Nat)
+    }
+
+    fn From(k: Nat, s: State, z: Source, p: Path()) → Sort {
+        match z {
+            name(x) => Holds(s, x, p),
+            own(j) => Pair<Pair<j < k, There(s.tree, [j])>, p == [j]>
+        }
+    }
+
+    // The check's table: which names hold the present address of their place, and what is known
+    // of two of them. `split(i, j)`: a place stored in `i` and one stored in another cell, in
+    // `j`, are apart. `not_from(x, z)`: what `x` holds doesn't come from `z`.
+    struct Facts {
+        use_: Name → Bool,
+        know: Name → Name → Know,
+        split: Nat → Nat → Bool,
+        not_from: Name → Source → Bool
+    }
+
+    // ## Why a program that passes is right
+    // Each cell of the owners' trees lies at an address of its own, and holds what the tree says.
+    // `at_` is that layout. Only the proof knows it.
+    //
+    // An owner that is `fixed` was lent with `&`, and nothing in it changes. Two of them may be the same
+    // memory, as in `f(&x, &x)`.
+    fn Fixed(fixed: Nat → Bool, c: Path()) → Sort { Exists<Nat>(|j| Pair<fixed(j) == true, Under(c, [j])>) }
+
+    fn Both_fixed(fixed: Nat → Bool, c, d: Path()) → Sort { Pair<Fixed(fixed, c), Fixed(fixed, d)> }
+
+    fn Sits(v: Cell) → Sort { (q: Path()) → (a, n: Nat) → v == Cell::part(q, a, n) → 0 < n → q == Nil → Empty }
+
+    struct Lies(k: Nat, fixed: Nat → Bool, t: Tree(), at_: Path() → Adr, m: Memory) {
+        number: (c: Path()) → (n: Nat) → t(c) == Cell::num(n) → m.at(at_(c)) == Word::num(n),
+        points: (c: Path()) → (n: Nat) → t(c) == Cell::node(n) → m.at(at_(c)) == Word::adr(at_(Cons(0, c))),
+        row: (c: Path()) → (n: Nat) → t(c) == Cell::node(n) → (i: Nat) → at_(Cons(i, c)) == Adr::mk(at_(Cons(0, c)).block, i),
+        used: (c: Path()) → There(t, c) → m.used(at_(c).block) == true,
+        apart: (c, d: Path()) → There(t, c) → There(t, d) → at_(c) == at_(d) → Or<c == d, Both_fixed(fixed, c, d)>,
+        // A block has the cells of one node and nothing else.
+        own: (c: Path()) → (n: Nat) → t(c) == Cell::node(n) → (d: Path()) → There(t, d) → at_(d).block == at_(Cons(0, c)).block → Or<Exists<Nat>(|i| d == Cons(i, c)), Both_fixed(fixed, c, d)>,
+        // The trees are trees: `k` owners, and the cells of each node. If a slice was lent, its owner has
+        // no cell of its own. Only the cells of the slice are there.
+        top: t(Nil) == Cell::none,
+        no_more: (j: Nat) → There(t, [j]) → j < k,
+        up: (i, j: Nat) → (c: Path()) → There(t, Cons(i, Cons(j, c))) → Or<Exists<Nat>(|n| Pair<t(Cons(j, c)) == Cell::node(n), i <= n>), Pair<Pair<c == Nil, t([j]) == Cell::none>, j < k>>,
+        // The cells of a slice are cells of a node, and not the owners' own.
+        seated: (c: Path()) → Sits(t(c)),
+        down: (c: Path()) → (n: Nat) → t(c) == Cell::node(n) → (i: Nat) → i <= n → There(t, Cons(i, c))
+    }
+
+    fn Live(t: Tree(), at_: Path() → Adr, p: Path(), w: Word) → Sort { Pair<There(t, p), w == Word::adr(at_(p))> }
+
+    // The word for what a register or a cell holds.
+    fn Leads(t: Tree(), at_: Path() → Adr, v: Cell, w: Word) → Sort {
+        match v {
+            ref(p) => Live(t, at_, p, w),
+            part(q, a, n) => Exists<Adr>(|x| Pair<w == Word::adr(x), (i: Nat) → i < n → Pair<There(t, Cons(a + i, q)), at_(Cons(a + i, q)) == Adr::mk(x.block, x.index + i)>>),
+            _ => Unit
+        }
+    }
+
+    // `p` comes from somewhere, seen from the start `s0`.
+    struct Born(k: Nat, s0: State, not_from: Source → Bool, p: Path()) {
+        z: Source,
+        q: Path(),
+        maybe: not_from(z) == false,
+        from_: From(k, s0, z, q),
+        under: Under(p, q)
+    }
+
+    // Where a run began, and which owners are fixed in it.
+    struct Start {
+        state: State,
+        fixed: Nat → Bool
+    }
+
+    struct World(k: Nat, s0: Start, f: Facts, s: State, m: Machine, at_: Path() → Adr) {
+        lies: Lies(k, s0.fixed, s.tree, at_, m.mem),
+        same_: (j: Nat) → (c: Path()) → s0.fixed(j) == true → Under(c, [j]) → s.tree(c) == s0.state.tree(c),
+        roots: (j: Nat) → There(s.tree, [j]) → m.roots(j) == at_([j]),
+        still: (j: Nat) → There(s.tree, [j]) → There(s0.state.tree, [j]),
+        sits: (r: Nat) → Sits(s.regs(r)),
+        words: (r, n: Nat) → s.regs(r) == Cell::num(n) → m.regs(r) == Word::num(n),
+        // A name that may be used holds the present address of its place.
+        live: (r: Nat) → f.use_(Name::reg(r)) == true → Leads(s.tree, at_, s.regs(r), m.regs(r)),
+        stored: (j: Nat) → (c: Path()) → f.use_(Name::root(j)) == true → Under(c, [j]) → Leads(s.tree, at_, s.tree(c), m.mem.at(at_(c))),
+        known: (x, y: Name) → (p, q: Path()) → Holds(s, x, p) → Spot(s, y, q) → Fact(f.know(x, y), p, q),
+        split: (i, j: Nat) → (c, e, p, q: Path()) → f.split(i, j) == true → (c == e → Empty) → Under(c, [i]) → Under(e, [j]) → Points(s.tree(c), p) → Points(s.tree(e), q) → Apart(p, q),
+        born: (x: Name) → (p: Path()) → Holds(s, x, p) → Born(k, s0.state, f.not_from(x), p),
+        // There is something in a register that may be used.
+        holds: (r: Nat) → f.use_(Name::reg(r)) == true → s.regs(r) == Cell::none → Empty
+    }
+
+    // An address in memory that a run can't write to: these trees don't use it, or only for reading.
+    fn Foreign(fixed: Nat → Bool, t: Tree(), at_: Path() → Adr, a: Adr) → Sort { (c: Path()) → (Fixed(fixed, c) → Empty) → There(t, c) → Pair<at_(c) == a → Empty, (n: Nat) → t(c) == Cell::node(n) → at_(Cons(0, c)).block == a.block → Empty> }
+
+    // A cell that isn't in a node of ours, such as an owner's own, is still there, and where it was.
+    struct Stays(t, t2: Tree(), at_, to: Path() → Adr, i: Nat, c: Path()) {
+        there: There(t2, Cons(i, c)),
+        alone: t2(c) == Cell::none,
+        same_: to(Cons(i, c)) == at_(Cons(i, c))
+    }
+
+    // What a run leaves alone: memory that isn't ours to write, the cells that were lent, and the nodes
+    // under an owner that is `firm`.
+    struct Kept(fixed, firm: Nat → Bool, s: State, m: Machine, at_: Path() → Adr, s2: State, m2: Machine, to: Path() → Adr) {
+        others: (a: Adr) → m.mem.used(a.block) == true → Foreign(fixed, s.tree, at_, a) → Pair<Pair<m2.mem.used(a.block) == true, m2.mem.at(a) == m.mem.at(a)>, Foreign(fixed, s2.tree, to, a)>,
+        firm_: (j: Nat) → (c, p: Path()) → firm(j) == true → Under(c, p) → Under(p, [j]) → There(s.tree, p) → Pair<There(s.tree, c) → There(s2.tree, c), to(c) == at_(c)>,
+        cells: (i: Nat) → (c: Path()) → There(s.tree, Cons(i, c)) → s.tree(c) == Cell::none → Stays(s.tree, s2.tree, at_, to, i, c),
+        roots: (j: Nat) → m2.roots(j) == m.roots(j)
+    }
+
+    // The machine gets to a state in which the table `g` holds of what the program means.
+    struct Went(k: Nat, s0: Start, firm: Nat → Bool, g: Facts, s: State, m: Machine, at_: Path() → Adr, s2: State, Acts_: Machine → Sort) {
+        machine: Machine,
+        to: Path() → Adr,
+        acts: Acts_(machine),
+        world: World(k, s0, g, s2, machine, to),
+        kept: Kept(s0.fixed, firm, s, m, at_, s2, machine, to)
+    }
+
+    // ## What two facts have in common
+    fn is_apart(k: Know) → Bool {
+        match k {
+            apart => true,
+            _ => false
+        }
+    }
+
+    fn meet(a, b: Know) → Know {
+        match a {
+            nothing => Know::nothing,
+            beside => match b {
+                nothing => Know::nothing,
+                _ => Know::beside
+            },
+            apart => b
+        }
+    }
+
+    // What is left for a place below `p`, or for the two the other way round.
+    fn through(k: Know) → Know {
+        match k {
+            apart => Know::apart,
+            _ => Know::nothing
+        }
+    }
+
+    // ### One for each owner
+    fn meet_all(n: Nat, f: Nat → Know) → Know {
+        match n {
+            Zero => Know::apart,
+            Succ(n) with (ih) => meet(ih, f(n))
+        }
+    }
+
+    fn every(n: Nat, f: Nat → Bool) → Bool {
+        match n {
+            Zero => true,
+            Succ(n) with (ih) => Bool::and(ih, f(n))
+        }
+    }
+
+    // # The check, one operation at a time
+    // A new value in the register `d`. `row` is what is known of it and each other name, and `col`
+    // of each other name and it.
+    fn with_reg(f: Facts, d: Nat, u: Bool, row, col: Name → Know, src: Source → Bool) → Facts { Facts::mk(|x| on_side(is_reg(d, x), u, f.use_(x)), |x, y| on_side(is_reg(d, x), on_side(is_reg(d, y), Know::beside, row(y)), on_side(is_reg(d, y), col(x), f.know(x, y))), f.split, |x, z| on_side(is_reg(d, x), src(z), f.not_from(x, z))) }
+
+    fn word_facts(f: Facts, d: Nat) → Facts { with_reg(f, d, true, |_| Know::apart, |_| Know::apart, |_| true) }
+
+    // A place at `*r` or below it.
+    fn below_facts(f: Facts, d, r: Nat) → Facts { with_reg(f, d, f.use_(Name::reg(r)), |y| through(f.know(Name::reg(r), y)), |x| f.know(x, Name::reg(r)), f.not_from(Name::reg(r))) }
+
+    fn is_own(j: Nat, z: Source) → Bool {
+        match z {
+            own(i) => same(i, j),
+            name(_) => false
+        }
+    }
+
+    fn lend_facts(f: Facts, d, j: Nat) → Facts {
+        with_reg(f, d, true, |y| match y {
+            root(i) => on_side(same(i, j), Know::beside, Know::apart),
+            reg(r) => through(f.know(Name::reg(r), Name::root(j)))
+        }, |x| f.know(x, Name::root(j)), |z| Bool::not(is_own(j, z)))
+    }
+
+    // `*r` surely isn't in the trees of the owner `j`.
+    fn not_in(f: Facts, r, j: Nat) → Bool { is_apart(f.know(Name::reg(r), Name::root(j))) }
+
+    // Each place lies in some owner. So if none of those stored in `i` can, there are none.
+    fn holds_none(k: Nat, f: Facts, i: Nat) → Bool { every(k, |j| is_apart(f.know(Name::root(i), Name::root(j)))) }
+
+    // A place read from `*r` is one of those that the owner around `*r` holds.
+    fn load_facts(k: Nat, f: Facts, d, r: Nat) → Facts {
+        with_reg(f, d, every(k, |j| Bool::or(not_in(f, r, j), f.use_(Name::root(j)))), |y| meet_all(k, |j| on_side(not_in(f, r, j), Know::apart, f.know(Name::root(j), y))), |x| match x {
+            reg(_) => meet_all(k, |j| on_side(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), x)))),
+            // The loaded place is one of those in `j`. The others are apart from it.
+            root(i) => meet_all(k, |j| on_side(not_in(f, r, j), Know::apart, on_side(f.split(i, j), on_side(same(i, j), Know::beside, Know::apart), Know::nothing)))
+        }, |z| every(k, |j| Bool::or(not_in(f, r, j), f.not_from(Name::root(j), z))))
+    }
+
+    // ## A store
+    // It matters whether the place is all that an owner has.
+    fn is_nothing(k: Know) → Bool {
+        match k {
+            nothing => true,
+            _ => false
+        }
+    }
+
+    // `*a` is all of the owner `i`: it isn't below that owner's own cell, and in no other owner.
+    fn is_all_of(k: Nat, f: Facts, a, i: Nat) → Bool { Bool::and(Bool::not(is_nothing(f.know(Name::reg(a), Name::root(i)))), every(k, |j| Bool::or(same(j, i), not_in(f, a, j)))) }
+
+    // `x` goes into `*r` in the owner `i`. It is apart from the places that stay in `j`.
+    fn beside_new(k: Nat, f: Facts, r, x, i, j: Nat) → Bool { Bool::or(not_in(f, r, i), Bool::or(is_all_of(k, f, r, j), is_apart(f.know(Name::root(j), Name::reg(x))))) }
+
+    // Then the owner around `*r` holds the place in `x` too. If `*r` is all of that owner, `x` is
+    // the only one that it holds. So a field that is lent by itself has a name in this table.
+    fn store_facts(k: Nat, f: Facts, r, x: Nat) → Facts {
+        Facts::mk(|n| match n {
+            reg(_) => f.use_(n),
+            root(j) => on_side(is_all_of(k, f, r, j), f.use_(Name::reg(x)), Bool::and(Bool::or(not_in(f, r, j), f.use_(Name::reg(x))), f.use_(n)))
+        }, |n, y| match n {
+            reg(_) => f.know(n, y),
+            root(j) => on_side(is_all_of(k, f, r, j), f.know(Name::reg(x), y), on_side(not_in(f, r, j), f.know(n, y), meet(f.know(n, y), f.know(Name::reg(x), y))))
+        }, |i, j| Bool::and(Bool::or(Bool::or(is_all_of(k, f, r, i), is_all_of(k, f, r, j)), f.split(i, j)), Bool::and(beside_new(k, f, r, x, i, j), beside_new(k, f, r, x, j, i))), |n, z| match n {
+            reg(_) => f.not_from(n, z),
+            root(j) => on_side(is_all_of(k, f, r, j), f.not_from(Name::reg(x), z), Bool::and(Bool::or(not_in(f, r, j), f.not_from(Name::reg(x), z)), f.not_from(n, z)))
+        })
+    }
+
+    fn is_a_reg(x: Name) → Bool {
+        match x {
+            reg(_) => true,
+            root(_) => false
+        }
+    }
+
+    // One of them is `d`, and the other `n`. An owner's name on the right means its own place.
+    fn is_pair(d: Nat, n, x, y: Name) → Bool { Bool::or(Bool::and(is_reg(d, x), Bool::and(is_a_reg(n), same_name(n, y))), Bool::and(same_name(n, x), is_reg(d, y))) }
+
+    fn known_facts(f: Facts, d: Nat, n: Name) → Facts { Facts::mk(f.use_, |x, y| on_side(is_pair(d, n, x, y), Know::apart, f.know(x, y)), f.split, f.not_from) }
+
+    fn far_facts(f: Facts, d: Nat, far: List<Name>) → Facts {
+        match far {
+            Nil => f,
+            Cons(n, _) with (ih) => known_facts(ih, d, n)
+        }
+    }
+
+    // The register that has to hold a usable place, for each operation.
+    fn needs(o: Op) → List<Nat> {
+        match o {
+            word(_, _, _) => Nil,
+            lend(_, _, _) => Nil,
+            same(_, r, _) => [r],
+            step(_, r, _, _, _) => [r],
+            full(_, r) => [r],
+            filled(_, r) => [r],
+            load_word(_, r) => [r],
+            load_ref(_, r, _) => [r],
+            store_word(r, _) => [r],
+            store_ref(r, x) => [r, x]
+        }
+    }
+
+    fn after(k: Nat, f: Facts, o: Op) → Facts {
+        match o {
+            word(d, _, _) => word_facts(f, d),
+            lend(d, j, _) => lend_facts(f, d, j),
+            same(d, r, _) => below_facts(f, d, r),
+            step(d, r, _, _, far) => far_facts(below_facts(f, d, r), d, far),
+            full(d, _) => word_facts(f, d),
+            filled(d, _) => word_facts(f, d),
+            load_word(d, _) => word_facts(f, d),
+            load_ref(d, r, far) => far_facts(load_facts(k, f, d, r), d, far),
+            store_word(_, _) => f,
+            store_ref(r, x) => store_facts(k, f, r, x)
+        }
+    }
+
+    // ## Names by number
+    // `r + k` and `i - k`, counted on `k`: that is the number of owners, and small.
+    fn up(k, r: Nat) → Nat {
+        match k {
+            Zero => r,
+            Succ(_) with (ih) => Succ(ih)
+        }
+    }
+
+    fn down(k: Nat) → Nat → Nat {
+        match k {
+            Zero => |i| i,
+            Succ(_) with (ih) => |i| match i {
+                Zero => 0,
+                Succ(i) => ih(i)
+            }
+        }
+    }
+
+    fn name(k, i: Nat) → Name { on_side(leb(Succ(i), k), Name::root(i), Name::reg(down(k)(i))) }
+
+    // The number of a name. What has none may not be used.
+    fn number(k: Nat, x: Name) → Option<Nat> {
+        match x {
+            reg(r) => Some(up(k, r)),
+            root(j) => on_side(leb(Succ(j), k), Some(j), None)
+        }
+    }
+
+    fn source(k, i: Nat) → Source { on_side(leb(Succ(i), k), Source::own(i), Source::name(name(k, down(k)(i)))) }
+
+    fn source_number(k: Nat, z: Source) → Option<Nat> {
+        match z {
+            own(j) => on_side(leb(Succ(j), k), Some(j), None),
+            name(x) => match number(k, x) {
+                None => None,
+                Some(i) => Some(up(k, i))
+            }
+        }
+    }
+
+    // ## Registers with other names
+    // `named(r)` is the register that has the name `r` from now on.
+    fn name_there(named: Nat → Nat, x: Name) → Name {
+        match x {
+            reg(r) => Name::reg(named(r)),
+            root(j) => Name::root(j)
+        }
+    }
+
+    fn renamed(named: Nat → Nat, f: Facts) → Facts { Facts::mk(|x| f.use_(name_there(named, x)), |x, y| f.know(name_there(named, x), name_there(named, y)), f.split, |x| f.not_from(name_there(named, x))) }
+
+    // # Calls
+    // A routine sees only the places that it was lent, as owners of its own: number `j` is
+    // the caller's place `ps(j)`. So what it does can be said without its caller.
+    //
+    // If `ps(j)` is a slice, only its cells are there. They keep their numbers: cell 7 of the array
+    // is cell 7 for the routine too, and `xs[0]` in it is the first cell of the slice.
+    fn arg(xs: List<Nat>, j: Nat) → Option<Nat> {
+        match xs generalizing (j) {
+            Nil => None,
+            Cons(x, _) with (ih) => match j {
+                Zero => Some(x),
+                Succ(j) => ih(j)
+            }
+        }
+    }
+
+    fn place_of(c: Cell) → Path() {
+        match c {
+            ref(p) => p,
+            part(p, _, _) => p,
+            _ => Nil
+        }
+    }
+
+    fn lent_value(regs: Nat → Cell, a: Option<Nat>) → Cell {
+        match a {
+            None => Cell::none,
+            Some(r) => regs(r)
+        }
+    }
+
+    // The caller's name for a place of the routine.
+    fn outer(ps: Nat → Cell) → Path() → Path() {
+        |c| match c {
+            Nil => Nil,
+            Cons(i, c) with (ih) => match c {
+                Nil => place_of(ps(i)),
+                Cons(_, _) => Cons(i, ih)
+            }
+        }
+    }
+
+    // ## What was lent
+    fn is_ref(v: Cell) → Bool {
+        match v {
+            ref(_) => true,
+            _ => false
+        }
+    }
+
+    // Is number `i` one of the cells of this slice?
+    fn has_cell(v: Cell, i: Nat) → Bool {
+        match v {
+            part(_, a, n) => Bool::and(leb(a, i), leb(Succ(i), a + n)),
+            _ => false
+        }
+    }
+
+    // An owner's own cell was lent if it isn't a slice, and of a slice its cells.
+    fn was_lent(ps: Nat → Cell) → Path() → Bool {
+        |c| match c {
+            Nil => false,
+            Cons(i, c) with (ih) => match c {
+                Nil => is_ref(ps(i)),
+                Cons(j, c) => match c {
+                    Nil => Bool::or(ih, has_cell(ps(j), i)),
+                    Cons(_, _) => ih
+                }
+            }
+        }
+    }
+
+    // The routine's name for a place of the caller, if it was lent.
+    fn inner(n: Nat, ps: Nat → Cell, q: Path()) → Option<Path()> {
+        match n {
+            Zero => None,
+            Succ(j) with (ih) => match strip(place_of(ps(j)), q) {
+                None => ih,
+                Some(rest) => on_side(was_lent(ps)(append(rest, [j])), Some(append(rest, [j])), ih)
+            }
+        }
+    }
+
+    // `c` belongs to one of `n` owners.
+    struct In(n: Nat, c: Path()) {
+        j: Nat,
+        rest: Path(),
+        low: j < n,
+        is_: append(rest, [j]) == c
+    }
+
+    // `c` is one of the places that were lent.
+    struct Ours(n: Nat, ps: Nat → Cell, c: Path()) {
+        j: Nat,
+        rest: Path(),
+        low: j < n,
+        is_: append(rest, [j]) == c,
+        lent: was_lent(ps)(c) == true
+    }
+
+    // ## Going in
+    fn inner_ref(o: Option<Path()>) → Cell {
+        match o {
+            None => Cell::none,
+            Some(c) => Cell::ref(c)
+        }
+    }
+
+    // Are these cells some of the slice `v`?
+    fn is_part(v: Cell, q: Path(), a, m: Nat) → Bool {
+        match v {
+            part(p, b, n) => Bool::and(eq_path(p, q), Bool::and(leb(b, a), leb(a + m, b + n))),
+            _ => false
+        }
+    }
+
+    // A slice goes in if it is a piece of a slice that was lent, or lies in a node that was. One without
+    // cells leads nowhere, and stays as it is.
+    fn inner_part(n: Nat, ps: Nat → Cell, q: Path(), a, m: Nat) → Cell {
+        match n {
+            Zero => Cell::none,
+            Succ(j) with (ih) => on_side(is_part(ps(j), q, a, m), Cell::part([j], a, m), ih)
+        }
+    }
+
+    fn node_part(o: Option<Path()>, a, m: Nat) → Cell {
+        match o {
+            None => Cell::none,
+            Some(c) => Cell::part(c, a, m)
+        }
+    }
+
+    fn or_else(v, w: Cell) → Cell {
+        match v {
+            none => w,
+            _ => v
+        }
+    }
+
+    fn into_part(n: Nat, ps: Nat → Cell, q: Path(), a, m: Nat) → Cell { on_side(same(m, 0), Cell::part(q, a, m), or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m))) }
+
+    fn into(n: Nat, ps: Nat → Cell, v: Cell) → Cell {
+        match v {
+            ref(p) => inner_ref(inner(n, ps, p)),
+            part(q, a, m) => into_part(n, ps, q, a, m),
+            _ => v
+        }
+    }
+
+    fn rooted(n: Nat, c: Path()) → Bool {
+        match c {
+            Nil => false,
+            Cons(i, c) with (ih) => match c {
+                Nil => leb(Succ(i), n),
+                Cons(_, _) => ih
+            }
+        }
+    }
+
+    fn inside(n: Nat, ps: Nat → Cell, t: Tree()) → Tree() { |c| on_side(Bool::and(rooted(n, c), was_lent(ps)(c)), into(n, ps, t(outer(ps)(c))), Cell::none) }
+
+    // Places that go along with a call lie in what is lent.
+    fn Covered(n: Nat, ps: Nat → Cell, v: Cell) → Sort {
+        match v {
+            ref(p) => Exists<Path()>(|c| inner(n, ps, p) == Some(c)),
+            part(q, a, m) => into_part(n, ps, q, a, m) == Cell::none → Empty,
+            _ => Unit
+        }
+    }
+
+    fn has(xs: List<Nat>, i: Nat) → Bool {
+        match xs {
+            Nil => false,
+            Cons(x, _) with (ih) => Bool::or(same(x, i), ih)
+        }
+    }
+
+    // ### What the routine knows when it starts
+    // The routine lends `lent`, gets `passed` in its registers, and `back` says which registers of
+    // the caller get what the routine leaves in which of its own. `slices` has the numbers of those in
+    // `lent` that are slices.
+    struct Call {
+        routine: Nat,
+        lent: List<Nat>,
+        slices: List<Nat>,
+        passed: List<Nat>,
+        back: List<Pair<Nat, Nat>>
+    }
+
+    fn count(c: Call) → Nat { len(c.lent) }
+
+    fn spots(s: State, c: Call) → Nat → Cell { |j| lent_value(s.regs, arg(c.lent, j)) }
+
+    fn is_slice(c: Call, j: Nat) → Bool { has(c.slices, j) }
+
+    fn from_arg<A>(o: Option<Nat>, d: A, f: Nat → A) → A {
+        match o {
+            None => d,
+            Some(x) => f(x)
+        }
+    }
+
+    // What the places stored around `*a` are known to be.
+    fn row_around(k: Nat, f: Facts, a: Nat, y: Name) → Know { meet_all(k, |j| on_side(not_in(f, a, j), Know::apart, f.know(Name::root(j), y))) }
+
+    fn use_around(k: Nat, f: Facts, a: Nat) → Bool { every(k, |j| Bool::or(not_in(f, a, j), f.use_(Name::root(j)))) }
+
+    fn who(c: Call, y: Name) → Option<Nat> {
+        match y {
+            reg(r) => arg(c.passed, r),
+            root(j) => arg(c.lent, j)
+        }
+    }
+
+    // A register that gets nothing holds no place.
+    fn unset(y: Name) → Know {
+        match y {
+            reg(_) => Know::apart,
+            root(_) => Know::nothing
+        }
+    }
+
+    fn same_source(a, b: Source) → Bool {
+        match a {
+            own(j) => is_own(j, b),
+            name(x) => match b {
+                name(y) => same_name(x, y),
+                own(_) => false
+            }
+        }
+    }
+
+    // The cells of a slice lie below the owner that the routine has for it.
+    fn seen_from(c: Call, y: Name, k: Know) → Know {
+        match y {
+            reg(_) => k,
+            root(j) => on_side(is_slice(c, j), through(k), k)
+        }
+    }
+
+    // What the caller knows, in the routine's names. For the routine, each place comes from the
+    // name that holds it at the start.
+    fn lifted(k: Nat, f: Facts, c: Call) → Facts {
+        Facts::mk(|x| match x {
+            reg(r) => from_arg(arg(c.passed, r), false, |a| f.use_(Name::reg(a))),
+            root(j) => from_arg(arg(c.lent, j), true, |a| use_around(k, f, a))
+        }, |x, y| from_arg(who(c, y), unset(y), |b| seen_from(c, y, match x {
+            reg(r) => from_arg(arg(c.passed, r), Know::apart, |a| f.know(Name::reg(a), Name::reg(b))),
+            root(j) => from_arg(arg(c.lent, j), Know::nothing, |a| row_around(k, f, a, Name::reg(b)))
+        })), |i, j| from_arg(arg(c.lent, i), false, |a| from_arg(arg(c.lent, j), false, |b| Bool::and(Bool::or(same(i, j), Bool::or(is_apart(f.know(Name::reg(a), Name::reg(b))), every(k, |i| Bool::or(not_in(f, a, i), holds_none(k, f, i))))), every(k, |i| Bool::or(not_in(f, a, i), every(k, |j| Bool::or(not_in(f, b, j), f.split(i, j)))))))), |x, z| Bool::not(same_source(Source::name(x), z)))
+    }
+
+    fn enter(c: Call, s: State) → State { State::mk(|r| from_arg(arg(c.passed, r), Cell::none, |a| into(count(c), spots(s, c), s.regs(a))), inside(count(c), spots(s, c), s.tree)) }
+
+    fn address_of(w: Word) → Adr {
+        match w {
+            adr(a) => a,
+            num(_) => Adr::mk(0, 0)
+        }
+    }
+
+    fn enter_machine(c: Call, m: Machine) → Machine { Machine::mk(|r| from_arg(arg(c.passed, r), Word::num(0), m.regs), |j| from_arg(arg(c.lent, j), Adr::mk(0, 0), |a| address_of(m.regs(a))), m.mem) }
+
+    fn A_ref(v: Cell) → Sort { Exists<Path()>(|p| v == Cell::ref(p)) }
+
+    fn A_part(v: Cell) → Sort { Exists<Path()>(|q| Exists<Nat>(|a| Exists<Nat>(|n| v == Cell::part(q, a, n)))) }
+
+    // What is lent as number `j`.
+    fn Lent_as(c: Call, j: Nat, v: Cell) → Sort {
+        match is_slice(c, j) {
+            true => A_part(v),
+            false => A_ref(v)
+        }
+    }
+
+    // What is lent are places, and every place that goes along lies in one of them.
+    struct Fit(c: Call, s: State) {
+        places: (j, a: Nat) → arg(c.lent, j) == Some(a) → Lent_as(c, j, s.regs(a)),
+        passed: (r, a: Nat) → arg(c.passed, r) == Some(a) → Covered(count(c), spots(s, c), s.regs(a)),
+        stored: (q: Path()) → Ours(count(c), spots(s, c), q) → Covered(count(c), spots(s, c), s.tree(outer(spots(s, c))(q)))
+    }
+
+    // What the meaning of a call asks for: that what is lent are places. That is a matter of types. The
+    // rest of `Fit` is what the check finds out.
+    struct Lends(c: Call, s: State) {
+        places: (j, a: Nat) → arg(c.lent, j) == Some(a) → Lent_as(c, j, s.regs(a))
+    }
+
+    fn Sent(empty: Bool, c: Call, s: State) → Sort {
+        match empty {
+            true => Fit(c, s),
+            false => Lends(c, s)
+        }
+    }
+
+    // The two tests at a call that aren't about the routine. Two places are apart, unless both are only
+    // for reading.
+    struct Lendable(f: Facts, c: Call, fixed: Nat → Bool) {
+        use_: (j, a: Nat) → arg(c.lent, j) == Some(a) → f.use_(Name::reg(a)) == true,
+        apart: (i, j, a, b: Nat) → (i == j → Empty) → arg(c.lent, i) == Some(a) → arg(c.lent, j) == Some(b) → Or<Pair<fixed(i) == true, fixed(j) == true>, f.know(Name::reg(a), Name::reg(b)) == Know::apart>
+    }
+
+    // ## Coming back
+    fn outward(ps: Nat → Cell, v: Cell) → Cell {
+        match v {
+            ref(c) => Cell::ref(outer(ps)(c)),
+            part(c, a, m) => on_side(same(m, 0), v, Cell::part(outer(ps)(c), a, m)),
+            _ => v
+        }
+    }
+
+    fn pick(back: List<Pair<Nat, Nat>>, r: Nat) → Option<Nat> {
+        match back {
+            Nil => None,
+            Cons(b, _) with (ih) => on_side(same(r, b.fst), Some(b.snd), ih)
+        }
+    }
+
+    fn from_path<A>(o: Option<Path()>, d: A, f: Path() → A) → A {
+        match o {
+            None => d,
+            Some(c) => f(c)
+        }
+    }
+
+    // What the routine left in its owners goes back into the places that were lent.
+    fn grafted(n: Nat, ps: Nat → Cell, t, u: Tree()) → Tree() { |q| from_path(inner(n, ps, q), t(q), |c| outward(ps, u(c))) }
+
+    fn leave(c: Call, s, u: State) → State { State::mk(|r| from_arg(pick(c.back, r), s.regs(r), |l| outward(spots(s, c), u.regs(l))), grafted(count(c), spots(s, c), s.tree, u.tree)) }
+
+    fn leave_machine(c: Call, m, u: Machine) → Machine { Machine::mk(|r| from_arg(pick(c.back, r), m.regs(r), u.regs), m.roots, u.mem) }
+
+    // A call that is done: the caller before it, and the routine at its end.
+    struct Done(k: Nat, s0: Start, f: Facts, s: State, m: Machine, at_: Path() → Adr, c: Call, g: Facts, steady, fixed: Nat → Bool, u: State, mu: Machine, to: Path() → Adr) {
+        w: World(k, s0, f, s, m, at_),
+        ok: Lendable(f, c, fixed),
+        fit: Fit(c, s),
+        // What is fixed doesn't move either, and what is fixed for the caller is so for the routine.
+        firm_: (j: Nat) → fixed(j) == true → steady(j) == true,
+        stays_: (i, j, a: Nat) → i < k → s0.fixed(i) == true → arg(c.lent, j) == Some(a) → Or<fixed(j) == true, not_in(f, a, i) == true>,
+        world: World(count(c), Start::mk(enter(c, s), fixed), g, u, mu, to),
+        kept: Kept(fixed, steady, enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q)), u, mu, to)
+    }
+
+    // ### What is known after a call
+    fn picked(c: Call, y: Name) → Option<Nat> {
+        match y {
+            reg(r) => pick(c.back, r),
+            root(_) => None
+        }
+    }
+
+    // ## Where a place of the routine comes from
+    // The caller's register for it.
+    fn sent_as(c: Call, z: Source) → Option<Nat> {
+        match z {
+            name(x) => who(c, x),
+            own(j) => arg(c.lent, j)
+        }
+    }
+
+    // How many there can be: the owners, what is stored in them, and what was passed.
+    fn sources(c: Call) → Nat { len(c.passed) + count(c) + count(c) }
+
+    // What the caller knows of a place that was sent, and its own name `y`.
+    fn reach(k: Nat, f: Facts, z: Source, a: Nat, y: Name) → Know {
+        match z {
+            own(_) => f.know(Name::reg(a), y),
+            name(n) => match n {
+                reg(_) => f.know(Name::reg(a), y),
+                root(_) => row_around(k, f, a, y)
+            }
+        }
+    }
+
+    // The same the other way round. An owner's name means what is stored in it outside of the
+    // cells that were lent.
+    fn behind(k: Nat, f: Facts, z: Source, a: Nat, x: Name) → Know {
+        match z {
+            own(_) => f.know(x, Name::reg(a)),
+            name(n) => match n {
+                reg(_) => f.know(x, Name::reg(a)),
+                root(_) => match x {
+                    reg(b) => through(row_around(k, f, a, Name::reg(b))),
+                    root(i) => meet_all(k, |j| on_side(Bool::or(not_in(f, a, j), f.split(i, j)), Know::apart, Know::nothing))
+                }
+            }
+        }
+    }
+
+    // It surely doesn't come from `y`, seen from the caller's own start.
+    fn traced(k: Nat, f: Facts, z: Source, a: Nat, y: Source) → Bool {
+        match z {
+            own(_) => f.not_from(Name::reg(a), y),
+            name(n) => match n {
+                reg(_) => f.not_from(Name::reg(a), y),
+                root(_) => every(k, |i| Bool::or(not_in(f, a, i), f.not_from(Name::root(i), y)))
+            }
+        }
+    }
+
+    // A place that the routine calls `v` comes from something that was sent. The routine says
+    // from what it doesn't come. So what is known of all the others holds for it.
+    fn into_old(k: Nat, f: Facts, c: Call, g: Facts, v, y: Name) → Know { meet_all(sources(c), |n| on_side(g.not_from(v, source(count(c), n)), Know::apart, from_arg(sent_as(c, source(count(c), n)), Know::nothing, |a| through(reach(k, f, source(count(c), n), a, y))))) }
+
+    fn old_into(k: Nat, f: Facts, c: Call, g: Facts, x, v: Name) → Know { meet_all(sources(c), |n| on_side(g.not_from(v, source(count(c), n)), Know::apart, from_arg(sent_as(c, source(count(c), n)), Know::nothing, |a| behind(k, f, source(count(c), n), a, x)))) }
+
+    fn moved(k: Nat, f: Facts, c: Call, g: Facts, v: Name, y: Source) → Bool { every(sources(c), |n| Bool::or(g.not_from(v, source(count(c), n)), from_arg(sent_as(c, source(count(c), n)), false, |a| traced(k, f, source(count(c), n), a, y)))) }
+
+    fn old_row(k: Nat, f: Facts, c: Call, g: Facts, x, y: Name) → Know { from_arg(picked(c, y), f.know(x, y), |l| old_into(k, f, c, g, x, Name::reg(l))) }
+
+    // What the routine knows of two places. They may lie in two of its owners, and those may be the
+    // same memory, if both were lent for reading. Then it is all lost, but for one place and itself.
+    fn parted(f: Facts, c: Call) → Bool { every(count(c), |i| every(count(c), |j| Bool::or(same(i, j), from_arg(arg(c.lent, i), false, |a| from_arg(arg(c.lent, j), false, |b| is_apart(f.know(Name::reg(a), Name::reg(b)))))))) }
+
+    fn still_known(f: Facts, c: Call, g: Facts, x, y: Name) → Know { on_side(Bool::or(same_name(x, y), parted(f, c)), g.know(x, y), Know::nothing) }
+
+    fn new_row(k: Nat, f: Facts, c: Call, g: Facts, x, y: Name) → Know { from_arg(picked(c, y), into_old(k, f, c, g, x, y), |l| still_known(f, c, g, x, Name::reg(l))) }
+
+    // `*a` for the place lent as number `j` surely isn't in the trees of the owner `i`.
+    fn lent_not_in(f: Facts, c: Call, j, i: Nat) → Bool { from_arg(arg(c.lent, j), true, |a| not_in(f, a, i)) }
+
+    fn something(k: Know) → Bool {
+        match k {
+            nothing => false,
+            _ => true
+        }
+    }
+
+    // The routine may have replaced what lies below a place that isn't steady. A name is safe if
+    // it isn't there.
+    fn safe(f: Facts, c: Call, steady: Nat → Bool, x: Name) → Bool { every(count(c), |j| Bool::or(steady(j), from_arg(arg(c.lent, j), true, |a| something(f.know(x, Name::reg(a)))))) }
+
+    // The places in `j` that were lent, and those in `i` that weren't.
+    fn aside_new(k: Nat, f: Facts, c: Call, g: Facts, i, j: Nat) → Bool { every(count(c), |n| Bool::or(lent_not_in(f, c, n, j), is_apart(old_into(k, f, c, g, Name::root(i), Name::root(n))))) }
+
+    fn both_lent(f: Facts, c: Call, g: Facts, i, j: Nat) → Bool { every(count(c), |a| Bool::or(lent_not_in(f, c, a, i), every(count(c), |b| Bool::or(lent_not_in(f, c, b, j), Bool::and(parted(f, c), g.split(a, b)))))) }
+
+    fn returned(k: Nat, f: Facts, c: Call, g: Facts, steady: Nat → Bool) → Facts {
+        Facts::mk(|x| match x {
+            reg(r) => from_arg(pick(c.back, r), Bool::and(f.use_(x), safe(f, c, steady, x)), |l| g.use_(Name::reg(l))),
+            root(i) => Bool::and(Bool::and(f.use_(x), safe(f, c, steady, x)), every(count(c), |j| Bool::or(lent_not_in(f, c, j, i), g.use_(Name::root(j)))))
+        }, |x, y| match x {
+            reg(r) => from_arg(pick(c.back, r), old_row(k, f, c, g, x, y), |l| new_row(k, f, c, g, Name::reg(l), y)),
+            root(i) => meet(old_row(k, f, c, g, x, y), meet_all(count(c), |j| on_side(lent_not_in(f, c, j, i), Know::apart, new_row(k, f, c, g, Name::root(j), y))))
+        }, |i, j| Bool::and(f.split(i, j), Bool::and(both_lent(f, c, g, i, j), Bool::and(aside_new(k, f, c, g, i, j), aside_new(k, f, c, g, j, i)))), |x, z| match x {
+            reg(r) => from_arg(pick(c.back, r), f.not_from(x, z), |l| moved(k, f, c, g, Name::reg(l), z)),
+            root(i) => Bool::and(f.not_from(x, z), every(count(c), |j| Bool::or(lent_not_in(f, c, j, i), moved(k, f, c, g, Name::root(j), z))))
+        })
+    }
+
+    // ### Who is still there
+    // A place that the caller promised not to restructure can only be lent on with that promise.
+    fn keeps_firm(k: Nat, f: Facts, c: Call, steady, firm: Nat → Bool) → Bool { every(k, |i| Bool::or(Bool::not(firm(i)), every(count(c), |j| Bool::or(steady(j), lent_not_in(f, c, j, i))))) }
+
+    // A store must not hit an owner that is `fixed`.
+    fn Writes(k: Nat, fixed: Nat → Bool, f: Facts, o: Op) → Sort {
+        let loose: Nat → Sort = |r| (j: Nat) → fixed(j) == true → j < k → not_in(f, r, j) == true;
+        match o {
+            store_word(r, _) => loose(r),
+            store_ref(r, _) => loose(r),
+            _ => Unit
+        }
+    }
+
+    // # Whose turn it is
+    // Rust's rule: if two names may lead to the same memory, using one of them ends the other.
+    // Only the name that it was taken from stays, and two that only read. Nothing above needs this
+    // for addresses. It is here for the sentence itself: `one_at_a_time`, and for `&T`: what lies
+    // there doesn't change (`still_the_same`).
+    //
+    // `free(x, y)`: `x` wasn't taken from `y`. An owner that isn't `open` was only lent because
+    // something points into it. One can't take a reference to it.
+    struct Turn {
+        mine: Name → Bool,
+        free: Name → Name → Bool,
+        open: Nat → Bool
+    }
+
+    // What a name is, or what is stored in an owner: `&mut`, `&`, or no reference at all. That is
+    // a matter of types, and the table writes it down.
+    inductive Kind {
+        none,
+        reads,
+        writes
+    }
+
+    fn only_reads(a: Kind) → Bool {
+        match a {
+            reads => true,
+            _ => false
+        }
+    }
+
+    // An owner that holds both kinds counts as holding `&`. An `&mut` may be used as an `&`, and never the
+    // other way round.
+    fn kind_or(a, b: Kind) → Kind {
+        match a {
+            none => b,
+            writes => match b {
+                reads => Kind::reads,
+                _ => Kind::writes
+            },
+            reads => Kind::reads
+        }
+    }
+
+    fn kind_of(w: Way) → Kind {
+        match w {
+            read => Kind::reads,
+            behind => Kind::reads,
+            _ => Kind::writes
+        }
+    }
+
+    // How a name is used. `along`: it goes along with a call, which may write there.
+    inductive Use {
+        none,
+        read,
+        write,
+        along
+    }
+
+    // Sending or taking something with a name uses it for all that it can do.
+    fn use_of(a: Kind) → Use { on_side(only_reads(a), Use::read, Use::write) }
+
+    // How a name is used that is lent only for going along. The routine may write there, but not if
+    // the name only reads.
+    fn along_of(a: Kind) → Use { on_side(only_reads(a), Use::none, Use::along) }
+
+    // Can this use end a name of the kind `a`? Reading ends no `&`.
+    fn hits(u: Use, a: Kind) → Bool {
+        match u {
+            none => false,
+            read => Bool::not(only_reads(a)),
+            write => true,
+            along => only_reads(a)
+        }
+    }
+
+    // All that `x` holds is apart from all that `y` holds.
+    fn clear(f: Facts, x, y: Name) → Bool {
+        match x {
+            reg(a) => match y {
+                reg(b) => Bool::and(is_apart(f.know(x, y)), is_apart(f.know(y, x))),
+                root(_) => is_apart(f.know(y, x))
+            },
+            root(i) => match y {
+                reg(_) => is_apart(f.know(x, y)),
+                root(j) => f.split(i, j)
+            }
+        }
+    }
+
+    // Does `x` stay when `y` is used? If `y` was taken from `x`, and `x` surely not from `y`. After
+    // two ways with opposite answers neither is known, and then it doesn't. An `&` only stays if it
+    // is apart: nobody can write to it with a reference that was taken from it.
+    fn stays(f: Facts, free: Name → Name → Bool, x, y: Name, a: Kind) → Bool { Bool::or(same_name(x, y), Bool::or(clear(f, x, y), Bool::and(Bool::not(only_reads(a)), Bool::and(Bool::not(free(y, x)), free(x, y))))) }
+
+    // `kind` says what each name is.
+    fn used(f: Facts, kind: Name → Kind, T: Turn, y: Name, u: Use) → Turn { Turn::mk(|x| Bool::and(T.mine(x), Bool::or(Bool::not(hits(u, kind(x))), stays(f, T.free, x, y, kind(x)))), T.free, T.open) }
+
+    // A new name in the register `d`.
+    fn new_name(T: Turn, d: Nat, mine: Bool, free: Name → Bool) → Turn { Turn::mk(|x| on_side(is_reg(d, x), mine, T.mine(x)), |x, y| on_side(is_reg(d, x), free(y), on_side(is_reg(d, y), true, T.free(x, y))), T.open) }
+
+    // What is taken from `n` is taken from all that `n` was taken from.
+    fn free_from(T: Turn, n, y: Name) → Bool { Bool::and(Bool::not(same_name(n, y)), T.free(n, y)) }
+
+    // What you showed to be apart from a reference wasn't taken from it.
+    fn shown(far: List<Name>, y: Name) → Bool {
+        match far {
+            Nil => false,
+            Cons(n, _) with (ih) => Bool::or(Bool::and(is_a_reg(y), same_name(n, y)), ih)
+        }
+    }
+
+    // One place may be stored twice if it is only for reading.
+    fn alone(f: Facts, x: Name, a: Kind) → Bool {
+        match x {
+            reg(_) => true,
+            root(i) => Bool::or(only_reads(a), f.split(i, i))
+        }
+    }
+
+    fn may(f: Facts, kind: Name → Kind, T: Turn, x: Name) → Bool { Bool::and(T.mine(x), alone(f, x, kind(x))) }
+
+    // `f` and `kind` are what is known before the operation, and `g` and `late` after it.
+    fn next_turn(k: Nat, f, g: Facts, kind, late: Name → Kind, T: Turn, o: Op) → Turn {
+        let taken: Turn → Nat → Turn = |T, d| used(g, late, T, Name::reg(d), use_of(late(Name::reg(d))));
+        let read: Nat → Turn = |r| used(f, kind, T, Name::reg(r), Use::read);
+        match o {
+            word(d, _, _) => new_name(T, d, true, |_| true),
+            lend(d, _, way) => match way {
+                along => new_name(T, d, false, |_| true),
+                behind => new_name(T, d, false, |_| true),
+                unwritten => new_name(T, d, false, |_| true),
+                _ => taken(new_name(T, d, true, |_| true), d)
+            },
+            same(d, r, _) => taken(new_name(T, d, true, free_from(T, Name::reg(r))), d),
+            step(d, r, _, _, far) => taken(new_name(T, d, true, |y| Bool::or(shown(far, y), free_from(T, Name::reg(r), y))), d),
+            full(d, r) => new_name(read(r), d, true, |_| true),
+            // It asks nothing of what lies at the place.
+            filled(d, _) => new_name(T, d, true, |_| true),
+            load_word(d, r) => new_name(read(r), d, true, |_| true),
+            load_ref(d, r, far) => {
+                let T = read(r);
+                taken(new_name(T, d, every(k, |j| Bool::or(not_in(f, r, j), may(f, kind, T, Name::root(j)))), |y| Bool::or(shown(far, y), every(k, |j| Bool::or(not_in(f, r, j), free_from(T, Name::root(j), y))))), d)
+            },
+            store_word(r, _) => used(f, kind, T, Name::reg(r), Use::write),
+            store_ref(r, x) => {
+                let T = used(f, kind, used(f, kind, T, Name::reg(r), Use::write), Name::reg(x), use_of(kind(Name::reg(x))));
+                Turn::mk(|n| match n {
+                    reg(_) => T.mine(n),
+                    root(j) => Bool::or(is_all_of(k, f, r, j), T.mine(n))
+                }, |n, y| match n {
+                    reg(_) => T.free(n, y),
+                    root(j) => on_side(is_all_of(k, f, r, j), free_from(T, Name::reg(x), y), Bool::and(T.free(n, y), Bool::or(not_in(f, r, j), free_from(T, Name::reg(x), y))))
+                }, T.open)
+            }
+        }
+    }
+
+    // ## Calls
+    // The names in `xs` for which `on` says so. `u` says how a name of each kind is used.
+    fn used_lent(f: Facts, kind: Name → Kind, u: Kind → Use, T: Turn, xs: List<Nat>) → (Nat → Bool) → Turn {
+        match xs {
+            Nil => |_| T,
+            Cons(a, _) with (ih) => |on| {
+                let T = ih(|j| on(Succ(j)));
+                on_side(on(0), used(f, kind, T, Name::reg(a), u(kind(Name::reg(a)))), T)
+            }
+        }
+    }
+
+    fn used_regs(f: Facts, kind: Name → Kind, T: Turn, xs: List<Nat>) → Turn {
+        match xs {
+            Nil => T,
+            Cons(a, _) with (ih) => used(f, kind, ih, Name::reg(a), use_of(kind(Name::reg(a))))
+        }
+    }
+
+    // What is stored in the owners from which something is lent.
+    fn used_stored(f: Facts, kind: Name → Kind, c: Call, T: Turn, k: Nat) → Turn {
+        match k {
+            Zero => T,
+            Succ(i) with (ih) => on_side(every(count(c), |j| lent_not_in(f, c, j, i)), ih, used(f, kind, ih, Name::root(i), use_of(kind(Name::root(i)))))
+        }
+    }
+
+    // The names that are lent only for going along come first.
+    fn used_call(k: Nat, f: Facts, kind: Name → Kind, T: Turn, c: Call, how: Nat → Way) → Turn {
+        let T = used_lent(f, kind, along_of, T, c.lent)(|j| writes_along(how(j)));
+        let T = used_lent(f, kind, use_of, T, c.lent)(|j| takes_turn(how(j)));
+        used_stored(f, kind, c, used_regs(f, kind, T, c.passed), k)
+    }
+
+    // What the routine may use at its start.
+    fn lifted_turn(k: Nat, f: Facts, kind: Name → Kind, T: Turn, c: Call) → Turn {
+        Turn::mk(|x| match x {
+            reg(r) => from_arg(arg(c.passed, r), true, |a| may(f, kind, T, Name::reg(a))),
+            root(j) => from_arg(arg(c.lent, j), true, |a| every(k, |i| Bool::or(not_in(f, a, i), may(f, kind, T, Name::root(i)))))
+        }, |_, _| true, |j| from_arg(arg(c.lent, j), false, |a| may(f, kind, T, Name::reg(a))))
+    }
+
+    fn sent_free(k: Nat, f: Facts, T: Turn, z: Source, a: Nat, y: Name) → Bool {
+        match z {
+            own(_) => free_from(T, Name::reg(a), y),
+            name(n) => match n {
+                reg(_) => free_from(T, Name::reg(a), y),
+                root(_) => every(k, |i| Bool::or(not_in(f, a, i), free_from(T, Name::root(i), y)))
+            }
+        }
+    }
+
+    // What the routine calls `v` was taken from what it comes from.
+    fn moved_free(k: Nat, f: Facts, T: Turn, c: Call, g: Facts, v, y: Name) → Bool { every(sources(c), |n| Bool::or(g.not_from(v, source(count(c), n)), from_arg(sent_as(c, source(count(c), n)), false, |a| sent_free(k, f, T, source(count(c), n), a, y)))) }
+
+    fn returned_turn(k: Nat, f: Facts, T: Turn, c: Call, g: Facts, U: Turn) → Turn {
+        let each: Nat → (Nat → Bool) → Bool = |i, h| every(count(c), |j| Bool::or(lent_not_in(f, c, j, i), h(j)));
+        Turn::mk(|x| match x {
+            reg(r) => from_arg(pick(c.back, r), T.mine(x), |l| U.mine(Name::reg(l))),
+            root(i) => Bool::and(T.mine(x), each(i, |j| U.mine(Name::root(j))))
+        }, |x, y| match x {
+            reg(r) => from_arg(pick(c.back, r), from_arg(picked(c, y), T.free(x, y), |_| true), |l| from_arg(picked(c, y), Bool::and(moved_free(k, f, T, c, g, Name::reg(l), y), match y {
+                reg(_) => true,
+                root(i) => each(i, |j| U.free(Name::reg(l), Name::root(j)))
+            }), |n| U.free(Name::reg(l), Name::reg(n)))),
+            root(i) => from_arg(picked(c, y), Bool::and(T.free(x, y), each(i, |j| moved_free(k, f, T, c, g, Name::root(j), y))), |n| each(i, |j| U.free(Name::root(j), Name::reg(n))))
+        }, T.open)
+    }
+
+    // ## What goes along with a call
+    fn all_of(xs: List<Nat>, p: Nat → Bool) → Bool {
+        match xs {
+            Nil => true,
+            Cons(x, _) with (ih) => Bool::and(p(x), ih)
+        }
+    }
+
+    fn all_lent(k: Nat, f: Facts, xs: List<Nat>, i: Nat) → Bool {
+        match xs {
+            Nil => false,
+            Cons(a, _) with (ih) => Bool::or(is_all_of(k, f, a, i), ih)
+        }
+    }
+
+    // The places that `x` holds are good, and lie in owners that are lent whole.
+    fn stays_inside(k: Nat, f: Facts, xs: List<Nat>, x: Name) → Bool { Bool::and(f.use_(x), every(k, |i| Bool::or(is_apart(f.know(x, Name::root(i))), all_lent(k, f, xs, i)))) }
+
+    // Those that are lent, but not the ones that only go along.
+    fn lent_open(xs: List<Nat>) → (Nat → Bool) → List<Nat> {
+        match xs {
+            Nil => |_| Nil,
+            Cons(a, _) with (ih) => |open| on_side(open(0), Cons(a, ih(|j| open(Succ(j)))), ih(|j| open(Succ(j))))
+        }
+    }
+
+    fn not_slices(c: Call) → List<Nat> { lent_open(c.lent)(|j| Bool::not(is_slice(c, j))) }
+
+    // A slice goes along if it is lent itself.
+    fn goes_along(k: Nat, f: Facts, c: Call) → Bool { Bool::and(all_of(c.passed, |r| Bool::or(has(c.lent, r), stays_inside(k, f, not_slices(c), Name::reg(r)))), all_of(c.lent, |a| every(k, |j| Bool::or(not_in(f, a, j), stays_inside(k, f, not_slices(c), Name::root(j)))))) }
+
+    fn at_or<A>(xs: List<A>, d: A) → Nat → A {
+        match xs {
+            Nil => |_| d,
+            Cons(x, _) with (ih) => |i| match i {
+                Zero => x,
+                Succ(i) => ih(i)
+            }
+        }
+    }
+
+    fn le_bit(a, b: Bool) → Bool { Bool::or(Bool::not(a), b) }
+
+    fn le_know(a, b: Know) → Bool {
+        match a {
+            nothing => true,
+            beside => something(b),
+            apart => is_apart(b)
+        }
+    }
+
+    // # Control
+    // Code has blocks that one can leave, like WebAssembly.
+    inductive Code {
+        skip,
+        op(o: Op),
+        call(c: Call),
+        seq(first, then: Code),
+        // `yes` if the register holds a number other than 0.
+        branch(r: Nat, yes, no: Code),
+        // `leave(0)` in it goes behind the nearest block, and `leave(1)` behind the next one.
+        block(body: Code),
+        leave(l: Nat),
+        // Only a `leave` ends it.
+        repeat(body: Code),
+        // Does nothing. It tells the check that nobody reads the other registers any more, so that it
+        // can forget them. If that is wrong, a later use is refused.
+        only(keep: List<Bool>)
+    }
+
+    // What a language needs to run code: its states, operations and calls, and the numbers in
+    // its registers. The meaning and the machine are two of them, and share the rest.
+    struct Language(S: Sort) {
+        op: Op → S → S → Sort,
+        call: Call → S → S → Sort,
+        number: S → Nat → Nat → Sort
+    }
+
+    inductive Turns<S>(R: S → Option<Nat> → S → Sort): S → Option<Nat> → S → Sort {
+        again(s, t, u: S, e: Option<Nat>, one: R(s, None, t), rest: Turns::<S>(R, t, e, u)): Turns::<S>(R, s, e, u),
+        out(s, t: S, l: Nat, one: R(s, Some(l), t)): Turns::<S>(R, s, Some(l), t)
+    }
+
+    // `e` says where the run leaves: `None` at the end, or for which block.
+    fn Runs<S>(L: Language(S), c: Code) → S → Option<Nat> → S → Sort {
+        match c {
+            skip => |s, e, t| Pair<e == None<Nat>, s == t>,
+            op(o) => |s, e, t| Pair<e == None<Nat>, L.op(o)(s)(t)>,
+            call(c) => |s, e, t| Pair<e == None<Nat>, L.call(c)(s)(t)>,
+            seq(_, _) with (first, then) => |s, e, u| Or<Exists<S>(|t| Pair<first(s, None, t), then(t, e, u)>), Exists<Nat>(|l| Pair<e == Some(l), first(s, Some(l), u)>)>,
+            branch(r, _, _) with (yes, no) => |s, e, t| Exists<Nat>(|n| Pair<L.number(s)(r)(n), Pair<same(n, 0) == false → yes(s, e, t), same(n, 0) == true → no(s, e, t)>>),
+            block(_) with (body) => |s, e, t| Or<Pair<e == None<Nat>, Or<body(s, None, t), body(s, Some(0), t)>>, Exists<Nat>(|l| Pair<e == Some(l), body(s, Some(Succ(l)), t)>)>,
+            leave(l) => |s, e, t| Pair<e == Some(l), s == t>,
+            repeat(_) with (body) => Turns::<S>(body),
+            only(_) => |s, e, t| Pair<e == None<Nat>, s == t>
+        }
+    }
+
+    // # Whole programs
+    // Two routines are built in, since the operations above restructure nothing.
+    inductive Body {
+        // `own` is the number of variables that belong to the routine and can be lent.
+        code(own: Nat, c: Code),
+        // Puts a new node with the cells `0 … last` at the lent place, with 0 in each.
+        fresh(last: Nat),
+        // Exchanges what lies at the two lent places, like `mem::swap`.
+        swap
+    }
+
+    struct Routine {
+        // How many places it is lent.
+        count: Nat,
+        // It is only for an empty cell, which holds no places. That is part of what a call of it means.
+        empty: Bool,
+        body: Body
+    }
+
+    // ## Variables that belong to a routine
+    // `let mut x = 0;` makes one more owner, which the caller doesn't know. A routine that is lent `n`
+    // places has them behind those, as the owners `n … n + own - 1`. Each holds the number 0 first.
+    fn is_own_cell(n, own: Nat, c: Path()) → Bool {
+        match c {
+            Nil => false,
+            Cons(j, c) => Bool::and(eq_path(c, Nil), Bool::and(leb(n, j), leb(Succ(j), n + own)))
+        }
+    }
+
+    fn with_own(n, own: Nat, s: State) → State { State::mk(s.regs, |c| on_side(is_own_cell(n, own, c), Cell::num(0), s.tree(c))) }
+
+    // When the routine is done, they are gone, and so is a reference to them.
+    fn still_ours(n: Nat, v: Cell) → Cell {
+        match v {
+            ref(p) => on_side(rooted(n, p), v, Cell::none),
+            // A slice without cells leads nowhere, so it may be a slice of anything.
+            part(p, _, m) => on_side(Bool::or(same(m, 0), rooted(n, p)), v, Cell::none),
+            _ => v
+        }
+    }
+
+    fn without_own(n: Nat, s: State) → State { State::mk(|r| still_ours(n, s.regs(r)), |c| on_side(rooted(n, c), s.tree(c), Cell::none)) }
+
+    // What `fresh` and `swap` mean.
+    fn built(last: Nat) → Tree() {
+        |c| match c {
+            Nil => Cell::none,
+            Cons(i, c) => on_side(eq_path(c, [0]), on_side(leb(i, last), Cell::num(0), Cell::none), on_side(eq_path(Cons(i, c), [0]), Cell::node(last), Cell::none))
+        }
+    }
+
+    fn crossed(c: Path()) → Path() {
+        match c {
+            Nil => Nil,
+            Cons(i, c) with (ih) => match c {
+                Nil => match i {
+                    Zero => [1],
+                    Succ(j) => match j {
+                        Zero => [0],
+                        Succ(_) => [i]
+                    }
+                },
+                Cons(_, _) => Cons(i, ih)
+            }
+        }
+    }
+
+    fn Builds(last: Nat) → State → State → Sort { |s, u| Pair<Plain(s.tree([0])), u == State::mk(s.regs, built(last))> }
+
+    fn Swaps() → State → State → Sort { |s, u| Pair<Pair<There(s.tree, [0]), There(s.tree, [1])>, u == State::mk(s.regs, |c| s.tree(crossed(c)))> }
+
+    fn other(j: Nat) → Nat {
+        match j {
+            Zero => 1,
+            Succ(i) => match i {
+                Zero => 0,
+                Succ(_) => j
+            }
+        }
+    }
+
+    fn crossed_name(x: Name) → Name {
+        match x {
+            reg(_) => x,
+            root(j) => Name::root(other(j))
+        }
+    }
+
+    // What was stored in the owner 0 is stored in 1 now, and the other way round. The owners' own places
+    // stay where they are.
+    fn crossed_facts(f: Facts) → Facts { Facts::mk(|x| f.use_(crossed_name(x)), |x, y| f.know(crossed_name(x), y), |i, j| f.split(other(i), other(j)), |x, z| f.not_from(crossed_name(x), z)) }
+
+    // On the machine: find a block that isn't in use, fill it with 0, and store its address.
+    fn cleared(m: Memory, b: Nat) → Adr → Word { |a| on_side(same(a.block, b), Word::num(0), m.at(a)) }
+
+    fn taken(m: Memory, b: Nat) → Nat → Bool { |x| Bool::or(same(x, b), m.used(x)) }
+
+    inductive Told(a, b: Nat): Bool → Sort {
+        equal(is_: a == b): Told(a, b, true),
+        different(no: a == b → Empty): Told(a, b, false)
+    }
+
+    theorem told(a, b: Nat): Told(a, b, same(a, b)) {
+        let go: (c: Bool) → same(a, b) == c → Told(a, b, c) = |c| match c {
+            true => |h| Told::equal(same_sound(a, b, h)),
+            false => |h| Told::different(ne_of_same(a, b, h))
+        };
+        go(same(a, b), Refl())
+    }
+
+    theorem by_told(r, d: Nat, b: Bool, h: Told(r, d, b), P: Bool → Sort, yes: r == d → P(true), no: (r == d → Empty) → P(false)): P(b) {
+        match h {
+            equal(e) => yes(e),
+            different(n) => no(n)
+        }
+    }
+
+    theorem by_reg(r, d: Nat, P: Bool → Sort, yes: r == d → P(true), no: (r == d → Empty) → P(false)): P(same(r, d)) { by_told(r, d, _, told(r, d), P, yes, no) }
+
+    theorem above_both(n, b, x: Nat, h: n + Succ(b) <= x): Pair<n <= x, x == b → Empty> { (by omega, |e| by omega) }
+
+    theorem still_room(m: Memory, b: Nat): Exists<Nat>(|n| (x: Nat) → n <= x → taken(m, b)(x) == false) {
+        let ⟨n, h⟩ = m.room;
+        ⟨n + Succ(b), |x, le| {
+            let two = above_both(n, b, x, le);
+            chain(mapped(|y: Bool| Bool::or(y, m.used(x)), by_reg(x, b, |y| y == false, |e| false_elim(two.snd(e)), |_| Refl())), h(x, two.fst))
+        }⟩
+    }
+
+    fn take(m: Memory, b: Nat) → Memory { Memory::mk(taken(m, b), cleared(m, b), still_room(m, b)) }
+
+    // The routine's own variables lie in a block of memory, its frame. It is taken at the start, and
+    // free again at the end. So a reference to one of them would lead to memory of somebody else.
+    fn with_frame(n, b: Nat, m: Machine) → Machine { Machine::mk(m.regs, |j| on_side(leb(Succ(j), n), m.roots(j), Adr::mk(b, j)), take(m.mem, b)) }
+
+    fn given_back(m: Memory, b: Nat) → Nat → Bool { |x| Bool::and(Bool::not(same(x, b)), m.used(x)) }
+
+    theorem room_again(m: Memory, b: Nat): Exists<Nat>(|n| (x: Nat) → n <= x → given_back(m, b)(x) == false) {
+        let none_: (c: Bool) → Bool::and(c, false) == false = |c| match c {
+            true => Refl(),
+            false => Refl()
+        };
+        let ⟨n, h⟩ = m.room;
+        ⟨n, |x, le| chain(mapped(Bool::and(Bool::not(same(x, b))), h(x, le)), none_(_))⟩
+    }
+
+    fn free(m: Memory, b: Nat) → Memory { Memory::mk(given_back(m, b), m.at, room_again(m, b)) }
+
+    fn without_frame(b: Nat, m, v: Machine) → Machine { Machine::mk(v.regs, m.roots, free(v.mem, b)) }
+
+    fn Builds_there(last: Nat) → Machine → Machine → Sort { |m, u| Exists<Nat>(|b| Pair<m.mem.used(b) == false, u == Machine::mk(m.regs, m.roots, write(take(m.mem, b), m.roots(0), Word::adr(Adr::mk(b, 0))))>) }
+
+    fn Swaps_there() → Machine → Machine → Sort { |m, u| u == Machine::mk(m.regs, m.roots, write(write(m.mem, m.roots(0), m.mem.at(m.roots(1))), m.roots(1), m.mem.at(m.roots(0)))) }
+
+    // ## The two languages
+    // `d` bounds how deep calls go. Every run that ends has such a bound.
+    fn Routine_does(L: Language(State), r: Routine) → State → State → Sort {
+        match r.body {
+            code(own, c) => |s, u| Exists<State>(|v| Pair<Runs(L, c)(with_own(r.count, own, s))(None)(v), u == without_own(r.count, v)>),
+            fresh(last) => Builds(last),
+            swap => Swaps()
+        }
+    }
+
+    fn Routine_acts(L: Language(Machine), r: Routine) → Machine → Machine → Sort {
+        match r.body {
+            code(own, c) => |m, u| Exists<Nat>(|b| Pair<m.mem.used(b) == false, Exists<Machine>(|v| Pair<Runs(L, c)(with_frame(r.count, b, m))(None)(v), u == without_frame(b, m, v)>)>),
+            fresh(last) => Builds_there(last),
+            swap => Swaps_there()
+        }
+    }
+
+    fn Meaning(G: Nat → Routine, d: Nat) → Language(State) {
+        match d {
+            Zero => Language::mk(Does, |_, _, _| Empty, |s, r, n| s.regs(r) == Cell::num(n)),
+            Succ(_) with (deeper) => Language::mk(Does, |c, s, t| Pair<Sent((G(c.routine)).empty, c, s), Exists<State>(|u| Pair<Routine_does(deeper, G(c.routine))(enter(c, s))(u), t == leave(c, s, u)>)>, |s, r, n| s.regs(r) == Cell::num(n))
+        }
+    }
+
+    fn Machinery(G: Nat → Routine, d: Nat) → Language(Machine) {
+        match d {
+            Zero => Language::mk(Acts, |_, _, _| Empty, |m, r, n| m.regs(r) == Word::num(n)),
+            Succ(_) with (deeper) => Language::mk(Acts, |c, m, t| Exists<Machine>(|u| Pair<Routine_acts(deeper, G(c.routine))(enter_machine(c, m))(u), t == leave_machine(c, m, u)>), |m, r, n| m.regs(r) == Word::num(n))
+        }
+    }
+
+    // # What is known at the start
+    // Owners in which no places are stored.
+    fn plain_facts() → Facts {
+        Facts::mk(|x| match x {
+            root(_) => true,
+            reg(_) => false
+        }, |x, _| match x {
+            root(_) => Know::apart,
+            reg(_) => Know::nothing
+        }, |_, _| true, |x, _| match x {
+            root(_) => true,
+            reg(_) => false
+        })
+    }
+
+    // At the start of a routine, each place comes from the name that holds it.
+    fn starts(f: Facts) → Facts { Facts::mk(f.use_, f.know, f.split, |x, z| Bool::not(same_source(Source::name(x), z))) }
+}

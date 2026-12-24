@@ -7,50 +7,10 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 190. What is the running time of a function?
+### Answered on 24 December
 
-You asked on 24 December whether counting questions is the "real" complexity, or whether it should come from the compiler's language. [The answer, with an example](library/cost-design.md#is-that-the-real-complexity): it isn't the real one, and yes.
-
-- A binary search in a *linked* list asks 20 questions about a million elements, and still walks through the list to get to the middle. So "few questions" isn't "fast".
-- The compiler's language is data, so two programs for the same function can have different times. An operation has a price, and the time is the sum.
-- The program stays as one writes it. The compiler works out the dearest round, 9 operations for `lower_bound`. A person proves only how many rounds there are:
-
-```heather
-theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3
-```
-
-- (a) This is what running time means. Counting what is handed in stays for claims about a method, such as "no sort can do with fewer comparisons". *Recommended,* and a trial with `lower_bound` starts now.
-- (b) Handing in stays the main way.
-
-Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
-
-### 404. How library code is written
-
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
-
-#### 404. One type for a matrix, kept as it is in memory
-
-You said two things about matrices: no junk values outside, and that a second type `Rows` for programs is wonky. One change can do both:
-
-```heather
-// today: a function for proofs, and a second type for programs
-struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                 // says 0 outside
-struct Rows<K, m, n> { items: List<K>, full: m * n <= len(items) }
-
-// proposed: one type, row after row in one block
-struct Matrix<K, m, n> { items: Array<K, m * n> }           // there is nothing outside
-
-fn Matrix::mul as *(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
-    Matrix::build(λ i j => ∑ k < n, A[i, k] * B[k, j])
-}
-theorem Matrix::build_at(f, i, j): (Matrix::build(f))[i, j] = f(i, j)
-```
-
-`build` computes each entry once and keeps it. A proof uses `build_at` and never sees where an entry lies. [The design](library/matrices-design.md#one-type-kept-as-it-is-in-memory) has what is won and lost.
-
-*Recommended:* this one, if the trial shows that `mul_assoc`, `solve` and the determinant don't get longer. The trial does the same proofs with a function that asks for proofs, `entry: ∀ i < m, ∀ j < n, K`, to compare. Nothing waits for you here, except if you see it differently.
-
-For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
+Nothing waits at the moment. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+[one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory).
 
 ### Needs some thought, and holds up little
 
@@ -205,7 +165,7 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
-| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
+| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Each had its own type | Yes. [Both have them](../lib/std/graph/README.md) since 2026-12-24, and it can go back | |
 | **66** | May a file say that something must be refused? `failing "only when both sides compute" { theorem wrong: 1 = 2 { Refl() } }` | Yes, after a check reports every error | |
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 

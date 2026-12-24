@@ -65,7 +65,7 @@ import self::arrives;
 import self::names;
 import self::program;
 import self::given;
-import self::given_right;
+import self::given_served;
 import self::settled;
 
 namespace Native {
@@ -207,7 +207,7 @@ namespace Native {
         }, _, _, found)
     }
 
-    // A system call that a routine of the program makes answers its caller.
+    // A routine with code of its own answers a routine of the program that calls it.
     theorem call_reached(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Planned, parts: List<Part>, h: InMemory(own, base, o, plans, parts), words: Nat, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), g: Routine, in_: Member(g, calls_in(c)), none: program_of(parts)(g) = None, vs: Vals(g.params), r: Left(g.ways), gives: Gives(g, native::given::Native::given(g), vs, r)): CanCall(own, base, o, words, g, vs, r) {
         let P := λ(g: Routine)(d: Vals(g.params) → Left(g.ways)) => Member(g, calls_in(c)) → program_of(parts)(g) = None → (vs: Vals(g.params)) → CanCall(own, base, o, words, g, vs, d(vs));
         have by_kind: ((d: Option<Vals(g.params) → Left(g.ways)>) → native::given::Native::given(g) = d → Gives(g, d, vs, r) → CanCall(own, base, o, words, g, vs, r)) := λ d => match d {
@@ -302,21 +302,15 @@ namespace Native {
         }
     }
 
-    theorem any_member(c: Given, cs: List<Given>, h: Member(c, cs)): any_given(cs) = true {
+    theorem any_member(c: Given, cs: List<Given>, h: Member(c, cs), asks: Given::asking(c) = true): any_asking(cs) = true {
         match h {
-            Member::head(_) => Refl(),
-            Member::tail(_, _, _) => Refl()
+            Member::head(_) => either_first(_, _, asks),
+            Member::tail(_, _, _) with (ih) => either_last(_, _, ih)
         }
     }
 
     theorem in_all(c: Given): Member(c, Given::all) {
-        match c {
-            Given::write(k) => match k {
-                Sink::output => Member::head(_),
-                Sink::errors => Member::tail(_, _, Member::head(_))
-            },
-            Given::receive => Member::tail(_, _, Member::tail(_, _, Member::head(_)))
-        }
+        Given::each(λ c => Member(c, Given::all), Member::head(_), Member::tail(_, _, Member::head(_)), Member::tail(_, _, Member::tail(_, _, Member::head(_))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_)))), c)
     }
 
     theorem given_there(own: Rights, base: Linear, c: Given, cs: List<Given>, h: Member(c, cs)): (at_: Nat) → Rights::Holds(own, after_bytes(base, at_), given_bytes(cs)) → Rights::Holds(own, after_bytes(base, given_start(cs)(at_, Given::name(c))), Given::bytes(c)) {
@@ -369,7 +363,7 @@ namespace Native {
         }, λ f c found g in_ none => {
             let q := Given::routine(g);
             have in_all_: Member(g, cs) := call_kept(all_calls(parts), g, named_in(g, _, all_called(parts, q)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found), in_)), Given::all, in_all(g));
-            GivenThere::mk(h.offers, knows(g), chain(by_part_other(parts, q, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(q), none), stranger_given(g)), by_part_other(parts, q, λ _ => (built_at(parts, ms, q)).done.slots, 0, none), any_member(g, cs, in_all_), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), by_part_other(parts, q, start_from(ms)(at_), given_start(cs)(at_ + sizes_of(ms), q.name), none), given_there(own, base, g, cs, in_all_)(_, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), given_bytes(cs)), size, calls))))
+            GivenThere::mk(h.offers, knows(g), chain(by_part_other(parts, q, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(q), none), stranger_given(g)), by_part_other(parts, q, λ _ => (built_at(parts, ms, q)).done.slots, 0, none), λ asks => any_member(g, cs, in_all_, asks), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), by_part_other(parts, q, start_from(ms)(at_), given_start(cs)(at_ + sizes_of(ms), q.name), none), given_there(own, base, g, cs, in_all_)(_, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), given_bytes(cs)), size, calls))))
         })
     }
 

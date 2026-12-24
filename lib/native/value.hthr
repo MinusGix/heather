@@ -1,11 +1,12 @@
 // What the compiler's language can hold: machine words, single bits, buffers of
-// words, and the things that a program is lent from outside.
+// words, the things that a program is lent from outside, and references to what others own.
 import std::core;
 import std::core::loop;
 import std::data::bitvec::core;
 import std::world::thing;
 import self::table;
 import self::outside;
+import self::owning::things;
 
 namespace Native {
     // The word sizes that a processor has.
@@ -30,7 +31,9 @@ namespace Native {
         bit,
         buffer(w: Width),
         // It takes no register and no memory.
-        thing(k: Lent)
+        thing(k: Lent),
+        // Places, and all that they lead to. They are gone before machine code is made.
+        owning(k: Owning::Kind)
     }
 
     fn Val(t: Ty) → Sort {
@@ -38,7 +41,8 @@ namespace Native {
             word(w) => BitVec(bits(w)),
             bit => Bool,
             buffer(w) => List<BitVec(bits(w))>,
-            thing(_) => Thing
+            thing(_) => Thing,
+            owning(k) => Owning::Held(k)
         }
     }
 
@@ -79,6 +83,13 @@ namespace Native {
         }
     }
 
+    fn at_kind(a, b: Owning::Kind, p: Option<a == b>) → Option<Ty::owning(a) == Ty::owning(b)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Owning::Kind, _: a == x| Ty::owning(a) == Ty::owning(x), Refl(), p))
+        }
+    }
+
     fn same_ty(t, u: Ty) → Option<t == u> {
         match t {
             word(a) => match u {
@@ -95,6 +106,10 @@ namespace Native {
             },
             thing(a) => match u {
                 thing(b) => at_lent(a, b, Lent::same_(a, b)),
+                _ => None
+            },
+            owning(a) => match u {
+                owning(b) => at_kind(a, b, Owning::same_kind(a, b)),
                 _ => None
             }
         }
@@ -114,7 +129,8 @@ namespace Native {
             word(a) => cong(at_width(Ty::word, a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
             bit => Refl(),
             buffer(a) => cong(at_width(Ty::buffer, a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
-            thing(a) => cong(at_lent(a, a), Lent::same_(a, a), Some(Refl()), Lent::same_self(a))
+            thing(a) => cong(at_lent(a, a), Lent::same_(a, a), Some(Refl()), Lent::same_self(a)),
+            owning(a) => cong(at_kind(a, a), Owning::same_kind(a, a), Some(Refl()), Owning::same_kind_self(a))
         }
     }
 

@@ -1014,5 +1014,21 @@ namespace Native {
                 }
             }
         }
+
+        // ## Shifts by a constant
+        // One instruction for each register. SSE2 has them for lanes of 16, 32 and 64 bits, without rotations,
+        // and without the shift with a sign for 64 bits. The encoder refuses the others.
+        fn shifts(k: Shift, l: Size16Up, by_: Nat) → VecTwo { VecTwo::two_shifted(shift_op(k), l, BitVec::ofNat(by_)) }
+
+        theorem shifts_lane(k: Shift, l: Size16Up, by_: Nat, small: by_ < Size16Up::bits(l), fits: by_ < 256, x, y: Bits(128), j: Nat, less: j < 128 / Size16Up::bits(l)): Bits::lane(two_value(shifts(k, l, by_), x, y), Size16Up::bits(l), j) = shifted(k, Bits::lane(x, Size16Up::bits(l), j), by_) {
+            have count: BitVec::toNat(BitVec::ofNat(by_, n := 8)) = by_ := BitVec::toNat_ofNat(8, by_, fits);
+            chain(Lanes::map(Size16Up::bits(l), λ a => ShiftOp::apply(a, Bits::toNat(BitVec::ofNat(by_, n := 8)), shift_op(k)), x, j, less), chain(cong_fn(λ(c: Nat) => ShiftOp::apply(Bits::lane(x, Size16Up::bits(l), j), c, shift_op(k)), count), shift_same(k, _, by_, small)))
+        }
+
+        theorem shift_code_shows(k: Shift, l: Size16Up, by_: Nat, small: by_ < Size16Up::bits(l), fits: by_ < 256, { n, p: Nat }, a, d, count: Nat, { x: Lanes<Bits(Size16Up::bits(l)), n> }, { s: Mach }, h: Shows(n, Size16Up::bits(l), p, count, x, from_(a), s), free: a + 2 * count <= d, room: p <= 128 / Size16Up::bits(l)): Shows(n, Size16Up::bits(l), p, count, Lanes::each(λ v => shifted(k, v, by_), x), from_(d), run_all(both_code(shifts(k, l, by_), a, a, d, count))(s)) {
+            λ q less => InLanes::same(both_code_makes(shifts(k, l, by_), a, a, d, count, s, free, free, q, less), λ j there => {
+                chain(nth_map_some(x.items, λ v => shifted(k, v, by_), mul(q, p) + j, _, h(q, less)(j, there)), cong_fn(λ v => Some(v), flip(shifts_lane(k, l, by_, small, fits, _, _, j, by omega))))
+            })
+        }
     }
 }

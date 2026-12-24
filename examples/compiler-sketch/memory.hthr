@@ -1994,7 +1994,7 @@ theorem none_some<A>({ a: A }, e: None = Some(a)): Empty { by ground(e) }
 
 theorem never_written(x: u64): ¬(slot_at(nothing(4))(2) = Some(x)) { λ no => none_some(no) }
 
-// # The same memory as in references/rules.hthr
+// # The same memory as in lib/native/owning/rules.hthr
 // There a word has an address: a block, and a place in it. A block is in use or not, and there is always a free one.
 fn used_block<S>(h: Heap<S>, s: S) → Nat → Bool {
     λ b => match h.block(s, b) {

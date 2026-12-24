@@ -41,11 +41,24 @@ fn thousands(x: u16) → u16 { x / 1000 }
 
 fn thousands_native → Native(thousands) { by read }
 
-// The two halves of a product of 128 bits, and a quotient from the high one.
+// The two halves of a product of 128 bits.
 fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
 
 fn both_halves_native → Native(both_halves) { by read }
 
-fn tenth(x: u64) → u64 { Native::high_half(x, 14757395258967641293) >> 3 }
+// The factor for 10 is a word, the one for 7 has a bit more, and for 14 a shift comes first.
+fn tenth(x: u64) → u64 { x / 10 }
 
 fn tenth_native → Native(tenth) { by read }
+
+fn weeks(days: u64) → u64 { days / 7 }
+
+fn weeks_native → Native(weeks) { by read }
+
+fn fortnights(days: u64) → u64 { days / 14 }
+
+fn fortnights_native → Native(fortnights) { by read }
+
+fn below_second(nanoseconds: u64) → u64 { nanoseconds % 1000000000 }
+
+fn below_second_native → Native(below_second) { by read }
