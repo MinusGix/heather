@@ -29,6 +29,20 @@ namespace Linux {
         bytes: List<BitVec(8)>,
     }
 
+    // What comes before the first zero, in the first `most` bytes.
+    fn before_zero(page: List<BitVec(8)>, most: Nat) → List<BitVec(8)> {
+        match most generalizing (page) {
+            Zero => Nil,
+            Succ(_) with (rest) => match page {
+                Nil => Nil,
+                Cons(b, page) => if BitVec::toNat(b) = 0 { Nil } else { Cons(b, rest(page)) }
+            }
+        }
+    }
+
+    // The name in a page. Linux looks at no more than 4096 bytes.
+    fn name_in(page: List<BitVec(8)>) → List<BitVec(8)> { before_zero(page, 4096) }
+
     // What is in a buffer of `n` bytes that Linux filled. It says all of them, also those that it
     // left as they were. So the program sees the buffer as an answer, whatever was in it.
     fn in_buffer(bytes: List<BitVec(8)>, n: Nat) → List<BitVec(8)> {

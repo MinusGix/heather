@@ -1,0 +1,102 @@
+// A comparison in front of a system call: the call is only made if a register is large enough. Otherwise
+// the code goes over it, and comes back with an error of its own.
+import std::core;
+import std::core::loop;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Instr;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Compare;
+import x86::Thread::Follow;
+import x86::Thread::Path;
+import x86::Thread::Rules;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import self::does;
+import self::does::{ Native::Does };
+import self::laid;
+import self::place;
+import self::called;
+import self::frame;
+import self::parts;
+import self::names;
+import self::encoded;
+import self::x86;
+
+namespace Native {
+    // ## A number into a register
+    // The registers are `after` then.
+    theorem one_set(own: Rights, sound: Rights::Sound(own), { Q: Views }, v: View, la: Linear, sz: Size, g: Gpr, n: Nat, after: Gprs, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::movImm(sz, g, n)])), does: (u: Undefined) → Does(own, Act::run(u, Asm::movImm(sz, g, n)), View::at(v, past_line(v.rip, or_none(encoded(Asm::movImm(sz, g, n))))), λ _ w => View::at(v, past_line(v.rip, or_none(encoded(Asm::movImm(sz, g, n))))) with { gpr = after } = w), next: Eventually(own, Q, View::at(v, past_lines(la, lines_of([Asm::movImm(sz, g, n)]))) with { gpr = after })): Eventually(own, Q, v) {
+        let bytes := or_none(encoded(Asm::movImm(sz, g, n)));
+        let to := λ(a: Linear) => View::at(v, past_line(a, bytes)) with { gpr = after };
+        Eventually::then(line_does(own, sound, λ w => to(v.rip) = w, v, la, _, Asm::movImm(sz, g, n), Refl(), at_, there, does), λ w h => J(λ(w: View) _ => Eventually(own, Q, w), J(λ(a: Linear) _ => Eventually(own, Q, to(a)), next, flip(at_)), h.fst))
+    }
+
+    // ## The comparison
+    // At `w` only the flags are others than at `v`, and the place in the code.
+    struct OnlyFlags(v, w: View) {
+        regs: w.gpr = v.gpr,
+        mem: w.mem = v.mem,
+        kept: w.kept = v.kept,
+        vec: w.vec = v.vec,
+        up: w.flags.df = v.flags.df
+    }
+
+    struct Compared(v, w: View, x: Bits(64), n: Nat, there: Linear) {
+        same: OnlyFlags(v, w),
+        below: Cond::holds(w.flags, Cond::below) = blt(Bits::toNat(x), Bits::toNat(BitVec::ofNat(n, n := 64))),
+        rip: w.rip = there
+    }
+
+    // One of the two registers that are compared.
+    theorem compares(own: Rights, sound: Rights::Sound(own), v: View, la: Linear, g: Gpr, x: Bits(64), one: (g = Gpr::rdi) ∨ (g = Gpr::rdx), is_: Gprs::get(v.gpr, g) = Some(x), n: Nat, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::cmpImm(Size::b64, g, n)]))): Eventually(own, λ w => Compared(v, w, x, n, past_lines(la, lines_of([Asm::cmpImm(Size::b64, g, n)]))), v) {
+        let Goal := λ(g: Gpr) => Gprs::get(v.gpr, g) = Some(x) → Lines(own, la, lines_of([Asm::cmpImm(Size::b64, g, n)])) → Eventually(own, λ w => Compared(v, w, x, n, past_lines(la, lines_of([Asm::cmpImm(Size::b64, g, n)]))), v);
+        have rdi: Goal(Gpr::rdi) := λ is_ there => {
+            let done := λ(w: View) => Pair<OnlyFlags(v, w), Cond::holds(w.flags, Cond::below) = blt(Bits::toNat(v.gpr.rdi), Bits::toNat(BitVec::ofNat(n, n := 64)))>;
+            Eventually::weaken(line_does(own, sound, done, v, la, _, Asm::cmpImm(Size::b64, Gpr::rdi, n), Refl(), at_, there, λ u => ((), (OnlyFlags::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Compare::below64(v.gpr.rdi, BitVec::ofNat(n))))), λ w h => Compared::mk(h.fst.fst, chain(h.fst.snd, map_eq(λ(x: Bits(64)) => blt(Bits::toNat(x), Bits::toNat(BitVec::ofNat(n, n := 64))), _, _, some_same(_, _, is_))), h.snd))
+        };
+        have rdx: Goal(Gpr::rdx) := λ is_ there => {
+            let done := λ(w: View) => Pair<OnlyFlags(v, w), Cond::holds(w.flags, Cond::below) = blt(Bits::toNat(v.gpr.rdx), Bits::toNat(BitVec::ofNat(n, n := 64)))>;
+            Eventually::weaken(line_does(own, sound, done, v, la, _, Asm::cmpImm(Size::b64, Gpr::rdx, n), Refl(), at_, there, λ u => ((), (OnlyFlags::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Compare::below64(v.gpr.rdx, BitVec::ofNat(n))))), λ w h => Compared::mk(h.fst.fst, chain(h.fst.snd, map_eq(λ(x: Bits(64)) => blt(Bits::toNat(x), Bits::toNat(BitVec::ofNat(n, n := 64))), _, _, some_same(_, _, is_))), h.snd))
+        };
+        match one {
+            Inl(e) => (J(λ(g: Gpr) _ => Goal(g), rdi, flip(e)))(is_, there),
+            Inr(e) => (J(λ(g: Gpr) _ => Goal(g), rdx, flip(e)))(is_, there)
+        }
+    }
+
+    // Then the jump, which changes only where the thread is.
+    theorem jumps(own: Rights, sound: Rights::Sound(own), v: View, la, by_, yes: Linear, c: Cond, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::jcc(c, by_)])), goes: BitVec::add(past_lines(la, lines_of([Asm::jcc(c, by_)])), by_) = yes, low: Low(yes), { Q: Views }, next: Eventually(own, Q, View::at(v, way(Cond::holds(v.flags, c), yes, past_lines(la, lines_of([Asm::jcc(c, by_)])))))): Eventually(own, Q, v) {
+        let line := line_of(Asm::jcc(c, by_));
+        let pc := past_line(v.rip, line.bytes);
+        have after: pc = past_lines(la, [line]) := map_eq(λ(a: Linear) => past_line(a, line.bytes), _, _, at_);
+        have goes: BitVec::add(pc, by_) = yes := chain(map_eq(λ(a: Linear) => BitVec::add(a, by_), _, _, after), goes);
+        let o := λ(b: Bool) => (Act::bind(Act::flags, λ _ => Path::turn(by_, b)))(View::at(v, pc));
+        have either: (b: Bool) → Eventually(own, Q, View::at(v, way(b, yes, past_lines(la, [line])))) → Pair<Meets(own, (o(b)).needs), Eventually(own, Q, (o(b)).view)> := λ b => match b {
+            true => λ next => ((low_at(_, _, goes, low), ()), J(λ(a: Linear) _ => Eventually(own, Q, View::at(v, a)), next, flip(goes))),
+            false => λ next => ((), J(λ(a: Linear) _ => Eventually(own, Q, View::at(v, a)), next, flip(after)))
+        };
+        step_lines(own, sound, Q, v, la, line.bytes, Asm::jcc(c, by_), at_, there, λ u => either(Cond::holds(v.flags, c), next))
+    }
+
+    // Both. The thread is behind them, or at `yes` if the register is too small.
+    theorem compare_and_jump(own: Rights, sound: Rights::Sound(own), v: View, la: Linear, g: Pair<Gpr, Nat>, x: Bits(64), one: (g.fst = Gpr::rdi) ∨ (g.fst = Gpr::rdx), is_: Gprs::get(v.gpr, g.fst) = Some(x), by_, yes: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), then: Lines(own, past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])), goes: BitVec::add(past_lines(past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])), by_) = yes, low: Low(yes)): Eventually(own, λ w => Pair<OnlyFlags(v, w), w.rip = way(blt(Bits::toNat(x), Bits::toNat(BitVec::ofNat(g.snd, n := 64))), yes, past_lines(past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])))>, v) {
+        let next := past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)]));
+        let behind := past_lines(next, lines_of([Asm::jcc(Cond::below, by_)]));
+        Eventually::then(compares(own, sound, v, la, g.fst, x, one, is_, g.snd, at_, there), λ w h => jumps(own, sound, w, next, by_, yes, Cond::below, h.rip, then, goes, low, Eventually::now(_, (OnlyFlags::mk(h.same.regs, h.same.mem, h.same.kept, h.same.vec, h.same.up), map_eq(λ(b: Bool) => way(b, yes, behind), _, _, h.below)))))
+    }
+}

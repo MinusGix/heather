@@ -83,7 +83,7 @@ namespace Native {
         }
     }
 
-    theorem given_regs(c: Given): of_regs(Given::convention(c)) = true { Given::each(λ c => of_regs(Given::convention(c)) = true, Refl(), Refl(), Refl(), Refl(), c) }
+    theorem given_regs(c: Given): of_regs(Given::convention(c)) = true { Given::each(λ c => of_regs(Given::convention(c)) = true, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
 
     // ## Seen from a routine that calls
     // A routine that is called with these arguments comes back with `r`, and can be called: it
@@ -98,7 +98,7 @@ namespace Native {
     // Code can only be in the lower half.
     theorem given_low(own: Rights, sound: Rights::Sound(own), la: Linear, c: Given, h: Rights::Holds(own, la, Given::bytes(c))): Low(la) {
         let first := λ(c: Given) => Rights::Holds(own, la, Given::bytes(c)) → Low(la);
-        Given::each(first, λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), c)(h)
+        Given::each(first, λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), c)(h)
     }
 
     theorem given_reached(own: Rights, base: Linear, o: Layout, words: Nat, c: Given, h: GivenThere(own, base, o, c), vs: Vals(Given::params(c))): CanCall(own, base, o, words, Given::routine(c), vs, Given::does(c)(vs)) {
