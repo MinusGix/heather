@@ -214,18 +214,10 @@ private theorem noUIP (law : ArrowSound) (h : HasType bare [] f uipSchema) : Fal
     (.var (i := 1) rfl) (.var (i := 0) (x := Space.stay) rfl) d .app
   exact Space.separate z
 
-private theorem eraseLevels {D : Signature} (ng : ∀ i, D.arity i = none) :
-    LevelSubst D bare (fun _ => .zero) where
-  valid _ := ⟨⟨.nil, by simp [Level.zero, Level.constant]⟩,
-    by simp [Level.zero, Level.constant]⟩
-  inst i := by have e := i.1; rw [ng] at e; contradiction
-  typeAt i := by have e := i.1; rw [ng] at e; contradiction
-  bodyAt i := by have e := i.1; rw [ng] at e; contradiction
-
-theorem exclude_both_of_arrowSound {D : Signature} (law : ArrowSound)
+theorem exclude_both_of_arrowSound {D : Signature} [Bare D] (law : ArrowSound)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
-  ⟨fun _ h => noK law (h.substLevel (eraseLevels ng)),
-   fun _ h => noUIP law (h.substLevel (eraseLevels ng))⟩
+  ⟨fun _ h => noK law (h.substLevel (zeroLevels ng)),
+   fun _ h => noUIP law (h.substLevel (zeroLevels ng))⟩
 
 end K1.GpdRaw
