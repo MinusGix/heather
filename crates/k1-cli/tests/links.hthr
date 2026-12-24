@@ -1,0 +1,37 @@
+import std::algebra;
+import std::word;
+
+// An equation is turned round with `h.symm`, and two are joined with `h.trans(g)`.
+theorem turn<A>(x, y: A, h: x = y): y = x { h.symm }
+
+theorem join<A>(x, y, z: A, h: x = y, g: y = z): x = z { h.trans(g) }
+
+theorem both(x, y: ℕ, h: ∀ n: ℕ, n = x, g: y = x): y = 3 { g.trans(h(3).symm) }
+
+// What a theorem still takes is found.
+theorem left_out(a, b: ℕ): a + b = b + a { add_comm.symm }
+
+// The same for a relation that has the laws.
+theorem alike<K: CommRing>(x, y, z: K, h: x ≈ y, g: z ≈ y): x ≈ z { h.trans(g.symm) }
+
+theorem of_a_class<K: CommRing>(x, y, z: K, h: x * y ≈ z): z ≈ y * x { h.symm.trans(K.mul_comm) }
+
+theorem claims(P, Q, R: Sort, h: P ↔ Q, g: Q ↔ R): R ↔ P { h.trans(g).symm }
+
+theorem unequal(a, b: ℕ, h: a ≠ b): b ≠ a { h.symm }
+
+// Two different relations, as in a `calc`.
+theorem below(a, b, c: ℕ, h: a < b, g: b = c): a < c { h.trans(g) }
+
+theorem less(a, b, c: ℕ, h: a < b, g: b <= c): a < c { h.trans(g) }
+
+theorem ordered<K: OrderedField>(a, b, c: K, h: a < b, g: b <= c): a < c { h.trans(g) }
+
+// A type can have its own.
+struct Way(a, b: ℕ) {
+    length: ℕ
+}
+
+theorem Way::symm({ a, b: ℕ }, w: Way(a, b)): Way(b, a) { Way { length: w.length } }
+
+theorem back(a, b: ℕ, w: Way(a, b)): Way(b, a) { w.symm }
