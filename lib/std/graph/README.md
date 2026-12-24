@@ -39,8 +39,11 @@ A **function** computes it, and a theorem says that both are the same: `has_reac
 | [live.hthr](live.hthr) | Live variables, as an example of that |
 | [weighted.hthr](weighted.hthr) | Edges with a cost, and `Distance(g, a, b, d)` |
 | [shortest.hthr](shortest.hthr) | `g.distances(s)`: the distance from `s` to every node that a path leads to, by Dijkstra's algorithm. Not in `std::graph`, import it on its own |
-| [spanning.hthr](spanning.hthr) | Kruskal's algorithm finds a spanning forest. Not in `std::graph` either |
-| [examples.hthr](examples.hthr) | A small program with two loops, and most of this computed for it. Tasks that wait for others |
+| [spanning.hthr](spanning.hthr) | `Undirected(g)`, and what a spanning graph and a forest are |
+| [link.hthr](link.hthr) | Lists of edges that can be walked both ways, and what they connect: `f.label(x) = f.label(y)` |
+| [kruskal.hthr](kruskal.hthr) | `g.spanning_forest()`: what connects everything and costs the least, by Kruskal's algorithm. Import it on its own, as the next one |
+| [ways.hthr](ways.hthr) | The way between two nodes in that forest, from a union-find |
+| [examples.hthr](examples.hthr) | A small program with two loops, and most of this computed for it. Tasks that wait for others. Roads between four towns |
 
 ## Equations over a graph
 
@@ -73,8 +76,8 @@ head, and `g.loop(s, h)` doesn't see them. `g.component(a)` does. `Graph::nested
 
 - **Dijkstra's algorithm** finds distances and not the paths. It asks for `g.next(a)`, which looks at every node of the graph, where a list of edges for
   each node would be read at once.
-- **Kruskal's algorithm** works on a sorted list of edges, and should keep that. Its theorems could speak of `Reaches`, `Spanning` and `Forest`. That no other spanning
-  graph weighs less is still stated about lists. It needs a total weight that counts each undirected edge once.
+- **Kruskal's algorithm** asks for the labels of both ends of each edge, and a label is found by going through all chosen edges. A union-find answers the same question in a few steps.
+  `way_iff` says that its answers agree with the labels, so it could stand in for them.
 - **`std::order::fixpoint`** does what `solve.hthr` does, for finite types with a listed set of values. `Domain` covers that too.
 
 These algorithms are written to be proved. `reach` looks at every pair of nodes in each step, and `search` keeps what it has seen in a list. A fast one,

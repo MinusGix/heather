@@ -1265,7 +1265,7 @@ there. This isn't known across labels. A total of 32 bits that a loop hands on, 
 
 ### The direction flag
 
-String instructions such as `rep movsb` go down in memory if the flag DF is set. No instruction of ours sets it, and the frame remembers what it was at the call (`down`). So each step proves: if DF was clear at the call, it still is. A caller in C counts on that, and nothing is assumed about the caller. Where the `cld` stands that makes sure of it is [question 163](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear).
+String instructions such as `rep movsb` go down in memory if the flag DF is set. No instruction of ours sets it, and the frame remembers what it was at the call (`down`). So each step proves: if DF was clear at the call, it still is. A caller in C counts on that, and nothing is assumed about the caller. Whoever writes a string instruction puts `cld` in front of it ([why there](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear)).
 
 ### `sum`, through every stage
 
@@ -1613,7 +1613,43 @@ theorem sends_right(out: Thing, text: List<BitVec(8)>):   // examples/asks: `tex
 
 This goes from `Thing::ask` to the bytes. The two answers and the output after the second call are in `both_sent`.
 
-*Refused:* a function for C that makes a system call. C would get a number that doesn't depend on the arguments alone, and the statement about such functions has no place for that. An object file tests it for each routine (`asks_nothing`).
+*Refused:* a function for C that makes a system call. C would get a number that doesn't depend on the arguments alone, and the statement about such functions has no place for that. An object file tests it for each routine (`calls_quiet`).
+
+#### Copying
+
+*Built (2026-12-24, question 170)*, in [`Programs/CopyOver`](../../lib/x86/Thread/Programs/CopyOver.hthr), [`machine/copy_right`](../../lib/native/machine/copy_right.hthr) and [`copies`](../../lib/native/copies.hthr). A program that copies bytes calls the library:
+
+```heather
+fn over(to, from: List<u8>) → List<u8> { copy_over(to, from) }   // std::data::list::copied
+```
+
+`copy_over` copies as many bytes as both lists have, and leaves the rest of `to` as it was. So it needs no precondition, and no program is refused because of one. `to` is changed in its place. It becomes a call of these bytes:
+
+```asm
+mov  rax, rdi      ; the buffer comes back
+cmp  rcx, rdx
+cmova rcx, rdx     ; the shorter length
+cld                ; only here (see "The direction flag")
+rep movsb
+ret
+```
+
+The compiler doesn't make this code. It is a given routine, as the system calls are, with two differences: it doesn't ask the outside world, so a function for C may call it, and its theorem speaks of memory. What a caller knows of it is what it knows of each routine: where the words go, which registers stay, and that the first buffer
+changes and comes back. So the choice of registers, the test for separate buffers and the theorem about whole programs have no case for it.
+
+| What it asks | Who gives it |
+| --- | --- |
+| `to` and `from` have no byte in common | the plan of the caller, or the test at the border to C |
+| the thread may read and write there | `Areas`, as for every call |
+| the return address isn't in `to` | the same |
+
+`copy_over` itself has code in the compiler's language, one `Code::call` written by hand with its proof (`copy_native`). It is registered, so the reader calls it like any function with code, and needed no change.
+
+An object file has the code of `copy` once, after the tables of constants and before the routines (`Contents.given`). There its place is known before any routine is compiled, and the distance in a `call` needs that.
+
+In the race the program `copy` takes 0.02 cycles for a byte with 16 KB, as gcc's `memcpy` does. A loop that copies byte by byte takes 0.7. To find such a loop and call `copy` is the optimizer's part ([issue](../../issues/optimizer-loop-that-copies.md)). It can send a call of `Given::routine(Given::copy)`.
+
+*Open:* `copy_over` for words that are wider than a byte, and `fill` (`rep stosb`), which would be one more given routine.
 
 #### A whole program
 
@@ -2149,7 +2185,7 @@ So there is one kind of file, and none whose bytes were only computed by a progr
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
 
 **How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code of a routine or the reason why there is none, and `Native::file_outcome` the file. Nothing rests on these answers.
-The first question of all is `Native::tables_outcome`, for the tables of constants. Then all routines that call nothing and use no table are in one question, since each question has to load what it mentions. The others
+The first question of all is `Native::front_outcome`, for what comes before the routines: the tables of constants, and `copy` if a routine calls it. Then all routines that call nothing and use none of these are in one question, since each question has to load what it mentions. The others
 come one by one and after what they call, because a call has the distance in it, and so has the address of a table.
 Then it writes a module with the literal bytes and the theorems above. The file is written only if the kernel accepts that module. `--proof <file>` keeps it, and `heather check` proves it again.
 

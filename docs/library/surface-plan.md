@@ -248,7 +248,7 @@ before the dot.
 | `fn empty → T` | 224 declared so, 402 as `fn empty() → T` | `fn empty() → T`, and `T::empty()` where it is used | `rename` finds the uses | Yes, and it is the same term |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`. All become `Buffer<A, n>` and `Lanes<A, n>` (Minus, 2026-12-24). The list `Vector<A>(n)` becomes `Array<A, n>`. Who uses `Vector<A>(n)` is in [[methods-on-the-vector-type]].
+`Buffer<A>(n)` and `Matrix<K, m, n>` are two ways to give a type its size, and an older type named `Buffer` has a third, `Buffer(A, n)`. All become `Buffer<A, n>` (Minus, 2026-12-24), as `Lanes<A, n>` is already. The list `Vector<A>(n)` becomes `Array<A, n>`. Who uses `Vector<A>(n)` is in [[methods-on-the-vector-type]].
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 
