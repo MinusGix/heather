@@ -13,7 +13,7 @@ is right, but it stands at the declaration that says `by read`:
 
 ```text
 f0_0.hthr:6:1: error: `read` can't make code for `Nat`: the function gives something of this type back, and no register or buffer holds it. …
-fn f_native → Native(f) { by read }
+fn f::native → Native(f) { by read }
 ^
 ```
 

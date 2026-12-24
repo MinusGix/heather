@@ -38,4 +38,4 @@ refusal's message no longer lists the restriction.
 
 ## Log
 
-- 2026-12-24: Closed: done. A function that ends in the call of another lending function is read and compiles. lib/native/examples/lending.hthr; tried `set(&mut xs, 0, …)` as the last step, (compile_native f_native).ok = true
+- 2026-12-24: Closed: done. A function that ends in the call of another lending function is read and compiles. lib/native/examples/lending.hthr; tried `set(&mut xs, 0, …)` as the last step, (compile_native f::native).ok = true
