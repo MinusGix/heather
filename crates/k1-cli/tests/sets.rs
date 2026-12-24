@@ -38,7 +38,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     // A list of the wrong length, here and in a row of rows, and one whose length isn't known.
     ("fn f → Row<ℕ, 3> { [1, 2] }", &[":20: error: this list has 2 items, and `Row<Nat>(3)` takes 3\n"]),
     ("fn f → Row<Row<ℕ, 2>, 2> { [[1, 2], [3]] }", &[":37: error: this list has 1 item, and `Row<Nat>(2)` takes 2\n"]),
-    ("fn f(xs: List<ℕ>) → Row<ℕ, 5> { [0, ..xs] }", &["nothing here shows that this list fits `Row<Nat>(5)`: counterexample to len(Cons(0, xs)) == 5"]),
+    ("fn f(xs: List<ℕ>) → Row<ℕ, 5> { [0, ..xs] }", &["nothing here shows that this list fits `Row<Nat>(5)`: counterexample to len([0, ..xs]) == 5"]),
     // Types without such a function, and sets without a test or a sum.
     ("theorem t(n: ℕ): 1 ∈ n { ?goal }", &["`∈` has no meaning on `Nat`. A function about that type can have it, as `fn name as ∈(…)`"]),
     ("fn f(s: Set<ℕ>) → ℕ { if 1 ∈ s { 1 } else { 0 } }", &["this proposition has no `Decide` instance, so it can't be tested: 1 ∈ s"]),
