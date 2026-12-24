@@ -94,7 +94,7 @@ namespace Native {
             }
         }
 
-        fn calls_no_more(t: Tools(facts()), x: Part) → Bool { is_there(all_in(calls_in((improved_part(t, x)).code), calls_in(x.code))) }
+        fn calls_no_more(i: Improver, x: Part) → Bool { is_there(all_in(calls_in((improved_part(i, x)).code), calls_in(x.code))) }
 
         // ## The stack
         theorem most_under(fs: List<Routine>, room: Routine → Nat, n: Nat): ((f: Routine) → Member(f, fs) → room(f) <= n) → most(fs, room) <= n {
@@ -120,12 +120,12 @@ namespace Native {
         }
 
         // What passed the test calls less, in every routine of the program.
-        theorem callees_improved(t: Tools(facts()), parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) == Some(c) → calls_no_more(t, Part::mk(f, c)) == true, f: Routine): AllIn(callees(map(parts, improved_part(t)))(f), callees(parts)(f)) {
-            have by_code: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(calls_of(f, then_some(improved_code(t, f), x)), calls_of(f, x)) := |x| match x {
+        theorem callees_improved(i: Improver, parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) == Some(c) → calls_no_more(i, Part::mk(f, c)) == true, f: Routine): AllIn(callees(map(parts, improved_part(i)))(f), callees(parts)(f)) {
+            have by_code: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(calls_of(f, then_some(improved_code(i, f), x)), calls_of(f, x)) := |x| match x {
                 None => |_| |_, h| h,
                 Some(c) => |found| what_is_there(_, tested(f, c, found))
             };
-            carry(|x: Option<Code(f.ways, Table::of_list(f.params))>| AllIn(calls_of(f, x), callees(parts)(f)), _, _, program_improved(t, f, parts).symm, by_code(program_of(parts)(f), Refl()))
+            carry(|x: Option<Code(f.ways, Table::of_list(f.params))>| AllIn(calls_of(f, x), callees(parts)(f)), _, _, program_improved(i, f, parts).symm, by_code(program_of(parts)(f), Refl()))
         }
     }
 }

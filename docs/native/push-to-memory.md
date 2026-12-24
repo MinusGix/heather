@@ -373,7 +373,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 | **Memory** | `RawVec` with `push`, `get` and `grow` as a loop, the theorems `push_fits` and `get_items` for it, and the heap that asks Linux, with its contract. Done: the contract, the heap in the source, and its theorems for many vectors at a time |
 | **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
 | **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
-| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. For the memory that asks Linux I propose two operations for one word in place, so that `v[i]` is no call. **Please say early** if a `Vec<u8>` lies in a heap of words, which doesn't work yet |
+| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. `read_block` and `write_block` cost no call any more: the heap's routines for one word are [tiny](compiler-design.md#tiny-routines), and their code stands in the loop. For the memory that asks Linux these two need [two operations](compiler-design.md#one-word-of-the-memory-from-linux), and nobody else has to change anything. **Please say early** if a `Vec<u8>` lies in a heap of words, which doesn't work yet |
 
 ## The order
 

@@ -37,7 +37,7 @@ import native::table;
 import native::value;
 
 namespace Native {
-    fn NativeCode::better({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Body(n.routine) { Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code) }
+    fn NativeCode::better({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Body(n.routine) { Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code) }
 
     theorem sort_better_time: sort::native.code_time_le(operations, sort::native.better(), λ xs n _ => (9 * n.toNat() + 8) * n.toNat() + 1) { sort::native.code_time_counted(Refl()) }
 }

@@ -894,7 +894,7 @@ fn definitions(functions: &[Compiled<'_>], code: &Code) -> String {
 /// routines make none of these longer. `asks`: whether they may ask the system.
 fn made(code: &Code, asks: bool) -> (String, String) {
     let count = code.routines.len();
-    let each = (0..count).map(|k| format!("    theorem made_{k}: Native::made(rules, others, Native::layout_in({asks}, all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n")).collect();
+    let each = (0..count).map(|k| format!("    theorem made_{k}: Native::made(Native::Optimize::in_program(rules, Native::routines(all)), others, Native::layout_in({asks}, all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n")).collect();
     (each, format!("{}(){}", (0..count).map(|k| format!("(made_{k}, ")).collect::<String>(), ")".repeat(count)))
 }
 
