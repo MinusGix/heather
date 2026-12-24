@@ -1,15 +1,14 @@
 # Editor support: design
 
-Status: decided in Step 0 (`editor-support`, based on `39bdada87`, 2026-12-23).
-Every claim about existing code was checked against the K1 workspace before
-writing this document.
+Status: steps 0 to 5 are built. Sections 2 to 6 and 9 say what is there after the
+review of 2026-12-24.
 
 ## 1. Command and crate layout
 
 The server is a subcommand of the existing `heather` binary:
 
 ```sh
-heather lsp [--memory-gib N] [--timeout-secs N]
+heather lsp [--cache DIR] [--memory-gib N] [--timeout-secs N]
 heather lsp --worker
 ```
 
@@ -86,53 +85,56 @@ Verified building blocks:
 
 ## 3. Incremental speed after an edit
 
-1. **Pinned import prefix.** Keep the built `Index` / import state while the
-   file's imports (and imported buffers' texts) have not changed.
-2. **Declaration checkpoints.** Keep periodic `Module::copy` snapshots (and
-   loaded slot bitsets) between declarations, plus a hash of each root's tokens
-   and its header/signature tokens.
-3. **Prefix reuse.** On edit, find the first root whose tokens changed. Start
-   from the nearest checkpoint before it, skipping untouched prefix roots.
-   - Note two traps verified in `crates/k1-modules/src/lazy.rs`:
-     1. `Loaded::supply` can trigger a restart (`self.restart = Some(new)`) when
-        an early import (default-arg source, `#` helper, or `grind` rule) is
-        demanded late. Snapshots taken before a restart are discarded.
-     2. `within` derives initial operator designations, tactics, helpers,
-        `live`, and `grind` flags from the whole file's tokens. If an edit
-        changes those file-wide requirements, discard snapshots and restart from
-        the import prefix.
-4. **Proof-only edit short-circuit.** If an edit changes *only* the body of a
-   `theorem` whose signature does not infer universes (and the module does not
-   use `grind` or custom tactics, the same condition as `together.rs`), no
-   declaration after it can depend on the proof: stop checking immediately after
-   that theorem and reuse the cached diagnostics for later declarations.
-   If a definition, statement, instance, or `register` changes, re-check the
-   affected suffix.
+`crates/k1-modules/src/editor.rs`. An `EditorSession` is what is known about one
+open file. Its parts are shared, so a copy of it is a cheap snapshot.
 
-## 4. Stopping an out-of-date check (cancellation)
+**What it shares with `heather check`.** The build of the imports is `build_files`.
+What a file may use at its start without importing it (operators, tactics,
+tables such as `rw`, helpers) is `lazy::Needs`. `Filter::of`, `import_order`,
+`registry_cache::registered`, `implied_by`, `visibility_of` and `attempt` are
+the same functions too. Only the walk over the declarations is the editor's own,
+because the checker stops at the first error and the editor goes on.
 
-Each edit bumps a shared `AtomicU64` generation counter (and sets the current
-check's `AtomicBool` stop flag). Incoming LSP messages are read on a dedicated
-reader thread so edits arrive immediately while the worker thread is checking,
-coalescing bursts of keystrokes before starting the next check.
+1. **The imports stay** while their files are the same. The time and the length
+   of a file say so. A file that is less than two seconds old when it is read is
+   read again next time.
+2. **Checkpoints.** A `Module::copy` between declarations, with what was loaded.
+   There are at most 32. The one that saves the least time goes first.
+3. **An edit** is checked from the last checkpoint before the first declaration
+   that changed. If the new text needs something else at its start (`Start`),
+   nothing is kept. `Start` is compared as a value: a list of its parts written
+   by hand once left out `rw`, and the first `rw(h)` along `≈` in an open file
+   gave a false error.
+4. **An edit in a proof** that doesn't change the statement and its universes
+   ends the check after that theorem, unless the file uses `grind` or declares
+   tactics.
+5. **An interrupted check** keeps what it finished, for the next one.
 
-Cooperative cancellation hooks live in a tiny `heather_k1::cancel` module (next
-to `heather_k1::nesting`, zero `unsafe`):
-- A global `ACTIVE: AtomicUsize` tracks how many threads currently have a cancel
-  flag installed. When `ACTIVE == 0` (always in `heather check` and tests),
-  `cancel::stopped()` returns `false` with a single relaxed atomic load.
-- Checked once every 1024 charges (`(fuel & 0x3FF) == 0`) in:
-  - `Levels::charge` (`crates/elab-v2-arena/src/levels.rs:196`, reached by
-    `Arena::tick` and every level operation),
-  - `Fuel::charge` (`crates/k1/src/expr.rs:276`, shared by both the reference
-    kernel `k1` and the fast arena kernel `k1-arena`),
-  - Tactic search loops (`grind`, `ground`, `omega`, `linarith`, `ring`, `simp`),
-  - `crates/sat`: slice CaDiCaL's conflict budget (e.g. 4096 conflicts per
-    chunk) or wire a tiny `CaDiCaL::Terminator` in `src/shim.cpp` that polls the
-    thread's cancel flag.
-- Cancellation returns a resource error (`is_resource_error() == true`), which
-  `Elab::undoing` (`crates/elab-v2-arena/src/lib.rs:1278`) already propagates
-  immediately without backtracking.
+## 4. When a text is out of date
+
+The kernel and the solver can't be interrupted, and don't know about any of
+this. What the program rests on should not have a clock in it, and whatever asks
+the kernel takes any error for "not known", so an interruption could be taken
+for an answer.
+
+- **The elaborator** has a step limit of its own (`Levels::charge`). A `Stop` (a
+  flag and a deadline, `elab-v2-arena/src/stop.rs`) makes it run out of steps. It
+  looks once in 1024 steps. Whoever can ask for a stop has to look at
+  `Stop::asked` before the result, and drops that.
+- **One call** to the kernel or to the solver runs to its end. The step limits
+  allow the kernel 1.3 s, and 13 s for a certificate. Single declarations of
+  `lib/native` spend 3 to 6 s in it.
+- **The server doesn't wait for it.** The main thread of the worker
+  (`k1-lsp/src/worker.rs`) never checks. It keeps the books, and one thread
+  checks while another answers a question. After an edit it asks both to stop.
+  If a check hasn't stopped after 50 ms, the next one begins beside it, from the
+  last session that the old one left. What the old one still finds is dropped.
+  At most two such threads can be left over. A check that is still at its
+  imports isn't left, because the next one would do the same work.
+- The file that someone types in comes first. Others that were interrupted, or
+  import it directly or through other files, are checked after it.
+- A question about an old text is refused with `ContentModified`. Diagnostics
+  carry the version of the text.
 
 ## 5. Memory and time limits
 
@@ -142,6 +144,10 @@ OOM the user's machine or kill the editor session.
 `heather lsp` runs as a **supervisor + worker** pair:
 - **Supervisor** (`heather lsp`): speaks LSP stdio with the editor, mirrors all
   open document texts, and spawns `heather lsp --worker` over pipes.
+- **Cache**: files of a project use its `target/cache`, as `heather check` does.
+  For others there is a folder in the temporary directory. The supervisor owns
+  it, so a new worker finds the imports there, and removes it at the end.
+  `--cache DIR` names one that stays.
 - **Memory limit**: on Unix, the supervisor starts the worker via
   `sh -c 'ulimit -c 0; ulimit -v <KiB>; exec "$0" "$@"'` (default 8 GiB,
   configurable via `--memory-gib` / `HEATHER_LSP_MEMORY_GIB`). On Linux this
@@ -152,7 +158,7 @@ OOM the user's machine or kill the editor session.
   because a long-lived LSP worker runs across hours of editing and cumulative
   CPU time would kill healthy sessions. Instead, each declaration check has a
   per-declaration wall-clock timeout (default 30 s, configurable via
-  `--timeout-secs` / `HEATHER_LSP_TIMEOUT_SECS`) that sets the cancel flag; if
+  `--timeout-secs` / `HEATHER_LSP_TIMEOUT_SECS`) that is the deadline of `Stop`; if
   the worker does not respond within +5 s after that deadline, the supervisor
   kills it.
 - **Crash recovery**: before elaborating each declaration, the worker sends an
@@ -177,7 +183,7 @@ for K1's declaration-local arena:
   enclosing declaration, checks a small cache keyed by `(uri, decl_hash)`, and
   on a miss re-elaborates *only that one declaration* from its preceding
   `Module` checkpoint with recording enabled.
-- **Three record sites in `elab-v2-arena`:**
+- **Four record sites in `elab-v2-arena`:**
   1. `check_at` (`crates/elab-v2-arena/src/lib.rs:1074`): records `Expected`
      `(span, ctx_snapshot, lets_snapshot, expected_local)`.
   2. `infer_open` (`crates/elab-v2-arena/src/lib.rs:1810`): records `Inferred`
@@ -185,6 +191,8 @@ for K1's declaration-local arena:
   3. `block.rs` (`statements`, `after_fact`): records `Scope`
      `(stmt_end..block_end, ctx_snapshot, lets_snapshot)` so positions between
      statements see preceding `let`/`have`/assignments.
+  4. `call_with` (`surface.rs`): records `Member`, which method the name after a
+     dot is, or which type has that field.
   - `undoing` (`crates/elab-v2-arena/src/lib.rs:1264`) truncates the recorder's
     vec alongside `ctx`/`lets`, so discarded attempts never leak into the tree.
 - **Harvest before reset.** Because the solver arena resets per declaration,
@@ -192,6 +200,11 @@ for K1's declaration-local arena:
   succeeded or failed) using `tactics.rs`'s `format_local` and `format_context`,
   producing plain `InfoItem`s (`kind`, `span`, `ty`, `context`). Spelling on
   failure guarantees goals still appear on broken proofs.
+- **What a name means** (`nav::resolve_target`) serves go to definition,
+  references and the comment in hover. A name of the file is looked up in its
+  text, one of an import with `Module::lookup` in a checkpoint, and one after a
+  dot in what was recorded. So it is what the elaborator takes it for, also if
+  several imports have a declaration of that name.
 - **Doc comments.** Leading `//` comment lines directly above a declaration are
   extracted from source gaps at hover time and shown alongside the type.
 
@@ -236,7 +249,7 @@ also exposing the structured RPC for VS Code (and any future Zed panel API):
 | Legacy server feature | Status in K1 server | Notes |
 |---|---|---|
 | Diagnostics on open, change, save with unsaved overlays of other open files | **Brought back** | Declaration-by-declaration with error recovery and `state()` for broken theorems; matches `heather check` verbatim. |
-| Stopping a running check when text changes | **Brought back** | Cooperative `heather_k1::cancel` checked every 1024 fuel charges in elaborator, both kernels, tactics, and SAT; plus supervisor watchdog. |
+| Stopping a running check when text changes | **Brought back** | The elaborator stops at once. Nobody waits for one long call to the kernel or solver (section 4). |
 | Prefix reuse across edits | **Done differently** | Pinned import `lazy::Index` + per-declaration `Module::copy` checkpoints + proof-only edit short-circuit (legacy only cached the import prefix and re-checked the whole file). |
 | Hover with type and goal | **Brought back** | On-demand single-declaration info tree (zero cost during normal checks), plus leading `//` doc comments on names. |
 | `heather/goal` (`{ goal, context, range, rendered }`) | **Brought back** | Same JSON shape for VS Code's goal view and future clients. |
