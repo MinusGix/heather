@@ -16,7 +16,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     // It is written out where `p(1)` would be the test itself, or where a sign for tests would come first.
     ("theorem t(p: ℕ → Bool, h: (p(1) = true) = (2 = 2), g: (p(1) && p(2)) = true, k: p(1) = false): 1 = 2 { ?goal }",
         &["\n  h: (p(1) == true) == (2 == 2)\n", "\n  g: (p(1) && p(2)) == true\n", "\n  k: p(1) == false"]),
-    ("theorem t(xs: List<ℕ>, s: FinSet<ℕ>, h: s.has(1)): s.has(2) = false { h }", &["\nexpected: FinSet::has(s, 2) == false\n   found: FinSet::has(s, 1) == true"]),
+    ("theorem t(xs: List<ℕ>, s: FinSet<ℕ>, h: s.has(1)): s.has(2) = false { h }", &["\nexpected: (2 ∈ s) == false\n   found: (1 ∈ s) == true"]),
     // There is one way to say "both", "one of them" and "not".
     ("theorem t(p: ℕ → Bool, h: p(1) && p(2)): p(1) { h.left }", &["a proposition is expected here, and `&&` is for tests. Write `∧`\n"]),
     ("theorem t(p: ℕ → Bool): 1 = 1 ∧ (p(1) || p(2)) { ?goal }", &["a proposition is expected here, and `||` is for tests. Write `∨`\n"]),

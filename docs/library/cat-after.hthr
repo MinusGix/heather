@@ -1,7 +1,7 @@
 // `cat` as it could look, after Minus's reading of examples/world/cat.hthr on 24 December 2026.
 //
-// A sketch. Nothing here is checked, since `f"…"`, `?`, `defer`, a `write` that returns a `Result` and
-// `(out: …, errors: …)` aren't built. docs/library/surface-plan.md says what each piece needs.
+// A sketch. Nothing here is checked, since `f"…"`, `?`, `defer`, a `write` that returns a `Result`,
+// `(out: …, errors: …)` and `changes` aren't built. docs/library/surface-plan.md says what each piece needs.
 import std::world;
 
 // # The program
@@ -70,11 +70,12 @@ theorem poem: {
 
 // # What it does
 //
-// One theorem for each case that somebody asks about, and one that says what each answer means.
+// `changes disk, out;` says that everything else which was lent is afterwards what it was before. So
+// nobody has to write `errors.text = was` for a thing that the theorem isn't about.
 
 // **All is well.** If every file can be read and the output takes everything, `cat` is what its name
-// says: the texts one after the other, and not a word more.
-theorem cat_joins<R: Reads, D: Files<R>, O: Writes, E: Writes>(
+// says: the texts one after the other, and not a word to `errors`.
+theorem cat_joins<R: Reads, D: Files<R>, O: Writes, E: Write>(
     disk: D,
     names: List<Text>,
     out: O,
@@ -84,16 +85,15 @@ theorem cat_joins<R: Reads, D: Files<R>, O: Writes, E: Writes>(
     room: out.takes(texts.flatten()),
 ):
 {
-    let was := (out: out.text, errors: errors.text);
+    changes disk, out;
+    let was := out.text;
     let answer := cat(&mut disk, names, &mut out, &mut errors);
 
-    answer = Ok(true)
-    ∧ out.text = was.out ++ texts.flatten()
-    ∧ errors.text = was.errors
+    answer = Ok(true) ∧ out.text = was ++ texts.flatten()
 }
 { … }
 
-// **What the answer tells.** Nobody has to know beforehand whether all will be well.
+// **What each answer means.** Nobody has to know beforehand whether all will be well.
 theorem cat_tells<R: Reads, D: Files<R>, O: Writes, E: Writes>(
     disk: D,
     names: List<Text>,
@@ -103,25 +103,24 @@ theorem cat_tells<R: Reads, D: Files<R>, O: Writes, E: Writes>(
 {
     let was := (out: out.text, errors: errors.text);
     let files := disk.reads(names);
+    let all := was.out ++ files.flat_map(text);
 
     match cat(&mut disk, names, &mut out, &mut errors) {
-        // Every file was read, and `out` has all of them.
-        Ok(true) =>
-            (∀ file ∈ files, file.is_whole)
-            ∧ out.text = was.out ++ files.flat_map(text),
+        // It came to the end. `errors` has a line for each file that broke off, and `fine` says that
+        // there was none.
+        Ok(fine) =>
+            out.text = all
+            ∧ errors.text = was.errors ++ files.flat_map(complaint)
+            ∧ fine = files.all(is_whole),
 
-        // One wasn't. `out` has what came out of each, and `errors` a line for each that broke off.
-        Ok(false) =>
-            (∃ file ∈ files, ¬file.is_whole)
-            ∧ out.text = was.out ++ files.flat_map(text)
-            ∧ errors.text = was.errors ++ files.flat_map(complaint),
-
-        // The output gave up. What arrived is a beginning.
-        Err(_) => Begins(out.text, was.out ++ files.flat_map(text)),
+        // The output gave up, or `errors` did. What arrived is a beginning.
+        Err(_) => Begins(out.text, all),
     }
 }
 { … }
 
+// `cat_joins` follows from it: if all files are whole, no complaint is left, and `room` leaves out `Err`.
+//
 // A file that breaks off in the middle has a text *and* a trouble, so `disk.reads` gives both:
 //
 //     struct Reading { name: Text, text: Text, trouble: Option<Error> }
