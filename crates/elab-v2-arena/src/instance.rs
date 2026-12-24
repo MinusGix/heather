@@ -220,6 +220,18 @@ impl Arena {
         Ok(size)
     }
 
+    /// The same with what is under a `λ`, and with all that is known by now.
+    fn whole_weight(&mut self, t: E) -> Result<usize> {
+        let mut todo = vec![self.zonk(t)?];
+        let mut size = 0;
+        while let Some(e) = todo.pop() {
+            self.tick(0)?;
+            size += 1;
+            if let App(f, a) | Pi(f, a) | Lam(f, a) = self.get(e) { todo.extend([f, a]) }
+        }
+        Ok(size)
+    }
+
     // An alias is as large as what it stands for, wherever it occurs.
     fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<usize> {
         let mut todo = vec![t];
@@ -678,8 +690,15 @@ impl Ways {
 #[derive(Clone, Copy)]
 struct Conflict { class: E, ids: [u32; 2], terms: Option<[E; 2]> }
 
-/// The searches that a search is part of, each with its class and its size.
-type Path = Vec<(Head, usize, E)>;
+/// An instance `x` as it `says` what a goal asks for, and what it still `needs`. If the goal could
+/// only be compared without its own instances, that is `late`.
+struct Concluded { x: E, says: E, needs: std::collections::VecDeque<(E, E)>, late: Option<E> }
+
+/// The searches that a search is part of.
+type Path = Vec<Within>;
+/// A goal with its class and its size, and what the candidate that is tried for it says.
+/// That can be larger than the goal, if the goal has a name for something long.
+struct Within { class: Head, size: usize, goal: E, said: Option<E> }
 
 impl<'a> Search<'a> {
     fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self {
@@ -725,6 +744,23 @@ impl<'a> Search<'a> {
         a.apply(head, &args).map(Some)
     }
 
+    /// `q: ∀ a: A, C<f(a)>` in scope is an instance for each `a`.
+    fn member(&self, module: &Module, a: &mut Arena, (q, mut each): (u32, E), ty: E) -> Result<Option<E>> {
+        if !matches!(a.get(each), Pi(..)) { return Ok(None) }
+        let mark = a.mark();
+        let mut found = a.put(Var(q))?;
+        while let Pi(of, rest) = a.get(each) {
+            let one = a.fresh(self.ctx, of)?;
+            found = a.put(App(found, one))?;
+            each = a.sub(rest, one)?;
+        }
+        match a.attempt(module, each, ty, false) {
+            Ok(()) if a.solved_since(&mark) => Ok(Some(found)),
+            Err(e) if e.is_resource_error() => Err(e),
+            _ => { a.rollback(mark); Ok(None) }
+        }
+    }
+
     fn start(&self) -> Option<usize> { self.ways.and_then(|ways| ways.borrow().start()) }
 
     /// The candidates for a goal, the best one first. With `ways`, those of the
@@ -758,6 +794,7 @@ impl<'a> Search<'a> {
     ) -> Result<E> {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
+        if let Pi(of, each) = a.whnf(module, ty, 0).map(|ty| a.get(ty))? { return self.search_each(module, a, (of, each), path, hit_cycle) }
         let key = a.key(module, ty)?;
         let claim = match self.ways {
             Some(ways) if matches!(key[0], Head::Global(id) if Some(id) == ways.borrow().class) && a.unsolved(ty)? == 0 => a.pattern_key(ty),
@@ -783,6 +820,34 @@ impl<'a> Search<'a> {
         found
     }
 
+    /// `∀ x: A, C<f(x)>` is found by finding `C<f(x)>` for a variable `x`. What isn't
+    /// known yet in it is the same for every `x`.
+    fn search_each(&self, module: &Module, a: &mut Arena, (of, each): (E, E), path: &mut Path, hit_cycle: &mut bool) -> Result<E> {
+        let mut ctx = self.ctx.to_vec();
+        ctx.push((None, of));
+        let one = Search { alike: self.alike, ..Search::new(&ctx, self.locals) };
+        one.asking.set(self.asking.get());
+        // What failed for a variable outside says nothing about the ones in here.
+        let found = one.search(module, a, each, path, &mut HashSet::default(), hit_cycle);
+        self.used.borrow_mut().append(&mut one.used.borrow_mut());
+        if one.deep.get() { self.deep.set(true) }
+        if let Some(met) = one.conflict.take() { self.conflict.set(Some(Conflict { terms: None, ..met })) }
+        let found = found?;
+        a.put(Lam(of, found))
+    }
+
+    /// Whether a goal is smaller than the first one of these, if names count as what they stand
+    /// for. A name was unfolded to what an instance says, and so a part of that can be much
+    /// larger than the name.
+    fn is_part_of(&self, a: &mut Arena, goal: E, path: &[Within]) -> Result<bool> {
+        let mut room = a.whole_weight(path[0].goal)?;
+        for w in path {
+            let Some(said) = w.said else { continue };
+            room += a.whole_weight(said)?.saturating_sub(a.whole_weight(w.goal)?);
+        }
+        Ok(a.whole_weight(goal)? < room)
+    }
+
     fn search_with(
         &self,
         module: &Module,
@@ -803,6 +868,7 @@ impl<'a> Search<'a> {
                 Err(e) if e.is_resource_error() => return Err(e),
                 Err(_) => (),
             }
+            if let Some(member) = self.member(module, a, (lift - 1, t), ty)? { return Ok(member) }
         }
         // An inherited local dictionary outranks a global default.
         if module.has_parents {
@@ -821,7 +887,7 @@ impl<'a> Search<'a> {
         }
         // Every instance fits a need such as `Compare<?>`, also `Compare<List<?>>`,
         // which has the same need again, without end.
-        if path.iter().any(|&(head, ..)| head == key[0]) && a.is_vague(module, ty)? {
+        if path.iter().any(|w| w.class == key[0]) && a.is_vague(module, ty)? {
             *hit_cycle = true;
             return Err("the type of an instance isn't known".into())
         }
@@ -832,17 +898,19 @@ impl<'a> Search<'a> {
         let weight = a.weight(ty)?;
         let mut decreases = path.len() < DEPTH;
         if !decreases { self.deep.set(true); }
-        for &(head, w, outer) in path.iter() {
+        for i in 0..path.len() {
             if !decreases { break }
-            decreases = head != key[0] || weight < w
-                || a.unfolded_weight(module, ty)? < a.unfolded_weight(module, outer)?;
+            let &Within { class, size, goal, .. } = &path[i];
+            decreases = class != key[0] || weight < size
+                || a.unfolded_weight(module, ty)? < a.unfolded_weight(module, goal)?
+                || self.is_part_of(a, ty, &path[i..])?;
         }
         if !decreases {
             *hit_cycle = true;
             return Err("non-decreasing instance search".into());
         }
         let start = self.start();
-        path.push((key[0], weight, ty));
+        path.push(Within { class: key[0], size: weight, goal: ty, said: None });
         let direct = self.candidates(module, a, ty, key.clone());
         let mut found = self.first(module, a, ty, &direct, None, path, failed);
         if let Ok((None, cycle)) = found && a.unsolved(ty)? == 0 && let others = module.about_relations(&key) && !others.is_empty() {
@@ -873,7 +941,7 @@ impl<'a> Search<'a> {
         // Whoever asks for all ways to decide something takes any.
         let several = !self.asking.get() && self.ways.is_none() && candidates.len() > 1;
         // What was found says which type this is. So ask before that.
-        let open = if several && a.unsolved(ty)? != 0 { Some(self.fitting(module, a, ty, candidates, path)?) } else { None };
+        let open = if several && a.unsolved(ty)? != 0 { Some(self.fitting(module, a, ty, candidates, relation, path)?) } else { None };
         let mut cycle = false;
         // Those before this one were tried in an earlier search.
         for (i, entry) in candidates.iter().enumerate().skip(self.start().unwrap_or(0).saturating_sub(after)) {
@@ -925,36 +993,43 @@ impl<'a> Search<'a> {
         found
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn fit_once(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, relation: bool, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
-        -> Result<E>
-    {
-        let mark = a.mark();
+    /// Take an instance for a goal by what it says, without what it needs for that.
+    fn conclude(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, relation: bool) -> Result<Concluded> {
         let ls = a.levels.fresh_args(module.arity(*id))?;
         let mut x = a.put(Global(*id, ls))?;
-        let mut t = a.import(module, module.db.borrow().decl_type(*id).map_err(|_| "missing instance")?, ls, 0)?;
+        let mut says = a.import(module, module.db.borrow().decl_type(*id).map_err(|_| "missing instance")?, ls, 0)?;
         let mut needs = std::collections::VecDeque::new();
         for mode in modes {
-            let Pi(dom, cod) = a.get(t) else { return Err("instance arity".into()) };
+            let Pi(dom, cod) = a.get(says) else { return Err("instance arity".into()) };
             let arg = a.fresh(self.ctx, dom)?;
             if *mode == Mode::Inst { needs.push_back((arg, dom)) }
             x = a.put(App(x, arg))?;
-            t = a.sub(cod, arg)?;
+            says = a.sub(cod, arg)?;
         }
         // A candidate says `Order<K>(the ≈ of K's ring)`, and which ring
         // that is can't be read off an `≈` that is given by its fields.
         // So find the ring first, and then compare.
-        let late = match a.attempt(module, t, ty, false) {
+        let late = match a.attempt(module, says, ty, false) {
             Ok(()) => None,
             Err(e) if e.is_resource_error() => return Err(e),
-            Err(_) if relation && a.is_relation(module, t, ty)? => Some(t),
+            Err(_) if relation && a.is_relation(module, says, ty)? => Some(says),
             Err(e) => {
                 let Some(open) = self.without_needs(module, a, ty)? else { return Err(e) };
-                a.attempt(module, t, open, false)?;
+                a.attempt(module, says, open, false)?;
                 Some(open)
             }
         };
-        self.used.borrow_mut().push(*id);
+        Ok(Concluded { x, says, needs, late })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fit_once(&self, module: &Module, a: &mut Arena, ty: E, entry: &Entry, relation: bool, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
+        -> Result<E>
+    {
+        let mark = a.mark();
+        let Concluded { x, says, mut needs, late } = self.conclude(module, a, ty, entry, relation)?;
+        self.used.borrow_mut().push(entry.0);
+        if let Some(within) = path.last_mut() { within.said = Some(says); }
         while let Some((hole, dom)) = a.next_known(&mut needs, |g| g.1)? {
             let value = self.search(module, a, dom, path, failed, cycle)?;
             a.attempt(module, hole, value, false)?;
@@ -985,10 +1060,23 @@ impl<'a> Search<'a> {
 
     /// The candidates that fit a type that isn't known, and how much each leaves
     /// open. One that comes with an earlier one in any case isn't counted.
-    fn fitting(&self, module: &Module, a: &mut Arena, ty: E, candidates: &[&Entry], path: &mut Path) -> Result<Vec<(usize, usize)>> {
+    fn fitting(&self, module: &Module, a: &mut Arena, ty: E, candidates: &[&Entry], relation: bool, path: &mut Path) -> Result<Vec<(usize, usize)>> {
+        // Whether one fits can take a long search for what it needs. What it says is quickly
+        // compared, and mostly there is only one that says the right thing.
+        let mut said = vec![];
+        for (i, entry) in candidates.iter().enumerate() {
+            let mark = a.mark();
+            match self.conclude(module, a, ty, entry, relation) {
+                Err(e) if e.is_resource_error() => return Err(e),
+                found => if found.is_ok() { said.push(i) },
+            }
+            a.rollback(mark);
+        }
+        if said.len() < 2 { return Ok(vec![]) }
         let about = module.homes(&a.mentioned(ty)?);
         let (mut found, mut homes) = (vec![], Vec::<Vec<&str>>::new());
-        for (i, entry) in candidates.iter().enumerate() {
+        for i in said {
+            let entry = candidates[i];
             let Some((left, home)) = self.ask(module, a, ty, entry, path, |a, _, used| Ok((a.unsolved(ty)?, module.homes(used))))? else { continue };
             if homes.iter().any(|h| module.come_together(&about, h, &home)) { continue }
             homes.push(home);

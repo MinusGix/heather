@@ -1,0 +1,51 @@
+// What an instance can be made of: other instances, also one for each value of a variable,
+// and what a name stands for. What isn't known of a class, its instance can tell.
+import std::core;
+
+// # A machine in steps
+//
+// `then` goes on with what the step before answers. `Costs` says how many steps there are.
+inductive Machine {
+    Done(answer: ℕ),
+    Ask(next: ℕ → Machine)
+}
+
+fn ask() → Machine { Ask(λ n => Done(n)) }
+
+fn then(m: Machine, next: ℕ → Machine) → Machine {
+    match m {
+        Done(n) => next(n),
+        Ask(f) => Ask(λ n => then(f(n), next)),
+    }
+}
+
+class Costs(m: Machine, steps: ℕ) {}
+
+inst fn costs_ask() → Costs(ask(), 1) { Costs::mk() }
+
+inst fn costs_done({ n: ℕ }) → Costs(Done(n), 0) { Costs::mk() }
+
+// It needs an instance for each answer. All have the same number, which the search finds.
+inst fn costs_then({ m: Machine }, { next: ℕ → Machine }, { a, b: ℕ }, inst first: Costs(m, a), inst rest: ∀ n: ℕ, Costs(next(n), b)) → Costs(then(m, next), a + b) { Costs::mk() }
+
+fn cost(m: Machine, { n: ℕ }, inst c: Costs(m, n)) → ℕ { n }
+
+theorem one_after_the_other: cost(then(ask(), λ n => then(ask(), λ k => Done(n + k)))) = 2 { Refl() }
+
+// # Names
+//
+// A name is short, and what it stands for can be long.
+fn three() → Machine { then(ask(), λ a => then(ask(), λ b => then(ask(), λ c => Done(a + b + c)))) }
+
+fn six() → Machine { then(three(), λ _ => three()) }
+
+theorem names_are_seen_through: cost(six()) = 6 { Refl() }
+
+theorem names_in_names: cost(then(six(), λ _ => six())) = 12 { Refl() }
+
+// # In scope
+//
+// An instance for each value can also be given.
+theorem each_in_scope(next: ℕ → Machine, inst c: ∀ n: ℕ, Costs(next(n), 5)): cost(then(ask(), next)) = 6 { Refl() }
+
+theorem one_of_them(next: ℕ → Machine, inst c: ∀ n: ℕ, Costs(next(n), 5)): cost(next(7)) = 5 { Refl() }

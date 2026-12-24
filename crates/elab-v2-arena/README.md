@@ -230,7 +230,12 @@ proofs leave the checked prefix and callback stream untouched.
   locals first. A flat trie indexes the class and up to seven argument
   heads. A heap merges matching leaves newest first. Failed candidates
   roll back assignments and allocations. Repeated classes must decrease
-  in size, with aliases unfolded.
+  in size, with aliases unfolded. If a candidate matches a goal by unfolding a
+  name, what it says may be larger than the goal, and its needs may be as much
+  larger. What the candidates say is compared before what they need.
+- A need can be `∀ a: A, C<f(a)>`. It is searched for a variable `a`, and what
+  the class tells may not depend on `a`. An instance argument of such a type is
+  an instance for each `a`.
 - Zonking follows function and solution edges iteratively, memoizing each
   bare alias before applying arguments. Assignment and rollback invalidate
   the ID memo. Tests query all prefixes in descending order at 10k and 20k
