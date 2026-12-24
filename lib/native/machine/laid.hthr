@@ -31,7 +31,7 @@ import self::arrives;
 
 namespace Native {
     // These lines are in memory, from the address `la` on.
-    fn Lines(own: Rights, la: Linear, ls: Code) → Sort { Pair<Code::AllRight(ls), Code::Placed(own, la, ls)> }
+    fn Lines(own: Rights, la: Linear, ls: Code) → Sort { Pair<Code::RightWith(own.features, ls), Code::Placed(own, la, ls)> }
 
     fn code_size(ls: Code) → Nat {
         match ls {
@@ -147,7 +147,7 @@ namespace Native {
 }
 
 namespace Native {
-    theorem step_lines(own: Rights, sound: Rights::Sound(own), Q: Views, v: View, la: Linear, bytes: List<Byte>, i: Instr, at_: v.rip = la, h: Lines(own, la, [AsmLine::mk(bytes, i)]), all: (u: Undefined) → Pair<Meets(own, (AsmLine::after(AsmLine::mk(bytes, i), v, u)).needs), Eventually(own, Q, (AsmLine::after(AsmLine::mk(bytes, i), v, u)).view)>): Eventually(own, Q, v) { AsmLine::step(own := own, sound, Q := Q, v, AsmLine::mk(bytes, i), AsmLine::Here::mk(h.fst.fst, eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, bytes), at_, h.snd.fst)), all) }
+    theorem step_lines(own: Rights, sound: Rights::Sound(own), Q: Views, v: View, la: Linear, bytes: List<Byte>, i: Instr, at_: v.rip = la, h: Lines(own, la, [AsmLine::mk(bytes, i)]), all: (u: Undefined) → Pair<Meets(own, (AsmLine::after(AsmLine::mk(bytes, i), v, u)).needs), Eventually(own, Q, (AsmLine::after(AsmLine::mk(bytes, i), v, u)).view)>): Eventually(own, Q, v) { AsmLine::step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, i), AsmLine::HereWith::mk(h.fst.fst, eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, bytes), at_, h.snd.fst)), all) }
 
     theorem low_at(a, b: Linear, p: a = b, h: Low(b)): Low(a) { eq_subst_l(Low, p, h) }
 

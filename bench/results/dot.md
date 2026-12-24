@@ -1,18 +1,18 @@
 # dot: two lists in step, and a multiplication
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 11:13 UTC, commit 50e2567f4  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop, as with gcc. Two of the ten instructions clear upper halves that are clear already, and gcc needs neither. **This was written for older machine code.**
+The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2 times.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.01 (1.01) | 1.01 (1.01) | 0.52 (0.52) | 0.72 (0.72) |
-| 65,536 | 1.02 (1.02) | 1.01 (1.02) | 0.49 (0.49) | 0.69 (0.70) |
-| 2,097,152 | 1.30 (1.42) | 1.33 (1.38) | 1.01 (1.04) | 1.01 (1.03) |
+| 4,096 | 1.00 (1.01) | 0.99 (1.01) | 0.49 (0.52) | 0.70 (0.72) |
+| 65,536 | 1.01 (1.21) | 1.01 (1.01) | 0.49 (0.49) | 0.69 (0.70) |
+| 2,097,152 | 1.35 (1.69) | 1.32 (1.38) | 1.00 (1.01) | 1.03 (1.20) |
 | instructions | 7.07 | 7.03 | 1.72 | 3.82 |
 | bytes of code | 94 | 55 | 373 | 159 |
 
@@ -83,4 +83,4 @@ a call starts here:
           xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `f91b1ba28ae04374` for this machine code.
+`instructions` in bench/programs.toml is 7.07 for this machine code.
