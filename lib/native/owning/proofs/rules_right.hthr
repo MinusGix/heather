@@ -7,7 +7,7 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
-import self::rules;
+import native::owning::rules;
 
 namespace Places {
     theorem along<A>(P: A → Sort, { a, b: A }, p: a == b, h: P(a)): P(b) { eq_subst_l(P, flip(p), h) }
@@ -1018,10 +1018,8 @@ namespace Places {
         match does generalizing (w, may, writes) {
             word(d, g, xs, ns, s, args) => Went::mk(_, at_, Acts::word(d, g, xs, ns, m, same_words(w.words, xs, ns, args)), word_right(w, d, g(ns)), kept_regs(s0.fixed, firm, s, m, at_, _, _)),
             lend(d, j, way, s, there) => Went::mk(_, at_, Acts::lend(d, j, way, m), lend_right(w, d, j, there), kept_regs(s0.fixed, firm, s, m, at_, _, _)),
-            same(d, r, reads, p, s, at_r) => {
-                let live = live_at(w, r, p, may.fst, at_r);
-                Went::mk(_, at_, Acts::same(d, r, reads, at_(p), m, live.snd), below_right(w, d, r, Cell::ref(p), _, (), no_part(()), |c, h| ⟨p, (points(at_r), along(|c: Path()| Under(c, p), h, under_self(p)))⟩, |_| (live.fst, Refl())), kept_regs(s0.fixed, firm, s, m, at_, _, _))
-            },
+            same(d, r, reads, v, s, is_, place) => Went::mk(_, at_, Acts::same(d, r, reads, m), below_right(w, d, r, v, _, place, |q, a, n, e| w.sits(r, q, a, n, chain(is_, e)), |c, h| ⟨c, (along(|v: Cell| Points(v, c), flip(is_), h), under_self(c))⟩, |may| along(|v: Cell| Leads(s.tree, at_, v, m.regs(r)), is_, w.live(r, may))), kept_regs(s0.fixed, firm, s, m, at_, _, _)),
+            same_none(d, r, reads, s, is_) => Went::mk(_, at_, Acts::same(d, r, reads, m), none_right(w, d, 0, _, w.words(r, 0, is_), _, _, _, _, Nil), kept_regs(s0.fixed, firm, s, m, at_, _, _)),
             step(d, r, i, n, a, len, l, cut, q, s, of, index, long, fits, far, far_) => step_right(w, firm, d, r, i, n, a, len, l, cut, q, of, index, long, fits, far, far_, may.fst),
             full(d, r, b, p, s, at_r, is_) => Went::mk(_, at_, Acts::full(d, r, b, at_(p), m, live_at(w, r, p, may.fst, at_r).snd, full_right(w.lies, p, b, _, Refl(), is_)), word_right(w, d, b), kept_regs(s0.fixed, firm, s, m, at_, _, _)),
             filled(d, r, b, s, is_) => Went::mk(_, at_, Acts::filled(d, r, b, m, filled_right(w, r, may.fst, b, _, Refl(), is_)), word_right(w, d, b), kept_regs(s0.fixed, firm, s, m, at_, _, _)),

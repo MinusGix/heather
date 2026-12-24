@@ -325,6 +325,7 @@ namespace Native {
             match t {
                 word(w) => |v| Some(Node::mk(Op::word(w, v), Nil)),
                 bit => |v| Some(Node::mk(Op::flag(v), Nil)),
+                owning(_) => |_| None,
                 buffer(_) => |_| None,
                 thing(_) => |_| None
             }
@@ -334,6 +335,7 @@ namespace Native {
             match t {
                 word(w) => |v| NodeIs::mk((), (), (), Refl()),
                 bit => |v| NodeIs::mk((), (), (), Refl()),
+                owning(_) => |_| (),
                 buffer(_) => |_| (),
                 thing(_) => |_| ()
             }

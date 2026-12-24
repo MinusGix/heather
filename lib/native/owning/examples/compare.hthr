@@ -7,12 +7,12 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
-import self::rules;
-import self::rules_right;
-import self::table;
-import self::table_right;
-import self::turns_right;
-import self::calls_right;
+import native::owning::rules;
+import native::owning::proofs::rules_right;
+import native::owning::table;
+import native::owning::proofs::table_right;
+import native::owning::proofs::turns_right;
+import native::owning::proofs::calls_right;
 
 namespace Places {
     namespace Short {
