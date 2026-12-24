@@ -29,7 +29,6 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - `x * 10 + (y - 48)` again and again takes four times the steps that it took before sums had one spelling, for a tenth less code.
 - `a || b` with a dear `b` gets slower where nobody can guess `a`, but `a || b` is easy to guess, unless the source says `Native::unguessable(a)`.
 - Nothing says that a mark had no effect, since an arm has a load.
-- For machine code: the moves in a round of SHA-256 ([[native-moves-in-sha256-rounds]]).
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
 
 ## Decision

@@ -950,6 +950,7 @@ std::memory::table::Table::seek_list
 std::memory::table::Table::size_put
 std::memory::table::Table::size_without
 std::memory::table::Table::written
+# std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::vec::examples::after::loop_eq
 std::memory::vec::examples::places_are
 std::memory::vec::examples::six::loop_eq
@@ -1199,11 +1200,14 @@ std::world::console::Screen::quiet
 std::world::console::Screen::write_said
 std::world::console::Screen::write_true
 std::world::console::cut_parts
-std::world::error::Error::text
+std::world::error::Error::told
 std::world::error::says_another
 std::world::error::says_missing
 std::world::error::says_number
 std::world::files::Files::found_eq
+std::world::input::$instance
+std::world::input::StandardInput::end
+std::world::input::StandardInput::fewer
 std::world::lines::Lines::come
 std::world::lines::Lines::ends
 std::world::lines::Lines::gather#agrees
@@ -1220,8 +1224,10 @@ std::world::linux::$instance
 std::world::linux::File::reads_apart
 std::world::linux::File::reads_smaller
 std::world::linux::File::send_all#agrees
-std::world::linux::File::send_all_eq
+std::world::linux::File::send_all#step
+std::world::linux::File::send_all_quiet
 std::world::linux::File::sends_all
+std::world::linux::drop_shorter
 std::world::linux::insist_eq
 std::world::main::talk_says
 std::world::main::worse_is_not_zero
@@ -1234,8 +1240,14 @@ std::world::number::number_empty
 std::world::number::number_maybe
 std::world::number::number_of_decimal
 std::world::number::number_seven
+std::world::output::$instance
+std::world::output::Thing::fewer
+std::world::pretend::$instance
+std::world::pretend::calls_so_far
+std::world::pretend::disk_full
 std::world::pretend::in_parts
 std::world::pretend::in_turn
+std::world::pretend::not_believed
 std::world::pretend::past_a_signal
 std::world::pretend::up_to_the_trouble
 std::world::read::Input::tells

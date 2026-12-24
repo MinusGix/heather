@@ -43,12 +43,12 @@ namespace Native {
     // What a function returns, its bytes return, with this many words of stack for the
     // routines that it calls. For a recursive function `better_right` says it, with the
     // depth.
-    theorem native_answers(target: Target, rules: Optimize::Rules(), parts: List<Part>, { A: Sort }, { f: A }, n: NativeCode(A, f), found: IsPart(parts, n.routine), words: Nat, ok: (compile_native(target, rules, parts)).ok == true, none: no_recursion(compile_native(target, rules, parts), parts, n.routine) == true, need: room(compile_native(target, rules, parts), len(parts))(n.routine) == words, vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(program_of(parts))(n.routine, vs, r)): Answers(compile_native(target, rules, parts), words, n.routine, vs, r) {
+    theorem native_answers(target: Target, rules: Optimize::Rules(), parts: List<Part>, f: Routine, found: IsPart(parts, f), words: Nat, ok: (compile_native(target, rules, parts)).ok == true, none: no_recursion(compile_native(target, rules, parts), parts, f) == true, need: room(compile_native(target, rules, parts), levels(parts))(f) == words, vs: Vals(f.params), r: Left(f.ways), h: Returns(program_of(parts))(f, vs, r)): Answers(compile_native(target, rules, parts), words, f, vs, r) {
         let c = compile_native(target, rules, parts);
         let better = Optimize::improved_parts(rules, parts);
         let plans = choose_plan(usual_convention);
-        have as_many: len(better) == len(parts) := len_map(parts, _);
-        |own, base, sound, l| serves_more(own, c.layout, _, _, _, _, n.routine, vs, r, le_same(_, _, chain(mapped(|k: Nat| room(c, k)(n.routine), as_many), need)), answers_there(own, base, c.layout, better, parts_answer(own, base, c.layout, plans, better, compiled_there(target, usual_convention, plans, better, usual_given, ok, own, base, sound, l)), n.routine, better_part(rules, parts, n.routine, found), chain(mapped(|k: Nat| calls_end(c.calls, k)(n.routine), as_many), none), vs, r, Optimize::improved_returns(rules, parts)(n.routine, vs, r, h)))
+        have as_many: levels(better) == levels(parts) := mapped(|n: Nat| Succ(n), len_map(parts, _));
+        |own, base, sound, l| serves_more(own, c.layout, _, _, _, _, f, vs, r, le_same(_, _, chain(mapped(|k: Nat| room(c, k)(f), as_many), need)), answers_there(own, base, c.layout, better, parts_answer(own, base, c.layout, plans, better, compiled_there(target, usual_convention, plans, better, usual_given, ok, own, base, sound, l)), f, better_part(rules, parts, f, found), chain(mapped(|k: Nat| calls_end(c.calls, k)(f), as_many), none), vs, r, Optimize::improved_returns(rules, parts)(f, vs, r, h)))
     }
 
     // ## One routine at a time

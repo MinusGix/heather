@@ -220,8 +220,8 @@ namespace Cat {
     fn Held::told(k: Held, broken: Bits(64), mem: Bytewise) → Held { k with { r14 = broken, r15 = bv(1, 64), mem = mem } }
 
     // The complaint about a name, and on to the next.
-    theorem tells_round({ own, given: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { files: Nat → List<Linux::Reply> }, { rsp: Bits(64) }, { mem: Bytewise }, c: Whole(own, given, base, plan, rsp, mem), more: Left, name: List<Byte>, s: Now, { rbx, place: Bits(64) }, marked: Linux::Marked(given, mem, rbx, name), o: World, v: View, rip: v.rip = base + bv(188, 64), m: Mid(plan, answers, files, rsp, mem, s, rbx, place, Left::telling(s, name, Some(Error::mk(Bits::toNat(v.gpr.r9))), more), o, v)): Proceeds(mine(own), Round(base, plan, answers, files, rsp, mem, s.told(name, Some(Error::mk(Bits::toNat(v.gpr.r9)))), place, more), λ o => World::Within(plan, answers, World::all_asked(o)), o, v) {
-        let trouble := Some(Error::mk(Bits::toNat(v.gpr.r9)));
+    theorem tells_round({ own, given: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { files: Nat → List<Linux::Reply> }, { rsp: Bits(64) }, { mem: Bytewise }, c: Whole(own, given, base, plan, rsp, mem), more: Left, name: List<Byte>, s: Now, { rbx, place: Bits(64) }, marked: Linux::Marked(given, mem, rbx, name), o: World, v: View, rip: v.rip = base + bv(188, 64), m: Mid(plan, answers, files, rsp, mem, s, rbx, place, Left::telling(s, name, Some(Error::mk(v.gpr.r9)), more), o, v)): Proceeds(mine(own), Round(base, plan, answers, files, rsp, mem, s.told(name, Some(Error::mk(v.gpr.r9))), place, more), λ o => World::Within(plan, answers, World::all_asked(o)), o, v) {
+        let trouble := Some(Error::mk(v.gpr.r9));
         have flag: v.gpr.r14 = bit(s.errors.broken) := map_eq(λ(k: Held) => k.r14, _, _, m.same);
         have rsp_is: v.gpr.rsp = rsp := map_eq(λ(k: Held) => k.rsp, _, _, m.same);
         have rbx_is: v.gpr.rbx = rbx := map_eq(λ(k: Held) => k.rbx, _, _, m.same);
