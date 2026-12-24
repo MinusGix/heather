@@ -663,6 +663,16 @@ namespace Native {
                             })
                         })
                     },
+                    address(d, _) => {
+                        let later := without(r.needs, d);
+                        Later::mk(later, λ ends => {
+                            let m := r.given_(ends);
+                            Made_::mk(m.hints, λ hs => {
+                                let x := some_register(hs, later, Nil, m.hints(d));
+                                Plan::run(x.cs, Nil, x.at_, m.plan(only(Cons((x.at_, Arg::at_(d)), renewed(x.hs, d, x.at_)), r.needs)))
+                            })
+                        })
+                    },
                     simple(i) => match i {
                         def(d, o) => {
                             let later := without(r.needs, d);

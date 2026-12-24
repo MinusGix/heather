@@ -9,13 +9,14 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - `sum` over a list of bytes is 92 bytes of machine code, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
 - `twice_right` says the same for a routine that calls another, and `fibonacci_room` how much stack a recursive one needs: two words for each level.
 - `needs_no_plan`: the choice of registers is never a reason to refuse a routine. If a plan doesn't pass, there is code that keeps each word in a slot of its own.
-- 65 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
+- 67 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
+- Tables of constants lie after the code. `crc32` with its table of 1024 bytes gave the same as a plain C version for 3,000 buffers. `constants_there`: every table that a program uses is found.
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - For the byte loops the code takes 1.5 to 3 times as long as gcc `-O2` without vectors, and for binary search 5.6 times. Most of the difference is in the code that arrives: loops are there two or three times.
 
 ## Remaining
-- Refused: tables of constants (2), and `sort` and `planned`, which the reader reads twice.
+- Refused: `sort` and `planned`, which the reader reads twice. Changing a table of constants. A buffer that is one of two, depending on a test.
 - The reader also makes a call for each result, so a callee that changes a buffer and gives back a word can't be called.
 - More than six words of arguments, or eight of results.
 - Some tests on a program are still ours and should be theorems, such as that the summaries of routines settle. Section 10 of the design lists every test that can refuse a program.
@@ -27,7 +28,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order, since a program that is refused is worse than a slow one: tables of constants, more than six words of arguments. Then the tests that should be theorems, and last calls as jumps.
+In this order, since a program that is refused is worse than a slow one: more than six words of arguments, a buffer that is one of two. Then the tests that should be theorems, and last calls as jumps.
 
 The reader has a session of its own (`claude/reader`). A change that reads every loop and call once is on `claude/fervent-gauss-9xhxga`, with [its issue](../issues/native-reader-one-loop-for-all-values.md).
 

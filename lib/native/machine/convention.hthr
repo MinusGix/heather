@@ -112,7 +112,7 @@ namespace Native {
 
     // What a caller has to know of a routine besides its types: the buffers that it may
     // change, and the ones that each way to return gives back. The buffers among its
-    // parameters are numbered in order.
+    // parameters are numbered in order, from 1. Number 0 is the constants of the program.
     struct Summary {
         wrote: List<Nat>,
         back: Nat → List<Nat>
@@ -124,6 +124,9 @@ namespace Native {
         areas: List<Nat>
     }
 
+    // The caller's area for each number that the called routine has.
+    fn numbered(areas: List<Nat>) → List<Nat> { Cons(0, areas) }
+
     // The caller's areas of the buffers with these numbers.
     fn as_called(areas: List<Nat>, xs: List<Nat>) → List<Nat> {
         match xs {
@@ -132,17 +135,23 @@ namespace Native {
         }
     }
 
-    // An instruction, or a call.
+    // An instruction, a call, or the address of a constant: `d` gets the place that is `k`
+    // bytes into the program's constants. What the last two do depends on the program.
     inductive Step<I, C> {
         simple(i: I),
-        call(c: C)
+        call(c: C),
+        address(d, k: Nat)
     }
 
-    // What is assumed about the routines. `Runs(c, xs, m)(Q)` says that the call may be made
-    // with the words `xs` and the memory `m`, and that `Q` holds of the words and the memory
-    // that come back.
+    // What is assumed about the rest of the program. `Runs(c, xs, m)(Q)` says that the call may
+    // be made with the words `xs` and the memory `m`, and that `Q` holds of the words and the
+    // memory that come back. The program's constants start at `home`.
     struct Calls {
+        home: Linear,
         Runs: Call → (Nat → Bits(64)) → Bytewise → ((Nat → Bits(64)) → Bytewise → Sort) → Sort,
         weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Bytewise) → (P, Q: (Nat → Bits(64)) → Bytewise → Sort) → ((ys: Nat → Bits(64)) → (m': Bytewise) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
     }
+
+    // The constant that is `k` bytes after the first one.
+    fn constant_at(home: Linear, k: Nat) → Linear { BitVec::add(home, BitVec::ofNat(k)) }
 }

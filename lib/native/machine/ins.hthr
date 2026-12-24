@@ -277,14 +277,16 @@ namespace Native {
     fn step_runs({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, i: PlaceStep(), s: Mach) → (Mach → Sort) → Sort {
         match i {
             simple(i) => λ Q => Pair<InsFine(f, i, s), Q(ins_after(i, s))>,
-            call(c) => call_runs(K, conv(c.f), c, s)
+            call(c) => call_runs(K, conv(c.f), c, s),
+            address(d, k) => λ Q => Pair<is_reg(d) = true, Q(Mach::set(s, d, constant_at(K.home, k)))>
         }
     }
 
     theorem step_weaken({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, i: PlaceStep(), s: Mach, P, Q: Mach → Sort, h: (t: Mach) → P(t) → Q(t)): step_runs(f, conv, K, i, s)(P) → step_runs(f, conv, K, i, s)(Q) {
         match i {
             simple(i) => λ r => (r.fst, h(_, r.snd)),
-            call(c) => λ r => (r.fst, ⟨r.snd.witness, (r.snd.proof.fst, K.weaken(c, r.snd.witness, s.mem, _, _, λ ys m g t back => h(t, g(t, back)), r.snd.proof.snd))⟩)
+            call(c) => λ r => (r.fst, ⟨r.snd.witness, (r.snd.proof.fst, K.weaken(c, r.snd.witness, s.mem, _, _, λ ys m g t back => h(t, g(t, back)), r.snd.proof.snd))⟩),
+            address(d, k) => λ r => (r.fst, h(_, r.snd))
         }
     }
 

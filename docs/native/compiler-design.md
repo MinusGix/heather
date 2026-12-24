@@ -11,7 +11,7 @@ Each section in Part 2 is marked:
 - **Open**: needs a decision or an experiment first.
 
 Status on 2026-12-23: the machine model and `bv_decide` are done. The path from a Heather function
-to bytes exists, with one theorem over all of it, except for tables of constants and more than six words of arguments (§10).
+to bytes exists, with one theorem over all of it, except for more than six words of arguments (§10).
 `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and tests of division run as machine code. The optimizer isn't started.
 
 ---
@@ -820,6 +820,38 @@ With `popcnt` it would be one, on a [newer target](#the-target).
 list says, wherever its words are. So the next operation without an instruction of its own costs a list and a proof about numbers, and nothing about routines or processors. For the ones these proofs are:
 `bv_decide` for each byte of the word, all 256 values of a byte by evaluation, and a sum of eight small numbers.
 
+### Tables of constants
+
+```heather
+fn odds → List<u16> { [1, 3, 5, 7, 65535] }
+fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
+```
+
+```
+0:   lea   rax, [rip + 9]           the address of the table: byte 16
+7:   movzx eax, word [rax + 2*rdi]
+11:  ret
+12:  4 bytes to fill up
+16:  01 00  03 00  05 00  07 00  ff ff  and 6 bytes to fill up
+```
+
+The tables of all routines of a program are one list of bytes after the code. Each starts at a multiple of 16, and two equal ones are there once. This is what the stages know:
+
+- **Descriptions.** A table is a buffer like any other: a pointer, a length that is a constant, and an area. **Area 0 is for the program's constants**, and the buffers of the parameters count from 1. So loads from a table, tables as arguments of
+  calls and tables as results all work, and there is no theorem about any of these.
+- **Nothing can write to area 0, because it is code.** The thread's rights say that no byte is both code and writable (`Rights::Sound`). So "the constants are still there" (`Stocked`) holds after every store and every call, by one short theorem, `stocked_later`.
+- **The address is a third kind of step**, `address(d, k)`, next to instructions and calls. It isn't a function of the words and the memory, since it depends on where the program lies, as calls do. In bytes it is a `lea` with the distance from the next instruction.
+  The lengths of all routines are known before any distance is, so there is nothing to go round in circles about.
+- **The bytes.** `constant_lies` says that if the bytes of a table are found among the constants, then the words read from there are the table's. `find_bytes` looks for them, `find_right` says what a found place means, and `constants_there` that every table of the program is found.
+
+Whoever calls the function promises two things more: that the thread may *read* these bytes, not only run them, and that memory has them. With Linux's loader both hold for everything in a program's code.
+
+A table is part of the code's section and not of one for data. That saves the object file a relocation, and costs a line of the instruction cache where the two meet.
+
+*A table can't be changed.* `let mut ys = odds(); ys[1] := x;` wants a new buffer with these words, and there is no place for one until functions can have buffers of their own (§19, question 8). `heather build` says "it writes to a table of constants".
+
+`crc32` over 3,000 buffers of random length gave what a loop over the bits in C gives.
+
 ### A program that is refused
 
 ```heather
@@ -889,12 +921,12 @@ doesn't choose it yet. A call that comes last could also become a jump, so that 
 
 `compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the
 program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it compiles. Of the 69 routines in
-[examples](../../lib/native/examples), 65 compile. The other 4 are `crc32` and `table`
-(tables of constants), and `sort` and `planned`, where the reader reads an old buffer.
+[examples](../../lib/native/examples), 67 compile. The other 2 are `sort` and `planned`, where the reader reads an old buffer.
 
 | Missing | What it needs |
 | --- | --- |
-| tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
+| changing a table of constants | a buffer in the frame |
+| a buffer that is one of two, depending on a test, such as `if b { xs } else { ys }` as a result | a description with a list of areas in place of one. A store through it makes all of them old |
 | more than six words of arguments, or more than eight of results | places in the caller's frame |
 | a function that changes a buffer *and* gives back something else, when it is called | the reader must make one call for both. Today it makes one for each, and the second one wants the old buffer. This is the same change as one loop for all results |
 
@@ -904,7 +936,9 @@ The aim is that a program is refused only for something that its author can see.
 
 | The test | Who sees it | What it needs |
 | --- | --- | --- |
-| an operation has no instructions yet: tables | nobody should | the instructions |
+| a buffer is always the same one at a label, `gives_arg` | the author, in the source | descriptions with several areas, see above |
+| a store to a table of constants | the author, in the source | buffers in the frame, and then a copy that the author asks for |
+| the table that an operation uses is among the program's, `find_bytes` | nobody | done: `constants_there` |
 | a value of an old buffer is used, or one buffer is given twice to a call that changes it | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never has a `gone` description |
 | at most 6 words of arguments, 8 of results | nobody should | places in the caller's frame |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
@@ -917,7 +951,7 @@ The aim is that a program is refused only for something that its author can see.
 | the convention names registers that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
 | each line has an encoding for the target, `well_encoded` | nobody should | the encoder's theorem for each form of instruction that we emit |
 
-Apart from the first three rows, none of these refuses any of the examples. But that is experience, and not a theorem.
+Apart from the old buffers and the table of constants, and the words of arguments, none of these refuses any of the examples. But that is experience, and not a theorem.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
@@ -944,6 +978,19 @@ No example needs this code: all their plans pass. To test it, all of them were c
 
 *Why not prove that the planner is always right?* That would be a theorem about each clever thing that it does, and again after each change. This one is about code that never changes. A plan
 that doesn't pass is still a mistake in the planner, but now it costs speed and not the program.
+
+### What a store through a reference will need
+
+The ownership design adds [operations on places](place-operations.md) and asks what machine code has to know of an address before a store to it is allowed. "It is one of these cells, and all of them are ours" is enough, if *cell* and *ours* say this:
+
+- **A cell is a range of bytes**: the address and the number of bytes that the store writes. It doesn't wrap around the end of the addresses.
+- **Ours means that the thread may write each of its bytes, and that none is in the routine's own frame**: not in its slots, and not in the return address. `CanWrite` is exactly this for buffers today. A cell in a frame, for a
+  variable that a reference points to, will be a part of that frame which the slots leave free.
+
+That the store then does the *right* thing needs a little more, and it depends on what `memory` is as a value. If it is bytes by address, a store is the same function in the language and on the machine, and nothing about cells is needed. This is what I would choose. If it
+is a tree of things, the cells must also be apart from each other, or a store to one changes what another shows.
+
+`memory` with its order is one area with versions, as they exist for buffers. It must be apart from the areas of buffers in the same routine that are written to. It is always apart from area 0.
 
 ### The target
 

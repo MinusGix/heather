@@ -36,17 +36,27 @@ import self::ins;
 import self::words;
 import self::facts;
 import self::select;
+import self::constants;
 
 namespace Native {
     // ## The program's memory
     // Buffers lie in numbered areas. One that is written to has nothing in common with
-    // the others.
+    // the others. Area 0 has the constants of the program, and nothing writes to it.
     struct Areas(own: Rights, f: Frame(own), may: Nat → Bool) {
         at_: Nat → Range,
         apart: (i, j: Nat) → same(i, j) = false → may(i) = true → Range::Apart(at_(i), at_(j)),
         reads: (i: Nat) → CanRead(f, at_(i)),
-        writes: (i: Nat) → may(i) = true → CanWrite(f, at_(i))
+        writes: (i: Nat) → may(i) = true → CanWrite(f, at_(i)),
+        constants: List<BitVec(8)>,
+        few: len(constants) < pow(2, 64),
+        full: (at_(0)).size = len(constants),
+        fixed: (a: Linear) → Range::Has(at_(0), a) → own.writes(a) = true → Empty
     }
+
+    fn home_of({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may)) → Linear { (A.at_(0)).start }
+
+    // The constants are in memory.
+    fn Stocked({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m: Bytewise) → Sort { (i: Nat) → i < len(A.constants) → m(constant_at(home_of(A), i)) = word_at(A.constants, i) }
 
     theorem read_part({ own: Rights }, f: Frame(own), r, s: Range, in_: Range::Inside(r, s), h: CanRead(f, s)): CanRead(f, r) { (λ a x => h.fst(a, in_(a, x)), λ a x y => h.snd(a, x, in_(a, y))) }
 
@@ -129,6 +139,10 @@ namespace Native {
 
     theorem lies_same(w: Width, m, m': Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs), g: Bytewise::Agree(m', m, r)): Lies(w, m', r, p, xs) { Lies::mk(h.small, h.inside, λ i below => chain(Bytewise::same_word(m', m, bits(w), bytes_of(w), (element(w, p, i)).start, λ a in_ => g(a, h.inside(i, below, a, in_))), h.words(i, below))) }
 
+    theorem in_stock({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), a: Linear, h: Range::Has(Range::mk(home_of(A), len(A.constants)), a)): Range::Has(A.at_(0), a) { eq_subst_l(λ(n: Nat) => Bits::toNat(BitVec::sub(a, home_of(A))) < n, A.full, h) }
+
+    theorem stocked_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), areas: List<Nat>, can: AllMay(may, areas), m, m': Bytewise, mem: Wrote(A, areas, m, m'), h: Stocked(A, m)): Stocked(A, m') { λ i small => chain(mem(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), (A.writes(j, can(j, on))).fst(_, bad))), h(i, small)) }
+
     // The area that a description is about didn't change.
     fn Untouched({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), d: Desc, m, m': Bytewise) → Sort {
         match d {
@@ -207,11 +221,54 @@ namespace Native {
         Lies::mk(eq_subst_l(λ(n: Nat) => bytes_of(w) * n < pow(2, 64), same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ(n: Nat) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ(n: Nat) => k < n, same_len, low)))
     }
 
+    // ## Constants
+    theorem byte_below(w: Width, i, j, n: Nat, x: i < n, y: j < bytes_of(w)): bytes_of(w) * i + j < bytes_of(w) * n {
+        match w generalizing (y) {
+            w8 => by omega,
+            w16 => by omega,
+            w32 => by omega,
+            w64 => by omega
+        }
+    }
+
+    theorem element_below(w: Width, i, n: Nat, x: i < n): bytes_of(w) * i + bytes_of(w) <= bytes_of(w) * n {
+        match w {
+            w8 => by omega,
+            w16 => by omega,
+            w32 => by omega,
+            w64 => by omega
+        }
+    }
+
+    theorem table_fits(k, a, b, m, n: Nat, h: a + b <= m, g: k + m <= n): (k + a) + b <= n { by omega }
+
+    theorem part_small(k, m, n, most: Nat, h: k + m <= n, g: n < most): m < most { by omega }
+
+    theorem part_below(k, a, m, n: Nat, h: a < m, g: k + m <= n): k + a < n { by omega }
+
+    // A table that is among the constants, as a buffer.
+    theorem constant_lies({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, k: Nat, h: Stocked(A, m), at_: Part_of(table_bytes(w, xs), A.constants, k)): Lies(w, m, A.at_(0), constant_at(home_of(A), k), xs) {
+        let n := len(A.constants);
+        have size: len(table_bytes(w, xs)) = bytes_of(w) * len(xs) := table_size(w, xs);
+        have fits: k + bytes_of(w) * len(xs) <= n := eq_subst_r(λ(a: Nat) => k + a <= n, size, at_.fits);
+        Lies::mk(part_small(k, _, n, _, fits, A.few), λ i below a in_ => in_stock(A, a, Range::part(home_of(A), n, k + bytes_of(w) * i, bytes_of(w), table_fits(k, _, _, _, n, element_below(w, i, len(xs), below), fits), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, bytes_of(w)), a), joined_offset(home_of(A), k, bytes_of(w) * i), in_))), λ i below => word_of_bytes(m, bits(w), bytes_of(w), _, word_at(xs, i), match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl()
+        }, λ j small => {
+            have inside: bytes_of(w) * i + j < bytes_of(w) * len(xs) := byte_below(w, i, j, len(xs), below, small);
+            have goes: BitVec::add((element(w, constant_at(home_of(A), k), i)).start, BitVec::ofNat(j)) = constant_at(home_of(A), k + (bytes_of(w) * i + j)) := chain(joined_offset(constant_at(home_of(A), k), bytes_of(w) * i, j), joined_offset(home_of(A), k, bytes_of(w) * i + j));
+            chain(map_eq(m, _, _, goes), chain(h(k + (bytes_of(w) * i + j), part_below(k, _, _, n, inside, fits)), chain(at_.same_(bytes_of(w) * i + j, eq_subst_l(λ(a: Nat) => bytes_of(w) * i + j < a, size, inside)), table_byte(w, xs)(i, j, below, small))))
+        }))
+    }
+
     // ## Everything in scope
     struct Rel(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), n: Nat, ts: Scope(), ds: Table<Desc>, now: Versions(), e: Env(ts), s: Mach) {
         size: ds.size = ts.size,
         shows: (k: Nat) → (v: Value) → Table::get(e.vals, k) = Some(v) → Stays(A, n, v.ty, v.val, desc_at(ds, now, k), s),
-        older: (k: Nat) → (b: Buf) → Table::get(ds, k) = Some(Desc::buffer(b)) → b.version <= version_of(now, b.area)
+        older: (k: Nat) → (b: Buf) → Table::get(ds, k) = Some(Desc::buffer(b)) → b.version <= version_of(now, b.area),
+        stocked: Stocked(A, s.mem)
     }
 
     // ## Versions
@@ -332,7 +389,7 @@ namespace Native {
 
     // Going on in another state, with some areas changed.
     theorem rel_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, { A: Areas(own, f, may) }, { n: Nat }, { ts: Scope() }, { ds: Table<Desc> }, { now: Versions() }, { e: Env(ts) }, { s: Mach }, h: Rel(own, f, may, A, n, ts, ds, now, e, s), now': Versions(), areas: List<Nat>, newer: Newer(now, now', areas), can: AllMay(may, areas), m: Nat, le: n <= m, s': Mach, at_: Below(n, s.at, s'.at), mem: Wrote(A, areas, s.mem, s'.mem)): Rel(own, f, may, A, m, ts, ds, now', e, s') {
-        Rel::mk(h.size, λ k v p => desc_later(A, now, now', areas, newer, can, n, m, le, v.ty, v.val, or_gone(Table::get(ds, k)), rel_older(h, k), s, s', at_, mem, h.shows(k, v, p)), λ k b p => le_trans(_, _, _, h.older(k, b, p), newer_le(now, now', areas, newer, b.area)))
+        Rel::mk(h.size, λ k v p => desc_later(A, now, now', areas, newer, can, n, m, le, v.ty, v.val, or_gone(Table::get(ds, k)), rel_older(h, k), s, s', at_, mem, h.shows(k, v, p)), λ k b p => le_trans(_, _, _, h.older(k, b, p), newer_le(now, now', areas, newer, b.area)), stocked_later(A, areas, can, s.mem, s'.mem, mem, h.stocked))
     }
 
     // One more value.
@@ -347,7 +404,7 @@ namespace Native {
         }, λ k b p => match split(k, ds.size, Table::get_below(Table::push(ds, d), k, Desc::buffer(b), p)) {
             before(under) => h.older(k, b, chain(flip(Table::get_older(ds, d, k, under)), p)),
             last(at_end) => eq_subst_l(λ(d: Desc) => NotOld(now, d), Option::some_inj(_, _, chain(flip(p), chain(map_eq(λ(k: Nat) => Table::get(Table::push(ds, d), k), _, _, at_end), Table::get_newest(ds, d)))), old)
-        })
+        }, h.stocked)
     }
 
     // ## Operands

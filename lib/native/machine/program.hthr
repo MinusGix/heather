@@ -63,6 +63,7 @@ import self::target;
 import self::encoded;
 import self::parts;
 import self::called_back;
+import self::constants;
 
 namespace Native {
     // ## What each routine changes
@@ -96,7 +97,7 @@ namespace Native {
         let e := edges(conv(x.f), x.f.params, x.f.ways);
         let seen := see(sums, x.code)(param_descs(e, x.f.params));
         let back := listed(len(x.f.ways))(λ l => sent_to(seen, l));
-        Summary::mk(numbers_in(all_seen(seen), len(e.areas))(0), nth_list(back))
+        Summary::mk(numbers_in(all_seen(seen), len(e.areas))(1), nth_list(back))
     }
 
     fn nothing_known → Summary { Summary::mk(Nil, λ _ => Nil) }
@@ -163,13 +164,51 @@ namespace Native {
     fn all_buffers(parts: List<Part>) → Nat {
         match parts {
             Nil => 2,
-            Cons(x, _) with (rest) => Succ(len(own_areas(x.f.params)(0)) + rest)
+            Cons(x, _) with (rest) => Succ(len(own_areas(x.f.params)(1)) + rest)
         }
     }
 
     fn summaries(conv: Routine → Convention, parts: List<Part>) → List<Summary> {
         let first := map(parts, summary_of(conv, λ _ => nothing_known));
         way(any_calls(parts), settle(conv, parts, all_buffers(parts))(first), first)
+    }
+
+    // ## The constants
+    fn with_constant(all: List<BitVec(8)>, c: Option<Constant>) → List<BitVec(8)> {
+        match c {
+            None => all,
+            Some(c) => with_table(all, c.bytes)
+        }
+    }
+
+    // Those of the code, after the ones that are there.
+    fn constants_in({ outs: Ways() }, { ts: Scope() }, c: Native::Code(outs, ts)) → List<BitVec(8)> → List<BitVec(8)> {
+        match c {
+            jump(_, _, _, _, _) => λ all => all,
+            set(_, _, o, _, _) with (rest) => λ all => rest(with_constant(all, constant_of(o))),
+            branch(_, _, _, _, _) with (one, two) => λ all => two(one(all)),
+            block(_, _, _, _, _) with (one, two) => λ all => two(one(all)),
+            repeat(_, _, _, _, _) with (round) => λ all => round(all),
+            call(_, _, _, _, _) => λ all => all
+        }
+    }
+
+    fn all_constants(parts: List<Part>) → List<BitVec(8)> → List<BitVec(8)> {
+        match parts {
+            Nil => λ all => all,
+            Cons(x, _) with (rest) => λ all => rest(constants_in(x.code)(all))
+        }
+    }
+
+    // How far it is to the next multiple of 16.
+    fn gap_after(n: Nat) → Nat { sub(15, mod(n + 15, 16)) }
+
+    // The constants as they lie after `n` bytes of code. Without constants there is nothing.
+    fn after_code(all: List<BitVec(8)>, n: Nat) → List<Byte> {
+        match all {
+            Nil => Nil,
+            Cons(_, _) => append(zeros(gap_after(n)), all)
+        }
     }
 
     // ## Each routine
@@ -183,19 +222,19 @@ namespace Native {
     fn not_built → Built { Built::mk(false, Routine::mk(0, Nil, Nil), Finished::mk(false, Native::Flow::go(0), Native::Flow::go(0), 0), Nil) }
 
     // The word code of a routine.
-    fn pick_code(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Picked { select_all(sums, changing((sums(x.f)).wrote), edges(conv(x.f), x.f.params, x.f.ways), x.f.params, x.f.ways, x.code) }
+    fn pick_code(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, x: Part) → Picked { select_all(sums, changing((sums(x.f)).wrote), all, edges(conv(x.f), x.f.params, x.f.ways), x.f.params, x.f.ways, x.code) }
 
-    fn finish(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Finished { finish_with(conv, plans(x, pick_code(conv, sums, x)), conv(x.f), x.f.params, x.f.ways, pick_code(conv, sums, x)) }
+    fn finish(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Plan, x: Part) → Finished { finish_with(conv, plans(x, pick_code(conv, sums, all, x)), conv(x.f), x.f.params, x.f.ways, pick_code(conv, sums, all, x)) }
 
     // The tests that belong to one routine: its plan, its convention, that it changes and
     // gives back what its callers think, and that its slots are less than 2 GiB.
-    fn built_ok(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Bool {
+    fn built_ok(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Plan, x: Part) → Bool {
         let it := sums(x.f);
-        let done := finish(conv, sums, plans, x);
-        and_then(done.ok, and_then(of_regs(conv(x.f)), and_then(all_may(changing(it.wrote), all_marked((pick_code(conv, sums, x)).wrote)), and_then(same_backs(len(x.f.ways))(back_areas(sums, conv(x.f), x.f.params, x.f.ways, x.code), it.back), leb(Succ(8 * done.slots), pow(2, 31))))))
+        let done := finish(conv, sums, all, plans, x);
+        and_then(done.ok, and_then(of_regs(conv(x.f)), and_then(all_may(changing(it.wrote), all_marked((pick_code(conv, sums, all, x)).wrote)), and_then(same_backs(len(x.f.ways))(back_areas(sums, conv(x.f), x.f.params, x.f.ways, x.code), it.back), leb(Succ(8 * done.slots), pow(2, 31))))))
     }
 
-    fn build(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Built { Built::mk(built_ok(conv, sums, plans, x), x.f, finish(conv, sums, plans, x), calls_in(x.code)) }
+    fn build(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Plan, x: Part) → Built { Built::mk(built_ok(conv, sums, all, plans, x), x.f, finish(conv, sums, all, plans, x), calls_in(x.code)) }
 
     fn all_built(ms: List<Built>) → Bool {
         match ms {
@@ -218,17 +257,21 @@ namespace Native {
         }
     }
 
-    // The routines one after another. `to` says where each one is.
-    fn lines_from(to: Routine → Nat, ms: List<Built>) → Nat → List<AsmLine> {
+    // The routines one after another. `to` says where each one is, and `data` where the
+    // constants are.
+    fn lines_from(to: Routine → Nat, data: Nat, ms: List<Built>) → Nat → List<AsmLine> {
         match ms {
             Nil => λ _ => Nil,
-            Cons(m, _) with (rest) => λ at_ => append(routine_lines(Site::mk(at_, to), m.done, m.f.ways), rest(at_ + built_size(m)))
+            Cons(m, _) with (rest) => λ at_ => append(routine_lines(Site::mk(at_, to, data), m.done, m.f.ways), rest(at_ + built_size(m)))
         }
     }
 
     fn built_at(parts: List<Part>, ms: List<Built>, f: Routine) → Built { if_there(nth(ms, part_number(parts)(f)), not_built) }
 
-    fn layout_of(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, ms: List<Built>) → Layout { Layout::mk(conv, sums, λ f => (built_at(parts, ms, f)).done.slots, λ f => start_from(ms)(0, part_number(parts)(f))) }
+    fn layout_of(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, parts: List<Part>, ms: List<Built>) → Layout {
+        let size := start_from(ms)(0, len(ms));
+        Layout::mk(conv, sums, λ f => (built_at(parts, ms, f)).done.slots, λ f => start_from(ms)(0, part_number(parts)(f)), all, size + gap_after(size))
+    }
 
     // What the compiler makes of a program. If `ok` is false, a test didn't pass, and the
     // bytes mean nothing.
@@ -248,10 +291,11 @@ namespace Native {
     // plan may come from anywhere.
     fn compile_with(target: Target, conv: Routine → Convention, plans: Part → Picked → Plan, parts: List<Part>) → Compiled {
         let sums := sums_from(parts, summaries(conv, parts));
-        let ms := map(parts, build(conv, sums, plans));
-        let layout := layout_of(conv, sums, parts, ms);
-        let lines := lines_from(layout.start, ms)(0);
-        Compiled::mk(and_then(all_built(ms), well_encoded(target, lines)), target, bytes_of_lines(lines), layout, λ f => (built_at(parts, ms, f)).calls)
+        let all := all_constants(parts)(Nil);
+        let ms := map(parts, build(conv, sums, all, plans));
+        let layout := layout_of(conv, sums, all, parts, ms);
+        let lines := lines_from(layout.start, layout.data, ms)(0);
+        Compiled::mk(and_then(all_built(ms), well_encoded(target, lines)), target, append(bytes_of_lines(lines), after_code(all, code_size(lines))), layout, λ f => (built_at(parts, ms, f)).calls)
     }
 
     theorem with_true(b: Bool): and_then(b, true) = b {

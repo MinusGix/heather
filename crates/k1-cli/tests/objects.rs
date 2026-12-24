@@ -111,7 +111,10 @@ fn a_c_program_links_and_calls_proved_code() {
     for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {
         let place = if layout == "-pie" { "-fPIE" } else { "-fno-pie" };
         at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-fno-builtin", level, place, layout, "-Wl,--fatal-warnings", "caller.c", "found.o", "-o", "caller"]);
-        at.run("./caller", &[]);
+        // This `memcmp` takes the place of the C library's, also for the library itself (see the README
+        // of the CLI). A static program calls it when it starts, to compare the paths in this variable.
+        let out = Command::new("./caller").env_remove("LD_LIBRARY_PATH").current_dir(&at.0).output().unwrap();
+        assert!(out.status.success(), "{level} {layout}: {}\n{}", out.status, String::from_utf8_lossy(&out.stdout));
     }
     // The file asks for no stack that can run, and has nothing else in it.
     let symbols = Command::new("nm").arg("found.o").current_dir(&at.0).output().unwrap();
@@ -159,6 +162,10 @@ fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= len(to), fits: n.toNat
     }
     out.items
 }
+fn odds → List<u16> { [1, 3, 5, 7, 65535] }
+fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
+fn the_odds(n: u64) → List<u16> { odds() }
+fn odd_or(xs: List<u16>, some: 5 <= len(xs), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
 "#;
 const SHAPES_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
@@ -194,6 +201,15 @@ int main(void) {
     CHECK(to[0] == 1 && to[1] == 2 && to[2] == 65535 && to[3] == 9 && to[4] == 9);
     c = copied(NULL, 0, NULL, 0, 0);
     CHECK(c.items == NULL && c.length == 0);
+
+    /* Tables of constants. */
+    const uint16_t odds[5] = {1, 3, 5, 7, 65535};
+    struct the_odds_result o = the_odds(0);
+    CHECK(o.length == 5);
+    for (uint64_t i = 0; i < 5; i++) {
+        CHECK(odd(i) == odds[i] && o.items[i] == odds[i]);
+        CHECK(odd_or(to, 5, true, i) == odds[i] && odd_or(to, 5, false, i) == to[i]);
+    }
     return 0;
 }
 "#;
@@ -202,7 +218,7 @@ int main(void) {
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
     at.write("shapes.hthr", &format!("{IMPORTS}{SHAPES}"));
-    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied"].map(|name| ["--export", name]).concat();
+    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
     for part in ["1 is small, with a value; 2 is flagged", "The caller has to make sure of this, since C passes no proofs: room: n.toNat() <= len(to),",
@@ -281,8 +297,9 @@ fn functions_that_call_others_have_them_in_their_code() {
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(i: u64, h: i.toNat() < 3) → u16 { small()[i] }", "it has a table of constants"),
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(i: u64, h: i.toNat() < 3) → u16 { small()[i] }\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(x, h) + 1 }", "it calls a function without machine code: it has a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
+    ("fn f(xs, ys: List<u8>, n: u64) → List<u8> { if n == 0 { ys } else { xs } }", "one of two buffers, depending on a test"),
     ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),

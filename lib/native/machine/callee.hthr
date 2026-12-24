@@ -169,22 +169,23 @@ namespace Native {
         }
     }
 
-    theorem call_fits_right(may: Nat → Bool, sums: Routine → Summary, c: Call, h: call_fits(may, sums, c) = true): Pair<len(c.areas) = len(own_areas(c.f.params)(0)), Pair<AllMay(may, as_called(c.areas, (sums(c.f)).wrote)), all_apart(c.areas, (sums(c.f)).wrote) = true>> {
+    theorem call_fits_right(may: Nat → Bool, sums: Routine → Summary, c: Call, h: call_fits(may, sums, c) = true): Pair<len(c.areas) = len(own_areas(c.f.params)(1)), Pair<AllMay(may, as_called(numbered(c.areas), (sums(c.f)).wrote)), all_apart(numbered(c.areas), (sums(c.f)).wrote) = true>> {
         let a := both_true(_, _, h);
         let b := both_true(_, _, a.snd);
         (same_sound(_, _, a.fst), (all_may_right(_, _, b.fst), b.snd))
     }
 
     // The caller's areas, as the callee numbers them. Those that it changes have nothing
-    // in common with the others.
-    fn inner_areas({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), g: Frame(own), inside: Range::Inside(frame_range(g), frame_range(f)), areas, wrote: List<Nat>, can: AllMay(may, as_called(areas, wrote)), apart_: all_apart(areas, wrote) = true) → Areas(own, g, changing(wrote)) {
+    // in common with the others. The constants are the same.
+    fn inner_areas({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), g: Frame(own), inside: Range::Inside(frame_range(g), frame_range(f)), given, wrote: List<Nat>, can: AllMay(may, as_called(numbered(given), wrote)), apart_: all_apart(numbered(given), wrote) = true) → Areas(own, g, changing(wrote)) {
+        let areas := numbered(given);
         Areas::mk(area_at(A.at_, areas), λ i j no on => way_both(λ r => Range::Apart(r, area_at(A.at_, areas)(j)), _, _, λ _ => way_both(λ r => Range::Apart(A.at_(nth_place(areas)(i)), r), _, _, λ small => A.apart(_, _, only_there_right(_, areas)(i, all_apart_right(areas, wrote, apart_)(i, on), j, le_of_leb(_, _, small), no), can(_, called_within(areas, wrote)(i, on))), λ a _ bad => not_nowhere(a, bad)), λ a bad _ => not_nowhere(a, bad)), λ i => way_both(CanRead(g), _, _, λ _ => {
             let r := A.reads(nth_place(areas)(i));
             (r.fst, λ a x y => r.snd(a, inside(a, x), y))
         }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))), λ i on => way_both(CanWrite(g), _, _, λ _ => {
             let r := A.writes(nth_place(areas)(i), can(_, called_within(areas, wrote)(i, on)));
             (r.fst, λ a x y => r.snd(a, inside(a, x), y))
-        }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))))
+        }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))), A.constants, A.few, A.full, A.fixed)
     }
 
     // ## Values, in and out
@@ -268,7 +269,7 @@ namespace Native {
 
     theorem carried_in(at_: Nat → Range, areas: List<Nat>, m, m': Bytewise, same_: (i: Nat) → Bytewise::Agree(m', m, at_(i)), i: Nat, small: i < len(areas), a: Nat, is_: nth_place(areas)(i) = a): Carried(at_(a), m, area_at(at_, areas)(i), m') { λ w p xs h => eq_subst_l(λ(b: Bool) => Lies(w, m', way(b, at_(nth_place(areas)(i)), nowhere), p, xs), leb_true(_, _, small), eq_subst_l(λ(a: Nat) => Lies(w, m', at_(a), p, xs), is_, lies_same(w, m, m', at_(a), p, xs, h, same_(a)))) }
 
-    // The buffers that go in, under the callee's numbers: the first is 0, the next 1.
+    // The buffers that go in, under the callee's numbers: the first is `j`, the next one more.
     theorem given_carried(at_: Nat → Range, areas: List<Nat>, m, m': Bytewise, same_: (i: Nat) → Bytewise::Agree(m', m, at_(i)), us: List<Ty>): (j: Nat) → (xs: List<Nat>) → ((i: Nat) → nth_place(areas)(j + i) = nth_place(xs)(i)) → len(xs) = len(own_areas(us)(j)) → j + len(xs) = len(areas) → AllCarried(λ i j => Carried(at_(i), m, area_at(at_, areas)(j), m'), us)(xs, own_areas(us)(j)) {
         match us {
             Nil => λ _ _ _ _ _ => (),

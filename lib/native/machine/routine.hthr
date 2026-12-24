@@ -49,7 +49,7 @@ namespace Native {
     fn edges(v: Convention, params: List<Ty>, ways: Ways()) → Edges {
         let first := len(v.kept);
         let out := after_params(params)(first);
-        Edges::mk(first, out, own_areas(params)(0), from_word(append(v.kept, v.args))(out)(0), λ l => append(from_word(v.kept)(first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(out)))
+        Edges::mk(first, out, own_areas(params)(1), from_word(append(v.kept, v.args))(out)(0), λ l => append(from_word(v.kept)(first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(out)))
     }
 
     // The buffers with these numbers may change.
@@ -60,7 +60,7 @@ namespace Native {
     // Where each way to return has its words, and the areas of the buffers it gives back.
     fn ways_back(sums: Routine → Summary, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { λ l => Way::mk(x.out, sent_to(see(sums, code)(param_descs(x, params)), l)) }
 
-    fn select_all(sums: Routine → Summary, may: Nat → Bool, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(sums, may, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(sums, x, params, ways, code)) }
+    fn select_all(sums: Routine → Summary, may: Nat → Bool, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(sums, may, all, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(sums, x, params, ways, code)) }
 
     // The flow for a routine, with its plan tested.
     struct Finished {

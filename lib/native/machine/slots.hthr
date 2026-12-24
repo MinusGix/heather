@@ -617,21 +617,24 @@ namespace Native {
     fn step_top(i: WordStep()) → Nat {
         match i {
             simple(i) => ins_top(i),
-            call(c) => call_top(c)
+            call(c) => call_top(c),
+            address(d, _) => Succ(d)
         }
     }
 
     fn step_more(i: WordStep()) → Nat {
         match i {
             simple(i) => ins_more(i),
-            call(_) => 0
+            call(_) => 0,
+            address(_, _) => 0
         }
     }
 
     fn step_callable(conv: Routine → Convention, i: WordStep()) → Bool {
         match i {
             simple(_) => true,
-            call(c) => can_call(conv(c.c.f), c.c.f)
+            call(c) => can_call(conv(c.c.f), c.c.f),
+            address(_, _) => true
         }
     }
 
@@ -680,7 +683,8 @@ namespace Native {
             go(l) => λ to => run_all(to(l), Native::Flow::go(l)),
             run(i, _) with (rest) => λ to => match i {
                 simple(i) => ins_in_slots(n, i, rest(to)),
-                call(c) => call_in_slots(conv, c, rest(to))
+                call(c) => call_in_slots(conv, c, rest(to)),
+                address(d, k) => Native::Flow::run(Step::address(0, k), run_all([Ins::save(15 + d, 0)], rest(to)))
             },
             branch(q, _, _) with (yes, no) => λ to => run_all(fetch(operands([q.left, q.right])(0)), Native::Flow::branch(test_for(ask_with(q, Arg::at_(0), Arg::at_(1))), yes(to), no(to))),
             block(_, _) with (first, then) => λ to => Native::Flow::block(first(stay_inside(to)), then(to)),
@@ -736,7 +740,14 @@ namespace Native {
                 have can: step_callable(conv, i) = true := o.fst;
                 match i generalizing (e, low_, more, can) {
                     simple(i) => ins_in_slots_right(f, conv, K, n, i, _, _, w, s, low_, more, e.fst, g, mem, λ t g mem => later(Q, word_after(i, w), e.snd, to, P, h, t, g, mem)),
-                    call(c) => call_in_slots_right(f, conv, K, n, fits_first(n, _, _, room), c, _, _, _, w, s, low_, can, g, mem, e, λ u t e g mem => later(Q, u, e, to, P, h, t, g, mem))
+                    call(c) => call_in_slots_right(f, conv, K, n, fits_first(n, _, _, room), c, _, _, _, w, s, low_, can, g, mem, e, λ u t e g mem => later(Q, u, e, to, P, h, t, g, mem)),
+                    address(d, k) => {
+                        let x := constant_at(K.home, k);
+                        let t := Mach::set(s, 0, x);
+                        have few: d < f.slots := lt_of_lt_of_le(_, _, _, low_, fits_first(n, _, _, room));
+                        have away: InSlots(n, Mach::set(w, d, x), Mach::set(t, 15 + d, t.at(0))) := put_away(n, d, 0, x, w, t, le_of_leb(1, 15, Refl()), slots_stay(n, 0, x, w, s, le_of_leb(1, 15, Refl()), g), put_same(s.at, 0, x));
+                        (Refl(), ((save_ok(f.slots, d, 0, Refl(), few), ()), later(Q, Mach::set(w, d, x), e, to, P, h, _, away, mem)))
+                    }
                 }
             },
             branch(q, _, _) with (yes, no) => λ top room ok Q w e to P h s g mem => {

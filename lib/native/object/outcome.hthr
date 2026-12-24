@@ -4,6 +4,7 @@ import std::core;
 import std::core::loop::{ map_eq };
 import std::core::logic;
 import std::num::nat;
+import std::num::nat::{ sub };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::tactic::ground;
@@ -16,6 +17,8 @@ import native::code;
 import native::program;
 import native::native;
 import native::machine::select;
+import native::machine::convention;
+import native::machine::ins;
 import native::machine::routine;
 import native::machine::called_back;
 import native::machine::target;
@@ -27,13 +30,6 @@ import self::exported;
 
 namespace Native {
     // ## Why there is no code
-    fn unsupported(o: Op) → Option<List<u8>> {
-        match o {
-            data(_, _) => Some(b"it has a table of constants"),
-            _ => None
-        }
-    }
-
     fn first_of<A>(x, y: Option<A>) → Option<A> {
         match x {
             None => y,
@@ -41,43 +37,29 @@ namespace Native {
         }
     }
 
-    // The first thing in the program that the compiler has no code for.
-    fn missing({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Option<List<u8>> {
-        match c {
-            jump(_, _, _, _, _) => None,
-            set(_, _, o, _, _) with (rest) => first_of(unsupported(o), rest),
-            branch(_, _, _, _, _) with (yes, no) => first_of(yes, no),
-            block(_, _, _, _, _) with (first, then) => first_of(first, then),
-            repeat(_, _, _, _, _) with (body) => body,
-            call(_, _, _, _, _) => None
-        }
+    // Why this routine has no code, if the reason is in the routine. Area 0 is the program's
+    // constants.
+    fn unfit(sums: Routine → Summary, x: Part) → Option<List<u8>> {
+        if within(0, all_seen(see(sums, x.code)(param_descs(edges(usual_convention(x.f), x.f.params, x.f.ways), x.f.params)))) { Some(b"it writes to a table of constants") } else { if leb(after_params(x.f.params)(0), 6) {
+            if leb(most_words(x.f.ways), 8) { None } else { Some(b"its results take more than eight words") }
+        } else { Some(b"its arguments take more than six words, and a buffer takes two") } }
     }
 
-    // Why this routine has no code, if the reason is in the routine alone.
-    fn unfit(x: Part) → Option<List<u8>> {
-        match missing(x.code) {
-            Some(why) => Some(why),
-            None => if leb(after_params(x.f.params)(0), 6) {
-                if leb(most_words(x.f.ways), 8) { None } else { Some(b"its results take more than eight words") }
-            } else { Some(b"its arguments take more than six words, and a buffer takes two") }
-        }
-    }
-
-    fn first_unfit(parts: List<Part>) → Option<List<u8>> {
+    fn first_unfit(sums: Routine → Summary, parts: List<Part>) → Option<List<u8>> {
         match parts {
             Nil => None,
-            Cons(x, _) with (rest) => first_of(unfit(x), rest)
+            Cons(x, _) with (rest) => first_of(unfit(sums, x), rest)
         }
     }
 
     // The first part is the function itself, and the others are what it calls.
-    fn refusal(parts: List<Part>) → List<u8> {
-        let other := b"it needs a buffer as it was before it changed, in a loop or after a call";
+    fn refusal(sums: Routine → Summary, parts: List<Part>) → List<u8> {
+        let other := b"it needs a buffer as it was before it changed, or one of two buffers, depending on a test";
         match parts {
             Nil => other,
-            Cons(x, called) => match unfit(x) {
+            Cons(x, called) => match unfit(sums, x) {
                 Some(why) => why,
-                None => match first_unfit(called) {
+                None => match first_unfit(sums, called) {
                     Some(why) => append(b"it calls a function without machine code: ", why),
                     None => other
                 }
@@ -95,7 +77,8 @@ namespace Native {
         }
     }
 
-    // For a function that can be compiled: a one, the number of changed buffers, which ones,
+    // For a function that can be compiled: a one, the number of changed buffers, which ones
+    // (counted from 0; the compiler counts from 1, since its 0 is the program's constants),
     // whether the stack that it needs is always the same, the words of stack for the
     // functions that it calls, its own words, and the code. Otherwise a zero and the reason.
     fn outcome(parts: List<Part>, f: Routine) → Nat {
@@ -105,7 +88,7 @@ namespace Native {
             None => Cons(BitVec::ofNat(0), Elf::number_bytes(8)(0)),
             Some(words) => Cons(BitVec::ofNat(1), Elf::number_bytes(8)(words))
         };
-        1 * as_number(if c.ok { Cons(BitVec::ofNat(1), Cons(BitVec::ofNat(len(wrote)), append(map(wrote, λ i => BitVec::ofNat(i)), append(stack, append(Elf::number_bytes(8)(c.layout.slots(f)), c.bytes))))) } else { Cons(BitVec::ofNat(0), refusal(parts)) })(1)
+        1 * as_number(if c.ok { Cons(BitVec::ofNat(1), Cons(BitVec::ofNat(len(wrote)), append(map(wrote, λ i => BitVec::ofNat(sub(i, 1))), append(stack, append(Elf::number_bytes(8)(c.layout.slots(f)), c.bytes))))) } else { Cons(BitVec::ofNat(0), refusal(c.layout.sums, parts)) })(1)
     }
 }
 

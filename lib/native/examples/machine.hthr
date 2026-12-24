@@ -8,6 +8,7 @@ import native::examples::buffers;
 import native::examples::buffers::{ sum };
 import native::examples::division;
 import native::examples::calls;
+import native::examples::crc32;
 import native::examples::calls::{ twice };
 import native::examples::recursion;
 import native::machine::target;
@@ -67,6 +68,11 @@ namespace Native {
     theorem clz_64_compiles: (compile_native(Target::usual, [part(clz_64_native)])).ok = true { Refl() }
 
     theorem ctz_8_compiles: (compile_native(Target::usual, [part(ctz_8_native)])).ok = true { Refl() }
+
+    // A table of constants lies after the code.
+    theorem table_compiles: (compile_native(Target::usual, [part(table_native)])).ok = true { Refl() }
+
+    theorem crc32_compiles: (compile_native(Target::usual, [part(crc_native)])).ok = true { Refl() }
 
     // ## One routine
     theorem sum_alone: no_recursion(compile_native(Target::usual, sum_only), sum_only) = true { Refl() }

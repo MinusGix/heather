@@ -43,8 +43,8 @@ namespace Native {
     // `l`. Of the program's memory only the buffers changed that it may change.
     struct Returned(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), it: Summary, c: Call, r: Left(c.f.ways), m: Bytewise, ys: Nat → Bits(64), m': Bytewise, l: Nat) {
         way_: many_ways(c.f.ways) = true → ys(0) = way_number(l),
-        results: AtLabel(A, c.f.ways)(r)(λ l => Way::mk(results_from(c.f.ways), all_given_back(c.f.ways, c.areas, it.back)(l)))(l)(Mach::mk(ys, m')),
-        mem: Wrote(A, as_called(c.areas, it.wrote), m, m')
+        results: AtLabel(A, c.f.ways)(r)(λ l => Way::mk(results_from(c.f.ways), all_given_back(c.f.ways, numbered(c.areas), it.back)(l)))(l)(Mach::mk(ys, m')),
+        mem: Wrote(A, as_called(numbered(c.areas), it.wrote), m, m')
     }
 
     // The arguments are in the words, `D` says what the routine returns for them, and `Q`
@@ -52,14 +52,15 @@ namespace Native {
     struct MayCall(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), D: native::code::Native::Does(), it: Summary, c: Call, xs: Nat → Bits(64), m: Bytewise, Q: (Nat → Bits(64)) → Bytewise → Sort, vs: Vals(c.f.params), r: Left(c.f.ways)) {
         does: D(c.f, vs, r),
         given: ParamsAt(A, c.f.params)(vs)(0)(c.areas)(Mach::mk(xs, m)),
+        stocked: Stocked(A, m),
         then: (ys: Nat → Bits(64)) → (m': Bytewise) → (l: Nat) → Returned(own, f, may, A, it, c, r, m, ys, m', l) → Q(ys)(m')
     }
 
     // The meaning of calls, when `D` is what the routines do, and `sums` says of each which
     // buffers it changes and gives back.
     fn calls_of({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), sums: Routine → Summary) → Calls {
-        Calls::mk(λ c xs m Q => Pair<call_fits(may, sums, c) = true, Exists<Vals(c.f.params)>(λ vs => Exists<Left(c.f.ways)>(λ r => MayCall(own, f, may, A, D, sums(c.f), c, xs, m, Q, vs, r)))>, λ c xs m P Q h g => match g.snd {
-            ⟨vs, r, go⟩ => (g.fst, ⟨vs, r, MayCall::mk(go.does, go.given, λ ys m' l back => h(ys, m', go.then(ys, m', l, back)))⟩)
+        Calls::mk(home_of(A), λ c xs m Q => Pair<call_fits(may, sums, c) = true, Exists<Vals(c.f.params)>(λ vs => Exists<Left(c.f.ways)>(λ r => MayCall(own, f, may, A, D, sums(c.f), c, xs, m, Q, vs, r)))>, λ c xs m P Q h g => match g.snd {
+            ⟨vs, r, go⟩ => (g.fst, ⟨vs, r, MayCall::mk(go.does, go.given, go.stocked, λ ys m' l back => h(ys, m', go.then(ys, m', l, back)))⟩)
         })
     }
 
@@ -155,10 +156,10 @@ namespace Native {
 
     // The words `u` come back from a call that was made in the state `t`, and the code that
     // looks at them is right.
-    theorem back_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), sums: Routine → Summary, { outs: Ways() }, c: WordCall, ls: Routes(outs, c.c.f.ways), ways: Nat → Way, low_: (l: Nat) → (ways(l)).base <= c.d, t: Mach, r: Left(c.c.f.ways), ys: Nat → Bits(64), m': Bytewise, l: Nat, came: Returned(own, f, may, A, sums(c.c.f), c.c, r, t.mem, ys, m', l), u: Mach, back: WordsBack(c, t, ys, m', u), few: leb(len(c.c.f.ways), pow(2, 32)) = true, ok: (take_routes(c.c.f.ways)(ls, 0, all_given_back(c.c.f.ways, c.c.areas, (sums(c.c.f)).back), c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)).ok = true): Leaves(word_machine(f, calls_of(A, D, sums)), A, (take_routes(c.c.f.ways)(ls, 0, all_given_back(c.c.f.ways, c.c.areas, (sums(c.c.f)).back), c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)).code, (take_routes(c.c.f.ways)(ls, 0, all_given_back(c.c.f.ways, c.c.areas, (sums(c.c.f)).back), c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)).wrote, outs, route(outs, c.c.f.ways)(ls, r), ways, u) {
+    theorem back_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), sums: Routine → Summary, { outs: Ways() }, c: WordCall, ls: Routes(outs, c.c.f.ways), ways: Nat → Way, low_: (l: Nat) → (ways(l)).base <= c.d, t: Mach, r: Left(c.c.f.ways), ys: Nat → Bits(64), m': Bytewise, l: Nat, came: Returned(own, f, may, A, sums(c.c.f), c.c, r, t.mem, ys, m', l), u: Mach, back: WordsBack(c, t, ys, m', u), few: leb(len(c.c.f.ways), pow(2, 32)) = true, ok: (take_routes(c.c.f.ways)(ls, 0, all_given_back(c.c.f.ways, numbered(c.c.areas), (sums(c.c.f)).back), c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)).ok = true): Leaves(word_machine(f, calls_of(A, D, sums)), A, (take_routes(c.c.f.ways)(ls, 0, all_given_back(c.c.f.ways, numbered(c.c.areas), (sums(c.c.f)).back), c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)).code, (take_routes(c.c.f.ways)(ls, 0, all_given_back(c.c.f.ways, numbered(c.c.areas), (sums(c.c.f)).back), c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)).wrote, outs, route(outs, c.c.f.ways)(ls, r), ways, u) {
         let os := c.c.f.ways;
         let a := results_from(os);
-        let back_ := all_given_back(c.c.f.ways, c.c.areas, (sums(c.c.f)).back);
+        let back_ := all_given_back(c.c.f.ways, numbered(c.c.areas), (sums(c.c.f)).back);
         have moved: SameFrom(a, c.d + a, after_params(nth_way(os)(l))(a), Mach::mk(ys, m'), u) := λ j small => chain(map_eq(u.at, _, _, after_first(c.d, a, j)), back.results(a + j, results_below(a, j, _, _, _, after_from(nth_way(os)(l))(a), way_words(os)(l), small)));
         let there := at_label_moved(A, Mach::mk(ys, m'), u, back.mem, a, c.d + a, os)(r, back_, l, moved, came.results);
         routes_right(calls_of(A, D, sums), A, c.d, c.d + a, c.d + results_count(c.c.f), ways, λ l => le_trans(_, _, _, low_(l), at_most_sum(c.d, _)), u, os)(ls, 0, back_, r, l, ok, λ l => results_fit(c.d, a, _, _, _, after_from(nth_way(os)(l))(c.d + a), way_words(os)(l)), λ many => {

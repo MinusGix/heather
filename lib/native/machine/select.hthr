@@ -38,6 +38,7 @@ import self::sequence;
 import self::facts;
 import self::divide;
 import self::dividing;
+import self::constants;
 
 namespace Native {
     // A buffer in memory: where it starts, and how many words it has. Every buffer lies
@@ -276,6 +277,7 @@ namespace Native {
         match o {
             word(w, v) => just(true, Desc::word(Arg::imm(BitVec::resize(v, 64))), n),
             flag(b) => just(true, Desc::known(b), n),
+            // It isn't computed from words. `with_constant` has it.
             data(_, _) => just(false, Desc::gone, n),
             arith(k, w) => match k {
                 times => word_is(two, n, WordOp::times(work_up(w), x, y)),
@@ -646,7 +648,7 @@ namespace Native {
             call(outs, ts, f, xs, ls) => λ ds => {
                 let areas := areas_of(f.params, ds)(xs);
                 let it := sums(f);
-                seen_after(as_called(areas, it.wrote), see_routes(f.ways)(ls, all_given_back(f.ways, areas, it.back)))
+                seen_after(as_called(numbered(areas), it.wrote), see_routes(f.ways)(ls, all_given_back(f.ways, numbered(areas), it.back)))
             }
         }
     }
@@ -723,7 +725,8 @@ namespace Native {
         }
     }
 
-    // The parameters of a routine are its first words. Each buffer gets an area of its own.
+    // The parameters of a routine are its first words. Each buffer gets an area of its own,
+    // and the first one is 1.
     fn own_areas(us: List<Ty>) → Nat → List<Nat> {
         match us {
             Nil => λ _ => Nil,
@@ -756,22 +759,58 @@ namespace Native {
     // lies in the same area.
     fn call_fits(may: Nat → Bool, sums: Routine → Summary, c: Call) → Bool {
         let wrote := (sums(c.f)).wrote;
-        and_then(same(len(c.areas), len(own_areas(c.f.params)(0))), and_then(all_may(may, as_called(c.areas, wrote)), all_apart(c.areas, wrote)))
+        and_then(same(len(c.areas), len(own_areas(c.f.params)(1))), and_then(all_may(may, as_called(numbered(c.areas), wrote)), all_apart(numbered(c.areas), wrote)))
+    }
+
+    // ## Tables of constants
+    struct Constant {
+        size: Nat,
+        bytes: List<BitVec(8)>
+    }
+
+    fn constant_of(o: Op) → Option<Constant> {
+        match o {
+            data(w, xs) => Some(Constant::mk(len(xs), table_bytes(w, xs))),
+            _ => None
+        }
+    }
+
+    // The word `n` has the address, and the size is known.
+    fn constant_desc(c: Constant, now: Versions(), n: Nat) → Desc { Desc::buffer(Buf::mk(Arg::at_(n), Arg::imm(BitVec::ofNat(c.size)), 0, version_of(now, 0))) }
+
+    // The constant is `k` bytes after the first one. It is always there, because the program
+    // has the constants of all its routines.
+    fn at_constant(k: Option<Nat>, c: Constant, n: Nat, ds: Table<Desc>, now: Versions(), then: Nat → Table<Desc> → Versions() → Picked) → Picked {
+        match k {
+            None => Picked::mk(false, Native::Flow::go(0), Nil),
+            Some(k) => {
+                let r := then(Succ(n), Table::push(ds, constant_desc(c, now, n)), now);
+                Picked::mk(r.ok, Native::Flow::run(Step::address(n, k), r.code), marks_after(Nil, r.wrote))
+            }
+        }
+    }
+
+    // One operation, and the rest of the code after it. `x` is what to do if it is computed
+    // from words, and `all` are the constants of the program.
+    fn with_op(o: Option<Constant>, x: Chosen, all: List<BitVec(8)>, n: Nat, ds: Table<Desc>, now: Versions(), then: Nat → Table<Desc> → Versions() → Picked) → Picked {
+        match o {
+            None => {
+                let r := then(x.next, Table::push(ds, x.desc), bump_all(now, x.wrote));
+                Picked::mk(and_then(x.ok, r.ok), run_words(x.code, r.code), marks_after(x.wrote, r.wrote))
+            },
+            Some(c) => at_constant(find_bytes(c.bytes, all), c, n, ds, now, then)
+        }
     }
 
     // `n` is the first word that is still free, and `ways` says where each label wants
-    // its parameters.
-    fn select_code({ outs: Ways() }, { ts: Scope() }, sums: Routine → Summary, may: Nat → Bool, c: Native::Code(outs, ts)) → Nat → Table<Desc> → Versions() → (Nat → Way) → Picked {
+    // its parameters. `all` are the constants of the program.
+    fn select_code({ outs: Ways() }, { ts: Scope() }, sums: Routine → Summary, may: Nat → Bool, all: List<BitVec(8)>, c: Native::Code(outs, ts)) → Nat → Table<Desc> → Versions() → (Nat → Way) → Picked {
         match c {
             jump(outs, ts, us, l, xs) => λ n ds now ways => {
                 let to := ways(label_number(l));
                 hand_over(send(us)(place_descs(us, ds, now)(xs), to.base, to.areas, n), to.base, Picked::mk(true, Native::Flow::go(label_number(l)), mark_only(label_number(l))))
             },
-            set(outs, ts, o, xs, _) with (rest) => λ n ds now ways => {
-                let x := choose_op(may, o, place_descs(takes(o), ds, now)(xs), now, n);
-                let r := rest(x.next, Table::push(ds, x.desc), bump_all(now, x.wrote), ways);
-                Picked::mk(and_then(x.ok, r.ok), run_words(x.code, r.code), marks_after(x.wrote, r.wrote))
-            },
+            set(outs, ts, o, xs, _) with (rest) => λ n ds now ways => with_op(constant_of(o), choose_op(may, o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, λ n ds now => rest(n, ds, now, ways)),
             branch(outs, ts, c, _, _) with (left_, right_) => λ n ds now ways => two_ways(desc_at(ds, now, c.n), left_(n, ds, now, ways), right_(n, ds, now, ways)),
             block(outs, ts, us, first, _) with (one, two) => λ n ds now ways => {
                 let m := after_params(us)(n);
@@ -797,9 +836,9 @@ namespace Native {
                 let areas := areas_of(us, ds)(xs);
                 let x := send(us)(place_descs(us, ds, now)(xs), n, areas, after_params(us)(n));
                 let c := WordCall::mk(Call::mk(f, areas), n, x.next);
-                let wrote := as_called(areas, it.wrote);
+                let wrote := as_called(numbered(areas), it.wrote);
                 let from := x.next + results_from(f.ways);
-                let then := take_routes(f.ways)(ls, 0, all_given_back(f.ways, areas, it.back), x.next, from, x.next + results_count(f), ways);
+                let then := take_routes(f.ways)(ls, 0, all_given_back(f.ways, numbered(areas), it.back), x.next, from, x.next + results_count(f), ways);
                 let ok := and_then(call_fits(may, sums, c.c), and_then(leb(len(f.ways), pow(2, 32)), then.ok));
                 hand_over(x, n, Picked::mk(ok, Native::Flow::run(Step::call(c), then.code), marks_after(wrote, then.wrote)))
             }
