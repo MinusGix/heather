@@ -1,46 +1,30 @@
-# The page Heather runs in the browser (web/, crates/web): build it with the
-# library the site ships (web/library-roots.txt), test it as Node and
-# headless Chromium drive it, and keep the result as an artifact named by
-# its commit, which the site's repository (formaliz.ing) takes as it is
-# rather than building Heather itself (docs/infrastructure/web-build-design.md §6).
-#
-# Run the workspace gate on master and manual builds. Keep the web
-# artifact job available on revisions that ship its Rust crate.
+# Lints and tests master after each push that can change a result, and any
+# branch that someone starts it on by hand. scripts/sentinel is the other check
+# of master (docs/infrastructure/testing-architecture-design.md). The file has
+# its name from the web page that it built until December 2026.
 name: Heather checks
 
 on:
   push:
     branches: [master]
-    paths:
-      - 'crates/**'
-      - 'lib/**'
-      - 'web/**'
-      - 'scripts/web-build'
-      - 'scripts/test'
-      - 'scripts/master-status'
-      - 'scripts/test-master-status.py'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'tree-sitter-heather/syntax-inventory.json'
-      - '.github/workflows/web.yml'
+    paths-ignore:
+      - 'issues/**'
+      - 'work/**'
   workflow_dispatch:
 
+# A run that has started ends. Of the pushes that come meanwhile, the newest
+# runs next, so while people push, there is still a result now and then.
 concurrency:
-  group: web-${{ github.ref }}
-  cancel-in-progress: true
+  group: checks-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   workspace:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    outputs:
-      web: ${{ steps.sources.outputs.web }}
     steps:
       - uses: actions/checkout@v4
-      - id: sources
-        run: |
-          if test -f crates/web/Cargo.toml; then echo 'web=true' >> "$GITHUB_OUTPUT"; fi
-      - name: K1 toolchain
+      - name: Toolchain
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq mold gcc-14
@@ -49,65 +33,9 @@ jobs:
           echo "$RUNNER_TEMP/k1-tools" >> "$GITHUB_PATH"
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
-      - run: cargo clippy --keep-going --workspace --exclude heather-core-kernel --no-deps --all-targets -- -D warnings
-      - run: scripts/test
-
-  page:
-    needs: workspace
-    if: needs.workspace.outputs.web == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-
-      # .cargo/config.toml links with mold.
-      - name: Toolchain
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq mold
-          rustup toolchain install stable --profile minimal --target wasm32-wasip1
-          rustup default stable
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-targets: true
-
-      # The images `heather check --cache` stores for the library: keyed by
-      # content, so a store from an older commit only saves work.
-      - uses: actions/cache@v4
-        with:
-          path: target/web-library-images
-          key: web-library-images-${{ hashFiles('lib/**', 'crates/**', 'Cargo.lock') }}
-          restore-keys: web-library-images-
-
-      - name: Build the page and its library
-        run: scripts/web-build --site
-
-      - name: The gating rules
-        run: node web/test/progress.mjs
-
-      - name: The module, as the page drives it
-        run: node web/test/smoke.mjs
-
-      - name: The page, in headless Chromium
-        run: |
-          npm install -g playwright@1.63.0
-          npx playwright install --with-deps chromium
-          node web/test/browser.mjs
-
-      - name: First checks in Chromium
-        run: |
-          echo '### First checks in headless Chromium (local server)' >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          node web/test/measure.mjs | tee -a "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: heather-web-${{ github.sha }}
-          path: web/dist
-          retention-days: 30
+      # A new lint of a new Rust must not hide what the tests say.
+      - name: Tests
+        run: scripts/test
+      - name: Lints
+        if: ${{ !cancelled() }}
+        run: cargo clippy --keep-going --workspace --exclude heather-core-kernel --no-deps --all-targets -- -D warnings
