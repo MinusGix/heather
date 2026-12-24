@@ -250,6 +250,10 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
         theorem t(n: Nat, h: n = 1): 2 = twice(n) { let e := named(n, _, by ground(h, twice)); by ground(h, twice) }", "ground: the goal isn't known in full: twice(n) == ?"),
         // Data is never looked up.
         ("fn guess(n: Nat) → Nat { plus(n, _) }", "unsolved hole `_`"),
+        // `k` is tried as `λ x. x + x`, which is wrong here. Without that nothing fills it.
+        ("struct Is(n: Nat) { any: Nat }
+        theorem same(k: Nat → Nat, x: Nat, h: Is(k(x)), one: k(1) = x + x, two: k(2) = x + x): x = x { Refl() }
+        theorem always(x: Nat, h: Is(x + x)): x = x { same(_, x, h, Refl(), Refl()) }", "unsolved hole `_`"),
     ] {
         let (ok, text) = run(&format!("{numbers}{source}"));
         assert!(!ok && text.contains(reason), "{source}: {text}");

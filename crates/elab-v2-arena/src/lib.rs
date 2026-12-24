@@ -83,6 +83,7 @@ pub struct Error {
     shown: Option<Box<str>>,
 }
 const HOLE: &str = "unsolved hole `";
+const REJECTED: &str = "K1 rejected declaration";
 const HAS_HOLE: &str = "this declaration has a hole";
 
 // `message` is the stable reason. The shown text depends on local names.
@@ -707,7 +708,9 @@ impl Module {
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.certain = false;
-        result.map_err(|_| original)
+        // If a hole has no other answer than the guess that the kernel refused,
+        // the hole is what to look at.
+        result.map_err(|again| if original.message == REJECTED && again.is_hole() { again } else { original })
     }
 
     /// The kernel rejects a whole declaration. Elaborate it again, comparing
@@ -720,7 +723,7 @@ impl Module {
         // Nothing asks the kernel about a declaration with a hole, so something
         // else in it can be wrong too.
         let hole = self.holes.is_some() && rejected.is_from_hole();
-        if !hole && (rejected.message != "K1 rejected declaration" || rejected.resource) || !self.tells_all() {
+        if !hole && (rejected.message != REJECTED || rejected.resource) || !self.tells_all() {
             return Err(rejected);
         }
         self.explaining = true;
@@ -964,7 +967,7 @@ impl Module {
                     "K1 depth limit exceeded checking declaration"
                 } else if e == k::Error::Fuel && arena.fuel == CERTIFICATE_GAS {
                     LONG_CERTIFICATE
-                } else { "K1 rejected declaration" };
+                } else { REJECTED };
                 Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
             })?;
         if univ_params != 0 {
