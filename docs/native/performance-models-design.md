@@ -6,7 +6,7 @@ Status: **design draft** (2026-12-13, updated 2026-12-14). Complements
 [`docs/native/perf-and-optimizer-next-areas.md`](perf-and-optimizer-next-areas.md)
 (prioritized next areas),
 [`docs/native/optimizer-design.md`](optimizer-design.md) (plan-replayer
-architecture), [`docs/native/native-benchmarking.md`](native-benchmarking.md)
+architecture), [`bench`](../../bench/README.md)
 (measured native benchmarks), and
 [`docs/surveys/verified-high-perf-data-structures-survey.md`](../surveys/verified-high-perf-data-structures-survey.md)
 (high-performance verified data structures).

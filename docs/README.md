@@ -29,6 +29,7 @@ CLAUDE.md says when each one applies.
 - [Memory](native/memory-design.md): who gives it, what happens when there is none left, what new memory holds, who gives it back, and why that needs no effects.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
+- [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md).
 - [Native priority graph](native/priorities.md) groups parallel work, proof boundaries and integration tests.
 - `native/architecture.md`: the native compiler before the K1 cutover, on one page (`owned fn`, `bytes_level`, `crates/linked`, `lift-obj`).
 - `tactics/architecture.md`: map of Heather's tactic implementation (`lib/std/tactic/` vs `crates/elab/src/`, `Tac`, registries, compiled-solver direction).

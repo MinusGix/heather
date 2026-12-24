@@ -13,7 +13,7 @@ Heather can estimate the cost of a plan and check that it gives the same answer.
 Compare the choices on a lookup, the scanner, a solver and an allocator. Include inputs large enough to stop fitting in the CPU cache.
 
 ## Resume
-Start with two checked plans for the same routine. Compare predictions with repeated runs via `scripts/bench-native`. Record CPU, input sizes, build time, checking time, peak memory and code size separately.
+Start with two checked plans for the same routine. Compare predictions with repeated runs via `scripts/race` ([bench](../bench/README.md)). Record CPU, input sizes, build time, checking time, peak memory and code size separately.
 
 ## Handoff
-See M and O in `docs/native/priorities.md`, `docs/native/native-benchmarking.md`, `docs/native/performance-modeling-showcase.md` and [[bytes-level-passes]]. Retain a case where the model guesses wrong if one turns up.
+See M and O in `docs/native/priorities.md`, `docs/archive/native-benchmarking.md`, `docs/native/performance-modeling-showcase.md` and [[bytes-level-passes]]. Retain a case where the model guesses wrong if one turns up.

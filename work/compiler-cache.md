@@ -17,4 +17,4 @@ Measure the cost on a real build with the current compiler. Make sure Heather ca
 Trace `crates/cache/src/sha256.rs` into the cache and build script. Compare keys across chunk boundaries and warm and cold builds. Check whether calls or hashing dominate.
 
 ## Handoff
-See [[sha256-linked-into-cache]], [[linked-sha256-speed]], `lib/native/crypto/sha256_stream_agreement.hthr` and `docs/native/native-benchmarking.md`. Remeasure after the backend migration.
+See [[sha256-linked-into-cache]], [[linked-sha256-speed]], `lib/native/crypto/sha256_stream_agreement.hthr` and `docs/archive/native-benchmarking.md`. Remeasure after the backend migration.
