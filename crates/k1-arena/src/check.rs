@@ -22,6 +22,9 @@ pub use matching::Pair;
 mod fast;
 #[path = "words.rs"]
 mod words;
+#[path = "spell.rs"]
+mod spell;
+pub use spell::Speller;
 pub(super) use {fast::Op, value::Rows, words::WordType};
 
 #[derive(Clone, Copy, Debug)]
