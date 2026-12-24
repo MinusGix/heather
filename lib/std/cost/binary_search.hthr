@@ -1,0 +1,98 @@
+// Binary search in a sorted list of `n` elements asks at most `log₂ n + 1` questions.
+//
+// Where does 11 go in the list 2, 3, 5, 7, 11, 13, 17, 19? Ask about the element in
+// the middle, and go on in the half that is left:
+//
+//     2  3  5  7  11  13  17  19      8 left: is 7 before 11? yes
+//                 11  13  17  19      4 left: is 13 before 11? no
+//                 11                  1 left: is 11 before 11? no
+//                                     0 left: 11 belongs at place 4
+//
+// What is left is at most half of what was left before, so its size has a binary
+// digit less. Eight has four digits, so at most 4 questions, and here there were 3.
+// A list of a million elements needs at most 20.
+import self::judge;
+import self::log2;
+import self::run;
+import std::core;
+import std::num;
+import std::num::facts;
+import std::algebra;
+import std::data::list::list;
+import std::data::list::facts;
+
+// The place of `key` among the `size` elements from `low` on.
+fn search_from<A, J: Judge<A>>(judge: &mut J, xs: List<A>, key: A, low, size: ℕ, inside: low + size <= len(xs)) → ℕ decreases size {
+    match size generalizing (inside) {
+        0 => low,
+        more + 1 => {
+            let half = more / 2;
+            let middle = low + half;
+            if judge.before(xs[middle], key) { search_from(&mut judge, xs, key, middle + 1, more - half, by omega) } else { search_from(&mut judge, xs, key, low, half, by omega) }
+        },
+    }
+}
+
+fn search<A, J: Judge<A>>(judge: &mut J, xs: List<A>, key: A) → ℕ { search_from(&mut judge, xs, key, 0, len(xs), le_refl(_)) }
+
+theorem eleven: {
+    let smaller = Plain { smaller: λ(x: ℕ)(y: ℕ) => leb(Succ(x), y) };
+    search(Counting { judge: smaller, asked: 0 }, [2, 3, 5, 7, 11, 13, 17, 19], 11) = (4, Counting { judge: smaller, asked: 3 })
+} {
+    Refl()
+}
+
+theorem search_from_cost<A, J: Judge<A>, K: OrderedRing>(
+    { spent: J → K }, { price: K }, meter: Meter(spent, price), xs: List<A>, key: A, n: ℕ, judge: J, low, size: ℕ, inside: low + size <= len(xs), h: size < n
+): {
+    let was = judge;
+    let _ = search_from(&mut judge, xs, key, low, size, inside);
+    spent(judge) <= spent(was) + K.of_nat(width(size)) * price
+} {
+    match n generalizing (judge, low, size, inside, h) {
+        0 => match (by omega: Empty) {},
+        m + 1 with (ih) => {
+            let good = λ(r: Pair<ℕ, J>) => spent(r.snd) <= spent(judge) + K.of_nat(width(size)) * price;
+            apply along(good, search_from_eq(judge, xs, key, low, size, inside));
+            match size generalizing (inside, h) {
+                0 => K.le_add(_, K.mul_nonneg(K.of_nat_nonneg(_), meter.nonneg)),
+                more + 1 => {
+                    let half = more / 2;
+                    let middle = low + half;
+                    let answer = J.before(judge, xs[middle], key);
+                    let paid := meter.each(judge, xs[middle], key);
+                    have fewer: ∀ rest: ℕ, 2 * rest <= Succ(more) → (K.of_nat(width(rest)) + 1) * price <= K.of_nat(width(Succ(more))) * price := λ rest small => {
+                        let digit := K.of_nat_le(Nat::width_lt((by omega: 0 < Succ(more)), small));
+                        K.mul_le(by linarith(digit), meter.nonneg)
+                    };
+                    let above := fewer(more - half, by omega);
+                    let below := fewer(half, by omega);
+                    either_branch(
+                        answer.fst, λ(r: Pair<ℕ, J>) => spent(r.snd) <= spent(judge) + K.of_nat(width(Succ(more))) * price,
+                        λ _ => K.le_trans(ih(answer.snd, middle + 1, more - half, _, by omega), by linarith(paid, above)),
+                        λ _ => K.le_trans(ih(answer.snd, low, half, _, by omega), by linarith(paid, below))
+                    )
+                },
+            }
+        },
+    }
+}
+
+theorem search_cost<A, J: Judge<A>, K: OrderedRing>({ spent: J → K }, { price: K }, meter: Meter(spent, price), judge: J, xs: List<A>, key: A): {
+    let was = judge;
+    let _ = search(&mut judge, xs, key);
+    spent(judge) <= spent(was) + K.of_nat(width(len(xs))) * price
+} {
+    search_from_cost(meter, xs, key, _, judge, 0, len(xs), le_refl(_), le_refl(_))
+}
+
+// The same for a judge that counts. The width of `n` is `log₂ n + 1`.
+theorem search_questions<A, J: Judge<A>>(judge: J, xs: List<A>, key: A, some: 0 < len(xs)): {
+    let mut counting = Counting { judge: judge, asked: 0 };
+    let _ = search(&mut counting, xs, key);
+    counting.asked <= len(xs).log2() + 1
+} {
+    let digits := Nat::width_pos.mpr(some);
+    let few := Counting::asked_le(search_cost(Counting::meter::<A, J, Int>(), Counting { judge: judge, asked: 0 }, xs, key));
+    by omega
+}

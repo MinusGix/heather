@@ -63,7 +63,7 @@ theorem merge_rule<A, J: Judge<A>>(
                 Cons(x, more) => match ys generalizing (h) {
                     Nil => no_right(j, Cons(x, more)),
                     Cons(y, rest) => either_branch(
-                        λ(r: Pair<List<A>, J>) => Run(j, Cons(x, more), Cons(y, rest), r.fst, r.snd),
+                        J.before(j, y, x).fst, λ(r: Pair<List<A>, J>) => Run(j, Cons(x, more), Cons(y, rest), r.fst, r.snd),
                         λ yes => right(_, _, _, _, _, _, _, yes, ih(_, _, _, by omega)),
                         λ no => left(_, _, _, _, _, _, _, no, ih(_, _, _, by omega))
                     ),
@@ -130,16 +130,11 @@ theorem merge_sort_rule<A, J: Judge<A>>(
         0 => λ j xs h => match (by omega: Empty) {},
         m + 1 with (ih) => λ j xs h => {
             let good = λ(r: Pair<List<A>, J>) => Run(j, xs, r.fst, r.snd);
-            apply along(good, merge_sort_eq(j, xs));
-            match lt_or_ge(len(xs), 2) {
-                Inl(few) => along(good, Condition::taken(few), short(j, xs, few)),
-                Inr(many) => {
-                    let long: ¬(len(xs) < 2) := by omega;
-                    let less_left: len(take(xs, len(xs) / 2)) < m := by omega;
-                    let less_right: len(drop(xs, len(xs) / 2)) < m := by omega;
-                    along(good, Condition::skipped(long), step(_, _, _, _, _, _, many, ih(_, _, less_left), ih(_, _, less_right)))
-                },
-            }
+            either_case(len(xs) < 2, good, merge_sort_eq(j, xs), λ few => short(j, xs, few), λ many => {
+                let left := ih(j, take(xs, len(xs) / 2), by omega);
+                let right := ih(_, drop(xs, len(xs) / 2), by omega);
+                step(_, _, _, _, _, _, by omega, left, right)
+            })
         },
     };
     all(_, judge, xs, le_refl(_))

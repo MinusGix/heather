@@ -55,3 +55,8 @@ struct Meter<A, J: Judge<A>, K: OrderedRing>(spent: J → K, price: K) {
 theorem Counting::meter<A, J: Judge<A>, K: OrderedRing>(): Meter::<A, Counting<J>, K>(λ counting => K.of_nat(counting.asked), 1) {
     Meter { nonneg: by linarith, each: λ counting x y => by linarith }
 }
+
+// Where a counting judge starts at 0, a cost in an ordered ring is a number of questions.
+theorem Counting::asked_le<K: OrderedRing>({ asked, most: ℕ }, cost: K.of_nat(asked) <= K.of_nat(0) + K.of_nat(most) * 1): asked <= most {
+    K.le_of_of_nat(by linarith(cost))
+}
