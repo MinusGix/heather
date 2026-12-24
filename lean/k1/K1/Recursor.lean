@@ -220,7 +220,7 @@ theorem iota_eval (h : Checked ν g δ U base us e) (h' : Checked ν g δ U base
     (len : args.length = e.prefixLen + m.indices.length)
     (len' : vals.length = e'.params.length + d'.fields.length)
     (hminor : args[e.params.length + e.members.length + c]? = some minor)
-    (fits : Fits U ν δ ρ (.App (apps (.Const (base + e.members.length + e.allCtors.length + i) rus) args)
+    {L : Limits} (fits : Fits L ν δ ρ (.App (apps (.Const (base + e.members.length + e.allCtors.length + i) rus) args)
       (apps (.Const (base + e.members.length + c) us') vals))) :
     eval ν δ ρ (.App (apps (.Const (base + e.members.length + e.allCtors.length + i) rus) args)
       (apps (.Const (base + e.members.length + c) us') vals)) =

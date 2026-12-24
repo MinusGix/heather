@@ -217,7 +217,7 @@ inductive HasType (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr →
 
 inductive Direct (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
   | var : G[i]? = some A → Direct ν D G (.Var i) (A.shift (i+1) 0)
-  | const : InstanceOf D i ls → Direct ν D G (.Const i ls) (D.typeAt i ls)
+  | const : InstanceOf D i ls → D.usable i ls → Direct ν D G (.Const i ls) (D.typeAt i ls)
   | sort : Valid D u → u.eval ν ≤ 2 → Direct ν D G (.Sort u) (.Sort u.succ)
   | pi : HasType ν D G A (.Sort u) → HasType ν D (A :: G) B (.Sort v) →
       Direct ν D G (.Pi A B) (.Sort (u.max v))
@@ -315,7 +315,7 @@ inductive Edge (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Ex
   | elimNat : Conv ν D G F m n → Conv ν D G (.App m .Zero) b c →
       Conv ν D G (natStep m) s r → Conv ν D G .Nat x y →
       Edge ν D G (.App m x) (.ElimNat m b s x) (.ElimNat n c r y)
-  | struct (F : Nat → Expr) : InstanceOf D i ls → T = apps (.Const i ls) ps →
+  | struct (F : Nat → Expr) : InstanceOf D i ls → D.usable i ls → T = apps (.Const i ls) ps →
       D.struct i ls ps = some fs →
       (∀ i f, fs[i]? = some f → Conv ν D G (F i) (.App f x) (.App f y)) → Edge ν D G T x y
 end
@@ -567,15 +567,22 @@ theorem left_le (v : Nat → Nat) (u w : Level) : rank v u ≤ rank v (u.max w) 
 theorem right_le (v : Nat → Nat) (u w : Level) : rank v w ≤ rank v (u.max w) := by
   simp only [rank, Level.eval_max]; omega
 
+/-- What a signature allows in a constant's levels. -/
+structure Limits where
+  universes : Nat
+  usable : Nat → List Level → Prop
+
+def _root_.K1.Signature.limits (D : Signature) : Limits := ⟨D.universes, D.usable⟩
+
 /-- Each part of a term that a reduction can reach has a value of the right shape, and
-constants there have valid levels.
+constants there have allowed levels.
 A reduction doesn't come with types for the parts of its redex, and in sets they
 can't be read off the type of the whole, because Π isn't injective there. A
 typed term fits, whatever its type was converted to. -/
-def Fits (u : Nat) (v : Nat → Nat) (γ : Globals) (ρ : Env) : Expr → Prop
+def Fits (u : Limits) (v : Nat → Nat) (γ : Globals) (ρ : Env) : Expr → Prop
   | .App f a => Fits u v γ ρ f ∧ Fits u v γ ρ a ∧
       ∃ (A : V) (B : V → V), eval v γ ρ f ∈' piSet A B ∧ eval v γ ρ a ∈' A
-  | .Const _ ls => ∀ l ∈ ls, l.Canonical ∧ ∀ p ∈ l.params, p.1 < u
+  | .Const i ls => (∀ l ∈ ls, l.Canonical ∧ ∀ p ∈ l.params, p.1 < u.universes) ∧ u.usable i ls
   | .Fst p | .Snd p => Fits u v γ ρ p
   | .ElimSquash _ b _ => ∃ A C : V, eval v γ ρ b ∈' piSet A fun _ => squashSet C
   | .UnsquashEmpty p => eval v γ ρ p ∈' squashSet emptySet
@@ -583,29 +590,29 @@ def Fits (u : Nat) (v : Nat → Nat) (γ : Globals) (ρ : Env) : Expr → Prop
   | .ElimNat _ _ _ n => Fits u v γ ρ n
   | _ => True
 
-theorem fits_shift {u : Nat} (v : Nat → Nat) (ρ : Env) (e : Expr) (n : Nat) :
+theorem fits_shift {u : Limits} (v : Nat → Nat) (ρ : Env) (e : Expr) (n : Nat) :
     Fits u v γ ρ (e.shift n 0) ↔ Fits u v γ (drop n ρ) e := by
   induction e <;> simp_all only [Expr.shift, Expr.mapVars, Fits, ← shift_eval]
   split <;> exact .rfl
 
 /-- What data types add must be true at the values of the terms it is used on. -/
 structure EnvValid (v : Nat → Nat) (d : Signature) (g : Globals) : Prop where
-  const : ∀ {i ls}, InstanceOf d i ls → ∀ ρ : Env,
+  const : ∀ {i ls}, InstanceOf d i ls → d.usable i ls → ∀ ρ : Env,
     g i ls ∈' eval v g ρ (d.typeAt i ls) ∧
     ∀ {e}, d.bodyAt i ls = some e → g i ls = eval v g ρ e
   rule : ∀ {i ls args a b}, InstanceOf d i ls → d.target i = some args.length →
-    d.rule i ls args a = some b → ∀ ρ : Env, Fits d.universes v g ρ (.App (apps (.Const i ls) args) a) →
+    d.rule i ls args a = some b → ∀ ρ : Env, Fits d.limits v g ρ (.App (apps (.Const i ls) args) a) →
     eval v g ρ (.App (apps (.Const i ls) args) a) = eval v g ρ b
-  struct : ∀ {i ls ps fs}, InstanceOf d i ls → d.struct i ls ps = some fs → ∀ (ρ : Env) {x y : V},
+  struct : ∀ {i ls ps fs}, InstanceOf d i ls → d.usable i ls → d.struct i ls ps = some fs → ∀ (ρ : Env) {x y : V},
     x ∈' eval v g ρ (apps (.Const i ls) ps) → y ∈' eval v g ρ (apps (.Const i ls) ps) →
     (∀ (i : Nat) (f : Expr), fs[i]? = some f → appSet (eval v g ρ f) x = appSet (eval v g ρ f) y) → x = y
 
 /-- A reduction keeps the value, if the terms before and after it fit. -/
 private theorem step_sound (ok : EnvValid ν D γ) {ρ : Env} {a b : Expr}
-    (h : Step D a b) (ha : Fits D.universes ν γ ρ a) (hb : Fits D.universes ν γ ρ b) :
+    (h : Step D a b) (ha : Fits D.limits ν γ ρ a) (hb : Fits D.limits ν γ ρ b) :
     eval ν γ ρ a = eval ν γ ρ b := by
   induction h with
-  | delta hi he => exact (ok.const hi ρ).2 he
+  | delta hi he => exact (ok.const hi ha.2 ρ).2 he
   | beta =>
     obtain ⟨_, _, _, _, hf, hx⟩ := ha
     rw [eval] at hf
@@ -631,15 +638,15 @@ private theorem step_sound (ok : EnvValid ν D γ) {ρ : Env} {a b : Expr}
   | rule i _ t f r => subst f; exact ok.rule i t r ρ ha
 
 def Typed (d : Signature) (v : Nat → Nat) (γ : Globals) (g : Ctx) (e t : Expr) :=
-  ∀ ρ, Sat v γ g ρ → eval v γ ρ e ∈' eval v γ ρ t ∧ Fits d.universes v γ ρ e
+  ∀ ρ, Sat v γ g ρ → eval v γ ρ e ∈' eval v γ ρ t ∧ Fits d.limits v γ ρ e
 
 def Related (d : Signature) (v : Nat → Nat) (γ : Globals) (g : Ctx) (t a b : Expr) :=
   ∀ ρ, Sat v γ g ρ →
-    (eval v γ ρ a ∈' eval v γ ρ t ∧ Fits d.universes v γ ρ a) ∧ eval v γ ρ a = eval v γ ρ b
+    (eval v γ ρ a ∈' eval v γ ρ t ∧ Fits d.limits v γ ρ a) ∧ eval v γ ρ a = eval v γ ρ b
 
 def Compatible (d : Signature) (v : Nat → Nat) (γ : Globals) (g : Ctx) (t a b : Expr) :=
-  ∀ ρ, Sat v γ g ρ → eval v γ ρ a ∈' eval v γ ρ t ∧ Fits d.universes v γ ρ a →
-    eval v γ ρ b ∈' eval v γ ρ t ∧ Fits d.universes v γ ρ b → eval v γ ρ a = eval v γ ρ b
+  ∀ ρ, Sat v γ g ρ → eval v γ ρ a ∈' eval v γ ρ t ∧ Fits d.limits v γ ρ a →
+    eval v γ ρ b ∈' eval v γ ρ t ∧ Fits d.limits v γ ρ b → eval v γ ρ a = eval v γ ρ b
 
 set_option maxHeartbeats 3000000 in
 theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Related D ν γ G A x y := by
@@ -656,8 +663,8 @@ theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Related D 
   · rename_i i a hi
     intro ρ hρ
     rw [eval, shift_eval]; exact ⟨lookup hρ hi, trivial⟩
-  · rename_i hi
-    exact fun ρ _ => ⟨(ok.const hi ρ).1, hi.2⟩
+  · rename_i hi hu
+    exact fun ρ _ => ⟨(ok.const hi hu ρ).1, hi.2, hu⟩
   · rename_i u _ _ hu
     intro ρ _
     simp only [eval, rank, Level.eval_succ, Nat.min_eq_left (show u.eval ν ≤ 3 by omega),
@@ -835,9 +842,9 @@ theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Related D 
     intro ρ hρ _ _; exact (b ρ hρ).2
   · rename_i b s n
     intro ρ hρ _ _; simp only [eval, (b ρ hρ).2, (s ρ hρ).2, (n ρ hρ).2]
-  · rename_i i t s _ c
+  · rename_i i use t s _ c
     subst t
-    exact fun ρ hρ a b => ok.struct i s ρ a.1 b.1 fun i f e => (c i f e ρ hρ).2
+    exact fun ρ hρ a b => ok.struct i use s ρ a.1 b.1 fun i f e => (c i f e ρ hρ).2
 
 /-- Restricting the local and global environments to the scope of an
 expression suffices, and forbidden slots don't matter. In particular adding a fresh global preserves old values. -/

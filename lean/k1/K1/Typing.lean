@@ -16,6 +16,9 @@ structure Signature where
   rule : Nat → List Level → List Expr → Expr → Option Expr := fun _ _ _ _ => none
   /-- For a structure with η at these arguments, its projections there. -/
   struct : Nat → List Level → List Expr → Option (List Expr) := fun _ _ _ => none
+  /-- The instances that a development uses. Only `K1.Model` looks at it. There the
+  universes stop at 3, so `List.{u}` has a type for `u ≤ 2` only. -/
+  usable : Nat → List Level → Prop := fun _ _ => True
 
 /-- No data types, so only definitions add reductions. -/
 class Bare (D : Signature) : Prop where

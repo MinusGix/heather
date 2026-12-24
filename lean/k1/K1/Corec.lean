@@ -248,7 +248,7 @@ theorem apps_append (f : Expr) (as bs : List Expr) : apps f (as ++ bs) = apps (a
   List.foldl_append
 
 /-- The arguments of a `Corec`, in parts. -/
-theorem corec_args {l : Nat} {c : Nat} {A B : List Expr} (h : CoChecked ν g δ U base us e)
+theorem corec_args {l : Limits} {c : Nat} {A B : List Expr} (h : CoChecked ν g δ U base us e)
     (hc : δ c us' = corecVal ν g e (rank ν v))
     (fits : Fits l ν δ ρ (apps (.Const c us') (A ++ B))) (lA : A.length = e.params.length + 1 + e.fields.length)
     (lB : B.length = e.indices.length + 1) : ∃ ps S Gs is w, A.map (eval ν δ ρ) = ps ++ S :: Gs ∧
@@ -296,7 +296,7 @@ def Alike : FieldDecl → FieldDecl → Prop
   | _, _ => False
 
 /-- ι is true for a projection at levels `us` and a `Corec` at levels `us'`. -/
-theorem observe_eval {l cp cc : Nat} {vs : List Level} {u u' : Level} {args vals : List Expr}
+theorem observe_eval {l : Limits} {cp cc : Nat} {vs : List Level} {u u' : Level} {args vals : List Expr}
     (h : CoChecked ν g δ U base us e) (h' : CoChecked ν g δ U base us' e')
     (hproj : δ cp us = coProj ν g e j) (hcorec : δ cc vs = corecVal ν g e' (rank ν v))
     (hf : e.fields[j]? = some (f, u)) (hf' : e'.fields[j]? = some (f', u')) (twin : Alike f f')
@@ -393,7 +393,7 @@ structure CoTyped (ν : Nat → Nat) (D D₁ : Signature) (base : Nat) (us : Lis
     (fieldTy base us e.params.length (e.params.length + e.indices.length) f.1) (.Sort f.2)
 
 def CoIndChecked (ν : Nat → Nat) (D : Signature) (base k : Nat) (b : CoIndDecl) : Prop :=
-  ∀ ls : List Level, ls.length = k → (∀ l ∈ ls, Valid D l) →
+  ∀ ls : List Level, ls.length = k → (∀ l ∈ ls, Valid D l) → Uses D base (b.added base k).count k ls →
     CoTyped ν D (D.extend base (familiesOnly (coBlock b) k)) base ls (b.inst ls)
 
 theorem co_header (pos : CoPositive ⟨base, U⟩ e) (old : ∀ i, i < base → g i = δ i) :
@@ -407,11 +407,11 @@ theorem co_header (pos : CoPositive ⟨base, U⟩ e) (old : ∀ i, i < base → 
 
 theorem co_ok (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → EnvValid ν D δ)
     (chk : CoIndChecked ν D base k b) (len : ls.length = k) (valid : ∀ l ∈ ls, Valid D l)
-    (hp : Fit (sem ν g (coBlock (b.inst ls)).tele) baseEnv ps) : CoOk ν g (b.inst ls) ps := by
-  have t := chk ls len valid
+    (use : Uses D base (b.added base k).count k ls) (hp : Fit (sem ν g (coBlock (b.inst ls)).tele) baseEnv ps) : CoOk ν g (b.inst ls) ps := by
+  have t := chk ls len valid use
   have okg := old g fun _ _ => rfl
   have ok := low_valid (b := coBlock b) (k := k) (U := D.universes) old
-    fun ls len valid => co_header (chk ls len valid).positive low_old
+    fun ls len valid use => co_header (chk ls len valid (use.mono (Nat.le_add_left ..))).positive low_old
   have head : Header g (lowGlobals ν g base (coBlock b)) D.universes base (coBlock (b.inst ls)) :=
     co_header t.positive low_old
   have hs := t.positive.1.1.1
@@ -509,11 +509,12 @@ theorem co_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → E
     rw [← agree i (by omega)]; funext ls; rw [coGlobals, if_neg (by omega)]
   have here {i ls} (hi : i < b.fields.length + 2) : δ (base + i) ls = coVal ν g b k i ls := by
     rw [← agree _ (by omega), coGlobals, if_pos (by omega), Nat.add_sub_cancel_left]
-  have checked {us : List Level} (len : us.length = k) (valid : ∀ l ∈ us, Valid D l) :
+  have checked {us : List Level} (len : us.length = k) (valid : ∀ l ∈ us, Valid D l)
+      (use : Uses D base (b.added base k).count k us) :
       CoChecked ν g δ D.universes base us (b.inst us) := by
-    have t := chk us len valid
+    have t := chk us len valid use
     refine ⟨co_header t.positive before, fun f hf => (t.positive.2 f hf).2,
-      fun ps hp => co_ok old chk len valid hp, ?_⟩
+      fun ps hp => co_ok old chk len valid use hp, ?_⟩
     have := here (i := 0) (ls := us) (by omega)
     rwa [coVal, List.take_of_length_le (by omega)] at this
   have projs {us : List Level} {j : Nat} (len : us.length = k) (hj : j < b.fields.length) :
@@ -524,12 +525,12 @@ theorem co_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → E
       corecVal ν g (b.inst (us.take k)) (rank ν (at' us k)) := by
     rw [here (by omega), coVal]
     simp only [if_neg (Nat.lt_irrefl _)]
-  refine (old δ before).extend (fun i ls hi len valid ρ => ?_)
-    (fun i ls args x y hi len valid ht hr ρ fits => ?_) (fun _ _ _ _ _ _ _ s => nomatch s)
+  refine (old δ before).extend (fun i ls hi len valid use ρ => ?_)
+    (fun i ls args x y hi len valid use ht hr ρ fits => ?_) (fun _ _ _ _ _ _ _ _ s => nomatch s)
   · have lt : (ls.take k).length = k := by
       have : ls.length = if i < b.fields.length + 1 then k else k + 1 := len
       rw [List.length_take]; split at this <;> omega
-    have ck := checked lt fun l hl => valid l (List.mem_of_mem_take hl)
+    have ck := checked lt (fun l hl => valid l (List.mem_of_mem_take hl)) ⟨i, ls, hi, rfl, use⟩
     match i, hi, len with
     | 0, _, _ =>
       rw [here (by omega)]
@@ -560,10 +561,12 @@ theorem co_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → E
       have hj : j < b.fields.length := by omega
       have len : ls.length = k := by simpa [CoIndDecl.added, hj] using len
       obtain ⟨us, vals, F, rfl, lu, lv, hF, rfl⟩ := observe_some hr
-      have valid' : ∀ l ∈ us, Valid D l := (Fits.args fits.2.1).1
-      have ck := checked len valid
+      have valid' : ∀ l ∈ us, Valid D l := (Fits.args fits.2.1).1.1
+      have ck := checked len valid ⟨_, ls, hi, List.take_of_length_le (by omega), use⟩
       have ck' := checked (us := us.take k) (by rw [List.length_take]; omega)
-        fun l hl => valid' l (List.mem_of_mem_take hl)
+        (fun l hl => valid' l (List.mem_of_mem_take hl)) ⟨b.fields.length + 1, us, by omega, rfl, by
+          have := (Fits.args fits.2.1).1.2
+          rwa [Nat.add_assoc, Nat.add_comm 1] at this⟩
       obtain ⟨F', hF', twin⟩ := co_field hF ls
       obtain ⟨p₁, r₁, n₁⟩ := co_lengths b ls
       obtain ⟨p₂, r₂, n₂⟩ := co_lengths b (us.take k)

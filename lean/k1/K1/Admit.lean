@@ -59,13 +59,15 @@ theorem _root_.K1.InstanceOf.old {a : Added} (hi : InstanceOf (D.extend n a) i l
 
 /-- New constants keep a signature valid, if they are valid themselves. -/
 theorem EnvValid.extend {a : Added} (old : EnvValid ν D δ)
-    (const : ∀ i ls, i < a.count → ls.length = a.arity i → (∀ l ∈ ls, Valid D l) → ∀ ρ,
+    (const : ∀ i ls, i < a.count → ls.length = a.arity i → (∀ l ∈ ls, Valid D l) →
+      D.usable (n + i) ls → ∀ ρ,
       δ (n + i) ls ∈' eval ν δ ρ (a.ty i ls))
     (rule : ∀ i ls (args : List Expr) x y, i < a.count → ls.length = a.arity i →
-      (∀ l ∈ ls, Valid D l) → a.target i = some args.length → a.rule i ls args x = some y → ∀ ρ,
-      Fits D.universes ν δ ρ (.App (apps (.Const (n + i) ls) args) x) →
+      (∀ l ∈ ls, Valid D l) → D.usable (n + i) ls → a.target i = some args.length → a.rule i ls args x = some y → ∀ ρ,
+      Fits D.limits ν δ ρ (.App (apps (.Const (n + i) ls) args) x) →
         eval ν δ ρ (.App (apps (.Const (n + i) ls) args) x) = eval ν δ ρ y)
     (struct : ∀ i ls ps fs, i < a.count → ls.length = a.arity i → (∀ l ∈ ls, Valid D l) →
+      D.usable (n + i) ls →
       a.struct i ls ps = some fs → ∀ (ρ : Env) {x y : V},
       x ∈' eval ν δ ρ (apps (.Const (n + i) ls) ps) → y ∈' eval ν δ ρ (apps (.Const (n + i) ls) ps) →
       (∀ (i : Nat) (f : Expr), fs[i]? = some f →
@@ -75,17 +77,17 @@ theorem EnvValid.extend {a : Added} (old : EnvValid ν D δ)
       i - n < a.count ∧ ls.length = a.arity (i - n) ∧ (∀ l ∈ ls, Valid D l) ∧ n + (i - n) = i :=
     ⟨by omega, by simpa only [Signature.extend, if_pos h, Option.some_inj, eq_comm] using hi.1,
       hi.2, by omega⟩
-  refine ⟨fun {i ls} hi ρ => ?_, fun {i ls args x y} hi t r ρ f => ?_,
-    fun {i ls ps fs} hi s ρ x y hx hy => ?_⟩
+  refine ⟨fun {i ls} hi use ρ => ?_, fun {i ls args x y} hi t r ρ f => ?_,
+    fun {i ls ps fs} hi use s ρ x y hx hy => ?_⟩
   · by_cases h : n ≤ i ∧ i < n + a.count
     · obtain ⟨lt, len, valid, eq⟩ := new hi h
       simp only [Signature.extend, if_pos h]
-      exact ⟨by simpa only [eq] using const (i - n) ls lt len valid ρ, nofun⟩
-    · simpa only [Signature.extend, if_neg h] using old.const (hi.old h) ρ
+      exact ⟨by simpa only [eq] using const (i - n) ls lt len valid (eq.symm ▸ use) ρ, nofun⟩
+    · simpa only [Signature.extend, if_neg h] using old.const (hi.old h) use ρ
   · by_cases h : n ≤ i ∧ i < n + a.count
     · obtain ⟨lt, len, valid, eq⟩ := new hi h
       simp only [Signature.extend, if_pos h] at t r
-      have := rule (i - n) ls args x y lt len valid t r ρ
+      have := rule (i - n) ls args x y lt len valid (eq.symm ▸ (Fits.args f.1).1.2) t r ρ
       rw [eq] at this
       exact this f
     · simp only [Signature.extend, if_neg h] at t r
@@ -93,11 +95,11 @@ theorem EnvValid.extend {a : Added} (old : EnvValid ν D δ)
   · by_cases h : n ≤ i ∧ i < n + a.count
     · obtain ⟨lt, len, valid, eq⟩ := new hi h
       simp only [Signature.extend, if_pos h] at s
-      have := struct (i - n) ls ps fs lt len valid s ρ (x := x) (y := y)
+      have := struct (i - n) ls ps fs lt len valid (eq.symm ▸ use) s ρ (x := x) (y := y)
       rw [eq] at this
       exact this hx hy
     · simp only [Signature.extend, if_neg h] at s
-      exact old.struct (hi.old h) s ρ hx hy
+      exact old.struct (hi.old h) use s ρ hx hy
 
 /-! ## Inversion in the model -/
 
@@ -116,7 +118,7 @@ theorem pi_parts (ok : EnvValid ν D γ) {a t : Expr} (h : HasType ν D G (.Pi a
       exact ⟨_, _, ha, ht, this ▸ left_le .., this ▸ right_le ..⟩
 
 theorem sort_value (ok : EnvValid ν D γ) {t : Expr} (h : HasType ν D G t (.Sort u))
-    (hρ : Sat ν γ G ρ) : eval ν γ ρ t ∈' ULevel (rank ν u) ∧ Fits D.universes ν γ ρ t :=
+    (hρ : Sat ν γ G ρ) : eval ν γ ρ t ∈' ULevel (rank ν u) ∧ Fits D.limits ν γ ρ t :=
   (fundamental ok (.nil h) ρ hρ).1
 
 theorem sat_pushes {ts : List Expr} (hρ : Sat ν γ G ρ) (fit : Fit (sem ν γ ts) ρ as) :
@@ -184,7 +186,7 @@ def lowVal (ν : Nat → Nat) (g : Globals) (e : IndBlock) (m : IndDecl) : V :=
 theorem fam_fits (h : Header g γ U base e) (hm : e.members[i]? = some m)
     (fam : γ (base + i) us = lowVal ν g e m) (hp : Fit (sem ν g e.tele) baseEnv ps)
     (len : as.length = n) (take : as.take e.params.length = ps) (le : e.params.length ≤ n)
-    {is : List Expr} (li : is.length = m.indices.length) {l : Nat}
+    {is : List Expr} (li : is.length = m.indices.length) {l : Limits}
     (fits : Fits l ν γ (pushes as baseEnv)
       (apps (.Const (base + i) us) (slots n 0 e.params.length ++ is))) :
     Fit (idxTel ν g m) (pushes ps baseEnv) (is.map (eval ν γ (pushes as baseEnv))) ∧
@@ -397,32 +399,41 @@ theorem low_fam (hm : (b.inst ls).members[i]? = some m) :
   rw [(inst_lengths b ls).2.1] at this
   rw [lowGlobals, if_pos (by omega), Nat.add_sub_cancel_left, hm]
 
-/-- The checks for all levels. -/
-def IndChecked (ν : Nat → Nat) (D : Signature) (base k : Nat) (b : IndBlock) : Prop :=
-  ∀ ls : List Level, ls.length = k → (∀ l ∈ ls, Valid D l) →
+/-- The development uses one of `count` constants at the levels `ls`. The last level of a
+recursor is another one, for the motives. -/
+def Uses (D : Signature) (base count k : Nat) (ls : List Level) : Prop :=
+  ∃ i us, i < count ∧ us.take k = ls ∧ D.usable (base + i) us
+
+theorem Uses.mono {c c' : Nat} (h : Uses D base c k ls) (le : c ≤ c') : Uses D base c' k ls :=
+  let ⟨i, us, lt, eq, use⟩ := h
+  ⟨i, us, Nat.lt_of_lt_of_le lt le, eq, use⟩
+
+/-- The checks for all levels that are used. -/
+def IndChecked (ν : Nat → Nat) (D : Signature) (base k count : Nat) (b : IndBlock) : Prop :=
+  ∀ ls : List Level, ls.length = k → (∀ l ∈ ls, Valid D l) → Uses D base count k ls →
     IndTyped ν D (D.extend base (familiesOnly b k)) base ls (b.inst ls)
 
 theorem low_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → EnvValid ν D δ)
     (head : ∀ ls : List Level, ls.length = k → (∀ l ∈ ls, Valid D l) →
-      Header g (lowGlobals ν g base b) U base (b.inst ls)) : EnvValid ν (D.extend base (familiesOnly b k)) (lowGlobals ν g base b) := by
-  refine (old _ low_old).extend (fun i ls hi len valid ρ => ?_) (fun _ _ _ _ _ _ _ _ t => nomatch t)
-    (fun _ _ _ _ _ _ _ s => nomatch s)
+      Uses D base b.members.length k ls → Header g (lowGlobals ν g base b) U base (b.inst ls)) : EnvValid ν (D.extend base (familiesOnly b k)) (lowGlobals ν g base b) := by
+  refine (old _ low_old).extend (fun i ls hi len valid use ρ => ?_) (fun _ _ _ _ _ _ _ _ _ t => nomatch t)
+    (fun _ _ _ _ _ _ _ _ s => nomatch s)
   obtain ⟨m, hm⟩ : ∃ m, (b.inst ls).members[i]? = some m :=
     ⟨_, List.getElem?_eq_getElem (by rw [(inst_lengths b ls).2.1]; exact hi)⟩
   rw [low_fam hm]
   simp only [familiesOnly, hm]
-  exact (head ls len valid).family_type hm ρ fun _ _ _ _ => low_mem (bound _ _)
+  exact (head ls len valid ⟨i, ls, hi, List.take_of_length_le (Nat.le_of_eq len), use⟩).family_type hm ρ fun _ _ _ _ => low_mem (bound _ _)
 
 section
 variable (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → EnvValid ν D δ)
-  (chk : IndChecked ν D base k b)
-include old chk
+  {count : Nat} (le : b.members.length ≤ count) (chk : IndChecked ν D base k count b)
+include old le chk
 
-theorem block_ok (len : ls.length = k) (valid : ∀ l ∈ ls, Valid D l)
+theorem block_ok (len : ls.length = k) (valid : ∀ l ∈ ls, Valid D l) (use : Uses D base count k ls)
     (hp : Fit (sem ν g (b.inst ls).tele) baseEnv ps) : BlockOk ν g (b.inst ls) ps := by
-  have t := chk ls len valid
+  have t := chk ls len valid use
   have okg := old g fun _ _ => rfl
-  have ok := low_valid old fun ls len valid => positive_header (chk ls len valid).positive low_old
+  have ok := low_valid old fun ls len valid use => positive_header (chk ls len valid (use.mono le)).positive low_old
   have head : Header g (lowGlobals ν g base b) D.universes base (b.inst ls) :=
     positive_header t.positive low_old
   have satg : Sat ν g (b.inst ls).tele.reverse (pushes ps baseEnv) := by
@@ -493,7 +504,7 @@ theorem iota_some {us : List Level} {args : List Expr} {x y : Expr}
 
 /-- Inductive blocks are admitted soundly. -/
 theorem ind_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → EnvValid ν D δ)
-    (chk : IndChecked ν D base k b)
+    (chk : IndChecked ν D base k (b.added base k).count b)
     (agree : ∀ i, i < base + (b.added base k).count → indGlobals ν g base k b i = δ i) :
     EnvValid ν (D.extend base (b.added base k)) δ := by
   have count : (b.added base k).count = b.members.length + b.allCtors.length + b.members.length := rfl
@@ -502,12 +513,13 @@ theorem ind_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → 
   have here {i ls} (hi : i < (b.added base k).count) : δ (base + i) ls = indVal ν g b k i ls := by
     rw [← agree _ (by omega), indGlobals, if_pos (by omega), Nat.add_sub_cancel_left]
   have lens := inst_lengths b
-  have checked {us : List Level} (len : us.length = k) (valid : ∀ l ∈ us, Valid D l) :
+  have checked {us : List Level} (len : us.length = k) (valid : ∀ l ∈ us, Valid D l)
+      (use : Uses D base (b.added base k).count k us) :
       Checked ν g δ D.universes base us (b.inst us) := by
-    have t := chk us len valid
+    have t := chk us len valid use
     have take : us.take k = us := List.take_of_length_le (by omega)
     refine { positive_header t.positive before with
-      scopes := fun c i d hc => ?_, ok := fun ps hp => block_ok old chk len valid hp,
+      scopes := fun c i d hc => ?_, ok := fun ps hp => block_ok old (by omega) chk len valid use hp,
       fam := fun {i m} hm => ?_, ctor := fun {c i d} hc => ?_ }
     · obtain ⟨m, hm, hd⟩ := ctor_member hc
       exact fields_free ((t.positive.2 _ (List.mem_of_getElem? hm)).2 d hd).2
@@ -534,12 +546,12 @@ theorem ind_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → 
       List.getElem?_eq_none (show (b.inst (ls.take k)).allCtors.length ≤
         b.members.length + b.allCtors.length + j - b.members.length by
           have := (lens (ls.take k)).2.2; omega)]
-  refine (old δ before).extend (fun i ls hi len valid ρ => ?_)
-    (fun i ls args x y hi len valid ht hr ρ fits => ?_) (fun _ _ _ _ _ _ _ s => nomatch s)
+  refine (old δ before).extend (fun i ls hi len valid use ρ => ?_)
+    (fun i ls args x y hi len valid use ht hr ρ fits => ?_) (fun _ _ _ _ _ _ _ _ s => nomatch s)
   · have lt : (ls.take k).length = k := by
       have : ls.length = if i < b.members.length + b.allCtors.length then k else k + 1 := len
       rw [List.length_take]; split at this <;> omega
-    have ck := checked lt fun l hl => valid l (List.mem_of_mem_take hl)
+    have ck := checked lt (fun l hl => valid l (List.mem_of_mem_take hl)) ⟨i, ls, hi, rfl, use⟩
     rw [here hi]
     simp only [indVal, IndBlock.added]
     split
@@ -566,9 +578,12 @@ theorem ind_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → 
     have valid' : ∀ l ∈ ls.take k, Valid D l := fun l hl => valid l (List.mem_of_mem_take hl)
     simp only [IndBlock.added, if_neg no, Nat.add_sub_cancel_left] at ht hr
     obtain ⟨c, ls', vals, d', minor, rfl, len', hc', hminor, lv, rfl⟩ := iota_some hr
-    have valid'' : ∀ l ∈ ls', Valid D l := (Fits.args fits.2.1).1
-    have ck := checked lt valid'
-    have ck' := checked len' valid''
+    have valid'' : ∀ l ∈ ls', Valid D l := (Fits.args fits.2.1).1.1
+    have ck := checked lt valid' ⟨_, ls, hi, rfl, use⟩
+    have ck' := checked len' valid'' ⟨b.members.length + c, ls', by
+        have := (List.getElem?_eq_some_iff.mp hc').1
+        rw [(lens ls').2.2] at this; omega,
+      List.take_of_length_le (by omega), by rw [← Nat.add_assoc]; exact (Fits.args fits.2.1).1.2⟩
     obtain ⟨d, hc, twin⟩ := inst_same (ls := ls.take k) hc'
     obtain ⟨m, hm, _⟩ := ctor_member hc
     obtain ⟨m', hm', lm⟩ := inst_member hm
