@@ -13,6 +13,23 @@ Each question to the compiler is a small module that imports it (`Client::elabor
 question these were 5,741, which took 0.41 seconds, and 0.30 of that was for 38 definitions with their proof inside: the `rules` of each `rule theorem` in `lib/native/optimize/standard.hthr`. **Those proofs aren't loaded any more**, which
 was more than half of a run, and 40% of a build of five functions (11.4 to 6.8 seconds).
 
+**Where the time goes in a whole run**, measured by another session at 93dd6176b on a slower machine, everything in the cache. This is from before that change:
+
+| | seconds | of that, imports to the kernel |
+| --- | --- | --- |
+| open 755 modules | 1.04 | |
+| 1. read the function | 1.07 | 0.66 |
+| 2. ask for tables of constants | 0.96 | 0.65 |
+| 3. compile the routine | 0.97 | 0.65 |
+| 4. write the object file | 1.22 | 0.71 |
+| 5. check the proof | 1.22 | 0.66 |
+| start the program | 0.002 | |
+| all | 6.9 | 3.3 |
+
+The compiler itself is not slow: in question 3 the kernel runs it, with the optimizer, in 0.06 seconds (2.5 million steps). Checking the imported rules takes 55 million steps in the five questions together.
+Only questions 3 and 5 say `by rules`. The others load the rules too. `Needs::of` in `lazy.rs` asks for the table `rule` as soon as a text says `by read`, but asking for it only with `rule` and `rules` changed
+nothing: the rules are among what is wanted from the start by another way, which hasn't been found.
+
 **What would still help:** a question that starts from what the one before it had loaded. A copy of a module takes 10 to 20 milliseconds, and loading took 500 before this change.
 
 The rest is what [[proof-loads-what-it-mentions]] describes: before the first question, 1.4 seconds go to opening 758 modules.

@@ -10,9 +10,10 @@ file for arithmetic and check it from the repository root:
 target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 ```
 
-- `Refl()` proves an equality whose sides compute to the same value. Nat `*`
-  does not compute this way. Use `by ring`.
-- `by omega` proves linear Nat arithmetic from the hypotheses in scope.
+- `Refl()` proves an equality whose sides compute to the same value, such as
+  `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
+  `a * b = b * a` doesn't compute. Use `by ring`.
+- `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
 - `by ring` proves polynomial identities. For `=` it takes no arguments and does
   not accept function applications such as `f(n)` as unknowns. State the identity
   for a variable and apply it, as `sums.hthr` does.
@@ -32,6 +33,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   and `positivity` never adds two facts. `register positivity name;` teaches it a theorem about
   your own function.
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
+  In the body of `∑ i < n`, `i < n` is known, so `x[i]` finds its proof if `x` has a value everywhere, as a
+  matrix does. For a list, say what there is outside: `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`.
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
   a `Nat`. Where only numbers are written and a class is in scope, say which: `(0: K) < 2`.
   `|x| <= e` means `-e <= x ∧ x <= e`, and `|x|` alone has no meaning. Exclusive or is `⊕`.
@@ -82,7 +85,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
-  `register rw name;`. If `ring` or `linarith` proves the goal, use that.
+  `register rw name;`. The parts can have other types than the whole, each with its own `≈`, as in `f(a, c)` with
+  `f: A → B → A`. If `ring` or `linarith` proves the goal, use that.
 - `rw(f); p` with the name of a function puts what `f` does in the place of its calls, and
   `rw(f, Condition::taken(h))` then takes the branch that `h` decides. If `f` calls itself, a call
   changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls

@@ -5,7 +5,7 @@ export import self::tree_map;
 import std::finite::product;
 import std::tactic::ground;
 
-theorem pow_succ(a, n: ℕ): a ^ Succ(n) = a * a ^ n { trans(_, _, _, mul_comm(a ^ n, a), sym(_, _, times_eq_mul(a, a ^ n))) }
+theorem pow_succ(a, n: ℕ): a ^ Succ(n) = a * a ^ n { mul_comm(a ^ n, a) }
 
 namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     // The nodes on the longest way down.

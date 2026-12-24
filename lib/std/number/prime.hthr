@@ -15,7 +15,7 @@ struct Prime(p: ℕ) {
 // The least number from `d` on that divides `n`. It looks no further than the square
 // root: with two factors from `d` on, `n` is at least `d * d`.
 fn factor_from(n, d: ℕ) → ℕ decreases n + 1 - d {
-    if n < mul(d, d) { n } else {
+    if n < d * d { n } else {
         if n % d = 0 { d } else {
             have more: d <= d * d := Nat::le_square(d);
             factor_from(n, d + 1)
@@ -24,17 +24,17 @@ fn factor_from(n, d: ℕ) → ℕ decreases n + 1 - d {
 }
 
 theorem factor_from_stop(n, d: ℕ, h: n < d * d): factor_from(n, d) = n {
-    have small: n < mul(d, d) := by omega;
+    have small: n < d * d := by omega;
     chain(factor_from_eq(n, d), Condition::taken(small))
 }
 
 theorem factor_from_found(n, d: ℕ, h: d * d <= n, g: n % d = 0): factor_from(n, d) = d {
-    have large: ¬(n < mul(d, d)) := by omega;
+    have large: ¬(n < d * d) := by omega;
     chain(factor_from_eq(n, d), chain(Condition::skipped(large), Condition::taken(g)))
 }
 
 theorem factor_from_next(n, d: ℕ, h: d * d <= n, g: ¬(n % d = 0)): factor_from(n, d) = factor_from(n, d + 1) {
-    have large: ¬(n < mul(d, d)) := by omega;
+    have large: ¬(n < d * d) := by omega;
     chain(factor_from_eq(n, d), chain(Condition::skipped(large), Condition::skipped(g)))
 }
 
@@ -160,7 +160,7 @@ theorem divides_fact(n: ℕ, { d: ℕ }, pos: 0 < d, h: d <= n): Divides(d, fact
     match n generalizing (h) {
         0 => false_elim(by omega),
         k + 1 => {
-            have parts: fact(Succ(k)) = Succ(k) * fact(k) := sym(_, _, Nat::mul_eq(Succ(k), fact(k)));
+            have parts: fact(Succ(k)) = Succ(k) * fact(k) := Refl();
             rw(parts);
             match eq_dec(d, Succ(k)) {
                 Inl(same) => {

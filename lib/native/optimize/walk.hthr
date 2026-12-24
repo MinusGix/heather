@@ -419,7 +419,8 @@ namespace Native {
                         None => None,
                         Some(x) => Some(BitVec::toNat(x))
                     },
-                    buffer(_) => |_| None
+                    buffer(_) => |_| None,
+                    thing(_) => |_| None
                 }
             }
 

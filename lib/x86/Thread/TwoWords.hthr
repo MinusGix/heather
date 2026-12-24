@@ -1,0 +1,92 @@
+// 128 bits as two words of 64, in a register and in memory. This file is ours.
+//
+// `examples/compiler-sketch/second_row.hthr` says what a compiler needs this for.
+import std::core::bool::{ impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import std::num::nat::{ mul, sub };
+import std::tactic;
+import std::tactic::bv_decide;
+import x86::Arith::Lanes;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Bytes;
+import x86::Thread::ItemCount;
+import x86::Thread::Limbs;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::WideMemory;
+
+namespace TwoWords {
+    fn joined(low, high: Bits(64)) → Bits(128) { BitVec::append(high, low) }
+
+    fn lower(x: Bits(128)) → Bits(64) { Bits::lane(x, 64, 0) }
+
+    fn upper(x: Bits(128)) → Bits(64) { Bits::lane(x, 64, 1) }
+
+    theorem again(x: Bits(128)): joined(lower(x), upper(x)) = x { by bv_decide }
+
+    theorem lower_is(low, high: Bits(64)): lower(joined(low, high)) = low { by bv_decide }
+
+    theorem upper_is(low, high: Bits(64)): upper(joined(low, high)) = high { by bv_decide }
+
+    // Two neighbours are read at once.
+    theorem read(m: Bytewise, la: Linear): joined(Bytewise::word(m, 64, 8, la), Bytewise::word(m, 64, 8, la + bv(8, 64))) = Bytewise::word(m, 128, 16, la) { chain(flip(BitVec::ofNat_toNat(_)), Bytewise::word_halves(m, 64, 128, 8, 16, la, la + bv(8, 64), Refl(), Refl(), Refl(), Refl(), Refl())) }
+
+    theorem next(a, la: Linear): a - (la + bv(8, 64)) = (a - la) - bv(8, 64) { by bv_decide }
+
+    theorem near(d: Bits(64), h: blt(Bits::toNat(d), 8) = true): blt(Bits::toNat(d - bv(8, 64)), 8) = false { by bv_decide }
+
+    theorem if_yes<A>({ b: Bool }, { x, y: A }, h: b = true): (if b { x } else { y }) = x { cong_fn(λ b => if b { x } else { y }, h) }
+
+    theorem if_no<A>({ b: Bool }, { x, y: A }, h: b = false): (if b { x } else { y }) = y { cong_fn(λ b => if b { x } else { y }, h) }
+
+    theorem succ_le({ m, n: Nat }, h: m <= n): m < Succ(n) { by omega }
+
+    theorem far(D: Nat, low: 8 <= D, high: D < 16): sub(D, 8) < 8 { by omega }
+
+    theorem past(D: Nat, out: 16 <= D): 8 < Succ(sub(D, 8)) { by omega }
+
+    theorem in_first(D: Nat): mul(8, 0) + D = D { by omega }
+
+    theorem in_second(D: Nat, from: 8 <= D): mul(8, 1) + sub(D, 8) = D { by omega }
+
+    // And written at once.
+    theorem write(m: Bytewise, la: Linear, x: Bits(128), a: Linear): Bytewise::write(m, 16, la, x)(a) = Bytewise::write(Bytewise::write(m, 8, la, lower(x)), 8, la + bv(8, 64), upper(x))(a) {
+        let d := a - la;
+        let D := Bits::toNat(d);
+        let old := Bytewise::write(m, 8, la, lower(x))(a);
+        // The last eight bytes, by how far they are from `la`.
+        let last := λ(d: Bits(64)) => if blt(Bits::toNat(d), 8) { Bits::lane(upper(x), 8, Bits::toNat(d)) } else { old };
+        have to: last(a - (la + bv(8, 64))) = last(d - bv(8, 64)) := cong_fn(last, next(a, la));
+        match lt_or_ge(D, 8) {
+            Inl(early) => {
+                have first: blt(D, 8) = true := leb_true(_, _, early);
+                have inside: blt(D, 16) = true := leb_true(_, _, lt_of_lt_of_le(_, _, _, early, le_of_leb(8, 16, Refl())));
+                have value: Bits::lane(lower(x), 8, D) = Bits::lane(x, 8, D) := chain(Bits::lane_lane(x, 64, 8, 0, D, Refl(), early), cong_fn(Bits::lane(x, 8), in_first(D)));
+                chain(if_yes(inside), flip(chain(to, chain(if_no(near(d, first)), chain(if_yes(first), value)))))
+            },
+            Inr(from) => {
+                have back: Bits::toNat(d - bv(8, 64)) = sub(D, 8) := word_back(d, from);
+                have not_first: blt(D, 8) = false := leb_false(_, _, succ_le(from));
+                match lt_or_ge(D, 16) {
+                    Inl(late) => {
+                        have inside: blt(D, 16) = true := leb_true(_, _, late);
+                        have second: blt(Bits::toNat(d - bv(8, 64)), 8) = true := chain(cong_fn(λ n => blt(n, 8), back), leb_true(_, _, far(D, from, late)));
+                        have value: Bits::lane(upper(x), 8, Bits::toNat(d - bv(8, 64))) = Bits::lane(x, 8, D) := chain(cong_fn(Bits::lane(upper(x), 8), back), chain(Bits::lane_lane(x, 64, 8, 1, sub(D, 8), Refl(), far(D, from, late)), cong_fn(Bits::lane(x, 8), in_second(D, from))));
+                        chain(if_yes(inside), flip(chain(to, chain(if_yes(second), value))))
+                    },
+                    Inr(out) => {
+                        have outside: blt(D, 16) = false := leb_false(_, _, succ_le(out));
+                        have not_second: blt(Bits::toNat(d - bv(8, 64)), 8) = false := chain(cong_fn(λ n => blt(n, 8), back), leb_false(_, _, past(D, out)));
+                        chain(if_no(outside), flip(chain(to, chain(if_no(not_second), if_no(not_first)))))
+                    }
+                }
+            }
+        }
+    }
+}
