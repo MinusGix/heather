@@ -41,7 +41,7 @@ pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at:
 
 impl Reader<'_, '_, '_> {
     pub(super) fn load(&mut self) -> Result<()> {
-        self.t.el.module.reads.borrow_mut().record_table("native");
+        for table in ["native", "spec"] { self.t.el.module.reads.borrow_mut().record_table(table); }
         let ids = self.t.el.module.registrations.native.clone();
         for id in ids {
             let ls = vec![0; self.t.el.module.arity(id).into()];

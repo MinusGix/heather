@@ -16,4 +16,4 @@ Connect the model, first for choosing between two forms of one operation. Compar
 Take one multiplication by a constant, which has several forms. Let the model name the cheaper one, load both as bytes from a C program and time them. `crates/k1-bench/examples/print.rs` prints the bytes.
 
 ## Handoff
-See "The processor model" in §10 of the [design](../docs/native/compiler-design.md), `docs/native/performance-models-design.md` and `docs/native/native-benchmarking.md`. The model must never be part of a proof about the result. Record the processor, input sizes, build time, checking time, peak memory and code size separately. Keep a case where the model guesses wrong if one turns up.
+See "The processor model" in §10 of the [design](../docs/native/compiler-design.md), `docs/native/performance-models-design.md` and [bench/README.md](../bench/README.md), which has `scripts/race` for the timing. The model must never be part of a proof about the result. Record the processor, input sizes, build time, checking time, peak memory and code size separately. Keep a case where the model guesses wrong if one turns up.

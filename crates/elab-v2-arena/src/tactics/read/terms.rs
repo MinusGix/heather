@@ -22,6 +22,13 @@ const PLACES: Listed = &[
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
 ];
 
+/// The names for a goal `Guard(…)`. Without them there is no such goal.
+const GUARD: Listed = &[
+    ("native::guard", &["GuardCode", "GuardCode::mk", "both_yes", "first_no", "later_no"]),
+    ("std::core::bool", &["Bool::and", "decide_bit_of", "decide_bit_of_not"]),
+    ("std::core::logic", &["Exists", "Exists::mk"]),
+];
+
 /// What the reader uses of the standard library.
 const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim", "Or", "Option", "Some"];
 
@@ -34,7 +41,7 @@ fn full(module: &str, name: &str) -> String {
 
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
-    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(BASICS.iter().map(|&name| name.to_owned())) }
+    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(GUARD)).chain(BASICS.iter().map(|&name| name.to_owned())) }
 }
 
 /// Library names by the module that declares them.
@@ -105,7 +112,10 @@ pub(super) struct Terms<'e, 'a, 'b> {
 impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default() };
-        if let Some(name) = t.also(PLACES) { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
+        // A file may do without the module of `Guard`, and then has no such goal.
+        t.also(&GUARD[..1]);
+        let missing = [PLACES, &GUARD[1..]].map(|places| t.also(places));
+        if let Some(name) = missing.into_iter().flatten().next() { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
         Ok(t)
     }
 
@@ -185,6 +195,8 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     }
 
     pub fn id(&self, name: &'static str) -> u32 { *self.globals.get(name).unwrap_or_else(|| panic!("{name} isn't listed")) }
+
+    pub fn optional(&self, name: &'static str) -> Option<u32> { self.globals.get(name).copied() }
 
     pub fn global(&mut self, name: &'static str) -> Result<Local> { self.global_id(self.id(name)) }
 

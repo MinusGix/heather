@@ -24,7 +24,9 @@ import self::optimize::program;
 namespace Native {
     // `rules` are what the optimizer may use. `usual_rules` are those of the library, and
     // `by rules` are all that are in scope.
-    fn compile_native(target: Target, rules: Optimize::Rules(), parts: List<Part>) → Compiled { compile(target, usual_convention, Optimize::improved_parts(rules, parts)) }
+    fn compile_better(target: Target, conv: Routine → Convention, rules: Optimize::Rules(), parts: List<Part>) → Compiled { compile(target, conv, Optimize::improved_parts(rules, parts)) }
+
+    fn compile_native(target: Target, rules: Optimize::Rules(), parts: List<Part>) → Compiled { compile_better(target, usual_convention, rules, parts) }
 
     theorem all_leb_improved(t: Optimize::Tools(Optimize::facts()), parts: List<Part>, a, b: Routine → Nat): all_leb(map(parts, Optimize::improved_part(t)), a, b) == all_leb(parts, a, b) {
         match parts {
@@ -37,15 +39,17 @@ namespace Native {
     theorem no_recursion_improved(c: Compiled, rules: Optimize::Rules(), parts: List<Part>, none: no_recursion(c, parts) == true): no_recursion(c, Optimize::improved_parts(rules, parts)) == true { chain(mapped(|n: Nat| all_leb(Optimize::improved_parts(rules, parts), room(c, Succ(n)), room(c, n)), len_map(parts, _)), chain(all_leb_improved(_, parts, _, _), none)) }
 
     // The bytes return what the program returns, when calls go at most `depth` levels deep.
-    theorem native_right_to(target: Target, rules: Optimize::Rules(), parts: List<Part>, ok: (compile_native(target, rules, parts)).ok == true, depth: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways), h: RunsTo(program_of(parts), Succ(depth))(f, vs, r)): Answers(compile_native(target, rules, parts), room(compile_native(target, rules, parts), depth)(f), f, vs, r) { compiled_right(target, usual_convention, choose_plan(usual_convention), Optimize::improved_parts(rules, parts), ok, depth, f, vs, r, Optimize::improved_runs(Optimize::usual_tools(rules), parts, Succ(depth))(f, vs, r, h)) }
+    theorem better_right(target: Target, conv: Routine → Convention, rules: Optimize::Rules(), parts: List<Part>, ok: (compile_better(target, conv, rules, parts)).ok == true, depth: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways), h: RunsTo(program_of(parts), Succ(depth))(f, vs, r)): Answers(compile_better(target, conv, rules, parts), room(compile_better(target, conv, rules, parts), depth)(f), f, vs, r) { compiled_right(target, conv, choose_plan(conv), Optimize::improved_parts(rules, parts), ok, depth, f, vs, r, Optimize::improved_runs(Optimize::usual_tools(rules), parts, Succ(depth))(f, vs, r, h)) }
+
+    // The same where no routine calls itself, with one number for the stack.
+    theorem better_returns(target: Target, conv: Routine → Convention, rules: Optimize::Rules(), parts: List<Part>, ok: (compile_better(target, conv, rules, parts)).ok == true, none: no_recursion(compile_better(target, conv, rules, parts), parts) == true, f: Routine, vs: Vals(f.params), r: Left(f.ways), h: Returns(program_of(parts))(f, vs, r)): Answers(compile_better(target, conv, rules, parts), room(compile_better(target, conv, rules, parts), len(parts))(f), f, vs, r) {
+        let c = compile_better(target, conv, rules, parts);
+        let better = Optimize::improved_parts(rules, parts);
+        more_room(_, _, _, le_same(_, _, mapped(|k: Nat| room(c, k)(f), len_map(parts, _))), f, vs, r, compiled_returns(target, conv, choose_plan(conv), better, ok, no_recursion_improved(c, rules, parts, none), f, vs, r, Optimize::improved_returns(rules, parts)(f, vs, r, h)))
+    }
 
     // What a function returns, its bytes return, with this many words of stack for the
-    // routines that it calls. For a recursive function `native_right_to` says it, with the
+    // routines that it calls. For a recursive function `better_right` says it, with the
     // depth.
-    theorem native_answers(target: Target, rules: Optimize::Rules(), parts: List<Part>, { A: Sort }, { f: A }, n: NativeCode(A, f), words: Nat, ok: (compile_native(target, rules, parts)).ok == true, none: no_recursion(compile_native(target, rules, parts), parts) == true, need: room(compile_native(target, rules, parts), len(parts))(n.routine) == words, vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(program_of(parts))(n.routine, vs, r)): Answers(compile_native(target, rules, parts), words, n.routine, vs, r) {
-        let c = compile_native(target, rules, parts);
-        let better = Optimize::improved_parts(rules, parts);
-        have need: room(c, len(better))(n.routine) == words := chain(mapped(|k: Nat| room(c, k)(n.routine), len_map(parts, _)), need);
-        more_room(_, _, _, le_same(_, _, need), n.routine, vs, r, compiled_returns(target, usual_convention, choose_plan(usual_convention), better, ok, no_recursion_improved(c, rules, parts, none), n.routine, vs, r, Optimize::improved_returns(rules, parts)(n.routine, vs, r, h)))
-    }
+    theorem native_answers(target: Target, rules: Optimize::Rules(), parts: List<Part>, { A: Sort }, { f: A }, n: NativeCode(A, f), words: Nat, ok: (compile_native(target, rules, parts)).ok == true, none: no_recursion(compile_native(target, rules, parts), parts) == true, need: room(compile_native(target, rules, parts), len(parts))(n.routine) == words, vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(program_of(parts))(n.routine, vs, r)): Answers(compile_native(target, rules, parts), words, n.routine, vs, r) { more_room(_, _, _, le_same(_, _, need), n.routine, vs, r, better_returns(target, usual_convention, rules, parts, ok, none, n.routine, vs, r, h)) }
 }

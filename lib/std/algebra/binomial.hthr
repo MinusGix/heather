@@ -8,6 +8,15 @@ import std::num::nat;
 import std::algebra::big_operator;
 
 namespace Semiring<K: Semiring> {
+    theorem of_nat_pow(m, n: Nat): K.of_nat(m ^ n) ≈ K.of_nat(m) ^ n {
+        match n {
+            0 => K.of_nat_one,
+            k + 1 with (ih) => K.trans(K.of_nat_mul(m ^ k, m), K.mul_congr(ih, K.refl(K.of_nat(m)))),
+        }
+    }
+}
+
+namespace Semiring<K: Semiring> {
     // `C(n, 0) * f(0) + … + C(n, m - 1) * f(m - 1)`.
     fn binomial(n, m: Nat, f: Nat → K) → K { ∑ i < m, K.of_nat(nat_choose(n, i)) * f(i) }
 

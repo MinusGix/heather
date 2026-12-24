@@ -12,6 +12,8 @@ pub(super) struct Entries {
     pub native: Vec<u32>,
     /// Lists of rules for the optimizer.
     pub optimizer: Vec<u32>,
+    /// The functions that are only for proofs.
+    pub spec: Vec<u32>,
     /// Theorems about terms that `omega` can use.
     pub facts: Vec<u32>,
     /// The rules of `rw` and `positivity`, each a theorem or a law of a class.
@@ -47,6 +49,8 @@ impl Entries {
             if !self.native.contains(&row.decl_id) { self.native.push(row.decl_id); }
         } else if row.table == "rule" {
             if !self.optimizer.contains(&row.decl_id) { self.optimizer.push(row.decl_id); }
+        } else if row.table == "spec" {
+            if !self.spec.contains(&row.decl_id) { self.spec.push(row.decl_id); }
         } else if let Some((_, field)) = row.law() {
             let law = Law { tactic: row.table.as_str().into(), id: row.decl_id, field: field.map(Into::into) };
             if !self.laws.contains(&law) { self.laws.push(law); }
@@ -64,10 +68,10 @@ impl Module {
     pub fn import_registrations(&mut self, view: &RegistryView) -> std::result::Result<(), Error> {
         let mut entries = Entries::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma)).or_else(|| row.fact().map(|f| f.1))
-                .or_else(|| row.law().map(|l| l.0)).or_else(|| matches!(&*row.table, "native" | "rule").then_some(&*row.head));
+                .or_else(|| row.law().map(|l| l.0)).or_else(|| matches!(&*row.table, "native" | "rule" | "spec").then_some(&*row.head));
             if !target.is_some_and(|s| self.has_name(s, row.decl_id)) {
                 return Err("invalid registered target".into());
             }

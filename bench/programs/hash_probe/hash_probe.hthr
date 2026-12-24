@@ -1,0 +1,16 @@
+// Look up a key in a table with open addresses. 0 marks a free place, and the
+// table has a power of two places. The answer is the place of the key, or that
+// of the free one where the search ended.
+import std::word;
+
+fn mixed(key: u64) → u64 { (key * 0x9e3779b97f4a7c15) >> 32 }
+
+fn hash_probe(keys: List<u64>, mask, key: u64, fits: mask.toNat() < len(keys)) → u64 {
+    let mut i = mixed(key) & mask;
+    let mut tried = 0;
+    while tried < mask && keys[i & mask] != key && keys[i & mask] != 0 {
+        i := i + 1;
+        tried := tried + 1;
+    }
+    i & mask
+}

@@ -50,3 +50,7 @@ than one error ([[check-reports-every-error]]), and codes
 
 Each line prints what the last column asks for, with a test in
 `crates/k1-cli/tests/diagnostics.rs`.
+
+## Log
+
+- 2026-12-24: Two more. `(by omega, h)` for `0 < 1 ∧ n = 3` prints "tactic needs an expected type", and should say that a proof of `∧` is written `⟨by omega, h⟩`. `count::loop(n, a, b)`, where the loop reads only `n`, prints "expected function", like the third row. An error behind a hole is [[hole-hides-another-error]], and an equation without parentheses [[equation-where-the-parser-stops]].

@@ -38,7 +38,8 @@ In a project, checks every file in src, or only the ones you name.
   --root <dir>       Directory that `import a::b;` starts from (default: src of
                      the file's project, or the file's own directory)
   --cache <dir>      Keep checked modules here and reuse them (default: the
-                     project's target/cache)
+                     project's target/cache, and ~/.cache/heather for those of
+                     the library)
   --wire-out <file>  Also write the checked declarations (one input only)
   --timings          Print where the time went, the slowest modules and the
                      longest chain of imports
@@ -69,8 +70,12 @@ the --root directory. Press Ctrl-C to stop.",
         text: "heather run <module::function> [<argument>...]
        heather run <file.hthr>::<function> [<argument>...]
 
-Compiles the function with the C compiler and calls it. An argument is a
-number, true or false, or a list of numbers such as 10,20,12.
+Compiles the function and calls it. An argument is a number, true or false, or
+a list of numbers such as 10,20,12.
+
+A function on machine words, Bool and lists of words, such as u64 and List<u8>,
+gets the same machine code as from `heather build`. Any other is refused, and the
+message says why.
 
   heather run main::sum 10,20,12",
     },
@@ -98,20 +103,8 @@ target/<name>.o, with a C header beside it:
 
 Functions on machine words, Bool and lists of words, such as u64 and List<u8>,
 get machine code that is proved to do what they say. If one can't be compiled
-yet, nothing is written, and the message says why.
-
-Functions on Nat still go through a C compiler, which nothing proves. The
-output says so. These options ask for that way:
-
-  --emit-c <file>    Also write the generated C
-  --opt <level>      0, 1, 2 (default), 3 or s
-  --target <triple>  Passed to a compiler that supports --target=
-
-heather build --owned <kernel> --obj <out.o> [--header <out.h>]
-              [--emit-c <out.c>] [--cert <out.cert>]
-
-The last form builds one of the certified kernels shipped with Heather.
---cert also writes <cert>.k1w, which verify-cert requires.",
+yet, nothing is written, and the message says why. A Nat can be larger than any
+register, so a function on Nat is refused: use a word.",
     },
     Page {
         name: "fmt",
@@ -139,11 +132,6 @@ it automatically if a declaration hits a memory or time limit.
                       a folder that is removed when the server ends)
   --memory-gib <N>    Virtual memory limit for the worker in GiB (default: 8)
   --timeout-secs <N>  Per-declaration time limit in seconds (default: 30)",
-    },
-    Page {
-        name: "verify-cert",
-        summary: "Rebuild a certified kernel and compare it",
-        text: "heather verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json] [--oracle]",
     },
     Page {
         name: "wire",
@@ -181,7 +169,7 @@ pub fn overview() -> String {
     let mut out = String::from("Usage: heather <command> [options]\n\nCommands:\n");
     for page in PAGES {
         // The rest is for tools, and for looking into Heather itself.
-        if page.name == "verify-cert" { out.push_str("\nFor tools:\n") }
+        if page.name == "wire" { out.push_str("\nFor tools:\n") }
         out.push_str(&format!("  {:<12} {}\n", page.name, page.summary));
     }
     out.push_str("\nStart with `heather new hello`. Run `heather <command> --help` for its options.");

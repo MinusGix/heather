@@ -1302,7 +1302,7 @@ about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is p
 
 ### The object file
 
-**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. Questions 20 to 24, at the end of this section, are about it.
+**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. What Minus decided, and the open questions, are at the end of this section.
 
 `heather build` writes an ELF64 file for the linker, a header for C, and on request the proof. The parts:
 
@@ -1320,9 +1320,55 @@ relocations, or with a kind of section that isn't described, is refused. Accepti
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
 
-**What the theorem says.** `Exported(file, name, parts, n, stack)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
-place gets the function's result, as in `Answers` (§10). The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to
-their first byte, come from `Linked`. The others stay with the caller: the stack, the return address, the buffers.
+**What the theorem says.** `Exported(file, name, parts, n, tested, stack)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
+
+- The call returns the function's result, as in `Answers` (§10).
+- The call stops the program, because a tested precondition doesn't hold, or a buffer that changes has a byte in common with another one. `tested` says which preconditions are tested.
+
+The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to their first byte, come from `Linked`. The others stay with the caller: the stack, the return address,
+and that the buffers are as long as the caller says.
+
+### Who makes sure of a precondition
+
+`memcpy(to, from, n, …)` in Heather asks for proofs that `n` is no more than either length. C passes no proofs. So the code tests what it can before it does anything else:
+
+```text
+memcpy:  call  separate      do to and from have a byte in common?
+         cmp   eax, 0
+         jne   next
+         ud2                 yes: the program stops here
+next:    call  small         is n <= len(to) and n <= len(from)?
+         cmp   eax, 0
+         jne   copy
+         ud2
+copy:    …
+```
+
+| | Example | At a call from C |
+| --- | --- | --- |
+| Can be decided from the arguments | `n.toNat() <= len(xs)`, `even(n) == true` | tested |
+| A buffer that changes has no byte in common with another one | `to` and `from` in `memcpy` | tested: the addresses and lengths are known |
+| Can't be decided by code that we can compile | `h: xs == [1, 2]` | assumed, and listed |
+| A proof inside of an argument | the `small` of `struct Digit { value: u64, small: value < 10 }` | assumed, and listed |
+| What nobody can test | `xs` points to as many items as the length says, the stack is large enough | assumed, and listed |
+
+**The tests are compiled Heather code.** `by read` finds a test for each precondition whose type has a `Decidable` instance that it can read, and puts them in one function that returns a `Bool` (`Guard` in
+[guard.hthr](../../lib/native/guard.hthr)). `clear` in [clear.hthr](../../lib/native/clear.hthr) tests two buffers. It computes with words that can wrap around, and is proved right for all of them. Buffers that touch are fine, and so is an empty buffer anywhere,
+also at `NULL`. Two buffers that are only read may be the same memory.
+
+**The theorem covers them.** It has no hypothesis that the preconditions hold or that the buffers are separate. If a test fails, the program stops at the `ud2`, and nothing in the buffers has changed. If all of them succeed, the function has the proofs that it asked for.
+A function without anything to test has no extra code. `memcpy` grows from 47 bytes to 270.
+
+**What isn't tested is an assumption about the caller, and is listed like an axiom**, in the output of `heather build` and in the header:
+
+```text
+Tested at each call, which stops the program if it doesn't hold:
+  memcpy: room: n.toNat() <= len(to); fits: n.toNat() <= len(from); to has no byte in common with from
+Assumed about the caller:
+  memcpy: to points to to_length items that can be read and written, or to_length is 0; …
+```
+
+A call from Heather has the proofs, so it needs no tests and goes to the function's own code.
 
 **A function that calls others** has them in its own code. `parts` is a program: the function first, then all that it calls, directly or not. The command finds
 them in the `needs` of the code (§7), and the whole program is what stands at the function's name. So no linker has to join calls, and the proof about one name
@@ -1336,15 +1382,15 @@ arguments. Then the theorem says only that some number is enough. The header has
 
 | | code | steps |
 | --- | --- | --- |
-| `memcpy` | 47 bytes | 2.0 million |
-| `sum` | 92 | 3.7 |
-| `memchr` | 124 | 4.3 |
-| `memcmp` | 158 | 5.3 |
-| `lower_bound` | 451 | 19 |
+| `memcpy`, with 223 bytes of tests | 270 bytes | 10.6 million |
+| `sum`, which has nothing to test | 92 | 3.7 |
+| `memchr` | 154 | 5.4 |
+| `memcmp` | 205 | 7.1 |
+| `lower_bound` | 481 | 20 |
 
 A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. The reader's limit comes first
 for long chains of operations: [about 55 in a row](../../issues/native-reader-long-functions.md), or 1,000 bytes. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
-A build of the last four functions takes 7 seconds. The compiler runs for 1.6 of them each time, and it runs twice. Most of the rest is
+A build of all five takes 7 seconds. Most of it is
 [loading `lib/native`](../../issues/many-imports-rescope-names.md).
 
 So there is one kind of file, and none whose bytes were only computed by a program that nobody checked. When the compiled compiler
@@ -1356,12 +1402,13 @@ Then it writes a module with the literal bytes and the theorems above. The file 
 **Tables, more routines and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. A table is one more section. A relocation is
 one more section that `Elf::read` accepts, and one more sentence in `Linked`: which four bytes the linker changes, and to what. A static program has segments instead of sections. It shares the header and the numbers in it, and has its own reading.
 
-**Which path a function takes** follows from its type. The old way through C knows `Nat`, `Bool` and `List<Nat>`, and this compiler machine words, `Bool` and buffers of words. So hardly any function could take
-either, and there is nothing to fall back to: one that this compiler refuses is an error that names the function and the reason, and nothing is written. Functions on `Nat` go through C until that is gone
-([the plan](../../issues/no-c-in-the-build.md)), and the output says so and that nothing is proved. All functions of one file go the same way. A function that is marked `spec fn` is refused, but one that calls
-it [isn't yet](../../issues/spec-fn-in-compiled-code.md).
+**There is one path.** What this compiler refuses is an error that names the function and the reason, and nothing is written. A function on `Nat` is refused with the advice to use `u64`. A function that is marked `spec fn`, or
+calls one, is refused. So is one in a file with an axiom, or that imports one, since the proof would be worth as much as the axiom.
 
-**The header isn't proved.** The command writes it from the convention that the proof uses, and the source gives the names. What a caller has to know is in comments: the preconditions, since C passes no proofs, and which
+**`heather run`** makes the same code and checks the same proof before it starts anything. Then it writes a small Linux program around the code, without a C compiler or a linker. That program has
+[no theorem yet](../../issues/executables-without-a-linker.md).
+
+**The header isn't proved.** The command writes it from the convention that the proof uses, and the source gives the names. A result with several ways to return has an `enum` with the constructors' names, such as `memchr_None`. What a caller has to know is in comments: what is tested, what is assumed, and which
 buffers change. A test calls one function of each shape from C.
 
 **Agreed:** the kernel gets the compiler off the ground, and then the compiler does the work.
@@ -1387,21 +1434,31 @@ separate checker with its own theorem.
 The rest of the file (sections, symbols, start-up code) belongs to the claim too. The first target is
 an object file with an exported C function, then a static program for Linux.
 
+### What Minus decided about object files
+
+On 2026-12-24. The numbers are those of the questions.
+
+- **20. C is gone.** `heather build` and `heather run` have only this compiler. A function on `Nat` is refused. Later an [outside linker](../../issues/executables-without-a-linker.md) shouldn't be needed either.
+- **21. The proof is written on request**, with `--proof`. The kernel checks it at each build. A [certificate that travels with a binary](../../issues/certificates-bundled-with-a-binary.md) is for later.
+- **22. The constructors have names in C.** How a library chooses another representation, such as a null pointer for `None`, has [a design of its own](representations-design.md), with questions 27 and 28.
+- **23. If something can't be compiled and proved, there is no file**, and never one with a weaker claim.
+- **24. What can be tested at the entry is tested there**, and the theorem covers the test. The rest is listed. A C function that Heather calls is [an axiom](../../issues/c-functions-are-axioms.md), and some of what is assumed about it could be
+  [checked in its machine code](../../issues/foreign-code-checked-properties.md).
+
 ### Questions about object files
 
 For Minus. Each works in the recommended way today.
 
-20. **Does `heather build` still use C for functions on `Nat`?** The project that `heather new` makes has `sum(xs: List<Nat>) → Nat`, which has no machine code of its own. Today it goes through C, and the output says
-   "Nothing is proved about this object file". The other way is to refuse it now, and then a new project can't be built. *Recommended:* keep it until the new project uses machine words, with `heather run` too, and then
-   remove C at once. Nothing is added to the way through C meanwhile.
-21. **Is the proof always written beside the object file?** The kernel checks it at each build. `--proof sum.hthr` keeps it, and anybody can run `heather check` on it. *Recommended:* only on request. It is larger than the
-   object file and few will open it.
-22. **How does C see a function with several ways to return?** `memchr` returns `struct memchr_result { uint64_t way; uint64_t value; }`, and a comment says that 0 is `None` and 1 is `Some`. *Recommended:* keep the struct,
-   as it is what the registers hold, and later add an `enum` with the names of the constructors. A result that needs more than the two registers that C reads is refused.
-23. **What about a function that is too long for the kernel?** For example 60 operations in a row, or code over about 2,500 bytes. *Recommended:* refuse it, as today, until the compiled compiler runs. The other way is a file
-   with a weaker claim, and then every user has to ask which kind they have.
-24. **Who checks a precondition when C calls?** `memchr(xs, n, c)` asks for `n <= len(xs)`. A call from C with a larger `n` reads past the buffer, and the theorem says nothing about it. The header has the condition in a comment.
-   *Recommended:* leave it so. Someone who wants a test writes a Heather function that tests and returns `None`, and exports that one. Its proof covers every call.
+25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
+   2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
+   place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
+26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 3.5 seconds, and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
+   the recommendation was no. Answer 23 speaks for it, and without C nothing else stands behind the answer on the screen. The other way is faster, and then the output has to say that nothing was checked.
+29. **What happens when a test at the entry fails?** *Example:* C calls `memcpy(to, 4, from, 4, 9)`. The program stops at a `ud2`, and the shell says "Illegal instruction". *Recommended:* leave it so. The C signature is the same as without
+   tests, nobody can overlook it, and nothing was changed. The other way is one more way to return, which C has to look at and can forget. `memcpy` has no room for it: its result already takes both registers that C reads.
+   Someone who wants an answer writes a Heather function that tests and returns `None`, and exports that one. What a message could say is a question for when Heather programs can write one.
+30. **Is a file with an axiom refused as a whole?** *Example:* `parse.hthr` has `axiom fermat: …` for something else and a function `digits`, which doesn't use it. `heather build parse.hthr --export digits` is refused, and so is a file that
+   imports `parse.hthr`. *Recommended:* leave it so for now. It is simple, and too strict in the safe direction. Later the kernel could say which axioms a proof uses, and only those would count.
 
 ## 13. Ownership
 

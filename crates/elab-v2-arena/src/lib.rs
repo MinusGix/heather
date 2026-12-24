@@ -639,6 +639,7 @@ impl Module {
             if let Some(timed) = &mut timed {
                 timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             }
+            let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
             expansion.undo(ast);
             result.map_err(|e| e.at(ast[root].span))?;
