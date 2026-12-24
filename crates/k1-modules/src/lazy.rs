@@ -138,11 +138,12 @@ pub(super) struct Needs {
 }
 
 impl Needs {
-    pub(super) fn of(source: &str, ast: &s::Ast<'_>, implied: &HashSet<&str>, view: &RegistryView) -> Self {
+    pub(super) fn of<'a>(source: &'a str, ast: &s::Ast<'a>, implied: &HashSet<&str>, view: &RegistryView) -> Self {
         let mut names = BTreeSet::new();
         let mut tables = BTreeSet::new();
         let mut add = |name: &str| { names.insert(name.to_owned()); };
-        let uses = |name| ast.symbols.contains(&name) || implied.contains(name);
+        let mentioned = mentioned(source, ast);
+        let uses = |name| mentioned.contains(name) || implied.contains(name);
         let (rules, reads) = (uses("rule") || uses("rules"), uses("read") || uses("rule") || uses("rules"));
         if reads { Module::read_names().for_each(|name| add(&name)); }
         if rules { Module::rule_names().for_each(|name| add(&name)); }
@@ -177,7 +178,7 @@ impl Needs {
         if tokens.contains("mut") { Module::condition_names(|t| t == "mut").for_each(&mut add); }
         let helpers = arithmetic || measured || !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
         let registered: HashSet<_> = view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).collect();
-        let tactics = ast.symbols.iter().chain(implied).filter(|name| registered.contains(*name)).map(|&name| name.to_owned()).collect();
+        let tactics = mentioned.iter().chain(implied).filter(|name| registered.contains(*name)).map(|&name| name.to_owned()).collect();
         Self { names, operators, declared, tactics, tables, grind: uses("grind"), helpers }
     }
 
@@ -195,6 +196,17 @@ impl Needs {
         self.grind |= other.grind;
         self.helpers |= other.helpers;
     }
+}
+
+/// The names that a text mentions. The words of an import don't count: `import native::object::tables;`
+/// names a module, and no declaration called `tables`.
+fn mentioned<'a>(source: &'a str, ast: &s::Ast<'a>) -> HashSet<&'a str> {
+    // They come first.
+    let end = ast.decls.iter().filter(|d| matches!(d.kind.item, Item::Import(_))).map(|d| d.span.end).max().unwrap_or(0);
+    let (imports, rest) = ast.tokens.split_at(ast.tokens.partition_point(|t| t.span.start < end));
+    let mut skip: HashSet<_> = imports.iter().map(|t| &source[t.span]).collect();
+    for t in rest { skip.remove(&source[t.span]); }
+    ast.symbols.iter().copied().filter(|name| !skip.contains(name)).collect()
 }
 
 /// The tokens of a part of a source.
@@ -314,7 +326,7 @@ impl<'a> Index<'a> {
         // `grind` uses all theorems of its module, but no axioms. The first
         // use of `omega` in a project adds declarations.
         let implied = implied(&ast, self.deps);
-        let together = !ast.symbols.iter().chain(&implied).any(|name| *name == "grind" || self.tactics.contains_key(name))
+        let together = !mentioned(unit.source, &ast).iter().chain(&implied).any(|name| *name == "grind" || self.tactics.contains_key(name))
             && !ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic"))
             && (self.slots.iter().any(|s| phase_of(&s.name) == 2) || !Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX }));
         let theorems: Vec<_> = ast.roots.iter()
@@ -353,28 +365,29 @@ impl<'a> Index<'a> {
     /// `K.mul_le(h)` that is `OrderedRing::mul_le`, if `OrderedRing` is there too.
     /// A declaration that asks for an import later starts again, so it's worth
     /// loading a few that nothing needs.
-    fn likely(&self, ast: &s::Ast<'_>) -> impl Iterator<Item = usize> {
-        let words: HashSet<&str> = ast.symbols.iter().flat_map(|name| name.split("::")).collect();
+    fn likely(&self, names: &HashSet<&str>) -> impl Iterator<Item = usize> {
+        let words: HashSet<&str> = names.iter().flat_map(|name| name.split("::")).collect();
         self.slots.iter().enumerate().filter(move |&(i, slot)| self.catalog.access[i] != Access::Private
             && slot.name.rsplit_once("::").is_some_and(|(space, last)| words.contains(last) && words.contains(space.rsplit("::").next().unwrap())))
             .map(|(i, _)| i)
     }
 
     /// The same for a text that an editor has, which may have errors.
-    pub(super) fn within_text<'n, T>(&self, name: &str, source: &str, ast: &s::Ast<'_>, rows: impl Iterator<Item = &'n str>,
+    pub(super) fn within_text<'n, 's, T>(&self, name: &str, source: &'s str, ast: &s::Ast<'s>, rows: impl Iterator<Item = &'n str>,
         fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
     {
         self.within_start(name, self.start(source, ast, rows)?, fork, run)
     }
 
-    fn start<'n>(&self, source: &str, ast: &s::Ast<'_>, rows: impl Iterator<Item = &'n str>) -> Result<Start> {
+    fn start<'n, 's>(&self, source: &'s str, ast: &s::Ast<'s>, rows: impl Iterator<Item = &'n str>) -> Result<Start> {
         let needs = Needs::of(source, ast, &implied(ast, self.deps), self.view);
-        let mut wanted: BTreeSet<_> = self.likely(ast).collect();
+        let mentioned = mentioned(source, ast);
+        let mut wanted: BTreeSet<_> = self.likely(&mentioned).collect();
         let mut seed = |name: &str| wanted.extend(self.named(name));
-        let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| ast.symbols.contains(name));
+        let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| mentioned.contains(name));
         if facts { Module::library_names().for_each(|name| seed(&name)); }
-        if ast.symbols.contains(&"bv_decide") { Module::bv_names().for_each(&mut seed); }
-        for name in &ast.symbols { seed(name); }
+        if mentioned.contains("bv_decide") { Module::bv_names().for_each(&mut seed); }
+        for name in &mentioned { seed(name); }
         for name in rows { seed(name); }
         for expr in &ast.exprs {
             if let s::Expr::Path(path) = &expr.kind && path.len() > 1 {

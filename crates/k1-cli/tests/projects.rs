@@ -345,10 +345,11 @@ fn run_loads_an_import_once() {
     let (ok, questions, all) = run(&["main::sum", "10,20,12"]);
     assert!(ok && questions == 5, "{questions} questions");
     assert!(all < 12_000, "{all} imports for the kernel");
-    // It is refused after the first question.
+    // It is refused after the first question, which is about the function and not yet about x86. The question imports
+    // the module `runs`, and that should load no constructor called `runs`.
     let (ok, questions, some) = run(&["main::sum", "ten"]);
     assert!(!ok && questions == 1, "{questions} questions");
-    assert!(some < 6_000 && some < all, "{some} imports for the kernel");
+    assert!(some < 2_000, "{some} imports for the kernel");
 }
 
 #[test]

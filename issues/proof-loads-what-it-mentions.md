@@ -31,6 +31,9 @@ library's definitions mention, not with the file.
 Since 2026-12-24 the questions of `heather run` share what they load ([[compiler-questions-load-the-rules-again]]). The fourth and the fifth need 7,500 declarations more than those before, nearly all of them
 the model of x86, which `Elf::Runs` mentions. That is 0.45 of the 1.7 seconds. All modules are still opened before the first question, 0.5 seconds, also those that only have proofs.
 
+The first question asks for 963 declarations, and a wrong argument is refused after it. It was several thousand as long as the words of an import line counted as names: `import native::executable::runs;` loaded each
+declaration called `runs`. One of them came to be a constructor of `Talks`, and brought the model of x86 along.
+
 **It needs the kernel.** An import that is there with its type and without its body was tried from outside, for the definitions of x86. The module is refused, since the types of other imports are only
 right when these definitions unfold: `bits(w)` in the type of a theorem has to compute. Nobody can say beforehand which ones. So the kernel would have to say which body it asks for, get it, and go on.
 

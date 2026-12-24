@@ -128,7 +128,8 @@ on what was loaded, or when. `Segment::hydrated` counts the loaded slots on a
 miss. A cache hit reports zero. Nominal families include their generated
 slots.
 
-The initial selection comes from the client's symbols and operators. The
+The initial selection comes from the client's symbols and operators, without
+those of its import lines, which name modules. The
 loader follows the constants in signatures, whole nominal blocks and the
 bodies that can unfold. While a declaration is elaborated, the module asks
 `Imports` about each name and each instance search. If a slot that could
