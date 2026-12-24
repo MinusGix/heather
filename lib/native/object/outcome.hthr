@@ -12,6 +12,7 @@ import x86::Std::List;
 import native::table;
 import native::value;
 import native::code;
+import native::given;
 import native::program;
 import native::native;
 import native::machine::select;
@@ -23,6 +24,7 @@ import native::machine::program;
 import native::machine::compiled;
 import native::compile;
 import native::machine::convention;
+import native::machine::given;
 import native::machine::encoded;
 import native::machine::handed;
 import native::machine::place;
@@ -38,8 +40,9 @@ import self::guarded;
 
 namespace Native {
     // ## Why there is no code
-    // Area 0 is the program's constants.
-    fn unfit(conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> { if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { if leb(most_words(x.f.ways), 8) { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" } else { b"its results take more than eight words" } } }
+    // `made` says that there are instructions, so the encoder has no bytes for one of them. The compiler
+    // should never write such an instruction. Area 0 is the program's constants.
+    fn unfit(made: Bool, conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> { if made { b"the compiler has no bytes for one of its instructions, which is a mistake in the compiler" } else if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" } }
 
     // ## The answer as one number
     // It starts with 1, and each byte multiplies by 256 and is added, so the evaluator
@@ -75,8 +78,9 @@ namespace Native {
         }
     }
 
-    // ## The tables
-    fn uses_table({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Bool {
+    // ## What comes before the routines
+    // Whether the code depends on where a table is, or one of the routines that the compiler doesn't make.
+    fn uses_front({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Bool {
         match c {
             jump(_, _, _, _, _) => false,
             set(_, _, o, _, _) with (rest) => match constant_of(o) {
@@ -86,12 +90,19 @@ namespace Native {
             branch(_, _, _, _, _) with (one, two) => if one { true } else { two },
             block(_, _, _, _, _) with (one, two) => if one { true } else { two },
             repeat(_, _, _, _, _) with (round) => round,
-            call(_, _, _, _, _) => false
+            call(_, _, f, _, _) => match given_of(f) {
+                None => false,
+                Some(_) => true
+            }
         }
     }
 
-    // For each routine whether it uses any, and then those of all routines, each once.
-    fn tables_outcome(parts: List<Part>) → Nat { 1 * as_number(append(map(parts, λ x => as_byte(if uses_table(x.code) { 1 } else { 0 })), all_constants(parts)(Nil)))(1) }
+    // For each routine whether it does. Then the numbers of those that the compiler doesn't make,
+    // and how many bytes they have. Then the tables of all routines, each once.
+    fn front_outcome(parts: List<Part>) → Nat {
+        let cs := given_calls(parts);
+        1 * as_number(append(map(parts, λ x => as_byte(if uses_front(x.code) { 1 } else { 0 })), append(listed_bytes(map(cs, Given::name)), append(Elf::number_bytes(8)(len(given_bytes(cs))), all_constants(parts)(Nil)))))(1)
+    }
 
     // ## One routine
     // The routines before it have their facts already. If it calls itself, its own come from
@@ -133,18 +144,19 @@ namespace Native {
         }
     }
 
-    // For a routine that comes after `before`, in a file with these tables: a one, the buffers that it changes, those
+    // For a routine that comes after `before`, in a file with these tables
+    // and these routines that the compiler doesn't make: a one, the buffers that it changes, those
     // that each way to return gives back, the pairs of buffers that callers may not mix up
     // with the words that their test takes, its words of stack, and its code. Or a zero and the reason why there is none.
-    fn outcome(rules: Optimize::Rules(), tables: List<u8>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
+    fn outcome(rules: Optimize::Rules(), tables: List<u8>, given: List<Given>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
         let better := Optimize::improved_part(Optimize::usual_tools(rules), x);
-        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, append(before, [Placed::mk(Nil, x, guard, start, facts, Nil)])));
-        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, before))).sums, better);
+        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, given, append(before, [Placed::mk(Nil, x, guard, start, facts, Nil)])));
+        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, given, before))).sums, better);
         let facts := Facts::mk(own.wrote, listed(len(x.f.ways))(own.back), 0);
         let o := trial(facts);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(start, o.start), m.done, x.f.ways);
-        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(o.conv, o.sums, better)) })(1)
+        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(m.ok, o.conv, o.sums, better)) })(1)
     }
 
     // ## The whole file

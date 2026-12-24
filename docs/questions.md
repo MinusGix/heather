@@ -7,50 +7,10 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 190. What is the running time of a function?
+### Answered on 24 December
 
-You asked on 24 December whether counting questions is the "real" complexity, or whether it should come from the compiler's language. [The answer, with an example](library/cost-design.md#is-that-the-real-complexity): it isn't the real one, and yes.
-
-- A binary search in a *linked* list asks 20 questions about a million elements, and still walks through the list to get to the middle. So "few questions" isn't "fast".
-- The compiler's language is data, so two programs for the same function can have different times. An operation has a price, and the time is the sum.
-- The program stays as one writes it. The compiler works out the dearest round, 9 operations for `lower_bound`. A person proves only how many rounds there are:
-
-```heather
-theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3
-```
-
-- (a) This is what running time means. Counting what is handed in stays for claims about a method, such as "no sort can do with fewer comparisons". *Recommended,* and a trial with `lower_bound` starts now.
-- (b) Handing in stays the main way.
-
-Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
-
-### 404. How library code is written
-
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
-
-#### 404. No values for places outside a matrix
-
-You said: a matrix should ask for proofs that a place is inside, and no junk values. Today an entry is a function of *all* numbers, and says 0 outside:
-
-```heather
-struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                              // today
-fn of(rows) { Matrix { entry: λ i j => rows.get(i).unwrap_or([]).get(j).unwrap_or(0) } }
-
-struct Matrix<K, m, n> { entry: ∀ i < m, ∀ j < n, K }                    // as you want it
-fn of(rows) { Matrix { entry: λ i j => rows[i][j] } }
-```
-
-`A[7, 9]` is refused in both, when it isn't inside. The difference is in definitions and in what a goal can show.
-
-The second form was tried on 24 December and lost, for three reasons. Two are weaknesses of our tools:
-
-1. **Sums.** `∑ k < n, A[i, k] * B[k, j]` needs `k < n` inside of the sum, and the library's sum gives its terms no proof. The trial had a second kind of sum. There should be one kind, and it gives the proof.
-2. **Two proofs of `k < n` are two different things to the checker,** so `A[i, k]` with one isn't `A[i, k]` with the other, and `rw` finds nothing. The kernel has a way out that the trial didn't use: a proposition in bars, `∥k < n∥`, says *that* it holds, and all proofs of it are the same.
-3. **`m + n` rows where `n + m` are expected** needs a step that changes the proofs. That is `↑A` (question 235).
-
-A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
-
-For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
+Nothing waits at the moment. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+[one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory).
 
 ### Needs some thought, and holds up little
 
@@ -109,7 +69,7 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **Wait** (changed on 24 December). A checker written in Lean, proved to follow the rules, now accepts 18,604 of the 19,378 declarations of `std`. A shortcut *there* costs no trust, since its proof covers it. So the small kernel may not need one. We are counting which proofs neither of the two finishes | The last commit of the kernel review |
+| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **No, it stays without** (24 December, after a count). A checker written in Lean, proved to follow the rules, has such shortcuts, and there they cost no trust, since its proof covers them. Of the 20,498 declarations of `std`, 84 are left that neither of the two finishes, down from 404. 68 of these compute with words, and that comes next in the Lean checker | The two commits with the shortcut are dropped, and nothing changes in the small kernel |
 | **102** | May the fast kernel take over what another part of the same run has just checked? Each module has a kernel of its own, and it checks all imports again. [Taking them over](../issues/kernel-takes-over-what-it-checked.md) would save 6% of the time for all of `lib/x86`, and next to nothing when you edit one file. It is trusted code | Not now. The gain is small for something that has to be right, and the design stays in the issue | Nothing is built before your answer |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? You want this kept open: a compiled *check* with a proof is what large theorems from outside need | Decide when a real file is too large for the kernel. Such a theorem would say that it rests on a run ([more](metaprogramming/tactics-in-heather-design.md#compiled-answers-question-285)) | Nothing |
@@ -203,7 +163,7 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
-| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
+| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Each had its own type | Yes. [Both have them](../lib/std/graph/README.md) since 2026-12-24, and it can go back | |
 | **66** | May a file say that something must be refused? `failing "only when both sides compute" { theorem wrong: 1 = 2 { Refl() } }` | Yes, after a check reports every error | |
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 

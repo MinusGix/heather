@@ -13,7 +13,7 @@ A program can start with room for two items, push enough to grow twice and read 
 `push` on the heap as compiled code, giving back after the last use, and `attempt`. These are steps 4 and 5 of the [memory design](../docs/native/memory-design.md#15-the-order-of-work).
 
 ## Resume
-Step 4 waits for references in the new compiler (assumptions 1, 3 and 6 in §14 of the design), and for the compiler to take the functions of the heap: it refuses `take`, `give` and `Pages::new` at the moment. [[optimizer-sums-with-constants]] has the cause and a change of 20 lines, for the optimizer session. With it all three compile. Then make a test of `examples/compiler-sketch/heap_for_c.c`.
+Step 4 waits for references in the new compiler (assumptions 1, 3 and 6 in §14 of the design). The compiler takes `take`, `give` and `Pages::new` of the heap, and a test runs them from C (`the_heap_runs_in_c`).
 
 ## Handoff
 On 2026-12-24 the heap with `Shelves` and the server on it, with master e75d0cda6, passed the full `scripts/test`: 1207 passed, 0 failed, 17 ignored (commit 2a13656aa). 413 of the proofs rest on the fast kernel alone ([[small-kernel-opens-numbers-under-succ]]). The machine's side of the two calls to Linux is asked for in [[heap-asks-linux-to-move-pages]].

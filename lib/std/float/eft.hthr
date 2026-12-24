@@ -1,4 +1,5 @@
 import self::round::core;
+import std::num::int::ring;
 
 // Directed bounds also give the sign of *any* faithful finite result.
 theorem below_mono(F: Format, x, y: Rat, xy: rLe(x, y), f, g: Finite(F), a: fBelow(F, x, f), b: fBelow(F, y, g)): fLe(F, f, g) = b.right(f, rle_trans(fval(F, f), x, y, a.left, xy));
@@ -1202,29 +1203,17 @@ theorem eft_guard_plus(F: Format, a, b, s: Int, ra: HRep(F, a), rb: HRep(F, b), 
 }
 
 theorem eft_guard_minus(F: Format, a, b, s: Int, ra: HRep(F, a), rb: HRep(F, b), rs: HRep(F, s), na: iLe(OfNat(0), a), nb: iLe(b, OfNat(0)), ba: iLe(int_neg(b), a), h: eft_bounds(F, iadd(a, b), s)): eft_guard(F, a, b, s) {
-    let v = int_neg(b);
-    let x = iadd(a, b);
-    let d = isub(a, v);
-    let e = under(iadd(a), neg_neg(b));
-    match ile_total(a, iadd(v, v)) {
-        Inl(big) => {
-            let r = eft_ster(F, a, v, ra, neg_exists(F, b, rb), eft_le_double(v, a, na, ba), big);
-            eft_guard_exact(F, a, b, s, ra, rb, eft_bound_exact(F, x, s, eft_reindex(F, d, x, e, r), h))
-        },
+    have v: HRep(F, int_neg(b)) := neg_exists(F, b, rb);
+    have back: isub(a, int_neg(b)) = iadd(a, b) := under(iadd(a), neg_neg(b));
+    match ile_total(a, iadd(int_neg(b), int_neg(b))) {
+        Inl(big) => eft_guard_exact(F, a, b, s, ra, rb, eft_bound_exact(F, iadd(a, b), s, eft_reindex(F, _, _, back, eft_ster(F, a, int_neg(b), ra, v, by linarith, big)), h)),
         Inr(small) => {
-            let grid = on_grid_add(0, a, b, eft_rep_grid(F, a, ra), eft_rep_grid(F, b, rb));
-            let sa = h(a, ra).right(le_respects(d, x, a, a, e, Refl(), eft_sub_upper(a, v, le_neg(b, OfNat(0), nb))));
-            let l = eft_half_lower(F, x, s, a, h, grid, ra, na, le_respects(a, a, iadd(d, d), iadd(x, x), Refl(), add_respects(d, x, d, x, e, e), eft_sub_half(a, v, small)));
-            let vs = eft_half_le(v, s, ile_trans(iadd(v, v), a, iadd(s, s), small, l));
-            let ns = ile_trans(OfNat(0), v, s, le_neg(b, OfNat(0), nb), vs);
-            let y = isub(s, b);
-            let sub = eft_ster(F, s, a, rs, ra, l, eft_le_double(s, a, na, sa));
-            ⟨sub, λ(t: Int, rt: HRep(F, t), ht: eft_bounds(F, y, t)) => {
-                let st = ht(s, rs).left(eft_sub_nonneg(s, b, nb));
-                let ts = eft_double_upper(F, y, t, s, ht, rt, rs, ns, iadd_le_mono_l(v, s, s, vs));
-                let ss = eft_dup(s, t, st);
-                let p = eft_ster(F, s, t, rs, rt, ts, eft_le_double(s, t, ile_trans(OfNat(0), s, t, ns, st), st));
-                ⟨p, eft_ster(F, a, t, ra, rt, ile_trans(t, iadd(s, s), iadd(a, a), ts, eft_dup(s, a, sa)), ile_trans(a, iadd(s, s), iadd(t, t), l, ss))⟩
+            have sa: iLe(s, a) := h(a, ra).right(by linarith);
+            have l: iLe(a, iadd(s, s)) := eft_half_lower(F, iadd(a, b), s, a, h, on_grid_add(0, a, b, eft_rep_grid(F, a, ra), eft_rep_grid(F, b, rb)), ra, na, by linarith);
+            ⟨eft_ster(F, s, a, rs, ra, l, by linarith), λ(t: Int, rt: HRep(F, t), ht: eft_bounds(F, isub(s, b), t)) => {
+                have st: iLe(s, t) := ht(s, rs).left(by linarith);
+                have ts: iLe(t, iadd(s, s)) := eft_double_upper(F, isub(s, b), t, s, ht, rt, rs, by linarith, by linarith);
+                ⟨eft_ster(F, s, t, rs, rt, ts, by linarith), eft_ster(F, a, t, ra, rt, by linarith, by linarith)⟩
             }⟩
         },
     }

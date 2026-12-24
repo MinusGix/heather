@@ -8,7 +8,10 @@ use crate::nesting;
 struct Writer {
     data: Vec<u8>,
     nodes: Vec<u8>,
-    ids: HashMap<Expr, (u32, usize)>,
+    /// Terms by address, and by what was written for them. Two equal terms from different places are
+    /// found by the second, without a comparison of all their parts.
+    seen: HashMap<*const Node, (u32, usize)>,
+    ids: HashMap<Vec<u8>, u32>,
     depth: usize,
     nesting: usize,
 }
@@ -121,7 +124,7 @@ impl Codec for L {
 
 impl Codec for Expr {
     fn write(&self, w: &mut Writer) -> Result<()> {
-        let (id, depth) = if let Some(&pair) = w.ids.get(self) {
+        let (id, depth) = if let Some(&pair) = w.seen.get(&(&**self as *const Node)) {
             pair
         } else {
             let outer = std::mem::take(&mut w.data);
@@ -136,10 +139,17 @@ impl Codec for Expr {
             if depth > nesting::limit() {
                 return Err(Error::Wire);
             }
-            w.nodes.append(&mut w.data);
-            w.data = outer;
-            let id = w.ids.len().try_into().map_err(|_| Error::Wire)?;
-            w.ids.insert(self.clone(), (id, depth));
+            let node = std::mem::replace(&mut w.data, outer);
+            let next = w.ids.len().try_into().map_err(|_| Error::Wire)?;
+            let id = match w.ids.get(&node) {
+                Some(&id) => id,
+                None => {
+                    w.nodes.extend(&node);
+                    w.ids.insert(node, next);
+                    next
+                }
+            };
+            w.seen.insert(&**self, (id, depth));
             (id, depth)
         };
         w.depth = w.depth.max(depth + 1);
@@ -310,6 +320,7 @@ pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
     let mut w = Writer {
         data: vec![],
         nodes: vec![],
+        seen: HashMap::default(),
         ids: HashMap::default(),
         nesting: 0,
         depth: 0,

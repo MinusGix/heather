@@ -1,6 +1,6 @@
 ---
 title: Connect the Lean consistency proof with what the kernel checks
-status: open
+status: closed
 labels: [kernel,soundness]
 area: heather-in-heather
 milestone: [none]
@@ -15,8 +15,8 @@ theorem about rules written down in Lean. Nothing proves that `crates/k1` follow
    each instance in use.
 2. **Done, in the kernels.** While they checked a constructor, earlier ones and η of a structure were already in the environment. The
    theorem only has the families there.
-3. **Open.** `CheckSound` has a checker in Lean for the core rules. With data types, perhaps 1,000 more lines, it could check
-   the library itself.
+3. **Done.** A [checker in Lean](../lean/k1/README.md#a-checker-that-runs) covers data types. By a proof, what it accepts follows
+   the rules, and it runs on the library. For some proofs it is [too slow](k1-lean-checker-too-slow.md).
 
 [What still separates the theorem from the Rust code](../docs/trust-base.md#1-the-rules) is one short list. What
 the theorem leaves out on purpose is in [the plan](../docs/kernel/k1-metatheory.md#what-this-theorem-doesnt-say).
@@ -29,3 +29,7 @@ the theorem leaves out on purpose is in [the plan](../docs/kernel/k1-metatheory.
   could give it. For records I found no way, because an earlier field can have an empty type while the first
   model has something in the record. So the kernels changed instead: both add constructors and projections after
   all of them are checked, and turn η on after that. `raw` already refused a block where one mentions another, so they accept the same blocks as before.
+- 2026-12-24: Step 3. `accept` in `lean/k1/K1/Accept.lean` checks a declaration and returns the proof. It accepts all of
+  `std/core` and 96% of `std`, and refuses none. For the rest it is too slow: [[k1-lean-checker-too-slow]].
+- 2026-12-24: `check` writes what it has read again and compares it with the file. The test `std_core_in_the_checker_in_lean` runs with
+  the others where Lean is installed.

@@ -1,0 +1,59 @@
+// One list copied over another. In a program this is one instruction for any number of bytes, and
+// not a loop.
+import std::core;
+import std::core::loop::{ chain };
+import std::num::nat;
+import std::data::list::list;
+import std::word;
+
+// `to` with its first items from `from`, for as long as both have some. It stays as long as it was.
+fn copied<A>(to, from: List<A>) → List<A> {
+    match to generalizing (from) {
+        Nil => Nil,
+        Cons(y, to) with (rest) => match from {
+            Nil => Cons(y, to),
+            Cons(x, from) => Cons(x, rest(from))
+        }
+    }
+}
+
+theorem copied_length<A>(to, from: List<A>): len(copied(to, from)) == len(to) {
+    match to generalizing (from) {
+        Nil => Refl(),
+        Cons(_, _) with (rest) => match from {
+            Nil => Refl(),
+            Cons(_, from) => map_eq(|n: Nat| Succ(n), _, _, rest(from))
+        }
+    }
+}
+
+// What was copied.
+theorem copied_at<A>(to, from: List<A>, k: Nat, there: k < len(to), some: k < len(from)): nth(copied(to, from), k) == nth(from, k) {
+    match to generalizing (from, k, there, some) {
+        Nil => false_elim(below_zero(k, there)),
+        Cons(_, to) with (rest) => match from generalizing (some) {
+            Nil => false_elim(below_zero(k, some)),
+            Cons(_, from) => match k generalizing (there, some) {
+                Zero => Refl(),
+                Succ(k) => rest(from, k, by omega, by omega)
+            }
+        }
+    }
+}
+
+// And what stayed.
+theorem copied_past<A>(to, from: List<A>, k: Nat, past: len(from) <= k): nth(copied(to, from), k) == nth(to, k) {
+    match to generalizing (from, k, past) {
+        Nil => Refl(),
+        Cons(_, _) with (rest) => match from generalizing (past) {
+            Nil => Refl(),
+            Cons(x, from) => match k generalizing (past) {
+                Zero => false_elim(by omega),
+                Succ(k) => rest(from, k, by omega)
+            }
+        }
+    }
+}
+
+// The same on bytes, for programs: `to` is changed in its place, by one instruction.
+fn copy_over(to, from: List<u8>) → List<u8> { copied(to, from) }

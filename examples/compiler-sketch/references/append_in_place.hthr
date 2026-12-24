@@ -9,13 +9,13 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
-import self::rules;
-import self::rules_right;
-import self::table;
-import self::check;
-import self::own_right;
-import self::check_right;
-import self::programs;
+import native::owning::rules;
+import native::owning::proofs::rules_right;
+import native::owning::table;
+import native::owning::check;
+import native::owning::proofs::own_right;
+import native::owning::proofs::check_right;
+import native::owning::examples::programs;
 
 namespace Places {
     namespace Short {

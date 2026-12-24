@@ -10,7 +10,7 @@ import self::core;
 namespace Lanes {
     // `total := op(total, value(i))` for all places. A round takes `n` values, and `gather` makes
     // `t` totals of them, which is often fewer: neighbours are added up at once.
-    fn fold_gathered<A>(n, t, m: Nat, op: A → A → A, unit: A, gather: Lanes(n, A) → Lanes(t, A), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A)) → A {
+    fn fold_gathered<A>(n, t, m: Nat, op: A → A → A, unit: A, gather: Lanes<A, n> → Lanes<A, t>, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes<A, n>) → A {
         let mut totals = all(t, unit);
         for k in m / n {
             totals := both(op, totals, gather(block(n * k, round_there(n, m, k, by omega))));
@@ -23,10 +23,10 @@ namespace Lanes {
     }
 
     // `n` totals side by side.
-    fn fold<A>(n, m: Nat, op: A → A → A, unit: A, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A)) → A { fold_gathered(n, n, m, op, unit, λ x => x, value, block) }
+    fn fold<A>(n, m: Nat, op: A → A → A, unit: A, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes<A, n>) → A { fold_gathered(n, n, m, op, unit, λ x => x, value, block) }
 
     // `n` totals side by side, each of `g` neighbours.
-    fn fold_groups<A>(n, g, m: Nat, op: A → A → A, unit: A, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n * g <= m → Lanes(n * g, A)) → A { fold_gathered(n * g, n, m, op, unit, neighbours(n, g, op, unit), value, block) }
+    fn fold_groups<A>(n, g, m: Nat, op: A → A → A, unit: A, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n * g <= m → Lanes<A, n * g>) → A { fold_gathered(n * g, n, m, op, unit, neighbours(n, g, op, unit), value, block) }
 }
 
 namespace Below<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { m: Nat }, value: (i: Nat) → i < m → A) {
@@ -70,14 +70,14 @@ namespace Below<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { m: Nat }, v
         }
     }
 
-    theorem block({ n: Nat }, b: Lanes(n, A), i: Nat, at: i <= m, there: i + n <= m, gives: ∀ j: Nat, ∀ h: i + j < m, j < n → nth(b.items, j) = Some(value(i + j, h))): below(laws, value, i + n, there) = op(below(laws, value, i, at), CommMonoid::total(laws, b.items)) {
+    theorem block({ n: Nat }, b: Lanes<A, n>, i: Nat, at: i <= m, there: i + n <= m, gives: ∀ j: Nat, ∀ h: i + j < m, j < n → nth(b.items, j) = Some(value(i + j, h))): below(laws, value, i + n, there) = op(below(laws, value, i, at), CommMonoid::total(laws, b.items)) {
         have full: len(b.items) = n := b.full;
         have there': i + len(b.items) <= m := by omega;
         chain(same(laws, value, by omega, there, there'), more(laws, value, i, b.items, at, there', λ j h less => gives(j, h, by omega)))
     }
 
     // A round: the totals of `n` places more.
-    theorem round({ n, t: Nat }, gather: Lanes(n, A) → Lanes(t, A), keeps: ∀ x: Lanes(n, A), CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), { block: (i: Nat) → i + n <= m → Lanes(n, A) }, gives: Gives(n, m, value, block), totals: Lanes(t, A), i: Nat, at: i <= m, there: i + n <= m, so_far: CommMonoid::total(laws, totals.items) = below(laws, value, i, at)):
+    theorem round({ n, t: Nat }, gather: Lanes<A, n> → Lanes<A, t>, keeps: ∀ x: Lanes<A, n>, CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), { block: (i: Nat) → i + n <= m → Lanes<A, n> }, gives: Gives(n, m, value, block), totals: Lanes<A, t>, i: Nat, at: i <= m, there: i + n <= m, so_far: CommMonoid::total(laws, totals.items) = below(laws, value, i, at)):
         CommMonoid::total(laws, (Lanes::both(op, totals, gather(block(i, there)))).items) = below(laws, value, i + n, there)
     {
         let sum := CommMonoid::total(laws);
@@ -93,7 +93,7 @@ namespace Below<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { m: Nat }, v
 }
 
 namespace Lanes {
-    theorem gathered_below<A>(n, t, m: Nat, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes(n, A) → Lanes(t, A), keeps: ∀ x: Lanes(n, A), CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A), gives: Gives(n, m, value, block)):
+    theorem gathered_below<A>(n, t, m: Nat, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes<A, n> → Lanes<A, t>, keeps: ∀ x: Lanes<A, n>, CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes<A, n>, gives: Gives(n, m, value, block)):
         fold_gathered(n, t, m, op, laws.laws.monoid.unit, gather, value, block) = Below::below(laws, value, m, le_refl(m))
     {
         let below := Below::below(laws, value);
@@ -117,13 +117,13 @@ namespace Lanes {
         chain(last(by omega), Below::same(laws, value, parts, _, _))
     }
 
-    theorem fold_below<A>(n, m: Nat, { op: A → A → A }, laws: CommMonoid<A>(op), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A), gives: Gives(n, m, value, block)):
+    theorem fold_below<A>(n, m: Nat, { op: A → A → A }, laws: CommMonoid<A>(op), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes<A, n>, gives: Gives(n, m, value, block)):
         fold(n, m, op, laws.laws.monoid.unit, value, block) = Below::below(laws, value, m, le_refl(m))
     {
         gathered_below(n, n, m, laws, λ x => x, λ _ => Refl(), value, block, gives)
     }
 
-    theorem groups_below<A>(n, g, m: Nat, { op: A → A → A }, laws: CommMonoid<A>(op), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n * g <= m → Lanes(n * g, A), gives: Gives(n * g, m, value, block)):
+    theorem groups_below<A>(n, g, m: Nat, { op: A → A → A }, laws: CommMonoid<A>(op), value: (i: Nat) → i < m → A, block: (i: Nat) → i + n * g <= m → Lanes<A, n * g>, gives: Gives(n * g, m, value, block)):
         fold_groups(n, g, m, op, laws.laws.monoid.unit, value, block) = Below::below(laws, value, m, le_refl(m))
     {
         gathered_below(n * g, n, m, laws, neighbours(n, g, op, laws.laws.monoid.unit), λ x => CommMonoid::of_groups(laws, g, n, x.items, x.full), value, block, gives)
@@ -141,13 +141,13 @@ theorem Below::of_loop<A>({ op: A → A → A }, laws: CommMonoid<A>(op), m: Nat
 
 // The same as the plain loop, for every `n` and every operation that may be grouped and ordered as
 // one likes. Heather finds `laws` by itself.
-theorem Lanes::fold_same<A>(n, m: Nat, op: A → A → A, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) }, gives: Gives(n, m, value, block), start: A):
+theorem Lanes::fold_same<A>(n, m: Nat, op: A → A → A, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> }, gives: Gives(n, m, value, block), start: A):
     op(start, Lanes::fold(n, m, op, laws.laws.monoid.unit, value, block)) = Loop::run(Loop::count(m, λ i total h => op(total, value(i, h))), (0, start))
 {
     chain(cong_fn(op(start), Lanes::fold_below(n, m, laws, value, block, gives)), flip(Below::of_loop(laws, m, value, start)))
 }
 
-theorem Lanes::fold_groups_same<A>(n, g, m: Nat, op: A → A → A, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n * g <= m → Lanes(n * g, A) }, gives: Gives(n * g, m, value, block), start: A):
+theorem Lanes::fold_groups_same<A>(n, g, m: Nat, op: A → A → A, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n * g <= m → Lanes<A, n * g> }, gives: Gives(n * g, m, value, block), start: A):
     op(start, Lanes::fold_groups(n, g, m, op, laws.laws.monoid.unit, value, block)) = Loop::run(Loop::count(m, λ i total h => op(total, value(i, h))), (0, start))
 {
     chain(cong_fn(op(start), Lanes::groups_below(n, g, m, laws, value, block, gives)), flip(Below::of_loop(laws, m, value, start)))

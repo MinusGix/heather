@@ -6,6 +6,7 @@
 //! several imported modules supply it, using it is an error and the full
 //! module path (`std::num::bounded::fits`) selects one.
 use super::*;
+use std::sync::Arc;
 
 /// How the importing module sees a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub(super) struct Names {
     hidden: HashMap<Box<str>, Vec<(u32, Access)>>,
     // First slot of each run of declarations from one module.
     origins: Vec<(u32, Box<str>)>,
+    /// All that an imported module rests on.
+    behind: Arc<HashMap<String, Arc<[String]>>>,
 }
 
 impl Names {
@@ -87,7 +90,23 @@ impl Names {
 
     /// Without module boundaries every slot belongs to one flat module.
     pub fn own(&self, id: u32) -> bool {
-        self.current.as_ref().or(self.origins.last().map(|(_, name)| name)).is_none_or(|current| self.origin(id) == Some(current))
+        self.current().is_none_or(|current| self.origin(id) == Some(current))
+    }
+
+    fn current(&self) -> Option<&str> { self.current.as_ref().or(self.origins.last().map(|(_, name)| name)).map(|name| &**name) }
+
+    /// How old a module is. It is younger than all that it rests on, and apart
+    /// from that the order of imports has no influence.
+    pub fn age<'a>(&self, module: &'a str) -> (usize, &'a str) {
+        if self.current() == Some(module) { return (usize::MAX, module) }
+        let known = self.behind.get(module).map(|all| all.len());
+        (known.or_else(|| self.origins.iter().position(|(_, name)| **name == *module)).unwrap_or(usize::MAX), module)
+    }
+
+    /// Whether whoever imports one of these has the other too. What this module
+    /// imports isn't tied to it: another import would change that.
+    pub fn brings(&self, modules: &[&str], other: &str) -> bool {
+        modules.iter().any(|m| *m == other || self.behind.get(*m).is_some_and(|all| all.iter().any(|name| name == other)))
     }
 
     /// A local declaration takes precedence over any import of that name.
@@ -204,6 +223,10 @@ impl Module {
             self.names.origins.push((self.count as u32, module.into()));
         }
     }
+
+    /// Say what each import rests on. Of two instances that are the same, the
+    /// one from the older module is taken.
+    pub fn rest_on(&mut self, behind: Arc<HashMap<String, Arc<[String]>>>) { self.names.behind = behind; }
 
     /// The module that declared a slot.
     pub fn origin(&self, id: u32) -> Option<&str> { self.names.origin(id) }

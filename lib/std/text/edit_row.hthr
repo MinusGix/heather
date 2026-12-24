@@ -6,9 +6,6 @@
 // of `ys`. An entry needs three others: the one above, the one on its left, and the
 // one in the corner between them. So one row is enough. It is overwritten from the
 // left, and `corner` keeps the entry that was overwritten last.
-//
-// This file must not know the orders of `std::finite`. They would change what
-// `a < b` means here: [[finite-orders-change-less-than-on-words]].
 import std::word;
 import std::core::condition;
 import std::core::loop;

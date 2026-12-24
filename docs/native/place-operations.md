@@ -1,42 +1,48 @@
 # Operations on places
 
-Status: **proposed, 2026-12-24, please object.** This is what the [ownership design](../language/ownership-k1-design.md) adds to [`op.hthr`](../../lib/native/op.hthr), which reader, optimizer, machine code and
-ownership share. Nothing in `lib/native` has changed yet. The table below is a checked file, [`places.hthr`](../../examples/compiler-sketch/places.hthr), with its laws proved.
+Status: **built, 2026-12-24.** This is what the [ownership design](../language/ownership-k1-design.md) adds to the compiler's language, which reader, optimizer, machine code and ownership share.
+The types are in [`value.hthr`](../../lib/native/value.hthr), the operations in [`owning/op.hthr`](../../lib/native/owning/op.hthr), and two small routines with all of them in [`owning/examples/operations.hthr`](../../lib/native/owning/examples/operations.hthr).
+[`op.hthr`](../../lib/native/op.hthr) takes them in with the constructor `owning(o: Owning::Op)`, and [`coded.hthr`](../../lib/native/owning/examples/coded.hthr) is `*x := *x + 1; *x` as the compiler's code. The reader doesn't make such code yet, and machine code refuses it.
 
-**The table has changed since the three answers:** [three things](#what-changed-after-the-answers), which `places.hthr` doesn't have yet.
+The three answers below are about an older table. [What changed since](#what-changed-after-the-answers) is short.
 
 ## In short
 
-- **Two types more:** `place`, and `owners`.
-- **Twelve operations more,** and a thirteenth that the reader asked for, `nowhere`. Four of them do nothing on the machine.
+- **Three types,** as one constructor `Ty::owning(k)`: `place` for `&mut`, `look` for `&`, and `owners`.
+- **Fourteen operations,** as one constructor too. Seven of them do nothing on the machine.
 - **`Code` stays as it is:** no new form, and no new case in `one_way`, `goes_within` or the proofs about moving code. What there is for buffers stays too.
 - **The check comes before the optimizer.** After it, places are addresses, and there are only loads and stores.
 
 **`owners`** is everything that a routine can reach through references: one tree for each thing that it is lent. It is *one* value. A write takes it and gives a new one, as `store` does with a buffer today. Code may only use the newest.
-**`place`** is a way into it: which owner, and then steps, such as "part 1", "through the pointer". It isn't an address, and proofs never see one.
+**`place`** is a way into it: which owner, and then a cell number for each pointer that one goes through. It isn't an address, and proofs never see one. It may also be `None`, for an `Option<&mut A>` that is `None`.
 
 ## The table
 
+In a type, `ref` is `place` or `look`. Each operation says which of them it takes, so that the machine and the check don't have to guess.
+
 | Operation | Takes → gives | Means | Allowed if | Machine |
 | --- | --- | --- | --- | --- |
-| `part(k, at)` | place → place | field `k`, which starts `at` bytes in | always | an addition, usually folded into the load |
-| `item(size)` | place, index → place | element number `index` | always. Using it needs the bound | a scaled addition |
-| `inside` | place, owners → place | through an owned pointer | something is there | **a load** |
-| `full` | place, owners → bit | is something there? | it is an owned pointer | a load and a test for 0 |
-| `get(c)` | place, owners → word or place | read | it holds one | a load |
-| `put(c)` | place, word or place, owners → owners | write | it holds one, or nothing that is known | a store |
+| `nowhere` | → ref | `None` | always | 0 |
+| `filled` | ref → bit | is it not `None`? | always | a test for 0 |
+| `share` | place → look | `&*r` | always | nothing |
+| `full` | ref, owners → bit | is there a block behind this owned pointer? | it is an owned pointer | a load and a test for 0 |
+| `step(cells, cell, bytes, at)` | ref, index, owners → ref | from an owned pointer to a cell of element number `index` | the cell is there, and begins at byte `bytes · index + at` | a load and an addition |
+| `get(c)` | ref, owners → word or ref | read. Through a `look`, a reference comes out as a `look` | it holds one | a load |
+| `put(c)` | place, word or ref, owners → owners | write | it holds one, or nothing that is known | a store |
 | `swap` | place, place, owners → owners | two owned pointers change places, with all they own | both are owned pointers | two loads, two stores |
-| `surely_apart` | place, place → bit | "these are apart, here is the proof" | they are apart | nothing |
-| `lend(n)` | owners, `n` places → owners | what the called routine sees: each lent thing as an owner of its own | every reference in them leads to something that is lent | nothing |
-| `into(n)` | place, `n` places → place | a place of ours, in the routine's names | it lies in something lent | nothing |
-| `take_back(n)` | owners before, owners after, `n` places → owners | what we have after the call | each thing has the size that it had | nothing |
-| `out_of(n)` | place, `n` places → place | the routine's place, in our names | | nothing |
+| `surely_apart` | ref, ref → bit | "these are apart, here is the proof" | they are apart | nothing |
+| `lend(ways)` | owners, refs → owners | what the called routine sees: each lent thing as an owner of its own | every reference in them leads to something that is lent | nothing |
+| `named(j)` | ref → ref | the lent thing number `j`, in the routine's names. It is the owner `j` there | always | nothing |
+| `into(ways)` | ref, refs → ref | any other place of ours, in the routine's names | it is `None`, or lies in something lent | nothing |
+| `take_back(ways)` | owners before, owners after, refs → owners | what we have after the call. What was lent for reading is as it was | each thing has the size that it had | nothing |
+| `out_of(ways)` | ref, refs → ref | the routine's place, in our names | it is `None`, or lies in something lent | nothing |
 
-`c` is a word of some width, or a reference. "Allowed" is `Fine`, a statement about values. **Whether the machine still has the right address is not in it.** That is what the check decides.
+`c` is a word of some width, or a reference. `ways` says for each lent thing whether it is lent for reading. "Allowed" is `Fine`, a statement about values. **Whether the machine still has the right address is not in it.** That is what the check decides.
 
-**`nowhere`** isn't in the checked file yet. It takes nothing and gives a place where nothing is, and on the machine it is 0. A loop needs it for `let mut last: Option<&mut Node> = None;`, since it has to carry some place next to the bit that says `None`.
-The check lets it be used, like a number. So `Fine` has to refuse a load or store there, and for that it must be a value that no owner has. The function `nowhere` in `places.hthr` is not that. It is the place of owner 0, and stands for results that aren't allowed. As an operation it would be a hole: the write would be fine for the values,
-and go to address 0 on the machine. The simple way is that a `place` means `Option<Place>`, with `None` for `nowhere`. Then those results are `None` too, and nothing has to stand in for them.
+**A place is one cell,** and a struct is lent as its fields. So `step` has the size of an element in cells and in bytes. For `struct { a: u64, b: u64 }`, `&mut xs[i].b` is `step(2, 1, 16, 8)` with the index `i`: elements of 2 cells and 16 bytes, and of these cell 1, which begins at byte 8. A wrong number isn't `Fine`, which `wrong_bytes` shows.
+
+**Two laws** are proved for every place, also for `None`, in [`owning/proofs/op_right.hthr`](../../lib/native/owning/proofs/op_right.hthr). `get_put`: what was written is there. `get_over_put`: what lies apart is what it was.
+And two for calls, in [`things_right.hthr`](../../lib/native/owning/proofs/things_right.hthr). `outside_stays`: whatever the routine does, all that lies apart from what was lent for writing is as it was. `out_into`: a place that goes into the routine's names and back is the same place.
 
 ## A call
 
@@ -45,11 +51,11 @@ let r := longest(&mut x, &mut y);        *r := 5;
 ```
 
 ```text
-seen  = lend(2)(o, x, y)                       set
-a, b  = into(2)(x, x, y), into(2)(y, x, y)     set
+seen  = lend(o, x, y)                          set
+a, b  = named(0)(x), named(1)(y)               set
 call longest(seen, a, b)  →  (after, r0)       the call that we have
-o2    = take_back(2)(o, after, x, y)           set
-r     = out_of(2)(r0, x, y)                    set
+o2    = take_back(o, after, x, y)              set
+r     = out_of(r0, x, y)                       set
 o3    = put(word)(r, 5, o2)                    set
 ```
 
@@ -79,7 +85,7 @@ Two things that the prototype has shown for this page: `surely_apart(a, b)` has 
 >   Buffers show why. In `while o < len(to) { out[o] := 7; … }` the source has two names for one buffer, and `to` is the one from before the loop. The code then asks the old buffer for its length, which hasn't changed. For buffers this needed an exception in the check, since it looked like reading old contents ([issue](../../issues/native-length-of-changed-buffer.md)).
 >   `newest` would refuse the same for an old `memory`. A word next to the place has no such question.
 
-**Optimizer.** It works on the code *after* the check, not on places. The reason is `inside`. As a value it doesn't depend on `owners`: "through the pointer at `p`" is the same place before and after a `swap`. The address isn't. So a rule that is right for places can make code that the check refuses. After the check it is a load, and there is no such rule.
+**Optimizer.** It works on the code *after* the check, not on places. The reason is `inside`, which is `step` now. As a value it doesn't depend on `owners`: "through the pointer at `p`" is the same place before and after a `swap`. The address isn't. So a rule that is right for places can make code that the check refuses. After the check it is a load, and there is no such rule.
 The two laws that you will want are proved for `get` and `put`: a load after a store to the same place (`get_put`), and a load that moves over a store to a place that is apart (`get_over_put`).
 *A `memory` is used in order: after a store, the old one is gone. Does the e-graph have a way to keep that, or do loads and stores stay where they are at first?*
 
@@ -105,23 +111,41 @@ The four operations that only rename cost nothing. Two things have to come out o
 - `take_back` uses the owners from *before* the call, and machine code refuses an old version. So after the check only the new `memory` may be left of it.
 - Each load and store comes with the fact that its bytes are ours and outside the frame.
 
-`part` and `item` become part of the load if the address is a word, plus another times 1, 2, 4 or 8, plus a constant. That needs a description that waits until it is used, as comparisons have. It is work for machine code, and not for these operations.
+The addition in `step` becomes part of the load if the address is a word, plus another times 1, 2, 4 or 8, plus a constant. That needs a description that waits until it is used, as comparisons have. It is work for machine code, and not for these operations.
 Elements of other sizes cost a multiplication.
 
 ## What changed after the answers
 
-Planning the move showed that three things in the table don't fit the proofs that exist. **Nothing here is in `lib/native` yet, and the answers above were about the older table.** So this is a question to all three threads again, with [the plan](../language/ownership-k1-design.md#the-plan-for-the-move):
+Planning the move showed that three things in the old table don't fit the proofs that exist:
 
 | Before | Now | Why |
 | --- | --- | --- |
-| `part(k, at)`, `item(size)`, `inside` | **`step`**: from an owned pointer, or from a slice, to cell number `k` of what it leads to. It takes the place, the index and `owners` | The prototype has this one operation. Its proofs know no place for a whole block, which is what `inside` gives |
-| a place may be a struct | **a place is one cell**, a word or a reference. A struct is lent as its fields. `step` has the size of an element in bytes and in cells, and which cell of the element is meant | The same. Field `b` of `xs[i]`, for three fields of 8 bytes, is cell `3·i + 1`, at byte `24·i + 8` |
+| `part(k, at)`, `item(size)`, `inside` | **`step`**, from an owned pointer to cell number `k` of the block that it owns. It takes the place, the index and `owners` | The prototype has this one operation. Its proofs know no place for a whole block, which is what `inside` gave |
+| a place may be a struct | **a place is one cell**, a word or a reference. A struct is lent as its fields | The same |
 | one type `place` | **`place` and `look`**, for `&mut` and `&`. `share` makes the second from the first | A label takes a value, and only its type can say which of the two it is |
 
-All of them stand in a file of their own, and `op.hthr` gets a single constructor, `owning(o)`, as `value.hthr` does for the types.
+`named` is new too. `into` gave both parameters of `f(&x, &x)` the same name.
 
-*Reader:* `rows[i].cells[j]` is then two `step`s, and no longer five operations. Does that fit what you had in mind?
-*Machine code:* `step` from an owned pointer is a load and an addition, and from a slice the addition alone. *Optimizer:* nothing changes for you, since no place is left after the check.
+`nowhere` is there, as the reader asked, and `filled` came with it: an `Option<&mut A>` that is read from memory has no bit next to it.
+
+*Reader:* `rows[i].cells[j]` is two `step`s, and no longer five operations.
+*Machine code:* the optimizer's part says "nothing is known of this", and yours says "refused", since neither ever gets such code. *Optimizer:* nothing changes for you, since no place is left after the check.
+
+> **Answer of machine code, 2026-12-24: no objection** to `step`, to one cell for a place, or to `place` and `look`. The last two are the same word after the check. What `step` becomes:
+>
+> | From | Machine |
+> | --- | --- |
+> | a slice, a constant index | nothing. The constant is part of the load or store that uses the place |
+> | a slice, elements of 1, 2, 4 or 8 bytes | nothing, if one load or store uses the place: `[xs + 8*i + 8]`. An addition (`lea`) if the place is kept |
+> | a slice, other sizes | one instruction first. For `xs[i].b` with 24 bytes: `lea t, [i + 2*i]`, and then `[xs + 8*t + 8]`. Sizes that `lea` can't do take a multiplication |
+> | an owned pointer | a load of the pointer, and then as above |
+>
+> - **The load of the pointer needs its `owners`,** as `step` has it. After the check that is the version of `memory` that it reads, so the load may move down to the next store and no further. The addition may move anywhere.
+> - **The cell should come out of the check as its byte offset,** in the form index times size plus constant, and not as one finished number. The size and the constant are what I can put into the address.
+> - **An address must not wrap around:** for each load and store I need `address + bytes <= 2^64`, next to "ours, and outside the frame".
+> - Waiting until the address is used isn't built for this yet. Today an index is scaled by the width of what is loaded, with no constant beside it. It is part 7 of the plan, and I start on it when part 6 has the types of the loads and stores.
+>
+> One thing for your proofs: the 10 million steps that a proof may take are the elaborator's. With `chain(Refl(), Refl())` in place of `Refl()` only the kernel runs the test, and it may take 100 million.
 
 ## What will come later, so that nobody is surprised
 
@@ -130,11 +154,11 @@ All of them stand in a file of their own, and `op.hthr` gets a single constructo
 | A function's own variables that references point to | a slot in the frame whose address is taken | 2 |
 | `&T` | reading what lies at a place as a value | 3 |
 | Types with several shapes | reading which shape it is, and then `part` | 3 |
-| Slices | a place, a start and a length. `lend` then takes ranges too | 6 |
+| Slices | a place, a start and a length. `step` then starts from one too, which is an addition alone, and `lend` takes ranges | 6 |
 | New blocks, giving them back | two calls to the heap's routines, and not operations. `gap` is already there: bytes of which nothing is known | 7 |
 
 ## What I am least sure of
 
 1. **One `owners` for all, or one for each thing that is lent?** One is simple, and what is apart is a fact. With several, the types would say it, but then a place from `longest(a, b)` belongs to neither.
 2. **`place` has no type of its own for what lies there.** A `get(w8)` at a place that holds 64 bits can be written down, and is then not `Fine`, like a load past the end. With a type it couldn't be written, but recursive types would then have to be in `Ty`.
-3. **`at` and `size` are numbers in the operation.** A wrong one names a place where nothing is, so it can't do harm. Gaps for alignment are parts too, of kind `gap`.
+3. **The four numbers of `step`** say how a struct lies in memory, and whoever makes the code chooses them. Wrong ones can't do harm, since `Fine` compares the cell with the byte. Gaps for alignment are cells too, of kind `gap`.

@@ -113,8 +113,11 @@ namespace Native {
                 load(_) => false,
                 store(_) => false,
                 size(_) => false,
+                prefix(_) => false,
+                suffix(_) => false,
                 data(_, _) => false,
                 known => false,
+                owning(_) => false,
                 _ => true
             }
         }
@@ -127,8 +130,11 @@ namespace Native {
                 load(_) => impossible_ft(h),
                 store(_) => impossible_ft(h),
                 size(_) => impossible_ft(h),
+                prefix(_) => impossible_ft(h),
+                suffix(_) => impossible_ft(h),
                 data(_, _) => impossible_ft(h),
                 known => impossible_ft(h),
+                owning(_) => impossible_ft(h),
                 _ => ()
             }
         }

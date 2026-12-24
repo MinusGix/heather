@@ -337,12 +337,25 @@ namespace Native {
                     size(w) => same_one(Op::size, widths(v, w)),
                     _ => None
                 },
+                prefix(v) => match b {
+                    prefix(w) => same_one(Op::prefix, widths(v, w)),
+                    _ => None
+                },
+                suffix(v) => match b {
+                    suffix(w) => same_one(Op::suffix, widths(v, w)),
+                    _ => None
+                },
                 high_product => match b {
                     high_product => Some(Refl()),
                     _ => None
                 },
+                owning(_) => None,
                 known => match b {
                     known => Some(Refl()),
+                    _ => None
+                },
+                random => match b {
+                    random => Some(Refl()),
                     _ => None
                 }
             }
@@ -370,7 +383,11 @@ namespace Native {
                 load(w) => 650 + width_number(w),
                 store(w) => 660 + width_number(w),
                 size(w) => 670 + width_number(w),
-                known => 611
+                owning(_) => 614,
+                prefix(w) => 680 + width_number(w),
+                suffix(w) => 690 + width_number(w),
+                known => 611,
+                random => 613
             }
         }
     }
