@@ -65,8 +65,11 @@ Whoever uses it leaves out `op` and `f`. Heather finds both in the loop, and the
 | `mixed(h, x)` | `mixed` | ``error: there is no instance of `CommMonoid<u64>(mixed)` `` |
 
 `Loop::count_in_lanes` is the same for `for i in m`, as in `Words::dot`. What it adds is any `value(i)`, and nobody has to say what `n` of them look like: a block is `Lanes::of(n, λ j => value(i + j))`.
-Four equations take it apart. `of_both` and `of_each` turn an operation on values into one on lanes, `of_all` is for a value that doesn't change, and `of_load` reads neighbours in a list at once.
+Four equations take it apart. `of_both` and `of_each` turn an operation on values into one on lanes, `of_all` is for a value that doesn't change, and `of_load` reads neighbours in a list at once. `of_lanes` is for a lane of what is there already.
 `Loop::each_in_groups` adds up neighbours first.
+
+Two more are for loops that write, in [`lanes/write.hthr`](../../lib/std/data/lanes/write.hthr). `Loop::write_in_lanes` is for `out[i] := xs[i] + ys[i]`, and finds the sum itself. `Loop::change_in_lanes` is for `out[i] := out[i] ⊕ key`. There one has to say what happens to the value, `λ i h x => x ⊕ key`. They need no law, since every place is written once.
+`Lanes::first_by` is the search with a `u64`. Its theorem has the library's `first_from` on the other side, and not yet the `while` of whoever writes `memchr`.
 
 ## Three ways to get there
 

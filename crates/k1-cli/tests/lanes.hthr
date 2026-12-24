@@ -72,3 +72,30 @@ theorem largest_found(xs: List<u32>, fits: len(xs) < pow(2, 64)): ∃ fast: u32,
 
 // By places, with two lists.
 theorem dot_found(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys), fits: m < pow(2, 64)): ∃ fast: u64, Words::dot(m, xs, ys, p, q) = fast { ⟨_, Loop::count_in_lanes(4, m, by omega, 0, fits)⟩ }
+
+// # Loops that write
+// The equation finds `xs[i] + ys[i]`. If a loop looks at what is there now, the change is given.
+fn added(xs, ys: List<u32>, h: len(xs) = len(ys), out: Buffer(u32, len(xs))) → Buffer(u32, len(xs)) {
+    let mut out = out;
+    for i in len(xs) {
+        out[i] := xs[i] + ys[i];
+    }
+    out
+}
+
+fn masked(m: Nat, key: u32, out: Buffer(u32, m)) → Buffer(u32, m) {
+    let mut out = out;
+    for i in m {
+        out[i] := out[i] ⊕ key;
+    }
+    out
+}
+
+theorem added_found(xs, ys: List<u32>, h: len(xs) = len(ys), out: Buffer(u32, len(xs)), fits: len(xs) < pow(2, 64)): ∃ fast: Buffer(u32, len(xs)), added(xs, ys, h, out) = fast { ⟨_, Loop::write_in_lanes(4, _, by omega, out, fits)⟩ }
+
+theorem masked_found(m: Nat, key: u32, out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), masked(m, key, out) = fast { ⟨_, Loop::change_in_lanes(4, m, by omega, out, λ i h x => x ⊕ key, fits)⟩ }
+
+// What a compiler makes of one block of it.
+theorem masked_block(m, i: Nat, key: u32, there: i + 4 <= m, now: Lanes(4, u32)): Lanes::change(4, m, λ i h x => x ⊕ key, i, there, now) = Lanes::both(BitVec::word_xor(32), now, Lanes::all(4, key)) {
+    chain(Lanes::of_both(BitVec::word_xor(32), _, λ _ _ => key), eq_congr(cong_fn(Lanes::both(BitVec::word_xor(32)), Lanes::of_lanes(now)), Lanes::of_all(key)))
+}

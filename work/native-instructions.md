@@ -11,13 +11,13 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 - Checking is linear in the length of the code. 128 instructions with a load in every four took 5.3 million kernel steps before, and take 0.35 million now.
 - 13,396 cases from real processors agree with the model, and none differs.
 - AES and GCM are in `lib/std/crypto` as the standards write them, with their examples, and decrypting gives the message back for every key. They say what the result is, and take a time that depends on the key, so they aren't for real use.
-- A plain loop with `for` equals one that takes `n` places in a round and counts with a `u64`. Heather finds the operation and what is added in the loop, for sums, products, counts of bits, `⊕`, `|` and the largest one, and says for a hash that there is no such law.
+- A plain loop with `for` equals one that takes `n` places in a round and counts with a `u64`. Heather finds the operation and what is added in the loop, for sums, products, counts of bits, `⊕`, `|` and the largest one, and says for a hash that there is no such law. Loops that write have the same, without a law.
 - The full test passed on 24 December at c15312af, with `master` 88202183 merged in: 1,164 passed, 0 failed. Vectors in the library and SHA-256 by four are in that commit, and it can be merged as it is. `lib/native` of the machine-code branch, as it was that day, checks over the new `lib/x86` without a change.
 
 ## Remaining
 - No locked forms, AVX-512, x87, FS or GS. [[x86-view-more-instructions]] has the list.
 - The compiler doesn't choose any of the new instructions yet. [How a program gets vectors](../docs/native/vectors-in-the-source.md) has the plan. Its library part is done (`lib/std/data/lanes.hthr`, `lib/std/crypto/sha2_lanes.hthr`), with the equations for the reader (`lib/std/data/lanes/word.hthr`). Next is a second row of registers in `lib/native/machine`, together with the machine-code session.
-- A loop that writes and a search have their theorems, but count with a `Nat` still. They need the form of `lanes/word` before the reader can use them.
+- The search has its loop with a `u64` too (`Lanes::first_by`). What's missing is an equation with the `while` that somebody would write on its left.
 - A proof can't change how floating point rounds, or say which floating-point flags were raised.
 - If a proof compares two long vector values in the wrong form, the kernel computes them bit by bit and runs out of steps ([[k1-projection-against-a-slice]]). Stating the fact for any function avoids it.
 
