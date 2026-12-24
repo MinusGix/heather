@@ -1,0 +1,21 @@
+// Routines that call themselves last. The compiler makes loops of these calls, and
+// `optimized.hthr` counts those that are left.
+import std::word;
+import native::native;
+import native::forms;
+
+// What divides both, by Euclid.
+fn common(a, b: u64) → u64 decreases b.toNat() { if some: b != 0 { common(b, a % b) } else { a } }
+
+fn common::native → Native(common) { by read }
+
+// The places in `free` one after another, and in each of them the ones below. The first call isn't the last thing that
+// happens, so it stays a call.
+fn places(free: u32, sum: u64) → u64 decreases free.toNat() {
+    if some: free != 0 {
+        let less := free & (free - 1);
+        places(less, places(less, sum + 1))
+    } else { sum }
+}
+
+fn places::native → Native(places) { by read }

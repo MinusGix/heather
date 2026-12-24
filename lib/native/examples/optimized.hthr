@@ -6,6 +6,7 @@ import native::native;
 import native::compile;
 import native::optimize::rounds;
 import native::optimize::tools;
+import self::again;
 import self::arms;
 import self::buffers;
 import self::choosing;
@@ -77,6 +78,13 @@ namespace Native {
         fn jumps_before({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, n.code) }
 
         fn jumps_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
+
+        fn calls_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { len(calls_in(Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code))) }
+
+        // A last call of the function itself is the next round of a loop.
+        theorem common_is_a_loop: calls_after(common::native) = 0 { Refl() }
+
+        theorem places_calls_once: calls_after(places::native) = 1 { Refl() }
 
         fn is_choice(o: Op) → Bool {
             match o {

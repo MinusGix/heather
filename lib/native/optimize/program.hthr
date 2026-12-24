@@ -13,6 +13,7 @@ import native::program;
 import native::program::{ Native::Within };
 import native::native;
 import native::machine::parts;
+import self::again;
 import self::pieces;
 import self::grow;
 import self::facts;
@@ -25,7 +26,10 @@ namespace Native {
         // none of the examples.
         fn usual_rounds → Nat { 1 }
 
-        fn improved_code(t: Tools(facts()), f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)) { improved(facts(), t, usual_rounds, f.ways, f.params) }
+        fn walked_code(t: Tools(facts()), f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)) { improved(facts(), t, usual_rounds, f.ways, f.params) }
+
+        // A last call of the routine itself becomes a loop first, so that the rest sees one.
+        fn improved_code(t: Tools(facts()), f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)) { λ c => walked_code(t, f)(looped(f, c)) }
 
         fn improved_part(t: Tools(facts()), x: Part) → Part { Part::mk(x.f, improved_code(t, x.f)(x.code)) }
 
@@ -35,35 +39,32 @@ namespace Native {
             map(parts, improved_part(t))
         }
 
-        fn then_some<A, B>(f: A → B, x: Option<A>) → Option<B> {
-            match x {
-                None => None,
-                Some(x) => Some(f(x))
-            }
-        }
-
-        theorem moved_improved(t: Tools(facts()), name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, c: Code(u, Table::of_list(a))): Native::moved(a, b, u, w, p, q, improved(facts(), t, usual_rounds, u, a)(c)) == then_some(improved(facts(), t, usual_rounds, w, b), Native::moved(a, b, u, w, p, q, c)) {
+        // What is done to each routine by itself is done to one that is found by its name.
+        theorem moved_by(g: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)), name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, c: Code(u, Table::of_list(a))): Native::moved(a, b, u, w, p, q, g(Routine::mk(name, a, u))(c)) == then_some(g(Routine::mk(name, b, w)), Native::moved(a, b, u, w, p, q, c)) {
             match p {
                 None => Refl(),
                 Some(p) => match q {
                     None => Refl(),
-                    Some(q) => J(|b: List<Ty>, p: a == b| Native::moved(a, b, u, w, Some(p), Some(q), improved(facts(), t, usual_rounds, u, a)(c)) == then_some(improved(facts(), t, usual_rounds, w, b), Native::moved(a, b, u, w, Some(p), Some(q), c)), J(|w: Ways(), q: u == w| Native::moved(a, a, u, w, Some(Refl()), Some(q), improved(facts(), t, usual_rounds, u, a)(c)) == then_some(improved(facts(), t, usual_rounds, w, a), Native::moved(a, a, u, w, Some(Refl()), Some(q), c)), Refl(), q), p)
+                    Some(q) => J(|b: List<Ty>, p: a == b| Native::moved(a, b, u, w, Some(p), Some(q), g(Routine::mk(name, a, u))(c)) == then_some(g(Routine::mk(name, b, w)), Native::moved(a, b, u, w, Some(p), Some(q), c)), J(|w: Ways(), q: u == w| Native::moved(a, a, u, w, Some(Refl()), Some(q), g(Routine::mk(name, a, u))(c)) == then_some(g(Routine::mk(name, a, w)), Native::moved(a, a, u, w, Some(Refl()), Some(q), c)), Refl(), q), p)
                 }
             }
         }
 
         theorem the_code_improved(t: Tools(facts()), x: Part, f: Routine): the_code(improved_part(t, x), f) == then_some(improved_code(t, f), the_code(x, f)) {
-            have by_name: (z: Bool) → (match z {
+            have by_name: (z: Bool) → same(x.f.name, f.name) == z → (match z {
                 false => None,
                 true => Native::moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), improved_code(t, x.f)(x.code))
             }) == then_some(improved_code(t, f), match z {
                 false => None,
                 true => Native::moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), x.code)
             }) := |z| match z {
-                false => Refl(),
-                true => moved_improved(t, f.name, x.f.params, f.params, x.f.ways, f.ways, _, _, x.code)
+                false => |_| Refl(),
+                true => |h| {
+                    let old = Native::moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), x.code);
+                    (moved_by(improved_code(t), x.f.name, x.f.params, f.params, x.f.ways, f.ways, _, _, x.code)).trans(mapped(|n: Nat| then_some(improved_code(t, Routine::mk(n, f.params, f.ways)), old), same_sound(_, _, h)))
+                }
             };
-            by_name(same(x.f.name, f.name))
+            by_name(same(x.f.name, f.name), Refl())
         }
 
         theorem or_later_then<A, B>(f: A → B, x, y: Option<A>, z: Option<B>, h: z == then_some(f, y)): or_later(then_some(f, x), z) == then_some(f, or_later(x, y)) {
@@ -80,23 +81,25 @@ namespace Native {
             }
         }
 
-        theorem once_improved(t: Tools(facts()), D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways)): RunsOnce(D, f, body, v, x) → RunsOnce(D, f, then_some(improved_code(t, f), body), v, x) {
+        theorem once_walked(t: Tools(facts()), D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways)): RunsOnce(D, f, then_some(looped(f), body), v, x) → RunsOnce(D, f, then_some(improved_code(t, f), body), v, x) {
             match body {
                 None => |h| h,
-                Some(c) => improved_goes(facts(), t, D, usual_rounds, f.ways, f.params, v, x, c)
+                Some(c) => improved_goes(facts(), t, D, usual_rounds, f.ways, f.params, v, x, looped(f, c))
+            }
+        }
+
+        theorem walked_runs(t: Tools(facts()), parts: List<Part>, depth: Nat): Native::Within(RunsTo(looped_all(program_of(parts)), depth), RunsTo(program_of(map(parts, improved_part(t))), depth)) {
+            let p = program_of(parts);
+            let q = program_of(map(parts, improved_part(t)));
+            match depth {
+                Zero => |f, v, x, h| h,
+                Succ(depth) with (ih) => |f, v, x, h| carry(|body: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, depth), f, body, v, x), _, _, (program_improved(t, f, parts)).symm, once_walked(t, RunsTo(q, depth), f, p(f), v, x, once_within(RunsTo(looped_all(p), depth), RunsTo(q, depth), ih, f, looped_all(p)(f), v, x, h)))
             }
         }
 
         // With calls that go as deep as before, the improved routines return what the routines
         // return.
-        theorem improved_runs(t: Tools(facts()), parts: List<Part>, depth: Nat): Native::Within(RunsTo(program_of(parts), depth), RunsTo(program_of(map(parts, improved_part(t))), depth)) {
-            let p = program_of(parts);
-            let q = program_of(map(parts, improved_part(t)));
-            match depth {
-                Zero => |f, v, x, h| h,
-                Succ(depth) with (ih) => |f, v, x, h| carry(|body: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, depth), f, body, v, x), _, _, program_improved(t, f, parts), once_improved(t, RunsTo(q, depth), f, p(f), v, x, once_within(RunsTo(p, depth), RunsTo(q, depth), ih, f, p(f), v, x, h)))
-            }
-        }
+        theorem improved_runs(t: Tools(facts()), parts: List<Part>, depth: Nat): Native::Within(RunsTo(program_of(parts), depth), RunsTo(program_of(map(parts, improved_part(t))), depth)) { |f, v, x, h| walked_runs(t, parts, depth)(f, v, x, looped_runs(program_of(parts), depth)(f, v, x, h)) }
 
         theorem improved_returns(rules: Rules(), parts: List<Part>): Native::Within(Returns(program_of(parts)), Returns(program_of(improved_parts(rules, parts)))) { |f, v, x, h| ⟨h.witness, improved_runs(usual_tools(rules), parts, h.witness)(f, v, x, h.proof)⟩ }
     }
