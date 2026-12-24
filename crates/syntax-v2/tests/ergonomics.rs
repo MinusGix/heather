@@ -20,6 +20,16 @@ fn binding_and_pattern_round_trips() {
     }
 }
 
+/// The `=` in the braces of `with` isn't the one before a proof, in a `have` as in a `theorem`.
+#[test]
+fn an_update_can_stand_in_a_claim() {
+    let claim = "v = v with { rip = f(v) }";
+    for src in [format!("theorem t(v: V): {claim} {{ p }}"), format!("theorem t(v: V): P {{ have h: {claim} := p; h }}"), format!("theorem t(v: V): P {{ have h: {claim} = p; h }}")] {
+        let printed = format_ast(&parse_decl(&src).unwrap_or_else(|e| panic!("{src}: {e:?}")));
+        assert!(printed.contains("with {"), "{printed}");
+    }
+}
+
 /// Statements can lead up to what a theorem says. They mean the same as a block.
 #[test]
 fn a_claim_can_follow_statements() {

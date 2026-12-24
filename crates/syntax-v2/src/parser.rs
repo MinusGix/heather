@@ -1239,7 +1239,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 // block belongs to the existential, even after a proof '='.
                 LBrace if goal && (depth > 0 && pending == 0 || i > 0 && rest[i-1].kind == Comma) => braces = 1,
                 // Require an update field: 'with' can itself be a name before a proof.
-                LBrace if goal && i >= 2 && !matches!(rest[i-2].kind, Dot | Scope) && rest[i-1].kind == Ident
+                LBrace if i >= 2 && !matches!(rest[i-2].kind, Dot | Scope) && rest[i-1].kind == Ident
                     && &self.source[rest[i-1].span] == "with"
                     && matches!(&rest[i+1..], [Token { kind: Ident | Inst, .. },
                         Token { kind: Assign, .. }, ..]) => braces = 1,
