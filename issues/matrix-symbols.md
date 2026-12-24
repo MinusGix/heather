@@ -30,6 +30,20 @@ What one wants to write about matrices, and what there is today ([design](../doc
    The bound is then `i < m ∧ j < n`, for which see [[omega-proves-and]]. A sum over `k` also needs [[sum-body-knows-its-range]].
 4. **Goals** should show the same. They print `Matrix::mul(A, B)` and `A.entry(i, j)`.
 
-## Done when
+## Done
 
-`(A * B) * C ≈ A * (B * C)` and `(A * B)ᵀ ≈ Bᵀ * Aᵀ` can be written like that for three sizes, and the goal shows them so.
+2026-12-24: `fn Matrix::mul as *`, `fn Matrix::scale as *` and `fn Matrix::transpose as ᵀ` are possible
+([rules](../docs/language/class-notation-design.md), "Two types"). The function comes before the class for square matrices,
+so theorems about all sizes fit. The tests are in `crates/k1-cli/tests/matrices.hthr`, with `mul_assoc` for four sizes, `transpose_mul` and `scale_mul`.
+
+A goal shows an entry as `A.entry(i, j)`, which is what `A[(i, j)]` stands for. The proof that it is in range isn't in the term.
+
+## Open
+
+`A[i, j]` for `A[(i, j)]` is question 233 in [questions](../docs/questions.md). It is built on the branch `claude/matrix-entries`: seven lines in the parser and
+seven where goals are shown. With `A[i, j, k]` it says "unsupported expression", since a tuple has two parts. Close this issue with it.
+
+## Log
+
+- 2026-12-24: `lib/std/linear/matrix.hthr` is written, with `A.mul(B)`, `A.transpose` and `A.at(i, j)`. About goals: if a field of an instance is a function with a name, goals show that name, `Matrix::add(A, B)`. With `λ A B => …` in its place they show `A + B`. So `+` has a `λ` there, and `*` for square matrices shows as `Matrix::mul(A, B)`.
+- 2026-12-24: `lib/std/linear/matrix.hthr` is written with `A * B` and `Aᵀ`. `dot_transpose` is one `rw` now. Goals show `A * B` for square matrices too.

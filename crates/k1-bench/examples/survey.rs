@@ -52,7 +52,7 @@ fn run() {
         let entries = [path.clone(), root.join("native/native.hthr"), root.join("native/forms.hthr")];
         let entries: Vec<_> = entries.iter().map(PathBuf::as_path).collect();
         let mut all = files::discover_all(&entries, files::Roots::from(root)).unwrap();
-        all.push(files::Source { path: ASKING.into(), text: head.clone(), name: ASKING.into(), library: false, imports: vec!["native::native".into(), "native::forms".into(), module.clone()] });
+        all.push(files::Source { path: ASKING.into(), text: head.clone(), name: ASKING.into(), library: false, refused: vec![], imports: vec!["native::native".into(), "native::forms".into(), module.clone()] });
         let built = match heather_k1_modules::open_files(Path::new(cache), &all) { Ok(b) => b, Err(e) => { println!("{module}\tbuild: {}", e.to_string().lines().next().unwrap_or("")); continue } };
         built.with_client(ASKING, |client| {
             for name in &names {

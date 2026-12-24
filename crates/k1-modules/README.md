@@ -179,8 +179,8 @@ known before.
 
 In the end all have to agree on every definition and statement, and each proof comes
 from the thread that found it. If something differs, one thread checks the module
-again. After an error, the others go on as far as that declaration, so the first error
-of the module is the one that is shown. The cache has the same bytes either way. A module that uses `grind` or its own
+again. After an error, the others go on as far as that declaration, so the module
+fails with its first error. The cache has the same bytes either way. A module that uses `grind` or its own
 tactics stays on one thread, because those look at whether something is proved.
 
 The loader takes what a checked declaration doesn't say, such as labels and

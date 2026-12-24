@@ -15,7 +15,7 @@ mod watch;
 use args::Args;
 use files::diagnostic;
 use heather_k1::wire;
-use heather_k1_modules::{Caches, files};
+use heather_k1_modules::{Caches, Failures, failures, files};
 use heather_syntax_v2 as syntax;
 use std::{
     env, fs,
@@ -45,16 +45,18 @@ impl Workspace {
 
     fn caches(&self) -> Caches<'_> { Caches { own: &self.own, library: &self.library } }
 
-    fn build(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
-        heather_k1_modules::build_files(self.caches(), files).map_err(|e| e.to_string())
+    /// To ask with the file `questions`, which nobody wrote.
+    fn open<'a>(&self, files: &'a [files::Source], questions: &str) -> Result<heather_k1_modules::Opened<'a>, String> {
+        heather_k1_modules::open_files(self.caches(), files).map_err(|e| failures(e).map_or_else(|e| e, |found| found.without(questions).report()))
     }
 
-    fn open<'a>(&self, files: &'a [files::Source]) -> Result<heather_k1_modules::Opened<'a>, String> {
-        heather_k1_modules::open_files(self.caches(), files).map_err(|e| e.to_string())
-    }
-
-    fn check(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
-        heather_k1_modules::check_files(self.caches(), files).map_err(|e| e.to_string())
+    /// What is wrong in these files is not an error of the check itself.
+    fn check(&self, files: &[files::Source], all: bool) -> Result<Result<heather_k1_modules::Build, Failures>, String> {
+        let result = if all { heather_k1_modules::build_files(self.caches(), files) } else { heather_k1_modules::check_files(self.caches(), files) };
+        match result {
+            Ok(build) => Ok(Ok(build)),
+            Err(e) => failures(e).map(Err),
+        }
     }
 }
 

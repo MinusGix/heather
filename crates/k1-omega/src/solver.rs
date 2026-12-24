@@ -293,7 +293,8 @@ impl Work<'_> {
     }
 
     // Eliminating a variable loses no integer solutions when it has
-    // coefficient one in all its upper bounds or in all its lower bounds.
+    // coefficient one in all its upper bounds or in all its lower bounds, or
+    // in an equation, which gives its value: `n = 4 * a`.
     // Take such a variable first, and then the one that makes the fewest rows.
     fn exact(&mut self, rows: &[Row], vars: &BTreeSet<u32>) -> Result<Option<u32>> {
         let mut best = None;
@@ -306,7 +307,11 @@ impl Work<'_> {
                 if k < 0 { below += 1; low = low.min(k); }
             }
             low = low.checked_neg().ok_or(Overflow)?;
-            let rank = (high > 1 && low > 1, above * below, i);
+            let whole = high == 1 || low == 1 || {
+                self.f.charge(above * below)?;
+                rows.iter().filter(|p| p.lin.at(i) == 1).any(|p| rows.iter().any(|q| p.lin.opposes(&q.lin)))
+            };
+            let rank = (!whole, above * below, i);
             if best.is_none_or(|b| rank < b) { best = Some(rank) }
         }
         Ok(best.map(|b| b.2))

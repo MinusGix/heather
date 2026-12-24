@@ -50,8 +50,12 @@ In a project, checks every file in src, or only the ones you name.
 
 `import std::…;` reads Heather's library, which `heather --version` shows.
 Directories select .hthr files recursively. `self::` and `super::` import
-relative to the importing file. The first error is printed as
-path:line:column with the source line.
+relative to the importing file.
+
+Every error and every ?hole is printed as path:line:column with the source
+line, 100 of them at most, and then how many there are. What uses something
+with an error gets no error of its own: a note names it. A file that imports
+one with errors isn't checked.
 
   heather check
   heather check src/main.hthr",

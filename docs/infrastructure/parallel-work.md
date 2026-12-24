@@ -40,14 +40,15 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-On `master` are the optimizer, the reader that reads each loop once, object files, a proof about the program that `heather run` starts, machine code whose loops test at their end, a heap, the system calls of a whole run,
-interval trees, many values side by side with SHA-2 on vectors, UTF-8 and edit distance, the functions on real numbers with their digits, a cheaper `ring`, the ownership
-prototype with its check for whole programs, and the Lean proof that data types keep the logic consistent.
-`claude/next` holds what is being tested together before it goes there: one product on ℕ (`*` computes), the optimizer's facts about loops, a function's own variables in the ownership
-prototype and its references that only read, Dijkstra on any graph, a register allocator that spills only if needed, a small `cat` that is proved for every run,
-`rw` along the ≈ of each part, builds that don't load the proofs of the optimizer's rules, and AES, GCM and loops over lanes.
+On `master` are the optimizer, the reader that reads each loop once, object files, a proof about the program that `heather run` starts, machine code whose loops test at their end and that can
+lend a function the output, a heap, the system calls of a whole run, a small `cat`, interval trees, AES and GCM, loops over lanes, Dijkstra on any graph, a register allocator that spills only if
+needed, UTF-8 and edit distance, the functions on real numbers with their digits, one product on ℕ (`*` computes), `rw` along the ≈ of each part, the ownership prototype with its check for whole
+programs, the Lean proof that data types keep the logic consistent, and a choice between two words without a jump.
+`claude/next` holds what is being tested together before it goes there: matrices and their symbols, `d ∣ n` and `λ => e`, patterns that name their fields, undo and congruence closure, a check that
+shows every error, and slices in the ownership prototype.
 
-1. System calls in the compiler's language, matrices, and a heap for large blocks, in whatever order they are tested. Each merges `master` first.
+1. The rule for instances (question 286), which merges `claude/next` first, since both changed how an operator finds its meaning.
+   Then `heather run` in less than 2 seconds, a `cat` with file names, and a heap for large blocks, in whatever order they are tested. Each merges `master` first.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.
@@ -60,7 +61,7 @@ When a thread finishes, the next one in this list starts that isn't waiting for 
 | --- | --- | --- |
 | 145 | ARM: the view of one thread. The [design](../native/arm-design.md) is written, by the thread of the race | questions 270 and 271 in [questions.md](../questions.md) |
 | 146 | Several threads: whoever holds a lock can reason as if alone | step 4 of [ownership](../language/ownership-k1-design.md#12-the-order-of-work-and-the-questions) |
-| 149 | Tactics written in Heather | question 280 in [questions.md](../questions.md). The [comparison of designs](../metaprogramming/tactics-in-heather-design.md) is written |
+| 149 | Tactics written in Heather | nothing any more: Minus agreed on 2026-12-24. Reading for `ring` by instances comes first, after the rule for instances. The [comparison of designs](../metaprogramming/tactics-in-heather-design.md) is written |
 
 A library thread first finishes one file for Minus to read. The others are written like it.
 

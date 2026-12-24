@@ -757,6 +757,10 @@ fn wrong_requests_are_refused() {
     }
     let (good, said) = at.heather(&["build", "axiom.hthr", "--export", "inc", "--obj", "f.o"]);
     assert!(!good && said.contains("axiom.hthr has the axiom `trusted`"), "{said}");
+    // It shows every error, and counts no file that isn't there.
+    at.write("wrong.hthr", &format!("{IMPORTS}fn inc(x: u8) → u8 {{ true }}\nfn dec(x: u8) → u8 {{ false }}\n"));
+    let (good, said) = at.heather(&["build", "wrong.hthr", "--export", "inc", "--obj", "f.o"]);
+    assert!(!good && said.matches(": error: ").count() == 2 && said.trim_end().ends_with("\n2 errors in 1 file"), "{said}");
     // A precondition may mention a `spec fn`.
     let (good, said) = at.heather(&["build", "f.hthr", "--export", "small", "--obj", "small.o"]);
     assert!(good, "{said}");

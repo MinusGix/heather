@@ -1,23 +1,23 @@
 // Divisibility of natural numbers.
 //
-// `Divides(d, n)` says that `n % d = 0`, so `Refl()` proves it for numbers that
+// `d ∣ n` says that `n % d = 0`, so `Refl()` proves it for numbers that
 // are written down. Proofs use the other reading, that `n = d * k` for some `k`:
 // `factor` gives the `k`, and `of` takes one.
 export import self::division;
 
-theorem seven_divides: Divides(7, 1001) { Refl() }
+theorem seven_divides: 7 ∣ 1001 { Refl() }
 
-theorem Divides::no_rest(d, n: ℕ, h: Divides(d, n)): n % d = 0 { h }
+theorem Divides::no_rest(d, n: ℕ, h: d ∣ n): n % d = 0 { h }
 
 register omega Divides::no_rest;
 
 namespace Divides {
-    theorem factor({ d, n: ℕ }, h: Divides(d, n)): ∃ k: ℕ, n = d * k {
+    theorem factor({ d, n: ℕ }, h: d ∣ n): ∃ k: ℕ, n = d * k {
         have parts: d * (n / d) + n % d = n := Nat::div_add_mod(n, d);
         ⟨n / d, by omega⟩
     }
 
-    theorem of({ d, n: ℕ }, k: ℕ, h: n = d * k): Divides(d, n) {
+    theorem of({ d, n: ℕ }, k: ℕ, h: n = d * k): d ∣ n {
         match d generalizing (h) {
             0 => by omega,
             c + 1 => {
@@ -27,57 +27,57 @@ namespace Divides {
         }
     }
 
-    theorem iff(d, n: ℕ): Divides(d, n) ↔ ∃ k: ℕ, n = d * k {
+    theorem iff(d, n: ℕ): d ∣ n ↔ ∃ k: ℕ, n = d * k {
         ⟨λ h => factor(h), λ h => of(h.witness, h.proof)⟩
     }
 
-    theorem refl(n: ℕ): Divides(n, n) { of(1, by ring) }
+    theorem refl(n: ℕ): n ∣ n { of(1, by ring) }
 
-    theorem of_zero({ n: ℕ }, h: Divides(0, n)): n = 0 {
+    theorem of_zero({ n: ℕ }, h: 0 ∣ n): n = 0 {
         calc {
             n = n % 0 := by rw(mod_zero(n)),
             _ = 0 := h,
         }
     }
 
-    theorem one(n: ℕ): Divides(1, n) { of(n, by ring) }
+    theorem one(n: ℕ): 1 ∣ n { of(n, by ring) }
 
-    theorem zero(n: ℕ): Divides(n, 0) { of(0, by ring) }
+    theorem zero(n: ℕ): n ∣ 0 { of(0, by ring) }
 
-    theorem trans({ a, b, c: ℕ }, h: Divides(a, b), g: Divides(b, c)): Divides(a, c) {
+    theorem trans({ a, b, c: ℕ }, h: a ∣ b, g: b ∣ c): a ∣ c {
         let ⟨j, hj⟩ := factor(h);
         let ⟨k, hk⟩ := factor(g);
         rw(hk, hj);
         of(j * k, by ring)
     }
 
-    theorem mul_right({ d, n: ℕ }, h: Divides(d, n), m: ℕ): Divides(d, n * m) {
+    theorem mul_right({ d, n: ℕ }, h: d ∣ n, m: ℕ): d ∣ n * m {
         let ⟨k, hk⟩ := factor(h);
         rw(hk);
         of(k * m, by ring)
     }
 
-    theorem mul_left({ d, n: ℕ }, h: Divides(d, n), m: ℕ): Divides(d, m * n) {
+    theorem mul_left({ d, n: ℕ }, h: d ∣ n, m: ℕ): d ∣ m * n {
         let ⟨k, hk⟩ := factor(h);
         rw(hk);
         of(m * k, by ring)
     }
 
-    theorem mul({ a, b, c, d: ℕ }, h: Divides(a, b), g: Divides(c, d)): Divides(a * c, b * d) {
+    theorem mul({ a, b, c, d: ℕ }, h: a ∣ b, g: c ∣ d): a * c ∣ b * d {
         let ⟨j, hj⟩ := factor(h);
         let ⟨k, hk⟩ := factor(g);
         rw(hj, hk);
         of(j * k, by ring)
     }
 
-    theorem add({ d, m, n: ℕ }, h: Divides(d, m), g: Divides(d, n)): Divides(d, m + n) {
+    theorem add({ d, m, n: ℕ }, h: d ∣ m, g: d ∣ n): d ∣ m + n {
         let ⟨j, hj⟩ := factor(h);
         let ⟨k, hk⟩ := factor(g);
         rw(hj, hk);
         of(j + k, by ring)
     }
 
-    theorem sub({ d, m, n: ℕ }, h: Divides(d, m), g: Divides(d, n)): Divides(d, m - n) {
+    theorem sub({ d, m, n: ℕ }, h: d ∣ m, g: d ∣ n): d ∣ m - n {
         let ⟨j, hj⟩ := factor(h);
         let ⟨k, hk⟩ := factor(g);
         rw(hj, hk);
@@ -85,30 +85,30 @@ namespace Divides {
     }
 
     // What divides a sum and one part of it divides the other part.
-    theorem of_add({ d, m, n: ℕ }, h: Divides(d, m), g: Divides(d, m + n)): Divides(d, n) {
+    theorem of_add({ d, m, n: ℕ }, h: d ∣ m, g: d ∣ m + n): d ∣ n {
         have rest: m + n - m = n := by omega;
         rw(-rest);
         sub(g, h)
     }
 
-    theorem cancel({ c, a, b: ℕ }, pos: 0 < c, h: Divides(c * a, c * b)): Divides(a, b) {
+    theorem cancel({ c, a, b: ℕ }, pos: 0 < c, h: c * a ∣ c * b): a ∣ b {
         let ⟨k, hk⟩ := factor(h);
         have assoc: c * a * k = c * (a * k) := by ring;
         of(k, Nat::mul_cancel(pos, by omega))
     }
 
-    theorem le({ d, n: ℕ }, h: Divides(d, n), pos: 0 < n): d <= n {
+    theorem le({ d, n: ℕ }, h: d ∣ n, pos: 0 < n): d <= n {
         le_of_not_lt(n, d, λ small => {
             have same: n % d = n := mod_of_lt(n, d, small);
             by omega
         })
     }
 
-    theorem pos({ d, n: ℕ }, h: Divides(d, n), some: 0 < n): 0 < d {
+    theorem pos({ d, n: ℕ }, h: d ∣ n, some: 0 < n): 0 < d {
         lt_of_not_le(0, d, λ none => by omega)
     }
 
-    theorem antisymm({ m, n: ℕ }, h: Divides(m, n), g: Divides(n, m)): m = n {
+    theorem antisymm({ m, n: ℕ }, h: m ∣ n, g: n ∣ m): m = n {
         match n generalizing (h, g) {
             0 => of_zero(g),
             k + 1 => {
@@ -121,20 +121,20 @@ namespace Divides {
     }
 
     // The two steps of Euclid's algorithm.
-    theorem mod({ d, a, b: ℕ }, h: Divides(d, a), g: Divides(d, b)): Divides(d, a % b) {
+    theorem mod({ d, a, b: ℕ }, h: d ∣ a, g: d ∣ b): d ∣ a % b {
         have parts: b * (a / b) + a % b = a := Nat::div_add_mod(a, b);
         apply of_add(mul_right(g, a / b));
         rw(parts);
         h
     }
 
-    theorem of_mod({ d, a, b: ℕ }, h: Divides(d, b), g: Divides(d, a % b)): Divides(d, a) {
+    theorem of_mod({ d, a, b: ℕ }, h: d ∣ b, g: d ∣ a % b): d ∣ a {
         have parts: b * (a / b) + a % b = a := Nat::div_add_mod(a, b);
         rw(-parts);
         add(mul_right(h, a / b), g)
     }
 
-    theorem mod_eq({ d, n, a, b: ℕ }, h: Divides(d, n), same: a % n = b % n): a % d = b % d {
+    theorem mod_eq({ d, n, a, b: ℕ }, h: d ∣ n, same: a % n = b % n): a % d = b % d {
         match d generalizing (h) {
             0 => {
                 have none: n = 0 := of_zero(h);
@@ -149,13 +149,13 @@ namespace Divides {
         }
     }
 
-    theorem mul_div({ d, n: ℕ }, h: Divides(d, n)): d * (n / d) = n {
+    theorem mul_div({ d, n: ℕ }, h: d ∣ n): d * (n / d) = n {
         have parts: d * (n / d) + n % d = n := Nat::div_add_mod(n, d);
         by omega
     }
 
     // What a smaller divisor leaves is a divisor too, and more than `1`.
-    theorem cofactor({ d, n: ℕ }, h: Divides(d, n), less: d < n): ∃ k: ℕ, 2 <= k ∧ n = d * k {
+    theorem cofactor({ d, n: ℕ }, h: d ∣ n, less: d < n): ∃ k: ℕ, 2 <= k ∧ n = d * k {
         have ⟨k, hk⟩ := factor(h);
         have more: 2 <= k := lt_of_not_le(1, k, λ few => {
             have all: d * k <= d * 1 := Nat::mul_le(le_refl(d), few);

@@ -463,6 +463,31 @@ fn goals_follow_an_edit_above_them() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The error of a proof can be in the function that it is about, and it stays there when
+/// the text between them changes.
+#[test]
+fn an_error_can_be_in_an_earlier_declaration() {
+    // The first one to need the library's modules checks them.
+    heather_k1::nesting::deep(|| {
+        let dir = temp_dir("earlier");
+        let (cache, path) = (repo_root().join("target/k1-cache"), dir.join("main.hthr"));
+        let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+        let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());
+        let mut session = EditorSession::default();
+        for between in ["\n", "\n\n\n", "\nfn one -> Nat { 1 }\n", "\n"] {
+            for result in ["Nat", "  Nat"] {
+                let text = format!("import native::native;\nimport native::forms;\nfn same(n: Nat) -> {result} {{ n }}{between}fn code -> Native(same) {{ by read }}\n");
+                let found = session.check(&cache, &path, &text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics;
+                let [d] = &found[..] else { panic!("{found:?}") };
+                assert!(d.message.contains("no register or buffer holds it"), "{d:?}");
+                let start = text.find("Nat {").unwrap() as u32;
+                assert_eq!((d.span.start, d.span.end), (start, start + 3), "{text}");
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    });
+}
+
 /// Another version of the checker deletes the folder in the cache only if it
 /// gets the exclusive lock (`src/folder.rs`).
 #[cfg(unix)]

@@ -224,8 +224,6 @@ impl Source {
                 Surface::Invert(_, ns) => names.extend(ns),
                 Surface::Section(_, params) | Surface::NamedResult(_, params) | Surface::Method(_, params, _) =>
                     names.extend(params.iter().map(|p| p.kind.name)),
-                Surface::RecordBind(_, pairs) => names.extend(pairs.iter().map(|p| p.1)),
-                Surface::RecordPattern(_, pairs, _) => names.extend(pairs.iter().map(|p| p.0)),
                 _ => {}
             }
         }

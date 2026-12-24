@@ -217,7 +217,7 @@ namespace Native {
         have bytes: bytes_of_lines(lines) = x.code := c.snd;
         have size: len(x.code) = built_size(m) := chain(map_eq(λ(xs: List<u8>) => len(xs), _, _, flip(bytes)), chain(flip(Elf::length_same(bytes_of_lines(lines))), chain(size_bytes(lines), routine_sized(_, m.done, f.ways))));
         have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), len(x.code)) := chain(flip(after_two(base, _, _)), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, flip(size)));
-        RoutineThere::mk(a.fst, fits.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, _, lines, encoded_routine(_, m.done, f.ways), c.fst, eq_subst_l(λ(xs: List<u8>) => Rights::Holds(own, after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
+        RoutineThere::mk(a.fst, fits.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, h.there.offers, _, lines, encoded_routine(_, m.done, f.ways), c.fst, eq_subst_l(λ(xs: List<u8>) => Rights::Holds(own, after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
     }
 
     struct Found(all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params))) {

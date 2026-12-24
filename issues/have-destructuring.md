@@ -16,7 +16,8 @@ Results come in parts: a witness and three facts, a pair, a record. Taking them 
 | `let ⟨a, b⟩ := e;`, `let (a, b) := e;` | works |
 | `have h := lemma(…);` | "expected typed `have` requires `: T`, found `:=`" |
 | `have (a, b) := e;` | refused |
-| `have { fst, snd } := e;`, `let { x, y } := e;` | refused ([[named-and-partial-patterns]] has the same for `match`) |
+| `let { x, y } := e;`, `let { x := a, .. } := e;` | works since 2026-12-24 |
+| `have { fst, snd } := e;` | refused |
 
 **`have h := e` without a type** is the one that costs most. The type is known from `e`, and the old library left it out nearly always. `let h := e;` works today, but then `h` is unfolded wherever it is used, so a big proof is copied.
 

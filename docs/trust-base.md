@@ -289,6 +289,7 @@ processor and the system, and on these:
   addresses, where the program may run it and read it (for its tables of constants), and a symbol's address is where its section starts plus the symbol's value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
+- **The processor has `cmov`**, which every 64-bit one has. The model has it as a feature with a name, so the theorem asks for it (`Loaded`). The same goes for programs that `heather run` starts.
 - **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and passes
   buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
 - **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has

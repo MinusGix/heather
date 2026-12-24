@@ -100,7 +100,10 @@ namespace Native {
         }
     }
 
+    // The program is in memory from `base` on, and the thread may use what every processor of
+    // the usual target has.
     struct Loaded(own: Rights, base: Linear, bytes: List<Byte>) {
+        offers: Target::Offered(Target::usual, own.features),
         there: Rights::Holds(own, base, bytes),
         low: Low(after_bytes(base, List::length(bytes)))
     }
@@ -353,7 +356,7 @@ namespace Native {
         let cs := given_calls(parts);
         let two := held_parts(own, first, append(bytes_of_lines(lines), given_bytes(cs)))(base, h.there);
         let more := held_parts(own, bytes_of_lines(lines), given_bytes(cs))(_, two.snd);
-        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, _, _, encoded_program(o.start, ms)(at_), both.snd, more.fst);
+        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, has_target_of(target, own.features, h.offers), _, _, encoded_program(o.start, ms)(at_), both.snd, more.fst);
         have size: at_ + sizes_of(ms) = at_ + code_size(lines) := map_eq(λ(n: Nat) => at_ + n, _, _, flip(sizes_right(o.start, ms)(at_)));
         have calls: Rights::Holds(own, after_bytes(base, at_ + code_size(lines)), given_bytes(cs)) := eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, given_bytes(cs)), chain(map_eq(λ(n: Nat) => after_bytes(base, at_ + n), _, _, flip(size_bytes(lines))), flip(after_two(base, at_, _))), more.snd);
         have low: Low(after_bytes(base, at_ + code_size(lines))) := low_before(own, sound, _, given_bytes(cs), calls, low_at(_, _, chain(map_eq(λ(n: Nat) => after_bytes(after_bytes(base, at_ + n), List::length(given_bytes(cs))), _, _, flip(size_bytes(lines))), chain(after_two(base, _, _), map_eq(after_bytes(base), _, _, flip(chain(length_append(first, _), chain(map_eq(λ(n: Nat) => at_ + n, _, _, length_append(bytes_of_lines(lines), _)), add_assoc_r(at_, _, _))))))), h.low));
@@ -365,7 +368,7 @@ namespace Native {
         }, λ f c found g in_ none => {
             let q := Given::routine(g);
             have in_all_: Member(g, cs) := call_kept(all_calls(parts), g, named_in(g, _, all_called(parts, q)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found), in_)), Given::all, in_all(g));
-            GivenThere::mk(knows(g), chain(by_part_other(parts, q, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(q), none), stranger_given(g)), by_part_other(parts, q, λ _ => (built_at(parts, ms, q)).done.slots, 0, none), any_member(g, cs, in_all_), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), by_part_other(parts, q, start_from(ms)(at_), given_start(cs)(at_ + sizes_of(ms), q.name), none), given_there(own, base, g, cs, in_all_)(_, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), given_bytes(cs)), size, calls))))
+            GivenThere::mk(h.offers, knows(g), chain(by_part_other(parts, q, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(q), none), stranger_given(g)), by_part_other(parts, q, λ _ => (built_at(parts, ms, q)).done.slots, 0, none), any_member(g, cs, in_all_), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), by_part_other(parts, q, start_from(ms)(at_), given_start(cs)(at_ + sizes_of(ms), q.name), none), given_there(own, base, g, cs, in_all_)(_, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), given_bytes(cs)), size, calls))))
         })
     }
 

@@ -1,28 +1,23 @@
 // Replay the log in order. A rejected edge returns the successful prefix
 // with the policy conflict. Invalid endpoints are separate errors.
 import self::core;
-import std::data::uf::annotated;
+import std::data::uf::class_values;
 
 inductive EAnalysisFailure<R, V, E> {
     EInvalidEdge(edge: EEdge<R>),
-    ERejected(prefix: AnnotatedUnionFind<EWhy<R>, V>, edge: EEdge<R>, conflict: E),
+    ERejected(prefix: ClassValues<EWhy<R>, V>, edge: EEdge<R>, conflict: E),
 }
-
-fn eg_assertion<R>(e: EEdge<R>) → UfEdge<EWhy<R>> { UfEdge::mk(e.u, e.v, e.why) }
 
 fn eg_edge_inside<R>(f: UnionFind, e: EEdge<R>) → Bool { both(uf_inside(f, e.u), uf_inside(f, e.v)) }
 
-fn eg_replay_classes<R, V, E>(es: List<EEdge<R>>, u: AnnotatedUnionFind<EWhy<R>, V>, policy: V → V → Result<V, E>) → Result<AnnotatedUnionFind<EWhy<R>, V>, EAnalysisFailure<R, V, E>> {
+fn eg_replay_classes<R, V, E>(es: List<EEdge<R>>, u: ClassValues<EWhy<R>, V>, policy: V → V → Result<V, E>) → Result<ClassValues<EWhy<R>, V>, EAnalysisFailure<R, V, E>> {
     match es generalizing (u) {
         Nil => Ok(u),
-        Cons(e, rest) with (ih) => match eg_edge_inside(u.forest.current.forest, e) {
+        Cons(e, rest) with (ih) => match eg_edge_inside(u.classes.state.forest, e) {
             false => Err(EInvalidEdge<R, V, E>(e)),
-            true => {
-                let step := auf_try_union(u, eg_assertion(e), policy);
-                match step.changed {
-                    Err(c) => Err(ERejected(step.state, e, c)),
-                    Ok(_) => ih(step.state),
-                }
+            true => match u.try_join(e.u, e.v, e.why, policy) {
+                Err(c) => Err(ERejected(u, e, c)),
+                Ok(next) => ih(next),
             },
         },
     }
@@ -35,7 +30,7 @@ fn eg_class_seeds<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat → ENode<Op> �
     }
 }
 
-fn eg_analyze<Op, R, V, E>(g: EGraph<Op, R>, seed: Nat → ENode<Op> → V, policy: V → V → Result<V, E>) → Result<AnnotatedUnionFind<EWhy<R>, V>, EAnalysisFailure<R, V, E>> { eg_replay_classes(g.edges, auf_from_list<EWhy<R>, V>(eg_class_seeds(g.nodes, 0, seed)), policy) }
+fn eg_analyze<Op, R, V, E>(g: EGraph<Op, R>, seed: Nat → ENode<Op> → V, policy: V → V → Result<V, E>) → Result<ClassValues<EWhy<R>, V>, EAnalysisFailure<R, V, E>> { eg_replay_classes(g.edges, ClassValues::of<EWhy<R>, V>(eg_class_seeds(g.nodes, 0, seed)), policy) }
 
 theorem eg_seeds_len<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat → ENode<Op> → V): len(eg_class_seeds(ns, i, seed)) == len(ns) {
     match ns generalizing (i) {
