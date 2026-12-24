@@ -26,3 +26,7 @@ values for which the hypotheses hold. `linarith` does this already for goals wit
 ## Done when
 
 `Vector::ext` in `lib/std/linear/matrix.hthr` ends with `k + 1 => by omega`, and neither spelling is left in `lib/std`.
+
+## Log
+
+- 2026-12-24: Minus, on `have absurd: Empty := by omega; match absurd {}` in `solve.hthr`: omega should see by itself that the case is impossible. `False` already is a name for `Empty`, and until this is built `false_elim(by omega)` is the shortest form.
