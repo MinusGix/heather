@@ -134,6 +134,12 @@ fn contextual_requirement_names_parse_as_instance_parameters() {
 }
 
 #[test]
+fn a_pair_that_gets_smaller_is_no_call() {
+    let src = "fn f(m, n: Nat) -> Nat decreases (m, n) { f(m, n) }";
+    assert!(format_ast(&round_trip(src)).contains("decreases (m, n) {"));
+}
+
+#[test]
 fn generalizing_follows_the_value() {
     let src = "fn f -> T { match h: y generalizing (x) { _ => p } }";
     assert!(format_ast(&round_trip(src)).contains("match h: y generalizing (x) {"));

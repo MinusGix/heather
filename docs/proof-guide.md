@@ -12,15 +12,34 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 
 - `Refl()` proves an equality whose sides compute to the same value, such as
   `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
-  `a * b = b * a` doesn't compute. Use `by ring`.
+  `a * b = b * a` doesn't compute. Use `by ring`. `by compute` proves the same as `Refl()`, and
+  can be the default of a parameter: `h: n % 2 = 0 := by compute`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
 - `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
   size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
   the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
   `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
+  An instance of `RingExpr::Reads` (`NatExpr::Reads` for ℕ) teaches it an operation of your own,
+  as in `crates/k1-cli/tests/ring.hthr`. `linarith` and `positivity` read terms the same way.
 - `by abel` proves that two sums are the same up to order and brackets, for types that only
   have a commutative `+`, such as multisets and matrices (an `AddCommMonoid`).
+- `by name` works for any theorem or hypothesis: `by Law::comm`, `by swap(h)`, `by swap::<Nat>`. It means
+  what `name` means without `by`: what is left out is found in the goal, in scope or by the default of the
+  parameter. So a tactic can be a theorem that needs the answer of a function.
+  [`by_name.hthr`](../crates/k1-cli/tests/by_name.hthr) has a small one for `++` and one for rings:
+
+  ```heather
+  theorem lists<A>({ xs: List<List<A>> }, { x, y: List<A> }, inst a: Reads<A>(xs, x), inst b: Reads<A>(xs, y),
+      h: OrSay(pieces(a.e) = pieces(b.e), differ(xs, pieces(a.e), pieces(b.e))) := by compute): x = y
+  ```
+
+  `Reads` is a class of that file, with data `e` and a proof that `e` means `x`. One instance says how `x ++ y`
+  is read, and `reads_piece` makes the unknowns: whatever no instance reads goes into the list `xs`.
+  A theorem about `x ≈ y` in any ring also proves `a = b` in `Int`: the ring is found from the type of `a`.
+- `OrSay(P, why)` in `std::tactic::say` is `P`. If a call lacks a proof of it, the message is `why`, worked out for
+  that call. With `h: OrSay(n % 2 = 0, (n, " has to be even")) := by compute`, `half(7)` says
+  "`half` refuses this: 7 has to be even".
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
   multiples, and it uses every hypothesis and `have` in scope, also through `∧`,
@@ -318,8 +337,18 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
   knows how its test came out. `decreases m` is needed only if no simple number goes down.
   These are tried: a part of a parameter, a parameter that is a number, the length of a
-  list, the size of a value, the distance of two numbers, and their sum. The message for a
-  recursion that isn't accepted names what was tried. A theorem can call itself in the same way.
+  list, the size of a value, the distance of two numbers, their sum, and two numbers compared
+  from left to right. The message for a recursion that isn't accepted names what was tried.
+  A theorem can call itself in the same way.
+- `decreases (a, b)` compares from left to right: `a` gets smaller, or it stays the same and
+  `b` does. More than two parts work too. This needs `import std::core;`, and so does the next one.
+- `decreases x` takes a value of any type with an instance of `Descent`
+  (`lib/std/core/relation/descent.hthr`), which has an order and the proof that nothing gets
+  smaller forever. `WellFounded::via(ends, f)` is that proof for "`f(x)` gets smaller", and
+  `Or<A, B>` goes from every `Inr` to any `Inl`. For a work list, where one entry leaves any number
+  of smaller ones, write `decreases Work::mk(todo)` with `import std::data::list::work;`.
+  Where `omega` can't show that a call goes down, put the proof before it with
+  `have h := Work::next(…);`. [descent.hthr](../crates/k1-cli/tests/descent.hthr) has one of each.
 - The name of a function never means another one in its own body: `BitVec::mul` calls the one
   for numbers as `std::num::nat::mul`.
 - Functions that call each other stand next to each other, and so do theorems that use each
@@ -329,11 +358,14 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   ```heather
   fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }
   fn odd(n: Nat) → Bool { match n { Zero => false, Succ(k) => even(k) } }
-  theorem next(n: Nat): even(Succ(n)) = odd(n) { even_eq(Succ(n)) }
+  theorem next(n: Nat): even(Succ(n)) = odd(n) { Refl() }
   ```
 
-  `Refl()` computes `even(4)`, but proves `next` no more than for other functions with a
-  measure. [together.hthr](../crates/k1-cli/tests/together.hthr) has more, with a small parser.
+  `Refl()` proves `next` because every call is on a part of the parameter, or on a part of a
+  part. Functions that go by a number, or that write `decreases`, compute only for known
+  values such as `even(4)`. For the others, `even_eq(Succ(n))` is the step.
+  [together_parts.hthr](../crates/k1-cli/tests/together_parts.hthr) has an example of each
+  form, and [together.hthr](../crates/k1-cli/tests/together.hthr) a small parser.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure

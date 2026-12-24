@@ -257,6 +257,23 @@ class Master(unittest.TestCase):
         self.git("checkout", "--quiet", "claude/next")
         self.assertIn("already has all of it", self.call("try-merge"))
 
+    def test_what_github_says(self):
+        first = self.commit("start", "add ok", "mul FAILED")
+        self.call("sentinel", "run", "--local", status=1)
+        second = self.commit("repairs mul", "add ok", "mul ok")
+        run = dict(commit=second, date="2099-01-01T00:00:00Z", conclusion="success", failed=[], url="https://example.org/1")
+        night = dict(run, conclusion="failure", failed=["lean"], url="https://example.org/2")
+        (self.repo / "target/sentinel/runs.json").write_text(json.dumps({"web.yml": run, "nightly.yml": night}))
+        text = self.call("master-status", "mul")
+        self.assertIn(f"GitHub's run of the tests passed on master at {second[:12]}", text)
+        self.assertRegex(text, rf"🔴 The nightly run .* failed on master at {second[:12]} .*: lean\. https://example\.org/2")
+        self.assertIn(f"not on master at {second[:12]}: mul", text)
+        self.assertNotIn("Not checked yet", text)
+        # An older run says nothing about a failure that was recorded since.
+        run |= dict(commit=first, date="2000-01-01T00:00:00Z")
+        (self.repo / "target/sentinel/runs.json").write_text(json.dumps({"web.yml": run}))
+        self.assertIn("and on master too: mul", self.call("master-status", "mul"))
+
     def test_records_cannot_write_to_the_terminal(self):
         self.commit("start", "add ok")
         self.call("sentinel", "run", "--local")
