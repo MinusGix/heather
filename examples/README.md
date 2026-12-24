@@ -21,6 +21,15 @@ target/release/heather check examples/first-steps/sums.hthr
 | [`loops.hthr`](first-steps/loops.hthr) | `while` and `for`, and three ways to prove things about them |
 | [`sum.hthr`](first-steps/sum.hthr), [`main.c`](first-steps/main.c) | A function built to an object and called from C |
 
+[`world`](world) has programs that read files, print and ask, each with the theorem that
+its user would want. They use [`std::world`](../lib/std/world), which is explained in
+[the outside world](../docs/language/outside-world-design.md).
+
+| File | Shows |
+|---|---|
+| [`cat.hthr`](world/cat.hthr) | Files one after the other, where one may be missing |
+| [`grep.hthr`](world/grep.hthr) | The lines with a word in them, of a file larger than memory |
+
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.
 

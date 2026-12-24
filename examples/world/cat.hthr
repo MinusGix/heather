@@ -1,0 +1,126 @@
+// `cat a b c`: the files one after the other. One that can't be read doesn't stop it.
+import std::world::text;
+import std::world::error;
+import std::world::write;
+import std::world::read;
+import std::world::files;
+import std::core::result;
+import std::data::list::pointwise;
+import std::tactic::ground;
+
+fn complain<E: Write>(errors: &mut E, name: Text, why: Error) {
+    errors.write(b"cat: ");
+    errors.write(name);
+    errors.write(b": ");
+    errors.write(why.text);
+    errors.write(b"\n");
+}
+
+fn show<R: Fetch, O: Write>(file: R, out: &mut O) → Option<Error> {
+    let mut input := Input::new(file);
+    copy(&mut input, &mut out);
+    input.trouble
+}
+
+// Whether it went well.
+fn one<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: &mut D, name: Text, out: &mut O, errors: &mut E) → Bool {
+    let trouble: Option<Error> := match disk.open(name) {
+        Ok(file) => show(file, &mut out),
+        Err(why) => Some(why),
+    };
+    match trouble {
+        None => true,
+        Some(why) => {
+            complain(&mut errors, name, why);
+            false
+        },
+    }
+}
+
+fn cat<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Bool {
+    let mut fine := true;
+    for name in names {
+        if ! one(&mut disk, name, &mut out, &mut errors) {
+            fine := false;
+        }
+    }
+    fine
+}
+
+// # On a small disk
+fn disk → Disk { Disk { files: [(b"roses", b"Roses are red,\n"), (b"violets", b"violets are blue.\n")] } }
+
+// `lilies` isn't there, and the others are shown.
+theorem poem: cat(disk, [b"roses", b"lilies", b"violets"], b"", b"") = (false, (disk, (b"Roses are red,\nviolets are blue.\n", b"cat: lilies: no such file\n"))) { Refl() }
+
+// # What it does
+// What there is to say about a file: what `open` found, and what came out of it.
+fn shown<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Text {
+    match file.snd {
+        Ok(file) => contents(Input::new(file)),
+        Err(_) => b"",
+    }
+}
+
+fn trouble<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Option<Error> {
+    match file.snd {
+        Ok(file) => (drained(Input::new(file))).trouble,
+        Err(why) => Some(why),
+    }
+}
+
+fn complaint<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Text {
+    match trouble(file) {
+        None => b"",
+        Some(why) => b"cat: " ++ file.fst ++ b": " ++ why.text ++ b"\n",
+    }
+}
+
+fn well<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Bool {
+    match trouble(file) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+theorem show_adds<R: Fetch, O: Writes>(file: R, out: O): {
+    let was := out.text;
+    let _ := show(file, &mut out);
+    out.text = was ++ contents(Input::new(file))
+} { copy_adds(Input::new(file), out) }
+
+theorem show_says<R: Fetch, O: Write>(file: R, out: O): show(file, &mut out) = (drained(Input::new(file))).trouble { Refl() }
+
+theorem complain_adds<E: Writes>(errors: E, name: Text, why: Error): {
+    let was := errors.text;
+    complain(&mut errors, name, why);
+    errors.text = was ++ b"cat: " ++ name ++ b": " ++ why.text ++ b"\n"
+} { by ground(complain, E.adds(_, _), append_assoc) }
+
+theorem one_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, name: Text, out: O, errors: E): {
+    let shows := out.text;
+    let says := errors.text;
+    let mut then := disk;
+    let file := (name, then.open(name));
+    let fine := one(&mut disk, name, &mut out, &mut errors);
+    disk = then ∧ out.text = shows ++ shown(file) ∧ errors.text = says ++ complaint(file) ∧ fine = well(file)
+} { by ground(one, well, shown, trouble, complaint, show_adds<R, O>(_, _), show_says<R, O>(_, _), complain_adds<E>(_, _, _), append_nil) }
+
+theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: List<Text>, out: O, errors: E): {
+    let shows := out.text;
+    let says := errors.text;
+    let files := (Files::found(disk, names)).fst;
+    let fine := cat(&mut disk, names, &mut out, &mut errors);
+    out.text = shows ++ joined(map(files, shown)) ∧ errors.text = says ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+} {
+    // What was written, with what the names that are left will add.
+    let same := Loop::each_same(cat::loop<R, D, O, E>, Refl(), λ names now => match now {
+        (disk, out, errors, fine) => {
+            let left := (Files::found(disk, names)).fst;
+            (O.text(out) ++ joined(map(left, shown)), (E.text(errors) ++ joined(map(left, complaint)), fine && all_bit(left, well)))
+        }
+    }, λ name rest now => match now {
+        (disk, out, errors, fine) => by ground(Files::found_eq(disk, Cons(name, rest)), joined, one_does(disk, name, out, errors), append_assoc)
+    }, names, (disk, (out, (errors, true))));
+    by ground(same, cat, append_nil, joined, Files::found_eq<D, R>(_, Nil))
+}
