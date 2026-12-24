@@ -30,8 +30,8 @@ struct F { f: ℕ → ℕ }
 const REFUSED: &[(&str, &str)] = &[
     // Goals are written as programs are.
     (r#"theorem t(was, name: Text, n: ℕ, w: u8, p: Point): was ++ f"cat: {name}: {n} {w} {p} {n.hex(2)} {{}}\n" = b"" { ?goal }"#,
-        "goal: was ++ f\"cat: {name}: {n} {w} {p} {Nat::hex(n, 2)} {{}}\\n\" == Nil\n"),
-    (r#"theorem t(p: Point): f"{p}" = b"" { ?goal }"#, "goal: f\"{p}\" == Nil\n"),
+        "goal: was ++ f\"cat: {name}: {n} {w} {p} {Nat::hex(n, 2)} {{}}\\n\" == []\n"),
+    (r#"theorem t(p: Point): f"{p}" = b"" { ?goal }"#, "goal: f\"{p}\" == []\n"),
     // At the brace.
     (r#"fn a(c: Color) → Text { f"it is {c}" }"#,
         ".hthr:6:34: error: this value can't be shown: there is no instance of `Show<Color>`. Write `generate show(Color);`, or an instance with the text that you want\n"),
