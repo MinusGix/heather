@@ -73,6 +73,10 @@ def build_forms(programs):
             if bad is None: sys.exit(f"heather build {' '.join(group)}\n{said}")
             keys[bad].write_text(json.dumps({"ok": False, "said": said.split(f"{bad}: ", 1)[-1].removeprefix("src/"), "code": "", "header": ""}))
             group = [f for f in group if f != bad]
+    # With a new compiler or library, the first group checks it for all others.
+    seen = OUT / f"checked-{library}"
+    if groups and not seen.exists(): build(groups.pop(0))
+    seen.touch()
     parallel(build, groups)
     return {f: json.loads(k.read_text()) for f, k in keys.items()}
 

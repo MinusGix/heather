@@ -13,7 +13,7 @@ asks a compiler one question. `scripts/race` compiles them, checks that all vers
 scripts/race
 ```
 
-This takes one to two minutes, and about two more after a change of the compiler or the library. It needs `gcc`, `rustc` and `python3`, on Linux and x86-64.
+This takes one to two minutes, about two more after a change of the compiler or the library, and up to eight in a clean checkout, where it builds `heather` and checks the compiler's proofs first. It needs `gcc`, `rustc` and `python3`, on Linux and x86-64.
 
 | | |
 | --- | --- |

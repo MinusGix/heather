@@ -127,7 +127,7 @@ why = """A store right after the inner loop can't be read."""
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
-why = """A function that calls itself can't be compiled here yet. The machine code for calls is ready on another branch."""
+why = """The loop of `partition` gives back the buffer and a place, and the compiler makes two loops. Recursion itself is fine."""
 
 [merge]
 asks = "Three buffers, and two places that move by turns"
