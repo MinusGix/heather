@@ -1,0 +1,116 @@
+// A map in a balanced search tree. Finding, inserting and removing a key take as
+// many steps as the tree is deep, and the tree is never deep.
+//
+//     let ages := TreeMap::empty.insert(3, 40).insert(1, 25);
+//     ages.get(1)         // Some(25)
+//
+// The map carries the proofs that its keys are in order and that its tree is
+// balanced, so its laws have no premises. `to_map` says which finite map it is, and
+// each operation does what the one of `FinMap` with the same name does.
+export import self::balanced;
+import std::core::condition;
+import std::tactic::ground;
+
+struct TreeMap<K: Compare, V> {
+    tree: Tree<K, V>,
+    ordered: ∥InOrder(tree.entries())∥,
+    balanced: ∥Tree::Balanced(tree)∥,
+}
+
+namespace TreeMap<K: Compare, V: Type> {
+    // From the smallest key to the largest.
+    fn entries(m: TreeMap<K, V>) → List<Pair<K, V>> { m.tree.entries() }
+
+    fn to_map(m: TreeMap<K, V>) → FinMap<K, V> { FinMap { entries: m.tree.entries(), ordered: m.ordered } }
+
+    theorem in_order(m: TreeMap<K, V>): InOrder(m.tree.entries()) { Increasing::recover(m.ordered) }
+
+    fn empty → TreeMap<K, V> { TreeMap { tree: Tree::leaf, ordered: Squash::mk(Triv), balanced: Squash::mk(Triv) } }
+
+    fn get(m: TreeMap<K, V>, k: K) → Option<V> { m.tree.get(k) }
+
+    fn size(m: TreeMap<K, V>) → ℕ { m.tree.size() }
+
+    fn insert(m: TreeMap<K, V>, k: K, v: V) → TreeMap<K, V> {
+        TreeMap {
+            tree: m.tree.insert(k, v),
+            ordered: Squash::mk(Tree::ordered_insert(m.tree, k, v, m.in_order())),
+            balanced: squash_map(m.balanced, λ b => (Tree::grown_insert(m.tree, k, v, b)).left),
+        }
+    }
+
+    fn remove(m: TreeMap<K, V>, k: K) → TreeMap<K, V> {
+        TreeMap {
+            tree: m.tree.remove(k),
+            ordered: Squash::mk(Tree::ordered_remove(m.tree, k, m.in_order())),
+            balanced: squash_map(m.balanced, λ b => (Tree::shrunk_remove(m.tree, k, b)).left),
+        }
+    }
+}
+
+// The first entry for a key counts.
+fn TreeMap::of<K: Compare, V>(xs: List<Pair<K, V>>) → TreeMap<K, V> {
+    match xs {
+        Nil => TreeMap::empty,
+        Cons(e, _) with (rest) => rest.insert(e.fst, e.snd)
+    }
+}
+
+// What the operations do to the entries.
+namespace TreeMap<K: Compare, V: Type> {
+    theorem lookup_entries(m: TreeMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) { sym(_, _, Tree::get_eq(m.tree, a, m.in_order())) }
+
+    theorem entries_insert(m: TreeMap<K, V>, k: K, v: V): m.insert(k, v).entries() = m.entries().put(k, v) { Tree::entries_insert(m.tree, k, v, m.in_order()) }
+
+    theorem entries_remove(m: TreeMap<K, V>, k: K): m.remove(k).entries() = m.entries().without(k) { Tree::entries_remove(m.tree, k, m.in_order()) }
+
+    theorem entries_of(xs: List<Pair<K, V>>): (of(xs)).entries() = xs.by_key() {
+        match xs {
+            Nil => Refl(),
+            Cons(e, t) with (ih) => trans(_, _, _, entries_insert(of(t), e.fst, e.snd), by rw(ih))
+        }
+    }
+
+    theorem len_entries(m: TreeMap<K, V>): len(m.entries()) = m.size() {
+        Squash::recover_with(squash_map(m.balanced, λ b => Tree::len_entries(m.tree, b)), eq_dec(len(m.entries()), m.size()))
+    }
+}
+
+// What a lookup finds.
+namespace TreeMap<K: Compare, V: Type> {
+    theorem get_empty(k: K): empty.get(k) = None<V> { Refl() }
+
+    theorem get_insert(m: TreeMap<K, V>, k: K, v: V, a: K): m.insert(k, v).get(a) = (if a = k { Some(v) } else { m.get(a) }) {
+        rw(-lookup_entries(m.insert(k, v), a), -lookup_entries(m, a), entries_insert(m, k, v));
+        List::lookup_put(m.entries(), k, v, a)
+    }
+
+    theorem get_remove(m: TreeMap<K, V>, k, a: K): m.remove(k).get(a) = (if a = k { None } else { m.get(a) }) {
+        rw(-lookup_entries(m.remove(k), a), -lookup_entries(m, a), entries_remove(m, k));
+        List::lookup_without(m.entries(), k, a)
+    }
+}
+
+// Which finite map it is.
+namespace TreeMap<K: Compare, V: Type> {
+    theorem get_to_map(m: TreeMap<K, V>, a: K): m.to_map().get(a) = m.get(a) { lookup_entries(m, a) }
+
+    theorem size_to_map(m: TreeMap<K, V>): m.to_map().size() = m.size() { len_entries(m) }
+
+    theorem to_map_empty: (empty<K, V>).to_map() = FinMap::empty { FinMap::ext(λ _ => Refl()) }
+
+    theorem to_map_insert(m: TreeMap<K, V>, k: K, v: V): m.insert(k, v).to_map() = m.to_map().insert(k, v) {
+        FinMap::ext(λ a => by ground(get_to_map(m.insert(k, v), a), get_insert(m, k, v, a), FinMap::get_insert(m.to_map(), k, v, a), get_to_map(m, a)))
+    }
+
+    theorem to_map_remove(m: TreeMap<K, V>, k: K): m.remove(k).to_map() = m.to_map().remove(k) {
+        FinMap::ext(λ a => by ground(get_to_map(m.remove(k), a), get_remove(m, k, a), FinMap::get_remove(m.to_map(), k, a), get_to_map(m, a)))
+    }
+
+    theorem to_map_of(xs: List<Pair<K, V>>): (of(xs)).to_map() = FinMap::of(xs) { FinMap::eq_of_entries(entries_of(xs)) }
+
+    // The proofs don't count, and neither does the shape of the tree.
+    theorem to_map_eq({ m, n: TreeMap<K, V> }, same: ∀ a: K, m.get(a) = n.get(a)): m.to_map() = n.to_map() {
+        FinMap::ext(λ a => by ground(get_to_map(m, a), get_to_map(n, a), same(a)))
+    }
+}
