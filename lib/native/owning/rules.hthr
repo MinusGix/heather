@@ -1,21 +1,23 @@
 // References that can be returned and stored: what programs mean, on values and on a machine
 // with addresses, and the rules that say which references may still be used.
-// docs/language/ownership-k1-design.md explains it. Nothing in `lib` imports these files.
+// docs/language/ownership-k1-design.md explains it. No program is compiled with it yet.
 //
 // A reference means a place: a path in the value of its owner. On the machine it is an address.
 //
 // In order: places, what a program means, the machine, what is known of the names (`Facts`), how each
 // operation changes that (`after`), calls, whose turn it is, and code with blocks and loops.
 //
-// To read:
+// To read. The programs are in `examples`, and the proofs in `proofs`, which a build doesn't load:
 // - `rules`: this file.
 // - `table`: the same rules as data. Each name has a row, with the names it may have to do with.
 // - `check`: the check of a whole program with that table. This is the program that a compiler runs.
 // - `programs`: programs that pass, and some that are refused, with the reason.
-// - `outline`: how code with typed values and labels can get to this check.
 // - `slices`: programs with slices, like quicksort on two halves, an iterator over an array, and a parser that
 //   keeps slices of its input.
-// - `append_in_place`: one of them all the way, from a list to memory.
+//
+// Two files are still in examples/compiler-sketch/references:
+// - `outline`: how code with typed values and labels can get to this check.
+// - `append_in_place`: one of the programs all the way, from a list to memory.
 //
 // What is proved, without axioms:
 // - `check_right`: what passes the check is right (`references_right`).

@@ -18,7 +18,7 @@ has a proof of its own kind:
 | Simple view | Detailed view | The link |
 | --- | --- | --- |
 | a recursive function, `append` | a loop that moves a reference to the end of the list | `same_meaning` in `examples/compiler-sketch/meaning.hthr` |
-| owners and places | addresses, loads and stores | `references_right` in `examples/compiler-sketch/references/check_right.hthr` |
+| owners and places | addresses, loads and stores | `references_right` in `lib/native/owning/proofs/check_right.hthr` |
 | a list that grows | blocks of a heap that may refuse | `run_right` in `examples/compiler-sketch/memory.hthr` |
 | one thread that runs alone | all threads, with what they see of each other | `lib/x86/Thread` |
 | a routine with its own stack | the whole program | `lib/native/machine/program.hthr` |

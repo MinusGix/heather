@@ -7,7 +7,7 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
-import self::rules;
+import native::owning::rules;
 
 namespace Places {
     theorem along<A>(P: A → Sort, { a, b: A }, p: a == b, h: P(a)): P(b) { eq_subst_l(P, flip(p), h) }

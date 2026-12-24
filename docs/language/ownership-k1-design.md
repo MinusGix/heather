@@ -99,7 +99,7 @@ One piece of the rule is already known to be spare. Reading through an `&` ends 
 
 Two kinds of lists come up. `LinkedList<A>` is a chain of nodes, for programs that hang nodes on each other. `List<A>` is the ordinary list, and its elements may lie side by side in memory. In a proof both are the same list.
 
-Each one shows what you write, what it means, what the check knows, and what the machine does. The names in brackets are the tests in [`programs.hthr`](../../examples/compiler-sketch/references/programs.hthr).
+Each one shows what you write, what it means, what the check knows, and what the machine does. The names in brackets are the tests in [`programs.hthr`](../../lib/native/owning/examples/programs.hthr).
 The prototype has all of them, for lists of nodes and cells, and for slices.
 
 ### An iterator that gives out `&mut`
@@ -136,7 +136,7 @@ match it.rest {
 
 Here `Cons(x, rest)` is `split` at 1: `x` is the first cell, and `rest` is the slice from 1 on. That the two are apart is the theorem for `split`, used once. So a program doesn't have to say which kind of list it walks through. On the machine the test for the end is a test of the length, and nothing is loaded from the list.
 
-*Checked,* in [`slices.hthr`](../../examples/compiler-sketch/references/slices.hthr): `next_cell`, two results used together (`two_cells`), and the loop, after which the array is used again (`over_cells`). *Refused:* the array is written to between two calls (`array_under_iter`), the iterator starts again while `a` is still in use (`starts_again`), and `rest` isn't shown to be apart from `x` (`needs_apart`).
+*Checked,* in [`slices.hthr`](../../lib/native/owning/examples/slices.hthr): `next_cell`, two results used together (`two_cells`), and the loop, after which the array is used again (`over_cells`). *Refused:* the array is written to between two calls (`array_under_iter`), the iterator starts again while `a` is still in use (`starts_again`), and `rest` isn't shown to be apart from `x` (`needs_apart`).
 
 **An iterator needn't be in memory.** `next` can also take the slice and give back the rest, `next(rest) → (Option<&mut A>, &mut [A])`. That is what `&mut self` means anyway: the new value comes back. For an iterator that never leaves a function, as in every `for`, this is the better code, and the check is three times as fast (`over_slice`). I would let the compiler do this for each small struct of which nobody takes the address.
 
@@ -300,7 +300,7 @@ fn sort(xs: &mut [u8]) {
 - **The check:** a slice is a place with a start and a length. `split` isn't built in. It takes two slices of `xs`, and gives the proof that the second is apart from the first. That proof is one theorem for all lists and all `n` (`parts_far`). In Rust, `split_at_mut` is `unsafe` inside.
 - **The machine:** a slice is an address, with its length in a word beside it. Nothing is copied.
 
-*Checked:* `sorts`, in [`slices.hthr`](../../examples/compiler-sketch/references/slices.hthr), has `partition` and `sort` with its two calls. `splits` writes to both halves in turns.
+*Checked:* `sorts`, in [`slices.hthr`](../../lib/native/owning/examples/slices.hthr), has `partition` and `sort` with its two calls. `splits` writes to both halves in turns.
 
 *Refused:* the same program with two slices that overlap, or where nobody says that they are apart. The second one ends the first (`slices_overlap`):
 
@@ -668,7 +668,7 @@ What the rounds find, and what a run then does with memory:
 
 ## 7. What is proved
 
-**The theorem,** `references_right` in [`check_right.hthr`](../../examples/compiler-sketch/references/check_right.hthr), in words:
+**The theorem,** `references_right` in [`check_right.hthr`](../../lib/native/owning/proofs/check_right.hthr), in words:
 
 > Take a program in which every routine passes the check, and start with memory that holds what its owners are. What the arguments and those owners refer to has to be lent too. Whenever a routine means something, that is, whenever its run on values and places ends in a state `u`, the machine has a run on addresses and stores that ends too, and:
 > 1. memory holds what the owners are in `u`, each cell at an address of its own,
@@ -694,7 +694,7 @@ address of its place*. So names have nothing to do with each other, until someth
 
 ### `&T` means the value
 
-In the prototype an `&` is a place, like an `&mut`. That it *means the value* is a theorem about it, and has two halves ([`reads.hthr`](../../examples/compiler-sketch/references/reads.hthr)).
+In the prototype an `&` is a place, like an `&mut`. That it *means the value* is a theorem about it, and has two halves ([`reads.hthr`](../../lib/native/owning/proofs/reads.hthr)).
 
 **While it may be used, nothing that one can read with it changes** (`still_the_same`). Take any step of a program that passes: an operation or a call. If an `&` may still be used after it, then every cell under its place is as it was. So is every cell *behind* it: where the references lead that are stored there, and those stored behind them, and so on.
 
@@ -711,7 +711,7 @@ let y := &*slot;           // what `slot` holds, and behind it the same number
 **y                        // refused: `ended(y)`
 ```
 
-`d` and `y` lie apart: one is the number, and the other is the cell of the reference. So the rule of §2 alone lets this pass, and then `**y` is another number than before. The finer rule is that a write to `d` also ends each `&` from which one gets to `d`. Before a write the check looks for the owners that hold something near that place, then for those that hold something in one of these, and so on ([`behind.hthr`](../../examples/compiler-sketch/references/behind.hthr)). What may look into one of them ends. Mostly nobody holds anything there, and then it costs nothing more.
+`d` and `y` lie apart: one is the number, and the other is the cell of the reference. So the rule of §2 alone lets this pass, and then `**y` is another number than before. The finer rule is that a write to `d` also ends each `&` from which one gets to `d`. Before a write the check looks for the owners that hold something near that place, then for those that hold something in one of these, and so on ([`behind.hthr`](../../lib/native/owning/behind.hthr)). What may look into one of them ends. Mostly nobody holds anything there, and then it costs nothing more.
 
 So a method may take `&self` on a thing that holds an `&mut`:
 
@@ -810,7 +810,7 @@ A new name writes its own row, and one entry in the row of each name that it has
 
 A variable that gets a new value gets a new name. So each name means one thing for good. Beside the rows the check keeps a list that says which name each variable has now.
 
-**The whole check** ([`check.hthr`](../../examples/compiler-sketch/references/check.hthr), 700 lines) goes through a program once with this table, and the theorem above is about this check. The rules ([`rules.hthr`](../../examples/compiler-sketch/references/rules.hthr)) are the statement that people read. They aren't run.
+**The whole check** ([`check.hthr`](../../lib/native/owning/check.hthr), 700 lines) goes through a program once with this table, and the theorem above is about this check. The rules ([`rules.hthr`](../../lib/native/owning/rules.hthr)) are the statement that people read. They aren't run.
 
 Measured in millions of kernel steps, for a whole function (the machine here does 15 to 45 million in a second, and other work ran beside it):
 

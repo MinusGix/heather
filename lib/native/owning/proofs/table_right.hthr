@@ -7,10 +7,10 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
-import self::every;
-import self::rules;
+import native::owning::every;
+import native::owning::rules;
 import self::rules_right;
-import self::table;
+import native::owning::table;
 
 namespace Places {
     namespace Short {
