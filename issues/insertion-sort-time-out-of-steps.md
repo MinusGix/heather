@@ -2,10 +2,10 @@
 title: The running time of the optimized insertion sort runs out of steps
 status: open
 labels: [proofs, performance, regression]
-area: native
+area: heather-in-heather
 created: 2026-12-24
 updated: 2026-12-24
-milestone: [none]
+milestone: [nc-optimizer]
 ---
 
 `lib/std/cost/native/optimized.hthr` doesn't check on `claude/next` at a07212aa2:
