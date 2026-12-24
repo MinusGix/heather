@@ -1,6 +1,3 @@
-# std::cost: most rest on eight equations that Heather writes for functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md). The others are examples that count in unary
-std::cost::binary_counter::count_to::loop_eq
-std::cost::binary_counter::count_to_cost
 # std::cost: examples that count in unary, and four that are or rest on equations that Heather writes for functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md)
 std::cost::binary_counter::count_to_eight
 std::cost::binary_search::search_from_place
@@ -17,10 +14,16 @@ std::cost::lower_bound::lower_bound::loop
 std::cost::lower_bound::lower_bound::loop_eq
 std::cost::lower_bound::lower_bound_cost
 std::cost::lower_bound::lower_bound_finds
-std::cost::lower_bound::lower_bound_questions
 std::cost::merge_sort::by_age
 std::cost::merge_sort::merge_sort#agrees
 std::cost::merge_sort::merge_sort_eq
 std::cost::merge_sort::ten_cards
+std::cost::processor::Processor::fnv1a_has_room
+std::cost::processor::Processor::fnv1a_takes
+std::cost::processor::Processor::fnv1a_waits
+std::cost::processor::choices::Processor::either_wants_one_jump
+std::cost::processor::choices::Processor::from_which_guess
+std::cost::processor::choices::Processor::merge_wants_a_jump
+std::cost::processor::choices::Processor::search_wants_a_choice
 std::cost::recurrence::the_table
 std::cost::union_find::UnionFind::eight_elements
