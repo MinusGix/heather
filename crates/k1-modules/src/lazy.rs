@@ -106,6 +106,7 @@ pub(super) struct Index<'a> {
     deps: &'a [Import<'a>],
     slots: &'a [Symbol],
     helpers: Vec<usize>,
+    behind: Arc<HashMap<String, Arc<[String]>>>,
     view: &'a RegistryView,
     // Importers may use different tactics with one name. Keep every candidate
     // so the elaborator can report the ambiguity where the name is used.
@@ -272,7 +273,7 @@ impl<'a> Index<'a> {
             let types = heads.iter().filter(|head| *head != "_").map(|head| catalog.meanings(head)).filter(|slots| !slots.is_empty());
             (std::iter::once(catalog.meanings(class)).chain(types).collect(), *id)
         })).collect();
-        Ok(Self { deps, slots, rows, instances, catalog, helpers, tactics, rules, view })
+        Ok(Self { deps, slots, rows, instances, catalog, helpers, behind: behind(deps), tactics, rules, view })
     }
 
     fn global(&self, owner: &Segment, id: u32) -> k::Result<u32> {
@@ -508,6 +509,7 @@ impl Loaded<'_, '_> {
             first += dep.rows.len() as u32;
         }
         m.expect(name, runs, index.slots.len(), index.catalog.clone());
+        m.rest_on(index.behind.clone());
         for i in all { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
         for &(row, class) in links { m.import_designation(row, class as u32).map_err(invalid)?; }
         m.begin();

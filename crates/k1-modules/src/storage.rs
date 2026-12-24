@@ -33,7 +33,7 @@ pub struct Segment {
     /// Deduplicated transitive imports in this segment's slot numbering.
     pub registry_view: RegistryView,
     file: Mutex<File>,
-    pub(super) dependencies: Vec<String>,
+    pub(super) dependencies: Arc<[String]>,
     imports: Vec<String>,
     pub(super) slots: Vec<Symbol>,
     /// What arithmetic its imports install. See `imports` in `lib.rs`.
@@ -119,7 +119,7 @@ impl Segment {
             field(&mut bytes, row.name.as_bytes());
             bytes.extend(row.interface);
         }
-        for name in &self.dependencies { field(&mut bytes, name.as_bytes()) }
+        for name in self.dependencies.iter() { field(&mut bytes, name.as_bytes()) }
         bytes
     }
     /// The names that an import can have from here.
@@ -757,7 +757,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
             { return Err(invalid("stale derivation")) }
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
-        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
+        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
             imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), slots, phase, rows, names: OnceLock::new(), blocks, learned, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout, used))
     };
@@ -1074,7 +1074,7 @@ impl Build {
             let owner = segment(name)?;
             if !seen.insert(name) { return Err(invalid(("duplicate module", name))) }
             let mut expected = heather_k1::hash::HashSet::default();
-            for dep in &owner.dependencies {
+            for dep in owner.dependencies.iter() {
                 let module = segment(dep)?;
                 for i in 0..module.rows.len() {
                     expected.insert(module.local_symbol(i));
