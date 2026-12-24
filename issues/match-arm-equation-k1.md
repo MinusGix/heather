@@ -82,6 +82,9 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
 
 ## Log
 
+- 2026-12-24: Of the five programs, the third and the fifth check now, each with one more word (tried on `claude/outside-world`). `rw(half);` or `rw(mx);` at the start of the proof shows the tested value, and the
+  arms then see the goal with it replaced. `match n generalizing (ih)` moves the hypothesis along, and `by ground(ih, walk)` closes the arm. Left: `match h: e` and `if let h: p = e`, which still say "unknown name `h`" and don't
+  parse, and that one has to write `rw(mx)` at all.
 - 2026-12-24: The same with `if` in a proof. The branch knows the test, and the goal doesn't:
 
       import std::core;

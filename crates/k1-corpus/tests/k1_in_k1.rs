@@ -567,7 +567,8 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
             "append", "len_nil", "len_cons", "map_nil", "map_cons", "rev_acc", "rev_fast",
         ]),
     ].join("\n");
-    run("List", &list);
+    // The parser in Heather doesn't know the names of operators yet.
+    run("List", &list.replace("append as ++", "append"));
     let level = select("k1/kernel/level.hthr", &[
         "Digits", "wire_digit", "LevelExpr", "Levels", "map_levels", "arity",
     ]);
