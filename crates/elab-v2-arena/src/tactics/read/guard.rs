@@ -1,12 +1,18 @@
 //! The preconditions of a function, as code that tests them.
 use super::*;
+use crate::{condition::Condition, instance::{Decided, Ways}};
 use native::Made;
+use std::cell::RefCell;
 
 /// The test of a precondition: which parameter it is, the proposition over the
 /// plain values that the routine takes, its `Decide` dictionary, and the bit
 /// that this computes.
 #[derive(Clone, Copy)]
 struct Test { param: usize, claim: Local, decision: Local, bit: Local }
+
+/// A precondition: which parameter it is, what it says, and the types of the plain
+/// values that it is about.
+type Claim = (usize, Local, Vec<Local>);
 
 /// What is proved about the arguments, one after another.
 #[derive(Clone, Copy)]
@@ -20,36 +26,103 @@ enum About<'t> {
 }
 
 impl Elab<'_, '_> {
-    /// A term of type `GuardCode(a, f, n)`. A precondition is tested if it has a
-    /// `Decide` instance that can be read as code.
-    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], d: usize) -> Result<Local> {
-        let (mut tests, open) = Reader::new(self, d)?.tests(a)?;
-        let read = |el: &mut Self, tests: &[Test]| el.reading(d, |reader| reader.asking(a, f, tests));
-        let made = match self.tried(|el| read(el, &tests))? {
-            Ok(made) => made,
+    /// A term of type `GuardCode(a, f, n)`. A precondition is tested if there is a
+    /// way to decide it that can be read as code. With `wanted`, the parameter with
+    /// this number has to be one of those.
+    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], wanted: Option<usize>, d: usize) -> Result<Local> {
+        let (claims, open) = Reader::new(self, d)?.claims(a)?;
+        let class = self.library("std::core::bool", "Decide")?;
+        let ways = RefCell::new(Ways::new(class));
+        if let Some(wanted) = wanted {
+            let claim = claims.iter().find(|c| c.0 == wanted).ok_or_else(|| err("`read`: this parameter isn't a precondition about what is passed"))?;
+            self.way([a, f], claim, &ways, d)?.map_err(|why| err(why.message))?;
+        }
+        // Mostly the first way to decide each of them has code.
+        let first = self.tried(|el| {
+            let tests = claims.iter().map(|c| el.test(c, &ways, d)).collect::<Result<Vec<_>>>()?;
+            Ok((el.asking([a, f], &tests, d)?, tests))
+        })?;
+        let (made, tests) = match first {
+            Ok(found) => found,
             Err(_) => {
-                let mut good = vec![];
-                for test in tests { if self.tried(|el| read(el, &[test]))?.is_ok() { good.push(test); } }
-                tests = good;
-                read(self, &tests)?
+                let mut tests = vec![];
+                for claim in &claims { if let Ok(test) = self.way([a, f], claim, &ways, d)? { tests.push(test); } }
+                (self.asking([a, f], &tests, d)?, tests)
             }
         };
         Reader::new(self, d)?.guarded([a, f, n], &tests, &open, made)
     }
+
+    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], d: usize) -> Result<Made> { self.reading(d, |reader| reader.asking(a, f, tests)) }
+
+    /// The first way to decide a precondition that has code, or else what is wrong
+    /// with the very first one.
+    fn way(&mut self, on: [Local; 2], claim: &Claim, ways: &RefCell<Ways>, d: usize) -> Result<std::result::Result<Test, Box<Error>>> {
+        let mut first = None;
+        loop {
+            let mut more = false;
+            let found = self.tried(|el| {
+                let test = el.test(claim, ways, d)?;
+                let why = match el.tried(|el| el.asking(on, &[test], d))? { Ok(_) => return Ok(test), Err(why) => why };
+                // One of the decisions that it uses is to blame.
+                let made = ways.borrow().untested();
+                for one in made {
+                    let part = el.test_of(claim, &one, d)?;
+                    let good = el.tried(|el| el.asking(on, &[part], d))?.is_ok();
+                    ways.borrow_mut().tested(one, good);
+                    if !good { more = true; break }
+                }
+                Err(why)
+            })?;
+            match found {
+                Ok(test) => return Ok(Ok(test)),
+                Err(why) if more => { first.get_or_insert(why); }
+                Err(why) => return Ok(Err(first.unwrap_or(why))),
+            }
+        }
+    }
+
+    /// The next way to decide a precondition.
+    fn test(&mut self, claim: &Claim, ways: &RefCell<Ways>, d: usize) -> Result<Test> {
+        let found = self.over_values(claim, d, |el, claim| {
+            let sort = el.a.put(N::Sort(0))?;
+            el.tested_by(claim, sort, 0, &mut |el, goal| el.next_way(goal, ways))
+        })?;
+        Ok(Test { claim: claim.1, ..found })
+    }
+
+    /// One of the decisions that another one needs.
+    fn test_of(&mut self, claim: &Claim, one: &Decided, d: usize) -> Result<Test> {
+        self.over_values(claim, d, |el, _| {
+            let (_, args) = el.a.head_args(one.ty);
+            el.by_instance(args[0], one.value, one.ty, 0)
+        })
+    }
+
+    /// Find a condition over the plain values, and nothing else.
+    fn over_values(&mut self, &(param, claim, ref values): &Claim, d: usize, find: impl FnOnce(&mut Self, Local) -> Result<Condition>) -> Result<Test> {
+        let ctx = values.iter().map(|&ty| (None, ty)).collect();
+        let outer = (std::mem::replace(self.ctx, ctx), std::mem::take(&mut self.locals));
+        let found = find(self, claim).and_then(|c| { let (claim, decision) = self.claim(&c)?; Ok([claim, decision, c.bit]) });
+        (*self.ctx, self.locals) = outer;
+        let mut t = Terms::new(self, d)?;
+        let [claim, decision, bit] = found?.map(|x| { let x = t.el.a.zonk(x)?; t.copy(x) });
+        Ok(Test { param, claim: claim?, decision: decision?, bit: bit? })
+    }
 }
 
 impl Reader<'_, '_, '_> {
-    /// The tests that there are for a function type, over the values that its
-    /// routine takes, one after another. Also for each argument that is passed
-    /// whether all values are ones of its type.
-    fn tests(&mut self, a: Local) -> Result<(Vec<Test>, Vec<bool>)> {
+    /// The preconditions of a function type that speak only of the values that its
+    /// routine takes. Also for each argument that is passed whether all values are
+    /// ones of its type.
+    fn claims(&mut self, a: Local) -> Result<(Vec<Claim>, Vec<bool>)> {
         let a = self.t.copy(a)?;
         let shape = self.shape(a)?;
         self.t.ctx = shape.us.iter().map(|&u| self.t.val(u)).collect::<Result<_>>()?;
         let mut values = (0..shape.us.len()).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?.into_iter();
         // The arguments as the function gets them, as far as the values say.
         let mut args: Vec<Option<Local>> = vec![];
-        let mut tests = vec![];
+        let mut claims = vec![];
         for (param, (&ty, us)) in shape.params.iter().zip(&shape.uses).enumerate() {
             let mut known = true;
             for (i, arg) in args.iter().rev().enumerate() { known &= arg.is_some() || !self.t.el.a.depends_on(ty, i as u32, self.t.d)?; }
@@ -59,15 +132,12 @@ impl Reader<'_, '_, '_> {
             let mut mine = values.by_ref().take(us.len()).collect::<Vec<_>>().into_iter();
             args.push(match ty {
                 Some(ty) if !us.is_empty() => self.rebuilt(ty, &mut mine)?,
-                Some(ty) => {
-                    if let Some(test) = self.test(param, ty)? { tests.push(test); }
-                    None
-                }
+                Some(ty) => { claims.push((param, ty, self.t.ctx.clone())); None }
                 None => None,
             });
         }
         let open = shape.uses.iter().zip(&args).filter(|(us, _)| !us.is_empty()).map(|(_, x)| x.is_some()).collect();
-        Ok((tests, open))
+        Ok((claims, open))
     }
 
     /// The value of this type that has these parts, if it has no others.
@@ -84,24 +154,6 @@ impl Reader<'_, '_, '_> {
         // The constructor comes after the type.
         let mk = self.t.put(N::Global(id + 1, ls))?;
         Ok(Some(self.t.apply(mk, &args)?))
-    }
-
-    /// How to test a proposition, if there is an instance for that.
-    fn test(&mut self, param: usize, claim: Local) -> Result<Option<Test>> {
-        let ctx = self.t.ctx.iter().map(|&ty| (None, ty)).collect();
-        let outer = std::mem::replace(self.t.el.ctx, ctx);
-        let locals = std::mem::take(&mut self.t.el.locals);
-        let sort = self.t.put(N::Sort(0))?;
-        let found = self.t.el.tried(|el| {
-            let c = el.tested(claim, sort, 0)?;
-            let (_, decision) = el.claim(&c)?;
-            Ok([decision, c.bit].map(|x| el.a.zonk(x)))
-        });
-        *self.t.el.ctx = outer;
-        self.t.el.locals = locals;
-        let Ok([decision, bit]) = found? else { return Ok(None) };
-        let (decision, bit) = (decision?, bit?);
-        Ok(Some(Test { param, claim, decision: self.t.copy(decision)?, bit: self.t.copy(bit)? }))
     }
 
     /// The code of the tests, as a function of one value after another.

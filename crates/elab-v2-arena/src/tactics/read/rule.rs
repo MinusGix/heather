@@ -10,7 +10,7 @@ const PLACES: terms::Listed = &[
     ("native::native", &["Program::empty"]),
     ("native::read", &["small_start"]),
     ("native::optimize::pieces", &["Equation", "Equation::mk", "tests", "AllTrue"]),
-    ("native::optimize::rules", &["Refusal", "Equation::stated", "Stated::mk", "not_true", "same_false", "all_rules"]),
+    ("native::optimize::rules", &["Refusal", "Equation::stated", "Stated::mk", "not_true", "same_false", "named", "all_rules"]),
 ];
 
 impl crate::Module {
@@ -60,7 +60,8 @@ impl Elab<'_, '_> {
         t.list_of(equation, &rules)
     }
 
-    /// The rules of every `rule theorem` in scope, in the order of declaration.
+    /// The rules of every `rule theorem` in scope, in the order of declaration,
+    /// each with the name of what declares it.
     pub(crate) fn every_rule(&mut self, args: &[Node<Arg>], d: usize) -> Result<Local> {
         ensure(args.is_empty(), "`rules` takes no arguments")?;
         self.resolve()?;
@@ -70,7 +71,13 @@ impl Elab<'_, '_> {
         let mut t = Terms::new(self, d)?;
         t.also(PLACES);
         let equation = t.global("Equation")?;
-        let lists = ids.into_iter().map(|id| t.global_id(id)).collect::<Result<Vec<_>>>()?;
+        let lists = ids.into_iter().map(|id| {
+            let name = t.el.module.global_name(id);
+            let codes: Vec<_> = name.strip_suffix("::rules").unwrap_or(&name).bytes().map(u32::from).collect();
+            let (byte, codes) = t.el.bytes(&codes)?;
+            let (name, rules) = (t.list_of(byte, &codes)?, t.global_id(id)?);
+            t.call("named", &[name, rules])
+        }).collect::<Result<Vec<_>>>()?;
         let ty = t.list_type(equation)?;
         let lists = t.list_of(ty, &lists)?;
         t.call("all_rules", &[lists])
