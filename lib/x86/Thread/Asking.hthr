@@ -1,0 +1,452 @@
+// What the outputs, files and folders of `std::world` ask of Linux: all of it, for any answers. With this one
+// reads off what a whole program asks. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::core::result::{ Result };
+import std::data::list::list;
+import std::num;
+import std::world;
+import std::world::error::{ Error };
+import std::world::read::{ copy };
+import std::world::linux::{ Answer, File, Open, receive_some, Send, settled, Takes };
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Exchanges;
+import x86::Thread::Exchanges::{ Reads };
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+import x86::Thread::SendAll;
+
+// # What an output took
+// Something to write to, with the text that it says that it took. So `Takes` holds here by definition, whatever
+// the answers are.
+struct Counted<F> {
+    raw: F,
+    sent: List<Byte>,
+}
+
+namespace Counted {
+    fn part(answer: Answer<Nat>, t: List<Byte>) → List<Byte> {
+        match answer {
+            Answer::did(n) => take(t, n),
+            _ => Nil
+        }
+    }
+
+    fn send<F: Send>(self: &mut Counted<F>, t: List<Byte>) → Answer<Nat> {
+        let answer := self.raw.send(t);
+        self.sent := self.sent ++ part(answer, t);
+        answer
+    }
+
+    theorem fewer<F: Send>(c: Counted<F>, t: List<Byte>): Answer::Less(λ c => F.signals(c.raw), c, send(c, t)) {
+        have less := F.less(c.raw, t);
+        rw(send);
+        match F.send(c.raw, t) generalizing (less) {
+            (Answer::did(_), _) => (),
+            (Answer::interrupted, _) => less,
+            (Answer::failed(_), _) => ()
+        }
+    }
+}
+
+instance<F: Send> Send<Counted<F>> {
+    send := Counted::send,
+    signals := λ c => F.signals(c.raw),
+    less := Counted::fewer
+}
+
+theorem Counted::took<F: Send>(c: Counted<F>, t: List<Byte>): Took(λ c => c.sent, c, t, Counted::send(c, t)) {
+    rw(Counted::send);
+    match F.send(c.raw, t) {
+        (Answer::did(_), _) => Refl(),
+        (Answer::interrupted, _) => append_nil(c.sent),
+        (Answer::failed(_), _) => append_nil(c.sent)
+    }
+}
+
+instance<F: Send> Takes<Counted<F>> {
+    sent := λ c => c.sent,
+    took := Counted::took
+}
+
+// An output as a program is lent it.
+fn Pen → Sort { Careful<File<Counted<Out>>> }
+
+// # Writing
+namespace Told {
+    fn troubled(trouble: Option<Error>) → Bool {
+        match trouble {
+            None => false,
+            Some(_) => true
+        }
+    }
+
+    // As a `Sink`: the answers that it still gets, and whether one couldn't be written.
+    fn sink_of(trouble: Option<Error>, out: Counted<Out>) → Sink { Sink { number: out.raw.number, answers: out.raw.thing.answers, broken: troubled(trouble) } }
+
+    // Whether this answer to writing `t` ends the attempt, without all of `t` written.
+    fn ends(answer: Answer<Nat>, t: List<Byte>) → Bool {
+        match answer {
+            Answer::interrupted => false,
+            Answer::failed(_) => true,
+            Answer::did(n) => if 0 < n { if n <= len(t) { false } else { true } } else { true }
+        }
+    }
+
+    // What came of writing all of a text to a file with these answers.
+    record Sent(number: Bits(64), answers: List<Linux::Reply>, asked: List<Linux::Request>, t: List<Byte>, got: Pair<Option<Error>, Counted<Out>>) {
+        sink: sink_of(got.fst, got.snd) = Sink::sent(number, answers, t),
+        asked: got.snd.raw.thing.asked = asked ++ SendAll::calls(number, answers, t),
+    }
+
+    fn out(number: Bits(64), answers: List<Linux::Reply>, asked: List<Linux::Request>, sent: List<Byte>) → Counted<Out> { Counted { raw: Out { number: number, thing: Thing { answers: answers, asked: asked } }, sent: sent } }
+
+    // The same behind the first answer, where `rest` are the others.
+    record Goes(number: Bits(64), rest: List<Linux::Reply>, asked: List<Linux::Request>, t: List<Byte>, answer: Answer<Nat>, got: Pair<Option<Error>, Counted<Out>>) {
+        sink: sink_of(got.fst, got.snd) = (if ends(answer, t) { Sink { number: number, answers: rest, broken: true } } else { Sink::sent(number, rest, SendAll::rest(answer, t)) }),
+        asked: got.snd.raw.thing.asked = asked ++ Cons(Linux::Request::write(number, t), SendAll::calls(number, rest, SendAll::rest(answer, t))),
+    }
+
+    theorem sends(number: Bits(64), answers: List<Linux::Reply>, asked: List<Linux::Request>, sent, t: List<Byte>): Sent(number, answers, asked, t, File::send_all(out(number, answers, asked, sent), t)) {
+        match answers generalizing (t, asked, sent) {
+            Nil => match t {
+                Nil => {
+                    rw(File::send_all);
+                    Sent(sink = Refl(), asked = flip(append_nil(asked)))
+                },
+                Cons(b, t) => {
+                    rw(SendAll::all_once, SendAll::some_once);
+                    Sent(sink = Refl(), asked = Refl())
+                }
+            },
+            Cons(a, rest) with (later) => match t {
+                Nil => {
+                    rw(File::send_all);
+                    Sent(sink = Refl(), asked = flip(append_nil(asked)))
+                },
+                Cons(b, t) => {
+                    let t := Cons(b, t);
+                    let write := Linux::Request::write(number, t);
+                    let after := λ(answer: Answer<Nat>) => out(number, rest, asked ++ [write], sent ++ Counted::part(answer, t));
+                    have stops: (asked ++ [write]) = asked ++ Cons(write, SendAll::calls(number, rest, Nil)) := by rw(SendAll::no_calls(number, rest));
+                    have goes: (sent, t': List<Byte>) → Sent(number, rest, asked ++ [write], t', File::send_all(out(number, rest, asked ++ [write], sent), t')) := λ sent t' => later(asked ++ [write], sent, t');
+                    have one: (answer: Answer<Nat>) → Goes(number, rest, asked, t, answer, SendAll::goes_on(t, settled((answer, after(answer)), λ after => File::send_some(after, t)))) := λ answer => match answer {
+                        Answer::interrupted => {
+                            have next := goes(sent ++ Nil, t);
+                            rw(SendAll::all_once) in next;
+                            Goes(sink = next.sink, asked = chain(next.asked, append_assoc(asked, [write], _)))
+                        },
+                        Answer::failed(_) => Goes(sink = Refl(), asked = stops),
+                        Answer::did(n) => if some: 0 < n {
+                            if whole: n <= len(t) {
+                                have next := goes(sent ++ take(t, n), drop(t, n));
+                                Goes(sink = next.sink, asked = chain(next.asked, append_assoc(asked, [write], _)))
+                            } else { Goes(sink = Refl(), asked = stops) }
+                        } else { Goes(sink = Refl(), asked = stops) }
+                    };
+                    rw(SendAll::all_once, SendAll::some_once);
+                    have now := one(Answer::of(a.word));
+                    Sent(sink = now.sink, asked = now.asked)
+                }
+            }
+        }
+    }
+
+    // # An output that stops at the first trouble
+    // From an output that got these answers and was asked nothing yet.
+    fn new(o: Out) → Pen { Careful::new(File { raw: Counted { raw: o, sent: Nil } }) }
+
+    fn state(c: Pen) → Sink { sink_of(c.trouble, c.inner.raw) }
+
+    fn calls(c: Pen) → List<Linux::Request> { c.inner.raw.raw.thing.asked }
+
+    record Wrote(c: Pen, t: List<Byte>, c': Pen) {
+        sink: state(c') = (state(c)).after(t),
+        asked: calls(c') = calls(c) ++ (state(c)).asks(t),
+    }
+
+    theorem writes(c: Pen, t: List<Byte>): Wrote(c, t, Careful::write(c, t)) {
+        match c {
+            Careful::mk(inner, wrong, _, h) => match inner generalizing (h) {
+                File::mk(raw) => match raw generalizing (h) {
+                    Counted::mk(o, sent) => match o generalizing (h) {
+                        Out::mk(number, thing) => match thing generalizing (h) {
+                            Thing::mk(answers, asked) => match wrong generalizing (h) {
+                                None => {
+                                    have all := sends(number, answers, asked, sent, t);
+                                    Wrote(sink = all.sink, asked = all.asked)
+                                },
+                                Some(_) => Wrote(sink = Refl(), asked = flip(append_nil(asked)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Some texts, one after the other.
+    fn write_all(c: Pen, ts: List<List<Byte>>) → Pen {
+        match ts generalizing (c) {
+            Nil => c,
+            Cons(t, _) with (later) => later(Careful::write(c, t))
+        }
+    }
+
+    record WroteAll(c: Pen, ts: List<List<Byte>>, c': Pen) {
+        sink: state(c') = (state(c)).after_all(ts),
+        asked: calls(c') = calls(c) ++ (state(c)).asks_all(ts),
+    }
+
+    theorem writes_all(c: Pen, ts: List<List<Byte>>): WroteAll(c, ts, write_all(c, ts)) {
+        match ts generalizing (c) {
+            Nil => WroteAll(sink = Refl(), asked = flip(append_nil(calls(c)))),
+            Cons(t, ts) with (later) => {
+                have one := writes(c, t);
+                have more := later(Careful::write(c, t));
+                WroteAll(sink = chain(more.sink, map_eq(λ(s: Sink) => s.after_all(ts), _, _, one.sink)), asked = {
+                    have asks: calls(Careful::write(c, t)) ++ (state(Careful::write(c, t))).asks_all(ts) = (calls(c) ++ (state(c)).asks(t)) ++ ((state(c)).after(t)).asks_all(ts) := {
+                        rw(one.asked, one.sink);
+                        Refl()
+                    };
+                    chain(more.asked, chain(asks, append_assoc(_, _, _)))
+                })
+            }
+        }
+    }
+
+    // `copy` writes each piece that comes.
+    theorem copies<R: Read>(from: R, to: Pen): (copy(from, to)).snd = write_all(to, coming(from)) { copy_same(λ pieces to => write_all(to, pieces), λ _ _ _ => Refl(), from, to) }
+}
+
+// # Reading
+namespace Reading {
+    fn file(number: Bits(64), place: Nat, answers: List<Linux::Reply>, asked: List<Linux::Request>) → File<In> { File { raw: In { number: number, place: place, thing: Thing { answers: answers, asked: asked } } } }
+
+    // What `Input` gives for a file with these answers, and how the file is left.
+    record All(r: Reads, number: Bits(64), place: Nat, asked: List<Linux::Request>, got: Pair<List<List<Byte>>, Input<File<In>>>) {
+        pieces: got.fst = r.pieces,
+        trouble: got.snd.trouble = r.trouble,
+        asked: got.snd.inner.raw.thing.asked = asked ++ r.asks,
+        number: got.snd.inner.raw.number = number,
+        place: got.snd.inner.raw.place = place,
+    }
+
+    fn came(got: Pair<Got, In>) → Pair<Option<List<Byte>>, Input<File<In>>> {
+        match got {
+            (Got::some(t), after) => (Some(t), Input::new(File { raw: after })),
+            (Got::end, after) => (None, Input { inner: File { raw: after }, stopped: true, trouble: None }),
+            (Got::failed(why), after) => (None, Input { inner: File { raw: after }, stopped: true, trouble: Some(why) })
+        }
+    }
+
+    theorem fetched(got: Pair<Got, In>): (match (got.fst, File { raw: got.snd }) {
+        (Got::some(t), after) => (Some(t), Input::new(after)),
+        (Got::end, after) => (None, Input { inner: after, stopped: true, trouble: None }),
+        (Got::failed(why), after) => (None, Input { inner: after, stopped: true, trouble: Some(why) })
+    }) = came(got) {
+        match got {
+            (Got::some(_), _) => Refl(),
+            (Got::end, _) => Refl(),
+            (Got::failed(_), _) => Refl()
+        }
+    }
+
+    theorem next_came(from: In): Input::next(Input::new(File { raw: from })) = came(receive_some(from)) { chain(Input::next_is(Input::new(File { raw: from }), Refl(), Refl()), fetched(receive_some(from))) }
+
+    // What comes behind one call.
+    fn step(answer: Answer<List<Byte>>, after: In) → Pair<Option<List<Byte>>, Input<File<In>>> {
+        match answer {
+            Answer::did(t) => match t {
+                Nil => (None, Input { inner: File { raw: after }, stopped: true, trouble: None }),
+                Cons(c, t) => (Some(Cons(c, t)), Input::new(File { raw: after }))
+            },
+            Answer::interrupted => Input::next(Input::new(File { raw: after })),
+            Answer::failed(why) => (None, Input { inner: File { raw: after }, stopped: true, trouble: Some(why) })
+        }
+    }
+
+    theorem next_is(from: In): Input::next(Input::new(File { raw: from })) = step((In::receive(from)).fst, (In::receive(from)).snd) {
+        have again: receive_some(from) = Got::of(settled(In::receive(from), λ after => insist(In::left, In::receive, λ file => Received::signals(In::left, file, In::receive(file), In::fewer(file)), after))) := map_eq(λ(got: Pair<Result<List<Byte>, Error>, In>) => Got::of(got), _, _, insist_is(In::left, In::receive, λ file => Received::signals(In::left, file, In::receive(file), In::fewer(file)), from));
+        have next: Input::next(Input::new(File { raw: from })) = came(receive_some(from)) := next_came(from);
+        rw(next, again);
+        match In::receive(from) {
+            (answer, after) => match answer {
+                Answer::did(t) => match t {
+                    Nil => Refl(),
+                    Cons(_, _) => Refl()
+                },
+                Answer::interrupted => flip(next_came(after)),
+                Answer::failed(_) => Refl()
+            }
+        }
+    }
+
+    // All that comes, and how the file is left.
+    fn all(from: Input<File<In>>) → Pair<List<List<Byte>>, Input<File<In>>> { (coming(from), drained(from)) }
+
+    // The same from what `next` gives.
+    fn on(got: Pair<Option<List<Byte>>, Input<File<In>>>) → Pair<List<List<Byte>>, Input<File<In>>> {
+        match got {
+            (None, after) => (Nil, after),
+            (Some(t), after) => (Cons(t, coming(after)), drained(after))
+        }
+    }
+
+    theorem on_is(got: Pair<Option<List<Byte>>, Input<File<In>>>): (match got {
+        (None, _) => Nil,
+        (Some(t), after) => Cons(t, coming(after))
+    }, match got {
+        (None, after) => after,
+        (Some(_), after) => drained(after)
+    }) = on(got) {
+        match got {
+            (None, _) => Refl(),
+            (Some(_), _) => Refl()
+        }
+    }
+
+    theorem all_next(from: Input<File<In>>): all(from) = on(Input::next(from)) {
+        rw(all, coming_next(from), drained_next(from));
+        on_is(Input::next(from))
+    }
+
+    theorem all_step(from: In): all(Input::new(File { raw: from })) = on(step((In::receive(from)).fst, (In::receive(from)).snd)) { chain(all_next(Input::new(File { raw: from })), map_eq(on, _, _, next_is(from))) }
+
+    theorem reads(number: Bits(64), place: Nat, answers: List<Linux::Reply>, asked: List<Linux::Request>): All(Reads::of(number, answers), number, place, asked, all(Input::new(file(number, place, answers, asked)))) {
+        match answers generalizing (asked) {
+            Nil => {
+                rw(all_step);
+                All(pieces = Refl(), trouble = Refl(), asked = Refl(), number = Refl(), place = Refl())
+            },
+            Cons(a, rest) with (later) => {
+                let read := Reads::read(number);
+                let after := In { number: number, place: place, thing: Thing { answers: rest, asked: asked ++ [read] } };
+                have more := later(asked ++ [read]);
+                have asked': (asked ++ [read]) ++ (Reads::of(number, rest)).asks = asked ++ Cons(read, (Reads::of(number, rest)).asks) := append_assoc(asked, [read], _);
+                have one: (answer: Answer<List<Byte>>) → All(Reads::once(number, answer, Reads::of(number, rest)), number, place, asked, on(step(answer, after))) := λ answer => match answer {
+                    Answer::did(t) => match t {
+                        Nil => All(pieces = Refl(), trouble = Refl(), asked = Refl(), number = Refl(), place = Refl()),
+                        Cons(c, t) => All(pieces = map_eq(λ(l: List<List<Byte>>) => Cons(Cons(c, t), l), _, _, more.pieces), trouble = more.trouble, asked = chain(more.asked, asked'), number = more.number, place = more.place)
+                    },
+                    Answer::interrupted => {
+                        rw(all_next) in more;
+                        All(pieces = more.pieces, trouble = more.trouble, asked = chain(more.asked, asked'), number = more.number, place = more.place)
+                    },
+                    Answer::failed(_) => All(pieces = Refl(), trouble = Refl(), asked = Refl(), number = Refl(), place = Refl())
+                };
+                rw(all_step);
+                one(In::answer(a))
+            }
+        }
+    }
+}
+
+// # Opening and closing
+// The disk of a program, as a value: what it still answers, and for each file what Linux will answer about it, in
+// the order in which they are opened.
+struct Shelf {
+    thing: Thing,
+    files: Nat → List<Linux::Reply>,
+    // How many files were opened.
+    count: Nat,
+    // What was asked of each file that was given back. One that is never closed isn't here.
+    asked: Nat → List<Linux::Request>,
+}
+
+namespace Shelf {
+    fn new(answers: List<Linux::Reply>, files: Nat → List<Linux::Reply>) → Shelf { Shelf { thing: Thing { answers: answers, asked: Nil }, files: files, count: 0, asked: λ _ => Nil } }
+
+    fn given(self: &mut Shelf, number: Bits(64), answer: Answer<Nat>) → Answer<In> {
+        match answer {
+            Answer::did(_) => {
+                let place := self.count;
+                self.count := Succ(place);
+                Answer::did(In { number: number, place: place, thing: Thing { answers: self.files(place), asked: Nil } })
+            },
+            Answer::interrupted => Answer::interrupted,
+            Answer::failed(why) => Answer::failed(why)
+        }
+    }
+
+    fn open(self: &mut Shelf, name: List<Byte>) → Answer<In> {
+        let a := self.thing.ask(Opens::open(name));
+        self.given(a.word, Answer::of(a.word))
+    }
+
+    fn close(self: &mut Shelf, file: In) {
+        let before := self.asked;
+        self.asked := λ j => before(j) ++ (if beq(j, file.place) { file.thing.asked ++ [Linux::Request::close(file.number)] } else { Nil });
+    }
+
+    theorem fewer(d: Shelf, name: List<Byte>): Answer::Less(λ d => List::length(d.thing.answers), d, open(d, name)) {
+        match d {
+            Shelf::mk(thing, files, count, asked) => match thing {
+                Thing::mk(answers, asked') => match answers {
+                    Nil => (),
+                    Cons(a, rest) => {
+                        let from := Shelf { thing: Thing { answers: Cons(a, rest), asked: asked' }, files: files, count: count, asked: asked };
+                        let after := Shelf { thing: Thing { answers: rest, asked: asked' ++ [Opens::open(name)] }, files: files, count: count, asked: asked };
+                        have any: (answer: Answer<Nat>) → Answer::Less(λ d => List::length(d.thing.answers), from, Shelf::given(after, a.word, answer)) := λ answer => match answer {
+                            Answer::did(_) => (),
+                            Answer::interrupted => le_refl(Succ(List::length(rest))),
+                            Answer::failed(_) => ()
+                        };
+                        any(Answer::of(a.word))
+                    }
+                }
+            }
+        }
+    }
+}
+
+instance Open<Shelf, In> {
+    open := Shelf::open,
+    close := Shelf::close,
+    signals := λ d => List::length(d.thing.answers),
+    less := Shelf::fewer
+}
+
+namespace Shelf {
+    fn left(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>) → Shelf { Shelf { thing: Thing { answers: o.left, asked: before ++ o.asks }, files: files, count: count, asked: asked } }
+
+    // What comes of opening a file, if that is how the disk answers.
+    fn opened(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>) → Pair<Result<In, Error>, Shelf> {
+        match o.got {
+            Ok(number) => (Ok(In { number: number, place: count, thing: Thing { answers: files(count), asked: Nil } }), left(o, before, files, Succ(count), asked)),
+            Err(why) => (Err(why), left(o, before, files, count, asked))
+        }
+    }
+
+    theorem once_more(o: Opens, r: Linux::Request, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>): opened(o, before ++ [r], files, count, asked) = opened(Opens { asks: Cons(r, o.asks), got: o.got, left: o.left }, before, files, count, asked) {
+        match o {
+            Opens::mk(asks, got, left) => {
+                have same: (before ++ [r]) ++ asks = before ++ Cons(r, asks) := append_assoc(before, [r], asks);
+                match got {
+                    Ok(number) => map_eq(λ(asks: List<Linux::Request>) => (Ok(In { number: number, place: count, thing: Thing { answers: files(count), asked: Nil } }), Shelf { thing: Thing { answers: left, asked: asks }, files: files, count: Succ(count), asked: asked }), _, _, same),
+                    Err(why) => map_eq(λ(asks: List<Linux::Request>) => (Err<In, Error>(why), Shelf { thing: Thing { answers: left, asked: asks }, files: files, count: count, asked: asked }), _, _, same)
+                }
+            }
+        }
+    }
+
+    fn tries(d: Shelf, name: List<Byte>) → Pair<Result<In, Error>, Shelf> { insist(λ d => List::length(d.thing.answers), λ d => open(d, name), λ d => fewer(d, name), d) }
+
+    theorem opens(name: List<Byte>, answers: List<Linux::Reply>, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>): tries(Shelf { thing: Thing { answers: answers, asked: before }, files: files, count: count, asked: asked }, name) = opened(Opens::of(name, answers), before, files, count, asked) {
+        have once: (d: Shelf) → tries(d, name) = settled(open(d, name), λ d => tries(d, name)) := λ d => insist_is(λ d => List::length(d.thing.answers), λ d => open(d, name), λ d => fewer(d, name), d);
+        match answers generalizing (before) {
+            Nil => chain(once(_), Refl()),
+            Cons(a, rest) with (later) => {
+                let after := Shelf { thing: Thing { answers: rest, asked: before ++ [Opens::open(name)] }, files: files, count: count, asked: asked };
+                have any: (answer: Answer<Nat>) → settled(given(after, a.word, answer), λ d => tries(d, name)) = opened(Opens::once(name, a, answer, rest, Opens::of(name, rest)), before, files, count, asked) := λ answer => match answer {
+                    Answer::did(_) => Refl(),
+                    Answer::interrupted => chain(later(before ++ [Opens::open(name)]), once_more(Opens::of(name, rest), Opens::open(name), before, files, count, asked)),
+                    Answer::failed(_) => Refl()
+                };
+                chain(once(_), any(Answer::of(a.word)))
+            }
+        }
+    }
+}

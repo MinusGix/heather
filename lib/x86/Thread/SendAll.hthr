@@ -10,7 +10,7 @@ import std::data::list::list;
 import std::num;
 import std::tactic::ground;
 import std::world::error::{ Error };
-import std::world::linux::{ Answer, File, index_sub_is, insist_is, settled };
+import std::world::linux::{ Answer, File, index_sub_is, insist_is, Send, settled };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -54,7 +54,7 @@ namespace SendAll {
     }
 
     // How it goes on after a call.
-    fn goes_on(t: List<Byte>, got: Pair<Result<Nat, Error>, Out>) → Pair<Option<Error>, Out> {
+    fn goes_on<F: Send>(t: List<Byte>, got: Pair<Result<Nat, Error>, F>) → Pair<Option<Error>, F> {
         match got {
             (Ok(n), after) => if 0 < n { if n <= len(t) { File::send_all(after, drop(t, n)) } else { (Some(Error::impossible), after) } } else { (Some(Error::impossible), after) },
             (Err(why), after) => (Some(why), after)
@@ -62,9 +62,9 @@ namespace SendAll {
     }
 
     // `send_some` and `send_all`, unfolded up to the next call.
-    theorem some_once(out: Out, t: List<Byte>): File::send_some(out, t) = settled(Out::send(out, t), λ after => File::send_some(after, t)) {
+    theorem some_once<F: Send>(out: F, t: List<Byte>): File::send_some(out, t) = settled(F.send(out, t), λ after => File::send_some(after, t)) {
         rw(File::send_some);
-        insist_is(λ(out: Out) => List::length(out.thing.answers), λ file => Out::send(file, t), λ file => Out::fewer(file, t), out)
+        insist_is(F.signals, λ file => F.send(file, t), λ file => F.less(file, t), out)
     }
 
     theorem in_turn<A>(c, d: Bool, x, y: A): (if Bool::and(c, d) { x } else { y }) = if c { if d { x } else { y } } else { y } {
@@ -74,7 +74,7 @@ namespace SendAll {
         }
     }
 
-    theorem all_once(out: Out, b: Byte, t: List<Byte>): File::send_all(out, Cons(b, t)) = goes_on(Cons(b, t), File::send_some(out, Cons(b, t))) {
+    theorem all_once<F: Send>(out: F, b: Byte, t: List<Byte>): File::send_all(out, Cons(b, t)) = goes_on(Cons(b, t), File::send_some(out, Cons(b, t))) {
         rw(File::send_all);
         match File::send_some(out, Cons(b, t)) {
             (Ok(n), after) => in_turn(leb(1, n), leb(n, len(Cons(b, t))), _, _),
