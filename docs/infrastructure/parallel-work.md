@@ -13,8 +13,12 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Machine code** | `lib/native/machine/` | machine code | the same |
 | **Object files** | `lib/native/object/`, `crates/k1-cli/src/build/` | object files | the same |
 | **Ownership** | its design, `examples/compiler-sketch/` | ownership, memory model | Designs and prototypes. `lib/native/owning/` comes later |
+| **The outside world** | `lib/std/world/`, and its [design](../language/outside-world-design.md) | files and terminal | Nobody else changes them |
+| **The processor's view** | `lib/x86/Thread/Act.hthr`, `Eager.hthr`, `Touches.hthr`, `Insn/` | more instructions | the same. Machine code only uses them |
+| **Measuring compiled code** | `bench/` | race against C and Rust | It changes nothing in `lib/native`, and tells the thread whose part is slow |
 | **Kernels** | `crates/k1`, `crates/k1-arena` | kernel review | Nobody else changes them |
-| **Library** | `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
+| **New mathematics** | `lib/std/number/`; `lib/std/cost/`; `lib/std/finite/` and `lib/std/graph/` | number theory; costs; finite things and graphs | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
+| **Library** | the rest of `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
 | **Scripts** | `scripts/`, `.github/` | scripts | |
 
@@ -35,6 +39,20 @@ A small change in another area is fine if you say so in the commit. For a large 
 2. The third step of the notation, then the editor, then repairs to language features that the change of kernels lost.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.
+
+## What starts next
+
+When a thread finishes, the next one in this list starts that isn't waiting for something.
+
+| | Work | Waits for |
+| --- | --- | --- |
+| 145 | ARM: the model, and the view of one thread | calls in `lib/native/machine` |
+| 146 | Several threads: whoever holds a lock can reason as if alone | the ownership design |
+| 147 | `exp`, `log`, `sin`, `cos` and `sqrt` on the reals again | the third step of the notation |
+| 148 | The lost proofs about trees, maps, heaps and union-find | the list of what was lost |
+| 149 | Tactics written in Heather | the design waits for nothing, building it for the editor |
+
+A library thread first finishes one file for Minus to read. The others are written like it.
 
 ## A branch is ready
 
