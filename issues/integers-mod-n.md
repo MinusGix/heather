@@ -46,4 +46,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/integers-m
   [[binding-patterns-in-more-places]] and [[divides-and-congruence-notation]]; in the tactics [[omega-large-literals]], [[omega-after-destructuring]],
   [[omega-contradiction-of-other-unknowns]], [[linarith-on-int]], [[ring-powers-with-unknown-exponents]], [[ring-in-given-characteristic]],
   [[definition-branch-equations]] and [[test-is-true-to-its-claim]].
-  In the small kernel, `ring` on `Mod(n)` is slow: [[small-kernel-opens-structures-first]].
+  In the small kernel, `ring` on `Mod(n)` was slow, and is as fast as on `Int` now: [[small-kernel-opens-structures-first]].

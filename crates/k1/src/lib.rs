@@ -199,6 +199,8 @@ impl Env {
             ctx: vec![],
             universes,
             f: Fuel::new(fuel),
+            tried: Default::default(),
+            spare: 100_000,
         }
     }
     /// Checks against this immutable prefix without publishing anything.
@@ -280,6 +282,10 @@ struct Checker<'a> {
     ctx: Vec<Expr>,
     universes: u16,
     f: Fuel,
+    /// Hashes of two calls that [Self::alike] has compared. They only save work.
+    tried: hash::HashSet<(u64, u64)>,
+    /// Steps that its failed attempts may still use.
+    spare: u64,
 }
 impl Checker<'_> {
     fn next(&self) -> Result<u32> {

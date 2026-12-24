@@ -318,7 +318,7 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
 - **Compiled programs** (§6). It waits for `Cost(model, code, values)`, and for a compiler that reads calls of something lent.
 - **The rules of functions that call themselves** are written by hand (question 192).
-- **More of the small kernel.** 32 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
+- **More of the small kernel.** 21 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
 
 ## Questions for Minus
 

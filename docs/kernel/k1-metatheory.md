@@ -223,6 +223,14 @@ termination of all well-typed comparisons.
 
 Write E(A,a,b), T(A,B), R(a,b) for `equal`, `types`, `rigid`.
 At either E or R, identical node pointers succeed immediately.
+Otherwise R, and E unless H(A) is one of the types in the first row below, may
+succeed by **C(a,b)** (`alike`): a and b are spines Const(i,ls) xs and Const(i,ls) ys of the
+same length, and E(D_k[x_1 … x_(k-1)],x_k,y_k) holds for each k in order, where D_k is the
+k-th domain of the declared type of i at ls. This is typed congruence, so it is sound for any
+two typed spines, and it needs no common type for a and b: equal prefixes make the next domains
+convertible. A C that fails decides nothing. An implementation may give up on it at any time,
+and this one does, by a budget. The equivalence below is about the rules without C. If
+E is stable under retyping and reduction, as assumed there, C accepts nothing more.
 Otherwise E inspects H(A).
 
 * Unit, Empty, SEq, SEmpty, Squash succeed unconditionally at this

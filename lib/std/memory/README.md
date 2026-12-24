@@ -50,7 +50,7 @@ So where the entries are follows from which entries there are. Nothing remembers
 
 - **How long a search is.** It goes on until it finds the key or a place where the key would have to be. With a good hash that is a few slots. Nothing here says how good the hash is.
 - **That nobody makes it slow.** The hash has no seed. Somebody who can choose the keys can choose many with the same home, and then each search goes over all of them. For such keys take a tree, which only needs `Compare`.
-- **Everything twice.** Heather has a fast kernel and a small one that checks it. The small one doesn't finish 71 of the theorems here, nearly all about the hash tables, in the 5 million steps that the test gives each. Those rest on the fast kernel alone ([why](../../../issues/small-kernel-opens-structures-first.md)).
+- **Everything twice.** Heather has a fast kernel and a small one that checks it. The small one doesn't finish 40 of the theorems here, most about the hash tables, in the 5 million steps that the test gives each. Those rest on the fast kernel alone ([why](../../../issues/small-kernel-opens-structures-first.md)).
 - **Anything about bytes.** That a `Vec` is a pointer, a length and room, and that `push` moves it when it is full, is step 4 of the [order of work](../../../docs/native/memory-design.md#15-the-order-of-work).
 
 ## Around it

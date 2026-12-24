@@ -12,7 +12,7 @@ A search tree is proved right by one sentence, that it holds the same finite map
 `import std::graph;` gives graphs with paths, search, components, dominators, loops and equations. [Examples](../lib/std/graph/examples.hthr): for a program with two nested loops, Heather computes which variables are live at each line, and a theorem says that these are exactly the ones whose value is still needed.
 
 ## Remaining
-Nothing outside these two folders uses them yet. Dijkstra's and Kruskal's algorithms keep graphs of their own (question 202). Sets are written with words, `s.has(a) = true`, until question 200 is answered. The small kernel doesn't finish 80 of the proofs in the steps that the test allows, so these rest on the fast kernel alone ([[small-kernel-opens-structures-first]]).
+Nothing outside these two folders uses them yet. Dijkstra's and Kruskal's algorithms keep graphs of their own (question 202). Sets are written with words, `s.has(a) = true`, until question 200 is answered. The small kernel doesn't finish 33 of the proofs in the steps that the test allows, so these rest on the fast kernel alone ([[small-kernel-opens-structures-first]]).
 
 ## Resume
 Take the first structure in `lib/std/data` and state its laws with `Multiset` or `FinMap`. Where a proof gets long, look at the issues listed in [[finite-maps-and-multisets]] first.

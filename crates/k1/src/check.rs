@@ -230,6 +230,7 @@ impl Checker<'_> {
         let ty = self.whnf(ty)?;
         match &*ty {
             Unit(_) | Empty(_) | SEq(..) | SEmpty(_) | Squash(_) => Ok(true),
+            _ if self.alike(a, b)? => Ok(true),
             Pi(dom, cod) => {
                 let x = var(0);
                 let left = self.f.shift(a, 1, 0)?.app(x.clone());
@@ -274,6 +275,41 @@ impl Checker<'_> {
             }
             _ => self.rigid_inner(a, b),
         }
+    }
+    /// Calls of one constant with equal arguments are equal, and need no evaluation.
+    /// A no means nothing, and comes at the latest when the attempt is out of
+    /// steps. This is asked again at each level of evaluation, so two calls get
+    /// only one attempt, and all that fail share `spare`.
+    fn alike(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
+        let ((f, xs), (g, ys)) = (a.spine(), b.spine());
+        let (Const(i, l), Const(j, r)) = (&**f, &**g) else { return Ok(false) };
+        let key = (a.structural_hash(), b.structural_hash());
+        if i != j || l != r || xs.len() != ys.len() || !self.tried.insert(key) { return Ok(false); }
+        let (before, spare) = (self.f.remaining, self.spare);
+        self.f = self.f.portion(spare.max(300));
+        let rest = before - self.f.remaining;
+        let result = self.arguments(*i, l, &xs, &ys);
+        self.f.remaining += rest;
+        if let Ok(true) = result {
+            self.tried.remove(&key);
+            return result;
+        }
+        self.spare = spare.saturating_sub(before - self.f.remaining);
+        match result {
+            Err(Error::Fuel) if rest > 0 => Ok(false),
+            Err(Error::Depth) => Ok(false),
+            other => other,
+        }
+    }
+    fn arguments(&mut self, i: u32, ls: &[L], xs: &[Expr], ys: &[Expr]) -> Result<bool> {
+        let mut ty = self.f.levels(&self.env.lookup(&self.pending, i)?.ty, ls)?;
+        for (n, (x, y)) in xs.iter().zip(ys).enumerate() {
+            let Pi(dom, rest) = &*ty else { return Ok(false) };
+            let dom = self.f.replace(dom, &xs[..n], 0, 0)?;
+            if !self.end(x, y, &dom)? { return Ok(false); }
+            ty = rest.clone();
+        }
+        Ok(true)
     }
     fn types(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         self.rigid(a, b)
@@ -330,6 +366,7 @@ impl Checker<'_> {
     fn rigid_inner(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         // Computed successors can greatly outnumber the input syntax.
         // Charge each predecessor comparison without nesting Rust calls.
+        if self.alike(a, b)? { return Ok(true); }
         let (mut left, mut right) = (a.clone(), b.clone());
         let (x, y) = loop {
             self.f.charge(1 + left.bulk() + right.bulk())?;

@@ -1315,3 +1315,57 @@ fn reduction_needs_a_context_of_types() {
         assert!(matches!(env.whnf_in(0, &ctx, &nat(), 1000), Err(Error::Mismatch | Error::Expected(_) | Error::Level | Error::Unbound(0))), "{ctx:?}");
     }
 }
+
+/// `dup(x)` uses `x` twice, so evaluating `dup(dup(…))` doubles the work at each
+/// level. Comparing the arguments doesn't.
+#[test]
+fn calls_with_equal_arguments_are_not_evaluated() {
+    let mut env = Env::default();
+    // 0 is an axiom n, and 1 is the identity.
+    add(&mut env, axiom(nat()));
+    add(&mut env, def(pi(nat(), nat()), lam(nat(), var(0))));
+    // 2 is dup(x) = x + x, by recursion on the second x.
+    let sum = |x: Expr| ElimNat(lam(nat(), nat()), x.clone(), lam(nat(), lam(nat(), succ(var(0)))), x).expr();
+    add(&mut env, def(pi(nat(), nat()), lam(nat(), sum(var(0)))));
+    // 3 is a structure with one number, and 6 is dup on it.
+    add(&mut env, structure(vec![Plain(nat())]));
+    let id = env.len() as u32;
+    let body = con(4).app(sum(con(5).app(var(0))));
+    add(&mut env, def(pi(con(3), con(3)), lam(con(3), body)));
+    let tower = |f: u32, x: Expr| (0..40).fold(x, |x, _| con(f).app(x));
+    eq(&env, tower(2, con(0)), tower(2, con(1).app(con(0))));
+    eq(&env, tower(id, con(4).app(con(0))), tower(id, con(4).app(con(1).app(con(0)))));
+}
+
+/// Different arguments say nothing: only the values decide.
+#[test]
+fn calls_with_different_arguments_are_evaluated() {
+    let mut env = Env::default();
+    add(&mut env, def(pi(nat(), nat()), lam(nat(), zero())));
+    add(&mut env, def(pi(nat(), nat()), lam(nat(), succ(var(0)))));
+    eq(&env, con(0).app(lit(1)), con(0).app(lit(2)));
+    eq(&env, con(1).app(con(0).app(lit(1))), con(1).app(con(0).app(lit(2))));
+    assert_eq!(env.def_eq(0, &con(1).app(lit(1)), &con(1).app(lit(2)), GAS), Ok(false));
+}
+
+/// Calls are equal by their arguments only if all of them agree, and the universe.
+#[test]
+fn calls_that_differ_in_one_place_are_not_equal() {
+    let mut env = Env::default();
+    // 0 is an unknown function of two numbers, with a universe, and 1 is the identity.
+    let ty = pi(nat(), pi(nat(), nat()));
+    add(&mut env, Decl::Axiom { univ_params: 1, ty: ty.clone() });
+    add(&mut env, def(pi(nat(), nat()), lam(nat(), var(0))));
+    // 2 calls it, with the arguments the other way round.
+    let body = lam(nat(), lam(nat(), Const(0, vec![L::param(0)]).expr().app(var(0)).app(var(1))));
+    add(&mut env, Decl::Def { univ_params: 1, ty, body, reducible: true });
+    for f in [0, 2] {
+        let call = |level: u64, x: Expr, y: Expr| Const(f, vec![L::constant(level)]).expr().app(x).app(y);
+        let (one, two, also_two) = (lit(1), lit(2), con(1).app(lit(2)));
+        eq(&env, call(0, one.clone(), two.clone()), call(0, one.clone(), also_two));
+        for other in [call(1, one.clone(), two.clone()), call(0, two.clone(), two.clone()),
+            call(0, one.clone(), one.clone()), call(0, two.clone(), one.clone())] {
+            assert_eq!(env.def_eq(0, &call(0, one.clone(), two.clone()), &other, GAS), Ok(false));
+        }
+    }
+}

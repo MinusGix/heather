@@ -1,6 +1,6 @@
 ---
 title: `ring` on a structure costs the small kernel four times as much with each factor
-status: open
+status: closed
 labels: [kernel,performance,tactics]
 area: kernel
 milestone: [none]
@@ -51,3 +51,32 @@ The three columns are about the same, and the limit in `library.rs` is down agai
 - 2026-12-24: Both together, after the merge: 412. 366 with `lib/std/memory`, and 46 in `lib/std/data/{tree,map,heap,uf}`. `UnionFind::eight_elements` counts in the group of `std/cost` now, which has all steps.
 - 2026-12-24: Fenwick trees and windows ([fenwick.hthr](../lib/std/data/tree/fenwick.hthr), [window.hthr](../lib/std/data/list/window.hthr)) have 13 more, and one in `leftist.hthr` is gone, so the limit is 424. In `fenwick.hthr` and its
   imports 22 don't finish in 5 million steps, and 3 don't in 100 million. So nearly all of these are only slow.
+- 2026-12-24: Repaired in the kernel (`alike` in `crates/k1/src/check.rs`), and closed. The guess was right for `ring`, and only a part of the cause for the rest. All numbers are steps, counted for each
+  declaration of `lib/std` on two branches (with the maps, and with `std::memory`), at most 5 million for each:
+  - Comparing only *structures* by their arguments first finishes 12 and 11 more declarations. Doing it for **all calls**, also when a type or a number is compared, finishes 162 and 204 more. So what costs
+    is unfolding any function whose arguments agree, and not only opening structures. No declaration that finished before is lost, and those that finish both times take 593 instead of 1136 million steps.
+  - An attempt without a limit is slower: it is made again at each level of unfolding, so terms that differ cost too much. Two things repair that: two calls get only one attempt, and the attempts that fail share
+    100,000 steps for each declaration, with 300 for each attempt after that. A fixed limit of 1,000 for each attempt left 14 more unfinished on the first branch, and didn't help `m5` below.
+  - In `lib/x86`, `lib/native` and `lib/k1`, with 2 million steps for each of 15,997 declarations, 318 more finish and one doesn't any more: `Follows::set_rip`, which needs 2.07 instead of 1.46 million.
+  - The growth test shows it on small programs: `rw inside a sum` takes a fifth of the steps, `signs in a sum` a quarter and `omega` less than half, and `omega` no longer grows too fast. `statements in a loop` pays
+    for attempts that fail: 319 instead of 139 thousand steps for 40 statements, and 606 instead of 516 for 160. So it is the budget, and not worse growth.
+  - It takes about 40 lines and not a few. The largest rise is `sat_none_fin` in `std::float::project`, from 87 to 758 thousand steps.
+
+  | Factors | `Int` before | now | `Mod(n)` before | now |
+  | --- | ---: | ---: | ---: | ---: |
+  | 3 | 90,511 | 89,405 | 950,827 | 90,680 |
+  | 4 | 186,367 | 183,699 | 3,546,072 | 141,089 |
+  | 5 | 366,968 | 357,412 | 13,502,052 | 195,999 |
+
+  | Theorem | before | now |
+  | --- | ---: | ---: |
+  | `Invertible::mul` | 34,227,642 | 161,017 |
+  | `Flow::solve_le` | over 100 million | 16,463 |
+  | `PriorityQueue::agree_remove` | over 100 million | 115,635 |
+  | `PriorityQueue::agree_insert` | over 100 million | 2,638,109 |
+  | `PriorityQueue::get_leave` | over 100 million | 3,699,629 |
+  | `Trie::len_onto` | 7,154,196 | 996,863 |
+  | `List::has_row` | over 100 million | 90,546,800 |
+
+  The limits in `library.rs` are 231 now (424 before) and 21 for `std/cost` (29). What is left is mostly numbers and words that compute, the certificates
+  of `bv_decide`, and the equations in [[small-kernel-repeats-shared-terms]].

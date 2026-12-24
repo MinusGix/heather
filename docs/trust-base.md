@@ -45,9 +45,9 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests and command-line tools | 2,240 lines of Rust | 5,706 lines of Rust |
+| Size, without tests and command-line tools | 2,420 lines of Rust | 6,010 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
-| Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
+| Shortcuts | [one](#the-one-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
 
 Neither uses `unsafe` Rust or any outside library.
 
@@ -70,8 +70,8 @@ the kernel written in Heather, with no axioms** and nothing left over.
 
 Proofs about machine words are too slow for it. `heather replay` lists each proof it
 couldn't finish, and everything that rests on one, then fails. `--partial` accepts
-that result. In the rest of `std` the test allows 186 of 13,360 declarations to stay
-unfinished after 5 million steps each. The ones that no limit finishes rest on the
+that result. In the rest of `std` the test allows 231 of 15,494 declarations to stay
+unfinished after 5 million steps each, and in `std/cost` 21 after 20 million. The ones that no limit finishes rest on the
 fast kernel alone. So do the libraries outside `std` that work on words, `native` and
 `x86`, which this test leaves out.
 
@@ -177,7 +177,25 @@ what you trust, and every one belongs in this table.
    accept a
    [proof of `False`](../issues/fold-probe-nested-probe-variable-collision.md).
 4. It goes in this table in the same change, with a test that tries to misuse it.
-5. The small kernel doesn't get it.
+5. The small kernel doesn't get it. There is one exception, which follows.
+
+### The one shortcut in the small kernel
+
+Since 2026-12-24 the small kernel compares the arguments of two calls before it unfolds
+them, like the fast one, with code of its own (`alike` in `crates/k1/src/check.rs`, about
+40 lines). Without it, 201 more declarations of `std/memory`, `std/graph`, `std/number` and
+the like rested on the fast kernel alone.
+
+- **What it says yes to:** two calls of the same constant at the same universes, whose
+  arguments are equal one by one, each at the type that the ones before it give. That is the
+  rule for applications, which the small kernel had already for calls that can't be unfolded.
+- **What it adds beside that:** a set with the hashes of the pairs it has tried, and a budget of
+  100,000 steps for each declaration that failed attempts use up. After that an attempt gets 300. Both
+  only decide when to stop trying. Then the kernel unfolds the two as before, so two terms
+  with the same hash, or a budget that runs out, can cost time but never make two things equal.
+- **Tests that try to misuse it** are in `crates/k1/src/tests.rs`: calls that differ in one
+  argument, in their order or in a universe are not equal, and calls with different arguments
+  and the same value still are.
 
 ### How fast arithmetic is checked
 
