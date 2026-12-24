@@ -28,7 +28,7 @@ struct Line {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Place { pub file: String, pub line: usize, pub column: usize }
 
-pub(super) struct Report { pub name: String, pub path: String, before: Round, after: Round, lines: Vec<Line> }
+pub(super) struct Report { pub name: String, pub path: String, before: Round, after: Round, lines: Vec<Line>, pub remarks: Vec<String> }
 
 /// What the source says of a value: where it is, how it is written there, and the names of the variables in it.
 pub(super) struct Found { pub place: Place, pub text: String, pub names: Vec<(String, String)> }
@@ -62,7 +62,7 @@ impl Report {
             let line = Line { kind: kind.into(), loops: number(1)?, saves: number(2)?, data: data == "data", what, says: renamed(says, names), rule: rule.into(), needs: renamed(needs, names), place: found.map(|f| f.place) };
             if said.insert((line.kind.clone(), line.what.clone(), line.says.clone(), line.needs.clone(), line.place.clone())) { lines.push(line) }
         }
-        Some(Self { name: short_name(path).into(), path: path.into(), before, after, lines })
+        Some(Self { name: short_name(path).into(), path: path.into(), before, after, lines, remarks: vec![] })
     }
 
     fn of(&self, kinds: &[&str]) -> impl Iterator<Item = &Line> { self.lines.iter().filter(move |l| kinds.contains(&l.kind.as_str())) }
@@ -83,6 +83,7 @@ impl Report {
         let deep = self.after.loops;
         part(if deep > 0 { "is left in a round" } else { "is left" }, "no load, store, division or test", whole(&mut self.of(&["left"]).filter(|l| l.loops == deep)));
         part("would help", "no fact that a rule asks for is missing", gains(&mut self.of(&["fact", "test"]).filter(|l| !l.data)));
+        part("stays one by one", "", self.remarks.iter().map(|r| format!("    {r}\n")).collect());
         part("would help, but depends on what is in a buffer", "", gains(&mut self.of(&["fact"]).filter(|l| l.data)));
         out
     }
@@ -156,7 +157,7 @@ pub(super) fn json(reports: &[Report]) -> String {
     let round = |r: &Round| format!(r#"{{"loops_deep":{},"operations":{},"loads":{},"stores":{},"tests":{}}}"#, r.loops, r.operations, r.loads, r.stores, r.tests);
     let all: Vec<_> = reports.iter().map(|r| {
         let lines: Vec<_> = r.lines.iter().map(Line::json).collect();
-        format!(r#"{{"function":{},"before":{},"after":{},"lines":[{}]}}"#, quoted(&r.path), round(&r.before), round(&r.after), lines.join(","))
+        format!(r#"{{"function":{},"before":{},"after":{},"lines":[{}],"one_by_one":[{}]}}"#, quoted(&r.path), round(&r.before), round(&r.after), lines.join(","), r.remarks.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","))
     }).collect();
     format!("[{}]\n", all.join(",\n"))
 }
