@@ -33,6 +33,17 @@ impl Arena {
         }
     }
 
+    /// A function with as many of its arguments put in as it has binders. They
+    /// are on a stack, the first one last. All go in at once, or each of them
+    /// would rewrite the body again.
+    fn applied(&mut self, mut f: E, args: &mut Vec<E>) -> Result<E> {
+        let mut left = args.len();
+        while left > 0 && let Lam(_, body) = self.get(f) { (f, left) = (body, left - 1) }
+        args[left..].reverse();
+        let y = self.instantiate(f, &args[left..])?;
+        args.truncate(left);
+        Ok(y)
+    }
     /// Instantiate an applied motive without unfolding any definition.
     pub(super) fn beta(&mut self, x: E) -> Result<E> {
         let mut head = self.zonk(x)?;
@@ -40,7 +51,7 @@ impl Arena {
         loop {
             match self.get(head) {
                 App(f, x) => { args.push(x); head = f }
-                Lam(_, body) if !args.is_empty() => head = self.sub(body, args.pop().unwrap())?,
+                Lam(..) if !args.is_empty() => head = self.applied(head, &mut args)?,
                 _ => { args.reverse(); return self.apply(head, &args) }
             }
         }
@@ -107,7 +118,7 @@ impl Arena {
                     f
                 }
                 Global(id, _) | Rec(id, _) if stop(id) => break,
-                Lam(_, body) if !args.is_empty() => self.sub(body, args.pop().unwrap())?,
+                Lam(..) if !args.is_empty() => self.applied(head, &mut args)?,
                 Global(id, ls) => {
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {
                         self.import(module, body, ls, 0)?
@@ -170,9 +181,7 @@ impl Arena {
                         break;
                     }
                 }
-                Lam(_, body) if !args.is_empty() => {
-                    head = self.sub(body, args.pop().unwrap())?;
-                }
+                Lam(..) if !args.is_empty() => head = self.applied(head, &mut args)?,
                 Rec(id, level) => {
                     let Some(value) = self.iota(module, id, level, &mut args, d)? else { break };
                     head = value;
