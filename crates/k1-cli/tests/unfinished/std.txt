@@ -463,7 +463,7 @@ std::memory::hash_map::Table::count_new
 std::memory::hash_map::Table::count_put
 std::memory::hash_map::Table::count_remove
 # std::memory::heap: terms about words are evaluated to compare them with themselves (issues/small-kernel-opens-numbers-under-succ.md)
-std::memory::heap::alone::$instance10
+std::memory::heap::alone::$instance
 std::memory::heap::alone::State::alone
 std::memory::heap::away::Pages::away_bit
 std::memory::heap::away::Pages::away_kept
@@ -573,7 +573,7 @@ std::memory::heap::pages::Pages::take
 std::memory::heap::pages::Pages::top
 std::memory::heap::pages::Pages::used_word
 std::memory::heap::pages::in_memory
-std::memory::heap::pretend::$instance42
+std::memory::heap::pretend::$instance
 std::memory::heap::pretend::Shelf::placed
 std::memory::heap::pretend::behind_all
 std::memory::heap::pretend::place_is_word
@@ -1114,8 +1114,7 @@ std::text::utf8_check::Utf8::valid_up_to::loop_eq
 std::text::utf8_check::Utf8::valid_up_to_is
 # std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::world::answer::reads_registers
-std::world::console::$instance66
-std::world::console::$instance67
+std::world::console::$instance
 std::world::console::Screen::gather_apart
 std::world::console::Screen::gathers
 std::world::console::Screen::quiet
@@ -1139,9 +1138,7 @@ std::world::lines::joined_lines
 std::world::lines::lines_cut
 std::world::lines::lines_not_empty
 std::world::lines::lines_of_a_poem
-std::world::linux::$instance61
-std::world::linux::$instance62
-std::world::linux::$instance75
+std::world::linux::$instance
 std::world::linux::File::reads_apart
 std::world::linux::File::reads_smaller
 std::world::linux::File::send_all#agrees
