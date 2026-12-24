@@ -184,9 +184,10 @@ class Master(unittest.TestCase):
         self.commit("start", "add ok")
         status = self.repo / "scripts/master-status"
         status.write_text('#!/bin/sh\necho "status $*"\nexit 5\n')
+        output = "test add ... FAILED\ntest a::sub ... ok\ntest mul - should panic ... FAILED\ntest result: FAILED."
         for step, code, line in [("", 0, ""), ("", 23, ""), ("library check", 1, "== stopped at: library check ==\n")]:
             (self.repo / "scripts/test").write_text(
-                f"{begin}step='{step}'\ncounts=$(mktemp)\nprintf '1 2 3\\nadd\\nmul\\n' > $counts\nexit {code}\n")
+                f"{begin}step='{step}'\noutput=$(mktemp)\necho '{output}' > $output\nexit {code}\n")
             done = subprocess.run([self.repo / "scripts/test", "-p", "a"], env=self.env, capture_output=True, text=True)
             self.assertEqual((done.returncode, done.stdout), (code, line))
             self.assertIn(f"(focused) exited {code} ==\nstatus --cached -- add mul\n", done.stderr)

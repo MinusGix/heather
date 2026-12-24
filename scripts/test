@@ -35,11 +35,13 @@ report_checkout() {
   if (( code != 0 )) && [[ -n $step ]]; then echo "== stopped at: $step =="; fi
   printf '\n== Checkout %s (%s) exited %d ==\n' "$checkout" "$scope" "$code" >&2
   local failures=()
-  if [[ -n $counts ]]; then mapfile -t failures < <(sed 1d "$counts"); fi
+  if [[ -n $output ]]; then
+    mapfile -t failures < <(sed -nE 's/ - should panic( .*)?( \.\.\. )/\2/; s/^test (.*) \.\.\. FAILED$/\1/p' "$output")
+  fi
   scripts/master-status --cached -- "${failures[@]}" >&2 || echo 'Master verification unavailable.' >&2
-  rm -f ${counts:+"$counts"} ${library_log:+"$library_log"}
+  rm -f ${output:+"$output"} ${library_log:+"$library_log"}
 }
-counts= library= library_log= step=
+output= library= library_log= step=
 trap report_checkout EXIT
 suite_started=$SECONDS
 
@@ -88,20 +90,19 @@ fi
 # Allow room for mold's 8 GiB virtual reservation during nested release builds.
 ulimit -v 12582912
 ulimit -t 1800
-counts=$(mktemp)
+output=$(mktemp)
 set +e
+# tee passes each line on at once. An awk here would hold them back.
 if (( $# == 0 )); then
   scripts/run-test-binaries
 else
   cargo test "$@"
-fi 2>&1 | awk -v out="$counts" '
-  { print; fflush() }
-  /^test result:/ { passed += $4; failed += $6; ignored += $8 }
-  /^test .* \.\.\. FAILED$/ { sub(/^test /, ""); sub(/( - should panic.*)? \.\.\. FAILED$/, ""); names = names $0 "\n" }
-  END { printf "%d %d %d\n%s", passed, failed, ignored, names > out }'
+fi 2>&1 | tee "$output"
 status=$?
 set -e
-read -r passed failed ignored < "$counts"
+read -r passed failed ignored < <(awk '
+  /^test result:/ { passed += $4; failed += $6; ignored += $8 }
+  END { printf "%d %d %d\n", passed, failed, ignored }' "$output")
 # 102: a test binary ended without results, whatever the others reported.
 if (( status == 102 || (status != 0 && failed == 0) )); then
   echo "== suite: INCOMPLETE (exit $status, $passed passed, $failed failed) =="
