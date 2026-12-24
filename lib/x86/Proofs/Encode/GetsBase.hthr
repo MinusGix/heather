@@ -114,7 +114,8 @@ namespace GetsBase {
 
     theorem vex_code(n: Nat, a: Lt(n, 2)): Length::code(VexLength::length(if beq(n, 0) { VexLength::v128 } else { VexLength::v256 })) == n { by ground(VexLength::length, Length::code) }
 
-    theorem all_bytes(f: Byte → Bool, h: List::all(List::range(256), |n| f(Bits::ofNat(8, n))) == true, b: Byte): f(b) == true { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Address::zext_self(8, b), Address::all_range(|n| f(Bits::ofNat(8, n)), 256, 0, Bits::toNat(b), h, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, List::all, List::range, Bits::ofNat, Bits::toNat, List::range'), Native::toNat_lt(b)), Bits::zext, List::all, List::range, Bits::ofNat, Bits::toNat, List::range') }
+    // By hand.
+    theorem all_bytes(f: Byte → Bool, h: List::all(List::range(256), |n| f(Bits::ofNat(8, n))) == true, b: Byte): f(b) == true { trans(f(b), f(Bits::ofNat(8, Bits::toNat(b))), true, Path::along(f, Path::back(Address::zext_self(8, b))), Address::all_range(|n| f(Bits::ofNat(8, n)), 256, 0, Bits::toNat(b), h, by omega, Native::toNat_lt(b))) }
 
     theorem legacy_code(b: Byte): blt(SimdField::predicateCode(FloatPredicate::ofByte(b & bv(7, 8))), 8) == true { all_bytes(|c| blt(SimdField::predicateCode(FloatPredicate::ofByte(c & bv(7, 8))), 8), Refl(), b) }
 

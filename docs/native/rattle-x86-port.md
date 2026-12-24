@@ -49,7 +49,7 @@ scripts/rattle-import/translate.py RATTLE_CHECKOUT OUTPUT_FOLDER \
 ```
 
 From that output, copy only the `Proofs` folder. The other files in it have just what the
-proofs need. `Proofs/{Native,Laws,Members,Published}.hthr` are ours and aren't written by
+proofs need. `Proofs/{Native,Laws,Members,Published,Encode/Digits}.hthr` are ours and aren't written by
 the script, so keep them. Format twice, because
 [one pass isn't always enough](../../issues/fmt-type-starting-with-a-block.md). On 2026-12-23
 both commands gave the files that are here. The definitions differ in line breaks, since the
@@ -79,7 +79,7 @@ the step names and the functions that upstream unfolds there.
 
 **Proofs by hand.** Where that didn't work, the proof is in
 [`scripts/rattle-import/by-hand`](../../scripts/rattle-import/by-hand), and the translated
-file says "By hand." above it. That is so for 282 of upstream's theorems. Many of them
+file says "By hand." above it. That is so for 291 of upstream's theorems. Many of them
 unfold large terms, where `ground` or the kernel would take too long, or recurse on a
 proof that something is in a list. The statements are still upstream's: on 2026-12-23 they
 were compared with what the script translates, and only the names of variables differ. The
@@ -91,6 +91,10 @@ names anything.
 - Upstream's `DecidableEq` carries a proof that the test is right. Here
   [`Proofs/Equality.hthr`](../../lib/x86/Proofs/Equality.hthr), written by the script, and
   `Proofs/Laws.hthr` have those proofs for every type that is compared.
+- `Proofs/Encode/Digits.hthr` says that fields packed into a byte can be read back, for any
+  list of fields. The five theorems about prefix bytes in `Proofs/Encode/Head.hthr` use it.
+- Upstream proves `decodes_arithmetic_alu` once for each operand size, `alu_b8` to `alu_b64`.
+  Here one proof does for all four, and those theorems don't exist.
 - `Proofs/Members.hthr` takes a list apart where upstream takes apart the proof that
   something is in it.
 - A row of the opcode maps that is too much work for one theorem gets a theorem for each

@@ -81,7 +81,7 @@ fn measure(dir: &Path, mode: &str) -> [u128; 3] {
 
 fn segment_bytes(dir: &Path) -> [u64; 2] {
     let mut bytes = [0; 2];
-    for item in fs::read_dir(dir.join("cache/segments")).unwrap() {
+    for item in fs::read_dir(heather_k1_modules::folder(&dir.join("cache")).join("segments")).unwrap() {
         let file = item.unwrap();
         let idx = match file.path().extension().and_then(|s| s.to_str()) {
             Some("k1s") => 0,

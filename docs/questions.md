@@ -45,7 +45,6 @@ A yes takes the recommendation. The link has the reasons.
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
 | **243** | Do you still use the build machine `furnace`? | If not, its issue is closed | |
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
-| **201** | `heather check` can wait forever when several threads check one file. The [repair](../issues/check-hangs-when-a-namespace-shares-a-type.md#repair) is three lines in `crates/k1-modules`. May the session for finite things make it? | Yes, or the next one that works there. With it 0 of 8 checks hang, before 7 of 8 | Three notes in `lib/std/finite` that go around it |
 | **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
 | **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
@@ -152,9 +151,9 @@ Files that show the style of new library code. The others will be written like t
 - [gcd.hthr](../lib/std/number/gcd.hthr) and [chinese.hthr](../lib/std/number/chinese.hthr): number theory, and
   [its README](../lib/std/number/README.md) with an example of each part
 - [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
-- [vec.hthr](https://github.com/MinusGix/heather/blob/claude/memory-model/lib/std/memory/vec.hthr): the list that grows, as programs will use it
+- [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
 - [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
-- [multiset.hthr](https://github.com/MinusGix/heather/blob/claude/finite/lib/std/finite/multiset.hthr): finite things
+- [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 
 ## For later
 
