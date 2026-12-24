@@ -1692,7 +1692,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             || self.kind() == LParen && !self.typed_binder_group()
                             || self.kind() == Invalid && (self.inverse() || self.transposed() || self.symbol_infix(0).is_some())
                             || matches!(self.kind(), Pipe | Then | Compose | Concat | Approx | LBracket | Scope
-                                | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
+                                | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace | FormatMiddle | FormatEnd))
                     {
                         let name = param.kind.name;
                         let kind = if self.ast[name.kind] == "_" { Expr::Hole(None) }

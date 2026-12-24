@@ -653,6 +653,9 @@ impl<'a> Printer<'a> {
     fn spine(&mut self, t: E, known: bool) -> (u8, String) {
         if let Some(text) = self.literal(t) { return (ATOM, text) }
         if known && let Some(n) = self.word(t) { return (ATOM, self.write(n)) }
+        if !self.full && let (Global(id, _), args) = self.a.head_args(t) && let Some(value) = self.shown_value(id, &args) {
+            return (ATOM, format!("f\"{{{}}}\"", self.term(value, 0, false)))
+        }
         if let Some(found) = self.joined(t) { return found }
         if let Some(found) = self.element(t) { return found }
         if let Some(text) = self.counted(t) { return (ATOM, text) }
@@ -1442,10 +1445,15 @@ impl<'a> Printer<'a> {
         found
     }
 
+    /// The value, where the instance has no function with a name.
+    fn shown_value(&self, id: u32, args: &[E]) -> Option<E> {
+        let &[_, _, value] = args else { return None };
+        self.m.projection(id).is_some_and(|(class, _)| Some(class) == self.m.show_class()).then_some(value)
+    }
+
     /// The value that this is the text of.
     fn whose_text(&mut self, t: E) -> Option<E> {
-        let (Global(id, _), args) = self.a.head_args(t) else { return None };
-        if args.len() == 3 && self.m.projection(id).is_some_and(|(class, _)| Some(class) == self.m.show_class()) { return args.last().copied() }
+        if let (Global(id, _), args) = self.a.head_args(t) && let Some(value) = self.shown_value(id, &args) { return Some(value) }
         for x in self.shows().iter() {
             let mut found = vec![None; x.params + 1];
             if self.matches(x.term, t, &mut found) && let Some(given) = found[x.params] { return Some(given) }

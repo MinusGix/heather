@@ -8,6 +8,7 @@ mod lend;
 pub use lend::Lends;
 mod bridge;
 pub mod derive_wire;
+mod derive_show;
 mod format;
 mod decreases;
 mod tactics;
@@ -291,6 +292,8 @@ pub struct Module {
     // Imported slots that were filled after later ones, in that order.
     late: Vec<u32>,
     derivations: derive_wire::Prefix,
+    /// The type that `generate show` writes an instance for right now.
+    generating: Option<u32>,
     tactics: Option<Box<omega::State>>,
     guesses: std::cell::RefCell<guess::Guesses>,
     intern: bool,
@@ -415,6 +418,7 @@ impl Module {
             observations: HashMap::default(),
             instances: Trie::default(),
             derivations: Default::default(),
+            generating: None,
             delta: RegistryDelta::default(),
             reads: Default::default(),
             head_names: Default::default(),
@@ -824,7 +828,8 @@ impl Module {
         };
         let anonymous = ast[root].kind.instance && ast[h.name.kind] == "instance"
             && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
-        let name = if anonymous { format!("$instance{}", self.len()).into() }
+        let name = if anonymous && let Some(target) = self.generating { format!("{}::show", self.global_name(target)).into() }
+            else if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
         if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
         arena.levels.bind(ast, &[h])?;

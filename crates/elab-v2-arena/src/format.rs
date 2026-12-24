@@ -54,6 +54,14 @@ impl Elab<'_, '_> {
         self.bytes_of(&format!("b\"{words}\""), text, d)
     }
 
+    /// The instance of `Show` for a type, with its class.
+    pub(super) fn has_text(&mut self, ty: E) -> Result<(E, E)> {
+        let level = self.carrier_level(ty, 0)?;
+        let sort = self.a.put(Sort(level))?;
+        let goal = self.library_call(HOME, "Show", &[(ty, sort)], true)?.0;
+        Ok((self.algebra_instance(goal)?, goal))
+    }
+
     /// The text of a value.
     fn as_text(&mut self, value: Index, text: E, d: usize) -> Result<E> {
         let (x, ty) = self.infer(value, d + 1)?;
@@ -62,20 +70,17 @@ impl Elab<'_, '_> {
         if self.a.unsolved(ty)? > 0 { return Err(tactics::err("nothing says yet what type this value has, so it can't be shown. Write `(value: Type)`")) }
         // Most of them are texts already.
         if self.a.alike(ty, text)? { return Ok(x) }
-        let class = self.needed(HOME, "Show")?;
-        let level = self.carrier_level(ty, d)?;
-        let sort = self.a.put(Sort(level))?;
-        let goal = self.library_call(HOME, "Show", &[(ty, sort)], true)?.0;
-        let instance = self.algebra_instance(goal).map_err(|e| {
+        self.needed(HOME, "Show")?;
+        let (instance, goal) = self.has_text(ty).map_err(|e| {
             if e.message != instance::NONE && e.message != instance::DEEP { return e }
+            let kind = ty;
             let ty = self.format_local(ty, self.ctx.len());
             // Only a type of its own has a name that `generate` could take.
             let own = !ty.contains(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | ':')) && !matches!(&*ty, "Nat" | "ℕ" | "Unit");
-            let hint = if own { format!("Write `generate show({ty});`, or an instance with the text that you want") } else { "An instance says what its text is".into() };
+            let hint = if matches!(self.a.get(kind), Var(_)) { format!("The type parameter can say that there is one: `<{ty}: Show>`") } else if own { format!("Write `generate show({ty});`, or an instance with the text that you want") } else { "An instance says what its text is".into() };
             tactics::err(format!("this value can't be shown: there is no instance of `Show<{ty}>`. {hint}"))
         })?;
         let (f, _) = self.project(instance, goal, "shown")?;
-        ensure(self.module.families[&class].class, "Show")?;
         let whole = self.a.put(App(f, x))?;
         let open = self.opened(f, d)?;
         let open = self.a.apply(open, &[x])?;
