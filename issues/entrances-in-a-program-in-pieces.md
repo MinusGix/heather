@@ -5,6 +5,7 @@ labels: [native,memory]
 milestone: [nc-ownership]
 created: 2026-12-24
 updated: 2026-12-24
+area: heather-in-heather
 ---
 
 A program with memory from Linux calls routines through their second entrance ([how](../docs/native/compiler-design.md#more-memory-while-the-program-runs)). The compiler can do that if it makes the program in one go. `heather build` makes it in pieces, one proof for each routine, and there such a call is refused (`no_entrances` in `lib/native/object/placed.hthr`).

@@ -5,6 +5,7 @@ labels: [native,reader]
 milestone: [nc-ownership]
 created: 2026-12-24
 updated: 2026-12-24
+area: heather-in-heather
 ---
 
 In a program on the memory from Linux, a function that works on a part of it is called like this:
