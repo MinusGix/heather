@@ -97,13 +97,6 @@ namespace Native {
                 }
             }
 
-            theorem ours_before({ now, after: Now }, { vs: List<Nat> }, on: Handed_on(now, after, vs), v: Nat, mine: Places::has(after.ours, v) == true): Places::has(now.ours, v) == true {
-                match e: Places::has(vs, v) {
-                    true => impossible_tf(mine.symm.trans((on.gone(v, e)).fst)),
-                    false => (on.others(v, e)).symm.trans(mine)
-                }
-            }
-
             // **A loop is right if its body is.**
             theorem repeat_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), us: List<Ty>, start_: Native::Places(ts, us), body: Code(Cons(us, outs), Table::push_all(us)(ts)), a: Right_for(A, Cons(us, outs), Table::push_all(us)(ts), body)): Right_for(A, outs, ts, Code::repeat(outs, ts, us, start_, body)) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {

@@ -68,18 +68,6 @@ namespace Native {
                 })
             }
 
-            fn come_one(u: Ty, n: Nat, now: Now) → Now {
-                let one = now_with(now, now.size + 1, now.heap, now.ours, put_at(now.places, n, Where::here(now.size)));
-                match u {
-                    owning(k) => match k {
-                        block(_) => now_with(now, now.size + 2, now.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(now.size, now.size + 1))),
-                        _ => one
-                    },
-                    thing(k) => Now::mk(one.size, one.heap, Cons(n, now.ours), one.lent, one.places, Cons((k, n), now.things), now.spent, now.at),
-                    _ => one
-                }
-            }
-
             theorem come_cons(u: Ty, us: List<Ty>, n: Nat, now: Now): come(Cons(u, us))(n, now) == come(us)(Succ(n), come_one(u, n, now)) { Refl() }
 
             theorem came_plain(u: Ty, n: Nat, now: Now): is_block(u) == false → Came_one(now, come_one(u, n, now), n, u) {
@@ -288,8 +276,6 @@ namespace Native {
             }
 
             // # All of them
-            fn types(zs: List<Value>) → List<Ty> { map(zs, |z| z.ty) }
-
             theorem spot_some(at_: u64, slots: List<Option<u64>>): 0 < len(slots) → spot(at_, slots) == Some(BitVec::toNat(at_)) {
                 match slots {
                     Nil => |no| false_elim(lt_irrefl(0, no)),
