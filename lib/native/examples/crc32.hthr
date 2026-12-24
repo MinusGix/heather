@@ -24,4 +24,4 @@ fn crc32(xs: List<u8>) → u32 {
     crc.complement()
 }
 
-fn crc_native → Native(crc32) { by read }
+fn crc32::native → Native(crc32) { by read }

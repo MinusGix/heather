@@ -8,15 +8,15 @@ import native::totals;
 
 fn sum_from(xs: List<u64>, start: u64) → u64 { foldr(xs, λ x t => x + t, start) }
 
-fn sum_from_native → Native(sum_from) { by read }
+fn sum_from::native → Native(sum_from) { by read }
 
 fn checksum(xs: List<u8>) → u8 { CommMonoid::total(BitVec::xor_monoid, xs) }
 
-fn checksum_native → Native(checksum) { by read }
+fn checksum::native → Native(checksum) { by read }
 
 fn largest(xs: List<u32>) → u32 { foldr(xs, BitVec::word_umax(32), 0) }
 
-fn largest_native → Native(largest) { by read }
+fn largest::native → Native(largest) { by read }
 
 // ## An operation of one's own
 // The bits that some byte has, or the bits that all of them have. Only an argument says which.
@@ -31,4 +31,4 @@ inst fn joined_monoid({ all: Bool }) → CommMonoid<u8>(joined(all)) {
 
 fn common(xs: List<u8>, all: Bool) → u8 { foldr(xs, joined(all), if all { 255 } else { 0 }) }
 
-fn common_native → Native(common) { by read }
+fn common::native → Native(common) { by read }

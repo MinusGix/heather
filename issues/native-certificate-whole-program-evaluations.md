@@ -18,7 +18,7 @@ Today (`docs/native/compiler-design.md` §11 and §12):
 | `compile` in the kernel | about 40,000 steps for each byte, two thirds of it encoding | 10 million steps for a theorem, so about 250 bytes |
 | a proof about machine code without jumps | 0.79, 1.56, 3.11 million steps for 32, 64, 128 instructions | about 400 instructions in a path |
 
-So `theorem lower_bound_compiles: (compile_native(lower_bound_native)).ok = true { Refl() }` can't be checked: it needs 19 million steps for 451 bytes. SHA-256
+So `theorem lower_bound_compiles: (compile_native(lower_bound::native)).ok = true { Refl() }` can't be checked: it needs 19 million steps for 451 bytes. SHA-256
 is several thousand bytes.
 
 ## What should happen

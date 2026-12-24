@@ -86,7 +86,7 @@ const REFUSED_WITHIN: &[(&str, &str, &str, &str)] = &[
 
 /// Goals that aren't a function to read, and what the message says.
 const GOALS: &[(&str, &str)] = &[
-    ("fn all(n: Nat) → u8 → u8 {\n    match n {\n        Zero => |x| x,\n        Succ(_) with (rest) => |x| rest(x * x + 1)\n    }\n}\n\nfn f(x: u8) → u8 { all(1000000)(x) }\n\nfn f_native → Native(f) { by read }", "more than 4,000 steps in a row"),
+    ("fn all(n: Nat) → u8 → u8 {\n    match n {\n        Zero => |x| x,\n        Succ(_) with (rest) => |x| rest(x * x + 1)\n    }\n}\n\nfn f(x: u8) → u8 { all(1000000)(x) }\n\nfn f::native → Native(f) { by read }", "more than 4,000 steps in a row"),
     ("theorem t: 0 == 0 { by read }", "`read` proves `Native(f)` for a function `f`"),
     ("fn t → Native(|x: BitVec(8)| x) { by read }", "it has no name. Define the function first"),
     ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
@@ -114,7 +114,7 @@ const RULES: &[(&str, &str)] = &[
 const OWN_NAMES: &str = "struct Left { push: u8 }
 fn left(x: u8) → u8 { x + 1 }
 fn before(x: Left, Tree: u8) → u8 { left(x.push) + Tree }
-fn before_native → Native(before) { by read }";
+fn before::native → Native(before) { by read }";
 
 #[test]
 fn the_names_of_the_compiler_are_free() {
@@ -128,11 +128,11 @@ fn the_names_of_the_compiler_are_free() {
 fn long_functions_are_read() {
     let mix = |n: usize| format!("fn f(x, y: u64) → u64 {{ {} }}", (0..n).map(|k| format!("(x * {k} + y)")).collect::<Vec<_>>().join(" ⊕ "));
     let lets = |n: usize| format!("fn f(x: u64) → u64 {{\n    let a0 = x;\n{}    a{n}\n}}", (0..n).map(|k| format!("    let a{} = a{k} * {} + x;\n", k + 1, k + 3)).collect::<String>());
-    let read = |f: String| format!("{f}\n\nfn f_native → Native(f) {{ by read }}");
+    let read = |f: String| format!("{f}\n\nfn f::native → Native(f) {{ by read }}");
     let [mixed, bound, deep] = &check("long", &[read(mix(500)), read(lets(500)), read(mix(600))])[..] else { unreachable!() };
     assert!(mixed.0, "{}", mixed.1);
     assert!(bound.0, "{}", bound.1);
-    assert!(!deep.0 && deep.1.contains(":6:1: error: the term that `f_native` was elaborated to nests more than 4000 levels deep"), "{}", deep.1);
+    assert!(!deep.0 && deep.1.contains(":6:1: error: the term that `f::native` was elaborated to nests more than 4000 levels deep"), "{}", deep.1);
 }
 
 /// Whether the first message is about the part of the source that starts so.
@@ -147,7 +147,7 @@ fn points_at(source: &str, text: &str, place: &str) -> bool {
 fn what_has_no_code_is_refused_with_the_expression_at_fault() {
     // Each problem, with the start of its message and the reason in it.
     let mut cases: Vec<_> = REFUSED.iter().chain(REFUSED_WITHIN).map(|(f, at, place, why)| {
-        (format!("{f}\n\nfn f_native → Native(f) {{ by read }}"), format!("`read` can't make code for `{at}`: "), *place, *why)
+        (format!("{f}\n\nfn f::native → Native(f) {{ by read }}"), format!("`read` can't make code for `{at}`: "), *place, *why)
     }).collect();
     cases.extend(GOALS.iter().map(|(goal, why)| (goal.to_string(), String::new(), "", *why)));
     let sources: Vec<_> = cases.iter().map(|c| c.0.clone()).collect();

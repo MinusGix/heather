@@ -150,15 +150,15 @@ fn lower_bound(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u6
     lo
 }
 
-fn lower_bound_native → Native(lower_bound) { by read }
+fn lower_bound::native → Native(lower_bound) { by read }
 ```
 
-`lower_bound_native` is built today. It holds the program in the compiler's language, which is *data*, and the proof that it computes `lower_bound`. Here is why the trap of §1 is gone: a search that asks twice is the same function, but its code is different data, and may have another time.
+`lower_bound::native` is built today. It holds the program in the compiler's language, which is *data*, and the proof that it computes `lower_bound`. Here is why the trap of §1 is gone: a search that asks twice is the same function, but its code is different data, and may have another time.
 
 **1. What the compiler works out.** One round has at most 9 operations: two `<` or `<=`, the `&&`, `hi - lo`, `/ 2`, `lo +`, the load `xs[m]`, `< c` and `m + 1`. After the optimizer it is 7. Both numbers are [checked today](../../lib/native/examples/optimized.hthr#L135), by computing:
 
 ```heather
-theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 7)) { Refl() }
+theorem lower_bound_less: (before(work, lower_bound::native), after(work, lower_bound::native)) == ((0, 9), (0, 7)) { Refl() }
 //                                                                    outside of loops ^  ^ inside
 ```
 
@@ -171,7 +171,7 @@ theorem lower_bound_rounds(…): Loop::round_count(lower_bound::loop, …) <= n.
 **3. Both together:**
 
 ```heather
-theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3      // the last test has 3
+theorem lower_bound_time(…): lower_bound::native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3      // the last test has 3
 ```
 
 For a million elements that is at most 183 operations. With a price list in place of "1 for each", it is another number of the same kind. A list that says 1 for a load and 0 for everything else counts how often memory is read, and one that only has a price for `< u32` counts comparisons. So this also gives the first kind of number, for a program that nobody had to rewrite.
@@ -183,8 +183,8 @@ For a million elements that is at most 183 operations. With a price list in plac
 **It works.** This is all of it, about the `lower_bound` that the compiler reads, with nothing lent and nothing rewritten:
 
 ```heather
-theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3) {
-    lower_bound_native.time_by(λ xs _ c _ n _ _ => Account {
+theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3) {
+    lower_bound::native.time_by(λ xs _ c _ n _ _ => Account {
         says: rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), done),       // how many rounds are left at lo and hi
         holds: λ _ _ => ⟨width_at_first(n), λ lo hi => ⟨λ on => {                             // at the start, and after each round
             let half := halves(lo, hi, n, on);
@@ -200,7 +200,7 @@ theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 
 A loop that counts up needs none of this. The compiler's code shows what counts and up to what, so the whole proof is one line:
 
 ```heather
-theorem sort_time: sort_native.time_le(operations, λ xs n _ => (17 * n.toNat() + 10) * n.toNat() + 1) { sort_native.time_counted(Refl()) }
+theorem sort_time: sort::native.time_le(operations, λ xs n _ => (17 * n.toNat() + 10) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
 ```
 
 | Program | At most | The proof |
@@ -277,10 +277,10 @@ fn byte_comparisons → Prices {
     Prices { op: λ o => match o { compare(_, w) => match w { w8 => 1, _ => 0 }, _ => 0 }, test: 0, call: 0 }
 }
 
-theorem sort_comparisons: sort_native.time_le(byte_comparisons, λ xs n _ => (1 * n.toNat() + 1) * n.toNat()) { sort_native.time_counted(Refl()) }
+theorem sort_comparisons: sort::native.time_le(byte_comparisons, λ xs n _ => (1 * n.toNat() + 1) * n.toNat()) { sort::native.time_counted(Refl()) }
 ```
 
-**The names.** What belongs to a function stands below its name: `fn add_up::native → Native(add_up) { by read }`, and then `add_up::native.time_le(…)`. This works today, and the new files use it. The old programs still have `lower_bound_native`.
+**The names.** What belongs to a function stands below its name: `fn add_up::native → Native(add_up) { by read }`, and then `add_up::native.time_le(…)`. This works today, and the new files use it. The old programs still have `lower_bound::native`.
 
 ### A machine that remembers
 

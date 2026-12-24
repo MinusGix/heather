@@ -411,7 +411,7 @@ impl Questions {
             if let Some(guard) = &f.guard {
                 code.add_called(&mut all, &guard.calls, of, "its preconditions can't be tested: it calls a function without machine code: ");
                 all.push(Routine {
-                    name: format!("{path}::preconditions"), part: format!("Native::guard_part({name}_tests)"), about: format!("Tests the preconditions of `{path}`."), calls: guard.calls.clone(), of,
+                    name: format!("{path}::preconditions"), part: format!("Native::guard_part({name}::tests)"), about: format!("Tests the preconditions of `{path}`."), calls: guard.calls.clone(), of,
                     trouble: "its preconditions can't be tested: ", guard: true, ..Routine::default()
                 })
             }
@@ -433,7 +433,7 @@ impl Questions {
             let known = tested.iter().position(|pairs| *pairs == own.pairs);
             f.separate = known.or(Some(tested.len()));
             if known.is_some() { continue }
-            let part = format!("Native::separate_part({}, {}, {}_native.routine)", tested.len(), own.facts(), f.name);
+            let part = format!("Native::separate_part({}, {}, {}::native.routine)", tested.len(), own.facts(), f.name);
             tests.push(Routine { name: self.known(&format!("{}::separate", f.path)), part, about: format!("Tests that buffers are separate, for `{}` and others like it.", f.path), of, guard: true, ..Routine::default() });
             tested.push(own.pairs.clone());
         }
@@ -446,8 +446,8 @@ fn refusal(export: &Export<'_>, why: &str) -> io::Error { io::Error::other((expo
 /// A function in the compiler's language, and the tests of its preconditions.
 fn natives(f: &Compiled<'_>, code: &Code) -> String {
     let Compiled { name, path, .. } = f;
-    let tests = if f.guard.is_some() { format!("    fn {name}_tests → Guard({name}_native) {{ by read }}\n\n") } else { String::new() };
-    format!("    // `{path}` in the compiler's language.\n    fn {name}_native → Native({path}) {{ {} }}\n\n{tests}", code.native(f))
+    let tests = if f.guard.is_some() { format!("    fn {name}::tests → Guard({name}::native) {{ by read }}\n\n") } else { String::new() };
+    format!("    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {} }}\n\n{tests}", code.native(f))
 }
 
 impl Routine {
@@ -840,16 +840,16 @@ fn proof(head: &str, definitions: &str, functions: &[Compiled<'_>], code: &Code,
         let stack = f.answer.below.map_or("None".into(), |n| format!("Some({n})"));
         let facts = code.routine(f).expect("compiled").facts();
         let right = format!("Elf::Right::mk({i}, Refl(), Refl(), Refl(), chain(Refl(), Refl()), chain(Refl(), Refl()))");
-        let link = format!("Native::link({name}_native, program, Refl(), {})", linked(code.registered(f).map_or(&f.calls, |c| &code.called[c].calls)));
+        let link = format!("Native::link({name}::native, program, Refl(), {})", linked(code.registered(f).map_or(&f.calls, |c| &code.called[c].calls)));
         let (note, tested, by) = match &f.guard {
-            None => ("", "Nil".into(), format!("exported(written, {name}_native, {right}, {link})")),
+            None => ("", "Nil".into(), format!("exported(written, {name}::native, {right}, {link})")),
             Some(guard) => ("    // If a precondition that is tested doesn't hold, the call stops the program. The list says which are.\n",
-                format!("{:?}", guard.tested), format!("exported_tested(written, {name}_native, {name}_tests, {right}, {link}, Refl(), {})", linked(&guard.calls))),
+                format!("{:?}", guard.tested), format!("exported_tested(written, {name}::native, {name}::tests, {right}, {link}, Refl(), {})", linked(&guard.calls))),
         };
-        out += &format!("\n    // Whoever links and loads the file and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}_exported: Elf::Exported(file, tables, b\"{name}\", {name}_native, {facts}, {tested}, {stack}) {{ Elf::{by} }}\n", f.path);
+        out += &format!("\n    // Whoever links and loads the file and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}::exported: Elf::Exported(file, tables, b\"{name}\", {name}::native, {facts}, {tested}, {stack}) {{ Elf::{by} }}\n", f.path);
         // Only `heather run` makes a program, and it has one function.
         if let Some(program) = program {
-            out += &format!("\n    // Whoever starts a program that calls `{name}` gets what `{}` returns.\n    theorem started: Elf::Runs(Native::file_code(all, exports), tables, (Elf::name_of(all, export)).start, facts, _, _, {name}_native, {tested}, {stack}) {{ Elf::file_runs(written, {name}_native, {name}_exported) }}\n", f.path);
+            out += &format!("\n    // Whoever starts a program that calls `{name}` gets what `{}` returns.\n    theorem started: Elf::Runs(Native::file_code(all, exports), tables, (Elf::name_of(all, export)).start, facts, _, _, {name}::native, {tested}, {stack}) {{ Elf::file_runs(written, {name}::native, {name}::exported) }}\n", f.path);
             out += &format!("\n    // This is the program for these arguments.\n    fn program_file → List<u8> {{ {} }}\n\n    theorem program_right: Elf::is_program(Elf::program_for(all, export, facts, given), program_file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem program_written: Elf::program_for(all, export, facts, given) = Some(program_file) {{ Elf::program_is(Elf::program_for(all, export, facts, given), program_file, program_right) }}\n", literal(program));
         }
     }
@@ -909,12 +909,12 @@ impl Compiled<'_> {
         format!("[{}]", all.map(|name| format!("b\"{}\"", name.bytes().map(|b| format!("\\x{b:02x}")).collect::<String>())).collect::<Vec<_>>().join(", "))
     }
 
-    fn part(&self) -> String { format!("Native::part({}_native)", self.name) }
+    fn part(&self) -> String { format!("Native::part({}::native)", self.name) }
 
     /// The function as other files can call it, once it is compiled.
     fn exported(&self) -> String {
-        let asks = if self.guard.is_some() { format!("Some({}_tests.name)", self.name) } else { "None".into() };
-        format!("Native::Export::mk(b\"{0}\", {0}_native.routine, {1}, {asks})", self.name, self.separate.map_or("None".into(), |k| format!("Some({k})")))
+        let asks = if self.guard.is_some() { format!("Some({}::tests.name)", self.name) } else { "None".into() };
+        format!("Native::Export::mk(b\"{0}\", {0}::native.routine, {1}, {asks})", self.name, self.separate.map_or("None".into(), |k| format!("Some({k})")))
     }
 
     /// The names in C for the constructors of the result. C has one space of names

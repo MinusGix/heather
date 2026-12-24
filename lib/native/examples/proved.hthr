@@ -9,7 +9,7 @@ import native::forms;
 
 fn low_byte(x: u64, h: x < 256) → u64 { x & 255 }
 
-fn low_byte_native → Native(low_byte) { by read }
+fn low_byte::native → Native(low_byte) { by read }
 
 // The write at `i` doesn't touch place `j`, so what was read there before is still right.
 fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= len(xs), apart: i < j, fits: j < n) → Pair<u64, List<u64>> {
@@ -19,7 +19,7 @@ fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= len(xs), apart: i < j, f
     (before + ys[j], ys.items)
 }
 
-fn kept_native → Native(kept) { by read }
+fn kept::native → Native(kept) { by read }
 
 // Work moves out of a loop only where it is allowed before it. The source proves that here.
 fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs), h: ¬(b == 0)) → u64 {
@@ -30,7 +30,7 @@ fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs), h: ¬(b 
     s
 }
 
-fn scaled_down_native → Native(scaled_down) { by read }
+fn scaled_down::native → Native(scaled_down) { by read }
 
 // A test that a function makes for others isn't needed where the answer is proved.
 // `two` is said when the code asks for the length, and not before.
@@ -38,7 +38,7 @@ fn first_or(xs: List<u64>, d: u64) → u64 { if some: 0 < len(xs) { xs[0] } else
 
 fn first_of_two(xs: List<u64>, two: 2 <= len(xs)) → u64 { first_or(xs, 7) }
 
-fn first_of_two_native → Native(first_of_two) { by read }
+fn first_of_two::native → Native(first_of_two) { by read }
 
 // A hypothesis can also be a field, or come from a `have`.
 struct Byte {
@@ -53,14 +53,14 @@ fn both_bytes(a, b: Byte) → u64 {
     (a.value & 255) + (b.value & 255) + ((a.value + b.value) & 511)
 }
 
-fn both_bytes_native → Native(both_bytes) { by read }
+fn both_bytes::native → Native(both_bytes) { by read }
 
 // What can't be tested with a few operations isn't said, and is no reason to refuse a function.
 fn all_below(x: u64, m: Nat, each: ∀ y: u64, y < x → y < 256, up: x.toNat() < m) → u64 { x & 255 }
 
-fn all_below_native → Native(all_below) { by read }
+fn all_below::native → Native(all_below) { by read }
 
 // Which bit says that the page of a block is free. All of 32 pages are in the first word.
 fn free_bit(b: u64) → u64 { if b >> 9 < 32 { 393 + 18 * (1 + (b >> 9 >> 6)) + (b >> 9) } else { 0 } }
 
-fn free_bit_native → Native(free_bit) { by read }
+fn free_bit::native → Native(free_bit) { by read }
