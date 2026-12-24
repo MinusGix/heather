@@ -1,6 +1,6 @@
 ---
 title: calc along ≈ fails for a type with its own Setoid instance
-status: open
+status: closed
 labels: [tactics,calc,setoids]
 area: tactics
 milestone: [math-finite]
@@ -41,3 +41,10 @@ Nobody should have to write that. It hits every such type: `Matrix` in `lib/std/
 ## Done when
 
 The example checks without the second instance, and a chain of `A ≈ B ≈ C` with matrices of size `m × n` too.
+
+## Done
+
+2026-12-24: where the search finds no `Trans` or `Symmetric`, `calc` asks for the `Setoid` of the type, as `rw` does. If its `≈` is the one of the steps, its `trans` and `symm`
+join them (`of_setoid` in `crates/elab-v2-arena/src/tactics/calc.rs`). The tests are in `crates/k1-cli/tests/matrices.rs`, with matrices of different sizes.
+
+On the way: `by rw(h)` in a file that imports a law with `register rw` said that there is none. Those laws were only loaded for `rw(h);` with a rest.

@@ -293,6 +293,25 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     /// The variables of `∀ x, y: A, P`, up to the comma before `P`.
+    /// `i < n,`, `i <= n,` or `x ∈ s,` after `∀` or `∃`, as its name and the test.
+    fn ranged(&mut self) -> Parsed<Option<(Name, ExprId)>> {
+        let next = TokId(self.pos.0 + 1);
+        let member = &self.source[self.ast[next].span] == "∈";
+        if self.kind() != Ident || !(member || matches!(self.ast[next].kind, Lt | Le)) { return Ok(None) }
+        let name = self.name()?;
+        let sign = self.bump();
+        let x = self.push(name.span.start, Expr::Path(vec![name]));
+        let bound = self.expr()?;
+        let test = if member {
+            let f = self.head(sign.span, "∈");
+            self.call(name.span.start, f, &[x, bound])
+        } else {
+            self.push(name.span.start, Expr::Binary(if sign.kind == Le { Binary::Le } else { Binary::Lt }, x, bound))
+        };
+        self.need(Comma, ", after the range of the bound variable")?;
+        Ok(Some((name, test)))
+    }
+
     fn quantified(&mut self, colon: &'static str) -> Parsed<Vec<Node<Param>>> {
         let leading = self.leading.is_some_and(|t| t.0 + 1 == self.pos.0);
         if leading && self.eat(LBrace) {
@@ -306,6 +325,9 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         }
         let mut names = vec![self.name()?];
         while self.eat(Comma) { names.push(self.name()?); }
+        if names.len() > 1 && (matches!(self.kind(), Lt | Le) || &self.source[self.ast[self.pos].span] == "∈") {
+            return self.error("`:`, or one name before the range, as in `∀ i < n, ∀ j < n, …`")
+        }
         self.need(Colon, colon)?;
         let ty = self.type_expr()?;
         let params = names.into_iter().map(|name| self.node(name.span.start, Param {
@@ -495,6 +517,12 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             "&" if min <= 8 => Some(("&", 9)),
             "⊕" if min <= 7 => Some(("⊕", 8)),
             "^" => Some(("^", 12)),
+            "∪" if min <= 10 => Some(("∪", 11)),
+            "∩" if min <= 11 => Some(("∩", 12)),
+            "∖" if min <= 11 => Some(("∖", 12)),
+            "∈" if min <= 5 => Some(("∈", 6)),
+            "∉" if min <= 5 => Some(("∉", 6)),
+            "⊆" if min <= 5 => Some(("⊆", 6)),
             _ => None,
         }
     }
@@ -540,7 +568,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let k = self.kind();
         if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Divides | Concat | Lt | Le |
             Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
-            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "ᵀ")
+            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "ᵀ" | "∈" | "∪" | "∩" | "∖" | "⊆")
         { return self.error("operator"); }
         let first = self.bump().span;
         if matches!(k, Lt | Gt) && self.start() == first.end { self.eat(k); }
@@ -1073,6 +1101,10 @@ enum Operand { More, Block, Atom, Ready(ExprId) }
 
 enum Frame {
     Range(Name, Name, ExprId, bool),
+    /// The sign, the name, and what its values are from.
+    Over(Name, Name, ExprId),
+    /// `∀ i < n,` or `∃ i < n,`: the sign, the name and `i < n`.
+    Each(Span, bool, Name, ExprId),
     Prefix(u32, Unary),
     Pull(ExprId),
     Action(u32),
@@ -1277,6 +1309,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 Semi if brackets > 0 => {}
                 Ident | Nat | Str | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
                 Not | Squash | Assign | Eq | Then | Compose | Approx | Divides | Concat | Ge | Le | Ne | And | Or | Conj | Disj | Iff => {}
+                // Operators without a kind of their own, as in `Decide<a ∈ s>`.
+                Invalid => {}
                 _ => return None,
             }
         }
@@ -1512,8 +1546,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             Invalid if matches!(&self.source[self.ast[self.pos].span], "∑" | "∏") => {
                 let op = self.symbol();
                 let name = if self.kind() == Hole { self.symbol() } else { self.name()? };
+                if &self.source[self.ast[self.pos].span] == "∈" {
+                    self.bump();
+                    let from = self.expr()?;
+                    self.need(Comma, ", after what the sum is over")?;
+                    stack.push(Frame::Over(op, name, from));
+                    return Ok(Operand::More);
+                }
                 let closed = self.eat(Le);
-                if !closed { self.need(Lt, "< or <= after the name that counts")?; }
+                if !closed { self.need(Lt, "`<`, `<=` or `∈` after the name")?; }
                 let bound = self.expr()?;
                 self.need(Comma, ", after bound")?;
                 stack.push(Frame::Range(op, name, bound, closed));
@@ -1521,12 +1562,20 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             Invalid if &self.source[self.ast[self.pos].span] == "∀" => {
                 let span = self.bump().span;
+                if let Some((name, test)) = self.ranged()? {
+                    stack.push(Frame::Each(span, true, name, test));
+                    return Ok(Operand::More);
+                }
                 let params = self.quantified(": after universal binder")?;
                 stack.push(Frame::Binder(start, params, Some(self.head(span, "Pi"))));
                 return Ok(Operand::More);
             }
             Exists => {
                 let span = self.bump().span;
+                if let Some((name, test)) = self.ranged()? {
+                    stack.push(Frame::Each(span, false, name, test));
+                    return Ok(Operand::More);
+                }
                 for param in self.quantified(": after existential binder")? {
                     let ty = param.kind.ty;
                     let head = self.head(span, "Exists");
@@ -1781,6 +1830,36 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.ast.syntax.push(Surface::Range(id, op, closed));
                 id
             }
+            Frame::Over(op, name, from) => {
+                let mut params = vec![];
+                self.inferred_param(&mut params, name);
+                let body = self.push(name.span.start, Expr::Lambda(params, lhs));
+                let method = self.intern_name(op.span, if self.ast[op.kind] == "∑" { "sum" } else { "prod" });
+                let f = self.push_node(Node { span: self.ast[from].span, kind: Expr::Project(from, method) });
+                let id = self.call(op.span.start, f, &[body]);
+                self.ast.syntax.push(Surface::Over(id, op));
+                id
+            }
+            Frame::Each(at, all, name, test) => {
+                let inside = self.lifts.partition_point(|l| l.name.span.start < at.start);
+                let body = self.run_first(inside, lhs);
+                let ty = self.push_node(Node { span: self.ast[test].span, kind: Expr::Ranged(test) });
+                let param = |name: Name, ty| Node { span: name.span, kind: Param { generic: false, braced: false, mode: Mode::Explicit, name, ty } };
+                let (head, inner) = if all {
+                    let pi = self.head(at, "Pi");
+                    let known = self.intern_name(self.ast[test].span, "_");
+                    let family = self.push(at.start, Expr::Lambda(vec![param(known, test)], body));
+                    (pi, self.call(at.start, pi, &[family]))
+                } else {
+                    let head = self.head(at, "Exists");
+                    let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
+                    (self.push(at.start, Expr::Generic(head, vec![arg], false)), self.push(at.start, Expr::Binary(Binary::Conj, test, body)))
+                };
+                let family = self.push(at.start, Expr::Lambda(vec![param(name, ty)], inner));
+                let id = self.call(at.start, head, &[family]);
+                self.ast.syntax.push(Surface::Each(id, all));
+                id
+            }
             Frame::Binder(at, params, pi) => {
                 let inside = self.lifts.partition_point(|l| l.name.span.start < at);
                 let lhs = self.run_first(inside, lhs);
@@ -1788,6 +1867,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if let Some(f) = pi { self.call(at, f, &[family]) } else { family }
             }
             Frame::Prefix(at, op) => self.push(at, Expr::Unary(op, lhs)),
+            Frame::Operator(x, f, _) if matches!(&self.ast[f].kind, Expr::Path(p) if self.ast[p[0].kind] == "∉") => {
+                let (start, sign) = (self.ast[x].span.start, self.ast[f].span);
+                let member = self.head(sign, "∈");
+                let inner = self.call(start, member, &[x, lhs]);
+                let not = self.head(sign, "Not");
+                let id = self.call(start, not, &[inner]);
+                self.ast.syntax.push(Surface::NotIn(id));
+                id
+            }
             Frame::Operator(x, f, _) => self.call(self.ast[x].span.start, f, &[x, lhs]),
             Frame::Infix(x, op, _) =>
                 self.push(self.ast[x].span.start, Expr::Binary(op, x, lhs)),
@@ -2021,7 +2109,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
 
                 let min = match stack.last() {
                     Some(Frame::Prefix(..) | Frame::Pull(_) | Frame::Mode(_) | Frame::Borrow(_)) => 13,
-                    Some(Frame::Range(..)) => 6,
+                    Some(Frame::Range(..) | Frame::Over(..)) => 6,
                     Some(Frame::Not(_)) => 5,
                     Some(Frame::Infix(_, _, power) | Frame::Operator(_, _, power)) => *power,
                     _ => 0,
@@ -2336,7 +2424,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         loop {
             let at = self.start();
             let above = !args.is_empty();
-            if above && matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Divides | Iff | Arrow) {
+            if above && (matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Divides | Iff | Arrow)
+                || &self.source[self.ast[self.pos].span] == "⊆") {
                 self.given = Some(self.head(Span { start: at, end: at }, ":end"));
             }
             let outer = std::mem::replace(&mut self.end_above, above);

@@ -639,7 +639,7 @@ impl Elab<'_, '_> {
         if !near.is_empty() { text += "\nin scope:"; }
         for (_, _, k) in near {
             let ty = self.format_local(k.ty, x.ctx.len());
-            text += &format!("\n  {}: {ty}", k.name.map_or("_", |name| &self.ast[name]));
+            text += &format!("\n  {}: {ty}", k.name.map_or("_", |name| self.ast[name]));
         }
         Ok(tactics::err(text).at(span))
     }

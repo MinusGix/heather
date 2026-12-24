@@ -42,9 +42,13 @@ namespace Native {
             swap,
             // Nothing happens here. It says that two places are apart, which is proved.
             surely_apart(a, b: Bool),
-            // Around a call that is lent these things, each for reading or not. None of the four does
+            // Around a call that is lent these things, each for reading or not. None of the five does
             // anything on the machine.
             lend(ways: List<Bool>),
+            // What the routine calls the lent thing number `j`. It is the owner `j` there, also if the same
+            // thing is lent twice, as in `f(&x, &x)`.
+            named(reads: Bool, j: Nat),
+            // Any other place that goes along. It lies in one of the lent things.
             into(reads: Bool, ways: List<Bool>),
             take_back(ways: List<Bool>),
             out_of(reads: Bool, ways: List<Bool>)
@@ -90,6 +94,7 @@ namespace Native {
                 swap => [ref_ty(false), ref_ty(false), all()],
                 surely_apart(a, b) => [ref_ty(a), ref_ty(b)],
                 lend(ways) => Cons(all(), map(ways, ref_ty)),
+                named(r, _) => [ref_ty(r)],
                 into(r, ways) => Cons(ref_ty(r), map(ways, ref_ty)),
                 take_back(ways) => Cons(all(), Cons(all(), map(ways, ref_ty))),
                 out_of(r, ways) => Cons(ref_ty(r), map(ways, ref_ty))
@@ -108,6 +113,7 @@ namespace Native {
                 swap => all(),
                 surely_apart(_, _) => Ty::bit,
                 lend(_) => all(),
+                named(r, _) => ref_ty(r),
                 into(r, _) => ref_ty(r),
                 take_back(_) => all(),
                 out_of(r, _) => ref_ty(r)
@@ -185,6 +191,7 @@ namespace Native {
                 swap => |v| with_thing(with_thing(v.snd.snd.fst, v.fst, there(v.snd.snd.fst, v.snd.fst)), v.snd.fst, there(v.snd.snd.fst, v.fst)),
                 surely_apart(_, _) => |_| true,
                 lend(ways) => |v| lent(loans(ways)(v.snd), v.fst),
+                named(r, j) => |v| as_ref(r)(Option::map(at_ref(r)(v.fst), |_| [j])),
                 into(r, ways) => |v| as_ref(r)(Option::and_then(at_ref(r)(v.fst), inward(loans(ways)(v.snd)))),
                 take_back(ways) => |v| given_back(loans(ways)(v.snd.snd), v.fst, v.snd.fst),
                 out_of(r, ways) => |v| as_ref(r)(Option::and_then(at_ref(r)(v.fst), outward(loans(ways)(v.snd))))

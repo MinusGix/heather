@@ -8,7 +8,7 @@ use super::{condition::{Condition, is_loop, statements}, lend, *};
 
 const LOOP: &str = "std::core::loop";
 const RANGE: &str = "std::core::range";
-const LIST: &str = "std::data::list::core";
+pub(super) const LIST: &str = "std::data::list::core";
 pub(super) const SOURCE: &str = "std::core::source";
 
 /// A loop that was elaborated, closed over the context positions in `uses`.

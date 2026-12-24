@@ -36,6 +36,17 @@ const REFUSED: &[(&str, &[&str])] = &[
     // Where the name of an equation makes no sense.
     ("fn f(a, b: ℕ) → ℕ { match h: (a, b) { (0, _) => 1, (_, _) => 2 } }", &["`match h: …` takes one value. Match on the others inside the arms\n"]),
     ("fn f(n: ℕ) → ℕ { match n: |k: ℕ| ℕ { _ => 0 } }", &["Write `as` before a type for its result"]),
+    // The name of the value would mean the one from outside, also where the recursive result is made. Every arm counts.
+    ("inductive T { leaf, one(t: T) }\nfn f(t: T) → T { match t { one(_) with (ih) => ih, _ => t } }",
+        &[":57: error: `t` is the value from outside this `match`, also in the recursive result `ih`. \
+            If you mean that one, name it before the `match`: `let whole := t;`. \
+            If you mean the value at this point, call `f` itself instead of using `with (ih)`\n"]),
+    ("fn f(n: ℕ) → ℕ { match n { 0 => 0, _ + 1 with (less) => less + n } }", &["`n` is the value from outside this `match`, also in the recursive result `less`."]),
+    // Not in the function's own `match`, and for a name that `let` gives.
+    ("fn f(n: ℕ) → ℕ { let m := n + 1; match m { 0 => 0, _ + 1 with (ih) => ih + m } }",
+        &["`m` is the value from outside", "If you mean the value at this point, make this a function that calls itself, instead of using `with (ih)`\n"]),
+    // The other meaning ends with its arm.
+    ("fn f(n: ℕ) → ℕ { match n { 0 => n, n + 1 with (ih) => ih + n } }", &[":33: error: `n` is the value from outside"]),
     ("theorem t(a: ℕ): a = a { match a: a = a { 0 => Refl(), _ + 1 => Refl() } }", &["expected {, found `=`"]),
 ];
 

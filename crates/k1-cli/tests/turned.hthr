@@ -1,0 +1,41 @@
+import std::data::list::annotate;
+import std::num;
+
+// A proof of `x = y` is enough where `y = x` is expected.
+theorem turn<A>(x, y: A, h: x = y): y = x { h }
+
+theorem step(x, y: ℕ, h: x = y): y + 1 = x + 1 {
+    have back: y = x := h;
+    rw(back)
+}
+
+theorem given(x, y: ℕ, h: x = y, g: y = x → x = 3): x = 3 { g(h) }
+
+theorem applied(x, y: ℕ, h: x = y, g: y = x → x = 3): x = 3 {
+    apply g;
+    h
+}
+
+theorem parts(x, y: ℕ, h: x = y): y = x ∧ x = y { ⟨h, h⟩ }
+
+theorem arms(x, y: ℕ, h: x = y): y = x {
+    match x {
+        0 => h,
+        n + 1 => h
+    }
+}
+
+theorem under(x, y: ℕ, h: x = 0 → x = y): x = 0 → y = x { λ zero => h(zero) }
+
+// What the theorem still takes is found.
+theorem found(xs: List<ℕ>, all: ∀ x ∈ xs, x = 3, inside: 4 ∈ xs): 3 = 4 { all(_, inside) }
+
+// The goal says where the last step ends.
+theorem last(x, y, z: ℕ, h: x = y, g: z = y): x = z { trans(_, _, _, h, g) }
+
+fn double(n: ℕ) → ℕ { n * 2 }
+
+theorem computed(n, m: ℕ, h: double(n) = m): m = n * 2 { h }
+
+// The straight way goes first.
+theorem straight(x: ℕ, h: x = x): x = x { h }

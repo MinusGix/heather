@@ -44,6 +44,8 @@ fn powers(op: &str) -> (u8, u8, u8) {
         // `-x ^ 2` is `-(x ^ 2)`.
         "^" => return (12, PREFIX + 1, 12),
         "⊕" => 7,
+        "∪" => 10,
+        "∩" | "∖" => 11,
         "≫" | "∘" => return (12, PREFIX, PREFIX),
         // `a ++ b ++ c` is `a ++ (b ++ c)`.
         "++" => return (10, 11, 10),
@@ -144,9 +146,18 @@ impl Elab<'_, '_> {
     /// so they are printed with all of them.
     pub(super) fn format_both(&mut self, x: E, y: E) -> [String; 2] {
         let depth = self.ctx.len();
-        let texts = [x, y].map(|t| self.format_local(t, depth));
-        if texts[0] != texts[1] { return texts }
+        let mut texts = [x, y].map(|t| self.format_local(t, depth));
         let names = self.context_names(depth);
+        // `p(n)` beside `n = 3` would look like a value.
+        let in_full = [x, y].map(|t| {
+            let t = self.a.zonk(t).unwrap_or(t);
+            let mut printer = Printer::new(self.module, self.a, Some(self.ast), names.clone());
+            printer.test(t)?;
+            printer.in_full = true;
+            Some(printer.show(t, LENGTH))
+        });
+        match in_full { [Some(x), None] => texts[0] = x, [None, Some(y)] => texts[1] = y, _ => {} }
+        if texts[0] != texts[1] { return texts }
         [x, y].map(|t| {
             let t = self.a.zonk(t).unwrap_or(t);
             let mut printer = Printer::new(self.module, self.a, Some(self.ast), names.clone());
@@ -231,11 +242,14 @@ pub(super) struct Printer<'a> {
     full: bool,
     /// For a message: `f * g` for `λ x => f(x) * g(x)`.
     message: bool,
+    /// The next term stands where nothing says that it is a proposition, so
+    /// `p(a) = true` can't be written `p(a)`.
+    in_full: bool,
 }
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -246,8 +260,9 @@ impl<'a> Printer<'a> {
         let outer = (self.a.levels.fuel, self.a.next_ask);
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
         let mut text = String::new();
+        let in_full = self.in_full;
         for max in [k::nesting::limit(), 16, 12, 9, 7, 5, 4, 3, 2, 1] {
-            (self.left, self.deep, self.max) = (length, 0, max);
+            (self.left, self.deep, self.max, self.in_full) = (length, 0, max, in_full);
             text = self.term(t, 0, known);
             if self.left > 0 { break }
         }
@@ -289,8 +304,32 @@ impl<'a> Printer<'a> {
         if own < level { format!("({text})") } else { text }
     }
 
+    /// The same for a term whose type isn't given by where it stands, unless
+    /// `known`.
+    fn value(&mut self, t: E, level: u8, known: bool) -> String {
+        self.in_full = !known;
+        self.term(t, level, known)
+    }
+
+    /// `x`, if this is the claim `x = true` and `x` alone says it. For a
+    /// variable that would be hard to read, and `&&` is no proposition.
+    fn test(&mut self, t: E) -> Option<E> {
+        let Id(carrier, x, yes) = self.a.get(t) else { return None };
+        let (Global(bool, _), Global(yes, _)) = (self.a.get(carrier), self.a.get(yes)) else { return None };
+        if self.m.library("std::core::bool", "Bool") != Some(bool) || self.m.families.get(&bool)?.two_valued(true) != yes
+            || self.m.designated(&Binary::Eq).is_some() { return None }
+        let stands = match self.a.head_of(x) {
+            Var(_) => matches!(self.a.get(x), App(..)),
+            Global(id, _) => self.m.built_by(id).is_none() && !self.operation(x).is_some_and(|(op, _)| matches!(op, "!" | "&&" | "||" | "==")),
+            _ => false,
+        };
+        stands.then_some(x)
+    }
+
     // The text and its binding power.
     fn node(&mut self, t: E, known: bool) -> (u8, String) {
+        let in_full = std::mem::take(&mut self.in_full);
+        if !in_full && !self.full && let Some(x) = self.test(t) { return self.node(x, false) }
         let node = self.a.get(t);
         let text = match node {
             Var(i) => {
@@ -326,7 +365,7 @@ impl<'a> Printer<'a> {
             ElimSEmpty(m, p) => self.form("ElimSEmpty", &[(m, true), (p, false)]),
             J(m, b, p) => self.form("J", &[(m, true), (b, true), (p, false)]),
             Pair(_, x, y) => {
-                let (x, y) = (self.term(x, 0, known), self.term(y, 0, known));
+                let (x, y) = (self.value(x, 0, known), self.value(y, 0, known));
                 format!("({x}, {y})")
             }
             Fst(p) => format!("{}.fst", self.term(p, ATOM, false)),
@@ -353,7 +392,7 @@ impl<'a> Printer<'a> {
         text.push('(');
         for (i, &(x, known)) in args.iter().enumerate() {
             if i != 0 { text += ", " }
-            text += &self.term(x, 0, known);
+            text += &self.value(x, 0, known);
         }
         text.push(')');
         text
@@ -466,6 +505,37 @@ impl<'a> Printer<'a> {
 
     // Types and functions
 
+    /// `∀ i < n, P` and `∃ i < n, P`, also with `<=` and `∈`. In `body`, `Var(0)`
+    /// is the variable, or a proof of the test after it if it has one (`proof`).
+    fn each(&mut self, sign: &str, hint: Option<String>, ty: E, test: E, body: E, proof: bool) -> Option<String> {
+        // A function that gives a value isn't a statement about each `i`.
+        let mut end = body;
+        while let Pi(_, cod) = self.a.get(end) { end = cod; }
+        if self.full || matches!(self.a.get(end), Nat | Sort(_)) { return None }
+        let plain = self.test(test).unwrap_or(test);
+        let (op, x, bound) = if let (Global(f, _), args) = self.a.head_args(plain) && self.m.symbol_of(f) == Some(sets::MEMBER)
+            && let &[.., x, y] = &args[..] && self.signature(f)?.domains.len() == args.len()
+        {
+            if self.m.whole(f) == 0 { ("∈", y, x) } else { ("∈", x, y) }
+        } else {
+            let (op, args) = self.operation(test).filter(|(op, _)| matches!(*op, "<" | "<="))?;
+            // The number alone would say that the variable is a `ℕ`.
+            if self.a.get(ty) != Nat && self.is_number(args[1]) { return None }
+            (op, args[0], args[1])
+        };
+        if self.a.get(x) != Var(0) || self.mentions(bound, 0) { return None }
+        let start = self.scope.len();
+        let name = self.bind(hint, ty, true);
+        let bound = self.term(bound, COMPARE + 1, false);
+        let known = (proof && self.mentions(body, 0)).then(|| self.bind(None, test, true));
+        if proof && known.is_none() { self.scope.push("_".into()); }
+        let text = self.term(body, 0, false);
+        self.scope.truncate(start);
+        // Then the proof needs its name.
+        if let Some(h) = known && text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == h) { return None }
+        Some(format!("{sign} {name} {op} {bound}, {text}"))
+    }
+
     fn arrow(&mut self, t: E, a: E, b: E) -> (u8, String) {
         if !self.mentions(b, 0) {
             if let (Id(carrier, x, y), Empty(0)) = (self.a.get(a), self.a.get(b)) { return self.equation(carrier, x, y, "!=") }
@@ -475,6 +545,7 @@ impl<'a> Printer<'a> {
             self.scope.pop();
             return (ARROW, format!("{left} -> {right}"));
         }
+        if let Pi(test, body) = self.a.get(b) && let Some(text) = self.each("∀", self.hint(t), a, test, body, true) { return (0, text) }
         let domain = self.term(a, 0, false);
         let name = self.bind(self.hint(t), a, true);
         let right = self.term(b, ARROW, false);
@@ -551,7 +622,7 @@ impl<'a> Printer<'a> {
             binders.push(domain.map_or(name.clone(), |ty| format!("{name}: {ty}")));
             t = body;
         }
-        let body = self.term(t, 0, known);
+        let body = self.value(t, 0, known);
         self.scope.truncate(start);
         format!("|{}| {body}", binders.join(", "))
     }
@@ -564,11 +635,11 @@ impl<'a> Printer<'a> {
         // The left side gives the type, unless it is a number.
         let number = self.is_number(x);
         let (p, q) = (x, y);
-        let (mut x, mut y) = (self.term(p, COMPARE + 1, number), self.term(q, COMPARE + 1, !number));
+        let (mut x, mut y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
         // `x == x` would hide what is different.
         if x == y && !self.full && self.left > 0 && !self.same(p, q) {
             self.full = true;
-            (x, y) = (self.term(p, COMPARE + 1, number), self.term(q, COMPARE + 1, !number));
+            (x, y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
             self.full = false;
         }
         (COMPARE, format!("{x} {op} {y}"))
@@ -604,7 +675,10 @@ impl<'a> Printer<'a> {
             }
             Global(id, ls) => {
                 if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)).or_else(|| self.array(id, &args)) { return found }
-                if let [p] = args[..] && self.is(id, "std::core::logic", "Not") { 
+                if let [p] = args[..] && self.is(id, "std::core::logic", "Not") {
+                    let member = self.test(p).unwrap_or(p);
+                    if !self.full && let (Global(f, _), given) = self.a.head_args(member) && self.m.symbol_of(f) == Some(sets::MEMBER)
+                        && let Some((own, text)) = self.notation(sets::MEMBER, f, &given, false) { return (own, text.replacen(" ∈ ", " ∉ ", 1)) }
                     let text = self.term(p, COMPARE + 1, false);
                     // `¬¬P` needs no brackets.
                     let inner = text.strip_prefix("(¬").and_then(|x| x.strip_suffix(')')).filter(|_| matches!(self.a.head_of(p), Global(i, _) if i == id));
@@ -619,6 +693,8 @@ impl<'a> Printer<'a> {
                     return (own, format!("{p} {op} {q}"))
                 }
                 if let [ty, family] = args[..] && let Lam(_, body) = self.a.get(family) && self.is(id, "std::core::logic", "Exists") {
+                    if let (Global(and, _), parts) = self.a.head_args(body) && let [test, body] = parts[..] && self.m.library("std::core::logic", "And") == Some(and)
+                        && let Some(text) = self.each("∃", self.hint(family), ty, test, body, false) { return (0, text) }
                     let ty_text = self.term(ty, 0, false);
                     let used = self.mentions(body, 0);
                     let name = self.bind(self.hint(family), ty, used);
@@ -627,6 +703,7 @@ impl<'a> Printer<'a> {
                     return (0, format!("∃ {name}: {ty_text}, {body}"))
                 }
                 if !self.full && let Some(symbol) = self.m.symbol_of(id) && let Some(found) = self.notation(symbol, id, &args, known) { return found }
+                if let Some(found) = self.summed(id, &args, known) { return found }
                 (ATOM, self.call(id, ls, &args, known))
             }
             Lam(..) => self.redex(t, &args, known),
@@ -638,6 +715,27 @@ impl<'a> Printer<'a> {
                 (ATOM, self.applied(head, &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()))
             }
         }
+    }
+
+    /// `∑ x ∈ s, f(x)`, for the `sum` that belongs to the type of `s`.
+    fn summed(&mut self, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
+        let &[.., s, f] = args else { return None };
+        let Lam(ty, body) = self.a.get(f) else { return None };
+        let name = self.name(id)?;
+        let (owner, method) = name.rsplit_once("::")?;
+        let symbol = match method { "sum" => "∑", "prod" => "∏", _ => return None };
+        let signature = self.signature(id)?;
+        if self.full || args.len() != signature.domains.len() { return None }
+        let Global(of, _) = self.a.head_of(signature.domains[args.len() - 2]) else { return None };
+        if self.m.declared_name(of) != Some(owner) { return None }
+        // Everything else has to follow from these two.
+        if !matches!(self.shown(id, args, known), Shown::Some(parts) if parts.len() == 2) { return None }
+        let from = self.term(s, COMPARE + 1, false);
+        let used = self.mentions(body, 0);
+        let name = self.bind(self.hint(f), ty, used);
+        let body = self.term(body, COMPARE + 1, false);
+        self.scope.pop();
+        Some((NOT, format!("{symbol} {name} ∈ {from}, {body}")))
     }
 
     /// A call of a function that was declared with a symbol.
@@ -668,6 +766,17 @@ impl<'a> Printer<'a> {
                 let (x, y) = (self.term(x, l, p), self.term(y, r, q));
                 (own, format!("{x} {symbol} {y}"))
             }
+            // The set says what the other value is.
+            sets::MEMBER => {
+                let (s, x) = if self.m.whole(id) == 0 { (x, y) } else { (y, x) };
+                let (x, y) = (self.term(x, COMPARE + 1, true), self.term(s, COMPARE + 1, false));
+                (COMPARE, format!("{x} ∈ {y}"))
+            }
+            "∪" | "∩" | "∖" | sets::WITHIN => {
+                let (own, l, r) = powers(symbol);
+                let (x, y) = (self.term(x, l, false), self.term(y, r, true));
+                (own, format!("{x} {symbol} {y}"))
+            }
             notation::WITHIN => {
                 let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
                 (COMPARE, format!("|{x}| <= {y}"))
@@ -686,7 +795,7 @@ impl<'a> Printer<'a> {
 
     fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
         if args.is_empty() { return head }
-        let args: Vec<_> = args.iter().map(|&(x, known)| self.term(x, 0, known)).collect();
+        let args: Vec<_> = args.iter().map(|&(x, known)| self.value(x, 0, known)).collect();
         format!("{head}({})", args.join(", "))
     }
 
@@ -696,7 +805,7 @@ impl<'a> Printer<'a> {
         if let Shown::Some(parts) = &shown && let [(x, first), (y, second)] = parts[..] && args.len() == 4
             && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library(PAIR, "Pair"))
         {
-            return format!("({}, {})", self.term(args[x], 0, first), self.term(args[y], 0, second))
+            return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
         }
         let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
         match shown {
@@ -763,7 +872,9 @@ impl<'a> Printer<'a> {
 
     // Decide which arguments the reader, and the elaborator, can do without.
     fn shown(&mut self, id: u32, args: &[E], known: bool) -> Shown {
-        let all = |known| (0..args.len()).map(|i| (i, known)).collect();
+        // How many of them nobody writes, at the end.
+        let written = args.len() - if self.full { 0 } else { self.found_again(id, args) };
+        let all = |known| (0..written).map(|i| (i, known)).collect();
         let modes = self.m.modes.get(&id).map_or(&[][..], Vec::as_slice);
         let mode = |i: usize| modes.get(i).map_or(Mode::Explicit, |p| p.mode);
         let family = self.m.families.get(&id);
@@ -792,11 +903,11 @@ impl<'a> Printer<'a> {
         let mut shown = vec![];
         // The last hidden argument that each shown one has to give.
         let mut gives = vec![];
-        for j in (0..args.len()).filter(|&j| mode(j) == Mode::Explicit) {
+        for j in (0..written).filter(|&j| mode(j) == Mode::Explicit) {
             let Some(&domain) = signature.domains.get(j) else { shown.push((j, true)); continue };
             let mentioned: Vec<_> = open.iter().copied().filter(|&i| i < j && self.mentions(domain, (j - 1 - i) as u32)).collect();
             // `append(Nil, ys)`: a constructor waits for what a later argument says.
-            if !self.tells(args[j]) && mentioned.iter().all(|&i| (j + 1..args.len()).any(|k| mode(k) == Mode::Explicit && self.tells(args[k])
+            if !self.tells(args[j]) && mentioned.iter().all(|&i| (j + 1..written).any(|k| mode(k) == Mode::Explicit && self.tells(args[k])
                 && signature.domains.get(k).is_some_and(|&domain| self.determines(domain, (k - 1 - i) as u32))))
             {
                 shown.push((j, true));
@@ -811,6 +922,26 @@ impl<'a> Printer<'a> {
         // What stands in the brackets no longer has to come from an argument.
         for (j, known) in &mut shown { *known |= gives.iter().any(|(i, given)| i == j && given.is_none_or(|i| i <= last)); }
         Shown::Angles(last + 1, shown)
+    }
+
+    /// How many arguments at the end are proofs that a tactic made, or has yet
+    /// to make, where the parameter has a tactic as its default. They have no
+    /// text, and a call without them gets them again.
+    fn found_again(&mut self, id: u32, args: &[E]) -> usize {
+        let m = self.m;
+        let Some(defaults) = m.defaults.get(&id).filter(|x| x.len() == args.len()) else { return 0 };
+        defaults.iter().zip(args).rev().take_while(|(d, x)| d.tactic.is_some() && self.is_nameless(**x)).count()
+    }
+
+    /// Whether this is a call of something without a name, as the lemmas of
+    /// `omega` are.
+    fn is_nameless(&mut self, mut t: E) -> bool {
+        while let Lam(_, body) = self.a.get(t) { t = body; }
+        match self.a.head_of(t) {
+            Global(id, _) => self.name(id).is_none() && self.m.arith_op(id).is_none() && self.m.projection(id).is_none(),
+            Meta(_) => true,
+            _ => false,
+        }
     }
 
     /// Whether a term has its type from its own text, whatever it is.
@@ -1394,7 +1525,7 @@ impl<'a> Printer<'a> {
         let mut pattern = self.write(name);
         if fields != 0 { pattern += &format!("({})", names[..fields].join(", ")) }
         if names[fields..].iter().any(|n| n != "_") { pattern += &format!(" with ({})", names[fields..].join(", ")) }
-        let body = self.term(body, 0, known);
+        let body = self.value(body, 0, known);
         self.scope.truncate(start);
         (pattern, body)
     }
@@ -1429,7 +1560,7 @@ impl<'a> Printer<'a> {
         {
             return (10, format!("{} + {}", self.term(base, 10, true), self.term(x, 11, true)));
         }
-        let arms = vec![(self.write("0"), self.term(base, 0, known)), self.case(step, "Succ", 1, 1, &[], known)];
+        let arms = vec![(self.write("0"), self.value(base, 0, known)), self.case(step, "Succ", 1, 1, &[], known)];
         self.chosen(x, motive, 0, arms, &[])
     }
 
@@ -1501,7 +1632,7 @@ impl<'a> Printer<'a> {
                 && let Succ(x) = self.a.get(args[0])
             {
                 (COMPARE, format!("{} < {}", self.term(x, COMPARE + 1, true), self.term(args[1], COMPARE + 1, true)))
-            } else { return self.term(claim, level, false) }
+            } else { return self.value(claim, level, false) }
         } else { return self.term(bit, level, false) };
         if own < level { format!("({text})") } else { text }
     }
