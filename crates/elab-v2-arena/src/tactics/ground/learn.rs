@@ -613,7 +613,7 @@ impl Ground<'_, '_, '_> {
         for i in 0..s.facts.len() {
             let f = s.facts[i];
             let N::Pi(p, q) = self.el.a.get(f.prop) else { continue };
-            let known = self.evident(s, p)?;
+            let known = self.obvious(s, p)?;
             let Some(x) = known else { continue };
             s.facts.remove(i);
             let prop = self.el.a.sub(q, x)?;
