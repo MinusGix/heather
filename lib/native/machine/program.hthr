@@ -39,6 +39,8 @@ import self::know;
 import self::calling;
 import self::assign;
 import self::plan;
+import self::slots;
+import native::machine::know::{ Native::either };
 import self::routine;
 import self::called;
 import self::finished;
@@ -252,6 +254,20 @@ namespace Native {
         Compiled::mk(and_then(all_built(ms), well_encoded(target, lines)), target, bytes_of_lines(lines), layout, λ f => (built_at(parts, ms, f)).calls)
     }
 
+    theorem with_true(b: Bool): and_then(b, true) = b {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    theorem either_last(a, b: Bool, h: b = true): either(a, b) = true {
+        match a {
+            true => Refl(),
+            false => h
+        }
+    }
+
     // Our own choice of registers.
     fn choose_plan(conv: Routine → Convention, x: Part, picked: Picked) → Plan {
         let e := edges(conv(x.f), x.f.params, x.f.ways);
@@ -262,6 +278,33 @@ namespace Native {
 
     // The convention that every routine has if nobody says otherwise.
     fn usual_convention(f: Routine) → Convention { system_v(f.ways) }
+
+    // A routine can be called if it has at most six words of arguments and eight of results.
+    theorem usual_can_call(f: Routine): can_call(usual_convention(f), f) = fits(usual_convention(f), f) {
+        match f {
+            mk(name, params, ways) => match ways {
+                Nil => with_true(_),
+                Cons(_, more) => match more {
+                    Nil => with_true(_),
+                    Cons(_, _) => with_true(_)
+                }
+            }
+        }
+    }
+
+    // **The registers are never a reason to refuse a routine.** Whatever the plan is, the
+    // code is there if the routine and the ones that it calls have few enough words of
+    // arguments and results, and the instructions exist.
+    theorem needs_no_plan(p: Plan, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true, few: has_places(system_v(ways), params, ways) = true, calls: all_callable(usual_convention, picked.code) = true): (finish_with(usual_convention, p, system_v(ways), params, ways, picked)).ok = true {
+        have places: unplanned_ok(usual_convention, system_v(ways), picked.code) = true := match ways {
+            Nil => calls,
+            Cons(_, more) => match more {
+                Nil => calls,
+                Cons(_, _) => calls
+            }
+        };
+        both_hold(_, _, few, both_hold(_, _, chosen, either_last(_, _, places)))
+    }
 
     fn compile_native(target: Target, parts: List<Part>) → Compiled { compile(target, usual_convention, parts) }
 

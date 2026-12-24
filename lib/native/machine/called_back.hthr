@@ -147,26 +147,6 @@ namespace Native {
     theorem resumed_slot(s, t: Mach, m: Bytewise, p: Nat, h: 15 <= p): (resumed(s, t, m)).at(p) = s.at(p) { map_eq(λ(b: Bool) => way(b, t.at(p), s.at(p)), _, _, leb_false(Succ(p), 15, below_next_le(15, p, h))) }
 
     // A convention names registers only.
-    fn all_regs_(ps: List<Nat>) → Bool {
-        match ps {
-            Nil => true,
-            Cons(p, _) with (rest) => and_then(is_reg(p), rest)
-        }
-    }
-
-    theorem nth_reg(ps: List<Nat>, h: all_regs_(ps) = true): (i: Nat) → nth_place(ps)(i) < 15 {
-        match ps generalizing (h) {
-            Nil => λ _ => le_of_leb(1, 15, Refl()),
-            Cons(p, ps) with (ih) => {
-                let b := both_true(_, _, h);
-                λ i => match i {
-                    Zero => le_of_leb(_, _, b.fst),
-                    Succ(i) => ih(b.snd, i)
-                }
-            }
-        }
-    }
-
     fn of_regs(v: Convention) → Bool { and_then(all_regs_(v.args), and_then(all_regs_(v.results), all_regs_(v.kept))) }
 
     struct FoundAt(p: Nat, ps: List<Nat>) {

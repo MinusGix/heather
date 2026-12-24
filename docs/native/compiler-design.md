@@ -673,7 +673,7 @@ as "a loop with two exits".
 | Stage | From, to | "Agrees" means | Theorem |
 | --- | --- | --- | --- |
 | Instruction choice, `select_code` | the language → code on *words*, numbered without end | each value is what its *description* says | `code_right` |
-| Places, `assign` | words → registers and stack slots | the listed places hold the listed words | `assign_right` |
+| Places, `assign`, or `in_slots` | words → registers and stack slots | the listed places hold the listed words | `assign_right`, `in_slots_right` |
 | Layout, `place` | a tree → lines, one after the other, with jumps | the processor is at the address of label `l` | `place_joined`, `laid_runs` |
 | Frame and return | the flow → a routine that can be called | the caller finds its registers and stack again | `whole_runs` |
 | Calls | one routine → a program of routines | a call instruction does what the caller's proof assumes of it | `calls_run`, `serves_to` |
@@ -705,7 +705,7 @@ a function, so it is the only test about memory.
 
 `plan_flow` proposes a place for every word: it walks the code backwards to find what is needed, then forwards, with hints such as "this
 word ends up in `rax`". Nothing is proved about it. `assign` walks the code with the plan, and keeps a list of what each place
-holds. An instruction whose operands aren't where the plan says is refused. This is less than 700 lines with its proof, for any
+holds. If the operands of an instruction aren't where the plan says, the plan is refused, and simpler code that needs none [takes its place](#every-test-that-can-still-say-no). This is less than 700 lines with its proof, for any
 allocator that we may write later, also one outside Heather.
 
 Registers and slots have numbers in one row: 0 to 14 are registers, and from 15 on slots. A register that the caller
@@ -784,7 +784,7 @@ done:   mov  rax, rcx
 processor with 64-bit mode reads it back as the same instruction.
 
 The bytes have run: `sum`, `memchr`, `memcmp` and `memcpy` were each called 200,000 times from C on random input, with the
-results compared to C and all kept registers results compared to C and all kept registers compared. There was no difference.
+results compared to C and all kept registers compared. There was no difference.
 
 `lower_bound` (a search in a sorted table), the in-place `sort`, five more that change buffers in loops, arms and calls, and division at every width, signed and unsigned, ran 200,000 times too, without a difference. Two routines there divide four
 and seven times and use all of the results at the end, so that words have to go to the stack.
@@ -872,7 +872,7 @@ doesn't choose it yet. A call that comes last could also become a jump, so that 
 ### What isn't compiled yet
 
 `compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the
-program. We haven't yet *proved* that there is always a plan that passes. All routines in
+program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it compiles. All routines in
 [examples](../../lib/native/examples) compile but for five: three that count bits, and `crc32` and `table`, which have tables of constants.
 
 | Missing | What it needs |
@@ -881,7 +881,9 @@ program. We haven't yet *proved* that there is always a plan that passes. All ro
 | tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
 | more than six words of arguments, or more than eight of results | places in the caller's frame |
 
-**Every test that can still say no.** The aim is that a program is refused only for something that its author can see. These are all the tests, and what each needs so that it is a theorem instead:
+#### Every test that can still say no
+
+The aim is that a program is refused only for something that its author can see. These are all the tests, and what each needs so that it is a theorem instead:
 
 | The test | Who sees it | What it needs |
 | --- | --- | --- |
@@ -890,7 +892,7 @@ program. We haven't yet *proved* that there is always a plan that passes. All ro
 | at most 6 words of arguments, 8 of results | nobody should | places in the caller's frame |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile` | the author | stays |
-| the plan for the registers passes, `assign` | nobody should | the slot plan below |
+| the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
 | the moves into a label's words are in order, `sorted_out` | nobody should | a theorem about `send`, by recursion on the types |
 | what a round changes is within what `see` said before | nobody should | a theorem that `see` and `select_code` find the same areas, by recursion on the code |
 | the summaries of the routines have settled, `settle` | nobody should | each round adds an area or is the last, and there are only as many areas as buffers |
@@ -900,10 +902,31 @@ program. We haven't yet *proved* that there is always a plan that passes. All ro
 
 Apart from the first three rows, none of these refuses any of the examples. But that is experience, and not a theorem.
 
-**How a plan can never fail.** Give each word its own slot, and compute through two or three registers that hold nothing in between.
-Such a plan passes for a simple reason: each word is always where its number says. So the work is one theorem, "`assign` accepts the
-slot plan", by the same recursion as `assign_right`. `compile` then takes the good plan if it passes, and otherwise this one, and the word `ok`
-goes from the theorem. It needs a store in the frame for each step of a parallel move, which exists.
+**A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
+to 3, computes there, and puts the result back.
+
+```
+w7 := w4 + w6      mov rax, [slot 4];  mov rcx, [slot 6];  add eax, ecx;  mov [slot 7], rax
+```
+
+Moves of several words at once go through a second row of slots, so it doesn't matter which one reads what another one writes. The theorem `in_slots_right` has the same form as `assign_right`, with one
+difference: there is no test of the code in it. Its proof is short because the invariant is one line, "the word `k` is in slot `k`".
+
+`finish_with` takes the plan if it passes, and this code otherwise. So the registers are no reason to refuse a routine, and that is a theorem (`needs_no_plan`):
+
+```heather
+theorem needs_no_plan(p: Plan, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true,
+    few: has_places(system_v(ways), params, ways) = true, calls: all_callable(usual_convention, picked.code) = true):
+    (finish_with(usual_convention, p, system_v(ways), params, ways, picked)).ok = true
+```
+
+It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense. `few` and `calls` say that the routine and the ones that it calls have at most six words of arguments and eight of results.
+
+No example needs this code: all their plans pass. To test it, all of them were compiled with a plan that never passes. The same ones compile, `mix` has 157 bytes in place of
+14, and `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and `sort` gave the right results in 200,000 calls from C.
+
+*Why not prove that the planner is always right?* That would be a theorem about each clever thing that it does, and again after each change. This one is about code that never changes. A plan
+that doesn't pass is still a mistake in the planner, but now it costs speed and not the program.
 
 ### The target
 
@@ -1147,9 +1170,17 @@ relocations, or with a kind of section that isn't described, is refused. Accepti
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
 
-**What the theorem says.** `Exported(file, name, n)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
+**What the theorem says.** `Exported(file, name, parts, n, stack)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
 place gets the function's result, as in `Answers` (§10). The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to
 their first byte, come from `Linked`. The others stay with the caller: the stack, the return address, the buffers.
+
+**A function that calls others** has them in its own code. `parts` is a program: the function first, then all that it calls, directly or not. The command finds
+them in the `needs` of the code (§7), and the whole program is what stands at the function's name. So no linker has to join calls, and the proof about one name
+needs no other. Two exported functions that call the same third one have a copy each. One copy needs either one theorem for the whole file, which is longer than
+one proof may be for more than a few functions, or relocations.
+
+`stack` is how many words the caller has to leave free below the function's own. It is a number that the kernel computed, or `None` for a function that calls itself, where the number depends on the
+arguments. Then the theorem says only that some number is enough. The header has it in bytes: `Uses 48 bytes of stack.`
 
 **What the kernel evaluates: all of it.** For each function the kernel checks that `compile` gives these literal bytes, and once that `object` gives this literal file. Measured in its steps:
 
