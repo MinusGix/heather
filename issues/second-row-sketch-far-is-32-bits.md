@@ -1,6 +1,6 @@
 ---
 title: The sketch second_row.hthr doesn't check since an address has a constant of 32 bits
-status: open
+status: closed
 labels: [bug, native]
 area: heather-in-heather
 created: 2026-12-24
@@ -20,3 +20,7 @@ Since 5ff187c04 the constant of an address (`At.far`) is a `Bits(32)` that is re
 ## Done when
 
 `scripts/capped target/release/heather check --root lib --cache target/k1-cache examples/compiler-sketch/second_row.hthr` finds no error.
+
+## Log
+
+- 2026-12-24: The sketch is gone. What it had is in lib/native/machine/lanes since 640f3fb1b, for addresses with 32 bits, and checks there.
