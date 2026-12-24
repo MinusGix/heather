@@ -1,0 +1,136 @@
+// The program of `backwards.hthr` prints all numbers of its input backwards, or it prints nothing and the memory says why.
+import std::std;
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::data::list::flatten;
+import std::data::list::window;
+import std::loop;
+import std::memory::lists;
+import std::memory::memory;
+import std::memory::rounds;
+import std::memory::vec::at;
+import std::memory::vec::right;
+import std::world::read;
+import std::world::text;
+import std::world::output;
+import std::memory::examples::primes;
+import super::backwards;
+import super::backwards::{ numbers };
+
+theorem read_line(r: Lines_read, b: u8, line: b = 10): read_byte(r, b) = Lines_read::mk(r.numbers ++ [r.now], 0) {
+    rw(read_byte);
+    if is_: b = 10 { Refl() } else { false_elim(is_(line)) }
+}
+
+theorem read_digit(r: Lines_read, b: u8, other: ¬(b = 10)): read_byte(r, b) = Lines_read::mk(r.numbers, with_digit(r.now, b)) {
+    rw(read_byte);
+    if is_: b = 10 { false_elim(other(is_)) } else { Refl() }
+}
+
+theorem read_more(text: List<u8>, b: u8): read_all(text ++ [b]) = read_byte(read_all(text), b) { each_append(λ b r => read_byte(r, b), text, [b], Lines_read::mk([], 0)) }
+
+// # Keeping them
+// After `text` the list has the numbers of its lines, or there was no room for one.
+struct Kept<M: Remembers>(s, h: M, text: List<u8>, all: VecAt, n: u64) {
+    lies: Lies(s, h, all, numbers(text)),
+    now: n = (read_all(text)).now
+}
+
+theorem Kept::with_numbers<M: Remembers>({ s, h: M }, text: List<u8>, { all: VecAt }, n: u64, xs: List<u64>, is_: read_all(text) = Lines_read::mk(xs, n), lies: Lies(s, h, all, xs)): Kept(s, h, text, all, n) { Kept::mk(eq_subst_l(λ(r: Lines_read) => Lies(s, h, all, r.numbers), is_, lies), cong(λ(r: Lines_read) => r.now, _, _, is_).symm) }
+
+fn No_room<M: Remembers>(s: M) → Sort { ∃ step: Nat, M.Short(s, next_asked(step)) }
+
+fn Keeping<M: Remembers>(s: M, text: List<u8>, t: Pair<VecAt, Pair<u64, Pair<M, Bool>>>) → Type {
+    match t.snd.snd.snd {
+        true => Kept(s, t.snd.snd.fst, text, t.fst, t.snd.fst),
+        false => No_room(s)
+    }
+}
+
+theorem Keeping::byte<M: Remembers>({ s: M }, { text: List<u8> }, all: VecAt, n: u64, h: M, fine: Bool, b: u8, k: Keeping(s, text, (all, (n, (h, fine))))): Keeping(s, text ++ [b], keep_byte(all, n, h, fine, b)) {
+    rw(keep_byte);
+    have more := read_more(text, b);
+    match fine generalizing (k) {
+        false => if b = 10 { k } else { k },
+        true => {
+            let k: Kept(s, h, text, all, n) := k;
+            if line: b = 10 {
+                have pushed := k.lies.push(n);
+                match did: (VecAt::push(all, h, n)).fst {
+                    true => {
+                        have now: read_all(text ++ [b]) = Lines_read::mk(numbers(text) ++ [n], 0) := more.trans(read_line(_, b, line)).trans(cong(λ(n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm));
+                        Kept::with_numbers(text ++ [b], _, _, now, pushed)
+                    },
+                    false => ⟨k.lies.step, pushed.why⟩
+                }
+            } else {
+                have now: read_all(text ++ [b]) = Lines_read::mk(numbers(text), with_digit(n, b)) := more.trans(read_digit(_, b, line)).trans(cong(λ(n: u64) => Lines_read::mk(numbers(text), with_digit(n, b)), _, _, k.now.symm));
+                Kept::with_numbers(text ++ [b], _, _, now, k.lies)
+            }
+        }
+    }
+}
+
+theorem keep_piece_right<M: Remembers>({ s: M }, { text: List<u8> }, all: VecAt, n: u64, h: M, fine: Bool, piece: List<u8>, k: Keeping(s, text, (all, (n, (h, fine))))): Keeping(s, text ++ piece, keep_piece(all, n, h, fine, piece)) {
+    Loop::each_keeps(λ done t => Keeping(s, text ++ done, t), piece, (all, (n, (h, fine))), eq_subst_r(λ(text: List<u8>) => Keeping(s, text, (all, (n, (h, fine)))), append_nil(text).symm, k), λ done b now k => {
+        let (all, (n, (h, fine))) := now;
+        eq_subst_r(λ(text: List<u8>) => Keeping(s, text, keep_byte(all, n, h, fine, b)), append_assoc(text, done, [b]), Keeping::byte(all, n, h, fine, b, k))
+    })
+}
+
+// The loop over the input has its parts in another order.
+fn in_order<M>(t: Pair<VecAt, Pair<M, Pair<u64, Bool>>>) → Pair<VecAt, Pair<u64, Pair<M, Bool>>> { (t.fst, (t.snd.snd.fst, (t.snd.fst, t.snd.snd.snd))) }
+
+theorem keep_all_right<M: Remembers, R: Read>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs), from: R): Keeping(s, contents(from), in_order(Loop::run(keep_all::loop, (coming(from), (VecAt::none, (h, (0, true))))))) {
+    rw(contents);
+    Loop::each_keeps(λ done t => Keeping(s, done.flatten, in_order(t)), coming(from), (VecAt::none, (h, (0, true))), Kept::mk(Lies::new(now), Refl()), λ done piece t k => {
+        let (all, (h, (n, fine))) := t;
+        eq_subst_r(λ(text: List<u8>) => Keeping(s, text, keep_piece(all, n, h, fine, piece)), List::flatten_snoc(done, piece).symm, keep_piece_right(all, n, h, fine, piece, k))
+    })
+}
+
+// # Printing them
+theorem print_first(out: Output, n: u64, ns: List<u64>): print_all(out, Cons(n, ns)) = print_all(Output::number(out, n), ns) { Loop::each_unfold(λ n out => Output::number(out, n), print_all::loop, Refl(), n, ns, out) }
+
+theorem last_first(xs: List<u64>, k: Nat, { x: u64 }, there: nth(xs, k) = Some(x)): rev(take(xs, k + 1)) = Cons(x, rev(take(xs, k))) {
+    rw(take_next(xs, k, there), rev_append(take(xs, k), [x]));
+    Refl()
+}
+
+theorem say_all_right<M: Remembers>({ s, h: M }, { all: VecAt }, { xs: List<u64> }, l: Lies(s, h, all, xs), out: Output): say_all(all, h, out) = print_all(out, rev(xs)) {
+    have size := l.size;
+    have end: print_all(say_all(all, h, out), rev(take(xs, len(xs) - all.len.toNat()))) = print_all(out, rev(xs)) := Loop::words_rule(say_all::loop(all, h), Refl(), λ k now => print_all(now, rev(take(xs, len(xs) - k))) = print_all(out, rev(xs)), λ i now low so_far => {
+        let k := len(xs) - Succ(i.toNat());
+        have place: (all.len - 1 - i).toNat() = k := by omega;
+        have one_more: len(xs) - i.toNat() = k + 1 := by omega;
+        have there: nth(xs, k) = Some(all.at(h, all.len - 1 - i)) := eq_subst_r(λ(k: Nat) => nth(xs, k) = Some(all.at(h, all.len - 1 - i)), place, l.at(all.len - 1 - i, by omega));
+        rw(one_more, last_first(xs, k, there), print_first) in so_far;
+        so_far
+    }, out, cong(λ(ns: List<u64>) => print_all(out, rev(ns)), _, _, take_len(xs)));
+    have none: len(xs) - all.len.toNat() = 0 := by omega;
+    rw(none, take_zero(xs)) in end;
+    end
+}
+
+// **It prints all numbers backwards. Or it prints nothing, and the memory says why it couldn't give more.**
+fn Says<M: Remembers>(s: M, before, all: Output, fine: Bool, out: Output) → Sort {
+    match fine {
+        true => out = all,
+        false => out = before ∧ No_room(s)
+    }
+}
+
+theorem backwards_right<M: Remembers, R: Read>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs), from: R, out: Output): Says(s, out, backwards(from, out), (backwards_on(from, h, out)).fst, (backwards_on(from, h, out)).snd.snd.snd) {
+    have kept := keep_all_right(now, from);
+    rw(backwards_on, keep_all);
+    match Loop::run(keep_all::loop, (coming(from), (VecAt::none, (h, (0, true))))) generalizing (kept) {
+        (all, (h1, (n, fine))) => match fine generalizing (kept) {
+            true => {
+                let kept: Kept(s, h1, contents(from), all, n) := kept;
+                say_all_right(kept.lies, out)
+            },
+            false => ⟨Refl(), kept⟩
+        }
+    }
+}

@@ -1,0 +1,90 @@
+// Numbers come in, one on each line, and are printed with the last one first.
+//
+//     backwards([b"1\n22", b"\n333\n"], out)      // prints 333, 22, 1
+//
+// `backwards` is what it means, on lists. `backwards_on` is a program: it keeps the numbers in a memory, any
+// `M: Memory`, and nobody says how many there are. `lib/native/examples/backwards` makes a file of it that Linux starts.
+import std::std;
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::world::read;
+import std::world::output;
+import std::memory::lists;
+import std::memory::memory;
+import std::memory::vec::at;
+import std::memory::examples::primes;
+
+// # What it means
+// The numbers of the lines that have ended, and the one on this line so far.
+struct Lines_read {
+    numbers: List<u64>,
+    now: u64
+}
+
+fn with_digit(n: u64, b: u8) → u64 { n * 10 + BitVec::resize(b - 48, 64) }
+
+fn read_byte(r: Lines_read, b: u8) → Lines_read { if b = 10 { Lines_read::mk(r.numbers ++ [r.now], 0) } else { Lines_read::mk(r.numbers, with_digit(r.now, b)) } }
+
+fn read_all(text: List<u8>) → Lines_read {
+    let mut r := Lines_read::mk([], 0);
+    for b in text {
+        r := read_byte(r, b);
+    }
+    r
+}
+
+fn numbers(text: List<u8>) → List<u64> { (read_all(text)).numbers }
+
+fn print_all(out: &mut Output, ns: List<u64>) {
+    for n in ns {
+        out.number(n);
+    }
+}
+
+fn backwards<R: Read>(from: R, out: &mut Output) {
+    print_all(&mut out, rev(numbers(contents(from))));
+}
+
+// # On a memory
+// `false`: there was no room for one of them. Then it only reads on.
+fn keep_byte<M: Memory>(all: &mut VecAt, n: &mut u64, h: &mut M, fine: &mut Bool, b: u8) {
+    if b = 10 {
+        if fine {
+            fine := all.push(&mut h, n);
+        }
+        n := 0;
+    } else {
+        n := with_digit(n, b);
+    }
+}
+
+fn keep_piece<M: Memory>(all: &mut VecAt, n: &mut u64, h: &mut M, fine: &mut Bool, piece: List<u8>) {
+    for b in piece {
+        keep_byte(&mut all, &mut n, &mut h, &mut fine, b);
+    }
+}
+
+fn keep_all<M: Memory, R: Read>(all: &mut VecAt, h: &mut M, from: &mut R) → Bool {
+    let mut n: u64 := 0;
+    let mut fine := true;
+    for piece in &mut from {
+        keep_piece(&mut all, &mut n, &mut h, &mut fine, piece);
+    }
+    fine
+}
+
+fn say_all<M: Memory>(all: VecAt, h: M, out: &mut Output) {
+    for i in all.len {
+        out.number(all.at(h, all.len - 1 - i));
+    }
+}
+
+fn backwards_on<M: Memory, R: Read>(from: &mut R, h: &mut M, out: &mut Output) → Bool {
+    let mut all := VecAt::none;
+    let fine := keep_all(&mut all, &mut h, &mut from);
+    if fine {
+        say_all(all, h, &mut out);
+    }
+    fine
+}

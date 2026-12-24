@@ -41,7 +41,7 @@ A program that is written for any `M: Memory` ([memory.hthr](memory.hthr)) doesn
 | [fixed](memory/fixed.hthr) | a room whose size never changes | the requests need more pages than there are (`Fixed::Short`) |
 | [arena](memory/arena.hthr) | each block right behind the last one, and nothing is given back before the end | all that was ever taken is more than the room |
 
-How a `Vec` lies there, and what `push` does, is in [vec](vec): `Lies::push` in [right.hthr](vec/right.hthr) is the theorem, for any of them. [The primes](examples/primes.hthr) are a program with such a list. In a room of 16 pages it always has enough ([in_room](examples/primes/in_room.hthr)). With Linux it prints all of them, or the beginning, and then Linux refused ([from_linux](examples/primes/from_linux.hthr)).
+How a `Vec` lies there, and what `push` does, is in [vec](vec): `Lies::push` in [right.hthr](vec/right.hthr) is the theorem, for any of them. [The primes](examples/primes.hthr) are a program with such a list. In a room of 16 pages it always has enough ([in_room](examples/primes/in_room.hthr)). With Linux it prints all of them, or the beginning, and then Linux refused ([from_linux](examples/primes/from_linux.hthr)). [Another one](examples/backwards.hthr) keeps all that it reads and prints it backwards.
 
 A program with more than one list needs to know that the others are still there when one grows. [among.hthr](vec/among.hthr) says it: `Now::push`, `Now::give_back`, and `Pushed::other` for another list.
 

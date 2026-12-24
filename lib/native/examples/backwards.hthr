@@ -10,36 +10,49 @@ import std::world::read;
 import std::world::input;
 import std::world::linux;
 import std::world::output;
+import std::world::thing;
 import std::memory::memory;
 import std::memory::memory::growing;
-import std::memory::vec::at;
-import std::memory::examples::primes;
+import std::memory::examples::primes::from_linux::{ Linux_refused };
+import std::memory::examples::backwards;
+import std::memory::examples::backwards::from_linux;
 import native::growing;
 import native::examples::primes::on_linux;
 
 fn main(input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
-    let mut all := VecAt::none;
-    let mut n: u64 := 0;
-    let mut fine := true;
-    for piece in &mut input {
-        for b in piece {
-            if b = 10 {
-                if fine {
-                    fine := all.push(&mut memory, n);
-                }
-                n := 0;
-            } else {
-                n := n * 10 + BitVec::resize(b - 48, 64);
-            }
-        }
-    }
-    if fine {
-        for i in all.len {
-            out.number(all.at(memory, all.len - 1 - i));
-        }
-        0
-    } else {
+    if backwards_on(&mut input, &mut memory, &mut out) { 0 } else {
         let _ := errors.write(b"out of memory\n");
         71
     }
+}
+
+// # What it does
+// The status, the output and the errors at the end.
+fn ended<R>(r: Pair<Bool, Pair<R, Pair<Growing, Output>>>, errors: Errors) → Pair<u8, Pair<R, Pair<Growing, Pair<Output, Errors>>>> { if r.fst { (0, (r.snd.fst, (r.snd.snd.fst, (r.snd.snd.snd, errors)))) } else { (71, (r.snd.fst, (r.snd.snd.fst, (r.snd.snd.snd, (Errors::write(errors, b"out of memory\n")).snd)))) } }
+
+theorem main_is(input: Input<File<StandardInput>>, memory: Growing, out: Output, errors: Errors): main(input, memory, out, errors) = ended(backwards_on(input, memory, out), errors) { Refl() }
+
+// **The status is 0, and all numbers that came are printed, the last one first. Or it is 71, nothing is
+// printed, the errors say "out of memory", and Linux had refused to give more.**
+fn Ends(linux: Thing, before, all: Output, errors0: Errors, status: u8, out: Output, errors: Errors) → Sort { (status = 0 ∧ out = all ∧ errors = errors0) ∨ (status = 71 ∧ out = before ∧ errors = (Errors::write(errors0, b"out of memory\n")).snd ∧ ∃ n: u64, Linux_refused(linux, n)) }
+
+theorem main_says(linux: Thing, input: Input<File<StandardInput>>, out: Output, errors: Errors): let ran := main(input, Growing::new(linux), out, errors); Ends(linux, out, backwards(input, out), errors, ran.fst, ran.snd.snd.snd.fst, ran.snd.snd.snd.snd) {
+    have either: ∀ r: Pair<Bool, Pair<Input<File<StandardInput>>, Pair<Growing, Output>>>, ∀ all: Output, (r.fst = true ∧ r.snd.snd.snd = all) ∨ (r.fst = false ∧ r.snd.snd.snd = out ∧ ∃ n: u64, Linux_refused(linux, n)) → Ends(linux, out, all, errors, (ended(r, errors)).fst, (ended(r, errors)).snd.snd.snd.fst, (ended(r, errors)).snd.snd.snd.snd) := λ r all h => match r generalizing (h) {
+        (fine, _) => match h {
+            Inl(yes) => {
+                have ⟨is, same⟩ := yes;
+                have is: fine = true := is;
+                rw(is);
+                Inl(⟨Refl(), same, Refl()⟩)
+            },
+            Inr(no) => {
+                have ⟨is, same, refused⟩ := no;
+                have is: fine = false := is;
+                rw(is);
+                Inr(⟨Refl(), same, Refl(), refused⟩)
+            }
+        }
+    };
+    rw(main_is);
+    either(_, _, backwards_or_refused(linux, input, out))
 }

@@ -1,0 +1,28 @@
+// The numbers backwards, in a memory that asks Linux when it has no room left. Nobody says how many there are.
+import std::std;
+import std::word;
+import std::num;
+import std::world::read;
+import std::world::output;
+import std::world::thing;
+import std::memory::memory;
+import std::memory::memory::growing;
+import std::memory::memory::growing::right;
+import std::memory::examples::primes::from_linux::{ Linux_refused };
+import super::backwards;
+import self::right;
+
+theorem either(linux: Thing, before, all: Output, fine: Bool, out: Output, says: Says(Growing::new(linux), before, all, fine, out)): (fine = true ∧ out = all) ∨ (fine = false ∧ out = before ∧ ∃ n: u64, Linux_refused(linux, n)) {
+    match fine generalizing (says) {
+        true => Inl(⟨Refl(), says⟩),
+        false => {
+            have ⟨same, more⟩ := says;
+            have ⟨_, short⟩ := more;
+            have ⟨log, n, h, _, became, none⟩ := short;
+            Inr(⟨Refl(), same, ⟨n, ⟨log, h, became, none⟩⟩⟩)
+        }
+    }
+}
+
+// **All numbers of the input are printed, the last one first. Or nothing is, and Linux refused.**
+theorem backwards_or_refused<R: Read>(linux: Thing, from: R, out: Output): let ran := backwards_on(from, Growing::new(linux), out); (ran.fst = true ∧ ran.snd.snd.snd = backwards(from, out)) ∨ (ran.fst = false ∧ ran.snd.snd.snd = out ∧ ∃ n: u64, Linux_refused(linux, n)) { either(linux, out, backwards(from, out), _, _, backwards_right(Growing::begins(linux), from, out)) }
