@@ -77,8 +77,7 @@ impl Module {
         a.levels.assume(self.arity(id));
         let ty = self.statement(id, &mut a)?;
         let modes = self.modes.get(&id).map_or(&[][..], Vec::as_slice);
-        let text = print::Printer::new(self, &mut a, None, vec![]).statement(ty, |i| modes.get(i).is_some_and(|p| p.mode == Mode::Inst));
-        Ok(if text.starts_with('(') && matches!(a.get(ty), Pi(..)) { text } else { format!(": {text}") })
+        Ok(print::Printer::new(self, &mut a, None, vec![]).statement(ty, |i| modes.get(i).is_some_and(|p| p.mode == Mode::Inst)))
     }
 
     /// The definitions in a term that stand for types, and those behind them.

@@ -251,7 +251,7 @@ impl<'a> Printer<'a> {
         text
     }
 
-    /// A statement as the source writes it, with its parameters in front.
+    /// A statement as the source writes it after the name of a theorem.
     /// `instance` says which of them stand for an instance.
     pub(super) fn statement(&mut self, mut t: E, instance: impl Fn(usize) -> bool) -> String {
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
@@ -264,7 +264,7 @@ impl<'a> Printer<'a> {
             t = b;
         }
         let goal = self.term(t, 0, false);
-        if params.is_empty() { goal } else { format!("({}): {goal}", params.join(", ")) }
+        if params.is_empty() { format!(": {goal}") } else { format!("({}): {goal}", params.join(", ")) }
     }
 
     fn write(&mut self, text: impl Into<String>) -> String {
