@@ -35,7 +35,15 @@ replaces the products of series in the previous library.
 - **Fewer intervals in the calculus.** `Deriv(Interval(a, b), f, p)` is what the mean value
   theorem and the integrals use, and `HasDeriv(f, p)` is the same on the whole line. A
   function with a condition, such as `log`, has `DerivOn` as a third form. One notion with a
-  domain would do ([question 230](../docs/questions.md)).
+  domain does all of it, and Minus agreed on 2026-12-24:
+
+  ```heather
+  theorem exp::deriv: HasDeriv(exp, exp)                                            // on the whole line, if nothing is said
+  theorem log::deriv: HasDeriv(λ x => log(x), λ x => 1 / x, on = λ x => 0 < x)
+  ```
+
+  `positivity` finds the proofs of `0 < x`, as it does in `log(x)`. The rules for sums, products and compositions are then proved once. An interval
+  is worth a short way to write it, such as `on = Interval(a, b)`.
 - The older `lib/std/analysis/real/{exp,log,log_law}.hthr` prove a part of this for `exp_series`
   at rational numbers. They can go when nothing uses them.
 

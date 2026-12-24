@@ -4,8 +4,10 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
+import std::num::nat::{ sub };
 import std::num::nat::{ mul };
 import std::data::bitvec::core;
+import std::data::bitvec::rotate;
 import std::data::bitvec::nat;
 import std::data::bitvec::ring;
 import std::data::bitvec::resize;
@@ -309,7 +311,8 @@ namespace Native {
         match k {
             left => ShiftOp::shl,
             right => ShiftOp::shr,
-            signed_right => ShiftOp::sar
+            signed_right => ShiftOp::sar,
+            rotate_right => ShiftOp::ror
         }
     }
 
@@ -317,8 +320,17 @@ namespace Native {
         match k {
             left => BitVec::shift_left(a, c),
             right => BitVec::shift_right(a, c),
-            signed_right => BitVec::arithmetic_shift_right(a, c)
+            signed_right => BitVec::arithmetic_shift_right(a, c),
+            rotate_right => BitVec::rotr(a, c)
         }
+    }
+
+    // The model rotates by `c % n`, and takes at most `n` for each of the two shifts.
+    theorem rotated({ n: Nat }, a: Bits(n), c: Nat, h: c < n): ShiftOp::apply(a, c, ShiftOp::ror) = BitVec::rotr(a, c) {
+        let turned := λ(k: Nat)(m: Nat) => BitVec::bor(BitVec::shift_right(a, k), BitVec::shift_left(a, m));
+        have few: min(c, n) = c := min_eq_l(c, n, less_le(c, n, h));
+        have rest: min(sub(n, c), n) = sub(n, c) := min_eq_l(_, _, (by omega: sub(n, c) <= n));
+        chain(map_eq(λ(c: Nat) => turned(min(c, n), min(sub(n, c), n)), _, _, mod_of_lt(c, n, h)), cong_args(turned, few, rest))
     }
 
     theorem shift_same({ n: Nat }, k: Shift, a: Bits(n), c: Nat, h: c < n): ShiftOp::apply(a, c, shift_op(k)) = shifted(k, a, c) {
@@ -326,7 +338,8 @@ namespace Native {
         match k {
             left => map_eq(λ(c: Nat) => BitVec::shift_left(a, c), _, _, chain(map_eq(λ(c: Nat) => min(c, n), _, _, few), few)),
             right => map_eq(λ(c: Nat) => BitVec::shift_right(a, c), _, _, few),
-            signed_right => map_eq(λ(c: Nat) => BitVec::arithmetic_shift_right(a, c), _, _, few)
+            signed_right => map_eq(λ(c: Nat) => BitVec::arithmetic_shift_right(a, c), _, _, few),
+            rotate_right => rotated(a, c, h)
         }
     }
 
@@ -334,7 +347,8 @@ namespace Native {
         match k {
             left => Refl(),
             right => Refl(),
-            signed_right => Refl()
+            signed_right => Refl(),
+            rotate_right => Refl()
         }
     }
 
