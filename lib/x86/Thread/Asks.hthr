@@ -23,7 +23,7 @@ import x86::Thread::View;
 namespace State {
     fn at(s: State, la: Linear) → State {
         match s {
-            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, la, mem, kept)
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, la, mem, vec, kept)
         }
     }
 }
@@ -34,7 +34,7 @@ namespace Path {
     // `to` bytes in, at state `s`: go on, or stop there.
     fn AskOn(stops: List<Nat>, Q: Views, More: More, to: Nat, rest: Code, s: State) → Sort {
         match s {
-            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => if List::contains(stops, to) { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept))) } else { More(to, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept)) }
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => if List::contains(stops, to) { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept))) } else { More(to, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept)) }
         }
     }
 
@@ -47,7 +47,7 @@ namespace Path {
             },
             to(by') => AskJump(own, code, stops, base, Q, More, target(end, by'), s),
             when(cond, by') => match s {
-                State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Sigma(|taken: Cond::holds(flags, cond) == true → AskJump(own, code, stops, base, Q, More, target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept))| Cond::holds(flags, cond) == false → AskOn(stops, Q, More, end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(end, 64), mem, kept)))
+                State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => Sigma(|taken: Cond::holds(flags, cond) == true → AskJump(own, code, stops, base, Q, More, target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept))| Cond::holds(flags, cond) == false → AskOn(stops, Q, More, end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(end, 64), mem, vec, kept)))
             },
             call(by') => match Eager::push(Size::b64, base + bv(end, 64))(s) {
                 Result::mk(_, s, ns) => Needing(own, ns, AskJump(own, code, stops, base, Q, More, target(end, by'), s))
@@ -87,8 +87,8 @@ namespace Path {
 
     theorem ask_on(stops: List<Nat>, base: Linear, Q: Views, M: More, M': Nat → Code → View → Sort, more: (to: Nat, rest: Code, s: State) → M(to, rest, s) → M'(to, rest, State::view(s)), to: Nat, rest: Code, s: State, h: AskOn(stops, Q, M, to, rest, State::at(s, base + bv(to, 64)))): Onward(stops, base, Q, M', to, rest, State::view(s)) {
         match s generalizing (h) {
-            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => {
-                have either: (c: Bool) → (if c { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, kept))) } else { M(to, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, kept)) }) → if c { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, kept))) } else { M'(to, rest, State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, kept))) } = |c| match c {
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => {
+                have either: (c: Bool) → (if c { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, vec, kept))) } else { M(to, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, vec, kept)) }) → if c { Q(State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, vec, kept))) } else { M'(to, rest, State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(to, 64), mem, vec, kept))) } = |c| match c {
                     true => |h| h,
                     false => |h| more(to, rest, _, h)
                 };
@@ -106,7 +106,7 @@ namespace Path {
             },
             to(by') => ask_jump(own, code, stops, base, Q, M, M', more, target(end, by'), s, h),
             when(cond, by') => match s generalizing (h) {
-                State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => (|taken| ask_jump(own, code, stops, base, Q, M, M', more, target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept), h.fst(taken)), |not| ask_on(stops, base, Q, M, M', more, end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept), h.snd(not)))
+                State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => (|taken| ask_jump(own, code, stops, base, Q, M, M', more, target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept), h.fst(taken)), |not| ask_on(stops, base, Q, M, M', more, end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept), h.snd(not)))
             },
             call(by') => {
                 let After = |o: Outcome<Unit>| Needing(own, o.needs, Jump(own, code, stops, base, Q, M', target(end, by'), o.view));

@@ -118,7 +118,7 @@ namespace Follows {
         |v| with_flags(cx := cx, a := false, c := false, |f| code(Cond::holds(f, cond)), |f, _| does(Cond::holds(f, cond)), v, cmov_known(cx, size, dst, src, Cond::holds(v.flags, cond))(v))
     }
 
-    theorem move(cx: Running, i: Move, v: View, keeps: Instr::savesFlags(Instr::move(i)) == true → (u: Undefined) → Persists(cx, (Act::move(u, i)(v)).view.flags)): From(cx, false, true, v, Move::run(i), |u| Act::move(u, i)) {
+    theorem move(cx: Running, i: Move, v: View, keeps: Stays(cx, Instr::savesFlags(Instr::move(i)), Instr::tears(Instr::move(i)), |u| Act::move(u, i), v)): From(cx, false, true, v, Move::run(i), |u| Act::move(u, i)) {
         have loads: (i: Move) → Follows(cx, false, false, Move::run(i), |u| Act::move(u, i)) → From(cx, false, true, v, Move::run(i), |u| Act::move(u, i)) = |i, h| later(cx := cx, a := false, code := Move::run(i), x := |u| Act::move(u, i), h)(v);
         match i generalizing (keeps) {
             mov(sz, p) => mov(cx, sz, p)(v),

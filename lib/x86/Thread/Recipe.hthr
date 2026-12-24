@@ -127,6 +127,9 @@ namespace Ask {
             _ => false
         }
     }
+
+    // Whether it reads memory.
+    fn reads(a: Ask) → Bool { faults(a) }
 }
 
 namespace Tell {
@@ -166,6 +169,13 @@ namespace Tell {
             _ => false
         }
     }
+
+    // Whether a page fault may come after a part of the store.
+    fn tears(t: Tell) → Bool {
+        match t {
+            _ => false
+        }
+    }
 }
 
 namespace Step {
@@ -196,6 +206,20 @@ namespace Step {
             tell(t) => Tell::faults(t)
         }
     }
+
+    fn reads(s: Step) → Bool {
+        match s {
+            ask(a) => Ask::reads(a),
+            tell(t) => Tell::faults(t)
+        }
+    }
+
+    fn tears(s: Step) → Bool {
+        match s {
+            ask(_) => false,
+            tell(t) => Tell::tears(t)
+        }
+    }
 }
 
 namespace Steps {
@@ -206,12 +230,19 @@ namespace Steps {
         }
     }
 
-    // A step that may refuse comes before anything is stored, and none looks at the flags before one
-    // that may save them early.
+    fn tears(xs: List<Step>) → Bool {
+        match xs {
+            Nil => false,
+            Cons(s, rest) => Step::tears(s) || tears(rest)
+        }
+    }
+
+    // A step that may refuse comes before anything is stored. None looks at the flags before one that
+    // may save them early, and none reads memory before one whose store may stop halfway.
     fn fit(stored: Bool, xs: List<Step>) → Bool {
         match xs {
             Nil => true,
-            Cons(s, rest) => ! (stored && Step::faults(s)) && (! (savesFlags(rest) && Step::looks(s)) && fit(stored || Step::stores(s), rest))
+            Cons(s, rest) => ! (stored && Step::faults(s)) && (! (savesFlags(rest) && Step::looks(s)) && (! (tears(rest) && Step::reads(s)) && fit(stored || Step::stores(s), rest)))
         }
     }
 }
@@ -236,6 +267,13 @@ namespace Described {
     fn savesFlags(d: Option<Described>) → Bool {
         match d {
             Some(d) => Steps::savesFlags(d.steps),
+            None => false
+        }
+    }
+
+    fn tears(d: Option<Described>) → Bool {
+        match d {
+            Some(d) => Steps::tears(d.steps),
             None => false
         }
     }

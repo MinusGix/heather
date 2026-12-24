@@ -29,6 +29,6 @@ fn Steps(own: Rights, v: View, I, K: Views) → Sort { (cpu: CpuModel, f: Frames
 inductive Eventually(own: Rights, Q: Views): View → Sort(1) {
     now(v: View, holds: Q(v)): Eventually(own, Q, v),
     // `I` holds the views from which the instruction may start again after a page fault. It is just
-    // `v`, except where a processor may save new flags before the fault.
+    // `v`, except where a processor may save new flags or store something before the fault.
     step(v: View, I, K: Views, here: I(v), steps: (w: View) → I(w) → Steps(own, w, I, K), next: (w: View) → K(w) → Eventually(own, Q, w)): Eventually(own, Q, v)
 }

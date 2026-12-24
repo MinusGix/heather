@@ -156,11 +156,57 @@ namespace Gprs {
     }
 }
 
+namespace Vecs {
+    // Whether the register with number `k` is one of these.
+    fn among(vecs: List<Nat>, k: Nat) → Bool {
+        match vecs {
+            Nil => false,
+            Cons(n, rest) => if beq(n, k) { true } else { among(rest, k) }
+        }
+    }
+
+    theorem apart(vecs: List<Nat>, n, k: Nat, h: among(vecs, n) == true, g: among(vecs, k) == false): beq(n, k) == false {
+        have either: (b: Bool) → beq(n, k) == b → b == false = |b| match b {
+            true => |e| impossible_tf(chain(flip(h), chain(map_eq(among(vecs), _, _, same_sound(_, _, e)), g))),
+            false => |_| Refl()
+        };
+        either(beq(n, k), Refl())
+    }
+
+    theorem among_left(xs, ys: List<Nat>, k: Nat, h: among(append(xs, ys), k) == false): among(xs, k) == false {
+        match xs generalizing (h) {
+            Nil => Refl(),
+            Cons(n, rest) => {
+                have either: (b: Bool) → (if b { true } else { among(append(rest, ys), k) }) == false → (if b { true } else { among(rest, k) }) == false = |b| match b {
+                    true => |h| h,
+                    false => |h| among_left(rest, ys, k, h)
+                };
+                either(beq(n, k), h)
+            }
+        }
+    }
+
+    theorem among_right(xs, ys: List<Nat>, k: Nat, h: among(append(xs, ys), k) == false): among(ys, k) == false {
+        match xs generalizing (h) {
+            Nil => h,
+            Cons(n, rest) => {
+                have either: (b: Bool) → (if b { true } else { among(append(rest, ys), k) }) == false → among(ys, k) == false = |b| match b {
+                    true => |h| impossible_tf(h),
+                    false => |h| among_right(rest, ys, k, h)
+                };
+                either(beq(n, k), h)
+            }
+        }
+    }
+}
+
 // What an instruction may change.
 record Touched {
     regs: List<Gpr>,
     flags: Bool,
-    mem: Bool
+    mem: Bool,
+    // The numbers of the vector registers.
+    vecs: List<Nat> := Nil
 }
 
 // `w` is `v`, except where `t` allows a change.
@@ -169,13 +215,14 @@ record Held(t: Touched, v, w: View) {
     flags: t.flags == false → w.flags == v.flags,
     rip: w.rip == v.rip,
     mem: t.mem == false → w.mem == v.mem,
+    vec: (x: Xmm) → Vecs::among(t.vecs, Xmm::number(x)) == false → Vecs::get(w.vec, x) == Vecs::get(v.vec, x),
     kept: w.kept == v.kept
 }
 
 namespace Held {
-    theorem same(t: Touched, v: View): Held(t, v, v) { Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()) }
+    theorem same(t: Touched, v: View): Held(t, v, v) { Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()) }
 
-    theorem then({ t: Touched }, { u, v, w: View }, a: Held(t, u, v), b: Held(t, v, w)): Held(t, u, w) { Held(gpr = |r, h| chain(b.gpr(r, h), a.gpr(r, h)), flags = |h| chain(b.flags(h), a.flags(h)), rip = chain(b.rip, a.rip), mem = |h| chain(b.mem(h), a.mem(h)), kept = chain(b.kept, a.kept)) }
+    theorem then({ t: Touched }, { u, v, w: View }, a: Held(t, u, v), b: Held(t, v, w)): Held(t, u, w) { Held(gpr = |r, h| chain(b.gpr(r, h), a.gpr(r, h)), flags = |h| chain(b.flags(h), a.flags(h)), rip = chain(b.rip, a.rip), mem = |h| chain(b.mem(h), a.mem(h)), vec = |x, h| chain(b.vec(x, h), a.vec(x, h)), kept = chain(b.kept, a.kept)) }
 }
 
 namespace Touched {
@@ -259,13 +306,13 @@ namespace Gprs {
 
 namespace Touched {
     // What either of two may change.
-    fn and(a, b: Touched) → Touched { Touched(regs = append(a.regs, b.regs), flags = a.flags || b.flags, mem = a.mem || b.mem) }
+    fn and(a, b: Touched) → Touched { Touched(regs = append(a.regs, b.regs), flags = a.flags || b.flags, mem = a.mem || b.mem, vecs = append(a.vecs, b.vecs)) }
 }
 
 namespace Held {
-    theorem left({ a, b: Touched }, { v, w: View }, h: Held(a, v, w)): Held(Touched::and(a, b), v, w) { Held(gpr = |r, k| h.gpr(r, Gprs::among_left(a.regs, b.regs, _, k)), flags = |k| h.flags((Bool::or_false_split(a.flags, b.flags, k)).left), rip = h.rip, mem = |k| h.mem((Bool::or_false_split(a.mem, b.mem, k)).left), kept = h.kept) }
+    theorem left({ a, b: Touched }, { v, w: View }, h: Held(a, v, w)): Held(Touched::and(a, b), v, w) { Held(gpr = |r, k| h.gpr(r, Gprs::among_left(a.regs, b.regs, _, k)), flags = |k| h.flags((Bool::or_false_split(a.flags, b.flags, k)).left), rip = h.rip, mem = |k| h.mem((Bool::or_false_split(a.mem, b.mem, k)).left), vec = |x, k| h.vec(x, Vecs::among_left(a.vecs, b.vecs, _, k)), kept = h.kept) }
 
-    theorem right({ a, b: Touched }, { v, w: View }, h: Held(b, v, w)): Held(Touched::and(a, b), v, w) { Held(gpr = |r, k| h.gpr(r, Gprs::among_right(a.regs, b.regs, _, k)), flags = |k| h.flags((Bool::or_false_split(a.flags, b.flags, k)).right), rip = h.rip, mem = |k| h.mem((Bool::or_false_split(a.mem, b.mem, k)).right), kept = h.kept) }
+    theorem right({ a, b: Touched }, { v, w: View }, h: Held(b, v, w)): Held(Touched::and(a, b), v, w) { Held(gpr = |r, k| h.gpr(r, Gprs::among_right(a.regs, b.regs, _, k)), flags = |k| h.flags((Bool::or_false_split(a.flags, b.flags, k)).right), rip = h.rip, mem = |k| h.mem((Bool::or_false_split(a.mem, b.mem, k)).right), vec = |x, k| h.vec(x, Vecs::among_right(a.vecs, b.vecs, _, k)), kept = h.kept) }
 }
 
 namespace Ask {
@@ -401,11 +448,11 @@ namespace Keeps {
 
     theorem flags({ t: Touched }): Keeps(t, Act::flags) { |v| Held::same(t, v) }
 
-    theorem setFlags({ t: Touched }, f: Flags → Flags, h: t.flags == true): Keeps(t, Act::setFlags(f)) { |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(chain(flip(h), n)), rip = Refl(), mem = |_| Refl(), kept = Refl()) }
+    theorem setFlags({ t: Touched }, f: Flags → Flags, h: t.flags == true): Keeps(t, Act::setFlags(f)) { |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(chain(flip(h), n)), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()) }
 
     theorem effect({ t: Touched }, own: Flags, c: FlagChange, e: FlagEffect, h: t.flags == true): Keeps(t, Act::effect(own, c, e)) {
         match e {
-            _ => |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(chain(flip(h), n)), rip = Refl(), mem = |_| Refl(), kept = Refl())
+            _ => |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(chain(flip(h), n)), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl())
         }
     }
 
@@ -419,22 +466,22 @@ namespace Keeps {
 
     theorem setGpr({ t: Touched }, g: Gpr, x: Bits(64), h: Touched::Writes(t, g)): Keeps(t, Act::setGpr(g, x)) {
         |v| match g generalizing (h) {
-            rax => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rax, x, r, Gprs::apart(t.regs, Gpr::rax, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            rcx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rcx, x, r, Gprs::apart(t.regs, Gpr::rcx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            rdx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rdx, x, r, Gprs::apart(t.regs, Gpr::rdx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            rbx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rbx, x, r, Gprs::apart(t.regs, Gpr::rbx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            rsp => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rsp, x, r, Gprs::apart(t.regs, Gpr::rsp, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            rbp => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rbp, x, r, Gprs::apart(t.regs, Gpr::rbp, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            rsi => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rsi, x, r, Gprs::apart(t.regs, Gpr::rsi, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            rdi => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rdi, x, r, Gprs::apart(t.regs, Gpr::rdi, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            r8 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r8, x, r, Gprs::apart(t.regs, Gpr::r8, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            r9 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r9, x, r, Gprs::apart(t.regs, Gpr::r9, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            r10 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r10, x, r, Gprs::apart(t.regs, Gpr::r10, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            r11 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r11, x, r, Gprs::apart(t.regs, Gpr::r11, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            r12 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r12, x, r, Gprs::apart(t.regs, Gpr::r12, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            r13 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r13, x, r, Gprs::apart(t.regs, Gpr::r13, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            r14 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r14, x, r, Gprs::apart(t.regs, Gpr::r14, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
-            r15 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r15, x, r, Gprs::apart(t.regs, Gpr::r15, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            rax => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rax, x, r, Gprs::apart(t.regs, Gpr::rax, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            rcx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rcx, x, r, Gprs::apart(t.regs, Gpr::rcx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            rdx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rdx, x, r, Gprs::apart(t.regs, Gpr::rdx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            rbx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rbx, x, r, Gprs::apart(t.regs, Gpr::rbx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            rsp => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rsp, x, r, Gprs::apart(t.regs, Gpr::rsp, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            rbp => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rbp, x, r, Gprs::apart(t.regs, Gpr::rbp, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            rsi => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rsi, x, r, Gprs::apart(t.regs, Gpr::rsi, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            rdi => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rdi, x, r, Gprs::apart(t.regs, Gpr::rdi, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            r8 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r8, x, r, Gprs::apart(t.regs, Gpr::r8, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            r9 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r9, x, r, Gprs::apart(t.regs, Gpr::r9, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            r10 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r10, x, r, Gprs::apart(t.regs, Gpr::r10, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            r11 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r11, x, r, Gprs::apart(t.regs, Gpr::r11, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            r12 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r12, x, r, Gprs::apart(t.regs, Gpr::r12, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            r13 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r13, x, r, Gprs::apart(t.regs, Gpr::r13, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            r14 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r14, x, r, Gprs::apart(t.regs, Gpr::r14, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
+            r15 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r15, x, r, Gprs::apart(t.regs, Gpr::r15, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()),
             _ => Held::same(t, v)
         }
     }
@@ -443,7 +490,7 @@ namespace Keeps {
 
     theorem load({ t: Touched }, sz: Size, la: Linear): Keeps(t, Act::load(sz, la)) { |v| Held::same(t, v) }
 
-    theorem store({ t: Touched }, sz: Size, la: Linear, x: Bits(Size::bits(sz)), h: t.mem == true): Keeps(t, Act::store(sz, la, x)) { |v| Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |n| impossible_tf(chain(flip(h), n)), kept = Refl()) }
+    theorem store({ t: Touched }, sz: Size, la: Linear, x: Bits(Size::bits(sz)), h: t.mem == true): Keeps(t, Act::store(sz, la, x)) { |v| Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |n| impossible_tf(chain(flip(h), n)), vec = |_, _| Refl(), kept = Refl()) }
 
     theorem origin({ t: Touched }, o: AddrOrigin): Keeps(t, Act::origin(o)) {
         match o {
