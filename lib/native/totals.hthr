@@ -1,0 +1,35 @@
+// What a list adds up to, for functions that say it by recursion.
+//
+// `foldr(xs, op, s)` begins with the last item, and a buffer has no room for the calls that wait until
+// then. If `op` may be grouped and ordered as one likes, a loop from the first item gives the same.
+import std::algebra::algebra;
+import std::core::loop;
+import std::data::bitvec::bitwise;
+import std::data::bitvec::order;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::data::list::total;
+
+namespace Native {
+    theorem foldr_put<A>(op: A → A → A, laws: CommMonoid<A>(op), xs: List<A>, s, a: A): foldr(xs, op, op(s, a)) = op(a, foldr(xs, op, s)) {
+        match xs {
+            Nil => laws.laws.comm(s, a),
+            Cons(x, xs) with (rest) => {
+                let m := laws.laws.monoid;
+                calc {
+                    op(x, foldr(xs, op, op(s, a))) = op(x, op(a, foldr(xs, op, s))) := cong_fn(op(x), rest),
+                    = op(op(x, a), foldr(xs, op, s)) := flip(m.assoc(x, a, _)),
+                    = op(op(a, x), foldr(xs, op, s)) := by rw(laws.laws.comm(x, a)),
+                    = op(a, op(x, foldr(xs, op, s))) := m.assoc(a, x, _),
+                }
+            }
+        }
+    }
+
+    // The reader finds `laws` as an instance. Without one, it says so.
+    theorem foldr_loops<A>(op: A → A → A, inst laws: CommMonoid<A>(op), xs: List<A>, s: A): foldr(xs, op, s) == Loop::run(Loop::each(λ a s => op(s, a)), (xs, s)) {
+        flip(Loop::each_same(Loop::each(λ a s => op(s, a)), Refl(), λ rest s => foldr(rest, op, s), λ a rest s => foldr_put(op, laws, rest, s, a), xs, s))
+    }
+
+    register native foldr_loops;
+}

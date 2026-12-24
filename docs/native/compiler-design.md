@@ -426,6 +426,29 @@ structs and choices of these, inside each other. They can be parameters, results
   that no processor gives, is an example. `for` is another: `counts_by_word` turns a count to a number that a word holds into
   one with a word, and `each_counts` turns a loop over a list into one over its places. Rust knows neither.
 
+**A form can ask for laws.** Here the source says by recursion what the bytes add up to. The last one comes first, so with a list of a million, a million calls would wait for each other:
+
+```heather
+fn checksum(xs: List<u8>) → u8 { foldr(xs, λ x t => x ⊕ t, 0) }
+```
+
+If the operation may be grouped and ordered as one likes, a loop from the first byte gives the same. That is one theorem for every type and operation ([totals.hthr](../../lib/native/totals.hthr)), and `laws` is an instance:
+
+```heather
+theorem foldr_loops<A>(op: A → A → A, inst laws: CommMonoid<A>(op), xs: List<A>, s: A): foldr(xs, op, s) == Loop::run(Loop::each(λ a s => op(s, a)), (xs, s))
+```
+
+The reader takes `op` from the source and looks for `CommMonoid<u8>(λ x t => x ⊕ t)`, the way the source itself would find it. If there is one, it reads the right side. Otherwise it goes on with the next form.
+If no form is left, the refusal says what would have helped:
+
+```text
+error: `read` can't make code for `xs`: this takes a buffer or word apart one piece at a time. Use a loop over its places (in `foldr`, used by `hash`).
+`Native::foldr_loops` could read `foldr(xs, mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`
+```
+
+The operation can also depend on an argument, such as `x & y` or `x | y` after a test ([examples](../../lib/native/examples/totals.hthr)). A form that asks for an instance comes before one that doesn't, since it's there for better code.
+The [loops with lanes](vectors-in-the-source.md#who-has-to-look-at-what) need the same condition.
+
 **What the source proves is said in the code.** A proof has no register, so nothing of it was left for the optimizer. But often it is the reason why shorter code is right. Here is a function that adds two bytes, and
 looks at the length of a buffer:
 

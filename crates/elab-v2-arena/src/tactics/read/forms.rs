@@ -32,6 +32,8 @@ enum Kind {
     Known { m: Local },
     /// A test that has to come out as `want` before the code is run.
     Test { test: Local, want: Local },
+    /// An instance of a class. Without one, the next rule is tried.
+    Instance,
 }
 
 /// Why a rule applies, given that the buffers in scope fit in memory.
@@ -53,8 +55,12 @@ enum Parts { Plus([Local; 2]), Times(u32, Local, Local), Timed(u32, Local, Local
 /// A number, the word that holds it, and why.
 pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at: usize, pub why: Reason }
 
+/// A rule that found no instance of its class, and the expression that it would have read.
+pub(super) struct Missing { rule: u32, class: String, of: String, at: Option<Rc<Spot>> }
+
 impl Rule {
     pub fn sums(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Sum)) }
+    fn asks(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Instance)) }
 }
 
 impl Reader<'_, '_, '_> {
@@ -82,8 +88,9 @@ impl Reader<'_, '_, '_> {
             };
             self.rules.entry(head).or_default().push(Rc::new(rule));
         }
-        // One operation is better than an equation that says how to do without.
-        for rules in self.rules.values_mut() { rules.sort_by_key(|r| (matches!(r.does, Does::Same { .. }), r.id)); }
+        // One operation is better than an equation that says how to do without. And who
+        // asks for an instance has better code for those that have one.
+        for rules in self.rules.values_mut() { rules.sort_by_key(|r| (matches!(r.does, Does::Same { .. }), !r.asks(), r.id)); }
         Ok(())
     }
 
@@ -118,6 +125,7 @@ impl Reader<'_, '_, '_> {
                 (N::Global(w, _), _) if Some(w) == self.t.el.module.built_by(self.t.id("Width::w8")) => Kind::Width,
                 (N::Global(s, _), _) if s == self.t.id("Sum") => { sums = true; Kind::Sum }
                 (N::Nat, _) if sums => Kind::Rest,
+                (N::Global(c, _), _) if self.t.el.module.families.get(&c).is_some_and(|f| f.class) => Kind::Instance,
                 (N::Global(s, _), args) if s == self.t.id("small") => match self.t.el.a.get(args[1]) {
                     N::Var(j) => Kind::Small { of: place(j) },
                     _ => Kind::Plain,
@@ -156,6 +164,17 @@ impl Reader<'_, '_, '_> {
         // The constants of a sum are known when it is taken apart.
         if rule.sums() { return Ok(Some(found)) }
         for (i, b) in rule.binders.iter().enumerate() {
+            if let (Kind::Instance, None) = (&b.kind, &found[i]) {
+                let env = self.filled(&found[..i]);
+                let class = self.t.term(&Src { x: b.ty, ..env })?;
+                let Some(x) = self.instance(class)? else {
+                    let mut of = self.t.global_id(rule.head)?;
+                    for a in args { let a = self.t.term(a)?; of = self.t.apply(of, &[a])?; }
+                    self.missing.push(Missing { rule: rule.id, class: self.t.show(class), of: self.t.show(of), at: self.spot.clone() });
+                    return Ok(None)
+                };
+                found[i] = Some(self.t.src(x));
+            }
             if let (Kind::Test { test, want }, None) = (&b.kind, &found[i]) {
                 let env = self.filled(&found[..i]);
                 let x = self.t.term(&Src { x: *test, ..env })?;
@@ -163,6 +182,23 @@ impl Reader<'_, '_, '_> {
             }
         }
         Ok(Some(found))
+    }
+
+    /// An instance of this class, over the variables in scope.
+    fn instance(&mut self, class: Local) -> Result<Option<Local>> {
+        let ctx = self.t.ctx.iter().map(|&ty| (None, ty)).collect();
+        let outer = (std::mem::replace(self.t.el.ctx, ctx), std::mem::take(&mut self.t.el.locals));
+        let found = self.t.el.tried(|el| { let x = el.algebra_instance(class)?; el.a.zonk(x) });
+        (*self.t.el.ctx, self.t.el.locals) = outer;
+        let Ok(x) = found? else { return Ok(None) };
+        self.t.copy(x).map(Some)
+    }
+
+    /// For a refusal at this spot: an instance that would have helped.
+    pub(super) fn would_help(&self, at: &Rc<Spot>) -> Option<String> {
+        let missing = self.missing.iter().find(|m| m.at.as_ref().is_some_and(|x| Rc::ptr_eq(x, at)))?;
+        let rule = self.t.el.module.display_name(missing.rule)?;
+        Some(format!("`{rule}` could read `{}`, but there is no instance of `{}`", missing.of, missing.class))
     }
 
     /// Whether each number that a rule is about is in a word already, or is known.

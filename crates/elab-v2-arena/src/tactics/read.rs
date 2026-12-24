@@ -99,6 +99,8 @@ struct Reader<'e, 'a, 'b> {
     called: Vec<u32>,
     /// Tests that are known to come out this way, with the proof.
     facts: Vec<(Fun, bool, Fun)>,
+    /// The instances that weren't there, for messages.
+    missing: Vec<forms::Missing>,
     /// Whether a hypothesis is being read, which may only take operations.
     asking: Asking,
     /// The function being read, if it calls itself.
@@ -169,7 +171,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let no_case = t.known("false_elim")?;
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, no_case };
+            called: vec![], facts: vec![], missing: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -206,9 +208,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         // Every function on the way, with what is at fault in it, and around that.
         let (mut within, mut made, mut memo, mut scope): (Vec<(u32, Vec<Form>)>, _, _, _) = (vec![], vec![], HashMap::default(), 0);
         let (mut spot, mut last): (_, terms::Of) = (self.spot.clone(), None);
+        let mut help = None;
         made.push(self.plain_text(x));
         while let Some(now) = spot.or_else(|| last.take().and_then(|of| of.by.clone())) {
             scope += 1;
+            help = help.or_else(|| self.would_help(&now));
             match &now.of {
                 None => if made.len() < 100 { made.push(self.plain_text(now.at)) },
                 Some(of) => {
@@ -224,6 +228,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let instance = |id: u32| self.t.el.module.instances.ids().any(|x| x == id);
         let names: Vec<_> = within.iter().enumerate().filter(|&(i, x)| i == 0 || !instance(x.0)).map(|x| x.1).filter_map(|(id, _)| self.t.el.module.display_name(*id)).take(8).collect();
         if !names.is_empty() { out.push_str(&format!(" (in `{}`)", names.join("`, used by `"))); }
+        if let Some(help) = help { out.push_str(&format!(". {help}")); }
         if within.is_empty() && let Some(id) = self.root { within.push((id, vec![])); }
         *self.t.el.module.blamed.borrow_mut() = Some(Blamed { message: out.clone(), within, made });
         Err(err(out))

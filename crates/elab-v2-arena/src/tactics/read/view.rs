@@ -461,9 +461,11 @@ impl Reader<'_, '_, '_> {
                 for a in &args { let a = self.t.term(a)?; m = self.t.apply(m, &[a])?; }
                 self.is_known(m)?
             };
+            let missing = self.missing.len();
             for rule in rules {
                 if known { break }
                 if let Some(found) = self.applies(&rule, &args)? {
+                    self.missing.truncate(missing);
                     if sums && !rule.sums() && !self.has_words(&rule, &found)? { continue }
                     ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
                     return Ok(Some(match rule.does {
