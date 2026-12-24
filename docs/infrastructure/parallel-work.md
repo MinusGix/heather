@@ -54,7 +54,7 @@ Next in line, each when its session says that it is ready. The first five follow
 4. One binary search for any kind of number, with steps counted from outside (costs session).
 5. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
 6. `claude/reader`, after it has merged `claude/next`.
-7. `claude/fast-kernel-types` (question 100), when the kernels session has reviewed it. Then 104.
+7. Question 104 on `claude/fast-kernel-types`, when the kernels session has reviewed it. 100 is in.
 8. The rest of the spelling pass over `lib/`: `A × B`, `d ∣ a`, no `= true`, `∃` and `∧`. By a script that can run twice, so that each branch runs it too (notation).
 
 What the others do now: the optimizer turns tests on one word into a tree, machine code makes the last call a jump, the memory session compiles the memory that asks Linux, ownership goes on with the proof for the heap, the graph session lets Heather find what a loop keeps, and the speed session looks for what tests and builds spend their time on.
