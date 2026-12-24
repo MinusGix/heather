@@ -39,6 +39,22 @@ fn cached_opaque_cutoff() {
     check(2, 0);
 }
 
+/// The kernel checks what `generate` makes, so it assumes nothing.
+#[test]
+fn a_generated_proof_is_no_axiom() {
+    let p = Project::new("generated");
+    let source = "inductive Color { Red, Blue } namespace N { struct P { x: Nat } generate ext(P); } generate decidable_eq(Color);";
+    let file = p.put("color.hthr", source);
+    let (root, cache) = (p.0.to_str().unwrap().to_owned(), p.0.join("cache"));
+    for _ in 0..2 {
+        let said = run(&["check", "--deny-axioms", "--root", &root, "--cache", cache.to_str().unwrap(), &file], true);
+        assert!(said.contains("checked 4 declarations") && !said.contains("axioms"), "{said}");
+    }
+    let file = p.put("both.hthr", &format!("{source} axiom trusted: Nat;"));
+    let said = run(&["check", "--deny-axioms", &file], false);
+    assert!(said.contains("forbidden axioms: trusted\n"), "{said}");
+}
+
 #[test]
 fn imported_axioms_and_wire_json() {
     let p = Project::new("denied");
