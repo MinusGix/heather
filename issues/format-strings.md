@@ -1,0 +1,41 @@
+---
+title: "`f\"cat: {name}: {why}\\n\"`, a text with values in it"
+status: open
+labels: [syntax, library, ergonomics, ask-minus]
+area: language
+created: 2026-12-24
+updated: 2026-12-24
+milestone: [lang-sequencing]
+---
+
+Minus, 2026-12-24, about `complain` in [cat.hthr](../examples/world/cat.hthr): "makes clear that a proper format string setup may be good, thoughts on that?" Question 156 in [questions.md](../docs/questions.md).
+
+```heather
+// today
+errors.write(b"cat: ");
+errors.write(name);
+errors.write(b": ");
+errors.write(why.text);
+errors.write(b"\n");
+
+// proposed
+errors.write(f"cat: {name}: {why}\n");
+```
+
+## Proposal
+
+- **`f"…"` is a `Text`,** and means its parts joined: `b"cat: " ++ name.shown ++ b": " ++ why.shown ++ b"\n"`. So a program and the theorem about it say the same words, and `Refl()` or `ground` sees through it:
+  `errors.text = was ++ f"cat: {name}: {why}\n"`.
+- **In braces stands any expression.** What can be shown has a class, `class Show<A> { shown: A → Text }`, with instances for texts, numbers, errors, and by `generate` for one's own types.
+- **No second language for widths and bases.** Rust has `{n:08x}`. Here it is a function like any other: `{n.hex(8)}`, `{x.digits(3)}`. One can write such a function oneself.
+- **A brace is written twice:** `{{` and `}}`.
+- **It is checked when compiling.** A type without `Show` is an error at its brace.
+
+## Without a copy
+
+`out.write(f"…")` should not build a text first. But writing the parts one after the other isn't always the same as writing the whole: something that logs each write sees the difference. In front of the output stands a buffer, and there the text is the same
+either way. So either the compiler joins it with the buffer (a rule that is a theorem about `Buffered`), or there is `out.print(f"…")`, which says that it writes the parts. The first is nicer to use.
+
+## Done when
+
+`cat`, `grep` and `wc` print this way, the theorems about them name the same text, and compiled `cat` copies no text twice.

@@ -80,6 +80,41 @@ smooth: 41 operations in a round, 23 after the optimizer
 - **It is data first.** `lib/native/optimize/missing.hthr` is a function on code, so an example can state what it says. The steps should be like that too. Then a test can say "this program uses that rule", and an editor can show the report beside the source.
 - **Which rule was used** is known while the graph is searched, but not in the finished code. Either the graph remembers why two forms are equal, or the report runs the search once more.
 
+## Short by default, and more when asked
+
+Minus, 2026-12-24:
+
+> We ideally want something compact as the standard, with ability to extract more information in detail (and JSON output? or something) with extra flags. Because partially report is to notice where things falter and where they succeed.
+
+| | Prints |
+| --- | --- |
+| `heather build --report` | One line for each function: operations in its dearest round before and after, what saved most, what is left. After that at most three things that would help, over all functions, the largest gain first |
+| `heather build --report NAME` | All about one function, loop by loop: each step with its place and its rule, each test that is gone and why it always holds, what stays in the round, what would help, and what the machine stage did (instructions, moves to the stack) |
+| `heather build --report --json` | The same as the long form for every function, for scripts and the editor. `heather check --json` is the model |
+
+The short form, as a sketch. The numbers of `lower_bound` are [measured](../lib/native/examples/optimized.hthr), the others are left open:
+
+```text
+               a round     what saved most                       what is left in a round
+lower_bound    9 → 7       `hi <= n` always holds (line 8)       1 load, 2 tests
+utf8_valid     … → …       nothing                               … tests `i + k < n`
+base64         … → …       `v4 * 3` steps along                  4 loads, 4 stores
+
+would help most
+  (place)   (fact, and what it would save)
+```
+
+## What it says today, on 25 programs of the race
+
+Run on `claude/next` b4077b57c with `--report`. The whole output is at the end. It falls short in both directions:
+
+- **It is silent where the optimizer succeeded.** For 18 of the 25 it says "nothing that a rule or a loop asks for". But in `lower_bound` the test `hi <= n` is gone from the machine code, because the optimizer finds that it holds in every round. That is its best step there, and the report has only the division by 2.
+  In `insertion_sort` the test `j <= i` is gone, and the report says "nothing". A test that is gone should be the first thing it says, with the fact that decided it.
+- **It is silent where we are slow.** `utf8_valid` takes 1.5 times as long as gcc's code and `quicksort` 1.2 times ([results](../bench/results/README.md)). For both it says that nothing was done and nothing would help. So it needs a part about what is left in the round, also where no rule is waiting.
+- **Some of what "would help" can't help.** `levenshtein` gets four lines of 200 characters. Two say that a minimum would be simpler if `a < b` were known, and two if `a < b` were known to be false. Both can't be, and which one it is depends on the data. For `base64` it wants `xs[v8] <= 3`, which is false for most inputs.
+  A fact and its opposite in the same report should both go. A fact about what is in a buffer goes to the long form, and there to the end.
+- **Long expressions need a limit.** `_[_]` in the middle of 200 characters helps nobody. The name in the source and the place are enough.
+
 ## Order
 
 1. The rules that were used, with their places.
@@ -92,3 +127,156 @@ smooth: 41 operations in a round, 23 after the optimizer
 The report for the race's `lower_bound` and for the `take` of the heap names every rule that was used, and its first line under "would help" is one where the program gets faster if one proves the fact. An `A * B` with a proof that `A` is diagonal shows up under "did", and without the proof under "would help".
 
 See also [[optimizer-rules-as-theorems]], [[linked-views]], and for the old report `git show legacy-final-2026-12:docs/native/performance-modeling-showcase.md` (§6.2).
+
+<details><summary>The report for 25 programs of the race, 24 December 2026</summary>
+
+```text
+base64
+  did
+    base64.hthr:17:34: `(((_[_] & 3) << 4) | (xs[(_ + _)] >> 4)) & 63` is `((_[_] & 3) << 4) | (xs[(_ + _)] >> 4)` by the rule `Standard::and_low`
+    base64.hthr:18:34: `(((_[_] & 15) << 2) | (xs[(_ + _)] >> 6)) & 63` is `((_[_] & 15) << 2) | (xs[(_ + _)] >> 6)` by the rule `Standard::and_low`
+    `v4 * 3` goes from one round to the next, with a sum in each
+    `v4 * 4` is `v4 << 2` by the rule `Standard::mul_power`
+  would help
+    base64.hthr:17:36: `xs[v8] & 3` is `xs[v8]` by the rule `Standard::and_low`, if this is known: `xs[v8] <= 3`
+    base64.hthr:18:36: `xs[(v8 + 1)] & 15` is `xs[(v8 + 1)]` by the rule `Standard::and_low`, if this is known: `xs[(v8 + 1)] <= 15`
+    base64.hthr:19:34: `xs[(v8 + 2)] & 63` is `xs[(v8 + 2)]` by the rule `Standard::and_low`, if this is known: `xs[(v8 + 2)] <= 63`
+bubble_pass
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+checksum
+  did
+    `16 <= len(xs)` is computed once, before the loop
+    `len(xs) - 16` is computed once, before the loop
+  would help
+    no fact that a rule asks for is missing
+copy_bytes
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+copy
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+count_bits
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+crc32
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+dot
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+find_byte
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+fnv1a
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+hash_probe
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+heapsort
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+insertion_sort
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+levenshtein
+  did
+    nothing that a rule or a loop asks for
+  would help
+    `if (((if (_ < _) { _[_] } else { v24 }) + 1) < (v23 + !_)) { ((if (_[_] < v24) { v22[(_ + _)] } else { v24 }) + 1) } else { (v23 + !(_ == _)) }` is `(if (_[_] < v24) { v22[(_ + _)] } else { v24 }) + 1` by the rule `Stored`, if this is known: `((if (_ < _) { _[_] } else { v24 }) + 1) < (v23 + !_)`
+    `if (((if (_ < _) { _[_] } else { v24 }) + 1) < (v23 + !_)) { ((if (_[_] < v24) { v22[(_ + _)] } else { v24 }) + 1) } else { (v23 + !(_ == _)) }` is `v23 + !(_ == _)` by the rule `Stored`, if this is known: `!(((if (_ < _) { _[_] } else { v24 }) + 1) < (v23 + !_))`
+    `if (v22[(v25 + 1)] < v24) { v22[(v25 + 1)] } else { v24 }` is `v22[(v25 + 1)]` by the rule `Stored`, if this is known: `v22[(v25 + 1)] < v24`
+    `if (v22[(v25 + 1)] < v24) { v22[(v25 + 1)] } else { v24 }` is `v24` by the rule `Stored`, if this is known: `!(v22[(v25 + 1)] < v24)`
+lower_bound
+  did
+    lower_bound.hthr:9:22: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Standard::div_power`
+  would help
+    no fact that a rule asks for is missing
+matmul_32
+  did
+    `(v15 * 32) + v10` goes from one round to the next, with a sum in each
+    `v5 * 32` is `v5 << 5` by the rule `Standard::mul_power`
+    `v5 * 32` is computed once, before the loop
+  would help
+    no fact that a rule asks for is missing
+merge
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+parse_decimal
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+prefix_sums
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+quicksort
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+reverse
+  did
+    reverse.hthr:7:14: `n / 2` is `n >> 1` by the rule `Standard::div_power`
+    reverse.hthr:9:19: `n - 1` is computed once, before the loop
+  would help
+    no fact that a rule asks for is missing
+sha256_block
+  did
+    sha256_block.hthr:34:17: `state[1]` doesn't need the stores before it
+    sha256_block.hthr:35:17: `state[2]` doesn't need the stores before it
+    sha256_block.hthr:36:17: `state[3]` doesn't need the stores before it
+    sha256_block.hthr:37:17: `state[4]` doesn't need the stores before it
+    sha256_block.hthr:38:17: `state[5]` doesn't need the stores before it
+    sha256_block.hthr:39:17: `state[6]` doesn't need the stores before it
+    sha256_block.hthr:40:17: `state[7]` doesn't need the stores before it
+    `(v23 & v24) ⊕ (v23 & v25)` is `v23 & (v24 ⊕ v25)` by the rule `Standard::and_shared`
+    `(v27 & v28) ⊕ (~(v27) & v29)` is `v29 ⊕ (v27 & (v28 ⊕ v29))` by the rule `Standard::mixed`
+  would help
+    no fact that a rule asks for is missing
+sieve
+  did
+    sieve.hthr:11:32: `n - j` is computed once, before the loop
+    the loop has 1 round, which is written out
+  would help
+    no fact that a rule asks for is missing
+sum
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+utf8_valid
+  did
+    nothing that a rule or a loop asks for
+  would help
+    no fact that a rule asks for is missing
+```
+
+</details>
