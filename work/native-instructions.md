@@ -17,6 +17,9 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 - A proof can't change how floating point rounds, or say which floating-point flags were raised.
 - If a proof compares two long vector values in the wrong form, the kernel computes them bit by bit and runs out of steps ([[k1-projection-against-a-slice]]). Stating the fact for any function avoids it.
 
+## Decision
+Questions 160 to 163 in [questions.md](../docs/questions.md): floating-point flags, rounding, and what we assume about `rep movsb`.
+
 ## Resume
 Add what the compiler asks for next, as a recipe. POP to memory, LEAVE and RCL are the small ones that are left. Then let a program change MXCSR.
 

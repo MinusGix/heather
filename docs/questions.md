@@ -27,6 +27,10 @@ A yes takes the recommendation. The link has the reasons.
 | **131** | May `heather check` go on after an error, as the editor does, and report every error? | Yes, next | |
 | **132** | Zed has no panel for extensions. How does it show the goal? | When you hover, and a real panel in VS Code | |
 | **133** | What does completion write for a name that isn't imported yet: `import std::data::list;` or `import std::data::list::{List};`? | The first, as most of `lib/` does | |
+| **160** | Floating point sets flags in MXCSR, such as "the result was rounded". Do they stay out of what a proof can say about machine code? `a * b + c` on doubles is proved, and `fetestexcept(FE_INEXACT)` after it can't be | Yes. Every vector register would otherwise depend on the order of the instructions before it. A program that reads the flags can bring them back | |
+| **161** | May a program change how floating point rounds? An audio loop that treats tiny numbers as zero starts with LDMXCSR and has to put the old value back | When the first program needs it. Then the settings get a place of their own in the view, and a function has to restore them, as it does RBX | |
+| **162** | We assume that an instruction isn't interrupted forever. Does a `rep movsb` that stopped halfway count as done? A copy of 1 GB is interrupted a thousand times | No, only when it finishes. The copy fits, since we only assume that the interruptions end at some point. To count halves would be a weaker assumption, but a harder one to read | |
+| **163** | `rep movsb` runs backwards if the direction flag is set. System V promises at each call that it's clear. Does every function in our proofs get that promise, and owe it when it returns? Today the two programs with REP ask for it themselves | Yes, in a change of its own together with machine code, since it touches every program | Before the compiler uses `rep movsb` (170) |
 | **181** | What is `Divides(d, n)`: `n % d = 0`, or `∃ k, n = d * k`? | The first, as now. It can be evaluated, and `Divides::factor(h)` gives the `k` | |
 | **182** | May one write `a ≡ b (mod n)` for `a % n = b % n`? (`d ∣ n` is agreed) | Yes | |
 | **183** | Numbers mod a prime are a field without an order, where `x⁻¹` needs `¬(x ≈ 0)`. Real numbers can't have that one, since nothing decides whether a real number is zero. Is `Field` the name for the first kind, next to `OrderedField`? | Yes, and `lib/std/algebra/field.hthr` is the place for both | |
@@ -57,6 +61,7 @@ A yes takes the recommendation. The link has the reasons.
 | **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
+[160 and 161](native/x86-vectors.md#floating-point-and-mxcsr), [162 and 163](native/x86-instructions.md#string-instructions),
 [180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
 [120](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
