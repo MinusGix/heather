@@ -1613,6 +1613,19 @@ impl Arena {
         equal
     }
 
+    /// Leave an eighth of the steps to a search that may find nothing, and keep
+    /// the rest for what comes after it. [Self::give_back] gives them back.
+    pub(super) fn hold_back(&mut self) -> usize {
+        let rest = self.levels.fuel - self.levels.fuel / 8;
+        self.levels.fuel -= rest;
+        self.next_ask = self.next_ask.saturating_sub(rest);
+        rest
+    }
+    pub(super) fn give_back(&mut self, rest: usize) {
+        self.levels.fuel += rest;
+        self.next_ask = self.next_ask.saturating_add(rest);
+    }
+
     pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
         self.levels.fuel -= rest;
@@ -1741,6 +1754,31 @@ impl Arena {
         }
         if self.trail.len() == from { return Ok(false) }
         self.wake(module, from).map(|()| true)
+    }
+
+    /// `?x ≈ ?y` for `a = b` waits for the instance of a type that isn't known.
+    /// It is the type of `a`. Tells whether there was one.
+    pub(super) fn types_from_equations(&mut self, module: &Module) -> Result<bool> {
+        let mut any = false;
+        for j in 0..self.waiting.len() {
+            if !self.waiting[j].active { continue }
+            let (lhs, rhs) = (self.waiting[j].lhs, self.waiting[j].rhs);
+            for (x, y) in [(lhs, rhs), (rhs, lhs)] {
+                let (x, y) = (self.zonk(x)?, self.zonk(y)?);
+                let (Global(field, _), args) = self.head_args(x) else { continue };
+                let Id(ty, ..) = self.get(y) else { continue };
+                let Some(&(class, _)) = module.observations.get(&field) else { continue };
+                let family = &module.families[&class];
+                let similar = family.operators.iter().any(|(sign, i)| sign == "≈" && field == class + 2 + *i as u32);
+                if !similar || args.len() != 4 || !self.open_head(args[0]) { continue }
+                let outer = std::mem::replace(&mut self.scope, self.waiting[j].scope.clone());
+                let found = self.attempt(module, args[0], ty, false);
+                self.scope = outer;
+                found?;
+                any = true;
+            }
+        }
+        Ok(any)
     }
 
     /// Nothing else will fill the holes that equations still wait for, so

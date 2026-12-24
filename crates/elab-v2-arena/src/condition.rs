@@ -69,6 +69,8 @@ impl Module {
         classes.map(|class| format!("Operator::{class}")).chain([
             "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap", "Nat::power_value",
             "BitVec::toNat", "BitVec::ofNat", "Word::literal_value", "iLe", "rSame",
+            "Condition::not_left", "Condition::not_right", "Condition::not_both", "Condition::not_not",
+            "Nat::le_decide", "Nat::eq_decide", "Decide::not_dec", "Decide::and_dec", "Decide::or_dec",
         ].map(str::to_owned))
     }
 }
@@ -598,6 +600,18 @@ impl Elab<'_, '_> {
         let level = self.ctx.len();
         self.ctx.push((None, says));
         self.arms.push((level, false));
+        let facts = self.facts_of_arm(c, yes, name.is_some())?;
+        let lift = 1 + facts.len() as u32;
+        let goal = self.a.shift(goal, lift)?;
+        let x = self.assuming(&facts, name, |el| body(el, yes, goal))?;
+        self.arms.pop();
+        self.ctx.truncate(level);
+        Ok(x)
+    }
+
+    /// What an arm knows, under the binder for its proof about the bit.
+    fn facts_of_arm(&mut self, c: &Condition, yes: bool, named: bool) -> Result<Vec<(E, E)>> {
+        let says = self.says(c, yes)?;
         let c = self.lifted(c, 1)?;
         let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
         let mut facts = vec![];
@@ -611,15 +625,33 @@ impl Elab<'_, '_> {
             let claim = self.claim(&c)?;
             let decision = self.decided(claim)?;
             let h = self.known_call(HOME, if yes { "Condition::yes" } else { "Condition::no" }, &[decision, e])?;
-            if name.is_some() { facts.push(h) }
+            if named { facts.push(h) }
             self.facts(&c, yes, h, &mut facts)?;
         }
-        let lift = 1 + facts.len() as u32;
-        let goal = self.a.shift(goal, lift)?;
-        let x = self.assuming(&facts, name, |el| body(el, yes, goal))?;
-        self.arms.pop();
-        self.ctx.truncate(level);
-        Ok(x)
+        Ok(facts)
+    }
+
+    /// The goal of an arm, with the names of its facts where the program has
+    /// its own proofs of them. `outer` is the number of entries before the arm.
+    fn named_facts(&mut self, mut goal: E, c: &Condition, yes: bool, named: bool, outer: usize) -> Result<E> {
+        let count = (self.ctx.len() - outer - 1) as u32;
+        if count == 0 || !self.a.depends_on(goal, count, 0)? { return Ok(goal) }
+        let later = self.ctx.split_off(outer + 1);
+        let facts = self.facts_of_arm(c, yes, named);
+        self.ctx.extend(later);
+        let mut places = vec![];
+        self.a.places(goal, &mut places)?;
+        for (i, (proof, _)) in facts?.into_iter().enumerate() {
+            let own = self.a.shift(proof, count)?;
+            if !matches!(self.a.head_of(own), Global(..)) { continue }
+            for &x in &places {
+                if !self.same_relation(x, own) || !self.a.depends_on(x, count, 0)? || !self.a.equal_within(self.module, x, own) { continue }
+                let fact = self.a.put(Var(count - 1 - i as u32))?;
+                let rest = self.a.abstracted(goal, x)?;
+                goal = self.a.sub(rest, fact)?;
+            }
+        }
+        Ok(goal)
     }
 
     /// One arm under a binder for its proof about the bit. An arm that needs
@@ -653,8 +685,15 @@ impl Elab<'_, '_> {
     pub(super) fn conditional(&mut self, (cond, name, yes, no): (Index, Option<s::Name>, Index, Index),
         expected: Option<E>, d: usize) -> Result<(E, E)>
     {
-        let c = self.condition(cond, d)?;
+        let from_goal = matches!(self.ast[cond].kind, X::Hole(None));
         let name = name.map(|n| n.kind);
+        if from_goal {
+            let Some(goal) = expected else {
+                return Err(tactics::err("`if _` takes the next test from the goal, and nothing here says what to prove. Write the test").at(self.ast[cond].span))
+            };
+            return self.next_test(cond, goal, name, [yes, no], d).map(|x| (x, goal))
+        }
+        let c = self.condition(cond, d)?;
         let arm = |i| move |el: &mut Self, _: bool, goal: E| el.check(i, goal, d);
         if let Some(goal) = expected {
             // A goal about a function with the same test computes in each arm.
@@ -746,6 +785,7 @@ impl Elab<'_, '_> {
                     if rest { x = el.a.put(App(x, e))? }
                     el.a.beta(x)
                 }, d)?;
+                let goal = el.named_facts(goal, c, yes, name.is_some(), outer)?;
                 body(el, yes, goal)
             })?;
             *x = self.a.put(Lam(says, proof))?;
@@ -768,6 +808,126 @@ impl Elab<'_, '_> {
         self.a.apply(elim, &if shape.base_first { [arms[1], arms[0], c.bit, refl] } else { [arms[0], arms[1], c.bit, refl] })
     }
 
+    /// `if h: _ { … } else { … }`: the test is the next one that the goal takes.
+    /// So a proof never repeats a test, which can have proofs of its own inside.
+    fn next_test(&mut self, at: Index, goal: E, name: Option<SymId>, arms: [Index; 2], d: usize) -> Result<E> {
+        let goal = self.a.stated(self.module, goal, d)?;
+        let goal = self.a.plain(self.module, goal, d)?;
+        let Some(bit) = self.next_bit(goal)? else {
+            let mut text = format!("the goal takes no test\n  {}", self.format_local(goal, self.ctx.len()));
+            text += &self.inside_of(goal, &mut |el, next| el.next_bit(next).is_ok_and(|bit| bit.is_some()), d)?;
+            return Err(tactics::err(text).at(self.ast[at].span))
+        };
+        let bool = self.library(BOOL, "Bool")?;
+        let bool = self.global(bool, None)?.0;
+        let c = self.read_test(bit, bool, d)?;
+        self.chosen_in(&c, goal, name, &mut |el, yes, goal| {
+            // What was a part of a pair that the test chose is that part now.
+            let goal = el.a.plain(el.module, goal, d)?;
+            el.check(arms[usize::from(!yes)], goal, d)
+        }, d)
+    }
+
+    /// The outermost bit that a term chooses by, if finding it out takes no
+    /// other choice.
+    fn next_bit(&mut self, x: E) -> Result<Option<E>> {
+        let Some(own) = self.module.library(BOOL, "Bool") else { return Ok(None) };
+        let (mut todo, mut seen) = (vec![x], heather_k1::hash::HashSet::default());
+        while let Some(x) = todo.pop() {
+            self.a.tick(0)?;
+            if !seen.insert(x) { continue }
+            let node = self.a.get(x);
+            if matches!(node, Lam(..) | Pi(..) | Sigma(..)) { continue }
+            if let App(f, bit) = node && self.splits_on(f)
+                && matches!(self.a.head_of(f), Rec(id, _) if self.module.recursors.get(&id) == Some(&own))
+            {
+                return Ok(Some(self.next_bit(bit)?.unwrap_or(bit)))
+            }
+            let mut parts: Vec<_> = node.children().collect();
+            parts.reverse();
+            todo.extend(parts);
+        }
+        Ok(None)
+    }
+
+    /// The condition that computes this bit, as the program may have written it.
+    fn read_test(&mut self, bit: E, bool: E, d: usize) -> Result<Condition> {
+        self.a.tick(d)?;
+        if let Some(c) = self.written_choice(&[bit])? { return Ok(c) }
+        if let Some((claim, decision)) = self.decided_by(bit, d)? {
+            // `n < k` is another name for `Succ(n) <= k`.
+            let claim = match (self.module.operations(), self.a.head_args(claim)) {
+                (Some([_, _, le, lt]), (Global(id, _), args)) if id == le && let Succ(n) = self.a.get(args[0]) => {
+                    let lt = self.a.put(Global(lt, 0))?;
+                    self.a.apply(lt, &[n, args[1]])?
+                }
+                _ => claim,
+            };
+            return Ok(Condition { bit, bool, shape: Shape::Claim, claim: Some((claim, decision)) })
+        }
+        let (head, args) = self.a.head_args(bit);
+        let is = |home: &str, name: &str| matches!(head, Global(id, _) if self.module.library(home, name) == Some(id));
+        let joined = [("not", 1), ("and", 2), ("or", 2)].into_iter().find(|&(name, n)| args.len() == n && is(BOOL, &format!("Bool::{name}")));
+        let then = [("Condition::also", true), ("Condition::unless", false)].into_iter().find(|&(name, _)| args.len() == 2 && is(HOME, name));
+        if let Some((name, _)) = joined {
+            let parts = args.iter().map(|&x| self.read_test(x, bool, d + 1)).collect::<Result<Vec<_>>>()?;
+            let mut boxed = parts.iter().cloned().map(Box::new);
+            let mut next = || boxed.next().unwrap();
+            let shape = match name { "not" => Shape::Not(next()), "and" => Shape::And(next(), next()), _ => Shape::Or(next(), next()) };
+            let c = self.joined(name, &parts.iter().collect::<Vec<_>>(), shape)?;
+            return Ok(Condition { bit, bool, ..c })
+        }
+        if let Some((_, yes)) = then && let Lam(says, inner) = self.a.get(args[1]) {
+            let first = self.read_test(args[0], bool, d + 1)?;
+            self.ctx.push((None, says));
+            let second = self.read_test(inner, bool, d + 1);
+            self.ctx.pop();
+            return Ok(Condition { bit, bool, shape: Shape::Then(Box::new(first), Box::new(second?), yes), claim: None })
+        }
+        Ok(Condition { bit, bool, shape: Shape::Bit, claim: None })
+    }
+
+    /// The proposition that a bit decides, with the instance that says so.
+    fn decided_by(&mut self, bit: E, d: usize) -> Result<Option<(E, E)>> {
+        let Some(class) = self.module.library(BOOL, "Decide") else { return Ok(None) };
+        let (head, args) = self.a.head_args(bit);
+        let Global(id_of_bit, _) = head else { return Ok(None) };
+        // The bit of a decision that is in scope, or that a class has.
+        if let Some(&(of, _)) = self.module.observations.get(&id_of_bit) && of == class && let [claim, decision] = args[..] { return Ok(Some((claim, decision))) }
+        let key = vec![instance::Head::Global(class), instance::Head::Any];
+        let ids: Vec<_> = self.module.instances.candidates(key).map(|x| x.0).filter(|&id| self.module.knows(id)).collect();
+        for id in ids {
+            let found = self.tried(|el| {
+                let (mut x, mut ty) = el.global(id, None)?;
+                let modes = el.module.modes.get(&id);
+                let mut at = 0;
+                while let Pi(dom, rest) = el.a.get(ty) {
+                    let instance = modes.and_then(|m| m.get(at)).is_some_and(|p| p.mode == Mode::Inst);
+                    let hole = if instance { el.defer(dom)? } else { el.implicit(dom)? };
+                    at += 1;
+                    x = el.a.put(App(x, hole))?;
+                    ty = el.a.sub(rest, hole)?;
+                }
+                let built = el.a.whnf(el.module, x, d)?;
+                let (_, fields) = el.a.head_args(built);
+                let [.., own, _] = fields[..] else { return Err("no decision".into()) };
+                // One for every `Bool` says nothing about this one.
+                ensure(el.a.head_args(own).1.len() == args.len() && matches!(el.a.head_of(own), Global(i, _) if i == id_of_bit), "another test")?;
+                el.equate(own, bit)?;
+                el.resolve_known()?;
+                let App(_, claim) = el.a.get(ty) else { return Err("no decision".into()) };
+                ensure(el.a.unsolved(claim)? + el.a.unsolved(x)? == 0, "another test")?;
+                Ok((el.a.zonk(claim)?, el.a.zonk(x)?))
+            })?;
+            match found {
+                Ok(claim) => return Ok(Some(claim)),
+                Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(None)
+    }
+
     /// The outermost condition that a term chooses by.
     fn choice_in(&mut self, x: E) -> Result<Option<Condition>> {
         let mut bits = vec![];
@@ -782,12 +942,17 @@ impl Elab<'_, '_> {
                 }
             }
         }
+        self.written_choice(&bits)
+    }
+
+    /// The condition of an `if` in this declaration that has one of these bits.
+    fn written_choice(&mut self, bits: &[E]) -> Result<Option<Condition>> {
         for i in (0..self.choices.len()).rev() {
             let (ctx, c) = &self.choices[i];
             if ctx.len() > self.ctx.len() || !ctx.iter().zip(self.ctx.iter()).all(|(a, b)| *a == b.1) { continue }
             let (by, c) = ((self.ctx.len() - ctx.len()) as u32, c.clone());
             let bit = self.a.shift(c.bit, by)?;
-            for &x in &bits { if self.a.alike(x, bit)? { return self.lifted(&c, by).map(Some) } }
+            for &x in bits { if self.a.alike(x, bit)? { return self.lifted(&c, by).map(Some) } }
         }
         Ok(None)
     }

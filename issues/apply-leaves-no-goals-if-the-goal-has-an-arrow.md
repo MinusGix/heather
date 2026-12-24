@@ -1,6 +1,6 @@
 ---
 title: apply leaves no goals if what is to be proved has an arrow
-status: open
+status: closed
 labels: [elaborator,proofs,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
@@ -40,3 +40,7 @@ After `apply`, the call should have all its arguments: what is missing up to the
 ## Done when
 
 `arrow` checks, and `cat_is_quiet` uses `apply`.
+
+## Done
+
+2026-12-24. If the call doesn't fit the goal as a function, what is missing up to the declared result becomes a goal (`call_for` in `goals.rs`).

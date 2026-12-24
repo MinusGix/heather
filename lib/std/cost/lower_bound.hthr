@@ -143,9 +143,7 @@ theorem lower_bound_finds<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(
         let ⟨agree, after⟩ := Answers::next(answers, _);
         let mid := middle(lo, hi, more.left);
         let here := at_nth(xs, (lo + (hi - lo) / 2).toNat(), _);
-        apply either_branch(_, λ(then: (before: F, lo: N, hi: N)) => Answers(then.before, less) ∧ Between(less, xs, key, n.toNat(), then.lo.toNat(), then.hi.toNat()));
-        ?yes := λ yes => ⟨after, Between::above(order, sorted, known, mid, here, agree.symm.trans(yes))⟩;
-        ?no := λ no => ⟨after, Between::below(order, sorted, known, mid, here, agree.symm.trans(no))⟩;
+        if yes: _ { ⟨after, Between::above(order, sorted, known, mid, here, chain(flip(agree), yes))⟩ } else { ⟨after, Between::below(order, sorted, known, mid, here, chain(flip(agree), yes))⟩ }
     };
     ?end := λ now over so_far => {
         let (asked, (lo, hi)) := now;
@@ -186,9 +184,7 @@ theorem lower_bound_cost<N: Natural, A, F: Operation<Pair<A, A>, Bool>, K: Order
         let (asked, (lo, hi)) := now;
         let mid := middle(lo, hi, more.left);
         have some: 0 < hi.toNat() - lo.toNat() := by omega;
-        apply either_branch(_, λ(then: (before: F, lo: N, hi: N)) => spent(then.before) + K.of_nat(width(then.hi.toNat() - then.lo.toNat())) * price <= most);
-        ?yes := λ _ => by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.above));
-        ?no := λ _ => by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.below));
+        if _ { by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.above)) } else { by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.below)) }
     };
     ?end := λ now over so_far => by linarith(so_far, K.mul_nonneg(K.of_nat_nonneg(width(now.snd.snd.toNat() - now.snd.fst.toNat())), nonneg));
 }

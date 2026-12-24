@@ -134,7 +134,12 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   matter: a fact about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
-  `apply f;` alone prints what `f` needs.
+  `apply f;` alone prints what `f` needs. A proof that you write counts, also if `f` has a default for it.
+- `if h: _ { … } else { … }` is about the next test that the goal takes, so a proof doesn't repeat a test of the program.
+  In each branch, `h` says it, and the goal has taken its step. If the test is inside of a function, `rw(f);` first.
+- If `f` ends in `Q(t)` for a `Q` that it takes, as an induction does, `apply` finds `t` in the goal, and `Q` is the
+  goal for any value in its place. So `t` can be a term, as in `apply Nat::rule(n = len(xs) / 2);`. If the goal says
+  nothing about `t`, or has several, the message says so.
 - `f(x, ?long); ?long := …;` puts a proof after the call that uses it. The proof sees what is in scope
   at the call. `?long: T := …;` also says what it proves.
 - `match x { _ => by omega }` runs the same proof in every case, and `match (a, b) { _ => … }` in every
@@ -380,13 +385,16 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
-- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop,
-  a claim that every round keeps, the state before the first round, and what one wants of the result.
-  `import std::word;` brings it, or `import std::loop;`:
+- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop and
+  a claim that every round keeps. `import std::word;` brings it, or `import std::loop;`:
 
   ```heather
-  Loop::keeps(below::loop(n), λ i s => s + i == up_to(i), (0, 0), Q = λ s => s + n == up_to(n),
-      round = λ i s h same => by omega)
+  theorem move_all(n: Nat): move(n) == n {
+      rw(move);                                                     // now the loop is in the goal
+      apply Loop::keeps(move::loop, λ now => now.fst + now.snd == n);
+      ?round := λ now more same => by omega;
+      ?end := λ now stop same => by omega;
+  }
   ```
 
   | Loop | The claim is about | `round` gets, before the claim |
@@ -396,10 +404,14 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `for i in w`, with a word `w` | `λ i now`: the same, with a number `i` | `i now h`, with a word `i` |
   | `while` | `λ now`: the variables | `now h`, where `h` is the test |
 
-  `start` says that the claim holds before the first round, and `end` that it gives `Q` at the end. For a `while`, `end`
-  gets the state, that the test fails, and the claim. `by ground` tries both if you leave them out. After
-  `apply Loop::keeps(…);` each of the three that is missing is a goal. If a goal shows as `Pair<…>.Round(…)`, write its
-  `λ` and look again ([why](../issues/goal-is-a-field-of-a-known-instance.md)).
+  `start` says that the claim holds before the first round, and `end` that it gives the goal, with the result of the loop
+  as a variable. For an `if` in the round, `if less: _ { … } else { … }` takes the test from the goal
+  ([plain_search](../examples/loops-sketch/plain_search.hthr)). For a `while`, `end` gets the state, that the test fails, and the claim. `by ground` tries both if you
+  leave them out. With two loops, `?end` of the first is where the second is proved, in the order of the program
+  ([checksum](../examples/loops-sketch/checksum.hthr)). `_` for the loop takes the first one that runs.
+
+  As a term it also needs the variables before the first round, and what you want of the result:
+  `Loop::keeps(move::loop, λ now => …, (n, 0), Q = λ now => now.snd == n, round = …, end = …)`.
 - `Loop::reads` is for a list whose elements stand for something that changes on the way, as the names of files do. Its
   claim is about what was read. `Loop::each_same` says that a value that no round changes is the same at the end, and
   `Loop::each_rule` is about the rest of the list in place of the elements that are done.

@@ -50,12 +50,13 @@ fn move(n: Nat) → Nat {
     out
 }
 theorem move_all(n: Nat): move(n) == n {
-    // What the loop keeps, the variables at the start, and what one wants to know.
-    Loop::keeps(move::loop, λ now => now.left + now.out == n, (n, 0), Q = λ now => now.out == n,
-        // It is still true after a round.
-        round = λ now more same => by omega,
-        // It gives the result once the test fails.
-        end = λ now stop same => by omega)
+    rw(move);
+    // What the loop keeps.
+    apply Loop::keeps(move::loop, λ now => now.left + now.out == n);
+    // It is still true after a round.
+    ?round := λ now more same => by omega;
+    // It gives the result once the test fails.
+    ?end := λ now stop same => by omega;
 }
 
 // `Loop::keeps` is for every loop. For a `for` over a number, what it keeps also takes
@@ -66,7 +67,9 @@ fn below(n: Nat) → Nat {
     s
 }
 theorem below_is(n: Nat): below(n) + n == up_to(n) {
-    Loop::keeps(below::loop(n), λ i s => s + i == up_to(i), (0, 0), Q = λ s => s + n == up_to(n), round = λ i s h same => by omega)
+    rw(below);
+    apply Loop::keeps(below::loop(n), λ i s => s + i == up_to(i));
+    λ i s h same => by omega
 }
 
 // For a `for` over a list, it takes the elements that are done.
@@ -76,8 +79,12 @@ fn length(xs: List<Nat>) → Nat {
     out
 }
 theorem length_is(xs: List<Nat>): length(xs) == len(xs) {
-    Loop::keeps(length::loop, λ done out => out == len(done), (xs, 0), Q = λ out => out == len(xs),
-        round = λ done x out same => { rw(len_append, same); Refl() })
+    rw(length);
+    apply Loop::keeps(length::loop, λ done out => out == len(done));
+    λ done x out same => {
+        rw(len_append, same);
+        Refl()
+    }
 }
 
 // A loop in a loop has a name of its own, `product::loop2`.
@@ -89,7 +96,8 @@ fn product(n, m: Nat) → Nat {
     total
 }
 theorem product_row(n, m, s: Nat): Loop::run(product::loop2(m), (0, s)) == s + m {
-    Loop::keeps(product::loop2(m), λ j t => t == s + j, (0, s), Q = λ t => t == s + m, round = λ j t h same => by omega)
+    apply Loop::keeps(product::loop2(m), λ j t => t == s + j);
+    λ j t h same => by omega
 }
 
 // A recursive function whose calls all come last does the same rounds as a

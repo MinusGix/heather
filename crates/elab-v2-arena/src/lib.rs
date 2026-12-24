@@ -1655,6 +1655,8 @@ impl<'a> Elab<'a, '_> {
                 if rank == 0 { break; }
             }
             if leave && best.0 >= 2 { return Ok(()) }
+            // An instance can say what a lambda takes, or what was missing.
+            if matches!(best.0, 3 | 4) && !self.pending.is_empty() && self.resolve_known()? { continue }
             let Late { source, ty, hole, depth, proof, failed } = self.late.remove(best.1);
             let unknown = self.a.unsolved(ty)?;
             if let Some((e, before)) = failed && unknown >= before {
@@ -1829,7 +1831,7 @@ impl<'a> Elab<'a, '_> {
                 // A name for a function type, as `Deriv(d, f, p)`.
                 || self.a.whnf(self.module, t, d).is_ok_and(|t| matches!(self.a.get(t), Pi(..))) => {
                 let start = self.ctx.len();
-                let mut goal = t;
+                let mut goal = self.a.said(self.module, t, d)?;
                 for p in ps {
                     let head = self.a.whnf(self.module, goal, d)?;
                     let Pi(dom, cod) = self.a.get(head) else { return Err("expected function".into()) };
@@ -1947,7 +1949,12 @@ impl<'a> Elab<'a, '_> {
     fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         if self.module.forward.get() && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
-        let (x, u) = self.with_rest(i, t, found, d)?;
+        let found = self.with_rest(i, t, found, d)?;
+        self.fits_goal(i, found, t, d, body)
+    }
+
+    /// Compare what this is with what is expected.
+    fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
@@ -1979,6 +1986,8 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
+        // Nothing around this call can still say which type `≈` is about.
+        if comparison.is_ok() && !self.waiting && !self.pending.is_empty() && self.a.types_from_equations(self.module)? { self.resolve_known()?; }
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") {
             let goal = self.a.whnf(self.module, t, d)?;
             if matches!(self.a.get(goal), Sort(_)) && let Some(claim) = self.as_claim(i, x, u, d)? {

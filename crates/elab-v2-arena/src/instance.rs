@@ -238,6 +238,8 @@ impl Arena {
         Ok(size)
     }
 
+    fn is_about_a_hole(&self, class: E) -> bool { self.head_args(class).1.first().is_some_and(|&of| self.open_head(of)) }
+
     /// Take the first goal about a type that is known, or else the first one. In
     /// `F: Write, D: Files<F>` the instance for `D` can tell what `F` is, and
     /// without that any instance of `Write` would do.
@@ -550,6 +552,8 @@ impl Elab<'_, '_> {
         while let Some(goal) = goals.front() {
             // What waited for the others can tell which class this is.
             if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
+            // Before any instance is taken for a type that nothing tells.
+            if goals.iter().any(|g| self.a.is_about_a_hole(g.ty)) { self.a.types_from_equations(self.module)?; }
             if !self.a.any_known(&goals, |g| g.ty)? && self.guess_structure()? { continue }
             let Some(mut goal) = self.a.next_known(&mut goals, |g| g.ty)? else { break };
             let ty = goal.ty;
