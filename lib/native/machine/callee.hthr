@@ -266,7 +266,7 @@ namespace Native {
         }
     }
 
-    fn Same_things(m, m': Memory) → Sort { (k: Lent) → m.world(Lent::number(k)) = m'.world(Lent::number(k)) }
+    fn Same_things(m, m': Memory) → Sort { (k: Lent) → m.world.thing(Lent::about(k)) = m'.world.thing(Lent::about(k)) }
 
     theorem params_carried(area, area': Nat → Range, s, u: Mach, things: Same_things(u.mem, s.mem), us: List<Ty>): (vs: Vals(us)) → (a, b: Nat) → (as_, bs: List<Nat>) → SameFrom(a, b, after_params(us)(a), s, u) → AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), us)(as_, bs) → ParamsAt(area, us)(vs)(a)(as_)(s) → ParamsAt(area', us)(vs)(b)(bs)(u) {
         match us {

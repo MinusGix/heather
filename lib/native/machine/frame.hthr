@@ -153,8 +153,6 @@ namespace Native {
         kept: v.kept = f.kept
     }
 
-    fn frame_shown({ own: Rights }, f: Frame(own)) → Shown<Mach>(own) { Shown::mk(λ s v => Holds(own, f, s, v), λ s v la h => Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept), λ s => s.mem.world, f.asks) }
-
     // ## What happens to a view when a register or a slot changes
     theorem rsp_set(g: Gprs, n: Nat, x: Bits(64), h: n < 15): (Gprs::set(g, reg(n), x)).rsp = g.rsp { for_each(15, λ n => (Gprs::set(g, reg(n), x)).rsp = g.rsp, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h) }
 
@@ -214,6 +212,49 @@ namespace Native {
     theorem slots_apart({ own: Rights }, f: Frame(own), j, k: Nat, h: j < f.slots, g: k < f.slots, no: j = k → Empty): Range::Apart(Range::mk(slot_at(f, j), 8), Range::mk(slot_at(f, k), 8)) { λ a x y => slots_differ(_, _, j, _, k, f.under, in_slot(f, j, h, a, x), in_slot(f, k, g, a, y), x, y, no) }
 
     theorem not_has(m, n: Nat, h: m < n → Empty): n < Succ(m) { below_next_le(n, m, le_of_not_lt(m, n, h)) }
+
+    // ## Every state has a view
+    // Memory with the first `n` slots in it.
+    fn with_slots({ own: Rights }, f: Frame(own), s: Mach, n: Nat) → Bytewise {
+        match n {
+            Zero => s.mem.bytes,
+            Succ(n) with (rest) => Bytewise::write(rest, 8, slot_at(f, n), s.at(15 + n))
+        }
+    }
+
+    theorem the_last(j, n: Nat, h: j < Succ(n), g: n <= j): n = j { by omega }
+
+    theorem slots_out({ own: Rights }, f: Frame(own), s: Mach, a: Linear, out: Range::Has(frame_range(f), a) → Empty, n: Nat): n <= f.slots → (with_slots(f, s, n))(a) = s.mem.bytes(a) {
+        match n {
+            Zero => λ _ => Refl(),
+            Succ(n) with (ih) => λ few => chain(Bytewise::write_out(with_slots(f, s, n), 8, slot_at(f, n), s.at(15 + n), a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, n, few, a, in_))))), ih(le_of_lt(n, f.slots, few)))
+        }
+    }
+
+    theorem slots_in({ own: Rights }, f: Frame(own), s: Mach, n: Nat): n <= f.slots → (j: Nat) → j < n → Bytewise::word(with_slots(f, s, n), 64, 8, slot_at(f, j)) = s.at(15 + j) {
+        match n {
+            Zero => λ _ j no => false_elim(below_zero(j, no)),
+            Succ(n) with (ih) => λ few j below => {
+                let m := with_slots(f, s, n);
+                match lt_or_ge(j, n) {
+                    Inr(q) => J(λ(j: Nat)(_: n = j) => Bytewise::word(Bytewise::write(m, 8, slot_at(f, n), s.at(15 + n)), 64, 8, slot_at(f, j)) = s.at(15 + j), Bytewise::word_kept(m, slot_at(f, n), s.at(15 + n)), the_last(j, n, below, q)),
+                    Inl(p) => chain(Bytewise::same_word(_, m, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(m, 8, slot_at(f, n), s.at(15 + n), _, slots_apart(f, n, j, few, lt_trans(j, n, f.slots, p, few), λ is_ => lt_irrefl(n, eq_subst_r(λ(k: Nat) => k < n, flip(is_), p))))), ih(le_of_lt(n, f.slots, few), j, p))
+                }
+            }
+        }
+    }
+
+    // A thread can be in every state, at each address and with all flags. So what is said of all
+    // views that show a state is said of some.
+    theorem has_view({ own: Rights }, f: Frame(own), s: Mach, v: View): Exists<View>(λ w => Pair<Holds(own, f, s, w), Pair<w.rip = v.rip, w.flags = v.flags>>) {
+        let at_ := s.at;
+        let g := Gprs(rax = at_(0), rcx = at_(1), rdx = at_(2), rsi = at_(3), rdi = at_(4), r8 = at_(5), r9 = at_(6), r10 = at_(7), r11 = at_(8), rbx = at_(9), rbp = at_(10), r12 = at_(11), r13 = at_(12), r14 = at_(13), r15 = at_(14), rsp = f.sp);
+        let w := v with { gpr = g, mem = with_slots(f, s, f.slots), kept = f.kept };
+        have regs: ((l: Nat) → l < 15 → nth(all_regs(g), l) = Some(at_(l))) := for_each(15, λ l => nth(all_regs(g), l) = Some(at_(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))));
+        ⟨w, (Holds::mk(regs, Refl(), slots_in(f, s, f.slots, le_refl(f.slots)), λ a out => slots_out(f, s, a, out, f.slots, le_refl(f.slots)), Refl()), (Refl(), Refl()))⟩
+    }
+
+    fn frame_shown({ own: Rights }, f: Frame(own)) → Shown<Mach>(own) { Shown::mk(λ s v => Holds(own, f, s, v), λ s v la h => Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept), λ s v => has_view(f, s, v), λ s => s.mem.world, f.asks) }
 
     theorem holds_slot({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), j: Nat, below: j < f.slots, x: Bits(64)): Holds(own, f, Mach::set(s, 15 + j, x), v with { mem = Bytewise::write(v.mem, 8, slot_at(f, j), x) }) {
         have slot: ((k: Nat) → k < f.slots → (b: Bool) → same(j, k) = b → Bytewise::word(Bytewise::write(v.mem, 8, slot_at(f, j), x), 64, 8, slot_at(f, k)) = way(b, x, s.at(15 + k))) := λ k g b => match b {

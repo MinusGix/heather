@@ -74,6 +74,8 @@ namespace Native {
         kept: w.kept = v.kept
     }
 
+    theorem at_call_some(v: View, file, call: Nat, there: Linear): Exists<View>(λ w => AtCall(v, w, file, call, there)) { ⟨v with { gpr = set_numbers(v.gpr, file, call), rip = there }, AtCall::mk(Refl(), Refl(), Refl(), Refl())⟩ }
+
     fn number_lines(file, call: Nat) → List<AsmLine> { lines_of([Asm::movImm(Size::b32, Gpr::rdi, file), Asm::movImm(Size::b32, Gpr::rax, call)]) }
 
     theorem both_set(own: Rights, sound: Rights::Sound(own), v: View, la: Linear, file: Nat, at_: v.rip = la, there: Lines(own, la, number_lines(file, 1)), clean: (g: Gprs) → g with { rdi = Bits::zext(64, BitVec::ofNat(file, n := 32)), rax = Bits::zext(64, BitVec::ofNat(1, n := 32)) } = set_numbers(g, file, 1)): Eventually(own, λ w => AtCall(v, w, file, 1, past_lines(la, number_lines(file, 1))), v) {
@@ -99,10 +101,12 @@ namespace Native {
     }
 
     // ## The call
-    // The thread asks to write `t`, and goes on with the next answer.
-    theorem Walk::writes({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, file: Bits(64), t: List<Byte>, i: Nat, about: whose(Linux::Request::write(file, t)) = i, may_: asks = true, w: Linux::Writing(own, v, file, t), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::Request::write(file, t)), Linux::behind(v, Linux::Service::write, (Thing::ask(o(i), Linux::Request::write(file, t))).fst, u))): Walk(own, asks, Q, o, v) {
-        let Next := λ(r: Linux::Request) => (u: Spoilt) → Walk(own, asks, Q, World::ask(o, whose(r), r), Linux::behind(v, Linux::Service::write, (Thing::ask(o(whose(r)), r)).fst, u));
-        Walk::calls(o, v, may_, w.asks, Refl(), J(λ(r: Linux::Request)(_: Linux::Request::write(file, t) = r) => Next(r), J(λ(j: Nat)(_: i = j) => (u: Spoilt) → Walk(own, asks, Q, World::ask(o, j, Linux::Request::write(file, t)), Linux::behind(v, Linux::Service::write, (Thing::ask(o(j), Linux::Request::write(file, t))).fst, u)), next, flip(about)), flip(w.is)))
+    // The thread asks to write `t`, and goes on with the next answer. A write leaves the numbers
+    // of all files as they are.
+    theorem Walk::writes({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, file: Bits(64), t: List<Byte>, i: About, about: Standing(o) → o.numbers.about(Linux::Request::write(file, t)) = i, may_: asks = true, w: Linux::Writing(own, v, file, t), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::Request::write(file, t)), Linux::behind(v, Linux::Service::write, (Thing::ask(o.thing(i), Linux::Request::write(file, t))).fst, u))): Walk(own, asks, Q, o, v) {
+        let Next := λ(r: Linux::Request) => (Standing(o) → o.numbers.about(r) = i) → (Standing(o) → o.numbers.Free(r, (Thing::ask(o.thing(i), r)).fst) → Standing(World::ask(o, i, r))) → ((u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, r), Linux::behind(v, Linux::Service::write, (Thing::ask(o.thing(i), r)).fst, u))) → Walk(own, asks, Q, o, v);
+        have it: Next(Linux::request(v)) := λ about stays next => Walk::calls(o, v, i, may_, w.asks, Refl(), about, stays, next);
+        J(λ(r: Linux::Request) _ => Next(r), it, w.is)(about, λ stand _ => Standing::mk(stand.input, stand.output, stand.errors), next)
     }
 
     // ## In memory
@@ -175,15 +179,28 @@ namespace Native {
 
     theorem one_each(n, m: Nat, h: 1 * n < m): n < m { by omega }
 
-    theorem about_sink(k: Sink, t: List<Byte>): whose(Linux::Request::write(BitVec::ofNat(Sink::file(k)), t)) = Lent::number(Sink::lent(k)) {
+    theorem about_sink(k: Sink, o: World, t: List<Byte>, stand: Standing(o)): o.numbers.about(Linux::Request::write(BitVec::ofNat(Sink::file(k)), t)) = Lent::about(Sink::lent(k)) {
+        let of := λ(n: Option<Nat>) => match n {
+            Some(n) => About::file(n),
+            None => About::process
+        };
         match k {
-            Sink::output => Refl(),
-            Sink::errors => Refl()
+            Sink::output => map_eq(of, _, _, stand.output),
+            Sink::errors => map_eq(of, _, _, stand.errors)
         }
     }
 
     // The others are as before.
-    theorem other_things(k: Sink, o: World, r: Linux::Request, j: Lent): changing([Lent::area(Sink::lent(k))])(Lent::area(j)) = false → World::ask(o, Lent::number(Sink::lent(k)), r)(Lent::number(j)) = o(Lent::number(j)) {
+    theorem unlent_things(k: Sink, o: World, r: Linux::Request, i: About, no: Unlent(i)): (World::ask(o, Lent::about(Sink::lent(k)), r)).thing(i) = o.thing(i) {
+        let j := Lent::about(Sink::lent(k));
+        have other: About::same(i, j) = false := match is_: About::same(i, j) {
+            true => false_elim(no(Sink::lent(k), About::same_is(i, j, is_))),
+            false => Refl()
+        };
+        map_eq(λ(b: Bool) => if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(i) }, _, _, other)
+    }
+
+    theorem other_things(k: Sink, o: World, r: Linux::Request, j: Lent): changing([Lent::area(Sink::lent(k))])(Lent::area(j)) = false → (World::ask(o, Lent::about(Sink::lent(k)), r)).thing(Lent::about(j)) = o.thing(Lent::about(j)) {
         match k {
             Sink::output => match j {
                 Lent::output => λ no => impossible_tf(no),
@@ -196,7 +213,7 @@ namespace Native {
         }
     }
 
-    theorem asked_thing(k: Sink, o: World, r: Linux::Request): World::ask(o, Lent::number(Sink::lent(k)), r)(Lent::number(Sink::lent(k))) = (Thing::ask(o(Lent::number(Sink::lent(k))), r)).snd {
+    theorem asked_thing(k: Sink, o: World, r: Linux::Request): (World::ask(o, Lent::about(Sink::lent(k)), r)).thing(Lent::about(Sink::lent(k))) = (Thing::ask(o.thing(Lent::about(Sink::lent(k))), r)).snd {
         match k {
             Sink::output => Refl(),
             Sink::errors => Refl()
@@ -212,10 +229,10 @@ namespace Native {
         λ f may_ slots enough A home to regs o x arr given => {
             let la := after_bytes(base, start);
             let code := parts_there(own, la, k, there);
-            Arrives::runs(entered(f, regs, Memory::mk(x.mem, o)), x, numbers_set(own, f.sound, x, la, k, arr.at_, code.numbers), λ w at_call => {
+            Arrives::runs(entered(f, regs, Memory::mk(x.mem, o)), x, at_call_some(x, Sink::file(k), 1, _), numbers_set(own, f.sound, x, la, k, arr.at_, code.numbers), λ w at_call => {
                 let file := BitVec::ofNat(Sink::file(k), n := 64);
                 let t := vs.snd.fst;
-                let i := Lent::number(Sink::lent(k));
+                let i := Lent::about(Sink::lent(k));
                 let r := Linux::Request::write(file, t);
                 let s := entered(f, regs, Memory::mk(x.mem, o));
                 let buf := given.snd.fst;
@@ -225,8 +242,8 @@ namespace Native {
                 have text: Linux::Text(own, w.mem, w.gpr.rsi, t) := eq_subst_l(λ(m: Bytewise) => Linux::Text(own, m, w.gpr.rsi, t), at_call.mem, eq_subst_l(λ(p: Bits(64)) => Linux::Text(own, x.mem, p, t), rsi, lies_text(f, x.mem, A.at_(first_own), regs(3), t, buf.lies, A.reads(first_own))));
                 have size: Bits::toNat(w.gpr.rdx) = List::length(t) := chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, chain(rdx, buf.size)), chain(BitVec::toNat_ofNat(64, len(t), one_each(_, _, buf.lies.small)), len_is_length(t)));
                 let writing := Linux::Writing(here = eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, SysCall::bytes), at_call.rip, code.call), number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), file = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr), size = size, text = text);
-                Walk::writes(o, w, file, t, i, about_sink(k, t), may_(Refl()), writing, λ u => {
-                    let a := (Thing::ask(o(i), r)).fst;
+                Walk::writes(o, w, file, t, i, about_sink(k, o, t), may_(Refl()), writing, λ u => {
+                    let a := (Thing::ask(o.thing(i), r)).fst;
                     let o' := World::ask(o, i, r);
                     let v := Linux::behind(w, Linux::Service::write, a, u);
                     let g := set_numbers(x.gpr, Sink::file(k), 1) with { rax = a.word, rcx = u.rcx, r11 = u.r11 };
@@ -236,10 +253,10 @@ namespace Native {
                     have at_: v.rip = BitVec::add(past_lines(la, number_lines(Sink::file(k), 1)), BitVec::ofNat(2)) := map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(2)), _, _, at_call.rip);
                     have sp: v.gpr.rsp = slot_at(f, 0) := chain(map_eq(λ(g: Gprs) => g.rsp, _, _, regs_), flip(arr.sp));
                     have back: Bytewise::word(v.mem, 64, 8, slot_at(f, 0)) = to := eq_subst_l(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, 0)) = to, at_call.mem, arr.back);
-                    Walk::on_its_own(o', v, _, ret_runs(f, 0, own_, to, arr.to_low, v, _, at_, code.ret, sp, back), λ z came => {
+                    Walk::on_its_own(o', v, _, back_some(v, to), ret_runs(f, 0, own_, to, arr.to_low, v, _, at_, code.ret, sp, back), λ z came => {
                         have mem: z.mem = x.mem := chain(came.mem, at_call.mem);
                         have home': Home(own, f, 0, t', to, z) := Home::mk(came.rip, chain(came.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, 0))), λ l below => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, chain(came.regs, map_eq(all_regs, _, _, regs_))), chain(reg_words_right(g, l, below), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(way_true(_, _, _, leb_true(Succ(l), 15, below)))))), λ j below => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(entered_slot(f, reg_words(g), Memory::mk(x.mem, o'), j))), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, mem), chain(came.kept, chain(at_call.kept, arr.kept)));
-                        Walk::there(o', z, ⟨t', (Refl(), ⟨0, Came::mk(home', λ i => i, AsTold::mk(Nil, Refl(), means_first(few_of(Given::params(Given::write(k))), le_of_leb(_, _, Refl()))), (map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, given.fst.snd), ((Refl(), chain(asked_thing(k, o, r), map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, given.fst.snd))), ())), λ no => impossible_ft(no), λ j below => for_each(11, λ j => t'.at(seen_inside(0, nth_place((Given::convention(Given::write(k))).kept)(j))) = s.at(seen_inside(0, nth_place((Given::convention(Given::write(k))).kept)(j))), (reg(2, le_of_leb(_, _, Refl())), (reg(3, le_of_leb(_, _, Refl())), (reg(5, le_of_leb(_, _, Refl())), (reg(6, le_of_leb(_, _, Refl())), (reg(7, le_of_leb(_, _, Refl())), (reg(9, le_of_leb(_, _, Refl())), (reg(10, le_of_leb(_, _, Refl())), (reg(11, le_of_leb(_, _, Refl())), (reg(12, le_of_leb(_, _, Refl())), (reg(13, le_of_leb(_, _, Refl())), (reg(14, le_of_leb(_, _, Refl())), ()))))))))))), j, below), OnlyMay::mk(λ a _ => Refl(), other_things(k, o, r)))⟩)⟩)
+                        Walk::there(o', z, ⟨t', (Refl(), ⟨0, Came::mk(home', λ i => i, AsTold::mk(Nil, Refl(), means_first(few_of(Given::params(Given::write(k))), le_of_leb(_, _, Refl()))), (map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, given.fst.snd), ((Refl(), chain(asked_thing(k, o, r), map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, given.fst.snd))), ())), λ no => impossible_ft(no), λ j below => for_each(11, λ j => t'.at(seen_inside(0, nth_place((Given::convention(Given::write(k))).kept)(j))) = s.at(seen_inside(0, nth_place((Given::convention(Given::write(k))).kept)(j))), (reg(2, le_of_leb(_, _, Refl())), (reg(3, le_of_leb(_, _, Refl())), (reg(5, le_of_leb(_, _, Refl())), (reg(6, le_of_leb(_, _, Refl())), (reg(7, le_of_leb(_, _, Refl())), (reg(9, le_of_leb(_, _, Refl())), (reg(10, le_of_leb(_, _, Refl())), (reg(11, le_of_leb(_, _, Refl())), (reg(12, le_of_leb(_, _, Refl())), (reg(13, le_of_leb(_, _, Refl())), (reg(14, le_of_leb(_, _, Refl())), ()))))))))))), j, below), OnlyMay::mk(λ a _ => Refl(), other_things(k, o, r), unlent_things(k, o, r)))⟩)⟩)
                     })
                 })
             })

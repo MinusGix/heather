@@ -320,8 +320,10 @@ assumptions. They use no axioms. They rest on:
   [13,396 cases](native/rattle-x86-port.md#checking-it-against-real-processors), and 134 more are
   undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
   proofs also rely on, were not compared with a processor.
-- **The program starts as the proof says**: its bytes, its registers and its memory are in
-  place (`Shows`).
+- **The program starts as the proof says.** For a routine, its bytes, its registers and its memory are in
+  place (`Shows`). For a whole program, Linux gives it what the file says, a stack and its arguments
+  (`Linux::Begins` in `Thread/Start`, with [a line for each point and where it is written down](language/outside-world-design.md#14-what-machine-code-has-to-give)).
+  `Elf::Started` above follows from it ([`Files`](../lib/x86/Thread/Programs/Files.hthr)).
 - **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
   or page tables while it runs, and the kernel brings it back as it was after each interrupt.
 - **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in
