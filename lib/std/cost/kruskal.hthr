@@ -63,7 +63,7 @@ namespace Link {
             Cons(e, t) with (ih) => λ within s f made same => {
                 let ⟨in_a, in_b⟩ := within(e, Inl(Refl()));
                 let rest := ih(λ d m => within(d, Inr(m)));
-                have size: s.n = n := (UnionFind::made_forest(made)).left;
+                have size: s.n = n := UnionFind::made_forest(made).left;
                 have low_a: e.a < s.n := by omega;
                 have low_b: e.b < s.n := by omega;
                 let known := UnionFind::connected_iff(s, low_a, low_b);
@@ -73,14 +73,14 @@ namespace Link {
                 have one_more: Succ(len(t)) * (4 * n.log2()) = 4 * n.log2() + len(t) * (4 * n.log2()) := by ring;
                 if old: uf_connected(s, e.a, e.b) = true {
                     let ⟨kept, few⟩ := rest(s, f, made, same);
-                    have there: f.label(e.a) = f.label(e.b) := (same(e.a, e.b, in_a, in_b)).mp(known.mp(old));
+                    have there: f.label(e.a) = f.label(e.b) := same(e.a, e.b, in_a, in_b).mp(known.mp(old));
                     ⟨chain(kept, flip(Condition::taken(there))), {
                         rw(one_more);
                         by omega
                     }⟩
                 } else {
                     let ⟨kept, few⟩ := rest(_, _, UnionFind::Made::Union(n, s, made, e.a, e.b), UnionFind::follows_union(made, same, e, in_a, in_b));
-                    have new: ¬(f.label(e.a) = f.label(e.b)) := λ h => old(known.mpr((same(e.a, e.b, in_a, in_b)).mpr(h)));
+                    have new: ¬(f.label(e.a) = f.label(e.b)) := λ h => old(known.mpr(same(e.a, e.b, in_a, in_b).mpr(h)));
                     ⟨chain(kept, flip(Condition::skipped(new))), {
                         rw(one_more);
                         by omega
@@ -109,7 +109,7 @@ theorem Weighted::choose_cost({ n: ℕ }, g: Weighted<ℕ>, nodes: g.graph.nodes
     have links: sorted = g.links() := merge_sort_counted(Link::cheaper(), edges);
     have within: (∀ e: Link<ℕ>, Mem(e, sorted) → e.a < n ∧ e.b < n) := λ e m => {
         rw(links) in m;
-        have ends := g.graph.ends(((g.mem_links(e)).mp(m)).left);
+        have ends := g.graph.ends((g.mem_links(e).mp(m)).left);
         rw(nodes) in ends;
         by ground(FinSet::has_below(n, e.a), FinSet::has_below(n, e.b), ends)
     };

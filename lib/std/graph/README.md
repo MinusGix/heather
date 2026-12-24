@@ -12,9 +12,9 @@ fn walk → Graph<ℕ> {
     Graph::of(FinSet::of([0, 1, 2, 3]), λ a b => edges.has((a, b)))
 }
 
-theorem there: Reaches(walk, 0, 3) { (walk.has_reach(0, 3)).mp(Refl()) }
+theorem there: Reaches(walk, 0, 3) { walk.has_reach(0, 3).mp(Refl()) }
 
-theorem not_back: ¬Reaches(walk, 3, 0) { λ way => impossible_ft((walk.has_reach(3, 0)).mpr(way)) }
+theorem not_back: ¬Reaches(walk, 3, 0) { λ way => impossible_ft(walk.has_reach(3, 0).mpr(way)) }
 
 theorem around: walk.loop(0, 1) = FinSet::of([1, 2]) { Refl() }
 ```
