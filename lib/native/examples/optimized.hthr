@@ -212,16 +212,16 @@ namespace Native {
 
         // A test, a load, and three additions, one of which steps to the next row. The product
         // is gone.
-        theorem column_sum_less: (before(work, column_sum_native), after(work, column_sum_native)) == ((0, 6), (0, 5)) { chain(Refl(), Refl()) }
+        theorem column_sum_less: (before(work, column_sum_native), after(work, column_sum_native)) == ((0, 6), (0, 5)) { Refl() }
 
-        theorem column_sum_steps: (before(products, column_sum_native), after(products, column_sum_native)) == ((0, 1), (0, 0)) { chain(Refl(), Refl()) }
+        theorem column_sum_steps: (before(products, column_sum_native), after(products, column_sum_native)) == ((0, 1), (0, 0)) { Refl() }
 
         // Both tests leave the loop directly, so neither answer is ever made into a value.
         theorem leading_number_less: (before(work, leading_number_native), after(work, leading_number_native)) == ((0, 10), (0, 8)) { Refl() }
 
         // The optimizer took a time that grew exponentially with tests inside each other. This one
         // has 21 operations.
-        theorem character_width_less: (before(work, character_width_native), after(work, character_width_native)) == ((21, 0), (23, 0)) { chain(Refl(), Refl()) }
+        theorem character_width_less: (before(work, character_width_native), after(work, character_width_native)) == ((21, 0), (23, 0)) { Refl() }
 
         theorem swapped_less: (before(work, swapped_native), after(work, swapped_native)) == ((8, 0), (6, 0)) { Refl() }
 
@@ -247,7 +247,7 @@ namespace Native {
 
         // The source proves that it doesn't divide by 0. So the division is before the loop, and
         // nothing tests for 0.
-        theorem scaled_down_divides_once: after(divisions, scaled_down_native) == (1, 0) { chain(Refl(), Refl()) }
+        theorem scaled_down_divides_once: after(divisions, scaled_down_native) == (1, 0) { Refl() }
 
         // A store, a step and one test are left, with the 1.
         theorem mark_every_less: (before(work, mark_every_native), after(work, mark_every_native)) == ((3, 7), (3, 3)) { Refl() }
@@ -287,9 +287,9 @@ namespace Native {
 
         // The word decides from where the next round loads, so the jump stays. The loop's test is
         // there twice now.
-        theorem largest_at_jumps: (jumps_before(largest_at_native), jumps_after(largest_at_native)) == (2, 3) { chain(Refl(), Refl()) }
+        theorem largest_at_jumps: (jumps_before(largest_at_native), jumps_after(largest_at_native)) == (2, 3) { Refl() }
 
-        theorem lower_bound_jumps: (jumps_before(lower_bound_native), jumps_after(lower_bound_native)) == (2, 2) { chain(Refl(), Refl()) }
+        theorem lower_bound_jumps: (jumps_before(lower_bound_native), jumps_after(lower_bound_native)) == (2, 2) { Refl() }
 
         // A division isn't done for nothing, unless the programmer says so.
         theorem divided_jumps: (jumps_before(divided_native), jumps_after(divided_native)) == (2, 1) { Refl() }

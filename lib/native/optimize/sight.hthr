@@ -45,7 +45,7 @@ namespace Native {
         fn sight(p: Property, c: Option<Class(p)>) → Sight {
             match c {
                 None => Sight::mk(false, Nil),
-                Some(c) => Sight::mk(is_found(p.only(c.ty, c.known)), map(c.forms, |f| op_number(f.op)))
+                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), map(Graph::forms(p, c), |f| op_number(f.op)))
             }
         }
 

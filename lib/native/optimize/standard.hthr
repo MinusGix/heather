@@ -11,6 +11,7 @@ import std::data::bitvec::ring;
 import std::data::bitvec::count;
 import std::data::bitvec::bits;
 import std::data::bitvec::shift_nat;
+import std::data::bitvec::resize;
 import std::tactic::bv_decide;
 import native::native;
 import native::forms;
@@ -47,19 +48,14 @@ namespace Native {
 
             rule theorem add_add(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x + b) + c == x + (b + c) { BitVec::add_assoc(x, b, c) }
 
+            // The same as a sum, so the rules about sums are enough.
+            rule theorem sub_known(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): x - c == x + (0 - c) {
+                match w generalizing (x, c) {
+                    _ => by bv_decide
+                }
+            }
+
             rule theorem add_sub_known(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x + b) - c == x + (b - c) {
-                match w generalizing (x, b, c) {
-                    _ => by bv_decide
-                }
-            }
-
-            rule theorem sub_add_known(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x - b) + c == x + (c - b) {
-                match w generalizing (x, b, c) {
-                    _ => by bv_decide
-                }
-            }
-
-            rule theorem sub_sub(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x - b) - c == x - (b + c) {
                 match w generalizing (x, b, c) {
                     _ => by bv_decide
                 }
@@ -195,6 +191,17 @@ namespace Native {
 
             rule theorem shift_add(w: Width, x, b, k: BitVec(bits(w)), kb: Constant(b), kk: Constant(k), h: BitVec::toNat(k) < bits(w)): (x + b) << BitVec::toNat(k) == (x << BitVec::toNat(k)) + (b << BitVec::toNat(k)) { shifted_sum(bits(w), x, b, _) }
 
+            // Shifts in a row, as long as they don't shift everything out.
+            theorem added_shifts(w: Width, j, k: BitVec(bits(w)), hj: BitVec::toNat(j) < bits(w), hk: BitVec::toNat(k) < bits(w)): BitVec::toNat(j + k) == BitVec::toNat(j) + BitVec::toNat(k) {
+                match w generalizing (j, k, hj, hk) {
+                    _ => by omega
+                }
+            }
+
+            rule theorem shift_shift(w: Width, x, j, k: BitVec(bits(w)), kj: Constant(j), kk: Constant(k), hj: BitVec::toNat(j) < bits(w), hk: BitVec::toNat(k) < bits(w), h: BitVec::toNat(j + k) < bits(w)): (x << BitVec::toNat(j)) << BitVec::toNat(k) == x << BitVec::toNat(j + k) { chain(flip(BitVec::shift_left_add(x, _, _)), mapped(BitVec::shift_left(x), flip(added_shifts(w, j, k, hj, hk)))) }
+
+            rule theorem shift_right_shift(w: Width, x, j, k: BitVec(bits(w)), kj: Constant(j), kk: Constant(k), hj: BitVec::toNat(j) < bits(w), hk: BitVec::toNat(k) < bits(w), h: BitVec::toNat(j + k) < bits(w)): (x >> BitVec::toNat(j)) >> BitVec::toNat(k) == x >> BitVec::toNat(j + k) { chain(flip(BitVec::shift_right_add(x, _, _)), mapped(BitVec::shift_right(x), flip(added_shifts(w, j, k, hj, hk)))) }
+
             rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: BitVec::toNat(k) < bits(w)): (x >> BitVec::toNat(k)) << BitVec::toNat(k) == x & BitVec::complement((1 << BitVec::toNat(k)) - 1) { chain(BitVec::shift_right_shift_left(_, _, x), mapped(|m: BitVec(bits(w))| x & BitVec::complement(m), low_bits(bits(w), _, h))) }
 
             // One `&` for two.
@@ -247,11 +254,6 @@ namespace Native {
 
             rule theorem equal_next(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): BitVec::eq_bit(x + c, x) == BitVec::eq_bit(c, 0) { same_answer(_, _, c, 0, |h| same_before(c, 0, x, chain(h, flip(BitVec::add_zero(x)))), |h| chain(mapped(|c: BitVec(bits(w))| x + c, h), BitVec::add_zero(x))) }
 
-            rule theorem equal_before(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): BitVec::eq_bit(x - c, x) == BitVec::eq_bit(c, 0) {
-                let back = BitVec::sub_add_cancel(x, c);
-                same_answer(_, _, c, 0, |h| same_before(c, 0, x, chain(mapped(|a: BitVec(bits(w))| a + c, flip(h)), chain(back, flip(BitVec::add_zero(x))))), |h| chain(mapped(|c: BitVec(bits(w))| x - c, h), sub_zero(w, x)))
-            }
-
             rule theorem below_differs(w: Width, x, y: BitVec(bits(w)), h: x < y): BitVec::eq_bit(x, y) == false {
                 match w generalizing (x, y, h) {
                     _ => by bv_decide
@@ -263,8 +265,6 @@ namespace Native {
             rule theorem xor_is_zero(w: Width, x, y: BitVec(bits(w))): BitVec::eq_bit(x ⊕ y, 0) == BitVec::eq_bit(x, y) { same_answer(_, _, x, y, |h| chain(flip(xor_back(w, x, y)), chain(mapped(|a: BitVec(bits(w))| a ⊕ y, chain(h, flip(xor_self(w, y)))), xor_back(w, y, y))), |h| chain(mapped(|a: BitVec(bits(w))| a ⊕ y, h), xor_self(w, y))) }
 
             rule theorem add_is(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x + b, c) == BitVec::eq_bit(x, c - b) { same_answer(_, _, x, c - b, |h| chain(flip(BitVec::add_sub_cancel(x, b)), mapped(|a: BitVec(bits(w))| a - b, h)), |h| chain(mapped(|a: BitVec(bits(w))| a + b, h), BitVec::sub_add_cancel(c, b))) }
-
-            rule theorem sub_is(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x - b, c) == BitVec::eq_bit(x, c + b) { same_answer(_, _, x, c + b, |h| chain(flip(BitVec::sub_add_cancel(x, b)), mapped(|a: BitVec(bits(w))| a + b, h)), |h| chain(mapped(|a: BitVec(bits(w))| a - b, h), BitVec::add_sub_cancel(c, b))) }
 
             rule theorem below_one(w: Width, x: BitVec(bits(w))): BitVec::unsigned_lt_bit(x, 1) == BitVec::eq_bit(x, 0) {
                 match w generalizing (x) {
