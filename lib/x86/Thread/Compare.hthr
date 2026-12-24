@@ -22,6 +22,14 @@ namespace Compare {
         impossible_ft(chain(flip(h), eq_subst_r(|x: Bits(n)| beq(x, bv(0, n)) == true, flip(none), same_zero(n))))
     }
 
+    // JNE jumps if the flag is clear.
+    theorem negated(b, c: Bool, e: Bool::not(b) == c): b == Bool::not(c) {
+        match b {
+            true => cong_fn(Bool::not, e),
+            false => cong_fn(Bool::not, e)
+        }
+    }
+
     // JB and JAE: the carry says which is smaller, without signs.
     theorem below64(a, b: Bits(64)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
 

@@ -3,6 +3,8 @@
 Status: **proposed, 2026-12-24, please object.** This is what the [ownership design](../language/ownership-k1-design.md) adds to [`op.hthr`](../../lib/native/op.hthr), which reader, optimizer, machine code and
 ownership share. Nothing in `lib/native` has changed yet. The table below is a checked file, [`places.hthr`](../../examples/compiler-sketch/places.hthr), with its laws proved.
 
+**The table has changed since the three answers:** [three things](#what-changed-after-the-answers), which `places.hthr` doesn't have yet.
+
 ## In short
 
 - **Two types more:** `place`, and `owners`.
@@ -105,6 +107,21 @@ The four operations that only rename cost nothing. Two things have to come out o
 
 `part` and `item` become part of the load if the address is a word, plus another times 1, 2, 4 or 8, plus a constant. That needs a description that waits until it is used, as comparisons have. It is work for machine code, and not for these operations.
 Elements of other sizes cost a multiplication.
+
+## What changed after the answers
+
+Planning the move showed that three things in the table don't fit the proofs that exist. **Nothing here is in `lib/native` yet, and the answers above were about the older table.** So this is a question to all three threads again, with [the plan](../language/ownership-k1-design.md#the-plan-for-the-move):
+
+| Before | Now | Why |
+| --- | --- | --- |
+| `part(k, at)`, `item(size)`, `inside` | **`step`**: from an owned pointer, or from a slice, to cell number `k` of what it leads to. It takes the place, the index and `owners` | The prototype has this one operation. Its proofs know no place for a whole block, which is what `inside` gives |
+| a place may be a struct | **a place is one cell**, a word or a reference. A struct is lent as its fields. `step` has the size of an element in bytes and in cells, and which cell of the element is meant | The same. Field `b` of `xs[i]`, for three fields of 8 bytes, is cell `3·i + 1`, at byte `24·i + 8` |
+| one type `place` | **`place` and `look`**, for `&mut` and `&`. `share` makes the second from the first | A label takes a value, and only its type can say which of the two it is |
+
+All of them stand in a file of their own, and `op.hthr` gets a single constructor, `owning(o)`, as `value.hthr` does for the types.
+
+*Reader:* `rows[i].cells[j]` is then two `step`s, and no longer five operations. Does that fit what you had in mind?
+*Machine code:* `step` from an owned pointer is a load and an addition, and from a slice the addition alone. *Optimizer:* nothing changes for you, since no place is left after the check.
 
 ## What will come later, so that nobody is surprised
 

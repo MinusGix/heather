@@ -339,6 +339,12 @@ The library registers `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConv
 each beside its theorem.
 Hypotheses count too: with `hf: ∀ x, y: K, x ≈ y → f(x) ≈ f(y)` in scope, `rw` goes under `f`.
 
+A function can go between types. Each part then changes along the `≈` of its own type, which the theorem says:
+
+```
+theorem Row::join_congr({ A, A': Row<m, K> }, { B, B': Row<n, K> }, h: A ≈ A', g: B ≈ B'): A.join(B) ≈ A'.join(B')
+```
+
 I considered finding them by their shape alone, without `register`. Then a theorem could change what
 a `rw` far away does, only by being imported. I also considered an instance of a class, such as
 `Respects<K.max>`. It says the same with more words, and `sum_congr`, whose `i < n` belongs to it,

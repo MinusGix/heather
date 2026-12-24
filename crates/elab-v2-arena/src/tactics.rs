@@ -62,6 +62,9 @@ pub(super) fn is_tactic(name: &str) -> bool {
 
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
 
+/// A named hole with what was around it.
+pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option<s::SymId>, Local)>, lets: Vec<(Option<s::SymId>, usize, Local, Local)> }
+
 impl Elab<'_, '_> {
     #[cold]
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
@@ -94,7 +97,7 @@ impl Elab<'_, '_> {
             "bv_decide" => return self.bv_decide(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
-            "rule" => return self.optimizer_rules(args, d),
+            "rule" => return self.optimizer_rules(args, goal, d),
             "rules" => return self.every_rule(args, d),
             "positivity" => {
                 if let Some(a) = args.first() { return Err(err("positivity takes no arguments. It uses what is in scope").at(a.span)) }
@@ -102,12 +105,22 @@ impl Elab<'_, '_> {
             }
             _ => {}
         }
+        // What fails is then about one half.
+        if name == "omega" && args.is_empty() && let Some((make, [left, right])) = self.both_parts(goal, d)? {
+            let first = self.run_tactic(name, args, left, d + 1)?;
+            let second = self.run_tactic(name, args, right, d + 1)?;
+            let make = self.a.put(make)?;
+            return self.a.apply(make, &[left, right, first, second])
+        }
         self.synchronized()?;
         self.resolve()?;
-        let failed = match self.tactic(name, goal, args, d) {
+        // What a rule leaves open would stand in the way of the next try.
+        let result = if name == "rw" { self.tried(|el| el.tactic(name, goal, args, d))? } else { self.tactic(name, goal, args, d) };
+        let failed = match result {
             Ok(proof) => return self.a.proof(self.module, &proof, &mut Default::default(), d),
             Err(e) => e,
         };
+        if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, d)? { return Ok(proof) }
         if name != "omega" || failed.is_resource_error() { return Err(failed) }
         // What was proved with a name before can be what is missing.
         let facts = self.claims_in_scope(d)?;
@@ -117,6 +130,15 @@ impl Elab<'_, '_> {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
         })
+    }
+
+    /// The two halves of a goal that is an `∧`, perhaps by a name for it.
+    fn both_parts(&mut self, goal: Local, d: usize) -> Result<Option<(super::solve::Node, [Local; 2])>> {
+        let orders = self.orders();
+        let and = self.module.library("std::core::logic", "And");
+        let goal = self.a.beta(goal)?;
+        let goal = self.a.expose(self.module, goal, &|id| orders.contains(&id) || and == Some(id), d)?;
+        Ok(self.both(goal))
     }
 
     /// The claims in the context, and those of [Self::claims_in_scope].
@@ -233,7 +255,28 @@ impl Elab<'_, '_> {
     #[cold]
     pub(super) fn hole(&mut self, name: Option<s::SymId>, expected: Local) -> Box<Error> {
         let name = name.map_or_else(|| "_".into(), |n| format!("?{}", self.ast[n].trim_start_matches('?')));
-        self.report_goal(&format!("unsolved hole `{name}`\ngoal"), expected)
+        self.report_goal(&format!("{}{name}`\ngoal", crate::HOLE), expected)
+    }
+
+    /// Report a named hole, or keep it and go on if all are wanted.
+    #[cold]
+    pub(super) fn pass_hole(&mut self, name: s::SymId, expected: Local, i: Index) -> Result<()> {
+        let e = self.hole(Some(name), expected).at(self.ast[i].span);
+        let Some(found) = &self.module.holes else { return Err(e) };
+        found.borrow_mut().push(*e);
+        self.passed.push(Passed { name, i, ty: expected, ctx: self.ctx.clone(), lets: self.lets.clone() });
+        Ok(())
+    }
+
+    /// In `K.le_trans(?low, g)` only what comes after `?low` tells what it is
+    /// between. So its goal is printed again when everything is there.
+    pub(super) fn describe_passed(&mut self) {
+        for Passed { name, i, ty, ctx, lets } in std::mem::take(&mut self.passed) {
+            let around = (std::mem::replace(self.ctx, ctx), std::mem::replace(&mut self.lets, lets));
+            let e = self.hole(Some(name), ty).at(self.ast[i].span);
+            (*self.ctx, self.lets) = around;
+            if let Some(found) = &self.module.holes { found.borrow_mut().push(*e) }
+        }
     }
 
     #[cold]
@@ -633,6 +676,8 @@ impl Elab<'_, '_> {
                 }
                 rest
             }
+            "ring" if !args.is_empty() && !self.has_ring() => return Err(err(
+                "`ring` needs `import std::tactic::arith::ring;` to use equations").at(args[0].span)),
             "ring" if !args.is_empty() => return Err(err(
                 "`ring` can use equations for a type with a `CommRing` instance, and there is none here").at(args[0].span)),
             "ext_pi"|"omega" if !args.is_empty() =>
@@ -686,6 +731,11 @@ impl Elab<'_, '_> {
             let more = self.module.has_facts() || self.takes_apart(&domains);
             return match self.omega_once(&domains, &goal, &[], more, false) {
                 Err(_) if more => self.omega_facts(&goal),
+                // The numbers in the goal can still be too large to count up to, or
+                // the counterexample can have a product that isn't one.
+                Err(first) if self.module.operations().is_some() => self.omega_facts(&goal).map_err(|e| {
+                    if first.resource || e.message.contains("can't work out") { e } else { first }
+                }),
                 done => done,
             }
         }
@@ -991,6 +1041,9 @@ impl Elab<'_, '_> {
             ProofError::Kernel(k) => {
                 let message = match k {
                     k::Error::Mismatch => format!("{name} could not prove the equality"),
+                    k::Error::Fuel if name == "ring" && !self.has_ring() =>
+                        "ring takes only small numbers and few terms here. `import std::tactic::arith::ring;` for any size".into(),
+                    k::Error::Fuel if matches!(name, "ring" | "abel") => format!("{name} failed: too many terms"),
                     k::Error::Fuel => format!("{name} exhausted its rewrite or kernel budget"),
                     k::Error::Expected(what) => format!("{name} expected a {what}"),
                     _ => format!("{name} failed: {k:?}"),

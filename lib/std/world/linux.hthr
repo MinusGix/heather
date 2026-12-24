@@ -156,7 +156,7 @@ struct File<F> {
 }
 
 // # Writing
-class Send<F> {
+class Send<F: Type> {
     // The answer is how many bytes it took.
     send: &mut F → Text → Answer<Nat>,
     signals: F → Nat,
@@ -285,7 +285,7 @@ fn Received::Less<F>(left: F → Nat, from: F, got: Pair<Answer<Text>, F>) → S
     }
 }
 
-class Receive<F> {
+class Receive<F: Type> {
     // It asks for as much as there is room for. No bytes mean the end.
     receive: &mut F → Answer<Text>,
     left: F → Nat,
@@ -397,7 +397,7 @@ instance<F: Gives> Fetches<File<F>> {
 
 // # Opening
 // Nothing is assumed about what a name gives. Whoever wants to know opens it and looks.
-class Open<D, F> {
+class Open<D: Type, F: Type> {
     open: &mut D → Text → Answer<F>,
     // Whatever `close` answers, the number is free again.
     close: &mut D → F → Unit,
@@ -433,7 +433,7 @@ instance<F, D: Open<F>> Files<Folder<D>, File<F>> {
 }
 
 // # Replacing a file
-class Rename<D, F> {
+class Rename<D: Type, F: Type> {
     // A new file in the same folder, under a name that nobody has.
     create: &mut D → Text → Answer<F>,
     // Waits until the text is on the disk.

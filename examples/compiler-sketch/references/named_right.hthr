@@ -86,6 +86,44 @@ namespace Places {
             })
         }
 
+        // # What still holds at the end of a loop
+        // `t` is the table at the start and `u` the one at the end, and `n` and `m` are the names of the
+        // registers in them. Only the names that a register has count. If neither of two names is an
+        // owner, what they have to do with each other can't have changed, and nothing compares it.
+        theorem still_less(k, old: Nat, n, m: Nat → Nat, t, u: Rows(), xs: List<Nat>, A: Good(k, t), B: Good(k, u), h: still(k, old, t.size, t, u, xs) == true, owners: (j: Nat) → j < k → Listed(xs, j), named: (x: Name) → Named(n, x) → (i: Nat) → number(k, name_there(n, x)) == Some(i) → Here(row_at(t, i)) → Listed(xs, i), same_: (x: Name) → Named(n, x) → name_there(m, x) == name_there(n, x), steady: (i, j: Nat) → i < old → j < old → k <= i → k <= j → Here(row_at(t, i)) → Here(row_at(t, j)) → Here(row_at(u, i)) → Here(row_at(u, j)) → pair_of(u, i, j) == pair_of(t, i, j), taken: (i: Nat) → i < old → k <= i → Here(row_at(t, i)) → Here(row_at(u, i)) → from_of(row_at(u, i)) == from_of(row_at(t, i))): Says_less(n, facts(k, t), renamed(m, facts(k, u))) {
+            let rows: (i: Nat) → Listed(xs, i) → Stayed(t.size, compares(k, old, i), row_at(t, i), row_at(u, i)) = |i, l| row_stayed(_, _, _, _)(still_row(k, old, t.size, t, u, xs)(h, i, l));
+            let owner_says: (i, j: Nat) → compares(k, old, i) == true → Listed(xs, i) → Here(row_at(t, i)) → Here(row_at(t, j)) → Allowed(pair_of(t, i, j), pair_of(u, i, j)) = |i, j, low, l, a, b| (rows(i, l)).says(low, j, here_below(t, j, b), a);
+            let which: (i: Nat) → Or<compares(k, old, i) == true, Pair<i < old, k <= i>> = |i| match below_or_ge(i, k) {
+                Inl(low) => Inl(or_left_(_, _, leb_true(_, _, low))),
+                Inr(over) => match below_or_ge(i, old) {
+                    Inl(low) => Inr((low, over)),
+                    Inr(late) => Inl(or_right_(_, _, leb_true(old, i, late)))
+                }
+            };
+            let F = facts(k, u);
+            Says_less::mk(|x, s| facts_use(k, t, _, _, |i, e, a| chain(mapped(F.use_, same_(x, s)), chain(read_use(k, u, _, i, e), (rows(i, named(x, s, i, e, used_here(_)(a)))).use_(a)))), |x, y, s, w| facts_know(k, t, _, _, _, |i, j, e, f, a, b| {
+                let l = named(x, s, i, e, a);
+                let g = named(y, w, j, f, b);
+                let c = (rows(i, l)).here_(a);
+                let d = (rows(j, g)).here_(b);
+                let there_ = chain(mapped(|x: Name| F.know(x, name_there(m, y)), same_(x, s)), chain(mapped(F.know(name_there(n, x)), same_(y, w)), read_pair(k, u, _, _, i, j, e, f, c, d)));
+                along(Mild(pair_of(t, i, j).to), flip(there_), mild_le(_, _, match which(i) {
+                    Inl(yes) => (owner_says(i, j, yes, l, a, b)).to,
+                    Inr(p) => match which(j) {
+                        Inl(yes) => along(|s: Know| le_know(s, pair_of(u, i, j).to) == true, pair_back(A, j, i, b, a), along(|s: Know| le_know(pair_of(t, j, i).back, s) == true, pair_back(B, j, i, d, c), (owner_says(j, i, yes, g, b, a)).back)),
+                        Inr(q) => along(|s: Says| le_know(pair_of(t, i, j).to, s.to) == true, flip(steady(i, j, p.fst, q.fst, p.snd, q.snd, a, b, c, d)), le_same(_))
+                    }
+                }))
+            }), |i, j| facts_split(k, t, i, j, _, |low, low2, a, b, no| and_true(_, _, and_true(_, _, leb_true(_, _, low), leb_true(_, _, low2)), and_true(_, _, and_true(_, _, here_there(_, (rows(i, owners(i, low))).here_(a)), here_there(_, (rows(j, owners(j, low2))).here_(b))), mapped(Bool::not, not_true(_, |yes| false_elim(impossible_tf(chain(flip((owner_says(i, j, or_left_(_, _, leb_true(_, _, low)), owners(i, low), a, b)).both(yes)), no)))))))), |x, z, s| facts_from(k, t, _, z, _, |i, e, a, w| {
+                let l = named(x, s, i, e, a);
+                let c = (rows(i, l)).here_(a);
+                chain(mapped(|x: Name| F.not_from(x, z), same_(x, s)), chain(read_from(k, u, _, i, e, z), and_true(_, _, here_there(_, c), match which(i) {
+                    Inl(yes) => (rows(i, l)).from(yes, a, z, w),
+                    Inr(p) => along(|xs: List<Source>| missing(xs, z) == true, flip(taken(i, p.fst, p.snd, a, c)), w)
+                })))
+            }))
+        }
+
         // # A register gets a new name
         struct New(n, after_: Nat → Nat, d, new: Nat) {
             at_: after_(d) == new,
@@ -96,18 +134,18 @@ namespace Places {
         // Two registers never have one name, except for 0.
         fn One_each(n: Nat → Nat) → Sort { (r, q: Nat) → n(r) == n(q) → (n(r) == 0 → Empty) → r == q }
 
-        inductive Kind(n, after_: Nat → Nat, d, new: Nat, x: Name) {
+        inductive How(n, after_: Nat → Nat, d, new: Nat, x: Name) {
             is_new(is_: x == Name::reg(d), that: is_reg(d, x) == true, there: is_reg(new, name_there(after_, x)) == true),
             is_old(that: is_reg(d, x) == false, there: is_reg(new, name_there(after_, x)) == false, name_: name_there(after_, x) == name_there(n, x))
         }
 
-        theorem kind_of({ n, after_: Nat → Nat }, { d, new: Nat }, N: New(n, after_, d, new), x: Name): Kind(n, after_, d, new, x) {
+        theorem kind_of({ n, after_: Nat → Nat }, { d, new: Nat }, N: New(n, after_, d, new), x: Name): How(n, after_, d, new, x) {
             match x {
                 reg(r) => match eq_dec(d, r) {
-                    Inl(p) => along(|r: Nat| Kind(n, after_, d, new, Name::reg(r)), p, Kind::is_new(Refl(), same_self(d), same_yes(after_(d), new, N.at_))),
-                    Inr(no) => Kind::is_old(not_same(_, _, |p| no(flip(p))), not_same(_, _, |p| N.fresh(r, chain(flip(N.rest(r, no)), p))), mapped(|n: Nat| Name::reg(n), N.rest(r, no)))
+                    Inl(p) => along(|r: Nat| How(n, after_, d, new, Name::reg(r)), p, How::is_new(Refl(), same_self(d), same_yes(after_(d), new, N.at_))),
+                    Inr(no) => How::is_old(not_same(_, _, |p| no(flip(p))), not_same(_, _, |p| N.fresh(r, chain(flip(N.rest(r, no)), p))), mapped(|n: Nat| Name::reg(n), N.rest(r, no)))
                 },
-                root(_) => Kind::is_old(Refl(), Refl(), Refl())
+                root(_) => How::is_old(Refl(), Refl(), Refl())
             }
         }
 
@@ -200,9 +238,10 @@ namespace Places {
             match o {
                 word(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 full(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
+                filled(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 load_word(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
-                same(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
-                step(d, r, _, far) => far_less(new(d), once, _, _, with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()), far),
+                same(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
+                step(d, r, _, _, far) => far_less(new(d), once, _, _, with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()), far),
                 lend(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, |y| match y {
                     reg(_) => Refl(),
                     root(_) => Refl()
@@ -229,7 +268,7 @@ namespace Places {
         // How a name comes out of a call: with the result `l` of the routine, or as it was. `n` are the
         // names before, `after_` those behind it, and `m` the routine's names at its end.
         inductive Came(c, c2: Call, n, after_, m: Nat → Nat, y: Name) {
-            got(l: Nat, is_: picked(c, y) == Some(l), that: picked(c2, name_there(after_, y)) == Some(m(l))),
+            got(l: Nat, some: m(l) == 0 → Empty, is_: picked(c, y) == Some(l), that: picked(c2, name_there(after_, y)) == Some(m(l))),
             kept(is_: picked(c, y) == None, that: picked(c2, name_there(after_, y)) == None, same_: name_there(after_, y) == name_there(n, y))
         }
 
@@ -276,7 +315,7 @@ namespace Places {
         }
 
         // The call as the short table sees it.
-        fn with_names(n: Nat → Nat, c: Call, named: List<Pair<Nat, Nat>>) → Call { Call::mk(c.routine, each(n, c.lent), each(n, c.passed), named) }
+        fn with_names(n: Nat → Nat, c: Call, named: List<Pair<Nat, Nat>>) → Call { Call::mk(c.routine, each(n, c.lent), c.slices, each(n, c.passed), named) }
 
         theorem same_count(n: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>): count(with_names(n, c, b)) == count(c) { len_each(n, c.lent) }
 
@@ -347,47 +386,63 @@ namespace Places {
             })
         }
 
-        theorem same_both(n, m: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, i, j: Nat): both_lent(f, with_names(n, c, b), g, i, j) == both_lent(renamed(n, f), c, renamed(m, g), i, j) { every_at(_, _, same_count(n, c, b), |x| chain(mapped(|p: Bool| Bool::or(p, every(count(with_names(n, c, b)), |y| Bool::or(lent_not_in(f, with_names(n, c, b), y, j), g.split(x, y)))), same_lent(n, c, b, f, x, i)), mapped(Bool::or(lent_not_in(renamed(n, f), c, x, i)), every_at(_, _, same_count(n, c, b), |y| mapped(|p: Bool| Bool::or(p, g.split(x, y)), same_lent(n, c, b, f, y, j)))))) }
+        theorem same_parted(n: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>, f: Facts): parted(f, with_names(n, c, b)) == parted(renamed(n, f), c) { every_at(_, _, same_count(n, c, b), |i| every_at(_, _, same_count(n, c, b), |j| mapped(Bool::or(same(i, j)), chain(arg_each(n, false, |a| from_arg(arg(each(n, c.lent), j), false, |b| is_apart(f.know(Name::reg(a), Name::reg(b)))), c.lent, i), arg_same(arg(c.lent, i), false, _, _, |a| arg_each(n, false, |b| is_apart(f.know(Name::reg(n(a)), Name::reg(b))), c.lent, j)))))) }
+
+        theorem same_still(n, m: Nat → Nat, once: One_each(m), c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, x: Name, l: Nat, some: m(l) == 0 → Empty): still_known(f, with_names(n, c, b), g, name_there(m, x), Name::reg(m(l))) == still_known(renamed(n, f), c, renamed(m, g), x, Name::reg(l)) {
+            let one: same_name(name_there(m, x), Name::reg(m(l))) == same_name(x, Name::reg(l)) = match x {
+                root(_) => Refl(),
+                reg(r) => match eq_dec(r, l) {
+                    Inl(p) => chain(same_yes(_, _, mapped(m, flip(p))), flip(same_yes(_, _, flip(p)))),
+                    Inr(no) => chain(not_same(_, _, |e| no(flip(once(l, r, e, some)))), flip(not_same(_, _, |e| no(flip(e)))))
+                }
+            };
+            mapped(|yes: Bool| on_side(yes, g.know(name_there(m, x), Name::reg(m(l))), Know::nothing), chain(mapped(|p: Bool| Bool::or(p, parted(f, with_names(n, c, b))), one), mapped(Bool::or(same_name(x, Name::reg(l))), same_parted(n, c, b, f))))
+        }
+
+        theorem same_both(n, m: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, i, j: Nat): both_lent(f, with_names(n, c, b), g, i, j) == both_lent(renamed(n, f), c, renamed(m, g), i, j) {
+            let p = parted(f, with_names(n, c, b));
+            every_at(_, _, same_count(n, c, b), |x| chain(mapped(|q: Bool| Bool::or(q, every(count(with_names(n, c, b)), |y| Bool::or(lent_not_in(f, with_names(n, c, b), y, j), Bool::and(p, g.split(x, y))))), same_lent(n, c, b, f, x, i)), mapped(Bool::or(lent_not_in(renamed(n, f), c, x, i)), every_at(_, _, same_count(n, c, b), |y| chain(mapped(|q: Bool| Bool::or(q, Bool::and(p, g.split(x, y))), same_lent(n, c, b, f, y, j)), mapped(|p: Bool| Bool::or(lent_not_in(renamed(n, f), c, y, j), Bool::and(p, g.split(x, y))), same_parted(n, c, b, f)))))))
+        }
 
         theorem same_aside(k: Nat, n, m: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, i, j: Nat): aside_new(k, f, with_names(n, c, b), g, i, j) == aside_new(k, renamed(n, f), c, renamed(m, g), i, j) { every_at(_, _, same_count(n, c, b), |x| chain(mapped(|p: Bool| Bool::or(p, is_apart(old_into(k, f, with_names(n, c, b), g, Name::root(i), Name::root(x)))), same_lent(n, c, b, f, x, j)), mapped(|a: Know| Bool::or(lent_not_in(renamed(n, f), c, x, j), is_apart(a)), same_old(k, n, m, c, b, f, g, Name::root(i), Name::root(x))))) }
 
-        theorem same_new_row(k: Nat, n, after_, m: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, x, y: Name, C: Came(c, with_names(n, c, b), n, after_, m, y)): Places::new_row(k, f, with_names(n, c, b), g, name_there(m, x), name_there(after_, y)) == Places::new_row(k, renamed(n, f), c, renamed(m, g), x, y) {
+        theorem same_new_row(k: Nat, n, after_, m: Nat → Nat, once: One_each(m), c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, x, y: Name, C: Came(c, with_names(n, c, b), n, after_, m, y)): Places::new_row(k, f, with_names(n, c, b), g, name_there(m, x), name_there(after_, y)) == Places::new_row(k, renamed(n, f), c, renamed(m, g), x, y) {
             match C {
-                got(l, is_, that) => chain(from_some(_, _, _, _, that), flip(from_some(_, _, _, _, is_))),
+                got(l, some, is_, that) => chain(from_some(_, _, _, _, that), chain(same_still(n, m, once, c, b, f, g, x, l, some), flip(from_some(_, _, _, _, is_)))),
                 kept(is_, that, e) => chain(from_none(_, _, _, that), chain(mapped(into_old(k, f, with_names(n, c, b), g, name_there(m, x)), e), chain(same_into(k, n, m, c, b, f, g, x, y), flip(from_none(_, _, _, is_)))))
             }
         }
 
         theorem same_old_row(k: Nat, n, after_, m: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, x, y: Name, C: Came(c, with_names(n, c, b), n, after_, m, y)): Places::old_row(k, f, with_names(n, c, b), g, name_there(n, x), name_there(after_, y)) == Places::old_row(k, renamed(n, f), c, renamed(m, g), x, y) {
             match C {
-                got(l, is_, that) => chain(from_some(_, _, _, _, that), chain(same_old(k, n, m, c, b, f, g, x, Name::reg(l)), flip(from_some(_, _, _, _, is_)))),
+                got(l, _, is_, that) => chain(from_some(_, _, _, _, that), chain(same_old(k, n, m, c, b, f, g, x, Name::reg(l)), flip(from_some(_, _, _, _, is_)))),
                 kept(is_, that, e) => chain(from_none(_, _, _, that), chain(mapped(f.know(name_there(n, x)), e), flip(from_none(_, _, _, is_))))
             }
         }
 
         // What a call leaves says the same of names as of registers.
-        theorem call_less(k: Nat, n, after_, m: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, steady: Nat → Bool, came: (y: Name) → Named(after_, y) → Came(c, with_names(n, c, b), n, after_, m, y)): Says_less(after_, returned(k, f, with_names(n, c, b), g, steady), returned(k, renamed(n, f), c, renamed(m, g), steady)) {
+        theorem call_less(k: Nat, n, after_, m: Nat → Nat, once: One_each(m), c: Call, b: List<Pair<Nat, Nat>>, f, g: Facts, steady: Nat → Bool, came: (y: Name) → Named(after_, y) → Came(c, with_names(n, c, b), n, after_, m, y)): Says_less(after_, returned(k, f, with_names(n, c, b), g, steady), returned(k, renamed(n, f), c, renamed(m, g), steady)) {
             let c2 = with_names(n, c, b);
             let F = returned(k, f, c2, g, steady);
             let G = returned(k, renamed(n, f), c, renamed(m, g), steady);
             let use_: (x: Name) → Named(after_, x) → F.use_(name_there(after_, x)) == G.use_(x) = |x| match x {
                 reg(r) => |a| match came(Name::reg(r), a) {
-                    got(l, is_, that) => chain(from_some(_, _, _, _, that), flip(from_some(_, _, _, _, is_))),
+                    got(l, _, is_, that) => chain(from_some(_, _, _, _, that), flip(from_some(_, _, _, _, is_))),
                     kept(is_, that, e) => chain(from_none(_, _, _, that), chain(mapped(|x: Name| Bool::and(f.use_(x), safe(f, c2, steady, x)), e), chain(mapped(Bool::and(f.use_(name_there(n, Name::reg(r)))), same_safe(n, c, b, f, steady, Name::reg(r))), flip(from_none(_, _, _, is_)))))
                 },
                 root(i) => |_| chain(mapped(|p: Bool| Bool::and(Bool::and(f.use_(Name::root(i)), p), every(count(c2), |j| Bool::or(lent_not_in(f, c2, j, i), g.use_(Name::root(j))))), same_safe(n, c, b, f, steady, Name::root(i))), mapped(Bool::and(Bool::and(f.use_(Name::root(i)), safe(renamed(n, f), c, steady, Name::root(i)))), every_at(_, _, same_count(n, c, b), |j| mapped(|p: Bool| Bool::or(p, g.use_(Name::root(j))), same_lent(n, c, b, f, j, i)))))
             };
             let know: (x, y: Name) → Named(after_, x) → Named(after_, y) → F.know(name_there(after_, x), name_there(after_, y)) == G.know(x, y) = |x, y| match x {
                 reg(r) => |a, d| match came(Name::reg(r), a) {
-                    got(l, is_, that) => chain(from_some(_, _, _, _, that), chain(same_new_row(k, n, after_, m, c, b, f, g, Name::reg(l), y, came(y, d)), flip(from_some(_, _, _, _, is_)))),
+                    got(l, _, is_, that) => chain(from_some(_, _, _, _, that), chain(same_new_row(k, n, after_, m, once, c, b, f, g, Name::reg(l), y, came(y, d)), flip(from_some(_, _, _, _, is_)))),
                     kept(is_, that, e) => chain(from_none(_, _, _, that), chain(mapped(|x: Name| Places::old_row(k, f, c2, g, x, name_there(after_, y)), e), chain(same_old_row(k, n, after_, m, c, b, f, g, Name::reg(r), y, came(y, d)), flip(from_none(_, _, _, is_)))))
                 },
-                root(i) => |_, d| chain(mapped(|p: Know| meet(p, meet_all(count(c2), |j| on_side(lent_not_in(f, c2, j, i), Know::apart, Places::new_row(k, f, c2, g, Name::root(j), name_there(after_, y))))), same_old_row(k, n, after_, m, c, b, f, g, Name::root(i), y, came(y, d))), mapped(meet(Places::old_row(k, renamed(n, f), c, renamed(m, g), Name::root(i), y)), meet_all_at(_, _, same_count(n, c, b), |j| chain(mapped(|p: Bool| on_side(p, Know::apart, Places::new_row(k, f, c2, g, Name::root(j), name_there(after_, y))), same_lent(n, c, b, f, j, i)), mapped(on_side(lent_not_in(renamed(n, f), c, j, i), Know::apart), same_new_row(k, n, after_, m, c, b, f, g, Name::root(j), y, came(y, d)))))))
+                root(i) => |_, d| chain(mapped(|p: Know| meet(p, meet_all(count(c2), |j| on_side(lent_not_in(f, c2, j, i), Know::apart, Places::new_row(k, f, c2, g, Name::root(j), name_there(after_, y))))), same_old_row(k, n, after_, m, c, b, f, g, Name::root(i), y, came(y, d))), mapped(meet(Places::old_row(k, renamed(n, f), c, renamed(m, g), Name::root(i), y)), meet_all_at(_, _, same_count(n, c, b), |j| chain(mapped(|p: Bool| on_side(p, Know::apart, Places::new_row(k, f, c2, g, Name::root(j), name_there(after_, y))), same_lent(n, c, b, f, j, i)), mapped(on_side(lent_not_in(renamed(n, f), c, j, i), Know::apart), same_new_row(k, n, after_, m, once, c, b, f, g, Name::root(j), y, came(y, d)))))))
             };
             let split: (i, j: Nat) → F.split(i, j) == G.split(i, j) = |i, j| mapped(Bool::and(f.split(i, j)), chain(mapped(|p: Bool| Bool::and(p, Bool::and(aside_new(k, f, c2, g, i, j), aside_new(k, f, c2, g, j, i))), same_both(n, m, c, b, f, g, i, j)), mapped(Bool::and(both_lent(renamed(n, f), c, renamed(m, g), i, j)), chain(mapped(|p: Bool| Bool::and(p, aside_new(k, f, c2, g, j, i)), same_aside(k, n, m, c, b, f, g, i, j)), mapped(Bool::and(aside_new(k, renamed(n, f), c, renamed(m, g), i, j)), same_aside(k, n, m, c, b, f, g, j, i))))));
             let from: (x: Name) → (z: Source) → Named(after_, x) → F.not_from(name_there(after_, x), z) == G.not_from(x, z) = |x, z| match x {
                 reg(r) => |a| match came(Name::reg(r), a) {
-                    got(l, is_, that) => chain(from_some(_, _, _, _, that), chain(same_moved(k, n, m, c, b, f, g, Name::reg(l), z), flip(from_some(_, _, _, _, is_)))),
+                    got(l, _, is_, that) => chain(from_some(_, _, _, _, that), chain(same_moved(k, n, m, c, b, f, g, Name::reg(l), z), flip(from_some(_, _, _, _, is_)))),
                     kept(is_, that, e) => chain(from_none(_, _, _, that), chain(mapped(|x: Name| f.not_from(x, z), e), flip(from_none(_, _, _, is_))))
                 },
                 root(i) => |_| mapped(Bool::and(f.not_from(Name::root(i), z)), every_at(_, _, same_count(n, c, b), |j| chain(mapped(|p: Bool| Bool::or(p, moved(k, f, c2, g, Name::root(j), z)), same_lent(n, c, b, f, j, i)), mapped(Bool::or(lent_not_in(renamed(n, f), c, j, i)), same_moved(k, n, m, c, b, f, g, Name::root(j), z)))))

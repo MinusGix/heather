@@ -72,3 +72,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/ownership-
 
 - [[unique-fact]]: A buffer whose old name is never read again must be updated in place without any mark in the source. The check finds that itself (the need of `unique-fact`).
 - [[ownership-discipline-over-code]]: What Minus asked for, and the design keeps: the check is a decidable test over the program's code with one theorem about it, it is never in the kernel (2026-08-11), its rules lean on Rust's (2026-10-31), and a value that can't be updated in place is a refusal and never a copy (2026-11-24).
+
+## Log
+
+- 2026-12-24: examples/compiler-sketch/owning.hthr does not check on master db6b9db4a: "missing arm" at line 70, since Ty has a fourth case, thing(k: Lent). A thing has no number that means it, and the sketch keeps every value as a number, so the arm is not one line. No test reads this file: front_door reads only meaning.hthr and lanes.hthr of the folder.

@@ -122,13 +122,7 @@ fn documented_commands_work() {
 #[test]
 fn working_examples_check() {
     let checkout = Checkout::new("examples");
-    let mut files = vec!["book/src/examples/language_tour.hthr".to_owned(), "web/worlds/propositions.hthr".into(),
-        "examples/compiler-sketch/sketch.hthr".into(), "examples/compiler-sketch/world.hthr".into(),
-        "examples/compiler-sketch/in_place.hthr".into(), "examples/compiler-sketch/memory.hthr".into(),
-        "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into(),
-        "examples/compiler-sketch/places.hthr".into(),
-        "examples/compiler-sketch/meaning.hthr".into(), "examples/compiler-sketch/lanes.hthr".into(),
-        "examples/compiler-sketch/ran_out.hthr".into(), "examples/compiler-sketch/heap_for_c.hthr".into()];
+    let mut files = vec!["book/src/examples/language_tour.hthr".to_owned(), "web/worlds/propositions.hthr".into()];
     for folder in ["examples/first-steps", "examples/world"] {
         for entry in fs::read_dir(checkout.0.join(folder)).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
@@ -144,8 +138,8 @@ fn working_examples_check() {
         assert_eq!(ok, !refused, "{file}: {output}");
         assert!(ok || output.starts_with(&format!("{file}:")), "{output}");
     }
-    // These import each other, so imports start in their own folder.
-    for folder in ["examples/tactics-sketch", "examples/compiler-sketch/references"] {
+    // These import each other, so imports start in their own folder. Every file is checked, also in folders below.
+    for folder in ["examples/tactics-sketch", "examples/compiler-sketch"] {
         let (ok, output) = checkout.run(&format!("target/release/heather check --cache target/k1-cache --deny-axioms {folder}"));
         assert!(ok, "{output}");
     }

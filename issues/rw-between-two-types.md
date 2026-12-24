@@ -1,6 +1,6 @@
 ---
 title: rw(h) along ≈ through a function between two types
-status: open
+status: closed
 labels: [tactics,rw,setoids]
 area: tactics
 milestone: [math-finite]
@@ -39,13 +39,16 @@ theorem t<A: Setoid, B: Setoid>(a, b: A, c: B, h: a ≈ b): keep(a, c) ≈ keep(
 
 > K1 rejected declaration
 
-## Why
+## Done
 
-`Walk` in `crates/elab-v2-arena/src/tactics/step.rs` holds one `setoid`, that of the rule. `value` takes its `refl` for
-a part that stays the same, here for `c`, which has another type. `statement` only looks at a goal `x ≈ y` whose `≈` is that of
-the rule, so in `f(a) ≈ f(b)` with `f: A → B` nothing is tried on the two sides.
+2026-12-24: both examples check, and `rw(h)` changes `A` in `A.mul(C)` for three sizes, `B` in `A.mul(B.mul(D))`, and `c` in `c * A` (tried with the
+matrices of `docs/library/matrices`). The tests are in `crates/k1-cli/tests/goals.hthr`.
 
-So the `≈` should come from the type of each part: from the theorem that is applied, or from the goal.
+- `rw` kept one `≈`, that of the rule, and took its `refl` for a part that stays the same, whatever type it had. Now each part has the `≈` of its own
+  type. The theorem that is applied says which one it is, or the goal does.
+- `rw(Matrix::mul_assoc)`, without saying which matrices, failed too. To find the place, `rw` compared the left side with each part of the goal. A struct with
+  one field, such as `Matrix`, computes to almost anything, so it took parts of another type, or left an equation open that nothing answered later. Now a place has to
+  have the right type and leave nothing open, and calls of the function that the rule names come first.
 
 ## Who needs it
 
@@ -54,7 +57,3 @@ So the `≈` should come from the type of each part: from the theorem that is ap
 - Everything that goes from one type with a `≈` to another: polynomials at a point, limits, `dot(x, y)`.
 
 The toolchain before K1 could do it: [[rewrite-setoid-heterogeneous]].
-
-## Done when
-
-Both examples check, and `rw(h)` changes `A` in `A * C` for matrices of three different sizes.

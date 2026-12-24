@@ -25,7 +25,7 @@ Wanted: two loads, a shift, and two additions.
 ## What is there
 
 Theorems in `lib/native/examples/optimized.hthr` count what is left of each example, so each of these fails if the optimizer gets worse:
-arithmetic with constants, the same value once, unused values, a load of what was stored, tests that are known, a loop with a few known rounds, work before a loop, divisions by constants, two branches for `a && b`, stores that are overwritten.
+arithmetic with constants, the same value once, unused values, a load of what was stored, tests that are known, a loop with a few known rounds, work before a loop, divisions by constants, two branches for `a && b`, stores that are overwritten, a load that only one arm needs.
 
 ## What isn't
 

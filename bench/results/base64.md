@@ -1,20 +1,20 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 07:06 UTC, commit 74d79f5b5 with changes  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 11:13 UTC, commit 50e2567f4  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. Four places are computed with an addition each, which could be part of the store. `base64_lent`, which borrows the letters, compiles as well.
+Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. Six places are computed with an addition each, which could be part of the load or the store. `base64_lent`, which borrows the letters, compiles as well.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.06 (2.24) | 2.15 (2.39) | 1.92 (1.97) | 1.30 (1.31) |
-| 131,072 | 2.05 (3.04) | 2.66 (3.12) | 1.89 (1.96) | 1.30 (1.69) |
-| 4,194,304 | 2.46 (4.09) | 2.49 (4.09) | 2.64 (2.83) | 1.88 (2.69) |
-| instructions | 14.88 | 12.35 | 12.35 | 9.04 |
-| bytes of code | 608 | 161 | 161 | 178 |
+| 4,096 | 2.08 (2.08) | 1.94 (1.97) | 1.92 (1.97) | 1.27 (1.31) |
+| 131,072 | 2.04 (2.07) | 1.96 (1.96) | 1.94 (1.96) | 1.29 (1.31) |
+| 4,194,304 | 2.25 (2.47) | 2.59 (2.67) | 2.32 (2.70) | 1.59 (2.70) |
+| instructions | 13.17 | 12.35 | 12.35 | 9.04 |
+| bytes of code | 530 | 161 | 161 | 178 |
 
 ## Heather, `base64` is measured
 
@@ -123,21 +123,21 @@ Heather                                           gcc -O2
           jb <base64.before+0xa0>                     0.33  shl eax,0x8
           je <base64.before+0xa4>                     0.33  or eax,r8d
           jbe L2                                      0.33  shl eax,0x8
-          js L3                                       0.33  or eax,edx
+          js <base64.before+0xac>                     0.33  or eax,edx
           jp <base64.before+0x65>                     0.33  movzx edx,BYTE PTR [r9+0x494fc0]
           xor DWORD PTR [rdx],esi                     0.33  shl eax,0x8
           xor esi,DWORD PTR [rsi*1+0x39383736]        0.33  or eax,edx
           sub ebp,DWORD PTR [rdi]                     0.33  mov DWORD PTR [rdi-0x4],eax
 L1:                                                   0.33  cmp rsi,rcx
        ·  sub rsp,0x10                                0.33  jne L1
-       ·  mov rax,0x3                             L2:
+       ·  mov eax,0x3                             L2:
        ·  mov r10,r8                                     ·  ret
        ·  imul r10,rax                                      cs nop WORD PTR [rax+rax*1+0x0]
        ·  movabs rax,0x5555555555555555                     nop DWORD PTR [rax+rax*1+0x0]
-       ·  mov r11,0x0
+       ·  mov r11d,0x0
        ·  cmp r8,rax
        ·  setbe r11b
-       ·  mov rax,0x0
+       ·  mov eax,0x0
        ·  cmp r10,rcx
        ·  setbe al
        ·  and r11d,eax
@@ -145,38 +145,35 @@ L1:                                                   0.33  cmp rsi,rcx
        ·  shl rax,0x2
        ·  movabs r10,0x3fffffffffffffff
        ·  mov QWORD PTR [rsp+0x8],r15
-       ·  mov r15,0x0
+       ·  mov r15d,0x0
        ·  cmp r8,r10
        ·  setbe r15b
-       ·  mov r10,0x0
+       ·  mov r10d,0x0
        ·  cmp rax,rsi
-L2:
        ·  setbe r10b
-L3:
        ·  and r15d,r10d
+L2:
        ·  and r11d,r15d
        ·  mov r15,QWORD PTR [rsp+0x8]
        ·  mov rax,r11
        ·  add rsp,0x10
        ·  ret
-L4:
+L3:
        ·  sub rsp,0x20
-       ·  lea rax,[rip+0xffffffffffffff36]
-       ·  mov rcx,0x0
-       ·  mov r9,0x0
+       ·  lea rax,[rip+0xffffffffffffff3d]
+       ·  mov ecx,0x0
+       ·  mov r9d,0x0
        ·  mov QWORD PTR [rsp],r12
        ·  mov QWORD PTR [rsp+0x8],r13
        ·  mov QWORD PTR [rsp+0x10],r14
        ·  mov QWORD PTR [rsp+0x18],r15
-L5:
-    0.34  cmp rcx,r8
-    0.34  jae L6
+       ·  cmp rcx,r8
+       ·  jae L5
+L4:
     0.33  movzx r10d,BYTE PTR [rdx+r9*1]
-    0.33  mov r11,r9
-    0.33  add r11,0x1
+    0.33  lea r11,[r9+0x1]
     0.33  movzx r11d,BYTE PTR [rdx+r11*1]
-    0.33  mov r12,r9
-    0.33  add r12,0x2
+    0.33  lea r12,[r9+0x2]
     0.33  movzx r12d,BYTE PTR [rdx+r12*1]
     0.33  mov r13,r10
     0.33  shr r13b,0x2
@@ -192,28 +189,27 @@ L5:
     0.33  or r10d,r13d
     0.33  movzx r10d,r10b
     0.33  movzx r10d,BYTE PTR [rax+r10*1]
-    0.33  mov r13,r14
-    0.33  add r13,0x1
+    0.33  lea r13,[r14+0x1]
     0.33  mov BYTE PTR [rdi+r13*1],r10b
     0.33  and r11d,0xf
     0.33  shl r11b,0x2
     0.33  mov r10,r12
     0.33  shr r10b,0x6
     0.33  or r11d,r10d
-    0.33  movzx r10d,r11b
-    0.33  movzx r10d,BYTE PTR [rax+r10*1]
-    0.33  mov r11,r14
-    0.33  add r11,0x2
+    0.33  movzx r11d,r11b
+    0.33  movzx r10d,BYTE PTR [rax+r11*1]
+    0.33  lea r11,[r14+0x2]
     0.33  mov BYTE PTR [rdi+r11*1],r10b
     0.33  and r12d,0x3f
-    0.33  movzx r10d,r12b
-    0.33  movzx r10d,BYTE PTR [rax+r10*1]
+    0.33  movzx r12d,r12b
+    0.33  movzx r10d,BYTE PTR [rax+r12*1]
     0.33  add r14,0x3
     0.33  mov BYTE PTR [rdi+r14*1],r10b
     0.33  add rcx,0x1
     0.33  add r9,0x3
-    0.33  jmp L5
-L6:
+    0.33  cmp rcx,r8
+    0.33  jb L4
+L5:
        ·  mov r12,QWORD PTR [rsp]
        ·  mov r13,QWORD PTR [rsp+0x8]
        ·  mov r14,QWORD PTR [rsp+0x10]
@@ -222,51 +218,40 @@ L6:
        ·  mov rdx,rsi
        ·  add rsp,0x20
        ·  ret
-L7:
-       ·  sub rsp,0x10
-       ·  mov rax,0x0
+L6:
        ·  cmp rsi,0x0
-       ·  sete al
-       ·  mov r10,0x0
-       ·  cmp rcx,0x0
-       ·  sete r10b
-       ·  or eax,r10d
-       ·  mov r10,rdx
-       ·  sub r10,rdi
-       ·  mov r11,rdi
-       ·  sub r11,rdx
-       ·  mov QWORD PTR [rsp+0x8],r15
-       ·  mov r15,0x0
-       ·  cmp rsi,r10
-       ·  setbe r15b
-       ·  mov r10,0x0
-       ·  cmp rcx,r11
-       ·  setbe r10b
-       ·  and r15d,r10d
-       ·  or eax,r15d
-       ·  cmp al,0x0
        ·  je L8
-       ·  mov rax,0x1
-       ·  mov r15,QWORD PTR [rsp+0x8]
-       ·  jmp L9
+       ·  cmp rcx,0x0
+       ·  je L8
+       ·  mov rax,rdx
+       ·  sub rax,rdi
+       ·  cmp rsi,rax
+       ·  ja L7
+       ·  mov rax,rdi
+       ·  sub rax,rdx
+       ·  cmp rcx,rax
+       ·  jbe L8
+          mov eax,0x0
+          jmp L9
+L7:
+          mov eax,0x0
+          jmp L9
 L8:
-          mov rax,0x0
-          cmp rsi,0x0
-          sete al
-          mov r15,QWORD PTR [rsp+0x8]
+       ·  mov eax,0x1
 L9:
-       ·  add rsp,0x10
        ·  ret
 a call starts here:
-       ·  call L7
+       ·  call L6
        ·  cmp eax,0x0
        ·  jne L10
           ud2
 L10:
        ·  call L1
        ·  cmp eax,0x0
-       ·  jne L4
+       ·  jne L3
           ud2
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
-`code` in bench/programs.toml is `2cdb7e94cdf78f3f` for this machine code.
+`instructions` in bench/programs.toml is 13.17 for this machine code.

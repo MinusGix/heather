@@ -22,7 +22,9 @@ const BARS: &str = "|x|";
 pub(super) const JOINED: &str = "++";
 /// What the parser calls `xs ++ ys`.
 pub(super) const CONCAT: &str = "Concat";
-const SYMBOLS: [&str; 5] = [POWER, "∑", "∏", WITHIN, JOINED];
+/// `Aᵀ`. The parser makes it a call, as for `xs ++ ys`.
+pub(super) const TRANSPOSED: &str = "ᵀ";
+const SYMBOLS: [&str; 7] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES];
 
 /// Something written with one of the symbols that isn't an operator elsewhere.
 #[derive(Clone, Copy)]
@@ -38,9 +40,11 @@ impl Module {
         let given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
         let refuse = |e: String| Err(tactics::err(e).at(op.span));
         let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == ast[op.kind]) else {
-            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++` or `|_| <=`", ast[op.kind]))
+            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, or `*` for two types", ast[op.kind]))
         };
-        if given != 2 { return refuse(format!("`{symbol}` takes two values, and this function takes {given}")) }
+        let (takes, values) = if symbol == TRANSPOSED { (1, "one value") } else { (2, "two values") };
+        if given != takes { return refuse(format!("`{symbol}` takes {values}, and this function takes {given}")) }
+        if symbol == two_types::TIMES && let Some(why) = self.refuses_times(id) { return refuse(why) }
         self.notations.push((symbol, id));
         let name = self.global_name(id);
         self.delta.designations.push(registry::DesignationRow { op: format!("{}{symbol}", declared::DECLARED), class_sym: name.clone(), method_sym: name });
@@ -59,13 +63,15 @@ impl Module {
         if let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == symbol) { self.notations.push((symbol, id)); }
     }
 
-    /// The function that `xs ++ ys` calls.
-    pub(super) fn joined(&self) -> Result<u32> {
-        let mut ids = self.notations.iter().filter(|n| n.0 == JOINED && self.knows(n.1)).map(|n| n.1);
+    /// The function that `xs ++ ys` or `Aᵀ` calls, if `name` is one of these.
+    pub(super) fn called_by(&self, name: &str) -> Result<Option<u32>> {
+        let symbol = match name { CONCAT => JOINED, TRANSPOSED => TRANSPOSED, _ => return Ok(None) };
+        let mut ids = self.notations.iter().filter(|n| n.0 == symbol && self.knows(n.1)).map(|n| n.1);
         match (ids.next(), ids.next()) {
-            (Some(id), None) => Ok(id),
-            (None, _) => Err(tactics::err("`++` has no meaning here. `import std::data::list::list;` has the one on lists")),
-            (Some(a), Some(b)) => Err(tactics::err(format!("`++` has two meanings here, `{}` and `{}`", self.global_name(a), self.global_name(b)))),
+            (Some(id), None) => Ok(Some(id)),
+            (None, _) if symbol == JOINED => Err(tactics::err("`++` has no meaning here. `import std::data::list::list;` has the one on lists")),
+            (None, _) => Err(tactics::err(format!("`{symbol}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"))),
+            (Some(a), Some(b)) => Err(tactics::err(format!("`{symbol}` has two meanings here, `{}` and `{}`", self.global_name(a), self.global_name(b)))),
         }
     }
 
@@ -128,7 +134,7 @@ impl Elab<'_, '_> {
             let ty = self.a.put(Pi(E::NAT, item))?;
             (self.check(body, ty, d)?, t)
         } else {
-            let (f, ty) = self.infer(body, d)?;
+            let (f, ty) = self.terms(op, n, body, d)?;
             let ty = self.a.zonk(ty)?;
             let Pi(_, item) = self.a.get(ty) else { return Err("the term of a sum".into()) };
             // The type of the terms doesn't depend on `i`.
@@ -138,6 +144,74 @@ impl Elab<'_, '_> {
         let item = if self.is_nat(item, d)? { E::NAT } else { item };
         let g = self.symbol_at(self.ast[op.kind], item, d).map_err(|e| e.at(op.span))?;
         Ok((self.a.apply(g, &[n, f])?, item))
+    }
+
+    /// The terms of a sum up to `n`, as a function of `i`. A proof in one of
+    /// them can use `i < n`. The function is about all numbers, so this is only
+    /// possible if the proof isn't a part of the term, as in `A[i, j]` for a
+    /// matrix that has a value everywhere.
+    fn terms(&mut self, op: s::Name, n: E, body: Index, d: usize) -> Result<(E, E)> {
+        let (X::Lambda(ps, term), Some([.., lt])) = (&self.ast[body].kind, self.module.operations()) else { return self.infer(body, d) };
+        let (&term, [p]) = (term, ps.as_slice()) else { return self.infer(body, d) };
+        if !self.may_leave_out(term) { return self.infer(body, d) }
+        let (known, open) = (self.facts.len(), self.a.open_count());
+        let (mut used, mut closed, mut claim) = (false, true, String::new());
+        let found = self.tried(|el| {
+            let outer = std::mem::take(&mut el.unfilled);
+            let start = el.ctx.len();
+            el.ctx.push((Some(p.kind.name.kind), E::NAT));
+            let (lt, i, n) = (el.a.put(Global(lt, 0))?, el.a.put(Var(0))?, el.a.shift(n, 1)?);
+            let below = el.a.apply(lt, &[i, n])?;
+            claim = el.format_local(below, el.ctx.len());
+            let (nothing, mut ty) = (el.a.put(solve::Node::Triv(0))?, E::NAT);
+            let x = el.assuming(&[(nothing, below)], None, |el| {
+                let (x, t) = el.infer(term, d)?;
+                // What it leaves out can't be found later, without this fact.
+                for group in el.groups()? { el.fill(&group, false)?; }
+                el.resolve_known()?;
+                let (x, t) = (el.a.zonk(x)?, el.a.zonk(t)?);
+                closed = el.a.unsolved(x)? == 0 && el.a.unsolved(t)? == 0 && el.a.open_count() == open;
+                used = el.a.depends_on(x, 0, 0)? || el.a.depends_on(t, 0, 0)?;
+                ensure(closed && !used, "the terms of a sum")?;
+                ty = el.a.sub(t, nothing)?;
+                Ok(x)
+            })?;
+            el.unfilled = outer;
+            el.locals.retain(|&i| i < start);
+            el.ctx.truncate(start);
+            Ok((el.a.put(Lam(E::NAT, x))?, el.a.put(Pi(E::NAT, ty))?))
+        })?;
+        self.facts.truncate(known);
+        let e = match found { Ok(found) => return Ok(found), Err(e) => e };
+        // Without the fact, as a term where something is still open.
+        if !closed { return self.infer(body, d) }
+        let plain = self.tried(|el| {
+            let before = el.unfilled.len();
+            let found = el.infer(body, d)?;
+            ensure(!used || el.unfilled.len() == before, "the terms of a sum")?;
+            Ok(found)
+        })?;
+        plain.map_err(|_| if used {
+            let [op, i] = [op, p.kind.name].map(|x| self.ast[x.kind]);
+            let none = if op == "∏" { 1 } else { 0 };
+            tactics::err(format!("`{op}` needs a term for every number `{i}`, and this one is only there for `{claim}`. Write `if {claim} {{ … }} else {{ {none} }}`")).at(self.ast[term].span)
+        } else { e })
+    }
+
+    /// Whether something in this could need a proof that isn't written.
+    fn may_leave_out(&self, term: Index) -> bool {
+        if self.wants_facts(term) { return true }
+        let (mut todo, mut stmts) = (vec![term], vec![]);
+        while let Some(i) = todo.pop() {
+            if let X::Call(h, _) = &self.ast[i].kind && self.notated(i).is_none() {
+                match &self.ast[*h].kind {
+                    X::Path(p) if p.len() == 1 && self.local(p[0].kind).is_some() => {}
+                    _ => return true,
+                }
+            }
+            condition::parts(self.ast, i, &mut todo, &mut stmts);
+        }
+        false
     }
 
     /// The `x` of `|x|`.

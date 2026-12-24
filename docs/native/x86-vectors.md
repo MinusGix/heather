@@ -84,6 +84,30 @@ library already had. The state is eight words in memory in their usual order, so
 that `SHA256RNDS2` wants and back. [`Quads`](../../lib/x86/Thread/Quads.hthr) keeps track of that: `Quad(x, a, b, c, d)` says
 that `x` has these four words, and there's a theorem for each instruction that moves them.
 
+[A whole message](../../lib/x86/Thread/Programs/Sha256Blocks.hthr) takes 229 bytes of code: a loop over the blocks, and in it a loop with
+four rounds in each turn. The proof has three layers, and each knows only the one below:
+
+1. [`ShaWords`](../../lib/x86/Thread/ShaWords.hthr) says what each instruction leaves in its four lanes. SHA256MSG1, PALIGNR, PADDD and
+   SHA256MSG2 together are `Sha2::next_four`, the function in [the library](../../lib/std/crypto/sha2_schedule.hthr) that makes four words of the
+   message schedule from the sixteen before.
+2. [`ShaState`](../../lib/x86/Thread/ShaState.hthr) says that one turn of the loop is `Sha2::turn` of the library, for all six registers at
+   once, and [`ShaBlocks`](../../lib/x86/Thread/ShaBlocks.hthr) that PSHUFB gives the words of a block as the standard reads them.
+3. The program is left with addresses and counting. Its invariant is the library's own, `Sha2::Turned`.
+
+So nothing about bits is in the proof of the program, and the kernel never computes a lane there.
+
+## AES and GCM
+
+`std::crypto::aes` is the cipher as FIPS 197 writes it, and [`AesRounds`](../../lib/x86/Thread/AesRounds.hthr) says of each
+instruction which part of it that is. AESENC is one round. AESDEC is a round of the standard's *equivalent inverse cipher*, where
+the keys in the middle go through AESIMC first. AESKEYGENASSIST has the two words that the key schedule needs.
+[The program](../../lib/x86/Thread/Programs/AesBlock.hthr) is one loop for both directions and all sizes of keys.
+
+GCM reads the bits of a block in the opposite order from PCLMULQDQ. Most code turns the bits around, or shifts every product by one.
+[`std::crypto::ghash`](../../lib/std/crypto/ghash.hthr) needs neither: multiplying as the processor does gives the product of the standard, except
+that it's off by one fixed factor. So one stores the key times `x`, once. The theorem is `Gcm::reduced_times`, and
+[the program](../../lib/x86/Thread/Programs/GhashBlocks.hthr) takes six products for a block.
+
 ## Floating point and MXCSR
 
 Single and double precision are covered, with SSE and VEX, for scalars and packed lanes: arithmetic, square root, FMA,

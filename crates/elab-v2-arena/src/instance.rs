@@ -188,6 +188,7 @@ impl Elab<'_, '_> {
 
     pub fn defer(&mut self, ty: E) -> Result<E> {
         let hole = self.a.fresh(self.ctx, ty)?;
+        self.a.asked_about(ty)?;
         self.pending.push(Goal {
             hole,
             ty,
@@ -582,6 +583,7 @@ impl<'a> Search<'a> {
         } else if let Some(mk) = memo_key && start.is_none() {
             failed.insert(mk);
         }
+        module.missing.no_instance(&key);
         Err(NONE.into())
     }
 }

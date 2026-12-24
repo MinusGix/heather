@@ -63,11 +63,11 @@ Verified building blocks:
      an axiom (via `state()`) so later declarations that cite it still check
      without cascading false errors.
    - On failure of a `fn` or nominal declaration (`inductive`, `struct`,
-     `coinductive`, `mutual`), record its error and record its declared names in
-     a `failed_decls` set. If a later declaration fails while mentioning one of
-     those names, report a brief hint naming the broken declaration instead of a
-     misleading cascade error (unless it fails for an unrelated reason before
-     touching the broken name).
+     `coinductive`, `mutual`), record its error and tell the `Module` which names
+     and which instance are missing (`Module::leave_out`). If a later declaration
+     looks for one of them and fails, report a brief hint naming the broken
+     declaration instead of a misleading cascade error. A local variable with such a
+     name is no use of it, and the name never means an imported declaration instead.
    - Keep going through the rest of the file so one broken declaration never
      hides errors in later ones.
 4. **Matching `heather check` error texts without loading all imports.**
@@ -93,7 +93,9 @@ What a file may use at its start without importing it (operators, tactics,
 tables such as `rw`, helpers) is `lazy::Needs`. `Filter::of`, `import_order`,
 `registry_cache::registered`, `implied_by`, `visibility_of` and `attempt` are
 the same functions too. Only the walk over the declarations is the editor's own,
-because the checker stops at the first error and the editor goes on.
+because the checker stops at the first error and the editor goes on. When a module
+fails, `heather check` takes the same walk over it to find its other errors
+(`every_error` in `crates/k1-modules/src/editor.rs`).
 
 1. **The imports stay** while their files are the same. The time and the length
    of a file say so. A file that is less than two seconds old when it is read is
@@ -298,8 +300,8 @@ places, on a machine with 4 cores and nothing else to do (2026-12-24).
   in question 25, one for the library for all projects.
 - **131. May `heather check` go on after an error the way the editor does?** Then
   it reports every error, and there is one way to go on
-  ([issue](../../issues/check-reports-every-error.md)). *Recommended:* yes, right
-  after this.
+  ([issue](../../issues/check-reports-every-error.md)). *Recommended:* yes. Done
+  on 2026-12-24.
 - **132. How does Zed show the goal?** An extension can't have a panel there. It
   shows with the hover, and an open `?goal` as an error. A file with the goal
   at the cursor, open in a preview beside the text, would be possible.

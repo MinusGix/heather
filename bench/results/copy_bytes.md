@@ -1,20 +1,20 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-24 07:06 UTC, commit 74d79f5b5 with changes  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 11:13 UTC, commit 50e2567f4  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One byte goes over in each round, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same.
+Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.82 (0.82) | 0.01 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
-| 524,288 | 0.82 (0.82) | 0.07 (0.07) | 0.07 (0.07) | 0.06 (0.07) |
-| 16,777,216 | 1.74 (1.90) | 0.24 (0.28) | 0.23 (0.26) | 0.25 (0.32) |
-| instructions | 6.19 | 0.10 | 0.10 | 0.09 |
-| bytes of code | 238 | 17 | 17 | 12 |
+| 16,384 | 0.66 (0.67) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
+| 524,288 | 0.67 (0.78) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) |
+| 16,777,216 | 1.50 (1.71) | 0.24 (0.25) | 0.24 (0.27) | 0.25 (0.26) |
+| instructions | 5.13 | 0.10 | 0.10 | 0.09 |
+| bytes of code | 177 | 17 | 17 | 12 |
 
 ## Heather
 
@@ -70,75 +70,64 @@ void copy_bytes(uint8_t *restrict to, const uint8_t *restrict from, size_t n) {
 In front of each instruction is how often it runs for one byte. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                     gcc -O2
-L1:                                                ·  test rdx,rdx
-       ·  mov rax,0x0                              ·  je L1
-L2:                                                ·  jmp <_init+0x38>
-    1.00  cmp rax,r8                                  nop WORD PTR [rax+rax*1+0x0]
-    1.00  jae L3                            L1:
-    1.00  movzx ecx,BYTE PTR [rdx+rax*1]              ret
-    1.00  mov BYTE PTR [rdi+rax*1],cl                 cs nop WORD PTR [rax+rax*1+0x0]
-    1.00  add rax,0x1                                 nop DWORD PTR [rax+rax*1+0x0]
-    1.00  jmp L2                                   ·  in .plt
-L3:                                             0.08  in __memcpy_avx512_unaligned_erms
+Heather                                      gcc -O2
+L1:                                                 ·  test rdx,rdx
+       ·  mov eax,0x0                               ·  je L1
+       ·  cmp rax,r8                                ·  jmp <_init+0x38>
+       ·  jae L3                                       nop WORD PTR [rax+rax*1+0x0]
+L2:                                          L1:
+    1.00  movzx ecx,BYTE PTR [rdx+rax*1]               ret
+    1.00  mov BYTE PTR [rdi+rax*1],cl                  cs nop WORD PTR [rax+rax*1+0x0]
+    1.00  add rax,0x1                                  nop DWORD PTR [rax+rax*1+0x0]
+    1.00  cmp rax,r8                                ·  in .plt
+    1.00  jb L2                                  0.08  in __memcpy_avx512_unaligned_erms
+L3:
        ·  mov rax,rdi
        ·  mov rdx,rsi
        ·  ret
 L4:
-       ·  mov rax,0x0
+       ·  mov eax,0x0
        ·  cmp r8,rsi
        ·  setbe al
-       ·  mov r10,0x0
+       ·  mov r10d,0x0
        ·  cmp r8,rcx
        ·  setbe r10b
        ·  and eax,r10d
        ·  ret
 L5:
-       ·  sub rsp,0x10
-       ·  mov rax,0x0
        ·  cmp rsi,0x0
-       ·  sete al
-       ·  mov r10,0x0
+       ·  je L7
        ·  cmp rcx,0x0
-       ·  sete r10b
-       ·  or eax,r10d
-       ·  mov r10,rdx
-       ·  sub r10,rdi
-       ·  mov r11,rdi
-       ·  sub r11,rdx
-       ·  mov QWORD PTR [rsp+0x8],r15
-       ·  mov r15,0x0
-       ·  cmp rsi,r10
-       ·  setbe r15b
-       ·  mov r10,0x0
-       ·  cmp rcx,r11
-       ·  setbe r10b
-       ·  and r15d,r10d
-       ·  or eax,r15d
-       ·  cmp al,0x0
-       ·  je L6
-       ·  mov rax,0x1
-       ·  mov r15,QWORD PTR [rsp+0x8]
-       ·  jmp L7
+       ·  je L7
+       ·  mov rax,rdx
+       ·  sub rax,rdi
+       ·  cmp rsi,rax
+       ·  ja L6
+       ·  mov rax,rdi
+       ·  sub rax,rdx
+       ·  cmp rcx,rax
+       ·  jbe L7
+          mov eax,0x0
+          jmp L8
 L6:
-          mov rax,0x0
-          cmp rsi,0x0
-          sete al
-          mov r15,QWORD PTR [rsp+0x8]
+          mov eax,0x0
+          jmp L8
 L7:
-       ·  add rsp,0x10
+       ·  mov eax,0x1
+L8:
        ·  ret
 a call starts here:
        ·  call L5
        ·  cmp eax,0x0
-       ·  jne L8
+       ·  jne L9
           ud2
-L8:
+L9:
        ·  call L4
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          xchg ax,ax
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `bfd81484ea2ed72f` for this machine code.
+`instructions` in bench/programs.toml is 5.13 for this machine code.

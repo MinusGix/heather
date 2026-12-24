@@ -1,4 +1,5 @@
-use heather_syntax_v2::{Kind, Surface, format_ast, lex, parse_decl, parse_file};
+use heather_syntax_v2::{Item, Kind, Surface, format_ast, lex, parse_decl, parse_file};
+use std::{fs, path::{Path, PathBuf}};
 
 fn canonical(src: &str) -> String {
     let a = parse_file(src);
@@ -75,7 +76,7 @@ fn patterns_and_rest_updates() {
             }
         }
     ");
-    for spelling in ["extends Base, Limit(n) as bound", "snd := (a, b), .. } <-",
+    for spelling in ["extends Base, Limit(n) as bound", "{ fst, snd := (a, b), .. } =>",
                      "Child { x, y := Some(v), .. }", "C(.., y := v)", ".. := by solve()"] {
         assert!(out.contains(spelling), "{out}");
     }
@@ -163,31 +164,55 @@ fn qualified_headers_keep_prefixes_by_occurrence() {
     }
 }
 
-#[test]
-fn promoted_library_round_trips() {
-    use std::{fs, path::Path};
-
-    fn check(dir: &Path) -> usize {
-        let mut files = 0;
+/// Every file of the library.
+fn files() -> Vec<(PathBuf, String)> {
+    let (mut dirs, mut files) = (vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib")], vec![]);
+    while let Some(dir) = dirs.pop() {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
-                files += check(&path);
+                dirs.push(path);
             } else if path.extension().is_some_and(|ext| ext == "hthr") {
-                eprintln!("{}", path.display());
-                canonical(&fs::read_to_string(&path).unwrap());
-                files += 1;
+                let text = fs::read_to_string(&path).unwrap();
+                files.push((path, text));
             }
         }
-        files
     }
+    files
+}
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    assert!(check(&root) >= 89);
+#[test]
+fn promoted_library_round_trips() {
+    let files = files();
+    assert!(files.len() >= 89);
+    for (path, text) in files {
+        eprintln!("{}", path.display());
+        canonical(&text);
+    }
 }
 
 #[test]
 fn equality_in_while_guard() {
     let out = canonical("fn forever() { while True = True { n := n + 1 } }");
     assert!(out.contains("while True == True {"));
+}
+
+/// `exprs_of` finds the parts of a declaration by a binary search. So the order
+/// that it counts on has to hold for all sugar, and for what is added later.
+#[test]
+fn expressions_of_a_declaration_are_together() {
+    let mut rules = 0;
+    for (path, text) in files() {
+        let mut ast = parse_file(&text);
+        let parsed = ast.exprs.len();
+        ast.add_rules();
+        rules += usize::from(ast.exprs.len() > parsed);
+        for d in ast.decls.iter().filter(|d| !matches!(d.kind.item, Item::Import(..))) {
+            let found = ast.exprs_of(d.span);
+            let all = ast.exprs[..parsed].iter().filter(|x| d.span.start <= x.span.start && x.span.end <= d.span.end).count();
+            assert!(found.len() == all && found.iter().all(|x| d.span.start <= x.span.start && x.span.end <= d.span.end),
+                "{}: {:?}", path.display(), &text[d.span.start as usize..d.span.end as usize]);
+        }
+    }
+    assert!(rules > 0, "no file with a `rule theorem`");
 }

@@ -87,6 +87,15 @@ induction on what is left. A processor may also stop before it has done anything
 The assumption that instructions aren't interrupted forever counts an instruction as done only when it has finished, not when it stopped
 halfway.
 
+### Who makes sure that the direction flag is clear
+
+`rep movsb` copies upwards if the flag DF is clear and downwards if it's set. The calling rules on Linux promise that it's clear at each call. We don't have to believe that. Decided with Minus on 2026-12-24 (questions 163 and 170):
+
+- **At each border the code sets it:** `cld` is the first instruction of a program, and of each function that others may call from C. After a call of outside code it stands again. That is one cheap instruction for each crossing, and it makes a wrong flag right, where a test could only stop the program.
+- **Inside, it's a theorem.** Each of our functions is given a clear flag and gives one back. It becomes part of `Called` and `HasReturned` in [Calls.hthr](../../lib/x86/Thread/Calls.hthr), and no longer something that the programs with REP ask for themselves. No instruction that the compiler writes sets the flag.
+
+So nothing is assumed about whoever calls. The library's `copy` then becomes `rep movsb` without a test. [A loop that copies by hand](../../issues/optimizer-loop-that-copies.md) comes after it.
+
 ## What checking costs
 
 For code without jumps, in thousands of steps:
@@ -126,6 +135,10 @@ Each is proved from its bytes to the full machine, in [`Programs`](../../lib/x86
 | [`Popcount`](../../lib/x86/Thread/Programs/Popcount.hthr) | a bit trick: the number of set bits without POPCNT |
 | [`MulRow`](../../lib/x86/Thread/Programs/MulRow.hthr) | two carry chains at once, with MULX, ADCX and ADOX |
 | [`MemchrAvx`](../../lib/x86/Thread/Programs/MemchrAvx.hthr) | 32 bytes at a time, with two loops |
+| [`SumLanes`](../../lib/x86/Thread/Programs/SumLanes.hthr) | a plain `for` loop over 32-bit words, eight at a time with SSE2, by the library's theorem about lanes |
 | [`Sha256Rounds`](../../lib/x86/Thread/Programs/Sha256Rounds.hthr) | four rounds of SHA-256, against the library's specification |
+| [`Sha256Blocks`](../../lib/x86/Thread/Programs/Sha256Blocks.hthr) | SHA-256 of any number of blocks, from the bytes of the message, with a loop in a loop |
+| [`AesBlock`](../../lib/x86/Thread/Programs/AesBlock.hthr) | one block of AES in either direction, for keys of every size |
+| [`GhashBlocks`](../../lib/x86/Thread/Programs/GhashBlocks.hthr) | the hash of GCM over any number of blocks, with PCLMULQDQ |
 | [`RepMovs`](../../lib/x86/Thread/Programs/RepMovs.hthr), [`RepStos`](../../lib/x86/Thread/Programs/RepStos.hthr) | `memcpy` and `memset` in one repeated instruction |
 | [`MulAdd`](../../lib/x86/Thread/Programs/MulAdd.hthr) | `a * b + c` on doubles, for every rounding mode |

@@ -1,0 +1,33 @@
+// The server at work, on very small heaps.
+import std::word;
+import std::num;
+import std::memory::heap;
+import self::store;
+import self::growing;
+import self::server;
+
+// Three pages, one of them for the heap's own table. A table for 3 entries is a block of 21
+// words. For the fourth key it takes one of 42 words, which needs the other page.
+fn three_pages(old: u64) → State<Alone(3)>(3) { State::new(replicate(1536, old), by omega, Region::mk(by omega, by omega), Alone::mk(), le_refl(_), Refl()) }
+
+fn replies(old: u64, requests: List<Request>) → List<Reply> {
+    match Store::new(heap(3), three_pages(old)) {
+        refused(_) => Nil,
+        begun(s, _) => (Store::serve(s, requests)).fst
+    }
+}
+
+theorem it_grows: replies(9, [Request::set(5, 50), Request::set(6, 60), Request::set(5, 51), Request::set(7, 70), Request::set(8, 80), Request::remove(6), Request::get(6), Request::get(5), Request::get(8)]) = [Reply::done(None), Reply::done(None), Reply::done(Some(50)), Reply::done(None), Reply::done(None), Reply::done(Some(60)), Reply::done(None), Reply::done(Some(51)), Reply::done(Some(80))] { Refl() }
+
+// Two pages. There is no page for a larger table, so the fourth key is refused. A key that is
+// there can still change, and after a removal there is room again.
+fn two_pages(old: u64) → State<Alone(2)>(2) { State::new(replicate(1024, old), by omega, Region::mk(by omega, by omega), Alone::mk(), le_refl(_), Refl()) }
+
+fn few_replies(old: u64, requests: List<Request>) → List<Reply> {
+    match Store::new(heap(2), two_pages(old)) {
+        refused(_) => Nil,
+        begun(s, _) => (Store::serve(s, requests)).fst
+    }
+}
+
+theorem it_is_busy: few_replies(9, [Request::set(1, 10), Request::set(2, 20), Request::set(3, 30), Request::set(4, 40), Request::set(3, 31), Request::remove(1), Request::set(4, 41)]) = [Reply::done(None), Reply::done(None), Reply::done(None), Reply::busy, Reply::done(Some(30)), Reply::done(Some(10)), Reply::done(None)] { Refl() }

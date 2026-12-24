@@ -40,7 +40,7 @@ theorem a: 1 = 2 { Refl() }
 theorem b: 1 = 3 { Refl() }
 ```
 
-Today only `a` is reported, and likewise only the first `?hole`. It helps every person, every agent and the editor on every file.
+Done on 2026-12-24: both are reported, and every `?hole`. Before, it was only the first.
 
 **2. Each arm knows its case.** Medium. `crates/syntax-v2/src/parser.rs`, `crates/elab-v2-arena/src/nominal.rs`. [match-arm-equation-k1](../../issues/match-arm-equation-k1.md), [match-eqbind-generalizes-passed-hypotheses](../../issues/match-eqbind-generalizes-passed-hypotheses.md)
 
@@ -166,7 +166,7 @@ The first five are programs that check today and mean something else than they s
 
 | What happens | Issue |
 | --- | --- |
-| `match r { mk(h := x, w := y) => x }` gives the first field, which is `w`. The names are dropped. | [named-and-partial-patterns](../../issues/named-and-partial-patterns.md) |
+| `match r { mk(h := x, w := y) => x }` gives the first field, which is `w`. The names are dropped. Repaired on 2026-12-24. | [named-and-partial-patterns](../../issues/named-and-partial-patterns.md) |
 | `fn half(n) { … half(n - 2) … }` calls the library's `half`, not itself, wherever a call isn't seen as recursion. So `half(9) = 3` checks for a function that always gives 0. Repaired on 2026-12-24. | [fn-recursion-means-the-function](../../issues/fn-recursion-means-the-function.md) |
 | `codata Stream<A> { … }` declares a finite type, so one can prove that no stream exists. Refused since 2026-12-24. | [codata-means-inductive](../../issues/codata-means-inductive.md) |
 | `partial fn`, and even `nonsense fn`, means `fn`. `while c invariant (1 = 2)` isn't checked. | [forms-that-are-read-and-ignored](../../issues/forms-that-are-read-and-ignored.md) |
@@ -204,7 +204,7 @@ Several sessions can work side by side, one folder each. Only the marked ones wa
 The most important group comes first, and the same inside each group.
 
 **1. Messages and commands: seeing what is wrong**
-- Only the first error of a run is shown: [check-reports-every-error](../../issues/check-reports-every-error.md). No editor support: [lsp-from-the-meta-layer](../../issues/lsp-from-the-meta-layer.md). Warnings and `--fix`: [lint-roadmap](../../issues/lint-roadmap.md). Errors that a program can read: [json-diagnostics](../../issues/json-diagnostics.md).
+- Only the first error of a run was shown, until 2026-12-24: [check-reports-every-error](../../issues/check-reports-every-error.md). No editor support: [lsp-from-the-meta-layer](../../issues/lsp-from-the-meta-layer.md). Warnings and `--fix`: [lint-roadmap](../../issues/lint-roadmap.md). Errors that a program can read: [json-diagnostics](../../issues/json-diagnostics.md).
 - Evaluate an expression, check one theorem, or a line without a file: [heather-eval](../../issues/heather-eval.md), [check-one-declaration](../../issues/check-one-declaration.md), [check-a-snippet](../../issues/check-a-snippet.md). The axioms of one theorem: [axioms-behind-a-theorem](../../issues/axioms-behind-a-theorem.md). A limit that says it was reached: [limits-flag](../../issues/limits-flag.md).
 
 **2. Writing programs and proofs**

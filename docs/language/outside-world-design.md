@@ -580,7 +580,7 @@ For the thread that owns `lib/native/machine`, for step 7. The issue is [linux-s
 The operation takes the first answer, and the calls made so far are a list too. A routine then *is* a function of all its arguments, and `Answers` can stay as it is.
 If no answer is left, the routine stops there. That is what makes the next point simple.
 
-*Answer from the machine code side (2026-12-24, nothing of it is built):* **a list without a register fits.** Three things make it so, and one changes:
+*Answer from the machine code side (2026-12-24). Built for `write`, as a routine whose code is given and not as an operation ([System calls](../native/compiler-design.md#system-calls)):* **a list without a register fits.** Three things make it so, and one changes:
 
 - *No words.* A type whose values take no words needs no place, so plans, slots and frames stay as they are. The state that the proofs carry gets one field for it, which every instruction but a system call leaves alone.
 - *Old values are refused.* Each thing is treated like a buffer, with a version. A call makes a new version, as a store does. Code that uses `out` as it was before the call is refused, as for an old buffer. So the last point of 6 comes with this.

@@ -2,37 +2,37 @@
 
 Written by `scripts/race`. [How to read it](../README.md), and [what would help most](../what-would-help.md).
 
-2026-12-24 07:06 UTC, commit 74d79f5b5 with changes  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 11:13 UTC, commit 50e2567f4  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-24 of 24 programs compile. In the middle, their code takes 1.6 times as long as that of `gcc -O2`.
+24 of 24 programs compile. In the middle, their code takes 1.3 times as long as that of `gcc -O2`.
 
 The numbers are cycles for one item, with data that fits in the first cache. A page for each program has the larger sizes and the machine code.
 
 | program | an item is a | Heather | gcc -O2 | gcc -O3 native | rustc -O | Heather ÷ gcc -O2 | why |
 |---|---|--:|--:|--:|--:|--:|---|
-| [sum](sum.md) | word | 1.00 | 0.97 | 0.39 | 0.37 | **1.0** | The same loop as gcc's, with two instructions more: a jump back, and one that clears the upper half of a word that is clear already |
-| [dot](dot.md) | word | 1.49 | 0.95 | 0.51 | 0.72 | **1.6** | One loop, as with gcc |
-| [prefix_sums](prefix_sums.md) | word | 1.00 | 1.00 | 0.92 | 0.78 | **1.0** | As fast as gcc -O2, with one loop for the buffer and the total |
-| [copy_bytes](copy_bytes.md) | byte | 0.82 | 0.01 | 0.02 | 0.02 | **55.6** | One byte goes over in each round, and gcc sees that the loop is `memcpy` |
-| [reverse](reverse.md) | word | 0.98 | 0.91 | 0.15 | 0.93 | **1.1** | As fast as gcc -O2, although the place on the right is computed anew in each round |
-| [find_byte](find_byte.md) | byte | 0.99 | 0.97 | 0.98 | 0.99 | **1.0** | As fast as gcc, with one test for each part of `i < n && …` |
-| [count_bits](count_bits.md) | word | 4.11 | 4.57 | 0.28 | 2.11 | **0.9** | Each word is counted with masks and a multiplication |
-| [fnv1a](fnv1a.md) | byte | 3.68 | 3.90 | 3.54 | 3.90 | **0.9** | Each byte waits for the multiplication before it, so there is nothing to win but the loop |
-| [crc32](crc32.md) | byte | 6.60 | 7.80 | 7.83 | 7.30 | **0.8** | As fast as gcc, since each byte waits for the load before it |
-| [sha256_block](sha256_block.md) | byte | 19.52 | 11.19 | 10.63 | 12.33 | **1.7** | There are more values than registers, so seven moves in a round go to the stack and seven come back, and a rotation takes five instructions and not one |
-| [lower_bound](lower_bound.md) | search | 200.35 | 214.39 | 212.24 | 207.66 | **0.9** | One loop with one load and one division by 2, which is a shift |
-| [hash_probe](hash_probe.md) | lookup | 53.51 | 43.03 | 40.42 | 42.23 | **1.2** | One loop with one load |
-| [parse_decimal](parse_decimal.md) | number | 43.55 | 32.27 | 33.07 | 24.12 | **1.3** | One loop with one load |
-| [utf8_valid](utf8_valid.md) | byte | 6.78 | 1.28 | 1.33 | 1.29 | **5.3** | One loop, but each round loads four bytes, with a test for each, before it asks whether the first is a letter by itself |
-| [base64](base64.md) | byte | 2.06 | 2.15 | 1.92 | 1.30 | **1.0** | Nearly as fast as gcc |
-| [bubble_pass](bubble_pass.md) | word | 4.90 | 1.26 | 0.96 | 4.90 | **3.9** | The stores are behind an `if`, as in C, and a round has three instructions more than gcc's: two moves of the index, and a jump back |
-| [insertion_sort](insertion_sort.md) | word | 56.81 | 40.51 | 42.60 | 49.99 | **1.4** | The inner loop has 12 instructions, and gcc's 8 |
-| [quicksort](quicksort.md) | word | 171.56 | 150.52 | 144.51 | 137.65 | **1.1** | One loop for the buffer and the place |
-| [heapsort](heapsort.md) | word | 227.92 | 213.00 | 200.47 | 186.07 | **1.1** | The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2` |
-| [merge](merge.md) | word | 2.71 | 2.90 | 2.08 | 2.70 | **0.9** | Faster than gcc -O2 here, with nearly the same instructions |
-| [sieve](sieve.md) | byte | 2.21 | 1.71 | 1.66 | 1.84 | **1.3** | The step of the inner loop is tested in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap |
-| [matmul](matmul.md) | product | 1.90 | 0.74 | 0.31 | 0.66 | **2.6** | All three loops are ours |
-| [levenshtein](levenshtein.md) | entry | 4.94 | 6.18 | 6.12 | 3.14 | **0.8** | Faster than gcc -O2, with one loop and no saves in it |
-| [add_big](add_big.md) | word | 13.69 | 3.91 | 3.95 | 3.31 | **3.5** | The carry comes from two jumps that nobody can predict, and gcc and Rust find it without one |
+| [sum](sum.md) | word | 0.98 | 0.96 | 0.39 | 0.37 | **1.0** | The same loop as gcc's, instruction for instruction |
+| [dot](dot.md) | word | 1.00 | 0.99 | 0.49 | 0.70 | **1.0** | The same loop as gcc's, instruction for instruction |
+| [prefix_sums](prefix_sums.md) | word | 1.00 | 1.00 | 0.96 | 1.00 | **1.0** | As fast as gcc -O2, with one loop for the buffer and the total |
+| [copy_bytes](copy_bytes.md) | byte | 0.66 | 0.02 | 0.02 | 0.02 | **28.8** | Five instructions copy one byte, and gcc sees that the loop is `memcpy` |
+| [reverse](reverse.md) | word | 0.98 | 0.97 | 0.14 | 0.96 | **1.0** | As fast as gcc -O2, although the place on the right is computed anew in each round, and gcc steps two pointers |
+| [find_byte](find_byte.md) | byte | 0.98 | 0.95 | 0.93 | 0.97 | **1.0** | As fast as gcc, with two tests in a round, as the source has them |
+| [count_bits](count_bits.md) | word | 4.07 | 4.41 | 0.30 | 2.18 | **0.9** | Each word is counted with masks and a multiplication, in place |
+| [fnv1a](fnv1a.md) | byte | 3.80 | 3.81 | 3.85 | 3.87 | **1.0** | Each byte waits for the multiplication before it, so there is nothing to win but the loop |
+| [crc32](crc32.md) | byte | 7.49 | 7.54 | 7.45 | 7.67 | **1.0** | As fast as gcc, since each byte waits for the load before it |
+| [sha256_block](sha256_block.md) | byte | 13.78 | 11.10 | 11.54 | 12.01 | **1.2** | There are more values than registers, so [six moves in a round](../../issues/native-moves-in-sha256-rounds.md) go to the stack and eight reads come back |
+| [lower_bound](lower_bound.md) | search | 198.59 | 205.98 | 210.23 | 201.47 | **1.0** | The same steps as gcc's, and the test `hi <= n` of the source is gone, since the optimizer finds that it holds in every round |
+| [hash_probe](hash_probe.md) | lookup | 44.02 | 42.38 | 42.46 | 46.26 | **1.0** | One loop with one load, and 14 instructions for a digit, where gcc has 16 |
+| [parse_decimal](parse_decimal.md) | number | 27.89 | 31.37 | 31.88 | 22.59 | **0.9** | One loop with one load, and 14 instructions for a digit, where gcc has 16 |
+| [utf8_valid](utf8_valid.md) | byte | 3.85 | 1.32 | 1.32 | 1.29 | **2.9** | One loop that asks first whether a byte is a letter by itself, as gcc does |
+| [base64](base64.md) | byte | 2.08 | 1.94 | 1.92 | 1.27 | **1.1** | Nearly as fast as gcc |
+| [bubble_pass](bubble_pass.md) | word | 4.86 | 1.26 | 1.27 | 4.55 | **3.9** | The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: the next index is computed apart, and there is a jump over its move |
+| [insertion_sort](insertion_sort.md) | word | 48.34 | 41.69 | 42.91 | 49.97 | **1.2** | The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone |
+| [quicksort](quicksort.md) | word | 171.42 | 148.75 | 148.05 | 137.98 | **1.2** | One loop for the buffer and the place |
+| [heapsort](heapsort.md) | word | 220.76 | 211.41 | 194.18 | 195.38 | **1.0** | The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2` |
+| [merge](merge.md) | word | 2.62 | 2.99 | 2.06 | 2.70 | **0.9** | Faster than gcc -O2 here, with nearly the same instructions |
+| [sieve](sieve.md) | byte | 1.45 | 1.74 | 1.75 | 1.84 | **0.8** | The inner loop is as short as gcc's, but for the number to store, which goes [through a register](../../issues/native-store-a-constant.md) in each round |
+| [matmul](matmul.md) | product | 1.36 | 0.77 | 0.30 | 0.66 | **1.8** | All three loops are ours |
+| [levenshtein](levenshtein.md) | entry | 4.49 | 6.41 | 6.43 | 3.11 | **0.7** | Faster than gcc -O2, with one loop and no saves in it |
+| [add_big](add_big.md) | word | 4.02 | 3.91 | 3.85 | 3.43 | **1.0** | As fast as gcc, and the carry comes without a jump |

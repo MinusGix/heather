@@ -10,6 +10,7 @@ import std::core::bool::{ impossible_ft };
 import std::data::list::list;
 import std::num;
 import std::world::linux::{ Answer };
+import std::world::thing;
 import x86::Base::Bits;
 import x86::Init::Basic;
 import x86::State::Regs;
@@ -24,36 +25,6 @@ import x86::Thread::SysCall;
 import x86::Thread::SysCallRuns;
 import x86::Thread::Tree;
 import x86::Thread::View;
-
-namespace Linux {
-    // What Linux answers: the word in RAX, and what it put into the buffer of the call, if it has one.
-    struct Reply {
-        word: Bits(64),
-        bytes: List<Byte>,
-    }
-}
-
-// Something that a program is lent, such as its output: what Linux will still answer to calls about it, and
-// what it was asked so far, the first call first. It takes no register and no memory.
-struct Thing {
-    answers: List<Linux::Reply>,
-    asked: List<Linux::Request>,
-}
-
-namespace Thing {
-    // This is what a system call means. If no answer is left, what comes back doesn't matter: a run is still
-    // waiting there.
-    fn ask(self: &mut Thing, r: Linux::Request) → Linux::Reply {
-        self.asked := self.asked ++ [r];
-        match self.answers {
-            Nil => Linux::Reply { word: bv(0, 64), bytes: Nil },
-            Cons(a, rest) => {
-                self.answers := rest;
-                a
-            }
-        }
-    }
-}
 
 // What a call is about. Files are counted as they are opened, and the first three are open from the start: the
 // input, the output, and the one for errors. Only the count tells files apart: Linux gives the number of a file

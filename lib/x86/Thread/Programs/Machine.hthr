@@ -11,23 +11,28 @@ import x86::Isa;
 import x86::Machine::Machine;
 import x86::Machine::Processor;
 import x86::Std::Fin::{ Fin };
+import x86::Syntax::Simd::{ AesRound };
 import x86::Thread::Assumptions;
 import x86::Thread::Calls;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Inside;
 import x86::Thread::Placed;
 import x86::Thread::Program;
+import x86::Thread::Programs::AesBlock;
+import x86::Thread::Programs::GhashBlocks;
 import x86::Thread::Programs::Memchr;
 import x86::Thread::Programs::MemchrAvx;
 import x86::Thread::Programs::Memcpy;
 import x86::Thread::Programs::MulAdd;
 import x86::Thread::Programs::MulRow;
 import x86::Thread::Programs::Popcount;
+import x86::Thread::Programs::Sha256Blocks;
 import x86::Thread::Programs::Sha256Rounds;
 import x86::Thread::Programs::RepMovs;
 import x86::Thread::Programs::RepStos;
 import x86::Thread::Programs::Call;
 import x86::Thread::Programs::Sum;
+import x86::Thread::Programs::SumLanes;
 import x86::Thread::Shows;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Theorem;
@@ -67,5 +72,17 @@ theorem MemchrAvx::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights
 // Four rounds of SHA-256. XMM registers belong to SSE2, and SHA256RNDS2 to the SHA extensions.
 theorem Sha256Rounds::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, Sha256Rounds::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, Sha256Rounds::features), v.rip, Sha256Rounds::code), given: Sha256Rounds::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, Sha256Rounds::features), v.mem, Sha256Rounds::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, Sha256Rounds::features), all := all, sub, run := run, calm := calm, Q := Sha256Rounds::Done(v), t := t, v := v, at, Sha256Rounds::works(own := own, base := v.rip, p, v, given, Refl())) }
 
+// SHA-256 of whole blocks, with PSHUFB and PALIGNR from SSSE3.
+theorem Sha256Blocks::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, Sha256Blocks::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, Sha256Blocks::features), v.rip, Sha256Blocks::code), given: Sha256Blocks::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, Sha256Blocks::features), v.mem, Sha256Blocks::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, Sha256Blocks::features), all := all, sub, run := run, calm := calm, Q := Sha256Blocks::Done(v), t := t, v := v, at, Sha256Blocks::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+// One block of AES in either direction. AESENC and the others have a feature of their own.
+theorem AesBlock::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, AesBlock::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), middle, last: AesRound, p: Program(Rights::using(own, AesBlock::features), v.rip, AesBlock::code(middle, last)), given: AesBlock::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, AesBlock::features), v.mem, AesBlock::Done(middle, last, v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, AesBlock::features), all := all, sub, run := run, calm := calm, Q := AesBlock::Done(middle, last, v), t := t, v := v, at, AesBlock::works(middle, last, own := own, base := v.rip, p, v, given, Refl())) }
+
+// The hash of GCM. PCLMULQDQ has a feature of its own too.
+theorem GhashBlocks::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, GhashBlocks::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, GhashBlocks::features), v.rip, GhashBlocks::code), given: GhashBlocks::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, GhashBlocks::features), v.mem, GhashBlocks::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, GhashBlocks::features), all := all, sub, run := run, calm := calm, Q := GhashBlocks::Done(v), t := t, v := v, at, GhashBlocks::works(own := own, base := v.rip, p, v, given, Refl())) }
+
 // SSE2, which every x86-64 processor has.
 theorem MulAdd::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, MulAdd::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, MulAdd::features), v.rip, MulAdd::code), given: MulAdd::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, MulAdd::features), v.mem, MulAdd::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, MulAdd::features), all := all, sub, run := run, calm := calm, Q := MulAdd::Done(v), t := t, v := v, at, MulAdd::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+// Eight words in a round. This one needs SSE2 as well, and that the system has switched it on.
+theorem SumLanes::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, SumLanes::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, SumLanes::features), v.rip, SumLanes::code), given: SumLanes::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, SumLanes::features), v.mem, SumLanes::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, SumLanes::features), all := all, sub, run := run, calm := calm, Q := SumLanes::Done(v), t := t, v := v, at, SumLanes::works(own := own, base := v.rip, p, v, given, Refl())) }

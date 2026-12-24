@@ -1,0 +1,27 @@
+// An equation between two numbers has one proof. K1 has no rule for that, and for numbers it is a theorem:
+// a proof of `a = b` can be made again from `a <= b` and `b <= a`, and those have one proof each.
+import self::nat;
+
+namespace Nat({ a, b: Nat }) {
+    theorem at_most(p: a = b): a <= b { by omega }
+
+    theorem at_least(p: a = b): b <= a { by omega }
+
+    fn eq_again(p: a = b) → a = b { le_antisym(a, b, at_most(p), at_least(p)) }
+
+    theorem eq_again_same(p, q: a = b): eq_again(p) = eq_again(q) { by rw(le_unique(a, b, at_most(p), at_most(q)), le_unique(b, a, at_least(p), at_least(q))) }
+}
+
+fn undone<A>({ x, y, z: A }, p: x = y, q: x = z) → y = z { J(λ y _ => y = z, q, p) }
+
+theorem undone_self<A>({ x, y: A }, p: x = y): undone(p, p) = Refl(y) { J(λ y p => undone(p, p) = Refl(y), Refl(), p) }
+
+theorem Nat::eq_unique({ a, b: Nat }, p, q: a = b): p = q {
+    let first := Nat::eq_again(Refl(a));
+    have one: ∀ p: a = b, undone(first, Nat::eq_again(p)) = p := λ p => J(λ b p => undone(first, Nat::eq_again(p)) = p, undone_self(first), p);
+    calc {
+        p = undone(first, Nat::eq_again(p)) := by rw(one(p)),
+        = undone(first, Nat::eq_again(q)) := by rw(Nat::eq_again_same(p, q)),
+        = q := one(q),
+    }
+}

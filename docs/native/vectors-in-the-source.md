@@ -2,7 +2,7 @@
 
 Status: **the library is there, the compiler is proposed, 2026-12-24, please object.** Nothing in `lib/native` has changed.
 [`lib/std/data/lanes.hthr`](../../lib/std/data/lanes.hthr) has the loops, each beside the plain one, and
-[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. The times come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), since our compiler makes no vector code yet.
+[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. [The second row of registers](#the-second-row-of-registers) is designed, its first step is built, and the next is tried [beside the compiler](../../examples/compiler-sketch/second_row.hthr). The times come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), since our compiler makes no vector code yet.
 
 ## In short
 
@@ -47,6 +47,56 @@ So does a loop that writes, `out[i] := xs[i] + ys[i]`, with `Lanes::write_same`.
 **All three rest on one idea.** `value(i)` is what the plain loop has at place `i`, and `block(i)` holds the `n` values from there on. `Gives(n, m, value, block)` says that they agree.
 There is one rule for each operation, and they fit together like the program: `Gives::each(λ x => x == c, Gives::load(n, len(xs), xs))` is all of the proof about `xs[i] == c`. One, two or more lists make no difference.
 
+**The compiler's equation** is in [`lanes/word.hthr`](../../lib/std/data/lanes/word.hthr). It has the plain loop on the left. On the right is a loop that counts with a `u64`, since no register holds a `Nat`:
+
+```heather
+theorem Loop::each_in_lanes<A, B>(n: Nat, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
+    Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start)) = Lanes::each_by(n, some, op, laws.laws.monoid.unit, f, xs, start, fits)
+```
+
+Whoever uses it leaves out `op` and `f`. Heather finds both in the loop, and then the laws of `op`:
+
+| The new total | `op` | What is added |
+| --- | --- | --- |
+| `total + x.resize(64)` | `+` | `x.resize(64)` |
+| `total + x.popcount()` | `+` | `x.popcount()` |
+| `total + k * x`, where `k` is a parameter | `+` | `k * x` |
+| `h ⊕ x`, `found \| (x & mask)`, `BitVec::umax(most, x)` | `⊕`, `\|`, `umax` | `x`, `x & mask`, `x` |
+| `mixed(h, x)` | `mixed` | ``error: there is no instance of `CommMonoid<u64>(mixed)` `` |
+
+`Loop::count_in_lanes` is the same for `for i in m`, as in `Words::dot`. What it adds is any `value(i)`, and nobody has to say what `n` of them look like: a block is `Lanes::of(n, λ j => value(i + j))`.
+Four equations take it apart. `of_both` and `of_each` turn an operation on values into one on lanes, `of_all` is for a value that doesn't change, and `of_load` reads neighbours in a list at once. `of_lanes` is for a lane of what is there already.
+`Loop::each_in_groups` adds up neighbours first.
+
+Two more are for loops that write, in [`lanes/write.hthr`](../../lib/std/data/lanes/write.hthr). `Loop::write_in_lanes` is for `out[i] := xs[i] + ys[i]`, and finds the sum itself. `Loop::change_in_lanes` is for `out[i] := out[i] ⊕ key`. There one has to say what happens to the value, `λ i h x => x ⊕ key`. They need no law, since every place is written once.
+
+A search is the third kind, in [`lanes/first.hthr`](../../lib/std/data/lanes/first.hthr). On the left of `Loop::search_in_lanes` is `while i < m && xs[i] != c { i := i + 1; }` with a word `i`, for any test after the `&&`. On the right is *the same loop, started later*: `Lanes::skip` goes over the blocks in which it doesn't stop.
+So there's no new loop for the last places, and it needs no law. Heather finds the test itself, also for `(xs[i] == 32 || xs[i] == 9)` and for `xs[i] == ys[i]`.
+
+**Several things in one loop** need no equation of their own, and neither does a loop that stops at a test. [`lanes/rounds.hthr`](../../lib/std/data/lanes/rounds.hthr) has the one theorem under all of these equations:
+
+> A round is right if it does what the plain body does `n` times in a row.
+
+That is `Rounds(n, m, one, round, finish)`. `one` is the plain body. `round` works on what the registers hold, and `finish` says what that stands for: for `n` totals, what they add up to. A body, `n` places at a time, is then a value of three parts that fit together:
+
+| Part | The plain body | Needs |
+| --- | --- | --- |
+| `Widened::add(gives, 0)` | `total := total + value(i)`, or another operation | the laws of the operation |
+| `Widened::write(gives, out)`, `Widened::change(…)` | `out[i] := value(i)`, and with a look at `out[i]` | nothing |
+| `Widened::both(p, q)` | one after the other in one round | that neither looks at the other |
+
+So a loop with two totals, `total := total + x; squares := squares + x * x;`, is done by
+
+```heather
+Loop::each_widened(some, xs, fits, Widened::both(Widened::add(Gives::of(4, _, _), 0), Widened::add(Gives::of(4, _, _), 0)))
+```
+
+Heather finds the two bodies, the operations and what is added by looking at the loop. A loop that copies and makes a checksum is `both` of a `write` and an `add`. If the second total adds up the first, `sums := sums + total`, it is refused.
+
+`Loop::while_widened` is for a loop that stops at a test, such as `while i < m && xs[i] != 0 { out[i] := xs[i]; i := i + 1; }`. It goes over the blocks in which the test never stops, and the rest is the loop itself, as for a search.
+The test may look at the place and not at what the loop makes. Whoever uses it names the test and the body, and proves in two lines that the loop has these. They only differ in the proofs that `i` is in range.
+These examples are in [`lanes.hthr`](../../lib/std/data/lanes.hthr): `Words::sums`, `Bytes::copy_sum` and `Bytes::copy_until`.
+
 ## Three ways to get there
 
 **a. Lanes in the source.** The user writes `Bytes::sum_by(32, xs)`, or `Lanes::fold_list(32, …)` with another operation, or a loop over `Lanes` of their own.
@@ -60,7 +110,7 @@ There is one rule for each operation, and they fit together like the program: `G
 | Whoever reads `sum` sees | one line, or a loop with a second one behind it | the plain loop | the plain loop |
 | `sum` | done | done | needs its own routine |
 | `memchr` | done, and also "is it a space?" | done, if the loop has the known shape | done, for this one test only |
-| Proved once | each operation on lanes, for each processor. The three loops, for all: 315 lines, and 376 lines about lists below them | the same | nothing |
+| Proved once | each operation on lanes, for each processor. The loops, for all: 1,000 lines, and 376 lines about lists below them | the same | nothing |
 | Proved for each program | one line with these loops, as above. For a loop of one's own, that it equals the plain one | nothing | the whole routine for each processor. `memchr` with AVX2 is 278 lines |
 | When the order counts | it is another function, and an error if one claims that it's the same | a line in the output | nobody notices: your own loop stays slow |
 
@@ -99,7 +149,7 @@ Near the largest word, `i + 32` starts again at 0, and the test holds. In C it c
 
 ## What the compiler has to know
 
-- **A type of value,** `n` lanes of one width. It takes as many registers as it needs, as a buffer takes two today.
+- **One more type of value,** `n` lanes, which are words of one width or bits. A value takes as many registers as it needs, as a buffer takes two today.
 - **One operation, "this on each lane",** for every operation that there is. `x + 0 = x` then holds on lanes because it holds on each.
 - **Five that aren't lane by lane:** read, write, the same value in all lanes, "does none pass?" and "put them together". A sixth, "add up eight neighbours", is only for sums of bytes in 64 bits.
 
@@ -135,9 +185,14 @@ Ticks for one call, the least of 10,000, on one Xeon of a cloud machine. Where t
 
 ## The processor
 
-**The first version needs no new target.** The default, x86-64-v1, has registers of 128 bits. So `compiled_right` stays as it is, without a condition.
+**The first version needs no new target.** The default, x86-64-v1, has registers of 128 bits. The theorem about the bytes gets one condition: the kernel has switched these registers on (`Switches::sse`). Every 64-bit system does that before it starts a program, but the model doesn't take it for granted.
+An earlier version of this page said that there would be no condition. That was wrong.
 
-With `--cpu x86-64-v3` the same loop gets AVX2, and the theorem gets one: the processor has these features. The [view of one thread](x86-vectors.md) has that already, as `Code::RightWith(features, code)`. The rest is in [the issue about levels](../../issues/native-processor-levels.md).
+*How the condition gets there.* The optimizer's branch lets a target name what all its processors have, for `cmov`: `Target::features` is a list, and `Loaded` says that the thread may use all of it. So this step is one entry in that list, `Feature::sse2`.
+What a thread may use is in `own.features`, and [`Offers`](../../lib/x86/Thread/Features.hthr) already ties `sse2` there to `Switches::sse`. No theorem gets a new parameter.
+The price: every compiled program then has the condition, also one without lanes, since there is one list for the target. I'd accept that, because each 64-bit system meets it. The other way is a list for each program, made from its instructions, and that would be a parameter of `Loaded` and `Answers`.
+
+With `--cpu x86-64-v3` the same loop gets AVX2, and the condition grows: the processor has these features. The [view of one thread](x86-vectors.md) has that already, as `Code::RightWith(features, code)`. The rest is in [the issue about levels](../../issues/native-processor-levels.md).
 
 The compiler says which processor it assumed and what it did. The first line exists today:
 
@@ -158,27 +213,166 @@ The function in `lib/std` is the meaning, and whoever calls it writes nothing sp
 | | A user writes | Somebody writes once | Today |
 | --- | --- | --- | --- |
 | counting bits | `x.popcount()` | nothing: it is one operation of the compiler, with a sequence for each target | 12 instructions. With x86-64-v2 it would be one, and on ARM four |
-| SHA-256 | `Sha2::digest(…)` | in the compiler, that two rounds are `sha256rnds2` | the function with its state in two `Lanes(4, u32)`, two rounds at a time, [is in the library](../../lib/std/crypto/sha2_lanes.hthr), with the theorem that it is the same for every message. That its two rounds are the instruction [is proved too](../../lib/x86/Thread/ShaRounds.hthr). It is worth [278 against 1,861 MB/s](../../issues/sha2-compress-native.md) in Rust |
-| AES | a function that doesn't exist yet | first the function, from the standard. Then as for SHA-256 | the instructions are in the view |
+| SHA-256 | `Sha2::digest(…)` | in the compiler, that two rounds are `sha256rnds2` | the function with its state in two `Lanes(4, u32)` and the next sixteen words in four more [is in the library](../../lib/std/crypto/sha2_lanes.hthr), with the theorem that it is the same for every message. That its two rounds and its next four words are the instructions [is proved too](../../lib/x86/Thread/ShaState.hthr), and so is [the whole loop by hand](../../lib/x86/Thread/Programs/Sha256Blocks.hthr), which the compiler should come to. It is worth [278 against 1,861 MB/s](../../issues/sha2-compress-native.md) in Rust |
+| AES | `Gcm::aes_encrypt(…)` | in the compiler, that a round is `aesenc`, and that a product in GCM is six `pclmulqdq` | [AES](../../lib/std/crypto/aes.hthr) and [GCM](../../lib/std/crypto/gcm.hthr) are in the library as the standards write them, with the theorem that decrypting gives the message back. They say what the result is, and aren't meant to run. [One block of AES](../../lib/x86/Thread/Programs/AesBlock.hthr) and [the hash of GCM](../../lib/x86/Thread/Programs/GhashBlocks.hthr) are proved from their bytes |
 
 - **These belong to no level.** Not even x86-64-v4 includes SHA or AES. They are asked for by name, as in `--cpu x86-64-v3+sha+aes`. Without them the plain function is compiled, and the output says so.
 - **ARM has a pair of instructions for four rounds, and x86 has one for two.** So ARM gets a second function in the library, with the same meaning.
 - **AES is the exception to "slower, with a line in the output".** The usual code without the instruction looks up a table at a place that depends on the key, and its time gives the key away. So the library has to have a version that takes the same time for every key, or the build has to stop.
 
+## The second row of registers
+
+*2026-12-24.* This is the design for `lib/native/machine`, with a trial for each part that I wasn't sure of. **Its first step is built:** the compiler's proofs know what the vector registers hold ([`row.hthr`](../../lib/native/machine/row.hthr)). No instruction uses them yet, and every program compiles to the bytes that it had before.
+
+### One program, from the loop to its bytes
+
+```heather
+fn sum(xs: List<u32>) → u32 {
+    let mut total: u32 := 0;
+    for x in xs {
+        total := total + x;
+    }
+    total
+}
+```
+
+| Step | What it gives | Who does it |
+| --- | --- | --- |
+| 1. The loop becomes one with eight totals | `sum(xs) = Lanes::each_by(8, some, …, xs, 0, fits)`, by `Loop::each_in_lanes(8, some, xs, 0, fits)` | the reader. The library's theorem is all of the proof |
+| 2. A round is three operations | read eight words, add them lane by lane, add 8 to `i` | the types and operations below |
+| 3. Each value gets its registers | the totals are `XMM0` and `XMM1`, and what was read passes through `XMM2` | the plan |
+| 4. Instructions | `movdqu xmm2, [rdi + 4*rcx]`, `paddd xmm0, xmm2`, and the same for `XMM1` | the choice of instructions |
+| 5. The end of the loop | eight totals become four, two and one, and the others follow one by one | the choice of instructions |
+
+[`SumLanes`](../../lib/x86/Thread/Programs/SumLanes.hthr) is these five steps by hand: 91 bytes for every x86-64 processor. `SumLanes::works` says that the routine returns with `sum(xs)` in `RAX`, and `SumLanes::on_machine` says it of the whole machine.
+The compiler has to find what is written there by hand. It needs no new kind of proof for it.
+
+### A register is two places
+
+A state of the compiler maps a number to a word of 64 bits: 0 to 14 are the registers, and from 15 on come the slots of the stack. **A register of 128 bits becomes two places next to each other, with numbers that no slot has**, and with the low half first:
+
+```heather
+fn wide_place(x: Xmm) → Nat { pow(2, 32) + 2 * Xmm::number(x) }
+```
+
+So the state gets no second part, and a fact such as "place `p` has word `w`" is stated as it is today. That is the reason for this choice. `Mach::mk` occurs 56 times in 17 files, and three of them changed.
+No slot has such a number, because `Frame.small` keeps a routine's part of the stack below 2^31 bytes.
+
+What ties the state to the processor is `Holds`. It has one more field for the 32 new places, `row: Second(s.at, v)`. The same field is in `Called`, `Home`, `Entry` and `Arrived`, which say what holds when a routine starts and when it returns.
+
+An instruction that writes two places isn't new either: `Ins::pair` writes registers 0 and 2.
+
+*Three other ways,* and why not:
+
+- **The row right above the slots,** at `15 + n`. That was my first version. But `n` is different in the callee, so a register would change its number at every call. `entered` and `resumed` describe the state after a jump by "the registers are as before", and that would no longer be true of the numbers.
+- **The row from 15, and the slots above it.** About 230 lines say 15 today.
+- **A second part of the state.** It would be in every theorem about a step.
+
+**What else is needed is tried** in [`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr), with the compiler's own `Holds`, `Frame` and `Does`:
+
+| Theorem | Says |
+| --- | --- |
+| `set_row`, `holds_above` | a new value in a vector register leaves the registers and the slots alone. The other way round is in the compiler now, as `row_elsewhere` |
+| `two_does` | *every* instruction with two registers does its function on two pairs of places. `lanes_does` is the case "this on each lane", for all of them and every width |
+| `load_does` | reading 16 bytes gives two places |
+| `save_does`, `back_does` | a register goes to two neighbouring slots in one instruction, and back |
+| `both_shows` | if each register of a value is right, so is the value, for any number of lanes and registers |
+
+It is 220 lines, with [90 more](../../lib/x86/Thread/TwoWords.hthr) in `lib/x86`: that 16 bytes in memory are two words, to read and to write.
+
+### Types and operations
+
+```heather
+// What one lane has.
+inductive Kind { word(w: Width), bit }
+
+inductive Ty {
+    …
+    // `n` of them side by side. A comparison gives `n` bits.
+    lanes(n: Nat, k: Kind)
+}
+```
+
+[`lane_ops.hthr`](../../examples/compiler-sketch/lane_ops.hthr) has this type and the operations with their meaning, as a checked file that uses the compiler's own `Op` and `compute`:
+
+| `Op` | Its meaning | On x86-64 |
+| --- | --- | --- |
+| `each(n, o)` | `o` on each lane, for an `o` that takes and gives words or bits | one instruction for each register, or the sequence below |
+| `all(n, k)` | the same word in each lane | `movd` or `movq`, then `pshufd`. A byte is multiplied by `0x0101…` first |
+| `load(n, w)` | `Lanes::load(xs, i, n, …)`. It may run if `i + n <= len(xs)` | `movdqu` |
+| `store(n, w)` | the `n` words go to `out` from `i` on, with the same condition | `movdqu` |
+| `together(n, k, w)` | `Lanes::together`, for `+`, `*`, `&`, `\|` and `⊕` | half of the lanes on the other half, `log2 n` times |
+| `none(n)` | does no lane pass? | `pmovmskb` and a test |
+
+- **`each` contains an ordinary operation,** and its meaning is `compute(o, …)` for each lane. So it is given once, for all operations. `each_has` and `law` say that a rule about words holds on lanes, for any rule, as the optimizer asked. `without_carry`, one of its rules, is the example.
+- **`load` isn't `each(n, load)`.** There the buffer is the same for every lane, and each has a place of its own. This processor has no instruction for it. Neighbours are what it can read at once, and `load_is` says that this is the library's `Lanes::load`.
+- **Bits have no fixed form.** On x86 a comparison gives lanes of all ones or all zeros, as wide as the words that were compared. So `Desc` says how wide, as `asked` says today where a comparison is. The source never sees it.
+- **Adding up at the end** is proved by halves, in [`halves.hthr`](../../lib/std/data/lanes/halves.hthr): `Lanes::together_halved` for any operation that has the laws, and `InLanes::halved_down` for one register.
+
+**Everything compiles.** A register is two words of 64 bits here, so `&`, `|` and `⊕` always have an instruction. For the rest, each lane is taken out, computed by today's code for words, and put back. This is a step before the plan, proved once from `Op`'s meaning alone.
+
+### The plan
+
+- **A second list of free registers,** for pairs of places. `some_register` and `last_used` get it as an argument. A single word never goes to half a register, so the two lists don't mix.
+- **If all 16 are in use,** the pair that is needed last goes to two neighbouring slots. `slot_for` looks for two then. 16 registers are eight values of 32 bytes, and in the trial `sum` uses three registers.
+- **The number of slots** isn't known while the plan is made. Today the plan is made with 2^24 slots, and `lower` moves what is above them down. It has to leave the row alone.
+- **Nobody has to prove any of this.** A plan is a guess, and `assign` tests it with `know`. A pair is two facts of the kind that `know` has.
+
+### Calls
+
+System V keeps no vector register. So after a call nothing is known of the row, and a value that is needed later goes to its slots before.
+
+*Here was a trap.* `stays_put(v, p)` says which places a call leaves alone, and it was true for every `p` above the arguments. The row would be among them, and the compiler would trust registers that the callee has overwritten. **So it has an upper end now, `p < pow(2, 32)`.** With it `survivors` drops the row by itself. `entered` and `resumed` take the row from the registers, as they do for 0 to 14.
+
+Lanes can't be the argument of a routine at first, nor its result. Loops don't need that, and System V has rules of its own for it.
+
+### Which files change
+
+The first step is done, and the other lines are guesses. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
+
+| Files in `lib/native` | Today | What changes | New lines |
+| --- | ---: | --- | ---: |
+| `value`, `op` | 471 | one type, six operations and what they mean, as in the trial | 180 |
+| `row`, `frame`, `called`, `called_back`, `guarded`, `finished`, `handed`, `given_right`, `alone`, `compiled`, and `executable/answer` | 3,100 | the new field, and the state after a jump, a system call and the start of a program | *done:* 221 |
+| `ins`, `words`, `know`, `assign` | 1,993 | instructions on pairs: two registers, a constant (`pshufd`, shifts), read, write, to a word and back. The proofs are the trial's | 550 |
+| `plan`, `slots` | 1,927 | the second list, pairs of slots, and what one instruction of words becomes | 350 |
+| `select` | 1,068 | which instructions an operation gets | 200 |
+| `shows`, `facts`, `landed` | 2,042 | that they do what the operation means, with `InLanes` for each register | 450 |
+| `convention`, `calling`, `x86`, `encoded`, `target` | 984 | the bytes, and what the processor must have | 100 |
+| ten others that name every type or operation | | a line or two each | 40 |
+| `optimize/`: `derive`, `same`, `missing`, `join`, `grow` | | the same | 60 |
+| a new file for "each lane on its own" | | | 250 |
+
+**In this order,** and after each step the compiler does all that it did before:
+
+1. *Done:* the row in `Holds`, and the end of `stays_put`. No instruction uses it yet.
+2. The instructions, the plan and the slots, tested with code for words by hand.
+3. The type, `each`, `all`, `load` and `together`. Then `sum` compiles when it is written with `Lanes::each_by`.
+4. Lanes of bits and `none` for `memchr`, and `store` for loops that write.
+5. "Each lane on its own", so that nothing is refused.
+
+**The first step** has 221 new lines, 105 of them in a file of its own, and 58 are changed or gone. The object files of all programs of [the race](../../bench/README.md) are the same as before, byte for byte. What I learned from it:
+
+- **`entered` and `resumed` get one more case, and their arguments stay.** So the theorems that mention them stay as well. But "a slot of the frame is what lies there" now needs that there is such a slot. That is known wherever it is used.
+- **Whoever calls a routine says what is in the vector registers,** as for 0 to 14 (`Arrived`). It may be anything, so this asks nothing of a caller.
+- **A state that a proof makes itself** has to say what the row holds. That is so when a program starts, and after a system call. `with_row(regs, v)` takes it from the processor's state `v`.
+- **`Resized` and `Back` need a line too:** that taking slots, giving them back and returning leave the vector registers alone. It is `Refl()` for each instruction.
+- **`omega` never comes back on `pow(2, 32) + x`** when the x86 model is imported. This is [an issue](../../issues/omega-large-power-with-x86-imported.md). The facts are stated for any number `w` instead.
+
 ## Recommendation
 
 **Lanes as an ordinary type, and the compiler finds them in plain loops through the library's theorems.** No new kind of `fn`: this replaces the `simd fn` of the [vision](../compilation-vision.md). In this order:
 
-1. *Done:* the type, its operations and the three loops in the library, and SHA-256.
-2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**.
+1. *Done:* the type, its operations and the loops in the library, with several things in one loop, SHA-256, AES and GCM.
+2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**. [Its five steps](#which-files-change).
 3. The equations in the reader, for sums, searches and loops that write, and the lines in the output.
-4. Newer processors, then the instructions for SHA-256.
+4. Newer processors, then the instructions for SHA-256 and AES.
 
 A routine from its bytes (**c**) stays for what no loop over lanes says, such as `copy` with `rep movsb` ([question 170](../questions.md)). When all this comes is [question 171](../questions.md).
 
 ## Who has to look at what
 
-**Machine code.** A second row of 16 registers, which no call keeps, and 32 bytes for each value of lanes in the frame. The proofs about each instruction exist in the view. Two registers for one value leave room for eight values in a loop.
+**Machine code.** [The second row](#the-second-row-of-registers): is a register of 128 bits as two places right for you, and is there a file in the table that I got wrong?
 
 **Reader.** `Lanes::fold_list_same` is an equation like yours, with one thing that yours don't have. Your conditions are widths, words that hold a number, buffers that fit, and tests. This one is an instance.
 *Can a rule ask for an instance? And if there is none, can you keep that sentence for the output and read the loop as it stands?*
@@ -216,6 +410,28 @@ So an equation with an instance has to be tried before one without, or `each_cou
 - **`if x > t { x } else { t }` is the largest one, but not by its name.** The instance is about `word_umin` and the like, so such a loop has to use the function, or needs an equation of its own.
 
 A `while` such as in `memchr` is the harder half. Its test, its step and its state are one expression, and an equation has to match all three. I would begin with `for`.
+
+**Both changes are made (2026-12-24)**, in [`lanes/word.hthr`](../../lib/std/data/lanes/word.hthr). [The section about one program](#one-program) shows them. For the reader:
+
+- `Loop::each_in_lanes` and `Loop::count_in_lanes` have `op` and what is added apart, and count with a `u64`. The file imports the instances, and `⊕`, `|`, `&` and the larger of two have theirs now.
+- **Look for `op` before you look for its laws.** The elaborator didn't. With `op` left out, the search took the first instance for `u64`, which is `+`, and `h ⊕ x` ended in a bare `type mismatch`. It works now for the nine loops in [`lanes.hthr`](../../crates/k1-cli/tests/lanes.hthr), and `mixed` gets the sentence with its name.
+- In `Loop::count_in_lanes` a block is a rule for each lane, `Lanes::of(32, λ j => value(i + j))`. `Lanes::of_both`, `of_each`, `of_all` and `of_load` turn it into operations, from the outside in. They have the same shape as your forms for words.
+
+*All equations, for the reader.* The plain loop is on the left of each. `n` is how many go at once, and `fits` says that the list or the count is below 2^64. The [tests](../../crates/k1-cli/tests/lanes.hthr) use each one as below, with a loop that somebody would write.
+
+| Loop in the source | Used as | Needs a law |
+| --- | --- | --- |
+| `for x in xs { total := op(total, f(x)); }` | `Loop::each_in_lanes(n, some, xs, start, fits)` | `CommMonoid(op)` |
+| `for i in m { total := op(total, value(i)); }` | `Loop::count_in_lanes(n, m, some, start, fits)` | `CommMonoid(op)` |
+| the first one, with `g` neighbours added up in each round | `Loop::each_in_groups(n, g, some, xs, start, fits)` | `CommMonoid(op)` |
+| `for i in m { out[i] := value(i); }` | `Loop::write_in_lanes(n, m, some, out, fits)` | no |
+| `for i in m { out[i] := value(i, out[i]); }` | `Loop::change_in_lanes(n, m, some, out, value, fits)`. `value` has to be given | no |
+| `while i < m && test(i) { i := i + 1; }`, with a word `i` | `Loop::search_in_lanes(n, some, start, fits)` | no |
+
+`some` is `0 < n`, and for groups `0 < n * g`. The first five are in [`word`](../../lib/std/data/lanes/word.hthr), and the last in [`first`](../../lib/std/data/lanes/first.hthr).
+
+*A loop with several of these in it* is `Loop::each_widened(some, xs, fits, body)` or `Loop::count_widened(some, fits, body)`. The body is made of the parts [above](#one-program): `add` for a total, `write` or `change` for a buffer, and `both` for two of them. All bodies in the table are one such part, so these two would be enough for the first five rows.
+A block on the right is `Lanes::of(n, λ j => …)`, except for the first and the third, which read the list. `of_both`, `of_each`, `of_all`, `of_load`, `of_load_at` and `of_lanes` take it apart.
 
 **Optimizer.** The equation is used when the loop is read, before you see it. A loop that becomes a plain sum only by your work is missed, for instance when a check goes away or a routine is placed inside. The same theorem could be yours, about `Code`, with one round there for 32 here.
 I would begin with the reader, and see in the output which loops are missed.

@@ -2,14 +2,20 @@
 //
 // Each program here comes twice. The first goes over single items, and is the one to write. The
 // second, `…_by(n, …)`, takes `n` items in a round, and a theorem says that both give the same, for
-// every `n`. How the rounds work is in `lanes/fold`, `lanes/first` and `lanes/write`.
+// every `n`. How the rounds work is in `lanes/fold`, `lanes/first` and `lanes/write`. `lanes/word` has
+// the rounds as a processor counts them, and says that they are what `for` stands for. `lanes/halves`
+// adds up at the end as a processor does.
 // docs/native/vectors-in-the-source.md says how a program gets from the first to the second.
+import std::core::condition;
 import std::data::bitvec::ring;
 import std::word;
 import self::list::buffer;
 export import self::lanes::core;
 export import self::lanes::first;
 export import self::lanes::fold;
+export import self::lanes::halves;
+export import self::lanes::rounds;
+export import self::lanes::word;
 export import self::lanes::write;
 
 // # Adding up
@@ -113,3 +119,83 @@ fn Bytes::total(xs: List<u8>) → u64 {
 fn Bytes::total_by(n: Nat, xs: List<u8>) → u64 { 0 + Lanes::fold_list_groups(n, 8, BitVec::word_add(64), 0, λ x => x.resize(64), xs) }
 
 theorem Bytes::total_by_same(n: Nat, xs: List<u8>): Bytes::total_by(n, xs) = Bytes::total(xs) { Lanes::fold_list_groups_same(n, 8, BitVec::word_add(64), λ x => x.resize(64), xs, 0) }
+
+// # Two things in one loop
+// `Widened::both` puts them together. The type of a body says what the plain loop does, and its value how
+// that is done `n` places at a time.
+fn Words::sums(xs: List<u64>) → Pair<u64, u64> {
+    let mut total = 0;
+    let mut squares = 0;
+    for x in xs {
+        total := total + x;
+        squares := squares + x * x;
+    }
+    (total, squares)
+}
+
+fn Words::sums_body(n: Nat, xs: List<u64>) → @Widened(Sigma(λ(_: u64) => u64), n, len(xs), λ i s h => (s.fst + at(xs, i, h), s.snd + at(xs, i, h) * at(xs, i, h)), (0, 0)) {
+    Widened::both(Widened::add(Gives::read(n, len(xs), xs), 0), Widened::add(Gives::each(λ x => x * x, Gives::read(n, len(xs), xs)), 0))
+}
+
+fn Words::sums_by(n: Nat, some: 0 < n, xs: List<u64>, fits: len(xs) < pow(2, 64)) → Pair<u64, u64> {
+    let s := (Words::sums_body(n, xs)).run(some, fits);
+    (s.fst, s.snd)
+}
+
+theorem Words::sums_by_same(n: Nat, some: 0 < n, xs: List<u64>, fits: len(xs) < pow(2, 64)): Words::sums_by(n, some, xs, fits) = Words::sums(xs) {
+    cong_fn(λ(s: Sigma(λ(_: u64) => u64)) => (s.fst, s.snd), flip(Loop::each_widened(some, xs, fits, Words::sums_body(n, xs))))
+}
+
+// Copies, and adds up what it copies.
+fn Bytes::copy_sum(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → Pair<Buffer(u8, m), u8> {
+    let mut out = out;
+    let mut total = 0;
+    for i in m {
+        out[i] := xs[i];
+        total := total + xs[i];
+    }
+    (out, total)
+}
+
+fn Bytes::copy_sum_body(n, m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → @Widened(Sigma(λ(_: Buffer(u8, m)) => u8), n, m, λ i s h => (Buffer::set(m, s.fst, i, xs[i], h), s.snd + xs[i]), (out, 0)) {
+    Widened::both(Widened::write(Gives::read(n, m, xs), out), Widened::add(Gives::read(n, m, xs), 0))
+}
+
+fn Bytes::copy_sum_by(n, m: Nat, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)) → Pair<Buffer(u8, m), u8> {
+    let s := (Bytes::copy_sum_body(n, m, xs, out, p)).run(some, fits);
+    (s.fst, s.snd)
+}
+
+theorem Bytes::copy_sum_by_same(n, m: Nat, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): Bytes::copy_sum_by(n, m, some, xs, out, p, fits) = Bytes::copy_sum(m, xs, out, p) {
+    cong_fn(λ(s: Sigma(λ(_: Buffer(u8, m)) => u8)) => (s.fst, s.snd), flip(Loop::count_widened(some, fits, Bytes::copy_sum_body(n, m, xs, out, p))))
+}
+
+// # Writing until a test
+// Copies up to the byte `stop`, and says how many. With 0 that is `strlcpy` of C without the 0 at the end.
+fn Bytes::copy_until(m: Nat, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64), start: u64) → Pair<u64, Buffer(u8, m)> {
+    let mut i = start;
+    let mut out = out;
+    while i.toNat() < m && xs[i] != stop decreases m - i.toNat() {
+        out[i] := xs[i];
+        i := i + 1;
+    }
+    (i, out)
+}
+
+fn Bytes::goes(m: Nat, stop: u8, xs: List<u8>, p: m <= len(xs), i: u64, h: There(m, i) = true) → Bool {
+    have there: i.toNat() < m := Condition::yes(Nat::le_decide(), h);
+    xs[i] != stop
+}
+
+// Goes over the blocks without `stop`, and then does the rest one by one.
+fn Bytes::copy_until_by(n, m: Nat, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)) → Pair<u64, Buffer(u8, m)> {
+    let s := Lanes::rounds_while(n, m, some, fits, Bytes::goes(m, stop, xs, p), λ i there out => Lanes::store(out, i, Lanes::load(xs, i, n, le_trans(_, _, _, there, p)), there), 0, out);
+    Bytes::copy_until(m, stop, xs, s.snd, p, fits, s.fst)
+}
+
+theorem Bytes::copy_until_by_same(n, m: Nat, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): Bytes::copy_until_by(n, m, some, stop, xs, out, p, fits) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
+    let loop := Bytes::copy_until::loop(m, stop, xs, out, p, fits);
+    cong_fn(λ(s: Sigma(λ(_: u64) => Buffer(u8, m))) => (s.fst, s.snd), flip(Loop::while_widened(some, fits, loop, Refl(), λ i out => (i, out), Bytes::goes(m, stop, xs, p), Widened::write(Gives::read(n, m, xs, one = λ i h => lt_of_lt_of_le(_, _, _, h, p)), out), 0,
+        λ i v h g => Condition::also_yes(_, _, h, chain(cong_fn(λ there => at(xs, i.toNat(), there) != stop, le_unique(_, _, _, _)), g)),
+        λ i v h there => binary(λ g there => ((i + 1, Buffer::set(m, v, i.toNat(), at(xs, i.toNat(), g), there)): Sigma(λ(_: u64) => Buffer(u8, m))), _, _, _, _, le_unique(_, _, _, _), le_unique(_, _, _, _)))))
+}

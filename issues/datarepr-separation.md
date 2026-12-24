@@ -40,6 +40,22 @@ representations that users add.
   (`fn pred(n: Nat) → Nat`, the tail of a list) needs the part in its stored form. The way is
   to store it again and use that this gives back what was there.
 
+## Lists and trees without pointers
+
+Minus, 2026-12-24: a simple inductive type like `List` should become an efficient flat array, and a syntax tree that has a box in each node in Rust could be kept in a flat form that is much faster. "Something to file for later."
+
+- **`List<A>` stays the list of mathematics,** and compiled code keeps it as an address and a length. That is so today for lists of words. A list of nodes with pointers is a type of its own, `LinkedList<A>`, for programs that hang one list on another or insert in the middle.
+- **A tree** can be one block with its nodes behind each other. `Add(Lit(1), Lit(2))` is then
+
+```text
+0: Add   right = 2        the left child is always the next node
+1: Lit 1
+2: Lit 2
+```
+
+  Going through the whole tree in order follows no pointer at all, and all of it is given back at once. The price: a subtree can't be replaced in place by a larger one. So a program that rewrites trees needs the other form, or builds a new block.
+- As with every representation, a proof speaks of the inductive type and doesn't see the difference.
+
 ## Done when
 
 `Set` has a second representation as a sorted array, defined in a user's file. A loop
