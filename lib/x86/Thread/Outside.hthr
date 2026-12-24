@@ -3,7 +3,8 @@
 //
 // The answers of a run are known only one by one. That is no harm: what a program asks next depends on
 // the answers before it alone. This file is ours.
-import std::core::loop::{ chain };
+import std::core::loop::{ chain, flip };
+import std::data::list::list;
 import std::num;
 import std::tactic::ground;
 import std::world::linux::{ Answer, Send };
@@ -78,4 +79,28 @@ namespace Program {
 
     // After the calls `h` the thread asks for what `main` asks for next, with the answers that it got.
     fn Says(main: Out → Out, h: History, s: Sight) → Sort { List::get_opt(asks(main, answers(h)), List::length(h)) = Some(Linux::Sight::request(s)) }
+
+    theorem reversed<A>(xs, done: List<A>): List::reverse_onto(xs, done) = List::reverse(xs) ++ done {
+        match xs generalizing (done) {
+            Nil => Refl(),
+            Cons(x, xs) with (later) => chain(later(Cons(x, done)), chain(flip(append_assoc(List::reverse(xs), [x], done)), map_eq(λ(front: List<A>) => front ++ done, _, _, flip(later([x])))))
+        }
+    }
+
+    theorem one_longer<A>(xs: List<A>, x: A): List::length(xs ++ [x]) = Succ(List::length(xs)) {
+        match xs {
+            Nil => Refl(),
+            Cons(_, _) with (same) => map_eq(λ(n: Nat) => Succ(n), _, _, same)
+        }
+    }
+
+    // The answers so far, and then this one.
+    theorem one_answer(h: History, c: Answered): Program::answers(Cons(c, h)) = Program::answers(h) ++ [c.answer] { reversed(List::map(λ(c: Answered) => c.answer, h), [c.answer]) }
+
+    theorem as_many(h: History): List::length(Program::answers(h)) = List::length(h) {
+        match h {
+            Nil => Refl(),
+            Cons(c, h) with (same) => chain(map_eq(λ(l: List<Sight>) => List::length(l), _, _, one_answer(h, c)), chain(one_longer(Program::answers(h), c.answer), map_eq(λ(n: Nat) => Succ(n), _, _, same)))
+        }
+    }
 }
