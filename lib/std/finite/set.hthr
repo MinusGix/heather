@@ -16,6 +16,7 @@ export import self::distinct;
 export import self::multiset;
 import std::core::condition;
 import std::core::loop;
+import std::data::list::mem;
 import std::num::operators;
 import std::tactic::ground;
 

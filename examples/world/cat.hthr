@@ -3,7 +3,7 @@
 import std::world;
 import std::world::pretend;
 import std::core::result;
-import std::finite::distinct;
+import std::data::list::mem;
 import std::tactic::bv_decide;
 import std::tactic::ground;
 
