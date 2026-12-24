@@ -16,6 +16,17 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Needs some thought, and holds up little
 
+#### 430. May `apply` leave a value open, and not only a proof?
+
+`apply f; rest` means `f(rest)`. Today the rest must be a proof. With the rule, this would give `Some(n + 1)`:
+
+```heather
+fn a(n: ℕ) → Option<ℕ> { apply Some; n + 1 }
+```
+
+- (a) In proofs only. A program writes `Some({ … })`, as today. *Recommended by the coordinator, since it's one way and reads from the outside in.*
+- (b) In programs too. It pays off when the rest is long. *Recommended by the editor session.* `e?` and `return` would still leave the whole function.
+
 #### 111. May `attempt` change what it is lent?
 
 `h.attempt(λ => …)` is agreed: run a piece, and if there is no memory, get `None`. The piece only reads what is outside. The new form may change it:
