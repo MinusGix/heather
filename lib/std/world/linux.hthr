@@ -408,7 +408,7 @@ class Rename<D, out F> {
     create: &mut D → Text → Answer<F>,
     // Waits until the text is on the disk.
     sync: &mut D → F → Answer<Unit>,
-    // These two also close the file.
+    // These two also close the file. If it can't have the name, `rename` removes it.
     rename: &mut D → F → Text → Answer<Unit>,
     remove: &mut D → F → Unit,
     signals: D → Nat,

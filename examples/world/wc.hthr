@@ -1,5 +1,6 @@
 // `wc`: how many lines, words and bytes an input has.
 import std::world;
+import std::text::decimal;
 import std::tactic::ground;
 
 struct Counts {
@@ -86,4 +87,44 @@ theorem wc_counts<R: Read>(input: R): {
         (lines, words, bytes, inside) => by ground(is_space, len, begun, count)
     }, contents(input), (0, (0, (0, false))));
     by ground(wc, each_byte(wc::loop, wc::loop2, Refl(), Refl(), coming(input), _), same, begun_words(contents(input)))
+}
+
+// # The program
+fn Counts::text(self: Counts) → Text { decimal(self.lines) ++ b" " ++ decimal(self.words) ++ b" " ++ decimal(self.bytes) ++ b"\n" }
+
+fn main<R: Read, W: Write, E: Write>(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8 {
+    match args {
+        Nil => {
+            let counts := wc(&mut input);
+            out.write(counts.text);
+            0
+        },
+        _ => {
+            errors.write(b"usage: wc < FILE\n");
+            2
+        },
+    }
+}
+
+fn counts(t: Text) → Counts { Counts { lines: count(t, λ c => c == b'\n'), words: len(words(t)), bytes: len(t) } }
+
+theorem main_adds<R: Read, W: Writes, E: Write>(input: R, out: W, errors: E): {
+    let was := out.text;
+    let all := contents(input);
+    let _ := main([], &mut input, &mut out, &mut errors);
+    out.text = was ++ (counts(all)).text
+} {
+    rw(main, wc_counts(input));
+    W.adds(out, _)
+}
+
+// `wc < file > found`: if the status is 0, then these are the counts of the whole file.
+theorem wc_on_linux<R: Gives, W: Takes, E: Write>(input: R, out: W, errors: E): {
+    let mut found := File { raw: out };
+    let status := run(Program { main: main([]) }, File { raw: input }, &mut found, &mut errors);
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ (counts(R.rest(input))).text
+} {
+    let from := Input::new(File { raw: input });
+    let to := File { raw: out };
+    zero_means_all(Program { main: main([]) }, λ t => (counts(t)).text, File { raw: input }, to, errors, λ _ => ⟨Refl(), main_adds(from, writer(to), errors)⟩)
 }
