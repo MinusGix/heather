@@ -179,7 +179,7 @@ impl Elab<'_, '_> {
     }
 
     // An equation, an order, or some of them together.
-    fn is_claim(&mut self, ty: Local, d: usize) -> Result<bool> {
+    pub(super) fn is_claim(&mut self, ty: Local, d: usize) -> Result<bool> {
         let orders = self.orders();
         let joined = ["And", "Or"].map(|name| self.module.library("std::core::logic", name));
         let stops = |id: u32| orders.contains(&id) || joined.contains(&Some(id));

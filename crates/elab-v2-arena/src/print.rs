@@ -234,6 +234,8 @@ pub(super) struct Printer<'a> {
     signatures: HashMap<u32, Rc<Signature>>,
     names: HashMap<u32, Option<Rc<str>>>,
     decide: Option<Option<u32>>,
+    /// The functions that the instances of `Show` have, those that say most first.
+    shows: Option<Rc<Vec<Meaning>>>,
     /// Under the function that each of them calls.
     meanings: Option<Rc<HashMap<u32, Vec<Meaning>>>>,
     left: usize,
@@ -250,7 +252,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -651,6 +653,9 @@ impl<'a> Printer<'a> {
     fn spine(&mut self, t: E, known: bool) -> (u8, String) {
         if let Some(text) = self.literal(t) { return (ATOM, text) }
         if known && let Some(n) = self.word(t) { return (ATOM, self.write(n)) }
+        if !self.full && let (Global(id, _), args) = self.a.head_args(t) && let Some(value) = self.shown_value(id, &args) {
+            return (ATOM, format!("f\"{{{}}}\"", self.term(value, 0, false)))
+        }
         if let Some(found) = self.joined(t) { return found }
         if let Some(found) = self.element(t) { return found }
         if let Some(text) = self.counted(t) { return (ATOM, text) }
@@ -764,6 +769,7 @@ impl<'a> Printer<'a> {
                 let (x, y) = (self.term(x, l, known), self.term(y, r, true));
                 (own, format!("{x} ^ {y}"))
             }
+            notation::JOINED if let Some(text) = self.formatted(id, x, y) => text,
             notation::JOINED => {
                 let (own, l, r) = powers(symbol);
                 let (x, y) = (self.term(x, l, known), self.term(y, r, known));
@@ -1406,6 +1412,94 @@ impl<'a> Printer<'a> {
         if bytes && codes.iter().filter(|c| (32..127).contains(*c)).count() * 2 <= codes.len() { return None }
         let text = escaped(&codes, '"', bytes, if self.max < 16 { 24 } else { usize::MAX });
         Some(self.write(if bytes { format!("b{text}") } else { text }))
+    }
+
+    /// The bytes of a list that is written out.
+    fn bytes(&mut self, t: E) -> Option<Vec<u32>> {
+        let (mut codes, mut rest) = (vec![], t);
+        while let Some([x, tail]) = self.constructed(rest, "List", "Cons").as_deref() {
+            codes.push(self.byte(*x)?);
+            rest = *tail;
+        }
+        self.constructed(rest, "List", "Nil").map(|_| codes)
+    }
+
+    fn shows(&mut self) -> Rc<Vec<Meaning>> {
+        if let Some(found) = &self.shows { return found.clone() }
+        let mut found = vec![];
+        if let Some(class) = self.m.show_class() {
+            let key = [instance::Head::Global(class), instance::Head::Any];
+            let ids: Vec<_> = self.m.instances.candidates(key.to_vec()).map(|x| x.0).filter(|&id| self.m.knows(id)).collect();
+            for id in ids {
+                let Some((params, operands, term)) = self.method(id, class, 0) else { continue };
+                // `shown := decimal` is `λ n => decimal(n)`.
+                let term = if operands == 0 {
+                    let (Ok(f), Ok(x)) = (self.a.shift(term, 1), self.a.put(Var(0))) else { continue };
+                    let Ok(term) = self.a.put(App(f, x)) else { continue };
+                    term
+                } else { term };
+                if operands <= 1 && let Global(id, _) = self.a.head_of(term) && self.m.names_a_text(id) { found.push(Meaning { symbol: "show", params, operands: 1, term }); }
+            }
+        }
+        // `decimal(w.toNat())` is a word, and not the number that it stands for.
+        let size = |x: &Meaning, a: &Arena| { let (mut n, mut todo) = (0, vec![x.term]); while let Some(x) = todo.pop() { n += 1; todo.extend(a.get(x).children()); } n };
+        found.sort_by_cached_key(|x| std::cmp::Reverse(size(x, self.a)));
+        let found = Rc::new(found);
+        self.shows = Some(found.clone());
+        found
+    }
+
+    /// The value, where the instance has no function with a name.
+    fn shown_value(&self, id: u32, args: &[E]) -> Option<E> {
+        let &[_, _, value] = args else { return None };
+        self.m.projection(id).is_some_and(|(class, _)| Some(class) == self.m.show_class()).then_some(value)
+    }
+
+    /// The value that this is the text of.
+    fn whose_text(&mut self, t: E) -> Option<E> {
+        if let (Global(id, _), args) = self.a.head_args(t) && let Some(value) = self.shown_value(id, &args) { return Some(value) }
+        for x in self.shows().iter() {
+            let mut found = vec![None; x.params + 1];
+            if self.matches(x.term, t, &mut found) && let Some(given) = found[x.params] { return Some(given) }
+        }
+        None
+    }
+
+    /// `f"cat: {name}"` for `b"cat: " ++ name`. They are the same term. A text before the first
+    /// words stays outside, as in `was ++ f"cat: {name}"`.
+    fn formatted(&mut self, join: u32, x: E, y: E) -> Option<(u8, String)> {
+        if self.full || self.max < 16 || self.m.show_class().is_none_or(|id| !self.m.knows(id)) { return None }
+        let (mut pieces, mut rest) = (vec![x], y);
+        while let (Global(id, _), args) = self.a.head_args(rest) && id == join && let [_, x, y] = args[..] { pieces.push(x); rest = y; }
+        pieces.push(rest);
+        enum Piece { Words(String), Value(E), Text(E) }
+        let mut readable = false;
+        let pieces: Vec<_> = pieces.into_iter().map(|x| {
+            if let Some(value) = self.whose_text(x) { return Piece::Value(value) }
+            let Some(codes) = self.bytes(x) else { return Piece::Text(x) };
+            let plain = |c: &u32| (32..127).contains(c);
+            if codes.is_empty() || !codes.iter().all(|c| plain(c) || matches!(c, 9 | 10 | 13)) { return Piece::Text(x) }
+            readable |= codes.iter().any(plain);
+            let text = escaped(&codes, '"', true, usize::MAX);
+            Piece::Words(text[1..text.len() - 1].replace('{', "{{").replace('}', "}}"))
+        }).collect();
+        let from = pieces.iter().position(|p| !matches!(p, Piece::Text(_)))?;
+        if !readable || pieces[from..].iter().all(|p| matches!(p, Piece::Words(_))) { return None }
+        let (own, left, _) = powers(notation::JOINED);
+        let mut before = String::new();
+        let mut text = self.write("f\"");
+        for (i, piece) in pieces.into_iter().enumerate() {
+            match piece {
+                Piece::Words(words) => text += &self.write(words),
+                Piece::Text(x) if i < from => before += &format!("{} ++ ", self.term(x, left, false)),
+                Piece::Value(x) | Piece::Text(x) => {
+                    let value = self.term(x, 0, false);
+                    if value.contains('\n') { return None }
+                    text += &format!("{{{value}}}");
+                }
+            }
+        }
+        Some((if from == 0 { ATOM } else { own }, format!("{before}{text}\"")))
     }
 
     fn character(&self, t: E) -> Option<u32> {

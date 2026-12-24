@@ -358,13 +358,13 @@ fn checksum(xs: List<u32>) → u32 {
     total
 }
 
-theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == one_by_one(xs)
+theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) = one_by_one(xs)
 ```
 
 - **Lanes can be anywhere that a word can:** in a loop, in a choice, in an `Option`, or needed again after a call. [`examples/lanes.hthr`](../../lib/native/examples/lanes.hthr) has one function for each, and a test compares them with C.
 - **Not in the call itself.** A function that takes or gives lanes becomes a part of the one that uses it, and has no code of its own.
 - **The refusals name the expression,** for instance `λ x y => x * y` on words of 32 bits, or `x.lane(0)`.
-- **For the proof** the library has what is left to add up from place `i` on (`CommMonoid::left`), and that one round takes `n` lanes from it (`take_lanes`).
+- **For the proof** the library has that the sums and what is left to add up stay the same together in a round ([`Lanes::sum_next`](../../lib/std/data/lanes/sum.hthr), and `List::sum_next` for one item). They fit into `Loop::keeps`.
 
 **Its speed** is in [the race](../../bench/README.md). It takes 0.99 instructions for a word, where rustc's loop has 0.95, gcc's 4.02 at `-O2`, and 0.61 at `-O3` with AVX. It is as fast as rustc's or a little faster, takes 0.9 to 1.4 times as long as gcc's with AVX, and is 4 to 8 times as fast as gcc's at `-O2`.
 

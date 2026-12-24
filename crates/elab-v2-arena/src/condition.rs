@@ -77,6 +77,7 @@ pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mu
         X::Group(x) | X::Unary(_, x) | X::Project(x, _) | X::Try(x) | X::By(x) | X::Lambda(_, x) => out.push(*x),
         X::Binary(_, a, b) => out.extend([*a, *b]),
         X::Tuple(xs) => out.extend(xs),
+        X::Format(values, _) => out.extend(values.iter().map(|v| v.1)),
         X::Generic(f, args, _) | X::Call(f, args) => {
             out.push(*f);
             out.extend(args.iter().map(|a| a.kind.value));

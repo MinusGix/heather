@@ -220,26 +220,26 @@ theorem Regex::translate_alt(f: Nat → List<Nat>, P, Q, R, S: List<Nat> → Sor
 
 // A star carries its own list of pieces. Rebuild the list in either
 // direction, retaining empty pieces and the order of concatenation.
-theorem Regex::star_sound(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: Regex::Translates(f, P, R), ws: List<List<Nat>>): Regex::Each(R, ws) → Regex::Spelling(f, Regex::Starred(P), Regex::concat(ws)) {
+theorem Regex::star_sound(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: Regex::Translates(f, P, R), ws: List<List<Nat>>): Regex::Each(R, ws) → Regex::Spelling(f, Regex::Starred(P), List::flatten(ws)) {
     match ws {
         Nil => λ _ => Regex::Spelling::mk(Nil, Triv, Refl(), Regex::Starred::mk(Nil, Refl(), Triv)),
         Cons(u, t) with (ih) => λ p => {
             let a = x(u).mp(p.left);
             let b = ih(p.right);
             let s = b.accepts;
-            Regex::Spelling::mk(append(a.codes, b.codes), Regex::all_append(a.codes, b.codes, a.valid, b.valid), Regex::join_bytes(f, u, Regex::concat(t), a.codes, b.codes, a.bytes, b.bytes), Regex::Starred::mk(Cons(a.codes, s.pieces), cong_fn(append<Nat>(a.codes), s.joined), ⟨a.accepts, s.each⟩))
+            Regex::Spelling::mk(append(a.codes, b.codes), Regex::all_append(a.codes, b.codes, a.valid, b.valid), Regex::join_bytes(f, u, List::flatten(t), a.codes, b.codes, a.bytes, b.bytes), Regex::Starred::mk(Cons(a.codes, s.pieces), cong_fn(append<Nat>(a.codes), s.joined), ⟨a.accepts, s.each⟩))
         },
     }
 }
 
-theorem Regex::star_complete(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: Regex::Translates(f, P, R), ws: List<List<Nat>>): Regex::Each(P, ws) → Regex::AllScalar(Regex::concat(ws)) → Regex::Starred(R, Regex::spell(f, Regex::concat(ws))) {
+theorem Regex::star_complete(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: Regex::Translates(f, P, R), ws: List<List<Nat>>): Regex::Each(P, ws) → Regex::AllScalar(List::flatten(ws)) → Regex::Starred(R, Regex::spell(f, List::flatten(ws))) {
     match ws {
         Nil => λ h v => Regex::Starred::mk(Nil, Refl(), Triv),
         Cons(u, t) with (ih) => λ p ok => {
-            let parts = Regex::all_split(u, Regex::concat(t), ok);
+            let parts = Regex::all_split(u, List::flatten(t), ok);
             let a = x(Regex::spell(f, u)).mpr(Regex::Spelling::mk(u, parts.left, Refl(), p.left));
             let b = ih(p.right, parts.right);
-            Regex::Starred::mk(Cons(Regex::spell(f, u), b.pieces), trans(Regex::spell(f, Regex::concat(Cons(u, t))), append(Regex::spell(f, u), Regex::spell(f, Regex::concat(t))), append(Regex::spell(f, u), Regex::concat(b.pieces)), Regex::spell_append(f, u, Regex::concat(t)), cong_fn(append<Nat>(Regex::spell(f, u)), b.joined)), ⟨a, b.each⟩)
+            Regex::Starred::mk(Cons(Regex::spell(f, u), b.pieces), trans(Regex::spell(f, List::flatten(Cons(u, t))), append(Regex::spell(f, u), Regex::spell(f, List::flatten(t))), append(Regex::spell(f, u), List::flatten(b.pieces)), Regex::spell_append(f, u, List::flatten(t)), cong_fn(append<Nat>(Regex::spell(f, u)), b.joined)), ⟨a, b.each⟩)
         },
     }
 }
@@ -247,13 +247,13 @@ theorem Regex::star_complete(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: 
 theorem Regex::translate_star(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: Regex::Translates(f, P, R), w: List<Nat>): Iff<Regex::Starred(R, w), Regex::Spelling(f, Regex::Starred(P), w)> {
     ⟨λ d => {
         let a = Regex::star_sound(f, P, R, x, d.pieces, d.each);
-        Regex::Spelling::mk(a.codes, a.valid, trans(w, Regex::concat(d.pieces), Regex::spell(f, a.codes), d.joined, a.bytes), a.accepts)
+        Regex::Spelling::mk(a.codes, a.valid, trans(w, List::flatten(d.pieces), Regex::spell(f, a.codes), d.joined, a.bytes), a.accepts)
     }, λ h => {
         let s = h.accepts;
-        let ok = Regex::move(Regex::AllScalar, h.codes, Regex::concat(s.pieces), s.joined, h.valid);
+        let ok = Regex::move(Regex::AllScalar, h.codes, List::flatten(s.pieces), s.joined, h.valid);
         let b = Regex::star_complete(f, P, R, x, s.pieces, s.each, ok);
-        let e = trans(w, Regex::spell(f, h.codes), Regex::spell(f, Regex::concat(s.pieces)), h.bytes, cong_fn(Regex::spell(f), s.joined));
-        Regex::Starred::mk(b.pieces, trans(w, Regex::spell(f, Regex::concat(s.pieces)), Regex::concat(b.pieces), e, b.joined), b.each)
+        let e = trans(w, Regex::spell(f, h.codes), Regex::spell(f, List::flatten(s.pieces)), h.bytes, cong_fn(Regex::spell(f), s.joined));
+        Regex::Starred::mk(b.pieces, trans(w, Regex::spell(f, List::flatten(s.pieces)), List::flatten(b.pieces), e, b.joined), b.each)
     }⟩
 }
 

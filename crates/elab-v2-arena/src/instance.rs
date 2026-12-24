@@ -418,6 +418,26 @@ impl Elab<'_, '_> {
         Ok(found == 1)
     }
 
+    /// Find the instances in what a theorem says, before its proof is read. In
+    /// `size(disk) = 1`, only an instance may tell which files `disk` has. One
+    /// whose type isn't known stays open.
+    pub(super) fn settle_statement(&mut self) -> Result<()> {
+        loop {
+            let (mut known, mut vague) = (vec![], vec![]);
+            for goal in std::mem::take(&mut self.pending) {
+                if self.a.is_vague(self.module, goal.ty)? { vague.push(goal) } else { known.push(goal) }
+            }
+            let done = known.is_empty();
+            self.pending = known;
+            let inferred = std::mem::take(&mut self.inferred);
+            let result = self.resolve();
+            (self.pending, self.inferred) = (vague, inferred);
+            result?;
+            // What was found can tell what the others are about.
+            if done || self.pending.is_empty() { return Ok(()) }
+        }
+    }
+
     /// The instances that aren't found yet.
     pub(super) fn waiting_instances(&self) -> HashSet<E> { self.pending.iter().map(|goal| goal.hole).collect() }
 
