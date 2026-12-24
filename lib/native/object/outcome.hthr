@@ -1,0 +1,136 @@
+// What `heather build` asks the kernel to work out before it writes a file and its proof.
+// Nothing rests on those answers: they are only what the proof is then tried with.
+import std::core;
+import std::core::loop::{ map_eq };
+import std::core::logic;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::tactic::ground;
+import x86::Base::Prelude;
+import x86::Std::List;
+import native::table;
+import native::value;
+import native::op;
+import native::code;
+import native::native;
+import native::machine::select;
+import native::machine::routine;
+import native::machine::compiled;
+import self::write;
+
+namespace Native {
+    // ## Why there is no code
+    fn uncounted(k: Unary) → Bool {
+        match k {
+            count_ones => true,
+            leading_zeros => true,
+            trailing_zeros => true,
+            _ => false
+        }
+    }
+
+    fn unsupported(o: Op) → Option<List<u8>> {
+        match o {
+            data(_, _) => Some(b"it has a table of constants"),
+            unary(k, _) => if uncounted(k) { Some(b"it counts bits") } else { None },
+            _ => None
+        }
+    }
+
+    fn first_of<A>(x, y: Option<A>) → Option<A> {
+        match x {
+            None => y,
+            Some(a) => Some(a)
+        }
+    }
+
+    // The first thing in the program that the compiler has no code for.
+    fn missing({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Option<List<u8>> {
+        match c {
+            jump(_, _, _, _, _) => None,
+            set(_, _, o, _, _) with (rest) => first_of(unsupported(o), rest),
+            branch(_, _, _, _, _) with (yes, no) => first_of(yes, no),
+            block(_, _, _, _, _) with (first, then) => first_of(first, then),
+            repeat(_, _, _, _, _) with (body) => body,
+            call(_, _, _, _, _) => Some(b"it calls another function, or itself")
+        }
+    }
+
+    fn refusal({ A: Sort }, { f: A }, n: NativeCode(A, f)) → List<u8> {
+        let r := n.routine;
+        match missing(n.code) {
+            Some(why) => why,
+            None => if leb(after_params(r.params)(0), 6) {
+                if leb(most_words(r.ways), 8) { b"a loop needs a buffer as it was before it changed, or no plan for the registers passed its test" } else { b"its results take more than eight words" }
+            } else { b"its arguments take more than six words, and a buffer takes two" }
+        }
+    }
+
+    // ## The answer as one number
+    // It starts with 1, and each byte multiplies by 256 and is added, so the evaluator
+    // gives all of it at once.
+    fn as_number(bytes: List<u8>) → Nat → Nat {
+        match bytes {
+            Nil => λ n => n,
+            Cons(b, _) with (rest) => λ n => rest(n * 256 + BitVec::toNat(b))
+        }
+    }
+
+    // A one, the number of changed buffers, which ones, and the code. Or a zero and the reason.
+    fn outcome({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat {
+        let c := compile_native(n);
+        1 * as_number(if c.ok { Cons(BitVec::ofNat(1), Cons(BitVec::ofNat(len(c.wrote)), append(map(c.wrote, λ i => BitVec::ofNat(i)), c.bytes))) } else { Cons(BitVec::ofNat(0), refusal(n)) })(1)
+    }
+}
+
+namespace Elf {
+    // Bytes that are written in lines, for `heather build`. One long string would be a term
+    // that is nested as deeply as it has bytes, and there is a limit to that.
+    fn lines(each: List<List<u8>>) → List<u8> {
+        match each {
+            Nil => Nil,
+            Cons(line, _) with (more) => append(line, more)
+        }
+    }
+
+    // The file as a number, or 0 if `object` refuses the functions.
+    fn file_outcome(fs: List<Function>) → Nat {
+        match object(fs) {
+            None => 0,
+            Some(file) => 1 * Native::as_number(file)(1)
+        }
+    }
+
+    // ## Two long files
+    // `Refl()` goes one level deeper for each byte. This test doesn't.
+    theorem same_name_sound(xs: List<u8>): (ys: List<u8>) → same_name(xs)(ys) = true → xs = ys {
+        match xs {
+            Nil => λ ys => match ys {
+                Nil => λ _ => Refl(),
+                Cons(_, _) => λ h => by ground(h)
+            },
+            Cons(x, xs) with (ih) => λ ys => match ys {
+                Nil => λ h => by ground(h),
+                Cons(y, ys) => λ h => {
+                    let b := both(same(BitVec::toNat(x), BitVec::toNat(y)), same_name(xs)(ys), h);
+                    cong_args(λ(b: u8)(bs: List<u8>) => Cons(b, bs), BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
+                }
+            }
+        }
+    }
+
+    fn is_file(made: Option<List<u8>>, file: List<u8>) → Bool {
+        match made {
+            None => false,
+            Some(bytes) => same_name(bytes)(file)
+        }
+    }
+
+    theorem is_file_sound(made: Option<List<u8>>, file: List<u8>): is_file(made, file) = true → made = Some(file) {
+        match made {
+            None => λ h => by ground(h),
+            Some(bytes) => λ h => map_eq(λ(bs: List<u8>) => Some(bs), _, _, same_name_sound(bytes, file, h))
+        }
+    }
+}

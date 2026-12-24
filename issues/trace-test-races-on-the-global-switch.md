@@ -1,11 +1,11 @@
 ---
 title: phases_add_up in crates/trace fails when it runs beside the other test
-status: open
+status: closed
 labels: [tests]
 area: infrastructure
 milestone: [none]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `phases_add_up` (`crates/trace/src/lib.rs`) starts by asserting that tracing is off: the label of its first job is
@@ -16,3 +16,5 @@ Measured on 2026-12-23 with the test binary alone: 53 of 300 runs failed, and no
 failed in one full `scripts/test`.
 
 A lock that both tests take would fix it.
+
+- 2026-12-24: Both tests take one lock and start with the switch off.
