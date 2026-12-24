@@ -174,8 +174,8 @@ theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, 
             true => {
                 let a: Going(s, limit, out, n.toNat(), h, now, v) := a;
                 have next := Rest::next(a.rest, low);
-                have test: (true && 2 <= n && ! v.see(h, λ ps => divided_in(ps, n))) = (2 <= n && ! divided(Vec::mk(a.xs), n)) := {
-                    rw(a.lies.see(λ ps => divided_in(ps, n)), divided_same(a.xs, n));
+                have test: (true && 2 <= n && ! one_divides(v, h, n)) = (2 <= n && ! divided(Vec::mk(a.xs), n)) := {
+                    rw(one_divides, a.lies.see(λ ps => divided_in(ps, n)), divided_same(a.xs, n));
                     Refl()
                 };
                 rw(test);

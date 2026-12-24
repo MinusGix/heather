@@ -18,12 +18,15 @@ fn divided_in(ps: List<u64>, n: u64) → Bool {
     found
 }
 
+// The same for a list in memory.
+fn one_divides<M: Memory>(primes: VecAt, h: M, n: u64) → Bool { primes.see(h, λ ps => divided_in(ps, n)) }
+
 // `false`: there was no room. Nothing is printed from then on.
 fn print_primes_on<M: Memory>(h: &mut M, out: &mut Output, limit: u64) → Bool {
     let mut primes := VecAt::none;
     let mut fine := true;
     for n in limit {
-        if fine && 2 <= n && ! primes.see(h, λ ps => divided_in(ps, n)) {
+        if fine && 2 <= n && ! one_divides(primes, h, n) {
             if primes.push(&mut h, n) {
                 out.number(n);
             } else {
