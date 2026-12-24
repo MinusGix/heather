@@ -50,6 +50,8 @@ Of the first four routines in `lz4`, three were called for each part of about ni
   The `by read` can be written by the compiler, since it has no arguments.
 - `heather build --report` names the routines, and what a call of each saves and fetches.
 
+**Built so far:** a call of a tiny routine becomes its code: no loop, no call, at most 12 operations ([design](../docs/native/compiler-design.md#tiny-routines)). That is for small functions which are routines for another reason. `lz4` and the others above have loops in theirs.
+
 ## Done when
 
 Neither `lz4` nor `json_scan` nor `radix_sort` in the race has the two lines, and none of them is slower.

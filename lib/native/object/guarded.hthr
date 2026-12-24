@@ -187,7 +187,7 @@ namespace Native {
         written: Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) = Some(file)
     }
 
-    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, all.given, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
+    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(Optimize::in_program(rules, routines(all)), all.given, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
         let a := both_true(_, _, ok);
         let b := both_true(_, _, a.snd);
         have written: ((made: Option<List<u8>>) → (match made {
