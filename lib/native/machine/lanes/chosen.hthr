@@ -181,6 +181,17 @@ namespace Native {
             new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, recipe_shows(r, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, first.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, second.fst), lanes_fit(w), λ a b => arith_of(k, a, b), each_recipe_right(k, w)), r.low)
         }
 
+        theorem choose_long_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, v: Vals(lanes_take(m, LaneOp::long_products)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::long_products))(v)(at_)(s), ok: (choose_long(m, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_long(m, at_, n), lanes_give(m, LaneOp::long_products), lanes_compute(m, LaneOp::long_products)(v), s) {
+            let ts := long_products();
+            let count := registers_for(m, Width::w64);
+            let t := both_true(_, _, ok);
+            let there := all_there_right(at_, 2, count, n, t.snd);
+            let first := there(0, by omega);
+            let second := there(1, by omega);
+            let r := recipe_right(f, λ i => registers_of(at_(i)), 2, n, count, λ i less => (there(i, less)).snd, ts, Refl(), le_of_leb(_, _, Refl()), s);
+            new_lanes(A, who, next, n, now, _, m, Width::w64, _, s, r.made, recipe_shows(r, shown(A, who, n, m, Width::w64, v.fst, at_(0), s, h.fst, first.fst), shown(A, who, n, m, Width::w64, v.snd.fst, at_(1), s, h.snd.fst, second.fst), lanes_fit(Width::w64), low_times, long_products_right), r.low)
+        }
+
         theorem choose_every_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, w: Width, v: Vals(lanes_take(m, LaneOp::every_lane(w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::every_lane(w)))(v)(at_)(s), ok: (choose_every(m, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_every(m, w, at_, n), lanes_give(m, LaneOp::every_lane(w)), lanes_compute(m, LaneOp::every_lane(w))(v), s) {
             let t := both_true(_, _, ok);
             let x := word_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, t.snd);
@@ -376,6 +387,7 @@ namespace Native {
                 load_lanes(w) => choose_load_right(A, who, next, n, now, m, w, v, at_, s, h, fine, ok),
                 store_lanes(w) => choose_store_right(A, who, next, n, now, stores, m, w, v, at_, s, h, olds, fine, ok),
                 pair_lanes(w) => choose_pairs_right(A, who, next, n, now, m, w, v, at_, s, h, ok),
+                long_products => choose_long_right(A, who, next, n, now, m, v, at_, s, h, ok),
                 shorter_lanes(from, to) => choose_shorter_right(A, who, next, n, now, m, from, to, v, at_, s, h, ok),
                 fold_lanes(k, w) => choose_fold_right(A, who, next, n, now, m, k, w, v, at_, s, h, ok),
                 shift_lanes(k, c, w) => choose_shift_right(A, who, next, n, now, m, k, c, w, v, at_, s, h, ok),

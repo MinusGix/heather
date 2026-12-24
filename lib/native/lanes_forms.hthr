@@ -16,7 +16,7 @@ import self::table;
 import self::value;
 import self::op;
 import self::code;
-import self::lanes_words::{ Native::Form::all_asked, Native::Form::all_of_them, Native::Form::one_of_them, Native::Form::asked_word, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::picked_answer, Native::Form::picked_is, Native::Form::picked_or_zero, Native::Form::zero_or_picked, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_the_same, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
+import self::lanes_words::{ Native::Form::all_asked, Native::Form::all_of_them, Native::Form::one_of_them, Native::Form::asked_word, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::long_times, Native::Form::long_times_low, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::picked_answer, Native::Form::picked_is, Native::Form::picked_or_zero, Native::Form::zero_or_picked, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_the_same, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
 import self::read;
 
 namespace Native {
@@ -129,6 +129,16 @@ namespace Native {
         }
 
         // Only the lower bits are left.
+        // The product of two short words in a long one, as `x.resize(64) * y.resize(64)`. PMULUDQ gives all of it at
+        // once.
+        theorem lanes::long_products(n: Nat, x, y: Lanes<BitVec(64), n>): Computes(Op::lanes(n, LaneOp::long_products), (x, (y, ())), Lanes::both(low_times, x, y)) { ((), Refl()) }
+
+        theorem lanes::longer_product(n: Nat, u, v: Width, x: Lanes<BitVec(bits(u)), n>, y: Lanes<BitVec(bits(v)), n>, h: leb(bits(u), 32) == true, g: leb(bits(v), 32) == true):
+            Lanes::both(long_times(u := u, v := v), x, y) == Lanes::both(low_times, Lanes::each(resized(64), x), Lanes::each(resized(64), y))
+        {
+            Lanes::apart::same_lanes(_, _, |j, k| chain(Lanes::lane_both(long_times(u := u, v := v), x, y, j, k), chain(long_times_low(u, v, h, g, x.lane(j, k), y.lane(j, k)), flip(chain(Lanes::lane_both(low_times, Lanes::each(resized(64), x), Lanes::each(resized(64), y), j, k), cong_args(low_times, Lanes::lane_each(resized(64), x, j, k), Lanes::lane_each(resized(64), y, j, k)))))))
+        }
+
         theorem lanes::shorter(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(w)), bits(v)) == true): Computes(Op::lanes(n, LaneOp::shorter_lanes(v, w)), (x, ()), Lanes::each(resized(bits(w)), x)) { ((), Refl()) }
 
         theorem lanes::signed_shorter(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(bits(w), bits(v)) == true): Lanes::each(signed_resized(bits(w)), x) == Lanes::each(resized(bits(w)), x) { Lanes::apart::alike_one(_, _, signed_the_same(v, w, h), x) }
@@ -198,6 +208,10 @@ namespace Native {
     register native Form::lanes::add;
 
     register native Form::lanes::sub;
+
+    register native Form::lanes::longer_product;
+
+    register native Form::lanes::long_products;
 
     register native Form::lanes::mul;
 

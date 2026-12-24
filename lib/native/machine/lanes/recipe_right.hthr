@@ -86,6 +86,8 @@ namespace Native {
         // PMULUDQ on one lane.
         theorem long_product(x, y: Bits(64)): part_two(64, VecTwo::two_lanes(PackedOp::pmuldq(Sign::unsigned), Size::b64), x, y) = BitVec::mul(BitVec::resize(BitVec::resize(x, 32), 64), BitVec::resize(BitVec::resize(y, 32), 64)) { chain(one_lane(64, by omega, λ a b => PackedOp::apply(a, b, PackedOp::pmuldq(Sign::unsigned)), x, y), BitVec::resize_self(64, _)) }
 
+        theorem long_products_right: LanesDo(long_products(), 64, λ u => low_times(u(0), u(1))) { by_part(64, 2, _, Refl(), Refl(), _, λ u => long_product(u(0), u(1))) }
+
         // ## Products of 64 bits
         theorem long_parts(x: Bits(64)): x = BitVec::add(BitVec::resize(BitVec::resize(x, 32), 64), BitVec::mul(BitVec::ofNat(4294967296), BitVec::resize(BitVec::resize(shifted_part(64, Shift::right, Size16Up::b64, 32, x), 32), 64))) { by bv_decide }
 

@@ -754,6 +754,9 @@ int main(void) {
         CHECK(one_by_one(us, 4, (uint32_t)n) == single);
         for (uint64_t k = 0; k < 4; k++) signs64 ^= (uint64_t)((int64_t)as64[k] >> 7);
         CHECK(far_signs(as64, 4) == signs64);
+        uint64_t mixed_total = 0, squares = 0;
+        for (uint64_t k = 0; k < 8; k++) { mixed_total += (uint64_t)halves[k] * us[k]; squares += (uint64_t)us[k] * us[k]; }
+        CHECK(long_products(halves, 24, us, 8) == (mixed_total ^ squares));
         uint16_t least = 65535, most = factor;
         for (uint64_t k = 0; k < 24; k++) { if (halves[k] < least) least = halves[k]; if (halves[k] > most) most = halves[k]; }
         CHECK(least_and_most(halves, 24, factor) == (least ^ most));
@@ -791,7 +794,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "all_products", "long_answers", "shifted_bytes", "turned_words", "upper_case", "distances", "in_classes", "cut_short", "both_seven", "either_test", "one_by_one", "far_signs", "back_and_forth", "least_and_most", "one_or_all", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "all_products", "long_answers", "shifted_bytes", "turned_words", "upper_case", "distances", "in_classes", "cut_short", "both_seven", "either_test", "one_by_one", "far_signs", "long_products", "back_and_forth", "least_and_most", "one_or_all", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);

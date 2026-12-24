@@ -175,6 +175,15 @@ fn all_products(xs: List<u8>, ys: List<u32>, zs: List<u64>, h: 32 <= len(xs), k:
 
 fn all_products::native → Native(all_products) { by read }
 
+// Words of 16 and 32 bits times each other in 64, and a square: one instruction for two of them.
+fn long_products(xs: List<u16>, ys: List<u32>, h: 8 <= len(xs), k: 8 <= len(ys)) → u64 {
+    let v: Lanes<u32, 8> = Lanes::load(ys, 0, 8, k);
+    let sum: Lanes<u64, 8> → u64 = λ v => Lanes::together(λ a b => a + b, 0, v);
+    sum(Lanes::both(λ x y => x.resize(64) * y.resize(64), Lanes::load(xs, 0, 8, h), v)) ⊕ sum(Lanes::each(λ y => y.resize(64) * y.resize(64), v))
+}
+
+fn long_products::native → Native(long_products) { by read }
+
 // Words of 64 bits are compared by their halves.
 fn long_answers(xs, ys: List<u64>, h: 8 <= len(xs), k: 8 <= len(ys)) → u32 {
     let a = Lanes::load(xs, 0, 8, h);

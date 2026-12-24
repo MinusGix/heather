@@ -412,6 +412,8 @@ namespace Native {
 
     fn choose_each(m: Nat, k: Arith, w: Width, at_: Nat → Desc, n: Nat) → Chosen { choose_recipe(m, w, 2, Spread::each_recipe(k, w), at_, n) }
 
+    fn choose_long(m: Nat, at_: Nat → Desc, n: Nat) → Chosen { choose_recipe(m, Width::w64, 2, Spread::long_products(), at_, n) }
+
     fn choose_every(m: Nat, w: Width, at_: Nat → Desc, n: Nat) → Chosen { Chosen::mk(and_then(Spread::whole(m, w), is_word(at_(0))), Spread::all_code(w, word_arg(at_(0)), n), Desc::lanes(Spread::Registers::mk(Spread::all_place(w, n), 0), w), Spread::all_place(w, n) + 2, Nil) }
 
     fn choose_load(m: Nat, w: Width, at_: Nat → Desc, n: Nat) → Chosen {
@@ -524,6 +526,7 @@ namespace Native {
             load_lanes(w) => choose_load(m, w, at_, n),
             store_lanes(w) => choose_store(can, touch, m, w, at_, now, n),
             pair_lanes(w) => choose_pairs(m, w, at_, n),
+            long_products => choose_long(m, at_, n),
             shorter_lanes(from, to) => choose_shorter(m, from, to, at_, n),
             shift_lanes(k, c, w) => choose_shift(m, k, c, w, at_, n),
             lane_at(i, w) => choose_lane_at(m, i, w, at_, n),

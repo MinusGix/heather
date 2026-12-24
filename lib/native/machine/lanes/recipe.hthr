@@ -85,6 +85,9 @@ namespace Native {
         // `(a + 2 ^ 32 * b) * (c + 2 ^ 32 * d)` without `b * d`, which is too high to matter.
         fn times_long → List<Step> { [with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::given(0), Input::given(1)), shift_by(Shift::right, Size16Up::b64, 32, Input::given(0)), with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::from_step(1), Input::given(1)), shift_by(Shift::right, Size16Up::b64, 32, Input::given(1)), with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::given(0), Input::from_step(3)), with_two(PackedOp::padd, Size::b64, Input::from_step(2), Input::from_step(4)), shift_by(Shift::left, Size16Up::b64, 32, Input::from_step(5)), with_two(PackedOp::padd, Size::b64, Input::from_step(0), Input::from_step(6))] }
 
+        // PMULUDQ by itself.
+        fn long_products → List<Step> { [with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::given(0), Input::given(1))] }
+
         fn times_recipe(w: Width) → List<Step> {
             match w {
                 w8 => times_halves(PackedOp::pmull, Size::b16, Size16Up::b16, 8),

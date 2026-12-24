@@ -92,6 +92,21 @@ namespace Native {
             }
         }
 
+        // ## Products
+        // Words of up to 32 bits lose nothing if only the lower half of 64 is looked at.
+        theorem half_is_all(v: Width, h: leb(bits(v), 32) == true, x: BitVec(bits(v))): BitVec::resize(BitVec::resize(BitVec::resize(x, 64), 32), 64) == BitVec::resize(x, 64) {
+            match v generalizing (h, x) {
+                w64 => impossible_ft(h),
+                _ => by bv_decide
+            }
+        }
+
+        fn long_times({ u, v: Width }, x: BitVec(bits(u)), y: BitVec(bits(v))) → BitVec(64) { BitVec::mul(BitVec::resize(x, 64), BitVec::resize(y, 64)) }
+
+        theorem long_times_low(u, v: Width, h: leb(bits(u), 32) == true, g: leb(bits(v), 32) == true, x: BitVec(bits(u)), y: BitVec(bits(v))): long_times(x, y) == low_times(BitVec::resize(x, 64), BitVec::resize(y, 64)) {
+            flip(cong_args(|a, b: BitVec(64)| BitVec::mul(a, b), half_is_all(u, h, x), half_is_all(v, g, y)))
+        }
+
         // ## Shifts
         // The word comes last, so that they are functions on a lane.
         fn shifted_left({ n: Nat }, k: Nat, x: BitVec(n)) → BitVec(n) { BitVec::shift_left(x, k) }

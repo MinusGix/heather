@@ -86,6 +86,8 @@ namespace Native {
         store_lanes(w: Width),
         // A lane of each side becomes one that is twice as wide, the first one low.
         pair_lanes(w: Width),
+        // The whole product of the lower 32 bits, for lanes of 64.
+        long_products,
         // The lower bits of each lane. `to` is shorter, or this isn't chosen.
         shorter_lanes(from, to: Width),
         // Each lane shifted by the same number of bits, which is known.
@@ -163,6 +165,7 @@ namespace Native {
             mask_lanes(_) => [Ty::lanes(n, LaneTy::bit)],
             store_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::lanes(n, LaneTy::word(w))],
             pair_lanes(w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
+            long_products => [Ty::lanes(n, LaneTy::word(Width::w64)), Ty::lanes(n, LaneTy::word(Width::w64))],
             shorter_lanes(from, _) => [Ty::lanes(n, LaneTy::word(from))],
             shift_lanes(_, _, w) => [Ty::lanes(n, LaneTy::word(w))],
             lane_at(_, w) => [Ty::lanes(n, LaneTy::word(w))],
@@ -184,6 +187,7 @@ namespace Native {
             mask_lanes(w) => Ty::lanes(n, LaneTy::word(w)),
             store_lanes(w) => Ty::buffer(w),
             pair_lanes(w) => Ty::lanes(n, LaneTy::word(wider(w))),
+            long_products => Ty::lanes(n, LaneTy::word(Width::w64)),
             shorter_lanes(_, to) => Ty::lanes(n, LaneTy::word(to)),
             shift_lanes(_, _, w) => Ty::lanes(n, LaneTy::word(w)),
             lane_at(_, w) => Ty::word(w),
@@ -356,6 +360,9 @@ namespace Native {
     // Two words as one, the first one low.
     fn pair_of({ n: Nat }, m: Nat, low, high: BitVec(n)) → BitVec(m) { BitVec::ofNat(mul(BitVec::toNat(high), pow(2, n)) + BitVec::toNat(low)) }
 
+    // All 64 bits of the product of the lower halves.
+    fn low_times(x, y: BitVec(64)) → BitVec(64) { BitVec::mul(BitVec::resize(BitVec::resize(x, 32), 64), BitVec::resize(BitVec::resize(y, 32), 64)) }
+
     // `n` words, as a list.
     fn listed_words(w: Width, n: Nat) → Vals(replicate(n, Ty::word(w))) → List<BitVec(bits(w))> {
         match n {
@@ -385,6 +392,7 @@ namespace Native {
             mask_lanes(w) => |v| Lanes::each(mask_of(bits(w)), v.fst),
             store_lanes(_) => |v| stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst.items),
             pair_lanes(w) => |v| Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst),
+            long_products => |v| Lanes::both(low_times, v.fst, v.snd.fst),
             shorter_lanes(_, to) => |v| Lanes::each(|a| BitVec::resize(a, bits(to)), v.fst),
             shift_lanes(k, c, _) => |v| Lanes::each(|a| shifted(k, a, c), v.fst),
             lane_at(i, _) => |v| word_at(v.fst.items, i),

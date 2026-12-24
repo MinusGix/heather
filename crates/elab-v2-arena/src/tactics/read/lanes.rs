@@ -200,6 +200,9 @@ impl Reader<'_, '_, '_> {
                 done.push(Done { f, given: given.len(), parts, body: Self::pattern(f, count, x) });
             }
         }
+        // A function that does one of the others last, and something before it, is found before that one.
+        let names: Vec<_> = done.iter().map(|d| d.f).collect();
+        done.sort_by_key(|d| !matches!(self.t.el.a.head_of(d.body.args[0]), N::Global(f, _) if names.contains(&f)));
         let done = Rc::new(done);
         self.lane_functions = Some(done.clone());
         Ok(done)
