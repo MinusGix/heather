@@ -73,6 +73,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         TrieMap::get_starting_with TrieMap::longest_is_longest \
         MinHeap::items_rest MinHeap::first_least MinHeap::in_order_of PriorityQueue::get_insert PriorityQueue::first_least \
         PriorityQueue::get_first TreeMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
+        UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
 ];
 
@@ -106,14 +107,16 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 301: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 344: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 80: 21 compute examples, and 59 are about
 /// pairs, sets and tables. With 20 times the steps, 36 of the 80 finish
-/// (issues/small-kernel-opens-structures-first.md). Four are inequalities about
+/// (issues/small-kernel-opens-structures-first.md). The tries, heaps and
+/// union-find in `std/data` add 43 for the same reasons: 19 compute examples,
+/// and with 20 times the steps 12 are left. Four are inequalities about
 /// the sizes of balanced trees, and one multiplies large numbers.
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category"]).collect();
-    check("std", &["std"], &done, 5_000_000, 301)
+    check("std", &["std"], &done, 5_000_000, 344)
 }

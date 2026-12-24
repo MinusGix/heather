@@ -18,7 +18,7 @@ struct Deque<A> {
     back: List<A>,
 }
 
-namespace Deque<A> {
+namespace Deque<A: Type> {
     fn to_list(d: Deque<A>) → List<A> { append(d.front, rev(d.back)) }
 
     fn empty → Deque<A> { Deque { front: Nil, back: Nil } }
@@ -54,7 +54,7 @@ namespace Deque<A> {
 
 theorem rev_rev_fast<A>(xs: List<A>): rev(rev_fast(xs)) = xs { trans(_, _, _, by rw(rev_fast_eq_rev(xs)), rev_involutive(xs)) }
 
-namespace Deque<A> {
+namespace Deque<A: Type> {
     theorem to_list_empty: (empty<A>).to_list() = Nil { Refl() }
 
     theorem to_list_of(xs: List<A>): (of(xs)).to_list() = xs {

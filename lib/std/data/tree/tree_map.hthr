@@ -115,6 +115,17 @@ namespace TreeMap<K: Compare, V: Type> {
     }
 }
 
+// The two cases of `get_insert` and `get_remove`.
+namespace TreeMap<K: Compare, V: Type> {
+    theorem get_insert_here(m: TreeMap<K, V>, k: K, v: V): m.insert(k, v).get(k) = Some(v) { by ground(get_insert(m, k, v, k), K.eq_bit(k, k)) }
+
+    theorem get_insert_other(m: TreeMap<K, V>, { k, a: K }, v: V, other: ¬(a = k)): m.insert(k, v).get(a) = m.get(a) { trans(_, _, _, get_insert(m, k, v, a), Condition::skipped(other)) }
+
+    theorem get_remove_here(m: TreeMap<K, V>, k: K): m.remove(k).get(k) = None { by ground(get_remove(m, k, k), K.eq_bit(k, k)) }
+
+    theorem get_remove_other(m: TreeMap<K, V>, { k, a: K }, other: ¬(a = k)): m.remove(k).get(a) = m.get(a) { trans(_, _, _, get_remove(m, k, a), Condition::skipped(other)) }
+}
+
 // # The entry with the smallest key
 fn List::first<A>(xs: List<A>) → Option<A> {
     match xs {

@@ -44,3 +44,6 @@ The three columns are about the same, and the limit in `library.rs` is down agai
 - 2026-12-24: `lib/std/finite` and `lib/std/graph` have 80 more theorems that don't finish in 5 million steps, so the limit in `library.rs` is 296 now. 21 of them compute examples. The other 59 are about
   pairs, finite sets and tables, which are structures, and whose orders are instances made of smaller instances. With 100 million steps, 44 are left, 24 of them general, such as `List::has_row` (one induction and one
   `ground`) and `Flow::solve_le`. It isn't shown yet that opening structures first is the reason here too. `heather wire` on a file that imports `std::graph::graph`, and `heather replay --partial --json`, show the smallest ones.
+- 2026-12-24: The tries, heaps and union-find with proofs as fields (`lib/std/data/{map,heap,uf}`) have 43 more, so the limit is 344. 19 of them compute examples. With 100 million steps 12 are left:
+  `Trie::len_onto`, `get_leave`, `agree_remove` and `agree_insert` of `PriorityQueue`, and 8 in `uf`, four of which are its examples. Again the statements are about functions on structures that hold
+  proofs. That those are opened first is still a guess for these.
