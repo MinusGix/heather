@@ -128,6 +128,31 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
     }
 }
 
+// A line through a point has one slope: `a` and `b` are both nearly `d / h`.
+theorem slope_le<K: OrderedField>({ a, b, d, e, h: K }, hh: 0 < h, ha: |d - a * h| <= half(e) * h, hb: |d - b * h| <= half(e) * h): a <= b + e {
+    K.le_of_not_lt(λ gap => {
+        have above: 0 < (a - (b + e)) * h := K.mul_pos(K.sub_pos(gap), hh);
+        have halves: half(e) * h + half(e) * h ≈ e * h := by ring(K.half_add_half(e));
+        K.lt_irrefl(_, (by linarith(above, ha, hb, halves): K.zero < 0))
+    })
+}
+
+theorem HasDeriv::slopes_le<K: OrderedField + Archimedean>({ f, p, q: K → K }, hf: HasDeriv(f, p), hg: HasDeriv(f, q), x: K): p(x) <= q(x) {
+    let r := x * x + 1 + 1;
+    have size: |x| <= x * x + 1 := Bound::square_add_one(x);
+    have hr: 0 <= r := by linarith(Bound::nonneg(size), K.zero_lt_one);
+    K.le_of_close(λ e he => {
+        let ⟨t, ht, near⟩ := Nearby::and(hf.on(r, hr, half(e), K.half_pos(he)), hg.on(r, hr, half(e), K.half_pos(he)));
+        let ⟨h, hh, small, one⟩ := K.below_both(ht, K.zero_lt_one);
+        have ⟨hp, hq⟩ := near(x, x + h, h, by linarith(size, K.zero_lt_one), by linarith(size, hh, one), by linarith(hh), small);
+        have step: x + h - x ≈ h := by ring;
+        slope_le(d = f(x + h) - f(x), hh, by linarith(hp, (by ring(step): p(x) * (x + h - x) ≈ p(x) * h)), by linarith(hq, (by ring(step): q(x) * (x + h - x) ≈ q(x) * h)))
+    })
+}
+
+// A function has one derivative.
+theorem HasDeriv::unique<K: OrderedField + Archimedean>({ f, p, q: K → K }, hf: HasDeriv(f, p), hg: HasDeriv(f, q), x: K): p(x) ≈ q(x) { K.le_antisymm(slopes_le(hf, hg, x), slopes_le(hg, hf, x)) }
+
 // The same for functions that aren't defined everywhere, such as `log`: on `d`, `f`
 // and `p` get a proof of `d(x)`.
 fn DerivOn<K: OrderedField>(d: K → Sort, f, p: ∀ x: K, d(x) → K) → Sort {
