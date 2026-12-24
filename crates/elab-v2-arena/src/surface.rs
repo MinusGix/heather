@@ -774,7 +774,7 @@ impl Elab<'_, '_> {
                     ensure(!named_explicit, "positional argument after named argument")?;
                     continue;
                 };
-                let name = self.ast[name.kind];
+                let (span, name) = (name.span, self.ast[name.kind]);
                 let pos = if let Some(f) = family {
                     f.params.iter().position(|s| s == name)
                 } else {
@@ -783,7 +783,7 @@ impl Elab<'_, '_> {
                         .or_else(|| modes.iter().position(|p| p.matches(name)))
                         .or_else(|| owner.and_then(|f| f.argument(id, name)))
                 }
-                .ok_or("unknown named argument")?;
+                .ok_or_else(|| no_parameter(name).at(span))?;
                 ensure(pos >= types.len() && !supplied.iter().any(|&(i, _)| i == pos), "duplicate argument")?;
                 named_explicit |= modes.get(pos).is_none_or(|p| p.mode == Mode::Explicit);
                 supplied.push((pos, arg.kind.value));
@@ -935,7 +935,8 @@ impl Elab<'_, '_> {
         if args.is_empty() || hidden.is_empty() && named.is_empty() && found == 0 { return self.positional(f, t, args, types, d) }
         ensure(types.is_empty(), "unexpected type arguments")?;
         for a in &named {
-            if !called.iter().any(|c| c.name == self.ast[a.kind.name.unwrap().kind]) { return Err("unknown named argument".into()) }
+            let name = a.kind.name.unwrap();
+            if !called.iter().any(|c| c.name == self.ast[name.kind]) { return Err(no_parameter(self.ast[name.kind]).at(name.span)) }
         }
         let mut args = args.iter().filter(|a| a.kind.name.is_none());
         for i in 0.. {
@@ -983,4 +984,8 @@ impl Elab<'_, '_> {
         }
         Ok((x, self.a.whole(&mut left)?))
     }
+}
+
+fn no_parameter(name: &str) -> Box<Error> {
+    tactics::err(format!("there is no parameter `{name}` here. If this argument is an equation, write it in parentheses: `({name} = …)`"))
 }
