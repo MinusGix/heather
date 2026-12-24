@@ -33,7 +33,8 @@ namespace Native {
                 gone(v, by, at: Nat),
                 // It belongs to somebody else, and is only lent for reading.
                 only_lent(v, at: Nat),
-                // A routine that is lent two outputs. Then nobody could say which one is the newest. The memory that Linux gives
+                // A routine that is lent two outputs, or one that could go back to an older output after it ran out. Then nobody could
+                // say which one is the newest. The memory that Linux gives
                 // belongs to the heap, so no routine is lent it beside that.
                 two_of_a_kind,
                 // The step said that the heap doesn't change on the way to a label, and it did. This is a mistake of the step, and no
@@ -575,6 +576,48 @@ namespace Native {
                 }
             }
 
+            // # The newest things
+            // Where the program can run out, each thing that is ours has to be the newest of its kind. Otherwise the program could go
+            // back to an older output later, and what was printed by then would be no beginning of what it prints.
+            fn is_newest(ts: Scope(), now: Now, v: Nat) → Bool {
+                match Table::get(ts, v) {
+                    None => true,
+                    Some(u) => match u {
+                        thing(k) => match newest(now.things, k) {
+                            None => false,
+                            Some(n) => same(n, v)
+                        },
+                        _ => true
+                    }
+                }
+            }
+
+            fn all_newest(ts: Scope(), now: Now, ours: List<Nat>) → Bool {
+                match ours {
+                    Nil => true,
+                    Cons(v, _) with (ih) => Bool::and(is_newest(ts, now, v), ih)
+                }
+            }
+
+            fn only_newest(ts: Scope(), now: Now, o: Out) → Out { on_side(all_newest(ts, now, now.ours), o, Out::no(Refused::two_of_a_kind)) }
+
+            fn takes_memory(o: Native::Op) → Bool {
+                match o {
+                    owning(o) => match o {
+                        take_block(w) => is_w64(w),
+                        _ => false
+                    },
+                    _ => false
+                }
+            }
+
+            fn if_asks(asks: Bool, ts: Scope(), now: Now, o: Out) → Out {
+                match asks {
+                    true => only_newest(ts, now, o),
+                    false => o
+                }
+            }
+
             // # Any code
             fn at_value(n: Nat, now: Now) → Now { Now::mk(now.size, now.heap, now.ours, now.lent, now.places, now.things, now.spent, n) }
 
@@ -587,7 +630,7 @@ namespace Native {
                     },
                     set(_, ts, o, xs, _) with (rest) => |ls, now| {
                         let now = at_value(ts.size, now);
-                        set_out(C, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, now, rest(ls))
+                        if_asks(takes_memory(o), ts, now, set_out(C, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, now, rest(ls)))
                     },
                     branch(_, ts, c, _, _) with (yes, no) => |ls, now| with_found(find_one(at_value(ts.size, now), c.n), |ns| both(yes(ls, now), no(ls, now), Raw::branch(Places::at_or(ns, 0)(0)))),
                     block(outs, ts, us, first_, _) with (first, then) => |ls, now| {
@@ -603,7 +646,7 @@ namespace Native {
                             on_code(body(Cons(l, ls), behind(C, l, us, ts.size, now)), Raw::repeat(with_heap(C, takes_heap(l), us), on_side(takes_heap(l), append(now.heap, ns), ns)))
                         }))
                     },
-                    call(_, ts, f, xs, to) => |ls, now| call_with(C, ls, mine, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to), at_value(ts.size, now), G(f.name))
+                    call(_, ts, f, xs, to) => |ls, now| if_asks(Option::is_some(G(f.name)), ts, now, call_with(C, ls, mine, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to), at_value(ts.size, now), G(f.name)))
                 }
             }
 

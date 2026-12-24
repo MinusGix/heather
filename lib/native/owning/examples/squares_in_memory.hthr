@@ -1,0 +1,214 @@
+// **`square_of` with its block in memory, as an ordinary function,** which `heather build` can compile. The heap is an argument.
+// What it returns is what `square_of` says, or it ran out. Nothing about blocks or memory is left to be proved for it:
+// `native_on_memory` says all of that.
+import self::blocks_met;
+import self::squares;
+import native::owning::in_program;
+
+namespace Native {
+    namespace Owning {
+        namespace Squares {
+            // `heather build` reads the number of a routine and what it calls from the term. So `square_on::native` has them written out.
+            fn Buf → Ty { Ty::buffer(Width::w64) }
+
+            fn C_ → InHeap::Heap_code { Blocks::H_ }
+
+            // `square_of` calls nothing. So this is the whole program before.
+            fn before_ → Program() { Program::with_native(Program::empty, square_of::native) }
+
+            fn plans_ → InHeap::Plans() { |n| on_side(same(n, 120), Some(Nil), None) }
+
+            fn new_is → Native::Routine { InHeap::routine_with(C_, square_is) }
+
+            fn new_code → Code(new_is.ways, Table::of_list(new_is.params)) { Whole::code_in(InHeap::in_memory(C_, plans_, square_is, Nil, square_code), ()) }
+
+            // And after: the heap's routines, and the new code.
+            fn after_ → Program() { Program::with (Blocks::heap_program, new_is, new_code) }
+
+            fn after_has → Blocks::Has_heap(after_) { Blocks::Has_heap::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()) }
+
+            fn in_step → (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort { |f, c| InHeap::New_code(C_, after_, plans_, f, c, plans_(f.name)) }
+
+            theorem square_in_step: in_step(square_is, square_code) { ⟨_, (Refl(), Refl())⟩ }
+
+            fn step_ → InHeap::Step_of(C_, before_, after_, plans_) {
+                InHeap::Step_of::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(d, no, _)), λ f _ some => Blocks::outside_of(plans_, after_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some))
+            }
+
+            // A heap of so many pages.
+            fn heap_in(count: u64, s: Fixed(count)) → InHeap::In_code::<Fixed(count)>(C_, Returns(after_)) { fixed_in_code(count, s, after_, Blocks::has_fixed_block_take(after_, after_has), Blocks::has_fixed_block_give(after_, after_has), Blocks::has_fixed_word(after_, after_has), Blocks::has_fixed_set_word(after_, after_has)) }
+
+            // It is new: no block is in it yet, and the code can say how large it is.
+            fn New({ count: u64 }, h: Fixed(count)) → Sort { FixedFits(h) ∧ Fixed::Now(count, h, Nil, h, λ _ => None) }
+
+            theorem new_has({ count: u64 }, h: Fixed(count), new: New(h)): FixedFits(h) ∧ HasBlocks(h, h, Blocks::no_blocks) { ⟨new.left, HasBlocks::mk(Nil, _, new.right, λ _ => Refl())⟩ }
+
+            // # What comes back
+            inductive Answer {
+                is(x: u64),
+                none,
+                // There was no room for `n` words.
+                ran_out
+            }
+
+            fn says(r: Option<u64>) → Answer {
+                match r {
+                    Some(x) => Answer::is(x),
+                    None => Answer::none
+                }
+            }
+
+            fn words_of({ count: u64 }, h: Fixed(count)) → List<u64> { h.room.pages.words }
+
+            fn put_words(a: Answer, words: List<u64>) → Left(new_is.ways) {
+                match a {
+                    Answer::is(x) => Inl((words, (x, ()))),
+                    Answer::none => Inr(Inl((words, ()))),
+                    Answer::ran_out => Inr(Inr(Inl((words, ()))))
+                }
+            }
+
+            fn put({ count: u64 }, r: Pair<Answer, Fixed(count)>) → Left(new_is.ways) { put_words(r.fst, words_of(r.snd)) }
+
+            // Either it is what `square_of` says, or it ran out.
+            fn Right(count: u64, h: Fixed(count), n, k: u64, r: Pair<Answer, Fixed(count)>) → Sort { Pair<Or<r.fst == says(square_of(n, k)), r.fst == Answer::ran_out>, Returns(after_)(new_is, (count, (words_of(h), (n, (k, ())))), put(r))> }
+
+            theorem comes_back({ count: u64 }, o: Option<u64>, after: Fixed(count), values: List<Value>): values == (InHeap::returned(square_is.ways)(found(o))).snd → InHeap::returned(new_is.ways)(put((says(o), after))) == ((InHeap::returned(square_is.ways)(found(o))).fst, append(fixed_moving(after), values)) {
+                match o {
+                    Some(x) => |is| mapped(|vs: List<Value>| (0, append(fixed_moving(after), vs)), is.symm),
+                    None => |is| mapped(|vs: List<Value>| (1, append(fixed_moving(after), vs)), is.symm)
+                }
+            }
+
+            theorem no_block_back(o: Option<u64>): InHeap::some_block(InHeap::types((InHeap::returned(square_is.ways)(found(o))).snd)) == false {
+                match o {
+                    Some(_) => Refl(),
+                    None => Refl()
+                }
+            }
+
+            theorem it_returns(count: u64, h: Fixed(count), new: New(h), n, k: u64): Exists<Pair<Answer, Fixed(count)>>(Right(count, h, n, k)) {
+                let on = InHeap::native_on_memory(square_of::native, C_, before_, after_, plans_, heap_in(count, h), step_, Nil, Refl(), link(square_of::native, before_, Refl(), ()));
+                let kept = Blocks::words_kept(n, k);
+                match on(n, ((), ()), k, ((), ()), h, Blocks::no_blocks, new_has(h, new), [Blocks::w_(n), Blocks::w_(k)], Nil, kept, Blocks::nothing_sent) {
+                    Inl(back) => {
+                        let r = square_of(n, k);
+                        let does_ = InHeap::does_this(Returns(after_), new_is, (count, (words_of(h), (n, (k, ())))), put((says(r), back.after)), back.does_, Refl(), comes_back(r, back.after, back.values, InHeap::kept_as_it_is(back.kept)(no_block_back(r))));
+                        ⟨(says(r), back.after), (Inl(Refl()), does_)⟩
+                    },
+                    Inr(out) => {
+                        let o = out.out;
+                        let does_ = InHeap::does_this(Returns(after_), new_is, (count, (words_of(h), (n, (k, ())))), put((Answer::ran_out, o.after)), o.does_, Refl(), mapped(|vs: List<Value>| (2, append(fixed_moving(o.after), vs)), Option::some_inj(_, _, o.then)));
+                        ⟨(Answer::ran_out, o.after), (Inr(Refl()), does_)⟩
+                    }
+                }
+            }
+
+            // # As a function
+            // Its result is what the theorem above speaks of. `heap_in` is of the program `after_`, and what the code does there it does
+            // in every program with the same routines.
+            fn square_on(count: u64, h: Fixed(count), new: New(h), n, k: u64) → Pair<Answer, Fixed(count)> { (it_returns(count, h, new, n, k)).witness }
+
+            // **It is the square, or it ran out.**
+            theorem square_on_right(count: u64, h: Fixed(count), new: New(h), n, k: u64): Or<(square_on(count, h, new, n, k)).fst == says(square_of(n, k)), (square_on(count, h, new, n, k)).fst == Answer::ran_out> { (it_returns(count, h, new, n, k)).proof.fst }
+
+            fn passes_heap → Passing((count: u64) → (h: Fixed(count)) → New(h) → u64 → u64 → Pair<Answer, Fixed(count)>, new_is.params, new_is.ways) {
+                Passing::takes(u64, [W], |c| (c, ()), _, _, _, |count| Passing::takes(Fixed(count), [Ty::buffer(Width::w64)], |h| (words_of(h), ()), _, _, _, |h| Passing::knows(New(h), _, _, _, |_| Passing::takes(u64, [W], |n| (n, ()), _, _, _, |_| Passing::takes(u64, [W], |k| (k, ()), _, _, _, |_| Passing::gives(Pair<Answer, Fixed(count)>, _, |r| put(r)))))))
+            }
+
+            fn Needs_(p: Program()) → Sort { Pair<LinkedCode(_, _, fixed_block_take::native, p), Pair<LinkedCode(_, _, fixed_block_give::native, p), Pair<LinkedCode(_, _, fixed_word::native, p), Pair<LinkedCode(_, _, fixed_set_word::native, p), Unit>>>> }
+
+            theorem all_there_(p: Program(), new: p(new_is) == Some(new_code), h: Needs_(p)): InHeap::In_program(after_, p) {
+                let take_ = h.fst.needs.fst;
+                let give_ = h.snd.fst.needs.fst;
+                let one_ = take_.needs.snd.snd.fst;
+                let R = |f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))| Pair<p(f) == Some(c), InHeap::calls_in(after_, f.ways, Table::of_list(f.params), c) == true>;
+                Whole::with_each(R, Blocks::heap_program, new_is, new_code, (new, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native), room_take::native), room_give::native), fixed_block_take::native), fixed_block_give::native), fixed_word::native), fixed_set_word::native.routine, fixed_set_word::native.code, (h.snd.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native), room_take::native), room_give::native), fixed_block_take::native), fixed_block_give::native), fixed_word::native.routine, fixed_word::native.code, (h.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native), room_take::native), room_give::native), fixed_block_take::native), fixed_block_give::native.routine, fixed_block_give::native.code, (h.snd.fst.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native), room_take::native), room_give::native), fixed_block_take::native.routine, fixed_block_take::native.code, (h.fst.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native), room_take::native), room_give::native.routine, room_give::native.code, (give_.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native), room_take::native.routine, room_take::native.code, (take_.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native.routine, heap_give_run::native.code, (give_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native.routine, heap_take_run::native.code, (take_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native.routine, heap_run::native.code, (take_.needs.fst.found, Refl()), Whole::with_each(R, Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native.routine, heap_give::native.code, (give_.needs.fst.found, Refl()), Whole::with_each(R, Program::with_native(Program::empty, heap_mark::native), heap_take::native.routine, heap_take::native.code, (one_.found, Refl()), Whole::with_each(R, Program::empty, heap_mark::native.routine, heap_mark::native.code, (one_.needs.fst.found, Refl()), λ _ d no => Option::none_ne_some(d, no, _))))))))))))))
+            }
+
+            fn square_on::native → NativeCode(_, square_on) {
+                NativeCode::mk(Native::Routine::mk(120, [W, Buf, W, W], [[Buf, W], [Buf], [Buf]]), passes_heap, new_code, |p| Pair<LinkedCode(_, _, fixed_block_take::native, p), Pair<LinkedCode(_, _, fixed_block_give::native, p), Pair<LinkedCode(_, _, fixed_word::native, p), Pair<LinkedCode(_, _, fixed_set_word::native, p), Unit>>>>, |p, there, h, count, _, m, _, new, n, _, k, _| {
+                    let r = (it_returns(count, m, new, n, k)).proof.snd;
+                    ⟨r.witness, InHeap::runs_in(after_, p, all_there_(p, there, h), r.witness)(new_is, Refl(), _, _, r.proof)⟩
+                })
+            }
+        }
+    }
+}
+
+// # With a room of 32 KiB
+theorem fixed_new_is_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53), low: len(mem) < pow(2, 64)): Native::Owning::Squares::New(fixed_new(count, mem, room, region, small)) {
+    have fits: len((Fixed::new(mem, room, region, small)).room.pages.words) = len(mem) := Native::Owning::Blocks::fixed_long(mem, room, region, small);
+    ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), fits, low), Fixed::begins(mem, room, region, small)⟩
+}
+
+theorem room_enough(mem: List<u64>, long: len(mem) = 2048): 512 * (4: u64).toNat() <= len(mem) { by omega }
+
+theorem room_fits(mem: List<u64>, long: len(mem) = 2048): len(mem) < pow(2, 64) { by omega }
+
+theorem region_4: Region(4) { Native::Owning::Blocks::some_pages(4, by omega, by omega) }
+
+theorem small_4: (4: u64).toNat() <= pow(2, 53) { by omega }
+
+fn room_4(mem: List<u64>, long: len(mem) = 2048) → Fixed(4) { fixed_new(4, mem, room_enough(mem, long), region_4, small_4) }
+
+theorem room_4_new(mem: List<u64>, long: len(mem) = 2048): Native::Owning::Squares::New(room_4(mem, long)) { fixed_new_is_new(4, mem, room_enough(mem, long), region_4, small_4, room_fits(mem, long)) }
+
+fn square_in(mem: List<u64>, long: len(mem) = 2048, n, k: u64) → Native::Owning::Squares::Answer { (Native::Owning::Squares::square_on(4, room_4(mem, long), room_4_new(mem, long), n, k)).fst }
+
+namespace Native {
+    namespace Owning {
+        namespace Squares {
+            fn in_is → Native::Routine { Native::Routine::mk(121, [Buf, W, W], [[W], Nil, Nil]) }
+
+            // 0: the room, 1: n, 2: k, 3: 4 pages, 4: the heap. Each way back has a block of its own.
+            fn in_raw → Raw {
+                let ends = Raw::block([Buf, W], Raw::block([Buf], Raw::block([Buf], Raw::call(new_is, [3, 4, 1, 2], [2, 1, 0]), Raw::jump(4, Nil)), Raw::jump(2, Nil)), Raw::jump(0, [6]));
+                steps([Blocks::let_(4)], Raw::block([Buf], Raw::call(fixed_new::native.routine, [3, 0], [0]), ends))
+            }
+
+            fn in_code → Code(in_is.ways, Table::of_list(in_is.params)) { Whole::code_in(typed(in_raw)(in_is.ways, Table::of_list(in_is.params)), ()) }
+
+            fn answer(a: Answer) → Left(in_is.ways) {
+                match a {
+                    Answer::is(x) => Inl((x, ())),
+                    Answer::none => Inr(Inl(())),
+                    Answer::ran_out => Inr(Inr(Inl(())))
+                }
+            }
+
+            theorem in_goes(D: Does(), mem, words: List<u64>, n, k: u64, a: Answer, after: List<u64>, new: D(fixed_new::native.routine, ((4: u64), (mem, ())), Inl((words, ())))): D(new_is, ((4: u64), (words, (n, (k, ())))), put_words(a, after)) → Native::Goes(D, in_is.ways, Table::of_list(in_is.params), in_code)(start(in_is.params, (mem, (n, (k, ())))), answer(a)) {
+                match a {
+                    Answer::is(x) => |does_| ((), ⟨Inl((words, ())), (⟨_, (new, Refl())⟩, ⟨Inl((after, (x, ()))), (⟨Inr(Inl((after, (x, ())))), (⟨Inr(Inr(Inl((after, (x, ()))))), (⟨_, (does_, Refl())⟩, Refl())⟩, Refl())⟩, Refl())⟩)⟩),
+                    Answer::none => |does_| ((), ⟨Inl((words, ())), (⟨_, (new, Refl())⟩, ⟨Inr(Inr(Inl(()))), (⟨Inl((after, ())), (⟨Inr(Inl((after, ()))), (⟨_, (does_, Refl())⟩, Refl())⟩, Refl())⟩, Refl())⟩)⟩),
+                    Answer::ran_out => |does_| ((), ⟨Inl((words, ())), (⟨_, (new, Refl())⟩, ⟨Inr(Inr(Inr(Inl(())))), (⟨Inr(Inr(Inr(Inr(Inl(()))))), (⟨Inl((after, ())), (⟨_, (does_, Refl())⟩, Refl())⟩, Refl())⟩, Refl())⟩)⟩)
+                }
+            }
+
+            fn passes_room → Passing((mem: List<u64>) → len(mem) = 2048 → u64 → u64 → Answer, in_is.params, in_is.ways) { Passing::takes(List<u64>, [Buf], |mem| (mem, ()), _, _, _, |mem| Passing::knows(len(mem) = 2048, _, _, _, |_| Passing::takes(u64, [W], |n| (n, ()), _, _, _, |_| Passing::takes(u64, [W], |k| (k, ()), _, _, _, |_| Passing::gives(Answer, _, answer))))) }
+
+            theorem new_returns(p: Program(), h: LinkedCode(_, _, fixed_new::native, p), count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53), low: len(mem) < pow(2, 64)): Returns(p)(fixed_new::native.routine, (count, (mem, ())), Inl((words_of(fixed_new(count, mem, room, region, small)), ()))) { runs(fixed_new::native, p, h)(count, ((), ()), mem, (low, ()), room, region, small) }
+
+            theorem square_returns(p: Program(), h: LinkedCode(_, _, square_on::native, p), count: u64, m: Fixed(count), new: New(m), n, k: u64): Returns(p)(new_is, (count, (words_of(m), (n, (k, ())))), put_words((square_on(count, m, new, n, k)).fst, words_of((square_on(count, m, new, n, k)).snd))) { runs(square_on::native, p, h)(count, ((), ()), m, (new.left, ()), new, n, ((), ()), k, ((), ())) }
+
+            theorem in_returns(p: Program(), there: p(in_is) == Some(in_code), one: LinkedCode(_, _, fixed_new::native, p), two: LinkedCode(_, _, square_on::native, p), mem: List<u64>, room: 512 * (4: u64).toNat() <= len(mem), region: Region(4), small: (4: u64).toNat() <= pow(2, 53), low: len(mem) < pow(2, 64), new: New(fixed_new(4, mem, room, region, small)), n, k: u64): Returns(p)(in_is, (mem, (n, (k, ()))), answer((square_on(4, fixed_new(4, mem, room, region, small), new, n, k)).fst)) {
+                let r = square_on(4, fixed_new(4, mem, room, region, small), new, n, k);
+                returns_right(p, in_is, in_code, there, (mem, (n, (k, ()))), answer(r.fst), in_goes(Returns(p), mem, words_of(fixed_new(4, mem, room, region, small)), n, k, r.fst, words_of(r.snd), new_returns(p, one, 4, mem, room, region, small, low), square_returns(p, two, 4, fixed_new(4, mem, room, region, small), new, n, k)))
+            }
+
+            fn square_in::native → NativeCode(_, square_in) {
+                NativeCode::mk(Native::Routine::mk(121, [Buf, W, W], [[W], Nil, Nil]), passes_room, in_code, |p| Pair<LinkedCode(_, _, fixed_new::native, p), Pair<LinkedCode(_, _, square_on::native, p), Unit>>, |p, there, h, mem, low, long, n, _, k, _| in_returns(p, there, h.fst, h.snd.fst, mem, room_enough(mem, long), region_4, small_4, low.fst, room_4_new(mem, long), n, k))
+            }
+        }
+    }
+}
+
+register native Native::Owning::Squares::square_in::native;
+
+// What a program in C calls. The two functions before it have code that nobody had to write: this one is read as every other.
+fn square_through_block(mem: List<u64>, long: len(mem) = 2048, n, k: u64) → Native::Owning::Squares::Answer { square_in(mem, long, n, k) }
+
+// **It says number `k` of the first `n` squares, or there was no room for them.**
+theorem square_through_block_right(mem: List<u64>, long: len(mem) = 2048, n, k: u64): square_through_block(mem, long, n, k) = Native::Owning::Squares::says(Native::Owning::Squares::square_of(n, k)) ∨ square_through_block(mem, long, n, k) = Native::Owning::Squares::Answer::ran_out { Native::Owning::Squares::square_on_right(4, room_4(mem, long), room_4_new(mem, long), n, k) }
+
+fn square_through_block::native → Native::NativeCode(_, square_through_block) { by read }

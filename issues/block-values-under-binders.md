@@ -55,12 +55,16 @@ that is enough.
 The small kernel (`crates/k1`) still doubles its work, so it gives up on such a program. Whether it should get the same is
 open: it is meant to stay simple.
 
+The elaborator doesn't double, but takes 6.5 times the steps for twice as many `if`s: 47,000 for 24 and 309,000 for 48. The old value is
+written again at each depth. `claude/reader` writes an `if` without that binder, which makes this case linear.
+
 ## Done when
 
-"lets in ifs" grows like the others in the small kernel too, or it is decided that it doesn't have to.
+"lets in ifs" grows like the others in the elaborator, and in the small kernel too, or it is decided that the kernel doesn't have to.
 
 ## Log
 
 - 2026-12-24: The elaborator's own steps for this no longer double: `mentions` walked a shared value once for each use. The kernel's still do.
 - 2026-12-24: The fast kernel remembers types by the variables that a term mentions. 40 such `if`s check in 0.13 s, where 20 ran out of steps. A test works 12.8 million types of the libraries out again where they are found in another context, and none differs.
 - 2026-12-24: Review of `claude/fast-kernel-types` by the kernel session: it may go in. By reading, a remembered type depends only on the variables that its term mentions and on what is outside of the innermost of them, and an environment is never shared by two variables nor changed. The same term in two places with different types, up to 140 binders deep, with one of the two claimed wrongly: refused each time, and the small kernel says the same (`crates/k1-arena/tests/contexts.rs`). 14 deliberate mistakes: a test notices each, and some of them would accept false claims. 175,983 damaged declarations of `std` with and without the change: no contradiction, and 16 that ran out of steps before are accepted by both with more. The full suite passes, and there each remembered type is worked out again.
+- 2026-12-24: Review of question 104 (`ccb25fe4b`, a call is remembered from the innermost variable that it mentions) by the kernel session: it may go in. By reading, a term gets to its environment only by looking up a variable that is written in it, and the entry, what is outside of it and the universes of an environment are never written again. Five more deliberate mistakes, each of which makes the kernel accept a false claim: a test notices each. 131,988 damaged declarations of `std` with and without the change: no contradiction. 19 ran out of steps before, and are accepted by both with more. 12.1 million types of `std`, `x86` and `native` are the same when they are worked out again without any remembered call, so the two memories don't cover for each other. The full suite passes.

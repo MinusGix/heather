@@ -117,6 +117,23 @@ namespace Native {
                 }
             }
 
+            // Before it can run out, the step looks whether all things of ours are the newest ones.
+            theorem asked_ok(asks: Bool, ts: Scope(), now: Now, o: Out, d: Raw): if_asks(asks, ts, now, o) == Out::ok(d) → Pair<o == Out::ok(d), asks == true → all_newest(ts, now, now.ours) == true> {
+                match asks {
+                    false => |is| (is, |no| impossible_tf(no.symm)),
+                    true => {
+                        have by_side: (b: Bool) → on_side(b, o, Out::no(Refused::two_of_a_kind)) == Out::ok(d) → Pair<o == Out::ok(d), b == true> = |b| match b {
+                            true => |is| (is, Refl()),
+                            false => |no| out_no(no, _)
+                        };
+                        |is| {
+                            let x = by_side(all_newest(ts, now, now.ours), is);
+                            (x.fst, |_| x.snd)
+                        }
+                    }
+                }
+            }
+
             struct Both_ok(a, b: Out, f: Raw → Raw → Raw, d: Raw) {
                 first: Raw,
                 second: Raw,

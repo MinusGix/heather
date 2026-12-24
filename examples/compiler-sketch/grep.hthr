@@ -4,59 +4,59 @@
 // The fast program has a table and vector registers, and is proved to give the same lines.
 // The way there is in issues/grep-in-heather.md.
 import std::std;
-import std::text::regex::language;
-import std::world::lines;
+import std::text::regex::utf8;
+import std::world::text;
 
-// The numbers of a line's bytes, which is what a pattern speaks of.
-fn codes(line: Text) → List<ℕ> { map(line, λ b => b.toNat()) }
+// The pattern speaks of the numbers of a line's bytes.
+fn codes(line: Text) → List<ℕ> { Regex::byte_codes(line) }
 
-fn any_bytes → Regex { Star(Range(0, 255)) }
+fn any_bytes → Regex { Regex::Star(Regex::Range(0, 255)) }
 
-fn grep(r: Regex, text: Text) → List<Text> { filter(lines(text), λ line => Regex::matches(Seq(any_bytes, Seq(r, any_bytes)), codes(line))) }
+fn anywhere(r: Regex) → Regex { Regex::Seq(any_bytes, Regex::Seq(r, any_bytes)) }
+
+fn grep(r: Regex, text: Text) → List<Text> { filter(text.lines, λ line => anywhere(r).matches(codes(line))) }
 
 // The pattern is somewhere in the line.
-struct Within(r: Regex, line: Text) {
-    before: List<ℕ>,
-    found: List<ℕ>,
-    after: List<ℕ>,
-    whole: codes(line) = before ++ (found ++ after),
-    fits: Regex::Denotes(r, found),
-}
+fn Within(r: Regex, line: Text) → Sort { ∃ before, found, after: List<ℕ>, codes(line) = before ++ (found ++ after) ∧ r.Denotes(found) }
 
-// What is printed is a line of the text, and has the pattern in it.
-theorem printed_has_it(r: Regex, text, line: Text, printed: line ∈ grep(r, text)): line ∈ lines(text) ∧ Within(r, line) {
-    have there := Regex::matches_sound(_, _, mem_filter_holds(_, _, _, printed));
-    have rest := there.right;
-    have within: Within(r, line) := Within::mk(there.u, rest.u, rest.v, {
-        rw(rest.joined.symm);
-        there.joined
-    }, rest.left);
-    ⟨mem_filter(_, _, _, printed), within⟩
-}
-
-theorem any_bytes_fit(w: List<ℕ>, small: ∀ c: ℕ, c ∈ w → c <= 255): Regex::Denotes(any_bytes, w) {
+theorem any_bytes_fit(w: List<ℕ>, small: ∀ c ∈ w, c <= 255): any_bytes.Denotes(w) {
     match w {
-        Nil => Regex::Starred::mk(Nil, Refl(), ()),
-        Cons(c, rest) => {
-            have one: Regex::Letter(0, 255, [c]) := Regex::Letter::mk(c, Refl(), leb_true(_, _, small(c, Or::Inl(Refl()))));
-            have more := any_bytes_fit(rest, λ d m => small(d, Or::Inr(m)));
-            Regex::Starred::mk(Cons([c], more.pieces), cong(λ ys => Cons(c, ys), _, _, more.joined), ⟨one, more.each⟩)
-        }
+        [] => ⟨[], Refl(), λ _ m => match m {}⟩,
+        [c, ..rest] => {
+            let ⟨parts, whole, each⟩ := any_bytes_fit(rest, λ d m => small(d, Inr(m)));
+            ⟨[[c], ..parts], by rw(whole), λ p m => match m {
+                Inl(one) => ⟨c, one, by omega, small(c, Inl(Refl()))⟩,
+                Inr(m) => each(p, m),
+            }⟩
+        },
     }
 }
 
-// And no line that has the pattern in it is left out.
-theorem nothing_is_missed(r: Regex, text, line: Text, there: line ∈ lines(text), within: Within(r, line)): line ∈ grep(r, text) {
-    have byte: ∀ c: ℕ, c ∈ within.before ++ (within.found ++ within.after) → c <= 255 := λ c m => {
-        have inside: c ∈ codes(line) := {
-            rw(within.whole);
-            m
-        };
-        have ⟨b, (_, is)⟩ := mem_map_inv(line, _, c, inside);
+theorem code_small(line: Text): ∀ c ∈ codes(line), c <= 255 {
+    λ _ m => {
+        let ⟨b, _, is⟩ := Mem::map.mp(m);
         have small := BitVec::toNat_lt_pow(b);
         by omega
-    };
-    mem_filter_of(_, _, _, there, Regex::matches_complete(_, _, Regex::Split::mk(within.before, within.found ++ within.after, within.whole, any_bytes_fit(_, λ c m => byte(c, mem_append_l(_, _, _, m))), Regex::Split::mk(within.found, within.after, Refl(), within.fits, any_bytes_fit(_, λ c m => byte(c, mem_append_r(_, _, _, mem_append_r(_, _, _, m))))))))
+    }
+}
+
+theorem anywhere_iff(r: Regex, line: Text): anywhere(r).Denotes(codes(line)) ↔ Within(r, line) {
+    ⟨λ d => {
+        let ⟨before, _, whole, _, found, after, joined, is, _⟩ := d;
+        ⟨before, found, after, by rw(whole, joined), is⟩
+    }, λ h => {
+        let ⟨before, found, after, whole, is⟩ := h;
+        have small: ∀ c ∈ before ++ (found ++ after), c <= 255 := {
+            rw(-whole);
+            code_small(line)
+        };
+        ⟨before, found ++ after, whole, any_bytes_fit(before, λ c m => small(c, m.left)), found, after, Refl(), is, any_bytes_fit(after, λ c m => small(c, m.right.right))⟩
+    }⟩
+}
+
+// What is printed are the lines that have the pattern in them.
+theorem grep_iff(r: Regex, text, line: Text): line ∈ grep(r, text) ↔ line ∈ text.lines ∧ Within(r, line) {
+    Mem::filter.trans(iff_and_congr(Iff::refl, (anywhere(r)).matches_iff(codes(line)).trans(anywhere_iff(r, line))))
 }
 
 theorem try_it: Option::map(Regex::parse("(cat|dog)s?"), λ r => grep(r, b"two cats\na bird\nhotdog\n")) = Some([b"two cats\n", b"hotdog\n"]) { Refl() }

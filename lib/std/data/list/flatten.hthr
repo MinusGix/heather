@@ -40,3 +40,110 @@ namespace List {
         }
     }
 }
+
+// # Where two or more lists meet
+namespace List {
+    theorem append_is_empty<A>({ xs, ys: List<A> }): [] = xs ++ ys ↔ xs = [] ∧ ys = [] {
+        match xs {
+            [] => ⟨λ h => ⟨Refl(), h.symm⟩, λ h => h.right.symm⟩,
+            [_, .._] => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+        }
+    }
+
+    // The first element of `xs ++ ys` is that of `xs`, unless `xs` is empty.
+    theorem append_starts<A>({ x: A }, { zs, xs, ys: List<A> }): [x, ..zs] = xs ++ ys ↔ xs = [] ∧ [x, ..zs] = ys ∨ ∃ rest: List<A>, xs = [x, ..rest] ∧ zs = rest ++ ys {
+        match xs {
+            [] => ⟨λ h => Inl(⟨Refl(), h⟩), λ h => match h {
+                Inl(h) => h.right,
+                Inr(h) => by ground(h.proof),
+            }⟩,
+            [_, ..rest] => ⟨λ h => Inr(⟨rest, by ground(h), by ground(h)⟩), λ h => match h {
+                Inl(h) => by ground(h),
+                Inr(h) => by ground(h.proof),
+            }⟩,
+        }
+    }
+
+    // It is in the first list that isn't empty.
+    theorem flatten_starts<A>({ x: A }, { xs: List<A> }, { xss: List<List<A>> }, h: [x, ..xs] = xss.flatten): ∃ first: List<A>, ∃ rest: List<List<A>>, [x, ..first] ∈ xss ∧ xs = first ++ rest.flatten ∧ ∀ p ∈ rest, p ∈ xss {
+        match xss {
+            [] => by ground(h),
+            [_, ..more] => match append_starts.mp(h) {
+                Inl(⟨_, later⟩) => {
+                    let ⟨first, rest, there, joined, others⟩ := flatten_starts(x = x, xs = xs, xss = more, later);
+                    ⟨first, rest, Inr(there), joined, λ p m => Inr(others(p, m))⟩
+                },
+                Inr(⟨first, front, joined⟩) => ⟨first, more, Inl(front.symm), joined, λ _ m => Inr(m)⟩,
+            },
+        }
+    }
+}
+
+// # Where `f` was applied before
+namespace List {
+    theorem map_injective<A, B>({ f: A → B }, inj: ∀ x, y: A, f(x) = f(y) → x = y, xs: List<A>): ∀ ys: List<A>, map(xs, f) = map(ys, f) → xs = ys {
+        match xs {
+            [] => λ ys h => match ys {
+                [] => Refl(),
+                [_, .._] => by ground(h),
+            },
+            [x, .._] with (ih) => λ ys h => match ys {
+                [] => by ground(h),
+                [y, ..rest] => by ground(h, inj(x, y), ih(rest)),
+            },
+        }
+    }
+
+    theorem map_is_append<A, B>({ f: A → B }, us: List<B>, { vs: List<B> }): ∀ xs: List<A>, map(xs, f) = us ++ vs → ∃ a, b: List<A>, xs = a ++ b ∧ map(a, f) = us ∧ map(b, f) = vs {
+        match us {
+            [] => λ xs h => ⟨[], xs, Refl(), Refl(), h⟩,
+            [_, .._] with (ih) => λ xs h => match xs {
+                [] => by ground(h),
+                [x, ..rest] => {
+                    let ⟨a, b, joined, left, right⟩ := ih(rest, by ground(h));
+                    ⟨[x, ..a], b, by rw(joined), by ground(h, left), right⟩
+                },
+            },
+        }
+    }
+
+    theorem map_is_flatten<A, B>({ f: A → B }, parts: List<List<B>>): ∀ xs: List<A>, map(xs, f) = parts.flatten → ∃ pieces: List<List<A>>, xs = pieces.flatten ∧ map(pieces, λ p => map(p, f)) = parts {
+        match parts {
+            [] => λ xs h => ⟨[], by ground(h), Refl()⟩,
+            [part, .._] with (ih) => λ xs h => {
+                let ⟨first, later, joined, here, there⟩ := map_is_append(part, xs, h);
+                let ⟨pieces, whole, each⟩ := ih(later, there);
+                ⟨[first, ..pieces], by rw(joined, whole), cong_args(Cons, here, each)⟩
+            },
+        }
+    }
+
+    // If each element comes from something, the list comes from a list.
+    theorem all_come_from<A, B>({ f: A → B }, { P: A → Sort }, ys: List<B>): (∀ y ∈ ys, ∃ x: A, y = f(x) ∧ P(x)) → ∃ xs: List<A>, ys = map(xs, f) ∧ ∀ x ∈ xs, P(x) {
+        match ys {
+            [] => λ _ => ⟨[], Refl(), λ _ m => match m {}⟩,
+            [y, .._] with (ih) => λ each => {
+                let ⟨x, from, is⟩ := each(y, Inl(Refl()));
+                let ⟨xs, all, are⟩ := ih(λ y m => each(y, Inr(m)));
+                ⟨[x, ..xs], by rw(from, all), λ z m => match m {
+                    Inl(first) => {
+                        rw(first);
+                        is
+                    },
+                    Inr(m) => are(z, m),
+                }⟩
+            },
+        }
+    }
+
+    // What goes through `++` goes through `flatten`.
+    theorem through_flatten<A, B>({ f: List<A> → List<B> }, none: f([]) = [], append: ∀ xs, ys: List<A>, f(xs ++ ys) = f(xs) ++ f(ys), xss: List<List<A>>): f(xss.flatten) = map(xss, f).flatten {
+        match xss {
+            [] => none,
+            [xs, ..rest] with (ih) => {
+                have both: f(xs ++ rest.flatten) = f(xs) ++ map(rest, f).flatten := by rw(append, ih);
+                both
+            },
+        }
+    }
+}

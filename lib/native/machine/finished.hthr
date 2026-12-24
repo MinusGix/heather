@@ -53,7 +53,7 @@ namespace Native {
     // The words that a routine starts with, one for each of these places.
     fn first_words(ps: List<Nat>, s: Mach) → Mach { Mach::mk(λ k => s.at(nth_place(ps)(k)), s.mem) }
 
-    theorem nothing_yet({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, s: Mach, h: Stocked(A, s.mem.bytes), common: Common(next, who)): Rel(own, f, may, A, who, next, n, Table::empty(), Table::empty(), Nil, no_values(), s) { Rel::mk(Refl(), λ k v p => nothing_there::<Value>(k, v, p, _), λ _ => (), h, common) }
+    theorem nothing_yet({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, s: Mach, h: Stocked(A, s.mem.bytes), common: Common(next, who)): Rel(own, f, may, A, who, next, n, Table::empty(), Table::empty(), Nil, no_values(), s) { Rel::mk(Refl(), λ k v p => nothing_there::<Value>(k, v, p, _), λ k => eq_subst_r(λ o => NotOld(next, Nil, or_gone(o)), Table::get_empty(k).symm, ()), h, common) }
 
     // The routine leaves by way `l`. What its callers were told of the buffers there is true.
     struct AsTold(few: Nat, told: Nat → Option<Homes()>, ways: Ways(), l: Nat, who: Nat → Nat) {
