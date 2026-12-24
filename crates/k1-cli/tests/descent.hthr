@@ -1,0 +1,153 @@
+// Recursions that no single number shows to end.
+import std::core;
+import std::num;
+import std::data;
+import std::data::list::work;
+
+// Two numbers, compared from left to right. This is found if it isn't written.
+fn ack(m, n: ℕ) → ℕ {
+    match m {
+        Zero => n + 1,
+        Succ(k) => match n {
+            Zero => ack(k, 1),
+            Succ(j) => ack(k, ack(m, j))
+        }
+    }
+}
+
+theorem ack_ex: ack(2, 3) = 9 { Refl() }
+
+theorem ack_next(k, j: ℕ): ack(Succ(k), Succ(j)) = ack(k, ack(Succ(k), j)) { ack_eq(Succ(k), Succ(j)) }
+
+// A theorem about it goes the same way.
+theorem ack_pos(m, n: ℕ): 0 < ack(m, n) decreases (m, n) {
+    match m {
+        Zero => by omega,
+        Succ(k) => match n {
+            Zero => {
+                rw(ack_eq(Succ(k), 0));
+                ack_pos(k, 1)
+            },
+            Succ(j) => {
+                rw(ack_next(k, j));
+                ack_pos(k, ack(Succ(k), j))
+            }
+        }
+    }
+}
+
+// Three of them, where the later ones start again.
+fn clock(hours, minutes, seconds: ℕ) → ℕ decreases (hours, minutes, seconds) {
+    if 0 < seconds { clock(hours, minutes, seconds - 1) + 1 } else {
+        if 0 < minutes { clock(hours, minutes - 1, 59) + 1 } else { if 0 < hours { clock(hours - 1, 59, 59) + 1 } else { 0 } }
+    }
+}
+
+theorem clock_ex: clock(0, 2, 5) = 125 { Refl() }
+
+// It is enough that the first number doesn't grow while the second one gets smaller.
+fn both(a, b: ℕ) → ℕ decreases (a, b) { if 0 < b { both(a - 1, b - 1) + 1 } else { if 0 < a { both(a - 1, 3) } else { 0 } } }
+
+theorem both_ex: both(2, 2) = 2 { Refl() }
+
+// A list counts by its length.
+fn repeated<A>(xs, out: List<A>, n: ℕ) → List<A> decreases (xs, n) {
+    match xs {
+        Nil => out,
+        Cons(x, r) => if 0 < n { repeated(xs, Cons(x, out), n - 1) } else { repeated(r, out, 2) }
+    }
+}
+
+theorem repeated_ex: repeated([1, 2], [], 1) = [2, 2, 1] { Refl() }
+
+// A parameter that is a pair is compared in the same way.
+fn down(p: Pair<ℕ, ℕ>) → ℕ decreases p {
+    match p {
+        (a, b) => if 0 < b { down((a, b - 1)) } else { if 0 < a { down((a - 1, 2)) } else { 7 } }
+    }
+}
+
+theorem down_ex: down((2, 2)) = 7 { Refl() }
+
+// Functions that call each other.
+fn left(m, n: ℕ) → ℕ { if 0 < n { right(m, n - 1) } else { if 0 < m { right(m - 1, 5) } else { 0 } } }
+
+fn right(m, n: ℕ) → ℕ { if 0 < n { left(m, n - 1) } else { if 0 < m { left(m - 1, 4) } else { 1 } } }
+
+theorem left_ex: left(1, 1) = 0 { Refl() }
+
+// An order of one's own.
+struct Level {
+    size: ℕ
+}
+
+instance Descent<Level> {
+    less := λ x y => x.size < y.size,
+    ends := WellFounded::via(nat_ends(), λ x => x.size)
+}
+
+fn halved(x: Level) → ℕ decreases x { if 1 < x.size { halved(Level::mk(x.size / 2)) + 1 } else { 0 } }
+
+// Two phases, where the first one can start the second one at any number.
+fn phases(x: Or<ℕ, ℕ>) → ℕ decreases x {
+    match x {
+        Inr(n) => match n {
+            Zero => phases(Inl(100)),
+            Succ(k) => phases(Inr(k))
+        },
+        Inl(n) => match n {
+            Zero => 3,
+            Succ(k) => phases(Inl(k))
+        }
+    }
+}
+
+theorem phases_ex: phases(Inr(2)) = 3 { Refl() }
+
+// A work list, where one entry can leave any number of smaller ones. The
+// proof that it gets smaller comes from `have`.
+theorem copies_below(n, k, m: ℕ): m ∈ replicate(n, k) → m < Succ(k) {
+    match n {
+        Zero => λ h => false_elim(h),
+        Succ(_) with (ih) => λ h => match h {
+            Inl(same) => by omega,
+            Inr(later) => ih(later)
+        }
+    }
+}
+
+fn steps(todo: List<ℕ>) → ℕ decreases Work::mk(todo) {
+    match todo {
+        Nil => 0,
+        Cons(n, rest) => match n {
+            Zero => {
+                have h := Work::done(0, rest);
+                Succ(steps(rest))
+            },
+            Succ(k) => {
+                have h := Work::next(replicate(Succ(k), k), Succ(k), rest, λ m => copies_below(Succ(k), k, m));
+                Succ(steps(replicate(Succ(k), k) ++ rest))
+            }
+        }
+    }
+}
+
+theorem steps_ex: steps([3]) = 16 { Refl() }
+
+theorem steps_done(rest: List<ℕ>): steps(Cons(0, rest)) = Succ(steps(rest)) { steps_eq(Cons(0, rest)) }
+
+// The new entries can also go to the end.
+fn rounds(todo: List<ℕ>) → ℕ decreases Work::mk(todo) {
+    match todo {
+        Nil => 0,
+        Cons(n, rest) => {
+            have h := Work::later(replicate(n, n - 1), n, rest, match n {
+                Zero => λ m h => false_elim(h),
+                Succ(k) => λ m => copies_below(Succ(k), k, m)
+            });
+            Succ(rounds(rest ++ replicate(n, n - 1)))
+        }
+    }
+}
+
+theorem rounds_ex: rounds([3]) = 16 { Refl() }

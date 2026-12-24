@@ -31,6 +31,8 @@ representations that users add.
 - One function uses one representation for each type unless one says otherwise. That is a
   default and not a limit, since a conversion has two.
 
+- A `Vec` is a library type made of an owned block, as in Rust, and the compiler doesn't know it (Minus, 2026-12-24: "This does sound better, yeah. Some abstraction over raw pointers is fine."). How types are kept, step by step down to bytes, is in [the design](../docs/native/representations-design.md#wider-from-the-type-down-to-the-hardware).
+
 ## What to build
 
 - One representation for a whole family: `SInt(n)` at any `n`, not one for each width.

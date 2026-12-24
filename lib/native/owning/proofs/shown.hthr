@@ -1,23 +1,6 @@
 // When the registers and the tree of the small language show the values of the compiler's code. What the
 // outline knows of a value says how its register shows it.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::read;
-import native::owning::rules;
-import native::owning::things;
-import native::owning::op;
 import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
 import self::lent_as_tree;
 
 namespace Native {
@@ -98,7 +81,7 @@ namespace Native {
                     own(j) => Pair<Kept(v.ty)(v.val)(c), place_in(v) == Some([j])>,
                     named(j, x) => Exists<Place()>(|p| Pair<Place_at(g, x, p), place_in(v) == Option::map(p, |_| [j])>),
                     seen(refs, ways, o) => Exists<List<Place()>>(|ps| Exists<Thing>(|was| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, o, was), Pair<v == Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was)), Lendable(loans_of(ps)(ways), was)>>>)),
-                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), Goes(outward(loans_of(ps)(Nil)), place_in(v)) → c == as_cell(Option::and_then(place_in(v), outward(loans_of(ps)(Nil))))>),
+                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), Goes(outward(loans_of(ps)(Nil)), place_in(v)) → c == as_cell(Option::bind(place_in(v), outward(loans_of(ps)(Nil))))>),
                     other => Unit
                 }
             }

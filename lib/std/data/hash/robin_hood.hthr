@@ -90,13 +90,13 @@ theorem rh_set_empty<V>(n, k: Nat, v: V): rh_set(rh_empty<V>(Succ(n)), k, v) == 
 
 theorem rh_set_zero<V>(k: Nat, v: V): rh_set(rh_empty<V>(0), k, v) == None<RobinHoodMap<V>> { Refl() }
 
-fn rh_collision<V>(a, b, c: V) → Option<RobinHoodMap<V>> { Option::and_then(rh_set(rh_empty<V>(3), 0, a), |m: RobinHoodMap<V>| Option::and_then(rh_set(m, 1, b), |t: RobinHoodMap<V>| rh_set(t, 3, c))) }
+fn rh_collision<V>(a, b, c: V) → Option<RobinHoodMap<V>> { Option::bind(rh_set(rh_empty<V>(3), 0, a), |m: RobinHoodMap<V>| Option::bind(rh_set(m, 1, b), |t: RobinHoodMap<V>| rh_set(t, 3, c))) }
 
-theorem rh_displaced<V>(a, b, c: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| m.slots(2)) == Some((1, b)) { Refl() }
+theorem rh_displaced<V>(a, b, c: V): Option::bind(rh_collision(a, b, c), |m: RobinHoodMap<V>| m.slots(2)) == Some((1, b)) { Refl() }
 
-theorem rh_backshift<V>(a, b, c: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_lookup(rh_remove(m, 0), 1)) == Some(b) { Refl() }
+theorem rh_backshift<V>(a, b, c: V): Option::bind(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_lookup(rh_remove(m, 0), 1)) == Some(b) { Refl() }
 
-theorem rh_full<V>(a, b, c, d: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_set(m, 4, d)) == None<RobinHoodMap<V>> { Refl() }
+theorem rh_full<V>(a, b, c, d: V): Option::bind(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_set(m, 4, d)) == None<RobinHoodMap<V>> { Refl() }
 
 // A successful search is bounded and identifies an actual slot for the requested key.
 fn RHHit<V>(m: RobinHoodMap<V>, k: Nat, result: Option<Nat>) → Sort {

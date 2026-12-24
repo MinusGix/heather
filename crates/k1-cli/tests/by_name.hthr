@@ -1,0 +1,154 @@
+// `by name` works for any theorem. So a tactic that computes an answer is written in
+// three parts: data with a function that decides, instances that read a term as that
+// data, and a theorem that needs the answer. This has one for `++` and one for rings.
+import std::algebra;
+import std::core;
+import std::data::list::list;
+import std::num;
+import std::tactic::arith::ring;
+import std::tactic::say;
+import std::text::string;
+
+// # Any theorem
+namespace Law {
+    theorem comm(a, b: Nat): a + b = b + a { by omega }
+
+    theorem swap<A>({ a, b: A }, h: a = b): b = a { by rw(h) }
+}
+
+theorem by_a_path(a, b: Nat): a + b = b + a { by Law::comm }
+
+theorem with_arguments(a, b: Nat): a + b = b + a { by Law::comm(a, b) }
+
+theorem with_a_type(a, b: Nat, h: a = b): b = a { by Law::swap::<Nat>(h) }
+
+theorem from_scope(a, b: Nat, h: a = b): b = a { by Law::swap }
+
+theorem a_hypothesis(a, b: Nat, h: ∀ n: Nat, n + a = b): 3 + a = b { by h }
+
+// # Equal lists, however `++` is grouped
+inductive Joined {
+    nothing,
+    piece(i: Nat),
+    both(a, b: Joined)
+}
+
+fn pieces(e: Joined) → List<Nat> {
+    match e {
+        nothing => [],
+        piece(i) => [i],
+        both(a, b) => pieces(a) ++ pieces(b)
+    }
+}
+
+fn piece_at<A>(xs: List<List<A>>, i: Nat) → List<A> {
+    match xs generalizing (i) {
+        Nil => [],
+        Cons(x, rest) with (ih) => match i {
+            0 => x,
+            Succ(j) => ih(j)
+        },
+    }
+}
+
+fn join<A>(xs: List<List<A>>, is: List<Nat>) → List<A> {
+    match is {
+        Nil => [],
+        Cons(i, _) with (rest) => piece_at(xs, i) ++ rest
+    }
+}
+
+theorem join_append<A>(xs: List<List<A>>, is, js: List<Nat>): join(xs, is ++ js) = join(xs, is) ++ join(xs, js) {
+    match is {
+        Nil => Refl(),
+        Cons(i, rest) with (ih) => trans(_, _, _, cong_fn(append(piece_at(xs, i)), ih), sym(_, _, append_assoc(piece_at(xs, i), join(xs, rest), join(xs, js)))),
+    }
+}
+
+// How a list is read: as `e`, where piece `i` is the unknown `i` of `xs`.
+class Reads<A>(xs: List<List<A>>, x: List<A>) {
+    e: Joined,
+    means: join(xs, pieces(e)) = x
+}
+
+inst fn reads_piece<A>({ xs: List<List<A>> }, { i: Nat }) → Reads<A>(xs, piece_at(xs, i)) { Reads::mk(piece(i), append_nil(piece_at(xs, i))) }
+
+inst fn reads_nil<A>({ xs: List<List<A>> }) → Reads<A>(xs, []) { Reads::mk(nothing, Refl()) }
+
+inst fn reads_append<A>({ xs: List<List<A>> }, { x, y: List<A> }, inst a: Reads<A>(xs, x), inst b: Reads<A>(xs, y)) → Reads<A>(xs, x ++ y) {
+    Reads::mk(both(a.e, b.e), trans(_, _, _, join_append(xs, pieces(a.e), pieces(b.e)), cong_args(append, a.means, b.means)))
+}
+
+// The first place where two sides differ.
+fn differ<A>(xs: List<List<A>>, is, js: List<Nat>) → List<Part<List<A>>> {
+    match is generalizing (js) {
+        Nil => match js {
+            Nil => [],
+            Cons(j, _) => [text("the right side has "), entry(xs, j), text(" more")]
+        },
+        Cons(i, _) with (rest) => match js {
+            Nil => [text("the left side has "), entry(xs, i), text(" more")],
+            Cons(j, more) => if i == j { rest(more) } else { [entry(xs, i), text(" on the left stands where the right side has "), entry(xs, j)] },
+        },
+    }
+}
+
+theorem lists<A>({ xs: List<List<A>> }, { x, y: List<A> }, inst a: Reads<A>(xs, x), inst b: Reads<A>(xs, y),
+    h: OrSay(pieces(a.e) = pieces(b.e), differ(xs, pieces(a.e), pieces(b.e))) := by compute): x = y
+{
+    trans(_, _, _, sym(_, _, a.means), trans(_, _, _, cong_fn(join(xs), h), b.means))
+}
+
+theorem grouped<A>(x, y, z: List<A>): (x ++ y) ++ ([] ++ z) = x ++ (y ++ z) { by lists }
+
+theorem without_by<A>(f: List<A> → List<A>, x, y: List<A>): f(x ++ y) ++ (x ++ []) = f(x ++ y) ++ x { lists }
+
+theorem of_numbers(x: List<Nat>): (x ++ x) ++ x = x ++ (x ++ x) { by lists() }
+
+// # Equal sums in any commutative ring. `ring` does this too, and says the same.
+fn show_product<K>(xs: List<K>, m: RingMono) → List<Part<K>> {
+    match m {
+        MOne => [],
+        MPow(i, n, _) with (rest) => append(if n == 1 { [text(" * "), entry(xs, i)] } else { [text(" * "), entry(xs, i), text(" ^ "), number(n)] }, rest),
+    }
+}
+
+fn show_term<K>(xs: List<K>, n: Nat, m: RingMono) → List<Part<K>> {
+    match show_product(xs, m) {
+        Nil => [number(n)],
+        Cons(times, factors) => if n == 1 { factors } else { Cons(number(n), Cons(times, factors)) },
+    }
+}
+
+fn show_rest<K>(xs: List<K>, p: RingPoly) → List<Part<K>> {
+    match p {
+        PZero => [],
+        PTerm(OfNat(n), m, _) with (rest) => Cons(text(" + "), append(show_term(xs, n, m), rest)),
+        PTerm(NegSucc(n), m, _) with (rest) => Cons(text(" - "), append(show_term(xs, n + 1, m), rest)),
+    }
+}
+
+fn show<K>(xs: List<K>, p: RingPoly) → List<Part<K>> {
+    match p {
+        PZero => [number(0)],
+        PTerm(OfNat(n), m, rest) => append(show_term(xs, n, m), show_rest(xs, rest)),
+        PTerm(NegSucc(n), m, rest) => Cons(text("-"), append(show_term(xs, n + 1, m), show_rest(xs, rest))),
+    }
+}
+
+theorem equal_sums<K: CommRing>({ xs: List<K> }, { x, y: K }, inst a: RingExpr::Reads<K>(xs, x), inst b: RingExpr::Reads<K>(xs, y),
+    h: OrSay(RingExpr::norm(a.expr) = RingExpr::norm(b.expr), ("the two sides differ by ", show(xs, RingExpr::norm(RSub(a.expr, b.expr))))) := by compute): x ≈ y
+{
+    RingExpr::same_of_reads(a, b, a.expr, b.expr, Refl(), Refl(), RingExpr::same_of_norm(a.expr, b.expr, h))
+}
+
+theorem square<K: CommRing>(x, y: K): (x + y) * (x + y) ≈ x * x + 2 * x * y + y * y { by equal_sums }
+
+theorem of_a_function<K: CommRing>(f: K → K, x, y: K): f(x + y) * y - 3 * x ≈ y * f(x + y) + 2 * x - 5 * x { by equal_sums }
+
+// The goal says `=` or the `≈` of fractions, and the theorem `≈` in any ring.
+theorem of_integers(x, y: Int): (x + y) * (x - y) = x * x - y * y { by equal_sums }
+
+theorem of_fractions(x, y: Rat): (x + y) * (x - y) ≈ x * x - y * y { by equal_sums }
+
+theorem beside_another_ring<K: CommRing>(z: K, x, y: Int): (x + y) * x = x * (y + x) { by equal_sums }

@@ -7,6 +7,7 @@ import std::core::logic;
 import std::num::nat;
 import std::core::pair;
 import self::core;
+import self::descent;
 
 // ---------------------------------------------------------------------------
 // Runs
@@ -411,14 +412,11 @@ theorem StarDiagram::plus_runs<A, B, I>(S: A → A → Sort, T: B → B → Sort
     }
 }
 
-// The lexicographic order on pairs, first component first.
-fn TransitionLex<I, J>(first: I → I → Sort, second: J → J → Sort, x, y: Pair<I, J>) → Sort { Or<first(x.fst, y.fst), (And<(x.fst = y.fst), second(x.snd, y.snd)>)> }
-
 // The composite of two star diagrams is indexed by the second's index and
 // the first's, ordered by the second's under `Plus` first.
 fn StarCompose<A, B, C, I, J>(first_match: I → A → B → Sort, second_match: J → B → C → Sort, k: Pair<J, I>, a: A, c: C) → Sort { ∃ b: B, And<first_match(k.snd, a, b), second_match(k.fst, b, c)> }
 
-fn StarComposeLt<I, J>(first_lt: I → I → Sort, second_lt: J → J → Sort, x, y: Pair<J, I>) → Sort { TransitionLex<J, I>(λ p q => Plus<J>(second_lt, p, q), first_lt, x, y) }
+fn StarComposeLt<I, J>(first_lt: I → I → Sort, second_lt: J → J → Sort, x, y: Pair<J, I>) → Sort { Lex(λ p q => Plus<J>(second_lt, p, q), first_lt, x, y) }
 
 theorem StarDiagram::follow<A, B, C, I, J>(T: B → B → Sort, U: C → C → Sort, first_lt: I → I → Sort, second_lt: J → J → Sort, first_match: I → A → B → Sort, second_match: J → B → C → Sort, second: StarDiagram<B, C, J>(T, U, second_lt, second_match), k: Pair<J, I>, a2: A, b, b2: B, c: C, i2: I, left: first_match(i2, a2, b2), right: second_match(k.fst, b, c), moved: Plus<B>(T, b, b2)): ∃ k2: Pair<J, I>, ∃ c2: C, And<StarAnswer<C, Pair<J, I>>(U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), k, k2, c, c2), StarCompose<A, B, C, I, J>(first_match, second_match, k2, a2, c2)> {
     match StarDiagram::plus_runs<B, C, J>(T, U, second_lt, second_match, second, k.fst, b, b2, c, right, moved) {
@@ -486,27 +484,11 @@ theorem StarDiagram::backward<A, B, I>(S: A → A → Sort, T: B → B → Sort,
 // ---------------------------------------------------------------------------
 // Well-founded orders
 //
-// `Acc(lt, i)`: every descending chain from `i` is finite, as an inductive
-// family whose premise is a function (the kernel takes such infinitary
-// families; a recursive field takes one argument, so `below` takes the
-// smaller index with its proof). Recursion over it is recursion over `lt`.
-inductive Acc(I: Sort, lt: I → I → Sort): I → Sort {
-    AccIntro(i: I, below: (e: Exists<I>(λ index => lt(index, i))) → Acc(I, lt, e.witness)): Acc(I, lt, i),
-}
-
-fn WellFounded<I>(lt: I → I → Sort) → Sort { (i: I) → Acc(I, lt, i) }
-
-theorem Acc::below<I>(lt: I → I → Sort, i: I, acc: Acc(I, lt, i)): (index: I) → lt(index, i) → Acc(I, lt, index) {
-    match acc {
-        AccIntro(_, smaller) => λ index less => smaller(⟨index, less⟩)
-    }
-}
-
 // What is reached going down from an accessible index is accessible.
-theorem Acc::down<I>(lt: I → I → Sort, n: Nat): (index, i: I) → StarN<I>(lt, n, index, i) → Acc(I, lt, i) → Acc(I, lt, index) {
+theorem Acc::down<I>(lt: I → I → Sort, n: Nat): (index, i: I) → StarN<I>(lt, n, index, i) → Acc(lt, i) → Acc(lt, index) {
     match n {
-        Zero => λ index i same acc => j(rel_symm(same), λ x _ => Acc(I, lt, x), acc),
-        Succ(_) with (ih) => λ index i run acc => Acc::below<I>(lt, run.witness, ih(run.witness, i, run.proof.right, acc), index, run.proof.left),
+        Zero => λ index i same acc => j(rel_symm(same), λ x _ => Acc(lt, x), acc),
+        Succ(_) with (ih) => λ index i run acc => Acc::below(ih(run.witness, i, run.proof.right, acc), index, run.proof.left),
     }
 }
 
@@ -524,16 +506,15 @@ theorem StarN::last<A>(R: A → A → Sort, n: Nat): (a, b, c: A) → R(a, b) �
 theorem Plus::last<A>(R: A → A → Sort, a, c: A, run: Plus<A>(R, a, c)): ∃ m: A, And<Star<A>(R, a, m), R(m, c)> { StarN::last<A>(R, run.proof.right.witness, a, run.witness, c, run.proof.left, run.proof.right.proof) }
 
 // An order's transitive closure is well-founded where the order is.
-theorem Acc::plus<I>(lt: I → I → Sort, i: I, acc: Acc(I, lt, i)): Acc(I, λ x y => Plus<I>(lt, x, y), i) {
+theorem Acc::plus<I>(lt: I → I → Sort, i: I, acc: Acc(lt, i)): Acc(λ x y => Plus<I>(lt, x, y), i) {
     match acc {
-        AccIntro(i1, below) with (ih) => AccIntro(i1, λ e => {
-            let index = e.witness;
-            let last = Plus::last<I>(lt, index, i1, e.proof);
+        AccIntro(i1, below) with (ih) => AccIntro(i1, λ index less => {
+            let last = Plus::last<I>(lt, index, i1, less);
             let m = last.witness;
-            let at_m = ih(⟨m, last.proof.right⟩);
+            let at_m = ih(m, last.proof.right);
             match Star::cases<I>(lt, index, m, last.proof.left) {
-                Inl(same) => j(rel_symm(same), λ x _ => Acc(I, λ x2 y2 => Plus<I>(lt, x2, y2), x), at_m),
-                Inr(closer) => Acc::below(λ x y => Plus<I>(lt, x, y), m, at_m, index, closer),
+                Inl(same) => j(rel_symm(same), λ x _ => Acc(λ x2 y2 => Plus<I>(lt, x2, y2), x), at_m),
+                Inr(closer) => Acc::below(at_m, index, closer),
             }
         }),
     }
@@ -541,38 +522,18 @@ theorem Acc::plus<I>(lt: I → I → Sort, i: I, acc: Acc(I, lt, i)): Acc(I, λ 
 
 theorem WellFounded::plus<I>(lt: I → I → Sort, wf: WellFounded<I>(lt)): WellFounded<I>(λ x y => Plus<I>(lt, x, y)) { λ i => Acc::plus<I>(lt, i, wf(i)) }
 
-// The lexicographic order of two well-founded orders is well-founded: down
-// the second while the first holds (`Acc::lex_second`, given what is below
-// in the first), and down the first (`Acc::lex`).
-theorem Acc::lex_second<I, J>(first: I → I → Sort, second: J → J → Sort, x: I, lower: (e: Exists<I>(λ x2 => first(x2, x))) → (y: J) → Acc(Pair<I, J>, λ p q => TransitionLex<I, J>(first, second, p, q), (e.witness, y)), y: J, acc: Acc(J, second, y)): Acc(Pair<I, J>, λ p q => TransitionLex<I, J>(first, second, p, q), (x, y)) {
-    match acc {
-        AccIntro(y1, below_second) with (ih) => AccIntro((x, y1), |e: Exists<Pair<I, J>>(λ z => TransitionLex<I, J>(first, second, z, (x, y1)))| match e.proof {
-            Inl(down_first) => j(Pair::ext((e.witness.fst, e.witness.snd), e.witness, Refl(), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), lower(⟨e.witness.fst, down_first⟩, e.witness.snd)),
-            Inr(held) => j(Pair::ext((x, e.witness.snd), e.witness, rel_symm(held.left), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), ih(⟨e.witness.snd, held.right⟩)),
-        }),
-    }
-}
-
-theorem Acc::lex<I, J>(first: I → I → Sort, second: J → J → Sort, second_wf: WellFounded<J>(second), x: I, acc: Acc(I, first, x)): (y: J) → Acc(Pair<I, J>, λ p q => TransitionLex<I, J>(first, second, p, q), (x, y)) {
-    match acc {
-        AccIntro(x1, below_first) with (ih) => λ y => Acc::lex_second<I, J>(first, second, x1, λ e y2 => ih(e, y2), y, second_wf(y)),
-    }
-}
-
-theorem WellFounded::lex<I, J>(first: I → I → Sort, second: J → J → Sort, first_wf: WellFounded<I>(first), second_wf: WellFounded<J>(second)): WellFounded<Pair<I, J>>(λ p q => TransitionLex<I, J>(first, second, p, q)) { λ p => j(Pair::ext((p.fst, p.snd), p, Refl(), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), Acc::lex<I, J>(first, second, second_wf, p.fst, first_wf(p.fst), p.snd)) }
-
 // The composite of two star diagrams is ordered well-foundedly when both
 // are.
-theorem WellFounded::star_compose<I, J>(first_lt: I → I → Sort, second_lt: J → J → Sort, first_wf: WellFounded<I>(first_lt), second_wf: WellFounded<J>(second_lt)): WellFounded<Pair<J, I>>(λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y)) { WellFounded::lex<J, I>(λ p q => Plus<J>(second_lt, p, q), first_lt, WellFounded::plus<J>(second_lt, second_wf), first_wf) }
+theorem WellFounded::star_compose<I, J>(first_lt: I → I → Sort, second_lt: J → J → Sort, first_wf: WellFounded<I>(first_lt), second_wf: WellFounded<J>(second_lt)): WellFounded<Pair<J, I>>(λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y)) { WellFounded::lex(WellFounded::plus<J>(second_lt, second_wf), first_wf) }
 
 // Nothing is below anything: the order of a diagram that never stutters.
-theorem WellFounded::empty<I>(): WellFounded<I>(λ x y => Void) { λ i => AccIntro(i, λ e => false_elim(e.proof)) }
+theorem WellFounded::empty<I>(): WellFounded<I>(λ x y => Void) { λ i => AccIntro(i, λ _ less => false_elim(less)) }
 
 // One fewer, on `Nat`.
 theorem WellFounded::nat_pred(): WellFounded<Nat>(λ index i => Succ(index) = i) {
     λ n => match n {
-        Zero => AccIntro(0, λ e => false_elim(succ_ne_zero(e.witness, e.proof))),
-        Succ(k) with (ih) => AccIntro(Succ(k), λ e => j(rel_symm(succ_inj(e.witness, k, e.proof)), λ x _ => Acc(Nat, λ j2 i2 => Succ(j2) = i2, x), ih)),
+        Zero => AccIntro(0, λ j next => false_elim(succ_ne_zero(j, next))),
+        Succ(k) with (ih) => AccIntro(Succ(k), λ i next => j(rel_symm(succ_inj(i, k, next)), λ x _ => Acc<Nat>(λ j2 i2 => Succ(j2) = i2, x), ih)),
     }
 }
 
@@ -632,7 +593,7 @@ theorem ForeverN::tail<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, b:
 
 // A decreasing index permits only finitely many waits. A waiting
 // transition can itself carry a finite run, which prefixes the result.
-theorem ForeverN::first_plus<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, acc: Acc(I, lt, i)): (b: B) → ForeverN<B, I>(T, lt, i, b) → ∃ k: I, ∃ c: B, And<Plus<B>(T, b, c), ForeverN<B, I>(T, lt, k, c)> {
+theorem ForeverN::first_plus<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, acc: Acc(lt, i)): (b: B) → ForeverN<B, I>(T, lt, i, b) → ∃ k: I, ∃ c: B, And<Plus<B>(T, b, c), ForeverN<B, I>(T, lt, k, c)> {
     match acc {
         AccIntro(index, below) with (ih) => λ b f => {
             let answer = Forever::head<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), (index, b), f);
@@ -640,7 +601,7 @@ theorem ForeverN::first_plus<B, I>(T: B → B → Sort, lt: I → I → Sort, i:
             let rest = ForeverN::tail<B, I>(T, lt, index, b, f);
             match answer {
                 Inl(plus) => ⟨x.fst, x.snd, plus, rest⟩,
-                Inr(wait) => match ih(⟨x.fst, wait.right⟩, x.snd, rest) {
+                Inr(wait) => match ih(x.fst, wait.right, x.snd, rest) {
                     ⟨k, later⟩ => match later {
                         ⟨c, result⟩ => ⟨k, c, Star::then_plus<B>(T, b, x.snd, c, wait.left, result.left), result.right⟩,
                     },
