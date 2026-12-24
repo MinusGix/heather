@@ -970,16 +970,27 @@ impl Arena {
     /// A bound on the variables a term mentions, except through metavariables.
     pub fn bound(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
     /// Whether a term mentions no variables, except through metavariables.
-    pub fn is_closed(&self, x: ExprId) -> bool { self.about[x.index()].loose == 0 }
+    pub fn is_closed(&self, x: ExprId) -> bool { self.loose(x) == 0 }
+    /// One more than the largest index of a variable that is free in `x`, or 0.
+    pub fn loose(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
 
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        self.finds(x, index, d, &mut HashSet::default())
+    }
+
+    /// `without` has the terms that don't mention the variable. A term that is
+    /// used in many places is looked through once.
+    fn finds(&mut self, x: ExprId, index: u32, d: usize, without: &mut HashSet<(ExprId, u32)>) -> Result<bool> {
         if self.about[x.index()].loose <= index { return Ok(false) }
+        if let Var(i) = self.get(x) { return Ok(i == index) }
+        if without.contains(&(x, index)) { return Ok(false) }
         self.tick(d)?;
-        let mut found = self.get(x) == Var(index);
+        let mut found = false;
         self.get(x).map(|child, bind| {
-            found = found || self.depends_on(child, index + bind, d + 1)?;
+            found = found || self.finds(child, index + bind, d + 1, without)?;
             Ok(child)
         })?;
+        if !found { without.insert((x, index)); }
         Ok(found)
     }
 
@@ -1437,17 +1448,14 @@ impl Arena {
         Ok(Some(seen.len()))
     }
     /// Whether two terms are written the same, seeing through solved
-    /// metavariables. Those give one term several IDs, and unfolding
-    /// both can cost millions of steps. Gives up on very large terms.
-    pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> { self.written_alike(a, b, false) }
-    /// The same for `rw`, which has to find every place. Each use of a name
-    /// finds its universes by itself, so equal ones differ in ID. Comparing
-    /// them is too much for a shortcut that often fails.
-    pub(super) fn alike_with_universes(&mut self, a: ExprId, b: ExprId) -> Result<bool> { self.written_alike(a, b, true) }
-    fn written_alike(&mut self, a: ExprId, b: ExprId, universes: bool) -> Result<bool> {
+    /// metavariables. Those give one term several IDs, and so do universes,
+    /// which each use of a name finds by itself. Unfolding both can cost
+    /// millions of steps. Gives up on very large terms.
+    pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
         const VISITS: usize = 4096;
         if self.get(a) == self.get(b) { return Ok(true); }
         let mut todo = vec![(a, b)];
+        let mut lists = vec![];
         let mut seen = HashSet::default();
         while let Some((x, y)) = todo.pop() {
             // A solved hole is a function of its whole context, whose types
@@ -1458,8 +1466,7 @@ impl Arena {
             self.tick(0)?;
             if seen.len() > VISITS || std::mem::discriminant(&l) != std::mem::discriminant(&r) { return Ok(false) }
             let levels = match (l, r) {
-                _ if !universes && l.children().len() == 0 => return Ok(false),
-                (Global(i, a), Global(j, b)) | (Rec(i, a), Rec(j, b)) if i == j => self.levels.agree(a, b),
+                (Global(i, a), Global(j, b)) | (Rec(i, a), Rec(j, b)) if i == j => { if !lists.contains(&(a, b)) { lists.push((a, b)); } Ok(()) }
                 _ if l.level().is_some() => self.levels.agree_one(l.level().unwrap(), r.level().unwrap()),
                 _ if l.children().len() == 0 => return Ok(false),
                 _ => Ok(()),
@@ -1471,6 +1478,14 @@ impl Arena {
             }
             // The last child is usually what differs, so look there first.
             todo.extend(l.children().zip(r.children()));
+        }
+        // Few terms differ in their universes alone, so this comes last.
+        for (a, b) in lists {
+            match self.levels.agree(a, b) {
+                Ok(()) => {}
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => return Ok(false),
+            }
         }
         Ok(true)
     }

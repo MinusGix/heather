@@ -83,3 +83,4 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   The fast kernel takes 13 thousand steps for each of the two, and about 2400 more for each factor. So the cause is only in how the small kernel opens structures. A change in `ring` makes it 15 to 20 times
   faster, but it still grows, since the statement alone is opened in the same way (eight factors: more than 13 million). Only the change in the kernel ends the growth.
   Cheaper normal forms ([[ring-certificate-kernel-cost]]) don't help here: the same 522 proofs of the group `std` are unfinished with and without them.
+- 2026-12-24: The heap in `lib/std/memory/heap` has 134 more. There the reason is another one: [[small-kernel-opens-numbers-under-succ]].
