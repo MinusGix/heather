@@ -202,3 +202,18 @@ inst fn Dominates::test<V: Compare>({ g: Graph<V> }, { s, a, b: V }) → Decide<
     let same := Dominates::iff_cut(g, s, a, b);
     Decide::along(⟨same.mpr, same.mp⟩, Decide::or_dec)
 }
+
+// The nearest of the other nodes that dominate `b`.
+struct ImmediatelyDominates<V: Compare>(g: Graph<V>, s, a, b: V) {
+    dominates: Dominates(g, s, a, b),
+    other: ¬(a = b),
+    nearest: ∀ x: V, Dominates(g, s, x, b) → x = b ∨ Dominates(g, s, x, a),
+}
+
+theorem ImmediatelyDominates::unique<V: Compare>({ g: Graph<V> }, { s, a, b, c: V }, there: Reaches(g, s, c), h: ImmediatelyDominates(g, s, a, c), k: ImmediatelyDominates(g, s, b, c)): a = b {
+    match (k.nearest(a, h.dominates), h.nearest(b, k.dominates)) {
+        (Inl(e), _) => false_elim(h.other(e)),
+        (_, Inl(e)) => false_elim(k.other(e)),
+        (Inr(d), Inr(back)) => Dominates::antisymm(Reaches::dominator(there, k.dominates), d, back),
+    }
+}
