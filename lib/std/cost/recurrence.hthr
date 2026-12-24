@@ -55,7 +55,7 @@ import std::num::facts;
 // `b = 2` that is so for `k = log2(n) + 1`, by `lt_two_pow_log2`.
 
 namespace Nat {
-    theorem mul_div_le(n, b: ℕ): mul(b, n / b) <= n {
+    theorem mul_div_le(n, b: ℕ): b * (n / b) <= n {
         let parts := div_mul_add_mod(n, b);
         let turn := mul_comm(b, n / b);
         by omega
@@ -76,8 +76,8 @@ namespace Nat {
         match n {
             0 => by omega,
             m + 1 with (ih) => {
-                have grown: mul(b ^ m, 2) <= b ^ Succ(m) := mul_le_mono_l(b ^ m, 2, b, hb);
-                lt_of_lt_of_le(_, _, _, (by omega: Succ(m) < mul(b ^ m, 2)), grown)
+                have grown: b ^ m * 2 <= b ^ Succ(m) := mul_le_mono_l(b ^ m, 2, b, hb);
+                lt_of_lt_of_le(_, _, _, (by omega: Succ(m) < b ^ m * 2), grown)
             },
         }
     }

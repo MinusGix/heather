@@ -25,22 +25,12 @@ namespace List<A: Compare, B: Compare> {
     }
 }
 
-// workaround: [[nat-times-sealed-in-refl]]. `m * n` doesn't compute, and `m ^ n` is made with `mul`.
-theorem times_eq_mul(m, n: ℕ): m * n = mul(m, n) {
-    have none: (∀ n: ℕ, 0 * n = 0) := λ n => by ring;
-    have more: (∀ m, n: ℕ, Succ(m) * n = n + m * n) := λ m n => by ring;
-    match m {
-        0 => none(n),
-        k + 1 with (ih) => trans(_, _, _, more(k, n), by rw(ih))
-    }
-}
-
-theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): len(list_product(xs, ys)) = mul(len(xs), len(ys)) {
+theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): len(list_product(xs, ys)) = len(xs) * len(ys) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => calc {
             len(append(map(ys, pair_with(x)), list_product(t, ys))) = len(map(ys, pair_with(x))) + len(list_product(t, ys)) := len_append(_, _),
-            = len(ys) + mul(len(t), len(ys)) := by rw(len_map(ys, pair_with<A, B>(x)), ih),
+            = len(ys) + len(t) * len(ys) := by rw(len_map(ys, pair_with<A, B>(x)), ih),
         }
     }
 }
@@ -62,7 +52,7 @@ namespace FinSet<A: Compare, B: Compare> {
     theorem size_product(s: FinSet<A>, t: FinSet<B>): s.product(t).size() = s.size() * t.size() {
         have once: NoDup(list_product(s.elems, t.elems)) :=
             nodup_product(s.elems, t.elems, Increasing::nodup(t.elems, Increasing::recover(t.increasing)), Increasing::nodup(s.elems, Increasing::recover(s.increasing)));
-        trans(_, _, _, FinSet::size_of(_, once), trans(_, _, _, List::len_pairs(s.elems, t.elems), sym(_, _, times_eq_mul(_, _))))
+        trans(_, _, _, FinSet::size_of(_, once), List::len_pairs(s.elems, t.elems))
     }
 }
 
@@ -218,7 +208,6 @@ namespace FinSet<A: Compare> {
                     }),
                     = s.size() * s.lists(m).size() := FinSet::size_product(s, s.lists(m)),
                     = s.size() * s.size() ^ m := by rw(ih),
-                    = mul(s.size(), s.size() ^ m) := times_eq_mul(_, _),
                     = s.size() ^ Succ(m) := mul_comm(_, _),
                 }
             }
