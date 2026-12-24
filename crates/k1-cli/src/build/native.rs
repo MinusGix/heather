@@ -2,7 +2,7 @@
 //! runs that compiler, and nothing here has to be right for the proof: this
 //! writes a Heather module that says what the file is, and the kernel checks
 //! it. The C header is the one output that no proof is about.
-use super::*;
+use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
 use heather_k1_modules::{Client, Elaborated};
 use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
@@ -97,8 +97,6 @@ pub(crate) struct Compiled<'a> {
     /// Which of the routines for buffers tests its own, if they can be mixed up.
     separate: Option<usize>,
     answer: Answer,
-    /// What the optimizer says about this function, if someone asked.
-    report: Option<String>,
 }
 
 /// The tests of a function's preconditions: which ones there are, the native code that they
@@ -310,48 +308,39 @@ impl Questions {
             let why = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default(), report: None })
+        Ok(Compiled { name: short(export.name), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default() })
     }
 
     /// The source of a question.
     fn question(&self, declarations: &str) -> String { format!("{}namespace Proof {{\n{declarations}}}\n", self.head) }
 
-    /// What the optimizer did to a function, and which facts would have helped, for someone to read.
-    fn report(&self, client: &Client<'_>, f: &Compiled<'_>, code: &Code) -> String {
-        let question = |lines: &str| format!("    fn {lines}_said → Nat {{ 1 * native::object::outcome::Native::as_number(Native::Optimize::Report::{lines}_text(rules, {}, {}))(1) }}\n", f.value_names(), f.part());
-        let found = client.elaborate(&self.question(&format!("{}{RULES}{}{}", natives(f, code), question("did"), question("help")))).map_err(|e| e.to_string())
-            .and_then(|mut trial| { let last = trial.len() - 1; Ok([text(&mut trial, last - 1)?, text(&mut trial, last)?]) });
-        match found {
-            Ok([did, help]) => {
-                let part = |title: &str, none: &str, lines: &[u8]| format!("  {title}\n{}", if lines.is_empty() { format!("    {none}\n") } else { self.placed(f, &String::from_utf8_lossy(lines)) });
-                format!("{}\n{}{}", f.name, part("did", "nothing that a rule or a loop asks for", &did), part("would help", "no fact that a rule asks for is missing", &help))
-            }
-            Err(why) => format!("{}: can't say what the optimizer did: {why}\n", f.name),
-        }
+    /// What the optimizer says about the exported functions, and then about those that they call.
+    fn reports(&self, client: &Client<'_>, functions: &[Compiled<'_>], code: &Code) -> Vec<Result<Report, String>> {
+        let own: String = functions.iter().map(|f| natives(f, code)).collect();
+        let mut all: Vec<_> = functions.iter().map(|f| {
+            let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
+            self.report(client, &own, &f.path, &f.part(), &f.value_names(), &params)
+        }).collect();
+        // Nobody asked for the names of these parameters. The source has them where a place is found.
+        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, &own, &c.of, &c.part(), "[]", &[])) } }
+        all
     }
 
-    /// A report for a person: before each line stands where the function computes the value
-    /// that the line starts with, if that is clear. Then the variables have their names, too.
-    fn placed(&self, f: &Compiled<'_>, lines: &str) -> String {
-        let source = self.files.iter().find_map(|file| Some((file, f.path.strip_prefix(&file.name)?.strip_prefix("::")?)));
+    fn report(&self, client: &Client<'_>, own: &str, path: &str, part: &str, names: &str, params: &[&str]) -> Result<Report, String> {
+        let question = format!("{own}{RULES}    fn report → Nat {{ 1 * native::object::outcome::Native::as_number(Native::Optimize::Report::everything(rules, {names}, {part}))(1) }}\n");
+        let said = client.elaborate(&self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
+        let source = self.files.iter().find_map(|file| Some((file, path.strip_prefix(&file.name)?.strip_prefix("::")?)));
         let source = source.and_then(|(file, name)| { let ast = parse_file(&file.text); Some((file, ast[function(&ast, name)?].span, ast)) });
-        let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
-        let mut lines: Vec<_> = lines.lines().map(|line| {
-            let found = source.as_ref().and_then(|(file, whole, ast)| {
-                let place = place::find(ast, *whole, &params, line.strip_prefix('`')?.split_once('`')?.0)?;
-                Some(((files::position(&file.text, place.start as usize), files::label(&file.path)), place.names))
-            });
-            match found {
-                Some((at, names)) => (false, Some(at), renamed(line, &names)),
-                None => (true, None, line.to_owned()),
-            }
-        }).collect();
-        lines.sort();
-        lines.dedup();
-        lines.iter().map(|(_, at, line)| match at {
-            Some(((row, column), path)) => format!("    {path}:{row}:{column}: {line}\n"),
-            None => format!("    {line}\n"),
-        }).collect()
+        let find = |shown: &str| {
+            let (file, whole, ast) = source.as_ref()?;
+            let found = place::find(ast, *whole, params, shown)?;
+            let (line, column) = files::position(&file.text, found.span.start as usize);
+            Some(report::Found { place: report::Place { file: files::label(&file.path), line, column }, text: file.text[found.span.start as usize..found.span.end as usize].to_owned(), names: found.names })
+        };
+        // A file outside the import root has a name that only the questions use.
+        let path = if self.unnamed.iter().any(|u| path.strip_prefix(&u.0).is_some_and(|rest| rest.starts_with("::"))) { short(path) } else { path };
+        said.and_then(|said| Report::read(path, &String::from_utf8_lossy(&said), find).ok_or_else(|| "it gave no answer".into()))
+            .map_err(|why| format!("{path}: can't say what the optimizer did: {why}"))
     }
 
     /// Let the kernel compile some routines, and put them at the end. Only the first may
@@ -539,7 +528,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
         // `heather run` calls the only one.
         let given = call.map(|call| call(&functions[0])).transpose().map_err(io::Error::other)?;
         questions.compile_all(client, exports, &mut functions, &mut code)?;
-        if report { for f in &mut functions { f.report = Some(questions.report(client, f, &code)) } }
+        let reports = if report { questions.reports(client, &functions, &code) } else { vec![] };
         let mut definitions = definitions(&functions, &code);
         let mut outcomes: String = ["exports", "file"].map(|of| format!("    fn {of}_outcome → Nat {{ Native::{of}_outcome(all, exports) }}\n")).concat();
         if let Some(given) = &given {
@@ -569,12 +558,12 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
                 _ => io::Error::other(format!("the kernel doesn't accept the proof about this code, which is a mistake in Heather:\n{e}")),
             }
         })?;
-        Ok(Made { functions, object, program, proof })
+        Ok(Made { functions, object, program, proof, reports })
     })
 }
 
 /// Functions in an object file, which the kernel has checked. `program` calls the first one.
-pub(crate) struct Made<'a> { pub functions: Vec<Compiled<'a>>, pub program: Option<Vec<u8>>, object: Vec<u8>, proof: String }
+pub(crate) struct Made<'a> { pub functions: Vec<Compiled<'a>>, pub program: Option<Vec<u8>>, object: Vec<u8>, proof: String, reports: Vec<Result<Report, String>> }
 
 /// The object file, the header and the proof.
 pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, report: bool) -> Result<Output, String> {
@@ -592,24 +581,11 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
     let [tested, assumed] = [0, 1].map(|i| {
         made.functions.iter().zip(&about).filter(|(_, a)| !a[i].is_empty()).map(|(f, a)| format!("\n  {}: {}", f.name, a[i].join("; "))).collect()
     });
-    Ok(Output { header: header(&each.concat()), tested, assumed, report: made.functions.iter().filter_map(|f| f.report.clone()).collect(), object: made.object, proof: made.proof })
+    Ok(Output { header: header(&each.concat()), tested, assumed, reports: made.reports, object: made.object, proof: made.proof })
 }
 
-/// The line with other names for some variables.
-fn renamed(line: &str, names: &[(String, String)]) -> String {
-    let mut out = String::new();
-    let mut rest = line;
-    while let Some(start) = rest.find(|c: char| c.is_alphanumeric() || c == '_') {
-        let word = rest[start..].split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or_default();
-        out += &rest[..start];
-        out += names.iter().find(|n| n.0 == word).map_or(word, |n| &n.1);
-        rest = &rest[start + word.len()..];
-    }
-    out + rest
-}
-
-/// `report` says for each function what the optimizer did, and which facts would have helped.
-pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String, pub report: Vec<String>, tested: String, assumed: String }
+/// `reports` has what the optimizer says about each function, if someone asked.
+pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String, pub reports: Vec<Result<Report, String>>, tested: String, assumed: String }
 
 /// What was made, and what someone who uses it can rely on.
 pub(super) fn report(made: &Output, count: usize) -> String {
