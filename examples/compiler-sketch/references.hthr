@@ -4112,7 +4112,43 @@ namespace Places {
     // swap(xs, &mut xs.rest); A list and its own tail.
     theorem not_into_itself(): tries(1, 9, [lend(1, 0), lend(2, 0), let_(8, 1), step(2, 2, 8), swap_(1, 2)]) == Answer::no(Why::overlap(1, 2)) { Refl() }
 
-    // `next` promises to leave the nodes where they are.
+    // # Free places in five tables at one time
+    // fn spot(t: &mut List) → &mut{t} u64
+    // It goes to the end, puts an empty node there, and returns its place. So it may move what is
+    // in `t`, and doesn't promise otherwise.
+    fn spot() → Routine { routine(library0(), 1, 6, Nil, plain_facts(), append_code()) }
+
+    fn with_spot() → List<Routine> { append(library(), [spot()]) }
+
+    fn spot_in(d, field: Nat) → Code { call(5, [field], Nil, [(d, 5)]) }
+
+    // The five fields of `shop`, in registers 1 to 5. That fields differ has to be said here. The
+    // real check compares their numbers.
+    fn fields() → List<Code> { [lend(0, 0), let_(11, 0), step(1, 0, 11), let_(11, 1), step(2, 0, 11), let_(11, 2), step(3, 0, 11), let_(11, 3), step(4, 0, 11), let_(11, 4), step(5, 0, 11), known(1, 2), known(1, 3), known(1, 4), known(1, 5), known(2, 3), known(2, 4), known(2, 5), known(3, 4), known(3, 5), known(4, 5)] }
+
+    fn five_spots() → List<Code> { [spot_in(6, 1), spot_in(7, 2), spot_in(8, 3), spot_in(9, 4), spot_in(10, 5)] }
+
+    fn five_fills() → List<Code> { [let_(12, 7), store(6, 12), store(7, 12), store(8, 12), store(9, 12), store(10, 12)] }
+
+    fn tries_shop(c: List<Code>) → Answer { check(with_spot(), 1, 13, plain_facts(), one_after(append(fields(), c))) }
+
+    // The tables can still be read in between.
+    theorem five_at_once(): tries_shop(append(five_spots(), append([full(12, 1), full(12, 4)], five_fills()))) == Answer::fine { Refl() }
+
+    // Another place in the first table, before the first one is filled.
+    theorem not_two_in_one(): tries_shop(append(five_spots(), append([spot_in(12, 1)], five_fills()))) == Answer::no(Why::stale(6)) { Refl() }
+
+    // Something that may move all of `shop`.
+    theorem not_the_whole(): tries_shop(append(five_spots(), append([spot_in(12, 0)], five_fills()))) == Answer::no(Why::stale(6)) { Refl() }
+
+    // let a = it.next(); let b = it.next(); swap(a, b);
+    // The check doesn't see that `a` and `b` are apart. For that, `next` has to say more than which
+    // owner its result lies in: the design's §6, "What `next` has to say".
+    fn take_two() → List<Code> { append(iter_start(), [next_call(2, 3), next_call(4, 5)]) }
+
+    theorem next_says_too_little(): tries(2, 9, append(take_two(), [swap_(3, 5)])) == Answer::no(Why::overlap(3, 5)) { Refl() }
+
+    // `append` promises to leave the nodes where they are, and puts one in.
     theorem breaks_its_word(): answer(flow(sigs(table_of(library())), 1, 6, |_| true, append_code())(make(1, 6, plain_facts()))) == Answer::no(Why::unsteady(Call::mk(0, [1], Nil, Nil))) { Refl() }
 
     // ## The whole library passes
