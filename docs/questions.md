@@ -1,6 +1,6 @@
 # Questions for Minus
 
-What waits for a decision, and what is worth reading for it. Newest state: 2026-12-24, 02:00 UTC.
+What waits for a decision, and what is worth reading for it. Newest state: 2026-12-24, 02:10 UTC.
 
 Answer by number, in any order: "61 yes, 65 delete them, 91 comments: …". Work goes on with the recommendation where that can be undone later.
 The column "Waits" says what can't.
@@ -51,6 +51,16 @@ The compiler refuses the piece if it asks for memory after its first change. So 
 Read: [the import, written three ways](native/memory-design.md#a-sixth-program-an-import-that-touches-five-tables).
 Waits: nothing before the compiler's part of the memory work.
 
+### 95. May ownership go into the compiler now?
+
+Step 2 of the [order of work](language/ownership-k1-design.md#12-the-order-of-work-and-the-questions): a new folder `lib/native/owning/` with the check and its proof, and
+[twelve operations and two types](native/place-operations.md) in `lib/native/op.hthr`, which the reader, the optimizer and the machine code share.
+
+- (a) Yes, once those three have no objections. *Recommended.* The prototype has the check and its proof, and the later questions (45, 91, 93) don't change this step's shape.
+- (b) After you have read the design closely.
+
+Waits: everything after it, up to a `Vec` that grows in a compiled program.
+
 ### 91. May a `&mut` be copied?
 
 ```heather
@@ -60,30 +70,26 @@ a.push(2);           // (a) fine, both names lead to the same vector
                      // (b) refused: `a` was given to `b`, as in Rust
 ```
 
-Lending it to a call and using it again is fine in both, and one call can never get both `a` and `b`. The difference shows when two things keep the same reference:
-
-```heather
-first.next := shared;
-second.next := shared;      // (a) fine. (b) refused: `shared` is gone. Keep the node's index in a pool instead
-```
-
 - (a) Yes. Rings and graphs of references can be written. When a call is refused, the reason may be a copy far above it.
-- (b) No. You lean to this: "if they both need mut then you've made a mistake". *Recommended now.* It is the stricter rule, so allowing copies later breaks no program.
+- (b) No. You lean to this: "if they both need mut then you've made a mistake". *Recommended.* Two references that one may use are then always apart, so nobody has to prove it for a list of them.
+  Allowing copies later breaks no program.
 
-It is being built as (b). The ownership session writes one ring out in full, both ways. Read that before you settle it.
+The design has (b) now. Read: [one ring, written both ways](language/ownership-k1-design.md#4-things-that-arent-trees). With numbers as links it loses little, because their bound is proved and costs no test at run time.
+One safe thing is refused: reading `xs[0]` through an older reference after `xs[i] := 2`, unless `i ≠ 0` is known.
 
 ### 45. When does one hear that a function can't be compiled as written?
 
 ```heather
-fn twice(xs: List<u8>) → List<u8> { xs ++ xs }       // uses `xs` twice. Fine in a proof. In a program, who owns it?
+fn both(xs: List<u64>) → List<u64> { sorted(xs) ++ reversed(xs) }       // both want to take `xs`. Fine in a proof
 ```
 
 - (a) When it is compiled.
 - (b) Always, for each function that could be compiled.
-- (c) Your idea: a plain parameter stands for the value *or* a reference to it. The compiler makes the version that the caller needs, and `&` or `move` at the parameter settles it.
-  Then a function that is only used in proofs is never refused.
+- (c) Your idea, as we understood it: a plain parameter is whichever fits. The compiler has a version that reads `xs` and one that takes it, and picks one at each call without searching. `&` or `move` at the parameter settles it.
+  If neither fits, the refusal comes at that call. No copy is ever put in. *Recommended.*
 
-The ownership session works (c) out on four functions. Waits: the surface of ownership, step 5 of [its order of work](language/ownership-k1-design.md#12-the-order-of-work-and-the-questions).
+The price of (c): whether `map(xs, f)` can reuse the memory depends on whether `xs` is used further down. `map(move xs, f)` settles that too.
+Read: [the four functions it was worked out on](language/ownership-k1-design.md#a-plain-parameter-whichever-fits). Waits: the surface of ownership, step 5.
 
 ### 93. Traits on references
 
@@ -106,7 +112,7 @@ Read: [programs that may never end](language/outside-world-design.md#9-programs-
 
 In this order. The parts named are enough to object to the design.
 
-1. **[Ownership](language/ownership-k1-design.md)**: §1, §2, the programs in §3, and §6. Several threads build on it from now on, and you haven't read the second version closely.
+1. **[Ownership](language/ownership-k1-design.md)**: §1, §2, the programs in §3, and §6. It has your answers now, and the compiler is built on it next.
 2. **[Memory](native/memory-design.md)**: §1, §2, and in §11 the program with five tables. You have agreed to its questions, except 111.
 3. **[What to bring back first](infrastructure/issue-review-2026-12.md#what-to-bring-back-first)**: fifteen things that the change of kernels lost, in order. Is the order right?
 4. **[The review of the two kernels](kernel/k1-review-2026-12.md)**: "The short version" and "What is left".
