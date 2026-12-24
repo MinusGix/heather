@@ -104,7 +104,7 @@ namespace Multiset<A: Compare> {
     }
 }
 
-fn Multiset::filter<A: Compare>(m: Multiset<A>, p: A → Bool) → Multiset<A> { Multiset::of(filter(m.elems, p)) }
+fn Multiset::filter<A: Compare>(m: Multiset<A>, p: A → Bool) → Multiset<A> { Multiset::of(std::data::store::support::filter(m.elems, p)) }
 
 theorem Multiset::count_filter<A: Compare>(m: Multiset<A>, p: A → Bool, a: A): m.filter(p).count(a) = (if p(a) { m.count(a) } else { 0 }) {
     rw(Multiset::count_of(_, a));

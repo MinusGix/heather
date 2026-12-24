@@ -191,6 +191,7 @@ fn setup_with(
             let mut ast = parse_file(&src);
             assert!(ast.errors.is_empty(), "{}", file.name);
             ast.roots.drain(..file.imports.len());
+            m.enter(&file.name);
             m.extend_with(&ast, |d| batch.push(d))
                 .unwrap_or_else(|e| panic!("{}: {e:?} at {}", file.name, &src.as_str()[e.span]));
         }
