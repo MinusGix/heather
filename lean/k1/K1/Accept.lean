@@ -244,8 +244,8 @@ def Decl.fill (budget : Budget) (d : Dev) : Decl → Except Stop Decl
   | .coind k b => .coind k <$> fillCo budget (d.signature.params k) d.size k b
   | x => return x
 
-/-- One more declaration. What it returns is the proof. -/
-def accept (budget : Budget) (d : Dev) (h : d.Good) : (x : Decl) → Except Stop (PLift (d.add x).Good)
+/-- One more declaration. What it returns is the proof. The earlier ones can be checked before or after it. -/
+def accept (budget : Budget) (d : Dev) : (x : Decl) → Except Stop (PLift (d.Good → (d.add x).Good))
   | .defn k t e r => do
     let D := d.signature.params k
     let ⟨p⟩ ← run budget D (α := PLift (ClosedAt D d.size t ∧ ClosedAt D d.size e ∧
@@ -255,16 +255,68 @@ def accept (budget : Budget) (d : Dev) (h : d.Good) : (x : Decl) → Except Stop
       let ⟨u, c⟩ ← formation [] t
       let ⟨h⟩ ← verify [] e t
       return ⟨a, b, ⟨u, c⟩, h⟩
-    return ⟨let ⟨a, b, ⟨_, c⟩, e⟩ := p; Dev.good_push (.defn r h a b c e)⟩
+    return ⟨fun h => let ⟨a, b, ⟨_, c⟩, e⟩ := p; Dev.good_push (.defn r h a b c e)⟩
   | .ind k b => do
     let ⟨t⟩ ← checkInd budget (d.signature.params k) d.size k b
-    return ⟨Dev.good_append (.ind h t)⟩
+    return ⟨fun h => Dev.good_append (.ind h t)⟩
   | .struct k b => do
     let some ⟨_, s⟩ := shape b | throw (.refused "not a structure")
     let ⟨t⟩ ← checkInd budget (d.signature.params k) d.size k b
-    return ⟨Dev.good_append (.struct h t s)⟩
+    return ⟨fun h => Dev.good_append (.struct h t s)⟩
   | .coind k b => do
     let ⟨t⟩ ← checkCo budget (d.signature.params k) d.size k b
-    return ⟨Dev.good_append (.coind h t)⟩
+    return ⟨fun h => Dev.good_append (.coind h t)⟩
+
+/-- So a file is good if each of its declarations was accepted, in whatever order. -/
+theorem good_all (ds : List Decl) (each : ∀ i, (h : i < ds.length) →
+      ((ds.take i).foldl Dev.add #[]).Good → (((ds.take i).foldl Dev.add #[]).add ds[i]).Good) :
+    (ds.foldl Dev.add #[]).Good := by
+  have (n : Nat) (le : n ≤ ds.length) : ((ds.take n).foldl Dev.add #[]).Good := by
+    induction n with
+    | zero => exact Dev.good_empty
+    | succ n ih =>
+      rw [List.take_succ_eq_append_getElem le, List.foldl_append]
+      exact each n le (ih (Nat.le_of_lt le))
+  simpa using this ds.length (Nat.le_refl _)
+
+/-! ## Examples -/
+
+private def says (ds : List Decl) : Bool := go #[] ds where
+  go (d : Dev) : List Decl → Bool
+    | [] => true
+    | x :: xs => match (do let x ← x.fill ⟨10000⟩ d; let _ ← accept ⟨10000⟩ d x; return x : Except Stop Decl) with
+      | .ok x => go (d.add x) xs
+      | .error _ => false
+
+private def plain (ts : List Expr) : List Field := ts.map fun t => (.Plain t, .zero)
+
+/-- `Bool`, `false`, `true` and the recursor are the globals 0 to 3. -/
+private def bool : Decl := .ind 0 ⟨[], [⟨[], .zero, [⟨[], []⟩, ⟨[], []⟩]⟩]⟩
+
+private def isTrue (e : Expr) : Expr := .Id (.Const 0 []) e (.Const 2 [])
+private def not' (e : Expr) : Expr :=
+  apps (.Const 3 [.zero]) [.Lam (.Const 0 []) (.Const 0 []), .Const 2 [], .Const 1 [], e]
+private def trivially : Expr := .Refl (.Const 0 []) (.Const 2 [])
+
+#guard says [bool, .defn 0 (isTrue (not' (.Const 1 []))) trivially false]
+#guard !says [bool, .defn 0 (isTrue (not' (.Const 2 []))) trivially false]
+-- A theorem doesn't unfold.
+#guard says [bool, .defn 0 (.Const 0 []) (.Const 2 []) true, .defn 0 (isTrue (.Const 4 [])) trivially false]
+#guard !says [bool, .defn 0 (.Const 0 []) (.Const 2 []) false, .defn 0 (isTrue (.Const 4 [])) trivially false]
+-- A constructor that takes a function from its own type.
+#guard says [.ind 0 ⟨[], [⟨[], .zero, [⟨[(.Rec 0 [.Nat] [], .zero)], []⟩]⟩]⟩]
+#guard !says [.ind 0 ⟨[], [⟨[], .zero, [⟨plain [.Pi (.Const 0 []) .Nat], []⟩]⟩]⟩]
+-- A field that is larger than the sort of its type.
+#guard says [.ind 0 ⟨[], [⟨[], .constant 1, [⟨plain [.Sort .zero], []⟩]⟩]⟩]
+#guard !says [.ind 0 ⟨[], [⟨[], .zero, [⟨plain [.Sort .zero], []⟩]⟩]⟩]
+-- η: two terms of a structure without fields are equal, but not two of the same type as an `ind`.
+private def one : IndBlock := ⟨[], [⟨[], .zero, [⟨[], []⟩]⟩]⟩
+private def eta : Decl := .defn 0
+  (.Pi (.Const 0 []) (.Pi (.Const 0 []) (.Id (.Const 0 []) (.Var 0) (.Var 1))))
+  (.Lam (.Const 0 []) (.Lam (.Const 0 []) (.Refl (.Const 0 []) (.Var 0)))) false
+#guard says [.struct 0 one, eta]
+#guard !says [.ind 0 one, eta]
+-- A declaration can't use itself.
+#guard !says [.defn 0 (.Empty .zero) (.Const 0 []) true]
 
 end K1.Checker

@@ -7,7 +7,7 @@ import Std.Data.HashSet
 
 **What is proved.** Each function returns its answer together with a proof that the rules give
 it, so no answer can be wrong. `infer` returns a type and a derivation of it, and
-`Decl.check` returns that the new signature is `Checked`. The compiler erases the proofs.
+`accept` returns that the new signature is `Checked`. The compiler erases the proofs.
 **What isn't proved** is that it finds an answer when there is one: a refusal can be a gap in the search.
 
 **How it searches.** Terms compute only as far as a question needs (`force`), and a definition
@@ -32,6 +32,7 @@ structure Memo (D : Signature) where
   steps : Nat
   types : DHashMap (Ctx × Expr) fun k => { A // Direct D k.1 k.2 A } := {}
   heads : DHashMap (Ctx × Expr × Expr) fun k => { t // Conv D k.1 k.2.1 k.2.2 t } := {}
+  forced : DHashMap (Ctx × Expr × Expr) fun k => { t // Conv D k.1 k.2.1 k.2.2 t } := {}
   same : DHashMap (Ctx × Expr × Expr × Expr) fun k => PLift (Conv D k.1 k.2.1 k.2.2.1 k.2.2.2) := {}
   /-- Comparisons that failed, and those that are open. So a question that comes up again below itself fails there. -/
   apart : HashSet (Ctx × Expr × Expr × Expr) := {}
@@ -52,9 +53,8 @@ def attempt {α : Type} (x : M D α) : M D (Option α) :=
     | .late => throw .late
 
 def tick : M D _root_.Unit := do
-  let m ← get
-  if m.steps = 0 then throw .late
-  set { m with steps := m.steps - 1 }
+  if (← get).steps = 0 then throw .late
+  modify fun m => { m with steps := m.steps - 1 }
 
 instance (D : Signature) (u : Level) : Decidable (Valid D u) := by
   unfold Valid Level.Canonical
@@ -257,7 +257,13 @@ partial def settle (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType
 /-- Compute until the head is stuck or a definition. The part that blocks the head is computed as far as it
 goes, but if that doesn't help, the term keeps it as it was. -/
 partial def force (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
+  if let some r := (← get).forced.get? (G, T, e) then return r
   tick
+  let r ← compute G T e h
+  modify fun m => { m with forced := m.forced.insert (G, T, e) r }
+  return r
+
+partial def compute (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
   let next (e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
     let some ⟨t, s⟩ := contract D e | return ⟨e, .nil h⟩
     let ⟨ht⟩ ← verify G t T
@@ -336,9 +342,9 @@ partial def sameType (G : Ctx) (A B : Expr) : M D { u // Conv D G (.Sort u) A B 
 partial def same (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D G b T) :
     M D (PLift (Conv D G T a b)) := do
   if eq : a = b then return ⟨eq ▸ .nil ha⟩
-  let m ← get
-  if let some p := m.same.get? (G, T, a, b) then return p
-  if m.apart.contains (G, T, a, b) then refuse "different terms"
+  if let some p := (← get).same.get? (G, T, a, b) then return p
+  if let some ⟨p⟩ := (← get).same.get? (G, T, b, a) then return ⟨p.symm⟩
+  if (← get).apart.contains (G, T, a, b) then refuse "different terms"
   tick
   modify fun m => { m with apart := m.apart.insert (G, T, a, b) }
   let p ← compare G T a b ha hb
@@ -538,5 +544,91 @@ partial def sameTerm (G : Ctx) (T a b : Expr) : M D (PLift (Conv D G T a b)) := 
   same G T a b ha hb
 
 end
+
+/-! ## Examples -/
+
+private def yes {α : Type} (x : M D α) : Bool := (x.run.run { steps := 10000 }).1 matches .ok _
+
+private def check (D : Signature) (G : Ctx) (e A : Expr) := yes (D := D) (verify G e A)
+private def infers (D : Signature) (G : Ctx) (e : Expr) := yes (D := D) (infer G e)
+private def convert (D : Signature) (G : Ctx) (A B : Expr) := yes (D := D) (sameType G A B)
+private def convertAt (D : Signature) (G : Ctx) (T a b : Expr) := yes (D := D) (sameTerm G T a b)
+
+private def nothing : Signature :=
+  { universes := 0, arity := fun _ => none, typeAt := fun _ _ => .Nat, bodyAt := fun _ _ => none }
+
+#guard check nothing [] (.Lam (.Sort .zero) (.Lam (.Var 0) (.Var 0)))
+  (.Pi (.Sort .zero) (.Pi (.Var 0) (.Var 1)))
+#guard check nothing [] (.ElimNat (.Lam .Nat .Nat) (.NatLit 2)
+  (.Lam .Nat (.Lam .Nat (.Succ (.Var 0)))) (.NatLit 3)) .Nat
+#guard check nothing [] (.J (.Lam .Nat (.Lam (.Id .Nat .Zero (.Var 0)) .Nat))
+  .Zero (.Refl .Nat .Zero)) .Nat
+#guard !check nothing [] (.J (.Lam .Nat (.Lam (.Id .Nat .Zero .Zero) .Nat))
+  .Zero (.Refl .Nat .Zero)) .Nat
+#guard check nothing [] (.ElimSquash (.Lam (.Squash .Nat) .Nat)
+  (.Lam .Nat (.MkSquash .Nat (.Var 0))) (.MkSquash .Nat .Zero)) (.Squash .Nat)
+#guard !check nothing [] (.App (.Lam .Nat (.Var 0)) (.Triv .zero)) .Nat
+#guard !check nothing [] (.Unit (.param 0)) (.Sort (.param 0))
+#guard convert nothing [] (.App (.Lam .Nat .Nat) .Zero) .Nat
+-- A raw beta contraction here would discard an ill-typed argument.
+#guard !convert nothing [] (.App (.Lam .Nat .Nat) (.Triv .zero)) .Nat
+#guard check nothing [] (.Snd (.Pair (.Sigma .Nat .Nat) .Zero (.NatLit 1))) .Nat
+#guard check nothing [.Squash (.Empty .zero)] (.UnsquashEmpty (.Var 0)) (.Empty .zero)
+
+private def aliasSig : Signature :=
+  { universes := 0, arity := fun i => if i = 0 then some 0 else none,
+    typeAt := fun _ _ => .Sort .zero, bodyAt := fun _ _ => some .Nat }
+
+#guard check aliasSig [] .Zero (.Const 0 [])
+#guard !infers aliasSig [] (.Const 0 [.zero])
+
+-- Typed comparisons, including non-identical terms inside types.
+#guard convertAt nothing [] .Nat (.Succ (.Succ .Zero)) (.NatLit 2)
+#guard convertAt nothing [] .Nat (.NatLit 2) (.Succ (.NatLit 1))
+#guard !convertAt nothing [] .Nat (.NatLit 2) (.Succ .Zero)
+#guard check nothing [] (.Refl .Nat .Zero) (.Id .Nat (.NatLit 0) .Zero)
+#guard convertAt nothing [] (.Id .Nat .Zero .Zero) (.Refl .Nat .Zero) (.Refl .Nat (.NatLit 0))
+#guard check nothing [] (.SRefl .Nat (.NatLit 1)) (.SEq .Nat (.Succ .Zero) (.NatLit 1))
+#guard convert nothing [] (.Sigma .Nat (.Id .Nat (.Var 0) .Zero))
+  (.Sigma .Nat (.Id .Nat (.Var 0) (.NatLit 0)))
+#guard convert nothing [.Pi .Nat (.Sort .zero)]
+  (.App (.Var 0) .Zero) (.App (.Var 0) (.NatLit 0))
+
+#guard convertAt nothing [.Unit .zero] (.Unit .zero) (.Var 0) (.Triv .zero)
+#guard !convertAt nothing [] (.Unit .zero) (.Triv .zero) .Zero
+#guard !convertAt nothing [] (.Unit .zero) .Zero .Zero
+#guard convertAt nothing [] (.Squash .Nat)
+  (.MkSquash .Nat .Zero) (.MkSquash .Nat (.NatLit 5))
+#guard convertAt nothing [.Pi .Nat .Nat] (.Pi .Nat .Nat)
+  (.Var 0) (.Lam .Nat (.App (.Var 1) (.Var 0)))
+#guard convertAt nothing [.Pi .Nat (.Unit .zero), .Pi .Nat (.Unit .zero)]
+  (.Pi .Nat (.Unit .zero)) (.Var 0) (.Var 1)
+#guard !convertAt nothing [.Pi .Nat .Nat, .Pi .Nat .Nat] (.Pi .Nat .Nat) (.Var 0) (.Var 1)
+
+private def product := Expr.Sigma .Nat .Nat
+#guard convertAt nothing [product] product
+  (.Pair product (.Fst (.Var 0)) (.Snd (.Var 0))) (.Var 0)
+#guard !convertAt nothing [] product
+  (.Pair product .Zero .Zero) (.Pair product (.NatLit 0) (.NatLit 1))
+#guard convertAt nothing [.Pi .Nat product] .Nat
+  (.Fst (.App (.Var 0) .Zero)) (.Fst (.App (.Var 0) (.NatLit 0)))
+#guard convertAt nothing [.Pi .Nat product] .Nat
+  (.Snd (.App (.Var 0) .Zero)) (.Snd (.App (.Var 0) (.NatLit 0)))
+
+-- Stuck eliminators have a motive application as their direct result type.
+private def count (b : Expr) :=
+  Expr.ElimNat (.Lam .Nat .Nat) b (.Lam .Nat (.Lam .Nat (.Succ (.Var 0)))) (.Var 0)
+
+private def transport (b : Expr) :=
+  Expr.J (.Lam .Nat (.Lam (.Id .Nat .Zero (.Var 0)) .Nat)) b (.Var 0)
+
+#guard convertAt nothing [.Nat] .Nat (count .Zero) (count (.NatLit 0))
+#guard !convertAt nothing [.Nat] .Nat (count .Zero) (count (.NatLit 1))
+#guard convertAt nothing [.Id .Nat .Zero .Zero] .Nat (transport .Zero) (transport (.NatLit 0))
+#guard convertAt nothing [.Empty .zero, .Empty .zero] .Nat
+  (.ElimEmpty (.Lam (.Empty .zero) .Nat) (.Var 0)) (.ElimEmpty (.Lam (.Empty .zero) .Nat) (.Var 1))
+#guard convertAt nothing [.SEmpty .zero, .SEmpty .zero] .Nat
+  (.ElimSEmpty (.Lam (.SEmpty .zero) .Nat) (.Var 0)) (.ElimSEmpty (.Lam (.SEmpty .zero) .Nat) (.Var 1))
+#guard convertAt aliasSig [] (.Const 0 []) .Zero (.NatLit 0)
 
 end K1.Checker

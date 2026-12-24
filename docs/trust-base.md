@@ -94,7 +94,7 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 | --- | --- |
 | The core rules can't prove falsehood, in `Sort(0)` to `Sort(2)` | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
-| A checker written in Lean follows the core rules | the two Rust kernels |
+| A checker written in Lean follows all of these rules, and [runs on the library](../lean/k1/README.md#a-checker-that-runs) | the two Rust kernels, and the proofs it is too slow for |
 | Definitions, inductive types, structures and coinductive records keep the logic consistent, in the lowest universes ([how](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) | **that the Rust kernels follow these rules** |
 
 The last row matters most, because nearly all of the library uses data types. The theorem
@@ -106,6 +106,9 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
 1. **Nobody proved that `crates/k1` follows the rules.** They were written down in Lean by hand. If the program has
    a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
    types and reductions on three examples. The rest is reading and other tests.
+   A declaration that the [checker in Lean](../lean/k1/README.md#a-checker-that-runs) accepts doesn't need this step:
+   that checker is proved to follow the rules. It accepts 18,604 of the 19,378 declarations of `std`, and 17,157 of them
+   use nothing that it hasn't accepted. The others need [more time than we gave it](../issues/k1-lean-checker-too-slow.md). It refused none.
 2. **Universes from `Sort(3)` on** are left out. Nothing in `lib/` needs them. The test `the_library_needs_no_sort_3`
    starts from all 40,997 declarations and follows each generic definition to the levels it is used at. The highest
    sort is `Sort(2)`, once: in `Category.[1]`, which the category of all small setoids is one of. Everything else stays at `Sort(1)`
@@ -117,7 +120,8 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
 
 ### 2. The kernel program
 
-No proof says either Rust kernel follows the rules. The evidence is that they are
+No proof says either Rust kernel follows the rules. The [checker in Lean](../lean/k1/README.md#a-checker-that-runs) has
+such a proof, but it is slow, and no test runs it yet. The evidence for the Rust kernels is that they are
 small, have never disagreed on a library proof that both could finish, and pass tests
 that feed them bad proofs. Some tests break library proofs at random, or make up terms
 and types, and compare the two kernels' answers. The
