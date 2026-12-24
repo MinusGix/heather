@@ -21,3 +21,16 @@ namespace Error {
 theorem says_missing: Error::missing.text = b"no such file" { Refl() }
 
 theorem says_another: (Error { number: 104 }).text = b"error 104" { Refl() }
+
+// Linux has more errors than these. They are told with their numbers.
+theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28)): (Error { number: number }).text = b"error " ++ decimal(number) {
+    match number generalizing (a, b, c, d, e, f) {
+        0 => false_elim(a(Refl())),
+        2 => false_elim(b(Refl())),
+        13 => false_elim(c(Refl())),
+        17 => false_elim(d(Refl())),
+        21 => false_elim(e(Refl())),
+        28 => false_elim(f(Refl())),
+        _ => Refl(),
+    }
+}

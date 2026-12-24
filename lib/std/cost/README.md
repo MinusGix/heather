@@ -60,6 +60,7 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 | [euclid](euclid.hthr) | at most as many rounds as both numbers have binary digits together |
 | [methods](methods.hthr) | nobody finds a place in a sorted list with fewer questions than binary search |
 | [union_find](union_find.hthr) | `find` of [std::data::uf](../data/uf/union_find.hthr) climbs at most `log₂ n` steps |
+| [kruskal](kruskal.hthr) | the cheapest way to connect `n` nodes, by [Kruskal's algorithm](../graph/kruskal.hthr) with that union-find: `m * ⌈log₂ m⌉` comparisons for `m` edges, and `4 * log₂ n` steps for each |
 
 ## Running time
 

@@ -50,8 +50,8 @@ itself now, so `match n generalizing (h) { … }` is `match n { … }`. The word
 doesn't mention the value, for a hypothesis named with `with (ih)`. `lib/` has it in 1,964 places. Taking it
 out of a copy everywhere, and putting it back where a file no longer checked, showed that nearly all of them can go.
 
-**Two more spellings** came in since: `Divides(d, a)` is `d ∣ a`, and `mul(a, b)` on `ℕ` is `a * b`, the same term since `*`
-computes. The first is done in `lib/`. The second is left for the pass, which has to add parentheses: `mul(a + b, c)` is `(a + b) * c`.
+**Three more spellings** came in since: `Pair<A, B>` is `A × B` (decided on 2026-12-24, once [the sign is built](../../issues/product-type-sign.md)), `Divides(d, a)` is `d ∣ a`, and `mul(a, b)` on `ℕ` is `a * b`, the same term since `*`
+computes. `d ∣ a` is done in `lib/`. `mul(a, b)` is left for the pass, which has to add parentheses: `mul(a + b, c)` is `(a + b) * c`.
 
 8 and 9 are to be added to the script. `Or<A, B>` with data in it stays as it is, since
 `∨` is for propositions. `∀` is written for propositions. A function type stays

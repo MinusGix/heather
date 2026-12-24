@@ -113,15 +113,16 @@ namespace Elf {
         }
     }
 
-    theorem words_count(us: List<Native::Ty>): (vs: Native::Vals(us)) → (at_: Linear) → (k, n: Nat) → Native::after_params(us)(n) = n + len(argument_words(us)(vs, at_, k)) {
+    theorem words_count(us: List<Native::Ty>): only_data(us) = true → (vs: Native::Vals(us)) → (at_: Linear) → (k, n: Nat) → Native::after_params(us)(n) = n + len(argument_words(us)(vs, at_, k)) {
         match us {
-            Nil => λ _ _ _ n => at_start(n),
+            Nil => λ _ _ _ _ n => at_start(n),
             Cons(u, us) with (ih) => match u {
-                word(_) => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
-                bit => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
-                owning(_) => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
-                buffer(_) => λ vs at_ k n => chain(ih(vs.snd, at_, _, n + 2), word_after(n, _)),
-                thing(_) => λ vs at_ k n => chain(map_eq(Native::after_params(us), _, _, Native::no_step(n)), ih(vs.snd, at_, k, n))
+                word(_) => λ plain vs at_ k n => chain(ih(plain, vs.snd, at_, k, n + 1), next_word(n, _)),
+                bit => λ plain vs at_ k n => chain(ih(plain, vs.snd, at_, k, n + 1), next_word(n, _)),
+                buffer(_) => λ plain vs at_ k n => chain(ih(plain, vs.snd, at_, _, n + 2), word_after(n, _)),
+                thing(_) => λ no => impossible_ft(no),
+                owning(_) => λ no => impossible_ft(no),
+                lanes(_, _) => λ no => impossible_ft(no)
             }
         }
     }
@@ -267,7 +268,7 @@ namespace Elf {
         };
         have tables_there: ((i: Nat) → i < len(tables) → c.mem(Native::constant_at(base, i)) = Native::word_at(tables, i)) := λ i small => chain(as_before(_, λ bad => h.tables_out(_, bad, Range::at(base, len(tables), i, small))), h.tables_there(i, small));
         have buffers_there: ((i: Nat) → i < len(buffers) → c.mem(Native::constant_at(buffers_at, i)) = Native::word_at(buffers, i)) := λ i small => chain(as_before(_, λ bad => h.data_out(_, bad, buffers_place(buffers, _, Range::at(buffers_at, len(buffers), i, small)))), h.buffers_there(i, small));
-        have words: WordsAt(Native::found_words(f, o, g, s.at, c.mem), Succ(len((o.conv(g)).kept)), words_for(g, vs)) := λ i small => chain(Native::handed_words(f, o, g, s.at, c.mem, i), word_found(words_for(g, vs), s.at, gives, f, n, _, c.mem, i, lt_of_lt_of_le(_, _, _, eq_subst_l(λ(k: Nat) => i < k, chain(words_count(g.params)(vs, buffers_at, 0, 0), Native::zero_first(_)), small), few)));
+        have words: WordsAt(Native::found_words(f, o, g, s.at, c.mem), Succ(len((o.conv(g)).kept)), words_for(g, vs)) := λ i small => chain(Native::handed_words(f, o, g, s.at, c.mem, i), word_found(words_for(g, vs), s.at, gives, f, n, _, c.mem, i, lt_of_lt_of_le(_, _, _, eq_subst_l(λ(k: Nat) => i < k, chain(words_count(g.params)(plain, vs, buffers_at, 0, 0), Native::zero_first(_)), small), few)));
         Native::HandedOver::mk(h.areas, Native::HasConstants::mk(Refl(), Refl()), λ i => match i {
             Zero => λ on => impossible_ft(chain(flip(kept), on)),
             Succ(_) => λ _ => Native::write_part(f, _, _, buffers_place(buffers), (h.data_writes, h.data_out))

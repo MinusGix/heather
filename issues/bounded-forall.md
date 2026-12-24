@@ -40,7 +40,10 @@ All of the above, also with `∈`. `crates/k1-cli/tests/ranges.hthr` has it in t
 - One name for each range: `∀ i < n, ∀ j < n, …`. `∀ i, j < n, …` is refused and the message says that.
 - `∀ x ∈ xs` takes the type of `x` from the function that has the sign `∈`.
 
-What is left is the library, about 230 places in three spellings.
+**Decided: after `∃` it knows too** (Minus, 2026-12-24, question 415). A proposal for how: the body is read with `inside: i < n` in scope. If it uses the proof, the statement is `∃ i, ∃ inside: i < n, P`. If not, it stays
+`∃ i, i < n ∧ P`, so nothing in the library changes. The proof is `⟨i, inside, h⟩` for both, and goals show `∃ i < n, P` for both.
+
+What is left besides is the library, about 230 places in three spellings.
 
 ## Done when
 

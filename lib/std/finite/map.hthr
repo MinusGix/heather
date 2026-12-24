@@ -9,6 +9,7 @@
 // Only the keys are compared. The values can be of any type.
 export import self::entries;
 export import self::set;
+import std::core::loop;
 import std::tactic::ground;
 
 struct FinMap<K: Compare, V> {
@@ -55,7 +56,7 @@ namespace FinMap<K: Compare, V> {
     fn keep(m: FinMap<K, V>, p: K → Bool) → FinMap<K, V> { of(filter(m.entries, λ e => p(e.fst))) }
 
     theorem get_keep(m: FinMap<K, V>, p: K → Bool, a: K): m.keep(p).get(a) = (if p(a) { m.get(a) } else { None }) {
-        trans(_, _, _, get_of(_, a), List::lookup_filter(m.entries, p, a))
+        chain(get_of(_, a), List::lookup_filter(m.entries, p, a))
     }
 
     fn remove(m: FinMap<K, V>, k: K) → FinMap<K, V> { m.keep(λ a => if a = k { false } else { true }) }
@@ -71,17 +72,17 @@ namespace FinMap<K: Compare, V> {
     theorem get_restrict(m: FinMap<K, V>, s: FinSet<K>, a: K): m.restrict(s).get(a) = (if s.has(a) { m.get(a) } else { None }) { get_keep(m, s.has, a) }
 
     // Both maps, and `m` where they differ.
-    fn merge(m, n: FinMap<K, V>) → FinMap<K, V> { of(append(m.entries, n.entries)) }
+    fn merge(m, n: FinMap<K, V>) → FinMap<K, V> { of(m.entries ++ n.entries) }
 
     theorem get_merge(m, n: FinMap<K, V>, a: K): m.merge(n).get(a) = m.get(a).or(n.get(a)) {
-        trans(_, _, _, get_of(_, a), List::lookup_append(m.entries, n.entries, a))
+        chain(get_of(_, a), List::lookup_append(m.entries, n.entries, a))
     }
 
     // Each value, changed by `f`, which may look at the key.
     fn map_values<W>(m: FinMap<K, V>, f: K → V → W) → FinMap<K, W> { FinMap::of(map(m.entries, λ e => (e.fst, f(e.fst, e.snd)))) }
 
     theorem get_map_values<W>(m: FinMap<K, V>, f: K → V → W, a: K): m.map_values(f).get(a) = m.get(a).map(f(a)) {
-        trans(_, _, _, FinMap::get_of(_, a), List::lookup_map(m.entries, f, a))
+        chain(FinMap::get_of(_, a), List::lookup_map(m.entries, f, a))
     }
 
     // The map with `f(k)` at every key `k` in `s`.

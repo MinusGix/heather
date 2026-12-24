@@ -52,6 +52,8 @@ fn f(xs: List<ℕ>) → ℕ → ℕ {
 theorem t(xs: List<ℕ>, e, a, b: ℕ, h: f([e, ..xs], a) = b): f([e, ..xs], a) = b { by ground(h) }     // K1 rejected declaration
 ```
 
+With `match xs generalizing (x) { Nil => x, Cons(_, _) with (c) => c(x) }` and `x` as a second parameter, `t` holds. `List::label` in `lib/std/graph/link.hthr` is written like that now, which is also easier to read.
+
 ## Done when
 
 `by_ground` above holds, the second example and `t` hold, and all three are tests. A proof by `ground` that the kernel refuses should also say that `ground` made it.

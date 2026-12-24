@@ -1,0 +1,84 @@
+// Values side by side in the vector registers, as a program writes them: `Lanes<A, n>`.
+//
+// `bench/programs/checksum` adds up a list, sixteen words in a round, with a theorem that this is what the
+// plain loop does.
+import std::word;
+import std::data::lanes;
+import native::native;
+import native::forms;
+
+// One operation after another, each on eight words of 32 bits.
+fn mixed(xs, ys: List<u32>, h: 8 <= len(xs), k: 8 <= len(ys)) → u32 {
+    let a: Lanes<u32, 8> = Lanes::load(xs, 0, 8, h);
+    let b: Lanes<u32, 8> = Lanes::load(ys, 0, 8, k);
+    let less = Lanes::both(λ x y => x - y, Lanes::both(λ x y => x + y, a, b), Lanes::all::<u32>(8, 3));
+    let low = Lanes::both(λ x y => x & y, less, Lanes::all::<u32>(8, 0x00ff00ff));
+    let other = Lanes::both(λ x y => x ⊕ y, low, a);
+    Lanes::together(λ x y => x | y, 0, Lanes::both(λ x y => x | y, other, b))
+}
+
+fn mixed_native → Native(mixed) { by read }
+
+// The processor multiplies words of 16 bits side by side.
+fn products(xs: List<u16>, x: u16, i: u64, h: i.toNat() + 8 <= len(xs)) → u16 {
+    let a: Lanes<u16, 8> = Lanes::load(xs, i.toNat(), 8, h);
+    Lanes::together(λ x y => x * y, 1, Lanes::both(λ x y => x * y, a, Lanes::all::<u16>(8, x)))
+}
+
+fn products_native → Native(products) { by read }
+
+// Thirty-two bytes in a round. Each bit of the result says whether an odd number of bytes has this bit.
+fn parity(xs: List<u8>) → u8 {
+    let n: u64 = BitVec::ofNat(len(xs));
+    let mut all: Lanes<u8, 32> = Lanes::all(32, 0);
+    let mut i: u64 = 0;
+    while i.toNat() + 32 <= n.toNat() {
+        all := Lanes::both(BitVec::bxor, all, Lanes::load(xs, i.toNat(), 32, by omega));
+        i := i + 32;
+    }
+    let mut last = Lanes::together(BitVec::bxor, 0, all);
+    while i < n {
+        last := last ⊕ xs[i];
+        i := i + 1;
+    }
+    last
+}
+
+fn parity_native → Native(parity) { by read }
+
+// Lanes in a choice. Such a function has no code of its own, and becomes a part of those that use it.
+fn four_from(xs: List<u64>, i: u64) → Option<Lanes<u64, 4>> { if h: i.toNat() + 4 <= len(xs) { Some(Lanes::load(xs, i.toNat(), 4, h)) } else { None } }
+
+fn common_bits(xs: List<u64>, i, j: u64) → u64 {
+    let a = match four_from(xs, i) {
+        None => Lanes::all::<u64>(4, 7),
+        Some(x) => x
+    };
+    let both = match four_from(xs, j) {
+        None => a,
+        Some(y) => Lanes::both(λ x y => x & y, a, y)
+    };
+    Lanes::together(λ x y => x & y, BitVec::all_ones(), both) + Lanes::together(λ x y => x + y, 0, a)
+}
+
+fn common_bits_native → Native(common_bits) { by read }
+
+// A call keeps nothing in the vector registers, so `a` is on the stack meanwhile.
+fn next(x: u32) → u32 { x * 69069 + 1 }
+
+fn next_native → Native(next) { by read }
+
+register native next_native;
+
+fn over_a_call(xs: List<u32>, x: u32, h: 4 <= len(xs)) → u32 {
+    let a: Lanes<u32, 4> = Lanes::load(xs, 0, 4, h);
+    let y = next(x);
+    Lanes::together(λ x y => x + y, 0, Lanes::both(λ x y => x ⊕ y, a, Lanes::all::<u32>(4, y))) + Lanes::together(λ x y => x + y, 0, a)
+}
+
+fn over_a_call_native → Native(over_a_call) { by read }
+
+// The processor adds a distance of 32 bits to an address. Here the second register is 8 bytes too far for that.
+fn two_gib_along(xs: List<u64>, h: 268435455 + 4 <= len(xs)) → u64 { Lanes::together(λ x y => x + y, 0, Lanes::load(xs, 268435455, 4, h)) }
+
+fn two_gib_along_native → Native(two_gib_along) { by read }

@@ -1,0 +1,72 @@
+// The theorem that the outline is right, used on a run: `fn increase(x: &mut u64) → u64 { *x := *x + 1; *x }`.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::tactic::ground;
+import native::table;
+import native::value;
+import native::op;
+import native::code;
+import native::owning::rules;
+import native::owning::things;
+import native::owning::op;
+import native::owning::outline;
+import native::owning::proofs::seen_as_tree;
+import native::owning::proofs::shown;
+import native::owning::proofs::steps_drawn;
+import native::owning::proofs::draws;
+import native::owning::proofs::routines_drawn;
+import native::owning::examples::coded;
+
+namespace Native {
+    namespace Owning {
+        namespace Followed {
+            fn routine_ → Native::Routine { Native::Routine::mk(0, Coded::given(), Coded::ways()) }
+
+            fn hows(_: Nat) → List<Places::Way> { [Places::Way::write] }
+
+            fn outline() → Outline::Drawn { Outline::routine(hows, routine_(), Coded::increase()) }
+
+            theorem has_outline(): outline() == Outline::Drawn::ok(Outline::code_in(outline()), Outline::ends_in(outline())) { Refl() }
+
+            // `x` is the place of the only owner, which holds 41.
+            fn lent() → Vals(Coded::given()) { (Some([0]), (Coded::before(), ())) }
+
+            fn at_start() → Places::State { Places::State::mk(|_| Places::Cell::num(0), tree_of(Coded::before())) }
+
+            fn is_none(c: Places::Cell) → Bool {
+                match c {
+                    none => true,
+                    _ => false
+                }
+            }
+
+            theorem begins(): Outline::Begins(Coded::given(), lent(), at_start()) {
+                Outline::Begins::mk(|i, v, h, k| match i generalizing (h) {
+                    Zero => {
+                        rw(-Option::some_inj(_, _, h)) in k;
+                        false_elim(k)
+                    },
+                    Succ(i) => match i generalizing (h) {
+                        Zero => {
+                            rw(-Option::some_inj(_, _, h)) in k;
+                            false_elim(k)
+                        },
+                        Succ(_) => Option::none_ne_some(v, h, _)
+                    }
+                }, ((Refl(), |e| impossible_ft(Places::mapped(is_none, e))), ()), |o, e, c| {
+                    rw(-Option::some_inj(_, _, e));
+                    Refl()
+                })
+            }
+
+            // The outline returns too. Its register 1 has the 42, and the tree is the one of the list after the write.
+            theorem follows(L: Places::Language(Places::State), S: Outline::Speaks(L), D: Does()): Exists<Places::State>(|t| Pair<Places::Runs(L, Outline::code_in(outline()))(at_start(), None, t), Pair<t.regs(1) == Places::Cell::num(42), Outline::Same_tree(t.tree, Coded::after())>>) {
+                let R = Outline::routine_first(hows, D, S, routine_(), Coded::increase(), by ground, _, _, has_outline(), lent(), at_start(), begins(), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(D));
+                ⟨R.t, (R.runs, (R.left.kept(0, Value::mk(index(), BitVec::ofNat(42)), Refl()), R.left.tree))⟩
+            }
+        }
+    }
+}

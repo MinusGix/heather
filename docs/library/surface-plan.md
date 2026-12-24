@@ -51,7 +51,8 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). Nothing checks it yet ([[parentheses-of-a-call]]). With nothing before the dot it is the same: `Vec::new()`. |
 | Before the dot | What a function is mostly about: `xs.map(f)`, `n.range()`, `x.dot(y)`. `gcd(a, b)` and `a.gcd(b)` are both fine. `max(a, b, c)` stays flat if it takes any number of them. What makes a value is named after its type: `Matrix::of(rows)`. |
 | Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. Where `b = a` is expected and both sides are known, a proof of `a = b` is enough: the elaborator writes the `h.symm` (Minus, 2026-12-24, [[equality-orientation-ergonomics]]). |
-| Pairs | Not decided: whether `A × B` takes the place of `Pair<A, B>` ([[product-type-sign]]). |
+| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). |
+| After a bound | What follows `i < n` knows that `i < n`, after `∀`, `∃`, `∑` and `∏` alike. So `xs[i]` is allowed there (Minus, 2026-12-24, [[bounded-forall]], [[sum-body-knows-its-range]]). |
 | "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
 | Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Array<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
@@ -329,6 +330,26 @@ Decided (Minus, 2026-12-24):
 To talk about:
 
 - **414. One hierarchy of orders.** There are two today, and neither has what a set with `⊆` needs. *Recommended:* `Preorder`, `PartialOrder` and `LinearOrder` by type, with `<=`, and lattices on top of them ([[one-order-hierarchy]]).
+
+## Minus's reading of cat.hthr, 2026-12-24
+
+"Overall this is good, to be clear, it shows the breadth of what we can do but there's also a lot of elegance we can improve upon."
+[As it is](../../examples/world/cat.hthr), and [as it could look](cat-after.hthr), which can't be checked yet.
+
+| Remark | What to do | State |
+|---|---|---|
+| How are errors done, as in Rust? | `Result` and `?` for what can fail. A write that fails is remembered, and can't be forgotten: question 155 | `?` isn't built, [[question-mark-leaves-early]] |
+| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem: question 156 | [[format-strings]] |
+| `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `if let` | with `?` |
+| `map(files, shown)` | `files.map(shown)` | with the list pass, [[names-into-namespaces]] |
+| `joined` by receiver? | It joins a list of texts. With `map` in front of it, it is `files.flat_map(shown)`. The library has five such functions under four names (`joined` twice, `concat` twice, `list_concat_monoid`): one is enough, `xss.flatten()` | with the list pass |
+| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. Nobody asks for one alone, so they become one value: `Found { name, text, trouble }`. Then there is no `Pair<Text, Result<R, Error>>`, no `.fst`, and `shown`, `trouble` and `well` are gone | today |
+| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | [[formatter-keeps-line-breaks]] |
+| Some of it should be abstractions | `Found` and `disk.found(names)` carry it. What `cat` does is then three lines | today |
+| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | [[formatter-keeps-line-breaks]] |
+| Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source | a design with several ways, [[proofs-that-follow-the-program]] |
+
+`fn start` goes away when `main` gets its things by the names of its parameters (question 152).
 
 ## Order
 

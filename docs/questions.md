@@ -7,39 +7,9 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 415. Does what follows `i < n` know that `i < n`?
-
-One can write `i < n` after four signs now. After `∀` the rest knows it, so `xs[i]` is allowed there. After `∃` it doesn't, and after `∑` only for a matrix, not for a list:
-
-```heather
-theorem all_small(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] < 10): …          // works
-theorem found(xs: List<ℕ>, v: ℕ): (∃ i < len(xs), xs[i] = v) ↔ …         // refused: nothing shows that i is in range
-fn total(xs: List<ℕ>) → ℕ { ∑ i < len(xs), xs[i] }                        // refused, for the same reason
-```
-
-- (a) The rest always knows it, after `∀`, `∃`, `∑` and `∏`. One rule to remember. *Recommended.*
-- (b) As it is. For a list one writes `∑ x ∈ xs, x`, and for `∃` the bound stands twice.
-
-What (a) costs: `∃ i < n, P` is "a pair of `i < n` and `P`" today. Where `P` uses the bound, the second half depends on the first. A proof is `⟨i, inside, h⟩` both times. For `∑` over a list there are two ways,
-an `else 0` that nobody sees until a goal prints it, or a sum whose terms get the proof. The [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory) needs the second one anyway.
-
-### 416. `A × B` for the type of a pair
-
-A pair is written `(a, b)`, and its type `Pair<A, B>`, on about 2,000 lines:
-
-```heather
-fn Vec::zip<A, B>(xs: Vec<A>, ys: Vec<B>) → Vec<Pair<A, B>>      // today
-fn Vec::zip<A, B>(xs: Vec<A>, ys: Vec<B>) → Vec<A × B>           // proposed
-```
-
-- (a) `A × B`, and `Pair<A, B>` goes away, in goals too. `A × B × C` fits `(a, b, c)`. *Recommended:* you like the signs of mathematics, and one way to write a thing.
-- (b) `Pair<A, B>` stays.
-
-It would be done with the spelling pass over `lib/`. More in [the issue](../issues/product-type-sign.md).
-
 ### Answered on 24 December
 
-99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+Nothing waits at the moment. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
@@ -164,7 +134,11 @@ A program gets the things outside of it as arguments, and changes them through `
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
 | **151** | Going through an input reads `for line in &mut input { … }`, as in Rust. Afterwards `input` is what is left. Is that the spelling? | Yes. `for line in input` stays for a list, which doesn't change | |
-| **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk` and `clock`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
+| **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk`, `clock` and `terminal`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
+| **153** | Who closes a file: the file itself, or the disk that it came from? `disk.close(file)` gives it back to the disk. With `file.close()`, whose answer is `Unit`, nothing in the program's meaning says that it was closed: a theorem couldn't ask for it, and a compiler could leave it out | The disk, as `remove` and `rename` do already. It is built so | |
+| **154** | What is the `terminal` that a `main` gets? A program that asks "How old are you?" writes the question and reads the answer. That can be the input and the output, taken as one thing, or `/dev/tty`, the window that the program runs in. With the first, `echo 41 \| ask > note` works, and the question lands in `note`. With the second, `ask` still asks the person | The input and the output. Tests and scripts can then use such a program. `/dev/tty` can come later for passwords, as a file that one opens | The machine side of `terminal`, not the library |
+| **155** | How does a program hear that a write failed? Today `out.write(t)` returns nothing. The first failure is remembered, nothing more is written, and the exit status can't be 0. Whoever has to act at once asks `file.attempt(t)`. In Rust each write returns a `Result`, and one writes `out.write(t)?` | As today for writing: a program that prints can do nothing about it, and here it can't be forgotten. In Rust `println!` panics, and a `BufWriter` that is dropped keeps the error for itself. **For all else as in Rust:** `open`, `copy` and what reads return a `Result`, and `?` passes it on ([needed](../issues/question-mark-leaves-early.md)). [How `cat` looks then](library/cat-after.hthr) | |
+| **156** | May one write [`f"cat: {name}: {why}\n"`](../issues/format-strings.md)? In braces stands any expression whose type can be shown | Yes. It is a text like any other, so the theorem says it in the same words. No second language for widths: `{n.hex(8)}` and not `{n:08x}` | |
 
 ### Memory
 

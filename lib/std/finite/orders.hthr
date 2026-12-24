@@ -232,7 +232,7 @@ namespace List<A: Compare> {
     inst fn order → Order<List<A>> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
 
     // `if xs = ys` is the usual one, with the test of `A`.
-    fn tests → DecEq<A> { DecEq { eq_dec: λ x y => (A.eq_decide(x, y)).dec, eq_bit: A.is_eq, eq_reflects: λ x y => (A.eq_decide(x, y)).reflects } }
+    fn tests → DecEq<A> { DecEq { eq_dec: λ x y => A.eq_decide(x, y).dec, eq_bit: A.is_eq, eq_reflects: λ x y => A.eq_decide(x, y).reflects } }
 
     inst fn comparable → Compare<List<A>> { Compare::testing(Compare::of(compare), λ xs ys => @list_decide(A, tests, xs, ys)) }
 }
