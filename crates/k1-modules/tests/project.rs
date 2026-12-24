@@ -48,7 +48,9 @@ fn diamond_and_lazy_replay() {
     let m = &warm.modules;
     let app = &m["app"];
     assert_eq!(app.imports(), ["list","arith"]);
-    assert_eq!(m["arith"].id("arith","right"), Some(2));
+    assert_eq!(m["arith"].id("arith","right"), Some(1));
+    // It didn't look at the theorem, and only what it loaded has a number in it.
+    assert_eq!(m["arith"].id("core","witness"), None);
     assert_eq!(app.id("arith","right"), Some(3));
     assert_eq!(app.symbol(2).unwrap().name, "left");
     assert!(m["core"].declarations()[1].is_theorem());
@@ -98,6 +100,8 @@ fn transparent_and_signature_edits() {
     assert_eq!(old.ty, new.ty);
     assert_ne!(old.unfolding, new.unfolding);
     assert_ne!(old.interface, new.interface);
+    // Back and forth between two versions takes no check at all.
+    for core in [CORE, &CORE.replace("{ x }", "{ Succ(x) }"), CORE] { checked(&c.diamond(core), &[]) }
     let changed = CORE.replace("step(x: Nat) -> Nat", "step(implicit A: Sort, x: A) -> A");
     let d = c.diamond(&changed);
     checked(&d, &["core","list","arith","app"]);
@@ -115,7 +119,7 @@ fn cycles_missing_imports_and_failed_checks() {
     ] {
         assert!(build(&c.0, &sources).unwrap_err().to_string().contains(msg));
     }
-    let b = build(&c.0, &[("a","import b::c;"),("b::c","axiom A: Sort;")]).unwrap();
+    let b = build(&c.0, &[("a","import b::c; fn f(x: A) -> A { x }"),("b::c","axiom A: Sort;")]).unwrap();
     assert_eq!(b.modules["a"].id("b::c","A"), Some(0));
     assert!(b.modules["b::c"].body(0).unwrap().is_none());
 }
@@ -167,8 +171,11 @@ fn k1db_rows_and_wrong_source_recovery() {
     let bytes = fs::read(path).unwrap();
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
-    // The key, that it uses no imports, and that nobody learned anything.
-    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32 + 36 + 4);
+    // The key, that it read no registrations, that it loaded nothing, that it asked
+    // whether an import has another `Nat`, and that nobody learned anything.
+    let header = db.get(0).unwrap().interface().unwrap().to_vec();
+    assert_eq!(header.len(), 32 + (32 + 4 + 4 + 32) + (4 + 32) + (4 + 8 + 3 + 4) + 4);
+    assert_eq!(header[32 + 72 + 36..][..4 + 8 + 3], *b"\x01\0\0\0\x03\0\0\0\0\0\0\0Nat");
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
@@ -460,13 +467,15 @@ fn nominal_file_diamond_cutoff_and_interface_edits() {
     let edit = load(&NOMINAL.replace("Refl(1)", "Refl()"));
     checked(&edit, &["base"]);
     assert_eq!(base.interface(), edit.modules["base"].interface());
-    for (before, after) in [
-        ("Blue", "Green"), ("Blue", "Blue, Green"), ("Red, Blue", "Blue, Red"),
-        ("head: A, tail: Stream(A)", "tail: Stream(A), head: A"),
-        ("u,v", "v,u"),
+    // Only `left` and `app` look at streams, and nobody else looks at colors.
+    for (before, after, misses) in [
+        ("Blue", "Green", &["base"][..]), ("Blue", "Blue, Green", &["base"]), ("Red, Blue", "Blue, Red", &["base"]),
+        ("head: A, tail: Stream(A)", "tail: Stream(A), head: A", &["base", "left", "app"]),
+        ("u,v", "v,u", &["base"]),
     ] {
+        load(NOMINAL);
         let edited = load(&NOMINAL.replace(before, after));
-        checked(&edited, all);
+        checked(&edited, misses);
         assert_ne!(base.interface(), edited.modules["base"].interface());
     }
 }
@@ -573,7 +582,8 @@ fn nominal_cache_rejects_stale_keys_wrong_kinds_and_inconsistent_blocks() {
 fn telescope_changes_invalidate_consumers_with_unchanged_slot_names() {
     let c = Cache::new();
     let load = |src: &str| {
-        let b = build(&c.0, &[("base", src), ("consumer", "import base;")]).unwrap();
+        let b = build(&c.0, &[("base", src), ("consumer", "import base; theorem i: I == I = Refl(); theorem c: C == C = Refl();"),
+            ("idle", "import base; fn one -> Nat { 1 }")]).unwrap();
         verify_nominals(&b);
         b
     };
@@ -626,14 +636,14 @@ const TACTIC_B: &str = "
 fn shared_tactics_and_opaque_edits() {
     let c = Cache::new();
     let load = |a: &str, b: &str, misses: &[&str]| {
-        let build = build(&c.0, &[("a", a), ("b", b), ("app", "import b;")]).unwrap();
+        let build = build(&c.0, &[("a", a), ("b", b), ("app", "import b; theorem app(): 1 == 1 = use_a();")]).unwrap();
         checked(&build, misses);
         build.verify_project_arena(FUEL).unwrap();
         build.verify_project_k1(FUEL).unwrap();
         build.verify_segment_arena("b", FUEL).unwrap();
         build.verify_segment("b", FUEL).unwrap();
         assert!(build.modules.values().all(|m| m.decoded_bodies() == 0));
-        assert_eq!(build.modules["app"].id("b", "use_a"), Some(72 + 6));
+        assert_eq!(build.modules["app"].id("b", "use_a"), Some(0));
         build
     };
     let cold = load(TACTIC_A, TACTIC_B, &["a", "b", "app"]);
@@ -659,7 +669,8 @@ fn shared_tactics_and_opaque_edits() {
 
     // Removing both producers from A transfers installation to B.
     let plain = a.replace("by omega", "Refl(x)").replace("have low: x <= x := by linarith; ", "");
-    let moved = load(&plain, &b, &["a", "b", "app"]);
+    // `app` uses only a theorem that says the same.
+    let moved = load(&plain, &b, &["a", "b"]);
     assert_eq!(moved.modules["a"].declarations().len(), 4);
     assert_eq!(moved.modules["b"].declarations().len(), 60 + 12 + 3);
     load(&plain, &b, &[]);
@@ -683,9 +694,17 @@ fn tactic_cache_rejects_corrupt_counts() {
         let mut header = rows[0].interface.to_vec();
         match case {
             0 => {
-                // After the key, the imports in use, a count and the first offset
-                // comes the producer width.
-                let width = 32 + 36 + 4 + 4;
+                // After the key, what it read, what it loaded, what it asked for, a count
+                // and the first offset comes the producer width.
+                let number = |at: usize| u32::from_le_bytes(header[at..][..4].try_into().unwrap()) as usize;
+                let mut width = 32 + 32 + 4 + 4 + 32 + 4 + 32;
+                let asked = number(width);
+                width += 4;
+                for _ in 0..asked {
+                    width += 8 + number(width);
+                    width += 4 + 4 * number(width);
+                }
+                width += 4 + 4;
                 assert_eq!(header[width], 60);
                 header[width] -= 1;
                 rows[0].interface = &header;
@@ -743,7 +762,7 @@ fn independent_sibling_tactic_orders() {
             checked(&build, misses);
             assert_eq!(build.modules["A"].id("A", "a"), Some(60));
             assert_eq!(build.modules["B"].id("B", "bc"), Some(12));
-            assert_eq!(build.modules["app"].id("app", "left"), Some(72 + 4));
+            assert_eq!(build.modules["app"].id("app", "left"), Some(2));
             build.verify_project_arena(FUEL).unwrap();
             build.verify_project_k1(FUEL).unwrap();
             build.verify_segment_arena("app", FUEL).unwrap();
@@ -799,7 +818,7 @@ fn registry_sidecar_lifecycle_and_diamond_cutoff() {
     }
     let rows = warm.modules["top"].registry_view.table("native");
     assert_eq!(rows.iter().map(|r| r.head.as_str()).collect::<Vec<_>>(), ["x", "z"]);
-    assert_eq!(Some(rows[1].decl_id), top.id("left", "z"));
+    assert_eq!(top.visible(rows[1].decl_id).unwrap().name, "z");
     assert_eq!(warm.modules["top"].registry_view, top.registry_view);
     for corrupt in [false, true] {
         if corrupt { fs::write(base.registry_path(), b"broken").unwrap() }
@@ -823,7 +842,7 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
             designation + := Pick::pick; {extra}")),
         ("pure", "import base; fn one -> Nat { 1 } fn two -> Nat { Succ(one) } register native two;"),
         ("user", "import base; fn selected -> Nat { 1 + 2 }"),
-        ("app", "import pure; import user; fn copy -> Nat { two }"),
+        ("app", "import pure; import user; fn copy -> Nat { two } fn both -> Nat { selected }"),
     ]).unwrap();
     let cold = project("");
     checked(&project(""), &[]);
@@ -838,11 +857,12 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
     let pure = &warm.modules["pure"];
     let prior = &cold.modules["pure"];
     assert_eq!(prior.path(), pure.path());
-    assert_ne!(prior.registry_path(), pure.registry_path());
+    // No number in it depends on what else its imports have.
+    assert_eq!(prior.registry_path(), pure.registry_path());
     assert_eq!(prior.load_registry().unwrap(), prior.registry_delta);
     assert_eq!(pure.load_registry().unwrap(), pure.registry_delta);
     assert_eq!(pure.id("pure", "two"), Some(pure.registry_delta.entries[0].decl_id));
-    assert_eq!(pure.id("pure", "two").unwrap(), cold.modules["pure"].id("pure", "two").unwrap() + 1);
+    assert_eq!(pure.id("pure", "two").unwrap(), cold.modules["pure"].id("pure", "two").unwrap());
     warm.verify_project_arena(10_000_000).unwrap();
     warm.verify_project_k1(10_000_000).unwrap();
     std::thread::scope(|scope| {
@@ -916,6 +936,24 @@ fn derivation_sidecars() {
     let new = &changed.modules["proof"].registry_delta;
     assert_ne!(new.entries[0].payload_hash, delta.entries[0].payload_hash);
     assert_eq!(new.entries[1].payload_hash, delta.entries[1].payload_hash);
+}
+
+/// What a module derives for a type stays, whatever numbers the parts of that type have.
+#[test]
+fn derived_for_a_type_with_imported_parts() {
+    let cache = Cache::new();
+    let load = |base: &str| build(&cache.0, &[
+        ("base", base),
+        ("types", "import base; struct Outer { inner: Inner, y: Nat }"),
+        ("own", "import base; struct Pair { a: Inner, b: Inner } generate ext(Pair);"),
+        ("other", "import types; generate ext(Outer);"),
+    ]).unwrap();
+    checked(&load("fn first -> Nat { 0 } struct Inner { x: Nat }"), &["base", "types", "own", "other"]);
+    let more = load("fn first -> Nat { 0 } fn new -> Nat { 0 } struct Inner { x: Nat } fn last -> Nat { 0 }");
+    checked(&more, &["base"]);
+    more.verify_project_arena(100_000_000).unwrap();
+    more.verify_project_k1(100_000_000).unwrap();
+    checked(&load("fn first -> Nat { 0 } struct Inner { x: Unit }"), &["base", "types", "own", "other"]);
 }
 
 #[test]
@@ -1331,9 +1369,11 @@ fn private_and_interface_diamond() {
     let app = "import left; import right; theorem law: value == 0 = spec;";
     let first = run(owner, app).unwrap();
     let seg = &first.modules["app"];
-    assert_eq!(seg.id("base", "hidden"), Some(0));
-    assert_eq!(seg.id("base", "value"), Some(2));
-    assert_eq!(seg.id("right", "copy"), Some(4));
+    // It doesn't even load what it can't see through, or what it doesn't mention.
+    assert_eq!(seg.id("base", "hidden"), None);
+    assert_eq!(seg.id("base", "value"), Some(0));
+    assert_eq!(seg.id("base", "spec"), Some(1));
+    assert_eq!(seg.id("right", "copy"), None);
     let base = &first.modules["base"];
     assert!(!base.declarations()[2].reducible());
     assert!(matches!(base.body(2).unwrap(), Some(Decl::Def { reducible: false, .. })));
@@ -1375,7 +1415,8 @@ fn selective_facade_and_direct_path() {
     let first = run(one, app).unwrap();
     assert!(first.modules["api"].declarations().is_empty());
     checked(&run(one, app).unwrap(), &[]);
-    checked(&run(two, app).unwrap(), &["api", "app"]);
+    // `app` never asked for `N::b`.
+    checked(&run(two, app).unwrap(), &["api"]);
     let read_b = "import api; fn read -> Nat { N::b }";
     run(two, read_b).unwrap();
     for name in ["N::b", "d", "c"] {
@@ -1385,7 +1426,8 @@ fn selective_facade_and_direct_path() {
     assert!(run("export base::{c};", app).is_err());
     run("export import base;", read_b).unwrap();
     let both = run(one, "import api; import base; fn read -> Nat { N::b }").unwrap();
-    assert_eq!(both.modules["app"].id("app", "read"), Some(4));
+    assert_eq!(both.modules["app"].id("base", "N::b"), Some(0));
+    assert_eq!(both.modules["app"].id("app", "read"), Some(1));
     both.verify_project_k1(10_000_000).unwrap();
     both.verify_project_arena(10_000_000).unwrap();
 }
@@ -1412,7 +1454,7 @@ fn facade_excludes_colliding_lemmas() {
         ("nat", "fn helper -> Nat { 1 } fn a -> Nat { helper }"),
         ("int", "fn helper -> Nat { 2 } fn b -> Nat { helper }"),
         ("common", "export nat::{a}; export int::{b};"),
-        ("app", "import common; theorem law: b == 2 = Refl();"),
+        ("app", "import common; theorem law: b == 2 = Refl(); theorem other: a == 1 = Refl();"),
     ];
     let b = build(&c.0, &sources).unwrap();
     let app = &b.modules["app"];
@@ -1479,7 +1521,8 @@ fn std_cache() {
     let tiny = rebuild();
     checked(&tiny, &["client"]);
     let client = &tiny.modules["client"];
-    assert!(client.id("client", "tiny").unwrap() > 5000);
+    assert!(client.visible(5000).is_some());
+    assert!(client.id("client", "tiny").unwrap() < 100);
     assert!(client.hydrated < 100);
     fs::write(path, before).unwrap();
     let mut edits = std::collections::BTreeSet::new();
@@ -1525,7 +1568,8 @@ fn sparse_facade_preserves_wire_and_tracks_unfolding_reads() {
     let edited = run(&src, client);
     checked(&edited, &["client"]);
     let seg = &edited.modules["client"];
-    assert_eq!(seg.id("client", "check"), Some(5102));
+    assert_eq!(seg.visible(5101).unwrap().name, "sealed");
+    assert_eq!(seg.id("client", "check"), Some(2));
     assert_eq!(seg.hydrated, 2);
     let opened = heather_k1_modules::open(&cache.0, &[("large", &src), ("api", "export import large;"), ("client", client)]).unwrap();
     opened.with_client("client", |session| {

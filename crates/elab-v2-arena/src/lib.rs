@@ -52,7 +52,7 @@ mod hydration;
 mod info;
 mod stop;
 pub use stop::Stop;
-pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, Slots};
+pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, MEMBER, Slots};
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};

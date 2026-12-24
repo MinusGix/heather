@@ -1,0 +1,96 @@
+//! What a module saw of its imports, and whether it would see the same today.
+//!
+//! The elaborator asks for every name through its [Imports], also for one that
+//! it knows, and gets nothing that it didn't ask for. So a checked module is
+//! still what a new check would give while
+//!
+//! - each declaration that it loaded is the same, looks the same to it and comes
+//!   in the same order as before,
+//! - each name that it asked for means the same. That is also a name that meant
+//!   nothing, or one that would have two meanings now,
+//! - each class whose instances it searched has the same ones, and each table of
+//!   rules that it read. See `registry_cache.rs`.
+//!
+//! A new theorem in an import changes none of that for most modules.
+use super::{*, content::Contents};
+use heather_elab_v2_arena::MEMBER;
+
+pub(super) struct Seen<'a> {
+    contents: &'a Contents<'a>,
+    places: Slots,
+    scope: Option<&'a Symbols>,
+    /// The classes that have instances.
+    classes: Vec<&'a str>,
+}
+
+impl<'a> Seen<'a> {
+    pub fn new(contents: &'a Contents<'a>, scope: Option<&'a Symbols>, view: &'a RegistryView) -> Self {
+        Self { contents, places: Slots::of(contents.names), scope, classes: view.all_instances().keys().map(String::as_str).collect() }
+    }
+
+    fn access(&self, slot: u32) -> Access {
+        let name = &self.contents.names[slot as usize];
+        access(self.scope.is_none_or(|scope| scope.contains(name)), self.contents.is_private(slot as usize))
+    }
+
+    /// As `Catalog::each` finds them.
+    fn meanings(&self, name: &str) -> Vec<u32> {
+        let mut slots: Vec<_> = Symbol::named(name).iter().filter_map(|s| self.places.get(s)).collect();
+        slots.sort_unstable();
+        if slots.is_empty() {
+            slots.extend(name.match_indices("::").filter_map(|(i, _)| self.places.get(&Symbol::find(&name[..i], &name[i + 2..])?)));
+        }
+        slots.retain(|&slot| self.access(slot) != Access::Private);
+        slots
+    }
+
+    /// The same for a member, which each class with instances can have.
+    fn answer(&self, asked: &str) -> Vec<u32> {
+        let Some(member) = asked.strip_prefix(MEMBER) else { return self.meanings(asked) };
+        self.classes.iter().flat_map(|class| self.meanings(&format!("{class}::{member}"))).collect()
+    }
+
+    /// One hash for these declarations and how the module sees them, which are
+    /// in the order of their slots. An interface says its module and name too.
+    fn loaded(&self, slots: &[u32]) -> Hash {
+        let mut bytes = Vec::with_capacity(slots.len() * 33);
+        for &slot in slots {
+            bytes.push(self.access(slot) as u8);
+            bytes.extend(self.contents.interface(slot as usize));
+        }
+        digest(&bytes)
+    }
+
+    /// Write down what a module loaded and asked for. All that an answer can be was
+    /// loaded, so its place among those says which one it is.
+    pub fn note(&self, header: &mut Vec<u8>, loaded: &[u32], asked: &BTreeSet<Arc<str>>) {
+        header.extend((loaded.len() as u32).to_le_bytes());
+        for &slot in loaded { header.extend(self.contents.names[slot as usize].code().to_le_bytes()) }
+        header.extend(self.loaded(loaded));
+        header.extend((asked.len() as u32).to_le_bytes());
+        for name in asked {
+            field(header, name.as_bytes());
+            let answer = self.answer(name);
+            header.extend((answer.len() as u32).to_le_bytes());
+            // One that isn't there would never be the same again, and so the module is checked again.
+            for slot in answer { header.extend(loaded.binary_search(&slot).map_or(u32::MAX, |i| i as u32).to_le_bytes()) }
+        }
+    }
+
+    /// The slots that these declarations have now, if everything that was
+    /// written down still holds.
+    pub fn again(&self, data: &mut &[u8]) -> Result<Vec<u32>> {
+        let count = storage::number(data)?;
+        let codes = storage::take(data, count as usize * 8)?.chunks(8).map(|code| u64::from_le_bytes(code.try_into().unwrap()));
+        let slots = codes.map(|code| self.places.get(&Symbol::by_code(code)?)).collect::<Option<Vec<_>>>();
+        let slots = slots.filter(|slots| slots.is_sorted_by(|a, b| a < b)).ok_or_else(|| invalid("an import is gone"))?;
+        if self.loaded(&slots) != storage::hash(data)? { return Err(invalid("an import has changed")) }
+        for _ in 0..storage::number(data)? {
+            let answer = self.answer(storage::text(data)?);
+            let known = storage::number(data)?;
+            let known = storage::take(data, known as usize * 4)?.chunks(4).map(|i| slots.get(u32::from_le_bytes(i.try_into().unwrap()) as usize));
+            if !answer.iter().map(Some).eq(known) { return Err(invalid("a name has another meaning")) }
+        }
+        Ok(slots)
+    }
+}

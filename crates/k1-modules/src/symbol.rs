@@ -24,6 +24,9 @@ struct Table {
     symbols: HashMap<(&'static str, &'static str), Symbol>,
     places: Vec<Symbol>,
     names: HashMap<&'static str, u32>,
+    /// All symbols with a name, by the place of the name.
+    named: Vec<Vec<Symbol>>,
+    codes: HashMap<u64, Symbol>,
 }
 static TABLE: RwLock<Option<Table>> = RwLock::new(None);
 
@@ -43,13 +46,29 @@ impl Symbol {
         let (place, count) = (table.places.len() as u32, table.names.len() as u32);
         let name_place = table.names.get(name).copied();
         let label: &'static Label = Box::leak(Box::new(Label { module: module.into(), name: name.into(), hash, place, name_place: name_place.unwrap_or(count) }));
-        if name_place.is_none() { table.names.insert(&label.name, count); }
+        if name_place.is_none() {
+            table.names.insert(&label.name, count);
+            table.named.push(vec![]);
+        }
+        table.named[label.name_place as usize].push(Self(label));
+        table.codes.entry(hash).or_insert(Self(label));
         table.symbols.insert((&label.module, &label.name), Self(label));
         table.places.push(Self(label));
         Self(label)
     }
 
     pub fn text(self) -> &'static str { &self.0.name }
+
+    /// Every symbol of this process that has this name, in no order that means something.
+    pub fn named(name: &str) -> Vec<Self> {
+        let table = TABLE.read().unwrap();
+        table.as_ref().and_then(|table| Some(table.named[*table.names.get(name)? as usize].clone())).unwrap_or_default()
+    }
+
+    /// A short form of the symbol, the same in every process. Two symbols can have the
+    /// same one, though that is unlikely. Then only one of them is found by it.
+    pub fn code(self) -> u64 { self.0.hash }
+    pub fn by_code(code: u64) -> Option<Self> { TABLE.read().unwrap().as_ref()?.codes.get(&code).copied() }
 }
 
 impl Deref for Symbol {
