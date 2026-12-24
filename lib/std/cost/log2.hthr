@@ -210,6 +210,18 @@ namespace Nat {
 
     theorem log2_up_mono({ m, n: ℕ }, h: m <= n): m.log2_up() <= n.log2_up() { log2_up_le.mpr(le_trans(_, _, _, h, le_two_pow_log2_up(n))) }
 
+    // `n` is halved into `a` and `b`. What both need, and `n` more for this level, is what `n` needs.
+    theorem halves_log2_up({ n, a, b: ℕ }, many: 2 <= n, whole: a + b = n, left: a <= (n + 1) / 2, right: b <= (n + 1) / 2): a * a.log2_up() + b * b.log2_up() + n <= n * n.log2_up() {
+        let levels := ((n + 1) / 2).log2_up();
+        have lefts: a * a.log2_up() <= a * levels := mul_le_mono(_, _, _, _, le_refl(a), log2_up_mono(left));
+        have rights: b * b.log2_up() <= b * levels := mul_le_mono(_, _, _, _, le_refl(b), log2_up_mono(right));
+        have all: n * n.log2_up() = a * levels + b * levels + n := {
+            rw(log2_up_half(many), -whole);
+            by ring
+        };
+        by omega
+    }
+
     // From `n` to `n + 1` a logarithm stays, or it grows by 1 at a power of 2.
     theorem log2_succ(n: ℕ):
         (Succ(n) < 2 ^ Succ(n.log2()) ∧ Succ(n).log2() = n.log2()) ∨ (Succ(n) = 2 ^ Succ(n.log2()) ∧ Succ(n).log2() = Succ(n.log2()))
