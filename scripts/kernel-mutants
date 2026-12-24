@@ -62,8 +62,8 @@ CHOSEN = [(SAME, *c) for c in [
     ("judge", "a type is remembered from the outermost variable", KEY, "self.vm.env_from(n.loose_bvars - 1)?"),
     ("value", "a type is remembered by the place of the variable, and survives it", "map(|l| l.env).ok_or(Error::Unbound(i))",
         "map(|_| N(self.ctx.len() as u32 - i)).ok_or(Error::Unbound(i))"),
-    ("value", "the number of a variable is used again", "let var = word(self.vm.vars.len())?;",
-        "self.vm.vars.truncate(self.vm.ctx.last().map_or(0, |l| l.var as usize + 1)); let var = word(self.vm.vars.len())?;"),
+    ("value", "a new variable gets the environment of one that went away", "let env = self.vm.extend(below, x)?;",
+        "let env = match self.vm.envs[below.0 as usize].first { N(0) => self.vm.extend(below, x)?, n => { self.vm.envs[n.0 as usize].t = x; n } };"),
     # Which variables a term mentions.
     *(("arena", f"a node forgets the variables of part {i + 1}", BITS, f"if i != {i} {{ {BITS} }}") for i in range(4)),
     ("arena", "a binder doesn't move the variables", BITS, "free |= child.free;"),

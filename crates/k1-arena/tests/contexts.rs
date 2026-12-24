@@ -2,7 +2,8 @@
 //! The type of an open term is remembered from the innermost variable on that it
 //! mentions (`docs/kernel/k1-fast-kernel-design.md`, section 6). Each test has the same
 //! term in two places where its variables have different types. A claim with one of the
-//! two types wrong would be accepted if the type from the other place were used.
+//! two types wrong would be accepted if the type from the other place were used. So the
+//! false claims come first.
 mod build;
 use build::*;
 use k1::{CtorDecl, Decl, Env, Error, Expr, FieldDecl::Plain, Fuel, IndBlock, IndDecl, LevelExpr as L, Node::*};
@@ -58,9 +59,9 @@ fn two(k: usize, [(a, said_a), (b, said_b)]: [(&Expr, &Expr); 2], at: &dyn Fn(Ex
 fn one_term_under_two_variables() {
     for (a, b) in &types() {
         for k in PLACES {
-            says(&[two(k, [(a, a), (b, b)], &fst)], true);
             says(&[two(k, [(a, a), (b, a)], &fst)], false);
             says(&[two(k, [(a, b), (b, b)], &fst)], false);
+            says(&[two(k, [(a, a), (b, b)], &fst)], true);
         }
     }
 }
@@ -78,8 +79,8 @@ fn one_term_under_two_variables_without_a_claim() {
                 let all = pair_of(&x, y);
                 def(all.clone(), Pair(all, refl(&ty(a, a), f(a)), refl(&ty(b, said), f(b))).expr())
             };
-            says(&[both(b)], true);
             says(&[both(a)], false);
+            says(&[both(b)], true);
             // let p = q; λ … . fst(p), for q: A × ℕ and for q: B × ℕ.
             let part = |t: &Expr, said: &Expr| {
                 let q = pair_of(t, nat());
@@ -90,8 +91,8 @@ fn one_term_under_two_variables_without_a_claim() {
                 let ty = pair_of(&ta, tb);
                 def(ty.clone(), Pair(ty, x, y).expr())
             };
-            says(&[lets(b)], true);
             says(&[lets(a)], false);
+            says(&[lets(b)], true);
         }
     }
 }
@@ -118,8 +119,69 @@ fn a_near_variable_and_a_far_one() {
                 let body = Pair(ty.clone(), x, y).expr();
                 def(pi(family.clone(), pi(fun.clone(), many(k, pi, ty))), lam(family.clone(), lam(fun.clone(), many(k, lam, body))))
             };
-            says(&[claim(1)], true);
             says(&[claim(0)], false);
+            says(&[claim(1)], true);
+        }
+    }
+}
+
+/// Each term also mentions a variable outside of both places. The near one still counts,
+/// in whichever part of the term it is.
+#[test]
+fn one_more_variable_outside() {
+    // c: ℕ, then the two places with `k` more numbers each. So `c` is `k + 1` out.
+    let outside = |a: &Expr, b: &Expr, k: usize, said: [&Expr; 2], at: &dyn Fn(Expr) -> Expr| {
+        let place = |t: &Expr, said: &Expr| (pi(t.clone(), many(k, pi, said.clone())), lam(t.clone(), many(k, lam, at(v(k as u32)))));
+        let ((ta, x), (tb, y)) = (place(a, said[0]), place(b, said[1]));
+        let ty = pair_of(&ta, tb);
+        def(pi(nat(), ty.clone()), lam(nat(), Pair(ty, x, y).expr()))
+    };
+    for k in PLACES {
+        let c = v(k as u32 + 1);
+        // `(λ _. e)(c)`
+        let beside = |e: Expr| App(lam(nat(), up(&e, 1)), c.clone()).expr();
+        for (a, b) in &types() {
+            let [p, q] = [a, b].map(|t| pair_of(t, nat()));
+            for at in [&(|x: Expr| beside(fst(x))) as &dyn Fn(Expr) -> Expr, &|x| fst(beside(x))] {
+                says(&[outside(&p, &q, k, [a, a], at)], false);
+                says(&[outside(&p, &q, k, [b, b], at)], false);
+                says(&[outside(&p, &q, k, [a, b], at)], true);
+            }
+        }
+        // P: ℕ → Type, and base: P(0). For p: 0 = n, `J(λ y _. P(y), base, p): P(n)`.
+        let given = [axiom(pi(nat(), Sort(L::zero()).expr())), axiom(App(con(0), lit(0)).expr())];
+        let at = |n: u64| App(con(0), lit(n)).expr();
+        let path = |n: Expr| Id(nat(), lit(0), n).expr();
+        let motive = lam(nat(), lam(path(v(0)), App(con(0), v(1)).expr()));
+        let j = |p: Expr| J(motive.clone(), beside(con(1)), p).expr();
+        for (said, right) in [([0, 0], false), ([1, 1], false), ([0, 1], true)] {
+            let d = outside(&path(lit(0)), &path(lit(1)), k, [&at(said[0]), &at(said[1])], &j);
+            says(&[&given[..], &[d]].concat(), right);
+        }
+    }
+}
+
+/// Any two variables of type `Unit` are equal, and that is remembered by their
+/// numbers. If two others got the same numbers later, they would be equal too.
+#[test]
+fn a_number_stands_for_one_variable() {
+    // λ x y. refl : Π x y: T. x = y
+    let equal = |t: &Expr, k: usize| {
+        let (x, y) = (v(k as u32 + 1), v(k as u32));
+        let inside = |bind: fn(Expr, Expr) -> Expr, e: Expr| bind(t.clone(), bind(t.clone(), many(k, bind, e)));
+        (inside(pi, Id(t.clone(), x.clone(), y).expr()), inside(lam, refl(t, x)))
+    };
+    let both = |t: &Expr, u: &Expr, k: usize| {
+        let ((a, x), (b, y)) = (equal(t, k), equal(u, k));
+        let ty = pair_of(&a, b);
+        def(ty.clone(), Pair(ty, x, y).expr())
+    };
+    let (unit, empty) = (unit(L::zero()), Empty(L::zero()).expr());
+    for k in [0, 1, 63, 64] {
+        says(&[both(&unit, &empty, k)], true);
+        for t in [&unit, &empty] {
+            says(&[both(t, &nat(), k)], false);
+            says(&[both(t, &pair_of(&nat(), unit.clone()), k)], false);
         }
     }
 }
@@ -139,8 +201,8 @@ fn a_context_that_is_taken_back() {
             };
             let data = |said: &Expr| Decl::IndBlock(IndBlock { eta: false, univ_params: 0, params: vec![],
                 members: vec![IndDecl { indices: vec![], sort: L::constant(3), ctors: vec![ctor(a, a), ctor(b, said)] }] });
-            says(&[data(b)], true);
             says(&[data(a)], false);
+            says(&[data(b)], true);
         }
     }
 }
@@ -152,7 +214,7 @@ fn universes() {
     for (a, b) in [(u.clone(), w), (u.clone(), u.succ().unwrap()), (u.clone(), L::zero()), (L::constant(1), u)] {
         let (a, b) = (unit(a), unit(b));
         for k in [0, 1, 63, 64, 65] {
-            for (said, right) in [(&b, true), (&a, false)] {
+            for (said, right) in [(&a, false), (&b, true)] {
                 let Decl::Def { ty, body, reducible, .. } = two(k, [(&a, &a), (&b, said)], &fst) else { unreachable!() };
                 says(&[Decl::Def { univ_params: 2, ty, body, reducible }], right);
             }
