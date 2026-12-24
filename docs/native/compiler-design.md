@@ -1730,6 +1730,9 @@ about `main` has to hold for whatever is in it (`Standalone::Does`). `ok` tests 
 
 *The memory* is a row of words at a fixed address. It is a part of the file that has only a size: Linux makes it, all zeros, before the first instruction ([`room`](../../lib/native/machine/room.hthr)). It has nothing to do with the stack, so it can be up to 32 GiB, and it is where a program has its [heap](program-memory.md).
 
+*The proof comes in pieces.* `Compiles(code, parts)` is all that the theorem has to know of the code, and there are two ways to prove it. `native_compiles` lets the kernel make the whole program at once, which is fine for `hello`. `pieces_compile` ([`object/program`](../../lib/native/object/program.hthr)) puts it together from routines
+that each have a theorem of their own, as in an [object file](#12-the-bytes-in-the-file). Only the last test looks at all of them, and it compares bytes. So a program can be as large as it likes, as long as no single routine takes more than one proof may. *Example:* the program with a [growing list](program-memory.md) has 13 routines, and one proof of it took 218 million steps, where 100 million are allowed.
+
 `heather build main.hthr` writes such a program from its source, with this proof (`crates/k1-cli/src/build/native/program.rs`). `Standalone::Made` is the theorem about the file, and [`hello`](../../lib/native/examples/hello.hthr) shows the steps in one place. *Example:* `fn main() → u8 { 42 }` ends with 42.
 
 The smallest program that reads is a `cat` from its input to its output, [`examples/pass`](../../lib/native/examples/pass.hthr). It is an ordinary loop, and there are two theorems about it:
@@ -1902,6 +1905,34 @@ That the store then does the *right* thing needs a little more, and it depends o
 is a tree of things, the cells must also be apart from each other, or a store to one changes what another shows.
 
 `memory` with its order is one area with versions, as they exist for buffers. It must be apart from the areas of buffers in the same routine that are written to. It is always apart from area 0.
+
+### What blocks will need
+
+The page `push-to-memory` of the ownership session gives the compiler one new thing, an owned block, and turns it into a buffer and words before any machine code is made. **No objection. For the first program nothing is missing here**: `take` and `give` are calls,
+`write` is a store, `read` a load, and `part` is a `suffix` and a `prefix`. An owner is one word in a register, like any other. If it is given away, nobody reads that word again, so the plan needn't know what an owner is.
+
+But the *form* of the code decides how fast it is. I looked at what the [primes](../../lib/native/examples/primes/on_heap.hthr) become today, where the same was written by hand:
+
+| | Today | What it can be |
+| --- | --- | --- |
+| a `push` that finds room | 21 instructions in the routine, and 18 around it for the call and to move words | 5 in place: compare, jump, `lea`, store, add |
+| one item in a loop that sums a list | 8 for each round | 6 without the test, and 5 with `part` |
+
+So, for the step that puts the heap in:
+
+1. **`push` in place, and only `grow` as a routine.** The test and the store are shorter than the call. That is up to the library: `grow` is registered as native code, and `push` isn't.
+2. **`read` and `write` as `load` and `store`, with what is known as their facts.** `Pages::word` tests `b + i < 512 * count` each time, since it knows nothing. `Has` knows it.
+3. **`part` before a loop that only reads.** The address of the first item is then worked out once, and an item is `[p + 8*i]`. As the operation `suffix` with its fact this is a shift, an addition and a subtraction. With `drop`, which tests the length, it is a test and a jump more.
+   In a loop that also writes, an item costs one `lea` more, because a part of a buffer is old after a store to the buffer. That is one cycle.
+4. **One heap, always the same.** No `if` chooses between two, and every routine gives back the one that it got. Then its address and its length needn't be handed around at all: in a program they are numbers ([issue](../../issues/native-heap-at-a-known-place.md)). Today they and `count` take three of the six registers for arguments.
+   `count` is the length again, so please don't hand it on beside the heap.
+5. **"It ran out" as a second way to return** costs a comparison and a jump after each call that can run out. That is fine.
+
+Two things don't work today, and I'd like to hear early if they are needed:
+
+- **A heap that gets longer while the program runs.** What a thread may write is fixed for the whole run, and a buffer that comes back from a call is one of those that went in. A large room that is there from the beginning needs nothing new, since Linux gives a page when it is first touched. It refuses to start a program whose room is larger than the
+  whole machine has, though. Memory from `mmap` would be a buffer that nobody lent, and that is a change to the central theorem.
+- **Items that aren't as wide as the heap's words.** `load(w8)` reads from a buffer of bytes. For `Vec<u8>` in a heap of `u64` I would add one operation: a part of a buffer, seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. If the block's type has the width of its items from the start, this can come later.
 
 ### The target
 
