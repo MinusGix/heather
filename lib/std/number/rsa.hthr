@@ -12,59 +12,6 @@
 // else can read it: that rests on how hard it is to find `p` and `q` from `n`. A real
 // program also mixes something random into the message first.
 export import self::euler;
-export import self::chinese;
-
-// # Why the message comes back
-// Fermat's theorem, one step further. This form holds for `0` too.
-theorem Prime::pow_back({ p: ℕ }, h: Prime(p), x: Mod(p), k: ℕ): x ^ ((p - 1) * k + 1) = x {
-    if zero: x = 0 {
-        rw(zero);
-        by ring
-    } else {
-        rw(pow_rest(h.pow_pred(zero), k, 1));
-        by ring
-    }
-}
-
-// The same for remainders of ordinary numbers.
-theorem Prime::pow_back_nat({ p: ℕ }, h: Prime(p), a, k: ℕ): a ^ ((p - 1) * k + 1) % p = a % p {
-    have same: (Mod::of_nat(a): Mod(p)) ^ ((p - 1) * k + 1) = Mod::of_nat(a) := h.pow_back(_, k);
-    rw(Mod::of_nat_pow(p, a, (p - 1) * k + 1)) in same;
-    Mod::of_nat_inj(same)
-}
-
-// Mod `p` and mod `q` this is Fermat's theorem. `p` and `q` are coprime, so a number is
-// known mod `p * q` if it is known mod both.
-theorem Mod::pow_back(
-    { p, q, k: ℕ },
-    hp: Prime(p), hq: Prime(q),
-    apart: ¬(p = q),
-    once: k % ((p - 1) * (q - 1)) = 1,
-    x: Mod(p * q),
-): x ^ k = x
-{
-    let u := p - 1;
-    let v := q - 1;
-    let a := x.remainder;
-    have ⟨j, split⟩ := Nat::of_mod_eq(once);
-    have left: a ^ k % p = a % p := {
-        rw(split, mul_assoc(u, v, j));
-        hp.pow_back_nat(a, v * j)
-    };
-    have right: a ^ k % q = a % q := {
-        rw(split, mul_comm(u, v), mul_assoc(v, u, j));
-        hq.pow_back_nat(a, u * j)
-    };
-    have coprime: Coprime(p, q) := hp.coprime(λ divides => apart(hp.same_of_divides(hq, divides)));
-    have both: a ^ k % (p * q) = a % (p * q) := chinese_unique(coprime, left, right);
-    have whole: Mod::of_nat(a) = x := Mod::of_nat_remainder(Nat::mul_pos(hp.pos, hq.pos), x);
-    calc {
-        x ^ k = Mod::of_nat(a) ^ k := by rw(whole),
-        _ = Mod::of_nat(a ^ k) := Mod::of_nat_pow(p * q, a, k),
-        _ = Mod::of_nat(a) := Mod::of_nat_eq(both),
-        _ = x := whole,
-    }
-}
 
 // # The keys
 struct PublicKey {
@@ -95,7 +42,7 @@ namespace SecretKey {
     theorem decrypt_encrypt(key: SecretKey, message: Mod(key.public().n)): key.decrypt(key.public().encrypt(message)) = message {
         calc {
             key.decrypt(key.public().encrypt(message)) = message ^ (key.e * key.d) := pow_twice(message, key.e, key.d),
-            _ = message := Mod::pow_back(key.p_prime, key.q_prime, key.apart, key.undo, message),
+            _ = message := key.p_prime.pow_back_both(key.q_prime, key.apart, key.undo, message),
         }
     }
 
