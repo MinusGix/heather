@@ -225,19 +225,24 @@ namespace Native {
                 }
             }
 
+            // For an operation, where `rest` says it for what comes after.
+            fn may_change(o: Native::Op, rest: Bool) → Bool {
+                match o {
+                    owning(o) => match o {
+                        take_block(_) => true,
+                        write_block(_) => true,
+                        _ => rest
+                    },
+                    _ => rest
+                }
+            }
+
             // Whether the heap may change in it. A block that is handed on counts, since where it isn't handed on it is
             // given back.
             fn changes(G: Plans(), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Bool {
                 match c {
                     jump(_, _, us, _, _) => some_block(us),
-                    set(_, _, o, _, _) with (rest) => match o {
-                        owning(o) => match o {
-                            take_block(_) => true,
-                            write_block(_) => true,
-                            _ => rest
-                        },
-                        _ => rest
-                    },
+                    set(_, _, o, _, _) with (rest) => may_change(o, rest),
                     branch(_, _, _, _, _) with (yes, no) => Bool::or(yes, no),
                     block(_, _, _, _, _) with (first, then) => Bool::or(first, then),
                     repeat(_, _, us, _, _) with (body) => Bool::or(some_block(us), body),

@@ -10,6 +10,8 @@ import native::scope;
 import native::op;
 import native::code;
 import native::program;
+import native::given;
+import native::move;
 import native::outside;
 import native::owning::op;
 import native::owning::written;
@@ -110,6 +112,127 @@ namespace Native {
                 have start: Coming(C, H, was, given, now0, nothing, t3, m, who, was, zs, new, bl) = Coming::mk(holds, tidy, (size_all(new)(t2)).trans(mapped(|n: Nat| n + len(new), size2)), steady_, heap_, from_on_long(_, _), (mapped(|n: Nat| vals_at(t3, Outline::from_on(n, len(new))), size2)).symm.trans(newest_all(new)(t2)),
                     |v, x, no| nothing_there::<Value>(v, x, no, _), |c, v, has_| Inr(has_), |c, v, is| is, carry(|xs: List<Nat>| NoDup(xs), given, there_are(bl), eq.symm, apart.fst), |k, n, no| Option::none_ne_some(n, no, _), |v, no| impossible_tf(no.symm), |v, no| impossible_tf(no.symm));
                 carry(|t: Table<Value>| In_step_with(C, H, was, given, at_start(C, types(zs), takes), Table::push_all(zs)(nothing), t, m, who, was), _, _, t_is, come_in_right(k)(takes, now0, nothing, start, |c, in_| not_so(_, |both| impossible_tf(in_.symm.trans(apart.snd(c, both))))))
+            }
+
+            // # Code that the step doesn't change
+            theorem set_changes(o: Native::Op, rest: Bool): may_change(o, rest) == false → Pair<rest == false, (v: Vals(native::op::Native::takes(o))) → (n: Nat) → asks_here(o)(v)(n) → Empty> {
+                match o {
+                    owning(o) => match o {
+                        take_block(_) => |no| impossible_tf(no),
+                        write_block(_) => |no| impossible_tf(no),
+                        _ => |is| (is, |_, _, no| no)
+                    },
+                    _ => |is| (is, |_, _, no| no)
+                }
+            }
+
+            theorem no_plan(o: Option<List<Bool>>): Option::is_some(o) == false → o == None {
+                match o {
+                    None => |_| Refl(),
+                    Some(_) => |no| impossible_tf(no)
+                }
+            }
+
+            // It calls only routines that are as they were, so it does the same.
+            theorem still_goes(D0, D: Does(), plans: Plans(), same_: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (x: Left(f.ways)) → D0(f, v, x) → D(f, v, x), outs: Ways(), ts: Scope(), c: Code(outs, ts)): changes(plans, outs, ts, c) == false → (e: Env(ts)) → (r: Left(outs)) → Native::Goes(D0, outs, ts, c)(e, r) → Native::Goes(D, outs, ts, c)(e, r) {
+                match c {
+                    jump(_, _, _, _, _) => |_, e, r, h| h,
+                    set(outs, ts, o, xs, _) with (rest) => |no, e, r, h| (h.fst, rest((set_changes(o, _)(no)).fst, _, r, h.snd)),
+                    branch(outs, ts, c, _, _) with (yes, no) => |none, e, r| {
+                        let b = both_false(_, _, none);
+                        taken_maps(_, _, _, _, _, _, Refl(), yes(b.fst, e, r), no(b.snd, e, r))
+                    },
+                    block(outs, ts, us, _, _) with (first, then) => |none, e, r, h| {
+                        let b = both_false(_, _, none);
+                        ⟨h.witness, (first(b.fst, e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then(b.snd, push_vals(us)(ts, e, v), r))(h.proof.snd))⟩
+                    },
+                    repeat(outs, ts, us, begin_, _) with (body) => |none, e, r, h| {
+                        let b = both_false(_, _, none);
+                        rounds_same(_, _, |s, x| body(b.snd, push_vals(us)(ts, e, s), x), _, r, h)
+                    },
+                    call(outs, ts, f, xs, ls) => |none, e, r, h| ⟨h.witness, (same_(f, no_plan(_)(none), _, h.witness, h.proof.fst), h.proof.snd)⟩
+                }
+            }
+
+            theorem taken_none(b: Bool, { p, q: Sort }, f: p → Empty, g: q → Empty): Taken(b, p, q) → Empty {
+                match b {
+                    true => f,
+                    false => g
+                }
+            }
+
+            theorem never_asks(D: Does(), C: Comes(), plans: Plans(), quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → C(f, v, n, w) → Empty, outs: Ways(), ts: Scope(), c: Code(outs, ts)): changes(plans, outs, ts, c) == false → (e: Env(ts)) → (n: Nat) → (w: Outside()) → Asks(D, C, outs, ts, c)(e, n, w) → Empty {
+                match c {
+                    jump(_, _, _, _, _) => |_, _, _, _, no| no,
+                    set(outs, ts, o, xs, _) with (rest) => |no, e, n, w, a| {
+                        let b = set_changes(o, _)(no);
+                        match a {
+                            Inl(here) => b.snd(_, n, here.fst),
+                            Inr(later) => rest(b.fst, _, n, w, later.snd)
+                        }
+                    },
+                    branch(outs, ts, c, _, _) with (yes, no) => |none, e, n, w| {
+                        let b = both_false(_, _, none);
+                        taken_none(Native::look(e, c), yes(b.fst, e, n, w), no(b.snd, e, n, w))
+                    },
+                    block(outs, ts, us, _, _) with (first, then) => |none, e, n, w, a| {
+                        let b = both_false(_, _, none);
+                        match a {
+                            Inl(in_) => first(b.fst, e, n, w, in_),
+                            Inr(later) => then(b.snd, push_vals(us)(ts, e, later.witness), n, w, later.proof.snd)
+                        }
+                    },
+                    repeat(outs, ts, us, _, _) with (body) => |none, e, n, w, a| {
+                        let b = both_false(_, _, none);
+                        body(b.snd, push_vals(us)(ts, e, a.witness), n, w, a.proof.snd)
+                    },
+                    call(_, _, f, _, _) => |none, e, n, w, a| quiet(f, no_plan(_)(none), _, n, a.witness, a.proof.fst)
+                }
+            }
+
+            // # Routines without a plan, for calls that go so deep
+            struct Same_there(p, q: Program(), plans: Plans(), depth: Nat) {
+                same_: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → Returns(q)(f, v, x),
+                quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → Asks_to(p, depth)(f, v, n, w) → Empty
+            }
+
+            // What the step made of the code `c`, for a routine with this plan.
+            theorem made_plain({ C: Heap_code }, { q: Program() }, { plans: Plans() }, { f: Native::Routine }, { c: Code(f.ways, Table::of_list(f.params)) }, plan: Option<List<Bool>>, none: plan == None): New_code(C, q, plans, f, c, plan) → Pair<q(f) == Some(c), changes(plans, f.ways, Table::of_list(f.params), c) == false> {
+                match plan {
+                    None => |h| h,
+                    Some(_) => |_| Option::none_ne_some(_, none.symm, _)
+                }
+            }
+
+            theorem given_runs(p, q: Program(), f: Native::Routine, q_none: q(f) == None, v: Vals(f.params), x: Left(f.ways), h: Gives(f, given(f), v, x)): Returns(q)(f, v, x) { ⟨1, carry(|b: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, 0), f, b, v, x), _, _, q_none.symm, h)⟩ }
+
+            theorem gives_some(f: Native::Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x: Left(f.ways)): Gives(f, d, v, x) → Option::IsSome(d) {
+                match d {
+                    None => |no| false_elim(no),
+                    Some(_) => |_| ()
+                }
+            }
+
+            theorem same_there(C: Heap_code, p, q: Program(), plans: Plans(), step_: Step_of(C, p, q, plans), depth: Nat): Same_there(p, q, plans, depth) {
+                match depth {
+                    Zero => Same_there::mk(|_, _, _, _, no| false_elim(no), |_, _, _, _, _, no| no),
+                    Succ(d) with (ih) => Same_there::mk(|f, none, v, x| {
+                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → RunsOnce(RunsTo(p, d), f, b, v, x) → Returns(q)(f, v, x) = |b| match b {
+                            None => |is, h| given_runs(p, q, f, (step_.outside_(f, is, gives_some(f, given(f), v, x, h))).snd, v, x, h),
+                            Some(c) => |is, h| {
+                                let made = made_plain(plans(f.name), none)(step_.code_(f, c, is));
+                                returns_right(q, f, c, made.fst, v, x, still_goes(RunsTo(p, d), Returns(q), plans, ih.same_, f.ways, Table::of_list(f.params), c)(made.snd, start(f.params, v), x, h))
+                            }
+                        };
+                        by_side(p(f), Refl())
+                    }, |f, none, v, n, w| {
+                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w) → Empty = |b| match b {
+                            None => |_, no| no,
+                            Some(c) => |is, h| never_asks(RunsTo(p, d), Asks_to(p, d), plans, ih.quiet, f.ways, Table::of_list(f.params), c)((made_plain(plans(f.name), none)(step_.code_(f, c, is))).snd, start(f.params, v), n, w, h)
+                        };
+                        by_side(p(f), Refl())
+                    })
+                }
             }
         }
     }
