@@ -49,6 +49,10 @@ different sizes, and a choice as a *result* (`→ Color`, `→ Option<u64>`).
   size such as 12 that is a division, so pass the number of elements.
 - An `if` with a store in one arm has to work in the middle of a function.
 
+## From the audit of 2026-12-24
+
+- The old library asked for the layout of a struct with one word before it, `laid record P { … }`, in 22 places. `laid` is still read and means nothing ([[forms-that-are-read-and-ignored]]).
+
 ## Done when
 
 The two functions above compile, and so does a loop that counts the red points in a

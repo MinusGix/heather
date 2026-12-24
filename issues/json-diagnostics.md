@@ -5,7 +5,7 @@ labels: [diagnostics, cli, tooling, lost-in-cutover]
 area: infrastructure
 milestone: [none]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `heather check --json` prints one line of numbers when all is well. When something is wrong it
@@ -36,6 +36,10 @@ from "omega found a counterexample" without guessing from words that may change.
 Minus decided on 2026-12-11 that codes are readable names, `family/name`, and that a terminal
 changes only colours, never the content. The design is in
 `docs/infrastructure/cli-design.md` §6. What an error should say is [[ai-facing-tooling]].
+
+## From the audit of 2026-12-24
+
+- Where the old codes were given and printed: `git show legacy-final-2026-12:crates/elab/src/codes.rs` and `git show legacy-final-2026-12:crates/cli/src/explain.rs`.
 
 ## Done when
 

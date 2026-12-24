@@ -1,7 +1,7 @@
 ---
 title: Character patterns, long strings, and literals at other types
 status: open
-labels: [stdlib,frontend,syntax,elaboration,design]
+labels: [stdlib,frontend,syntax,elaboration,design, lost-in-cutover]
 area: heather-in-heather
 created: 2026-09-18
 updated: 2026-12-24
@@ -34,5 +34,9 @@ steps". The limit should not depend on the length of a literal.
 **Literals at other types.** The classes `CharLiteral` and `StringLiteral` let a
 library say what `"…"` means at its own type, as `Numeral` does for numbers.
 The checker reads literals only at the types above.
+
+## From the audit of 2026-12-24
+
+- The old checker had both classes and used them for literals. It had no patterns such as `'a'`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/string-char-spec-types.md`.

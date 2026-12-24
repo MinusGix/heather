@@ -29,6 +29,10 @@ The new design gives up results that point into an argument, at first (§9): abo
 of the 25 bugs of the old check were about them. Its question 41 asks whether a
 function may return what it was only lent. The bounds are the way to write it until then.
 
+## From the audit of 2026-12-24
+
+- 21 files of the old library named the parts of a result. The code is `git show legacy-final-2026-12:crates/elab/src/return_tuples.rs`.
+
 ## Done when
 
 - `→ (lo: u64, hi: u64)` works: the result has fields `lo` and `hi`, `(a, b)` makes it,

@@ -54,6 +54,10 @@ doesn't:
 - The reader makes one jump from an early exit, with no flag that is set and tested again.
 - In a block over another type with `let x <- e;`, loops work too, and an early exit leaves the block.
 
+## From the audit of 2026-12-24
+
+- Nine files of the old library used these early exits.
+
 ## Done when
 
 `find` above checks, a theorem says that its answer is the first place of `c`, `by read` makes

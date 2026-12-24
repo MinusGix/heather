@@ -5,7 +5,7 @@ labels: [diagnostics, cli, ergonomics, lost-in-cutover]
 area: infrastructure
 milestone: [none]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 Three mistakes, one message:
@@ -37,6 +37,11 @@ place, wait, and repair the next, without knowing if there are three more or thr
 `pass` in `crates/k1-modules/src/lib.rs` goes over a file one declaration at a time and returns
 at the first error. An editor needs the same ([[lsp-from-the-meta-layer]]).
 A set limit keeps a broken core file from printing thousands of lines.
+
+## From the audit of 2026-12-24
+
+- Several mistakes of spelling in one file: the parser finds them all, and only the first is printed.
+- Two holes in one proof, `⟨?one, ?two⟩`: only `?one` is shown. Someone who sketches a proof wants to see all that is left. An unfinished proof should print every hole of its declaration, each with its goal and context.
 
 ## Done when
 
