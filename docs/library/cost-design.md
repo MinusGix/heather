@@ -1,6 +1,6 @@
 # How much work a program does
 
-Status: built 2026-12-24, in [lib/std/cost](../../lib/std/cost/README.md). The questions at the end wait for Minus.
+Status: built 2026-12-24, in [lib/std/cost](../../lib/std/cost/README.md). What is left and the questions for Minus are at the end.
 
 ## In short
 
