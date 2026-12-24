@@ -221,6 +221,8 @@ namespace Native {
         save(d, l: Nat),
         alu(o: AluOp, size: Size, d: Nat, a: Arg),
         times(size: Size16Up, d, l: Nat),
+        // The product of a register and a constant, in any register.
+        times_by(size: Size16Up, d, l: Nat, k: Bits(32)),
         // The number of the lowest or highest one in the word at `l`. If there is none, `d`
         // stays as it is.
         scan(from: Half, d, l: Nat),
@@ -333,6 +335,7 @@ namespace Native {
             save(d, l) => Mach::set(s, d, s.at(l)),
             alu(o, size, d, a) => over(s, size, d, AluOp::apply(Act::low(size, s.at(d)), Act::low(size, arg_value(s, a)), o)),
             times(size, d, l) => over(s, Size16Up::size(size), d, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), s.at(d)), Act::low(Size16Up::size(size), s.at(l)))),
+            times_by(size, d, l, k) => over(s, Size16Up::size(size), d, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), s.at(l)), Act::low(Size16Up::size(size), signed_far(k)))),
             scan(from, d, l) => Mach::set(s, d, scanned(from, s.at(d), s.at(l))),
             flip_bits(size, d) => over(s, size, d, BitVec::complement(Act::low(size, s.at(d)))),
             negate(size, d) => over(s, size, d, UnaryOp::apply(Act::low(size, s.at(d)), UnaryOp::neg)),
@@ -443,6 +446,7 @@ namespace Native {
             save(d, l) => and_then(and_then(leb(15, d), in_frame(n, d)), is_reg(l)),
             alu(_, size, d, a) => and_then(is_reg(d), second_ok(n, size, a)),
             times(_, d, l) => and_then(is_reg(d), in_frame(n, l)),
+            times_by(_, d, l, _) => and_then(is_reg(d), is_reg(l)),
             scan(_, d, l) => and_then(is_reg(d), in_frame(n, l)),
             flip_bits(_, d) => is_reg(d),
             negate(_, d) => is_reg(d),
@@ -669,6 +673,7 @@ namespace Native {
             save(d, l) => [Instr::move(Move::mov(Size::b64, TwoOperands::mem(slot_address(d), RegImm::reg(at_reg(Size::b64, l)))))],
             alu(o, size, d, a) => [Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), arg_source(size, a))), FlagEffect::set))],
             times(size, d, l) => [Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), place_operand(Size16Up::size(size), l), FlagEffect::set))],
+            times_by(size, d, l, k) => [Instr::arithmetic(Arithmetic::imulImm(size, reg(d), RegMem::reg(at_reg(Size16Up::size(size), l)), Act::low(Size16Up::size(size), signed_far(k)), FlagEffect::set))],
             scan(from, d, l) => [Instr::bitOps(BitOps::scan(from, Size16Up::b64, reg(d), place_operand(Size::b64, l)))],
             flip_bits(size, d) => [Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d)))))],
             negate(size, d) => [Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set))],
@@ -717,6 +722,14 @@ namespace Native {
         let b := Act::low(sz, s.at(l));
         let c := Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(sz), Sign::product(Sign::signed, a, b)));
         λ u => Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), d, below_, _, Does::bind(_, _, v, _, read_place(h, Size16Up::size(size), l, in_, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, Act::effected(u.flags, c, FlagEffect::set)(v.flags), λ was => chain(changed_up(u.flags, c, λ f => Refl())(v.flags), h.up(was))), Size16Up::size(size), d, below_, _, _, λ w g => g)))))))
+    }
+
+    theorem times_by_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size16Up, d, l: Nat, k: Bits(32), below_: d < 15, from: l < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::imulImm(size, reg(d), RegMem::reg(at_reg(Size16Up::size(size), l)), Act::low(Size16Up::size(size), signed_far(k)), FlagEffect::set)), ins_after(Ins::times_by(size, d, l, k), s)) {
+        let sz := Size16Up::size(size);
+        let a := Act::low(sz, s.at(l));
+        let b := Act::low(sz, signed_far(k));
+        let c := Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(sz), Sign::product(Sign::signed, a, b)));
+        λ u => Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), l, from, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, Act::effected(u.flags, c, FlagEffect::set)(v.flags), λ was => chain(changed_up(u.flags, c, λ f => Refl())(v.flags), h.up(was))), Size16Up::size(size), d, below_, _, _, λ w g => g)))))
     }
 
     // The model says that a scan of zero keeps the register. Only a 32-bit one may change

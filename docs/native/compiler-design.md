@@ -1876,6 +1876,8 @@ LLVM](../../profiles/llvm) and [the earlier model](performance-models-design.md)
 
 1. **Between equal forms of one operation.** Each is a pair of instructions and a small proof, such as `lea`, `add` or `imul` for a multiplication by 5.
    The model names the cheaper one. Such a choice sees a few instructions, so latency and size are enough.
+   One is made already: a product with 3, 5 or 9 is one address (`x + x * 4`), and with 10 or another product of two of these numbers and 2 it is two addresses. That is one or two cycles where
+   `imul` takes three. Any other constant of 32 bits is part of the `imul` itself, which then also takes its other operand from any register ([`multiply`](../../lib/native/machine/multiply.hthr)).
 2. **In the hints of the plan**: a spill inside a loop costs as many times more as the loop is deep. Without a model, the plan already [keeps them out of loops](#words-in-a-loop) where it can.
 3. **In the order of instructions**, where ports and dependencies matter. This is a stage of its own, on words, before places. It isn't started, and wide
    processors gain little from it.

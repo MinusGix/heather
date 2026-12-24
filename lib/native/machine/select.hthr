@@ -36,6 +36,7 @@ import self::ins;
 import self::words;
 import self::sequence;
 import self::facts;
+import self::multiply;
 import self::high;
 import self::divide;
 import self::dividing;
@@ -357,6 +358,17 @@ namespace Native {
 
     fn store_to(ok: Bool, w: Width, r: At, x: Arg, d: Desc, n: Nat, ws: List<Nat>) → Chosen { Chosen::mk(ok, [WordIns::store(size_of(w), r, x)], d, n, ws) }
 
+    // A product. With some constants it is an address or two.
+    fn multiply_by(ok: Bool, w: Width, x, y: Arg, n: Nat, p: Option<Steps>) → Chosen {
+        match p {
+            None => word_is(ok, n, WordOp::times(work_up(w), x, y)),
+            Some(p) => match p.second {
+                None => word_is(ok, n, WordOp::address(with_multiple(x, p.first))),
+                Some(t) => there_first(with_multiple(x, p.first), n, word_is(ok, n + 1, WordOp::address(with_multiple(Arg::at_(n), t))))
+            }
+        }
+    }
+
     // `ahead` says whether an address is worked out before it is used (`self::ahead`). `can` says
     // through which buffers a store may go, and `touch` which numbers may mean the same one.
     fn choose_op(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
@@ -370,7 +382,7 @@ namespace Native {
             // It isn't computed from words. `with_constant` has it.
             data(_, _) => just(false, Desc::gone, n),
             arith(k, w) => match k {
-                times => word_is(two, n, WordOp::times(work_up(w), x, y)),
+                times => multiply_by(two, w, x, y, n, steps_of(y)),
                 _ => word_is(two, n, WordOp::alu(alu_of(k), work_size(w), x, y))
             },
             unary(k, w) => match k {

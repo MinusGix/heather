@@ -293,6 +293,18 @@ namespace Native {
             }
         }
 
+        fn times_form(size: Size16Up, d, l: Nat, o: Option<List<Byte>>) → Form { Form::mk(0x69, Variant::mk(Encoding::legacy, Nil, TupleType::unscaled), Operands::join([Field::opSize(size), Field::regGpr(reg(d)), Field::rm(RegMem::reg(at_reg(Size16Up::size(size), l))), constant_part(o)])) }
+
+        theorem found_times_by(size: Size16Up, d, l: Nat, v: Bits(Size::bits(Size16Up::size(size))), h: Constant_there(Size16Up::size(size), v)): Found(Instr::arithmetic(Arithmetic::imulImm(size, reg(d), RegMem::reg(at_reg(Size16Up::size(size), l)), v, FlagEffect::set))) {
+            have there_: Works(times_form(size, d, l, constant_bytes(Size16Up::size(size), v))) := match size generalizing (v) {
+                _ => register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(_, l))
+            };
+            have it: Works(times_form(size, d, l, Address::signedBytes(min(Size::bits(Size16Up::size(size)), 32), v))) := eq_subst_l(λ(o: Option<List<Byte>>) => Works(times_form(size, d, l, o)), h, there_);
+            match size generalizing (v, h, there_, it) {
+                _ => Or::Inr(Or::Inl(it))
+            }
+        }
+
         // These have a place for `lock` too.
         fn alu_form(n: Nat, size: Size, d: Nat, o: Option<List<Byte>>) → Form { Form::mk(0x80, Variant::mk(Encoding::legacy, [When::digit(n)], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Operands::join([Operands::join([Field::rmReg(at_reg(size, d)), constant_part(o)]), Operands::blank])])) }
 

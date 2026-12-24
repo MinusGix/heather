@@ -64,7 +64,10 @@ namespace Native {
                 None => [Want::own, given_or_reg(size, y)],
                 Some(_) => [Want::in_reg, Want::given]
             },
-            times(_, _, _) => [Want::own, Want::anywhere],
+            times(size, _, y) => match factor(size, y) {
+                None => [Want::own, Want::anywhere],
+                Some(_) => [Want::in_reg, Want::given]
+            },
             scan(_, _, _) => [Want::own, Want::anywhere],
             flip_bits(_, _) => [Want::own],
             negate(_, _) => [Want::own],

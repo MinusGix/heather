@@ -450,6 +450,31 @@ namespace Native {
         }
     }
 
+    // A constant to multiply by, if it fits in the instruction.
+    fn factor(size: Size16Up, y: Arg) → Option<Bits(32)> {
+        match y {
+            at_(_) => None,
+            imm(c) => match size {
+                b16 => None,
+                b32 => Some(Bits::zext(32, c)),
+                b64 => near(c)
+            }
+        }
+    }
+
+    theorem low_far(c: Bits(64)): Act::low(Size::b32, signed_far(Bits::zext(32, c))) = Act::low(Size::b32, c) { by bv_decide }
+
+    theorem factor_right(size: Size16Up, y: Arg, k: Bits(32), a, b: Bits(64), s: Mach, is_: factor(size, y) = Some(k)): put_over(Size16Up::size(size), b, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), signed_far(k)))) = put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), arg_value(s, y)))) {
+        match y generalizing (is_) {
+            at_(_) => false_elim(none_is_some(k, is_)),
+            imm(c) => match size generalizing (is_) {
+                b16 => false_elim(none_is_some(k, is_)),
+                b32 => map_eq(λ(x: Bits(32)) => put_over(Size::b32, a, product_low(Size::b32, Act::low(Size::b32, a), x)), _, _, chain(map_eq(λ(k: Bits(32)) => Act::low(Size::b32, signed_far(k)), _, _, flip(Option::some_inj(_, _, is_))), low_far(c))),
+                b64 => map_eq(λ(x: Bits(64)) => put_over(Size::b64, a, product_low(Size::b64, Act::low(Size::b64, a), Act::low(Size::b64, x))), _, _, near_right(c, k, is_))
+            }
+        }
+    }
+
     // A constant that is added to a whole word. The processor can do that with a word that
     // is somewhere else, and in one instruction.
     fn far_sum(o: AluOp, size: Size, y: Arg) → Option<Bits(32)> {
@@ -488,7 +513,10 @@ namespace Native {
                 None => owns(x, d),
                 Some(_) => is_at(x)
             },
-            times(_, x, y) => and_then(owns(x, d), is_at(y)),
+            times(size, x, y) => match factor(size, y) {
+                None => and_then(owns(x, d), is_at(y)),
+                Some(_) => is_at(x)
+            },
             scan(_, x, y) => and_then(owns(x, d), is_at(y)),
             flip_bits(_, x) => owns(x, d),
             negate(_, x) => owns(x, d),
@@ -508,7 +536,10 @@ namespace Native {
                 None => [Ins::alu(o, size, d, y)],
                 Some(c) => way(owns(x, d), [Ins::alu(o, size, d, y)], [Ins::address(d, Ref::mk(place_of(x), None, c))])
             },
-            times(size, _, y) => [Ins::times(size, d, place_of(y))],
+            times(size, x, y) => match factor(size, y) {
+                None => [Ins::times(size, d, place_of(y))],
+                Some(k) => [Ins::times_by(size, d, place_of(x), k)]
+            },
             scan(from, _, y) => [Ins::scan(from, d, place_of(y))],
             flip_bits(size, _) => [Ins::flip_bits(size, d)],
             negate(size, _) => [Ins::negate(size, d)],
@@ -586,13 +617,33 @@ namespace Native {
         eq_subst_l(λ(far: Option<Bits(32)>) => Good(code(far)), is_, good)
     }
 
+    theorem times_emits({ own: Rights }, f: Frame(own), size: Size16Up, x, y: Arg, d: Nat, s: Mach, by_: Option<Bits(32)>, is_: factor(size, y) = by_, ok: emit_ok(WordOp::times(size, x, y), d) = true): Pair<AllMem(f, emit(WordOp::times(size, x, y), d))(s), Got(s, after_all(emit(WordOp::times(size, x, y), d))(s), d, op_value(WordOp::times(size, x, y), s))> {
+        let sz := Size16Up::size(size);
+        let value := λ(a, c: Bits(64)) => put_over(sz, a, product_low(sz, Act::low(sz, a), Act::low(sz, c)));
+        let Fits := λ(by_: Option<Bits(32)>) => match by_ {
+            None => and_then(owns(x, d), is_at(y)),
+            Some(_) => is_at(x)
+        } = true;
+        let code := λ(by_: Option<Bits(32)>) => match by_ {
+            None => [Ins::times(size, d, place_of(y))],
+            Some(k) => [Ins::times_by(size, d, place_of(x), k)]
+        };
+        let Good := λ(is_: List<Ins>) => Pair<AllMem(f, is_)(s), Got(s, after_all(is_)(s), d, value(arg_value(s, x), arg_value(s, y)))>;
+        have ok': Fits(by_) := eq_subst_r(Fits, is_, ok);
+        have good: Good(code(by_)) := match by_ generalizing (is_, ok') {
+            None => {
+                let b := both_true(_, _, ok');
+                (((), ()), got_set(s, d, _, _, chain(owned(λ a => value(a, s.at(place_of(y))), x, d, s, b.fst), map_eq(λ(c: Bits(64)) => value(arg_value(s, x), c), _, _, at_value(y, s, b.snd)))))
+            },
+            Some(k) => (((), ()), got_set(s, d, _, _, chain(map_eq(λ(a: Bits(64)) => put_over(sz, s.at(d), product_low(sz, Act::low(sz, a), Act::low(sz, signed_far(k)))), _, _, at_value(x, s, ok')), factor_right(size, y, k, arg_value(s, x), s.at(d), s, is_))))
+        };
+        eq_subst_l(λ(by_: Option<Bits(32)>) => Good(code(by_)), is_, good)
+    }
+
     theorem emit_right({ own: Rights }, f: Frame(own), o: WordOp, d: Nat, s: Mach, ok: emit_ok(o, d) = true, mem: OpMem(f, o, s)): Pair<AllMem(f, emit(o, d))(s), Got(s, after_all(emit(o, d))(s), d, op_value(o, s))> {
         match o generalizing (ok, mem) {
             alu(o, size, x, y) => alu_emits(f, o, size, x, y, d, s, _, Refl(), ok),
-            times(size, x, y) => {
-                let b := both_true(_, _, ok);
-                (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), s.at(place_of(y))))), x, d, s, b.fst), map_eq(λ(c: Bits(64)) => put_over(Size16Up::size(size), arg_value(s, x), product_low(Size16Up::size(size), Act::low(Size16Up::size(size), arg_value(s, x)), Act::low(Size16Up::size(size), c))), _, _, at_value(y, s, b.snd)))))
-            },
+            times(size, x, y) => times_emits(f, size, x, y, d, s, _, Refl(), ok),
             scan(from, x, y) => {
                 let b := both_true(_, _, ok);
                 (((), ()), got_set(s, d, _, _, chain(owned(λ a => scanned(from, a, s.at(place_of(y))), x, d, s, b.fst), map_eq(λ(c: Bits(64)) => scanned(from, arg_value(s, x), c), _, _, at_value(y, s, b.snd)))))

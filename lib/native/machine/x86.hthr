@@ -138,6 +138,10 @@ namespace Native {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => times_does(h, size, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
             },
+            times_by(size, d, l, k) => {
+                let ok := both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => times_by_does(h, size, d, l, k, reg_ok(d, ok.fst), reg_ok(l, ok.snd)))
+            },
             scan(from, d, l) => {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => scan_does(h, from, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))

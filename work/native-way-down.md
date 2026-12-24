@@ -41,12 +41,12 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order: a product with a constant that is loaded first; a constant that is written twice; the moves in `sha256`; last calls as jumps; short jumps (a list of guesses, and long ones if a guess is wrong, as with plans).
+In this order: a constant that is written twice; the moves in `sha256`; last calls as jumps; short jumps (a list of guesses, and long ones if a guess is wrong, as with plans).
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 
 ## Handoff
-- `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `order` (which piece comes next, a guess), `place` and `laid` (jumps, for any order), `high` (which bits are clear), `divide` (division and long products), `encoded` (bytes), `called` (the frame and the return), `direction` (the flag DF), `ahead` (addresses before a stored word), `room` and `main` (a whole program), `given` and `given_right` (system calls), `wide` and `row` (vector registers), `finished` (one routine), `no_plan` (`needs_no_plan`).
+- `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `order` (which piece comes next, a guess), `place` and `laid` (jumps, for any order), `high` (which bits are clear), `multiply` (products with a small constant), `divide` (division and long products), `encoded` (bytes), `called` (the frame and the return), `direction` (the flag DF), `ahead` (addresses before a stored word), `room` and `main` (a whole program), `given` and `given_right` (system calls), `wide` and `row` (vector registers), `finished` (one routine), `no_plan` (`needs_no_plan`).
 - `Native::Bytes`, that every line has bytes: `finds`, `found` and `found_wide` (the encoder has a form), `has_bytes` (each instruction), `hand_lines` (jumps), `all_lines` (the layout), `slots_there` and `select_there` (the code without a plan, and constants), `routine_there`, `program_there`.
 - Code that isn't the compiler's own: `given` (what there is, and its bytes), `given_right` and `copy_right` (what each does), `given_served` (that a program may call them), and `lib/native/copies.hthr`.
 - Buffers: `names` (which ones a number may mean), `renamed` (what that says about stores), `landed` (at labels).

@@ -146,6 +146,15 @@ namespace Native {
 
         theorem in_reach(n, l: Nat, h: in_frame(n, l) = true, room: leb(Succ(8 * n), 2147483648) = true): near_slot(l) = true { leb_true(_, _, reach_of(n, l, le_of_leb(_, _, h), le_of_leb(_, _, room))) }
 
+        theorem far_again(k: Bits(32)): signed_far(Bits::zext(32, signed_far(k))) = signed_far(k) { by bv_decide }
+
+        theorem far_is_short(size: Size, k: Bits(32)): short(size, signed_far(k)) = true {
+            match size {
+                b64 => chain(map_eq(λ(x: Bits(64)) => BitVec::eq_bit(x, signed_far(k)), _, _, far_again(k)), same_self(BitVec::toNat(signed_far(k)))),
+                _ => Refl()
+            }
+        }
+
         theorem source_there(n: Nat, size: Size, a: Arg, ok: second_ok(n, size, a) = true, room: leb(Succ(8 * n), 2147483648) = true): Source_there(size, arg_source(size, a)) {
             match a generalizing (ok) {
                 at_(l) => slot_source(size, l, in_reach(n, l, ok, room)),
@@ -255,6 +264,7 @@ namespace Native {
                 save(d, l) => (save_there(d, l, near(d, (both_true(_, _, (both_true(_, _, ok)).fst)).snd)), ()),
                 alu(o, size, d, a) => (found_alu(o, size, d, _, source_there(n, size, a, (both_true(_, _, ok)).snd, room)), ()),
                 times(size, d, l) => (found_times(size, d, _, place_there(Size16Up::size(size), l, near(l, (both_true(_, _, ok)).snd))), ()),
+                times_by(size, d, l, k) => (found_times_by(size, d, l, _, constant_there(Size16Up::size(size), signed_far(k), far_is_short(Size16Up::size(size), k))), ()),
                 scan(from, d, l) => (found_scan(from, d, _, place_there(Size::b64, l, near(l, (both_true(_, _, ok)).snd))), ()),
                 flip_bits(size, d) => (found_not(size, d), ()),
                 negate(size, d) => (found_negate(size, d), ()),
