@@ -165,6 +165,9 @@ namespace Native {
 
     fn on_lanes(op: PackedOp, lane: Size, x, y: Bits(128)) → Bits(128) { Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op), x, y) }
 
+    // The highest bit of each byte.
+    fn byte_signs(x: Bits(128)) → Bits(64) { Packed::signBits(8, x) }
+
     fn wide_after(w: Wide, s: Mach) → Mach {
         match w {
             wide_lanes(op, lane, d, l) => put_both(s, wide_place(d), on_lanes(op, lane, wide_at(s, d), wide_at(s, l))),
@@ -172,7 +175,7 @@ namespace Native {
             wide_shuffle(d, l, which) => put_both(s, wide_place(d), ShuffleOp::apply(BitVec::ofNat(which), wide_at(s, l), ShuffleOp::pshufd)),
             wide_from(d, l) => put_both(s, wide_place(d), Bits::zext(128, s.at(l))),
             wide_to(d, l) => Mach::set(s, d, TwoWords::lower(wide_at(s, l))),
-            wide_signs(d, l) => Mach::set(s, d, Packed::signBits(8, wide_at(s, l))),
+            wide_signs(d, l) => Mach::set(s, d, byte_signs(wide_at(s, l))),
             wide_load(d, r) => put_both(s, wide_place(d), Bytewise::word(s.mem.bytes, 128, 16, ref_address(s, r))),
             wide_store(r, l) => Mach::mk(s.at, Memory::write(s.mem, 16, ref_address(s, r), wide_at(s, l))),
             wide_save(j, l) => put_both(s, 15 + j, wide_at(s, l)),

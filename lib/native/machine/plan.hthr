@@ -711,6 +711,23 @@ namespace Native {
         }
     }
 
+    // Both words of a value of 128 bits.
+    fn both_args(x: Nat, rest: List<Arg>) → List<Arg> { Cons(Arg::at_(x), Cons(Arg::at_(Succ(x)), rest)) }
+
+    fn vec_reads(v: VecIns) → List<Arg> {
+        match v {
+            vec_def(_, o) => match o {
+                vec_lanes(_, _, x, y) => both_args(x, both_args(y, Nil)),
+                vec_shuffle(x, _) => both_args(x, Nil),
+                vec_from(x) => [x],
+                vec_load(r) => at_args(r)
+            },
+            vec_to(_, x) => both_args(x, Nil),
+            vec_signs(_, x) => both_args(x, Nil),
+            vec_store(r, x) => both_args(x, at_args(r))
+        }
+    }
+
     // ## Loops
     fn step_reads(i: WordStep()) → List<Arg> {
         match i {
@@ -720,7 +737,8 @@ namespace Native {
                 def(_, o) => op_args(o),
                 moves(ms) => map(ms, λ m => m.snd),
                 store(_, a, v) => Cons(v, at_args(a)),
-                pair(_, _, _, x, y) => [x, y]
+                pair(_, _, _, x, y) => [x, y],
+                vector(v) => vec_reads(v)
             }
         }
     }
@@ -855,7 +873,9 @@ namespace Native {
                                     Plan::run(z.cs, z.xs, 0, m.plan(only(Cons((way(rest, 2, 0), Arg::at_(d)), renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))), r.needs)))
                                 })
                             })
-                        }
+                        },
+                        // No plan yet, so such a routine keeps its words in slots.
+                        vector(_) => before(r, r.needs, 0, λ _ => Made_::mk(λ _ => None, λ _ => Plan::lost))
                     }
                 }
             },

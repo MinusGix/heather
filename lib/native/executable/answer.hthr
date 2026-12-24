@@ -126,20 +126,6 @@ namespace Elf {
     }
 
     // ## Several instructions
-    theorem after_append(xs, ys: List<Native::Ins>): (s: Native::Mach) → Native::after_all(append(xs, ys))(s) = Native::after_all(ys)(Native::after_all(xs)(s)) {
-        match xs {
-            Nil => λ _ => Refl(),
-            Cons(i, _) with (ih) => λ s => ih(Native::ins_after(i, s))
-        }
-    }
-
-    theorem mem_append({ own: Rights }, f: Native::Frame(own), xs, ys: List<Native::Ins>): (s: Native::Mach) → Native::AllMem(f, xs)(s) → Native::AllMem(f, ys)(Native::after_all(xs)(s)) → Native::AllMem(f, append(xs, ys))(s) {
-        match xs {
-            Nil => λ _ _ h => h,
-            Cons(i, _) with (ih) => λ s h g => (h.fst, ih(Native::ins_after(i, s), h.snd, g))
-        }
-    }
-
     theorem later_fits(k, n, m: Nat, h: k + 8 * Succ(n) <= m): 8 + k + 8 * n <= m { by omega }
 
     theorem first_fits(k, n, m: Nat, h: k + 8 * Succ(n) <= m): k + 8 <= m { by omega }
@@ -294,8 +280,8 @@ namespace Elf {
         have now: Native::Holds(own, f, s, w) := Native::Holds::mk(came.home.regs, top, λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), came.home.kept, came.home.row);
         have in_data: Range::Inside(Range::mk(home, kept_size), Range::mk(home, kept_size + len(buffers))) := λ a in_ => lt_of_lt_of_le(_, _, _, in_, first_of(kept_size, len(buffers)));
         have can: Native::CanWrite(f, Range::mk(home, kept_size)) := (λ a in_ => h.data_writes(a, in_data(a, in_)), λ a bad in_ => h.data_out(a, eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad), in_data(a, in_)));
-        have ends: Native::after_all(is_)(s) = last := chain(after_append(keep_words(answer_places)(0), write_request(home, size))(s'), map_eq(Native::after_all(write_request(home, size)), _, _, words_kept(home, answer_places)(0, s', Refl())));
-        have runs: Native::Runs_(own, f, is_, s) := Native::Runs_::mk(Refl(), ((), mem_append(f, keep_words(answer_places)(0), write_request(home, size))(s', keep_mem(f, home, kept_size, can, answer_places)(0, le_refl(kept_size), s', Refl()), ((), ((), ((), ((), ())))))));
+        have ends: Native::after_all(is_)(s) = last := chain(Native::after_append(keep_words(answer_places)(0), write_request(home, size))(s'), map_eq(Native::after_all(write_request(home, size)), _, _, words_kept(home, answer_places)(0, s', Refl())));
+        have runs: Native::Runs_(own, f, is_, s) := Native::Runs_::mk(Refl(), ((), Native::mem_append(f, keep_words(answer_places)(0), write_request(home, size))(s', keep_mem(f, home, kept_size, can, answer_places)(0, le_refl(kept_size), s', Refl()), ((), ((), ((), ((), ())))))));
         let parts := Native::lines_append(own, back, ins_lines(is_), append(ask_linux, append(ins_lines(end_request), ask_linux)), there);
         Eventually::then(ins_run(f, is_)(back, s, w, runs, now, came.home.rip, parts.fst), λ y g_ => {
             let ask := Native::lines_append(own, _, ask_linux, append(ins_lines(end_request), ask_linux), parts.snd);
