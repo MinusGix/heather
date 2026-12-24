@@ -174,3 +174,8 @@ theorem finds_a_value(c: Color, h: c == Color::red): Some(Color::green) == after
     let found := comes_after(c, _, by ground(h, after));
     by ground(found)
 }
+
+// `Shade` is `Color`, also where a rule is about one of them and the goal about the other.
+fn Shade → Sort { Color }
+
+theorem named_type(nothing: (xs: List<Color>) → xs ++ Nil = xs, shades: List<Shade>): shades ++ Nil = shades { by ground(nothing(_)) }

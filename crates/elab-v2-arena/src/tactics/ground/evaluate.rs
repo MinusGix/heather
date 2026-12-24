@@ -653,6 +653,8 @@ impl Ground<'_, '_, '_> {
                         }
                         _ => false,
                     },
+                    // Another name for a type, such as `u8`.
+                    N::Global(ty, _) if params == 0 => self.el.module.families.contains_key(&ty) && self.is_wrapper(body),
                     // Another way to write a call or two.
                     _ => params > 0 && self.is_wrapper(body),
                 }
