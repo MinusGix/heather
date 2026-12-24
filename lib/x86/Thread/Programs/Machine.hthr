@@ -19,6 +19,7 @@ import x86::Thread::Inside;
 import x86::Thread::Placed;
 import x86::Thread::Program;
 import x86::Thread::Programs::AesBlock;
+import x86::Thread::Programs::GhashBlocks;
 import x86::Thread::Programs::Memchr;
 import x86::Thread::Programs::MemchrAvx;
 import x86::Thread::Programs::Memcpy;
@@ -79,6 +80,9 @@ theorem Sha256Rounds::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rig
 
 // One block of AES in either direction. AESENC and the others have a feature of their own.
 theorem AesBlock::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, AesBlock::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), middle, last: AesRound, p: Program(Rights::using(own, AesBlock::features), v.rip, AesBlock::code(middle, last)), given: AesBlock::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, AesBlock::features), v.mem, AesBlock::Done(middle, last, v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, AesBlock::features), all := all, sub, run := run, calm := calm, Q := AesBlock::Done(middle, last, v), t := t, v := v, at, AesBlock::works(middle, last, own := own, base := v.rip, p, v, given, Refl())) }
+
+// The hash of GCM. PCLMULQDQ has a feature of its own too.
+theorem GhashBlocks::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, GhashBlocks::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, GhashBlocks::features), v.rip, GhashBlocks::code), given: GhashBlocks::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, GhashBlocks::features), v.mem, GhashBlocks::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, GhashBlocks::features), all := all, sub, run := run, calm := calm, Q := GhashBlocks::Done(v), t := t, v := v, at, GhashBlocks::works(own := own, base := v.rip, p, v, given, Refl())) }
 
 // SSE2, which every x86-64 processor has.
 theorem MulAdd::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, MulAdd::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, MulAdd::features), v.rip, MulAdd::code), given: MulAdd::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, MulAdd::features), v.mem, MulAdd::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, MulAdd::features), all := all, sub, run := run, calm := calm, Q := MulAdd::Done(v), t := t, v := v, at, MulAdd::works(own := own, base := v.rip, p, v, given, Refl())) }

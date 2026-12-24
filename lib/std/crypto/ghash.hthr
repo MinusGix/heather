@@ -233,6 +233,11 @@ namespace Gcm {
         })
     }
 
+    theorem Halves::are({ a: BitVec(128) }, { low, high: BitVec(64) }, h: Halves(a, low, high)): (half(a, 0) == low) ∧ (half(a, 1) == high) {
+        ⟨BitVec::ext_bit_at(64, _, _, λ i below => chain(BitVec::bit_at_bits_from(128, 64, a, 0, i, below), h.lower(i, below))),
+            BitVec::ext_bit_at(64, _, _, λ i below => chain(BitVec::bit_at_bits_from(128, 64, a, 64, i, below), h.upper(i, below)))⟩
+    }
+
     // # Without a remainder
     // Division by `x ^ 64` is easy: the modulus ends in 1, and so the lower half can be cleared by adding a
     // multiple of it. What that adds to the upper half is one product. `product(x64, folded(a))` is `a`.

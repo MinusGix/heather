@@ -4,6 +4,7 @@
 //
 // Everything here says what GCM is, and none of it is a program to run on a secret. `times` chooses by the
 // bits of the hash key, and `decrypt` compares tags byte by byte. Both give secrets away by the time they take.
+// `std::crypto::ghash` has the product as a processor with PCLMULQDQ computes it, in the same time for all keys.
 import std::algebra::ring::classes;
 import std::core;
 import std::core::logic;
