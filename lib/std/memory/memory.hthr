@@ -84,6 +84,16 @@ class Remembers<M: Memory> {
     bound: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b: Nat, ∀ ws: List<u64>, bs(b) = Some(ws) → len(ws) + len(ws) < pow(2, 64)
 }
 
+// `h` is what became of the memory `s` when a program used it. `log` says what it took and gave back.
+inductive Became<M: Memory>(s: M): List<Ask> → M → Sort {
+    begins: Became(s, Nil, s),
+    took(log: List<Ask>, h: M, n, b: u64, before: Became(s, log, h), yes: (M.take(h, n)).fst = Some(b)): Became(s, Cons(Ask::took(n.toNat()), log), (M.take(h, n)).snd),
+    // A no can change it too: it may have asked somebody.
+    refused(log: List<Ask>, h: M, n: u64, before: Became(s, log, h), no: (M.take(h, n)).fst = None): Became(s, log, (M.take(h, n)).snd),
+    gave(log: List<Ask>, h: M, b, n: u64, before: Became(s, log, h)): Became(s, Cons(Ask::gave(n.toNat()), log), M.give(h, b, n)),
+    wrote(log: List<Ask>, h: M, b, i, x: u64, before: Became(s, log, h)): Became(s, log, M.set_word(h, b, i, x))
+}
+
 // # More than one word
 // The first `n` words of the block at `from` go to the one at `to`.
 fn copy_words<M: Memory>(h: &mut M, from, to, n: u64) {
