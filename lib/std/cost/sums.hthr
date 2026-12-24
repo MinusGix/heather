@@ -161,12 +161,11 @@ namespace OrderedRing<K: OrderedRing> {
 //     1/5 + 1/6 + 1/7 + 1/8  >=  1/8 + 1/8 + 1/8 + 1/8  =  1/2
 
 namespace OrderedField<K: OrderedField> {
-    // `1 / (i + 1)`
-    fn one_over(i: ℕ) → K { K.inv(K.of_nat(Succ(i)), Inr(K.of_nat_succ_pos(i))) }
+    fn one_over(i: ℕ) → K { 1 / K.of_nat(Succ(i)) }
 
-    theorem one_over_pos(i: ℕ): 0 < K.one_over(i) { K.inv_pos(K.of_nat_succ_pos(i)) }
+    theorem one_over_pos(i: ℕ): 0 < K.one_over(i) { (by positivity: 0 < 1 / K.of_nat(Succ(i))) }
 
-    theorem mul_one_over(i: ℕ): K.of_nat(Succ(i)) * K.one_over(i) ≈ 1 { K.mul_inv(_, _) }
+    theorem mul_one_over(i: ℕ): K.of_nat(Succ(i)) * K.one_over(i) ≈ 1 { (by ring: K.of_nat(Succ(i)) * (1 / K.of_nat(Succ(i))) ≈ 1) }
 
     fn harmonic(n: ℕ) → K { ∑ i < n, K.one_over(i) }
 

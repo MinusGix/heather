@@ -55,15 +55,6 @@ struct Theta<K: OrderedRing>(f, g: ℕ → K) {
 }
 
 namespace OrderedRing<K: OrderedRing> {
-    theorem of_nat_pos({ n: ℕ }, h: 0 < n): 0 < K.of_nat(n) { by linarith(K.of_nat_lt(h)) }
-
-    theorem pow_pos({ x: K }, hx: 0 < x, n: ℕ): 0 < x ^ n {
-        match n {
-            0 => K.zero_lt_one,
-            m + 1 with (ih) => K.mul_pos(ih, hx),
-        }
-    }
-
     theorem le_sum(n: ℕ, { f: ℕ → K }, h: ∀ i: ℕ, i < n → 0 <= f(i), i: ℕ, hi: i < n): f(i) <= ∑ j < n, f(j) {
         match n generalizing (h, hi) {
             0 => match (by omega: Empty) {},

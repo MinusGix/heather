@@ -44,7 +44,6 @@
 import self::log2;
 import std::algebra;
 import std::algebra::field;
-import std::algebra::field::{ half };
 import std::num;
 import std::num::facts;
 
@@ -441,7 +440,6 @@ namespace OrderedField<K: OrderedField> {
     theorem three_halves_linear({ T: ℕ → K }, { c: K }, hc: 0 <= c, start: 0 <= T(0), step: ∀ n: ℕ, 0 < n → T(n) <= 3 * T(n / 2) + c * K.of_nat(n), n: ℕ):
         T(n) <= 3 ^ Succ(n.log2()) * (T(0) + 2 * c)
     {
-        let twice := half_add_half((3: K));
         have cut: Recurrence(T, 3, 2, λ n => c * K.of_nat(n) ^ 1) := Recurrence {
             start: start,
             parts: by linarith,
@@ -449,7 +447,7 @@ namespace OrderedField<K: OrderedField> {
             own: λ n => by linarith(K.mul_nonneg(hc, K.of_nat_nonneg(n))),
             step: λ n pos => by linarith(step(n, pos)),
         };
-        cut.bottom_heavy(r := half(3), s := 2, by linarith(twice), by linarith, by linarith(twice), Nat::lt_two_pow_log2(n))
+        cut.bottom_heavy(r := 3 / 2, s := 2, by linarith, by linarith, by linarith, Nat::lt_two_pow_log2(n))
     }
 }
 
