@@ -66,10 +66,10 @@ theorem k0_batch_eq_of_eqb(a, b: Nat, h: k0_nat_eqb(a, b) == True): a == b { eqS
 
 theorem splitVar(k, c, d, i: Nat): k0_traverse(lift_var(k, Succ(c)), lift_var(1, c, d, i), d) == lift_var(Succ(k), c, d, i) {
     match lt_or_ge(i, d + c) {
-        Inl(h) => by rw(through(lift_var(k, Succ(c)), d, k0_lift_var_lt(1, c, d, i, h), k0_lift_var_lt(k, Succ(c), d, i, omega())), k0_lift_var_lt(Succ(k), c, d, i, h)),
+        Inl(h) => k0_lift_var_lt(k, Succ(c), d, i, omega()),
         Inr(h) => {
             let eq: k + (1 + i) == Succ(k) + i = omega();
-            by rw(through(lift_var(k, Succ(c)), d, k0_lift_var_ge(1, c, d, i, h), k0_lift_var_ge(k, Succ(c), d, 1 + i, omega())), k0_lift_var_ge(Succ(k), c, d, i, h), eq)
+            by rw(through(lift_var(k, Succ(c)), d, Refl(), k0_lift_var_ge(k, Succ(c), d, 1 + i, omega())), eq)
         },
     }
 }
@@ -106,19 +106,19 @@ theorem k0_subst_many_nil(e: K0Expr, d: Nat): k0_subst_many(e, Nil, d) == e { Re
 
 theorem k0_subst_lift_cancel(e, v: K0Expr): k0_subst(k0_lift(e, 1, 0), v) == e { k0_sa_cancel(e, v, 0) }
 
-theorem selfSlot(d, i: Nat, h: i == d + 0): sa_var(K0Var(0), 0, d, i) == K0Var(i) {
+theorem selfSlot(d, i: Nat, h: i == d + 0): k0_lift(K0Var(0), d + 0, 0) == K0Var(i) {
     let eq: (d + 0) + 0 == i = omega();
     let v = k0_lift_var_ge(d + 0, 0, 0, 0, sameLe(0));
-    chain(hit(K0Var(0), 0, d, i, h), chain(v, cong_fn<Nat, K0Expr>(K0Var, eq)))
+    chain(v, cong_fn<Nat, K0Expr>(K0Var, eq))
 }
 
 theorem k0_eta_cancel_var(d, i: Nat): k0_traverse(sa_var(K0Var(0), 0), lift_var(1, 1, d, i), d) == K0Var(i) {
     match lt_or_ge(i, d + 1) {
         Inl(h) => match lt_or_ge(i, d + 0) {
-            Inl(q) => by rw(through(sa_var(K0Var(0), 0), d, k0_lift_var_lt(1, 1, d, i, h), k0_sa_lt(K0Var(0), 0, d, i, q))),
-            Inr(q) => by rw(through(sa_var(K0Var(0), 0), d, k0_lift_var_lt(1, 1, d, i, h), selfSlot(d, i, omega()))),
+            Inl(_) => Refl(),
+            Inr(q) => chain(rightCase(d + 0, i, K0Var(pred(i)), k0_lift(K0Var(0), d + 0, 0), omega(), lt_or_ge(d + 0, i)), selfSlot(d, i, omega())),
         },
-        Inr(h) => by rw(through(sa_var(K0Var(0), 0), d, k0_lift_var_ge(1, 1, d, i, h), k0_sa_gt(K0Var(0), 0, d, 1 + i, omega()))),
+        Inr(h) => by rw(through(sa_var(K0Var(0), 0), d, Refl(), k0_sa_gt(K0Var(0), 0, d, 1 + i, omega()))),
     }
 }
 

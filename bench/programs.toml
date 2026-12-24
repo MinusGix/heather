@@ -20,35 +20,35 @@ asks = "Two lists in step, and a multiplication"
 item = "word"
 forms = ["dot"]
 why = """Each round copies the index twice and clears two words that are clear already, 12 instructions for gcc's 7."""
-code = "db948bae0009f568"
+code = "b667a654ce638784"
 
 [prefix_sums]
 asks = "A total that is also stored in each round"
 item = "word"
 forms = ["prefix_sums"]
 why = """Each round copies the index twice, and has its test at the top and a jump at the bottom. The rest is what gcc does."""
-code = "516ac0917f72dc4b"
+code = "933591d114647e53"
 
 [copy_bytes]
 asks = "Is a loop recognised as a copy?"
 item = "byte"
 forms = ["copy_bytes"]
 why = """One byte goes over in each round, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same."""
-code = "dc375d57b6bb8668"
+code = "ce28a10230a596d3"
 
 [reverse]
 asks = "Two places that move towards each other"
 item = "word"
 forms = ["reverse"]
 why = """As fast as gcc -O2, although the place on the right is computed anew in each round. Vectors make it 2.4 to 6.5 times as fast."""
-code = "2c577231cfc5feb6"
+code = "01271484bbc00365"
 
 [find_byte]
 asks = "A loop with two ways out"
 item = "byte"
 forms = ["find_byte"]
 why = """`i < n && …` becomes a 0 or a 1, and then a second test asks which. That is 12 instructions for a byte, and gcc needs 5."""
-code = "e87f20bd47e52906"
+code = "6fb2977bc8cdafab"
 
 [count_bits]
 asks = "An instruction that not every processor has"
@@ -69,42 +69,42 @@ asks = "A table of constants, and a load that waits for another"
 item = "byte"
 forms = ["crc32", "crc32_lent"]
 why = """As fast as gcc, since each byte waits for the load before it. The table comes from the caller, because the compiler refuses a table of constants."""
-code = "40a69b68289a779c"
+code = "4ee52f779e2d50c2"
 
 [sha256_block]
 asks = "Eight values that change places, rotations, and too few registers"
 item = "byte"
 forms = ["sha256_block"]
 why = """There are more values than registers, so some go to the stack and back in each round, and a rotation takes five instructions and not one. The constants come from the caller, since tables are refused."""
-code = "98eb861897879658"
+code = "35aeacc20093c0b0"
 
 [lower_bound]
 asks = "Branches that nobody can predict"
 item = "search"
 forms = ["lower_bound"]
 why = """Each round divides by 2 with `div`, which is slow and works only with two fixed registers. And it makes its test with 0s and 1s."""
-code = "1287342d0e483d92"
+code = "ac77c512d79abe25"
 
 [hash_probe]
 asks = "Multiply, mask, and load from memory that isn't in the cache"
 item = "lookup"
 forms = ["hash_probe"]
 why = """Three times the instructions of gcc, because the test is made with 0s and 1s, and still as fast. The time goes into jumps that nobody can predict."""
-code = "157f1096b392aa17"
+code = "8bc0671d8aad762a"
 
 [parse_decimal]
 asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
 why = """In each round the digit is loaded three times, and the test, which has five parts joined with `&&` and `||`, passes from one part to the next as a 0 or a 1."""
-code = "1b42b01f67e87207"
+code = "8bcd9bb5fd742a50"
 
 [utf8_valid]
 asks = "Many tests in a row"
 item = "byte"
 forms = ["utf8_valid"]
 why = """Each round loads four bytes, with a test for each, before it asks whether the first is a letter by itself. gcc asks that first, and needs 7 instructions for a byte where we need 37."""
-code = "ce6d329a8bb1beee"
+code = "5ee7c9c2c956442c"
 
 [base64]
 asks = "Bytes cut into pieces, and four stores in a round"
@@ -117,53 +117,53 @@ asks = "A swap that happens half of the time"
 item = "word"
 forms = ["bubble_pass", "bubble_pass_always"]
 why = """gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. With an index it waits, in our code and in Rust's."""
-code = "bd96ab1326f24b4b"
+code = "88b1329f9f46eadb"
 
 [insertion_sort]
 asks = "A short loop inside a loop, on one buffer"
 item = "word"
 forms = ["insertion_sort"]
 why = """The test of the inner loop has three parts and is made with 0s and 1s. In each round a register goes to the stack and back, and the word is loaded twice: once for the test and once to move it."""
-code = "29d27d81840cb225"
+code = "805c851a52731980"
 
 [quicksort]
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
 why = """The test of the loop in `partition` has three parts and is made with 0s and 1s, and a register goes to the stack and back in each round."""
-code = "5cc6c24f882c9159"
+code = "9082bfb7db4a450a"
 
 [merge]
 asks = "Three buffers, and two places that move by turns"
 item = "word"
 forms = ["merge"]
 why = """The test is made with 0s and 1s, and a register goes to the stack and back in each round. That costs little next to the jump that nobody can predict: which of the two words is smaller."""
-code = "1b679ed2e5fadb9f"
+code = "41b246015da1c266"
 
 [sieve]
 asks = "Stores with a stride, in a loop inside a loop"
 item = "byte"
 forms = ["sieve"]
 why = """The test of the inner loop is made with 0s and 1s, and the 1 that it stores is put into a register in each round."""
-code = "8371a5eb96b110a7"
+code = "de28046f166432f8"
 
 [matmul]
 asks = "Three loops, and places that are computed from two counters"
 item = "product"
 forms = ["matmul_32", "row_by_column"]
 why = """Each round multiplies by 32 twice to find its places, and three registers go to the stack and back. gcc uses vectors even with -O2, since it knows that there are 32 rounds."""
-code = "78843e2cac679fb3"
+code = "eef60e93428c4cdd"
 
 [levenshtein]
 asks = "Choosing the least of three, and a row that is read and written"
 item = "entry"
 forms = ["levenshtein"]
 why = """Faster than gcc -O2, although two registers go to the stack and back in each round. gcc chooses the least of three without a jump, and then probably waits for the entry before. We jump, and the processor can guess."""
-code = "e166b64166d15312"
+code = "cf25cc2a93f68b4c"
 
 [add_big]
 asks = "A carry from one word to the next"
 item = "word"
 forms = ["add_big", "add_big_to"]
 why = """The carry comes from two jumps that nobody can predict, and gcc and Rust find it without one. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two."""
-code = "9b7de469066cd19c"
+code = "734a4f2cb4f25e2c"

@@ -983,6 +983,20 @@ impl Arena {
         Ok(found)
     }
 
+    /// Whether a variable is written in a term. What a hole could mention
+    /// doesn't count.
+    pub(super) fn mentions(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        if self.about[x.index()].loose <= index { return Ok(false) }
+        self.tick(d)?;
+        if matches!(self.head_of(x), Meta(_)) { return Ok(false) }
+        let mut found = self.get(x) == Var(index);
+        self.get(x).map(|child, bind| {
+            found = found || self.mentions(child, index + bind, d + 1)?;
+            Ok(child)
+        })?;
+        Ok(found)
+    }
+
     /// Whether the type of a later argument mentions the one before `rest`.
     pub fn arguments_need(&mut self, mut rest: ExprId, d: usize) -> Result<bool> {
         let mut index = 0;

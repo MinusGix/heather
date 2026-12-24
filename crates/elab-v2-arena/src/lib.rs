@@ -55,6 +55,7 @@ use heather_trace as trace;
 use heather_k1::hash::HashMap;
 use names::Names;
 mod nominal;
+mod values;
 pub use nominal::parents;
 mod side;
 mod solve;
@@ -1040,6 +1041,8 @@ struct Elab<'a, 'b> {
     ends: Vec<(Index, std::rc::Rc<lend::Ending>)>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
+    // The names of the equations in `match h: x { … }` around this place.
+    equations: Vec<SymId>,
     // The names declared with `mut`.
     vars: Vec<SymId>,
     // The operators that the class being declared gives a meaning to, with the
@@ -1095,6 +1098,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             open: vec![],
             ends: vec![],
             moved: vec![],
+            equations: vec![],
             vars: vec![],
             guessed: vec![],
             leaves: false,
@@ -1362,7 +1366,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len()];
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
@@ -1390,6 +1394,7 @@ impl<'a> Elab<'a, '_> {
             self.splits.truncate(sizes[13]);
             self.notes.truncate(sizes[14]);
             if let Some(w) = &mut *self.module.written.borrow_mut() { w.truncate(written); }
+            self.equations.truncate(sizes[15]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1508,6 +1513,8 @@ impl<'a> Elab<'a, '_> {
         self.a.tick(d)?;
         if !self.guessed.is_empty() { self.reconsider(i, t, d)? }
         match &self.ast[i].kind {
+            X::Path(path) if let [name] = path.as_slice() && self.equations.contains(&name.kind)
+                && let Some(x) = self.settled_equation(name.kind, t, d)? => return Ok(x),
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
@@ -1673,8 +1680,8 @@ impl<'a> Elab<'a, '_> {
                 init,
                 fields,
             } => return self.corec(target, *init, fields, t, d + 1),
-            X::Match(x, n, motive, arms) => {
-                return self.cases((*x, n), arms, *motive, Some(t), d + 1).map(|r| r.0);
+            X::Match(..) => {
+                return self.cases(i, Some(t), d + 1).map(|r| r.0);
             }
             _ => (),
         }
@@ -1749,7 +1756,8 @@ impl<'a> Elab<'a, '_> {
         }
         // An explicit reflexivity proof can have convertible endpoints
         // (e.g. a projection of a constructed record). Check its carrier
-        // here and leave endpoint reduction to the kernel.
+        // here and leave endpoint reduction to the kernel. A name says what
+        // it proves, so that has to fit.
         if self.module.has_parents && let Global(from, _) = self.a.head_of(u)
             && self.module.families.get(&from).is_some_and(|f| !f.parents.is_empty())
             && let Global(to, _) = self.a.head_of(t) && from != to
@@ -1763,7 +1771,7 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
-        if let Refl(carrier, _) = self.a.get(x)
+        if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
         {
@@ -1960,8 +1968,8 @@ impl<'a> Elab<'a, '_> {
                 self.block_end = prev;
                 return out;
             }
-            X::Match(x, n, motive, arms) if n.is_empty() => {
-                return self.cases((*x, n), arms, *motive, None, d);
+            X::Match(_, n, ..) if n.is_empty() => {
+                return self.cases(i, None, d);
             }
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), None, d),
             X::Project(..) | X::Generic(..) | X::Universes(..) | X::Unary(s::Unary::Explicit, _) => return self.call(i, &[], false, d),

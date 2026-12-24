@@ -1,6 +1,6 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 04:34 UTC, commit 6d037cb67  
+2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.27 (1.31) | 0.99 (1.00) | 1.00 (1.00) | 1.00 (1.00) |
-| 131,072 | 1.30 (1.40) | 0.98 (1.15) | 0.98 (0.98) | 0.85 (0.98) |
-| 4,194,304 | 2.00 (5.34) | 1.15 (2.01) | 1.17 (1.31) | 1.20 (4.04) |
+| 4,096 | 1.22 (1.27) | 0.94 (1.00) | 0.95 (1.00) | 1.00 (1.00) |
+| 131,072 | 1.27 (1.30) | 0.90 (0.98) | 0.98 (1.01) | 0.97 (0.98) |
+| 4,194,304 | 4.17 (5.20) | 1.22 (1.26) | 1.16 (1.45) | 1.15 (1.40) |
 | instructions | 9.05 | 5.02 | 5.02 | 2.44 |
 | bytes of code | 85 | 31 | 31 | 127 |
 
@@ -55,33 +55,35 @@ In front of each instruction is how often it runs for one word. A dot stands for
 
 ```
 Heather                                      gcc -O2
-       ·  call 402147 <prefix_sums+0x47>            ·  test rsi,rsi
-       ·  cmp eax,0x0                               ·  je L2
-       ·  jne L1                                    ·  lea rdx,[rdi+rsi*4]
-          ud2                                       ·  xor eax,eax
-L1:                                                 ·  nop DWORD PTR [rax+rax*1+0x0]
-       ·  mov rax,0x0                        L1:
-       ·  mov rcx,0x0                            1.00  add eax,DWORD PTR [rdi]
-L2:                                              1.00  add rdi,0x4
-    1.00  cmp rax,rdx                            1.00  mov DWORD PTR [rdi-0x4],eax
-    1.00  jae L3                                 1.00  cmp rdi,rdx
-    1.00  mov r8,rax                             1.00  jne L1
-    1.00  add r8,0x1                         L2:
-    1.00  mov r9d,DWORD PTR [rdi+rax*4]             ·  ret
-    1.00  add ecx,r9d                                  nop
-    1.00  mov DWORD PTR [rdi+rax*4],ecx
-    1.00  mov rax,r8
-    1.00  jmp L2
-L3:
+L1:                                                 ·  test rsi,rsi
+       ·  mov rax,0x0                               ·  je L2
+       ·  mov rcx,0x0                               ·  lea rdx,[rdi+rsi*4]
+L2:                                                 ·  xor eax,eax
+    1.00  cmp rax,rdx                               ·  nop DWORD PTR [rax+rax*1+0x0]
+    1.00  jae L3                             L1:
+    1.00  mov r8,rax                             1.00  add eax,DWORD PTR [rdi]
+    1.00  add r8,0x1                             1.00  add rdi,0x4
+    1.00  mov r9d,DWORD PTR [rdi+rax*4]          1.00  mov DWORD PTR [rdi-0x4],eax
+    1.00  add ecx,r9d                            1.00  cmp rdi,rdx
+    1.00  mov DWORD PTR [rdi+rax*4],ecx          1.00  jne L1
+    1.00  mov rax,r8                         L2:
+    1.00  jmp L2                                    ·  ret
+L3:                                                    nop
        ·  mov rax,rdi
        ·  mov rdx,rsi
        ·  ret
+L4:
        ·  mov rax,0x0
        ·  cmp rdx,rsi
        ·  setbe al
        ·  ret
+a call starts here:
+       ·  call L4
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
           cs nop WORD PTR [rax+rax*1+0x0]
           nop
 ```
 
-`code` in bench/programs.toml is `516ac0917f72dc4b` for this machine code.
+`code` in bench/programs.toml is `933591d114647e53` for this machine code.

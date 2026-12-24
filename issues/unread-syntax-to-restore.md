@@ -19,7 +19,7 @@ Each needs a decision: give it a meaning, or remove it from the parser, the form
 | Before a declaration | `partial`, `owned`, `runtime`, `pkg`, `evidence`, `csimp`, `rule`, `meta`, `regex`, `native_regex`, `native_matcher`, `register def`, `laid` and any other word |
 | Declarations | `codata`, `datarepr`, `designation … at`, `def x = …` without a type, `depth`, `unfolding`, `varies`, `out`, `fn` as a field, `spec` before a field, `move` before a parameter, `(x: A, y: B)` as a result, `import … as`, `import … for tactics` |
 | Statements | `let { … }`, `cases`, `invert`, `suffices`, `require`, `let code`, `invariant` ([[loop-invariant-in-source-k1]]) |
-| Patterns | `C { … }`, `[a, ..rest]`, `match h: x as …` ([[match-arm-equation-k1]]) |
+| Patterns | `C { … }`, `[a, ..rest]`, `match h: x as …` (without `as` it works, and that is enough) |
 | Expressions | `·`, `decreasing`, `within`, `a[i..]` and `a[..i]`, `⟨x \|⟩`, `.. := x` in an update, `code` ([[match-on-a-name-called-code]]), `$x`, `move x`, `copy x`, `&{…} T`, `all_goals` |
 
 `let { a, b } := x` is the first to consider. Patterns can name their fields now, as in `C(a := x, ..)`, so its meaning is there already.

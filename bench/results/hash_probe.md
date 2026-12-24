@@ -1,6 +1,6 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 04:34 UTC, commit 6d037cb67  
+2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one lookup: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 42.52 (50.57) | 42.89 (43.38) | 41.48 (48.74) | 45.77 (46.62) |
-| 65,536 | 42.97 (51.35) | 44.96 (48.56) | 43.14 (52.04) | 47.74 (49.15) |
-| 2,097,152 | 68.75 (86.08) | 68.14 (86.87) | 72.00 (78.40) | 72.53 (81.09) |
+| 2,048 | 42.64 (54.30) | 46.69 (47.09) | 42.58 (45.66) | 46.28 (48.37) |
+| 65,536 | 43.17 (51.30) | 46.55 (50.61) | 44.60 (46.82) | 48.72 (53.44) |
+| 2,097,152 | 69.73 (84.24) | 72.28 (80.13) | 66.03 (73.71) | 70.88 (79.68) |
 | instructions | 58.72 | 18.91 | 18.91 | 22.78 |
 | bytes of code | 150 | 62 | 61 | 78 |
 
@@ -57,33 +57,29 @@ In front of each instruction is how often it runs for one lookup. A dot stands f
 
 ```
 Heather                                      gcc -O2
-    1.00  call 4023c8 <hash_probe+0x88>          1.00  movabs rax,0x9e3779b97f4a7c15
-    1.00  cmp eax,0x0                            1.00  imul rax,rdx
-    1.00  jne L1                                 1.00  shr rax,0x20
-          ud2                                    1.00  and rax,rsi
-L1:                                              1.00  mov rcx,QWORD PTR [rdi+rax*8]
-    1.00  movabs rax,0x9e3779b97f4a7c15          1.00  test rcx,rcx
-    1.00  mov rsi,rcx                            1.00  je L3
-    1.00  imul rsi,rax                           0.84  cmp rdx,rcx
-    1.00  shr rsi,0x20                           0.84  jne L2
-    1.00  and rsi,rdx                            0.41  ret
-    1.00  mov rax,0x0                                  nop DWORD PTR [rax+0x0]
-L2:                                          L1:
-    2.41  mov r8,rsi                             1.09  cmp rcx,rdx
-    2.41  and r8,rdx                             1.09  je L3
-    2.41  mov r8,QWORD PTR [rdi+r8*8]        L2:
-    2.41  mov r9,0x0                             1.41  add rax,0x1
-    2.41  cmp rax,rdx                            1.41  and rax,rsi
-    2.41  setb r9b                               1.41  mov rcx,QWORD PTR [rdi+rax*8]
+L1:                                              1.00  movabs rax,0x9e3779b97f4a7c15
+    1.00  movabs rax,0x9e3779b97f4a7c15          1.00  imul rax,rdx
+    1.00  mov rsi,rcx                            1.00  shr rax,0x20
+    1.00  imul rsi,rax                           1.00  and rax,rsi
+    1.00  shr rsi,0x20                           1.00  mov rcx,QWORD PTR [rdi+rax*8]
+    1.00  and rsi,rdx                            1.00  test rcx,rcx
+    1.00  mov rax,0x0                            1.00  je L3
+L2:                                              0.84  cmp rdx,rcx
+    2.41  mov r8,rsi                             0.84  jne L2
+    2.41  and r8,rdx                             0.41  ret
+    2.41  mov r8,QWORD PTR [rdi+r8*8]                  nop DWORD PTR [rax+0x0]
+    2.41  mov r9,0x0                         L1:
+    2.41  cmp rax,rdx                            1.09  cmp rcx,rdx
+    2.41  setb r9b                               1.09  je L3
+    2.41  mov r10,0x0                        L2:
+    2.41  cmp r8,rcx                             1.41  add rax,0x1
+    2.41  setne r10b                             1.41  and rax,rsi
+    2.41  and r9d,r10d                           1.41  mov rcx,QWORD PTR [rdi+rax*8]
     2.41  mov r10,0x0                            1.41  test rcx,rcx
-    2.41  cmp r8,rcx                             1.41  jne L1
+    2.41  cmp r8,0x0                             1.41  jne L1
     2.41  setne r10b                         L3:
     2.41  and r9d,r10d                           0.59  ret
-    2.41  mov r10,0x0                                  xchg ax,ax
-    2.41  cmp r8,0x0
-    2.41  setne r10b
-    2.41  and r9d,r10d
-    2.41  cmp r9b,0x0
+    2.41  cmp r9b,0x0                                  xchg ax,ax
     2.41  je L3
     1.41  add rsi,0x1
     1.41  add rax,0x1
@@ -92,11 +88,17 @@ L3:
     1.00  mov rax,rsi
     1.00  and rax,rdx
     1.00  ret
+L4:
     1.00  mov rax,0x0
     1.00  cmp rdx,rsi
     1.00  setb al
     1.00  ret
+a call starts here:
+    1.00  call L4
+    1.00  cmp eax,0x0
+    1.00  jne L1
+          ud2
           cs nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `157f1096b392aa17` for this machine code.
+`code` in bench/programs.toml is `8bc0671d8aad762a` for this machine code.

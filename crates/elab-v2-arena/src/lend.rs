@@ -833,11 +833,11 @@ impl<'a> Elab<'a, '_> {
 
     /// A `match` whose arms all end like this.
     pub(super) fn arms(&mut self, i: Index, goal: E, end: Ending, d: usize) -> Result<E> {
-        let X::Match(x, names, motive, arms) = &self.ast[i].kind else { unreachable!() };
+        let X::Match(_, _, _, arms) = &self.ast[i].kind else { unreachable!() };
         let known = self.ends.len();
         let end = std::rc::Rc::new(end);
         self.ends.extend(arms.iter().map(|a| (a.kind.body, end.clone())));
-        let x = self.cases((*x, names), arms, *motive, Some(goal), d)?.0;
+        let x = self.cases(i, Some(goal), d)?.0;
         self.ends.truncate(known);
         Ok(x)
     }

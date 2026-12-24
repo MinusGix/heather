@@ -1,6 +1,6 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 04:34 UTC, commit 6d037cb67  
+2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 4.27 (4.45) | 4.24 (4.89) | 0.30 (0.30) | 2.21 (2.25) |
-| 65,536 | 4.30 (5.73) | 4.50 (5.27) | 0.26 (0.29) | 2.19 (2.25) |
-| 2,097,152 | 13.12 (14.77) | 13.83 (16.96) | 1.24 (1.64) | 3.01 (3.94) |
+| 2,048 | 4.17 (4.34) | 4.19 (4.58) | 0.30 (0.30) | 2.22 (2.23) |
+| 65,536 | 4.29 (4.31) | 4.41 (4.53) | 0.28 (0.30) | 2.16 (2.19) |
+| 2,097,152 | 16.04 (16.67) | 13.95 (15.27) | 0.92 (1.00) | 3.46 (4.14) |
 | instructions | 28.02 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 148 | 74 | 193 | 386 |
 
@@ -89,7 +89,7 @@ L1:                                                 ·  push rbx
     1.00  shr r8,1                           L1:
     1.00  movabs r9,0x5555555555555555           1.00  mov rdi,QWORD PTR [rbx]
     1.00  and r8,r9                              1.00  add rbx,0x8
-    1.00  sub rax,r8                             1.00  call 402130 <__popcountdi2>
+    1.00  sub rax,r8                             1.00  call <__popcountdi2>
     1.00  mov r8,rax                             1.00  cdqe
     1.00  shr r8,0x2                             1.00  add rbp,rax
     1.00  movabs r9,0x3333333333333333           1.00  cmp r12,rbx

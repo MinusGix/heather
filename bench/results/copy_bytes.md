@@ -1,6 +1,6 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-24 04:34 UTC, commit 6d037cb67  
+2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.96 (0.99) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
-| 524,288 | 0.98 (1.50) | 0.07 (0.07) | 0.06 (0.07) | 0.06 (0.07) |
-| 16,777,216 | 1.87 (2.09) | 0.24 (0.26) | 0.24 (0.28) | 0.23 (0.29) |
+| 16,384 | 0.93 (0.99) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
+| 524,288 | 0.97 (1.67) | 0.07 (0.08) | 0.07 (0.07) | 0.07 (0.08) |
+| 16,777,216 | 1.84 (2.07) | 0.25 (0.28) | 0.25 (0.26) | 0.23 (0.26) |
 | instructions | 8.22 | 0.10 | 0.10 | 0.09 |
 | bytes of code | 270 | 17 | 17 | 12 |
 
@@ -71,30 +71,22 @@ In front of each instruction is how often it runs for one byte. A dot stands for
 
 ```
 Heather                                     gcc -O2
-       ·  call 40216e <copy_bytes+0x6e>            ·  test rdx,rdx
-       ·  cmp eax,0x0                              ·  je L1
-       ·  jne L1                                   ·  jmp <_init+0x38>
-          ud2                                         nop WORD PTR [rax+rax*1+0x0]
-L1:                                         L1:
-       ·  call 40214f <copy_bytes+0x4f>               ret
-       ·  cmp eax,0x0                                 cs nop WORD PTR [rax+rax*1+0x0]
-       ·  jne L2                                      nop DWORD PTR [rax+rax*1+0x0]
-          ud2                                      ·  in .plt
-L2:                                             0.08  in __memcpy_avx512_unaligned_erms
-       ·  mov rax,0x0
+L1:                                                ·  test rdx,rdx
+       ·  mov rax,0x0                              ·  je L1
+L2:                                                ·  jmp <_init+0x38>
+    1.00  cmp rax,r8                                  nop WORD PTR [rax+rax*1+0x0]
+    1.00  jae L3                            L1:
+    1.00  mov rcx,rax                                 ret
+    1.00  add rcx,0x1                                 cs nop WORD PTR [rax+rax*1+0x0]
+    1.00  movzx r9d,BYTE PTR [rdx+rax*1]              nop DWORD PTR [rax+rax*1+0x0]
+    1.00  mov BYTE PTR [rdi+rax*1],r9b             ·  in .plt
+    1.00  mov rax,rcx                           0.08  in __memcpy_avx512_unaligned_erms
+    1.00  jmp L2
 L3:
-    1.00  cmp rax,r8
-    1.00  jae L4
-    1.00  mov rcx,rax
-    1.00  add rcx,0x1
-    1.00  movzx r9d,BYTE PTR [rdx+rax*1]
-    1.00  mov BYTE PTR [rdi+rax*1],r9b
-    1.00  mov rax,rcx
-    1.00  jmp L3
-L4:
        ·  mov rax,rdi
        ·  mov rdx,rsi
        ·  ret
+L4:
        ·  mov rax,0x0
        ·  cmp r8,rsi
        ·  setbe al
@@ -103,6 +95,7 @@ L4:
        ·  setbe r10b
        ·  and eax,r10d
        ·  ret
+L5:
        ·  sub rsp,0x20
        ·  mov rax,0x1
        ·  mov r10,rsi
@@ -136,12 +129,22 @@ L4:
        ·  mov r14,QWORD PTR [rsp+0x10]
        ·  mov r15,QWORD PTR [rsp+0x8]
        ·  cmp al,0x0
-       ·  je L5
+       ·  je L6
        ·  mov rax,0x1
-L5:
+L6:
        ·  add rsp,0x20
        ·  ret
+a call starts here:
+       ·  call L5
+       ·  cmp eax,0x0
+       ·  jne L7
+          ud2
+L7:
+       ·  call L4
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
           xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `dc375d57b6bb8668` for this machine code.
+`code` in bench/programs.toml is `ce28a10230a596d3` for this machine code.
