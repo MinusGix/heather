@@ -958,6 +958,39 @@ int main(void) {
 }
 "#;
 
+/// `lower_bound` of std::cost is written for any kind of number, any elements and any comparison
+/// that it is lent. On words that must not cost anything: the object files are equal, byte for byte.
+#[test]
+fn a_program_for_any_kind_of_number_is_as_good_as_one_for_words() {
+    let any = r#"
+import std::word;
+import std::cost::lower_bound;
+import std::cost::operation;
+struct Less { }
+instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (BitVec::unsigned_lt_bit(p.fst, p.snd), less) }
+fn place_of(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+"#;
+    let words = r#"
+import std::word;
+fn place_of(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if xs[m] < key { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+"#;
+    let built = |test: &str, text: &str| {
+        let at = Place::new(test);
+        at.write("search.hthr", text);
+        at.ok(&["build", "search.hthr", "--export", "place_of", "--obj", "search.o"]);
+        fs::read(at.0.join("search.o")).unwrap()
+    };
+    assert!(built("any-number", any) == built("words", words), "`lower_bound` at u64 has other code than the search written for u64");
+}
+
 #[test]
 fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     let at = Place::new("chosen");
