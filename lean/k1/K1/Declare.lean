@@ -345,5 +345,6 @@ def Signature.extend (D : Signature) (n : Nat) (a : Nominal.Added) : Signature w
   rule i := if n ≤ i ∧ i < n + a.count then a.rule (i - n) else D.rule i
   struct i := if n ≤ i ∧ i < n + a.count then a.struct (i - n) else D.struct i
   usable := D.usable
+  top := D.top
 
 end K1

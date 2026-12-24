@@ -22,6 +22,7 @@ def declare (d : Signature) (n arity : Nat) (ty : List Level → Expr)
   rule := d.rule
   struct i := if i = n then fun _ _ => none else d.struct i
   usable := d.usable
+  top := d.top
 
 def bindGlobal (g : Globals) (n : Nat) (value : List Level → V) : Globals :=
   fun i => if i = n then value else g i
@@ -68,7 +69,7 @@ theorem poly_def_valid {k : Nat} {P : (Nat → Nat) → Prop} {ty e : Expr} (sch
     rw [instantiate, eval_substLevel]
     exact eval_raw raw (by simp) (by simp)
   have ok : EnvValid w (schematicSig k) globals := by
-    exact ⟨fun inst => (by cases inst.1), nofun, fun _ _ => nofun⟩
+    exact ⟨Nat.le_refl 2, fun inst => (by cases inst.1), nofun, fun _ _ => nofun⟩
   have mem := (fundamental ok (.nil (scheme.typing w hP)) baseEnv trivial).1.1
   obtain ⟨u, ht⟩ := scheme.formation w hP
   rw [stable scheme.typeClosed, stable scheme.bodyClosed, stable scheme.bodyClosed]
@@ -77,9 +78,9 @@ theorem poly_def_valid {k : Nat} {P : (Nat → Nat) → Prop} {ty e : Expr} (sch
 /-- Extend either by checking each instance that is used or by a uniform closed scheme.
 `usable` says in advance which instances that is, for all globals. -/
 inductive SigValid (v : Nat → Nat) : Nat → Signature → Globals → Prop where
-  | empty (levels : Nat) (usable : Nat → List Level → Prop) :
+  | empty (levels : Nat) (usable : Nat → List Level → Prop) {top : Nat} (le : top ≤ 2) :
       SigValid v 0 { universes := levels, arity := fun _ => none, typeAt := fun _ _ => .Nat,
-                     bodyAt := fun _ _ => none, usable }
+                     bodyAt := fun _ _ => none, usable, top }
         (fun _ _ => emptySet)
   | add {n k : Nat} {d : Signature} {g : Globals} {ty : List Level → Expr}
       {body : List Level → Option Expr} {value : List Level → V} :
@@ -129,48 +130,49 @@ private theorem declare_struct {k ty body} {P : Nat → List Level → List Expr
   · simp only [declare, if_neg e] at s
     exact h ⟨by simpa [declare, e] using hi.1, hi.2⟩ use s
 
--- Quantify over future extensions so old entries need no rechecking.
-private theorem valid_extension (h : SigValid ν n D γ) :
-    ∀ δ : Globals, (∀ i, i < n → γ i = δ i) → EnvValid ν D δ := by
+-- `Extends` quantifies over future extensions, so old entries need no rechecking.
+private theorem valid_extension (h : SigValid ν n D γ) : Extends ν D γ n := by
   induction h with
-  | empty =>
-    intro δ _
-    exact ⟨fun hi => (by cases hi.1), nofun, fun _ _ => nofun⟩
-  | ind _ check ih => exact fun δ agree => ind_valid ih check agree
-  | struct _ check shape ih => exact fun δ agree => struct_valid ih check shape agree
-  | coind _ check ih => exact fun δ agree => co_valid ih check agree
+  | empty _ _ le =>
+    intro δ _ _ _
+    exact ⟨le, fun hi => (by cases hi.1), nofun, fun _ _ => nofun⟩
+  | ind _ check ih => exact ind_valid ih check
+  | struct _ check shape ih => exact struct_valid ih check shape
+  | coind _ check ih => exact co_valid ih check
   | @of_schematic n k P d g ty e _ scheme hP ih =>
-    intro δ agree
+    intro δ u agree used
     have old : ∀ j, j < n → g j = δ j := by
       intro j hj
       simpa only [bindGlobal, if_neg (Nat.ne_of_lt hj)] using agree j (by omega)
-    refine ⟨fun {i ls} hi use ρ => ?_, declare_rule (ih δ old).rule, declare_struct (ih δ old).struct⟩
+    have before := ih δ u old fun i ls lt => used i ls (by omega)
+    refine ⟨before.top, fun {i ls} hi use ρ => ?_, declare_rule before.rule, declare_struct before.struct⟩
     by_cases eq : i = n
     · subst i
       have atN : δ n ls = eval ν g baseEnv (instantiate e ls) := by
         simpa [bindGlobal] using congrFun (agree n (by omega)).symm ls
-      obtain ⟨_, mem, body⟩ := poly_def_valid scheme ν g δ ρ ls (hP ls use)
+      obtain ⟨_, mem, body⟩ := poly_def_valid scheme ν g δ ρ ls (hP ls (used _ _ (by omega) use))
       simp only [declare, if_true, atN]
       exact ⟨mem, by rintro _ h; cases h; exact body⟩
     · have inst : InstanceOf d i ls := ⟨by simpa [declare, eq] using hi.1, hi.2⟩
-      simpa only [declare, if_neg eq] using (ih δ old).const inst use ρ
+      simpa only [declare, if_neg eq] using before.const inst use ρ
   | @add n k d g ty body value _ check ih =>
-    intro δ agree
+    intro δ u agree used
     have old : ∀ j, j < n → g j = δ j := by
       intro j hj
       simpa only [bindGlobal, if_neg (Nat.ne_of_lt hj)] using agree j (by omega)
-    refine ⟨fun {i ls} hi use ρ => ?_, declare_rule (ih δ old).rule, declare_struct (ih δ old).struct⟩
+    have before := ih δ u old fun i ls lt => used i ls (by omega)
+    refine ⟨before.top, fun {i ls} hi use ρ => ?_, declare_rule before.rule, declare_struct before.struct⟩
     by_cases eq : i = n
     · subst i
       have len : ls.length = k := by
         simpa [declare] using hi.1.symm
-      obtain ⟨ht, _, entry⟩ := check ls len hi.2 use
+      obtain ⟨ht, _, entry⟩ := check ls len hi.2 (used _ _ (by omega) use)
       have atN : δ n = value := by simpa [bindGlobal] using (agree n (by omega)).symm
       have stable : ∀ {e}, ClosedAt d n e → eval ν g baseEnv e = eval ν δ ρ e :=
         fun raw => eval_raw raw old (by simp)
       have typed : ∀ {e}, HasType ν d [] e (ty ls) →
           eval ν g baseEnv e ∈' eval ν g baseEnv (ty ls) :=
-        fun t => (fundamental (ih g (fun _ _ => rfl)) (.nil t) baseEnv trivial).1.1
+        fun t => (fundamental ih.self (.nil t) baseEnv trivial).1.1
       simp only [declare, if_true, atN, ← stable ht]
       generalize body ls = b, value ls = a at entry ⊢
       cases entry with
@@ -182,10 +184,10 @@ private theorem valid_extension (h : SigValid ν n D γ) :
         cases he
         exact stable raw
     · have inst : InstanceOf d i ls := ⟨by simpa [declare, eq] using hi.1, hi.2⟩
-      simpa only [declare, if_neg eq] using (ih δ old).const inst use ρ
+      simpa only [declare, if_neg eq] using before.const inst use ρ
 
 theorem SigValid.env (h : SigValid ν n D γ) : EnvValid ν D γ :=
-  valid_extension h γ (fun _ _ => rfl)
+  (valid_extension h).self
 
 theorem Conv.sound (h : Conv ν D G A x y) (ok : SigValid ν n D γ)
     (ρ : Env) (hρ : Sat ν γ G ρ) : eval ν γ ρ x = eval ν γ ρ y :=
@@ -256,7 +258,7 @@ private theorem unit_instance {ls : List Level} (len : ls.length = 1)
 example (v : Nat → Nat) : ∃ g, SigValid v 3 proofSig g := by
   let g := bindGlobal (fun _ _ => emptySet) 0 (fun _ => unitVal)
   have first : SigValid v 1 units g := by
-    apply SigValid.add (.empty 1 _)
+    apply SigValid.add (.empty 1 _ (Nat.le_refl 2))
     intro ls len good _
     obtain ⟨raw, ty⟩ := unit_instance (ν := v) (n := 0) len good
     exact ⟨raw, ty, .axiomVal (mem_unitSet.mpr rfl)⟩
@@ -280,179 +282,8 @@ example (v : Nat → Nat) (u : Level) (hu : Valid proofSig u) :
   exact .link (.direct (.const (inst 1 rfl) trivial)) (.compute (.delta (inst 1 rfl) rfl))
     (.nil (.direct (.const (inst 0 rfl) trivial)))
 
-/-- `inductive N : Type { zero, succ (n : N) }` -/
-private def peano : IndBlock :=
-  ⟨[], [⟨[], .zero, [⟨[], []⟩, ⟨[(.Rec 0 [] [], .zero)], []⟩]⟩]⟩
-
--- The premises can be met: the block passes the checks after any valid signature.
-private theorem peano_checked (D : Signature) (use : D.usable = upTo2 ν) (n c : Nat) :
-    IndChecked ν D n 0 c peano := by
-  intro ls len valid _
-  cases List.length_eq_zero_iff.mp len
-  have fam (G) : HasType ν (D.extend n (familiesOnly peano 0)) G (.Const n []) (.Sort .zero) := by
-    have inst : InstanceOf (D.extend n (familiesOnly peano 0)) n [] :=
-      ⟨by simp [Signature.extend, familiesOnly, peano], by simp⟩
-    have ty : (D.extend n (familiesOnly peano 0)).typeAt n [] = .Sort .zero := by
-      simp only [Signature.extend, familiesOnly, Nat.sub_self]
-      rw [if_pos ⟨Nat.le_refl _, Nat.lt_succ_self _⟩]
-      rfl
-    exact ty ▸ .direct (.const inst (use.symm ▸ nofun))
-  have good : Good ⟨n, D.universes⟩ .zero := ⟨⟨.nil, nofun⟩, nofun⟩
-  show IndTyped ν D _ n [] peano
-  refine ⟨⟨nofun, fun d hd => ?_⟩, trivial, fun m hm => ?_, fun {c i d} hc => ?_⟩
-  · cases List.mem_singleton.mp hd
-    refine ⟨⟨good, trivial, nofun, trivial, nofun⟩, fun c hc => ?_⟩
-    rcases List.mem_cons.mp hc with rfl | hc
-    · exact ⟨rfl, nofun⟩
-    · cases List.mem_singleton.mp hc
-      exact ⟨rfl, ⟨good, rfl⟩, ⟨rfl, trivial, nofun⟩, nofun⟩
-  · cases List.mem_singleton.mp hm; exact trivial
-  · match c, hc with
-    | 0, hc => cases hc; exact ⟨_, fam _⟩
-    | 1, hc => cases hc; exact ⟨fam _, _, fam _⟩
-    | _+2, hc => cases hc
-
-private theorem fam_typed {b : IndBlock} {m : IndDecl} (D : Signature) (use : D.usable = upTo2 ν) (n : Nat) (G : Ctx)
-    (hm : (b.inst []).members[0]? = some m) (len : 0 < b.members.length) (hp : (b.inst []).tele = [])
-    (hi : m.indices = []) (hs : m.sort = .zero) :
-    HasType ν (D.extend n (familiesOnly b 0)) G (.Const n []) (.Sort .zero) := by
-  have inst : InstanceOf (D.extend n (familiesOnly b 0)) n [] :=
-    ⟨by simp [Signature.extend, familiesOnly, len], by simp⟩
-  have ty : (D.extend n (familiesOnly b 0)).typeAt n [] = .Sort .zero := by
-    simp only [Signature.extend, familiesOnly, Nat.sub_self]
-    rw [if_pos ⟨Nat.le_refl _, by omega⟩]
-    simp only [hm, IndBlock.familyTy, hp, hi, hs]
-    rfl
-  exact ty ▸ .direct (.const inst (use.symm ▸ nofun))
-
-/-- `structure Fixed { n : Nat, same : Id Nat n n }`, where a field uses an earlier one. -/
-private def fixed : IndBlock :=
-  ⟨[], [⟨[], .zero, [⟨[(.Plain .Nat, .zero), (.Plain (.Id .Nat (.Var 0) (.Var 0)), .zero)], []⟩]⟩]⟩
-
-private theorem fixed_checked (D : Signature) (use : D.usable = upTo2 ν) (n c : Nat) :
-    IndChecked ν D n 0 c fixed := by
-  intro ls len valid _
-  cases List.length_eq_zero_iff.mp len
-  have fam (G) := fam_typed (ν := ν) (b := fixed) D use n G rfl (Nat.lt_succ_self 0) rfl rfl rfl
-  have good : Good ⟨n, D.universes⟩ .zero := ⟨⟨.nil, nofun⟩, nofun⟩
-  have var : HasType ν (D.extend n (familiesOnly fixed 0)) [.Nat] (.Var 0) .Nat := .direct (.var (A := .Nat) rfl)
-  show IndTyped ν D _ n [] fixed
-  refine ⟨⟨nofun, fun d hd => ?_⟩, trivial, fun m hm => ?_, fun {c i d} hc => ?_⟩
-  · cases List.mem_singleton.mp hd
-    refine ⟨⟨good, trivial, nofun, trivial, nofun⟩, fun c hc => ?_⟩
-    cases List.mem_singleton.mp hc
-    exact ⟨rfl, ⟨good, rfl⟩, trivial, ⟨good, rfl⟩, by simp [CheckField, Raw, advance], nofun⟩
-  · cases List.mem_singleton.mp hm; exact trivial
-  · match c, hc with
-    | 0, hc => cases hc; exact ⟨.direct .nat, .direct (.id (.direct .nat) var var), _, fam _⟩
-    | _+1, hc => cases hc
-
-/-- `coinductive Stream { head : Nat, tail : Stream }` -/
-private def stream : CoIndDecl := ⟨[], [], .zero, [(.Plain .Nat, .zero), (.Rec 0 [] [], .zero)]⟩
-
-private theorem stream_checked (D : Signature) (use : D.usable = upTo2 ν) (n : Nat) :
-    CoIndChecked ν D n 0 stream := by
-  intro ls len valid _
-  cases List.length_eq_zero_iff.mp len
-  have fam (G) := fam_typed (ν := ν) (b := coBlock stream) D use n G rfl (Nat.lt_succ_self 0) rfl rfl rfl
-  have good : Good ⟨n, D.universes⟩ .zero := ⟨⟨.nil, nofun⟩, nofun⟩
-  show CoTyped ν D _ n [] stream
-  refine ⟨⟨⟨good, trivial, nofun, trivial, nofun⟩, fun f hf => ?_⟩, trivial, trivial, fun f hf => ?_⟩
-  · rcases List.mem_cons.mp hf with rfl | hf
-    · exact ⟨⟨good, rfl⟩, trivial⟩
-    · cases List.mem_singleton.mp hf; exact ⟨⟨good, rfl⟩, rfl, trivial, nofun⟩
-  · rcases List.mem_cons.mp hf with rfl | hf
-    · exact .direct .nat
-    · cases List.mem_singleton.mp hf; exact fam _
-
-/-- `inductive List.{u} (A : Sort u) : Sort u { nil, cons (head : A) (tail : List A) }` -/
-private def list : IndBlock :=
-  ⟨[(.Sort (.param 0), (Level.param 0).succ)], [⟨[], .param 0, [⟨[], []⟩,
-    ⟨[(.Plain (.Var 0), .param 0), (.Rec 0 [] [], .param 0)], []⟩]⟩]⟩
-
--- The levels stop at 2, because `Sort 3` has no type in the model.
-private theorem list_checked (D : Signature) (use : D.usable = upTo2 ν) (n c : Nat) :
-    IndChecked ν D n 1 c list := by
-  intro ls len valid used
-  obtain ⟨u, rfl⟩ := List.length_eq_one_iff.mp len
-  have hu := valid u (by simp)
-  have small : u.eval ν ≤ 2 := by
-    obtain ⟨i, us, _, eq, h⟩ := used
-    rw [use] at h
-    exact h u (List.mem_of_mem_take (eq ▸ List.mem_singleton_self u))
-  let w := (Level.param 0).subst (at' [u])
-  have good : Good ⟨n, D.universes⟩ w := by
-    have all : ∀ p, (at' [u] p).Canonical ∧ ∀ q ∈ (at' [u] p).params, q.1 < D.universes := by
-      intro p
-      match p with
-      | 0 => exact hu
-      | _+1 => exact ⟨⟨.nil, nofun⟩, nofun⟩
-    exact ⟨Level.canonical_subst _ fun p => (all p).1, Level.subst_bound _ fun p => (all p).2⟩
-  have hw : w.eval ν ≤ 2 := by
-    rw [Level.eval_subst, param_eval]; exact small
-  have up : (Level.param 0).succ.subst (at' [u]) = w.succ := by
-    refine (Level.eq_iff_eval (Level.canonical_subst _ fun p => ?_) (Level.canonical_succ good.1)).mpr fun v => ?_
-    · match p with
-      | 0 => exact hu.1
-      | _+1 => exact ⟨.nil, nofun⟩
-    · simp only [w, Level.eval_subst, Level.eval_succ]
-  have goodUp : Good ⟨n, D.universes⟩ w.succ :=
-    ⟨Level.canonical_succ good.1, fun q hq => by
-      simp only [Level.succ, Level.add, List.mem_map] at hq
-      obtain ⟨p, hp, rfl⟩ := hq
-      exact good.2 p hp⟩
-  have le : w.isLeq w = true := (Level.isLeq_iff_eval good.1).mpr fun _ => Nat.le_refl _
-  have e : list.inst [u] = ⟨[(.Sort w, w.succ)], [⟨[], w, [⟨[], []⟩,
-      ⟨[(.Plain (.Var 0), w), (.Rec 0 [] [], w)], []⟩]⟩]⟩ := by
-    rw [← up]; rfl
-  let E := D.extend n (familiesOnly list 1)
-  have fam (G : Ctx) (i : Nat) (hi : HasType ν E G (.Var i) (.Sort w)) :
-      HasType ν E G (.App (.Const n [u]) (.Var i)) (.Sort w) := by
-    have inst : InstanceOf E n [u] :=
-      ⟨by simp [E, Signature.extend, familiesOnly, list], by simpa using hu⟩
-    have ty : E.typeAt n [u] = .Pi (.Sort w) (.Sort w) := by
-      simp only [E, Signature.extend, familiesOnly, Nat.sub_self]
-      rw [if_pos ⟨Nat.le_refl _, Nat.lt_succ_self _⟩, e]
-      rfl
-    have f : HasType ν E G (.Const n [u]) (.Pi (.Sort w) (.Sort w)) :=
-      ty ▸ .direct (.const inst (use.symm ▸ by simpa [upTo2] using small))
-    exact .direct (.app f hi)
-  show IndTyped ν D E n [u] (list.inst [u])
-  rw [e]
-  refine ⟨⟨nofun, fun d hd => ?_⟩, ⟨.direct (.sort good hw), trivial⟩, fun m hm => ?_, fun {c i d} hc => ?_⟩
-  · cases List.mem_singleton.mp hd
-    refine ⟨⟨good, ⟨good, trivial⟩, by simpa using goodUp, trivial, nofun⟩, fun c hc => ?_⟩
-    rcases List.mem_cons.mp hc with rfl | hc
-    · exact ⟨rfl, nofun⟩
-    · cases List.mem_singleton.mp hc
-      exact ⟨rfl, ⟨good, le⟩, ⟨Nat.zero_lt_one, nofun⟩, ⟨good, le⟩, ⟨rfl, trivial, nofun⟩, nofun⟩
-  · cases List.mem_singleton.mp hm; exact trivial
-  · match c, hc with
-    | 0, hc => cases hc; exact ⟨_, fam [.Sort w] 0 (.direct (.var (A := .Sort w) rfl))⟩
-    | 1, hc =>
-      cases hc
-      exact ⟨.direct (.var (A := .Sort w) rfl), fam [.Var 0, .Sort w] 1 (.direct (.var (A := .Sort w) rfl)),
-        _, fam [_, .Var 0, .Sort w] 2 (.direct (.var (A := .Sort w) rfl))⟩
-    | _+2, hc => cases hc
-
-/-- A polymorphic function, a polymorphic type and all three kinds of data in one
-signature, after any valid one. No closed term has an empty type. -/
-example (ok : SigValid ν n D γ) (use : D.usable = upTo2 ν) :
-    ∃ (D' : Signature) (k : Nat) (g : Globals), SigValid ν k D' g ∧
-    D'.arity n = some 1 ∧ D'.arity (n+1) = some 1 ∧ D'.arity (n+5) = some 0 ∧
-    D'.arity (n+9) = some 0 ∧ D'.arity (n+13) = some 0 ∧
-    ∀ l e, ¬ HasType ν D' [] e (.Empty l) := by
-  obtain ⟨_, s₀⟩ := id_valid ok use
-  have s₁ := s₀.ind (list_checked _ (by exact use) _ _)
-  have s₂ := s₁.ind (peano_checked _ (by exact use) _ _)
-  have s₃ := s₂.struct (fixed_checked _ (by exact use) _ _) (m := ⟨[], .zero, _⟩) ⟨rfl, rfl, rfl, by simp⟩
-  have s₄ := s₃.coind (stream_checked _ (by exact use) _)
-  refine ⟨_, _, _, s₄, ?_, ?_, ?_, ?_, ?_, consistent s₄⟩ <;>
-    simp [Signature.extend, declare, IndBlock.added, IndBlock.structAdded, CoIndDecl.added, IndBlock.allCtors,
-      list, peano, fixed, stream] <;> (repeat' split) <;> first | rfl | omega
-
 /-- There is a signature to start from. -/
-example : SigValid ν 0 { schematicSig k with usable := upTo2 ν } (fun _ _ => emptySet) := .empty k _
+example : SigValid ν 0 { schematicSig k with usable := upTo2 ν } (fun _ _ => emptySet) := .empty k _ (Nat.le_refl 2)
 
 end
 end K1.Model

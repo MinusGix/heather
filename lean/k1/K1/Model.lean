@@ -28,19 +28,19 @@ variable {D E : Signature} {σ : Nat → Level} {G : Ctx} {A x y : Expr}
 theorem LevelSubst.ok (h : LevelSubst D E σ) (u : Level) : Valid E (u.subst σ) :=
   ⟨u.canonical_subst (fun i => (h.valid i).1), u.subst_bound (fun i => (h.valid i).2)⟩
 
-private theorem LevelSubst.succ (h : LevelSubst D E σ) (u : Level) :
+theorem LevelSubst.succ (h : LevelSubst D E σ) (u : Level) :
     u.succ.subst σ = (u.subst σ).succ := by
   apply (Level.eq_iff_eval (h.ok _).1 (Level.canonical_succ (h.ok _).1)).mpr
   intro v
   simp only [Level.eval_subst, Level.eval_succ]
 
-private theorem LevelSubst.max (h : LevelSubst D E σ) (u v : Level) :
+theorem LevelSubst.max (h : LevelSubst D E σ) (u v : Level) :
     (u.max v).subst σ = (u.subst σ).max (v.subst σ) := by
   apply (Level.eq_iff_eval (h.ok _).1 (Level.canonical_max (h.ok _).1 (h.ok _).1)).mpr
   intro w
   simp only [Level.eval_subst, Level.eval_max]
 
-private theorem levels_map (σ : Nat → Level) (e : Expr) (c : Nat) (f g : Nat → Nat → Expr)
+theorem levels_map (σ : Nat → Level) (e : Expr) (c : Nat) (f g : Nat → Nat → Expr)
     (h : ∀ d i, (f d i).substLevel σ = g d i) :
     (e.mapVars f c).substLevel σ = (e.substLevel σ).mapVars g c := by
   induction e generalizing c <;> simp only [Expr.mapVars, Expr.substLevel, *]
@@ -208,7 +208,7 @@ end K1
 namespace K1.Model
 
 /- The bounded calculus at a fixed level assignment. The only
-universe-producing successor rule stops at U₃. Other lookups saturate
+universe-producing successor rule stops at `D.top`, which is U₂ in the model. Other lookups saturate
 at U₃, preserving max. Erasure below forgets these restrictions. -/
 mutual
 inductive HasType (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
@@ -218,7 +218,7 @@ inductive HasType (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr →
 inductive Direct (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
   | var : G[i]? = some A → Direct ν D G (.Var i) (A.shift (i+1) 0)
   | const : InstanceOf D i ls → D.usable i ls → Direct ν D G (.Const i ls) (D.typeAt i ls)
-  | sort : Valid D u → u.eval ν ≤ 2 → Direct ν D G (.Sort u) (.Sort u.succ)
+  | sort : Valid D u → u.eval ν ≤ D.top → Direct ν D G (.Sort u) (.Sort u.succ)
   | pi : HasType ν D G A (.Sort u) → HasType ν D (A :: G) B (.Sort v) →
       Direct ν D G (.Pi A B) (.Sort (u.max v))
   | sigma : HasType ν D G A (.Sort u) → HasType ν D (A :: G) B (.Sort v) →
@@ -396,7 +396,7 @@ theorem HasType.erase (h : HasType ν D G x A) : K1.HasType D G x A :=
   (Conv.erase (.nil h)).left
 
 /-- A closed polymorphic identity, with an actual universe as its domain. -/
-theorem poly_id {u : Level} (hu : Valid D u) (small : u.eval ν ≤ 2) :
+theorem poly_id {u : Level} (hu : Valid D u) (small : u.eval ν ≤ D.top) :
     HasType ν D [] (.Lam (.Sort u) (.Lam (.Var 0) (.Var 0)))
       (.Pi (.Sort u) (.Pi (.Var 0) (.Var 1))) := by
   apply HasType.direct
@@ -597,6 +597,7 @@ theorem fits_shift {u : Limits} (v : Nat → Nat) (ρ : Env) (e : Expr) (n : Nat
 
 /-- What data types add must be true at the values of the terms it is used on. -/
 structure EnvValid (v : Nat → Nat) (d : Signature) (g : Globals) : Prop where
+  top : d.top ≤ 2
   const : ∀ {i ls}, InstanceOf d i ls → d.usable i ls → ∀ ρ : Env,
     g i ls ∈' eval v g ρ (d.typeAt i ls) ∧
     ∀ {e}, d.bodyAt i ls = some e → g i ls = eval v g ρ e
@@ -666,6 +667,7 @@ theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Related D 
   · rename_i hi hu
     exact fun ρ _ => ⟨(ok.const hi hu ρ).1, hi.2, hu⟩
   · rename_i u _ _ hu
+    have hu := Nat.le_trans hu ok.top
     intro ρ _
     simp only [eval, rank, Level.eval_succ, Nat.min_eq_left (show u.eval ν ≤ 3 by omega),
       Nat.min_eq_left (show u.eval ν + 1 ≤ 3 by omega)]

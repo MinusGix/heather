@@ -231,10 +231,11 @@ theorem project_some {a y : Expr} (s : Shape b m d) (h : b.project base k i a = 
   · cases h
 
 /-- Structures are admitted soundly. -/
-theorem struct_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → EnvValid ν D δ)
-    (chk : IndChecked ν D base k (b.structAdded base k).count b) (s : Shape b m d)
-    (agree : ∀ i, i < base + (b.structAdded base k).count → structGlobals ν g base k b i = δ i) :
-    EnvValid ν (D.extend base (b.structAdded base k)) δ := by
+theorem struct_valid (old : Extends ν D g base)
+    (chk : IndChecked ν D base k (b.structAdded base k).count b) (s : Shape b m d) :
+    Extends ν (D.extend base (b.structAdded base k)) (structGlobals ν g base k b)
+      (base + (b.structAdded base k).count) := by
+  intro δ usable agree used
   have count : (b.structAdded base k).count = 2 + d.fields.length := by
     simp [IndBlock.structAdded, s.allCtors]
   have before : ∀ i, i < base → g i = δ i := fun i hi => by
@@ -261,7 +262,7 @@ theorem struct_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) �
     have t := chk us len valid use
     have s' := s.inst us
     refine { positive_header t.positive before with
-      scopes := fun c i d hc => ?_, ok := fun ps hp => block_ok old (by simp [IndBlock.structAdded, s.members]; omega) chk len valid use hp,
+      scopes := fun c i d hc => ?_, ok := fun ps hp => block_ok old chk len valid use hp,
       fam := fun {i m'} hm => ?_, ctor := fun {c i d'} hc => ?_ }
     · obtain ⟨m, hm, hd⟩ := ctor_member hc
       exact fields_free ((t.positive.2 _ (List.mem_of_getElem? hm)).2 d hd).2
@@ -279,11 +280,13 @@ theorem struct_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) �
   have proj' (us) (j) (hj : j < (d.substLevel (at' us)).fields.length) :
       δ (base + 2 + j) us = projVal ν g (b.inst us) (d.substLevel (at' us)).fields.length j := by
     rw [lf] at hj ⊢; exact proj us j hj
-  refine (old δ before).extend (fun i ls hi len valid use ρ => ?_)
+  have use' {i ls} (hi : i < (b.structAdded base k).count) (h : usable (base + i) ls) : D.usable (base + i) ls :=
+    used _ _ (by omega) h
+  refine (old δ usable before fun i ls lt h => used i ls (by omega) h).extend (a := b.structAdded base k) (fun i ls hi len valid use ρ => ?_)
     (fun i ls args x y hi len valid use ht hr ρ fits => ?_)
     (fun i ls qs fs hi len valid _ hs ρ x y hx hy same => ?_)
   · have full {us : List Level} (len : us.length = k) : us.take k = us := List.take_of_length_le (by omega)
-    have ck := checked len valid ⟨i, ls, hi, full len, use⟩
+    have ck := checked len valid ⟨i, ls, hi, full len, use' hi use⟩
     have s' := s.inst ls
     match i, hi with
     | 0, _ =>
@@ -318,8 +321,8 @@ theorem struct_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) �
     obtain ⟨ls', vals, rfl, len', lv, hy⟩ := project_some s hr
     have valid' : ∀ l ∈ ls', Valid D l := (Fits.args fits.2.1).1.1
     have full {us : List Level} (len : us.length = k) : us.take k = us := List.take_of_length_le (by omega)
-    have ck := checked len valid ⟨_, ls, hi, full len, use⟩
-    have ck' := checked len' valid' ⟨1, ls', by omega, full len', (Fits.args fits.2.1).1.2⟩
+    have ck := checked len valid ⟨_, ls, hi, full len, use' hi use⟩
+    have ck' := checked len' valid' ⟨1, ls', by omega, full len', use' (by omega) (Fits.args fits.2.1).1.2⟩
     have s₁ := s.inst ls
     have s₂ := s.inst ls'
     rw [← Nat.add_assoc] at fits ⊢
