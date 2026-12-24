@@ -33,3 +33,10 @@ Until December 24 this also hid the tests, which came after clippy. They run fir
 ## Done when
 
 GitHub's run of a commit on `master` is green.
+
+## Log
+
+- 2026-12-24: At 98e997a14 there were eleven places: object files and the notation had added seven. All are repaired on
+  `claude/scripts`, and clippy of Rust 1.100 accepts everything with `-D warnings`. Clippy 1.97, which the cloud
+  containers have, names nine of the eleven, so they would have been seen here. But nothing outside GitHub runs
+  clippy: `scripts/test` doesn't. Close this when GitHub's run of the merged commit is green.

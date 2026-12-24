@@ -355,16 +355,6 @@ namespace Native {
     }
 
     // ## One instruction of the word code
-    fn nth_arg(xs: List<Arg>) → Nat → Arg {
-        match xs {
-            Nil => λ _ => Arg::imm(BitVec::ofNat(0)),
-            Cons(x, _) with (rest) => λ j => match j {
-                Zero => x,
-                Succ(j) => rest(j)
-            }
-        }
-    }
-
     // With the operands at the places `xs`, and the result at the place `d`.
     fn make(i: WordIns, xs: List<Arg>, d: Nat, hs: Know()) → Made {
         match i {
@@ -386,6 +376,7 @@ namespace Native {
             load(size, r) => eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd), mem),
             alu(_, _, _, _) => (),
             times(_, _, _) => (),
+            scan(_, _, _) => (),
             flip_bits(_, _) => (),
             negate(_, _) => (),
             flag(_, _) => (),

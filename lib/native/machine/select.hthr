@@ -34,6 +34,7 @@ import self::convention;
 import self::does;
 import self::ins;
 import self::words;
+import self::sequence;
 import self::facts;
 import self::divide;
 import self::dividing;
@@ -240,6 +241,32 @@ namespace Native {
         }
     }
 
+    fn by_sequence(ok: Bool, x: Arg, n: Nat, os: List<WordOp>) → Chosen { Chosen::mk(ok, sequence(x, n, os)(n), Desc::word(placed_arg(x, n, Arg::at_(past(os)(0)))), past(os)(n), Nil) }
+
+    fn count_code(k: Unary, w: Width) → List<WordOp> {
+        match k {
+            count_ones => ones_code,
+            leading_zeros => high_zeros_code(w),
+            trailing_zeros => low_zeros_code(w),
+            _ => Nil
+        }
+    }
+
+    fn longer_first(ok: Bool, from: Size32Down, x: Arg, n: Nat, os: List<WordOp>) → Chosen {
+        let c := by_sequence(ok, Arg::at_(n), n + 1, os);
+        Chosen::mk(ok, Cons(WordIns::def(n, WordOp::extend(Sign::unsigned, from, x)), c.code), c.desc, c.next, Nil)
+    }
+
+    // Bits are counted in the long word, so narrow words are made longer first.
+    fn count_bits(ok: Bool, k: Unary, w: Width, x: Arg, n: Nat) → Chosen {
+        match w {
+            w8 => longer_first(ok, Size32Down::b8, x, n, count_code(k, w)),
+            w16 => longer_first(ok, Size32Down::b16, x, n, count_code(k, w)),
+            w32 => longer_first(ok, Size32Down::b32, x, n, count_code(k, w)),
+            w64 => by_sequence(ok, x, n, count_code(k, w))
+        }
+    }
+
     // `may` says which areas can be written to.
     fn choose_op(may: Nat → Bool, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
         let x := word_arg(at_(0));
@@ -257,7 +284,7 @@ namespace Native {
             unary(k, w) => match k {
                 flip_bits => word_is(one, n, WordOp::flip_bits(work_size(w), x)),
                 negate => word_is(one, n, WordOp::negate(work_size(w), x)),
-                _ => just(false, Desc::gone, n)
+                _ => count_bits(one, k, w, x, n)
             },
             compare(k, w) => just(two, Desc::asked(Ask::mk(cond_of(k), size_of(w), x, y)), n),
             shift(k, w) => word_is(two, n, shift_for(k, w, x, y)),

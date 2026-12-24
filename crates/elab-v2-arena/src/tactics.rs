@@ -220,7 +220,7 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn mismatch(&mut self, mut e: Box<Error>, expected: Local, found: Local) -> Box<Error> {
-        if e.message == "type mismatch" && !self.module.on_demand() {
+        if e.message == "type mismatch" && (!self.module.on_demand() || self.module.format_on_demand) {
             let found = self.a.beta(found).unwrap_or(found);
             let [expected, found] = self.format_both(expected, found);
             e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
@@ -426,7 +426,7 @@ impl Elab<'_, '_> {
 
     /// The names in scope and their types. One that a later name hides is
     /// listed only if something shown here is about it.
-    pub(super) fn format_context(&mut self, goal: &str) -> String {
+    pub(super) fn format_context_entries(&mut self, goal: &str) -> Vec<(String, String)> {
         let names = self.context_names(self.ctx.len());
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
@@ -446,7 +446,15 @@ impl Elab<'_, '_> {
             *hidden &= !text.contains(&**name);
             if !*hidden { text.push(' '); text += ty; }
         }
-        lines.into_iter().filter(|x| !x.0).map(|(_, name, ty)| format!("  {name}: {ty}")).collect::<Vec<_>>().join("\n")
+        lines.into_iter().filter(|x| !x.0).map(|(_, name, ty)| (name, ty)).collect()
+    }
+
+    pub(super) fn format_context(&mut self, goal: &str) -> String {
+        self.format_context_entries(goal)
+            .into_iter()
+            .map(|(name, ty)| format!("  {name}: {ty}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn state(&self) -> &super::omega::State { self.module.tactics.as_ref().unwrap() }

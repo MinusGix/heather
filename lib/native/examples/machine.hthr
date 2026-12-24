@@ -3,6 +3,7 @@ import std::word;
 import std::num;
 import native::native;
 import native::program;
+import native::examples::operations;
 import native::examples::buffers;
 import native::examples::buffers::{ sum };
 import native::examples::division;
@@ -79,6 +80,13 @@ namespace Native {
     theorem divided_mix_compiles: (compile_native(Target::usual, usual_rules, [part(divided_mix_native)])).ok = true { chain(Refl(), Refl()) }
 
     theorem divided_often_compiles: (compile_native(Target::usual, usual_rules, [part(divided_often_native)])).ok = true { chain(Refl(), Refl()) }
+
+    // The base processors have no instruction that counts ones, and none for zeros that is right for the word 0.
+    theorem popcount_32_compiles: (compile_native(Target::usual, usual_rules, [part(popcount_32_native)])).ok = true { Refl() }
+
+    theorem clz_64_compiles: (compile_native(Target::usual, usual_rules, [part(clz_64_native)])).ok = true { Refl() }
+
+    theorem ctz_8_compiles: (compile_native(Target::usual, usual_rules, [part(ctz_8_native)])).ok = true { Refl() }
 
     // ## One routine
     theorem sum_alone: no_recursion(compile_native(Target::usual, usual_rules, sum_only), sum_only) = true { Refl() }

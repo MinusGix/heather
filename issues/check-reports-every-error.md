@@ -35,7 +35,9 @@ place, wait, and repair the next, without knowing if there are three more or thr
 - Errors come in the order of the files and lines, however many threads run.
 
 `pass` in `crates/k1-modules/src/lib.rs` goes over a file one declaration at a time and returns
-at the first error. An editor needs the same ([[lsp-from-the-meta-layer]]).
+at the first error. The editor already goes on, as described above (`Walk` in
+`crates/k1-modules/src/editor.rs`). `heather check` could run it over each file that has an
+error, so that there is one way to go on and both show the same.
 A set limit keeps a broken core file from printing thousands of lines.
 
 ## From the audit of 2026-12-24
