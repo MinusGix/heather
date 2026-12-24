@@ -518,6 +518,30 @@ namespace Places {
         }
 
         // # Two ways that meet
+        // ## The names that some register has
+        theorem live_below(k, n: Nat, xs: List<Nat>): All_below(live_names(k, n, xs), n) {
+            match xs {
+                Nil => |_, l| false_elim(l),
+                Cons(x, _) with (ih) => side_when(Bool::or(same(x, 0), leb(n, up(k, x))), |ys: List<Nat>| All_below(ys, n), |_| ih, |no| |i, l| match l {
+                    Inl(e) => along(|i: Nat| i < n, e, not_over_less(_, _, (or_no(_, _)(no)).snd)),
+                    Inr(l) => ih(i, l)
+                })
+            }
+        }
+
+        theorem live_listed(k, n: Nat, xs: List<Nat>): (r: Nat) → (at_or(xs, 0)(r) == 0 → Empty) → up(k, at_or(xs, 0)(r)) < n → Listed(live_names(k, n, xs), up(k, at_or(xs, 0)(r))) {
+            match xs {
+                Nil => |_, some, _| false_elim(some(Refl())),
+                Cons(x, xs) with (ih) => |r, some, low| {
+                    let c = Bool::or(same(x, 0), leb(n, up(k, x)));
+                    match r {
+                        Zero => along(|ys: List<Nat>| Listed(ys, up(k, x)), flip(side_false(c, _, _, or_false(_, _, not_same(_, _, some), leb_false(_, _, low)))), Inl(Refl())),
+                        Succ(r) => side_when(c, |ys: List<Nat>| Listed(ys, up(k, at_or(xs, 0)(r))), |_| ih(r, some, low), |_| Inr(ih(r, some, low)))
+                    }
+                }
+            }
+        }
+
         theorem gives_differ(k, old: Nat, a, b: Rows(), wants: Nat → Bool, xs: List<Nat>): (ys: List<Nat>) → (r: Nat) → Gives(k, a, b, differ(k, old, a, b, wants, xs)(ys, r)) {
             match xs {
                 Nil => |_, _| (),
@@ -582,8 +606,8 @@ namespace Places {
 
         theorem join_right({ k: Nat }, { t, a, b: Known }, wants: Nat → Bool, F: Fine(k, t), A: Goes(k, t, a), B: Goes(k, t, b)): Two_ways(k, t, a, b, join(k, wants, t, a, b)) {
             let old = t.rows.size;
-            let J = ways_meet(k, t.rows, a.rows, b.rows, differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
-            let M: Met_ways(k, t.rows, a.rows, b.rows, J) = ways_right(k, t.rows, a.rows, b.rows, _, F.good, A.fine.good, B.fine.good, A.past, B.past, F.alone, lt_weak(_, _, big_(F)), gives_differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
+            let J = ways_meet(k, t.rows, a.rows, b.rows, live_names(k, old, a.now), differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
+            let M: Met_ways(k, t.rows, a.rows, b.rows, J) = ways_right(k, t.rows, a.rows, b.rows, _, _, F.good, A.fine.good, B.fine.good, A.past, B.past, F.alone, lt_weak(_, _, big_(F)), live_below(k, old, a.now), gives_differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
             let u = join(k, wants, t, a, b);
             let names: (r: Nat) → Met_name(k, J, now(a)(r), now(b)(r), now(u)(r)) = met_names(k, old, a.rows, b.rows, wants, J, a.now)(b.now, 0, down(k)(old));
             let nameless = still_nameless(F, M.steady);
@@ -631,13 +655,56 @@ namespace Places {
         // What holds again is true at the end of the loop's body too.
         theorem holds_right({ k: Nat }, { t, h, v: Known }, A: Goes(k, t, h), B: Goes(k, t, v), again: holds_again(k, t, h, v) == true): Weaker(what(k, h), what(k, v)) {
             let two = and_parts_(_, _, again);
-            let less = still_weaker(k, t.rows.size, h.rows, v.rows, A.fine.good, B.fine.good, two.snd, |i, j, a, b, c, d, w, x, y, z| chain(B.past.near(i, j, a, b, c, d, y, z), flip(A.past.near(i, j, a, b, c, d, w, x))), |i, a, c, w, y| chain(B.past.from(i, a, c, y), flip(A.past.from(i, a, c, w))));
-            let f = facts(k, v.rows);
-            let same_: (x: Name) → Named(now(h), x) → name_there(now(h), x) == name_there(now(v), x) = |x| match x {
-                reg(r) => |some| mapped(|n: Nat| Name::reg(n), flip(same_at(h.now)(v.now, two.fst, r, some))),
+            let live = live_names(k, h.rows.size, h.now);
+            let same_: (x: Name) → Named(now(h), x) → name_there(now(v), x) == name_there(now(h), x) = |x| match x {
+                reg(r) => |some| mapped(|n: Nat| Name::reg(n), same_at(h.now)(v.now, two.fst, r, some)),
                 root(_) => |_| Refl()
             };
-            says_weaker(k, h.rows, A.fine.nameless, now(h), f, what(k, v), less, equal_less(now(h), f, what(k, v), |x, a| mapped(f.use_, same_(x, a)), |x, y, a, b| chain(mapped(|x: Name| f.know(x, name_there(now(h), y)), same_(x, a)), mapped(f.know(name_there(now(v), x)), same_(y, b))), |_, _| Refl(), |x, z, a| mapped(|x: Name| f.not_from(x, z), same_(x, a))))
+            let named: (x: Name) → Named(now(h), x) → (i: Nat) → number(k, name_there(now(h), x)) == Some(i) → Here(row_at(h.rows, i)) → Listed(and_owners(k, live), i) = |x| match x {
+                reg(r) => |some, i, e, _| along(Listed(and_owners(k, live)), Option::some_inj(_, _, e), also_listed(k, live, _, live_listed(k, h.rows.size, h.now)(r, some, A.fine.below(r)))),
+                root(j) => |_, i, e, _| {
+                    let two = root_number(k, j, i)(e);
+                    owners_listed(k, live, i)(along(|n: Nat| n < k, two.fst, two.snd))
+                }
+            };
+            says_weaker(k, h.rows, A.fine.nameless, now(h), facts(k, h.rows), what(k, v), weaker_self(_), still_less(k, t.rows.size, now(h), now(v), h.rows, v.rows, and_owners(k, live), A.fine.good, B.fine.good, two.snd, owners_listed(k, live), named, same_, |i, j, a, b, c, d, w, x, y, z| chain(B.past.near(i, j, a, b, c, d, y, z), flip(A.past.near(i, j, a, b, c, d, w, x))), |i, a, c, w, y| chain(B.past.from(i, a, c, y), flip(A.past.from(i, a, c, w)))))
+        }
+
+        // # What is still needed
+        theorem kept_names(keep: List<Bool>): (xs: List<Nat>) → (r: Nat) → (at_or(still_named(keep)(xs), 0)(r) == 0 → Empty) → at_or(still_named(keep)(xs), 0)(r) == at_or(xs, 0)(r) {
+            match keep {
+                Nil => |_, _, some| false_elim(some(Refl())),
+                Cons(b, _) with (ih) => |xs, r| match xs {
+                    Nil => |some| false_elim(some(Refl())),
+                    Cons(x, xs) => match r {
+                        Zero => match b {
+                            true => |_| Refl(),
+                            false => |some| false_elim(some(Refl()))
+                        },
+                        Succ(r) => ih(xs, r)
+                    }
+                }
+            }
+        }
+
+        // Whoever forgets a register's name knows less.
+        theorem do_only_right({ k: Nat }, { t: Known }, F: Fine(k, t), keep: List<Bool>): Pair<Goes(k, t, do_only(t, keep)), Weaker(what(k, do_only(t, keep)), what(k, t))> {
+            let u = do_only(t, keep);
+            let same_: (r: Nat) → (now(u)(r) == 0 → Empty) → now(u)(r) == now(t)(r) = kept_names(keep)(t.now);
+            let f = facts(k, t.rows);
+            let names: (x: Name) → Named(now(u), x) → name_there(now(u), x) == name_there(now(t), x) = |x| match x {
+                reg(r) => |some| mapped(|n: Nat| Name::reg(n), same_(r, some)),
+                root(_) => |_| Refl()
+            };
+            let below: (r: Nat) → up(k, now(u)(r)) < t.rows.size = |r| match eq_dec(now(u)(r), 0) {
+                Inl(z) => along(|m: Nat| up(k, m) < t.rows.size, flip(z), along(|m: Nat| m < t.rows.size, flip(chain(up_is(k, 0), zero_plus(k))), big_(F))),
+                Inr(some) => along(|m: Nat| up(k, m) < t.rows.size, flip(same_(r, some)), F.below(r))
+            };
+            let once: One_each(now(u)) = |r, q, e, some| {
+                let there_: now(u)(q) == 0 → Empty = |z| some(chain(e, z));
+                F.once(r, q, chain(flip(same_(r, some)), chain(e, same_(q, there_))), |z| some(chain(same_(r, some), z)))
+            };
+            (Goes::mk(Fine::mk(F.good, F.alone, F.nameless, below, once), steady_self(k, t.rows)), says_weaker(k, t.rows, F.nameless, now(u), f, what(k, t), weaker_self(f), equal_less(now(u), f, what(k, t), |x, a| mapped(f.use_, names(x, a)), |x, y, a, b| chain(mapped(|x: Name| f.know(x, name_there(now(u), y)), names(x, a)), mapped(f.know(name_there(now(t), x)), names(y, b))), |_, _| Refl(), |x, z, a| mapped(|x: Name| f.not_from(x, z), names(x, a)))))
         }
 
         // # Any code
@@ -791,6 +858,7 @@ namespace Places {
                 branch(_, _, _) with (yes, no) => |t, F| ways_fine(F, _, _, yes(t, F), no(t, F)),
                 block(_) with (body) => |t, F| closed_fine(F, _, body(t, F)),
                 leave(l) => |_, F| ((), only_fine(F, l)),
+                only(keep) => |_, F| ((do_only_right(F, keep)).fst, |_| ()),
                 repeat(a) with (body) => |t, F| settle_fine(F, writes(a), _, body, tries(k, t), _, (join_right(writes(a), F, goes_self(F), goes_self(F))).goes)
             }
         }
