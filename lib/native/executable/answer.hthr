@@ -176,6 +176,7 @@ namespace Elf {
     // the function can use, with the return address.
     struct Ready(own: Rights, tables: List<u8>, base: Linear, buffers: List<u8>, under, slots: Nat, x: View) {
         sound: Rights::Sound(own),
+        offers: Native::Target::Offered(Native::Target::usual, own.features),
         low: Linear,
         top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * (under + slots))),
         stack: Rights::Writes(own, Range::mk(low, 8 * (under + slots))),
@@ -193,12 +194,12 @@ namespace Elf {
     }
 
     // The stack as the function sees it.
-    fn Ready::inner({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) { Native::Frame::mk(h.sound, h.low, under, BitVec::add(h.low, BitVec::ofNat(8 * under)), Refl(), slots, h.stack, h.small, x.kept, false) }
+    fn Ready::inner({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) { Native::Frame::mk(h.sound, h.offers, h.low, under, BitVec::add(h.low, BitVec::ofNat(8 * under)), Refl(), slots, h.stack, h.small, x.kept, false) }
 
     // And as the code that calls it does. It uses none of it itself.
     fn Ready::outer({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) {
         have all: under + slots = under + slots + 0 := at_start(_);
-        Native::Frame::mk(h.sound, h.low, under + slots, x.gpr.rsp, h.top, 0, eq_subst_r(λ(n: Nat) => Rights::Writes(own, Range::mk(h.low, 8 * n)), all, h.stack), eq_subst_r(λ(n: Nat) => 8 * n < pow(2, 31), all, h.small), x.kept, false)
+        Native::Frame::mk(h.sound, h.offers, h.low, under + slots, x.gpr.rsp, h.top, 0, eq_subst_r(λ(n: Nat) => Rights::Writes(own, Range::mk(h.low, 8 * n)), all, h.stack), eq_subst_r(λ(n: Nat) => 8 * n < pow(2, 31), all, h.small), x.kept, false)
     }
 
     theorem same_stack({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::frame_range(h.inner) = Native::frame_range(h.outer) { map_eq(λ(n: Nat) => Range::mk(h.low, 8 * n), _, _, at_start(under + slots)) }

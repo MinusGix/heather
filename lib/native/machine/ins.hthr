@@ -64,6 +64,26 @@ namespace Native {
         far: Bits(64)
     }
 
+    // On the vector registers. Each is 128 bits, which are two words of the state (`row.hthr`).
+    inductive Wide {
+        // `op` on each lane of `d` and `l`, with the results in `d`.
+        wide_lanes(op: PackedOp, lane: Size, d, l: Xmm),
+        wide_copy(d, l: Xmm),
+        // Four words of 32 bits, each one of the four in `l`.
+        wide_shuffle(d, l: Xmm, which: Nat),
+        // The word at `l` becomes the low half, and the high half becomes zero.
+        wide_from(d: Xmm, l: Nat),
+        // The low half.
+        wide_to(d: Nat, l: Xmm),
+        // The highest bit of each byte, as a word.
+        wide_signs(d: Nat, l: Xmm),
+        wide_load(d: Xmm, r: Ref),
+        wide_store(r: Ref, l: Xmm),
+        // To slots `j` and `j + 1`, and back.
+        wide_save(j: Nat, l: Xmm),
+        wide_back(d: Xmm, j: Nat)
+    }
+
     // `d` is a register in all of these. Sizes say how much of the words is used. The
     // rest of a result can be anything, but each instruction says what it is.
     inductive Ins {
@@ -89,7 +109,8 @@ namespace Native {
         store(size: Size, r: Ref, l: Nat),
         // Register 0 with the word at `l`. The first result goes to register 0, and the
         // second one to register 2.
-        pair(k: Paired, l: Nat)
+        pair(k: Paired, l: Nat),
+        wide(w: Wide)
     }
 
     // ## What they do
@@ -137,6 +158,28 @@ namespace Native {
 
     fn paired(k: Paired, x, y: Bits(half_bits(k)), s: Mach) → Mach { over(over(s, long(is_wide(k)), 0, first_result(k)(x, y)), long(is_wide(k)), 2, second_result(k)(x, y)) }
 
+    // ### On the vector registers
+    fn put_both(s: Mach, p: Nat, x: Bits(128)) → Mach { Mach::set(Mach::set(s, p, TwoWords::lower(x)), Succ(p), TwoWords::upper(x)) }
+
+    fn wide_at(s: Mach, x: Xmm) → Bits(128) { both_at(s.at, wide_place(x)) }
+
+    fn on_lanes(op: PackedOp, lane: Size, x, y: Bits(128)) → Bits(128) { Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op), x, y) }
+
+    fn wide_after(w: Wide, s: Mach) → Mach {
+        match w {
+            wide_lanes(op, lane, d, l) => put_both(s, wide_place(d), on_lanes(op, lane, wide_at(s, d), wide_at(s, l))),
+            wide_copy(d, l) => put_both(s, wide_place(d), wide_at(s, l)),
+            wide_shuffle(d, l, which) => put_both(s, wide_place(d), ShuffleOp::apply(BitVec::ofNat(which), wide_at(s, l), ShuffleOp::pshufd)),
+            wide_from(d, l) => put_both(s, wide_place(d), Bits::zext(128, s.at(l))),
+            wide_to(d, l) => Mach::set(s, d, TwoWords::lower(wide_at(s, l))),
+            wide_signs(d, l) => Mach::set(s, d, Packed::signBits(8, wide_at(s, l))),
+            wide_load(d, r) => put_both(s, wide_place(d), Bytewise::word(s.mem.bytes, 128, 16, ref_address(s, r))),
+            wide_store(r, l) => Mach::mk(s.at, Memory::write(s.mem, 16, ref_address(s, r), wide_at(s, l))),
+            wide_save(j, l) => put_both(s, 15 + j, wide_at(s, l)),
+            wide_back(d, j) => put_both(s, wide_place(d), both_at(s.at, 15 + j))
+        }
+    }
+
     fn ins_after(i: Ins, s: Mach) → Mach {
         match i {
             copy(d, a) => Mach::set(s, d, arg_value(s, a)),
@@ -153,7 +196,8 @@ namespace Native {
             sum(d, l, a) => Mach::set(s, d, BitVec::add(s.at(l), a)),
             load(size, d, r) => Mach::set(s, d, Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), ref_address(s, r)))),
             store(size, r, l) => Mach::mk(s.at, Memory::write(s.mem, Size::bytes(size), ref_address(s, r), Act::low(size, s.at(l)))),
-            pair(k, l) => paired(k, Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l)), readied(k, s))
+            pair(k, l) => paired(k, Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l)), readied(k, s)),
+            wide(w) => wide_after(w, s)
         }
     }
 }
@@ -200,6 +244,27 @@ namespace Native {
 
     fn test_ok(n: Nat, t: Test) → Bool { and_then(is_reg(t.left), arg_ok(n, t.right)) }
 
+    fn wide_ok(n: Nat, w: Wide) → Bool {
+        match w {
+            wide_from(_, l) => is_reg(l),
+            wide_to(d, _) => is_reg(d),
+            wide_signs(d, _) => is_reg(d),
+            wide_load(_, r) => ref_ok(r),
+            wide_store(r, _) => ref_ok(r),
+            wide_save(j, _) => leb(2 + j, n),
+            wide_back(_, j) => leb(2 + j, n),
+            _ => true
+        }
+    }
+
+    fn WideMem({ own: Rights }, f: Frame(own), w: Wide, s: Mach) → Sort {
+        match w {
+            wide_load(_, r) => CanRead(f, Range::mk(ref_address(s, r), 16)),
+            wide_store(r, _) => CanWrite(f, Range::mk(ref_address(s, r), 16)),
+            _ => Unit
+        }
+    }
+
     fn ins_ok(n: Nat, i: Ins) → Bool {
         match i {
             copy(d, a) => and_then(is_reg(d), arg_ok(n, a)),
@@ -216,7 +281,8 @@ namespace Native {
             sum(d, l, _) => and_then(is_reg(d), is_reg(l)),
             load(_, d, r) => and_then(is_reg(d), ref_ok(r)),
             store(_, r, l) => and_then(is_reg(l), ref_ok(r)),
-            pair(_, l) => and_then(in_frame(n, l), Bool::not(same(l, 2)))
+            pair(_, l) => and_then(in_frame(n, l), Bool::not(same(l, 2))),
+            wide(w) => wide_ok(n, w)
         }
     }
 
@@ -226,6 +292,7 @@ namespace Native {
             load(size, _, r) => CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size))),
             store(size, r, _) => CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size))),
             pair(k, l) => Possible(k)(Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l))),
+            wide(w) => WideMem(f, w, s),
             _ => Unit
         }
     }
@@ -383,6 +450,21 @@ namespace Native {
         }
     }
 
+    fn wide_code(w: Wide) → Instr {
+        match w {
+            wide_lanes(op, lane, d, l) => Asm::simd(op, lane, d, l),
+            wide_copy(d, l) => Asm::movdqa(d, l),
+            wide_shuffle(d, l, which) => Asm::pshufd(d, l, which),
+            wide_from(d, l) => Instr::simdMove(SimdMove::movFromInt(Encoding::legacy, Size16Up::b64, Xmm::reg(d), GprMem::reg(reg(l)))),
+            wide_to(d, l) => Instr::simdMove(SimdMove::movToInt(Encoding::legacy, Size16Up::b64, GprMem::reg(reg(d)), Xmm::reg(l))),
+            wide_signs(d, l) => Instr::simdMove(SimdMove::pmovmskb(VecForm::legacy, reg(d), Xmm::reg(l))),
+            wide_load(d, r) => Asm::movdqu(d, ref_of(r)),
+            wide_store(r, l) => Asm::movdquStore(ref_of(r), l),
+            wide_save(j, l) => Asm::movdquStore(slot_address(15 + j), l),
+            wide_back(d, j) => Asm::movdqu(d, slot_address(15 + j))
+        }
+    }
+
     fn ins_code(i: Ins) → List<Instr> {
         match i {
             copy(d, a) => [Instr::move(Move::mov(move_size(a), TwoOperands::reg(at_reg(move_size(a), d), arg_source(move_size(a), a))))],
@@ -399,7 +481,8 @@ namespace Native {
             sum(d, l, a) => [Instr::move(Move::lea(Size16Up::b64, reg(d), Does::near(reg(l), a)))],
             load(size, d, r) => [load_code(size, d, ref_of(r))],
             store(size, r, l) => [Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), RegImm::reg(at_reg(size, l)))))],
-            pair(k, l) => pair_code(k, l)
+            pair(k, l) => pair_code(k, l),
+            wide(w) => [wide_code(w)]
         }
     }
 }
