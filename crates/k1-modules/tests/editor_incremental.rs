@@ -443,3 +443,27 @@ fn a_file_behind_an_import_is_read_again_when_its_time_changes() {
     assert_eq!(errors(4), 1);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn goals_follow_an_edit_above_them() {
+    use heather_elab_v2_arena::{Stop, goal_at};
+    let dir = temp_dir("goals");
+    let (cache, path) = (dir.join("cache"), dir.join("main.hthr"));
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());
+    let mut session = EditorSession::default();
+    let text = |value: &str| format!("fn value -> {value}\ntheorem same: 1 == 1 {{\n    let y = value();\n    Refl()\n}}\n");
+    let mut kind_of_y = |text: &str, check: bool| {
+        if check { assert_eq!(session.check(&cache, &path, text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics, vec![]); }
+        let at = text.find("Refl").unwrap() as u32;
+        let items = session.info_at(text, at, &Stop::default());
+        let goal = goal_at(&items, at).unwrap();
+        goal.context.iter().find(|(name, _)| name == "y").unwrap().1.clone()
+    };
+    assert_eq!(kind_of_y(&text("Nat { 1 }"), true), "Nat");
+    // `same` is the same text in the same place each time.
+    assert_eq!(kind_of_y(&text("Bool { true }"), true), "Bool");
+    // Asked before the new text is checked.
+    assert_eq!(kind_of_y(&text("Nat { 1 }"), false), "Nat");
+    let _ = fs::remove_dir_all(&dir);
+}
