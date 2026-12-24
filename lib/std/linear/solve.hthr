@@ -63,7 +63,7 @@ fn Vector::on_top<K>({ n: ℕ }, first: K, x: Vector<n, K>) → Vector<Succ(n), 
 }
 
 theorem Matrix::mul_on_top<K: Semiring>({ m, n: ℕ }, A: Matrix<m, Succ(n), K>, first: K, x: Vector<n, K>, i: ℕ, row: i < m):
-    (A * Vector::on_top(first, x))[i] ≈ A.entry(i, 0) * first + (A.others * x)[i]
+    (A * Vector::on_top(first, x))[i] ≈ A[i, 0] * first + (A.others * x)[i]
 {
     K.sum_first(n, λ j => A.entry(i, j) * (Vector::on_top(first, x)).entry(j, 0))
 }
@@ -73,7 +73,7 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
     fn any_first({ A: Matrix<m, Succ(n), K> }, { b: Vector<m, K> }, zero: ∀ i: ℕ, i < m → A.entry(i, 0) ≈ 0, s: Solved<m, n, K>(A.others, b)) → Solved<m, Succ(n), K>(A, b) {
         match s {
             solution(x, right) => Solved::solution(Vector::on_top(0, x), Vector::ext(λ i row => calc {
-                (A * Vector::on_top(0, x))[i] ≈ A.entry(i, 0) * 0 + (A.others * x)[i] := A.mul_on_top(0, x, i, row),
+                (A * Vector::on_top(0, x))[i] ≈ A[i, 0] * 0 + (A.others * x)[i] := A.mul_on_top(0, x, i, row),
                 ≈ b[i] := by ring(right(i, 0, row, by omega)),
             })),
             none(y, gone, one) => Solved::none(y, Vector::ext(λ j inside => match j {
@@ -184,9 +184,9 @@ fn Matrix::kept<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>)
 theorem Matrix::kept_same<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>): A.kept ≈ A {
     let entry: ℕ → ℕ → K := λ i j => (K.short(A.entry(i, j))).witness;
     λ i j row column => {
-        rw(Matrix::at, Matrix::kept, Matrix::from_rows, List::nth_tabulate(m, λ i => List::tabulate(n, entry(i)), i, row));
+        rw(Matrix::kept, Matrix::from_rows, List::nth_tabulate(m, λ i => List::tabulate(n, entry(i)), i, row));
         rw(or_pad, List::nth_tabulate(n, entry(i), j, column));
-        (K.short(A.entry(i, j))).proof
+        (K.short(A[i, j])).proof
     }
 }
 
@@ -205,7 +205,7 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
 
     // `d` is the inverse of the first number in row `p`. With `c(i) = A[i, 0] * d`, taking `c(i)` times row `p` from row `i` makes the first column 0.
     // The other columns are a system `s` with one unknown less, and row `p` says what the first unknown is.
-    fn first_from({ A: Matrix<m, Succ(n), K> }, { b: Vector<m, K> }, p: ℕ, inside: p < m, d: K, inverse: A.entry(p, 0) * d ≈ 1,
+    fn first_from({ A: Matrix<m, Succ(n), K> }, { b: Vector<m, K> }, p: ℕ, inside: p < m, d: K, inverse: A[p, 0] * d ≈ 1,
         s: Solved<m, n, K>(A.others.take_row(p, λ i => A.entry(i, 0) * d), b.take_row(p, λ i => A.entry(i, 0) * d))) → Solved<m, Succ(n), K>(A, b)
     {
         let c: ℕ → K := λ i => A.entry(i, 0) * d;
@@ -215,7 +215,7 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
                 Solved::solution(Vector::on_top(first, x), Vector::ext(λ i row => {
                     have others := K.trans(K.symm(A.others.mul_take_row(p, c, x, i, 0, row, by omega)), right(i, 0, row, by omega));
                     calc {
-                        (A * Vector::on_top(first, x))[i] ≈ A.entry(i, 0) * first + (A.others * x)[i] := A.mul_on_top(first, x, i, row),
+                        (A * Vector::on_top(first, x))[i] ≈ A[i, 0] * first + (A.others * x)[i] := A.mul_on_top(first, x, i, row),
                         ≈ b[i] := by ring(others, is_first),
                     }
                 }))

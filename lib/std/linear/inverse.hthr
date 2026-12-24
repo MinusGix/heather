@@ -26,10 +26,10 @@ fn solve_all<K: CommRing + DecidableField>({ m, n: ℕ }, p: ℕ, A: Matrix<m, n
             solution(x, right) => match before(Matrix { entry: B.entry }) {
                 Inr(⟨y, gone, j, inside, one⟩) => Inr(⟨y, gone, j, by omega, one⟩),
                 Inl(⟨X, others⟩) => Inl(⟨X.with_column(x), λ i j row column => if last: j = k {
-                    rw(Matrix::at, Matrix::mul, Matrix::with_column, Condition::taken(last), last);
+                    rw(Matrix::mul, Matrix::with_column, Condition::taken(last), last);
                     right(i, 0, row, by omega)
                 } else {
-                    rw(Matrix::at, Matrix::mul, Matrix::with_column, Condition::skipped(last));
+                    rw(Matrix::mul, Matrix::with_column, Condition::skipped(last));
                     others(i, j, row, by omega)
                 }⟩),
             },

@@ -8,7 +8,7 @@
 // `A = B`. A matrix is a function of two numbers, which also has values outside of the matrix. Two matrices with the
 // same entries can differ there, and then `A = B` is false (`Matrix::example_same`).
 //
-// `A.at(i, j)` is the entry in row `i` and column `j`, both counted from 0. It asks for `i < m` and `j < n`,
+// `A[i, j]` is the entry in row `i` and column `j`, both counted from 0. It asks for `i < m` and `j < n`,
 // and `omega` proves that at the place where it is written. `A.entry(i, j)` doesn't ask, so it is only for definitions
 // and for the inside of a sum.
 //
@@ -26,7 +26,11 @@ struct Matrix<m: ℕ, n: ℕ, K> {
     entry: ℕ → ℕ → K
 }
 
-fn Matrix::at<K>({ m, n: ℕ }, A: Matrix<m, n, K>, i, j: ℕ, row: i < m := by omega, column: j < n := by omega) → K { A.entry(i, j) }
+// `A[i, j]`
+instance<m: ℕ, n: ℕ, K> Operator::Index<Matrix<m, n, K>, Pair<ℕ, ℕ>, K> {
+    within := λ A at => at.fst < m ∧ at.snd < n,
+    get := λ A at _ => A.entry(at.fst, at.snd)
+}
 
 // # Writing down a matrix
 
@@ -55,7 +59,7 @@ namespace Matrix {
 
 // # The same matrix
 
-fn Matrix::Same<K>({ m, n: ℕ }, same: K → K → Sort, A, B: Matrix<m, n, K>) → Sort { ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, same(A.at(i, j), B.at(i, j)) }
+fn Matrix::Same<K>({ m, n: ℕ }, same: K → K → Sort, A, B: Matrix<m, n, K>) → Sort { ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, same(A[i, j], B[i, j]) }
 
 inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
     Setoid {
@@ -114,7 +118,7 @@ fn Vector::of<K: Semiring>(numbers: List<K>) → Vector<len(numbers), K> { Matri
 
 instance<n: ℕ, K> Operator::Index<Vector<n, K>, ℕ, K> {
     within := λ x i => i < n,
-    get := λ x i h => x.entry(i, 0)
+    get := λ x i h => x[i, 0]
 }
 
 // Vectors have one column, so `i` is enough.
@@ -144,7 +148,7 @@ namespace Matrix<K>({ m, n: ℕ }) {
 
     fn column(A: Matrix<m, n, K>, j: ℕ, inside: j < n := by omega) → Vector<m, K> { Matrix { entry: λ i _ => A.entry(i, j) } }
 
-    theorem transpose_at(A: Matrix<m, n, K>, i, j: ℕ, row: i < n, column: j < m): Aᵀ.at(i, j) = A.at(j, i) { Refl() }
+    theorem transpose_at(A: Matrix<m, n, K>, i, j: ℕ, row: i < n, column: j < m): Aᵀ[i, j] = A[j, i] { Refl() }
 }
 
 // # Sums and products
@@ -168,7 +172,7 @@ fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix
 }
 
 theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, i, j: ℕ, row: i < m, column: j < p):
-    (A * B).at(i, j) = dot(A.row(i), B.column(j))
+    (A * B)[i, j] = dot(A.row(i), B.column(j))
 {
     Refl()
 }
@@ -182,17 +186,17 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
 
     theorem mul_add(A: Matrix<m, n, K>, B, C: Matrix<n, p, K>): A * (B + C) ≈ A * B + A * C {
         λ i j _ _ => calc {
-            ∑ k < n, A.entry(i, k) * (B.entry(k, j) + C.entry(k, j))
-                ≈ ∑ k < n, A.entry(i, k) * B.entry(k, j) + A.entry(i, k) * C.entry(k, j) := K.sum_congr(n, λ k _ => K.mul_add(_, _, _)),
-            ≈ (∑ k < n, A.entry(i, k) * B.entry(k, j)) + ∑ k < n, A.entry(i, k) * C.entry(k, j) := K.sum_add(n, _, _),
+            ∑ k < n, A[i, k] * (B[k, j] + C[k, j])
+                ≈ ∑ k < n, A[i, k] * B[k, j] + A[i, k] * C[k, j] := K.sum_congr(n, λ k _ => K.mul_add(_, _, _)),
+            ≈ (∑ k < n, A[i, k] * B[k, j]) + ∑ k < n, A[i, k] * C[k, j] := K.sum_add(n, _, _),
         }
     }
 
     theorem add_mul(A, B: Matrix<m, n, K>, C: Matrix<n, p, K>): (A + B) * C ≈ A * C + B * C {
         λ i j _ _ => calc {
-            ∑ k < n, (A.entry(i, k) + B.entry(i, k)) * C.entry(k, j)
-                ≈ ∑ k < n, A.entry(i, k) * C.entry(k, j) + B.entry(i, k) * C.entry(k, j) := K.sum_congr(n, λ k _ => K.add_mul(_, _, _)),
-            ≈ (∑ k < n, A.entry(i, k) * C.entry(k, j)) + ∑ k < n, B.entry(i, k) * C.entry(k, j) := K.sum_add(n, _, _),
+            ∑ k < n, (A[i, k] + B[i, k]) * C[k, j]
+                ≈ ∑ k < n, A[i, k] * C[k, j] + B[i, k] * C[k, j] := K.sum_congr(n, λ k _ => K.add_mul(_, _, _)),
+            ≈ (∑ k < n, A[i, k] * C[k, j]) + ∑ k < n, B[i, k] * C[k, j] := K.sum_add(n, _, _),
         }
     }
 
@@ -202,11 +206,11 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
 
     theorem mul_assoc({ q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): A * B * C ≈ A * (B * C) {
         λ i j _ _ => calc {
-            ∑ l < p, (∑ k < n, A.entry(i, k) * B.entry(k, l)) * C.entry(l, j)
-                ≈ ∑ l < p, ∑ k < n, A.entry(i, k) * B.entry(k, l) * C.entry(l, j) := K.sum_congr(p, λ l _ => K.sum_mul(n, _, _)),
-            ≈ ∑ k < n, ∑ l < p, A.entry(i, k) * B.entry(k, l) * C.entry(l, j) := K.sum_swap(p, n, _),
-            ≈ ∑ k < n, ∑ l < p, A.entry(i, k) * (B.entry(k, l) * C.entry(l, j)) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc(_, _, _))),
-            ≈ ∑ k < n, A.entry(i, k) * ∑ l < p, B.entry(k, l) * C.entry(l, j) := K.sum_congr(n, λ k _ => K.symm(K.mul_sum(_, p, _))),
+            ∑ l < p, (∑ k < n, A[i, k] * B[k, l]) * C[l, j]
+                ≈ ∑ l < p, ∑ k < n, A[i, k] * B[k, l] * C[l, j] := K.sum_congr(p, λ l _ => K.sum_mul(n, _, _)),
+            ≈ ∑ k < n, ∑ l < p, A[i, k] * B[k, l] * C[l, j] := K.sum_swap(p, n, _),
+            ≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc(_, _, _))),
+            ≈ ∑ k < n, A[i, k] * ∑ l < p, B[k, l] * C[l, j] := K.sum_congr(n, λ k _ => K.symm(K.mul_sum(_, p, _))),
         }
     }
 }
@@ -239,13 +243,13 @@ fn Matrix::identity<n: ℕ, K: Semiring> → Matrix<n, n, K> { Matrix { entry: �
 namespace Matrix<K: Semiring>({ m, n: ℕ }) {
     theorem identity_mul(A: Matrix<m, n, K>): Matrix::identity<m, K> * A ≈ A {
         λ i j row _ => calc {
-            ∑ k < m, (if i = k { (1: K) } else { 0 }) * A.entry(k, j)
-                ≈ (if i = i { (1: K) } else { 0 }) * A.entry(i, j) := K.sum_single(i, row, λ k _ other => {
+            ∑ k < m, (if i = k { (1: K) } else { 0 }) * A[k, j]
+                ≈ (if i = i { (1: K) } else { 0 }) * A[i, j] := K.sum_single(i, row, λ k _ other => {
                     have apart: ¬(i = k) := λ same => other(by omega);
                     rw(Condition::skipped(apart));
                     K.zero_mul(_)
                 }),
-            ≈ A.entry(i, j) := {
+            ≈ A[i, j] := {
                 rw(Condition::taken(Refl(i)));
                 K.one_mul(_)
             },
@@ -254,12 +258,12 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
 
     theorem mul_identity(A: Matrix<m, n, K>): A * Matrix::identity<n, K> ≈ A {
         λ i j _ column => calc {
-            ∑ k < n, A.entry(i, k) * (if k = j { 1 } else { 0 })
-                ≈ A.entry(i, j) * (if j = j { 1 } else { 0 }) := K.sum_single(j, column, λ k _ other => {
+            ∑ k < n, A[i, k] * (if k = j { 1 } else { 0 })
+                ≈ A[i, j] * (if j = j { 1 } else { 0 }) := K.sum_single(j, column, λ k _ other => {
                     rw(Condition::skipped(other));
                     K.mul_zero(_)
                 }),
-            ≈ A.entry(i, j) := {
+            ≈ A[i, j] := {
                 rw(Condition::taken(Refl(j)));
                 K.mul_one(_)
             },

@@ -33,24 +33,28 @@ fn ways(n: ℕ, road: ℕ → ℕ → Bool, k, i, j: ℕ) → List<List<ℕ>> {
     }
 }
 
-theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): ∀ j: ℕ, ∀ to: j < n, len(ways(n, road, k, i, j)) = ((Matrix::roads(n, road)) ^ k).at(i, j) {
+theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): ∀ j: ℕ, ∀ to: j < n, len(ways(n, road, k, i, j)) = ((Matrix::roads(n, road)) ^ k)[i, j] {
     match k {
-        0 => λ j _ => if same: i = j { Refl() } else { Refl() },
+        0 => λ j _ => {
+            // workaround: [[if-does-not-look-into-a-field]]. It should be the `if` alone.
+            have here: (len(ways(n, road, 0, i, j)) = if i = j { 1 } else { 0 }) := if same: i = j { Refl() } else { Refl() };
+            here
+        },
         k + 1 with (before) => λ j _ => {
             let A := (Matrix::roads(n, road)) ^ k;
             let last: ℕ → List<List<ℕ>> := λ l => if road(l, j) { map(ways(n, road, k, i, l), λ way => way ++ [j]) } else { [] };
             have each: (∀ l: ℕ, l < n → len(last(l)) = A.entry(i, l) * (if road(l, j) { 1 } else { 0 })) := λ l inside => if there: road(l, j) {
                 calc {
                     len(map(ways(n, road, k, i, l), λ way => way ++ [j])) = len(ways(n, road, k, i, l)) := len_map(_, _),
-                    = A.entry(i, l) := before(l, inside),
-                    = A.entry(i, l) * 1 := by omega,
+                    = A[i, l] := before(l, inside),
+                    = A[i, l] * 1 := by omega,
                 }
             } else {
                 by omega
             };
             calc {
                 len(gather(n, last)) = ∑ l < n, len(last(l)) := len_gather(n, last),
-                = ∑ l < n, A.entry(i, l) * (if road(l, j) { 1 } else { 0 }) := AddCommMonoid::sum_congr(n, each),
+                = ∑ l < n, A[i, l] * (if road(l, j) { 1 } else { 0 }) := AddCommMonoid::sum_congr(n, each),
             }
         },
     }

@@ -25,8 +25,8 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
 
 - Write `A ≈ B`, not `A = B`. It says that all entries are the same.
 - `Matrix::of([[1, 2], [3, 4]])` and `Vector::of([5, 6])` write down numbers.
-- `x[i]` asks for a position inside, and a sum over `i < n` knows that it is. `A.at(i, j)` asks too, but leaves its proofs in the term, so in a
-  sum write `A.entry(i, k)`. `A[i, j]` will replace both ([issue](../../../issues/matrix-symbols.md)).
+- `A[i, j]` and `x[i]` ask for a position inside, and `omega` looks whether it is. A sum over `i < n` knows that. After `∀ j: ℕ, j < n →` it isn't
+  known, and there one writes `A.entry(i, j)` or gives the premise a name, `∀ low: j < n,` ([issue](../../../issues/all-and-some-below-a-bound.md)).
 - `rw(h)` with `h: A ≈ B` goes through products, transposes and `dot`, and `rw(Matrix::mul_assoc)` finds its place. For a function of your own, prove
   `f_congr` and write `register rw f_congr;`.
 - `A * B` is the product for all sizes that fit, and `Aᵀ` the transpose. `A ^ k` is for square matrices.

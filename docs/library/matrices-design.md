@@ -63,8 +63,8 @@ to show each time that places are different. Only `Rows` does that, once, in `se
 | `A` with `n + m` rows in place of `m + n` | the same function | the proofs have to be changed |
 
 What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
-and `entry` is only for definitions. Until `A[i, j]` can be written, there is `A.at(i, j)`. It demands the same, but the proofs stay in its term, so inside of a sum it
-has to be `entry`: the terms of a sum are a function of `k` alone. A vector has this already: `dot(x, y)` is `∑ i < n, x[i] * y[i]`.
+and `entry` is for definitions, and for the few places where the bound isn't known, like `∀ j: ℕ, j < n → A.entry(p, j) ≈ 0` ([[all-and-some-below-a-bound]]).
+So a sum is written `∑ k < n, A[i, k] * B[k, j]`, and `dot(x, y)` is `∑ i < n, x[i] * y[i]`.
 
 ## Vectors
 

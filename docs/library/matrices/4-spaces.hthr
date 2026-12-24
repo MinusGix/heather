@@ -59,14 +59,14 @@ struct Basis<K: CommRing, V: Space<K>>(e: List<V>) {
 
 // `e * (A * x) = (e * A) * x`
 theorem combine_mul<K: CommRing, V: Space<K>>(e: List<V>, { n: ℕ }, A: Matrix<len(e), n, K>, x: Vector<n, K>):
-    combine(e, A * x) ≈ ∑ j < n, (∑ i < len(e), (e.at(i)).scale(A.entry(i, j))).scale(x[j])
+    combine(e, A * x) ≈ ∑ j < n, (∑ i < len(e), (e.at(i)).scale(A[i, j])).scale(x[j])
 {
     let m := len(e);
     calc {
-        combine(e, A * x) ≈ ∑ i < m, ∑ j < n, (e.at(i)).scale(A.entry(i, j) * x[j]) := V.sum_congr(m, λ i _ => Space::scale_sum(n, e.at(i), _)),
-        ≈ ∑ j < n, ∑ i < m, (e.at(i)).scale(A.entry(i, j) * x[j]) := V.sum_swap(m, n, _),
-        ≈ ∑ j < n, ∑ i < m, ((e.at(i)).scale(A.entry(i, j))).scale(x[j]) := V.sum_congr(n, λ j _ => V.sum_congr(m, λ i _ => V.symm(V.scale_scale(_, _, _)))),
-        ≈ ∑ j < n, (∑ i < m, (e.at(i)).scale(A.entry(i, j))).scale(x[j]) := V.sum_congr(n, λ j _ => V.symm(Space::sum_scale(m, _, _))),
+        combine(e, A * x) ≈ ∑ i < m, ∑ j < n, (e.at(i)).scale(A[i, j] * x[j]) := V.sum_congr(m, λ i _ => Space::scale_sum(n, e.at(i), _)),
+        ≈ ∑ j < n, ∑ i < m, (e.at(i)).scale(A[i, j] * x[j]) := V.sum_swap(m, n, _),
+        ≈ ∑ j < n, ∑ i < m, ((e.at(i)).scale(A[i, j])).scale(x[j]) := V.sum_congr(n, λ j _ => V.sum_congr(m, λ i _ => V.symm(V.scale_scale(_, _, _)))),
+        ≈ ∑ j < n, (∑ i < m, (e.at(i)).scale(A[i, j])).scale(x[j]) := V.sum_congr(n, λ j _ => V.symm(Space::sum_scale(m, _, _))),
     }
 }
 
@@ -193,7 +193,7 @@ theorem Vector::combine_units<K: CommRing>({ n: ℕ }, x: Vector<len(Vector::uni
         Refl()
     };
     calc {
-        (combine(units, x)).entry(i, 0) ≈ ∑ k < len(units), (units.at(k)).entry(i, 0) * x[k] := K.same_of_eq(Matrix::sum_at(len(units), _, i, 0)),
+        (combine(units, x))[i, 0] ≈ ∑ k < len(units), (units.at(k))[i, 0] * x[k] := K.same_of_eq(Matrix::sum_at(len(units), _, i, 0)),
         ≈ ∑ k < len(units), (if i = k { (1: K) } else { 0 }) * x[k] := K.sum_congr(len(units), λ k small => {
             rw(found(k, by omega));
             K.refl(_)
