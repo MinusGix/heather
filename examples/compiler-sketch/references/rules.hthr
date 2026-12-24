@@ -12,6 +12,7 @@
 // - `table`: the same rules as data. Each name has a row, with the names it may have to do with.
 // - `check`: the check of a whole program with that table. This is the program that a compiler runs.
 // - `programs`: programs that pass, and some that are refused, with the reason.
+// - `outline`: how code with typed values and labels can get to this check.
 // - `slices`: programs with slices, like quicksort on two halves, and what a proof of `i ≠ j` gives.
 // - `append_in_place`: one of them all the way, from a list to memory.
 //
