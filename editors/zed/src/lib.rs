@@ -12,13 +12,13 @@ impl zed::Extension for HeatherExtension {
         _language_server_id: &LanguageServerId,
         worktree: &zed::Worktree,
     ) -> Result<zed::Command> {
-        let command = worktree.which("heather-lsp").ok_or_else(|| {
-            "heather-lsp is not on PATH; install it with `cargo install --path crates/lsp`"
+        let command = worktree.which("heather").ok_or_else(|| {
+            "heather is not on PATH; install it with `cargo install --path crates/k1-cli`"
                 .to_string()
         })?;
         Ok(zed::Command {
             command,
-            args: Vec::new(),
+            args: vec!["lsp".to_string()],
             env: Default::default(),
         })
     }
