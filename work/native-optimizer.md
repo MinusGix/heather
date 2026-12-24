@@ -15,8 +15,8 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Checked in full on fff4ceeae, with master 8170ef8b8 and machine code 7a5e19f64: 1164 tests passed and none failed.
 
 ## Remaining
-- Facts that are proved in the source don't reach the optimizer (question 31), and nothing is known at the start of a loop's round ([[dataflow-checked-fixpoints]]).
-- 64-bit divisions by a constant stay divisions (question 30).
+- Facts that are proved in the source don't reach the optimizer (question 301), and nothing is known at the start of a loop's round ([[dataflow-checked-fixpoints]]).
+- 64-bit divisions by a constant stay divisions (question 300).
 - Overwritten stores stay ([[bytes-level-passes]]).
 - The report doesn't name rules, or the place in the source ([[optimizer-rules-as-theorems]]).
 - Two equal loops, one after the other, don't become one (`parse_decimal`).
