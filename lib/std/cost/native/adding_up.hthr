@@ -108,6 +108,8 @@ namespace Native {
             any_lane => 0,
             lane_bits(_) => 0,
             pair_lanes(_) => 0,
+            lane_at(_, _) => 0,
+            gather_lanes(_) => 0,
         }
     }
 

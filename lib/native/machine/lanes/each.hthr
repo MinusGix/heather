@@ -104,10 +104,6 @@ namespace Native {
             λ q less => InLanes::same(both_code_makes(o, a, b, d, count, s, first, second, q, less), by_instruction(does_, InLanes::both(f, h(q, less), g(q, less), room), room))
         }
 
-        // **From the source to word code.** `x + y` on `n` lanes, and the other operations that `lane_op`
-        // has.
-        theorem each_code_shows(k: Arith, w: Width, { o: VecTwo }, chosen: lane_op(k, w) = Some(o), { n, p: Nat }, a, b: Registers, d, count: Nat, { x, y: Lanes<Bits(bits(w)), n> }, { s: Mach }, h: Shows(n, bits(w), p, count, x, a, s), g: Shows(n, bits(w), p, count, y, b, s), first: Low(a, count, d), second: Low(b, count, d), room: p <= 128 / bits(w)): Shows(n, bits(w), p, count, Lanes::both(λ a b => arith_of(k, a, b), x, y), from_(d), run_all(both_code(o, a, b, d, count))(s)) { both_code_shows(lane_op_right(k, w, o, chosen), a, b, d, count, h, g, first, second, room) }
-
         // ## Shifts by a constant
         theorem shifts_lane(k: Shift, l: Size16Up, by_: Nat, small: by_ < Size16Up::bits(l), fits: by_ < 256, x, y: Bits(128), j: Nat, less: j < 128 / Size16Up::bits(l)): Bits::lane(two_value(shifts(k, l, by_), x, y), Size16Up::bits(l), j) = shifted(k, Bits::lane(x, Size16Up::bits(l), j), by_) {
             have count: BitVec::toNat(BitVec::ofNat(by_, n := 8)) = by_ := BitVec::toNat_ofNat(8, by_, fits);

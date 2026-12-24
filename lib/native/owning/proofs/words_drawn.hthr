@@ -125,10 +125,26 @@ namespace Native {
 
         theorem same_numbers(o: Native::Op, h: All_numeric(Native::takes(o)), vs: Vals(Native::takes(o))): on_numbers(o)(codes(Native::takes(o))(vs)) == number(Native::gives(o))(Native::compute(o)(vs)) { Places::mapped(|vs: Vals(Native::takes(o))| number(Native::gives(o))(Native::compute(o)(vs)), values_back(Native::takes(o))(h, vs)) }
 
+        // Lanes are made from as many words.
+        theorem words_numeric(w: Width, n: Nat): All_numeric(replicate(n, Ty::word(w))) {
+            match n {
+                Zero => (),
+                Succ(_) with (ih) => ((), ih)
+            }
+        }
+
+        theorem lanes_numeric(n: Nat, k: Native::LaneOp): All_numeric(Native::takes(Native::Op::lanes(n, k))) {
+            match k {
+                gather_lanes(w) => words_numeric(w, n),
+                _ => by ground
+            }
+        }
+
         // All operations but the ones on places.
         theorem plain_types(o: Native::Op): Or<All_numeric(Native::takes(o)), Exists<Op>(|p| o == Native::Op::owning(p))> {
             match o {
                 owning(p) => Inr(⟨p, Refl()⟩),
+                lanes(n, k) => Inl(lanes_numeric(n, k)),
                 _ => Inl(by ground)
             }
         }

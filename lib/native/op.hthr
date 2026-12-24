@@ -83,7 +83,11 @@ namespace Native {
         // They go to neighbours in a buffer.
         store_lanes(w: Width),
         // A lane of each side becomes one that is twice as wide, the first one low.
-        pair_lanes(w: Width)
+        pair_lanes(w: Width),
+        // Lane `i` as a word.
+        lane_at(i: Nat, w: Width),
+        // Lanes from as many words.
+        gather_lanes(w: Width)
     }
 
     // Twice as wide. There is nothing above 64 bits, and `pair_lanes` isn't chosen there.
@@ -151,7 +155,9 @@ namespace Native {
             any_lane => [Ty::lanes(n, LaneTy::bit)],
             lane_bits(_) => [Ty::lanes(n, LaneTy::bit)],
             store_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::lanes(n, LaneTy::word(w))],
-            pair_lanes(w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))]
+            pair_lanes(w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
+            lane_at(_, w) => [Ty::lanes(n, LaneTy::word(w))],
+            gather_lanes(w) => replicate(n, Ty::word(w))
         }
     }
 
@@ -167,7 +173,9 @@ namespace Native {
             any_lane => Ty::bit,
             lane_bits(w) => Ty::word(w),
             store_lanes(w) => Ty::buffer(w),
-            pair_lanes(w) => Ty::lanes(n, LaneTy::word(wider(w)))
+            pair_lanes(w) => Ty::lanes(n, LaneTy::word(wider(w))),
+            lane_at(_, w) => Ty::word(w),
+            gather_lanes(w) => Ty::lanes(n, LaneTy::word(w))
         }
     }
 
@@ -318,6 +326,21 @@ namespace Native {
     // Two words as one, the first one low.
     fn pair_of({ n: Nat }, m: Nat, low, high: BitVec(n)) → BitVec(m) { BitVec::ofNat(mul(BitVec::toNat(high), pow(2, n)) + BitVec::toNat(low)) }
 
+    // `n` words, as a list.
+    fn listed_words(w: Width, n: Nat) → Vals(replicate(n, Ty::word(w))) → List<BitVec(bits(w))> {
+        match n {
+            Zero => |_| Nil,
+            Succ(_) with (rest) => |v| Cons(v.fst, rest(v.snd))
+        }
+    }
+
+    theorem len_listed_words(w: Width, n: Nat): (v: Vals(replicate(n, Ty::word(w)))) → len(listed_words(w, n)(v)) = n {
+        match n {
+            Zero => |_| Refl(),
+            Succ(_) with (ih) => |v| cong_fn(|k| Succ(k), ih(v.snd))
+        }
+    }
+
     fn lanes_compute(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Val(lanes_give(n, o)) {
         match o {
             each_lane(k, _) => |v| Lanes::both(arith_of(k), v.fst, v.snd.fst),
@@ -330,7 +353,9 @@ namespace Native {
             any_lane => |v| Lanes::any(v.fst),
             lane_bits(_) => |v| Lanes::bits(v.fst),
             store_lanes(_) => |v| stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst.items),
-            pair_lanes(w) => |v| Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst)
+            pair_lanes(w) => |v| Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst),
+            lane_at(i, _) => |v| word_at(v.fst.items, i),
+            gather_lanes(w) => |v| Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v))
         }
     }
 

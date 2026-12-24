@@ -53,7 +53,7 @@ namespace Native {
 
         // They come from comparing a register with itself.
         theorem ones_there(v: Bits(128)): two_value(VecTwo::two_equal(Size::b8), v, v) = BitVec::all_ones(n := 128) {
-            Lanes::same_bytes(16, _, _, λ q less => chain(equal_compares(Size::b8)(v, v, q, less), chain(cong_fn(Packed::filled(8), same_self(BitVec::toNat(Bits::lane(v, 8, q)))), chain(ones_are(Width::w8), flip(ones_lane(128, 8, q, less))))))
+            Lanes::same_bytes(16, _, _, λ q less => chain(Lanes::zip(8, λ x y => Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal)), v, v, q, less), chain(cong_fn(Packed::filled(8), same_self(BitVec::toNat(Bits::lane(v, 8, q)))), chain(ones_are(Width::w8), flip(ones_lane(128, 8, q, less))))))
         }
 
         // They say yes in every lane.

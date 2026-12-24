@@ -1,0 +1,128 @@
+// **Recipes**: a few instructions in a row that do together what no single one does, such as comparing words
+// of 64 bits. A step takes values that the recipe is given, or what an earlier step made. Each step is done
+// for all registers of the value before the next one.
+//
+// `recipe_runs.hthr` proves once for all of them that a recipe runs and leaves what its steps say. So a new
+// recipe is a list of steps here and one theorem in `recipe_right.hthr`.
+// docs/native/vectors-in-the-source.md explains it.
+import std::num::nat::{ mul };
+import self::code;
+
+namespace Native {
+    namespace Spread {
+        inductive Input {
+            // Both are counted from 0.
+            given(i: Nat),
+            from_step(i: Nat)
+        }
+
+        inductive Step {
+            step_two(o: VecTwo, x, y: Input),
+            // PSHUFD puts the four words of 32 bits in another order.
+            step_turn(which: Nat, x: Input)
+        }
+
+        // ## The code
+        // Where step `i` puts its registers.
+        fn step_base(d, count, i: Nat) → Nat { d + mul(i, 2 * count) }
+
+        fn input_in(have_: Nat → Registers, d, count: Nat, x: Input) → Registers {
+            match x {
+                given(i) => have_(i),
+                from_step(i) => from_(step_base(d, count, i))
+            }
+        }
+
+        fn step_op(t: Step, at_: Input → Nat) → VecOp {
+            match t {
+                step_two(o, x, y) => VecOp::vec_two(o, at_(x), at_(y)),
+                step_turn(which, x) => VecOp::vec_shuffle(at_(x), which)
+            }
+        }
+
+        fn step_makes(have_: Nat → Registers, d, count: Nat, t: Step, q: Nat) → VecOp { step_op(t, λ x => register(input_in(have_, d, count, x), q)) }
+
+        fn recipe_code(have_: Nat → Registers, d, count: Nat, ts: List<Step>) → Nat → List<WordIns> {
+            match ts {
+                Nil => λ _ => Nil,
+                Cons(t, _) with (rest) => λ i => append(code_for(step_makes(have_, d, count, t), step_base(d, count, i), count), rest(Succ(i)))
+            }
+        }
+
+        // The last step has the result.
+        fn recipe_place(d, count: Nat, ts: List<Step>) → Registers { from_(step_base(d, count, std::num::nat::sub(len(ts), 1))) }
+
+        // ## The recipes
+        fn shift_by(k: Shift, l: Size16Up, by_: Nat, x: Input) → Step { Step::step_two(shifts(k, l, by_), x, x) }
+
+        fn with_two(op: PackedOp, l: Size, x, y: Input) → Step { Step::step_two(VecTwo::two_lanes(op, l), x, y) }
+
+        // Words of 64 bits are the same if both halves are.
+        fn equal_long → List<Step> { [Step::step_two(VecTwo::two_equal(Size::b32), Input::given(0), Input::given(1)), Step::step_turn(177, Input::from_step(0)), with_two(PackedOp::pand, Size::b64, Input::from_step(0), Input::from_step(1))] }
+
+        // The upper halves settle it, and if they are the same, the difference borrows from the upper half.
+        fn below_long → List<Step> { [Step::step_two(VecTwo::two_equal(Size::b32), Input::given(0), Input::given(1)), with_two(PackedOp::psub, Size::b64, Input::given(0), Input::given(1)), with_two(PackedOp::pand, Size::b64, Input::from_step(0), Input::from_step(1)), Step::step_two(VecTwo::two_greater(Size::b32), Input::given(1), Input::given(0)), with_two(PackedOp::por, Size::b64, Input::from_step(2), Input::from_step(3)), Step::step_turn(245, Input::from_step(4))] }
+
+        // PCMPEQ and PCMPGT. The second one says whether the first value is above the other one.
+        fn compare_recipe(k: Compare, w: Width) → Option<List<Step>> {
+            match k {
+                equal => Some(match w {
+                    w64 => equal_long(),
+                    _ => [Step::step_two(VecTwo::two_equal(size_of(w)), Input::given(0), Input::given(1))]
+                }),
+                signed_below => Some(match w {
+                    w64 => below_long(),
+                    _ => [Step::step_two(VecTwo::two_greater(size_of(w)), Input::given(1), Input::given(0))]
+                }),
+                _ => None
+            }
+        }
+
+        // Every second lane is multiplied in place, and the others after they came down. Then what is above
+        // the first ones goes away, and the others go up again.
+        fn times_halves(op: PackedOp, l: Size, by_: Size16Up, half: Nat) → List<Step> { [with_two(op, l, Input::given(0), Input::given(1)), shift_by(Shift::right, by_, half, Input::given(0)), shift_by(Shift::right, by_, half, Input::given(1)), with_two(op, l, Input::from_step(1), Input::from_step(2)), shift_by(Shift::left, by_, half, Input::from_step(0)), shift_by(Shift::right, by_, half, Input::from_step(4)), shift_by(Shift::left, by_, half, Input::from_step(3)), with_two(PackedOp::por, Size::b64, Input::from_step(5), Input::from_step(6))] }
+
+        // `(a + 2 ^ 32 * b) * (c + 2 ^ 32 * d)` without `b * d`, which is too high to matter.
+        fn times_long → List<Step> { [with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::given(0), Input::given(1)), shift_by(Shift::right, Size16Up::b64, 32, Input::given(0)), with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::from_step(1), Input::given(1)), shift_by(Shift::right, Size16Up::b64, 32, Input::given(1)), with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::given(0), Input::from_step(3)), with_two(PackedOp::padd, Size::b64, Input::from_step(2), Input::from_step(4)), shift_by(Shift::left, Size16Up::b64, 32, Input::from_step(5)), with_two(PackedOp::padd, Size::b64, Input::from_step(0), Input::from_step(6))] }
+
+        fn times_recipe(w: Width) → List<Step> {
+            match w {
+                w8 => times_halves(PackedOp::pmull, Size::b16, Size16Up::b16, 8),
+                w16 => [with_two(PackedOp::pmull, Size::b16, Input::given(0), Input::given(1))],
+                w32 => times_halves(PackedOp::pmuldq(Sign::unsigned), Size::b64, Size16Up::b64, 32),
+                w64 => times_long()
+            }
+        }
+
+        fn each_recipe(k: Arith, w: Width) → List<Step> {
+            match lane_op(k, w) {
+                Some(o) => [Step::step_two(o, Input::given(0), Input::given(1))],
+                None => times_recipe(w)
+            }
+        }
+
+        // ## When it is right
+        // SSE2 has the instructions, and a step only takes what is there: one of `takes` values, or what an
+        // earlier step made.
+        fn input_ok(takes, i: Nat, x: Input) → Bool {
+            match x {
+                given(j) => leb(Succ(j), takes),
+                from_step(j) => leb(Succ(j), i)
+            }
+        }
+
+        fn step_ok(takes, i: Nat, t: Step) → Bool {
+            match t {
+                step_two(o, x, y) => and_then(two_real(o), and_then(input_ok(takes, i, x), input_ok(takes, i, y))),
+                step_turn(_, x) => input_ok(takes, i, x)
+            }
+        }
+
+        fn recipe_ok(takes: Nat, ts: List<Step>) → Nat → Bool {
+            match ts {
+                Nil => λ _ => true,
+                Cons(t, _) with (rest) => λ i => and_then(step_ok(takes, i, t), rest(Succ(i)))
+            }
+        }
+    }
+}

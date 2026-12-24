@@ -21,6 +21,10 @@ import self::answers;
 import self::bits;
 import self::logic;
 import self::pairs;
+import self::recipe;
+import self::recipe_right;
+import self::recipe_runs;
+import self::single;
 import self::together;
 
 namespace Native {
@@ -96,41 +100,9 @@ namespace Native {
             ChosenRight::mk(ran(A, who, next, made), λ at' below => answers_later(h, Before::mk(below, Refl()), low), ())
         }
 
-        // SSE2 compares lanes of up to 32 bits.
-        theorem compare_op_real(k: Compare, w: Width, c: Pair<VecTwo, Bool>, e: compare_op(k, w) = Some(c)): two_real(c.fst) = true {
-            let is_ := λ(c': Pair<VecTwo, Bool>) => λ(e: Some(c') = Some(c)) => λ(h: two_real(c'.fst) = true) => eq_subst_r(λ(c: Pair<VecTwo, Bool>) => two_real(c.fst) = true, Option::some_inj(_, _, e), h);
-            match w generalizing (e) {
-                w64 => Option::none_ne_some(_, e, _),
-                w8 => match k generalizing (e) {
-                    equal => is_(_, e, Refl()),
-                    signed_below => is_(_, e, Refl()),
-                    _ => Option::none_ne_some(_, e, _)
-                },
-                w16 => match k generalizing (e) {
-                    equal => is_(_, e, Refl()),
-                    signed_below => is_(_, e, Refl()),
-                    _ => Option::none_ne_some(_, e, _)
-                },
-                w32 => match k generalizing (e) {
-                    equal => is_(_, e, Refl()),
-                    signed_below => is_(_, e, Refl()),
-                    _ => Option::none_ne_some(_, e, _)
-                }
-            }
-        }
-
         theorem logic_op_real(k: Logic): two_real(logic_op(k)) = true {
             match k {
                 _ => Refl()
-            }
-        }
-
-        theorem compare_code_made({ own: Rights }, f: Frame(own), c: Pair<VecTwo, Bool>, a, b: Registers, d, count: Nat, s: Mach, low_a: Low(a, count, d), low_b: Low(b, count, d), real: two_real(c.fst) = true): Made(own, f, d, compare_code(c, a, b, d, count), d + 2 * count, s) {
-            match c generalizing (real) {
-                Pair::mk(o, swapped) => match swapped {
-                    true => both_code_made(f, o, b, a, d, count, s, low_b, low_a, real),
-                    false => both_code_made(f, o, a, b, d, count, s, low_a, low_b, real)
-                }
             }
         }
 
@@ -162,144 +134,223 @@ namespace Native {
             eq_subst_r(λ(u: Bits(bits(w))) => Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(op, u, x), s), adds.unit, J(λ(m: Nat, _: doubled_from(mul(Succ(more), p), t) = m) => (x: Lanes<Bits(bits(w)), m>) → Shows(m, bits(w), p, doubled_from(Succ(more), t), x, a, s) → Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(op, adds.laws.laws.monoid.unit, x), s), λ x h => together_code_right(f, k, w, adds.by_, adds.laws, more, t, a, d, eq_subst_l(λ(c: Nat) => Low(a, c, d), is_, low), s, x, h), size)(x, here))
         }
 
-        // ## Every one of them
-        theorem lanes_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), { can: Nat → Bool }, { touch: Nat → List<Nat> }, stores: Stores(may, who, next, can, touch), m: Nat, o: LaneOp, v: Vals(lanes_take(m, o)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, o))(v)(at_)(s), olds: ∀ j: Nat, NotOld(next, now, at_(j)), fine: Lanes_fine(m, o)(v), ok: (choose_lanes(can, touch, m, o, at_, now, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_lanes(can, touch, m, o, at_, now, n), lanes_give(m, o), lanes_compute(m, o)(v), s) {
-            match o generalizing (v, h, fine, ok) {
-                each_lane(k, w) => match e: lane_op(k, w) generalizing (ok) {
-                    None => impossible_ft(ok),
-                    Some(o) => {
-                        let t := both_true(_, _, ok);
-                        let u := both_true(_, _, t.snd);
-                        let a := both_true(_, _, u.fst);
-                        let b := both_true(_, _, u.snd);
-                        let low_a := low_right(_, _, _, a.snd);
-                        let low_b := low_right(_, _, _, b.snd);
-                        let count := registers_for(m, w);
-                        new_lanes(A, who, next, n, now, _, m, w, _, s, both_code_made(f, o, _, _, n, count, s, low_a, low_b, lane_op_real(k, w, o, e)), each_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
+        // ## Lanes from words
+        theorem row_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, w: Width, s: Mach, m: Nat): (v: Vals(replicate(m, Ty::word(w)))) → (at_: Nat → Desc) → ArgsShown(under(A, who), n, replicate(m, Ty::word(w)))(v)(at_)(s) → all_words(n, m)(at_) = true → (q: Nat) → q < m → Pair<arg_below(word_arg(at_(q)), n) = true, nth(listed_words(w, m)(v), q) = Some(low_part(w, arg_value(s, word_arg(at_(q)))))> {
+            match m {
+                Zero => λ _ _ _ _ q less => false_elim(by omega),
+                Succ(m) with (ih) => λ v at_ h ok q less => {
+                    let t := both_true(_, _, ok);
+                    let u := both_true(_, _, t.fst);
+                    match q generalizing (less) {
+                        Zero => (u.snd, cong_fn(λ x => Some(x), flip(word_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, u.fst)))),
+                        Succ(q) => ih(v.snd, λ j => at_(Succ(j)), h.snd, t.snd, q, by omega)
                     }
-                },
-                every_lane(w) => {
+                }
+            }
+        }
+
+        // ## Recipes
+        theorem all_there_right(at_: Nat → Desc, takes, count, n: Nat): all_there(at_, takes, count, n) = true → ∀ i: Nat, i < takes → Pair<is_lanes(at_(i)) = true, Low(registers_of(at_(i)), count, n)> {
+            match takes {
+                Zero => λ _ i less => false_elim(by omega),
+                Succ(k) with (before) => λ ok i less => {
                     let t := both_true(_, _, ok);
-                    let x := word_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, t.snd);
-                    let count := registers_for(m, w);
-                    new_lanes(A, who, next, n, now, _, m, w, _, s, all_code_made(f, w, _, n, s), eq_subst_r(λ(v: Bits(bits(w))) => Shows(m, bits(w), lanes_in(w), count, std::data::lanes::core::Lanes::all(m, v), all_in(w, n), run_all(all_code(w, word_arg(at_(0)), n))(s)), x, all_code_shows(w, word_arg(at_(0)), n, m, lanes_in(w), count, s, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), in_register(w))), λ q _ => by omega)
-                },
-                load_lanes(w) => {
-                    let t := both_true(_, _, ok);
-                    let near := both_true(_, _, t.snd);
-                    let u := both_true(_, _, near.snd);
-                    let a := both_true(_, _, u.fst);
-                    let b := both_true(_, _, u.snd);
-                    let d := buf_of(at_(0));
-                    let k := BitVec::toNat(v.snd.fst);
-                    let count := registers_for(m, w);
-                    let lies := (buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, a.fst)(s.at, λ _ _ => Refl())).lies;
-                    let r := load_code_right(d.ptr, word_arg(at_(1)), k, n, count, lanes_in(w), m, s, lies, A.reads(who(d.area)), cong_fn(λ(x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.fst)), bytes_in(w), fine, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), near.fst, a.snd, b.snd);
-                    new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, eq_subst_l(λ(x: Lanes<Bits(bits(w)), m>) => Shows(m, bits(w), lanes_in(w), count, x, from_(n), run_all(load_code(lanes_place(w, d.ptr, word_arg(at_(1)), count), n, count))(s)), neighbours_are(m, v.fst, k, fine), r.shows), low_from(n, count, _, le_refl(_)))
-                },
-                store_lanes(w) => {
-                    let t := both_true(_, _, ok);
-                    let to := both_true(_, _, t.fst);
-                    let free := both_true(_, _, to.snd);
-                    let u := both_true(_, _, t.snd);
-                    let near := both_true(_, _, u.fst);
-                    let i := both_true(_, _, u.snd);
-                    let x := both_true(_, _, i.snd);
-                    let b := buf_of(at_(0));
-                    let low := buffer_known(next, now, at_(0), to.fst, olds(0));
-                    stored_right(A, who, next, n, now, _, w, b, touch(b.area), word_arg(at_(1)), registers_of(at_(2)), v.fst, BitVec::toNat(v.snd.fst), m, v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, to.fst), cong_fn(λ(x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, i.fst)), fine, bytes_in(w), whole_right(m, w, near.fst), near.snd, shown(A, who, n, m, w, v.snd.snd.fst, at_(2), s, h.snd.snd.fst, x.fst), low, stores.allowed(_, low, free.fst), λ j below free => stores.others(_, j, low, below, free), free.snd)
-                },
-                pair_lanes(w) => {
-                    let t := both_true(_, _, ok);
-                    let can := both_true(_, _, t.fst);
-                    let u := both_true(_, _, t.snd);
-                    let a := both_true(_, _, u.fst);
-                    let b := both_true(_, _, u.snd);
-                    let low_a := low_right(_, _, _, a.snd);
-                    let low_b := low_right(_, _, _, b.snd);
-                    let count := registers_for(m, w);
-                    let x := Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst);
-                    let twice := twice_as_many(w, can.fst, m, whole_right(m, w, can.snd));
-                    new_lanes(A, who, next, n, now, _, m, wider(w), _, s, pairs_code_made(f, w, _, _, n, count, s, low_a, low_b), eq_subst_l(λ(c: Nat) => Shows(m, bits(wider(w)), lanes_in(wider(w)), c, x, from_(n), run_all(pairs_code(w, registers_of(at_(0)), registers_of(at_(1)), n, count))(s)), twice, pairs_code_shows(w, can.fst, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b)), eq_subst_l(λ(c: Nat) => Low(from_(n), c, n + 2 * (2 * count)), twice, low_from(n, 2 * count, _, le_refl(_))))
-                },
-                fold_lanes(k, w) => match e: adds_up(k, w) generalizing (ok) {
-                    None => impossible_ft(ok),
-                    Some(o) => {
-                        let t := both_true(_, _, ok);
-                        let u := both_true(_, _, t.snd);
-                        let a := both_true(_, _, u.snd);
-                        let count := registers_for(m, w);
-                        let c := halvings(count)(count);
-                        let r := folded_right(f, k, w, adds(k, w, o, e), std::num::nat::sub(c.fst, 1), c.snd, _, n, m, count, low_right(_, _, _, a.snd), s, v.fst, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), same_sound(_, _, u.fst), whole_right(m, w, t.fst));
-                        ChosenRight::mk(ran(A, who, next, r.made), λ at' below => chain(cong_fn(low_part(w), below(_, by omega)), r.word), ())
-                    }
-                },
-                compare_lanes(k, w) => match e: compare_op(k, w) generalizing (ok) {
-                    None => impossible_ft(ok),
-                    Some(c) => {
-                        let t := both_true(_, _, ok);
-                        let u := both_true(_, _, t.snd);
-                        let a := both_true(_, _, u.fst);
-                        let b := both_true(_, _, u.snd);
-                        let low_a := low_right(_, _, _, a.snd);
-                        let low_b := low_right(_, _, _, b.snd);
-                        let count := registers_for(m, w);
-                        new_answers(A, who, next, n, now, _, m, w, _, s, compare_code_made(f, c, _, _, n, count, s, low_a, low_b, compare_op_real(k, w, c, e)), compare_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
-                    }
-                },
-                logic_lanes(k) => {
-                    let w := lane_width(at_(0));
-                    match e: same_width(w, lane_width(at_(1))) generalizing (ok) {
-                        None => impossible_ft(ok),
-                        Some(same_) => {
-                            let t := both_true(_, _, ok);
-                            let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.fst);
-                            let b := answers_there(A, who, n, m, v.snd.fst, at_(1), s, h.snd.fst, t.snd);
-                            let count := registers_for(m, w);
-                            have shows_b: ShowsMasks(m, bits(w), lanes_in(w), count, v.snd.fst, registers_of(at_(1)), s) := eq_subst_l(λ(l: Width) => ShowsMasks(m, bits(l), lanes_in(l), registers_for(m, l), v.snd.fst, registers_of(at_(1)), s), same_, b.shows);
-                            have low_b: Low(registers_of(at_(1)), count, n) := eq_subst_l(λ(l: Width) => Low(registers_of(at_(1)), registers_for(m, l), n), same_, b.low);
-                            new_answers(A, who, next, n, now, _, m, w, _, s, both_code_made(f, logic_op(k), _, _, n, count, s, a.low, low_b, logic_op_real(k)), logic_code_shows(k, w, _, _, n, count, a.shows, shows_b, a.low, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
-                        }
-                    }
-                },
-                invert_lanes => {
-                    let w := lane_width(at_(0));
-                    let count := registers_for(m, w);
-                    let t := both_true(_, _, ok);
-                    let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
-                    let r := invert_right(f, w, _, n, count, s, a.shows, a.low, le_of_leb(1, count, t.fst), in_register(w));
-                    new_answers(A, who, next, n, now, _, m, w, _, s, r.made, r.shows, low_from(n + 2, count, _, le_refl(_)))
-                },
-                any_lane => {
-                    let w := lane_width(at_(0));
-                    let count := registers_for(m, w);
-                    let t := both_true(_, _, ok);
-                    let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
-                    let more := std::num::nat::sub(count, 1);
-                    have is_: Succ(more) = count := one_more(count, le_of_leb(1, count, t.fst));
-                    let r := any_right(f, w, registers_of(at_(0)), more, lanes_in(w), n, s, eq_subst_l(λ(c: Nat) => ShowsMasks(m, bits(w), lanes_in(w), c, v.fst, registers_of(at_(0)), s), is_, a.shows), chain(cong_fn(λ(c: Nat) => mul(c, lanes_in(w)), is_), a.whole), bytes_in(w), in_register(w), eq_subst_l(λ(c: Nat) => Low(registers_of(at_(0)), c, n), is_, a.low));
-                    ChosenRight::mk(ran(A, who, next, r.made), λ at' below => chain(asked_later(n + 2 * more, _, at', below(n + 2 * more, by omega)), r.right), ())
-                },
-                lane_bits(to) => {
-                    let w := lane_width(at_(0));
-                    let count := registers_for(m, w);
-                    match e: narrowed(w, registers_of(at_(0)), count, n) generalizing (ok) {
-                        None => impossible_ft(ok),
-                        Some(b) => {
-                            let t := both_true(_, _, ok);
-                            let few := both_true(_, _, t.fst);
-                            let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
-                            let less := narrowed_right(f, w, registers_of(at_(0)), count, n, s, a.shows, a.low, le_of_eq_nat(_, _, flip(a.whole)), b, e);
-                            let more := std::num::nat::sub(b.count, 1);
-                            let t1 := run_all(b.code)(s);
-                            have is_: Succ(more) = b.count := one_more(b.count, le_of_leb(1, b.count, few.fst));
-                            have small: b.count <= 4 := le_of_leb(b.count, 4, few.snd);
-                            let r := bits_right(f, b.at_, more, b.next, by omega, eq_subst_l(λ(c: Nat) => Low(b.at_, c, b.next), is_, less.low), t1, eq_subst_l(λ(c: Nat) => ShowsMasks(m, 8, 16, c, v.fst, b.at_, t1), is_, less.shows), to, eq_subst_l(λ(c: Nat) => m <= mul(c, 16), is_, less.all));
-                            let place := bits_place(m, more, b.next);
-                            ChosenRight::mk(ran(A, who, next, made_then(less.made, r.made)), λ at' below => chain(cong_fn(low_part(to), below(place, r.there)), eq_subst_l(λ(t: Mach) => low_part(to, t.at(place)) = Lanes::bits(v.fst), run_append(b.code, bits_code(m, b.at_, more, b.next))(s), r.value)), ())
+                    match lt_or_ge(i, k) {
+                        Inl(lower) => before(t.fst, i, lower),
+                        Inr(past) => {
+                            let u := both_true(_, _, t.snd);
+                            have last: i = k := by omega;
+                            eq_subst_l(λ(i: Nat) => Pair<is_lanes(at_(i)) = true, Low(registers_of(at_(i)), count, n)>, last, (u.fst, low_right(_, _, _, u.snd)))
                         }
                     }
                 }
+            }
+        }
+
+        // ## Every one of them
+        // One theorem for each operation. The elaborator gives a declaration a number of steps.
+        theorem choose_each_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, k: Arith, w: Width, v: Vals(lanes_take(m, LaneOp::each_lane(k, w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::each_lane(k, w)))(v)(at_)(s), ok: (choose_each(m, k, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_each(m, k, w, at_, n), lanes_give(m, LaneOp::each_lane(k, w)), lanes_compute(m, LaneOp::each_lane(k, w))(v), s) {
+            let ts := each_recipe(k, w);
+            let count := registers_for(m, w);
+            let t := both_true(_, _, ok);
+            let there := all_there_right(at_, 2, count, n, t.snd);
+            let first := there(0, by omega);
+            let second := there(1, by omega);
+            let can_ := each_recipe_can(k, w);
+            let r := recipe_right(f, λ i => registers_of(at_(i)), 2, n, count, λ i less => (there(i, less)).snd, ts, can_.ok, can_.some, s);
+            new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, recipe_shows(r, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, first.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, second.fst), in_register(w), λ a b => arith_of(k, a, b), each_recipe_right(k, w)), r.low)
+        }
+
+        theorem choose_every_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, w: Width, v: Vals(lanes_take(m, LaneOp::every_lane(w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::every_lane(w)))(v)(at_)(s), ok: (choose_every(m, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_every(m, w, at_, n), lanes_give(m, LaneOp::every_lane(w)), lanes_compute(m, LaneOp::every_lane(w))(v), s) {
+            let t := both_true(_, _, ok);
+            let x := word_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, t.snd);
+            let count := registers_for(m, w);
+            new_lanes(A, who, next, n, now, _, m, w, _, s, all_code_made(f, w, _, n, s), eq_subst_r(λ(v: Bits(bits(w))) => Shows(m, bits(w), lanes_in(w), count, std::data::lanes::core::Lanes::all(m, v), all_in(w, n), run_all(all_code(w, word_arg(at_(0)), n))(s)), x, all_code_shows(w, word_arg(at_(0)), n, m, lanes_in(w), count, s, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), in_register(w))), λ q _ => by omega)
+        }
+
+        theorem choose_load_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, w: Width, v: Vals(lanes_take(m, LaneOp::load_lanes(w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::load_lanes(w)))(v)(at_)(s), fine: Lanes_fine(m, LaneOp::load_lanes(w))(v), ok: (choose_load(m, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_load(m, w, at_, n), lanes_give(m, LaneOp::load_lanes(w)), lanes_compute(m, LaneOp::load_lanes(w))(v), s) {
+            let t := both_true(_, _, ok);
+            let near := both_true(_, _, t.snd);
+            let u := both_true(_, _, near.snd);
+            let a := both_true(_, _, u.fst);
+            let b := both_true(_, _, u.snd);
+            let d := buf_of(at_(0));
+            let k := BitVec::toNat(v.snd.fst);
+            let count := registers_for(m, w);
+            let lies := (buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, a.fst)(s.at, λ _ _ => Refl())).lies;
+            let r := load_code_right(d.ptr, word_arg(at_(1)), k, n, count, lanes_in(w), m, s, lies, A.reads(who(d.area)), cong_fn(λ(x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.fst)), bytes_in(w), fine, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), near.fst, a.snd, b.snd);
+            new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, eq_subst_l(λ(x: Lanes<Bits(bits(w)), m>) => Shows(m, bits(w), lanes_in(w), count, x, from_(n), run_all(load_code(lanes_place(w, d.ptr, word_arg(at_(1)), count), n, count))(s)), neighbours_are(m, v.fst, k, fine), r.shows), low_from(n, count, _, le_refl(_)))
+        }
+
+        theorem choose_store_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), { can: Nat → Bool }, { touch: Nat → List<Nat> }, stores: Stores(may, who, next, can, touch), m: Nat, w: Width, v: Vals(lanes_take(m, LaneOp::store_lanes(w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::store_lanes(w)))(v)(at_)(s), olds: ∀ j: Nat, NotOld(next, now, at_(j)), fine: Lanes_fine(m, LaneOp::store_lanes(w))(v), ok: (choose_store(can, touch, m, w, at_, now, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_store(can, touch, m, w, at_, now, n), lanes_give(m, LaneOp::store_lanes(w)), lanes_compute(m, LaneOp::store_lanes(w))(v), s) {
+            let t := both_true(_, _, ok);
+            let to := both_true(_, _, t.fst);
+            let free := both_true(_, _, to.snd);
+            let u := both_true(_, _, t.snd);
+            let near := both_true(_, _, u.fst);
+            let i := both_true(_, _, u.snd);
+            let x := both_true(_, _, i.snd);
+            let b := buf_of(at_(0));
+            let low := buffer_known(next, now, at_(0), to.fst, olds(0));
+            stored_right(A, who, next, n, now, _, w, b, touch(b.area), word_arg(at_(1)), registers_of(at_(2)), v.fst, BitVec::toNat(v.snd.fst), m, v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, to.fst), cong_fn(λ(x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, i.fst)), fine, bytes_in(w), whole_right(m, w, near.fst), near.snd, shown(A, who, n, m, w, v.snd.snd.fst, at_(2), s, h.snd.snd.fst, x.fst), low, stores.allowed(_, low, free.fst), λ j below free => stores.others(_, j, low, below, free), free.snd)
+        }
+
+        theorem choose_pairs_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, w: Width, v: Vals(lanes_take(m, LaneOp::pair_lanes(w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::pair_lanes(w)))(v)(at_)(s), ok: (choose_pairs(m, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_pairs(m, w, at_, n), lanes_give(m, LaneOp::pair_lanes(w)), lanes_compute(m, LaneOp::pair_lanes(w))(v), s) {
+            let t := both_true(_, _, ok);
+            let can := both_true(_, _, t.fst);
+            let u := both_true(_, _, t.snd);
+            let a := both_true(_, _, u.fst);
+            let b := both_true(_, _, u.snd);
+            let low_a := low_right(_, _, _, a.snd);
+            let low_b := low_right(_, _, _, b.snd);
+            let count := registers_for(m, w);
+            let x := Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst);
+            let twice := twice_as_many(w, can.fst, m, whole_right(m, w, can.snd));
+            new_lanes(A, who, next, n, now, _, m, wider(w), _, s, pairs_code_made(f, w, _, _, n, count, s, low_a, low_b), eq_subst_l(λ(c: Nat) => Shows(m, bits(wider(w)), lanes_in(wider(w)), c, x, from_(n), run_all(pairs_code(w, registers_of(at_(0)), registers_of(at_(1)), n, count))(s)), twice, pairs_code_shows(w, can.fst, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b)), eq_subst_l(λ(c: Nat) => Low(from_(n), c, n + 2 * (2 * count)), twice, low_from(n, 2 * count, _, le_refl(_))))
+        }
+
+        theorem choose_fold_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, k: Arith, w: Width, v: Vals(lanes_take(m, LaneOp::fold_lanes(k, w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::fold_lanes(k, w)))(v)(at_)(s), ok: (choose_fold(m, k, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_fold(m, k, w, at_, n), lanes_give(m, LaneOp::fold_lanes(k, w)), lanes_compute(m, LaneOp::fold_lanes(k, w))(v), s) {
+            match e: adds_up(k, w) generalizing (ok) {
+                None => impossible_ft(ok),
+                Some(o) => {
+                    let t := both_true(_, _, ok);
+                    let u := both_true(_, _, t.snd);
+                    let a := both_true(_, _, u.snd);
+                    let count := registers_for(m, w);
+                    let c := halvings(count)(count);
+                    let r := folded_right(f, k, w, adds(k, w, o, e), std::num::nat::sub(c.fst, 1), c.snd, _, n, m, count, low_right(_, _, _, a.snd), s, v.fst, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), same_sound(_, _, u.fst), whole_right(m, w, t.fst));
+                    ChosenRight::mk(ran(A, who, next, r.made), λ at' below => chain(cong_fn(low_part(w), below(_, by omega)), r.word), ())
+                }
+            }
+        }
+
+        theorem choose_lane_at_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, i: Nat, w: Width, v: Vals(lanes_take(m, LaneOp::lane_at(i, w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::lane_at(i, w)))(v)(at_)(s), ok: (choose_lane_at(m, i, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_lane_at(m, i, w, at_, n), lanes_give(m, LaneOp::lane_at(i, w)), lanes_compute(m, LaneOp::lane_at(i, w))(v), s) {
+            let t := both_true(_, _, ok);
+            let u := both_true(_, _, t.fst);
+            let a := both_true(_, _, t.snd);
+            let r := one_lane_right(f, w, i, registers_of(at_(0)), registers_for(m, w), n, s, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), whole_right(m, w, u.fst), le_of_leb(_, _, u.snd));
+            ChosenRight::mk(ran(A, who, next, r.made), λ at' below => chain(cong_fn(low_part(w), below(_, r.there)), r.value), ())
+        }
+
+        theorem choose_gather_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, w: Width, v: Vals(lanes_take(m, LaneOp::gather_lanes(w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::gather_lanes(w)))(v)(at_)(s), ok: (choose_gather(m, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_gather(m, w, at_, n), lanes_give(m, LaneOp::gather_lanes(w)), lanes_compute(m, LaneOp::gather_lanes(w))(v), s) {
+            let t := both_true(_, _, ok);
+            let u := both_true(_, _, t.fst);
+            let count := registers_for(m, w);
+            let xs := Lanes::mk(listed_words(w, m)(v), len_listed_words(w, m)(v));
+            let r := gathered_right(f, w, λ q => word_arg(at_(q)), xs, count, n, s, row_right(A, who, next, n, w, s, m)(v)(at_)(h)(t.snd), same_sound(_, _, u.snd));
+            have full: mul(1, doubled(steps(w))) = lanes_in(w) := chain((by omega: mul(1, doubled(steps(w))) = doubled(steps(w))), as_steps(w));
+            new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, eq_subst_l(λ(p: Nat) => Shows(m, bits(w), p, count, xs, gathered(w, count, n), run_all(gather_from(λ q => word_arg(at_(q)), w, count, n))(s)), full, r.shows), r.low)
+        }
+
+        theorem choose_compare_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, k: Compare, w: Width, v: Vals(lanes_take(m, LaneOp::compare_lanes(k, w))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::compare_lanes(k, w)))(v)(at_)(s), ok: (choose_compare(m, k, w, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_compare(m, k, w, at_, n), lanes_give(m, LaneOp::compare_lanes(k, w)), lanes_compute(m, LaneOp::compare_lanes(k, w))(v), s) {
+            match e: compare_recipe(k, w) generalizing (ok) {
+                None => impossible_ft(ok),
+                Some(ts) => {
+                    let count := registers_for(m, w);
+                    let t := both_true(_, _, ok);
+                    let there := all_there_right(at_, 2, count, n, t.snd);
+                    let first := there(0, by omega);
+                    let second := there(1, by omega);
+                    let can_ := compare_recipe_can(k, w, ts, e);
+                    let r := recipe_right(f, λ i => registers_of(at_(i)), 2, n, count, λ i less => (there(i, less)).snd, ts, can_.ok, can_.some, s);
+                    new_answers(A, who, next, n, now, _, m, w, _, s, r.made, recipe_answers(r, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, first.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, second.fst), in_register(w), λ a b => compare_of(k, a, b), compare_recipe_right(k, w, ts, e)), r.low)
+                }
+            }
+        }
+
+        theorem choose_logic_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, k: Logic, v: Vals(lanes_take(m, LaneOp::logic_lanes(k))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::logic_lanes(k)))(v)(at_)(s), ok: (choose_logic(m, k, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_logic(m, k, at_, n), lanes_give(m, LaneOp::logic_lanes(k)), lanes_compute(m, LaneOp::logic_lanes(k))(v), s) {
+            let w := lane_width(at_(0));
+            match e: same_width(w, lane_width(at_(1))) generalizing (ok) {
+                None => impossible_ft(ok),
+                Some(same_) => {
+                    // workaround: [[holes-after-a-match-on-a-computed-value]]. `both_true(_, _, ok)` doesn't find the two sides.
+                    let t := both_true(has_answers(m, at_(0), n), has_answers(m, at_(1), n), ok);
+                    let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.fst);
+                    let b := answers_there(A, who, n, m, v.snd.fst, at_(1), s, h.snd.fst, t.snd);
+                    let count := registers_for(m, w);
+                    have shows_b: ShowsMasks(m, bits(w), lanes_in(w), count, v.snd.fst, registers_of(at_(1)), s) := eq_subst_l(λ(l: Width) => ShowsMasks(m, bits(l), lanes_in(l), registers_for(m, l), v.snd.fst, registers_of(at_(1)), s), same_, b.shows);
+                    have low_b: Low(registers_of(at_(1)), count, n) := eq_subst_l(λ(l: Width) => Low(registers_of(at_(1)), registers_for(m, l), n), same_, b.low);
+                    new_answers(A, who, next, n, now, _, m, w, _, s, both_code_made(f, logic_op(k), _, _, n, count, s, a.low, low_b, logic_op_real(k)), logic_code_shows(k, w, _, _, n, count, a.shows, shows_b, a.low, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
+                }
+            }
+        }
+
+        theorem choose_invert_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, v: Vals(lanes_take(m, LaneOp::invert_lanes)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::invert_lanes))(v)(at_)(s), ok: (choose_invert(m, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_invert(m, at_, n), lanes_give(m, LaneOp::invert_lanes), lanes_compute(m, LaneOp::invert_lanes)(v), s) {
+            let w := lane_width(at_(0));
+            let count := registers_for(m, w);
+            let t := both_true(_, _, ok);
+            let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
+            let r := invert_right(f, w, _, n, count, s, a.shows, a.low, le_of_leb(1, count, t.fst), in_register(w));
+            new_answers(A, who, next, n, now, _, m, w, _, s, r.made, r.shows, low_from(n + 2, count, _, le_refl(_)))
+        }
+
+        theorem choose_any_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, v: Vals(lanes_take(m, LaneOp::any_lane)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::any_lane))(v)(at_)(s), ok: (choose_any(m, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_any(m, at_, n), lanes_give(m, LaneOp::any_lane), lanes_compute(m, LaneOp::any_lane)(v), s) {
+            let w := lane_width(at_(0));
+            let count := registers_for(m, w);
+            let t := both_true(_, _, ok);
+            let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
+            let more := std::num::nat::sub(count, 1);
+            have is_: Succ(more) = count := one_more(count, le_of_leb(1, count, t.fst));
+            let r := any_right(f, w, registers_of(at_(0)), more, lanes_in(w), n, s, eq_subst_l(λ(c: Nat) => ShowsMasks(m, bits(w), lanes_in(w), c, v.fst, registers_of(at_(0)), s), is_, a.shows), chain(cong_fn(λ(c: Nat) => mul(c, lanes_in(w)), is_), a.whole), bytes_in(w), in_register(w), eq_subst_l(λ(c: Nat) => Low(registers_of(at_(0)), c, n), is_, a.low));
+            ChosenRight::mk(ran(A, who, next, r.made), λ at' below => chain(asked_later(n + 2 * more, _, at', below(n + 2 * more, by omega)), r.right), ())
+        }
+
+        theorem choose_bits_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, to: Width, v: Vals(lanes_take(m, LaneOp::lane_bits(to))), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::lane_bits(to)))(v)(at_)(s), ok: (choose_bits(m, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_bits(m, at_, n), lanes_give(m, LaneOp::lane_bits(to)), lanes_compute(m, LaneOp::lane_bits(to))(v), s) {
+            let w := lane_width(at_(0));
+            let count := registers_for(m, w);
+            match e: narrowed(w, registers_of(at_(0)), count, n) generalizing (ok) {
+                None => impossible_ft(ok),
+                Some(b) => {
+                    let t := both_true(_, _, ok);
+                    let few := both_true(_, _, t.fst);
+                    let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
+                    let less := narrowed_right(f, w, registers_of(at_(0)), count, n, s, a.shows, a.low, le_of_eq_nat(_, _, flip(a.whole)), b, e);
+                    let more := std::num::nat::sub(b.count, 1);
+                    let t1 := run_all(b.code)(s);
+                    have is_: Succ(more) = b.count := one_more(b.count, le_of_leb(1, b.count, few.fst));
+                    have small: b.count <= 4 := le_of_leb(b.count, 4, few.snd);
+                    let r := bits_right(f, b.at_, more, b.next, by omega, eq_subst_l(λ(c: Nat) => Low(b.at_, c, b.next), is_, less.low), t1, eq_subst_l(λ(c: Nat) => ShowsMasks(m, 8, 16, c, v.fst, b.at_, t1), is_, less.shows), to, eq_subst_l(λ(c: Nat) => m <= mul(c, 16), is_, less.all));
+                    let place := bits_place(m, more, b.next);
+                    ChosenRight::mk(ran(A, who, next, made_then(less.made, r.made)), λ at' below => chain(cong_fn(low_part(to), below(place, r.there)), eq_subst_l(λ(t: Mach) => low_part(to, t.at(place)) = Lanes::bits(v.fst), run_append(b.code, bits_code(m, b.at_, more, b.next))(s), r.value)), ())
+                }
+            }
+        }
+
+        theorem lanes_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), { can: Nat → Bool }, { touch: Nat → List<Nat> }, stores: Stores(may, who, next, can, touch), m: Nat, o: LaneOp, v: Vals(lanes_take(m, o)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, o))(v)(at_)(s), olds: ∀ j: Nat, NotOld(next, now, at_(j)), fine: Lanes_fine(m, o)(v), ok: (choose_lanes(can, touch, m, o, at_, now, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_lanes(can, touch, m, o, at_, now, n), lanes_give(m, o), lanes_compute(m, o)(v), s) {
+            match o generalizing (v, h, fine, ok) {
+                each_lane(k, w) => choose_each_right(A, who, next, n, now, m, k, w, v, at_, s, h, ok),
+                every_lane(w) => choose_every_right(A, who, next, n, now, m, w, v, at_, s, h, ok),
+                load_lanes(w) => choose_load_right(A, who, next, n, now, m, w, v, at_, s, h, fine, ok),
+                store_lanes(w) => choose_store_right(A, who, next, n, now, stores, m, w, v, at_, s, h, olds, fine, ok),
+                pair_lanes(w) => choose_pairs_right(A, who, next, n, now, m, w, v, at_, s, h, ok),
+                fold_lanes(k, w) => choose_fold_right(A, who, next, n, now, m, k, w, v, at_, s, h, ok),
+                lane_at(i, w) => choose_lane_at_right(A, who, next, n, now, m, i, w, v, at_, s, h, ok),
+                gather_lanes(w) => choose_gather_right(A, who, next, n, now, m, w, v, at_, s, h, ok),
+                compare_lanes(k, w) => choose_compare_right(A, who, next, n, now, m, k, w, v, at_, s, h, ok),
+                logic_lanes(k) => choose_logic_right(A, who, next, n, now, m, k, v, at_, s, h, ok),
+                invert_lanes => choose_invert_right(A, who, next, n, now, m, v, at_, s, h, ok),
+                any_lane => choose_any_right(A, who, next, n, now, m, v, at_, s, h, ok),
+                lane_bits(to) => choose_bits_right(A, who, next, n, now, m, to, v, at_, s, h, ok)
             }
         }
     }

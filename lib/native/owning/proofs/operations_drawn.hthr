@@ -57,6 +57,7 @@ namespace Native {
             theorem plain_gives(o: Native::Op): Or<Pair<All_numeric(Native::takes(o)), Numeric(Native::gives(o))>, Exists<Op>(|p| o == Native::Op::owning(p))> {
                 match o {
                     owning(p) => Inr(⟨p, Refl()⟩),
+                    lanes(n, k) => Inl((lanes_numeric(n, k), by ground)),
                     _ => Inl(by ground)
                 }
             }
@@ -332,6 +333,7 @@ namespace Native {
             theorem step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, far: List<Nat>, covers: Covered_op(o), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step: Step, e: step_of(o, a, size, far, ns) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
                 match o generalizing (covers, vs, args, fine, x, e) {
                     owning(o) => place_step_right(S, sh, o, far, covers, ns, vs, args, fine, x, far_, step, e),
+                    lanes(n, k) => words_right(S, sh, _, lanes_numeric(n, k), by ground, ns, vs, args, x, step, e),
                     _ => words_right(S, sh, _, by ground, by ground, ns, vs, args, x, step, e)
                 }
             }

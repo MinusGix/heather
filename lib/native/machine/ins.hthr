@@ -123,6 +123,10 @@ namespace Native {
                 b16 => true,
                 _ => false
             },
+            pmuldq(unsigned) => match lane {
+                b64 => true,
+                _ => false
+            },
             pavg => match lane {
                 b8 => true,
                 b16 => true,

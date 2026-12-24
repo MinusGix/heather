@@ -848,10 +848,6 @@ namespace Native {
             known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             random => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             lanes(m, o) => match o generalizing (xs, ok) {
-                each_lane(k, w) => match Spread::lane_op(k, w) generalizing (ok) {
-                    None => impossible_ft(ok),
-                    Some(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
-                },
                 every_lane(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
                 load_lanes(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
                 store_lanes(_) => {
@@ -862,7 +858,7 @@ namespace Native {
                     None => impossible_ft(ok),
                     Some(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
                 },
-                compare_lanes(k, w) => match Spread::compare_op(k, w) generalizing (ok) {
+                compare_lanes(k, w) => match Spread::compare_recipe(k, w) generalizing (ok) {
                     None => impossible_ft(ok),
                     Some(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
                 },
