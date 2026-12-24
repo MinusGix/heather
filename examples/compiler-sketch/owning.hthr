@@ -70,7 +70,8 @@ namespace Native {
         match k {
             place => None,
             look => None,
-            owners => Owning::Thing::end
+            owners => Owning::Thing::end,
+            block(_) => Nil
         }
     }
 

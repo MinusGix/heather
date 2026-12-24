@@ -1,6 +1,7 @@
 // The operations on places: what each takes, gives and computes, and when it is allowed.
 // docs/native/place-operations.md explains them. `Native::Op::owning` takes them in as a whole, so
-// one more of them changes this file and no other.
+// the compiler outside of this folder needs no change for one more. What names each of them: `outline` and its proofs,
+// `memory`, and what they cost, in std/cost/native/adding_up.
 //
 // These are about values only. Whether the machine still has the right address is the question of the
 // check (`check`), and `Fine` doesn't ask it.

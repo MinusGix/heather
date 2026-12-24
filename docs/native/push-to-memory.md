@@ -239,7 +239,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 
 ## The order
 
-1. ✓ The block in the compiler's language. It is one more type in `lib/native/owning`, where everything outside takes `owning(…)` as a whole.
+1. ✓ The block in the compiler's language. It is one more type in `lib/native/owning`. The compiler outside takes `owning(…)` as a whole, and only the prices in `std/cost/native` name each operation.
 2. ✓ Step 3 without a proof, on code written by hand: `remember`, `turns`, a block that waits while another one goes through a routine. Run before and after, with the same results.
 3. ✓ The statement, with `remember`, `turns` and the primes as witnesses. **Now a look at it, before its proof.**
 4. The reader's form for `Slots`, and `remember` on `RawVec` from its source to bytes.
