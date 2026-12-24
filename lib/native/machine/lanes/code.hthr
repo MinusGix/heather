@@ -2,6 +2,7 @@
 // as many registers of 128 bits as it needs, and these are neighbouring words of the word code. The files
 // next to this one prove what the code here computes.
 // docs/native/vectors-in-the-source.md explains it.
+import std::num::nat::{ mul, sub };
 import native::machine::facts;
 
 namespace Native {
@@ -17,6 +18,20 @@ namespace Native {
         fn register(r: Registers, q: Nat) → Nat { r.first + r.step * q }
 
         fn from_(d: Nat) → Registers { Registers::mk(d, 2) }
+
+        // Whether `count` registers lie before word `d`.
+        fn low_registers(r: Registers, count, d: Nat) → Bool { leb(register(r, sub(count, 1)) + 2, d) }
+
+        // Whether registers of 128 bits are full with these lanes.
+        fn whole(n: Nat, w: Width) → Bool { same(mul(registers_for(n, w), lanes_in(w)), n) }
+
+        // The words that hold them, each to its own from `base` on.
+        fn lane_moves(r: Registers, base, count: Nat) → Nat → List<Pair<Nat, Arg>> {
+            match count {
+                Zero => λ _ => Nil,
+                Succ(_) with (more) => λ q => Cons((base + 2 * q, Arg::at_(register(r, q))), Cons((base + 2 * q + 1, Arg::at_(register(r, q) + 1)), more(Succ(q))))
+            }
+        }
 
         // The ones from register `m` on.
         fn rest_of(r: Registers, m: Nat) → Registers { Registers::mk(register(r, m), r.step) }
@@ -47,6 +62,14 @@ namespace Native {
                 both => Some(VecTwo::two_lanes(PackedOp::pand, Size::b64)),
                 either => Some(VecTwo::two_lanes(PackedOp::por, Size::b64)),
                 differ => Some(VecTwo::two_lanes(PackedOp::pxor, Size::b64))
+            }
+        }
+
+        // The same for an operation that can take the lanes in any order.
+        fn adds_up(k: Arith, w: Width) → Option<VecTwo> {
+            match k {
+                minus => None,
+                _ => lane_op(k, w)
             }
         }
 
@@ -106,6 +129,14 @@ namespace Native {
             match t {
                 Zero => 1,
                 Succ(_) with (half) => half + half
+            }
+        }
+
+        // The `t` for a value of so many registers, if there is one.
+        fn halvings(count: Nat) → Nat → Nat {
+            match count {
+                Zero => λ _ => 0,
+                Succ(t) with (less) => λ all => way(leb(doubled(Succ(t)), all), Succ(t), less(all))
             }
         }
 

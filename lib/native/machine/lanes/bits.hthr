@@ -7,8 +7,6 @@ namespace Native {
     namespace Spread {
         // ## Lanes of bits
         // A comparison leaves all ones or all zeros in a lane, as wide as the words that it compared.
-        fn Masks(w: Nat, { n: Nat }, x: Lanes<Bool, n>, from, p: Nat, a: Bits(128)) → Sort { ∀ j: Nat, j < p → ∀ inside: from + j < n, Bits::lane(a, w, j) = Packed::filled(w, x.lane(from + j, inside)) }
-
         fn compared(c: Pair<VecTwo, Bool>, a, b: Bits(128)) → Bits(128) {
             match c.snd {
                 true => two_value(c.fst, b, a),
@@ -89,9 +87,6 @@ namespace Native {
         theorem compare_shows(k: Compare, w: Width, { c: Pair<VecTwo, Bool> }, chosen: compare_op(k, w) = Some(c), { n, from, p: Nat }, { x, y: Lanes<Bits(bits(w)), n> }, { a, b: Bits(128) }, h: InLanes(x, from, p, a), g: InLanes(y, from, p, b), room: p <= 128 / bits(w)): Masks(bits(w), Lanes::both(λ x y => compare_of(k, x, y), x, y), from, p, compared(c, a, b)) {
             λ j less inside => chain(compare_op_right(k, w, c, chosen)(a, b, j, by omega), cong_fn(Packed::filled(bits(w)), flip(chain(Lanes::lane_both(λ x y => compare_of(k, x, y), x, y, from + j, inside), cong_args(λ x y => compare_of(k, x, y), lane_there_(h, j, less, inside), lane_there_(g, j, less, inside))))))
         }
-
-        // The same for a value of several registers.
-        fn ShowsMasks(n, w, p, count: Nat, x: Lanes<Bool, n>, r: Registers, s: Mach) → Sort { ∀ q: Nat, q < count → Masks(w, x, mul(q, p), p, both_at(s.at, register(r, q))) }
 
         theorem compare_code_makes(c: Pair<VecTwo, Bool>, a, b: Registers, d, count: Nat, s: Mach, first: Low(a, count, d), second: Low(b, count, d), q: Nat, less: q < count): both_at((run_all(compare_code(c, a, b, d, count))(s)).at, d + 2 * q) = compared(c, both_at(s.at, register(a, q)), both_at(s.at, register(b, q))) {
             match c {

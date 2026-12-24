@@ -306,34 +306,39 @@ A theorem about the value (`…_shows`) comes with one about the code itself (`�
 
 ### Types and operations
 
+*Built,* in [`value.hthr`](../../lib/native/value.hthr) and [`op.hthr`](../../lib/native/op.hthr):
+
 ```heather
 // What one lane has.
-inductive Kind { word(w: Width), bit }
+inductive LaneTy { word(w: Width), bit }
 
 inductive Ty {
     …
-    // `n` of them side by side. A comparison gives `n` bits.
-    lanes(n: Nat, k: Kind)
+    // `n` words or bits side by side.
+    lanes(n: Nat, k: LaneTy)
 }
 ```
 
-[`lane_ops.hthr`](../../examples/compiler-sketch/lane_ops.hthr) has this type and the operations with their meaning, as a checked file that uses the compiler's own `Op` and `compute`:
+A value of this type is the library's `Lanes<A, n>`. `Op::lanes(n, o)` takes in the operations as a whole, so one more of them changes `LaneOp`, its lines in `op.hthr` and the files in `machine/lanes`, and no other file of the compiler.
 
-| `Op` | Its meaning | On x86-64 |
+| `LaneOp` | Its meaning | On x86-64 |
 | --- | --- | --- |
-| `each(n, o)` | `o` on each lane, for an `o` that takes and gives words or bits | one instruction for each register, or the sequence below |
-| `all(n, k)` | the same word in each lane | `movd` or `movq`, then `pshufd`. 8 and 16 bits are doubled first |
-| `load(n, w)` | `Lanes::load(xs, i, n, …)`. It may run if `i + n <= len(xs)` | `movdqu` |
-| `store(n, w)` | the `n` words go to `out` from `i` on, with the same condition | `movdqu` |
-| `together(n, k, w)` | `Lanes::together`, for `+`, `*`, `&`, `\|` and `⊕` | half of the lanes on the other half, `log2 n` times |
-| `none(n)` | does no lane pass? | `pmovmskb` and a test |
+| `each(k, w)` | `k` on each lane, for `+`, `-`, `*`, `&`, `\|` and `⊕` | one instruction for each register |
+| `all(w)` | the same word in each lane | `movd` or `movq`, then `pshufd`. 8 and 16 bits are doubled first |
+| `load(w)` | `Lanes::load(xs, i, n, …)`. It may run if `i + n <= len(xs)` | `movdqu` |
+| `folded(k, w)` | `Lanes::together`, for every `k` but `-` | half of the lanes on the other half, `log2 n` times |
+| *next:* comparisons | the answer in each lane, as `n` bits | `pcmpeq`, `pcmpgt` |
+| *next:* `none` | does no lane pass? | `pmovmskb` and a test |
+| *next:* `store(w)` | the `n` words go to `out` from `i` on, with the same condition as `load` | `movdqu` |
 
-- **`each` contains an ordinary operation,** and its meaning is `compute(o, …)` for each lane. So it is given once, for all operations. `each_has` and `law` say that a rule about words holds on lanes, for any rule, as the optimizer asked. `without_carry`, one of its rules, is the example.
-- **`load` isn't `each(n, load)`.** There the buffer is the same for every lane, and each has a place of its own. This processor has no instruction for it. Neighbours are what it can read at once, and `load_is` says that this is the library's `Lanes::load`.
-- **Bits have no fixed form.** On x86 a comparison gives lanes of all ones or all zeros, as wide as the words that were compared. So `Desc` says how wide, as `asked` says today where a comparison is. The source never sees it.
+- **`lanes_right` is one theorem for all of them** ([`chosen.hthr`](../../lib/native/machine/lanes/chosen.hthr)): the code that is chosen can run, and gives what the operation means.
+- **`Desc::lanes(r, w)` says which registers have the value,** and how wide a lane is. The registers are pairs of numbered words, so labels, loops and calls pass lanes on with the copies that they had before.
+- **Bits have no fixed form.** On x86 a comparison gives lanes of all ones or all zeros, as wide as the words that were compared. `Desc` has the width for this. The source never sees it. Such a value doesn't go from one label to the next yet.
 - **Adding up at the end** is proved by halves, in [`halves.hthr`](../../lib/std/data/lanes/halves.hthr): `Lanes::together_halved` for any operation that has the laws, and `InLanes::halved_down` for one register.
+- **The optimizer** shares equal operations, moves them out of loops, and drops those that nobody needs. It knows no rules for them yet.
+- **What has no instruction is refused:** a product of 8, 32 or 64 bits, and a value that doesn't fill whole registers.
 
-**Everything compiles.** A register is two words of 64 bits here, so `&`, `|` and `⊕` always have an instruction. For the rest, each lane is taken out, computed by today's code for words, and put back. This is a step before the plan, proved once from `Op`'s meaning alone.
+**Everything will compile.** A register is two words of 64 bits here, so `&`, `|` and `⊕` always have an instruction. For the rest, each lane is taken out, computed by today's code for words, and put back. This is the fifth step.
 
 ### The plan
 
@@ -367,11 +372,11 @@ The first two steps are done, and the other lines are guesses. `Ty::thing`, a ty
 
 | Files in `lib/native` | Today | What changes | New lines |
 | --- | ---: | --- | ---: |
-| `value`, `op` | 471 | one type, six operations and what they mean, as in the trial | 180 |
+| `value`, `op` | 471 | one type, four operations and what they mean | *done:* 180 |
 | `row`, `frame`, `called`, `called_back`, `guarded`, `finished`, `handed`, `given_right`, `alone`, `compiled`, and `executable/answer` | 3,100 | the new field, and the state after a jump, a system call and the start of a program | *done:* 221 |
 | `ins`, `wide`, `words`, `know` | 1,993 | instructions on pairs: two registers, a constant (`pshufd`, shifts), read, write, to a word and back | *done:* 740 |
 | `plan`, `slots` | 1,927 | the second list, pairs of slots, and what one instruction of words becomes | *done:* 520 |
-| `select` | 1,068 | which instructions an operation gets | 200 |
+| `select` | 1,068 | which instructions an operation gets | *done:* 65 |
 | `shows`, `facts`, `landed` | 2,042 | that they do what the operation means, with `InLanes` for each register | 450 |
 | `x86`, `target`, `frame` and four others | 984 | that the processor has SSE2 | *done:* 30 |
 | ten others that name every type or operation | | a line or two each | 40 |
@@ -382,7 +387,7 @@ The first two steps are done, and the other lines are guesses. `Ty::thing`, a ty
 
 1. *Done:* the row in `Holds`, and the end of `stays_put`. No instruction uses it yet.
 2. *Done:* the instructions, the plan and the slots, tested with word code by hand.
-3. The type, `each`, `all`, `load` and `together`. Then `sum` compiles when it is written with `Lanes::each_by`.
+3. *Done but for the reader:* the type, `each`, `all`, `load` and `together`. With the reader `sum` compiles when it is written with `Lanes`.
 4. Lanes of bits and `none` for `memchr`, and `store` for loops that write.
 5. "Each lane on its own", so that nothing is refused.
 
@@ -401,7 +406,7 @@ The first two steps are done, and the other lines are guesses. `Ty::thing`, a ty
 - **`sse2` belongs to the target** (`Target::features`). So the theorem about a compiled program asks that the system has switched SSE on, also for a program without vectors. System V passes floating-point numbers in these registers, so it is on wherever such a program can run.
 - **A list of copies can hold both kinds.** A copy that has a vector register on either side takes both halves, and any other takes one word. So labels, loops and calls needed nothing new.
 
-**For the third step,** `each` for the operations of `Arith`, `all`, `load` and `together` are proved from what they mean in the source to their word code, in `lib/native/machine/lanes`. What it still needs is the type in `value` and `op`, a description of a value of lanes in `Desc`, and the arms of `select` and `landed` that use these theorems. Comparisons without a sign are open too: SSE2 has none, so the highest bit of both sides has to be turned over first.
+**For the third step,** `each` for the operations of `Arith`, `all`, `load` and `together` are proved from what they mean in the source to their word code, in `lib/native/machine/lanes`. The type and its operations are in the compiler. What it still needs is the reader, which finds them in a function. Comparisons without a sign are open too: SSE2 has none, so the highest bit of both sides has to be turned over first.
 
 ## Recommendation
 

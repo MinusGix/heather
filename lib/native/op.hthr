@@ -8,6 +8,7 @@ import std::data::bitvec::div;
 import std::data::bitvec::count;
 import std::data::bitvec::resize;
 import std::data::bitvec::rotate;
+import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::both, Lanes::load, Lanes::nth_load, Lanes::of, Lanes::of_is, Lanes::together };
 import std::data::list::list;
 import std::data::list::words;
 import self::value;
@@ -57,6 +58,17 @@ namespace Native {
         xor
     }
 
+    // What is done to lanes. They have words of this width.
+    inductive LaneOp {
+        each(k: Arith, w: Width),
+        // The same word in every lane.
+        all(w: Width),
+        // Neighbours in a buffer.
+        load(w: Width),
+        // All of them, as one word.
+        folded(k: Arith, w: Width)
+    }
+
     inductive Op {
         // Constants.
         word(w: Width, v: BitVec(bits(w))),
@@ -92,10 +104,30 @@ namespace Native {
         known,
         // The bit itself. Its data goes both ways, and nobody can guess which. There is no code for this
         // either.
-        random
+        random,
+        // `n` lanes at once.
+        lanes(n: Nat, o: LaneOp)
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
+
+    fn lanes_take(n: Nat, o: LaneOp) → List<Ty> {
+        match o {
+            each(_, w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
+            all(w) => [Ty::word(w)],
+            load(w) => [Ty::buffer(w), Ty::word(Width::w64)],
+            folded(_, w) => [Ty::lanes(n, LaneTy::word(w))]
+        }
+    }
+
+    fn lanes_give(n: Nat, o: LaneOp) → Ty {
+        match o {
+            each(_, w) => Ty::lanes(n, LaneTy::word(w)),
+            all(w) => Ty::lanes(n, LaneTy::word(w)),
+            load(w) => Ty::lanes(n, LaneTy::word(w)),
+            folded(_, w) => Ty::word(w)
+        }
+    }
 
     fn takes(o: Op) → List<Ty> {
         match o {
@@ -121,7 +153,8 @@ namespace Native {
             prefix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             suffix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             known => [Ty::bit],
-            random => [Ty::bit]
+            random => [Ty::bit],
+            lanes(n, o) => lanes_take(n, o)
         }
     }
 
@@ -149,7 +182,8 @@ namespace Native {
             prefix(w) => Ty::buffer(w),
             suffix(w) => Ty::buffer(w),
             known => Ty::bit,
-            random => Ty::bit
+            random => Ty::bit,
+            lanes(n, o) => lanes_give(n, o)
         }
     }
 
@@ -225,6 +259,27 @@ namespace Native {
     // The word at a place, and zero past the end. A load is only allowed before it.
     fn word_at({ n: Nat }, xs: List<BitVec(n)>, i: Nat) → BitVec(n) { or_zero(nth(xs, i)) }
 
+    // Adding up starts with this. `minus` has no law, so nobody adds up with it.
+    fn unit_of({ n: Nat }, k: Arith) → BitVec(n) {
+        match k {
+            times => BitVec::ofNat(1),
+            both => BitVec::all_ones(),
+            _ => BitVec::ofNat(0)
+        }
+    }
+
+    // The words from `i` on, and zero past the end. A load is only allowed before it.
+    fn neighbours({ w: Nat }, n: Nat, xs: List<BitVec(w)>, i: Nat) → Lanes<BitVec(w), n> { Lanes::of(n, |j, _| word_at(xs, i + j)) }
+
+    fn lanes_compute(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Val(lanes_give(n, o)) {
+        match o {
+            each(k, _) => |v| Lanes::both(arith_of(k), v.fst, v.snd.fst),
+            all(_) => |v| Lanes::all(n, v.fst),
+            load(_) => |v| neighbours(n, v.fst, BitVec::toNat(v.snd.fst)),
+            folded(k, _) => |v| Lanes::together(arith_of(k), unit_of(k), v.fst)
+        }
+    }
+
     fn compute(o: Op) → Vals(takes(o)) → Val(gives(o)) {
         match o {
             word(_, v) => |_| v,
@@ -249,7 +304,8 @@ namespace Native {
             prefix(_) => |v| take(v.fst, BitVec::toNat(v.snd.fst)),
             suffix(_) => |v| drop(v.fst, BitVec::toNat(v.snd.fst)),
             known => |_| true,
-            random => |v| v.fst
+            random => |v| v.fst,
+            lanes(n, o) => lanes_compute(n, o)
         }
     }
 
@@ -271,6 +327,13 @@ namespace Native {
         }
     }
 
+    fn Lanes_fine(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Sort {
+        match o {
+            load(_) => |v| BitVec::toNat(v.snd.fst) + n <= len(v.fst),
+            _ => |_| Unit
+        }
+    }
+
     fn Fine(o: Op) → Vals(takes(o)) → Sort {
         match o {
             shift(_, _) => |v| in_word(v.snd.fst),
@@ -283,9 +346,18 @@ namespace Native {
             suffix(_) => |v| BitVec::toNat(v.snd.fst) <= len(v.fst),
             data(_, xs) => |_| len(xs) < pow(2, 64),
             known => |v| v.fst == true,
+            lanes(n, o) => Lanes_fine(n, o),
             _ => |_| Unit
         }
     }
 
     theorem word_at_right({ n: Nat }, xs: List<BitVec(n)>, i: Nat, h: i < len(xs)): word_at(xs, i) == at(xs, i, h) { cong(or_zero::<n>, nth(xs, i), Some(at(xs, i, h)), read_index(xs, i, h).found) }
+
+    // This is what the library loads.
+    theorem neighbours_are({ w: Nat }, n: Nat, xs: List<BitVec(w)>, i: Nat, there: i + n <= len(xs)): neighbours(n, xs, i) == Lanes::load(xs, i, n, there) {
+        Lanes::of_is(_, _, |j, less| {
+            have inside: i + j < len(xs) := by omega;
+            chain(Lanes::nth_load(xs, i, n, there, j, less), chain((read_index(xs, i + j, inside)).found, cong(|x: BitVec(w)| Some(x), _, _, flip(word_at_right(xs, i + j, inside)))))
+        })
+    }
 }

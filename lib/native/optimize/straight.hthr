@@ -117,6 +117,10 @@ namespace Native {
                 suffix(_) => false,
                 data(_, _) => false,
                 known => false,
+                lanes(_, o) => match o {
+                    load(_) => false,
+                    _ => true
+                },
                 _ => true
             }
         }
@@ -133,6 +137,10 @@ namespace Native {
                 suffix(_) => impossible_ft(h),
                 data(_, _) => impossible_ft(h),
                 known => impossible_ft(h),
+                lanes(_, o) => match o generalizing (h, v) {
+                    load(_) => impossible_ft(h),
+                    _ => ()
+                },
                 _ => ()
             }
         }

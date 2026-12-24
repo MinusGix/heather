@@ -6,16 +6,12 @@ import x86::Thread::LaneRegs;
 import native::machine::chosen;
 import native::machine::wide;
 import self::code;
+import self::held;
 
 namespace Native {
     namespace Spread {
-        // Register `q` of the value has `p` lanes of `w` bits.
-        fn Shows(n, w, p, count: Nat, x: Lanes<Bits(w), n>, r: Registers, s: Mach) → Sort { ∀ q: Nat, q < count → InLanes(x, mul(q, p), p, both_at(s.at, register(r, q))) }
-
         // `count` registers lie before word `d`.
         fn Low(r: Registers, count, d: Nat) → Sort { ∀ q: Nat, q < count → Succ(register(r, q)) < d }
-
-        fn low_registers(r: Registers, count, d: Nat) → Bool { leb(register(r, sub(count, 1)) + 2, d) }
 
         theorem last_one(q, count: Nat, less: q < count): q <= sub(count, 1) {
             by omega

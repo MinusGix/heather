@@ -4,7 +4,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ sub };
+import std::num::nat::{ div, sub };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Thread::Act;
@@ -51,10 +51,27 @@ namespace Native {
     }
 
     // ## How many words
+    // A register of 128 bits has this many lanes.
+    fn lanes_in(w: Width) → Nat {
+        match w {
+            w8 => 16,
+            w16 => 8,
+            w32 => 4,
+            w64 => 2
+        }
+    }
+
+    fn registers_for(n: Nat, w: Width) → Nat { div(n, lanes_in(w)) }
+
+    // Lanes of bits have no fixed form, so they aren't handed over.
     fn words_in(t: Ty) → Nat {
         match t {
             buffer(_) => 2,
             thing(_) => 0,
+            lanes(n, k) => match k {
+                word(w) => 2 * registers_for(n, w),
+                bit => 0
+            },
             _ => 1
         }
     }
