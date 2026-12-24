@@ -32,6 +32,7 @@ mod text;
 mod primitive;
 mod ask;
 mod calls;
+mod bars;
 mod conversion;
 mod instance;
 mod recursion;
@@ -307,6 +308,7 @@ pub struct Module {
     nat: k1_arena::ExprId,
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
+    bars: bars::Known,
     names: Names,
     /// The loops in functions, and their equations.
     loops: heather_k1::hash::HashSet<u32>,
@@ -403,6 +405,7 @@ impl Module {
             vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
             arities: HashMap::default(),
+            bars: Default::default(),
             db: db.into(),
             names: Names::default(),
             loops: Default::default(),
@@ -1107,6 +1110,8 @@ struct Elab<'a, 'b> {
     splits: Vec<nominal::Split>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
+    /// While a tactic runs, the proofs in bars that it sees.
+    first: Option<bars::First>,
     pending: Vec<instance::Goal>,
     inferred: Vec<InferredType>,
     locals: Vec<usize>,
@@ -1181,6 +1186,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             guessing: false,
             aim: None,
             lets: vec![],
+            first: None,
             pending: vec![],
             inferred: vec![],
             locals: vec![],

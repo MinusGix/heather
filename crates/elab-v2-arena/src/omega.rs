@@ -80,6 +80,7 @@ impl Module {
             nat: self.nat,
             vars: self.vars,
             arities: self.arities.clone(),
+            bars: self.bars.clone(),
             names: self.names.clone(),
             loops: self.loops.clone(),
             scope: self.scope.clone(),

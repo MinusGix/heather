@@ -52,3 +52,20 @@ declaration). I didn't find the reason. Perhaps an open hole on one side was ski
 ## Done when
 
 The second theorem checks, `ring` treats both as one number, and trial 6 checks without `K.same_of_eq(Refl())`.
+
+## Done for proofs in bars (2026-12-24)
+
+All of the above checks, and trial 6 has none of its detours left. How it works (`crates/elab-v2-arena/src/bars.rs`):
+
+- **The comparison.** An argument counts as a proof in bars if the type of the function says so, or if the term itself
+  shows it. Two of them are equal without a look inside. The rule holds for every type with at most one value, as in
+  the kernel: `∥P∥`, `¬P`, `Unit` and functions into them.
+- **Holes.** If one of the two has a hole or an open universe, they are compared as before, to fill it. A mismatch then
+  says nothing. This was the reason for the refusal by the kernel in the draft above.
+- **Tactics.** Before a tactic runs, each `f(k, …)` in the goal and the context gets the proof that `f(k, …)` was seen
+  with first. So `omega`, `ring`, `rw`, `simp` and `positivity` see one term. `ground` does the same for its normal
+  forms, and its rules fit whatever the proof is.
+
+Tests: `crates/k1-cli/tests/bars.hthr`. The whole library checks in the time that it took before.
+
+Still open here: lists. `xs[i]` has a proof of `i < len(xs)` without bars.

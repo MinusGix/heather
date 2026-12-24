@@ -85,7 +85,7 @@ impl Elab<'_, '_> {
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let (instances, types) = self.set_aside(goal)?;
-        let result = self.run_alone(name, args, goal, d);
+        let result = self.with_first_proofs(goal, |el, goal| el.run_alone(name, args, goal, d));
         self.pending.splice(0..0, instances);
         self.inferred.splice(0..0, types);
         result
@@ -555,6 +555,12 @@ impl Elab<'_, '_> {
 
     fn typed_rule(&mut self, i: Index, x: Local, t: Local) -> Result<(E,E)> {
         let (term, ty) = self.checked_argument(i, x, t)?;
+        // It says the same with the proofs in bars that the goal has.
+        let (t, shared) = (self.a.zonk(t)?, self.first_proofs(t)?);
+        if shared != t && self.a.unsolved(shared)? == 0 {
+            let ty = self.kernel_term(shared)?;
+            return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty))
+        }
         // A local proof says what its `have` says, not what its value does.
         let named = matches!(&self.ast[i].kind, X::Path(p) if p.len() == 1 && self.visible(p[0].kind).is_some());
         if named && !matches!(*term, Var(_)) { return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty)) }

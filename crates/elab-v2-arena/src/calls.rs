@@ -135,7 +135,7 @@ impl Arena {
         let ((Global(_, l), Global(_, r)) | (Rec(_, l), Rec(_, r))) = (f, g) else { return Err("type mismatch".into()) };
         ensure(xs.len() == ys.len(), "type mismatch")?;
         self.levels.agree(l, r)?;
-        for (x, y) in xs.into_iter().zip(ys) { self.compare(module, x, y, d + 1, false)?; }
+        for (i, pair) in xs.into_iter().zip(ys).enumerate() { self.compare_argument(module, f, i, pair, d, false)?; }
         Ok(())
     }
 
@@ -197,7 +197,7 @@ impl Arena {
             let (l, r) = (self.levels.args(l)[i], self.levels.args(r)[i]);
             self.levels.unify(l, r)?;
         }
-        for (x, y) in xs.into_iter().zip(ys) { self.compare(module, x, y, d + 1, defer)?; }
+        for (i, pair) in xs.into_iter().zip(ys).enumerate() { self.compare_argument(module, f, i, pair, d, defer)?; }
         Ok(true)
     }
 }

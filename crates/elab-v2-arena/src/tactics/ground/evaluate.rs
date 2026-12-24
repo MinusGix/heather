@@ -54,10 +54,38 @@ impl Ground<'_, '_, '_> {
         self.inside += 1;
         let y = self.normal(x);
         self.inside -= 1;
-        let y = y?;
+        let y = self.with_first_proofs(y?)?;
         self.values.insert(x, y);
         self.values.insert(y, y);
         Ok(y)
+    }
+
+    /// A call with the proofs in bars that it was seen with first, so that it
+    /// has one normal form whatever proofs it got.
+    fn with_first_proofs(&mut self, x: Local) -> Result<Local> {
+        let N::App(f, p) = self.el.a.get(x) else { return Ok(x) };
+        let g = self.with_first_proofs(f)?;
+        let mut q = p;
+        if self.el.a.is_closed(g) && self.el.a.call_takes_bars(self.el.module, g) {
+            match self.first.get(&g) {
+                Some(&first) => q = first,
+                // Those of a branch don't exist in another one.
+                None => if self.el.a.is_closed(p) && self.is_known_everywhere(p)? { self.first.insert(g, p); }
+            }
+        }
+        if (f, p) == (g, q) { Ok(x) } else { self.el.a.put(N::App(g, q)) }
+    }
+
+    /// Whether all variables in `x` are those of the context.
+    fn is_known_everywhere(&mut self, x: Local) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![x], self.walks.start());
+        while let Some(x) = todo.pop() {
+            if !self.is_open(x)? || !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            if matches!(self.el.a.get(x), N::Meta(_)) && !self.context.contains(&x) { return Ok(false) }
+            todo.extend(self.el.a.get(x).children());
+        }
+        Ok(true)
     }
 
     fn normal(&mut self, x: Local) -> Result<Local> {

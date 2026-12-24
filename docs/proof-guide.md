@@ -210,6 +210,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `_` for one argument. If two hypotheses say different things and the choice shows later, it is
   an error that names both. A function takes the oldest proof of a statement, and wants the
   proof of an `∃` written. Data is never searched for.
+- `∥P∥` is `P` with its proof hidden: any two proofs of it are the same. A function that needs a proof takes it in
+  this form, as in `entry(k: ℕ, inside: ∥k < n∥)`. Then `entry(k, p)` and `entry(k, q)` are one term, for a
+  statement and for every tactic, and `rw(i = j)` takes the proof along. `Squash::mk(h)` makes one.
 - `theorem f(n, d: Nat, pos: 0 < d := by omega)` runs `omega` at each call that leaves
   `pos` out, if nothing in scope proves it.
 - `class Order<A: Setoid> { … }` is a class that needs another one. `<K: Order>`
