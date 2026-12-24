@@ -131,9 +131,9 @@ through `milestone:`; the list of issues is `scripts/issue list --milestone
 | `hih-kernel-model` | heather-in-heather | open | A model of today's kernel, in Heather or in Lean (`lean/k1`), states the facts its shortcuts rely on and proves them. |  |
 | `hih-km-probe` | heather-in-heather | done | About the previous kernel: the fold classifier's probe is sound. | hih-kernel-model |
 | `hih-km-runs` | heather-in-heather | done | About the previous kernel: iterating an affine or synchronous fold class over a run is the unary fold. | hih-kernel-model |
-| `tac-in-heather` | tactics | open | A user's file has a tactic written in Heather that reads a goal and closes it. Done on 2026-10-31 in the previous toolchain, reopened on 2026-12-23: today only tactics in Rust see a goal. |  |
-| `tac-host-interface` | tactics | open | Heather code can read a goal, build a checked term, and report failure with its search state. Reopened with its parent: `lib/std/tactic/core/requests.hthr` is ported, and nothing answers its requests on a live goal. | tac-in-heather |
-| `tac-first-port` | tactics | open | `split_all` is back, written in Heather. | tac-in-heather |
+| `tac-in-heather` | tactics | open | A user's file has a tactic written in Heather that reads a goal and closes it. Done on 2026-10-31 in the previous toolchain, reopened on 2026-12-23. Half of it works: a closed `Tac<Expr>` program with `register tactic` runs under `by`, asks for the types of the proofs it is given and picks the one that fits. It takes no parameters, and no file in `lib` has one. |  |
+| `tac-host-interface` | tactics | open | Heather code can read a goal, build a checked term, and report failure with its search state. Reopened with its parent: the requests of `lib/std/tactic/core/requests.hthr` are answered, but they can't list the hypotheses, and a tactic that fails says only `Mismatch`. | tac-in-heather |
+| `tac-first-port` | tactics | open | A tactic that the library uses is written in Heather, and `by` finds it by name. (`split_all` was the first one; it stays away by Minus's decision of 2026-12-23, since `match x { _ => t }` does its work.) | tac-in-heather |
 | `tac-general` | tactics | open | `simp` and `grind` close the routine goals that otherwise need hand-written chains of equations, with lemmas they find themselves, and say where they got stuck. |  |
 | `tac-arith` | tactics | open | Linear integer arithmetic is complete, and polynomial inequalities are found without hints. (`omega`, `ring` and `linarith` work, and `omega` still gives up on some true claims about integers; `nlinarith`, `positivity` and `intervals` were lost.) |  |
 | `it-library` | interaction-trees | done | The container-event interaction-tree library exists: bind, iter, trace refinement, and the bridge to `converges`/`fuel_monotone`. |  |
@@ -145,7 +145,7 @@ through `milestone:`; the list of issues is `scripts/issue list --milestone
 | `it-cotree` | interaction-trees | done | `CoTree<R>(E)` with `bind`, `map`, `translate` and fuel-free `iter`, its approximations as a `Program` (`spin` diverges with no fuel), and strong bisimilarity as indexed codata with reflexivity, symmetry, transitivity, the monad laws, a `bind` congruence and the bridge to `Same` (`docs/itrees/coitree-design.md`). | it-coinductive |
 | `it-eutt` | interaction-trees | done | Equivalence up to taus on `CoTree` as indexed codata with drop counts: reflexivity, symmetry, transitivity, `CTau(t) ≈ t`, the monad laws, and equivalent trees giving programs that refine each other (`docs/itrees/coitree-design.md` §7). | it-coinductive |
 | `it-program-bridge` | interaction-trees | done | The fuel-free loop over a finite body and `Program::iter` refine each other, as do `program(bind(t, h))` and `Program::bind` of the programs; finite trees embed with exactly their traces (`docs/itrees/coitree-design.md` §8). | it-coinductive |
-| `it-codata` | interaction-trees | done | A surface `codata` declaration lowers onto the kernel's `M`, with constructors, `match` through `out`, and guarded corecursive functions compiled into one `corec` (`docs/inductives/codata-elaborator-design.md`). | it-coinductive |
+| `it-codata` | interaction-trees | open | A surface `codata` declaration lowers onto the kernel's `M`, with constructors, `match` through `out`, and guarded corecursive functions compiled into one `corec` (`docs/inductives/codata-elaborator-design.md`). Done in the previous toolchain, reopened on 2026-12-24: today `codata` silently declares a finite type. `coinductive`, by observations and `corec`, works. | it-coinductive |
 | `it-world-loops` | interaction-trees | done | Loops over a world have a fuel-free meaning: a `Source`'s `Repeat` has a fuel-free meaning over `CoTree::iter`, bridged to the fuelled one by `iter_refines`; `Io::cat`, `tac`, `sort` and `write_all` take no `passes`; the cat agreements state `Eutt` through the coinductive `Io::Reads` (`docs/language/effects-capabilities-design.md` §4). |  |
 | `math-classes` | mathematics | open | The algebra and order class hierarchy (semiring to ordered field, lattices) is settled, with a documented API that clients use without restating laws. |  |
 | `math-reals` | mathematics | open | Reals have their completeness interfaces and basic analysis (sequences, limits, continuity) on top of the regular Cauchy reals. |  |
@@ -280,8 +280,9 @@ them conditional `simp`, `cases h`, `split_all`, `induct`, `positivity`,
 `nlinarith`, `mono` and `intervals`. The issues labelled `lost-in-cutover` in
 this area have them.
 
-**Blockers.** Tactics can't be written in Heather: the library has the types for
-it (`lib/std/tactic/core`), and nothing lets such a tactic see a goal
+**Blockers.** A tactic in Heather can do little: it runs (`register tactic`,
+`lib/std/tactic/core`), but it has no parameters, doesn't see the hypotheses
+and can't say why it failed
 ([host-elaboration-interface](../issues/host-elaboration-interface.md)). So
 each tactic that comes back is more Rust, unless this is settled first. `grind`
 instantiates only lemmas that are named

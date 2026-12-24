@@ -60,3 +60,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/notation-e
 ## From merged issues
 
 - [[surface-syntax]]: What Minus asked of the syntax on 2026-07-23: Rust as the model for good programs, but not to the letter. No macros as in Rust, no programs or goal-changing tactics as in Lean, and no extensions of the parser.
+- [[decorated-relation-symbols]]: Uses for marks on relations: `<ᵢ`, `≤ᵢ`, `=ᵢ` for the quiet comparisons of IEEE floats, `<ₜ`, `≤ₜ` for their total order, `≤ₗ` for the order of pairs, `≈ₛ` for a second equivalence. The mark is part of the symbol, and only what the symbol means depends on the imports. For rounding: `○`, `▽`, `△`, and `∈` for "is one of the roundings". `≤` and `≥` for `<=` and `>=` work today.

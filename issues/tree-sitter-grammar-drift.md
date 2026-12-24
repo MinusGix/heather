@@ -2,6 +2,7 @@
 title: Editor colours for today's syntax
 status: open
 labels: [editor, tooling, syntax, lost-in-cutover]
+area: infrastructure
 created: 2026-12-01
 updated: 2026-12-23
 milestone: [none]

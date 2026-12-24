@@ -36,6 +36,7 @@ doesn't:
 | `continue` | "expected an `if` statement" | worked |
 | `for i in a..b` | "unknown name `..`" | worked |
 | a part of a list: `xs[lo..hi]`, `xs[lo..]` | "unknown name `..`" | worked |
+| `i &= 7`, `i \|= 1`, `i ⊕= x` (`+=`, `-=`, `*=` work) | "expected expression, found `=`" | worked |
 | a name for a loop, to leave the outer one | "expected expression, found `'`" | was planned |
 | `for (i, x) in xs`, with the place | "expected \|, found `in`" | not there |
 | `while let Some(v) = next(&mut it)` | "expected expression, found `let`" | not there |
@@ -56,7 +57,7 @@ doesn't:
 
 ## From the audit of 2026-12-24
 
-- Nine files of the old library used these early exits.
+- Files of the old library, tests included: 34 with `break;`, 3 with `continue;`, and 52 with one of these or `return`.
 
 ## Done when
 

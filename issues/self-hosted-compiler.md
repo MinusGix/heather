@@ -40,3 +40,7 @@ itself is the milestone `self-compiler` (`docs/kernel/k1-self-hosting-plan.md`).
 The compiled compiler compiles `lib/native/examples` and gives the same bytes as the evaluated one.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/self-hosted-compiler.md`.
+
+## From merged issues
+
+- [[linked-assembly-bootstrap]]: A program must not need a file that only it can write: a bad merge of the old generated assembly stopped the build of the command that would have written it again. Keep a way to build without the generated code, and let the error name it.

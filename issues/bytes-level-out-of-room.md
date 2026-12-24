@@ -46,3 +46,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/bytes-leve
 ## From merged issues
 
 - [[call-contract-tracks]]: For a program that never ends, the claim is about each finite part of its run: what the code has done so far is what the source does so far. A claim only about finished runs says nothing there.
+- [[runtime-fn-recursion]]: The user can prove a better bound than the measure gives: a quicksort that calls itself on the smaller half first goes `log2(n)` deep, and its measure only says `n`. In the old toolchain each such function had a theorem `f::depth`, the bound could be given by hand, a closed program worked out its own, and `compile-x86 --stack 1048576` checked the room once at the start. A second program to try: checking nested brackets, where an input that is too deep gives the answer "no room".

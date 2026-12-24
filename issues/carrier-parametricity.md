@@ -3,7 +3,6 @@ title: Free theorems for functions generic in an effect carrier, proved in the l
 status: open
 labels: [effects,relations,proofs,design]
 area: tactics
-milestone: [nh-effects]
 created: 2026-11-08
 updated: 2026-11-08
 ---

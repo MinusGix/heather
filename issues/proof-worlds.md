@@ -15,6 +15,8 @@ within Dne { let h <- Dne::em(P); match h { Inl(p) => a(p), Inr(np) => b(np) } }
 // error: unknown name `within`
 ```
 
+The old library used it in 26 files (the audit of 2026-12-24 counts 51 with other spellings), mostly as `within Squash`.
+
 The library behind it is here (`lib/std/core/world.hthr`): `Dne` with `Dne::em` and `Stable`, `Trunc` with `SquashOut`, and `Eventually` with `Directed`. Without the block one writes `Dne::bind(m, λ x => …)`, `Eventually::both(a, b, d)` and the exit by hand, as `lib/std/analysis/continuous.hthr` does.
 
 ## What `within` did

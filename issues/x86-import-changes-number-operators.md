@@ -57,3 +57,7 @@ So a function and its machine code can't be in one file. `lib/native/examples/ma
 ## Done when
 
 The first file is refused, and the two others check.
+
+## From merged issues
+
+- [[inherited-field-override-owes-conversion]]: The same through a child class (checked 2026-12-24). With `class Op1<A> { op1: A → A }` and `class Op2<A> extends Op1<A> { extra: A }`, the instances `Op1<Nat> { op1 := |n| n }` and `Op2<Nat> { op1 := |n| n + 1, extra := 0 }` are both accepted. Then `fn via1<A: Op1>(a: A) → A { a.op1() }` gives 3 for 3, and `fn via2<A: Op2>(a: A) → A { via1(a) }` gives 4. The old checker asked that a field given again computes to the value of the parent. For a law that asks too much, since two proofs are rarely the same term, so it should be asked for data only. A child instance that leaves the parent fields out takes them from the parent instance, and that works.

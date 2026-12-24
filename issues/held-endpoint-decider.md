@@ -3,7 +3,7 @@ title: Decide by computation that no address has two owners
 status: open
 labels: [algebra, ownership, lost-in-cutover]
 area: mathematics
-milestone: [nh-ownership]
+milestone: [nc-ownership]
 created: 2026-11-25
 updated: 2026-12-23
 ---

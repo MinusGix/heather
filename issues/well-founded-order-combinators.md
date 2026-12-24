@@ -20,7 +20,7 @@ error: decreases measure must have type Nat: type mismatch
 ```
 
 The old checker accepted a tuple of numbers here, compared from left to right,
-and also guessed simple measures by itself. Work lists, rewriting systems and
+and also guessed simple measures by itself ([[measures-found-again]]). Four files of the old library used a tuple. Work lists, rewriting systems and
 algorithms on graphs often need such an order, or one on multisets.
 
 The library has the theory. `lib/std/core/relation/transition.hthr` defines

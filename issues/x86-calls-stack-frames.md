@@ -42,3 +42,7 @@ call. What it needs:
 function that calls itself.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/x86-calls-stack-frames.md`.
+
+## From merged issues
+
+- [[native-procedure-contracts]]: - [[native-procedure-contracts]]: What a caller may assume about a routine follows from the routine's own theorem and is not written by hand: which registers it changes, how much stack it uses, which buffers it writes. One test was never made: a routine that writes above its own return address must be refused.

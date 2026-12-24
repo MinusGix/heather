@@ -1,7 +1,7 @@
 ---
 title: "Several structures of one kind on a type: find the monoid, and name the ring"
 status: open
-labels: [frontend,elaboration,design,traits,stdlib]
+labels: [frontend,elaboration,design,traits,stdlib, lost-in-cutover]
 area: language
 milestone: [none]
 created: 2026-08-07
@@ -42,3 +42,5 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/operation-
 ## From merged issues
 
 - [[class-alias-roles]]: For two orders on one type, a name for the role would help: `RefinementOrder<A>` for a `Preorder<A>` that prints as `⊑`, and `PreferenceOrder<A>` for one that prints as `≽`. The name would only be another way to write the class, so all theorems still apply. Nobody has needed it yet.
+- [[constraint-index-binder-introduction]]: A theorem about a class with an operation wants a symbol for it in its header, without repeating the type of the operation: `theorem merge_twice<A: Mergeable(same as ≈, merge as ⊔)>(state, incoming: A): …`. Minus agreed to this direction in September 2026. A name with `as` declares the operation; a plain name refers to one in scope, and an unknown plain name stays an error. Today `op as ∙` is read, and then `∙` is an unknown name.
+- [[record-value-param-symbol]]: The same for records: `record Cayley<A>(op as ∙: A → A → A) { law: ∀ x, y: A, (x ∙ y) ∙ x = x ∙ (y ∙ x) }`. With `op(op(x, y), x)` written out it checks today.

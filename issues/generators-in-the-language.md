@@ -3,7 +3,7 @@ title: Let a library write generators of declarations
 status: open
 labels: [metaprogramming, elaboration, design, lost-in-cutover, ask-minus]
 area: heather-in-heather
-milestone: [hih-passes]
+milestone: [tac-host-interface]
 created: 2026-07-26
 updated: 2026-12-24
 ---
@@ -58,3 +58,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/generators
   - It may also get written syntax, with its place in the file, and not only checked terms. A small language on top of Heather needs that.
 - [[generated-instance-at-named-carrier]]: The refusal was "is not a type or a type former in scope, so … attaches to nothing" for an instance `Copy<Header>` made by a generator. An instance for a bare type variable should stay refused.
 - [[generator-let-recomputed-per-use]]: A `let` used eight times ran its computation eight times, and one used inside a function ran it at each call. The table for a grammar with 35 states took 8 seconds that way.
+- [[code-variable-analysis-api]]: A metaprogram must not be able to ask which variable it was given. Otherwise analysing code and then putting a value in for the variable gives another result than the other order. The way out: first replace the variables of interest by marked constants, which is a substitution, and analyse the closed result.

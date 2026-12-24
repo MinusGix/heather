@@ -23,6 +23,9 @@ get a wrong program that checks. The old checker went by name, and 30 of its lib
 Until this is built, a name in a pattern must be an error. The notation session is making it one
 ([[forms-that-are-read-and-ignored]]).
 
+It happens on lists too: `match xs { Cons(tail := t, ..) => t, Nil => 0 }` on a `List<Nat>` checks, and `t` is the head. The old
+tests are in `git show legacy-final-2026-12:lib/_tests/lang/record_pattern_tests.hthr`.
+
 The rest of the family is refused, with a message that doesn't help:
 
 | Written | Printed |

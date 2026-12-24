@@ -156,3 +156,6 @@ Questions: arms change the hypotheses (yes); rw(f, h) over f::True; List<Rose> b
 Least sure: unnameable-generated-names, elab-unifier-completeness, equality-orientation-ergonomics, decreases-generalizes-fixed-parameters, proof-bodies-on-the-workers.
 Candidates: equations in arms (M; parser.rs, nominal.rs); arms change hypotheses (S-M; same); a recursive call means the function (M); return/break (M; lex.rs, block.rs, core/loop.hthr); named arguments (S; surface.rs); mutual functions (M; parser.rs, nominal.rs, decreases.rs); List<Rose> (M-L); decreases on theorems (S) and pairs (M); within (library is there).
 For the report: surface-plan.md links the closed list-literal-left-of-append.
+
+## Tactics in Heather (tried by me): they DO run
+`register tactic m;` on a closed `Tac<Expr>` + `by m(p, q)`: S/mine/prog/p3.hthr checks. No parameters; without arguments "out-of-scope handle"; own request type with Snapshot: "expected natural number". Roadmap corrected.

@@ -36,3 +36,7 @@ injective is proved by `by ground` or `by omega`.
 The three calls check with only `import std::core;`, and the library has one name for each step.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/special-forms-as-declarations.md`.
+
+## From merged issues
+
+- [[equality-orientation-ergonomics]]: A step further: where `b = a` is expected and `h: a = b` is given, the checker could turn it round by itself. Today that is a type mismatch, and `by grind` proves it. Only if the given direction does not fit and the other one does, and never silently inside `J`, where the direction means something.

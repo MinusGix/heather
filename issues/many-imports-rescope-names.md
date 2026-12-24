@@ -2,6 +2,7 @@
 title: Files with hundreds of imports spend seconds sorting out names
 status: open
 labels: [performance,modules]
+area: infrastructure
 created: 2026-12-22
 updated: 2026-12-22
 ---

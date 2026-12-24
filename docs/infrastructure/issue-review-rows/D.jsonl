@@ -121,4 +121,3 @@
 {"slug": "one-arm-for-several-cases", "group": "D", "decision": "new", "reason": "A wish that came up beside the lost patterns; neither checker had it", "lost": false, "minus": false}
 {"slug": "self-on-a-later-parameter", "group": "D", "decision": "new", "reason": "About 30 old files used it; today the word is dropped without a message", "lost": true, "minus": false}
 {"slug": "proofs-from-the-context", "group": "D", "decision": "rewrite", "reason": "One gap found: a test without a name is not used for an argument that is left out", "lost": true, "minus": false}
-{"slug": "patterns-by-field-name", "group": "D", "decision": "new", "reason": "Filed twice by mistake: close as merged into named-and-partial-patterns", "lost": false, "minus": false}

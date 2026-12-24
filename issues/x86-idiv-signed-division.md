@@ -44,3 +44,7 @@ and unsigned, at every width was compared with C 200,000 times (`docs/native/com
 `half` checks, is read by the compiler, and gives the same answers as C's `/` on `int64_t`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/x86-idiv-signed-division.md`.
+
+## From merged issues
+
+- [[runtime-signed-extend-divide]]: Widening a signed word (`MOVSX`) belongs to it too. `IDIV` stops the program for a zero divisor and for the smallest number divided by -1, so both need a test or a proof.

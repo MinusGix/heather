@@ -3,7 +3,6 @@ title: Tactics for proofs up to taus: eutt_simp and up-to coinduction
 status: open
 labels: [tactics,coinduction,itree]
 area: tactics
-milestone: [nh-effects]
 created: 2026-11-03
 updated: 2026-11-03
 blocked-by: [eutt-iteration-and-io-reading, codata-up-to-friends-round-2]

@@ -50,3 +50,5 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/limits-fla
 
 - [[timings-killed-run-test-races-stop]]: Write the table so that a reader never sees it half replaced: append only, or write a new file and rename it. The old one lost a row when it was killed while rewriting.
 - [[worker-rail-virtual-address-headroom]]: Seen once with eight threads under 6 GiB: an allocation of 144 bytes failed at about 2 GB in use. Suspects are 8 MiB of stack per thread and the 64 MiB that glibc reserves per thread, which MALLOC_ARENA_MAX=2 would show.
+- [[ownership-join-chain-cost]]: `let a1 = if a0 < 5 { a0 + 1 } else { a0 + 3 }; let a2 = if a1 < 6 { a1 + 1 } else { a1 + 3 }; …` checks with 12 such lines. The 13th gives "elaboration exceeded its limit (fuel)". The value of each line is written into the next one, so the work doubles. The compiler and proofs meet this in ordinary code.
+- [[runtime-generator-large-function-limits]]: A chain of 110 `else if x == k { … }` is refused with "expected shallower nesting", and 60 are accepted. The old compiler had its own limit near 100. A long `else if` isn't nested for the person who writes it.

@@ -33,3 +33,8 @@ buffer that the first has changed.
 
 **Done when** the four cases above are read once, `sort_native` and `planned_native` compile (`(compile_native(…)).ok = true` by `Refl()`), and
 `sum` has one loop.
+
+## From merged issues
+
+- [[owned-sort-u64-linking-cost]]: When `sort` compiles, compare it with Rust's insertion sort and `sort_unstable` on random, sorted, reversed and equal elements, 256 and 4096 of them.
+- [[runtime-loop-read-twice-runs-twice]]: A small case: a loop that counts `a` and `b`, followed by `a + b`. `by read` accepts it.

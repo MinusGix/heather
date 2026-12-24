@@ -47,8 +47,8 @@ The machine-code half stood on the old x86 model and on C0. With the new compile
 A checker for our proofs, written in Heather, has a theorem "exit 0 means well typed" that ends at its bytes, and it accepts its own proof.
 
 **A file that is still here isn't always a proof.** `lib/c0/k0_fund_main.hthr` takes a `FundModel` and `FundLaws` as premises, and
-nothing in `lib` supplies them. The files that did are among the missing ones: the C0 language and its compiler (9 files, 479
-theorems) and the checker's soundness down to its bytes (21 files, 1,725 theorems).
+nothing in `lib` supplies them. What did is gone with the metatheory ([[definitional-inversion-domain-model]]). Also gone are the C0
+language's compiler (9 files, 479 theorems) and the checker's soundness down to its bytes (21 files, 1,725 theorems).
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/core-kernel-bootstrap.md`.
 
@@ -56,3 +56,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/core-kerne
 
 - [[k0-5-check-env-cold-cache-and-start-syscall]]: The theorem about the whole program went from the read system calls over the parser to the exit code, with one premise left (`hdom`, about what the parser returns).
 - [[k0-5-whnf-conv-cache-and-fuel]]: An experiment with a table of results and with several substitutions at once checked 3,784 of 4,065 declarations, against 24 that ran out of steps and 257 that depended on them. Its proof broke first at the invariants of the table and of the stack. `lib/c0/k0_batch.hthr` has the theorem about several substitutions at once.
+- [[c0-high-hoare-vcgen-tactic]]: - [[c0-high-hoare-vcgen-tactic]]: Proofs about C0 programs threaded each step, each variable and each "these areas are apart" by hand. A new program logic should compute what is left to show from the program, as `Program::run` does for machine code (`lib/x86/Thread/Program.hthr`), and give the arithmetic to `omega`.
