@@ -6,15 +6,19 @@ import native::native;
 import native::compile;
 import native::optimize::rounds;
 import native::optimize::tools;
+import self::again;
 import self::arms;
 import self::buffers;
+import self::calls;
 import self::choosing;
 import self::crc32;
 import self::division;
 import self::guessing;
+import self::cases;
 import self::loops;
 import self::many;
 import self::proved;
+import self::recursion;
 import self::sort;
 import self::stores;
 import self::turning;
@@ -57,11 +61,11 @@ namespace Native {
 
         fn fewest_before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, n.code) }
 
-        fn fewest_after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
+        fn fewest_after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code)) }
 
         fn before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, n.code)(false) }
 
-        fn after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code))(false) }
+        fn after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code))(false) }
 
         // The tests of a program that are jumps. Each loop has at least one.
         fn jumps(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
@@ -76,7 +80,22 @@ namespace Native {
 
         fn jumps_before({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, n.code) }
 
-        fn jumps_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
+        fn jumps_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code)) }
+
+        fn calls_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { len(calls_in(Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code))) }
+
+        // A last call of the function itself is the next round of a loop.
+        theorem common_is_a_loop: calls_after(common::native) = 0 { Refl() }
+
+        theorem places_calls_once: calls_after(places::native) = 1 { Refl() }
+
+        // So is one with only a sum after it.
+        theorem divisions_is_a_loop: calls_after(divisions::native) = 0 { Refl() }
+
+        theorem fibonacci_calls_once: calls_after(fibonacci::native) = 1 { Refl() }
+
+        // `mix` is tiny, so `twice` has its code in place of the calls.
+        theorem mix_stands_in_twice: calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(twice::native), part(mix::native)]), part(twice::native))).code) = Nil { Refl() }
 
         fn is_choice(o: Op) → Bool {
             match o {
@@ -310,6 +329,53 @@ namespace Native {
         theorem count_below_tests: (before(compares, count_below::native), after(compares, count_below::native)) == ((0, 4), (0, 2)) { Refl() }
 
         theorem every_sixteenth_tests: (before(compares, every_sixteenth::native), after(compares, every_sixteenth::native)) == ((0, 2), (1, 1)) { Refl() }
+
+        // ## One word against many numbers
+        fn larger(a, b: Nat) → Nat { if leb(a, b) { b } else { a } }
+
+        // The jumps on tests that one way through the code can meet.
+        fn most_tests(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+            match c {
+                set(_, _, _, _, _) with (rest) => rest,
+                branch(_, _, _, _, _) with (yes, no) => larger(yes, no) + 1,
+                block(_, _, _, _, _) with (first, rest) => first + rest,
+                repeat(_, _, _, _, _) with (body) => body,
+                _ => 0
+            }
+        }
+
+        fn tests_before({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { most_tests(_, _, n.code) }
+
+        fn tests_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { most_tests(_, _, Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code)) }
+
+        theorem calculate_tests: (tests_before(calculate::native), tests_after(calculate::native)) == (9, 4) { Refl() }
+
+        theorem three_tests: (tests_before(three::native), tests_after(three::native)) == (3, 2) { Refl() }
+
+        fn is_equal(o: Op) → Bool {
+            match o {
+                compare(k, _) => match k {
+                    equal => true,
+                    _ => false
+                },
+                _ => false
+            }
+        }
+
+        // The `==` that one way through the code can meet.
+        fn most_equal(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+            match c {
+                set(_, _, o, _, _) with (rest) => if is_equal(o) { rest + 1 } else { rest },
+                branch(_, _, _, _, _) with (yes, no) => larger(yes, no),
+                block(_, _, _, _, _) with (first, rest) => first + rest,
+                repeat(_, _, _, _, _) with (body) => body,
+                _ => 0
+            }
+        }
+
+        theorem word_end_equal: (most_equal(_, _, (word_end::native).code), most_equal(_, _, Optimize::improved_code(Optimize::by_rules(usual_rules), (word_end::native).routine)((word_end::native).code))) == (8, 4) { chain(Refl(), Refl()) }
+
+        theorem sparse_tests: tests_after(sparse::native) == 4 { Refl() }
 
         // ## Bits that change places
         theorem turned_less: (before(work, turned::native), after(work, turned::native)) == ((3, 0), (1, 0)) { Refl() }

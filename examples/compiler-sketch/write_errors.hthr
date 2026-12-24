@@ -1,13 +1,13 @@
 // A `write` that says whether it worked, and what a theorem about a program says then.
 // Section 16 of docs/language/outside-world-design.md explains it. Nothing imports this.
 //
-// `?` and `return` aren't built, so each step is a `match`, and a loop that may stop early is a
-// function that calls itself. docs/library/cat-after.hthr has `cat` as it will look.
+// It was the prototype for `std::world`, which has all of this now, with `?` and loops where this has a `match` and
+// functions that call themselves.
 import std::world::text;
 import std::world::error;
 import std::core::result;
 import std::data::list::equal;
-import std::finite::distinct;
+import std::data::list::mem;
 import std::tactic::ground;
 
 // # Things to write to

@@ -414,7 +414,7 @@ structs and choices of these, inside each other. They can be parameters, results
 - *Results:* if the result is a choice between constructors, such as `Option`, each constructor is a way for the routine to return.
 - *Control:* tests, matches on structs and on choices, arms that get a proof of how the test came out, arms that nothing reaches, the library's `Loop`, loops inside
   each other with exits from several at once, and `decreases`. The test that `if` and `while` make (`Decide`) is one of these.
-- *Calls:* a function without a loop of its own is read in place. One with `register native` is called.
+- *Calls:* a function is read in place. One with `register native` is called, and [`heather build` decides](#which-functions-are-routines) where nobody has.
 - *Operations:* the theorems in [forms.hthr](../../lib/native/forms.hthr). A `Nat` that a word holds can be compared and used as an index:
   `at(xs, BitVec::toNat(i), h)` is a load.
 
@@ -475,7 +475,7 @@ A product of two words, `i * width + j < n`, is refused with that reason. It wou
 | A match on a disjunction | it is a proof. Test a word or a `Bool` |
 | A call of a function that is a parameter | the code to call isn't known |
 | A recursion on a large constant, such as `repeat(1000000)` | the code would have more than 4,000 steps in a row |
-| A call of a function that calls itself | read it on its own first |
+| A call of a function that calls itself | read it on its own first, which `heather build` does |
 
 The first row was a real mistake in the reader, found by the test. Such a function was *accepted*, with a true theorem that
 said nothing about the missing part. "No wrong code" is only as good as what the theorem says, so the reader now checks
@@ -667,7 +667,7 @@ It is the reader's file, so its session builds it. It should also write down the
 2. If several rules fit, the one with the most conditions is taken, since it knows more. `diagonal` is better than `upper triangular` that way only if its rule asks for more, so a library can also write `rule(before = mul_triangular) theorem …`.
 3. If neither decides, the last one that is declared is taken, and the report says so, with the names of both: that two rules fit equally well is for a person to settle.
 
-When both sides have a proved bound, that comes first (question 306).
+When both sides have a proved bound, that comes first (question 309).
 
 **Where it ends:** a rule isn't tried on the code that it gave itself, or `A * B * C` could be turned around forever. And a rule for a function needs `=`. For matrices this waits for [one type kept as it is in memory](../library/matrices-design.md#one-type-kept-as-it-is-in-memory).
 
@@ -1009,6 +1009,53 @@ In the race's `parse_decimal`, `total < K || total == K && d < 6` took 15 of 26 
 So a jump mostly wins a little, and more the more `b` costs. It loses a lot in the last row, where nobody can guess `a`, though the whole test is easy to guess. For a dear `b` such data gets slower with this rule: 5 cycles for a word here. An example is "a lower case letter, or in this
 table" on ordinary text. The program doesn't show it, so the programmer has to say it, with [`Native::unguessable`](#a-choice-in-place-of-a-jump) on `a`. Then both are computed. In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
 
+### One word against many numbers
+
+```rust
+if what == 0 { … } else if what == 1 { … } … else if what == 8 { … } else { … }
+```
+
+asks up to nine times. The optimizer asks `what < 5` first, and so on in each half, so at most four times ([cases.hthr](../../lib/native/examples/cases.hthr)).
+
+**The plan only adds questions.** `x < 5` is asked although the program never does, and *all* that follows is written for each answer. That is always right, and it is the theorem that splits a loop on a test (`split_on_ends`). In each half the graph knows how large `x` is, so every `x == 7` on the wrong side is `false` and its arm is gone. So nothing about trees had to be proved, or
+about chains, and the [plan](../../lib/native/optimize/planner.hthr) may be wrong without harm.
+
+What the plan looks at, from the inside out: which numbers a test asks a word for (`==`, `!=`, and any `&&` and `||` of these on the same word), and how large the part is that several numbers can reach, such as the last `else`. The rules:
+
+1. **Four tests in a row, each with a jump, become a tree.** The order of the source is lost by this. It can matter, if somebody wrote the most frequent case first. The compiler doesn't know that.
+2. **Six numbers or more in one test,** as in `b == 32 || b == 10 || …`, are computed without a jump. One question for each four of them comes first. It is mostly easy to guess: nearly all bytes of a text are on one side.
+3. **The part that several numbers can reach may be written again up to 8 operations in all.** Between 0, 1, 2, 3 there is no room for another number, so there the last `else` is written once. In `10, 20, 30, 40` it would be written five times.
+   If one test has a large side, that side gets a label, and the questions stand in front of the test.
+4. **At most 15 questions**, since the kernel goes through all of it for the proof.
+
+Cycles for a step of `interpreter` in the race, and for a byte of `json_scan`, with data in the first cache:
+
+| | in a row | a tree by hand | the compiler's tree | `gcc -O2` |
+| --- | --: | --: | --: | --: |
+| `interpreter`, ten cases | 10.3 | 7.8 | 7.5 | 7.2 |
+| `json_scan`, two tests for six and eight numbers | 6.5 | 5.0 | 4.6 | 2.9 |
+
+*Not done:* a large `else` between numbers that are far apart. It needs a label that the walk puts before the whole chain. The numbers 4, 6 and 4 were chosen from these two programs, and wait for the model of a processor.
+
+### Which functions are routines
+
+A function that another one calls is written into it. That is the fastest, and the graph then knows what the caller knows. Two kinds of functions need a routine of their own, and `heather build` finds them itself ([routines.rs](../../crates/k1-cli/src/build/native/routines.rs)):
+
+- **One that calls itself.** It can't be written into anything.
+- **One that is too much.** The kernel runs the compiler for the proof about each routine, and one proof may take 100 million steps. If all in one takes more, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
+
+What was chosen goes into a module, as if somebody had written it: `fn f::native → Native(f) { by read }` and `register native f::native` for each. So there is nothing new in any proof, and a bad choice makes slow code, or none. A file from `--proof` has these lines in it. `--report` names the routines with the reason:
+
+```
+sort is a routine of its own, since `kruskal_lists` with it would be too much for one proof
+```
+
+In the race seven programs had such lines, and none has them now. Three of them, `lz4`, `json_scan` and `heapsort`, are one routine each. In `quicksort` and `queens` the function that calls itself is one. `radix_sort` and `kruskal` have one because of their size.
+
+*What it costs:* a build that finds out that a function is too much has run the compiler up to the limit, some seconds for each choice, and does so again in each build.
+
+*Not done:* the report doesn't say what a call saves and fetches. A function of the library that calls itself has a routine if its module isn't one that the compiler is made of. For the others the lines are needed.
+
 ### Labels
 
 In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
@@ -1134,6 +1181,71 @@ What is left is in the machine stage: which address to use, and which register a
 [The race](../../bench/results/README.md) has more programs, with the machine code of each, and `scripts/race` measures them again. In the middle our code took 4 times as long as that of `gcc -O2` before the optimizer. Now it
 is less than 2, and half of the programs that compile are as fast.
 
+### Tiny routines
+
+*Built (2026-12-24).* A call of a tiny routine becomes the routine's code ([`placing`](../../lib/native/optimize/placing.hthr)). Tiny is: no loop, no call, and at most 12 operations, which is about what a call costs with its moves and with what is saved around it. *Example:* a function that writes squares into an owned [block](push-to-memory.md). It writes each word
+by a call of `set_word`, a routine of the heap:
+
+```text
+before, 13 instructions and the 8 of set_word     after, 9
+
+mov  rax, rbx                                     lea  rdi, [rdx + r10]
+imul rax, rbx                                     cmp  rdi, rax            is it in the heap?
+mov  rdi, r12       the heap, the block,          jae  …
+mov  rsi, r13       the place and the word        mov  r8, r10
+mov  rdx, r14                                     imul r8, r10
+mov  rcx, [rsp + 8]                               mov  [rsi + 8*rdi], r8
+mov  r8, rbx                                      add  r10, 1
+mov  r9, rax                                      cmp  r10, rcx
+call set_word                                     jb   …
+mov  r13, rax       the heap comes back
+mov  r14, rdx
+add  rbx, 1
+cmp  rbx, rbp
+jb   …
+```
+
+A word takes 0.8 ticks instead of 2.5. The six registers for the loop needn't be saved either, and the size of the heap, which `set_word` works out each time, is worked out once before the loop.
+
+It is the first step for each routine, so all others see the code and not the call. Which routines are tiny is worked out from the program itself, so nobody marks them and `heather build` doesn't have to know. *Why it is right:* `placed_runs` says for a whole program that each routine returns what it did, with calls that go no deeper. And as a tiny routine calls nothing, the stack that was
+worked out for the calls is still enough. The routine itself stays in the file, since others may call it.
+
+*Not there:* a routine that calls another one, or a larger one that is called from one place only. [An issue](../../issues/optimizer-chooses-what-is-a-routine.md) has more about that.
+
+### A call of itself at the end
+
+*Built (2026-12-24).* If a routine calls itself, and returns whatever that call returns, the call is the next round of a loop. So the first step of the optimizer puts a loop around the routine ([`again`](../../lib/native/optimize/again.hthr)):
+
+```text
+common(a, b) = if b != 0 { common(b, a % b) } else { a }
+
+repeat (a, b)
+    if b != 0 { again with (b, a % b) } else { return a }
+```
+
+If something is only *added* to what the call returns, the loop carries a sum ([`adding`](../../lib/native/optimize/adding.hthr)). The source stays as it is:
+
+```text
+place(…, free) = if free != 0 { here + place(…, free & (free - 1)) } else { 0 }
+
+repeat (sum = 0, …, free)
+    if free != 0 { again with (sum + here, …, free & (free - 1)) } else { return sum + 0 }
+```
+
+This works for `+`, `*`, `&`, `|` and `^`, since all of these may be regrouped, and for sums like `a + (f(x) + b)`. The routine has to return one word.
+
+| | calls in the code | time before | after |
+| --- | --- | --: | --: |
+| `queens` of the race, 8 rows, for a queen | 2 → 1 | 12.8 cycles | 9.3 (gcc 7.4) |
+| `fibonacci(27)`, for a call as it is written | 2 → 1 | 2.8 ticks | 1.4 |
+
+It comes first, so everything after it sees an ordinary loop: what is the same in all rounds moves out, and the plan of the registers saves words once and not in each round.
+
+*Why it is right.* `looped_runs` and `summed_runs` say it for a whole program: with calls that go no deeper than before, each routine returns what it did. Both walk through the code once and say where a jump to the new round can stand. For the sum there is one thing to keep. If the next round starts with the sum `s` and the arguments `v`, and the routine returns `y` for `v`, then
+`s + y` is what this round's sum and its result would have come to.
+
+*Not there:* a last call of *another* routine is still a call. A word that is made between the call and the sum, as in `f(x) * (a + b)`, stops it. Write `(a + b) * f(x)`.
+
 ### Loops
 
 One theorem covers most: a loop may be replaced by another whose state is *related* to its own, if each
@@ -1202,11 +1314,11 @@ of a word, the tests that it is in and whose answer is known say what follows fo
 
 **A part of a test that is the same in each round** is tested once, before the loop. In `16 <= n && i <= n - 16` that is the first part.
 
-**What the first round is certain to do** is known before the loop. Whoever comes to a loop does the operations at the start of its body, up to the first test. So each of them is allowed for the values that the loop starts with, and the graph hears that before the loop, without any code (`told_by_first` in [walk.hthr](../../lib/native/optimize/walk.hthr)).
+**What the first round is certain to do** is known before the loop. Whoever comes to a loop does the operations at the start of its body, up to the first test. So each of them is allowed for the values that the loop starts with, and the graph hears that before the loop, without any code (`told_by_first` in [walk.hthr](../../lib/native/optimize/walk.hthr)). It hears it only where an operation with a condition would go before the loop, and only up to the last one of these. Each fact costs work wherever its values are used: when every loop had this, `json_scan` took [24% more steps](../../issues/optimizer-looks-ahead-into-every-loop.md) and didn't compile any more.
 The library's loops with lanes need this. They ask for `len(xs)` in each round, and a length is only allowed if a word holds it. Now it is asked for once, before the loop, and what is computed from it goes there too: `len(xs) - 16`, and the test `16 <= len(xs)`, on which the loop is split. So a list that is shorter than a block costs one comparison. *Only lengths are written
 before the loop by this.* A load from there would be right as well, but a store may come before it in the round.
 
-*What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each.
+*What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each. A guess is refuted by a jump to the next round that doesn't know it, and the look begins at the end of the body, where most of these are. For `json_scan` that took a quarter off the whole proof.
 
 *What it doesn't find:* a fact that no test in the loop says, and two facts of which each needs the other.
 
@@ -1619,10 +1731,10 @@ fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 
 fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
 
-theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, usual_rules, [part(twice::native()), part(mix::native())]), 1, twice::native().routine, (a, (b, ())), Inl((twice(a, b), ())))
+theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, usual_rules, [part(twice::native()), part(mix::native())]), 0, twice::native().routine, (a, (b, ())), Inl((twice(a, b), ())))
 ```
 
-`mix` and `twice` lie one after the other in the bytes. The `1` is one word of stack, for the address that `mix` returns to.
+`mix` and `twice` lie one after the other in the bytes. The `0` is how many words of stack the calls need: `mix` is [tiny](#tiny-routines), so its code stands in `twice`. For a larger one it would be a word for the address that it returns to, and its slots.
 
 The three languages needed nothing new for this. A call is an instruction, and what an instruction does is a relation, so it may be "whatever the callee's theorem says".
 
@@ -1638,8 +1750,10 @@ The three languages needed nothing new for this. A call is an instruction, and w
 its own slots and one word for the address to return to. `room` takes the largest of what the routines that are called need:
 
 ```heather
-theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
+theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 3 * depth
 ```
+
+That is two slots and the address to return to. `fibonacci` calls itself for `n - 1`, and `n - 2` is [the next round of a loop](#a-call-of-itself-at-the-end).
 
 - **Without recursion**, `room` is one number for the program, and `native_answers` doesn't mention the depth. `no_recursion` is the test for it: neither the routine nor one that it gets to can come back to itself.
 - **With recursion** it grows with the depth, and the depth depends on the arguments. `compiled_right` says it for each depth. Whoever starts the program must give it that much stack, or show that the depth is small. A processor
@@ -1682,8 +1796,8 @@ fn gather(x, y: u64) → u64 { let t := spread(x, y); t.a + 2 * t.b + … + 10 *
 `over` is the larger one of both counts. Register 0 is on the way from slot to slot, and says which way the routine returned, so no result is in it then. C has no results of this kind. It can call `gather`, and `gather` calls `spread`.
 This was a reason to refuse a program until 24 December 2026.
 
-*What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, where a register that the callee keeps would sometimes be better (`rbx`, say). In a loop the plan
-[takes such a register](#words-in-a-loop), and elsewhere not yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
+*What it costs.* A word that lives across a call goes to the stack each time, where a register that the callee keeps would sometimes be better (`rbx`, say). In a loop the plan
+[takes such a register](#words-in-a-loop), and elsewhere not yet.
 
 `fibonacci`, `side` (several results, several ways to call itself), `add_up`, `twice` and two callers were run from C against the same functions there, 200,000 times for `twice`, with all kept registers compared. There was no difference.
 
@@ -1818,17 +1932,32 @@ that each have a theorem of their own, as in an [object file](#12-the-bytes-in-t
 The smallest program that reads is a `cat` from its input to its output, [`examples/pass`](../../lib/native/examples/pass.hthr). It is an ordinary loop, and there are two theorems about it:
 
 ```heather
-fn pass<R: Read>(input: &mut R, out: &mut Output) { for piece in &mut input { let _ := File::send_all(&mut out, piece); } }
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
+    for piece in &mut input {
+        out.write(piece?)?;
+    }
+    Ok(())
+}
 theorem pass_right: pass_program.Does(pass_main)      // the program does what the function says
 theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main)), calls, u)
 ```
 
 The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got.
 
-*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. Linux gives a program memory with unknown bytes in it, and what `main` does may not depend on them.
-So `heather build` puts a function in front of `main` that fills the page with zeros and makes the `Input`. The proof shows that this gives the same for whatever was there. *Example:* `main(input, out)` becomes `started(copy_over(page, zero_page), …)`, and `copy_over(page, zero_page) = zero_page`. The zeros are a table in the file, so it has 4096 bytes more than its code.
+*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. The page is a part of the program's own memory, and that is zeros when `main` begins: the file says so, Linux does it (`Linux::Begins`), and the theorem about the start hands it on (`Filled`).
+So `heather build` puts a function in front of `main` that only makes the `Input` from the page. A `cat` has 983 bytes.
+
+*That the memory is zeros* is also what a program with a heap needs. It can run out, and where that happens may depend on what is in its room. With zeros in it, it does one thing, and that is its `main` (`Standalone::Does`). Nothing is lost by this: a program that does the same for any memory does it for zeros, and what is proved of the file is as before.
 
 *A loop over what comes.* `for piece in &mut input { … }` is a loop over the list of all pieces that will come, and afterwards `input` is what is left. No program has that list. [`source_in_turns`](../../lib/native/forms.hthr) proves that asking for one piece at a time gives the same loop and the same input afterwards, and it is registered as a pair: `(the loop, the input afterwards) == one loop that gives both`. The reader computes both when it comes to the first.
+
+*A loop over what comes that can be left,* with `piece?`, `break` or `return`, is another one, `Source::until` in [`source`](../../lib/std/core/source.hthr). It asks for one after the other as it stands, so the reader needs no theorem for it. What it doesn't ask for is still in `input`.
+
+*Files by name.* A program is lent a [`StandardDisk`](../../lib/std/world/disk.hthr): what Linux will answer, and one page. `open` puts the name into the page, with a zero behind it, and an opened file takes the page along for what comes, and the answers too. `close` brings both back. So nothing has to say that two files are apart: a second `open` would need the page as it was before, and that is refused as for any buffer. The three calls behind it are in [`files`](../../lib/native/files.hthr). Each tests what Linux would be told, and answers `EINVAL` itself if that makes no sense, such as closing a file below 3 (`LinuxCall::allowed`).
+
+*Routines that the library has* ([`routines`](../../lib/native/routines.hthr)). `Output::write` has two loops, one for a text that Linux takes in parts and one for signals. Every place that writes calls one routine for it, so a program with ten messages has these loops once.
+
+*A `return` out of a loop* gives a choice in a choice: whether the loop goes on, and whether the function does. In a function that is lent a thing, the inner choice has that thing in it, and no register holds one. So the reader moves the match on it into the arms of the match that makes it: `match (match x { p => a, q => b }) { … }` becomes `match x { p => match a { … }, q => match b { … } }`, and each way out goes at once where it leads. The equation has one `Refl()` for each arm (`inward` in `read/choice.rs`). [Out of two loops](../../issues/native-return-out-of-two-loops.md) that isn't enough. It is the same for `disk.open(name)`, which gives a file or an error, and the disk: `(match x { p => (a, s), q => (b, t) }).fst` is `match x { p => a, q => b }`.
 
 *A part of a buffer.* `read` says how many bytes came, and the next `write` sends that many. For that there are two operations, `prefix` (the first `n`) and `suffix` (all but the first `n`). They make no new buffer: the part has the number and the version of the whole one, so a store
 into the whole one makes the part old. Both are allowed only if `n` is at most the length. So `prefix` is no instruction at all, since `n` is the new length, and `suffix` is an addition and a subtraction, with a shift before them if the items are wider than a byte ([`part_of_buffer`](../../lib/native/machine/part_of_buffer.hthr)).
@@ -1839,7 +1968,30 @@ In Heather these are `take(xs, n)` and `drop(xs, n)`, with a test in front unles
 
 *A text to its end.* Linux may take a part of a text, and a signal can come first. `File::send_all` deals with both and calls itself after each. [`sending`](../../lib/native/sending.hthr) proves that it is two loops, one inside the other, and the reader reads those in its place. So it needs no stack.
 
-**What is left.** Files, arguments and an output with a buffer ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
+*The arguments of a program.* `fn main(args: List<Text>, out: &mut Output)` gets them, and `for a in args { … }` goes over them. Linux has put them on the stack: how many texts there are, then the address of each, and somewhere behind that the texts, each with a zero byte after it. The first one is the name of the program.
+
+```
+RSP       +8           +16           +24
+2      →  "says"    →  "a"        →  0             says a
+```
+
+- **All of this is one ordinary buffer for the program,** with the address where it begins. [`arguments(from, stack)`](../../lib/native/arguments.hthr) is a function in Heather that says which list of texts these bytes are. The reader has equations for how many there are and for number `i`, so a loop over `args` counts, and `args[i]` is a part of the buffer. There is no new type and no new operation in the compiler, and nothing is copied.
+- **Linux doesn't say how long the buffer is.** So 36 bytes of machine code in front of `main` look for the end of each text and keep the furthest one ([`last_text`](../../lib/native/machine/last_text.hthr)). They go over the arguments once.
+- **The theorem speaks of the arguments that the program was started with:** `started.Next(World::Planned(whole.plan(main, command.args)), …)`. `main` is a function of any list of texts, and the program does what `main` says of `command.args`.
+- **That no argument has a zero byte in it is not told to `main`.** It is so for `command.args`, and `Linux::Begins` says it ([`Marked`](../../lib/x86/Thread/Start.hthr)). It also says that all texts end below address 2 ^ 47. Whoever needs one of these for a proof about a program has it there. In `main` it would be a proof as one more parameter, for something that hardly any program uses.
+
+*A program that may fail.* `main` can return `Result<Unit, Error>`, or `Result<u8, Error>` with a status. Then what Linux starts is `main` with one call after it:
+
+```heather
+let answer := main(&mut out);
+let status := errors.status_of(answer);      // 0, or a line on the errors and 1
+```
+
+- **`errors` is lent for this line,** also if `main` doesn't take it.
+- **The line is `why.text` and a newline,** as in every other program: `no space left`, or `error 104`. A program without memory of its own can't put such a text together, so [`tell`](../../lib/std/world/tell.hthr) sends it in pieces, and a number digit by digit. [`writes_error`](../../lib/std/world/tells.hthr) proves that the output is given `why.text`, for any `W: Write`.
+- **It doesn't have the name of the program in front yet,** as in `cat: no space left` (question 158). For that a program without `args` has to look at the stack too.
+
+**What is left.** An output with a buffer, texts that are joined, and room for more than one page ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 
@@ -1935,8 +2087,10 @@ whether there is a call.
 - **More words than registers.** A word that the loop never reads, and that is only needed after it, goes to a slot *before* the loop, and not in each round. One of these is what the caller has in `rbx`.
   Code that only runs when the loop is left can stand inside it, and what it reads isn't read by the loop.
 - **A call in the loop.** The words that the loop reads and needs again after the call get registers that the callee keeps. What those held before goes to slots, again before the loop.
+  If there are too few of them, a word that is the same in all rounds goes to a slot instead. It's stored once, and a round only reads it.
 - **A division in the loop.** `div` and the long product use up `rax` and `rdx` and keep all others, so for the plan they are a call with other rules. A word that lives through one gets another register before the loop. So does one that gets its value from such a word at
   the end of a round, as `i` does from `i + 1`. *Example:* `for x in xs { s := (s * 31 + x) % m }` had 15 instructions in a round, four of them only to clear the two registers and fill them again. Now it has 11.
+- **A shift by a word in the loop.** The count has to be in `rcx`, so all others stay out of it, and the count asks for it. If there are two counts, neither gets it, because one move for each shift is cheaper than three. `radix_sort` went from 142 instructions for a word to 106.
 
 An instruction with two operands puts its result over one of them. If the first one is needed later, the result goes over the second one, for `add`, `and`, `or`, `xor` and `imul`. If both are, a sum of two whole words is one
 `lea`, and only the rest is copied first. In `sha256_block` the three rules together took 84 instructions for a byte to 70, and gcc has 61.5.
@@ -2056,11 +2210,58 @@ d00: cmp  r13b, 0             has it run out before?
 
 500 squares were right in the memory afterwards. From 100 to 500 a push takes about 5 cycles, with three larger blocks among them. A heap of 16 pages takes about 6,000 cycles to set up, once.
 
-Two things don't work today, and I'd like to hear early if they are needed:
+**A heap that gets longer while the program runs.** It is needed, since a program [asks Linux by default](program-memory.md). The proofs about machine code know of such memory already (`Areas.clear`, `Came_later`): it is a *thing* that a routine is lent, like its output. It starts at an address that is the same in every program, `Space::first`,
+and Linux puts new pages behind the old ones or refuses. So it takes no register, and nobody hands on a pointer or a length. That is the best form for machine code. How code gets at it:
 
-- **A heap that gets longer while the program runs.** What a thread may write is fixed for the whole run, and a buffer that comes back from a call is one of those that went in. A large room that is there from the beginning needs nothing new, since Linux gives a page when it is first touched. It refuses to start a program whose room is larger than the
-  whole machine has, though. Memory from `mmap` would be a buffer that nobody lent, and that is a change to the central theorem.
-- **Items that aren't as wide as the heap's words.** `load(w8)` reads from a buffer of bytes. For `Vec<u8>` in a heap of `u64` I would add one operation: a part of a buffer, seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. If the block's type has the width of its items from the start, this can come later.
+| | For | Costs | State |
+| --- | --- | --- | --- |
+| **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on a part of this memory | `take`, `give`, moving a list, a loop over a list | two instructions and a jump, once for each call | what it means is there. The memory session compiles it |
+| **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | proposed. [See below](#one-word-of-the-memory-from-linux) |
+
+**Items that aren't as wide as the heap's words** don't work yet. `load(w8)` reads from a buffer of bytes. For `Vec<u8>` in a heap of `u64` I would add one operation: a part of a buffer, seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. If the block's type has the width of its items from the start, this can come later.
+
+### One word of the memory from Linux
+
+`v[i]` in a loop should be one load. **Most of it is there:** the source and the ownership step need nothing new. `read_block` and `write_block` are the two operations for a program. The step that puts the memory in makes calls of the heap's routines `word_` and `set_word_` out of them, whatever heap it is, and these are [tiny](#tiny-routines). So their code
+ends up in the loop. For a fixed room that works today.
+
+For the memory from Linux, these two routines need something to say. It is a thing and no buffer, so `load` and `store` don't fit. I propose two operations on it:
+
+| Operation | Takes | Gives | Allowed if | Code |
+| --- | --- | --- | --- | --- |
+| `look` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
+| `put` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
+
+`r` has the start, `0x10_0000_0000`. That doesn't fit into an instruction, so it is a constant in a register, and a loop loads it once before it starts.
+
+*Example:* `for i in v.len { s := s + v[i]; }`, where the list lies in this memory from word `b` on.
+
+```text
+through an entrance, for each word        with `look`, for each word
+
+mov  rdi, …      the place                lea  r9, [rsi + rax]      b + i
+mov  rsi, …                               mov  r9, [r8 + 8*r9]
+call word                                 add  rax, 1
+  movabs, lea, jmp, mov, ret              add  rcx, r9
+add  rbx, rax                             cmp  rax, rdx
+add  r12, 1                               jb   …
+cmp  r12, rbp
+jb   …
+```
+
+Neither is built. The left side is what an entrance would cost, from its design, and the right side is the loop that a buffer has today.
+
+**The test** `i < len(words)` has to come from somewhere, since the length is known only in the proof and no register has it. `Remembers` knows for each block that is there that its places are. So `word_` either gets that as a fact, or asks the list of pieces, which costs a load and a comparison.
+
+Who has to change what:
+
+| | |
+| --- | --- |
+| **Reader** | nothing for `v[i]`: it makes `read_block`. For the code of `word_` it needs a form for each operation |
+| **Optimizer** | the two are like `load` and `store`: `put` gives a new memory, so what was read from the old one isn't mixed up with it, and a second `look` at the same word is the first one. **It may move a `look` only where the place is known to be there.** That is the condition, as for `load`. With another thing, such as the output, neither has anything to do |
+| **Ownership** | nothing. The step calls `word_` and `set_word_` as now |
+| **Memory** | `word_` and `set_word_` of the memory that asks Linux, written with these operations, and its `RoutinesDo` |
+| **Machine code** (I) | both operations, from words to bytes, with the proof that the byte is the thread's (`Came_later`) |
 
 ### The target
 
@@ -2718,7 +2919,7 @@ Mine first where I have a preference.
 
 305. **How does a programmer say that nobody can guess a test?** *Built as recommended,* `if Native::unguessable(xs[m] < c) { … }`: see [a choice in place of a jump](#a-choice-in-place-of-a-jump). Minus agreed on 24 December 2026, and wants the compiler to find
     this out by itself as well, [from a model of the processor](../../issues/optimizer-infers-from-a-processor-model.md).
-306. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Built like this once the reader has such rules* (agreed on 24 December 2026): the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
+309. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Built like this once the reader has such rules* (agreed on 24 December 2026): the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
     proved bound: the cost of a round alone would choose the walk over the binary search.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,

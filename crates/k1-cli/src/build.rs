@@ -83,7 +83,7 @@ To compile a file that is in no project, name it: `heather build file.hthr`. `he
         let main = project.src().join("main.hthr");
         let has_main = args.exports.is_empty() && has_main(&main);
         if exports.is_empty() && !has_main {
-            return Err(format!("this project has nothing to build. For a program, write `fn main` in src/main.hthr:\n\nimport std::std;\nimport std::world::output;\n\nfn main(out: &mut Output) {{ let _ := out.send(b\"Hello!\\n\"); }}\n
+            return Err(format!("this project has nothing to build. For a program, write `fn main` in src/main.hthr:\n\nimport std::std;\nimport std::world::output;\n\nfn main(out: &mut Output) {{ let _ := out.write(b\"Hello!\\n\"); }}\n
 To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]", files::label(&project.dir.join(project::FILE))))
         }
         if exports.is_empty() { object()? }
@@ -183,6 +183,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     if out.report != Reporting::Json { println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", ")) }
     let (reports, failed): (Vec<_>, Vec<_>) = made.reports.into_iter().partition(Result::is_ok);
     let reports: Vec<_> = reports.into_iter().flatten().collect();
+    for why in failed.into_iter().filter_map(Result::err) { eprintln!("{why}") }
     match out.report {
         Reporting::Nothing => {}
         Reporting::Short => print!("\n{}", report::short(&reports)),
@@ -192,7 +193,6 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         },
         Reporting::Json => print!("{}", report::json(&reports)),
     }
-    for why in failed.into_iter().filter_map(Result::err) { eprintln!("{why}") }
     Ok(())
 }
 

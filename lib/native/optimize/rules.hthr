@@ -354,7 +354,7 @@ namespace Native {
         }
 
         theorem read_terms_come(vars, us: List<Ty>, D: Does(), c: Code([us], Table::of_list(vars)), x: Reached(vars, [us]), q: read_terms(vars, us, c) == Inr(x), v: Vals(vars), xs: Vals(us), h: Goes(D, [us], Table::of_list(vars), c)(start(vars, v), Inl(xs))): Come(vars, v, us, the_terms(vars, us, x), xs) {
-            let are = given_are(vars, v, vars)(|_, x| x, Table::empty(), Table::empty(), no_values(), v, Refl(), |_, _| Refl(), |n, w, q| false_elim(Option::none_ne_some(w, q)(_)));
+            let are = given_are(vars, v, vars)(|_, x| x, Table::empty(), Table::empty(), no_values(), v, Refl(), |_, _| Refl(), |n, w, q| nothing_there(n, w, q, _));
             let is = straight_is(vars, v, D, [us], _, c)(variables(vars), start(vars, v), given_size(vars, vars)(_, _, Table::empty(), Refl()), are, x, q, Inl(xs), h);
             let go: (x: Reached(vars, [us])) → ReachedIs(vars, v, [us])(x, Inl(xs)) → Come(vars, v, us, the_terms(vars, us, x), xs) = |x| match x {
                 Inl(_) => |h| h,

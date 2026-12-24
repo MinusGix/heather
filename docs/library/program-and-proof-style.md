@@ -234,7 +234,7 @@ Minus on `lib/std/text/regex`, 2026-12-24: "There's various stylistic issues in 
 
 ```heather
 Seq(a, b) with (x, y) => Bool::select(Regex::nullable(a), Alt(Seq(x, b), y), Seq(x, b)),   // before
-Seq(a, b) => if a.nullable { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },   // after
+Seq(a, b) => if a.nullable() { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },   // after
 
 theorem Regex::matches_iff(r: Regex, w: List<Nat>): Iff::<Regex::matches(r, w) == true, Regex::Denotes(r, w)>   // before
 theorem Regex::matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w)   // after
@@ -242,11 +242,15 @@ theorem Regex::matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w
 
 | Instead of | Write | Today |
 | --- | --- | --- |
-| `Regex::deriv(r, c)`, `map(line, f)`, `filter(lines(text), p)` | `r.deriv(c)`, `line.map(f)`, `text.lines.filter(p)` | works for a type's own functions, also inside of a recursion. `map`, `filter` and the folds have to move into `List`, and `lines` into `Text` |
-| `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works, but for `Iff::refl`, which has to be declared |
+| `Regex::deriv(r, c)`, `map(line, f)`, `filter(lines(text), p)` | `r.deriv(c)`, `line.map(f)`, `text.lines().filter(p)` | works for a type's own functions, also inside of a recursion. `map`, `filter` and the folds have to move into `List`, and `lines` into `Text` |
+| `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works |
 | `f(x) == true`, `Bool::or(a, b)`, `Bool::select(c, a, b)` | `f(x)`, `a \|\| b`, `if c { a } else { b }` | works |
 | `Cons(x, xs)`, `Nil` | `[x, ..xs]`, `[]` | works in terms and as patterns, and goals show it like this |
-| `with (x, y)` for the results of the recursion | the call itself, `a.nullable` | works. Where a parameter changes on the way, it stands behind the arrow: `fn Denotes(r: Regex) → List<ℕ> → Type` |
+| `with (x, y)` for the results of the recursion | the call itself, `a.nullable()` | works. Where a parameter changes on the way, it stands behind the arrow: `fn Denotes(r: Regex) → List<ℕ> → Type` |
+
+**A function has its `()`, and a proof or a field has none:** `xs.len()`, `text.lines()`, `buttons(3).det()`, but `h.symm` and `p.fst` ([agreed](surface-plan.md), Minus on 24 December: "Proofs are effectively non-data/non-computed"). The first model of the regex files had `a.nullable`, which was wrong.
+
+**What a function is mostly about stands in front:** `orders.solve([17, 19])`, `buttons(3).det()`, and not `solve(orders, [17, 19])` or `det(buttons(3))`. Minus, on the matrices: "just to standardize more strongly on receivers for many cases like that".
 
 **A fact about a relation is one `↔`, and its parameters are implicit.** Not `mem_append_l`, `mem_append_r`, `mem_append` and `mem_append_iff` with three `_` each, but
 
@@ -258,3 +262,7 @@ theorem Mem::filter<A>({ xs: List<A> }, { x: A }, { p: A → Bool }): x ∈ xs.f
 used by `rw`, or as `h.left` for a step that is frequent. A proof that has to write `_` for a parameter shows that it should be implicit.
 
 **A function lives where its type does.** `lines` takes a `Text`, so it is `Text::lines` in the file of `Text`, and not a function of its own in a file for input.
+
+**Much taking apart is a sign.** A `λ` may take a pattern, `λ ⟨u, v, joined, left, right⟩ => …`. But Minus, 2026-12-24: "sometimes that much tearing apart is a sign of weirdness / lack of compositionality / inelegance". So where a proof takes five
+parts out of one fact and puts them together again as another, ask first whether a theorem is missing that goes from the one to the other in a step. It is often an `↔` for `rw`. In the regex files, that a word `u ++ v` begins with `c` is such a fact (`List::append_starts`).
+Then look once more: what does the fact speak of? There it was any two sets of words, and with a few operations on these ([language.hthr](../../lib/std/data/list/language.hthr)) the case `Seq` of the derivative went from 20 lines to `by rw(deriv_seq, Denotes, Language::after_then, f, g)`.

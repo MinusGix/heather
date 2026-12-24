@@ -32,8 +32,7 @@ the patterns too, and a class through which a library type could take `[…]`.
 - `[..xs, 4]` as an expression is `xs ++ [4]`. Only useful with [[append-and-other-operators-k1]], so do it
   after that. As a pattern it stays refused.
 - `[…]` at a type of one's own, such as a set, a map or a small vector, through a class with one function from a
-  list. The length must be known to the class, for a type with a fixed size
-  ([[methods-on-the-vector-type]]).
+  list. **Done**, and the class can ask for a length.
 - A message that names the type: "`Bag<Nat>` has no list literal".
 
 One lesson of the old design is worth keeping: a dictionary for each literal made long tables slow. Look up the
@@ -43,17 +42,28 @@ class once for each literal, and never for each element.
 
 Minus, 2026-12-24, about `Vector::of([17, 19])`: "We should consider automatically turning list into vector as a possible way for inference to go, things would read more elegantly, similar to numbers?"
 
-The class for it exists, `Operator::FromList` in `std::data::list::core`, and sets use it. With an instance for vectors this checks today (tried):
+It works for `[A; n]`, `Vector<K, n>` and `Matrix<K, m, n>`:
 
 ```heather
-theorem coffee_and_cake: solve(orders, [17, 19]).is([3, 4]) { Refl() }
+fn orders → Matrix<Rat, 2, 2> { [[3, 2], [1, 4]] }
+
+theorem coffee_and_cake: solve(orders, [17, 19]).finds([3, 4]) { Refl() }
 ```
 
-With one for matrices, so does `fn orders → Matrix<Rat, 2, 2> { [[3, 2], [1, 4]] }`. Three things are missing:
+The class says what a list has to fit, and an instance for sets says `fits := λ _ => Unit`:
 
-- **The length.** The class takes a list of any length, and `[1, 2, 3]` as a `Vector<K, 2>` has to be an error. So it needs a condition that is proved at the literal, as `Operator::Index` has `within`. Then `[A; n]` can use it as well.
-- **Both at once.** `Vector<K, n>` stands for `Matrix<K, n, 1>` today, so the two instances get in each other's way. It becomes a type of its own anyway.
-- **`orders * [3, 4]`.** `*` is told nothing about its second argument, and takes it for another matrix. There one writes `([3, 4]: Vector<Rat, 2>)`, or gives it a name.
+```heather
+class Operator::FromList.[u]<C: Sort(u), A: Sort>: Sort(max(1, u)) {
+    fits: List<A> → Sort,
+    from_list: (xs: List<A>) → fits(xs) → C
+}
+
+instance<K, n: ℕ> Operator::FromList<Vector<K, n>, K> { fits := λ numbers => len(numbers) = n, from_list := λ numbers size => Vector::of(numbers, size) }
+```
+
+The checker proves `fits` at the literal: it counts, or it asks `omega`, so that `[0, ..xs]` fits a `Vector<K, 5>` with `len(xs) = 4` in scope. If the number is wrong, it says "this list has 2 items, and `[Int; 3]` takes 3" at that row.
+
+Open: `orders * [3, 4]` ([[numbers-in-a-factor-of-another-type]]), and goals that show the literal ([[goal-shows-a-literal-as-a-call]]).
 
 ## Done when
 

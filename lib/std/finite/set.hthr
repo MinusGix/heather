@@ -16,6 +16,7 @@ export import self::distinct;
 export import self::multiset;
 import std::core::condition;
 import std::core::loop;
+import std::data::list::mem;
 import std::num::operators;
 import std::tactic::ground;
 
@@ -29,7 +30,7 @@ namespace FinSet<A: Compare> {
 
     fn has as ∈(s: FinSet<A>, a: A) → Bool { s.elems.has(a) }
 
-    instance Operator::FromList<FinSet<A>, A> { from_list := of }
+    instance Operator::FromList<FinSet<A>, A> { from_list := λ xs _ => of(xs) }
 
     theorem has_of(xs: List<A>, a: A): of(xs).has(a) = xs.has(a) { List::has_distinct(xs, a) }
 
@@ -186,19 +187,14 @@ namespace FinSet<A: Compare> {
     fn any(s: FinSet<A>, p: A → Bool) → Bool { s.elems.any(p) }
 
     theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) ↔ (∀ a ∈ s, p(a)) {
-        let list := List::all_iff(s.elems, p);
-        ⟨λ h a m => list.mp(h)(a, List::has_iff_mem(_, a).mp(m)), λ h => list.mpr(λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))⟩
+        ⟨λ h a m => List::all_iff.mp(h, a, List::has_iff_mem(_, a).mp(m)), λ h => List::all_iff.mpr(λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))⟩
     }
 
     theorem any_iff(s: FinSet<A>, p: A → Bool): s.any(p) ↔ (∃ a ∈ s, p(a)) {
-        let list := List::any_iff(s.elems, p);
         ⟨λ h => {
-            let ⟨a, m, yes⟩ := list.mp(h);
+            let ⟨a, m, yes⟩ := List::any_iff.mp(h);
             ⟨a, List::has_iff_mem(_, a).mpr(m), yes⟩
-        }, λ h => {
-            let ⟨a, m, yes⟩ := h;
-            list.mpr(⟨a, List::has_iff_mem(_, a).mp(m), yes⟩)
-        }⟩
+        }, λ ⟨a, m, yes⟩ => List::any_iff.mpr(⟨a, List::has_iff_mem(_, a).mp(m), yes⟩)⟩
     }
 
     // An element with `P`, or the certainty that there is none.

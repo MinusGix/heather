@@ -67,12 +67,8 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("import std::data::lanes;\nfn f(x: u32) → Option<Lanes<u32, 4>> { Some(Lanes::all(4, x)) }", "Option<Lanes<u32>(4)>", "Option<", "a function that is called can't take or give lanes yet"),
     ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(3, x)) }", "Lanes::all(3, x)", "Lanes::all(3, x)", "a vector register holds 16 bytes"),
     ("import std::data::lanes;\nfn f(x: u32, n: Nat) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(n, x)) }", "Lanes::all(n, x)", "Lanes::all(n, x)", "their number has to be known when the code is made"),
-    ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::both(λ x y => x * y, Lanes::all::<u32>(4, x), Lanes::all::<u32>(4, 3))) }", "|y: u32, z: u32| y * z", "λ x y => x * y", "no instruction does this with all lanes at once"),
-    ("import std::data::lanes;\nfn f(x: u64) → Bool { Lanes::any(Lanes::each(λ y => y == 3, Lanes::all::<u64>(4, x))) }", "BitVec::eq_bit<64>", "Lanes::any(Lanes::each(λ y => y == 3", "no instruction does this with all lanes at once"),
-    ("import std::data::lanes;\nfn f(x: u8) → Bool { Lanes::any(Lanes::each(λ y => y < 3 || y.popcount() == 1, Lanes::all::<u8>(16, x))) }", "|y: u8| BitVec::popcount(y)", "Lanes::any(Lanes::each(λ y => y < 3", "no instruction does this with all lanes at once"),
-    ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 1, Lanes::all(4, x)) }", "|y: u32, z: u32| y + z", "λ x y => x + y, 1", "has to be one that changes nothing"),
-    ("import std::data::lanes;\nfn f(x: u32) → u32 { (Lanes::all(4, x)).lane(0, by omega) }", "Lanes::all(4, x)", "(Lanes::all(4, x)).lane", "this takes lanes out one by one"),
-    ("import std::data::lanes;\nfn f(a, b: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::four(a, b, b, a)) }", "Lanes::mk([a, b, b, a], Refl(len([a, b, b, a])))", "Lanes::four(a, b, b, a)", "this puts lanes together one by one"),
+    ("import std::data::lanes;\nfn f(x: u32, i: u64, h: i.toNat() < 4) → u32 { (Lanes::all(4, x)).lane(i.toNat(), h) }", "Lanes::all(4, x)", "(Lanes::all(4, x)).lane", "which one it is has to be known when the code is made"),
+    ("import std::data::lanes;\nfn f(b: Bool) → Bool { Lanes::any(Lanes::all::<Bool>(3, b)) }", "Lanes::mk(replicate(3, b), len_replicate(3, b))", "Lanes::all::<Bool>(3, b)", "this many answers don't fill one or more of them"),
 ];
 
 /// The same where the function has others in it, or loops.
@@ -91,6 +87,8 @@ const GOALS: &[(&str, &str)] = &[
     ("fn again<A>(x: A, n: Nat, f: A → A) → A decreases n { match n { Zero => x, Succ(m) => again(f(x), m, f) } }\nfn f(x: u64, n: u64) → u64 { again(x, n.toNat(), λ x => x + 1) }\nfn t → Native(f) { by read }", "this function calls itself. Read it on its own, and `register native` the result"),
     ("fn IsZero(x: u8) → Sort { x = 0 }\nfn t → Native(IsZero) { by read }", "can't make code for `IsZero`: it takes or gives types, and there are none at run time"),
     ("fn first(A: Type, x: A, y: u8) → u8 { y }\nfn t → Native(first) { by read }", "write one for the type that you want, and let it call `first`"),
+    // Nobody could find `h` by looking at a term. Written as `h: ∥0 < len(xs)∥` it is fine.
+    ("theorem first(xs: List<u8>, h: 0 < len(xs)): std::data::list::words::at(xs, 0, h) = std::data::list::words::at(xs, 0, h) { Refl() }\nregister native first;", "nothing says what its parameter 2 is"),
 ];
 
 /// A `rule theorem` that can't be a rule for the optimizer, and what the message says.

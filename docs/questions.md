@@ -9,6 +9,12 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
+165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../examples/compiler-sketch/parse.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
+
+204: Heather writes no function that counts, for now. With [an elaborator in Heather](library/counting-design.md#what-connects-a-program-with-its-function) a text is a value, and "this text compares at most so often" is a theorem about it, which is neater.
+
+431: a `λ` may take a pattern that always fits, `λ ⟨u, v⟩ => …`. "Though sometimes that much tearing apart is a sign of weirdness" ([what to do then](library/program-and-proof-style.md#5-what-a-finished-file-reads-like)).
+
 430: `apply f; rest` may leave a value open as well as a proof, in programs and in proofs, so `apply Some; n + 1` is `Some(n + 1)`. A value is left only if nothing else determines it, and `e?` and `return` leave the whole function.
 
 429: no word for what a loop keeps. Heather [finds it](../issues/what-a-loop-keeps-is-found.md) where a proof needs it, and a trial found 18 of 21. 32: ℕ kept in a `u64` [waits](native/numbers-in-words.md) until a real program asks for it. An index that is known to be inside is a type, `Index(xs)` ([sketch](../examples/compiler-sketch/place.hthr)). 104: yes, the fast kernel may remember calls, tested as with 100.
@@ -17,6 +23,22 @@ goes on with the recommendation, since it can be undone later. Look there only f
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
+
+#### 164. Are `^`, `$` and `\b` in the type `Regex`, or in one around it?
+
+`^` is the start of a line, `$` its end, and `\b` the edge of a word. They take no letter, and look at what stands beside them. So `\bcat\b` is in `the cat` and not in `concat`, although the letters `cat` are the same.
+What `Regex` means today is a set of words, and a word has no neighbours.
+
+```heather
+inductive Pattern { Plain(r: Regex), At(a: Anchor), Seq(a, b: Pattern), Alt(a, b: Pattern), Star(p: Pattern) }   // (a)
+inductive Regex { …, At(a: Anchor) }                                                                             // (b)
+```
+
+- (a) A type around it, for searching. A lexer keeps `Regex` and all that is proved about it. `Seq`, `Alt` and `Star` exist twice. *Recommended.*
+- (b) One type. "`Seq(a, b)` is a word of `a` and then one of `b`" then needs the neighbours in every theorem, also for a lexer.
+
+Read: [searching text for a pattern](library/text-search-design.md), sections 1 and 2.
+Waits: the proof that the derivatives are right for `^`, `$` and `\b`. The table and the vector registers go on.
 
 #### 111. May `attempt` change what it is lent?
 
@@ -105,7 +127,6 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **204** | How often does a sort compare? The sort says `if key(x) <= key(y)` and nothing about counting, and [a second function with the same branches](library/cost-design.md#4-a-function-beside-the-program) gives the number. Should Heather write that one? | Yes, from the text of the program, together with a version of it that carries a counter, and the proof that this one gives the same result. [By hand all three check](../examples/loops-sketch/counted.hthr). What to write for it, such as `count merge_sort { K.le } as comparisons;`, is open | Nothing. Until then one writes the second function by hand |
 
 ### Libraries for C, and running programs
 
@@ -237,7 +258,7 @@ Files that show the style of new library code. The others will be written like t
 - [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 234 and 235 are about how they are written
 - [solve.hthr](../lib/std/linear/solve.hthr): `solve(A, b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
 - [4-spaces.hthr](library/matrices/4-spaces.hthr): spaces, bases, the dimension, and that a linear map is a matrix. Question 236 is about it
-- [5-determinant.hthr](library/matrices/5-determinant.hthr): the determinant, `det(A * B) ≈ det(A) * det(B)`, and that `A` has an inverse exactly if `det(A)` isn't 0
+- [determinant.hthr](../lib/std/linear/determinant.hthr): the determinant, `det(A * B) ≈ det(A) * det(B)`, and that `A` has an inverse exactly if `det(A)` isn't 0
 - [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
 - [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 

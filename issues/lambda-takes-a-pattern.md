@@ -1,6 +1,6 @@
 ---
 title: λ (a, b) => …
-status: open
+status: closed
 labels: [syntax,elaboration,ergonomics]
 area: language
 created: 2026-12-24
@@ -26,3 +26,8 @@ Two places in `lib/std/cost` want it. An operation that takes a pair, such as th
 `λ(r: Pair<List<A>, F>) => Run(f, xs, ys, r.fst, r.snd)`. An invariant about the state of a loop is the third ([[loop-state-is-a-kernel-pair]]).
 
 `(a, b)` after `λ` could also begin two parameters without types, but `λ (a, b: ℕ) => …` has a `:`, and without one the parser reports an error today.
+
+## Log
+
+- 2026-12-24: Counted in the new `lib/std/text/regex`, `mem.hthr` and `examples/compiler-sketch/grep.hthr`: 43 times in 1,200 lines a `λ h =>` takes `h` apart in its first step and never uses it again.
+  A `↔` between two claims with `∃` has one in each direction, `⟨λ h => { let ⟨u, v, joined, left, right⟩ := h; … }, …⟩`. It would be `⟨λ ⟨u, v, joined, left, right⟩ => …, …⟩`. Of all that was missing there, this would shorten most.

@@ -5,17 +5,18 @@
 import std::core;
 import std::data::bitvec::core;
 import std::data::bitvec::resize::{ BitVec::resize_self };
-import std::data::lanes::apart::{ Lanes::apart::alike_one, Lanes::apart::alike_two, Lanes::apart::first_of_two, Lanes::apart::known_of_two, Lanes::apart::known_with, Lanes::apart::one_of_one, Lanes::apart::one_of_two, Lanes::apart::same_one, Lanes::apart::second_of_two, Lanes::apart::swapped, Lanes::apart::two_of_two, Lanes::apart::with_known };
-import std::data::lanes::bits::{ Lanes::bits };
-import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::any, Lanes::both, Lanes::each, Lanes::load, Lanes::together };
+import std::data::lanes::apart::{ Lanes::apart::alike_one, Lanes::apart::alike_two, Lanes::apart::first_of_two, Lanes::apart::known_of_two, Lanes::apart::known_with, Lanes::apart::one_of_one, Lanes::apart::one_of_two, Lanes::apart::same_lanes, Lanes::apart::same_one, Lanes::apart::second_of_two, Lanes::apart::swapped, Lanes::apart::two_of_two, Lanes::apart::with_known };
+import std::data::lanes::bits::{ Lanes::bits, Lanes::bits_at, Lanes::passes, Lanes::passes::of_lane };
+import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::any, Lanes::both, Lanes::each, Lanes::lane, Lanes::lane_all, Lanes::lane_both, Lanes::lane_each, Lanes::lane_pick, Lanes::load, Lanes::pick, Lanes::same_items, Lanes::together };
 import std::data::lanes::write::{ Lanes::put };
+import std::data::list::list;
 import std::data::list::written::{ stored };
 import std::num::operators;
 import self::table;
 import self::value;
 import self::op;
 import self::code;
-import self::lanes_words::{ Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::neg_is, Native::Form::resized, Native::Form::resized_by, Native::Form::resized_is, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
+import self::lanes_words::{ Native::Form::all_asked, Native::Form::all_of_them, Native::Form::one_of_them, Native::Form::asked_word, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::long_times, Native::Form::long_times_low, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::picked_answer, Native::Form::picked_is, Native::Form::picked_or_zero, Native::Form::zero_or_picked, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_the_same, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
 import self::read;
 
 namespace Native {
@@ -24,6 +25,8 @@ namespace Native {
             theorem add(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::plus, w)), (x, (y, ())), Lanes::both(BitVec::add, x, y)) { ((), Refl()) }
 
             theorem sub(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::minus, w)), (x, (y, ())), Lanes::both(BitVec::sub, x, y)) { ((), Refl()) }
+
+            theorem mul(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::times, w)), (x, (y, ())), Lanes::both(BitVec::mul, x, y)) { ((), Refl()) }
 
             theorem band(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::both, w)), (x, (y, ())), Lanes::both(BitVec::band, x, y)) { ((), Refl()) }
 
@@ -54,10 +57,17 @@ namespace Native {
             theorem parity(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::differ, w)), (x, ()), Lanes::together(BitVec::bxor, BitVec::ofNat(0), x)) { ((), Refl()) }
 
             // ## Comparisons
-            // SSE2 has an instruction for `==` and one for `<` with a sign, for words of up to 32 bits.
-            theorem equal(x, y: Lanes<BitVec(bits(w)), n>, h: leb(bits(w), 32) == true): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::equal, w)), (x, (y, ())), Lanes::both(BitVec::eq_bit, x, y)) { ((), Refl()) }
+            // `==`, and `<` with a sign. The other ones come from these.
+            theorem equal(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::equal, w)), (x, (y, ())), Lanes::both(BitVec::eq_bit, x, y)) { ((), Refl()) }
 
-            theorem signed_less(x, y: Lanes<BitVec(bits(w)), n>, h: leb(bits(w), 32) == true): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::signed_below, w)), (x, (y, ())), Lanes::both(BitVec::signed_lt_bit, x, y)) { ((), Refl()) }
+            theorem signed_less(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::signed_below, w)), (x, (y, ())), Lanes::both(BitVec::signed_lt_bit, x, y)) { ((), Refl()) }
+
+            // All lanes by the same number of bits. Any other shift is done lane by lane, and so is the last one on 64 bits.
+            theorem shift_left(k: Nat, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w)) == true): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::left, k, w)), (x, ()), Lanes::each(shifted_left(k), x)) { ((), Refl()) }
+
+            theorem shift_right(k: Nat, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w)) == true): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::right, k, w)), (x, ()), Lanes::each(shifted_right(k), x)) { ((), Refl()) }
+
+            theorem signed_shift_right(k: Nat, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w)) == true, short: leb(bits(w), 32) == true): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::signed_right, k, w)), (x, ()), Lanes::each(signed_shifted_right(k), x)) { ((), Refl()) }
 
             // Without a sign there is none, and the top bits are turned over first.
             theorem less(x, y: Lanes<BitVec(bits(w)), n>): Lanes::both(BitVec::unsigned_lt_bit, x, y) == Lanes::both(BitVec::signed_lt_bit, Lanes::both(BitVec::bxor, x, Lanes::all(n, top_bit(w))), Lanes::both(BitVec::bxor, y, Lanes::all(n, top_bit(w)))) {
@@ -80,6 +90,26 @@ namespace Native {
             }
         }
 
+        // ## A choice
+        section(n: Nat, w: Width, c: Lanes<Bool, n>) {
+            // If there is 0 for a no, it is what the mask leaves.
+            theorem lanes::pick_or_zero(x: Lanes<BitVec(bits(w)), n>): Lanes::pick(c, x, Lanes::all(n, BitVec::ofNat(0))) == Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), x) {
+                Lanes::apart::same_lanes(_, _, |j, h| Lanes::lane_pick(c, x, _, j, h).trans(cong_fn(Bool::select(c.lane(j, h), x.lane(j, h)), Lanes::lane_all(n, BitVec::ofNat(0), j, h)).trans(picked_or_zero(w, _, _).trans(Lanes::lane_both(_, _, x, j, h).trans(cong_fn(|m| BitVec::band(m, x.lane(j, h)), Lanes::lane_each(_, c, j, h))).symm))))
+            }
+
+            theorem lanes::zero_or_pick(y: Lanes<BitVec(bits(w)), n>): Lanes::pick(c, Lanes::all(n, BitVec::ofNat(0)), y) == Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), y), y) {
+                Lanes::apart::same_lanes(_, _, |j, h| Lanes::lane_pick(c, _, y, j, h).trans(cong_fn(|a| Bool::select(c.lane(j, h), a, y.lane(j, h)), Lanes::lane_all(n, BitVec::ofNat(0), j, h)).trans(zero_or_picked(w, _, _).trans(Lanes::lane_both(_, _, y, j, h).trans(cong_fn(|a| BitVec::bxor(a, y.lane(j, h)), Lanes::lane_both(_, _, y, j, h).trans(cong_fn(|m| BitVec::band(m, y.lane(j, h)), Lanes::lane_each(_, c, j, h))))).symm))))
+            }
+
+            theorem lanes::pick(x, y: Lanes<BitVec(bits(w)), n>): Lanes::pick(c, x, y) == Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), Lanes::both(BitVec::bxor, x, y)), y) {
+                Lanes::apart::same_lanes(_, _, |j, h| Lanes::lane_pick(c, x, y, j, h).trans(picked_is(w, _, _, _).trans(Lanes::lane_both(_, _, y, j, h).trans(cong_fn(|a| BitVec::bxor(a, y.lane(j, h)), Lanes::lane_both(_, _, _, j, h).trans(cong_args(BitVec::band, Lanes::lane_each(_, c, j, h), Lanes::lane_both(_, x, y, j, h))))).symm)))
+            }
+        }
+
+        theorem answers::pick(n: Nat, c, x, y: Lanes<Bool, n>): Lanes::pick(c, x, y) == Lanes::both(Bool::or, Lanes::both(Bool::and, c, x), Lanes::both(Bool::and, Lanes::each(Bool::not, c), y)) {
+            Lanes::apart::same_lanes(_, _, |j, h| Lanes::lane_pick(c, x, y, j, h).trans(picked_answer(_, _, _).trans(Lanes::lane_both(_, _, _, j, h).trans(cong_args(Bool::or, Lanes::lane_both(_, c, x, j, h), Lanes::lane_both(_, _, y, j, h).trans(cong_fn(|a| Bool::and(a, y.lane(j, h)), Lanes::lane_each(_, c, j, h))))).symm)))
+        }
+
         // ## Longer lanes
         // The lanes of two values in turn give lanes of twice the width.
         theorem lanes::pairs(n: Nat, w: Width, x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::pair_lanes(w)), (x, (y, ())), Lanes::both(pair_of(bits(wider(w))), x, y)) { ((), Refl()) }
@@ -95,12 +125,36 @@ namespace Native {
             Lanes::apart::alike_one(_, _, |a| resized_by(bits(w), bits(wider(w)), m, at_most_twice(w), a), x).trans(Lanes::apart::one_of_one(resized(m), resized(bits(wider(w))), x))
         }
 
+        // Only the lower bits are left.
+        // The product of two short words in a long one, as `x.resize(64) * y.resize(64)`. PMULUDQ gives all of it at
+        // once.
+        theorem lanes::long_products(n: Nat, x, y: Lanes<BitVec(64), n>): Computes(Op::lanes(n, LaneOp::long_products), (x, (y, ())), Lanes::both(low_times, x, y)) { ((), Refl()) }
+
+        theorem lanes::longer_product(n: Nat, u, v: Width, x: Lanes<BitVec(bits(u)), n>, y: Lanes<BitVec(bits(v)), n>, h: leb(bits(u), 32) == true, g: leb(bits(v), 32) == true):
+            Lanes::both(long_times(u := u, v := v), x, y) == Lanes::both(low_times, Lanes::each(resized(64), x), Lanes::each(resized(64), y))
+        {
+            Lanes::apart::same_lanes(_, _, |j, k| Lanes::lane_both(long_times(u := u, v := v), x, y, j, k).trans(long_times_low(u, v, h, g, x.lane(j, k), y.lane(j, k)).trans(Lanes::lane_both(low_times, Lanes::each(resized(64), x), Lanes::each(resized(64), y), j, k).trans(cong_args(low_times, Lanes::lane_each(resized(64), x, j, k), Lanes::lane_each(resized(64), y, j, k))).symm)))
+        }
+
+        theorem lanes::shorter(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(w)), bits(v)) == true): Computes(Op::lanes(n, LaneOp::shorter_lanes(v, w)), (x, ()), Lanes::each(resized(bits(w)), x)) { ((), Refl()) }
+
+        theorem lanes::signed_shorter(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(bits(w), bits(v)) == true): Lanes::each(signed_resized(bits(w)), x) == Lanes::each(resized(bits(w)), x) { Lanes::apart::alike_one(_, _, signed_the_same(v, w, h), x) }
+
         theorem lanes::signed_longer(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(v)), bits(w)) == true):
             Lanes::each(signed_resized(bits(w)), x) == Lanes::both(BitVec::sub, Lanes::both(BitVec::bxor, Lanes::each(resized(bits(w)), x), Lanes::all(n, sign_at(v, bits(w)))), Lanes::all(n, sign_at(v, bits(w))))
         {
             let c := sign_at(v, bits(w));
             Lanes::apart::alike_one(_, _, signed_is(v, w, h), x).trans(Lanes::apart::one_of_one(|a| BitVec::sub(a, c), |a| BitVec::bxor(resized(bits(w), a), c), x).trans(Lanes::apart::with_known(BitVec::sub, _, c).trans(cong_fn(|y| Lanes::both(BitVec::sub, y, Lanes::all(n, c)), Lanes::apart::one_of_one(|a| BitVec::bxor(a, c), resized(bits(w)), x).trans(Lanes::apart::with_known(BitVec::bxor, _, c))))))
         }
+
+        // ## One by one
+        // Lanes from as many words, whatever these are. The reader says itself where this applies.
+        theorem lanes::made(n: Nat, w: Width, v: Vals(replicate(n, Ty::word(w))), full: len(listed_words(w, n)(v)) == n): Computes(Op::lanes(n, LaneOp::gather_lanes(w)), v, Lanes::mk(listed_words(w, n)(v), full)) {
+            ((), Lanes::same_items(Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v)), Refl(), full))
+        }
+
+        // One lane as a word. Its number has to be known.
+        theorem lanes::lane(n: Nat, w: Width, x: Lanes<BitVec(bits(w)), n>, i: Nat, less: i < n, known: leb(Succ(i), n) == true): Computes(Op::lanes(n, LaneOp::lane_at(i, w)), (x, ()), x.lane(i, less)) { ((), cong_fn(|a| or_zero(a), at_nth(x.items, i, _))) }
 
         // ## Answers
         // A value of `Lanes<Bool, n>` comes from a comparison.
@@ -115,19 +169,45 @@ namespace Native {
 
             theorem any(x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::any_lane), (x, ()), Lanes::any(x)) { ((), Refl()) }
 
+            // Does one pass, and do all? Put together one by one, that is a question to all lanes at once.
+            theorem one_passes(x: Lanes<Bool, n>): Lanes::together(Bool::or, false, x) == Lanes::any(x) { one_of_them(x.items) }
+
+            theorem all_pass(x: Lanes<Bool, n>): Lanes::together(Bool::and, true, x) == Bool::not(Lanes::any(Lanes::each(Bool::not, x))) { all_of_them(x.items) }
+
+            // The answers as words.
+            theorem masks(w: Width, x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::mask_lanes(w)), (x, ()), Lanes::each(mask_of(bits(w)), x)) { ((), Refl()) }
+
+            // Answers from as many tests: a word for each, which is 1 or 0, and then all are compared with 1.
+            theorem made(w: Width, xs: List<Bool>, full: len(xs) == n): Lanes::mk(xs, full) == Lanes::each(is_one(w), Lanes::mk(map(xs, one_or_zero(w)), len_map(xs, one_or_zero(w)).trans(full))) {
+                Lanes::same_items(Lanes::mk(xs, full), all_asked(w, xs), _)
+            }
+
+            // The same answer everywhere.
+            theorem all(w: Width, b: Bool): Lanes::all(n, b) == Lanes::each(is_one(w), Lanes::all(n, one_or_zero(w, b))) {
+                Lanes::apart::same_lanes(_, _, |j, h| Lanes::lane_all(n, b, j, h).trans(Lanes::lane_each(is_one(w), Lanes::all(n, one_or_zero(w, b)), j, h).trans(cong_fn(is_one(w), Lanes::lane_all(n, one_or_zero(w, b), j, h)).trans(asked_word(w, b))).symm))
+            }
+
+            // One of them.
+            theorem lane(x: Lanes<Bool, n>, i: Nat, less: i < n, known: leb(Succ(i), n) == true, h: leb(n, 64) == true): x.lane(i, less) == BitVec::bit_at(Lanes::bits(x, m := 64), i) {
+                have inside: Succ(i) <= 64 := le_trans(_, n, _, less, le_of_leb(_, _, h));
+                Lanes::bits_at(x, i, inside).trans(Lanes::passes::of_lane(x, i, less)).symm
+            }
+
             // One bit for each lane, the first one lowest.
             theorem as_word(w: Width, x: Lanes<Bool, n>, h: leb(n, 64) == true): Computes(Op::lanes(n, LaneOp::lane_bits(w)), (x, ()), Lanes::bits(x, m := bits(w))) { ((), Refl()) }
         }
 
-        // The processor multiplies lanes of 16 bits.
-        theorem lanes::mul(n: Nat, x, y: Lanes<BitVec(16), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::times, Width::w16)), (x, (y, ())), Lanes::both(BitVec::mul, x, y)) { ((), Refl()) }
-
+        // SSE2 multiplies all lanes together only if they have 16 bits. For others each lane is on its own.
         theorem lanes::product(n: Nat, x: Lanes<BitVec(16), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::times, Width::w16)), (x, ()), Lanes::together(BitVec::mul, BitVec::ofNat(1), x)) { ((), Refl()) }
     }
 
     register native Form::lanes::add;
 
     register native Form::lanes::sub;
+
+    register native Form::lanes::longer_product;
+
+    register native Form::lanes::long_products;
 
     register native Form::lanes::mul;
 
@@ -161,9 +241,23 @@ namespace Native {
 
     register native Form::lanes::not_more;
 
+    register native Form::lanes::shift_left;
+
+    register native Form::lanes::shift_right;
+
+    register native Form::lanes::signed_shift_right;
+
     register native Form::lanes::complement;
 
     register native Form::lanes::neg;
+
+    register native Form::lanes::pick_or_zero;
+
+    register native Form::lanes::zero_or_pick;
+
+    register native Form::lanes::pick;
+
+    register native Form::answers::pick;
 
     register native Form::lanes::pairs;
 
@@ -175,6 +269,14 @@ namespace Native {
 
     register native Form::lanes::signed_longer;
 
+    register native Form::lanes::shorter;
+
+    register native Form::lanes::signed_shorter;
+
+    register native Form::lanes::lane;
+
+    register native Form::answers::lane;
+
     register native Form::answers::and;
 
     register native Form::answers::or;
@@ -184,6 +286,12 @@ namespace Native {
     register native Form::answers::not;
 
     register native Form::answers::any;
+
+    register native Form::answers::one_passes;
+
+    register native Form::answers::all_pass;
+
+    register native Form::answers::masks;
 
     register native Form::answers::as_word;
 }

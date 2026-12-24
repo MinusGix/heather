@@ -60,7 +60,7 @@ theorem Began::then({ a, b, c: Output }, first: Began(a, b), next: Began(b, c)):
     }⟩
 }
 
-theorem write_began(out: Output, t: Text): Began(out, (Output::write(out, t)).snd) {
+theorem write_began(out: Output, t: Text): Began(out, (Output::call(out, t)).snd) {
     match out {
         Output::mk(thing) => match thing {
             Thing::mk(answers, asked) => match answers {
@@ -86,7 +86,7 @@ theorem digit_began(out: Output, d: u64): Began(out, Output::digit(out, d)) {
 
 theorem number_began(out: Output, n: u64): Began(out, Output::number(out, n)) {
     rw(Output::number);
-    have last: (∀ out: Output, Began(out, (Output::write(Output::digit(out, n % 10), b"\n")).snd)) := λ out => Began::then(digit_began(out, _), write_began(_, _));
+    have last: (∀ out: Output, Began(out, (Output::call(Output::digit(out, n % 10), b"\n")).snd)) := λ out => Began::then(digit_began(out, _), write_began(_, _));
     if large: 100 <= n {
         Began::then(digit_began(out, _), if some: 10 <= n { Began::then(digit_began(_, _), last(_)) } else { last(_) })
     } else {

@@ -237,3 +237,21 @@ fn values_used_below_binders() {
     let (half, full) = (steps(20), steps(40));
     assert!(full < 5 * half, "{half} steps, and {full} for twice as many");
 }
+
+/// A call that costs a lot, below variables that it doesn't mention: `λ c. sum of (λ i. slow(c))(i)`
+/// for each `i` below `n`. It is computed once, and not for each `i`.
+#[test]
+fn a_call_below_variables_that_it_does_not_mention() {
+    let steps = |n: u64| {
+        let mut db = Arena::new(true);
+        let slow = lam(nat(), rec(v(0), v(0), lit(1000)));
+        let look = lam(nat(), rec(lit(0), lit(0), con(0).app(v(1))));
+        for d in [def(pi(nat(), nat()), slow), def(pi(nat(), nat()), lam(nat(), rec(lit(0), v(0), v(0))))] { insert(&mut db, &d, GAS).unwrap(); }
+        let sum = (0..n).fold(lit(0), |sum, i| rec(sum, v(0), look.clone().app(lit(i))));
+        let (l, r) = (lam(nat(), sum).app(lit(3)), lit(0));
+        insert(&mut db, &theorem(eq(l.clone(), r.clone()).0, eq(l, r).1), GAS).unwrap();
+        db.steps
+    };
+    let (few, many) = (steps(5), steps(50));
+    assert!(many < 2 * few, "{few} steps, and {many} for ten times as many");
+}

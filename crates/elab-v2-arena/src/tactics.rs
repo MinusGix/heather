@@ -47,6 +47,49 @@ fn mentions(t: &E, depth: u32) -> bool {
     found
 }
 
+/// `domains` with `Nat` for each that `terms` don't depend on. The kernel checks a
+/// scope before it computes in it, and pays for that with the same steps.
+pub(super) fn needed_scope(domains: &[E], terms: &[&E]) -> Vec<E> {
+    // `i` variables of `t` are bound in it, and the first `len` of `keep` are in scope.
+    fn mark(t: &E, i: usize, len: usize, keep: &mut [bool], seen: &mut std::collections::HashSet<(E, usize)>) {
+        if t.loose_bvars() <= i as u64 { return }
+        if let Var(x) = **t {
+            if let Some(level) = (len + i).checked_sub(x as usize + 1) { keep[level] = true }
+            return
+        }
+        if !seen.insert((t.clone(), i)) { return }
+        let _ = t.map(&mut (), |_, x, d| { mark(x, i + d as usize, len, keep, seen); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    }
+    let mut keep = vec![false; domains.len()];
+    for t in terms { mark(t, 0, domains.len(), &mut keep, &mut Default::default()) }
+    for level in (0..domains.len()).rev() {
+        if keep[level] { mark(&domains[level], 0, level, &mut keep, &mut Default::default()) }
+    }
+    domains.iter().zip(keep).map(|(t, keep)| if keep { t.clone() } else { Nat.expr() }).collect()
+}
+
+/// Whether `t` has the variable `depth`, but only as a proof in bars.
+fn only_in_bars(t: &E, depth: u32) -> bool {
+    fn bare(t: &E, depth: u32) -> bool {
+        if t.loose_bvars() <= u64::from(depth) || matches!(**t, MkSquash(..)) { return false }
+        if let Var(i) = **t { return i == depth }
+        let mut found = false;
+        let _ = t.map(&mut found, |found, x, n| { *found = *found || bare(x, depth + n); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+        found
+    }
+    !bare(t, depth) && mentions(t, depth)
+}
+
+/// The parameter of an equation that nobody can find by looking at a term, if there is one: what
+/// makes a proof in bars isn't seen from outside.
+pub(super) fn hidden_parameter(ty: &E) -> Option<usize> {
+    let (mut ty, mut takes) = (ty.clone(), vec![]);
+    while let Pi(a, b) = &*ty.clone() { takes.push(a.clone()); ty = b.clone(); }
+    let Id(_, left, _) = &*ty else { return None };
+    // A later premise can speak of it, too.
+    (0..takes.len()).find(|&i| only_in_bars(left, (takes.len() - 1 - i) as u32) && !(i + 1..takes.len()).any(|j| mentions(&takes[j], (j - 1 - i) as u32)))
+}
+
 fn var(i: usize) -> E { Var(i as u32).expr() }
 pub(super) fn bind(dom: &[E], body: E, lambda: bool) -> E {
     let ctor = if lambda { Lam } else { Pi };
@@ -550,7 +593,8 @@ impl Elab<'_, '_> {
         for (idx, name) in names.into_iter().enumerate() {
             if self.ctx[idx].0.is_none() { continue }
             let ty = self.format_plain(self.ctx[idx].1, idx);
-            lines.push((name.ends_with('✝'), name, ty));
+            // The parser gives names that begin with `#` to what has none.
+            lines.push((name.ends_with('✝') || name.starts_with('#'), name, ty));
         }
         for id in 0..self.lets.len() {
             let Some(sym) = self.lets[id].0 else { continue };

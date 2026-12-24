@@ -1,7 +1,5 @@
 // Go through a text in JSON and count its values. `None` if a string has no end, or if the brackets don't match.
 import std::word;
-import native::native;
-import native::forms;
 
 fn is_space(b: u8) → Bool { b == 32 || b == 10 || b == 13 || b == 9 }
 
@@ -25,11 +23,6 @@ fn word_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
     }
     i
 }
-
-// workaround: [[optimizer-chooses-what-is-a-routine]]. With all in one, the proof takes more steps than it may.
-fn word_end::native → Native(word_end) { by read }
-
-register native word_end::native;
 
 fn json_scan(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
     let mut i: u64 = 0;

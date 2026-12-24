@@ -19,8 +19,8 @@ namespace Regex {
             NoMatch => false,
             Eps => true,
             Range(_, _) => false,
-            Seq(a, b) => a.nullable && b.nullable,
-            Alt(a, b) => a.nullable || b.nullable,
+            Seq(a, b) => a.nullable() && b.nullable(),
+            Alt(a, b) => a.nullable() || b.nullable(),
             Star(_) => true,
         }
     }
@@ -30,7 +30,7 @@ namespace Regex {
             NoMatch => NoMatch,
             Eps => NoMatch,
             Range(lo, hi) => if lo <= c && c <= hi { Eps } else { NoMatch },
-            Seq(a, b) => if a.nullable { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },
+            Seq(a, b) => if a.nullable() { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },
             Alt(a, b) => Alt(a.deriv(c), b.deriv(c)),
             Star(s) => Seq(s.deriv(c), Star(s)),
         }
@@ -38,7 +38,7 @@ namespace Regex {
 
     fn matches(r: Regex, w: List<ℕ>) → Bool decreases len(w) {
         match w {
-            Nil => r.nullable,
+            Nil => r.nullable(),
             Cons(c, rest) => (r.deriv(c)).matches(rest),
         }
     }
@@ -50,7 +50,7 @@ namespace Regex {
             Range(lo, hi) => λ w => ∃ c: ℕ, w = [c] ∧ lo <= c ∧ c <= hi,
             Seq(a, b) => λ w => ∃ u: List<ℕ>, ∃ v: List<ℕ>, w = u ++ v ∧ a.Denotes(u) ∧ b.Denotes(v),
             Alt(a, b) => λ w => a.Denotes(w) ∨ b.Denotes(w),
-            Star(s) => λ w => ∃ parts: List<List<ℕ>>, w = parts.flatten ∧ ∀ p ∈ parts, s.Denotes(p),
+            Star(s) => λ w => ∃ parts: List<List<ℕ>>, w = parts.flatten() ∧ ∀ p ∈ parts, s.Denotes(p),
         }
     }
 }

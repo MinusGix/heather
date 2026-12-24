@@ -3,7 +3,7 @@
 Status: **a program with `Lanes` gets the vector registers. That the compiler finds them in a plain loop is proposed. 2026-12-24, please object.**
 [`checksum`](../../bench/programs/checksum/checksum.hthr) adds up a list 16 words in a round. It is one line with the library's loop, and so is the proof that this is the plain loop. [`find_in_lanes`](../../bench/programs/find_in_lanes/find_in_lanes.hthr) looks for a byte, and [`xor_into`](../../bench/programs/xor_into/xor_into.hthr) writes. [The race](../../bench/README.md) has their times next to C.
 [`lib/std/data/lanes.hthr`](../../lib/std/data/lanes.hthr) has the loops, each beside the plain one, and
-[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. Of [the second row of registers](#the-second-row-of-registers), [four of five steps are built](#which-files-change). The times on this page come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), unless it says otherwise.
+[an example](../../examples/compiler-sketch/lanes.hthr) has what must be refused. Of [the second row of registers](#the-second-row-of-registers), [all five steps are built](#which-files-change). The times on this page come from C that I wrote by hand, [`lanes.c`](../../examples/compiler-sketch/lanes.c), unless it says otherwise.
 
 ## In short
 
@@ -303,7 +303,22 @@ A theorem about the value (`…_shows`) comes with one about the code itself (`�
 - `load_code_shows`: `count` loads, 16 bytes apart, show `Lanes::load(xs, i, n)` for a buffer `xs` that lies in memory as the compiler says it does (`Lies`), whatever the width of its words.
 - `all_code_shows`: one word in every lane takes `movd` or `movq` and one shuffle. 8 and 16 bits are doubled first, with `punpcklbw` and `punpcklwd`. One register does for the whole value.
 - `together_code_shows`: `together` of a full register is `2 * log2 n` instructions, and the lowest lane is the result. Each step moves the upper half down and adds it to the lower one. It is one induction for every width of a word and every operation that `lane_op` has and that has the laws. For a value of `2 ^ t` registers, `wide_code_shows` first adds the upper half of the registers to the lower one, until one is left.
-- `compare_code_shows` and `none_code_shows` are for the fourth step. A comparison leaves all ones or all zeros in a lane (`Masks`), with one instruction for each register. For `none` the registers go on top of each other with POR, and PMOVMSKB of the result is zero exactly if no lane passes. SSE2 compares for equality and with a sign, for 8, 16 and 32 bits.
+- `compare_code_shows` and `none_code_shows`: a comparison leaves all ones or all zeros in a lane (`Masks`), with one instruction for each register. For `none` the registers go on top of each other with POR, and PMOVMSKB of the result is zero exactly if no lane passes. SSE2 compares for equality and with a sign, for 8, 16 and 32 bits.
+
+**What no single instruction does is a recipe:** a list of steps, and each step is one instruction on what the recipe is given or on what an earlier step made ([`recipe.hthr`](../../lib/native/machine/lanes/recipe.hthr)).
+
+```heather
+// Words of 64 bits are the same if both halves are.
+fn equal_long → List<Step> {
+    [Step::step_two(VecTwo::two_equal(Size::b32), Input::given(0), Input::given(1)),
+     Step::step_turn(177, Input::from_step(0)),
+     with_two(PackedOp::pand, Size::b64, Input::from_step(0), Input::from_step(1))]
+}
+```
+
+- `recipe_right` is proved once for all of them: the steps run for each register, keep what was there, and leave what they say.
+- **A new recipe is a list and one theorem about a single lane,** and `bv_decide` proves most of those. Products of 64 bits need some algebra, which `ring` does.
+- There are recipes for `==` and `<` on 64 bits, for products of 8, 32 and 64 bits, for shifts of bytes, and for the step before lanes get shorter.
 
 ### Types and operations
 
@@ -334,15 +349,23 @@ A value of this type is the library's `Lanes<A, n>`. `Op::lanes(n, o)` takes in 
 | `logic_lanes(k)`, `invert_lanes` | `&&`, `\|\|`, `Bool::xor` and `!` on such answers | `pand`, `por`, `pxor` |
 | `any_lane` | `Lanes::any`: does one lane pass? | `por` for the registers, `pmovmskb` and a test |
 | `lane_bits(w)` | `Lanes::bits`: the answers as a word | `packss` until a lane is a byte, and `pmovmskb` for each register |
+| `mask_lanes(w)` | the answers as words, all ones for a yes. `if` for each lane is made of it, `&` and `⊕` | nothing, if the answers have this width |
+| `shift_lanes(k, c, w)` | each lane shifted by the same known number | `psll`, `psrl`, `psra` |
+| `shorter_lanes(v, w)` | the lower bits of each lane, as `x.resize(8)` | two shifts, then `packss`. `pshufd` for 64 bits |
+| `long_products` | the whole product of the lower halves, for `x.resize(64) * y.resize(64)` | `pmuludq` |
+| `lane_at(i, w)` | lane `i` as a word | `pshufd` and `movq` |
+| `gather_lanes(w)` | lanes from `n` words | `movq`, `punpckl` |
 
 - **`lanes_right` is one theorem for all of them** ([`chosen.hthr`](../../lib/native/machine/lanes/chosen.hthr)): the code that is chosen can run, and gives what the operation means.
 - **`Desc::lanes(r, w)` says which registers have the value,** and how wide a lane is. The registers are pairs of numbered words, so labels, loops and calls pass lanes on with the copies that they had before.
-- **Bits have no fixed form.** On x86 a comparison gives lanes of all ones or all zeros, as wide as the words that were compared. `Desc` has the width for this. The source never sees it. Such a value can't go through a loop or a choice yet: at a label the two ways could have different widths.
+- **Bits have no fixed form.** On x86 a comparison gives lanes of all ones or all zeros, as wide as the words that were compared. `Desc` has the width for this, and the source never sees it. If two answers of different widths meet, one of them is made longer or shorter ([`recut.hthr`](../../lib/native/machine/lanes/recut.hthr)). At a label, where two ways come together, they get one width that depends only on how many there are (`answer_width`).
 - **Adding up at the end** is proved by halves, in [`halves.hthr`](../../lib/std/data/lanes/halves.hthr): `Lanes::together_halved` for any operation that has the laws, and `InLanes::halved_down` for one register.
 - **SSE2 has no comparison without a sign,** so the highest bit of both sides is turned over first, and there is no `<=`, so it is `<` the other way round and turned over. These are equations between functions on lanes, in [`lanes_forms.hthr`](../../lib/native/lanes_forms.hthr), and need nothing in the machine.
 - **Lanes get longer a step at a time.** `x.resize(64)` on words of 8 bits is three steps, and the value takes twice as many registers after each. `x.sresize(64)` is `(x.resize(64) ⊕ m) - m`, where `m` has the bit that was the sign.
 - **The optimizer** shares equal operations, moves them out of loops, and drops those that nobody needs. It knows no rules for them yet.
-- **What has no instruction is refused:** a product of 8, 32 or 64 bits, a comparison of 64 bits, shifts, `if` for each lane, lanes that get shorter, and a value that doesn't fill whole registers. For shifts by a constant the word code is there (`shift_code_shows`), and the operation isn't.
+- **What has no operation goes one lane at a time.** `x / 7` or `x.popcount()` takes each lane out, computes it with the code for words, and puts them together again. That is slow, and the reader does it only for the part of a function that needs it.
+- **`if` for each lane chooses in all lanes at once.** Both sides are computed. With `0` on one side it is a single `&`.
+- **What is still refused:** a value that doesn't fill whole registers, as `Lanes<u32, 6>`, and `x.lane(i)` with an `i` that isn't known when the code is made.
 
 **The reader** finds these operations in a function by the theorems in [`lanes_forms.hthr`](../../lib/native/lanes_forms.hthr), one for each function that the processor does with all lanes at once. The loops of the library are ordinary functions, so they compile as they are:
 
@@ -384,6 +407,7 @@ fn checksum_by_hand(xs: List<u32>) → u32 {
 | `checksum`, a word of 32 bits | 0.17 (0.99) | 1.40 (4.02) | 0.19 (0.61) | 0.23 (0.95) |
 | `checksum_by_hand` | 0.16 (0.91) | the same | the same | the same |
 | `sum_in_lanes`, 32 bits added in 64 | 0.42 (2.38) | 1.44 (5.02) | 0.39 (1.23) | 0.54 (2.32) |
+| `dot_in_lanes`, a product of 64 bits | 0.76 (3.79) | 1.54 (7.03) | 0.52 (1.72) | 0.74 (3.82) |
 | `xor_into`, a byte | 0.07 (0.49) | 1.60 (5.02) | 0.05 (0.24) | 0.07 (0.39) |
 | `find_in_lanes`, a byte | 0.06 (0.50) | 0.99 (5.01) | | |
 
@@ -394,8 +418,6 @@ What can still get better in the code:
 
 - Each round tests `16 <= n` again, which the first test already said ([an issue for the optimizer](../../issues/optimizer-test-that-a-round-knows.md)). In `sum_in_lanes` this is 2 of 19 instructions.
 - Zero in every lane takes three instructions, where one PXOR would do, and `!` of answers takes three too.
-
-**Everything will compile.** A register is two words of 64 bits here, so `&`, `|` and `⊕` always have an instruction. For the rest, each lane is taken out, computed by today's code for words, and put back. This is the fifth step.
 
 ### The plan
 
@@ -425,7 +447,7 @@ Lanes can't be the argument of a routine at first, nor its result. Loops don't n
 
 ### Which files change
 
-The first four steps are done, and the line without *done* is a guess. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
+All five steps are done. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
 
 | Files in `lib/native` | Today | What changes | New lines |
 | --- | ---: | --- | ---: |
@@ -438,7 +460,7 @@ The first four steps are done, and the line without *done* is a guess. `Ty::thin
 | `shows`, `facts`, `landed` | 2,042 | what a label, a choice and an operation with lanes leave behind | *done:* 140 |
 | `x86`, `target`, `frame` and four others | 984 | that the processor has SSE2 | *done:* 30 |
 | the others that name every type or operation, and `optimize/` | | a line or two each | *done:* 160 |
-| a new file for "each lane on its own" | | | 250 |
+| `machine/lanes/recipe*`, `parts`, `single`, `recut`, `held`, `shorter`, and `read/lanes.rs` | | what has no instruction of its own | *done:* 2,000 |
 
 **In this order,** and after each step the compiler does all that it did before:
 
@@ -446,7 +468,7 @@ The first four steps are done, and the line without *done* is a guess. `Ty::thin
 2. *Done:* the instructions, the plan and the slots, tested with word code by hand.
 3. *Done:* the type, `each`, `all`, `load` and `together`, and the reader. A program written with `Lanes` compiles.
 4. *Done:* comparisons and `any` for `memchr`, `store` for loops that write, and longer lanes for sums.
-5. "Each lane on its own", so that nothing is refused.
+5. *Done:* "each lane on its own", so that nothing is refused, and one operation for the usual things that SSE2 has no instruction for.
 
 **The first step** has 221 new lines, 105 of them in a file of its own, and 58 are changed or gone. The object files of all programs of [the race](../../bench/README.md) are the same as before, byte for byte. What I learned from it:
 
@@ -469,12 +491,19 @@ The first four steps are done, and the line without *done* is a guess. `Ty::thin
 - **A map that changes nothing** had to be said: `Lanes::each(λ x => x, v)` is `v`.
 - **Half of the loop is the end of it.** `together` was right only for 1, 2, 4 or 8 registers, and 24 lanes of 64 bits are 12. It is one theorem for every number now.
 
+**The fifth step** has about 3,300 new lines, where I had guessed 250 for the slow way alone. What I learned from it:
+
+- **The slow way was a sixth of it.** Two operations, a lane as a word and lanes from words, make every function compile. The rest is what people write all the time: shifts, `if`, comparisons of 64 bits, shorter words. One lane at a time these took two to three times as many instructions.
+- **`bv_decide` is quick with one lane and hopeless with a register.** 128 bits with a product or a shift don't come back. So every fact about a register is brought down to one lane first, by `in_each_part`, and there each proof takes a moment.
+- **PACK cuts off what doesn't fit,** so that 300 becomes 127 in a byte and not 44. Two shifts before it fill the upper half with copies of the highest bit that stays. Then everything fits, and one recipe serves all widths.
+- **A name for what comes first.** `x.resize(64) * y.resize(64)` is a product of any two words too, and that takes eight instructions. The reader looks first for a function whose last step is another one that it knows.
+
 ## Recommendation
 
 **Lanes as an ordinary type, and the compiler finds them in plain loops through the library's theorems.** No new kind of `fn`: this replaces the `simd fn` of the [vision](../compilation-vision.md). In this order:
 
 1. *Done:* the type, its operations and the loops in the library, with several things in one loop, SHA-256, AES and GCM.
-2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**. [Its five steps](#which-files-change), of which four are done. Both work, and so do loops that write.
+2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**. *Done:* [the five steps](#which-files-change). Loops that write work too.
 3. The equations in the reader, for sums, searches and loops that write, and the lines in the output.
 4. Newer processors, then the instructions for SHA-256 and AES.
 
@@ -587,7 +616,7 @@ That is two registers. It was measured on `Lanes::each_by` with `+`, as compiled
 
 - *With words,* 8 lanes lose at most 3 cycles where the list is shorter than a block, and nothing from there on.
 - *With bytes,* 32 lanes lose 5 cycles for mixed lengths up to 16, and up to 13 for a length that is always the same and just below the block. From 64 on they win. 16 lanes would be the better choice for short texts and half as fast for long ones.
-- *What costs on short lists* is probably a jump that is guessed wrong, where the lengths differ, and surely the plain loop at the end, which takes up to a block's items one by one. So a smaller block after the large one would help more than another number here. That isn't built.
+- *What costs on short lists* is probably a jump that is guessed wrong, where the lengths differ, and surely the plain loop at the end, which takes up to a block's items one by one. So a smaller block after the large one helps more than another number here. Measured with bytes, 32 and then one block of 16 is as good as 16 up to 64 bytes, as good as 32 above, and nowhere worse than today. [It isn't in the library yet](../../issues/lanes-a-smaller-block-after-the-large-one.md).
 
 *Not measured:* `u16` and `u64`, loops that write, and how these numbers of lanes compare outside of the first cache. [The race](../../bench/results/checksum.md) has 16 lanes of `u32` there: twice as fast as the plain loop with 16 MB.
 

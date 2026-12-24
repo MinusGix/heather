@@ -350,6 +350,8 @@ fn the_report_has_three_forms() {
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
     let of = |name: &str| json.as_array().unwrap().iter().find(|f| f["function"].as_str().unwrap().ends_with(name)).unwrap();
     assert_eq!(json.as_array().unwrap().len(), 5);
+    // Each has the steps that its proof takes, and none of these comes near the limit, so the short form is silent.
+    assert!(json.as_array().unwrap().iter().all(|f| (1..75_000_000).contains(&f["steps"].as_u64().unwrap())) && !short.contains("million steps"), "{json}");
     let step = &of("half")["lines"][0];
     assert_eq!((step["kind"].as_str(), step["what"].as_str(), step["saves"].as_u64(), step["place"]["column"].as_u64()), (Some("step"), Some("(hi - lo) / 2"), Some(24), Some(17)));
 
@@ -565,7 +567,7 @@ fn below(n: u64, h: 1 <= rank(n < 5)) → u64 { n }
 }
 
 /// Two files have native code of the same name, and a file calls both. Several functions
-/// call the same ones, and one of those is exported, too.
+/// call the same ones, and one of those is exported, too. That one calls itself, so the build makes it a routine.
 const HELPER: &str = "
 fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 fn mix::native → Native(mix) { by read }
@@ -584,8 +586,6 @@ import other;
 fn both(n: u64) → u64 { mix(stir(n, 3), 3) }
 fn four(a, b: u64) → u64 { twice(mix(a, b), twice(b, a)) }
 fn fibonacci(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1) + fibonacci(n - 2) } }
-fn fibonacci::native → Native(fibonacci) { by read }
-register native fibonacci::native;
 fn far(n, m: u64) → u64 { mix(fibonacci(n), fibonacci(m)) }
 ";
 const CALLS_CALLER: &str = r#"
@@ -619,11 +619,11 @@ fn a_file_has_each_function_once() {
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let proof = at.read("proof.hthr");
     let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
-    assert_eq!(parts, ["helper::mix::native", "other::mix::native", "calls::fibonacci::native", "both::native", "helper::twice::native", "four::native", "far::native"].map(|n| format!("Native::part({n})")));
+    assert_eq!(parts, ["helper::mix::native", "other::mix::native", "chosen_routines::calls::fibonacci::native", "both::native", "helper::twice::native", "four::native", "far::native"].map(|n| format!("Native::part({n})")));
     // A debugger can name the others, too.
     assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
-    assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
+    assert!(header.contains("Uses 40 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
     at.run("./caller", &[]);
 }
@@ -708,6 +708,66 @@ int main(void) {
         CHECK(any_far(as, 24, bs, 24) == far);
         for (uint64_t k = 0; k < 8; k++) sum16 += (uint16_t)(((uint32_t)as[k] * as[k] - 3) * (uint16_t)(factor + 1) + (uint16_t)~as[k]);
         CHECK(polynomial(as, 24, factor) == sum16);
+        /* What no single instruction does. Close and equal words of 64 bits differ in one half, or not at all. */
+        uint64_t *as64 = room(128), *bs64 = room(64), product64 = 0, away = 0, signs64 = 0;
+        uint8_t product8 = 0, sum8 = 0, cut8 = 0, *sevens = room(16);
+        uint32_t product32 = 0, answers = 0, turned = 0, classes = 0, cut32 = 0, single = 0, either = 0, seven = 0;
+        uint16_t cut16 = 0, *cs = room(32);
+        for (uint64_t k = 0; k < 8; k++) { uint64_t r = next_word(); if (r % 3) bs64[k] = as64[k] + (r % 3 == 1 ? r >> 8 & 1 : (r >> 8 & 3) - 1) * (r >> 16 & 1 ? 4294967296u : 1); }
+        for (uint64_t k = 0; k < 16; k++) product8 ^= (uint8_t)(signs[k] * signs[16 + k]);
+        for (uint64_t k = 0; k < 4; k++) product32 ^= us[k] * us[4 + k];
+        for (uint64_t k = 0; k < 2; k++) product64 ^= as64[k] * as64[2 + k];
+        CHECK(all_products(signs, 32, us, 8, as64, 4) == product8 + (uint64_t)product32 + product64);
+        for (uint64_t k = 0; k < 8; k++) answers |= (uint32_t)(as64[k] < bs64[k]) << k | (uint32_t)((int64_t)as64[k] < (int64_t)bs64[k]) << (8 + k) | (uint32_t)(as64[k] == bs64[k]) << (16 + k);
+        CHECK(long_answers(as64, 8, bs64, 8) == answers);
+        for (uint64_t k = 0; k < 16; k++) sum8 += (uint8_t)((uint8_t)((uint8_t)(left[k] << 3) + (left[k] >> 2)) ^ (uint8_t)((int8_t)left[k] >> 4));
+        CHECK(shifted_bytes(left, 16) == sum8);
+        for (uint64_t k = 0; k < 8; k++) turned += (us[k] >> 7 | us[k] << 25) ^ (uint32_t)((int32_t)us[k] >> 18) ^ us[k] >> 3;
+        CHECK(turned_words(us, 8) == turned);
+        for (uint64_t k = 0; k < 4; k++) away += as64[k] < bs64[k] ? bs64[k] - as64[k] : as64[k] - bs64[k];
+        CHECK(distances(as64, 4, bs64, 4) == away);
+        for (uint64_t k = 0; k < 8; k++) {
+            uint64_t r = next_word();
+            us[k] = r % 5 == 0 ? 7 : r % 5 == 1 ? 200 : r % 5 == 2 ? us[k] : (uint32_t)(r >> 8) % 300;
+            classes += us[k] < 100 ? 1 : us[k] < 200 ? 16 : 256;
+            answers = k ? answers : 0;
+            answers |= (uint32_t)(us[k] < 100 ? us[k] == 7 : us[k] != 200) << k;
+        }
+        CHECK(in_classes(us, 8) == classes + (answers << 16));
+        for (uint64_t k = 0; k < 16; k++) {
+            if (next_word() & 1) cs[k] = (uint16_t)(cs[k] % 512);
+            cut32 += (uint32_t)as64[k];
+            cut16 += (uint16_t)((uint16_t)(vs[k] >> 9) - cs[k]);
+            cut8 ^= (uint8_t)((uint8_t)as64[k] + (cs[k] < 256 ? cs[k] : 255));
+        }
+        CHECK(cut_short(as64, 16, vs, 16, cs, 16) == cut32 + ((uint32_t)cut16 << 8) + cut8);
+        for (uint64_t k = 0; k < 16; k++) {
+            uint64_t r = next_word();
+            if (r % 4) vs[k] = r % 4 == 1 ? 7 : (uint32_t)(r >> 8) % 5;
+            if (r >> 16 & 1) sevens[k] = r >> 17 & 1 ? 7 : 9;
+            seven |= (uint32_t)((vs[k] == 7 && sevens[k] == 7) || (vs[k] < 3 && sevens[k] != 9)) << k;
+        }
+        CHECK(both_seven(vs, 16, sevens, 16) == seven);
+        for (uint64_t k = 0; k < 4; k++) { uint64_t r = next_word(); if (r & 1) bs64[k] = r & 2 ? 7 : (r >> 8) % 1010; either |= (uint32_t)(n & 1 ? bs64[k] == 7 : bs64[k] < 1000) << k; }
+        CHECK(either_test(bs64, 4, n & 1) == either + (either ? 16 : 32));
+        for (uint64_t k = 0; k < 4; k++) single += (uint32_t)__builtin_popcount(us[k]) + (n < 32 ? us[k] >> n : 0) + us[k] / 7;
+        CHECK(one_by_one(us, 4, (uint32_t)n) == single);
+        for (uint64_t k = 0; k < 4; k++) signs64 ^= (uint64_t)((int64_t)as64[k] >> 7);
+        CHECK(far_signs(as64, 4) == signs64);
+        uint64_t mixed_total = 0, squares = 0;
+        for (uint64_t k = 0; k < 8; k++) { mixed_total += (uint64_t)halves[k] * us[k]; squares += (uint64_t)us[k] * us[k]; }
+        CHECK(long_products(halves, 24, us, 8) == (mixed_total ^ squares));
+        uint16_t least = 65535, most = factor;
+        for (uint64_t k = 0; k < 24; k++) { if (halves[k] < least) least = halves[k]; if (halves[k] > most) most = halves[k]; }
+        CHECK(least_and_most(halves, 24, factor) == (least ^ most));
+        uint8_t *small = room(32), passing = 0;
+        for (uint64_t k = 0; k < 32; k++) { if (n % 3 == 0 || (n % 3 == 1 && k != n % 32)) small[k] %= 100; if (n % 3 == 2) small[k] |= 128; passing += small[k] < 100; }
+        CHECK(one_or_all(small, 32, n & 1) == (passing == 32 ? 1 : passing && (n & 1) ? 2 : 3));
+        CHECK(back_and_forth(x, y) == (y - x) + (x - 5) * ((y - 6) ^ x));
+        uint8_t upper[80], lower[80];
+        for (uint64_t k = 0; k < 80; k++) upper[k] = lower[k] = (uint8_t)(next_word() % 2 ? 90 + next_word() % 40 : next_word());
+        upper_case(upper, 80, n % 81);
+        for (uint64_t k = 0; k < 80; k++) CHECK(upper[k] == (k < n % 81 / 16 * 16 && lower[k] >= 97 && lower[k] <= 122 ? lower[k] - 32 : lower[k]));
         /* What the stores leave, and nothing beyond it. */
         uint32_t cross[64], was[64];
         for (uint64_t k = 0; k < 64; k++) cross[k] = was[k] = (uint32_t)next_word();
@@ -734,7 +794,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "all_products", "long_answers", "shifted_bytes", "turned_words", "upper_case", "distances", "in_classes", "cut_short", "both_seven", "either_test", "one_by_one", "far_signs", "long_products", "back_and_forth", "least_and_most", "one_or_all", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
@@ -1148,14 +1208,14 @@ import std::world::output;
 
 fn main(out: &mut Output, errors: &mut Errors) → u8 {
     let t := b"Hello\n";
-    let n := errors.write(t);
-    let _ := errors.write(drop(t, (n - 3).toNat()));
-    let _ := errors.write(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
-    let _ := errors.write(drop(t, (n + 1).toNat()));
-    let _ := errors.write(take(t, (n + 1).toNat()));
+    let n := errors.call(t);
+    let _ := errors.call(drop(t, (n - 3).toNat()));
+    let _ := errors.call(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
+    let _ := errors.call(drop(t, (n + 1).toNat()));
+    let _ := errors.call(take(t, (n + 1).toNat()));
     match File::send_all(&mut out, b"TEXT") {
-        None => 0,
-        Some(why) => BitVec::resize(why.number, 8),
+        Ok(_) => 0,
+        Err(why) => BitVec::resize(why.number, 8),
     }
 }
 "#;
@@ -1182,18 +1242,18 @@ import std::world::linux;
 import std::world::output;
 import std::world::read;
 
-fn pass<R: Read>(input: &mut R, out: &mut Output) {
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
     for piece in &mut input {
-        let _ := File::send_all(&mut out, piece);
+        out.write(piece?)?;
     }
+    Ok(())
 }
 
 fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
-    pass(&mut input, &mut out);
-    match input.trouble {
-        None => 0,
-        Some(why) => {
-            let _ := errors.write(b"can't read\n");
+    match pass(&mut input, &mut out) {
+        Ok(_) => 0,
+        Err(why) => {
+            let _ := errors.write(b"it stopped\n");
             BitVec::resize(why.number, 8)
         },
     }
@@ -1216,15 +1276,262 @@ fn a_program_reads_its_input_to_the_end() {
     }
     // Linux can't read a directory like a file. That is the error 21.
     let out = start("passes", fs::File::open(&at.0).unwrap().into());
-    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"can't read\n"[..]));
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"it stopped\n"[..]));
+    // Nor is there room on this device. That is the error 28, and the loop is left.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("passes")).stdin(fs::File::open(at.0.join("text")).unwrap()).stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stderr), (Some(28), &b"it stopped\n"[..]));
     // Pieces come as they are written, and not when there is a whole page.
     let slow = Command::new("sh").current_dir(&at.0).args(["-c", "(printf one; sleep 0.2; printf two) | ./passes"]).output().unwrap();
     assert_eq!((slow.status.code(), &*slow.stdout), (Some(0), &b"onetwo"[..]));
     // Any `R: Read` will do, and nothing else is needed.
-    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input { for b in piece { if b = 10 { n := n + 1; } } }\n    BitVec::resize(n, 8)\n}\n");
+    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input {\n        match piece {\n            Ok(t) => { for b in t { if b = 10 { n := n + 1; } } },\n            Err(_) => {},\n        }\n    }\n    BitVec::resize(n, 8)\n}\n");
     at.beside(&["build", "lines.hthr"]);
     fs::write(at.0.join("text"), "a line\n".repeat(1234)).unwrap();
     assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
+}
+
+/// Three files by their names, of which one isn't there. The disk has one page, so one of them is open at a time.
+const SHOWS: &str = r#"import std::std;
+import std::world::disk;
+import std::world::files;
+import std::world::output;
+import std::world::read;
+
+fn print_file<R: Read, D: Files<R>>(disk: &mut D, name: Text, out: &mut Output) → Result<Unit, CopyError> {
+    let mut file := disk.open(name).map_err(CopyError::reading)?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    copied
+}
+
+fn main(out: &mut Output, disk: &mut StandardDisk, errors: &mut Errors) → u8 {
+    let mut status: u8 := 0;
+    for i in (3: u64) {
+        let name := if i = 0 { b"roses" } else { if i = 1 { b"lilies" } else { b"violets" } };
+        match print_file(&mut disk, name, &mut out) {
+            Ok(_) => {},
+            Err(CopyError::reading(why)) => {
+                let _ := errors.write(b"no ");
+                let _ := errors.write(name);
+                let _ := errors.write(b"\n");
+                status := BitVec::resize(why.number, 8);
+            },
+            Err(CopyError::writing(_)) => {
+                return 1;
+            },
+        }
+    }
+    status
+}
+"#;
+
+#[test]
+fn a_program_shows_files_by_their_names() {
+    let at = Place::new("shows");
+    at.write("shows.hthr", SHOWS);
+    at.beside(&["build", "shows.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
+    at.write("roses", &roses);
+    at.write("violets", "Violets are blue.\n");
+    let start = |to: Stdio| Command::new(at.0.join("shows")).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
+    let out = start(Stdio::piped());
+    assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout), &*out.stderr), (Some(2), format!("{roses}Violets are blue.\n").into(), &b"no lilies\n"[..]));
+    // A directory can be opened, and not read.
+    fs::create_dir(at.0.join("lilies")).unwrap();
+    assert_eq!(start(Stdio::piped()).status.code(), Some(21));
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(start(full.into()).status.code(), Some(1));
+
+    // One that isn't closed, and two at once.
+    let start = &SHOWS[..SHOWS.find("fn print_file").unwrap()];
+    for (second, closes) in [("0", ""), ("match disk.open(b\"roses\") { Ok(_) => 0, Err(_) => 7 }", "disk.close(file);")] {
+        at.write("open.hthr", &format!("{start}fn main(out: &mut Output, disk: &mut StandardDisk) → u8 {{
+    match disk.open(b\"violets\") {{
+        Ok(opened) => {{
+            let mut file := opened;
+            let second: u8 := {second};
+            let _ := copy(&mut file, &mut out);
+            {closes}
+            second
+        }},
+        Err(_) => 1,
+    }}
+}}\n"));
+        let (good, said) = at.heather(&["build", "open.hthr"]);
+        assert!(!good && said.contains("Are two files open at once, or is one not closed?"), "{said}");
+    }
+}
+
+/// Prints each argument on a line of its own.
+const SAYS: &str = r#"import std::std;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
+    for a in args {
+        out.write(a)?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+"#;
+
+#[test]
+fn a_program_gets_its_arguments() {
+    let at = Place::new("arguments");
+    at.write("says.hthr", SAYS);
+    at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let long = "x".repeat(100_000);
+    let many: Vec<_> = (0..3000).map(|i| i.to_string()).collect();
+    // The texts lie in any order for the program, and nobody says where the last one ends.
+    let cases: [&[&str]; 5] = [&[], &["a", "bc", "", "three words", "\u{e4}\n", ""], &["", "", ""], &[&long, "short"], &many.iter().map(String::as_str).collect::<Vec<_>>()];
+    for args in cases {
+        for clear in [false, true] {
+            let mut says = Command::new(at.0.join("says"));
+            if clear { says.env_clear(); }
+            let out = says.args(args).output().unwrap();
+            assert!(out.status.success() && out.stdout == args.iter().map(|a| format!("{a}\n")).collect::<String>().into_bytes(), "{} arguments: {}", args.len(), out.status);
+        }
+    }
+    // One line about a full disk, and not one for each argument: after the first trouble nothing more is written.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("says")).args(["a", "b"]).stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stderr), (Some(1), &b"no space left\n"[..]));
+    // With all else that a program can get, in another order, and for any types. Its own memory comes first in the call then.
+    let imports = SAYS.split("fn main").next().unwrap().trim_end();
+    at.write("all.hthr", &format!("{imports}
+import std::world::read;
+import std::world::write;
+
+fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<Text>, out: &mut O) → u8 {{
+    for a in args {{ let _ := errors.write(a); }}
+    let _ := copy(&mut input, &mut out);
+    BitVec::ofNat(len(args))
+}}
+"));
+    at.beside(&["build", "all.hthr"]);
+    at.write("text", "from the input\n");
+    let out = Command::new(at.0.join("all")).args(["one", "two"]).stdin(fs::File::open(at.0.join("text")).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"from the input\n"[..], &b"onetwo"[..]));
+}
+
+/// An `Err` that `main` returns is a line on the errors, and the status 1.
+#[test]
+fn a_program_says_what_went_wrong() {
+    let at = Place::new("fails");
+    let imports = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::output;\nimport std::world::text;\n\n";
+    at.write("says.hthr", &format!("{imports}fn main(out: &mut Output) → Result<Unit, Error> {{ out.write(b\"Hello!\\n\") }}\n"));
+    at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let says = |out: Stdio| Command::new(at.0.join("says")).stdout(out).output().unwrap();
+    let out = says(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"Hello!\n"[..], &b""[..]));
+    let out = says(fs::OpenOptions::new().write(true).open("/dev/full").unwrap().into());
+    assert_eq!((out.status.code(), &*out.stderr), (Some(1), &b"no space left\n"[..]));
+    // The number of an error can be any word, and it is written without zeros in front. Here `main` has a status and `errors` too.
+    at.write("numbers.hthr", &format!("{imports}fn main(args: List<Text>, errors: &mut Errors) → Result<u8, Error> {{
+    let mut n: u64 := 0;
+    for a in args {{ n := n * 10 + (BitVec::ofNat(len(a)): u64); }}
+    if n = 7 {{ Ok(7) }} else {{ Err(Error {{ number: n - 1 }}) }}
+}}\n"));
+    at.beside(&["build", "numbers.hthr"]);
+    for (lengths, status, line) in [(&[7][..], 7, ""), (&[], 1, "error 18446744073709551615\n"), (&[1], 1, "impossible answer\n"), (&[3], 1, "no such file\n"), (&[8], 1, "error 7\n"), (&[1, 0, 0, 2], 1, "error 1001\n")] {
+        let out = Command::new(at.0.join("numbers")).args(lengths.iter().map(|&n| "x".repeat(n))).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(status), line));
+    }
+}
+
+/// `cat a b c`, for any files and outputs. Two routines are named, since the proof about one that has it all would be too long.
+const CAT: &str = r#"import std::std;
+import std::world::disk;
+import std::world::error;
+import std::world::files;
+import std::world::output;
+import std::world::read;
+import std::world::tell;
+import std::world::text;
+import std::world::write;
+import native::native::{ Native };
+import native::routines;
+
+fn print_file(disk: &mut StandardDisk, name: Text, out: &mut Output) → Result<Unit, CopyError> {
+    let mut file := disk.open(name).map_err(CopyError::reading)?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    copied
+}
+
+fn complain(errors: &mut Errors, name: Text, why: Error) → Result<Unit, Error> {
+    errors.write(b"cat: ")?;
+    errors.write(name)?;
+    errors.write(b": ")?;
+    write_error(&mut errors, why)?;
+    errors.write(b"\n")
+}
+
+fn print_file::native → Native(print_file) { by read }
+
+register native print_file::native;
+
+fn complain::native → Native(complain) { by read }
+
+register native complain::native;
+
+fn main(args: List<Text>, out: &mut Output, errors: &mut Errors, disk: &mut StandardDisk) → Result<u8, Error> {
+    let mut status: u8 := 0;
+    for name in args {
+        match print_file(&mut disk, name, &mut out) {
+            Ok(_) => {},
+            Err(CopyError::reading(why)) => {
+                complain(&mut errors, name, why)?;
+                status := 1;
+            },
+            Err(CopyError::writing(why)) => {
+                return Err(why);
+            },
+        }
+    }
+    Ok(status)
+}
+"#;
+
+#[test]
+fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
+    let at = Place::new("cat");
+    at.write("cat.hthr", CAT);
+    at.beside(&["build", "cat.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
+    at.write("roses", &roses);
+    at.write("violets", "Violets are blue.\n");
+    let cat = |names: &[&str], to: Stdio| {
+        let out = Command::new(at.0.join("cat")).args(names).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    assert_eq!(cat(&[], Stdio::piped()), (0, String::new(), String::new()));
+    assert_eq!(cat(&["roses", "violets", "roses"], Stdio::piped()), (0, format!("{roses}Violets are blue.\n{roses}"), String::new()));
+    // One that can't be read doesn't stop it.
+    assert_eq!(cat(&["lilies", ".", "violets"], Stdio::piped()), (1, "Violets are blue.\n".into(), "cat: lilies: no such file\ncat: .: is a directory\n".into()));
+    // If the output takes no more, there is no use in going on.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(cat(&["violets", "lilies"], full.into()), (1, String::new(), "no space left\n".into()));
+}
+
+/// A name that no `import` takes.
+#[test]
+fn a_file_can_be_called_like_a_word_of_the_language() {
+    let at = Place::new("names");
+    for name in ["by", "match", "two words"] {
+        at.write(&format!("{name}.hthr"), "import std::word;\nfn main() → u8 { 7 }\n");
+        at.beside(&["build", &format!("{name}.hthr")]);
+        assert_eq!(Command::new(at.0.join(name)).status().unwrap().code(), Some(7));
+    }
+    let (good, said) = at.heather(&["build", "by.hthr", "--proof", "p.hthr"]);
+    assert!(!good && said.contains("it needs a name that `import` takes"), "{said}");
 }
 
 #[test]
@@ -1232,10 +1539,11 @@ fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output` and `errors: &mut Errors`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
+        ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
-        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
+        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"),
         (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
         ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
         // Not that there is no `main`.

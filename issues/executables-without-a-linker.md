@@ -17,15 +17,15 @@ the format for a file with segments, a writer that is proved against it, what is
 
 **What is missing.**
 
-Input is there: `for piece in &mut input { … }`, with a page of the program for it. The goal is [`examples/world/cat.hthr`](../examples/world/cat.hthr) as it is. For that, in this order:
+Input is there: `for piece in &mut input { … }`, with a page of the program for it. So are the arguments, `args: List<Text>`. The goal is [`examples/world/cat.hthr`](../examples/world/cat.hthr) as it is. For that, in this order:
 
-1. A buffer in front of the output, `Buffered`. It joins texts (`waiting ++ t`), and code can't make one. A page and a count can stand for it: `t` is copied behind what is there, and the page is sent when it is full. *Example:* `complain` writes five short texts, which is one call instead of five.
-2. *Begun on 2026-12-24 by "files, terminal and clock", on `claude/outside-world`. The three calls are there, with their code and its proof (`LinuxCall::open`, `fetch` and `close`). What is missing is a `Disk` in `std::world` that uses them, as `StandardInput` uses `receive`: it has one page for the name and one for what comes, so one file can be open at a time.* Files by name: calls of Linux for opening, for reading with a file number that is only known when the program runs, and for closing. `LinuxCall` has a fixed number for its input. A name ends with a zero byte for Linux, and one with a zero inside has to be refused.
-3. The arguments of the command line, `args: List<Text>`. `Linux::Begins` says where they are, and `cat` reads them with code written by hand (`lib/x86/Thread/Programs/Cat`). A list of texts is no buffer of words, so the reader needs a form for it: the place of the first pointer, and how many there are.
-4. `main` for any types that it asks for (`O: Write`, `D: Files<R>`), started by `run` of `std::world::main`. `run` also makes the status 1 if reading failed or if the end of the output couldn't be written. Fields that only proofs look at, such as `Careful.text`, take no place then.
-5. Texts that are computed, such as `why.text` for an error without a name (`error 21`), and constants that are joined.
+1. *The design is in [output-with-a-page](output-with-a-page.md).* A buffer in front of the output, `Buffered`. It joins texts (`waiting ++ t`), and code can't make one. A page and a count can stand for it: `t` is copied behind what is there, and the page is sent when it is full. *Example:* `complain` writes five short texts, which is one call instead of five.
+2. **Done on 2026-12-24:** files by name. `main` is lent a [`StandardDisk`](../lib/std/world/disk.hthr), and `print_file` of `cat.hthr` compiles as it stands. The disk has one page, for the name and then for what comes, so one file can be open at a time. *Left:* more than one page for a program (`Native::Room`), so that it can have its input and a disk.
+3. **Done on 2026-12-24:** the arguments, a `main` with a `Result`, and any outputs, `O: Write` and `E: Write`. So `cat a b c` is a program of 4460 bytes ([the test](../crates/k1-cli/tests/objects.rs) has its source). `main` of `examples/world/cat.hthr` is read up to its message, which is 4.
+4. Texts that are computed and joined. `errors.write(f"cat: {name}: {why}\n")` makes one text of five pieces, and there is no memory for it. Today one writes the pieces one by one, with `write_error(&mut errors, why)` for the last. With a page in front of `errors`, which 1 is about, `write(s ++ t)` is the same as two writes (`Paged::write_append`).
+5. A long `main` needs its parts named with `register native`, since the proof about one routine that has everything takes more than 100 million steps. *Example:* `print_file` and `complain` in the test. The compiler should choose: [[optimizer-chooses-what-is-a-routine]].
 
-Three other pieces of work touch this. `write` is going to return a `Result` (Minus, 2026-12-24), so the place where a failed write is remembered changes, and 1 and 4 should wait for that design or keep that place small. The session for files makes what the compiler calls for 2, and they agree through [the design](../docs/language/outside-world-design.md). And `return`, `break` and `e?` (`claude/early-return`) are new forms that the reader has to learn before a `main` can use them.
+`write` returns a `Result`, and `out.write(piece?)?` in a loop compiles, as do `return`, `break` and `e?` in a function that is lent things ([out of two loops at once](native-return-out-of-two-loops.md) not yet). [The design](../docs/language/outside-world-design.md) says what each promises.
 
 And apart from `cat`:
 
@@ -34,13 +34,9 @@ And apart from `cat`:
 
 **Done when** `cat` with arguments, written as an ordinary function, becomes a program this way.
 
-## How arguments could work
-*Proposed.* Linux puts the count, the address of each text and the texts themselves on the stack, and each text ends with a zero byte. `Linux::Begins` says no more than that: not that the texts lie next to each other.
+## How the arguments work
+[The design](../docs/native/compiler-design.md#a-whole-program) has it, in "The arguments of a program": they are read from the stack as one buffer, by a function in Heather. That is simpler than what stood here before, a new type of value in the compiler and an operation for text number `i`. The type would have had to be told to some 120 places in 35 files.
 
-- **A new type of value, a list of texts.** It takes two words: where the addresses begin, and how many there are. Nothing is copied. *Example:* for `cat a bc` it is the address of the second address, since `args` leaves out the name of the program, and 2.
-- **One new operation: text number `i`.** It loads the address, looks for the zero byte, and gives an ordinary buffer. So `for name in args` is a loop that counts, as one over a buffer is.
-- **All of it may only be read.** Then all texts can share one area, as the tables of constants do, and nobody has to prove that two of them are separate.
+**What the theorem says about the texts.** It is about the list that the program was started with, `command.args`, and `main` is a function of any list. That none of these texts has a zero byte in it, and that they end below 2 ^ 47, stands in `Linux::Begins`. `main` isn't told.
 
-Two other ways: copying the arguments into a buffer of the program needs a limit, and an answer for what happens above it. Taking all texts as one buffer with zeros in between needs what `Begins` doesn't say.
-
-The type goes into `lib/native/value.hthr`, and the start of the program into `lib/native/machine/main.hthr`. The session for memory of a program (`docs/native/program-memory.md`) changes the start too, so this comes after its merge.
+**What is missing for lists of texts:** `match args { Nil => …, Cons(first, rest) => … }` isn't read yet, and neither is `drop(args, 1)`. `args[0]` with a test of `len(args)` works.

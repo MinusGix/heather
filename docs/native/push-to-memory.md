@@ -1,6 +1,6 @@
 # From `Vec` to memory
 
-Status: **2026-12-24: the block and the step are built, and [`Step_right` is proved](#the-proof-in-pieces):** for every program that the step takes, the new one does what the old one does, or it runs out. `Prints_a_beginning` is still open. Minus prefers this way: `Vec` is a type of the library, made of an owned block, and the compiler knows only blocks. [What is built](#what-is-built-and-the-statement) has the statement that is to be proved, for a look before the proof. What the page says about the source is checked in two sketches, [`blocks.hthr`](../../examples/compiler-sketch/blocks.hthr) and [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr).
+Status: **2026-12-24: the block and the step are built, and [`Step_right` is proved](#the-proof-in-pieces):** for every program that the step takes, the new one does what the old one does, or it runs out. [`Prints_a_beginning`](../../lib/native/owning/proofs/prints_right.hthr) is proved as well: if it runs out, what it had printed is a beginning of what the old one prints. Minus prefers this way: `Vec` is a type of the library, made of an owned block, and the compiler knows only blocks. [What is built](#what-is-built-and-the-statement) has the statement that is to be proved, for a look before the proof. What the page says about the source is checked in two sketches, [`blocks.hthr`](../../examples/compiler-sketch/blocks.hthr) and [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr).
 
 ## In short
 
@@ -96,8 +96,8 @@ What the step needs from a heap is then the same for all three: the types of its
 | | |
 | --- | --- |
 | [`owning/op.hthr`](../../lib/native/owning/op.hthr) | the five operations of the compiler's language |
-| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 647 lines. It gives new code, or says why not |
-| [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right`**, which is proved in [`step_right.hthr`](../../lib/native/owning/proofs/step_right.hthr), **and `Prints_a_beginning`**, which isn't yet |
+| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 842 lines. It gives new code, or says why not |
+| [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right`**, which is proved in [`step_right.hthr`](../../lib/native/owning/proofs/step_right.hthr), **and `Prints_a_beginning`**, proved in [`prints_right.hthr`](../../lib/native/owning/proofs/prints_right.hthr) |
 | [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* every memory that keeps the class `Remembers` does what the statement asks of a heap, once its four routines are compiled |
 | [`owning/fixed_code.hthr`](../../lib/native/owning/fixed_code.hthr) | *proved:* these four for a room of a size that never changes, blocks of several pages included |
 | [`examples/blocks.hthr`](../../lib/native/owning/examples/blocks.hthr), [`blocks_print.hthr`](../../lib/native/owning/examples/blocks_print.hthr) | six routines by hand in the compiler's code, run before and after the step |
@@ -188,17 +188,87 @@ So three of the conditions couldn't be met by any program. `blocks_met.hthr` can
 | **done** | [`after_call.hthr`](../../lib/native/owning/proofs/after_call.hthr), [`ways_back.hthr`](../../lib/native/owning/proofs/ways_back.hthr), [`one_way_back.hthr`](../../lib/native/owning/proofs/one_way_back.hthr), [`call_args.hthr`](../../lib/native/owning/proofs/call_args.hthr), [`calls_in_code.hthr`](../../lib/native/owning/proofs/calls_in_code.hthr), [`any_call.hthr`](../../lib/native/owning/proofs/any_call.hthr) | It is right for calls. What comes back belongs to nobody until it goes to its label, so it counts with the blocks of others, and nothing about giving back had to be proved twice |
 | **done** | [`starting.hthr`](../../lib/native/owning/proofs/starting.hthr), [`step_right.hthr`](../../lib/native/owning/proofs/step_right.hthr) | A routine's start, and **`Step_right` for calls of any depth** |
 | **done** | [`blocks_proved.hthr`](../../lib/native/owning/examples/blocks_proved.hthr) | What it says of `remember`, of two vectors in turn, and of the primes, with four pages. Nothing is assumed any more |
-| next | the output | `Prints_a_beginning` |
+| **done** | [`things_later.hthr`](../../lib/native/owning/proofs/things_later.hthr), [`things_kept.hthr`](../../lib/native/owning/proofs/things_kept.hthr), [`things_go_on.hthr`](../../lib/native/owning/proofs/things_go_on.hthr), [`prints_right.hthr`](../../lib/native/owning/proofs/prints_right.hthr) | **`Prints_a_beginning`.** From the point on where the program asks for memory, each output that it still owns is the one from there or a later one, and so is the one that it returns |
+| **done** | `primes_print` in [`blocks_proved.hthr`](../../lib/native/owning/examples/blocks_proved.hthr) | **The primes below 12, in one sentence:** the new program prints them, or it runs out, and what it has printed is a beginning of them |
+
+**One thing is refused that wasn't before.** Where a program can run out, each output that it owns has to be the newest one. A program could otherwise keep the output from before a line was printed, ask for memory, and return the old one. Then what was printed when it ran out would be no beginning of what it returns. The proof found this. `back_to_the_first` in [`blocks_refused.hthr`](../../lib/native/owning/examples/blocks_refused.hthr) is such a program, and `nobody_asks` is the same one without the block: the step takes it. In the source a program changes its one output in its place, so I don't expect the reader to make such code.
 
 - **A block's name is the number of the value that has it.** `who(c)` is the name of the block at `c`. So two values can't have the same block, and no theorem has to say it.
 - **One theorem has all changes of the heap in it,** `tidy_put`: something is put at one place that belongs to nobody else, or taken from there. Take, write and give are three uses of it.
 - **A loop is in step with the old one,** or it is left for a reason. A reason that is good in a later round has to be good from the start, which is what "ran out" needs.
 
+### When a block goes back
+
+**Right after its last use, also in the middle of the code.** In front of each piece of code the step gives back every block of ours that neither this code mentions nor a label keeps. And a label keeps only what the code behind it still needs. Two programs in a room for one block of 512 words, in [`blocks_after_use.hthr`](../../lib/native/owning/examples/blocks_after_use.hthr):
+
+| | In that room |
+| --- | --- |
+| write and read one block, then a second one | works: `room_for_one`. Before, the first block stayed to the end, and it ran out |
+| the same, but read the first block once more at the end | runs out: `no_room_for_two`. Both are needed at once |
+| read a block in a loop, then take a second one | works: `room_after_the_loop` |
+
+**The moment is only a proposal.** `first_right` in [`take_right.hthr`](../../lib/native/owning/proofs/take_right.hthr) says that it is right to give back *any* blocks before *any* piece of code. If one is used afterwards, that use is refused as `gone`. So nobody had to prove how the last use is found, and another way to choose the moment needs no new proof.
+
+### It runs, and what is missing for a `Vec` in the source
+
+**One function goes all the way today,** to an object file that a C program calls. `square_of(n, k)` takes a block of `n` places, writes the squares into it, and reads number `k`. `heather build` compiles [its code with a heap](../../lib/native/owning/examples/squares_in_memory.hthr) as it does any other, with the proof:
+
+```sh
+heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --export square_through_block --obj squares.o --header squares.h
+```
+
+| `n`, `k`, in a room of 4 pages | |
+| --- | --- |
+| 600, 599 | 358801. The squares lie in the room, from word 512 on, over two pages |
+| 1536, 1535 | 2356225. That is all of the three free pages |
+| 1537, 0 | ran out |
+
+`square_through_block_right` says it for all arguments: the square, or it ran out. [A test](../../crates/k1-cli/tests/blocks.rs) does what the table says. One thing in it is written by hand and should not be: the code with the block, and the proof that it computes `square_of` ([`squares.hthr`](../../lib/native/owning/examples/squares.hthr)). That is the reader's work.
+
+**What joins the reader to all this** is one theorem, [`native_on_memory`](../../lib/native/owning/on_memory.hthr). It takes the `Native(f)` that the reader makes for any function, here with blocks in its code. It says for all arguments and any memory: the new routine returns what `f` returns, or it runs out, and what it had printed is a beginning.
+
+| From whom | What | Why |
+| --- | --- | --- |
+| **the reader** | **1.** `Slots<u64, n>` is a value of type `Ty::owning(block)`, and that is its `slots`. `Slots::new` is `take_block`, `s[i] := x` is `write_block`, and `s.get(i, _)` is `read_block`. Its types are fixed in `tactics/read.rs`, so no `register native` can add one | then `by read` makes what I wrote by hand in `squares.hthr` |
+| | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
+| | **3.** `heather build` compiles `memory_parts(…)` in place of its own list of routines, if one of them has a block. [What it has to write](#one-theorem-for-a-whole-program) | then no function needs a text of its own |
+| **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
+| | **5.** *Done.* `errors.out_of_memory()` writes the line and gives the status 71. `AllOrOutOfMemory(main, ran)` is the promise: the program does what `main` says, or it has written a beginning of it, then `out of memory`, and the status is 71 | [`ends.hthr`](../../lib/std/memory/examples/primes/ends.hthr) proves it for the primes with a heap that asks Linux. Your last function calls it on the way "ran out" |
+
+### One theorem for a whole program
+
+```heather
+fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4) }
+fn olds → List<Part> { [part(write_errors::native), …, part(square_of::native), part(main::native)] }     // with blocks
+fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
+theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl()) }
+```
+
+**This is all that has to be written for a program,** whatever its functions are. `there` has the number of `main`, the number of the new start, what `main` is lent, which of these are the errors, whether it takes the arguments of the command line, and how many pages there are. The numbers of all other routines and what they call are in the parts already, so nobody writes them out. `olds` is in the order in which `heather build` has it: each routine after those that it calls. `last_words` is the usual `link` for `Errors::out_of_memory::native`, which has to be among them.
+
+`InHeap::memory_parts(there, plans, olds)` is then what is compiled: the start, the 14 routines of the heap, and each old routine, with a heap if it needs one. For every program that passes, [`program_in_memory.hthr`](../../lib/native/owning/program_in_memory.hthr) says:
+
+| Theorem | |
+| --- | --- |
+| `runs_in_memory` | With anything in the room, the start returns what `main` returns. **Or it ends early:** each thing that `main` was lent is as it was at that point, and that is a beginning of what `main` says. Then the errors got the line `out of memory`, and the status is 71 |
+| `starts_in_memory` | The same for all that Linux can put into memory at the start, with or without `args`: there is such a result |
+| `does_in_memory` | Without `args` and with a room of zeros this is `Standalone::Does`, all that `Standalone::made` needs for the file. `new_main` is what the program does |
+| `all_or_out_of_memory` | For an output and errors: `AllOrOutOfMemory(main, new_main)`, the promise in the words of `std::world::tell` |
+
+- **The start** makes the heap, calls `main`, and has the other way back. It is one piece of code for any list of things that `main` is lent, and proved once for all of them.
+- **Which routine needs a heap is found by `plans_of`,** and also which blocks a routine gets for good. That is only a proposal: if it is wrong, the program doesn't pass.
+- **[`square_program.hthr`](../../lib/native/owning/examples/square_program.hthr) meets every condition,** for all answers of Linux. Its `main` writes a block and reads it. [The primes below 500](../../lib/native/owning/examples/primes_program.hthr) pass the test too, with 9 routines before and 24 after. What their old `main` does for every answer of Linux is the reader's part.
+
+**The example found a gap.** The step refused each program that leaves early with its output, as `?` and `return` do. It took what is used up on that way as used up for the code behind as well. Now a label keeps all that isn't used up on a way *to it* (`used_on_ways`). No proof changed for this, since what a label keeps is a proposal too.
+
+**What is missing:** the finished file of such a program. The kernel can't run the compiler over so many routines in one proof. `heather build` does it routine by routine, and so the file comes with 3.
+
+**With `args`, one thing is left for the start of a program.** `Standalone::Does` wants a result that depends only on the texts. But the program sees the address and all bytes of the stack, and nobody has proved that whether it runs out can't depend on them. It is enough to ask for *some* result that keeps a promise about the texts, for each start. `starts_in_memory` says exactly that, and `main` in `square_program.hthr` meets it with `args` too (`starts_with_args`).
+
 ### What isn't in it
 
 - **Only words of 64 bits** in a block. The type has blocks of blocks and rows too, and the step refuses all of these and says so (`other_items`). A byte for each word would be simple, but it takes eight times the room and is thrown away again. So bytes come packed, as a step of their own after `Step_right`: a block of elements of a width, with `u8`, `u32` and `u64` as its cases. The first program that needs it is [grep](../../issues/grep-in-heather.md).
 - **On "ran out" nothing is given back.** The program ends there. For `attempt` that has to change, and the statement gets a third sentence in case 2.
-- **The step gives a block back where control leaves its scope,** and not yet [right after its last use](#1-the-block), which is the rule. The statement is the same for both. The step will get the moment as a proposal: it may give back any block of ours anywhere, and a later use is refused as `gone`. So nobody has to prove how the last use was found.
 - **A block that a routine only reads can't go around a loop.** It is refused as `only_lent`.
 - **Reading a part of a block as a buffer** (`part_of_block`). The step refuses it (`no_parts`), until a routine can be called on a part of the heap. The memory session builds that.
 - **The memory that asks Linux has no compiled routines yet.** Its model keeps `Remembers`, so what is missing is a `RoutinesDo` for it. The witnesses are all for a fixed room.
@@ -306,16 +376,14 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 | **Memory** | `RawVec` with `push`, `get` and `grow` as a loop, the theorems `push_fits` and `get_items` for it, and the heap that asks Linux, with its contract. Done: the contract, the heap in the source, and its theorems for many vectors at a time |
 | **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
 | **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
-| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. **Please say early** if the heap has to get longer while the program runs, or if a `Vec<u8>` lies in a heap of words. Neither works today |
+| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. `read_block` and `write_block` cost no call any more: the heap's routines for one word are [tiny](compiler-design.md#tiny-routines), and their code stands in the loop. For the memory that asks Linux these two need [two operations](compiler-design.md#one-word-of-the-memory-from-linux), and nobody else has to change anything. **Please say early** if a `Vec<u8>` lies in a heap of words, which doesn't work yet |
 
 ## The order
 
 1. ✓ The block in the compiler's language. It is one more type in `lib/native/owning`. The compiler outside takes `owning(…)` as a whole, and only the prices in `std/cost/native` name each operation.
 2. ✓ Step 3 without a proof, on code written by hand: `remember`, `turns`, a block that waits while another one goes through a routine. Run before and after, with the same results.
-3. ✓ The statement, with `remember`, `turns` and the primes as witnesses. **Now a look at it, before its proof.**
+3. ✓ The statement, with `remember`, `turns` and the primes as witnesses, and its proof for all programs. A first function runs, [called from C](#it-runs-and-what-is-missing-for-a-vec-in-the-source).
 4. The reader's form for `Slots`, and `remember` on `RawVec` from its source to bytes.
 5. The rule of step 2, and `remember` as you wrote it.
-
-If the proof of step 3 grows too large: it can also be left out, and the compiler proves for each program that this one is right, always with the same claim, `Has` for each block. It takes longer for each build, and the theorem about the file is the same.
-
-**Least sure of:** step 3 for calls. A routine gets blocks, changes some, and the caller's others have to stay. In `blocks_in_heap` this is the second column and costs nothing, because a block has the same name everywhere. [Part 5](../language/ownership-k1-design.md#what-would-have-made-it-small) shows what it costs if that isn't so.
+6. ✓ A block goes back [right after its last use](#when-a-block-goes-back).
+7. Blocks of `u8`, `u32` and `u64`, packed.

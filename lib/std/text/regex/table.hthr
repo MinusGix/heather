@@ -1,333 +1,246 @@
-// The alphabet partition of a checked derivative table. Each breakpoint
-// starts a new class. The representative is its least character code.
-import std::data::list::list;
+// An automaton as a table: for each state, where each class of characters leads. A table
+// from anywhere can be checked against an expression, and then it is right.
 import self::dfa;
 
-fn Regex::SameSide(bs: List<Nat>, c, d: Nat) → Sort { (b: Nat) → Mem(b, bs) → leb(b, c) == leb(b, d) }
-
-fn Regex::class(bs: List<Nat>, c: Nat) → Nat { len(filter(bs, |b: Nat| leb(b, c))) }
-
-theorem Regex::class_same(bs: List<Nat>, c, d: Nat, h: Regex::SameSide(bs, c, d)): Regex::class(bs, c) == Regex::class(bs, d) { cong(len<Nat>, filter(bs, |b: Nat| leb(b, c)), filter(bs, |b: Nat| leb(b, d)), filter_cong_mem(bs, |b: Nat| leb(b, c), |b: Nat| leb(b, d), h)) }
-
-// No sorting assumption on the breakpoints. Take the largest one below
-// or equal to c, using zero when none qualifies.
-fn Regex::candidate(b, c: Nat) → Nat { choose(leb(b, c), b, 0) }
-
-fn Regex::rep(bs: List<Nat>, c: Nat) → Nat {
-    match bs {
-        Nil => 0,
-        Cons(b, t) with (ih) => max(Regex::candidate(b, c), ih)
-    }
-}
-
-theorem Regex::candidate_le(b, c: Nat, v: Bool): v == leb(b, c) → choose(v, b, 0) <= c {
-    match v {
-        true => λ h => le_of_leb(b, c, h),
-        false => λ h => nonneg(c),
-    }
-}
-
-theorem Regex::rep_le(bs: List<Nat>, c: Nat): Regex::rep(bs, c) <= c {
-    match bs {
-        Nil => nonneg(c),
-        Cons(b, t) with (ih) => max_le(Regex::candidate(b, c), Regex::rep(t, c), c, Regex::candidate_le(b, c, leb(b, c), Refl()), ih),
-    }
-}
-
-theorem Regex::candidate_max(b, c: Nat, h: b <= c): b <= Regex::candidate(b, c) { J(|v: Bool, p: true == v| b <= choose(v, b, 0), le_refl(b), leb_true(b, c, h).symm) }
-
-theorem Regex::rep_max(bs: List<Nat>, c, x: Nat): Mem(x, bs) → x <= c → x <= Regex::rep(bs, c) {
-    match bs {
-        Nil => λ m h => false_elim(m),
-        Cons(b, t) with (ih) => λ m h => match m {
-            Inl(e) => J(|z: Nat, p: x == z| x <= max(Regex::candidate(z, c), Regex::rep(t, c)), le_trans(x, Regex::candidate(x, c), max(Regex::candidate(x, c), Regex::rep(t, c)), Regex::candidate_max(x, c, h), le_max_l(Regex::candidate(x, c), Regex::rep(t, c))), e),
-            Inr(mt) => le_trans(x, Regex::rep(t, c), Regex::rep(Cons(b, t), c), ih(mt, h), le_max_r(Regex::candidate(b, c), Regex::rep(t, c))),
-        },
-    }
-}
-
-theorem Regex::max_mem(bs: List<Nat>, x, y: Nat, a: Mem(x, bs), b: Mem(y, bs)): Mem(max(x, y), bs) {
-    match le_total(x, y) {
-        Inl(h) => mem_move(y, max(x, y), bs, max_eq_r(x, y, h), b),
-        Inr(h) => mem_move(x, max(x, y), bs, max_eq_l(x, y, h), a),
-    }
-}
-
-theorem Regex::candidate_mem(t: List<Nat>, b: Nat, v: Bool): Mem(choose(v, b, 0), Cons(0, Cons(b, t))) {
-    match v {
-        true => mem_cons(b, 0, Cons(b, t), mem_head(b, t)),
-        false => mem_head(0, Cons(b, t)),
-    }
-}
-
-theorem Regex::rep_mem(bs: List<Nat>, c: Nat): Mem(Regex::rep(bs, c), Cons(0, bs)) {
-    match bs {
-        Nil => mem_head(0, Nil),
-        Cons(b, t) with (ih) => Regex::max_mem(Cons(0, Cons(b, t)), Regex::candidate(b, c), Regex::rep(t, c), Regex::candidate_mem(t, b, leb(b, c)), match ih {
-            Inl(e) => Inl(e),
-            Inr(m) => mem_cons(Regex::rep(t, c), 0, Cons(b, t), mem_cons(Regex::rep(t, c), b, t, m)),
-        }),
-    }
-}
-
-theorem Regex::rep_side(bs: List<Nat>, c: Nat): Regex::SameSide(bs, Regex::rep(bs, c), c) { λ b m => Bool::eq_of_is_true_iff(leb(b, Regex::rep(bs, c)), leb(b, c), λ h => Bool::is_true_of_eq(leb(b, c), leb_true(b, c, le_trans(b, Regex::rep(bs, c), c, le_of_leb(b, Regex::rep(bs, c), eq_true_of_is_true(leb(b, Regex::rep(bs, c)), h)), Regex::rep_le(bs, c)))), λ h => Bool::is_true_of_eq(leb(b, Regex::rep(bs, c)), leb_true(b, Regex::rep(bs, c), Regex::rep_max(bs, c, b, m, le_of_leb(b, c, eq_true_of_is_true(leb(b, c), h)))))) }
-
-// Every range starts at a breakpoint and ends just before another one.
-fn Regex::cut_by(r: Regex, bs: List<Nat>) → Bool {
-    match r {
-        Range(lo, hi) => Bool::and(list_any_bit(bs, |b: Nat| same(b, lo)), list_any_bit(bs, |b: Nat| same(b, Succ(hi)))),
-        Seq(a, b) with (x, y) => Bool::and(x, y),
-        Alt(a, b) with (x, y) => Bool::and(x, y),
-        Star(s) with (x) => x,
-        _ => true,
-    }
-}
-
-theorem Regex::any_same_mem(bs: List<Nat>, x: Nat, h: list_any_bit(bs, |b: Nat| same(b, x)) == true): Mem(x, bs) {
-    let w = any_bit_sound(bs, |b: Nat| same(b, x), h);
-    mem_move(w.witness, x, bs, same_sound(w.witness, x, w.proof.snd), w.proof.fst)
-}
-
-theorem Regex::range_same(lo, hi, c, d: Nat, low: leb(lo, c) == leb(lo, d), high: leb(Succ(hi), c) == leb(Succ(hi), d)): Regex::in_range(lo, hi, c) == Regex::in_range(lo, hi, d) {
-    let x = complement(leb(Succ(hi), c));
-    let y = complement(leb(Succ(hi), d));
-    binary(Bool::and, leb(lo, c), leb(lo, d), leb(c, hi), leb(d, hi), low, leb_flip(c, hi).trans(cong(complement, leb(Succ(hi), c), leb(Succ(hi), d), high).trans(leb_flip(d, hi).symm)))
-}
-
-// All characters of a class have the same simplified derivative.
-theorem Regex::deriv_simp_class(r: Regex, bs: List<Nat>, c, d: Nat, side: Regex::SameSide(bs, c, d)): Regex::cut_by(r, bs) == true → Regex::deriv_simp(r, c) == Regex::deriv_simp(r, d) {
-    match r {
-        Range(lo, hi) => λ cut => {
-            let p = Bool::and_true_parts(list_any_bit(bs, |b: Nat| same(b, lo)), list_any_bit(bs, |b: Nat| same(b, Succ(hi))), cut);
-            cong(|b: Bool| Bool::select(b, Eps, NoMatch), Regex::in_range(lo, hi, c), Regex::in_range(lo, hi, d), Regex::range_same(lo, hi, c, d, side(lo, Regex::any_same_mem(bs, lo, p.left)), side(Succ(hi), Regex::any_same_mem(bs, Succ(hi), p.right))))
-        },
-        Seq(a, b) with (f, g) => λ cut => {
-            let p = Bool::and_true_parts(Regex::cut_by(a, bs), Regex::cut_by(b, bs), cut);
-            binary(Regex::deriv_seq(a, b), Regex::deriv_simp(a, c), Regex::deriv_simp(a, d), Regex::deriv_simp(b, c), Regex::deriv_simp(b, d), f(p.left), g(p.right))
-        },
-        Alt(a, b) with (f, g) => λ cut => {
-            let p = Bool::and_true_parts(Regex::cut_by(a, bs), Regex::cut_by(b, bs), cut);
-            binary(Regex::alt, Regex::deriv_simp(a, c), Regex::deriv_simp(a, d), Regex::deriv_simp(b, c), Regex::deriv_simp(b, d), f(p.left), g(p.right))
-        },
-        Star(s) with (f) => λ cut => cong(|x: Regex| Regex::seq(x, Star(s)), Regex::deriv_simp(s, c), Regex::deriv_simp(s, d), f(cut)),
-        _ => λ cut => Refl(),
-    }
-}
-
-// A row's expression witnesses the language of its state. The runner reads
-// only the accepting bit and the transition vector.
-struct RegexRow {
+// What is left to match in this state. The automaton itself only uses the other two.
+struct RegexTable::Row {
     expr: Regex,
     accept: Bool,
-    next: List<Nat>
+    next: List<ℕ>
 }
 
+// Each cut starts a new class of characters. They don't have to be sorted.
 struct RegexTable {
-    cuts: List<Nat>,
-    rows: List<RegexRow>
+    cuts: List<ℕ>,
+    rows: List<RegexTable::Row>
 }
 
-fn Regex::bit_same(a, b: Bool) → Bool { Bool::select(a, b, Bool::not(b)) }
+// # Classes of characters
+namespace Regex {
+    // No cut is between `c` and `d`.
+    fn SameClass(cuts: List<ℕ>, c, d: ℕ) → Sort { ∀ cut ∈ cuts, cut <= c ↔ cut <= d }
 
-theorem Regex::bit_same_sound(a, b: Bool): Regex::bit_same(a, b) == true → a == b {
-    match a {
-        true => λ h => h,
-        false => λ h => Bool::not_true_split(b, h),
+    // The number of a class.
+    fn class_of(cuts: List<ℕ>, c: ℕ) → ℕ { len(filter(cuts, λ cut => cut <= c)) }
+
+    theorem class_same({ cuts: List<ℕ> }, { c, d: ℕ }, same: SameClass(cuts, c, d)): class_of(cuts, c) = class_of(cuts, d) {
+        have kept: filter(cuts, λ cut => cut <= c) = filter(cuts, λ cut => cut <= d) := filter_cong_mem(cuts, _, _, λ cut m => by ground(same(cut, m)));
+        rw(class_of);
+        by rw(kept)
     }
-}
 
-fn RegexTable::target(T: RegexTable, row: RegexRow, c: Nat) → Option<Nat> { nth(row.next, Regex::class(T.cuts, c)) }
-
-fn RegexTable::advance(T: RegexTable, s, c: Nat, o: Option<RegexRow>) → Nat {
-    match o {
-        None => s,
-        Some(row) => Option::unwrap_or(RegexTable::target(T, row, c), s)
-    }
-}
-
-fn RegexTable::next(T: RegexTable, s, c: Nat) → Nat { RegexTable::advance(T, s, c, nth(T.rows, s)) }
-
-fn RegexTable::accepting(T: RegexTable, s: Nat) → Bool { Option::is_some_and(nth(T.rows, s), λ row => row.accept) }
-
-fn RegexTable::dfa(T: RegexTable) → Dfa<Nat> { Dfa::mk(0, RegexTable::next(T), RegexTable::accepting(T)) }
-
-fn RegexTable::meaning(o: Option<RegexRow>, w: List<Nat>) → Sort {
-    match o {
-        None => Empty,
-        Some(row) => Regex::Denotes(row.expr, w)
-    }
-}
-
-fn RegexTable::Label(T: RegexTable, s: Nat, w: List<Nat>) → Sort { RegexTable::meaning(nth(T.rows, s), w) }
-
-fn RegexTable::points_to(T: RegexTable, q: Regex, s: Nat) → Bool { Option::is_some_and(nth(T.rows, s), λ target => Regex::eqb(target.expr, q)) }
-
-fn RegexTable::entry_ok(T: RegexTable, row: RegexRow, p: Nat) → Bool { Option::is_some_and(RegexTable::target(T, row, p), RegexTable::points_to(T, Regex::deriv_simp(row.expr, p))) }
-
-fn RegexTable::entries_ok(T: RegexTable, row: RegexRow) → Bool { list_all_bit(Cons(0, T.cuts), RegexTable::entry_ok(T, row)) }
-
-fn RegexTable::row_ok(T: RegexTable, row: RegexRow) → Bool { Bool::and(Regex::bit_same(row.accept, Regex::nullable(row.expr)), Bool::and(Regex::cut_by(row.expr, T.cuts), RegexTable::entries_ok(T, row))) }
-
-fn RegexTable::first_ok(T: RegexTable, r: Regex) → Bool { RegexTable::points_to(T, Regex::simplify(r), 0) }
-
-fn RegexTable::rows_ok(T: RegexTable) → Bool { list_all_bit(T.rows, RegexTable::row_ok(T)) }
-
-fn RegexTable::check(T: RegexTable, r: Regex) → Bool { Bool::and(RegexTable::first_ok(T, r), RegexTable::rows_ok(T)) }
-
-theorem RegexTable::label_some(T: RegexTable, s: Nat, w: List<Nat>, row: RegexRow, e: nth(T.rows, s) == Some(row)): Iff<RegexTable::Label(T, s, w), Regex::Denotes(row.expr, w)> { J(|o: Option<RegexRow>, h: Some(row) == o| Iff<RegexTable::meaning(o, w), Regex::Denotes(row.expr, w)>, iff_refl(), e.symm) }
-
-theorem RegexTable::label_none(T: RegexTable, s: Nat, w: List<Nat>, e: nth(T.rows, s) == None): RegexTable::Label(T, s, w) → Empty { J(|o: Option<RegexRow>, h: None<RegexRow> == o| RegexTable::meaning(o, w) → Empty, λ d => d, e.symm) }
-
-theorem RegexTable::points_to_label(T: RegexTable, q: Regex, s: Nat, w: List<Nat>, h: RegexTable::points_to(T, q, s) == true): Iff<RegexTable::Label(T, s, w), Regex::Denotes(q, w)> {
-    let found = Option::is_some_and_sound(nth(T.rows, s), |row: RegexRow| Regex::eqb(row.expr, q), h);
-    let row = found.witness;
-    iff_trans(RegexTable::label_some(T, s, w, row, found.proof.left), Regex::denotes_eq(row.expr, q, w, Regex::eqb_sound(row.expr, q, found.proof.right)))
-}
-
-theorem RegexTable::good_row(T: RegexTable, ok: RegexTable::rows_ok(T) == true, s: Nat, row: RegexRow, e: nth(T.rows, s) == Some(row)): And::<Regex::bit_same(row.accept, Regex::nullable(row.expr)) == true, Bool::and(Regex::cut_by(row.expr, T.cuts), RegexTable::entries_ok(T, row)) == true> { Bool::and_true_split(Regex::bit_same(row.accept, Regex::nullable(row.expr)), Bool::and(Regex::cut_by(row.expr, T.cuts), RegexTable::entries_ok(T, row)), all_bit_sound(T.rows, RegexTable::row_ok(T), ok, row, nth_mem(T.rows, s, row, e))) }
-
-theorem RegexTable::accept_label(T: RegexTable, ok: RegexTable::rows_ok(T) == true, s: Nat, o: Option<RegexRow>): nth(T.rows, s) == o → Iff::<Option::is_some_and(o, |row: RegexRow| row.accept) == true, RegexTable::meaning(o, Nil)> {
-    match o {
-        None => λ e => ⟨λ h => impossible(h), λ d => false_elim(d)⟩,
-        Some(row) => λ e => {
-            let a = Regex::nullable(row.expr);
-            let eq = Regex::bit_same_sound(row.accept, a, RegexTable::good_row(T, ok, s, row, e).left);
-            ⟨λ h => Regex::nullable_sound(row.expr, Eq::trans(eq, h)), λ d => eq.trans(Regex::nullable_complete(row.expr, d))⟩
-        },
-    }
-}
-
-theorem RegexTable::target_same(T: RegexTable, row: RegexRow, c, p: Nat, side: Regex::SameSide(T.cuts, p, c)): RegexTable::target(T, row, p) == RegexTable::target(T, row, c) { cong(nth(row.next), Regex::class(T.cuts, p), Regex::class(T.cuts, c), Regex::class_same(T.cuts, p, c, side)) }
-
-theorem RegexTable::entry_label(T: RegexTable, row: RegexRow, s, c: Nat, w: List<Nat>, cut: Regex::cut_by(row.expr, T.cuts) == true, entries: RegexTable::entries_ok(T, row) == true): Iff<RegexTable::Label(T, Option::unwrap_or(RegexTable::target(T, row, c), s), w), Regex::Denotes(row.expr, Cons(c, w))> {
-    let p = Regex::rep(T.cuts, c);
-    let side = Regex::rep_side(T.cuts, c);
-    let q = Regex::deriv_simp(row.expr, p);
-    let entry = all_bit_sound(Cons(0, T.cuts), RegexTable::entry_ok(T, row), entries, p, Regex::rep_mem(T.cuts, c));
-    let target = Option::is_some_and_sound(RegexTable::target(T, row, p), RegexTable::points_to(T, q), entry);
-    let i = target.witness;
-    let a = RegexTable::target(T, row, p);
-    let b = RegexTable::target(T, row, c);
-    let eq = RegexTable::target_same(T, row, c, p, side).symm.trans(target.proof.left);
-    let j = Option::unwrap_or(b, s);
-    let found = J(|k: Nat, h: i == k| RegexTable::points_to(T, q, k) == true, target.proof.right, Option::unwrap_or_some(b, i, s, eq).symm);
-    let deriv = Regex::deriv_simp_class(row.expr, T.cuts, p, c, side, cut);
-    iff_trans(RegexTable::points_to_label(T, q, j, w, found), iff_trans(Regex::denotes_eq(q, Regex::deriv_simp(row.expr, c), w, deriv), iff_trans(Regex::deriv_simp_same(row.expr, c, w), Regex::deriv_iff(row.expr, c, w))))
-}
-
-theorem RegexTable::step_label(T: RegexTable, ok: RegexTable::rows_ok(T) == true, s, c: Nat, w: List<Nat>, o: Option<RegexRow>): nth(T.rows, s) == o → Iff<RegexTable::Label(T, RegexTable::advance(T, s, c, o), w), RegexTable::meaning(o, Cons(c, w))> {
-    match o {
-        None => λ e => ⟨RegexTable::label_none(T, s, w, e), λ d => false_elim(d)⟩,
-        Some(row) => λ e => {
-            let good = RegexTable::good_row(T, ok, s, row, e);
-            let parts = Bool::and_true_split(Regex::cut_by(row.expr, T.cuts), RegexTable::entries_ok(T, row), good.right);
-            RegexTable::entry_label(T, row, s, c, w, parts.left, parts.right)
-        },
-    }
-}
-
-theorem RegexTable::check_accepts(T: RegexTable, r: Regex, ok: RegexTable::check(T, r) == true, w: List<Nat>): Iff::<Dfa::run(RegexTable::dfa(T), w) == true, Regex::Denotes(r, w)> {
-    let parts = Bool::and_true_split(RegexTable::first_ok(T, r), RegexTable::rows_ok(T), ok);
-    iff_trans(Dfa::residual(RegexTable::dfa(T), RegexTable::Label(T), λ s => RegexTable::accept_label(T, parts.right, s, nth(T.rows, s), Refl()), λ s c u => RegexTable::step_label(T, parts.right, s, c, u, nth(T.rows, s), Refl()), w, 0), iff_trans(RegexTable::points_to_label(T, Regex::simplify(r), 0, w, parts.left), Regex::simplify_same(r, w)))
-}
-
-theorem RegexTable::check_matches(T: RegexTable, r: Regex, ok: RegexTable::check(T, r) == true, w: List<Nat>): Dfa::run(RegexTable::dfa(T), w) == Regex::matches(r, w) { Regex::bool_eq_of_iff(Dfa::run(RegexTable::dfa(T), w), Regex::matches(r, w), iff_trans(RegexTable::check_accepts(T, r, ok, w), iff_sym(Regex::matches_iff(r, w)))) }
-
-// Build a candidate table by bounded search. RegexTable::check verifies its
-// output independently, so exhausting the fuel cannot certify a bad row.
-fn Regex::add_cut(bs: List<Nat>, b: Nat) → List<Nat> { choose(list_any_bit(bs, |x: Nat| same(x, b)), bs, Cons(b, bs)) }
-
-fn Regex::cuts(r: Regex, acc: List<Nat>) → List<Nat> {
-    match r generalizing (acc) {
-        Range(lo, hi) => Regex::add_cut(Regex::add_cut(acc, lo), Succ(hi)),
-        Seq(a, b) with (f, g) => g(f(acc)),
-        Alt(a, b) with (f, g) => g(f(acc)),
-        Star(s) with (f) => f(acc),
-        _ => acc,
-    }
-}
-
-fn Regex::index_in(states: List<Regex>, r: Regex) → Option<Nat> {
-    match states {
-        Nil => None,
-        Cons(q, t) with (ih) => match Regex::eqb(q, r) {
-            true => Some(0),
-            false => match ih {
-                None => None,
-                Some(i) => Some(Succ(i))
+    // Each class has `0` or a cut in it.
+    theorem class_has(cuts: List<ℕ>, c: ℕ): ∃ p ∈ [0, ..cuts], p <= c ∧ SameClass(cuts, p, c) {
+        match cuts {
+            [] => ⟨0, Inl(Refl()), by omega, λ _ m => match m {}⟩,
+            [cut, ..rest] => {
+                let ⟨p, there, below, same⟩ := class_has(rest, c);
+                if larger: p < cut ∧ cut <= c {
+                    ⟨cut, Inr(Inl(Refl())), larger.right, λ x m => match m {
+                        Inl(first) => by ground(first, larger),
+                        Inr(m) => ⟨λ _ => by omega, λ h => {
+                            have low := same(x, m).mpr(h);
+                            by omega
+                        }⟩,
+                    }⟩
+                } else {
+                    ⟨p, by ground(there), below, λ x m => match m {
+                        Inl(first) => ⟨λ h => by omega, λ h => by omega⟩,
+                        Inr(m) => same(x, m),
+                    }⟩
+                }
             },
-        },
+        }
+    }
+
+    // Each range starts at a cut, and ends just before one.
+    fn is_cut_by(r: Regex, cuts: List<ℕ>) → Bool {
+        match r {
+            Range(lo, hi) => if lo ∈ cuts ∧ hi + 1 ∈ cuts { true } else { false },
+            Seq(a, b) => a.is_cut_by(cuts) && b.is_cut_by(cuts),
+            Alt(a, b) => a.is_cut_by(cuts) && b.is_cut_by(cuts),
+            Star(s) => s.is_cut_by(cuts),
+            _ => true,
+        }
+    }
+
+    // So all characters of a class lead to the same state.
+    theorem deriv_simp_class(r: Regex, { cuts: List<ℕ> }, { c, d: ℕ }, same: SameClass(cuts, c, d)): r.is_cut_by(cuts) → r.deriv_simp(c) = r.deriv_simp(d) {
+        match r {
+            Range(lo, hi) => λ cut => {
+                rw(is_cut_by) in cut;
+                if ends: lo ∈ cuts ∧ hi + 1 ∈ cuts { by ground(deriv_simp, same(lo, ends.left), same(hi + 1, ends.right)) } else { impossible(cut) }
+            },
+            Seq(_, _) with (f, g) => λ cut => by ground(cut, f, g, deriv_simp),
+            Alt(_, _) with (f, g) => λ cut => by ground(cut, f, g, deriv_simp),
+            Star(_) with (f) => λ cut => by ground(cut, f, deriv_simp),
+            _ => λ _ => Refl(),
+        }
     }
 }
 
-fn Regex::add_state(states: List<Regex>, q: Regex) → List<Regex> {
-    match Regex::index_in(states, q) {
-        Some(_) => states,
-        None => append(states, [q])
+// # The table as an automaton
+namespace RegexTable {
+    fn next(T: RegexTable, s, c: ℕ) → ℕ {
+        match nth(T.rows, s) {
+            None => s,
+            Some(row) => (nth(row.next, Regex::class_of(T.cuts, c))).unwrap_or(s),
+        }
+    }
+
+    fn accepting(T: RegexTable, s: ℕ) → Bool {
+        match nth(T.rows, s) {
+            None => false,
+            Some(row) => row.accept,
+        }
+    }
+
+    fn dfa(T: RegexTable) → Dfa<ℕ> { Dfa { start: 0, step: T.next, accept: T.accepting } }
+
+    // Whether state `s` is there for `r`.
+    fn is_for(T: RegexTable, s: ℕ, r: Regex) → Bool {
+        match nth(T.rows, s) {
+            None => false,
+            Some(row) => row.expr == r,
+        }
+    }
+
+    // Whether the class of `p` leads where the derivative says.
+    fn leads_right(T: RegexTable, row: Row, p: ℕ) → Bool {
+        match nth(row.next, Regex::class_of(T.cuts, p)) {
+            None => false,
+            Some(to) => T.is_for(to, row.expr.deriv_simp(p)),
+        }
+    }
+
+    fn row_is_right(T: RegexTable, row: Row) → Bool { row.accept == row.expr.nullable() && row.expr.is_cut_by(T.cuts) && List::all([0, ..T.cuts], T.leads_right(row)) }
+
+    fn check(T: RegexTable, r: Regex) → Bool { T.is_for(0, r.simplify()) && T.rows.all(T.row_is_right) }
+
+    theorem is_for_iff({ T: RegexTable }, { s: ℕ }, { r: Regex }): T.is_for(s, r) ↔ ∃ row: Row, nth(T.rows, s) = Some(row) ∧ row.expr = r {
+        rw(is_for);
+        match nth(T.rows, s) {
+            None => ⟨λ h => impossible(h), λ h => by ground(h.proof.left)⟩,
+            Some(row) => if same: row.expr = r { ⟨λ _ => ⟨row, Refl(), same⟩, λ _ => Refl()⟩ } else { ⟨λ h => impossible(h), λ h => by ground(same, h.proof)⟩ },
+        }
+    }
+
+    // The words that lead from `s` to an end, by what the row says.
+    fn Accepts(T: RegexTable, s: ℕ, w: List<ℕ>) → Sort {
+        match nth(T.rows, s) {
+            None => Empty,
+            Some(row) => row.expr.Denotes(w),
+        }
+    }
+
+    theorem accepts_iff({ T: RegexTable }, { s: ℕ }, { r: Regex }, h: T.is_for(s, r), w: List<ℕ>): T.Accepts(s, w) ↔ r.Denotes(w) {
+        let ⟨_, there, same⟩ := is_for_iff.mp(h);
+        rw(Accepts, there, same);
+        Iff::refl
+    }
+
+    theorem end_iff({ T: RegexTable }, right: T.rows.all(T.row_is_right), s: ℕ): T.accepting(s) ↔ T.Accepts(s, []) {
+        rw(accepting, Accepts);
+        match there: nth(T.rows, s) {
+            None => ⟨λ h => impossible(h), λ h => match h {}⟩,
+            Some(row) => {
+                have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
+                have same: row.accept = row.expr.nullable() := by ground(right, row_is_right);
+                rw(same);
+                row.expr.nullable_iff
+            },
+        }
+    }
+
+    theorem step_iff({ T: RegexTable }, right: T.rows.all(T.row_is_right), s, c: ℕ, w: List<ℕ>): T.Accepts(T.next(s, c), w) ↔ T.Accepts(s, [c, ..w]) {
+        match there: nth(T.rows, s) {
+            None => {
+                rw(Accepts, there);
+                Iff::refl
+            },
+            Some(row) => {
+                have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
+                let ⟨p, member, _, same⟩ := Regex::class_has(T.cuts, c);
+                have each: List::all([0, ..T.cuts], T.leads_right(row)) := by ground(right, row_is_right);
+                have leads := List::all_iff.mp(each, p, member);
+                have as_well: row.expr.deriv_simp(p) = row.expr.deriv_simp(c) := row.expr.deriv_simp_class(same, by ground(right, row_is_right));
+                have goes: T.is_for(T.next(s, c), row.expr.deriv_simp(c)) := {
+                    rw(-as_well, next, there, -Regex::class_same(same));
+                    rw(leads_right) in leads;
+                    match nth(row.next, Regex::class_of(T.cuts, p)) {
+                        None => impossible(leads),
+                        Some(_) => leads,
+                    }
+                };
+                have here: T.Accepts(s, [c, ..w]) ↔ row.expr.Denotes([c, ..w]) := {
+                    rw(Accepts, there);
+                    Iff::refl
+                };
+                accepts_iff(goes, w).trans(row.expr.deriv_simp_same(c, w)).trans(row.expr.deriv_same(c, w)).trans(here.symm)
+            },
+        }
+    }
+
+    theorem check_accepts({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): T.dfa().run(w) ↔ r.Denotes(w) {
+        have ⟨first, rows⟩ := Bool::and_true_iff(_, _).mp(ok);
+        T.dfa().residual(T.Accepts, end_iff(rows), step_iff(rows), w, 0).trans(accepts_iff(first, w)).trans(r.simplify_same(w))
     }
 }
 
-// Visit states in discovery order, adding one derivative per class.
-fn Regex::explore(fuel: Nat, reps: List<Nat>, states: List<Regex>, i: Nat) → List<Regex> {
-    match fuel generalizing (states, i) {
-        Zero => states,
-        Succ(k) with (ih) => match nth(states, i) {
-            None => states,
-            Some(q) => ih(foldl(reps, |acc: List<Regex>, p: Nat| Regex::add_state(acc, Regex::deriv_simp(q, p)), states), Succ(i)),
-        },
+// # Finding a table
+//
+// Nothing is proved about this. `check` looks at what comes out, so a mistake here, or too
+// little `fuel`, gives a table that is refused.
+namespace Regex {
+    fn with_cuts(r: Regex) → List<ℕ> → List<ℕ> {
+        match r {
+            Range(lo, hi) => λ cuts => {
+                let cuts := if lo ∈ cuts { cuts } else { [lo, ..cuts] };
+                if hi + 1 ∈ cuts { cuts } else { [hi + 1, ..cuts] }
+            },
+            Seq(a, b) => λ cuts => b.with_cuts(a.with_cuts(cuts)),
+            Alt(a, b) => λ cuts => b.with_cuts(a.with_cuts(cuts)),
+            Star(s) => s.with_cuts,
+            _ => λ cuts => cuts,
+        }
     }
-}
 
-fn Regex::class_rep(bs: List<Nat>, k: Nat) → Nat { Option::unwrap_or(find(Cons(0, bs), |p: Nat| same(Regex::class(bs, p), k)), 0) }
+    // One character of each class, in the order of the classes.
+    fn samples(cuts: List<ℕ>) → List<ℕ> { map(range(len(cuts) + 1), λ k => find([0, ..cuts], λ p => class_of(cuts, p) == k).unwrap_or(0)) }
 
-// Use an out-of-bounds row for a transition the search did not reach.
-fn Regex::row_of(reps: List<Nat>, states: List<Regex>, q: Regex) → RegexRow { RegexRow::mk(q, Regex::nullable(q), map(reps, |p: Nat| Option::unwrap_or(Regex::index_in(states, Regex::deriv_simp(q, p)), len(states)))) }
-
-fn Regex::table_of(bs, reps: List<Nat>, states: List<Regex>) → RegexTable { RegexTable::mk(bs, map(states, |q: Regex| Regex::row_of(reps, states, q))) }
-
-fn Regex::table_by(r: Regex, fuel: Nat, bs, reps: List<Nat>) → RegexTable { Regex::table_of(bs, reps, Regex::explore(fuel, reps, [Regex::simplify(r)], 0)) }
-
-fn Regex::table_cut(r: Regex, fuel: Nat, bs: List<Nat>) → RegexTable { Regex::table_by(r, fuel, bs, map(range(Succ(len(bs))), |k: Nat| Regex::class_rep(bs, k))) }
-
-fn Regex::table(r: Regex, fuel: Nat) → RegexTable { Regex::table_cut(r, fuel, Regex::cuts(r, Nil)) }
-
-// Check a large certificate one row at a time.
-fn RegexTable::optional_ok(T: RegexTable, o: Option<RegexRow>) → Bool {
-    match o {
-        None => true,
-        Some(row) => RegexTable::row_ok(T, row)
+    // All states that can be reached, each once. Those before `i` were followed already.
+    fn states(samples: List<ℕ>, fuel: ℕ) → List<Regex> → ℕ → List<Regex> {
+        match fuel {
+            0 => λ known _ => known,
+            Succ(fuel) => λ known i => match nth(known, i) {
+                None => known,
+                Some(r) => {
+                    let known := foldl(samples, λ known p => {
+                        let to := r.deriv_simp(p);
+                        if to ∈ known { known } else { known ++ [to] }
+                    }, known);
+                    states(samples, fuel)(known, i + 1)
+                },
+            },
+        }
     }
-}
 
-fn RegexTable::row_ok_at(T: RegexTable, k: Nat) → Bool { RegexTable::optional_ok(T, nth(T.rows, k)) }
-
-fn RegexTable::rows_ok_from(T: RegexTable, k: Nat) → Bool { list_all_bit(drop(T.rows, k), RegexTable::row_ok(T)) }
-
-theorem RegexTable::rows_head(T: RegexTable, ys: List<RegexRow>): RegexTable::optional_ok(T, nth(ys, 0)) == true → list_all_bit(drop(ys, 1), RegexTable::row_ok(T)) == true → list_all_bit(ys, RegexTable::row_ok(T)) == true {
-    match ys {
-        Nil => λ h t => Refl(),
-        Cons(row, rest) => λ h t => all_bit_true_iff(Cons(row, rest), RegexTable::row_ok(T)).mpr(λ x m => match m {
-            Inl(e) => J(|y: RegexRow, q: row == y| RegexTable::row_ok(T, y) == true, h, e.symm),
-            Inr(p) => all_bit_sound(drop(rest, 0), RegexTable::row_ok(T), t, x, J(|ys: List<RegexRow>, q: rest == ys| Mem(x, ys), p, drop_zero(rest).symm)),
-        }),
+    // Where `r` is in the list, or its length if it isn't there.
+    fn place(r: Regex, known: List<Regex>) → ℕ {
+        match known {
+            [] => 0,
+            [first, ..rest] => if first = r { 0 } else { r.place(rest) + 1 },
+        }
     }
-}
 
-theorem RegexTable::rows_empty(T: RegexTable, xs: List<RegexRow>): list_all_bit(drop(xs, len(xs)), RegexTable::row_ok(T)) == true {
-    match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => ih
+    fn table(r: Regex, fuel: ℕ) → RegexTable {
+        let cuts := r.with_cuts([]);
+        let samples := samples(cuts);
+        let states := states(samples, fuel)([r.simplify()], 0);
+        RegexTable { cuts: cuts, rows: map(states, λ r => RegexTable::Row { expr: r, accept: r.nullable(), next: map(samples, λ p => r.deriv_simp(p).place(states)) }) }
     }
+
+    theorem table_of_eps: Eps.table(2).check(Eps) { Refl() }
+
+    theorem table_of_too_little_fuel: Eps.table(0).check(Eps) = false { Refl() }
 }
-
-theorem RegexTable::rows_ok_end(T: RegexTable): RegexTable::rows_ok_from(T, len(T.rows)) == true { RegexTable::rows_empty(T, T.rows) }
-
-theorem RegexTable::rows_ok_step(T: RegexTable, k: Nat, here: RegexTable::row_ok_at(T, k) == true, rest: RegexTable::rows_ok_from(T, Succ(k)) == true): RegexTable::rows_ok_from(T, k) == true { RegexTable::rows_head(T, drop(T.rows, k), J(|o: Option<RegexRow>, e: nth(T.rows, k) == o| RegexTable::optional_ok(T, o) == true, here, nth_drop(T.rows, k)), J(|ys: List<RegexRow>, e: drop(T.rows, Succ(k)) == ys| list_all_bit(ys, RegexTable::row_ok(T)) == true, rest, drop_succ(T.rows, k))) }
-
-theorem RegexTable::check_of_rows(T: RegexTable, r: Regex, first: RegexTable::first_ok(T, r) == true, rows: RegexTable::rows_ok_from(T, 0) == true): RegexTable::check(T, r) == true { Bool::and_true_of(RegexTable::first_ok(T, r), RegexTable::rows_ok(T), first, J(|ys: List<RegexRow>, e: drop(T.rows, 0) == ys| list_all_bit(ys, RegexTable::row_ok(T)) == true, rows, drop_zero(T.rows))) }
-
-// Epsilon accepts immediately and reaches a dead state on any letter.
-// With fuel zero the search leaves that transition unresolved.
-theorem Regex::table_eps_checked(): RegexTable::check(Regex::table(Eps, 2), Eps) == true { Refl() }
-
-theorem Regex::table_eps_unfinished(): RegexTable::check(Regex::table(Eps, 0), Eps) == false { Refl() }

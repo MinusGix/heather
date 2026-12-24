@@ -31,9 +31,10 @@ const REFUSED: &[(&str, &str)] = &[
         ":2:40: error: `|x|` alone has no meaning here. `|x| <= e` says that `-e <= x` and `x <= e`\n"),
     ("theorem t<K: Order>(x, e: K): |x| <= e { by linarith }",
         "`|x| <= e` needs a type with an instance of `OrderedRing`, and `K` has none here\n"),
-    ("fn t<K: Semiring>(xs: List<K>) → K { ∑ i < len(xs), xs[i] }",
-        ":2:53: error: `∑` needs a term for every number `i`, and this one is only there for `i < len(xs)`. Write `if i < len(xs) { … } else { 0 }`\n"),
-    ("fn t<K: Semiring>(xs: List<K>) → K { ∏ i < len(xs), xs[i] }",
+    // A sum of the program's own, whose terms are there for every number.
+    ("struct Bits { bit: ℕ }\nfn Bits::sum as ∑(n: ℕ, f: ℕ → Bits) → Bits { f(n) }\nfn t(xs: List<Bits>) → Bits { ∑ i < len(xs), xs[i] }",
+        "error: `∑` needs a term for every number `i`, and this one is only there for `i < len(xs)`. Write `if i < len(xs) { … } else { 0 }`\n"),
+    ("struct Bits { bit: ℕ }\nfn Bits::prod as ∏(n: ℕ, f: ℕ → Bits) → Bits { f(n) }\nfn t(xs: List<Bits>) → Bits { ∏ i < len(xs), xs[i] }",
         "Write `if i < len(xs) { … } else { 1 }`\n"),
     ("fn t<K: Semiring>(xs: List<K>) → K { ∑ i <= len(xs), xs[i] }",
         ":2:57: error: nothing here shows that this position is in range: counterexample to i < len(xs) [len(xs) = 0, i = 0]\n"),

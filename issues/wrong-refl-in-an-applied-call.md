@@ -30,3 +30,7 @@ This is the message of every solver that is written in Heather when it finds not
 
 The example has the good message, at `Refl()`. Equations that wait for an unknown are compared once more when the declaration is finished.
 See also [[conversion-fuel-failure-says-where]], for terms that the kernel refuses.
+
+## Log
+
+- 2026-12-24: Without a call that is applied, too: in `Loop::keeps(count::loop(t), λ i => Before(t, i), 0, Q = …, start = Before { same: Refl() }, …)` with `same: t = take(t, i.toNat()) ++ drop(t, i.toNat())`. `take(t, 0)` is stuck at the unknown `t`, so `Refl()` is wrong, and the message is "K1 rejected declaration" at the theorem. With `start = (Before { same: Refl() }: Before(t, 0))` it is the good one.

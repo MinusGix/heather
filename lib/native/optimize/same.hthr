@@ -260,6 +260,16 @@ namespace Native {
             }
         }
 
+        fn same_shifts({ k, l: Shift }, { c, d: Nat }, { v, w: Width }, p: Option<k == l>, q: Option<c == d>, r: Option<v == w>) → Option<LaneOp::shift_lanes(k, c, v) == LaneOp::shift_lanes(l, d, w)> {
+            match p {
+                None => None,
+                Some(p) => match same_with(LaneOp::shift_lanes(l), q, r) {
+                    None => None,
+                    Some(e) => Some(mapped(|k| LaneOp::shift_lanes(k, c, v), p).trans(e))
+                }
+            }
+        }
+
         fn widths(a, b: Width) → Option<a == b> { same_lane_ty(width_number, width_back, width_right, a, b) }
 
         fn same_lane_op(a, b: LaneOp) → Option<a == b> {
@@ -296,8 +306,16 @@ namespace Native {
                     any_lane => Some(Refl()),
                     _ => None
                 },
+                long_products => match b {
+                    long_products => Some(Refl()),
+                    _ => None
+                },
                 lane_bits(v) => match b {
                     lane_bits(w) => same_one(LaneOp::lane_bits, widths(v, w)),
+                    _ => None
+                },
+                mask_lanes(v) => match b {
+                    mask_lanes(w) => same_one(LaneOp::mask_lanes, widths(v, w)),
                     _ => None
                 },
                 store_lanes(v) => match b {
@@ -306,6 +324,22 @@ namespace Native {
                 },
                 pair_lanes(v) => match b {
                     pair_lanes(w) => same_one(LaneOp::pair_lanes, widths(v, w)),
+                    _ => None
+                },
+                shorter_lanes(u, v) => match b {
+                    shorter_lanes(t, w) => same_with(LaneOp::shorter_lanes, widths(u, t), widths(v, w)),
+                    _ => None
+                },
+                shift_lanes(k, c, v) => match b {
+                    shift_lanes(l, d, w) => same_shifts(same_lane_ty(shift_number, shift_back, shift_right, k, l), same_count(c)(d), widths(v, w)),
+                    _ => None
+                },
+                lane_at(i, v) => match b {
+                    lane_at(j, w) => same_with(LaneOp::lane_at, same_count(i)(j), widths(v, w)),
+                    _ => None
+                },
+                gather_lanes(v) => match b {
+                    gather_lanes(w) => same_one(LaneOp::gather_lanes, widths(v, w)),
                     _ => None
                 }
             }
@@ -424,9 +458,15 @@ namespace Native {
                 logic_lanes(k) => 60 + logic_number(k),
                 invert_lanes => 70,
                 any_lane => 71,
+                long_products => 88,
                 lane_bits(w) => 72 + width_number(w),
+                mask_lanes(w) => 170 + width_number(w),
                 store_lanes(w) => 76 + width_number(w),
-                pair_lanes(w) => 84 + width_number(w)
+                pair_lanes(w) => 84 + width_number(w),
+                shorter_lanes(v, w) => 200 + mul(4, width_number(v)) + width_number(w),
+                gather_lanes(w) => 94 + width_number(w),
+                lane_at(i, w) => 190 + mul(8, i) + width_number(w),
+                shift_lanes(k, c, w) => 180 + mul(16, c) + mul(4, shift_number(k)) + width_number(w)
             }
         }
 

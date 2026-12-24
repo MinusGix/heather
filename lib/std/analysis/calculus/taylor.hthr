@@ -129,7 +129,7 @@ namespace taylor_polynomial<K: OrderedField>({ a: K }, f: Nat → K → K, n: Na
     // At `a` only the first term is left.
     theorem center: taylor_polynomial(f, a, Succ(n), a) ≈ f(0, a) {
         have rest: (∑ i < n, f(Succ(i), a) * taylor_term(a, Succ(i), a)) ≈ 0 := K.sum_zero(n, λ i _ => by ring(taylor_term::center(a = a, i)));
-        by ring(K.sum_first(n, λ i => f(i, a) * taylor_term(a, i, a)), rest)
+        by ring(K.sum_first(n, λ i _ => f(i, a) * taylor_term(a, i, a)), rest)
     }
 
     // Its derivative is the polynomial of the derivative, one term shorter.

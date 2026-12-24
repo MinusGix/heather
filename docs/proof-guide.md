@@ -52,9 +52,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   and `positivity` never adds two facts. `register positivity name;` teaches it a theorem about
   your own function.
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
-  In the body of `∑ i < n`, `i < n` is known, so `x[i]` finds its proof if `x` has a value everywhere, as a
-  matrix does. For a list, say what there is outside: `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`.
-  A sum that is declared with terms `(i: ℕ) → i < n → K` gives each of them the proof, and `∑ i < len(xs), xs[i]` works. `Semiring::sum` isn't declared that way yet.
+  In the body of `∑ i < n` and `∏ i < n`, `i < n` is known, so `∑ i < len(xs), xs[i]` and `∑ k < n, A[i, k] * B[k, j]` find the proofs that they need. For that, the sum takes
+  its terms as `(i: ℕ) → i < n → K`, and `∑ i < n, f(i)` is `K.sum(n, λ i _ => f(i))`. In a theorem such as `K.sum_congr(n, λ i low => …)`, `low` proves `i < n`.
   `A * B` for two types, `Aᵀ` and `A[i, j]` are there for a library that declares them, as
   `fn Matrix::mul as *<…>(…)` (`crates/k1-cli/tests/matrices.hthr`).
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
@@ -74,6 +73,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   Like other theorems that take nothing more, `h.symm` has no `()`.
 - Where `b = a` is expected, `h: a = b` is enough, if both sides are known at that point. Only a whole equation
   is turned, and not one inside of what is expected. `rw(h)` keeps its direction, and `rw(-h)` goes backwards.
+  In `same_sound(_, _, h)` the expected equation says first what each `_` is, so there write `same_sound(_, _, h).symm`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
@@ -94,12 +94,18 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   that takes such a tuple is `((x: A, y: B)) → C`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
+- `f(_, _, h)` finds each `_` from `h`, from left to right. If the result then doesn't fit the goal, the goal says what
+  they are, and `h` is checked against that. So with `h: x = y`, `le_of_eq(_, _, h)` proves `x <= y` and `y <= x`.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
   of its arguments: `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }`.
 - `⟨a, b, c⟩` builds a value of the one constructor its type has, such as `∃` or
   `∧`, and `let ⟨x, hx, hy⟩ := h;` takes one apart. What is left over for the last
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
   is for plain pairs.
+- A `λ` can take its parameters apart in the same way: `λ ⟨x, hx, hy⟩ => ⟨x, hy, hx⟩` proves
+  `(∃ x: Nat, P(x) ∧ Q(x)) → ∃ x: Nat, Q(x) ∧ P(x)`, and `map(ps, λ (a, b) => a + b)` adds up pairs.
+  The pattern has to fit every value. What has several cases needs a `match`, and the message
+  names a case that is left. `λ n (a, b) => …` has two parameters, and `λ Some(x) => …` one.
 - `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
 - `by decide` computes the answer of a question without variables, such as `7 < 100 ∧ ¬([1, 2] = [1, 3])`. It
   uses the test that `if` uses, and says whether the claim is false or has no test.
@@ -136,6 +142,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
   `apply f;` alone prints what `f` needs. A proof that you write counts, also if `f` has a default for it.
+  A value is left in the same way if neither the goal nor a proof says what it is. So `apply Some; rest` is
+  `Some(rest)`, in functions too, and `e?` and `return` in `rest` leave the whole function. That is for a `rest` with
+  several ends. For one line, `Some(n + 1)` reads better.
 - `if h: _ { … } else { … }` is about the next test that the goal takes, so a proof doesn't repeat a test of the program.
   In each branch, `h` says it, and the goal has taken its step. If the test is inside of a function, `rw(f);` first.
 - If `f` ends in `Q(t)` for a `Q` that it takes, as an induction does, `apply` finds `t` in the goal, and `Q` is the
@@ -236,8 +245,11 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `f(a = b)` gives the parameter `a` the value `b`. For the statement that they are equal, write `f((a = b))`. After more than a name it can only be an equation, as in `f(a + 1 = b)`.
 - `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, in `Some([1, 2])`, in an arm of a `match`,
   and beside another set, as in `s ∪ [1, 2]` and `[1] + m`. An
-  instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show the function that made it. Where nothing says which is meant, as in
+  instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show `[1, 2]`, or `([1, 2]: Set<ℕ>)` where nothing else says the type. Where nothing says which is meant, as in
   `[1, 2] ⊆ [1]`, write `([1, 2]: Set<ℕ>)`.
+- In the same way `[1, 2, 3]` is an array `[Int; 3]` or a `Vector<Int, 3>`, and `[[1, 2], [3, 4]]` a `Matrix<Int, 2, 2>`, where one is expected. The length has to fit: `[1, 2]` for an `[Int; 3]` is refused, with
+  both numbers. For `[0, ..xs]` or an unknown `n`, `omega` proves it from what is in scope. A type of your own says with `fits` in its instance of `Operator::FromList` what it asks of the list.
+  Beside a matrix, write the type: `A * ([5, 6]: Vector<Int, 2>)`.
 - `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
   U+2223, not the `|` of the keyboard. In an editor that uses `heather lsp`, type `\dvd`. It binds like `=` and `<`:
   `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and
@@ -430,8 +442,8 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - `Loop::reads` is for a list whose elements stand for something that changes on the way, as the names of files do. Its
   claim is about what was read. `Loop::each_same` says that a value that no round changes is the same at the end, and
   `Loop::each_rule` is about the rest of the list in place of the elements that are done.
-- For two loops that write a matrix, row after row, `Rows::fill_rule` in `std::linear::rows` takes the matrix, where an entry
-  belongs, and that each value is the entry.
+- For a loop that adds up `value(k)`, `Loop::sum_rule` in `std::linear::program` takes the terms of the sum. For two loops that write a matrix with
+  `out[i, j] := …`, `Matrix::fill_rule` there takes the matrix, and that each value is its entry.
 - A loop with `return` or `e?` in it gives `Stay(state)` or `Leave(result)`, and the function matches on that. With `break` alone it gives the state.
   In `f::loop_eq` the round stands in `Leaving::then(round, λ next => …)`, which computes once the round is known, so
   `if h: x = c { … } else { … }` or a `match` takes the step. The rules have `until` in their names, `Loop::repeat_until_rule`,

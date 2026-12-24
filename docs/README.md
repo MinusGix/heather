@@ -29,6 +29,7 @@ Compiler:
 
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [How a value is kept in machine words](native/representations-design.md): a proposal for libraries that choose another way, such as a null pointer for `None`.
+- [Numbers in ℕ, kept in words](native/numbers-in-words.md): whether a function may use ℕ for its own places and counts, and what the compiler would do with them. Decided: we wait. One page.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
 - [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
 - [A model of the processor](native/processor-model-design.md): how the compiler can know whether a jump or a choice is faster, what a theorem about cycles would say, how far the model is from the processor, and where it is wrong.
@@ -59,8 +60,9 @@ Proofs, library and tests:
 - [Tactics written in Heather](metaprogramming/tactics-in-heather-design.md): a tactic is a step or a solver, how the elaborator reads a goal for it, the order of work, and what 30 long proofs of the library need.
 - [Proofs that follow the program](tactics/proofs-that-follow-the-program-design.md): facts that are carried through loops, compared in four ways on `cat`, `checksum`, binary search and union-find.
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
-- [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`.
+- [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`. [Counting in a function that calls itself](library/counting-design.md) compares four ways to do that without writing the program twice.
 - [Matrices](library/matrices-design.md): the function for proofs and the rows for programs, sizes in the type, and what the language lacks for them.
+- [Searching text for a pattern](library/text-search-design.md): what `^`, `$` and `\b` mean, a table of bytes for any automaton, and a search with vector registers, with one theorem for all of them.
 - [What the surface is getting](library/surface-plan.md): the notation, tactics and names being brought back or improved, and where each stands.
 - [The spelling pass](library/spelling-pass.md): the plan for writing all of `lib/` in the agreed spelling at once, and how to show that nothing else changed.
 - [Testing generated terms](testing-generated-terms.md): the axes a test of generated terms varies.

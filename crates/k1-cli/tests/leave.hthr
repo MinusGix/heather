@@ -427,6 +427,19 @@ fn quiet(disk: &mut Disk, names: List<Nat>, out: &mut List<Nat>) → Bool {
 theorem quiet_is(files: List<Nat>): quiet(⟨files, 0⟩, [1, 0], []) = (false, (⟨files, 1⟩, [404, 11])) { Refl() }
 
 // # A loop over `&mut from` that ends early leaves the rest there
+// Here a list gives its items.
+instance Operator::Source<List<Text>, Text> {
+    next := λ from => match from {
+        Nil => (None, Nil),
+        Cons(t, rest) => (Some(t), rest),
+    },
+    left := λ from => len(from),
+    less := λ from => match from {
+        Nil => (),
+        Cons(_, rest) => below_next(len(rest)),
+    },
+}
+
 fn count_to_seven(from: &mut List<Text>) → Nat {
     let mut n := 0;
     for t in &mut from {
@@ -456,7 +469,7 @@ fn long_ones(two: &mut Two, out: &mut Text) → Result<Unit, Nat> {
         if len(t) = 3 {
             return Err(3);
         }
-        out.write(t);
+        out := out ++ t;
     }
     Ok(())
 }
@@ -470,9 +483,9 @@ fn pairs(a: &mut List<Text>, b: &mut List<Text>, out: &mut Text) → Option<Nat>
             if x == y {
                 return Some(len(y));
             }
-            out.write(y);
+            out := out ++ y;
         }
-        out.write(x);
+        out := out ++ x;
     }
     None
 }
@@ -480,19 +493,86 @@ fn pairs(a: &mut List<Text>, b: &mut List<Text>, out: &mut Text) → Option<Nat>
 theorem both_leave: pairs([b"p", b"q"], [b"u", b"v"], b"") = (None, ([], ([], b"uvpq"))) ∧ pairs([b"p", b"q"], [b"u", b"p", b"v"], b"") = (Some(1), ([b"q"], ([b"v"], b"u"))) { ⟨Refl(), Refl()⟩ }
 
 // A theorem about one round, for whatever gives the pieces.
-fn copy_until<R: Read, W: Write>(from: &mut R, to: &mut W, stop: Text) → Bool {
-    for t in &mut from {
+fn copy_until<R: Read, W: Write>(from: &mut R, to: &mut W, stop: Text) → Result<Bool, Error> {
+    for piece in &mut from {
+        let t := piece?;
         if t == stop {
-            return true;
+            return Ok(true);
         }
-        to.write(t);
+        to.write(t)?;
     }
-    false
+    Ok(false)
 }
 
 theorem copy_until_next<R: Read, W: Write>(from: R, to: W, stop: Text): copy_until(from, to, stop) = match R.next(from) {
-    (None, after) => (false, (after, to)),
-    (Some(t), after) => if t == stop { (true, (after, to)) } else { copy_until(after, W.write(to, t), stop) },
-} {
-    by ground(copy_until, Source::round(copy_until::loop<R, W>(stop), Refl(), from, _))
+    (None, after) => (Ok(false), (after, to)),
+    (Some(Err(why)), after) => (Err(why), (after, to)),
+    (Some(Ok(t)), after) => if t == stop { (Ok(true), (after, to)) } else {
+        match W.write(to, t) {
+            (Ok(_), to) => copy_until(after, to, stop),
+            (Err(why), to) => (Err(why), (after, to)),
+        }
+    },
+} { by ground(copy_until, copy_until::loop_eq) }
+
+// # Below an `apply`
+//
+// What stands there is an argument. `?` and `return` leave the whole function, as if the
+// call came last.
+fn small(n: ℕ) → Option<ℕ> { if n < 5 { Some(n) } else { None } }
+
+fn one_more(n: ℕ) → Option<ℕ> {
+    apply Some;
+    if n = 0 {
+        return Some(100);
+    }
+    let m := small(n)?;
+    m + 1
 }
+
+theorem one_more_is: one_more(0) = Some(100) ∧ one_more(2) = Some(3) ∧ one_more(7) = None { ⟨Refl(), Refl(), Refl()⟩ }
+
+struct Corner {
+    x: ℕ,
+    y: ℕ
+}
+
+fn corner(n: ℕ) → Result<Corner, Text> {
+    apply Ok;
+    apply Corner::mk;
+    ?x := small(n).ok_or(b"large")?;
+    ?y := {
+        if n = 1 {
+            return Err(b"one");
+        }
+        n * 2
+    };
+}
+
+theorem corner_is: corner(3) = Ok(Corner { x: 3, y: 6 }) ∧ corner(1) = Err(b"one") ∧ corner(9) = Err(b"large") { ⟨Refl(), Refl(), Refl()⟩ }
+
+// With variables from before it, and a loop that leaves.
+fn sum_small(xs: List<ℕ>) → Option<ℕ> {
+    let mut sum := 1;
+    apply Some;
+    for x in xs {
+        if x = 9 {
+            return None;
+        }
+        sum := sum + small(x)?;
+    }
+    sum
+}
+
+theorem sum_small_is: sum_small([1, 2]) = Some(4) ∧ sum_small([1, 9, 2]) = None ∧ sum_small([7]) = None { ⟨Refl(), Refl(), Refl()⟩ }
+
+// The value of a `let` with its type.
+fn in_a_let(n: ℕ) → Option<ℕ> {
+    let found: Option<ℕ> := {
+        apply Some;
+        small(n)? * 2
+    };
+    found
+}
+
+theorem in_a_let_is: in_a_let(4) = Some(8) ∧ in_a_let(5) = None { ⟨Refl(), Refl()⟩ }

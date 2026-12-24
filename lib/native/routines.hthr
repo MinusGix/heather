@@ -1,0 +1,59 @@
+// What programs do in many places, and what the code of a program has once.
+//
+// Each of these is read from its definition. With `register native`, a function that uses it calls it, and
+// doesn't have its loops again.
+import std::word;
+import std::world::disk;
+import std::world::output;
+import std::world::paged;
+import std::world::tell;
+import std::world::text;
+import std::world::write;
+import std::world::error;
+import self::copies;
+import self::files;
+import self::forms;
+import self::lent;
+import self::native;
+import self::native::{ Native };
+import self::sending;
+
+// A number, digit by digit, and what went wrong. The reader takes the equation for one of the two outputs, so that its
+// code is there once.
+fn Output::digits(self: &mut Output, n: u64) → Result<Unit, Error> { write_number(&mut self, n) }
+
+fn Errors::digits(self: &mut Errors, n: u64) → Result<Unit, Error> { write_number(&mut self, n) }
+
+fn Errors::told(self: &mut Errors, why: Error) → Result<Unit, Error> { write_error(&mut self, why) }
+
+theorem Output::says_digits(out: Output, n: u64): write_number(out, n) = Output::digits(out, n) { Refl() }
+
+theorem Errors::says_digits(out: Errors, n: u64): write_number(out, n) = Errors::digits(out, n) { Refl() }
+
+theorem Errors::says_told(out: Errors, why: Error): write_error(out, why) = Errors::told(out, why) { Refl() }
+
+// The number of the file with this name, or why there is none.
+fn number_of::native → Native(StandardDisk::number_of) { by read }
+
+fn Output::digits::native → Native(Output::digits) { by read }
+
+fn Errors::digits::native → Native(Errors::digits) { by read }
+
+register native Output::digits::native;
+
+register native Errors::digits::native;
+
+register native Output::says_digits;
+
+register native Errors::says_digits;
+
+fn Errors::told::native → Native(Errors::told) { by read }
+
+register native Errors::told::native;
+
+register native Errors::says_told;
+
+register native number_of::native;
+
+// Texts that are joined need no place: they go into the page one after the other.
+register native Paged::write_append;

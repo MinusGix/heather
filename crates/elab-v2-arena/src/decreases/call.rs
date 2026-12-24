@@ -107,6 +107,6 @@ impl<'a> Elab<'a, '_> {
             ty = self.a.sub(cod, proof)?;
         }
         let trailing: Vec<_> = trailing.into_iter().map(|value| s::Node { span: self.ast[value].span, kind: s::Arg { name: None, value } }).collect();
-        self.positional(x, ty, &trailing, &[], d)
+        self.positional((x, ty), &trailing, &[], None, d)
     }
 }

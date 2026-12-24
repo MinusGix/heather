@@ -26,6 +26,6 @@ theorem b(i: ℕ): (G(1)).at(i) = (G(0)).at(i) { rw(g_is(_, i), g_is(_, i)); Ref
 
 It checks with `rw(g_is(1, i), g_is(0, i))`, with `rw(g_is, g_is)`, and with the rule only once. It also checks if `G(q)` isn't a structure but the function itself.
 
-It came up in the determinant ([5-determinant.hthr](../docs/library/matrices/5-determinant.hthr)), where the rule says what row `p` of a matrix is and the argument left out says which matrix. There one searches for a while, since the error is at the theorem and not at the `rw`.
+It came up in the determinant ([determinant.hthr](../lib/std/linear/determinant.hthr)), where the rule says what row `p` of a matrix is and the argument left out says which matrix. There one searches for a while, since the error is at the theorem and not at the `rw`.
 
 **Done when** `b` checks as it stands, or the second rule is refused at its own place with what it doesn't find.

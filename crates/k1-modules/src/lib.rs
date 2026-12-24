@@ -333,8 +333,7 @@ impl<'a> Unit<'a> {
         };
         let given = |h: &s::Header| -> Vec<s::ExprId> { h.params.iter().filter_map(|p| defaults.get(&p.kind.ty).copied()).collect() };
         let form_of = |h: &s::Header, lends, instance, private| {
-            let plain = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given(h).is_empty();
-            let params = if plain { vec![] } else { h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect() };
+            let params = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect();
             Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, equation: None, notation: Module::notation_of(&ast, h) }
         };
         for &id in &ast.roots {

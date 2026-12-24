@@ -257,6 +257,8 @@ impl Elab<'_, '_> {
         d: usize,
     ) -> Result<(E, E)> {
         let aim = self.aim.take();
+        let lead = aim.filter(|a| a.1).map(|a| a.0);
+        let aim = aim.map(|a| a.0);
         if call && self.unbound(h, "RecordUpdate") {
             return self.update_record(args, d);
         }
@@ -288,7 +290,7 @@ impl Elab<'_, '_> {
                 let (mut v, written) = self.before_dot(*obj, d)?;
                 if let Some((x, ty)) = self.named_part(v, written, field, d)? {
                     ensure(!decorated, "expected global")?;
-                    return self.positional(x, ty, args, types, d);
+                    return self.positional((x, ty), args, types, lead, d);
                 }
                 let found = self.named_method(written, field, d)?;
                 let mut ty = if found.is_some() { written } else { self.a.whnf(self.module, written, d)? };
@@ -313,13 +315,13 @@ impl Elab<'_, '_> {
                             "snd" | "1" => (self.a.put(Snd(v))?, self.a.sub(b, fst)?),
                             _ => return Err("unknown projection".into()),
                         };
-                        return self.positional(pair.0, pair.1, args, types, d);
+                        return self.positional(pair, args, types, lead, d);
                     }
                     // For a type that is a parameter, its bounds have the methods.
                     if matches!(self.a.get(ty), Var(_)) && let Some(class) = self.bound_receiver(ty, field)?
                         && let Some(op) = self.operation_of(class, (v, ty), (whole, *f), d)? {
                         ensure(!decorated, "expected global")?;
-                        return self.positional(op.0, op.1, args, types, d);
+                        return self.positional(op, args, types, lead, d);
                     }
                     let head = self.a.head_of(ty);
                     let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
@@ -328,14 +330,14 @@ impl Elab<'_, '_> {
                             if family.projections.iter().any(|s| s == field) {
                                 ensure(!decorated, "expected global")?;
                                 if self.module.record_info { self.note_member(f.span, id); }
-                                return self.field_call((v, ty), field, args, types, whole, d);
+                                return self.field_call((v, ty), field, args, types, whole, lead, d);
                             }
                             if !family.parents.is_empty()
                                 && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
                                     |_, f| f.projections.iter().any(|s| s == field))? {
                                 ensure(!decorated, "expected global")?;
                                 if self.module.record_info && let Global(id, _) = self.a.head_of(ty) { self.note_member(f.span, id); }
-                                return self.field_call((parent, ty), field, args, types, whole, d);
+                                return self.field_call((parent, ty), field, args, types, whole, lead, d);
                             }
                             Some(family.owner.as_str())
                         }
@@ -361,7 +363,7 @@ impl Elab<'_, '_> {
                     let Some(id) = found else {
                         if let Squash(claim) = self.a.get(ty) && let Some((x, t)) = self.field_in_bars(v, claim, field, d).map_err(|e| e.at(f.span))? {
                             ensure(!decorated, "expected global")?;
-                            return self.positional(x, t, args, types, d);
+                            return self.positional((x, t), args, types, lead, d);
                         }
                         if let Some((x, t)) = self.linked_by_dot((v, written), field, call.then_some(args), whole, d)? {
                             ensure(!decorated, "expected global")?;
@@ -381,7 +383,7 @@ impl Elab<'_, '_> {
                         // What a type has itself goes before what its classes have.
                         if let Some(class) = self.instance_receiver(written, field)? && let Some(op) = self.operation_of(class, (v, written), (whole, *f), d)? {
                             ensure(!decorated, "expected global")?;
-                            return self.positional(op.0, op.1, args, types, d);
+                            return self.positional(op, args, types, lead, d);
                         }
                         return Err(error)
                     };
@@ -497,7 +499,7 @@ impl Elab<'_, '_> {
                     }
                     global = Some(id);
                     // `mul(a, b)` is `a * b`. Alone, `mul` keeps its name.
-                    let operator = if args.len() == 2 { self.module.operator_named(id) } else { None };
+                    let operator = if args.len() == 2 && !named { self.module.operator_named(id) } else { None };
                     self.global(operator.unwrap_or(id), levels)?
                 } else if let Some(e) = self.module.ambiguity(&name).or_else(|| self.module.withheld(&name)) {
                     return Err(e.at(head_span));
@@ -534,7 +536,7 @@ impl Elab<'_, '_> {
         if explicit || global.is_none() {
             ensure(global.is_some() || !decorated, "expected global")?;
             ensure(receiver.is_none(), "explicit method")?;
-            return self.positional(x, t, args, types, d);
+            return self.positional((x, t), args, types, lead, d);
         }
         let id = global.unwrap();
         self.proving = self.proves(id);
@@ -602,8 +604,8 @@ impl Elab<'_, '_> {
                 self.a.give(self.module, &mut left, b, arg)?;
             }
             t = self.a.whole(&mut left)?;
-            if inputs.len() == 0 { self.aim_at(t, aim)?; }
-            return self.positional(x, t, inputs.as_slice(), &[], d);
+            if inputs.len() == 0 { self.aim_at(t, aim)?; return Ok((x, t)) }
+            return self.positional((x, t), inputs.as_slice(), &[], lead, d);
         }
         let (x, t) = self.arrange((x, t), receiver.map(|r| (r, slot)), (types, args), defaults.map(Vec::as_slice), aim.is_some(), h, d)?;
         self.aim_at(t, aim)?;
@@ -969,7 +971,7 @@ impl Elab<'_, '_> {
         let x = self.a.put(Global(ctor, ls))?;
         let x = self.a.apply(x, params)?;
         let ty = self.a.fields(self.module, ctor, ls, params)?;
-        let (x, result) = self.positional(x, ty, args, &[], d)?;
+        let (x, result) = self.positional((x, ty), args, &[], None, d)?;
         self.equate(result, goal)?;
         Ok(x)
     }
@@ -990,7 +992,8 @@ impl Elab<'_, '_> {
 
     /// `x.field(args)`, where the field can have arguments in braces, and names
     /// for some of them.
-    fn field_call(&mut self, (x, ty): (E, E), field: &str, args: &[s::Node<s::Arg>], types: &[s::Node<s::Arg>], at: Index, d: usize) -> Result<(E, E)> {
+    #[allow(clippy::too_many_arguments)]
+    fn field_call(&mut self, (x, ty): (E, E), field: &str, args: &[s::Node<s::Arg>], types: &[s::Node<s::Arg>], at: Index, lead: Option<E>, d: usize) -> Result<(E, E)> {
         let (mut f, mut t) = self.project(x, ty, field)?;
         let Global(id, _) = self.a.head_of(ty) else { unreachable!() };
         let family = &self.module.families[&id];
@@ -999,7 +1002,7 @@ impl Elab<'_, '_> {
         let called = family.called.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
         // The arguments that can be left out, up to the last one.
         let found = called.iter().rposition(|c| c.tactic.is_some()).map_or(0, |i| i + 1);
-        if args.is_empty() || hidden.is_empty() && named.is_empty() && found == 0 { return self.positional(f, t, args, types, d) }
+        if args.is_empty() || hidden.is_empty() && named.is_empty() && found == 0 { return self.positional((f, t), args, types, lead, d) }
         ensure(types.is_empty(), "unexpected type arguments")?;
         for a in &named {
             let name = a.kind.name.unwrap();
@@ -1021,7 +1024,7 @@ impl Elab<'_, '_> {
             t = self.a.sub(b, v)?;
         }
         let rest: Vec<_> = args.cloned().collect();
-        self.positional(f, t, &rest, &[], d)
+        self.positional((f, t), &rest, &[], lead, d)
     }
 
     /// An argument that a call leaves out, although it gives a later one.
@@ -1033,23 +1036,27 @@ impl Elab<'_, '_> {
         Ok(hole)
     }
 
+    /// A call of something that names no parameters, such as a hypothesis. Its
+    /// type is compared with the goal first if that is to `lead`.
     pub(super) fn positional(
         &mut self,
-        mut x: E,
-        t: E,
+        (mut x, t): (E, E),
         args: &[s::Node<s::Arg>],
         types: &[s::Node<s::Arg>],
+        lead: Option<E>,
         d: usize,
     ) -> Result<(E, E)> {
         let mut left = Telescope::new(t);
         for arg in types.iter().chain(args) {
             if let Some(name) = arg.kind.name { return Err(no_parameter(self.ast[name.kind])) }
             let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
-            let v = self.argument(arg.kind.value, (a, left.after(b)), d)?;
+            let v = if lead.is_some() { self.leave(arg.kind.value, (a, left.after(b)), d)? } else { self.argument(arg.kind.value, (a, left.after(b)), d)? };
             x = self.a.put(App(x, v))?;
             self.a.give(self.module, &mut left, b, v)?;
         }
-        Ok((x, self.a.whole(&mut left)?))
+        let t = self.a.whole(&mut left)?;
+        self.aim_at(t, lead)?;
+        Ok((x, t))
     }
 }
 

@@ -28,3 +28,7 @@ A default can't be `Refl()`: "K1 rejected default", since it has to hold where t
 
 1. A tactic for a proof that computes, say `by refl`. Then `Matrix::of` says `equal: … := by refl`.
 2. `ground` tries `Refl()` before it computes parts, and a large number isn't counted down.
+
+## Log
+
+- 2026-12-24: Matrices don't meet this any more: how many rows `[[a / b, …], …]` has is counted, and `ground` isn't asked.

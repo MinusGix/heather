@@ -20,3 +20,7 @@ A full `scripts/test` hasn't shown this, since it checks `lib/` before the tests
 ## Done when
 
 A second build waits for the first one that checks the compiler, and then takes its result. And the third test doesn't care who was first.
+
+## Log
+
+- 2026-12-24: `documented_commands_work` in `front_door.rs` has the same: `heather run examples/first-steps/hello.hthr` printed "Hello!" and then the line "Checking the compiler, …", and the test compares word for word. It fails each time the cache is empty for this checker, and passes when one runs it again. So `scripts/test -p heather-k1-cli --test front_door` fails once after each change to the checker. `stable` in that file could leave the line out.

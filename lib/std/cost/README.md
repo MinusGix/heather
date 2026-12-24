@@ -39,7 +39,7 @@ fn increment::flips(bits: List<Bool>) → ℕ {
 }
 ```
 
-No theorem can say that the second counts what the first does ([why](../../../docs/library/cost-design.md#1-the-problem)). So keep the two next to each other, with the same branches in the same order. [Heather should write it](../../../issues/count-a-program-from-its-text.md) one day.
+No theorem can say that the second counts what the first does ([why](../../../docs/library/cost-design.md#1-the-problem)). So keep the two next to each other, with the same branches in the same order. [Heather should write it](../../../docs/library/counting-design.md) one day.
 
 **A few calls that are expensive,** among many that aren't: say what the cheap ones save for them. [amortized.hthr](amortized.hthr) has the idea and the theorems.
 
@@ -92,6 +92,9 @@ theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ =>
 | [native/sieve](native/sieve.hthr) | a program from the race, with its text, its code and its time in one file. Its rounds get shorter, and they are added up |
 | [native/calling](native/calling.hthr) | functions that call others, and themselves |
 | [native/adding_up](native/adding_up.hthr) | a machine with a cache: a bound that is inferred, and a better one by hand |
+| [native/visits](native/visits.hthr) | how often a program looks at one place of a list. [`find_byte`](../../../bench/programs/find_byte/time.hthr) looks at each byte at most once |
+
+Programs of the [race](../../../bench/README.md) have their time beside them, in `time.hthr`: [a regular expression](../../../bench/programs/automaton/time.hthr) and [a hash table](../../../bench/programs/count_words/time.hthr).
 
 And what it is made of:
 

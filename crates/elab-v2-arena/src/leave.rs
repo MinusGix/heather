@@ -42,8 +42,9 @@ pub(super) struct Target {
     /// What says to the statements around this place that it was left, the
     /// inner ones first.
     around: Vec<Known>,
-    /// For a loop, its result as a function of the state.
+    /// For a loop, its result as a function of these variables.
     result: Option<Known>,
+    last: Vec<usize>,
 }
 
 /// The state that goes on to the next round, or to the rest of the block.
@@ -68,18 +69,6 @@ pub(super) struct Less {
     pub depth: usize,
     pub span: s::Span,
     pub written: bool,
-}
-
-/// A loop over `&mut from` that can be left early. Each round is given an answer
-/// of `next`, with what is left then.
-#[derive(Clone, Copy)]
-pub(super) struct Taken {
-    pub from: Index,
-    pub capture: SymId,
-    /// The type of what comes.
-    pub item: E,
-    /// Where the answer is in the context, and how much of it `item` knows.
-    pub depth: usize,
 }
 
 /// How a place ends, and with what.
@@ -107,19 +96,23 @@ fn jump(ast: &s::Ast<'_>, i: Index) -> Option<Way> {
 
 /// Whether running this can leave the function, and whether it can leave the
 /// loop around it.
-fn leaves(ast: &s::Ast<'_>, i: Index) -> [bool; 2] {
-    let (mut found, mut todo) = ([false; 2], vec![(i, true)]);
+fn leaves(ast: &s::Ast<'_>, i: Index) -> [bool; 2] { exits(ast, i).map(|e| e.is_some()) }
+
+/// What in this leaves the function, and what leaves the loop around it.
+fn exits(ast: &s::Ast<'_>, i: Index) -> [Option<(&'static str, s::Span)>; 2] {
+    let (mut found, mut todo) = ([None; 2], vec![(i, true)]);
+    let jumps = |i: Index, own| if own { jump(ast, i).map(|way| (way.word(), ast[i].span)) } else { None };
     while let Some((i, own)) = todo.pop() {
         match &ast[i].kind {
             // What a function does when it is called is its own.
             X::Lambda(..) | X::By(_) => continue,
-            X::Try(_) => found[0] = true,
+            X::Try(_) => found[0] = found[0].or(Some(("?", ast[i].span))),
             X::Block(ss, tail) => {
-                found[1] |= own && tail.is_some_and(|i| jump(ast, i).is_some());
+                found[1] = found[1].or(tail.and_then(|i| jumps(i, own)));
                 for &id in ss {
                     match ast[id].kind {
-                        Stmt::Return(_) => found[0] = true,
-                        Stmt::Eval(i) => found[1] |= own && jump(ast, i).is_some(),
+                        Stmt::Return(_) => found[0] = found[0].or(Some(("return", ast[id].span))),
+                        Stmt::Eval(i) => found[1] = found[1].or(jumps(i, own)),
                         Stmt::While(cond, body) => { todo.extend([(cond, own), (body, false)]); continue }
                         Stmt::For { iter, body, .. } => { todo.extend([(iter, own), (body, false)]); continue }
                         _ => {}
@@ -159,6 +152,7 @@ fn goes_on(ast: &s::Ast<'_>, i: Index) -> bool {
             Stmt::Bind { value: x, .. } | Stmt::Assign(_, x) => goes_on(ast, x),
             _ => true,
         }) && tail.is_none_or(|i| jump(ast, i).is_none() && goes_on(ast, i)),
+        X::Call(..) if let Some(block) = ast.names_first(i) => goes_on(ast, block),
         &X::If { yes, no, .. } => goes_on(ast, yes) || goes_on(ast, no),
         X::Match(_, _, _, arms) => arms.is_empty() || arms.iter().any(|a| goes_on(ast, a.kind.body)),
         _ => true,
@@ -171,6 +165,14 @@ impl<'a> Elab<'a, '_> {
         if self.targets.is_empty() { return false }
         let [function, own] = leaves(self.ast, i);
         function && self.targets[0].result.is_none() || own
+    }
+
+    /// Refuse a statement with a branch that can leave, where nothing says what
+    /// comes after it. Its value would be taken for that of the variables.
+    pub(super) fn stays_here(&self, i: Index) -> Result<()> {
+        if !self.branches_leave(i) { return Ok(()) }
+        let (word, span) = exits(self.ast, i).into_iter().flatten().next().unwrap();
+        Err(self.cannot_leave(word).at(span))
     }
 
     fn statement_leaves(&self, id: s::StmtId) -> bool {
@@ -196,7 +198,7 @@ impl<'a> Elab<'a, '_> {
 
     /// The body of a function that can be left.
     pub(super) fn left_early(&mut self, i: Index, goal: E, end: &Ending, d: usize) -> Result<E> {
-        let around = std::mem::replace(&mut self.targets, vec![Target { end: end.clone(), goal: (goal, self.ctx.len()), around: vec![], result: None }]);
+        let around = std::mem::replace(&mut self.targets, vec![Target { end: end.clone(), goal: (goal, self.ctx.len()), around: vec![], result: None, last: vec![] }]);
         let x = self.ending(i, goal, end, d);
         self.targets = around;
         x
@@ -273,7 +275,8 @@ impl<'a> Elab<'a, '_> {
             }
             Way::Continue => self.gathered(E::NAT, goal, &target.end, d)?,
             Way::Break => {
-                let state = self.pack_named(&target.end.slots)?.0;
+                let slots: Vec<_> = target.last.iter().map(|&i| target.end.slots[i]).collect();
+                let state = self.pack_named(&slots)?.0;
                 let result = self.at(target.result.unwrap())?;
                 let x = self.a.put(App(result, state))?;
                 self.a.beta(x)?
@@ -408,6 +411,14 @@ impl<'a> Elab<'a, '_> {
         match &ast[i].kind {
             X::Group(_) => return Ok(None),
             X::Block(ss, tail) => self.sequence_of(ss, *tail, None, goal, end, d),
+            X::Call(..) if let Some(block) = ast.names_first(i) => {
+                let X::Block(ss, tail) = &ast[block].kind else { unreachable!() };
+                if end.answers {
+                    let ty = self.answer_type(goal, end, d)?;
+                    self.types_below(i, ss, ty, d)?;
+                }
+                self.sequence_of(ss, *tail, None, goal, end, d)
+            }
             &X::If { cond, capture, yes, no } => self.tried_first(&[cond], goal, &end.slots, d, &mut |el, slots, goal| el.lending(cond, slots, d, |el, slots| {
                 let c = el.condition(cond, d)?;
                 let end = within(slots);
@@ -535,6 +546,7 @@ impl<'a> Elab<'a, '_> {
             &X::If { yes, no, .. } => self.can_leave(yes) || self.can_leave(no),
             X::Match(_, _, _, arms) => arms.iter().any(|a| self.can_leave(a.kind.body)),
             X::Block(..) => self.can_leave(i),
+            X::Call(..) => self.ast.names_first(i).is_some() && self.can_leave(i),
             _ => false,
         }
     }
@@ -552,6 +564,14 @@ impl<'a> Elab<'a, '_> {
         match &ast[i].kind {
             &X::Group(x) => return self.value_to(x, rest, goal, end, d),
             X::Block(ss, tail) if self.can_leave(i) || !ss.is_empty() => return self.sequence_of(ss, *tail, Some(rest), goal, end, d),
+            X::Call(..) if let Some(block) = ast.names_first(i) && self.can_leave(i) => {
+                let X::Block(ss, tail) = &ast[block].kind else { unreachable!() };
+                if let Some(ty) = rest.expected {
+                    let ty = self.at(ty)?;
+                    self.types_below(i, ss, ty, d)?;
+                }
+                return self.sequence_of(ss, *tail, Some(rest), goal, end, d)
+            }
             &X::If { cond, capture, yes, no } if self.branches_leave(i) => return self.tried_first(&[cond], goal, &end.slots, d, &mut |el, slots, goal| {
                 if goes_on(ast, yes) && goes_on(ast, no) { return el.joined_to(i, rest, goal, &within(slots), d) }
                 el.lending(cond, slots, d, |el, slots| {
@@ -707,7 +727,7 @@ impl<'a> Elab<'a, '_> {
         let mut head = None;
         if let Stmt::For { iter, capture, .. } = self.ast[id].kind {
             if let Some(from) = self.marked(iter) {
-                let (inner, head) = self.answers_of(from, capture.kind, body, &slots, d)?;
+                let (inner, head) = self.until(from, capture.kind, body, &slots, d)?;
                 return self.loop_and_rest(id, head, body, inner, slots, (start, before), rest, goal, end, d)
             }
             self.lending(iter, &mut slots, d, |el, _| { head = Some(el.counted(iter, capture.kind, d + 1)?); Ok(()) })?;
@@ -736,23 +756,26 @@ impl<'a> Elab<'a, '_> {
         Ok(y)
     }
 
-    /// The body of a loop that can end early. `result` is the type of the loop
-    /// and what it gives for a state. If the body can leave the function,
+    /// The body of a loop that can end early. `result` is the type of the loop,
+    /// and `make` gives it for a state of `all`. The `input` of them go on to
+    /// the next round, as a `state`. If the body can leave the function,
     /// `leave` makes that a result. The body then has the type that comes back.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn leaving_round(&mut self, body: Index, (outer, input): (&[usize], &[usize]), (state, result, make): (E, E, E), leave: Option<E>, less: Option<Less>, d: usize) -> Result<[E; 2]> {
+    pub(super) fn leaving_round(&mut self, body: Index, (outer, every, input): (&[usize], &[usize], &[usize]), [state, result, make, all]: [E; 4], leave: Option<E>, less: Option<Less>, d: usize) -> Result<[E; 2]> {
         let depth = self.ctx.len();
-        let taken = self.taken.take();
         let X::Block(ss, tail) = &self.ast[body].kind else { return Err("expected a block".into()) };
         let next = match &less { Some(less) => self.at((less.ty, less.depth))?, None => state };
         let [whole, stay, over] = self.leaving(next, result, d)?;
         let before = self.targets.clone();
-        for (&old, &new) in outer.iter().zip(input) { self.now(old, new) }
+        for (&old, &new) in outer.iter().zip(every) { self.now(old, new) }
         for t in &mut self.targets {
             t.around.extend(leave.map(|f| (f, depth)));
             t.around.push((over, depth));
         }
-        let end = Ending { slots: input.to_vec(), count: input.len(), answers: false, inside: true,
+        let mut slots = input.to_vec();
+        slots.extend(every.iter().filter(|i| !input.contains(i)));
+        let last = every.iter().map(|i| slots.iter().position(|j| i == j).unwrap()).collect();
+        let end = Ending { slots, count: input.len(), answers: false, inside: true,
             stays: Some(Stays { make: (stay, depth), state: (state, depth), less }) };
         // `break` gives the result for the state as it is.
         let ends = self.a.shift(make, 1)?;
@@ -760,46 +783,13 @@ impl<'a> Elab<'a, '_> {
         let ends = self.a.put(App(ends, v))?;
         let over = self.a.shift(over, 1)?;
         let ends = self.a.put(App(over, ends))?;
-        let ends = self.a.put(Lam(state, ends))?;
-        self.targets.push(Target { end: end.clone(), goal: (whole, depth), around: vec![], result: Some((ends, depth)) });
-        let x = match taken {
-            Some(taken) => self.taken_round(taken, ss, *tail, whole, &end, d),
-            None => self.sequence_of(ss, *tail, None, whole, &end, d),
-        };
+        let ends = self.a.put(Lam(all, ends))?;
+        self.targets.push(Target { end: end.clone(), goal: (whole, depth), around: vec![], result: Some((ends, depth)), last });
+        let x = self.sequence_of(ss, *tail, None, whole, &end, d);
         self.targets = before;
         let x = x?;
         self.resolve()?;
         Ok([self.a.zonk(x)?, whole])
-    }
-
-    /// The body of a loop over `&mut from`: what is left there now is the second
-    /// part of the answer. If the first is `None`, the round has nothing to do.
-    fn taken_round(&mut self, taken: Taken, ss: &'a [s::StmtId], tail: Option<Index>, whole: E, end: &Ending, d: usize) -> Result<E> {
-        let start = self.lets.len();
-        let mut slots = end.slots.clone();
-        let answer = self.a.put(Var((self.ctx.len() - 1 - taken.depth) as u32))?;
-        let place = self.place(taken.from, &slots, d, false)?;
-        let ty = self.at((self.ctx[taken.depth].1, taken.depth))?;
-        let ((got, found), (left, _)) = (self.part((answer, ty), "fst", d)?, self.part((answer, ty), "snd", d)?);
-        self.give(&place, left, &mut slots, d)?;
-        let end = Ending { slots, ..end.clone() };
-        let before = self.left_slots();
-        let unit = self.a.put(Triv(0))?;
-        let nothing = self.gathered(unit, whole, &end, d)?;
-        let item = self.at((taken.item, taken.depth))?;
-        self.ctx.push((Some(taken.capture), item));
-        let inside = self.a.shift(whole, 1)?;
-        let something = self.sequence_of(ss, tail, None, inside, &end, d);
-        self.ctx.pop();
-        let something = self.a.put(Lam(item, something?))?;
-        self.put_back(before);
-        let elim = self.state_elim(found, whole, d)?;
-        let id = self.module.library(OPTION, "Option").ok_or("expected Option")?;
-        let first = self.module.families[&id].ctors[0].name == "Some";
-        let x = self.a.apply(elim, &if first { [something, nothing, got] } else { [nothing, something, got] })?;
-        let x = self.closed_block(start, x)?;
-        self.lets.truncate(start);
-        Ok(x)
     }
 
     /// The result of a round that ended early, or what `goes` makes of the
@@ -850,7 +840,7 @@ impl<'a> Elab<'a, '_> {
     pub(super) fn cannot_leave(&self, word: &str) -> Box<Error> {
         tactics::err(if word == "break" || word == "continue" { format!("`{word}` is for a loop, and there is none around it") }
         else if self.targets.is_empty() { format!("`{word}` leaves a function, and here is none that says what it returns") }
-        else { format!("`{word}` can't stand here, since this may run later or not at all. Name the value first, as in `let x := …;`") })
+        else { format!("`{word}` can't stand here, since this may run later or not at all. Name the value first, as in `let x := …;`, or begin with the call, as in `apply Some;`") })
     }
 }
 

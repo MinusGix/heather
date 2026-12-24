@@ -1,6 +1,6 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 20:02 UTC, commit fdc6c4a4b  
+2026-12-24 22:33 UTC, commit 4b5743dd6  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,8 +10,8 @@ Cycles for one entry: the middle of four places for the code, and from the best 
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 128 | 4.65 (4.65–4.66) | 6.48 (6.39–6.58) | 6.54 (6.39–6.58) | 3.21 (3.11–3.53) |
-| 1,024 | 5.01 (5.00–5.02) | 7.04 (6.88–7.05) | 7.04 (6.59–7.05) | 3.48 (3.42–3.99) |
+| 128 | 4.64 (4.64–4.65) | 6.50 (6.24–6.58) | 6.43 (6.20–6.58) | 3.19 (3.09–3.52) |
+| 1,024 | 4.98 (4.97–5.01) | 7.05 (6.89–7.06) | 7.01 (6.65–7.06) | 3.55 (3.41–3.92) |
 | instructions | 18.58 | 15.49 | 15.39 | 15.94 |
 | bytes of code | 649 | 175 | 431 | 438 |
 
@@ -26,7 +26,7 @@ import std::text::edit_row;
 
 fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
-fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)) → u32 {
+fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))) → u32 {
     let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
     let mut k: u64 = 0;
     while k.toNat() < len(ys) {
@@ -55,7 +55,7 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
 }
 
 // It is the library's `EditRow::distance`. `EditRow::distance_is` proves that this is the least number of edits.
-theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
+theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
 ```
 
 ## C

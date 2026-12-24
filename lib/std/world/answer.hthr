@@ -19,7 +19,15 @@ namespace Error {
 
     fn exists → Error { Error { number: 17 } }
 
+    // A program that has a file open already.
+    fn too_many → Error { Error { number: 24 } }
+
     fn full → Error { Error { number: 28 } }
+
+    fn long_name → Error { Error { number: 36 } }
+
+    // An argument that means nothing, such as a name with a zero in it.
+    fn no_sense → Error { Error { number: 22 } }
 
     // Not from Linux: it said something that can't be, such as 5000 bytes of 4096.
     fn impossible → Error { Error { number: 0 } }

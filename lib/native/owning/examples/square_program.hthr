@@ -1,0 +1,63 @@
+// **A whole program that meets every condition of `does_in_memory`,** from a `main` with a block to what Linux starts.
+import self::primes_program;
+import self::squares;
+
+namespace Native {
+    namespace Owning {
+        namespace Squares {
+            // Its status is 0 if number 7 of ten squares is 49. `n` is the number of the output, and then come the errors, 10, 7, the square, 49,
+            // and whether it is that. With the arguments of the command line `n` is 2, since they are two values.
+            fn main_raw(n: Nat) → Raw {
+                let ends = |status, x: Nat| steps([(Native::Op::word(Width::w8, BitVec::ofNat(status)), Nil)], Raw::jump(x, [n + 4, n, n + 1]));
+                let end_ = |status: Nat| steps([(Native::Op::word(Width::w8, BitVec::ofNat(status)), Nil)], Raw::jump(0, [n + 7, n, n + 1]));
+                let same_ = steps([Blocks::let_(49), Blocks::equals(n + 4, n + 5)], Raw::branch(n + 6, end_(0), end_(1)));
+                steps([Blocks::let_(10), Blocks::let_(7)], Raw::block([W], Raw::block(Nil, Raw::call(square_is, [n + 2, n + 3], [1, 0]), ends(2, 1)), same_))
+            }
+
+            fn main_is_ → Native::Routine { InHeap::main_is(140, false, [Lent::output, Lent::errors]) }
+
+            fn olds → List<Part> { [part(write_errors::native), part(Errors::write::native), part(Errors::out_of_memory::native), part(square_of::native), Primes::coded(main_is_, main_raw(0), ())] }
+
+            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
+
+            fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
+
+            // Four pages.
+            fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4) }
+
+            theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl()) }
+
+            // Whatever Linux answers: the status is 0, and nobody was asked for anything.
+            fn main_does(o: World) → Vals(back_types(true, [Lent::output, Lent::errors])) { (0, lent_from(o, [Lent::output, Lent::errors])) }
+
+            theorem main_runs(o: World): Returns(program_of(olds))(main_is_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o))) { ⟨3, Blocks::runs_right(program_of(olds), 100, 3)(main_is_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o)), Refl())⟩ }
+
+            fn old_main → InHeap::Old_main(there, plans, olds, 2047) { InHeap::Old_main::mk(passes, Refl(), by omega, by omega, λ _ => main_does, λ _ o _ _ _ _ => main_runs(o)) }
+
+            // **The program that Linux starts does this, or it says `out of memory`.** `code` is what the compiler makes of its routines.
+            theorem program_does(code: Compiled): (InHeap::program_with(there, plans, olds, 2047, code)).Does(InHeap::new_main(code, old_main, Refl())) { InHeap::does_in_memory(code, old_main, Refl()) }
+
+            theorem program_ends(code: Compiled, args: List<Text>, o: World): AllOrOutOfMemory((0, (Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))), InHeap::told(InHeap::new_main(code, old_main, Refl())(args, o))) { InHeap::all_or_out_of_memory(140, 141, false, 4, _, _, InHeap::new_main_ends(code, old_main, Refl(), args, o)) }
+
+            // # The same with `args`
+            fn main_args → Native::Routine { InHeap::main_is(140, true, [Lent::output, Lent::errors]) }
+
+            fn olds_args → List<Part> { [part(write_errors::native), part(Errors::write::native), part(Errors::out_of_memory::native), part(square_of::native), Primes::coded(main_args, main_raw(2), ())] }
+
+            theorem last_words_args: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds_args)) { link(Errors::out_of_memory::native, program_of(olds_args), Refl(), (link(Errors::write::native, program_of(olds_args), Refl(), (link(write_errors::native, program_of(olds_args), Refl(), Refl()), ())), ())) }
+
+            fn there_args → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, true, 4) }
+
+            fn plans_args → InHeap::Plans() { InHeap::plans_of(olds_args) }
+
+            theorem passes_args: InHeap::Passes(there_args, plans_args, olds_args) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words_args, Refl()) }
+
+            theorem main_args_runs(o: World, from: u64, stack: List<u8>): Returns(program_of(olds_args))(main_args, args_given(true, [Lent::output, Lent::errors], from, stack, o), Inl(main_does(o))) { ⟨3, Blocks::runs_right(program_of(olds_args), 100, 3)(main_args, args_given(true, [Lent::output, Lent::errors], from, stack, o), Inl(main_does(o)), Refl())⟩ }
+
+            fn old_main_args → InHeap::Old_main(there_args, plans_args, olds_args, 2047) { InHeap::Old_main::mk(passes_args, Refl(), by omega, by omega, λ _ => main_does, λ _ o from stack _ _ => main_args_runs(o, from, stack)) }
+
+            // Whatever the command line is, and whatever else is on the stack.
+            theorem starts_with_args(code: Compiled, o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, 2048, true), texts)): Exists<Vals(back_types(true, [Lent::output, Lent::errors]))>(|r| Pair<Returns(program_of(InHeap::memory_parts(there_args, plans_args, olds_args)))((InHeap::program_with(there_args, plans_args, olds_args, 2047, code)).routine, main_given(Room::mk(Width::w64, 2048, true), [Lent::output, Lent::errors], filled, o), Inl(r)), InHeap::Ends_so(there_args, Inl(main_does(o)), r)>) { InHeap::starts_in_memory(code, old_main_args, o, texts, filled) }
+        }
+    }
+}
