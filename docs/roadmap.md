@@ -59,8 +59,8 @@ can change without changing the long-term priorities here.
   issue labelled `wanted` (one two or more directions will clearly need, or
   that Minus asks for) may be worked with no puller, built at its proper
   general design rather than the slice one customer needs. A round hurt by
-  a weak foundation says so with a dependency request rather than working
-  around it silently (`docs/agent-policy.md` §1–§4).
+  a weak foundation says so in that foundation's issue rather than working
+  around it silently ([how we work](agent-policy.md)).
 
 ## Areas
 
@@ -248,7 +248,9 @@ the details.
 - Not there yet: object files, calls, tables of constants, memory from the
   system, the check that callers respect in-place changes, and programs with a
   `main`. The old compiler had all of these.
-- `heather build` compiles simple functions through C, without a proof.
+- `heather build` and `heather run` still go through C, without a proof. Minus
+  decided on 2026-12-23 that this goes away
+  ([the steps](../issues/no-c-in-the-build.md)).
 - Heather's own front end and checker exist in Heather (`lib/k1`) and agree
   with the Rust ones on five library files. Only the kernel can run them.
 
@@ -258,7 +260,7 @@ side by side, `nc-ownership`, `nc-numbers` and `nc-programs` follow the reader,
 and `nc-itself` comes last. `hih-foreign-code` is the other half of replacing a
 Linux library routine: a proof about bytes that Heather didn't make. It needs
 only the model. `hih-memory` waits for `nc-ownership`. `hih-self` runs `lib/k1`
-natively, through C first. `hih-crypto` and `crypto-hash` are customers: SHA-256
+natively. `hih-crypto` and `crypto-hash` are customers: SHA-256
 is one of the six programs that judge the compiler. `hih-kernel-model` is
 independent of all of them ([kernel-model](../issues/kernel-model.md)). The
 `hih-*` and `nh-*` milestones of the old compiler say where their work went.
@@ -458,7 +460,7 @@ issues ([frontend-roadmap](../issues/frontend-roadmap.md),
 [perf-dashboard](../issues/perf-dashboard.md)). When a direction's milestone
 needs one of their issues, the issue names that milestone. That is how an
 enabling issue shows it has a puller. Work with no puller yet is still
-legitimate when it is `wanted` (`docs/agent-policy.md` §1); milestones of
+legitimate when it is `wanted` ([foundations first](agent-policy.md)); milestones of
 the enabling areas' own, judged by what they unlock, are proposed in
 [enabling-area-directions](../issues/enabling-area-directions.md).
 
@@ -499,7 +501,7 @@ submilestone.
 | lane | main footprint |
 |---|---|
 | Native code (`heather-in-heather`) | `lib/native/`, `lib/x86/`, `docs/native/`. The parts of the design are separate folders or files, so several can go on at once |
-| Heather in Heather's own language (`hih-self`) | `lib/k1/`, `crates/k1-codegen/`, `crates/k1-corpus/tests/` |
+| Heather in Heather's own language (`hih-self`) | `lib/k1/`, `crates/k1-corpus/tests/` |
 | Tactics | `crates/k1-tactics/`, `crates/k1-omega/`, `crates/elab-v2-arena/src/tactics*`, `lib/std/tactic/` |
 | Kernel model (`heather-in-heather`) | `lean/k1/`. It reads `crates/k1/` and `crates/k1-arena/` and doesn't change them |
 | Interaction trees | `lib/std/codata/`, `lib/std/sys/os/linux/` |
@@ -621,7 +623,8 @@ separate machines do not slow each other's tests.
   had to be burned for accumulating it. Enabling work now also invests
   ahead of demand (`wanted`), and a round hurt by a weak foundation files a
   dependency request instead of a silent workaround. Both, with what
-  threads decide alone and what they ask, are in `docs/agent-policy.md`.
+  threads decide alone and what they ask, are in `docs/agent-policy.md`
+  (rewritten on 2026-12-23).
 - 2026-11-04: `it-world-loops` added (Minus asked for the thread): the customer half of the coinductive loop decision (`docs/language/effects-capabilities-design.md` §4, §7.5), after the loop lemma up to `Eutt` landed (#409). It serves `nh-effects` without being under it, since it is about what a tree means, not about the setup.
 - 2026-11-04: `it-world-loops` marked done on the same round's PR: its one issue (issues/effectful-loops-without-passes.md) closed, with the bridge proved both ways (`Source::tree_co_refines`, `tree_co_refined`).
 - 2026-11-10: `nh-library`, `hih-crypto` and `crypto-hash` added with `docs/native/native-lexer-crypto-roadmap.md` (Minus asked for the roadmap to a lexer linked directly and to cryptography that is verified and run). Both targets are libraries, not programs: `nh-library` is the exports-over-borrowed-memory work that had no milestone (`issues/native-library-exports-design.md`), and the linked lexer no longer waits on `nh-effects`. `self-lexer`'s done-when is left as written for Minus to move.

@@ -9,7 +9,7 @@ The tiny standalone checker can check the whole proof of its own correctness in 
 The standalone checker was a program made by the old compiler. Its last recorded run got through 8,971 of 9,525 declarations, rejected none and skipped the rest when it ran out of space. Its definition and most of the proofs are ported to `lib/c0`. The program itself can't be built any more.
 
 ## Remaining
-Build it again, with the new compiler or through C. Let the checker reuse scratch space after each declaration, and prove that nothing it needs later points into the space it just reused.
+Build it again, with the new compiler. Let the checker reuse scratch space after each declaration, and prove that nothing it needs later points into the space it just reused.
 
 ## Resume
 The proof doesn't need the program. In `lib/c0/k0_5_arena.hthr`, state that going back to `n_nodes` keeps all parsed nodes and forgets temporary cache entries, and prove it. Then look at what `lib/c0/README.md` lists as assumed from outside the 21 ported files.
