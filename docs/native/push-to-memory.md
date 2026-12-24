@@ -173,6 +173,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 | **Memory** | `RawVec` with `push`, `get` and `grow` as a loop, the theorems `push_fits` and `get_items` for it, and the heap that asks Linux, with its contract. **`Lies` isn't needed any more:** it said that the heap had heard only the requests of this one list |
 | **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
 | **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
+| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. **Please say early** if the heap has to get longer while the program runs, or if a `Vec<u8>` lies in a heap of words. Neither works today |
 
 ## The order
 

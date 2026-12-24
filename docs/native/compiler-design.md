@@ -1915,6 +1915,8 @@ whether there is a call.
 - **More words than registers.** A word that the loop never reads, and that is only needed after it, goes to a slot *before* the loop, and not in each round. One of these is what the caller has in `rbx`.
   Code that only runs when the loop is left can stand inside it, and what it reads isn't read by the loop.
 - **A call in the loop.** The words that the loop reads and needs again after the call get registers that the callee keeps. What those held before goes to slots, again before the loop.
+- **A division in the loop.** `div` and the long product use up `rax` and `rdx` and keep all others, so for the plan they are a call with other rules. A word that lives through one gets another register before the loop. So does one that gets its value from such a word at
+  the end of a round, as `i` does from `i + 1`. *Example:* `for x in xs { s := (s * 31 + x) % m }` had 15 instructions in a round, four of them only to clear the two registers and fill them again. Now it has 11.
 
 An instruction with two operands puts its result over one of them. If the first one is needed later, the result goes over the second one, for `add`, `and`, `or`, `xor` and `imul`. If both are, a sum of two whole words is one
 `lea`, and only the rest is copied first. In `sha256_block` the three rules together took 84 instructions for a byte to 70, and gcc has 61.5.
@@ -1929,7 +1931,7 @@ In the inner loop of a matrix product, nothing is saved any more. With the chang
 | `insertion_sort` of 64 words, for a word | 474 | 443 | 89 | 86 |
 | `merge`, for a word | 20.7 | 18.7 | 3.7 | 4.0 |
 
-`merge` isn't slower because of its places. The same bytes take from 2.9 to 10.2 cycles, [depending on where they start](../../issues/native-loop-placement.md). The other programs are as they were.
+`merge` isn't slower because of its places. The same bytes took from 2.9 to 10.2 cycles, [depending on where they start](#where-a-routine-starts). The other programs are as they were.
 
 All this is only in the plan, so no proof knows of it. A bad choice costs time and can't make the code wrong.
 
@@ -1966,9 +1968,34 @@ is a tree of things, the cells must also be apart from each other, or a store to
 
 `memory` with its order is one area with versions, as they exist for buffers. It must be apart from the areas of buffers in the same routine that are written to. It is always apart from area 0.
 
+### Where a routine starts
+
+The same loop can take twice as long at another address. This is `sum` over 32 words, with 0 to 63 bytes in front of it. Its loop has 19 bytes:
+
+| the loop lies | how many of the 64 starts | cycles for a word |
+| --- | --: | --: |
+| in one line of 64 bytes | 46 | 0.96 to 1.13 |
+| across two | 18 | 1.79 to 2.14 |
+
+The processor (an Intel Xeon, family 6, model 207) seems to read one line of decoded code in a cycle, so a loop in two lines takes two. I conclude that from the times, since the machine has no counters that would show it. With 1,024 words and more there is no difference any more. So it matters for loops that
+start often and run for a few rounds, such as the inner one of a matrix product.
+
+So the compiler leaves out up to 63 bytes in front of a routine, such that the fewest of its loops with up to 64 bytes lie across two lines ([`starts`](../../lib/native/machine/starts.hthr)). Nobody runs these bytes, and the code stays as it is. For the proof it is one number more
+for each routine (`unused`), since all that it asks is that the routines don't overlap. The choice needs no proof. In the race, the starts that the rule prefers and all others, in cycles for an item:
+
+| | by the rule | the others |
+| --- | --: | --: |
+| `matmul` | 1.34 | 2.23 |
+| `utf8_valid` | 1.61 | 2.03 |
+| `merge` | 2.35 | 2.86 |
+| `insertion_sort` | 41.8 | 47.8 |
+| each of the other 19 programs with short loops | | within 4%, which is noise |
+
+A routine without a short loop has no gap. If its loops can't all have a good place at once, `nop`s between them would help. That isn't there.
+
 ### What blocks will need
 
-The page `push-to-memory` of the ownership session gives the compiler one new thing, an owned block, and turns it into a buffer and words before any machine code is made. **No objection. For the first program nothing is missing here**: `take` and `give` are calls,
+[From `Vec` to memory](push-to-memory.md) gives the compiler one new thing, an owned block, and turns it into a buffer and words before any machine code is made. **No objection. For the first program nothing is missing here**: `take` and `give` are calls,
 `write` is a store, `read` a load, and `part` is a `suffix` and a `prefix`. An owner is one word in a register, like any other. If it is given away, nobody reads that word again, so the plan needn't know what an owner is.
 
 But the *form* of the code decides how fast it is. I looked at what the [primes](../../lib/native/examples/primes/on_heap.hthr) become today, where the same was written by hand:
@@ -1987,6 +2014,27 @@ So, for the step that puts the heap in:
 4. **One heap, always the same.** No `if` chooses between two, and every routine gives back the one that it got. Then its address and its length needn't be handed around at all: in a program they are numbers ([issue](../../issues/native-heap-at-a-known-place.md)). Today they and `count` take three of the six registers for arguments.
    `count` is the length again, so please don't hand it on beside the heap.
 5. **"It ran out" as a second way to return** costs a comparison and a jump after each call that can run out. That is fine.
+
+*Tried with today's compiler*, with the heap handed on by hand, and point 1 only: `for i in n { if v.len < v.room { store; … } else { v.push(…) } }`. This is the way of a round that finds room. The routine is only called for a larger block, and nothing in the round is saved or moved for that call.
+
+```text
+d00: cmp  r13b, 0             has it run out before?
+     je   …
+     cmp  r8, r9              len < room
+     jae  …                   to the call of `push`
+     lea  rcx, [r10 + r8]     the word in the heap
+     cmp  rcx, r15            is it in the heap? Not needed with point 2
+     jae  …
+     mov  rdx, rbp
+     imul rdx, rbp            i * i
+     mov  [rsi + 8*rcx], rdx
+     add  rbp, 1
+     add  r8, 1
+     cmp  rbp, r12
+     jb   d00
+```
+
+500 squares were right in the memory afterwards. From 100 to 500 a push takes about 5 cycles, with three larger blocks among them. A heap of 16 pages takes about 6,000 cycles to set up, once.
 
 Two things don't work today, and I'd like to hear early if they are needed:
 
@@ -2333,14 +2381,14 @@ file are finished when it is written, so no linker has to join them. The calls a
 **Each routine has a theorem of its own**, since the kernel can't evaluate a whole file in one proof. They fit together because the file says beforehand what it claims
 ([placed.hthr](../../lib/native/object/placed.hthr)). For each routine it lists
 
-- where it starts,
+- where it starts, and how many bytes in front of it are [left out](#where-a-routine-starts),
 - its facts: the buffers that it changes, which ones each buffer that it gives back may be, and its words of stack,
 - its code, as literal bytes.
 
 The tables of constants of all routines come before the first one.
 
 `made(layout, x)` says that the compiler gives exactly these bytes and facts for `x`, if all others are as listed. Nothing has to be assumed about the order: a routine may call one that
-comes later, or itself. `file_there` takes one such proof for each routine and a cheap test that each starts where the one before it ends. It says that the file, wherever it is loaded, is a program in
+comes later, or itself. `file_there` takes one such proof for each routine and a cheap test that each starts where the one before it ends, or after its gap. It says that the file, wherever it is loaded, is a program in
 memory, which is all that the theorems of §10 ask for. So one more function in a file is one more theorem, and makes none of the others longer.
 
 `stack` is how many words the caller has to leave free below the function's own. It is a number that the kernel computed, or `None` for a function that calls itself, where the number depends on the

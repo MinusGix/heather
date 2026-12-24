@@ -67,6 +67,8 @@ namespace Native {
         // Whether it only looks at the arguments of another routine, and leaves them where
         // they are.
         guard: Bool,
+        // How many bytes in front of it nobody runs. They are there for the speed (`self::starts` of the machine code).
+        unused: Nat,
         // Where it starts, counted from the start of the code.
         start: Nat,
         facts: Facts,
@@ -200,20 +202,26 @@ namespace Native {
         and_then(m.ok, and_then((pick_code(o.conv, o.sums, o.constants, better)).fits, and_then(same(o.slots(f), m.done.slots), and_then(lines_give(Target::usual, lines)(x.code), and_then(Optimize::calls_no_more(Optimize::usual_tools(rules), x.part), calls_there(o.asks, cs, calls_in(better.code)))))))
     }
 
+    // Each byte is the instruction that stops a program.
+    fn Placed::gap(x: Placed) → List<u8> { replicate(x.unused, 0xcc) }
+
     fn codes(all: List<Placed>) → List<u8> {
         match all {
             Nil => Nil,
-            Cons(x, _) with (rest) => append(x.code, rest)
+            Cons(x, _) with (rest) => append(x.gap, append(x.code, rest))
         }
     }
 
     fn code_of(all: Contents) → List<u8> { append(all.front, codes(all.placed)) }
 
-    // Each routine starts where the one before it ends.
+    // Each routine starts where the one before it ends, or a little later.
     fn laid_out(o: Layout, all: List<Placed>) → Nat → Bool {
         match all {
             Nil => λ _ => true,
-            Cons(x, _) with (rest) => λ at_ => and_then(same(o.start(x.part.f), at_), rest(at_ + len(x.code)))
+            Cons(x, _) with (rest) => λ at_ => {
+                let start := at_ + len(x.gap);
+                and_then(same(o.start(x.part.f), start), rest(start + len(x.code)))
+            }
         }
     }
 
@@ -242,10 +250,12 @@ namespace Native {
             Nil => λ _ _ _ _ i x no => false_elim(none_is_some(_, no)),
             Cons(y, all) with (ih) => λ at_ all_made laid there i x is_ => {
                 let ok := both_true(_, _, laid);
-                let two := Elf::loaded_parts(own, _, y.code, codes(all), there);
+                let start := at_ + len(y.gap);
+                have past: Elf::Loaded(own, after_bytes(base, start), append(y.code, codes(all))) := eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, append(y.code, codes(all))), after_two(base, at_, len(y.gap)), (Elf::loaded_parts(own, _, y.gap, append(y.code, codes(all)), there)).snd);
+                let two := Elf::loaded_parts(own, _, y.code, codes(all), past);
                 match i generalizing (is_) {
                     Zero => eq_subst_r(λ(x: Placed) => PlacedAt(rules, cs, own, base, o, x), some_same(_, _, is_), PlacedAt::mk(all_made.fst, eq_subst_l(λ(n: Nat) => Elf::Loaded(own, after_bytes(base, n), y.code), same_sound(_, _, ok.fst), two.fst))),
-                    Succ(i) => ih(at_ + len(y.code), all_made.snd, ok.snd, eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, codes(all)), after_two(base, at_, len(y.code)), two.snd), i, x, is_)
+                    Succ(i) => ih(start + len(y.code), all_made.snd, ok.snd, eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, codes(all)), after_two(base, start, len(y.code)), two.snd), i, x, is_)
                 }
             }
         }
