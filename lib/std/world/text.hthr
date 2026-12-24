@@ -12,7 +12,7 @@ fn Begins(a, b: Text) → Sort { ∃ rest: Text, b = a ++ rest }
 namespace Begins {
     theorem none(t: Text): Begins(b"", t) { ⟨t, Refl()⟩ }
 
-    theorem all(t: Text): Begins(t, t) { ⟨b"", flip(append_nil(t))⟩ }
+    theorem all(t: Text): Begins(t, t) { ⟨b"", append_nil(t).symm⟩ }
 
     theorem more({ a, b: Text }, h: Begins(a, b), t: Text): Begins(a, b ++ t) {
         let ⟨rest, same⟩ := h;
@@ -56,10 +56,10 @@ theorem each_append<A, S>(body: A → S → S, xs, ys: List<A>, s: S): Loop::run
 
 theorem each_byte_on<S>(body: u8 → S → S, pieces: List<Text>, s: S): Loop::run(Loop::each(λ piece s => Loop::run(Loop::each(body), (piece, s))), (pieces, s)) = Loop::run(Loop::each(body), (pieces.flatten, s)) {
     match pieces {
-        Nil => chain(Loop::each_done(_, s), flip(Loop::each_done(body, s))),
+        Nil => Loop::each_done(_, s).trans(Loop::each_done(body, s)),
         Cons(piece, rest) => {
             rw(Loop::each_unfold(λ piece s => Loop::run(Loop::each(body), (piece, s)), _, Refl(), piece, rest, s), each_byte_on(body, rest, Loop::run(Loop::each(body), (piece, s))));
-            flip(each_append(body, piece, rest.flatten, s))
+            each_append(body, piece, rest.flatten, s)
         },
     }
 }

@@ -16,7 +16,7 @@ namespace BitVec {
         match lt_or_ge(0, toNat(x)) {
             Inl(h) => {
                 have small: toNat(x) < bv_limit(n) := toNat_lt_pow(x);
-                Inr(⟨chain(cong_args(λ(a, b: Nat) => a + b, neg_toNat(x, h), Refl()), sub_add_cancel(_, _, by omega)), h⟩)
+                Inr(⟨cong_args(λ(a, b: Nat) => a + b, neg_toNat(x, h), Refl()).trans(sub_add_cancel(_, _, by omega)), h⟩)
             },
             Inr(h) => {
                 have z: toNat(x) = 0 := by omega;
@@ -143,7 +143,7 @@ namespace BitVec {
     theorem sresize_inj({ n: Nat }, x, y: BitVec(n), m: Nat, le: n <= m, h: sresize(x, m) = sresize(y, m)): x = y { by omega }
 
     // The same, with the sign read before the word is made longer.
-    theorem magnitude_before_sresize({ n: Nat }, x: BitVec(n), m: Nat, le: n <= m): Bool::select(sign_bit(x), neg(sresize(x, m)), sresize(x, m)) = resize(magnitude(x), m) { chain(map_eq(λ(s: Bool) => Bool::select(s, neg(sresize(x, m)), sresize(x, m)), _, _, flip(sign_bit_sresize(x, m, le))), magnitude_sresize(x, m, le)) }
+    theorem magnitude_before_sresize({ n: Nat }, x: BitVec(n), m: Nat, le: n <= m): Bool::select(sign_bit(x), neg(sresize(x, m)), sresize(x, m)) = resize(magnitude(x), m) { map_eq(λ(s: Bool) => Bool::select(s, neg(sresize(x, m)), sresize(x, m)), _, _, sign_bit_sresize(x, m, le).symm).trans(magnitude_sresize(x, m, le)) }
 
     theorem repeat_bit_tabulate(w: Nat, s: Bool): repeat_bit(s, n := w) = tabulate(w, λ i => s) {
         match w {
@@ -156,8 +156,8 @@ namespace BitVec {
     theorem sresize_signed({ n: Nat }, c: Bool, q: BitVec(n), m: Nat, le: n <= m, h: toNat(q) + toNat(q) < bv_limit(n) + of_bit(c)): sresize(Bool::select(c, neg(q), q), m) = Bool::select(c, neg(resize(q, m)), resize(q, m)) { by omega }
 
     theorem resize_neg_extra(n, k: Nat, x: BitVec(n + k)): resize(neg(x), n) = neg(resize(x, n)) {
-        have z: truncate(n, k, zero()) = zero(n := n) := chain(flip(resize_truncate(n, k, zero())), resize_zero_of_toNat(zero(), n, toNat_zero(n + k)));
-        chain(resize_truncate(n, k, neg(x)), chain(truncate_sub(n, k, zero(), x), cong_args(λ(a, b: BitVec(n)) => sub(a, b), z, flip(resize_truncate(n, k, x)))))
+        have z: truncate(n, k, zero()) = zero(n := n) := resize_truncate(n, k, zero()).symm.trans(resize_zero_of_toNat(zero(), n, toNat_zero(n + k)));
+        resize_truncate(n, k, neg(x)).trans(truncate_sub(n, k, zero(), x).trans(cong_args(λ(a, b: BitVec(n)) => sub(a, b), z, resize_truncate(n, k, x).symm)))
     }
 
     // The low bits of a negated word depend only on the low bits of the word.

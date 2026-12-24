@@ -1,0 +1,293 @@
+// What code without types does (`Raw`), and that the code with types which `typed` finds does the same.
+//
+// The step writes code without types, and there everything is a list of values by number. So a proof about the step says
+// nothing of scopes, places and ways, and this file says it once for all code.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::read;
+import native::program;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            fn vals_at(t: Table<Value>, xs: List<Nat>) → Option<List<Value>> {
+                match xs {
+                    Nil => Some(Nil),
+                    Cons(x, _) with (ih) => Option::bind(Table::get(t, x), |v| Option::map(ih, |vs| Cons(v, vs)))
+                }
+            }
+
+            // It goes on behind a label, or it has left.
+            fn Then(j: Nat, on: Sort, k: Nat, ys, zs: List<Value>) → Sort {
+                match j {
+                    Zero => on,
+                    Succ(j) => Pair<k == j, ys == zs>
+                }
+            }
+
+            fn One_round(body: Table<Value> → Nat → List<Value> → Sort, t: Table<Value>, s: List<Value>, x: Or<List<Value>, Pair<Nat, List<Value>>>) → Sort {
+                match x {
+                    Inl(next) => body(Table::push_all(s)(t), 0, next),
+                    Inr(r) => body(Table::push_all(s)(t), Succ(r.fst), r.snd)
+                }
+            }
+
+            // From these values it leaves to the label `k` with the values `ys`.
+            fn Raw_goes(D: Does(), c: Raw) → Table<Value> → Nat → List<Value> → Sort {
+                match c {
+                    jump(l, xs) => |t, k, ys| Pair<k == l, vals_at(t, xs) == Some(ys)>,
+                    set(o, xs, _) with (rest) => |t, k, ys| Exists<Vals(native::op::Native::takes(o))>(|v| Pair<Pair<vals_at(t, xs) == Some(listed(native::op::Native::takes(o))(v)), native::op::Native::Fine(o)(v)>, rest(Table::push(t, Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), k, ys)>),
+                    branch(c, _, _) with (yes, no) => |t, k, ys| Exists<Bool>(|b| Pair<Table::get(t, c) == Some(Value::mk(Ty::bit, b)), Taken(b, yes(t, k, ys), no(t, k, ys))>),
+                    block(_, _, _) with (first, then) => |t, k, ys| Exists<Nat>(|j| Exists<List<Value>>(|zs| Pair<first(t, j, zs), Then(j, then(Table::push_all(zs)(t), k, ys), k, ys, zs)>)),
+                    repeat(_, start_, _) with (body) => |t, k, ys| Exists<List<Value>>(|s| Pair<vals_at(t, start_) == Some(s), Rounds::<List<Value>, Pair<Nat, List<Value>>>(One_round(body, t), s, (k, ys))>),
+                    call(f, xs, to) => |t, k, ys| Exists<Nat>(|j| Exists<List<Value>>(|vs| Pair<Pair<vals_at(t, xs) == Some(vs), nth(to, j) == Some(k)>, Does_so(D, f, vs, j, ys)>))
+                }
+            }
+
+            // # With types
+            theorem listed_inj(us: List<Ty>): (v, w: Vals(us)) → listed(us)(v) == listed(us)(w) → v == w {
+                match us {
+                    Nil => |v, w, _| Refl(),
+                    Cons(u, us) with (ih) => |v, w, is| {
+                        let both = cons_inj(_, _, _, _, is);
+                        both_same(Value::inj(u, v.fst, w.fst, both.fst), ih(v.snd, w.snd, both.snd))
+                    }
+                }
+            }
+
+            fn typed_if(ts: Scope(), t: Ty, n: Nat, o: Option<Ty>) → Table::get(ts, n) == o → Option<Native::Place(ts, t)> {
+                match o {
+                    None => |_| None,
+                    Some(u) => |e| match same_ty(u, t) {
+                        None => None,
+                        Some(p) => Some(place_is(ts, t, u, n, e, p))
+                    }
+                }
+            }
+
+            theorem number_if(ts: Scope(), t: Ty, n: Nat, p: Native::Place(ts, t), o: Option<Ty>): (e: Table::get(ts, n) == o) → typed_if(ts, t, n, o)(e) == Some(p) → p.n == n {
+                match o {
+                    None => |_, is| Option::none_ne_some(p, is, _),
+                    Some(u) => |e| match same_ty(u, t) {
+                        None => |is| Option::none_ne_some(p, is, _),
+                        Some(q) => |is| mapped(|p: Native::Place(ts, t)| p.n, Option::some_inj(place_is(ts, t, u, n, e, q), p, is))
+                    }
+                }
+            }
+
+            theorem place_number(ts: Scope(), t: Ty, n: Nat, p: Native::Place(ts, t), is: typed_place(ts, t, n) == Some(p)): p.n == n { number_if(ts, t, n, p, Table::get(ts, n))(Refl(), is) }
+
+            theorem place_there({ ts: Scope() }, { t: Ty }, e: Env(ts), n: Nat, p: Native::Place(ts, t), is: typed_place(ts, t, n) == Some(p)): Table::get(e.vals, n) == Some(Value::mk(t, Native::look(e, p))) { Eq::trans(mapped(Table::get(e.vals), place_number(ts, t, n, p, is)), look_held(e, p)) }
+
+            theorem places_there({ ts: Scope() }, e: Env(ts), us: List<Ty>): (xs: List<Nat>) → (ps: Native::Places(ts, us)) → typed_places(ts, us)(xs) == Some(ps) → vals_at(e.vals, xs) == Some(listed(us)(Native::read(us, e)(ps))) {
+                match us {
+                    Nil => |xs| match xs {
+                        Nil => |ps, _| Refl(),
+                        Cons(_, _) => |ps, is| Option::none_ne_some(ps, is, _)
+                    },
+                    Cons(u, us) with (ih) => |xs| match xs {
+                        Nil => |ps, is| Option::none_ne_some(ps, is, _),
+                        Cons(x, xs) => |ps, is| {
+                            let p = Option::bind_split(_, _, _, is);
+                            let q = Option::map_split(_, _, _, p.proof.right);
+                            let one = place_there(e, x, p.witness, p.proof.left);
+                            let more = ih(xs, q.witness, q.proof.left);
+                            let here: vals_at(e.vals, Cons(x, xs)) == Some(listed(Cons(u, us))(Native::read(Cons(u, us), e)((p.witness, q.witness)))) = mapped(|o: Option<Value>| Option::bind(o, |v| Option::map(vals_at(e.vals, xs), |vs| Cons(v, vs))), one).trans(mapped(|o: Option<List<Value>>| Option::map(o, |vs| Cons(Value::mk(u, Native::look(e, p.witness)), vs)), more));
+                            here.trans(mapped(|ps: Native::Places(ts, Cons(u, us))| Some(listed(Cons(u, us))(Native::read(Cons(u, us), e)(ps))), q.proof.right))
+                        }
+                    }
+                }
+            }
+
+            // # Labels
+            theorem label_there(outs: Ways()): (l: Nat) → (f: Found_label(outs)) → label_of(outs)(l) == Some(f) → (v: Vals(f.us)) → returned(outs)(leave(outs, f.us, f.at)(v)) == (l, listed(f.us)(v)) {
+                match outs {
+                    Nil => |l, f, is, v| Option::none_ne_some(f, is, _),
+                    Cons(us, outs) with (ih) => |l| match l {
+                        Zero => |f, is| carry(|f: Found_label(Cons(us, outs))| (v: Vals(f.us)) → returned(Cons(us, outs))(leave(Cons(us, outs), f.us, f.at)(v)) == (0, listed(f.us)(v)), _, _, Option::some_inj(_, _, is), |v| Refl()),
+                        Succ(l) => |f, is| {
+                            let g = Option::map_split(_, _, _, is);
+                            carry(|f: Found_label(Cons(us, outs))| (v: Vals(f.us)) → returned(Cons(us, outs))(leave(Cons(us, outs), f.us, f.at)(v)) == (Succ(l), listed(f.us)(v)), _, _, g.proof.right, |v| mapped(|r: Pair<Nat, List<Value>>| (Succ(r.fst), r.snd), ih(l, g.witness, g.proof.left, v)))
+                        }
+                    }
+                }
+            }
+
+            theorem label_carried(outs: Ways(), us, o: List<Ty>, p: us == o, at_: In<List<Ty>>(outs, us), l: Nat, is: (v: Vals(us)) → returned(outs)(leave(outs, us, at_)(v)) == (l, listed(us)(v))): (v: Vals(o)) → returned(outs)(leave(outs, o, carry(|us: List<Ty>| In<List<Ty>>(outs, us), us, o, p, at_))(v)) == (l, listed(o)(v)) { J(|o: List<Ty>, p: us == o| (v: Vals(o)) → returned(outs)(leave(outs, o, carry(|us: List<Ty>| In<List<Ty>>(outs, us), us, o, p, at_))(v)) == (l, listed(o)(v)), is, p) }
+
+            // Which way it was, and with what.
+            theorem way_first({ us: List<Ty> }, { outs: Ways() }, x: Left(Cons(us, outs)), zs: List<Value>, is: returned(Cons(us, outs))(x) == (0, zs)): Exists<Vals(us)>(|v| Pair<x == Inl(v), listed(us)(v) == zs>) {
+                match x {
+                    Inl(v) => ⟨v, (Refl(), mapped(|r: Pair<Nat, List<Value>>| r.snd, is))⟩,
+                    Inr(_) => false_elim(succ_ne_zero(_, mapped(|r: Pair<Nat, List<Value>>| r.fst, is)))
+                }
+            }
+
+            theorem way_later({ us: List<Ty> }, { outs: Ways() }, x: Left(Cons(us, outs)), j: Nat, zs: List<Value>, is: returned(Cons(us, outs))(x) == (Succ(j), zs)): Exists<Left(outs)>(|y| Pair<x == Inr(y), returned(outs)(y) == (j, zs)>) {
+                match x {
+                    Inl(v) => false_elim(succ_ne_zero(_, mapped(|r: Pair<Nat, List<Value>>| r.fst, is).symm)),
+                    Inr(y) => ⟨y, (Refl(), Pair::ext(_, _, succ_inj(_, _, mapped(|r: Pair<Nat, List<Value>>| r.fst, is)), mapped(|r: Pair<Nat, List<Value>>| r.snd, is)))⟩
+                }
+            }
+
+            theorem routes_there(outs, os: Ways()): (to: List<Nat>) → (ls: Routes(outs, os)) → typed_routes(outs, os)(to) == Some(ls) → (x: Left(os)) → (j, k: Nat) → (ys: List<Value>) → returned(os)(x) == (j, ys) → nth(to, j) == Some(k) → returned(outs)(route(outs, os)(ls, x)) == (k, ys) {
+                match os {
+                    Nil => |to, ls, _, x, j, k, ys, _, _| false_elim(x),
+                    Cons(o, os) with (ih) => |to| match to {
+                        Nil => |ls, is, x, j, k, ys, _, _| Option::none_ne_some(ls, is, _),
+                        Cons(l, to) => |ls, is, x, j, k, ys| {
+                            let f = Option::bind_split(_, _, _, is);
+                            let p = Option::bind_split(_, _, _, f.proof.right);
+                            let more = Option::map_split(_, _, _, p.proof.right);
+                            let first = label_carried(outs, f.witness.us, o, p.witness, f.witness.at, l, label_there(outs)(l, f.witness, f.proof.left));
+                            let ls2: Routes(outs, Cons(o, os)) = (carry(|us: List<Ty>| In<List<Ty>>(outs, us), f.witness.us, o, p.witness, f.witness.at), more.witness);
+                            carry(|ls: Routes(outs, Cons(o, os))| returned(Cons(o, os))(x) == (j, ys) → nth(Cons(l, to), j) == Some(k) → returned(outs)(route(outs, Cons(o, os))(ls, x)) == (k, ys), _, _, more.proof.right, match j {
+                                Zero => |way, at_| {
+                                    let v = way_first(x, ys, way);
+                                    let same_ = both_same(Option::some_inj(_, _, at_), v.proof.snd);
+                                    mapped(|x: Left(Cons(o, os))| returned(outs)(route(outs, Cons(o, os))(ls2, x)), v.proof.fst).trans(first(v.witness).trans(same_))
+                                },
+                                Succ(j) => |way, at_| {
+                                    let y = way_later(x, j, ys, way);
+                                    mapped(|x: Left(Cons(o, os))| returned(outs)(route(outs, Cons(o, os))(ls2, x)), y.proof.fst).trans(ih(to, more.witness, more.proof.left, y.witness, j, k, ys, y.proof.snd, at_))
+                                }
+                            })
+                        }
+                    }
+                }
+            }
+
+            // # The same with types
+            // What a loop does with lists of values it does with typed ones.
+            theorem rounds_typed(us: List<Ty>, outs: Ways(), a: List<Value> → Or<List<Value>, Pair<Nat, List<Value>>> → Sort, b: Vals(us) → Or<Vals(us), Left(outs)> → Sort,
+                one: (s: Vals(us)) → (j: Nat) → (zs: List<Value>) → a(listed(us)(s), match j {
+                    Zero => Inl(zs),
+                    Succ(j) => Inr((j, zs))
+                }) → Exists<Left(Cons(us, outs))>(|x| Pair<returned(Cons(us, outs))(x) == (j, zs), b(s, x)>), s: List<Value>, r: Pair<Nat, List<Value>>, go: Rounds::<List<Value>, Pair<Nat, List<Value>>>(a, s, r)): (v: Vals(us)) → listed(us)(v) == s → Exists<Left(outs)>(|y| Pair<returned(outs)(y) == r, Rounds::<Vals(us), Left(outs)>(b, v, y)>)
+            {
+                match go {
+                    last(s, r, h) => |v, is| {
+                        let x = one(v, Succ(r.fst), r.snd, carry(|s: List<Value>| a(s, Inr(r)), _, _, is, h));
+                        let y = way_later(x.witness, r.fst, r.snd, x.proof.fst);
+                        ⟨y.witness, (y.proof.snd, Rounds::last(v, y.witness, carry(|x: Left(Cons(us, outs))| b(v, x), _, _, y.proof.fst, x.proof.snd)))⟩
+                    },
+                    next(s, t, r, h, _) with (ih) => |v, is| {
+                        let x = one(v, 0, t, carry(|s: List<Value>| a(s, Inl(t)), _, _, is, h));
+                        let w = way_first(x.witness, t, x.proof.fst);
+                        let more = ih(w.witness, w.proof.snd);
+                        ⟨more.witness, (more.proof.fst, Rounds::next(v, w.witness, more.witness, carry(|x: Left(Cons(us, outs))| b(v, x), _, _, w.proof.fst, x.proof.snd), more.proof.snd))⟩
+                    }
+                }
+            }
+
+            fn Typed_goes(D: Does(), c: Raw) → Sort { (outs: Ways()) → (ts: Scope()) → (d: Code(outs, ts)) → typed(c)(outs, ts) == Some(d) → (e: Env(ts)) → (k: Nat) → (ys: List<Value>) → Raw_goes(D, c)(e.vals, k, ys) → Exists<Left(outs)>(|r| Pair<returned(outs)(r) == (k, ys), Native::Goes(D, outs, ts, d)(e, r)>) }
+
+            theorem pushed_vals(us: List<Ty>): (ts: Scope()) → (e: Env(ts)) → (v: Vals(us)) → (push_vals(us)(ts, e, v)).vals == Table::push_all(listed(us)(v))(e.vals) {
+                match us {
+                    Nil => |ts, e, v| Refl(),
+                    Cons(u, us) with (ih) => |ts, e, v| ih(Table::push(ts, u), Native::push(e, v.fst), v.snd)
+                }
+            }
+
+            // Somewhere it leaves to the label `k` with `ys`.
+            fn Leaves_so(outs: Ways(), k: Nat, ys: List<Value>, P: Left(outs) → Sort) → Sort { Exists<Left(outs)>(|r| Pair<returned(outs)(r) == (k, ys), P(r)>) }
+
+            theorem branch_typed(D: Does(), outs: Ways(), ts: Scope(), e: Env(ts), k: Nat, ys: List<Value>, c: Native::Place(ts, Ty::bit), a, b: Code(outs, ts), A, B: Sort, ya: A → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, a)(e)), yb: B → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, b)(e)), way: Bool, sees: Native::look(e, c) == way): Taken(way, A, B) → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, Code::branch(outs, ts, c, a, b))(e)) {
+                match way {
+                    true => |h| {
+                        let x = ya(h);
+                        ⟨x.witness, (x.proof.fst, carry(|t: Bool| Taken(t, Native::Goes(D, outs, ts, a)(e, x.witness), Native::Goes(D, outs, ts, b)(e, x.witness)), _, _, sees.symm, x.proof.snd))⟩
+                    },
+                    false => |h| {
+                        let x = yb(h);
+                        ⟨x.witness, (x.proof.fst, carry(|t: Bool| Taken(t, Native::Goes(D, outs, ts, a)(e, x.witness), Native::Goes(D, outs, ts, b)(e, x.witness)), _, _, sees.symm, x.proof.snd))⟩
+                    }
+                }
+            }
+
+            theorem block_typed(D: Does(), outs: Ways(), ts: Scope(), us: List<Ty>, e: Env(ts), a: Code(Cons(us, outs), ts), b: Code(outs, Table::push_all(us)(ts)), k: Nat, ys, zs: List<Value>, On: Table<Value> → Sort, then: (v: Vals(us)) → On((push_vals(us)(ts, e, v)).vals) → Leaves_so(outs, k, ys, Native::Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v))), j: Nat): Leaves_so(Cons(us, outs), j, zs, Native::Goes(D, Cons(us, outs), ts, a)(e)) → Then(j, On(Table::push_all(zs)(e.vals)), k, ys, zs) → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, Code::block(outs, ts, us, a, b))(e)) {
+                match j {
+                    Zero => |x, on| {
+                        let v = way_first(x.witness, zs, x.proof.fst);
+                        let more = then(v.witness, carry(On, _, _, pushed_vals(us)(ts, e, v.witness).trans(mapped(|zs: List<Value>| Table::push_all(zs)(e.vals), v.proof.snd)), on));
+                        ⟨more.witness, (more.proof.fst, ⟨Inl(v.witness), (carry(Native::Goes(D, Cons(us, outs), ts, a)(e), _, _, v.proof.fst, x.proof.snd), more.proof.snd)⟩)⟩
+                    },
+                    Succ(j) => |x, on| {
+                        let y = way_later(x.witness, j, zs, x.proof.fst);
+                        ⟨y.witness, (y.proof.snd.trans(both_same(on.fst.symm, on.snd.symm)), ⟨Inr(y.witness), (carry(Native::Goes(D, Cons(us, outs), ts, a)(e), _, _, y.proof.fst, x.proof.snd), Refl())⟩)⟩
+                    }
+                }
+            }
+
+            // **If the code without types leaves so, then the code with types does.**
+            theorem typed_goes(D: Does(), c: Raw): Typed_goes(D, c) {
+                match c {
+                    jump(l, xs) => |outs, ts, d, is, e, k, ys, h| {
+                        let f = Option::bind_split(_, _, _, is);
+                        let p = Option::map_split(_, _, _, f.proof.right);
+                        let v = Native::read(f.witness.us, e)(p.witness);
+                        let same_ = Option::some_inj(_, _, places_there(e, f.witness.us)(xs, p.witness, p.proof.left).symm.trans(h.snd));
+                        carry(|d: Code(outs, ts)| Exists<Left(outs)>(|r| Pair<returned(outs)(r) == (k, ys), Native::Goes(D, outs, ts, d)(e, r)>), _, _, p.proof.right, ⟨leave(outs, f.witness.us, f.witness.at)(v), (Eq::trans(label_there(outs)(l, f.witness, f.proof.left, v), both_same(h.fst, same_)), Refl())⟩)
+                    },
+                    set(o, xs, rest_) with (rest) => |outs, ts, d, is, e, k, ys, h| {
+                        let p = Option::bind_split(_, _, _, is);
+                        let q = Option::map_split(_, _, _, p.proof.right);
+                        let us = native::op::Native::takes(o);
+                        let v = Native::read(us, e)(p.witness);
+                        let same_: v == h.witness = listed_inj(us)(_, _, Option::some_inj(_, _, Eq::trans(places_there(e, us)(xs, p.witness, p.proof.left), h.proof.fst.fst)));
+                        let on = carry(|v: Vals(us)| Pair<native::op::Native::Fine(o)(v), Raw_goes(D, rest_)(Table::push(e.vals, Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), k, ys)>, _, _, same_.symm, (h.proof.fst.snd, h.proof.snd));
+                        let more = rest(outs, Table::push(ts, native::op::Native::gives(o)), q.witness, q.proof.left, Native::push(e, native::op::Native::compute(o)(v)), k, ys, on.snd);
+                        carry(|d: Code(outs, ts)| Exists<Left(outs)>(|r| Pair<returned(outs)(r) == (k, ys), Native::Goes(D, outs, ts, d)(e, r)>), _, _, q.proof.right, ⟨more.witness, (more.proof.fst, (on.fst, more.proof.snd))⟩)
+                    },
+                    branch(c, _, _) with (yes, no) => |outs, ts, d, is, e, k, ys, h| {
+                        let p = Option::bind_split(_, _, _, is);
+                        let a = Option::bind_split(_, _, _, p.proof.right);
+                        let b = Option::map_split(_, _, _, a.proof.right);
+                        let sees = Value::inj(Ty::bit, _, _, Option::some_inj(_, _, place_there(e, c, p.witness, p.proof.left).symm.trans(h.proof.fst)));
+                        carry(|d: Code(outs, ts)| Exists<Left(outs)>(|r| Pair<returned(outs)(r) == (k, ys), Native::Goes(D, outs, ts, d)(e, r)>), _, _, b.proof.right, branch_typed(D, outs, ts, e, k, ys, p.witness, a.witness, b.witness, _, _, yes(outs, ts, a.witness, a.proof.left, e, k, ys), no(outs, ts, b.witness, b.proof.left, e, k, ys), h.witness, sees)(h.proof.snd))
+                    },
+                    block(us, _, then_) with (first, then) => |outs, ts, d, is, e, k, ys, h| {
+                        let a = Option::bind_split(_, _, _, is);
+                        let b = Option::map_split(_, _, _, a.proof.right);
+                        let x = first(Cons(us, outs), ts, a.witness, a.proof.left, e, h.witness, h.proof.witness, h.proof.proof.fst);
+                        carry(|d: Code(outs, ts)| Exists<Left(outs)>(|r| Pair<returned(outs)(r) == (k, ys), Native::Goes(D, outs, ts, d)(e, r)>), _, _, b.proof.right, block_typed(D, outs, ts, us, e, a.witness, b.witness, k, ys, h.proof.witness, |t| Raw_goes(D, then_)(t, k, ys), |v| then(outs, Table::push_all(us)(ts), b.witness, b.proof.left, push_vals(us)(ts, e, v), k, ys), h.witness)(x, h.proof.proof.snd))
+                    },
+                    repeat(us, start_, body_) with (body) => |outs, ts, d, is, e, k, ys, h| {
+                        let p = Option::bind_split(_, _, _, is);
+                        let b = Option::map_split(_, _, _, p.proof.right);
+                        let v = Native::read(us, e)(p.witness);
+                        let same_ = Option::some_inj(_, _, places_there(e, us)(start_, p.witness, p.proof.left).symm.trans(h.proof.fst));
+                        let one: (s: Vals(us)) → (j: Nat) → (zs: List<Value>) → One_round(Raw_goes(D, body_), e.vals, listed(us)(s), match j {
+                            Zero => Inl(zs),
+                            Succ(j) => Inr((j, zs))
+                        }) → Leaves_so(Cons(us, outs), j, zs, Native::Goes(D, Cons(us, outs), Table::push_all(us)(ts), b.witness)(push_vals(us)(ts, e, s))) = |s, j, zs| match j {
+                            Zero => |h| body(Cons(us, outs), Table::push_all(us)(ts), b.witness, b.proof.left, push_vals(us)(ts, e, s), 0, zs, carry(|t: Table<Value>| Raw_goes(D, body_)(t, 0, zs), _, _, pushed_vals(us)(ts, e, s), h)),
+                            Succ(j) => |h| body(Cons(us, outs), Table::push_all(us)(ts), b.witness, b.proof.left, push_vals(us)(ts, e, s), Succ(j), zs, carry(|t: Table<Value>| Raw_goes(D, body_)(t, Succ(j), zs), _, _, pushed_vals(us)(ts, e, s), h))
+                        };
+                        let go = rounds_typed(us, outs, One_round(Raw_goes(D, body_), e.vals), |s, x| Native::Goes(D, Cons(us, outs), Table::push_all(us)(ts), b.witness)(push_vals(us)(ts, e, s), x), one, h.witness, (k, ys), h.proof.snd, v, same_);
+                        carry(|d: Code(outs, ts)| Exists<Left(outs)>(|r| Pair<returned(outs)(r) == (k, ys), Native::Goes(D, outs, ts, d)(e, r)>), _, _, b.proof.right, go)
+                    },
+                    call(f, xs, to) => |outs, ts, d, is, e, k, ys, h| {
+                        let p = Option::bind_split(_, _, _, is);
+                        let ls = Option::map_split(_, _, _, p.proof.right);
+                        let v = Native::read(f.params, e)(p.witness);
+                        let does_ = h.proof.proof.snd;
+                        let x = does_.proof.witness;
+                        let same_: does_.witness == v = listed_inj(f.params)(_, _, does_.proof.proof.fst.fst.trans(Option::some_inj(_, _, Eq::trans(h.proof.proof.fst.fst, places_there(e, f.params)(xs, p.witness, p.proof.left)))));
+                        let did = carry(|v: Vals(f.params)| D(f, v, x), _, _, same_, does_.proof.proof.snd);
+                        carry(|d: Code(outs, ts)| Exists<Left(outs)>(|r| Pair<returned(outs)(r) == (k, ys), Native::Goes(D, outs, ts, d)(e, r)>), _, _, ls.proof.right, ⟨route(outs, f.ways)(ls.witness, x), (routes_there(outs, f.ways)(to, ls.witness, ls.proof.left, x, h.witness, k, ys, does_.proof.proof.fst.snd, h.proof.proof.fst.snd), ⟨x, (did, Refl())⟩)⟩)
+                    }
+                }
+            }
+        }
+    }
+}

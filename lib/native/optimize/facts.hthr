@@ -146,7 +146,7 @@ namespace Native {
             }
         }
 
-        theorem only_word({ n: Nat }, r: Range, x: BitVec(n), i: Within(r, x.toNat())): Agrees(one_of(Range::single(r), Some(BitVec::ofNat(r.lo)), None), x) { either_way(|o: Option<BitVec(n)>| Agrees(o, x), _, _, _, |t| chain(flip(BitVec::ofNat_toNat(x)), mapped(|m: Nat| BitVec::ofNat(m, n := n), le_antisym(_, _, carry(|m: Nat| x.toNat() <= m, _, _, flip(same_sound(r.lo, r.hi, t)), i.snd), i.fst))), |_| ()) }
+        theorem only_word({ n: Nat }, r: Range, x: BitVec(n), i: Within(r, x.toNat())): Agrees(one_of(Range::single(r), Some(BitVec::ofNat(r.lo)), None), x) { either_way(|o: Option<BitVec(n)>| Agrees(o, x), _, _, _, |t| Eq::trans(BitVec::ofNat_toNat(x), mapped(|m: Nat| BitVec::ofNat(m, n := n), le_antisym(_, _, carry(|m: Nat| x.toNat() <= m, _, _, same_sound(r.lo, r.hi, t), i.snd), i.fst))), |_| ()) }
 
         theorem only_value_right(t: Ty): (a: Fact(t)) → (v: Val(t)) → FactIs(t)(a, v) → Agrees(only_value(t)(a), v) {
             match t {

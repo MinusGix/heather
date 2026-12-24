@@ -90,7 +90,7 @@ namespace Native {
 
     fn zero_page → List<u8> { replicate(4096, 0) }
 
-    theorem zeros_over(page: List<u8>, long: len(page) = 4096): copy_over(page, zero_page) = zero_page { copied_whole(page, zero_page, chain(long, flip(len_replicate(4096, _)))) }
+    theorem zeros_over(page: List<u8>, long: len(page) = 4096): copy_over(page, zero_page) = zero_page { copied_whole(page, zero_page, long.trans(len_replicate(4096, _).symm)) }
 
     theorem page_small(page: List<u8>, long: len(page) = 4096): len(page) < pow(2, 64) { by omega }
 

@@ -68,7 +68,7 @@ theorem Growing::first_page_right(h: Growing, low: 512 * (1: u64) <= most_words 
             have zero: h.long.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, none);
             have long: g.long.toNat() = 512 := first_long(zero, more.long, Refl());
             let p := g.put_right(0, 0, some_below(long));
-            have long2: (Growing::put(g, 0, 0)).long.toNat() = 512 := trans(_, _, _, cong(λ(x: u64) => x.toNat(), _, _, p.long), long);
+            have long2: (Growing::put(g, 0, 0)).long.toNat() = 512 := cong(λ(x: u64) => x.toNat(), _, _, p.long).trans(long);
             Began {
                 held: {
                     rw(long2);
@@ -161,13 +161,13 @@ theorem Block::older({ q: Piece }, { ps: List<Piece> }, { n: Nat }, { b: u64 }, 
         held: t.held,
         found: t.found,
         size: t.size,
-        free: trans(_, _, _, sym(_, _, same(b.toNat())), t.free),
-        blocks: λ c => trans(_, _, _, t.blocks(c), match eq_dec(c, b.toNat()) {
+        free: Eq::trans(same(b.toNat()), t.free),
+        blocks: λ c => Eq::trans(t.blocks(c), match eq_dec(c, b.toNat()) {
             Inl(is) => {
                 rw(is);
-                trans(_, _, _, Contents::here(_, _, Some(t.found)), sym(_, _, Contents::here(_, _, Some(t.found))))
+                Eq::trans(Contents::here(_, _, Some(t.found)), Contents::here(_, _, Some(t.found)))
             },
-            Inr(not) => trans(_, _, _, Contents::other(_, _, Some(t.found), not), trans(_, _, _, same(c), sym(_, _, Contents::other(_, _, Some(t.found), not))))
+            Inr(not) => Contents::other(_, _, Some(t.found), not).trans(same(c).trans(Contents::other(_, _, Some(t.found), not).symm))
         })
     }
 }
@@ -273,7 +273,7 @@ theorem small_page(n: u64, small: n.toNat() <= Space::most): 1 <= enough_for(n) 
 
 theorem Unchanged::holds({ h, after: Growing }, a: Unchanged(h, after), { ps: List<Piece> }, holds: Has_pieces(h, ps)): Has_pieces(after, ps) {
     match holds {
-        Inl(nothing) => Inl(Nothing_yet::mk(trans(_, _, _, a.long, nothing.long), nothing.none)),
+        Inl(nothing) => Inl(Nothing_yet::mk(a.long.trans(nothing.long), nothing.none)),
         Inr(held) => Inr(a.held(held))
     }
 }
@@ -359,12 +359,12 @@ theorem Growing::take_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h, ps
 // # Reading and writing a word
 theorem part_of_part(xs: List<u64>, start, size, c, m: Nat, inside: c + m <= size, room: start + size <= len(xs)): List::part(List::part(xs, start, size), c, m) = List::part(xs, start + c, m) {
     have long: len(List::part(xs, start, size)) = size := List::len_part(xs, start, size, room);
-    List::by_nth(_, _, trans(_, _, _, List::len_part(_, c, m, by omega), sym(_, _, List::len_part(xs, start + c, m, by omega))), λ i => match lt_or_ge(i, m) {
-        Inl(low) => trans(_, _, _, List::nth_start(_, m, i, low), trans(_, _, _, List::nth_from(_, c, i), trans(_, _, _, List::nth_start(_, size, c + i, by omega), trans(_, _, _, List::nth_from(xs, start, c + i), trans(_, _, _, cong(λ(k: Nat) => nth(xs, k), _, _, (by omega: start + (c + i) = start + c + i)), sym(_, _, trans(_, _, _, List::nth_start(_, m, i, low), List::nth_from(xs, start + c, i)))))))),
-        Inr(past) => trans(_, _, _, nth_past_end(_, i, by omega), sym(_, _, nth_past_end(_, i, {
+    List::by_nth(_, _, Eq::trans(List::len_part(_, c, m, by omega), List::len_part(xs, start + c, m, by omega).symm), λ i => match lt_or_ge(i, m) {
+        Inl(low) => Eq::trans(List::nth_start(_, m, i, low), Eq::trans(List::nth_from(_, c, i), Eq::trans(List::nth_start(_, size, c + i, by omega), Eq::trans(List::nth_from(xs, start, c + i), Eq::trans(cong(λ(k: Nat) => nth(xs, k), _, _, (by omega: start + (c + i) = start + c + i)), List::nth_start(_, m, i, low).trans(List::nth_from(xs, start + c, i))))))),
+        Inr(past) => Eq::trans(nth_past_end(_, i, by omega), nth_past_end(_, i, {
             rw(List::len_part(xs, start + c, m, by omega));
             past
-        })))
+        }))
     })
 }
 
@@ -384,7 +384,7 @@ theorem place(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNa
     let p := f.p;
     have from := f.from;
     let c := b - p.start;
-    let l := State::lying(p.heap, c, ws, trans(_, _, _, sym(_, _, f.is), had));
+    let l := State::lying(p.heap, c, ws, Eq::trans(f.is, had));
     let mine := held.stored(f.i, len(ps) - (f.i + 1), p, f.at, {
         have low := nth_some_below(ps, f.i, p, f.at);
         by omega
@@ -402,10 +402,10 @@ theorem place(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNa
         l: l,
         words: {
             have here: ws = List::part(p.words, c, l.m.toNat()) := l.is;
-            have whole: List::part(p.words, c, l.m.toNat()) = List::part(h.space.words, p.start + c, l.m.toNat()) := trans(_, _, _, cong(λ(xs: List<u64>) => List::part(xs, c, l.m.toNat()), _, _, sym(_, _, mine.here)), part_of_part(h.space.words, p.start, p.size, c, l.m.toNat(), inside, by omega));
+            have whole: List::part(p.words, c, l.m.toNat()) = List::part(h.space.words, p.start + c, l.m.toNat()) := Eq::trans(cong(λ(xs: List<u64>) => List::part(xs, c, l.m.toNat()), _, _, mine.here), part_of_part(h.space.words, p.start, p.size, c, l.m.toNat(), inside, by omega));
             rw((by omega: p.start + c = b)) in whole;
             rw(long);
-            trans(_, _, _, here, whole)
+            here.trans(whole)
         },
         end: by omega,
         low: by omega
@@ -417,7 +417,7 @@ theorem Place::word({ h: Growing }, { ps: List<Piece> }, { b, i: u64 }, { ws: Li
     have end := t.end;
     have small := h.small;
     have sum: (b + i).toNat() = b.toNat() + i.toNat() := by omega;
-    ⟨sum, by omega, trans(_, _, _, cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, t.words), trans(_, _, _, List::nth_start(_, _, _, low), trans(_, _, _, List::nth_from(_, _, _), cong(λ(k: Nat) => nth(h.space.words, k), _, _, sym(_, _, sum)))))⟩
+    ⟨sum, by omega, cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, t.words).trans(List::nth_start(_, _, _, low).trans(List::nth_from(_, _, _).trans(cong(λ(k: Nat) => nth(h.space.words, k), _, _, sum.symm))))⟩
 }
 
 struct Wrote_word(ps: List<Piece>, b: Nat, ys: List<u64>, after: Growing) {
@@ -431,7 +431,7 @@ theorem store_word({ count: u64 }, s: Own(count), c: u64, i, k: Nat, x: u64, ws:
     let l := State::lying(s, c.toNat(), ws, had);
     have ⟨words, _⟩ := State::store_words(s, c, ws, had, put_at(ws, i, x, low), length_replace(_, _, _));
     have room := le_trans(_, _, _, l.inside, s.room.pages.room);
-    trans(_, _, _, words, List::put_there(s.room.pages.words, ws, c.toNat(), l.m.toNat(), i, k, x, l.is, room, low, at, there))
+    words.trans(List::put_there(s.room.pages.words, ws, c.toNat(), l.m.toNat(), i, k, x, l.is, room, low, at, there))
 }
 
 theorem piece_wrote(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), j: Nat, p: Piece, at: nth(ps, j) = Some(p), c: u64, i, b: Nat, b_is: b = p.start + c.toNat(), x: u64, ws: List<u64>, had: p.heap.block(c.toNat()) = Some(ws), low: i < len(ws), there: b + i < len(h.space.words), after: Growing, words: after.space.words = put_at(h.space.words, b + i, x, there), long: after.long = h.long): Wrote_word(ps, b, put_at(ws, i, x, low), after) {
@@ -457,7 +457,7 @@ theorem piece_wrote(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.lon
         qs: replace(ps, j, q),
         held: {
             rw(words, long);
-            held.changed(j, p, q, at, Refl(), Refl(), _, trans(_, _, _, List::part_put(h.space.words, p.start, p.size, c.toNat() + i, b + i, x, by omega, in_part, by omega, there), trans(_, _, _, cong(λ(xs: List<u64>) => replace(xs, c.toNat() + i, x), _, _, mine.here), sym(_, _, q_words))), λ k out => nth_put_at_other(h.space.words, b + i, x, there, k, λ is => match out {
+            held.changed(j, p, q, at, Refl(), Refl(), _, List::part_put(h.space.words, p.start, p.size, c.toNat() + i, b + i, x, by omega, in_part, by omega, there).trans(cong(λ(xs: List<u64>) => replace(xs, c.toNat() + i, x), _, _, mine.here).trans(q_words.symm)), λ k out => nth_put_at_other(h.space.words, b + i, x, there, k, λ is => match out {
                 Inl(before) => by omega,
                 Inr(past) => {
                     have past: p.start + p.size <= k := past;
@@ -472,7 +472,7 @@ theorem piece_wrote(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.lon
 theorem Growing::put_word_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), b, i, x: u64, ws: List<u64>, had: look(ps)(b.toNat()) = Some(ws), low: i.toNat() < len(ws)): Wrote_word(ps, b.toNat(), put_at(ws, i.toNat(), x, low), Growing::put(h, b + i, x)) {
     let t := place(h, ps, held, b.toNat(), ws, had);
     have ⟨sum, inside, _⟩ := t.word(low);
-    have there: (b + i).toNat() < len(h.space.words) := eq_subst_l(λ(n: Nat) => (b + i).toNat() < n, sym(_, _, h.known), inside);
+    have there: (b + i).toNat() < len(h.space.words) := eq_subst_l(λ(n: Nat) => (b + i).toNat() < n, h.known, inside);
     have ⟨words, long⟩ := h.put_is(b + i, x, inside, there);
     let f := find_piece(ps, b.toNat(), ws, had);
     let p := f.p;
@@ -481,7 +481,7 @@ theorem Growing::put_word_right(h: Growing, ps: List<Piece>, held: Held(h.space.
     have c_is: c.toNat() = b.toNat() - p.start := BitVec::toNat_ofNat(64, _, by omega);
     have mine: p.heap.block(c.toNat()) = Some(ws) := {
         rw(c_is);
-        trans(_, _, _, sym(_, _, f.is), had)
+        f.is.symm.trans(had)
     };
     have there2: b.toNat() + i.toNat() < len(h.space.words) := by omega;
     piece_wrote(h, ps, held, f.i, p, f.at, c, i.toNat(), b.toNat(), by omega, x, ws, mine, low, there2, Growing::put(h, b + i, x), {
@@ -496,8 +496,8 @@ theorem see_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.
     have fits: inside(b, n, h.long) = true := inside_yes(by omega);
     rw(Growing::see);
     if yes: inside(b, n, h.long) {
-        cong(f, _, _, trans(_, _, _, Space::part_is(h.space, b, n), trans(_, _, _, List::part_part(h.space.words, b.toNat(), n.toNat(), len(ws), less), cong(λ(ys: List<u64>) => take(ys, n.toNat()), _, _, sym(_, _, t.words)))))
-    } else { false_elim(clash(trans(_, _, _, sym(_, _, yes), fits))) }
+        cong(f, _, _, Eq::trans(Space::part_is(h.space, b, n), Eq::trans(List::part_part(h.space.words, b.toNat(), n.toNat(), len(ws), less), cong(λ(ys: List<u64>) => take(ys, n.toNat()), _, _, t.words))))
+    } else { false_elim(clash(yes.trans(fits))) }
 }
 
 // # It keeps what it is given
@@ -520,7 +520,7 @@ theorem same_with({ as_, bs: Contents }, b: Nat, now: Option<List<u64>>, same_: 
 // Whoever has a block has pieces.
 theorem Has_pieces::held({ h: Growing }, { ps: List<Piece> }, holds: Has_pieces(h, ps), { b: Nat }, { ws: List<u64> }, had: look(ps)(b) = Some(ws)): Held(h.space.words, h.long.toNat(), ps) {
     match holds {
-        Inl(nothing) => none_or_some(trans(_, _, _, cong(λ(ps: List<Piece>) => look(ps)(b), _, _, sym(_, _, nothing.none)), had)),
+        Inl(nothing) => none_or_some(cong(λ(ps: List<Piece>) => look(ps)(b), _, _, nothing.none.symm).trans(had)),
         Inr(held) => held
     }
 }
@@ -531,7 +531,7 @@ theorem Growing::taken(s: Growing, log: List<Ask>, h: Growing, bs: Contents, t: 
         None => NoBlock::mk(Growing::Now::mk(Became::refused(_, _, n, t.became, did), t.ps, says.holds, t.blocks), ⟨log, n, h, Refl(), t.became, ⟨t.ps, t.holds, says.full, says.why⟩⟩),
         Some(b) => {
             let k: Block(t.ps, n.toNat(), b, (Growing::take(h, n)).snd) := says;
-            NewBlock::mk(k.found, k.size, trans(_, _, _, sym(_, _, t.blocks(b.toNat())), k.free), Growing::Now::mk(Became::took(_, _, n, b, t.became, did), k.qs, Inr(k.held), λ c => trans(_, _, _, k.blocks(c), same_with(b.toNat(), Some(k.found), t.blocks, c))))
+            NewBlock::mk(k.found, k.size, Eq::trans(t.blocks(b.toNat()), k.free), Growing::Now::mk(Became::took(_, _, n, b, t.became, did), k.qs, Inr(k.held), λ c => k.blocks(c).trans(same_with(b.toNat(), Some(k.found), t.blocks, c))))
         }
     }
 }
@@ -541,30 +541,30 @@ instance Remembers<Growing> {
     Short := Growing::Short,
     taken := Growing::taken,
     given := λ s log h bs t b n ws had long => {
-        have mine := trans(_, _, _, t.blocks(b.toNat()), had);
+        have mine := t.blocks(b.toNat()).trans(had);
         let w := h.give_right(t.ps, t.holds.held(mine), b, n, ws, mine, long);
-        Growing::Now::mk(Became::gave(_, _, b, n, t.became), w.qs, Inr(w.held), λ c => trans(_, _, _, w.blocks(c), same_with(b.toNat(), None, t.blocks, c)))
+        Growing::Now::mk(Became::gave(_, _, b, n, t.became), w.qs, Inr(w.held), λ c => w.blocks(c).trans(same_with(b.toNat(), None, t.blocks, c)))
     },
     read := λ s log h bs t b i ws had low => {
-        have mine := trans(_, _, _, t.blocks(b.toNat()), had);
+        have mine := t.blocks(b.toNat()).trans(had);
         have ⟨_, inside, is⟩ := (place(h, t.ps, t.holds.held(mine), b.toNat(), ws, mine)).word(low);
-        trans(_, _, _, is, h.at_is(b + i, inside))
+        is.trans(h.at_is(b + i, inside))
     },
     written := λ s log h bs t b i x ws had low => {
-        have mine := trans(_, _, _, t.blocks(b.toNat()), had);
+        have mine := t.blocks(b.toNat()).trans(had);
         let w := h.put_word_right(t.ps, t.holds.held(mine), b, i, x, ws, mine, low);
-        Growing::Now::mk(Became::wrote(_, _, b, i, x, t.became), w.qs, Inr(w.held), λ c => trans(_, _, _, w.blocks(c), same_with(b.toNat(), Some(put_at(ws, i.toNat(), x, low)), t.blocks, c)))
+        Growing::Now::mk(Became::wrote(_, _, b, i, x, t.became), w.qs, Inr(w.held), λ c => w.blocks(c).trans(same_with(b.toNat(), Some(put_at(ws, i.toNat(), x, low)), t.blocks, c)))
     },
     seen := λ s log h bs t b n ws had less R f => {
-        have mine := trans(_, _, _, t.blocks(b.toNat()), had);
+        have mine := t.blocks(b.toNat()).trans(had);
         see_right(h, t.ps, t.holds.held(mine), b, n, ws, mine, less, R, f)
     },
     nothing := λ h b R f => {
         rw(Growing::see);
-        if yes: inside(b, 0, h.long) { cong(f, _, _, trans(_, _, _, Space::part_is(h.space, b, 0), take_zero(_))) } else { Refl() }
+        if yes: inside(b, 0, h.long) { cong(f, _, _, Space::part_is(h.space, b, 0).trans(take_zero(_))) } else { Refl() }
     },
     bound := λ s log h bs t b ws had => {
-        have mine := trans(_, _, _, t.blocks(b), had);
+        have mine := t.blocks(b).trans(had);
         have end := (place(h, t.ps, t.holds.held(mine), b, ws, mine)).end;
         have small := h.small;
         by omega

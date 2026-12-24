@@ -19,9 +19,9 @@ namespace Pages({ count: u64 }) {
         Loop::words_rule(Pages::clear::loop(s, n, h), Refl(), λ n s => ∀ i, k: Nat, i < n → s.has(i, k) = false, λ i s low zero => λ j k small => match eq_dec(j, i.toNat()) {
             Inl(is) => {
                 rw(is);
-                trans(_, _, _, s.set_same(i, 0, k), bit_zero(k))
+                s.set_same(i, 0, k).trans(bit_zero(k))
             },
-            Inr(not) => trans(_, _, _, s.set_other(i, 0, j, k, not), zero(j, k, by omega))
+            Inr(not) => s.set_other(i, 0, j, k, not).trans(zero(j, k, by omega))
         }, s, λ i k no => false_elim(nat_succ_not_le_zero(_, no)))
     }
 }
@@ -59,23 +59,23 @@ theorem low_word(j: u64, low: j.toNat() < 512): (j >> 6).toNat() < 8 ∧ (j >> 6
 namespace Pages({ count: u64 }) {
     theorem pattern_word(s: Pages(count), c, j: u64, h: c.toNat() < 17, low: j.toNat() < 512): (pattern_at(count, c, j >> 6)).toNat() = 8 * count.toNat() + 8 * c.toNat() + j.toNat() / 64 {
         have ⟨small, is⟩ := low_word(j, low);
-        trans(_, _, _, s.region.pattern_is(c, j >> 6, h, small), cong(λ(i: Nat) => 8 * count.toNat() + 8 * c.toNat() + i, _, _, is))
+        s.region.pattern_is(c, j >> 6, h, small).trans(cong(λ(i: Nat) => 8 * count.toNat() + 8 * c.toNat() + i, _, _, is))
     }
 
     theorem draw_same(s: Pages(count), c, j: u64, { k: (pattern_at(count, c, j >> 6)).toNat() < 512 * count.toNat() }, h: c.toNat() < 17, low: j.toNat() < 512): (Pages::put(s, pattern_at(count, c, j >> 6), j, true, k)).starts(c.toNat(), j.toNat()) = true { Pages::put_same(s, _, j, true, _, _, _, s.pattern_word(c, j, h, low), Refl()) }
 
     theorem draw_other(s: Pages(count), c, j: u64, { k: (pattern_at(count, c, j >> 6)).toNat() < 512 * count.toNat() }, h: c.toNat() < 17, low: j.toNat() < 512, d, i: Nat, small: i < 512, other: ¬(d = c.toNat() ∧ i = j.toNat())): (Pages::put(s, pattern_at(count, c, j >> 6), j, true, k)).starts(d, i) = s.starts(d, i) {
         Pages::put_other(s, _, j, true, _, _, _, (split_64(i)).right, λ same => {
-            have ⟨class, word⟩ := same_pattern(count.toNat(), c.toNat(), d, i, j.toNat(), small, low, trans(_, _, _, same.left, s.pattern_word(c, j, h, low)));
+            have ⟨class, word⟩ := same_pattern(count.toNat(), c.toNat(), d, i, j.toNat(), small, low, same.left.trans(s.pattern_word(c, j, h, low)));
             other(⟨class, same_number(i, j.toNat(), word, same.right)⟩)
         })
     }
 
-    theorem draw_used(s: Pages(count), c, j: u64, { k: (pattern_at(count, c, j >> 6)).toNat() < 512 * count.toNat() }, h: c.toNat() < 17, low: j.toNat() < 512, x: Nat, small: x < 512 * count.toNat()): (Pages::put(s, pattern_at(count, c, j >> 6), j, true, k)).used(x) = s.used(x) { Pages::put_other(s, _, j, true, _, _, _, (split_64(x)).right, λ same => used_no_pattern(count.toNat(), x, c.toNat(), j.toNat(), small)(trans(_, _, _, same.left, s.pattern_word(c, j, h, low)))) }
+    theorem draw_used(s: Pages(count), c, j: u64, { k: (pattern_at(count, c, j >> 6)).toNat() < 512 * count.toNat() }, h: c.toNat() < 17, low: j.toNat() < 512, x: Nat, small: x < 512 * count.toNat()): (Pages::put(s, pattern_at(count, c, j >> 6), j, true, k)).used(x) = s.used(x) { Pages::put_other(s, _, j, true, _, _, _, (split_64(x)).right, λ same => used_no_pattern(count.toNat(), x, c.toNat(), j.toNat(), small)(same.left.trans(s.pattern_word(c, j, h, low)))) }
 
-    theorem draw_top(s: Pages(count), c, j: u64, { k: (pattern_at(count, c, j >> 6)).toNat() < 512 * count.toNat() }, h: c.toNat() < 17, low: j.toNat() < 512, set, r: Nat): (Pages::put(s, pattern_at(count, c, j >> 6), j, true, k)).on_top(set, r) = s.on_top(set, r) { Pages::put_other(s, _, j, true, _, _, _, (split_64(r)).right, λ same => pattern_no_row(count.toNat(), c.toNat(), j.toNat(), _, set, h, low)(sym(_, _, trans(_, _, _, same.left, s.pattern_word(c, j, h, low))))) }
+    theorem draw_top(s: Pages(count), c, j: u64, { k: (pattern_at(count, c, j >> 6)).toNat() < 512 * count.toNat() }, h: c.toNat() < 17, low: j.toNat() < 512, set, r: Nat): (Pages::put(s, pattern_at(count, c, j >> 6), j, true, k)).on_top(set, r) = s.on_top(set, r) { Pages::put_other(s, _, j, true, _, _, _, (split_64(r)).right, λ same => pattern_no_row(count.toNat(), c.toNat(), j.toNat(), _, set, h, low)(same.left.trans(s.pattern_word(c, j, h, low)).symm)) }
 
-    theorem draw_set(s: Pages(count), c, j: u64, { k: (pattern_at(count, c, j >> 6)).toNat() < 512 * count.toNat() }, h: c.toNat() < 17, low: j.toNat() < 512, set, p: Nat): (Pages::put(s, pattern_at(count, c, j >> 6), j, true, k)).in_set(set, p) = s.in_set(set, p) { Pages::put_other(s, _, j, true, _, _, _, (split_64(p)).right, λ same => pattern_no_row(count.toNat(), c.toNat(), j.toNat(), p / 64, set, h, low)(sym(_, _, trans(_, _, _, same.left, s.pattern_word(c, j, h, low))))) }
+    theorem draw_set(s: Pages(count), c, j: u64, { k: (pattern_at(count, c, j >> 6)).toNat() < 512 * count.toNat() }, h: c.toNat() < 17, low: j.toNat() < 512, set, p: Nat): (Pages::put(s, pattern_at(count, c, j >> 6), j, true, k)).in_set(set, p) = s.in_set(set, p) { Pages::put_other(s, _, j, true, _, _, _, (split_64(p)).right, λ same => pattern_no_row(count.toNat(), c.toNat(), j.toNat(), p / 64, set, h, low)(same.left.trans(s.pattern_word(c, j, h, low)))) }
 }
 
 // The pattern of class `c` is there up to word `j`.
@@ -90,7 +90,7 @@ struct Drawing(count: u64, s: Pages(count), c, j: Nat) {
     step: j % size(c) = 0
 }
 
-theorem begins_on(c, j: Nat, step: j % size(c) = 0, room: j + size(c) <= 512): begins(c, j) = true { Bool::and_true_of(_, _, trans(_, _, _, cong(λ(n: Nat) => same(n, 0), _, _, step), Refl()), leb_true(_, _, room)) }
+theorem begins_on(c, j: Nat, step: j % size(c) = 0, room: j + size(c) <= 512): begins(c, j) = true { Bool::and_true_of(_, _, cong(λ(n: Nat) => same(n, 0), _, _, step).trans(Refl()), leb_true(_, _, room)) }
 
 theorem no_room({ a, b: Nat }, far: a <= b, near: b < a): Empty { by omega }
 
@@ -105,7 +105,7 @@ theorem begins_off(c, i, j: Nat, step: j % size(c) = 0, more: j < i, less: i < j
 
 theorem next_step(j, s: Nat, some: 1 <= s, step: j % s = 0): (j + s) % s = 0 {
     have once: mul(1, s) = s := by omega;
-    trans(_, _, _, cong(λ(n: Nat) => (j + n) % s, _, _, sym(_, _, once)), trans(_, _, _, add_mul_mod(j, s, 1, some), step))
+    Eq::trans(cong(λ(n: Nat) => (j + n) % s, _, _, once), add_mul_mod(j, s, 1, some).trans(step))
 }
 
 theorem past_end({ i, j, s: Nat }, later: j <= i, stop: 512 < j + s, room: i + s <= 512): Empty { by omega }
@@ -120,22 +120,22 @@ namespace Pages({ count: u64 }) {
         let J := j.toNat();
         have low: J < 512 := by omega;
         Drawing {
-            used: λ x small => trans(_, _, _, s.draw_used(c, j, h, low, x, small), d.used(x, small)),
-            sets: λ set p small under => trans(_, _, _, s.draw_set(c, j, h, low, set, p), d.sets(set, p, small, under)),
-            tops: λ set r small under => trans(_, _, _, s.draw_top(c, j, h, low, set, r), d.tops(set, r, small, under)),
-            done: λ k i less small under => trans(_, _, _, s.draw_other(c, j, h, low, k, i, under, λ same => by omega), d.done(k, i, less, small, under)),
-            rest: λ k i more small under => trans(_, _, _, s.draw_other(c, j, h, low, k, i, under, λ same => by omega), d.rest(k, i, more, small, under)),
+            used: λ x small => s.draw_used(c, j, h, low, x, small).trans(d.used(x, small)),
+            sets: λ set p small under => s.draw_set(c, j, h, low, set, p).trans(d.sets(set, p, small, under)),
+            tops: λ set r small under => s.draw_top(c, j, h, low, set, r).trans(d.tops(set, r, small, under)),
+            done: λ k i less small under => s.draw_other(c, j, h, low, k, i, under, λ same => by omega).trans(d.done(k, i, less, small, under)),
+            rest: λ k i more small under => s.draw_other(c, j, h, low, k, i, under, λ same => by omega).trans(d.rest(k, i, more, small, under)),
             before: λ i less under => match eq_dec(i, J) {
                 Inl(is) => {
                     rw(is);
-                    trans(_, _, _, s.draw_same(c, j, h, low), sym(_, _, begins_on(C, J, d.step, room)))
+                    s.draw_same(c, j, h, low).trans(begins_on(C, J, d.step, room).symm)
                 },
-                Inr(not) => trans(_, _, _, s.draw_other(c, j, h, low, C, i, under, λ same => not(same.right)), match lt_or_ge(i, J) {
+                Inr(not) => s.draw_other(c, j, h, low, C, i, under, λ same => not(same.right)).trans(match lt_or_ge(i, J) {
                     Inl(earlier) => d.before(i, earlier, under),
-                    Inr(later) => trans(_, _, _, d.after(i, later, under), sym(_, _, begins_off(C, i, J, d.step, by omega, less)))
+                    Inr(later) => d.after(i, later, under).trans(begins_off(C, i, J, d.step, by omega, less).symm)
                 })
             },
-            after: λ i more under => trans(_, _, _, s.draw_other(c, j, h, low, C, i, under, λ same => by omega), d.after(i, by omega, under)),
+            after: λ i more under => s.draw_other(c, j, h, low, C, i, under, λ same => by omega).trans(d.after(i, by omega, under)),
             step: next_step(J, size(C), some, d.step)
         }
     }
@@ -143,10 +143,10 @@ namespace Pages({ count: u64 }) {
     theorem draw_done(s: Pages(count), { c, j: Nat }, h: c < 17, d: Drawing(count, s, c, j), stop: 512 < j + size(c)): Drawn(count, s, Succ(c)) {
         have here: (∀ i: Nat, i < 512 → s.starts(c, i) = begins(c, i)) := λ i small => match lt_or_ge(i, j) {
             Inl(earlier) => d.before(i, earlier, small),
-            Inr(later) => trans(_, _, _, d.after(i, later, small), sym(_, _, not_true(_, λ yes => {
+            Inr(later) => d.after(i, later, small).trans(not_true(_, λ yes => {
                 have ⟨_, room⟩ := begins_parts(c, i, yes);
                 past_end(later, stop, room)
-            })))
+            }).symm)
         };
         Drawn {
             used: d.used,
@@ -174,7 +174,7 @@ namespace Pages({ count: u64 }) {
             λ p => Drawn(count, p.fst, Succ(C)),
             λ p on inv => {
                 have ⟨sum, room⟩ := word_step(p.snd, size_word(c), low, on);
-                have next: (p.snd + size_word(c)).toNat() = p.snd.toNat() + size(C) := trans(_, _, _, sum, cong(λ(n: Nat) => p.snd.toNat() + n, _, _, is));
+                have next: (p.snd + size_word(c)).toNat() = p.snd.toNat() + size(C) := sum.trans(cong(λ(n: Nat) => p.snd.toNat() + n, _, _, is));
                 eq_subst_l(Drawing(count, Pages::put(p.fst, pattern_at(count, c, p.snd >> 6), p.snd, true, _), C), next, p.fst.draw_step(c, p.snd, h, inv, some, eq_subst_r(λ(n: Nat) => p.snd.toNat() + n <= 512, is, room)))
             },
             λ p off inv => p.fst.draw_done(h, inv, eq_subst_r(λ(n: Nat) => 512 < p.snd.toNat() + n, is, word_stop(p.snd, size_word(c), low, off))),
@@ -193,7 +193,7 @@ struct Freed(count: u64, s: Pages(count), n: Nat) {
     above: Topped(count, s)
 }
 
-theorem Topped::nothing({ count: u64 }, { s: Pages(count) }, sets: ∀ set, p: Nat, set < 18 → p < 64 * (rows(count)).toNat() → s.in_set(set, p) = false, none: ∀ set, r: Nat, set < 18 → r < 64 * (tops(count)).toNat() → s.on_top(set, r) = false): Topped(count, s) { Topped::mk(λ set p small low yes => false_elim(clash(trans(_, _, _, sym(_, _, sets(set, p, small, low)), yes))), λ set r small low on => false_elim(clash(trans(_, _, _, sym(_, _, none(set, r, small, low)), on)))) }
+theorem Topped::nothing({ count: u64 }, { s: Pages(count) }, sets: ∀ set, p: Nat, set < 18 → p < 64 * (rows(count)).toNat() → s.in_set(set, p) = false, none: ∀ set, r: Nat, set < 18 → r < 64 * (tops(count)).toNat() → s.on_top(set, r) = false): Topped(count, s) { Topped::mk(λ set p small low yes => false_elim(clash(Eq::trans(sets(set, p, small, low), yes))), λ set r small low on => false_elim(clash(Eq::trans(none(set, r, small, low), on)))) }
 
 theorem page_start(count, p: u64, fits: (512 * count).toNat() = 512 * count.toNat(), low: p < count): (512 * p).toNat() = 512 * p.toNat() { by omega }
 
@@ -202,17 +202,17 @@ theorem same_leb({ a, b, c, d: Nat }, left: a = c, right: b = d): leb(a, b) = le
 namespace Pages({ count: u64 }) {
     theorem free_step(s: Pages(count), p: u64, on: Bool, { zero: (0: u64).toNat() < 18 }, { k: p < count }, low: p < count, f: Freed(count, s, p.toNat()), is: on = leb(table_size(count.toNat()), 512 * p.toNat())): Freed(count, Pages::put_page(s, 0, p, on, zero, k), Succ(p.toNat())) {
         Freed {
-            used: λ x small => trans(_, _, _, s.put_page_used(0, p, on, zero, k)(x, small), f.used(x, small)),
-            starts: λ c j small under => trans(_, _, _, s.put_page_starts(0, p, on, zero, k)(c, j, small, under), f.starts(c, j, small, under)),
-            sets: λ c q small under => trans(_, _, _, s.put_page_other(0, p, on, zero, k, c + 1, q, by omega, under, λ same => next_not_zero(c, same.left)), f.sets(c, q, small, under)),
+            used: λ x small => s.put_page_used(0, p, on, zero, k)(x, small).trans(f.used(x, small)),
+            starts: λ c j small under => s.put_page_starts(0, p, on, zero, k)(c, j, small, under).trans(f.starts(c, j, small, under)),
+            sets: λ c q small under => s.put_page_other(0, p, on, zero, k, c + 1, q, by omega, under, λ same => next_not_zero(c, same.left)).trans(f.sets(c, q, small, under)),
             before: λ q less under => match eq_dec(q, p.toNat()) {
                 Inl(here) => {
                     rw(here);
-                    trans(_, _, _, s.put_page_same(0, p, on, zero, k), is)
+                    s.put_page_same(0, p, on, zero, k).trans(is)
                 },
-                Inr(not) => trans(_, _, _, s.put_page_other(0, p, on, zero, k, 0, q, by omega, s.region.in_rows(q, under), λ same => not(same.right)), f.before(q, by omega, under))
+                Inr(not) => s.put_page_other(0, p, on, zero, k, 0, q, by omega, s.region.in_rows(q, under), λ same => not(same.right)).trans(f.before(q, by omega, under))
             },
-            after: λ q more under => trans(_, _, _, s.put_page_other(0, p, on, zero, k, 0, q, by omega, under, λ same => by omega), f.after(q, by omega, under)),
+            after: λ q more under => s.put_page_other(0, p, on, zero, k, 0, q, by omega, under, λ same => by omega).trans(f.after(q, by omega, under)),
             above: s.put_page_topped(f.above, 0, p, on, zero, k)
         }
     }
@@ -224,8 +224,8 @@ theorem page_behind(n, p: Nat, more: n <= 512 * p): (n + 511) / 512 <= p { by om
 
 theorem page_after(count, p: Nat): leb(table_size(count), 512 * p) = leb(table_pages(count), p) {
     match lt_or_ge(512 * p, table_size(count)) {
-        Inl(before) => trans(_, _, _, leb_false(_, _, before), sym(_, _, leb_false(_, _, page_before(_, p, before)))),
-        Inr(after) => trans(_, _, _, leb_true(_, _, after), sym(_, _, leb_true(_, _, page_behind(_, p, after))))
+        Inl(before) => leb_false(_, _, before).trans(leb_false(_, _, page_before(_, p, before)).symm),
+        Inr(after) => leb_true(_, _, after).trans(leb_true(_, _, page_behind(_, p, after)).symm)
     }
 }
 
@@ -236,11 +236,11 @@ theorem nothing_kind(p: Nat): kind(λ _ => None, p) = None { some_of_none(512, _
 theorem Freed::right({ count: u64 }, { s: Pages(count) }, f: Freed(count, s, count.toNat())): Right(count, s, table_pages(count.toNat()), λ _ => None) {
     Right {
         used: f.used,
-        free: λ p low => trans(_, _, _, f.before(p, low, low), trans(_, _, _, page_after(count.toNat(), p), sym(_, _, trans(_, _, _, cong(λ(o: Option<Nat>) => leb(table_pages(count.toNat()), p) && o.is_none(), _, _, nothing_kind(p)), Bool::and_true_r(_))))),
-        open: λ c p low small => trans(_, _, _, f.sets(c, p, low, s.region.in_rows(p, small)), sym(_, _, cong(λ(o: Option<Nat>) => is_class(o, c) && leb(1, places(λ _ => None, c, p)), _, _, nothing_kind(p)))),
+        free: λ p low => f.before(p, low, low).trans(page_after(count.toNat(), p).trans(cong(λ(o: Option<Nat>) => leb(table_pages(count.toNat()), p) && o.is_none(), _, _, nothing_kind(p)).trans(Bool::and_true_r(_)).symm)),
+        open: λ c p low small => f.sets(c, p, low, s.region.in_rows(p, small)).trans(cong(λ(o: Option<Nat>) => is_class(o, c) && leb(1, places(λ _ => None, c, p)), _, _, nothing_kind(p))),
         past: λ set p small high low => match set generalizing (small) {
             Zero => f.after(p, high, low),
-            Succ(c) => trans(_, _, _, cong(λ(set: Nat) => s.in_set(set, p), _, _, one_more(c)), f.sets(c, p, by omega, low))
+            Succ(c) => cong(λ(set: Nat) => s.in_set(set, p), _, _, one_more(c)).trans(f.sets(c, p, by omega, low))
         },
         starts: f.starts,
         above: f.above,

@@ -94,7 +94,8 @@ namespace Native {
             match k {
                 place => None,
                 look => None,
-                owners => Thing::end
+                owners => Thing::end,
+                block(_) => Nil
             }
         }
 
@@ -382,7 +383,8 @@ namespace Native {
                     owning(k) => match k {
                         place => [does(Places::Op::same(d, r, false))],
                         look => [does(Places::Op::same(d, r, true))],
-                        owners => Nil
+                        owners => Nil,
+                        block(_) => Nil
                     },
                     thing(_) => Nil,
                     _ => [does(Places::Op::word(d, first_number, [r]))]
@@ -427,6 +429,7 @@ namespace Native {
                 match t {
                     owning(k) => match k {
                         owners => false,
+                        block(_) => false,
                         _ => true
                     },
                     _ => false
@@ -436,6 +439,11 @@ namespace Native {
             fn is_thing(t: Ty) → Bool {
                 match t {
                     thing(_) => true,
+                    // Blocks are in the heap when the outline is made.
+                    owning(k) => match k {
+                        block(_) => true,
+                        _ => false
+                    },
                     _ => false
                 }
             }
@@ -624,7 +632,12 @@ namespace Native {
                     out_of(r, _) => match is_at(a, x(0)) {
                         back(refs) => if_none(or_not(same_all(refs)(Places::Short::tail(xs)), Not::unpaired(n)), plain_op(a, Places::Op::same(n, x(0), r))),
                         _ => Stepped::no(Not::unpaired(x(0)))
-                    }
+                    },
+                    take_block(_) => Stepped::no(Not::outside(n)),
+                    write_block(_) => Stepped::no(Not::outside(n)),
+                    read_block(_) => Stepped::no(Not::outside(n)),
+                    size_of_block(_) => Stepped::no(Not::outside(n)),
+                    part_of_block(_) => Stepped::no(Not::outside(n))
                 }
             }
 

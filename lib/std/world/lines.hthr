@@ -106,7 +106,7 @@ theorem lines_not_empty(t: Text): 0 < first_len(lines(t)) {
 // So the text gets shorter with each line.
 theorem first_shorter(all, line, rest: Text, h: lines(all) = Cons(line, lines(rest))): len(rest) < len(all) {
     have parts: all = line ++ rest := calc {
-        all = (lines(all)).flatten := flip(flatten_lines(all)),
+        all = (lines(all)).flatten := flatten_lines(all),
         = line ++ (lines(rest)).flatten := by rw(h),
         = line ++ rest := by rw(flatten_lines(rest)),
     };
@@ -243,7 +243,7 @@ theorem Lines::come<R: Read>(from: Lines<R>): coming(from) = lines(from.text) {
         have h := Lines::next_first(from);
         rw(coming_next(from));
         match Lines::next(from) {
-            (None, _) => flip(h),
+            (None, _) => h,
             (Some(line), after) => {
                 rw(later, h);
                 Refl()
@@ -301,7 +301,7 @@ namespace Lines {
             rw(drained_next(from));
             match Lines::next(from) {
                 (None, _) => leads,
-                (Some(_), _) => chain(later, leads),
+                (Some(_), _) => Eq::trans(later, leads),
             }
         }, from)
     }

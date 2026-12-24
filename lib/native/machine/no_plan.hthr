@@ -179,7 +179,7 @@ namespace Native {
     // The caller's first slots.
     theorem first_slots(up, n, m, k: Nat, le: up <= m, few: k <= up): (j: Nat) → j < k → usable(up, n, m, 15 + (0 + j)) = true { λ j small => args_usable(up, n, m, 0 + j, first_small(j, k, up, small, few), le) }
 
-    theorem apart_from_zero(p: Nat, h: same(p, 0) = false): p = 0 → Empty { λ e => impossible_tf(chain(flip(map_eq(λ(p: Nat) => same(p, 0), _, _, e)), h)) }
+    theorem apart_from_zero(p: Nat, h: same(p, 0) = false): p = 0 → Empty { λ e => impossible_tf(map_eq(λ(p: Nat) => same(p, 0), _, _, e).symm.trans(h)) }
 
     theorem args_apart(up, n, m: Nat, le: up <= m, words: Nat, ways: Ways(), few: sub(words, 6) <= up): places_apart(up, n, m, (system_v(words, ways)).args) = true {
         let k := sub(words, 6);
@@ -226,7 +226,7 @@ namespace Native {
     theorem six_less(m, l: Nat): m <= l + sub(m, l) { by omega }
 
     // There is a place for each result.
-    theorem enough_results(words: Nat, ways: Ways()): most_words(ways) <= len((system_v(words, ways)).results) { eq_subst_l(λ(l: Nat) => most_words(ways) <= l, chain(all_places(result_regs(ways), places_from(results_over(ways))(15)), map_eq(λ(l: Nat) => len(result_regs(ways)) + l, _, _, places_count(results_over(ways))(15))), six_less(_, _)) }
+    theorem enough_results(words: Nat, ways: Ways()): most_words(ways) <= len((system_v(words, ways)).results) { eq_subst_l(λ(l: Nat) => most_words(ways) <= l, all_places(result_regs(ways), places_from(results_over(ways))(15)).trans(map_eq(λ(l: Nat) => len(result_regs(ways)) + l, _, _, places_count(results_over(ways))(15))), six_less(_, _)) }
 
     theorem enough_with_way(b: Bool, m: Nat, ps: List<Nat>, h: m <= len(ps)): way(b, 1, 0) + m <= len(way(b, Cons(0, ps), ps)) {
         match b {
@@ -257,7 +257,7 @@ namespace Native {
     // ## Every call can be made
     theorem fits_usual(f: Routine): fits(usual_convention(f), f) = true {
         let Fits := λ(f: Routine)(v: Convention) => fits(v, f) = true;
-        usual_cases(Fits, λ f => chain(way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))), leb_true(_, _, enough_with_way(_, _, _, enough_results(args_count(f), f.ways)))), λ c => match c {
+        usual_cases(Fits, λ f => way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))).trans(leb_true(_, _, enough_with_way(_, _, _, enough_results(args_count(f), f.ways)))), λ c => match c {
             Given::asks(k) => match k {
                 LinuxCall::write(_) => Refl(),
                 LinuxCall::receive => Refl(),
@@ -320,7 +320,7 @@ namespace Native {
     // From the return address on, the slots aren't its own.
     theorem above_usable(up, n, m, j: Nat, h: up + n <= j, small: j < m): usable(up, n, m, 15 + j) = true { either_last(_, _, both_hold(_, _, either_last(_, _, leb_true(15 + (up + n), 15 + j, by omega)), leb_true(Succ(15 + j), 15 + m, by omega))) }
 
-    theorem seen_later(own, i: Nat): seen_inside(own, 15 + i) = 15 + (Succ(own) + i) { chain(way_true(_, _, _, leb_true(_, _, slot_first(i))), seen_slot(own, i)) }
+    theorem seen_later(own, i: Nat): seen_inside(own, 15 + i) = 15 + (Succ(own) + i) { way_true(_, _, _, leb_true(_, _, slot_first(i))).trans(seen_slot(own, i)) }
 
     theorem one_after(own, i: Nat): Succ(own) + Succ(i) = Succ(Succ(own) + i) { by omega }
 
@@ -370,7 +370,7 @@ namespace Native {
                 let c := both_true(_, _, clear);
                 let a := both_true(_, _, ok);
                 let b := both_true(_, _, a.snd);
-                have pos: p = 0 → Empty := λ e => ne_of_same(0, p, was_false(_, c.fst))(flip(e));
+                have pos: p = 0 → Empty := λ e => ne_of_same(0, p, was_false(_, c.fst))(e);
                 both_hold(_, _, a.fst, both_hold(_, _, untouched_after(p, ps, _, b.fst, untouched_later(p, pos, k)(15 + i, register_first(p, i, le_of_leb(_, _, r.fst)))), ih(r.snd, c.snd, b.snd)))
             }
         }

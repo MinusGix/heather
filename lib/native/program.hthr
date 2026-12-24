@@ -32,7 +32,7 @@ namespace Native {
                     Again(b) => |later, g| Rounds::next(put(s), put(b.next), _, g, ih(b.next, descend(l.measure(b.next), l.measure(s), j, recover_less(l.measure(b.next), l.measure(s), b.less), h), later)),
                     Done(r) => |_, g| Rounds::last(put(s), out(r), g)
                 };
-                along(|r| Rounds<T, Q>(round, put(s), out(r)), flip(Loop::run_unfold(l, s)), go(l.step(s), keeps(s, now), same(s, now)))
+                along(|r| Rounds<T, Q>(round, put(s), out(r)), Loop::run_unfold(l, s).symm, go(l.step(s), keeps(s, now), same(s, now)))
             }
         }
     }
@@ -199,7 +199,7 @@ namespace Native {
         }
     }
 
-    theorem once_at(D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, c: Code(f.ways, Table::of_list(f.params)), found: body == Some(c), v: Vals(f.params), x: Left(f.ways), h: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)): RunsOnce(D, f, body, v, x) { along(|b| RunsOnce(D, f, b, v, x), flip(found), h) }
+    theorem once_at(D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, c: Code(f.ways, Table::of_list(f.params)), found: body == Some(c), v: Vals(f.params), x: Left(f.ways), h: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)): RunsOnce(D, f, body, v, x) { along(|b| RunsOnce(D, f, b, v, x), found.symm, h) }
 
     // A routine returns what its code leaves with. The code's proof can use what the
     // routines that it calls return, and itself for smaller arguments.

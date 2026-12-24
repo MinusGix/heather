@@ -160,7 +160,7 @@ namespace Native {
     theorem not_here(k, i: Nat, le: k <= i, no: same(k, i) = false): Succ(k) <= i {
         match below_or_ge(k, i) {
             Inl(small) => small,
-            Inr(over) => impossible_ft(chain(flip(no), eq_subst_l(λ(n: Nat) => same(n, i) = true, same_place(k, i, le, over), same_self(i))))
+            Inr(over) => impossible_ft(Eq::trans(no, eq_subst_l(λ(n: Nat) => same(n, i) = true, same_place(k, i, le, over), same_self(i))))
         }
     }
 
@@ -172,7 +172,7 @@ namespace Native {
                 match bool_dec(same(k, i)) {
                     Inl(yes) => {
                         have here: within(k, xs) = true := eq_subst_l(λ(k: Nat) => within(k, xs) = true, same_sound(k, i, yes), on);
-                        chain(map_eq(λ(b: Bool) => within(i, way(b, Cons(k, rest), rest)), _, _, here), map_eq(λ(b: Bool) => way(b, true, within(i, rest)), _, _, yes))
+                        map_eq(λ(b: Bool) => within(i, way(b, Cons(k, rest), rest)), _, _, here).trans(map_eq(λ(b: Bool) => way(b, true, within(i, rest)), _, _, yes))
                     },
                     Inr(no) => {
                         have later: within(i, rest) = true := ih(Succ(k), not_here(k, i, le, no), past_first(k, i, n, small));

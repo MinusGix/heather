@@ -31,6 +31,7 @@ import native::owning::proofs::outline_right;
 import native::owning::proofs::check_right;
 import native::owning::proofs::check_allows;
 import native::owning::examples::programs;
+import native::owning::written;
 import native::owning::examples::outlined;
 
 namespace Native {
@@ -50,15 +51,15 @@ namespace Native {
 
             fn writes() → List<Places::Way> { [Places::Way::write, Places::Way::write] }
 
-            fn exchange() → Outlined::Written { Outlined::Written::mk(exchange_is, writes(), Nil, Nil, Outlined::steps([Outlined::swap(0, 1, 2)], Outlined::Raw::jump(0, [3]))) }
+            fn exchange() → Outlined::Written { Outlined::Written::mk(exchange_is, writes(), Nil, Nil, steps([Outlined::swap(0, 1, 2)], Raw::jump(0, [3]))) }
 
-            fn and_back() → Outlined::Written { Outlined::Written::mk(back_is, writes(), Nil, Nil, Outlined::steps(Outlined::lend2(2, 0, 1), Outlined::Raw::block([all()], Outlined::Raw::call(exchange_is, [4, 5, 3], [0]), Outlined::steps([Outlined::after2(2, 6, 0, 1), Outlined::swap(0, 1, 7)], Outlined::Raw::jump(0, [8]))))) }
+            fn and_back() → Outlined::Written { Outlined::Written::mk(back_is, writes(), Nil, Nil, steps(Outlined::lend2(2, 0, 1), Raw::block([all()], Raw::call(exchange_is, [4, 5, 3], [0]), steps([Outlined::after2(2, 6, 0, 1), Outlined::swap(0, 1, 7)], Raw::jump(0, [8]))))) }
 
             theorem passes(): Outlined::says([exchange(), and_back()]) == Outlined::Verdict::fine { Refl() }
 
-            fn exchange_code() → Code(exchange_is.ways, Table::of_list(exchange_is.params)) { code_in(Outlined::typed((exchange()).code)(_, _), ()) }
+            fn exchange_code() → Code(exchange_is.ways, Table::of_list(exchange_is.params)) { code_in(typed((exchange()).code)(_, _), ()) }
 
-            fn back_code() → Code(back_is.ways, Table::of_list(back_is.params)) { code_in(Outlined::typed((and_back()).code)(_, _), ()) }
+            fn back_code() → Code(back_is.ways, Table::of_list(back_is.params)) { code_in(typed((and_back()).code)(_, _), ()) }
 
             fn program() → Program() { Program::with (Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code()) }
 
@@ -169,7 +170,7 @@ namespace Native {
                 match c {
                     Nil => Which::whole(Refl()),
                     Cons(i, c) with (ih) => {
-                        let further: (d: Places::Path()) → c == d → find(Cons(i, d))(lists()) == None → Which(Cons(i, c)) = |d, e, none_| Which::gone(chain(Places::mapped(|c: Places::Path()| find(Cons(i, c))(lists()), e), none_));
+                        let further: (d: Places::Path()) → c == d → find(Cons(i, d))(lists()) == None → Which(Cons(i, c)) = |d, e, none_| Which::gone(Places::mapped(|c: Places::Path()| find(Cons(i, c))(lists()), e).trans(none_));
                         match ih {
                             whole(e) => match i {
                                 Zero => Which::first(Places::mapped(|c: Places::Path()| Cons(0, c), e)),
@@ -208,14 +209,14 @@ namespace Native {
                         Nil => Refl(),
                         Cons(_, _) => Places::mapped(cell_if, e)
                     })),
-                    first(e) => Places::along(P, flip(e), x),
-                    second(e) => Places::along(P, flip(e), y),
-                    element(e) => Places::along(P, flip(e), element),
-                    rest(e) => Places::along(P, flip(e), rest)
+                    first(e) => Places::along(P, e, x),
+                    second(e) => Places::along(P, e, y),
+                    element(e) => Places::along(P, e, element),
+                    rest(e) => Places::along(P, e, rest)
                 }
             }
 
-            theorem there_as(v, w: Places::Cell, e: v == w, some: is_none(w) == false): v == Places::Cell::none → Empty { |no| impossible_ft(chain(flip(some), chain(flip(Places::mapped(is_none, e)), Places::mapped(is_none, no)))) }
+            theorem there_as(v, w: Places::Cell, e: v == w, some: is_none(w) == false): v == Places::Cell::none → Empty { |no| impossible_ft(Eq::trans(some, Places::mapped(is_none, e).symm.trans(Places::mapped(is_none, no)))) }
 
             // No cell holds a reference.
             fn plain(v: Places::Cell) → Bool {
@@ -235,7 +236,7 @@ namespace Native {
                         };
                         on(_, e)
                     },
-                    false => at_each(|c: Places::Path()| plain(t()(c)) == true, Refl(), Refl(), Refl(), Refl())(c, |no| impossible_ft(chain(flip(e), Places::mapped(is_none, no))))
+                    false => at_each(|c: Places::Path()| plain(t()(c)) == true, Refl(), Refl(), Refl(), Refl())(c, |no| impossible_ft(e.trans(Places::mapped(is_none, no))))
                 }
             }
 
@@ -255,7 +256,7 @@ namespace Native {
                 }
             }
 
-            theorem plain_sits(v: Places::Cell, h: plain(v) == true): Places::Sits(v) { |_, _, _, e, _, _| impossible_ft(chain(flip(Places::mapped(plain, e)), h)) }
+            theorem plain_sits(v: Places::Cell, h: plain(v) == true): Places::Sits(v) { |_, _, _, e, _, _| impossible_ft(Places::mapped(plain, e).symm.trans(h)) }
 
             // The owners are blocks 0 and 1, and the node is block 2.
             fn lies_at(c: Places::Path()) → Places::Adr {
@@ -309,7 +310,7 @@ namespace Native {
             // Each of the four addresses has another number.
             fn number_of(a: Places::Adr) → Nat { a.block + a.block + a.index }
 
-            theorem differ(a, b: Places::Adr, no: same(number_of(a), number_of(b)) == false, e: a == b): Empty { impossible_tf(chain(flip(same_self(number_of(b))), chain(flip(Places::mapped(|x: Places::Adr| same(number_of(x), number_of(b)), e)), no))) }
+            theorem differ(a, b: Places::Adr, no: same(number_of(a), number_of(b)) == false, e: a == b): Empty { impossible_tf(same_self(number_of(b)).symm.trans(Eq::trans(Places::mapped(|x: Places::Adr| same(number_of(x), number_of(b)), e), no))) }
 
             // A place below another one: `up` of `Lies`, for each place.
             fn Up_from(p: Places::Path()) → Sort {
@@ -336,13 +337,13 @@ namespace Native {
 
             theorem nodes(P: Places::Path() → Nat → Sort, y: P([1], 1)): (c: Places::Path()) → (n: Nat) → t()(c) == Places::Cell::node(n) → P(c, n) {
                 |c, n, e| {
-                    let no: (d: Places::Path()) → is_node(t()(d)) == false → t()(d) == Places::Cell::node(n) → P(d, n) = |d, leaf, e| impossible_tf(chain(flip(Places::mapped(is_node, e)), leaf));
+                    let no: (d: Places::Path()) → is_node(t()(d)) == false → t()(d) == Places::Cell::node(n) → P(d, n) = |d, leaf, e| impossible_tf(Places::mapped(is_node, e).symm.trans(leaf));
                     at_each(|d: Places::Path()| t()(d) == Places::Cell::node(n) → P(d, n), no([0], Refl()), |e| Places::along(P([1]), Places::mapped(last_in, e), y), no([0, 1], Refl()), no([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
                 }
             }
 
             theorem numbers(c: Places::Path(), n: Nat, e: t()(c) == Places::Cell::num(n)): memory().at(lies_at(c)) == Places::Word::num(n) {
-                let word: (d: Places::Path()) → memory().at(lies_at(d)) == number_in(t()(d)) → t()(d) == Places::Cell::num(n) → memory().at(lies_at(d)) == Places::Word::num(n) = |d, is_, e| chain(is_, Places::mapped(number_in, e));
+                let word: (d: Places::Path()) → memory().at(lies_at(d)) == number_in(t()(d)) → t()(d) == Places::Cell::num(n) → memory().at(lies_at(d)) == Places::Word::num(n) = |d, is_, e| is_.trans(Places::mapped(number_in, e));
                 at_each(|d: Places::Path()| t()(d) == Places::Cell::num(n) → memory().at(lies_at(d)) == Places::Word::num(n), word([0], Refl()), |e| impossible_tf(Places::mapped(is_node, e)), word([0, 1], Refl()), word([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
             }
 

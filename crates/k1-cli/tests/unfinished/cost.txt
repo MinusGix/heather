@@ -18,6 +18,7 @@ std::cost::merge_sort::by_age
 std::cost::merge_sort::merge_sort#agrees
 std::cost::merge_sort::merge_sort_eq
 std::cost::merge_sort::ten_cards
+# std::cost::processor: examples that count cycles in unary, up to some thousand (issues/small-kernel-repeats-shared-terms.md)
 std::cost::processor::Processor::fnv1a_has_room
 std::cost::processor::Processor::fnv1a_takes
 std::cost::processor::Processor::fnv1a_waits

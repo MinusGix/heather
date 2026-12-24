@@ -2,7 +2,7 @@ import self::int;
 import std::core::relation::laws;
 
 // Unreduced signed fractions. The denominator is one plus the stored index.
-struct Rat {
+struct Rat as ℚ {
     num: Int,
     denominator_index: Nat
 }
@@ -135,9 +135,9 @@ fn root_floor(q: Rat, n: Nat) → Rat { Rat::mk(OfNat(isqrt(quot(ldiv(mul(natAbs
 
 theorem same_refl(x: Rat): rSame(x, x) = Refl();
 
-theorem same_sym(x, y: Rat, h: rSame(x, y)): rSame(y, x) = sym(cross(x, y), cross(y, x), h);
+theorem same_sym(x, y: Rat, h: rSame(x, y)): rSame(y, x) = Eq::symm(h);
 
-theorem same_of_parts(x, y: Rat, h: x.num == y.num, e: den(x) == den(y)): rSame(x, y) = trans(cross(x, y), cross(y, y), cross(y, x), icong(|a: Int| imul(a, OfNat(den(y))), x.num, y.num, h), cong_of(|b: Nat| imul(y.num, OfNat(b)), den(y), den(x), sym(den(x), den(y), e)));
+theorem same_of_parts(x, y: Rat, h: x.num == y.num, e: den(x) == den(y)): rSame(x, y) = icong(|a: Int| imul(a, OfNat(den(y))), x.num, y.num, h).trans(cong_of(|b: Nat| imul(y.num, OfNat(b)), den(y), den(x), e));
 
 theorem den_add(x, y: Rat): OfNat(den(radd(x, y))) == imul(OfNat(den(x)), OfNat(den(y))) = Refl();
 
@@ -151,7 +151,7 @@ theorem ofInt_neg(a: Int): rSame(ofInt(int_neg(a)), rneg(ofInt(a))) = Refl();
 
 theorem ofInt_respects(a, b: Int, h: a == b): rSame(ofInt(a), ofInt(b)) = same_of_parts(ofInt(a), ofInt(b), h, Refl());
 
-theorem ofInt_inj(a, b: Int, h: rSame(ofInt(a), ofInt(b))): a == b = trans(a, imul(a, OfNat(1)), b, sym(imul(a, OfNat(1)), a, mul_one(a)), trans(imul(a, OfNat(1)), imul(b, OfNat(1)), b, h, mul_one(b)));
+theorem ofInt_inj(a, b: Int, h: rSame(ofInt(a), ofInt(b))): a == b = Eq::trans(mul_one(a), Eq::trans(h, mul_one(b)));
 
 theorem rneg_neg(x: Rat): rSame(rneg(rneg(x)), x) = same_of_parts(rneg(rneg(x)), x, neg_neg(x.num), Refl());
 
@@ -264,21 +264,21 @@ theorem rmul_one(x: Rat): rSame(rmul(x, rone()), x) = same_of_parts(rmul(x, rone
 
 theorem rone_mul(x: Rat): rSame(rmul(rone(), x), x) = same_of_parts(rmul(rone(), x), x, one_mul(x.num), mul_left_one(den(x)));
 
-theorem radd_zero(x: Rat): rSame(radd(x, rzero()), x) = same_of_parts(radd(x, rzero()), x, trans(iadd(cross(x, rzero()), OfNat(0)), cross(x, rzero()), x.num, add_zero(cross(x, rzero())), mul_one(x.num)), times_one(den(x)));
+theorem radd_zero(x: Rat): rSame(radd(x, rzero()), x) = same_of_parts(radd(x, rzero()), x, add_zero(cross(x, rzero())).trans(mul_one(x.num)), times_one(den(x)));
 
-theorem rzero_add(x: Rat): rSame(radd(rzero(), x), x) = same_of_parts(radd(rzero(), x), x, trans(iadd(OfNat(0), cross(x, rzero())), cross(x, rzero()), x.num, zero_add(cross(x, rzero())), mul_one(x.num)), mul_left_one(den(x)));
+theorem rzero_add(x: Rat): rSame(radd(rzero(), x), x) = same_of_parts(radd(rzero(), x), x, zero_add(cross(x, rzero())).trans(mul_one(x.num)), mul_left_one(den(x)));
 
-theorem ofInt_add(a, b: Int): rSame(ofInt(iadd(a, b)), radd(ofInt(a), ofInt(b))) = same_of_parts(ofInt(iadd(a, b)), radd(ofInt(a), ofInt(b)), add_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)), sym(imul(a, OfNat(1)), a, mul_one(a)), sym(imul(b, OfNat(1)), b, mul_one(b))), Refl());
+theorem ofInt_add(a, b: Int): rSame(ofInt(iadd(a, b)), radd(ofInt(a), ofInt(b))) = same_of_parts(ofInt(iadd(a, b)), radd(ofInt(a), ofInt(b)), add_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)), mul_one(a).symm, mul_one(b).symm), Refl());
 
-theorem ofInt_le(a, b: Int, h: iLe(a, b)): rLe(ofInt(a), ofInt(b)) = le_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)), sym(imul(a, OfNat(1)), a, mul_one(a)), sym(imul(b, OfNat(1)), b, mul_one(b)), h);
+theorem ofInt_le(a, b: Int, h: iLe(a, b)): rLe(ofInt(a), ofInt(b)) = le_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)), mul_one(a).symm, mul_one(b).symm, h);
 
 theorem le_of_ofInt_le(a, b: Int, h: rLe(ofInt(a), ofInt(b))): iLe(a, b) = le_respects(imul(a, OfNat(1)), a, imul(b, OfNat(1)), b, mul_one(a), mul_one(b), h);
 
-theorem ofInt_lt(a, b: Int, h: iLt(a, b)): rLt(ofInt(a), ofInt(b)) = lt_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)), sym(imul(a, OfNat(1)), a, mul_one(a)), sym(imul(b, OfNat(1)), b, mul_one(b)), h);
+theorem ofInt_lt(a, b: Int, h: iLt(a, b)): rLt(ofInt(a), ofInt(b)) = lt_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)), mul_one(a).symm, mul_one(b).symm, h);
 
 theorem lt_of_ofInt_lt(a, b: Int, h: rLt(ofInt(a), ofInt(b))): iLt(a, b) = lt_respects(imul(a, OfNat(1)), a, imul(b, OfNat(1)), b, mul_one(a), mul_one(b), h);
 
-theorem inv_succ_antitone(m, n: Nat, h: m <= n): rLe(inv_succ(n), inv_succ(m)) = le_cast(Succ(m), mul(1, Succ(m)), Succ(n), mul(1, Succ(n)), sym(mul(1, Succ(m)), Succ(m), mul_left_one(Succ(m))), sym(mul(1, Succ(n)), Succ(n), mul_left_one(Succ(n))), nat_lift_le(m, n, h));
+theorem inv_succ_antitone(m, n: Nat, h: m <= n): rLe(inv_succ(n), inv_succ(m)) = le_cast(Succ(m), mul(1, Succ(m)), Succ(n), mul(1, Succ(n)), mul_left_one(Succ(m)), mul_left_one(Succ(n)), nat_lift_le(m, n, h));
 
 theorem inv_succ_le_one(n: Nat): rLe(inv_succ(n), rone()) = inv_succ_antitone(0, n, nonneg(n));
 
@@ -289,21 +289,21 @@ theorem inv_pow2_nonneg(n: Nat): NonNeg(inv_pow2(n)) = rle_of_lt(rzero(), inv_po
 theorem inv_pow2_le_one(n: Nat): rLe(inv_pow2(n), rone()) = inv_succ_le_one(Nat::pred(pow(2, n)));
 
 // Cancel the strictly positive middle denominator after exchanging factors.
-theorem same_trans(x, y, z: Rat, p: rSame(x, y), q: rSame(y, z)): rSame(x, z) = cancel_den(cross(x, z), cross(z, x), y.denominator_index, int_chain(mul_right_comm(x.num, OfNat(den(z)), OfNat(den(y))), int_chain(under(|v: Int| imul(v, OfNat(den(z))), p), int_chain(mul_right_comm(y.num, OfNat(den(x)), OfNat(den(z))), int_chain(under(|v: Int| imul(v, OfNat(den(x))), q), mul_right_comm(z.num, OfNat(den(y)), OfNat(den(x))))))));
+theorem same_trans(x, y, z: Rat, p: rSame(x, y), q: rSame(y, z)): rSame(x, z) = cancel_den(cross(x, z), cross(z, x), y.denominator_index, mul_right_comm(x.num, OfNat(den(z)), OfNat(den(y))).trans(under(|v: Int| imul(v, OfNat(den(z))), p).trans(mul_right_comm(y.num, OfNat(den(x)), OfNat(den(z))).trans(under(|v: Int| imul(v, OfNat(den(x))), q).trans(mul_right_comm(z.num, OfNat(den(y)), OfNat(den(x))))))));
 
-theorem rneg_respects(x, y: Rat, p: rSame(x, y)): rSame(rneg(x), rneg(y)) = int_chain(mul_neg_l(x.num, OfNat(den(y))), int_chain(under(int_neg, p), int_flip(mul_neg_l(y.num, OfNat(den(x))))));
+theorem rneg_respects(x, y: Rat, p: rSame(x, y)): rSame(rneg(x), rneg(y)) = mul_neg_l(x.num, OfNat(den(y))).trans(under(int_neg, p).trans(mul_neg_l(y.num, OfNat(den(x))).symm));
 
-theorem rmul_respects(x, a, y, b: Rat, p: rSame(x, a), q: rSame(y, b)): rSame(rmul(x, y), rmul(a, b)) = int_chain(imul_shuffle(x.num, y.num, OfNat(den(a)), OfNat(den(b))), int_chain(mul_respects(cross(x, a), cross(a, x), cross(y, b), cross(b, y), p, q), int_flip(imul_shuffle(a.num, b.num, OfNat(den(x)), OfNat(den(y))))));
+theorem rmul_respects(x, a, y, b: Rat, p: rSame(x, a), q: rSame(y, b)): rSame(rmul(x, y), rmul(a, b)) = imul_shuffle(x.num, y.num, OfNat(den(a)), OfNat(den(b))).trans(mul_respects(cross(x, a), cross(a, x), cross(y, b), cross(b, y), p, q).trans(imul_shuffle(a.num, b.num, OfNat(den(x)), OfNat(den(y))).symm));
 
 theorem rmul_assoc(x, y, z: Rat): rSame(rmul(rmul(x, y), z), rmul(x, rmul(y, z))) = same_of_parts(rmul(rmul(x, y), z), rmul(x, rmul(y, z)), imul_assoc(x.num, y.num, z.num), mul_assoc(den(x), den(y), den(z)));
 
-theorem abs_respects(x, y: Rat, h: rSame(x, y)): rSame(rabs(x), rabs(y)) = int_chain(int_flip(abs_mul(x.num, OfNat(den(y)))), int_chain(under(abs, h), abs_mul(y.num, OfNat(den(x)))));
+theorem abs_respects(x, y: Rat, h: rSame(x, y)): rSame(rabs(x), rabs(y)) = Eq::trans(abs_mul(x.num, OfNat(den(y))), under(abs, h).trans(abs_mul(y.num, OfNat(den(x)))));
 
 theorem rabs_mul(x, y: Rat): rSame(rabs(rmul(x, y)), rmul(rabs(x), rabs(y))) = same_of_parts(rabs(rmul(x, y)), rmul(rabs(x), rabs(y)), abs_mul(x.num, y.num), Refl());
 
-theorem rzero_mul(x: Rat): rSame(rmul(rzero(), x), rzero()) = int_chain(under(|v: Int| imul(v, OfNat(1)), zero_mul(x.num)), zero_mul(OfNat(1)));
+theorem rzero_mul(x: Rat): rSame(rmul(rzero(), x), rzero()) = under(|v: Int| imul(v, OfNat(1)), zero_mul(x.num)).trans(zero_mul(OfNat(1)));
 
-theorem radd_neg(x: Rat): rSame(radd(x, rneg(x)), rzero()) = int_chain(mul_one(radd(x, rneg(x)).num), int_chain(under(iadd(cross(x, x)), mul_neg_l(x.num, OfNat(den(x)))), add_neg(cross(x, x))));
+theorem radd_neg(x: Rat): rSame(radd(x, rneg(x)), rzero()) = mul_one(radd(x, rneg(x)).num).trans(under(iadd(cross(x, x)), mul_neg_l(x.num, OfNat(den(x)))).trans(add_neg(cross(x, x))));
 
 theorem rneg_add_self(x: Rat): rSame(radd(rneg(x), x), rzero()) = same_trans(radd(rneg(x), x), radd(x, rneg(x)), rzero(), radd_comm(rneg(x), x), radd_neg(x));
 
@@ -339,15 +339,15 @@ theorem isum_eq(implicit a: Int, implicit b: Int, implicit c: Int, implicit d: I
 
 theorem iprod_eq(implicit a: Int, implicit b: Int, implicit c: Int, implicit d: Int, h: a == b, g: c == d): imul(a, c) == imul(b, d) = binary_cong(imul, a, b, c, d, h, g);
 
-theorem radd_assoc(x, y, z: Rat): rSame(radd(radd(x, y), z), radd(x, radd(y, z))) = same_of_parts(radd(radd(x, y), z), radd(x, radd(y, z)), int_chain(isum_eq(int_chain(iadd_mul_distr(cross(x, y), cross(y, x), rd(z)), isum_eq(imul_assoc(x.num, rd(y), rd(z)), mul_right_comm(y.num, rd(x), rd(z)))), int_chain(under(imul(z.num), imul_comm(rd(x), rd(y))), int_flip(imul_assoc(z.num, rd(y), rd(x))))), int_chain(iadd_assoc(cross(x, radd(y, z)), imul(cross(y, z), rd(x)), imul(cross(z, y), rd(x))), under(iadd(cross(x, radd(y, z))), int_flip(iadd_mul_distr(cross(y, z), cross(z, y), rd(x)))))), mul_assoc(den(x), den(y), den(z)));
+theorem radd_assoc(x, y, z: Rat): rSame(radd(radd(x, y), z), radd(x, radd(y, z))) = same_of_parts(radd(radd(x, y), z), radd(x, radd(y, z)), Eq::trans(isum_eq(iadd_mul_distr(cross(x, y), cross(y, x), rd(z)).trans(isum_eq(imul_assoc(x.num, rd(y), rd(z)), mul_right_comm(y.num, rd(x), rd(z)))), Eq::trans(under(imul(z.num), imul_comm(rd(x), rd(y))), imul_assoc(z.num, rd(y), rd(x)))), Eq::trans(iadd_assoc(cross(x, radd(y, z)), imul(cross(y, z), rd(x)), imul(cross(z, y), rd(x))), under(iadd(cross(x, radd(y, z))), iadd_mul_distr(cross(y, z), cross(z, y), rd(x))))), mul_assoc(den(x), den(y), den(z)));
 
-theorem cross_sum(x, y, a, b: Rat): cross(radd(x, y), radd(a, b)) == iadd(imul(cross(x, a), imul(rd(y), rd(b))), imul(cross(y, b), imul(rd(x), rd(a)))) = int_chain(iadd_mul_distr(cross(x, y), cross(y, x), rd(radd(a, b))), isum_eq(imul_shuffle(x.num, rd(y), rd(a), rd(b)), int_chain(under(imul(cross(y, x)), imul_comm(rd(a), rd(b))), imul_shuffle(y.num, rd(x), rd(b), rd(a)))));
+theorem cross_sum(x, y, a, b: Rat): cross(radd(x, y), radd(a, b)) == iadd(imul(cross(x, a), imul(rd(y), rd(b))), imul(cross(y, b), imul(rd(x), rd(a)))) = iadd_mul_distr(cross(x, y), cross(y, x), rd(radd(a, b))).trans(isum_eq(imul_shuffle(x.num, rd(y), rd(a), rd(b)), under(imul(cross(y, x)), imul_comm(rd(a), rd(b))).trans(imul_shuffle(y.num, rd(x), rd(b), rd(a)))));
 
-theorem radd_respects(x, a, y, b: Rat, p: rSame(x, a), q: rSame(y, b)): rSame(radd(x, y), radd(a, b)) = int_chain(cross_sum(x, y, a, b), int_chain(isum_eq(iprod_eq(p, imul_comm(rd(y), rd(b))), iprod_eq(q, imul_comm(rd(x), rd(a)))), int_flip(cross_sum(a, b, x, y))));
+theorem radd_respects(x, a, y, b: Rat, p: rSame(x, a), q: rSame(y, b)): rSame(radd(x, y), radd(a, b)) = cross_sum(x, y, a, b).trans(isum_eq(iprod_eq(p, imul_comm(rd(y), rd(b))), iprod_eq(q, imul_comm(rd(x), rd(a)))).trans(cross_sum(a, b, x, y).symm));
 
 theorem rsub_respects(x, a, y, b: Rat, p: rSame(x, a), q: rSame(y, b)): rSame(rsub(x, y), rsub(a, b)) = radd_respects(x, a, rneg(y), rneg(b), p, rneg_respects(y, b, q));
 
-theorem rneg_add(x, y: Rat): rSame(rneg(radd(x, y)), radd(rneg(x), rneg(y))) = same_of_parts(rneg(radd(x, y)), radd(rneg(x), rneg(y)), int_chain(neg_add(cross(x, y), cross(y, x)), isum_eq(int_flip(mul_neg_l(x.num, rd(y))), int_flip(mul_neg_l(y.num, rd(x))))), Refl());
+theorem rneg_add(x, y: Rat): rSame(rneg(radd(x, y)), radd(rneg(x), rneg(y))) = same_of_parts(rneg(radd(x, y)), radd(rneg(x), rneg(y)), Eq::trans(neg_add(cross(x, y), cross(y, x)), isum_eq(mul_neg_l(x.num, rd(y)), mul_neg_l(y.num, rd(x)))), Refl());
 
 theorem radd_neg_cancel_r(x, y: Rat): rSame(radd(radd(x, y), rneg(y)), x) = same_trans(radd(radd(x, y), rneg(y)), radd(x, radd(y, rneg(y))), x, radd_assoc(x, y, rneg(y)), same_trans(radd(x, radd(y, rneg(y))), radd(x, rzero()), x, radd_respects(x, x, radd(y, rneg(y)), rzero(), same_refl(x), radd_neg(y)), radd_zero(x)));
 
@@ -430,7 +430,7 @@ theorem lt_cotrans(x, y, z: Rat, h: rLt(x, y)): Or::<rLt(x, z), rLt(z, y)> {
     }
 }
 
-theorem radd_le_mono_r(x, y, z: Rat, h: rLe(x, y)): rLe(radd(x, z), radd(y, z)) = le_respects(iadd(imul(cross(x, y), rd(rmul(z, z))), imul(cross(z, z), rd(rmul(x, y)))), cross(radd(x, z), radd(y, z)), iadd(imul(cross(y, x), rd(rmul(z, z))), imul(cross(z, z), rd(rmul(x, y)))), cross(radd(y, z), radd(x, z)), int_flip(cross_sum(x, z, y, z)), int_chain(under(iadd(imul(cross(y, x), rd(rmul(z, z)))), under(imul(cross(z, z)), imul_comm(rd(x), rd(y)))), int_flip(cross_sum(y, z, x, z))), iadd_le_mono_r(imul(cross(x, y), rd(rmul(z, z))), imul(cross(y, x), rd(rmul(z, z))), imul(cross(z, z), rd(rmul(x, y))), imul_le_mono_r(cross(x, y), cross(y, x), rd(rmul(z, z)), h, rd_nonneg(rmul(z, z)))));
+theorem radd_le_mono_r(x, y, z: Rat, h: rLe(x, y)): rLe(radd(x, z), radd(y, z)) = le_respects(iadd(imul(cross(x, y), rd(rmul(z, z))), imul(cross(z, z), rd(rmul(x, y)))), cross(radd(x, z), radd(y, z)), iadd(imul(cross(y, x), rd(rmul(z, z))), imul(cross(z, z), rd(rmul(x, y)))), cross(radd(y, z), radd(x, z)), cross_sum(x, z, y, z).symm, under(iadd(imul(cross(y, x), rd(rmul(z, z)))), under(imul(cross(z, z)), imul_comm(rd(x), rd(y)))).trans(cross_sum(y, z, x, z).symm), iadd_le_mono_r(imul(cross(x, y), rd(rmul(z, z))), imul(cross(y, x), rd(rmul(z, z))), imul(cross(z, z), rd(rmul(x, y))), imul_le_mono_r(cross(x, y), cross(y, x), rd(rmul(z, z)), h, rd_nonneg(rmul(z, z)))));
 
 theorem radd_le_mono_l(x, y, z: Rat, h: rLe(x, y)): rLe(radd(z, x), radd(z, y)) = rle_respects(radd(x, z), radd(z, x), radd(y, z), radd(z, y), radd_comm(x, z), radd_comm(y, z), radd_le_mono_r(x, y, z, h));
 
@@ -446,7 +446,7 @@ theorem add_lt_mono(a, b, c, d: Rat, h: rLt(a, b), g: rLe(c, d)): rLt(radd(a, c)
 
 theorem lt_of_add_lt_add_r(x, y, z: Rat, h: rLt(radd(x, z), radd(y, z))): rLt(x, y) = rlt_of_not_le(x, y, |p: rLe(y, x)| not_le_of_lt(radd(x, z), radd(y, z), h, radd_le_mono_r(y, x, z, p)));
 
-theorem neg_le(x, y: Rat, h: rLe(x, y)): rLe(rneg(y), rneg(x)) = le_respects(int_neg(cross(y, x)), cross(rneg(y), rneg(x)), int_neg(cross(x, y)), cross(rneg(x), rneg(y)), int_flip(mul_neg_l(y.num, rd(x))), int_flip(mul_neg_l(x.num, rd(y))), le_neg(cross(x, y), cross(y, x), h));
+theorem neg_le(x, y: Rat, h: rLe(x, y)): rLe(rneg(y), rneg(x)) = le_respects(int_neg(cross(y, x)), cross(rneg(y), rneg(x)), int_neg(cross(x, y)), cross(rneg(x), rneg(y)), mul_neg_l(y.num, rd(x)).symm, mul_neg_l(x.num, rd(y)).symm, le_neg(cross(x, y), cross(y, x), h));
 
 theorem neg_lt(x, y: Rat, h: rLt(x, y)): rLt(rneg(y), rneg(x)) = rlt_of_not_le(rneg(y), rneg(x), |g: rLe(rneg(x), rneg(y))| not_le_of_lt(x, y, h, rle_respects(rneg(rneg(y)), y, rneg(rneg(x)), x, rneg_neg(y), rneg_neg(x), neg_le(rneg(x), rneg(y), g))));
 
@@ -502,9 +502,9 @@ theorem num_neg(x: Rat, h: Negative(x)): iLt(x.num, OfNat(0)) = lt_respects(cros
 
 theorem num_abs_pos(x: Rat, h: Positive(x)): 0 < natAbs(x.num) = natAbs_pos_of_ne(x.num, |e: x.num == OfNat(0)| not_lt_of_ge(x.num, OfNat(0), equal_le(x.num, OfNat(0), e), num_pos(x, h)));
 
-theorem nonneg_num(x: Rat, h: iLe(OfNat(0), x.num)): NonNeg(x) = le_respects(OfNat(0), OfNat(0), x.num, cross(x, rzero()), Refl(), int_flip(mul_one(x.num)), h);
+theorem nonneg_num(x: Rat, h: iLe(OfNat(0), x.num)): NonNeg(x) = le_respects(OfNat(0), OfNat(0), x.num, cross(x, rzero()), Refl(), mul_one(x.num).symm, h);
 
-theorem positive_num(x: Rat, h: iLt(OfNat(0), x.num)): Positive(x) = lt_respects(OfNat(0), OfNat(0), x.num, cross(x, rzero()), Refl(), int_flip(mul_one(x.num)), h);
+theorem positive_num(x: Rat, h: iLt(OfNat(0), x.num)): Positive(x) = lt_respects(OfNat(0), OfNat(0), x.num, cross(x, rzero()), Refl(), mul_one(x.num).symm, h);
 
 theorem rmul_nonneg(x, y: Rat, h: NonNeg(x), g: NonNeg(y)): NonNeg(rmul(x, y)) = nonneg_num(rmul(x, y), imul_nonneg(x.num, y.num, num_nonneg(x, h), num_nonneg(y, g)));
 
@@ -546,11 +546,11 @@ theorem abs_between_neg(x, m, y: Rat, p: Positive(m), l: rLe(rneg(y), x), h: rLe
 
 theorem slopes_nonneg(u: Rat, h: NonNeg(u), p: rLe(u, rone())): And::<NonNeg(rsub(rone(), u)), NonNeg(radd(rone(), u))> = ⟨sub_nonneg(rone(), u, p), add_nonneg(rone(), u, ofNat_nonneg(1), h)⟩;
 
-theorem rmul_le_mono_r(x, y, z: Rat, h: rLe(x, y), g: NonNeg(z)): rLe(rmul(x, z), rmul(y, z)) = le_respects(imul(cross(x, y), cross(z, z)), cross(rmul(x, z), rmul(y, z)), imul(cross(y, x), cross(z, z)), cross(rmul(y, z), rmul(x, z)), int_flip(imul_shuffle(x.num, z.num, rd(y), rd(z))), int_flip(imul_shuffle(y.num, z.num, rd(x), rd(z))), imul_le_mono_r(cross(x, y), cross(y, x), cross(z, z), h, imul_nonneg(z.num, rd(z), num_nonneg(z, g), rd_nonneg(z))));
+theorem rmul_le_mono_r(x, y, z: Rat, h: rLe(x, y), g: NonNeg(z)): rLe(rmul(x, z), rmul(y, z)) = le_respects(imul(cross(x, y), cross(z, z)), cross(rmul(x, z), rmul(y, z)), imul(cross(y, x), cross(z, z)), cross(rmul(y, z), rmul(x, z)), imul_shuffle(x.num, z.num, rd(y), rd(z)).symm, imul_shuffle(y.num, z.num, rd(x), rd(z)).symm, imul_le_mono_r(cross(x, y), cross(y, x), cross(z, z), h, imul_nonneg(z.num, rd(z), num_nonneg(z, g), rd_nonneg(z))));
 
 theorem rmul_le_mono_l(x, y, z: Rat, h: rLe(x, y), g: NonNeg(z)): rLe(rmul(z, x), rmul(z, y)) = rle_respects(rmul(x, z), rmul(z, x), rmul(y, z), rmul(z, y), rmul_comm(x, z), rmul_comm(y, z), rmul_le_mono_r(x, y, z, h, g));
 
-theorem rmul_lt_mono_r(x, y, z: Rat, h: rLt(x, y), g: Positive(z)): rLt(rmul(x, z), rmul(y, z)) = lt_respects(imul(cross(x, y), cross(z, z)), cross(rmul(x, z), rmul(y, z)), imul(cross(y, x), cross(z, z)), cross(rmul(y, z), rmul(x, z)), int_flip(imul_shuffle(x.num, z.num, rd(y), rd(z))), int_flip(imul_shuffle(y.num, z.num, rd(x), rd(z))), imul_lt_mono_r(cross(x, y), cross(y, x), cross(z, z), h, imul_pos(z.num, rd(z), num_pos(z, g), rd_pos(z))));
+theorem rmul_lt_mono_r(x, y, z: Rat, h: rLt(x, y), g: Positive(z)): rLt(rmul(x, z), rmul(y, z)) = lt_respects(imul(cross(x, y), cross(z, z)), cross(rmul(x, z), rmul(y, z)), imul(cross(y, x), cross(z, z)), cross(rmul(y, z), rmul(x, z)), imul_shuffle(x.num, z.num, rd(y), rd(z)).symm, imul_shuffle(y.num, z.num, rd(x), rd(z)).symm, imul_lt_mono_r(cross(x, y), cross(y, x), cross(z, z), h, imul_pos(z.num, rd(z), num_pos(z, g), rd_pos(z))));
 
 theorem rmul_lt_mono_l(x, y, z: Rat, h: rLt(x, y), g: Positive(z)): rLt(rmul(z, x), rmul(z, y)) = rlt_respects(rmul(x, z), rmul(z, x), rmul(y, z), rmul(z, y), rmul_comm(x, z), rmul_comm(y, z), rmul_lt_mono_r(x, y, z, h, g));
 
@@ -604,11 +604,11 @@ theorem one_npow(n: Nat): rSame(npow(rone(), n), rone()) {
 
 // The numerator and denominator of the distributed sum have one extra
 // factor of the common denominator.
-theorem same_scaled(x, y: Rat, k: Int, a: y.num == imul(x.num, k), b: rd(y) == imul(rd(x), k)): rSame(x, y) = int_chain(under(imul(x.num), b), int_chain(int_flip(imul_assoc(x.num, rd(x), k)), int_chain(mul_right_comm(x.num, rd(x), k), under(|v: Int| imul(v, rd(x)), int_flip(a)))));
+theorem same_scaled(x, y: Rat, k: Int, a: y.num == imul(x.num, k), b: rd(y) == imul(rd(x), k)): rSame(x, y) = Eq::trans(under(imul(x.num), b), Eq::trans(imul_assoc(x.num, rd(x), k), Eq::trans(mul_right_comm(x.num, rd(x), k), under(|v: Int| imul(v, rd(x)), a))));
 
-theorem numerator_factor(a, b, c: Int, k: Int): imul(imul(a, b), imul(k, c)) == imul(imul(a, imul(b, c)), k) = int_chain(under(imul(imul(a, b)), imul_comm(k, c)), int_chain(int_flip(imul_assoc(imul(a, b), c, k)), under(|v: Int| imul(v, k), imul_assoc(a, b, c))));
+theorem numerator_factor(a, b, c: Int, k: Int): imul(imul(a, b), imul(k, c)) == imul(imul(a, imul(b, c)), k) = under(imul(imul(a, b)), imul_comm(k, c)).trans(Eq::trans(imul_assoc(imul(a, b), c, k), under(|v: Int| imul(v, k), imul_assoc(a, b, c))));
 
-theorem rmul_add_distr(x, y, z: Rat): rSame(rmul(x, radd(y, z)), radd(rmul(x, y), rmul(x, z))) = same_scaled(rmul(x, radd(y, z)), radd(rmul(x, y), rmul(x, z)), rd(x), int_chain(isum_eq(numerator_factor(x.num, y.num, rd(z), rd(x)), numerator_factor(x.num, z.num, rd(y), rd(x))), int_chain(int_flip(iadd_mul_distr(imul(x.num, cross(y, z)), imul(x.num, cross(z, y)), rd(x))), under(|v: Int| imul(v, rd(x)), int_flip(imul_add_distr(x.num, cross(y, z), cross(z, y)))))), numerator_factor(rd(x), rd(y), rd(z), rd(x)));
+theorem rmul_add_distr(x, y, z: Rat): rSame(rmul(x, radd(y, z)), radd(rmul(x, y), rmul(x, z))) = same_scaled(rmul(x, radd(y, z)), radd(rmul(x, y), rmul(x, z)), rd(x), Eq::trans(isum_eq(numerator_factor(x.num, y.num, rd(z), rd(x)), numerator_factor(x.num, z.num, rd(y), rd(x))), Eq::trans(iadd_mul_distr(imul(x.num, cross(y, z)), imul(x.num, cross(z, y)), rd(x)).symm, under(|v: Int| imul(v, rd(x)), imul_add_distr(x.num, cross(y, z), cross(z, y))))), numerator_factor(rd(x), rd(y), rd(z), rd(x)));
 
 theorem radd_mul_distr(a, b, c: Rat): rSame(rmul(radd(a, b), c), radd(rmul(a, c), rmul(b, c))) = same_trans(rmul(radd(a, b), c), rmul(c, radd(a, b)), radd(rmul(a, c), rmul(b, c)), rmul_comm(radd(a, b), c), same_trans(rmul(c, radd(a, b)), radd(rmul(c, a), rmul(c, b)), radd(rmul(a, c), rmul(b, c)), rmul_add_distr(c, a, b), radd_respects(rmul(c, a), rmul(a, c), rmul(c, b), rmul(b, c), rmul_comm(c, a), rmul_comm(c, b))));
 
@@ -837,12 +837,12 @@ fn id_hom() → RatHom<Rat>(id, rSame, rLt, rLe, radd, rmul, rneg, rzero(), rone
 
 theorem num_pos_of_same(x, y: Rat, h: rSame(x, y), p: iLt(OfNat(0), x.num)): iLt(OfNat(0), y.num) = num_pos(y, rlt_respects(rzero(), rzero(), x, y, Refl(), h, positive_num(x, p)));
 
-theorem num_neg_of_same(x, y: Rat, h: rSame(x, y), p: iLt(x.num, OfNat(0))): iLt(y.num, OfNat(0)) = num_neg(y, rlt_respects(x, y, rzero(), rzero(), h, Refl(), lt_respects(x.num, cross(x, rzero()), OfNat(0), OfNat(0), int_flip(mul_one(x.num)), Refl(), p)));
+theorem num_neg_of_same(x, y: Rat, h: rSame(x, y), p: iLt(x.num, OfNat(0))): iLt(y.num, OfNat(0)) = num_neg(y, rlt_respects(x, y, rzero(), rzero(), h, Refl(), lt_respects(x.num, cross(x, rzero()), OfNat(0), OfNat(0), mul_one(x.num).symm, Refl(), p)));
 
 // The zero case needs no choice of an apartness witness.
 theorem recip_zero(a: Int, d: Nat, h: rSame(Rat::mk(a, d), rzero())): rSame(recip_parts(a, d), rzero()) {
-    let e: a == OfNat(0) = trans(a, imul(a, OfNat(1)), OfNat(0), int_flip(mul_one(a)), h);
-    J(|v: Int, p: OfNat(0) == v| rSame(recip_parts(v, d), rzero()), same_refl(rzero()), int_flip(e))
+    let e: a == OfNat(0) = Eq::trans(mul_one(a), h);
+    J(|v: Int, p: OfNat(0) == v| rSame(recip_parts(v, d), rzero()), same_refl(rzero()), e.symm)
 }
 
 theorem recip_parts_respects(a: Int, p: Nat, c: Int, q: Nat, h: rSame(Rat::mk(a, p), Rat::mk(c, q))): rSame(recip_parts(a, p), recip_parts(c, q)) {

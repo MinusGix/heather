@@ -110,7 +110,7 @@ namespace Native {
                     Some(_) => 0
                 }) = Some(Part::mk(f, c))) := λ o => match o {
                     None => λ _ h => ih(h),
-                    Some(d) => λ p h => map_eq(λ(x: Part) => Some(x), _, _, the_code_is(x, f, c, chain(p, h)))
+                    Some(d) => λ p h => map_eq(λ(x: Part) => Some(x), _, _, the_code_is(x, f, c, p.trans(h)))
                 };
                 by_code(_, Refl(), h)
             }
@@ -207,7 +207,7 @@ namespace Native {
         match h {
             Member::head(fs) => match bool_dec(leb(most(fs, room), room(f))) {
                 Inl(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_refl(room(f))),
-                Inr(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_of_not_le(_, _, λ e => impossible_ft(chain(flip(p), leb_true(_, _, e)))))
+                Inr(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_of_not_le(_, _, λ e => impossible_ft(Eq::trans(p, leb_true(_, _, e)))))
             },
             Member::tail(g, fs, _) with (ih) => match bool_dec(leb(most(fs, room), room(g))) {
                 Inl(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, le_trans(_, _, _, ih, le_of_leb(_, _, p))),
@@ -254,7 +254,7 @@ namespace Native {
     theorem way_grows(a, b, c, d: Nat, h: a <= c, g: b <= d): way(leb(b, a), a, b) <= way(leb(d, c), c, d) {
         have both: Pair<c <= way(leb(d, c), c, d), d <= way(leb(d, c), c, d)> := match bool_dec(leb(d, c)) {
             Inl(p) => eq_subst_l(λ(b: Bool) => Pair<c <= way(b, c, d), d <= way(b, c, d)>, p, (le_refl(c), le_of_leb(_, _, p))),
-            Inr(p) => eq_subst_l(λ(b: Bool) => Pair<c <= way(b, c, d), d <= way(b, c, d)>, p, (le_of_not_le(_, _, λ e => impossible_ft(chain(flip(p), leb_true(_, _, e)))), le_refl(d)))
+            Inr(p) => eq_subst_l(λ(b: Bool) => Pair<c <= way(b, c, d), d <= way(b, c, d)>, p, (le_of_not_le(_, _, λ e => impossible_ft(Eq::trans(p, leb_true(_, _, e)))), le_refl(d)))
         };
         way_most(_, leb(b, a), le_trans(_, _, _, h, both.fst), le_trans(_, _, _, g, both.snd))
     }

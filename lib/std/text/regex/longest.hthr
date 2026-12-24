@@ -84,7 +84,7 @@ theorem Dfa::reaches_succ<S>(d: Dfa<S>, w: List<Nat>, s: S, n, best, j: Nat): be
                 let u = d.step(s, c);
                 let b = Dfa::next_best(d, s, c, n, best);
                 let p = Dfa::next_best_le(d, s, c, n, best, le);
-                let h = trans(d.accept(u), Dfa::run_from(d, u, take(t, 0)), true, sym(Dfa::run_from(d, u, take(t, 0)), d.accept(u), Dfa::empty_prefix(d, u, t)), acc);
+                let h = Dfa::empty_prefix(d, u, t).symm.trans(acc);
                 Dfa::bound_one(n, b, Dfa::longest_from(d, u, t, Succ(n), b), Dfa::next_best_acc(d, s, c, n, best, h), Dfa::longest_grows(d, t, u, Succ(n), b, p.right))
             },
             Succ(i) => λ le bound acc => {
@@ -129,10 +129,10 @@ theorem Dfa::longest_names<S>(d: Dfa<S>, w: List<Nat>, s: S, n, best: Nat): Dfa:
                 Inl(e) => match Dfa::accept_cases(d.accept(u)) {
                     Inl(ha) => {
                         let a = Dfa::next_best_acc(d, s, c, n, best, ha);
-                        let h = trans(Dfa::run_from(d, u, take(t, 0)), d.accept(u), true, Dfa::empty_prefix(d, u, t), ha);
+                        let h = Dfa::empty_prefix(d, u, t).trans(ha);
                         Inr(⟨1, le_refl(1), nat_lift_le(0, len(t), nonneg(len(t))), Dfa::name_one(ans, b, n, e, a), h⟩)
                     },
-                    Inr(hr) => Inl(trans(ans, b, best, e, Dfa::next_best_rej(d, s, c, n, best, hr))),
+                    Inr(hr) => Inl(e.trans(Dfa::next_best_rej(d, s, c, n, best, hr))),
                 },
             }
         },
@@ -155,11 +155,11 @@ theorem Dfa::longest_sound<S>(d: Dfa<S>, w: List<Nat>, k: Nat, e: Dfa::longest(d
         },
         Inl(same) => match Dfa::accept_cases(d.accept(d.start)) {
             Inl(ha) => {
-                let eq = Dfa::decode(ans, 0, k, trans(ans, init, 1, same, Dfa::init_acc(d, ha)), e);
-                let a = trans(Dfa::run(d, take(w, 0)), d.accept(d.start), true, Dfa::empty_prefix(d, d.start, w), ha);
+                let eq = Dfa::decode(ans, 0, k, same.trans(Dfa::init_acc(d, ha)), e);
+                let a = Dfa::empty_prefix(d, d.start, w).trans(ha);
                 J(|i: Nat, h: 0 == i| And::<i <= len(w), Dfa::run(d, take(w, i)) == true>, ⟨nonneg(len(w)), a⟩, eq)
             },
-            Inr(hr) => false_elim(Dfa::not_none(ans, k, trans(ans, init, 0, same, Dfa::init_rej(d, hr)), e)),
+            Inr(hr) => false_elim(Dfa::not_none(ans, k, same.trans(Dfa::init_rej(d, hr)), e)),
         },
     }
 }
@@ -170,7 +170,7 @@ theorem Dfa::longest_accepts<S>(d: Dfa<S>, w: List<Nat>, k: Nat, e: Dfa::longest
 theorem Dfa::longest_maximal<S>(d: Dfa<S>, w: List<Nat>, k: Nat): k <= len(w) → Dfa::run(d, take(w, k)) == true → Succ(k) <= Dfa::longest(d, w) {
     match k {
         Zero => λ bound acc => {
-            let a = trans(d.accept(d.start), Dfa::run(d, take(w, 0)), true, sym(Dfa::run(d, take(w, 0)), d.accept(d.start), Dfa::empty_prefix(d, d.start, w)), acc);
+            let a = Dfa::empty_prefix(d, d.start, w).symm.trans(acc);
             Dfa::bound_at(Dfa::longest_init(d), 1, Dfa::longest(d, w), Dfa::init_acc(d, a), Dfa::longest_grows(d, w, d.start, 0, Dfa::longest_init(d), Dfa::init_le(d)))
         },
         Succ(j) => λ bound acc => Dfa::reaches_succ(d, w, d.start, 0, Dfa::longest_init(d), j, Dfa::init_le(d), bound, acc),

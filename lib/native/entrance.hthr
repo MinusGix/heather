@@ -260,7 +260,8 @@ namespace Native {
     // It has the types of that.
     struct Has_types(e: Entrance, params: List<Ty>, ways: Ways()) {
         params_: Entrance::params(e) == params,
-        ways_: ways_out(e.ways) == ways
+        ways_: ways_out(e.ways) == ways,
+        fine: Entrance::fine(e) == true
     }
 
     theorem as_entrance_types(e, d: Entrance, name: Nat, params: List<Ty>, ways: Ways(), h: as_entrance(e, name, params, ways) == Some(d)): Has_types(d, params, ways) {
@@ -271,7 +272,7 @@ namespace Native {
             true => |yes, is_| {
                 let two = Bool::and_true_split(_, _, yes);
                 let types = Bool::and_true_split(_, _, two.right);
-                have mine: Has_types(e, params, ways) := Has_types::mk(from_some(_, types.left), from_some(_, types.right));
+                have mine: Has_types(e, params, ways) := Has_types::mk(from_some(_, types.left), from_some(_, types.right), (Bool::and_true_split(_, _, two.left)).right);
                 J(|d: Entrance, _: e == d| Has_types(d, params, ways), mine, Option::some_inj(_, _, is_))
             },
             false => |_, no| Option::none_ne_some(d, no)(_)

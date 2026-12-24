@@ -79,19 +79,19 @@ namespace Elf {
     theorem below_it(room, words, n: Nat, h: words + n <= room): words <= sub(room, n) { by omega }
 
     // ## Parts of a segment
-    theorem part_self(xs: List<u8>): Native::Part_of(xs, xs, 0) { Native::Part_of::mk(eq_subst_l(λ(n: Nat) => n <= len(xs), flip(Native::zero_first(_)), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i))) }
+    theorem part_self(xs: List<u8>): Native::Part_of(xs, xs, 0) { Native::Part_of::mk(eq_subst_l(λ(n: Nat) => n <= len(xs), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i))) }
 
     theorem fits_after(a, n, m, t: Nat, h: 0 + n <= m, g: t = a + m): a + n <= t { by omega }
 
     // What `all` starts with comes right after `front` in both together.
-    theorem part_after(front, all, xs: List<u8>, h: Native::Part_of(xs, all, 0)): Native::Part_of(xs, append(front, all), len(front)) { Native::Part_of::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => chain(Native::at_second_list(front, all, i), chain(map_eq(Native::word_at(all), _, _, flip(Native::zero_first(i))), h.same_(i, small)))) }
+    theorem part_after(front, all, xs: List<u8>, h: Native::Part_of(xs, all, 0)): Native::Part_of(xs, append(front, all), len(front)) { Native::Part_of::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(map_eq(Native::word_at(all), _, _, Native::zero_first(i)).trans(h.same_(i, small)))) }
 
     theorem place_below(k, n, m, i: Nat, h: k + n <= m, small: i < n): k + i < m { by omega }
 
     // The bytes of a part are in memory after the ones before it.
     theorem part_there(own: Rights, m: Bytewise, s: Segment, h: Mapped(own, m, s), xs: List<u8>, k: Nat, part: Native::Part_of(xs, s.content, k), i: Nat, small: i < len(xs)): m(Native::constant_at(Native::after_bytes(s.start, k), i)) = Native::word_at(xs, i) {
         have at_: Native::constant_at(Native::after_bytes(s.start, k), i) = BitVec::add(s.start, BitVec::ofNat(k + i)) := Linear::plus_plus(s.start, k, i);
-        chain(map_eq(m, _, _, at_), chain(flip(map_eq(λ(o: Option<u8>) => native::op::Native::or_zero(o), _, _, h.bytes(k + i, place_below(_, _, _, _, part.fits, small)))), part.same_(i, small)))
+        map_eq(m, _, _, at_).trans(map_eq(λ(o: Option<u8>) => native::op::Native::or_zero(o), _, _, h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
     }
 
     theorem part_range(s: Segment, xs: List<u8>, k: Nat, part: Native::Part_of(xs, s.content, k)): Range::Inside(Range::mk(Native::after_bytes(s.start, k), len(xs)), s.range) { Range::part(s.start, len(s.content), k, len(xs), part.fits) }
@@ -115,10 +115,10 @@ namespace Elf {
     }
 
     theorem both_there({ file: List<u8> }, { room: Nat }, { own: Rights }, { x: View }, s: Started(file, room, own, x), entry: Nat, d, t: Segment, reads: read_program(file) = Some(Program::mk(entry, [d, t]))): Pair<x.rip = BitVec::ofNat(entry), Both(own, x.mem, Range::mk(s.low, 8 * room), d, t)> {
-        have is_: s.program = Program::mk(entry, [d, t]) := Option::some_inj(_, _, chain(flip(s.says), reads));
+        have is_: s.program = Program::mk(entry, [d, t]) := Option::some_inj(_, _, Eq::trans(s.says, reads));
         have in_text: Mem(t, s.program.segments) := eq_subst_l(λ(p: Program) => Mem(t, p.segments), is_, Inr(Inl(Refl())));
         have in_data: Mem(d, s.program.segments) := eq_subst_l(λ(p: Program) => Mem(d, p.segments), is_, Inl(Refl()));
-        (chain(s.at_, map_eq(λ(p: Program) => BitVec::ofNat(p.entry), _, _, is_)), Both::mk(s.mapped(d, in_data), s.mapped(t, in_text), s.apart(d, in_data), s.apart(t, in_text)))
+        (s.at_.trans(map_eq(λ(p: Program) => BitVec::ofNat(p.entry), _, _, is_)), Both::mk(s.mapped(d, in_data), s.mapped(t, in_text), s.apart(d, in_data), s.apart(t, in_text)))
     }
 
     theorem word_room(a, n: Nat, h: a + n < pow(2, 47)): n < pow(2, 64) { just_size(a, n, _, _, h, le_of_leb(pow(2, 47), pow(2, 64), Refl())) }
@@ -164,7 +164,7 @@ namespace Elf {
 
     theorem code_lies(own: Rights, la: Linear, lines: List<AsmLine>, code: List<u8>, h: Loaded(own, la, append(Native::bytes_of_lines(lines), code))): CodeLies(own, la, lines, code) {
         let two := loaded_parts(own, la, Native::bytes_of_lines(lines), code, h);
-        have size: len(Native::bytes_of_lines(lines)) = Native::code_size(lines) := chain(flip(length_same(_)), Native::size_bytes(lines));
+        have size: len(Native::bytes_of_lines(lines)) = Native::code_size(lines) := length_same(_).trans(Native::size_bytes(lines));
         CodeLies::mk(two.fst, size, eq_subst_r(λ(k: Nat) => Loaded(own, Native::after_bytes(la, k), code), size, two.snd))
     }
 
@@ -178,7 +178,7 @@ namespace Elf {
         let la: Linear := BitVec::ofNat(a);
         let n := call_slots(facts, tables, g);
         let c := code_lies(own, la, lines, code, b.text.runs(Refl()));
-        have all: room = sub(room, n) + n := flip(all_stack(room, words, n, enough));
+        have all: room = sub(room, n) + n := all_stack(room, words, n, enough);
         have ready: Ready(own, tables, Native::after_bytes(la, len(first)), buffers, sub(room, n), n, x) := ready_there(first, buffers, a, sub(room, n), n, sound, c.first.offers, low, eq_subst_r(λ(k: Nat) => x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * k)), all, top), eq_subst_r(λ(k: Nat) => Rights::Writes(own, Range::mk(low, 8 * k)), all, stack), eq_subst_r(λ(k: Nat) => 8 * k < pow(2, 31), all, small), front, word_room(_, _, small_part(_, _, _, _, c.then.low, front.fits)), few, eq_subst_r(λ(k: Nat) => Both(own, x.mem, Range::mk(low, 8 * k), Segment::mk(data_at, May::write, data_of(g, vs)), Segment::mk(a, May::run, append(first, code))), all, b));
         have low_first: BitVec::toNat(la) + Native::code_size(lines) < pow(2, 47) := eq_subst_r(λ(k: Nat) => BitVec::toNat(la) + k < pow(2, 47), c.size, c.first.low);
         Begins::mk(eq_subst_r(λ(k: Nat) => Ready(own, tables, Native::after_bytes(la, k), buffers, sub(room, n), n, x), c.size, ready), ok, at_, Native::code_there(own, Native::Target::usual, c.first.offers, la, lines, encoded_start(_, _, _, _), ok.encoded, c.first.there), eq_subst_l(Native::Low, Native::after_two(la, _, 5), low_within(la, _, _, low_first, sized(words_for(g, vs), len(data_of(g, vs)), start))), low_within(_, _, _, c.then.low, inside))

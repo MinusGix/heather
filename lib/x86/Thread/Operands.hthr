@@ -133,7 +133,7 @@ namespace Follows {
                 true => |e| some_same(e),
                 false => |e| w.regs.gpr(k, y, e)
             };
-            by_same(beq(k, g), chain(flip(Gprs::get_set(v.gpr, g, x, k, there)), e))
+            by_same(beq(k, g), Eq::trans(Gprs::get_set(v.gpr, g, x, k, there), e))
         };
         working_at(v with { gpr = Gprs::set(v.gpr, g, x) }, p with { gpr = Table::set(p.gpr, g, x) }, w.switches, registers_at(v with { gpr = Gprs::set(v.gpr, g, x) }, p with { gpr = Table::set(p.gpr, g, x) }, user_at(p with { gpr = Table::set(p.gpr, g, x) }, map_eq(|q: Regs| q with { gpr = Table::set(p.gpr, g, x) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), reads, w.regs.flags, w.regs.rip, w.regs.vec, w.regs.kept))
     }
@@ -216,7 +216,7 @@ namespace Follows {
 
     theorem moved_sum(x, disp: Bits(64)): x + disp == Act::moved(x, disp) {
         have either: (c: Bool) → beq(disp, bv(0, 64)) == c → x + disp == (if c { x } else { x + disp }) = |c| match c {
-            true => |e| chain(map_eq(|d: Bits(64)| x + d, _, _, BitVec::toNat_inj(disp, bv(0, 64), same_sound(_, _, e))), BitVec::add_zero(x)),
+            true => |e| map_eq(|d: Bits(64)| x + d, _, _, BitVec::toNat_inj(disp, bv(0, 64), same_sound(_, _, e))).trans(BitVec::add_zero(x)),
             false => |_| Refl()
         };
         either(beq(disp, bv(0, 64)), Refl())
@@ -229,7 +229,7 @@ namespace Follows {
             rip => |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = w.regs.rip, regs = w, mem = same, clean = clean)),
             regs(None, None) => |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)),
             regs(Some(r), None) => covered(cx := cx, a := b, b := b, origin(AddrOrigin::regs(Some(r), None)), |_| Act::bind(Act::gpr(r), |x| Act::pure(x)), |_| Act::gpr(r), |_, v| covers(Act::bind(Act::gpr(r), |x| Act::pure(x))(v), Act::gpr(r)(v), Refl(), Refl(), |met| each_nil(_, met)), from_gpr_as(cx := cx, b := b, r, |x| x + bv(0, 64), |x| x, |x| BitVec::add_zero(x))),
-            regs(None, Some(i)) => from_gpr_as(cx := cx, b := b, i.reg, |x| bv(0, 64) + (x << Scale::shift(i.scale)), |x| Act::scaled(x, i.scale), |x| chain(BitVec::zero_add(_), scaled_shift(x, i.scale))),
+            regs(None, Some(i)) => from_gpr_as(cx := cx, b := b, i.reg, |x| bv(0, 64) + (x << Scale::shift(i.scale)), |x| Act::scaled(x, i.scale), |x| BitVec::zero_add(_).trans(scaled_shift(x, i.scale))),
             regs(Some(r), Some(i)) => then(cx := cx, a := b, b := b, c := b, Registers::gpr(r), |x| Sem::bind(Registers::gpr(i.reg), |y| Sem::pure(x + (y << Scale::shift(i.scale)))), Act::gpr(r), |x, _| Act::bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale))), gpr(r), |x| from_gpr_as(cx := cx, b := b, i.reg, |y| x + (y << Scale::shift(i.scale)), |y| x + Act::scaled(y, i.scale), |y| map_eq(|z: Bits(64)| x + z, _, _, scaled_shift(y, i.scale))))
         }
     }
@@ -241,7 +241,7 @@ namespace Follows {
     theorem offset_at({ cx: Running }, { b: Bool }, seg: Seg, origin': AddrOrigin, disp: Bits(64), size: Size16Up): Follows(cx, b, b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = size)), |_| Act::offset(Address(seg = seg, origin = origin', disp = disp, addressSize = size))) {
         match size {
             b64 => {
-                have plain: (x: Bits(64)) → Bits::zext(64, Bits::zext(64, x + disp)) == Act::moved(x, disp) = |x| chain(same_width_twice(x + disp), moved_sum(x, disp));
+                have plain: (x: Bits(64)) → Bits::zext(64, Bits::zext(64, x + disp)) == Act::moved(x, disp) = |x| same_width_twice(x + disp).trans(moved_sum(x, disp));
                 have there: Follows(cx, b, b, Sem::bind(origin(origin'), |x| Sem::pure(Bits::zext(64, Bits::zext(64, x + disp)))), |_| Act::bind(Act::origin(origin'), |x| Act::pure(Act::moved(x, disp)))) = value_as(cx := cx, a := b, b := b, n := 64, k := 64, origin(origin'), Act::origin(origin'), origin_value(cx := cx, b := b, origin'), |x| Bits::zext(64, Bits::zext(64, x + disp)), |x| Act::moved(x, disp), plain);
                 there
             },

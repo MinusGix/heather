@@ -57,17 +57,17 @@ namespace Native {
 
             theorem newest(a, b: Nat): sub(a + b, a) == b { by omega }
 
-            theorem push_newest(to: Moved, m: Nat): at(push(to, m), size(to)) == m { chain(at_later(push(to, m), size(to), by omega), chain(mapped(number_in(Table::push(to.later, m)), newest(to.same, to.later.size)), number_of(Table::push(to.later, m), to.later.size, m, Table::get_newest(to.later, m)))) }
+            theorem push_newest(to: Moved, m: Nat): at(push(to, m), size(to)) == m { at_later(push(to, m), size(to), by omega).trans(mapped(number_in(Table::push(to.later, m)), newest(to.same, to.later.size)).trans(number_of(Table::push(to.later, m), to.later.size, m, Table::get_newest(to.later, m)))) }
 
             theorem push_older(to: Moved, m, n: Nat, h: n < size(to)): at(push(to, m), n) == at(to, n) {
                 match lt_or_ge(n, to.same) {
-                    Inl(low) => chain(at_same(push(to, m), n, low), flip(at_same(to, n, low))),
+                    Inl(low) => Eq::trans(at_same(push(to, m), n, low), at_same(to, n, low)),
                     Inr(high) => {
                         have small: sub(n, to.same) < to.later.size = by omega;
-                        chain(at_later(push(to, m), n, high), chain(mapped(|o: Option<Nat>| match o {
+                        Eq::trans(at_later(push(to, m), n, high), Eq::trans(mapped(|o: Option<Nat>| match o {
                             None => 0,
                             Some(m) => m
-                        }, Table::get_older(to.later, m, sub(n, to.same), small)), flip(at_later(to, n, high))))
+                        }, Table::get_older(to.later, m, sub(n, to.same), small)), at_later(to, n, high)))
                     }
                 }
             }
@@ -82,11 +82,11 @@ namespace Native {
         theorem found_later(to: Moved, old, new, now: Table<Value>, m: Grows(new, now), a: Found(to, old, new)): Found(to, old, now) { Found::mk(a.size, |n, w, q| m(_, w, a.each(n, w, q))) }
 
         theorem found_push(to: Moved, old, new: Table<Value>, w: Value, m: Nat, a: Found(to, old, new), i: Table::get(new, m) == Some(w)): Found(Moved::push(to, m), Table::push(old, w), new) {
-            Found::mk(chain(Moved::one_more(to, m), mapped(|n: Nat| n + 1, a.size)), |n, u, q| match split(n, old.size, Table::get_below(Table::push(old, w), n, u, q)) {
-                before(low) => chain(mapped(Table::get(new), Moved::push_older(to, m, n, carry(|k: Nat| n < k, old.size, Moved::size(to), flip(a.size), low))), a.each(n, u, chain(flip(Table::get_older(old, w, n, low)), q))),
+            Found::mk(Moved::one_more(to, m).trans(mapped(|n: Nat| n + 1, a.size)), |n, u, q| match split(n, old.size, Table::get_below(Table::push(old, w), n, u, q)) {
+                before(low) => mapped(Table::get(new), Moved::push_older(to, m, n, carry(|k: Nat| n < k, old.size, Moved::size(to), a.size, low))).trans(a.each(n, u, Table::get_older(old, w, n, low).symm.trans(q))),
                 last(e) => {
-                    let is: w == u = Option::some_inj(w, u, chain(flip(Table::get_newest(old, w)), chain(mapped(Table::get(Table::push(old, w)), flip(e)), q)));
-                    chain(mapped(Table::get(new), chain(mapped(Moved::at(Moved::push(to, m)), chain(e, flip(a.size))), Moved::push_newest(to, m))), chain(i, mapped(Some::<Value>, is)))
+                    let is: w == u = Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(Table::get(Table::push(old, w)), e.symm).trans(q)));
+                    mapped(Table::get(new), Eq::trans(mapped(Moved::at(Moved::push(to, m)), Eq::trans(e, a.size)), Moved::push_newest(to, m))).trans(i.trans(mapped(Some::<Value>, is)))
                 }
             })
         }
@@ -215,7 +215,7 @@ namespace Native {
                         None => |_, q| impossible_ft(q),
                         Some(m) => |i, q, w| {
                             let r = ih(ws, m, q)(w);
-                            ⟨r.witness, (chain(i(w), mapped(|z: Left(ts)| Or::Inr::<Vals(u), Left(ts)>(z), r.proof.fst)), r.proof.snd)⟩
+                            ⟨r.witness, (i(w).trans(mapped(|z: Left(ts)| Or::Inr::<Vals(u), Left(ts)>(z), r.proof.fst)), r.proof.snd)⟩
                         }
                     };
                     go(_, onward_is(Cons(u, ts), ws, m))
@@ -257,7 +257,7 @@ namespace Native {
 
         fn straight_jump(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us), ns: List<Nat>) → Straight(outs) { Straight::mk(us, l, all_some(ns), 0, |to, _, ts, then| then(ts, Moved::all(to, ns))) }
 
-        theorem straight_jump_is(D: Does(), us: Scope(), outs: Ways(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)): StraightIs(D, us, outs, |d, z| leave(outs, vs, l)(read(vs, d)(xs)) == z, straight_jump(outs, vs, l, numbers(us, vs)(xs))) { |d| ⟨read(vs, d)(xs), (|_, q| flip(q), |to, _, ts, _, e, _, a, next| next(ts, e, _, grows_self(e.vals), found_all(to, d.vals, e.vals, a, vs)(numbers(us, vs)(xs), read(vs, d)(xs), numbers_are(vs, us, d)(xs))))⟩ }
+        theorem straight_jump_is(D: Does(), us: Scope(), outs: Ways(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)): StraightIs(D, us, outs, |d, z| leave(outs, vs, l)(read(vs, d)(xs)) == z, straight_jump(outs, vs, l, numbers(us, vs)(xs))) { |d| ⟨read(vs, d)(xs), (|_, q| q, |to, _, ts, _, e, _, a, next| next(ts, e, _, grows_self(e.vals), found_all(to, d.vals, e.vals, a, vs)(numbers(us, vs)(xs), read(vs, d)(xs), numbers_are(vs, us, d)(xs))))⟩ }
 
         // ## An operation
         // Of the places, those before number `k`.
@@ -348,13 +348,13 @@ namespace Native {
                         let w = i(r.witness);
                         let q = ib(push_vals(vs)(us, d, w.witness));
                         ⟨q.witness, (|z, was| {
-                            let is: was.witness == Inl(w.witness) = chain(r.proof.fst(was.witness, was.proof.fst), w.proof.fst);
+                            let is: was.witness == Inl(w.witness) = r.proof.fst(was.witness, was.proof.fst).trans(w.proof.fst);
                             q.proof.fst(z, carry(|x: Or<Vals(vs), Left(outs)>| After(x, |v| then(push_vals(vs)(us, d, v), z), z), was.witness, Inl(w.witness), is, was.proof.snd))
                         }, |to, os, ts, then, e, z, f, next| r.proof.snd(to, os, ts, _, e, z, f, |ts, e2, ns, more, h| q.proof.snd(_, os, ts, then, e2, z, found_pushed(e2.vals, vs)(ns, to, us, d, w.witness, found_later(to, d.vals, e.vals, e2.vals, more, f), w.proof.snd(e2.vals, ns, h)), next_later(D, b.types, q.witness, os, _, _, z, then, more, next))))⟩
                     },
                     Some(l) => |i| ⟨r.witness, (|z, was| {
-                        let is: was.witness == Inr(leave(outs, a.types, l)(r.witness)) = chain(r.proof.fst(was.witness, was.proof.fst), i(r.witness));
-                        flip(carry(|x: Or<Vals(vs), Left(outs)>| After(x, |v| then(push_vals(vs)(us, d, v), z), z), was.witness, Inr(leave(outs, a.types, l)(r.witness)), is, was.proof.snd))
+                        let is: was.witness == Inr(leave(outs, a.types, l)(r.witness)) = r.proof.fst(was.witness, was.proof.fst).trans(i(r.witness));
+                        carry(|x: Or<Vals(vs), Left(outs)>| After(x, |v| then(push_vals(vs)(us, d, v), z), z), was.witness, Inr(leave(outs, a.types, l)(r.witness)), is, was.proof.snd)
                     }, r.proof.snd)⟩
                 };
                 go(_, onward_is(Cons(vs, outs), a.types, a.label))
@@ -422,7 +422,7 @@ namespace Native {
             let go: (s: Bool) → same(a, b) == s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) = |s| match s {
                 true => |q| next(ts, e, a, grows_self(e.vals), match t {
                     true => ha,
-                    false => chain(mapped(Table::get(e.vals), same_sound(a, b, q)), hb)
+                    false => mapped(Table::get(e.vals), same_sound(a, b, q)).trans(hb)
                 }),
                 false => |_| select_one_ends(D, u, c, a, b, os, ts, then, e, r, t, x, y, hc, ha, hb, next)
             };
@@ -506,8 +506,8 @@ namespace Native {
                 let x = p.witness;
                 let y = w.witness;
                 let go: (t: Bool) → (z: Left(outs)) → Taken(t, yes(d, z), no(d, z)) → z == leave(outs, a.types, a.label)(chosen_vals(a.types, t)(x, y)) = |t| match t {
-                    true => |z, was| chain(p.proof.fst(z, was), mapped(leave(outs, a.types, a.label), flip(chosen_first(a.types)(x, y)))),
-                    false => |z, was| chain(q.proof.fst(z, was), chain(w.proof.fst, mapped(leave(outs, a.types, a.label), flip(chosen_second(a.types)(x, y)))))
+                    true => |z, was| Eq::trans(p.proof.fst(z, was), mapped(leave(outs, a.types, a.label), chosen_first(a.types)(x, y))),
+                    false => |z, was| Eq::trans(q.proof.fst(z, was), Eq::trans(w.proof.fst, mapped(leave(outs, a.types, a.label), chosen_second(a.types)(x, y))))
                 };
                 ⟨chosen_vals(a.types, look(d, c))(x, y), (go(look(d, c)), |to, os, ts, then, e, z, f, next| p.proof.snd(to, os, ts, _, e, z, f, |ts, e1, xs, m1, hx| q.proof.snd(to, os, ts, _, e1, z, found_later(to, d.vals, _, _, m1, f), |ts, e2, ys, m2, hy| {
                     let more = grows_after(e.vals, e1.vals, e2.vals, m1, m2);
@@ -520,11 +520,11 @@ namespace Native {
         // The code without turns in place of the old code.
         fn straight_code(outs: Ways(), us: Scope(), s: Straight(outs)) → Code(outs, us) { s.write(Moved::none(us.size), outs, us, |ts, ns| jump_at(outs, ts, s.types, s.label, ns)) }
 
-        theorem found_self(us: Scope(), d: Env(us)): Found(Moved::none(us.size), d.vals, d.vals) { Found::mk(chain(Moved::none_size(us.size), flip(env_size(d))), |n, w, q| chain(mapped(Table::get(d.vals), Moved::at_same(Moved::none(us.size), n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))), q)) }
+        theorem found_self(us: Scope(), d: Env(us)): Found(Moved::none(us.size), d.vals, d.vals) { Found::mk(Moved::none_size(us.size).trans(env_size(d).symm), |n, w, q| mapped(Table::get(d.vals), Moved::at_same(Moved::none(us.size), n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q)) }
 
         theorem straight_code_goes(D: Does(), us: Scope(), outs: Ways(), old: Env(us) → Left(outs) → Sort, s: Straight(outs), a: StraightIs(D, us, outs, old, s), d: Env(us), z: Left(outs), was: old(d, z)): Goes(D, outs, us, straight_code(outs, us, s))(d, z) {
             let r = a(d);
-            ends_goes(D, outs, us, _, d, z, r.proof.snd(Moved::none(us.size), outs, us, _, d, z, found_self(us, d), |ts, e, ns, _, h| jump_ends(D, outs, ts, s.types, s.label, ns, e, |x| x == z, r.witness, h, flip(r.proof.fst(z, was)))))
+            ends_goes(D, outs, us, _, d, z, r.proof.snd(Moved::none(us.size), outs, us, _, d, z, found_self(us, d), |ts, e, ns, _, h| jump_ends(D, outs, ts, s.types, s.label, ns, e, |x| x == z, r.witness, h, r.proof.fst(z, was).symm)))
         }
     }
 }

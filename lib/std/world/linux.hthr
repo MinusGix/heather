@@ -88,7 +88,7 @@ theorem Went::settles<F, A>(left: F → Nat, from: F, again: F → Pair<Result<A
 // `insist` without the reason why it ends.
 theorem insist_is<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F): insist(left, call, less, from) = settled(call(from), insist(left, call, less)) {
     rw(insist);
-    flip(Went::settles(left, from, insist(left, call, less), call(from), less(from)))
+    Went::settles(left, from, insist(left, call, less), call(from), less(from))
 }
 
 // What holds of one call that wasn't interrupted, and isn't lost by one that was, holds
@@ -217,7 +217,7 @@ theorem File::sends_all<F: Takes>(t: Text, file: F): Arrived(F.sent((File::send_
         rw(File::send_all);
         if empty: t = b"" {
             rw(empty);
-            flip(append_nil(F.sent(file)))
+            append_nil(F.sent(file)).symm
         } else {
             match File::send_some(file, t) {
                 (answer, after) => match answer {
@@ -239,7 +239,7 @@ theorem File::sends_all<F: Takes>(t: Text, file: F): Arrived(F.sent((File::send_
                             rw(whole) in rest;
                             rest
                         } else {
-                            ⟨drop(t, n.toNat()), flip(whole)⟩
+                            ⟨drop(t, n.toNat()), whole.symm⟩
                         }
                     },
                 },
@@ -350,8 +350,8 @@ theorem receives_next<F: Gives>(file: F): Got::Comes(F.rest, file, receive_some(
             (Answer::interrupted, after) => λ last later => {
                 have same: F.rest(file) = F.rest(after) := gave;
                 match Got::of(last) {
-                    (Got::some(_), _) => chain(same, later),
-                    (Got::end, _) => chain(same, later),
+                    (Got::some(_), _) => same.trans(later),
+                    (Got::end, _) => same.trans(later),
                     (Got::failed(_), _) => (),
                 }
             },
@@ -424,11 +424,11 @@ namespace File {
             have apart := F.apart(file);
             match F.receive(file) generalizing (apart) {
                 (Answer::did(_), _) => apart,
-                (Answer::interrupted, _) => λ last later => chain(later, apart),
+                (Answer::interrupted, _) => λ last later => later.trans(apart),
                 (Answer::failed(_), _) => apart,
             }
         }, file);
-        chain(map_eq(F.sent, _, _, got_after(_)), all)
+        map_eq(F.sent, _, _, got_after(_)).trans(all)
     }
 
     theorem reads_smaller<F: Talk>(file: F): TwoWay::Smaller(F.size, file, receive_some(file)) {
@@ -604,7 +604,7 @@ theorem Folder::makes<F: Takes, D: Renames<F>>(disk: D, name: Text): Made(D.held
                 Answer::interrupted => λ last later => {
                     let ⟨same, _⟩ := created;
                     let ⟨kept, empty⟩ := later;
-                    ⟨λ other => chain(kept(other), same(other)), empty⟩
+                    ⟨λ other => kept(other).trans(same(other)), empty⟩
                 },
                 Answer::failed(_) => created,
             },
@@ -650,8 +650,8 @@ theorem Folder::leaves_others<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: F
     rw(Folder::place);
     match D.sync(disk.raw, draft.raw) {
         (answer, after) => match answer.trouble {
-            Some(_) => chain(D.removed(after, draft.raw, other), synced),
-            None => chain(D.beside(after, draft.raw, name, other, apart), synced),
+            Some(_) => D.removed(after, draft.raw, other).trans(synced),
+            None => D.beside(after, draft.raw, name, other, apart).trans(synced),
         },
     }
 }

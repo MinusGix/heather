@@ -323,7 +323,7 @@ namespace Native {
             Routine::mk(name, b, w) => {
                 have by_name: ((o: Option<Given>) → Given::named(name) == o → given_as(o, Routine::mk(name, b, w)) == Some(d) → Exists<Given>(|c| Meant::mk(Given::routine(c), Given::does(c)) == Meant::mk(Routine::mk(name, b, w), d))) = |o| match o {
                     None => |_, h| Option::none_ne_some(d, h)(_),
-                    Some(c) => |p, h| ⟨c, chain(moved_meant(Given::name(c), _, b, _, w, _, _, Given::does(c), d, h), mapped(|n: Nat| Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩
+                    Some(c) => |p, h| ⟨c, moved_meant(Given::name(c), _, b, _, w, _, _, Given::does(c), d, h).trans(mapped(|n: Nat| Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩
                 };
                 by_name(_, Refl(), h)
             }

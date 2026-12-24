@@ -45,7 +45,7 @@ theorem Loop::each_keeps<A, S>({ body: A → S → S }, Keeps: List<A> → S →
         λ rest now => ∃ done: List<A>, done ++ rest = xs ∧ Keeps(done, now),
         λ x rest now before => {
             let ⟨done, whole, so_far⟩ := before;
-            ⟨done ++ [x], trans(_, _, _, append_assoc(done, [x], rest), whole), round(done, x, now, so_far)⟩
+            ⟨done ++ [x], append_assoc(done, [x], rest).trans(whole), round(done, x, now, so_far)⟩
         }, xs, s, ⟨[], Refl(), start⟩);
     let ⟨done, whole, end⟩ := all;
     rw(append_nil(done)) in whole;
@@ -149,10 +149,16 @@ fn List::through<A, B, D>(xs: List<A>, world: D, step: D → A → Pair<B, D>) �
     }
 }
 
+// `body` is what a round of `l` does.
+class Loop::Each<A, S>(l: Loop<Pair<List<A>, S>, S>, body: A → S → S) {
+    same: l = Loop::each(body)
+}
+
+instance<A, S>({ body: A → S → S }) Loop::Each<A, S>(Loop::each(body), body) { same := Refl() }
+
 // A claim about what was read, and no longer about the elements. `world` is what changes on the way, as one finds it in
 // the variables, and `step` what a round reads from it.
-// workaround: [[instance-that-determines-an-argument-comes-late]]. `same` is always `Refl()`, and finds `body`.
-theorem Loop::reads<A, B, D, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs: List<A>, s: S, { Q: S → Sort },
+theorem Loop::reads<A, B, D, S>(l: Loop<Pair<List<A>, S>, S>, { body: A → S → S }, inst each: Loop::Each(l, body), world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs: List<A>, s: S, { Q: S → Sort },
     start: Keeps([], s) := by ground,
     round: ∀ read: List<B>, ∀ x: A, ∀ now: S, Keeps(read, now) → {
         let (b, after) := step(world(now), x);
@@ -164,7 +170,7 @@ theorem Loop::reads<A, B, D, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S
         world(now) = after → Keeps(read, now) → Q(now)
     } := by ground): Q(Loop::run(l, (xs, s))) {
     let whole := xs.through(world(s), step);
-    have all: (∃ read: List<B>, read ++ [] = whole.fst ∧ world(Loop::run(l, (xs, s))) = whole.snd ∧ Keeps(read, Loop::run(l, (xs, s)))) := Loop::each_rule(l, same,
+    have all: (∃ read: List<B>, read ++ [] = whole.fst ∧ world(Loop::run(l, (xs, s))) = whole.snd ∧ Keeps(read, Loop::run(l, (xs, s)))) := Loop::each_rule(l, each.same,
         λ rest now => ∃ read: List<B>, read ++ (rest.through(world(now), step)).fst = whole.fst ∧ (rest.through(world(now), step)).snd = whole.snd ∧ Keeps(read, now),
         λ x rest now before => {
             let ⟨read, all, last, so_far⟩ := before;

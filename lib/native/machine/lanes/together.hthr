@@ -38,18 +38,18 @@ namespace Native {
         theorem low_lane(c, w, j: Nat, a, b: Bits(128), e: Bits::zext(c, a) = Bits::zext(c, b), inside: w * j + w <= c): Bits::lane(a, w, j) = Bits::lane(b, w, j) {
             BitVec::ext_bit_at(w, _, _, λ i less => {
                 have low: w * j + i < c := by omega;
-                chain(Lanes::lane_bit(a, w, j, i, less), chain(flip(Bits::zext_bit(c, a, w * j + i, low)), chain(cong_fn(λ(v: Bits(c)) => Bits::bit(v, w * j + i), e), chain(Bits::zext_bit(c, b, w * j + i, low), flip(Lanes::lane_bit(b, w, j, i, less))))))
+                Eq::trans(Lanes::lane_bit(a, w, j, i, less), Eq::trans(Bits::zext_bit(c, a, w * j + i, low), Eq::trans(cong_fn(λ(v: Bits(c)) => Bits::bit(v, w * j + i), e), Eq::trans(Bits::zext_bit(c, b, w * j + i, low), Lanes::lane_bit(b, w, j, i, less)))))
             })
         }
 
         theorem lane_ends(w, j, n: Nat, less: j < n): w * j + w <= w * n {
             let k := mul(w, j);
-            have one: mul(w, Succ(j)) = k + w := chain(mul_succ(w, j), (by omega: w + k = k + w));
+            have one: mul(w, Succ(j)) = k + w := mul_succ(w, j).trans((by omega: w + k = k + w));
             eq_subst_r(λ(q: Nat) => q <= mul(w, n), one, mul_le_mono_l(w, Succ(j), n, less))
         }
 
         theorem halves_added({ n, w, c: Nat }, f: Bits(w) → Bits(w) → Bits(w), { x: Lanes<Bits(w), n + n> }, { a, y: Bits(128) }, h: InLanes(x, 0, n + n, a), down: Down(c, y, a), e: c = w * n, room: n <= 128 / w): InLanes(Lanes::halved(f, x), 0, n, Lanes::zipLanes(w, f, a, y)) {
-            have high: InLanes(x, 0 + n, n, y) := InLanes::moved(n, n, h, by omega, λ j less => chain(low_lane(c, w, j, y, a >> c, down, eq_subst_l(λ(c: Nat) => w * j + w <= c, e, lane_ends(w, j, n, less))), Bits::lane_down(a, w, c, n, j, e)));
+            have high: InLanes(x, 0 + n, n, y) := InLanes::moved(n, n, h, by omega, λ j less => low_lane(c, w, j, y, a >> c, down, eq_subst_l(λ(c: Nat) => w * j + w <= c, e, lane_ends(w, j, n, less))).trans(Bits::lane_down(a, w, c, n, j, e)));
             InLanes::halved(f, InLanes::fewer(n, h, by omega), eq_subst_r(λ q => InLanes(x, q, n, y), (by omega: n = 0 + n), high), room)
         }
 
@@ -57,7 +57,7 @@ namespace Native {
         // **The lowest lane is all of them together.**
         theorem fold_code_shows({ o: VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), laws: CommMonoid<Bits(w)>(f), parts: Nat → Size, t: Nat): (wide: ∀ u: Nat, u < t → Pair<Size::bits(parts(u)) = w * doubled(u), doubled(u) <= 128 / w>) → (x, d: Nat) → Succ(x) < d → (s: Mach) → (v: Lanes<Bits(w), doubled(t)>) → InLanes(v, 0, doubled(t), both_at(s.at, x)) → Bits::lane(both_at((run_all(fold_code(o, parts, t)(x)(d))(s)).at, fold_place(t)(x)(d)), w, 0) = Lanes::together(f, laws.laws.monoid.unit, v) {
             match t {
-                Zero => λ _ x d _ s v h => flip(Lanes::together_one(laws, v, _, h(0, by omega))),
+                Zero => λ _ x d _ s v h => Lanes::together_one(laws, v, _, h(0, by omega)),
                 Succ(t) with (ih) => λ wide x d less s v h => {
                     let a := both_at(s.at, x);
                     let y := vec_value(comes_down(parts(t), x), s);
@@ -67,9 +67,9 @@ namespace Native {
                     let size := wide(t, by omega);
                     have old: both_at(s1.at, x) = a := eq_congr(cong_fn(TwoWords::joined, Wide::below_both(s, d, d, x, y, le_refl(d), by omega)), Wide::below_both(s, d, d, Succ(x), y, le_refl(d), less));
                     have new: both_at(s1.at, d) = y := Wide::both_there(s, d, y);
-                    have now: both_at(s2.at, d + 2) = two_value(o, a, y) := chain(Wide::both_there(s1, d + 2, z), cong_args(two_value(o), old, new));
+                    have now: both_at(s2.at, d + 2) = two_value(o, a, y) := Wide::both_there(s1, d + 2, z).trans(cong_args(two_value(o), old, new));
                     have half: InLanes(Lanes::halved(f, v), 0, doubled(t), both_at(s2.at, d + 2)) := InLanes::same(now, by_instruction(does_, halves_added(f, h, down_right(parts(t), x, s), size.fst, size.snd), size.snd));
-                    chain(ih(λ u small => wide(u, by omega), d + 2, d + 4, by omega, s2, Lanes::halved(f, v), half), Lanes::together_halved(laws, v))
+                    ih(λ u small => wide(u, by omega), d + 2, d + 4, by omega, s2, Lanes::halved(f, v), half).trans(Lanes::together_halved(laws, v))
                 }
             }
         }
@@ -140,21 +140,21 @@ namespace Native {
         theorem regroup(a, b, c: Nat): a + (b + c) = a + b + c { by omega }
 
         theorem second_half(q, count, p, j, n: Nat, whole: mul(count, p) = n): n + (mul(q, p) + j) = mul(count + q, p) + j {
-            chain(regroup(n, mul(q, p), j), cong_fn(λ a => a + j, flip(chain(add_mul_distr(count, q, p), cong_fn(λ a => a + mul(q, p), whole)))))
+            regroup(n, mul(q, p), j).trans(cong_fn(λ a => a + j, add_mul_distr(count, q, p).trans(cong_fn(λ a => a + mul(q, p), whole)).symm))
         }
 
         theorem lower_shows({ n, w, p, count: Nat }, { x: Lanes<Bits(w), n + n> }, { r: Registers }, { s: Mach }, h: Shows(n + n, w, p, count + count, x, r, s), whole: mul(count, p) = n): Shows(n, w, p, count, Lanes::lower(x), r, s) {
-            λ q less j small => chain(Lanes::nth_lower(x, mul(q, p) + j, in_half(q, count, p, j, n, whole, less, small)), h(q, by omega)(j, small))
+            λ q less j small => Lanes::nth_lower(x, mul(q, p) + j, in_half(q, count, p, j, n, whole, less, small)).trans(h(q, by omega)(j, small))
         }
 
-        theorem register_rest(r: Registers, m, q: Nat): register(rest_of(r, m), q) = register(r, m + q) { chain(flip(regroup(r.first, r.step * m, r.step * q)), cong_fn(λ a => r.first + a, flip(mul_add_distr(r.step, m, q)))) }
+        theorem register_rest(r: Registers, m, q: Nat): register(rest_of(r, m), q) = register(r, m + q) { Eq::trans(regroup(r.first, r.step * m, r.step * q), cong_fn(λ a => r.first + a, mul_add_distr(r.step, m, q).symm)) }
 
-        theorem register_first(r: Registers): register(r, 0) = r.first { chain(cong_fn(λ a => r.first + a, mul_comm(r.step, 0)), (by omega: r.first + 0 = r.first)) }
+        theorem register_first(r: Registers): register(r, 0) = r.first { cong_fn(λ a => r.first + a, mul_comm(r.step, 0)).trans((by omega: r.first + 0 = r.first)) }
 
         theorem low_rest(r: Registers, m, d: Nat, h: Low(r, m + m, d)): Low(rest_of(r, m), m, d) { λ q less => eq_subst_l(λ(a: Nat) => Succ(a) < d, register_rest(r, m, q), h(m + q, by omega)) }
 
         theorem upper_shows({ n, w, p, count: Nat }, { x: Lanes<Bits(w), n + n> }, { r: Registers }, { s: Mach }, h: Shows(n + n, w, p, count + count, x, r, s), whole: mul(count, p) = n): Shows(n, w, p, count, Lanes::upper(x), rest_of(r, count), s) {
-            λ q less => InLanes::same(cong_fn(both_at(s.at), register_rest(r, count, q)), λ j small => chain(Lanes::nth_upper(x, mul(q, p) + j), chain(cong_fn(nth(x.items), second_half(q, count, p, j, n, whole)), h(count + q, by omega)(j, small))))
+            λ q less => InLanes::same(cong_fn(both_at(s.at), register_rest(r, count, q)), λ j small => Lanes::nth_upper(x, mul(q, p) + j).trans(cong_fn(nth(x.items), second_half(q, count, p, j, n, whole)).trans(h(count + q, by omega)(j, small))))
         }
 
         theorem halved_code_shows({ o: VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), { n, p: Nat }, a: Registers, d, count: Nat, { x: Lanes<Bits(w), n + n> }, { s: Mach }, h: Shows(n + n, w, p, count + count, x, a, s), whole: mul(count, p) = n, free: Low(a, count + count, d), room: p <= 128 / w): Shows(n, w, p, count, Lanes::halved(f, x), from_(d), run_all(both_code(o, a, rest_of(a, count), d, count))(s)) {
@@ -164,7 +164,7 @@ namespace Native {
         theorem lanes_are(b, p, t: Nat): mul(doubled_from(b, t), p) = doubled_from(mul(b, p), t) {
             match t {
                 Zero => Refl(),
-                Succ(t) with (ih) => chain(add_mul_distr(doubled_from(b, t), doubled_from(b, t), p), eq_congr(cong_fn(λ(a, b: Nat) => a + b, ih), ih))
+                Succ(t) with (ih) => add_mul_distr(doubled_from(b, t), doubled_from(b, t), p).trans(eq_congr(cong_fn(λ(a, b: Nat) => a + b, ih), ih))
             }
         }
 
@@ -173,11 +173,11 @@ namespace Native {
             match count {
                 Zero => λ q all acc d _ low s h z there => {
                     have over: ¬(mul(q, p) < len(x.items)) := {
-                        have end_: mul(q, p) = n := chain(cong_fn(λ(q: Nat) => mul(q, p), (by omega: q = m)), whole);
+                        have end_: mul(q, p) = n := cong_fn(λ(q: Nat) => mul(q, p), (by omega: q = m)).trans(whole);
                         have full: len(x.items) = n := x.full;
                         by omega
                     };
-                    ⟨z, (there, flip(chain(cong_fn(λ(ys: List<Bits(w)>) => f(Lanes::together(f, laws.laws.monoid.unit, z), CommMonoid::total(laws, ys)), drop_all(x.items, mul(q, p), over)), laws.laws.monoid.unit_r(_))))⟩
+                    ⟨z, (there, cong_fn(λ(ys: List<Bits(w)>) => f(Lanes::together(f, laws.laws.monoid.unit, z), CommMonoid::total(laws, ys)), drop_all(x.items, mul(q, p), over)).trans(laws.laws.monoid.unit_r(_)))⟩
                 },
                 Succ(count) with (ih) => λ q all acc d free low s h z there => {
                     have inside: mul(q, p) + p <= len(x.items) := {
@@ -189,11 +189,11 @@ namespace Native {
                     let b := Lanes::load(x.items, mul(q, p), p, inside);
                     let v := vec_value(VecOp::vec_two(o, acc, register(a, q)), s);
                     let t := put_both(s, d, v);
-                    have next: InLanes(b, 0, p, both_at(s.at, register(a, q))) := λ j less => chain(cong_fn(nth(b.items), (by omega: 0 + j = j)), chain(Lanes::nth_load(x.items, mul(q, p), p, inside, j, less), h(q, by omega)(j, less)));
+                    have next: InLanes(b, 0, p, both_at(s.at, register(a, q))) := λ j less => cong_fn(nth(b.items), (by omega: 0 + j = j)).trans(Lanes::nth_load(x.items, mul(q, p), p, inside, j, less).trans(h(q, by omega)(j, less)));
                     have now: InLanes(Lanes::both(f, z, b), 0, p, both_at(t.at, d)) := InLanes::same(Wide::both_there(s, d, v), by_instruction(does_, InLanes::both(f, there, next, room), room));
                     have old: Shows(n, w, p, m, x, a, t) := λ i less => InLanes::same(eq_congr(cong_fn(TwoWords::joined, Wide::below_both(s, d, d, register(a, i), v, le_refl(d), one_less(_, _, low(i, less)))), Wide::below_both(s, d, d, Succ(register(a, i)), v, le_refl(d), low(i, less))), h(i, less));
                     let r := ih(Succ(q), by omega, d, d + 2, by omega, low_more(low, by omega), t, old, Lanes::both(f, z, b), now);
-                    ⟨r.witness, (r.proof.fst, chain(r.proof.snd, chain(cong_fn(λ(i: Nat) => f(Lanes::together(f, laws.laws.monoid.unit, Lanes::both(f, z, b)), CommMonoid::total(laws, drop(x.items, i))), (by omega: p + mul(q, p) = mul(q, p) + p)), Lanes::together_next(laws, z, x.items, mul(q, p), inside))))⟩
+                    ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ(i: Nat) => f(Lanes::together(f, laws.laws.monoid.unit, Lanes::both(f, z, b)), CommMonoid::total(laws, drop(x.items, i))), (by omega: p + mul(q, p) = mul(q, p) + p)).trans(Lanes::together_next(laws, z, x.items, mul(q, p), inside))))⟩
                 }
             }
         }
@@ -208,16 +208,16 @@ namespace Native {
                         by omega
                     };
                     let z := Lanes::load(x.items, 0, p, some);
-                    have there: InLanes(z, 0, p, both_at(s.at, register(a, 0))) := λ j less => chain(cong_fn(nth(z.items), (by omega: 0 + j = j)), chain(Lanes::nth_load(x.items, 0, p, some, j, less), h(0, by omega)(j, less)));
+                    have there: InLanes(z, 0, p, both_at(s.at, register(a, 0))) := λ j less => cong_fn(nth(z.items), (by omega: 0 + j = j)).trans(Lanes::nth_load(x.items, 0, p, some, j, less).trans(h(0, by omega)(j, less)));
                     let r := join_code_adds(does_, laws, room, a, x, Refl(), more)(1, (by omega: 1 + more = Succ(more)), register(a, 0), d, low(0, by omega), low, s, h, z, there);
-                    ⟨r.witness, (r.proof.fst, chain(r.proof.snd, chain(cong_fn(λ(i: Nat) => f(Lanes::together(f, laws.laws.monoid.unit, z), CommMonoid::total(laws, drop(x.items, i))), (by omega: p + 0 = 0 + p)), chain(Lanes::together_split(laws, x.items, 0, some), cong_fn(CommMonoid::total(laws), drop_zero(x.items))))))⟩
+                    ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ(i: Nat) => f(Lanes::together(f, laws.laws.monoid.unit, z), CommMonoid::total(laws, drop(x.items, i))), (by omega: p + 0 = 0 + p)).trans(Lanes::together_split(laws, x.items, 0, some).trans(cong_fn(CommMonoid::total(laws), drop_zero(x.items))))))⟩
                 },
                 Succ(t) with (ih) => λ a d low s x h => {
                     let m := doubled_from(Succ(more), t);
                     let b := rest_of(a, m);
                     let t1 := run_all(both_code(o, a, b, d, m))(s);
                     let r := ih(from_(d), d + 2 * m, low_from(d, m, _, le_refl(_)), t1, Lanes::halved(f, x), halved_code_shows(does_, a, d, m, h, lanes_are(Succ(more), p, t), low, room));
-                    ⟨r.witness, (eq_subst_l(λ(u: Mach) => InLanes(r.witness, 0, p, both_at(u.at, wide_end(more, t)(from_(d))(d + 2 * m))), run_append(both_code(o, a, b, d, m), wide_code(o, more, t)(from_(d))(d + 2 * m), s), r.proof.fst), chain(r.proof.snd, Lanes::together_halved(laws, x)))⟩
+                    ⟨r.witness, (eq_subst_l(λ(u: Mach) => InLanes(r.witness, 0, p, both_at(u.at, wide_end(more, t)(from_(d))(d + 2 * m))), run_append(both_code(o, a, b, d, m), wide_code(o, more, t)(from_(d))(d + 2 * m), s), r.proof.fst), r.proof.snd.trans(Lanes::together_halved(laws, x)))⟩
                 }
             }
         }
@@ -244,10 +244,10 @@ namespace Native {
         // The lowest lane is the low part of the first word.
         theorem low_lane_is(w: Width, x, y: Bits(64)): low_part(w, x) = Bits::lane(TwoWords::joined(x, y), bits(w), 0) {
             match w {
-                w8 => flip(low_lane_8(x, y)),
-                w16 => flip(low_lane_16(x, y)),
-                w32 => flip(low_lane_32(x, y)),
-                w64 => flip(low_lane_64(x, y))
+                w8 => low_lane_8(x, y),
+                w16 => low_lane_16(x, y),
+                w32 => low_lane_32(x, y),
+                w64 => low_lane_64(x, y)
             }
         }
 
@@ -296,8 +296,8 @@ namespace Native {
             let there := fold_next(steps(w))(e);
             have last: Bits::lane(both_at(s2.at, place), bits(w), 0) = Lanes::together(λ a b => arith_of(k, a, b), laws.laws.monoid.unit, one.witness) := fold_code_shows(does_, laws, parts_of(w), steps(w))(parts_fit(w), u, e, wide_end_low(more, t)(a, d, low), s1, one.witness, one.proof.fst);
             let rest := append(fold_code(o, parts_of(w), steps(w))(u)(e), [WordIns::vector(VecIns::vec_to(there, place))]);
-            have end_: run_all(together_code(o, w, more, t, a, d))(s) = Mach::set(s2, there, s2.at(place)) := chain(run_append(wide_code(o, more, t)(a)(d), rest)(s), run_append(fold_code(o, parts_of(w), steps(w))(u)(e), [WordIns::vector(VecIns::vec_to(there, place))])(s1));
-            Together::mk(made_then(wide_code_made(f, o, real, more, t)(a, d, low, s), made_then(fold_code_made(f, o, real, parts_of(w), steps(w))(u, e, s1), made_word(f, there, VecIns::vec_to(there, place), _, s2, (), Refl()))), chain(cong_fn(λ(m: Mach) => low_part(w, m.at(there)), end_), chain(cong_fn(low_part(w), put_same(s2.at, there, _)), chain(low_lane_is(w, s2.at(place), s2.at(Succ(place))), chain(last, one.proof.snd)))))
+            have end_: run_all(together_code(o, w, more, t, a, d))(s) = Mach::set(s2, there, s2.at(place)) := run_append(wide_code(o, more, t)(a)(d), rest)(s).trans(run_append(fold_code(o, parts_of(w), steps(w))(u)(e), [WordIns::vector(VecIns::vec_to(there, place))])(s1));
+            Together::mk(made_then(wide_code_made(f, o, real, more, t)(a, d, low, s), made_then(fold_code_made(f, o, real, parts_of(w), steps(w))(u, e, s1), made_word(f, there, VecIns::vec_to(there, place), _, s2, (), Refl()))), cong_fn(λ(m: Mach) => low_part(w, m.at(there)), end_).trans(cong_fn(low_part(w), put_same(s2.at, there, _)).trans(low_lane_is(w, s2.at(place), s2.at(Succ(place))).trans(last.trans(one.proof.snd)))))
         }
 
         // Four words of 32 bits: PSHUFD, PADDD, PSHUFD, PADDD, and MOVQ.

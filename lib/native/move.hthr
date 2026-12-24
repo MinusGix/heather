@@ -89,7 +89,7 @@ namespace Native {
             Nil => |x| false_elim(x),
             Cons(us, rest) with (ih) => |x| match x {
                 Inl(v) => Refl(),
-                Inr(y) => chain(route_inner(us, rest, rest)(own(rest), y), mapped(|y: Left(rest)| Inr::<Vals(us), Left(rest)>(y), ih(y)))
+                Inr(y) => route_inner(us, rest, rest)(own(rest), y).trans(mapped(|y: Left(rest)| Inr::<Vals(us), Left(rest)>(y), ih(y)))
             }
         }
     }
@@ -107,7 +107,7 @@ namespace Native {
     }
 
     theorem taken_maps(c, d: Bool, a, b, p, q: Sort, same: d == c, yes: a → p, no: b → q): Taken(c, a, b) → Taken(d, p, q) {
-        along(|d| Taken(c, a, b) → Taken(d, p, q), flip(same), match c {
+        along(|d| Taken(c, a, b) → Taken(d, p, q), same.symm, match c {
             true => yes,
             false => no
         })
@@ -137,21 +137,21 @@ namespace Native {
     // Moved code does the same, on the values that the places name.
     theorem move_goes(D: Does(), os: Ways(), us: Scope(), c: Code(os, us)): (outs: Ways()) → (ts: Scope()) → (ls: Routes(outs, os)) → (m: Moves(us, ts)) → (e: Env(ts)) → (d: Env(us)) → Alike(m, e, d) → (r: Left(os)) → Goes(D, os, us, c)(d, r) → Goes(D, outs, ts, move(os, us, c)(outs, ts, ls, m))(e, route(outs, os)(ls, r)) {
         match c {
-            jump(os, us, vs, l, xs) => |outs, ts, ls, m, e, d, p, r, h| chain(mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)), chain(route_leave(outs, os, vs, l)(ls, _), mapped(route(outs, os)(ls), h))),
+            jump(os, us, vs, l, xs) => |outs, ts, ls, m, e, d, p, r, h| mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(mapped(route(outs, os)(ls), h))),
             set(os, us, o, xs, _) with (rest) => |outs, ts, ls, m, e, d, p, r, h| {
                 let q = same_read(m, e, d, p, takes(o))(xs);
                 let v = compute(o)(read(takes(o), e)(move_places(m, takes(o))(xs)));
                 let w = compute(o)(read(takes(o), d)(xs));
                 let same: v == w = mapped(compute(o), q);
-                (along(Fine(o), flip(q), h.fst), rest(outs, Table::push(ts, gives(o)), ls, lift(m), push(e, v), push(d, w), along(|w| Alike(lift::<us, ts, gives(o)>(m), push(e, v), push(d, w)), same, same_lift(m, e, d, p, v)), r, h.snd))
+                (along(Fine(o), q, h.fst), rest(outs, Table::push(ts, gives(o)), ls, lift(m), push(e, v), push(d, w), along(|w| Alike(lift::<us, ts, gives(o)>(m), push(e, v), push(d, w)), same, same_lift(m, e, d, p, v)), r, h.snd))
             },
             branch(os, us, c, _, _) with (yes, no) => |outs, ts, ls, m, e, d, p, r| taken_maps(_, _, _, _, _, _, p(Ty::bit, c), yes(outs, ts, ls, m, e, d, p, r), no(outs, ts, ls, m, e, d, p, r)),
             block(os, us, vs, a, b) with (first, then) => |outs, ts, ls, m, e, d, p, r, h| ⟨past(route(outs, os)(ls), h.witness), (along(Goes(D, Cons(vs, outs), ts, move(Cons(vs, os), us, a)(Cons(vs, outs), ts, under_label(vs, outs, os, ls), m))(e), route_under(vs, outs, os, ls, h.witness), first(Cons(vs, outs), ts, under_label(vs, outs, os, ls), m, e, d, p, h.witness, h.proof.fst)), after_maps(route(outs, os)(ls), h.witness, _, _, r, |v| then(outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, v), push_vals(vs)(us, d, v), same_lift_all(vs)(us, ts, m, e, d, p, v), r))(h.proof.snd))⟩,
             repeat(os, us, vs, begin_, b) with (body) => |outs, ts, ls, m, e, d, p, r, h| {
                 let new = move(Cons(vs, os), Table::push_all(vs)(us), b)(Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m));
-                along(|s| Rounds<Vals(vs), Left(outs)>(|s, x| Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s), x), s, route(outs, os)(ls, r)), flip(same_read(m, e, d, p, vs)(begin_)), rounds_map(route(outs, os)(ls), _, _, |s, x, h| along(Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s)), route_under(vs, outs, os, ls, x), body(Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, s), push_vals(vs)(us, d, s), same_lift_all(vs)(us, ts, m, e, d, p, s), x, h)), _, r, h))
+                along(|s| Rounds<Vals(vs), Left(outs)>(|s, x| Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s), x), s, route(outs, os)(ls, r)), same_read(m, e, d, p, vs)(begin_).symm, rounds_map(route(outs, os)(ls), _, _, |s, x, h| along(Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s)), route_under(vs, outs, os, ls, x), body(Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, s), push_vals(vs)(us, d, s), same_lift_all(vs)(us, ts, m, e, d, p, s), x, h)), _, r, h))
             },
-            call(os, us, f, xs, ks) => |outs, ts, ls, m, e, d, p, r, h| ⟨h.witness, (along(|v| D(f, v, h.witness), flip(same_read(m, e, d, p, f.params)(xs)), h.proof.fst), chain(route_both(outs, os, ls, f.ways)(ks, h.witness), mapped(route(outs, os)(ls), h.proof.snd)))⟩
+            call(os, us, f, xs, ks) => |outs, ts, ls, m, e, d, p, r, h| ⟨h.witness, (along(|v| D(f, v, h.witness), same_read(m, e, d, p, f.params)(xs).symm, h.proof.fst), route_both(outs, os, ls, f.ways)(ks, h.witness).trans(mapped(route(outs, os)(ls), h.proof.snd)))⟩
         }
     }
 
@@ -165,7 +165,7 @@ namespace Native {
     // The value from inside the loop, found outside it.
     fn exchange(us: List<Ty>, ts: Scope(), t: Ty) → Moves(Table::push(Table::push_all(us)(ts), t), Table::push_all(us)(Table::push(ts, t))) { extend(lift_all(us)(ts, Table::push(ts, t), weaken(stay(ts))), over(us)(Table::push(ts, t), t, newest())) }
 
-    theorem exchange_same(us: List<Ty>, ts: Scope(), t: Ty, e: Env(ts), v: Val(t), s: Vals(us)): Alike(exchange(us, ts, t), push_vals(us)(Table::push(ts, t), push(e, v), s), push(push_vals(us)(ts, e, s), v)) { same_extend(lift_all(us)(ts, Table::push(ts, t), weaken(stay(ts))), push_vals(us)(Table::push(ts, t), push(e, v), s), push_vals(us)(ts, e, s), same_lift_all(us)(ts, Table::push(ts, t), weaken(stay(ts)), push(e, v), e, same_weaken::<ts, ts, t>(stay(ts), e, e, same_stay(e), v), s), over(us)(Table::push(ts, t), t, newest()), v, chain(look_over(us)(Table::push(ts, t), t, newest(), push(e, v), s), look_newest(e, v))) }
+    theorem exchange_same(us: List<Ty>, ts: Scope(), t: Ty, e: Env(ts), v: Val(t), s: Vals(us)): Alike(exchange(us, ts, t), push_vals(us)(Table::push(ts, t), push(e, v), s), push(push_vals(us)(ts, e, s), v)) { same_extend(lift_all(us)(ts, Table::push(ts, t), weaken(stay(ts))), push_vals(us)(Table::push(ts, t), push(e, v), s), push_vals(us)(ts, e, s), same_lift_all(us)(ts, Table::push(ts, t), weaken(stay(ts)), push(e, v), e, same_weaken::<ts, ts, t>(stay(ts), e, e, same_stay(e), v), s), over(us)(Table::push(ts, t), t, newest()), v, look_over(us)(Table::push(ts, t), t, newest(), push(e, v), s).trans(look_newest(e, v))) }
 
     // loop { let v = op(outside); rest }  becomes  let v = op(outside); loop { rest }
     fn inside(outs: Ways(), ts: Scope(), us: List<Ty>, start: Places(ts, us), o: Op, xs: Places(ts, takes(o)), rest: Code(Cons(us, outs), Table::push(Table::push_all(us)(ts), gives(o)))) → Code(outs, ts) { Code::repeat(outs, ts, us, start, Code::set(_, _, o, all_over(us, ts, takes(o))(xs), rest)) }
@@ -181,7 +181,7 @@ namespace Native {
         };
         let new = move(_, _, rest)(_, _, own(Cons(us, outs)), exchange(us, ts, gives(o)));
         let old = |s: Vals(us)| compute(o)(read(takes(o), push_vals(us)(ts, e, s))(all_over(us, ts, takes(o))(xs)));
-        (fine, along(|s| Rounds<Vals(us), Left(outs)>(|s, x| Goes(D, Cons(us, outs), Table::push_all(us)(Table::push(ts, gives(o))), new)(push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), x), s, r), flip(same_read(weaken::<ts, ts, gives(o)>(stay(ts)), push(e, v), e, same_weaken::<ts, ts, gives(o)>(stay(ts), e, e, same_stay(e), v), us)(start)), rounds_same(_, _, |s, x, g| along(Goes(D, Cons(us, outs), Table::push_all(us)(Table::push(ts, gives(o))), new)(push_vals(us)(Table::push(ts, gives(o)), push(e, v), s)), route_own(Cons(us, outs))(x), move_goes(D, _, _, rest)(_, _, own(Cons(us, outs)), exchange(us, ts, gives(o)), push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), old(s)), along(|w| Alike(exchange(us, ts, gives(o)), push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), w)), mapped(compute(o), flip(same(s))), exchange_same(us, ts, gives(o), e, v, s)), x, g.snd)), _, r, h)))
+        (fine, along(|s| Rounds<Vals(us), Left(outs)>(|s, x| Goes(D, Cons(us, outs), Table::push_all(us)(Table::push(ts, gives(o))), new)(push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), x), s, r), same_read(weaken::<ts, ts, gives(o)>(stay(ts)), push(e, v), e, same_weaken::<ts, ts, gives(o)>(stay(ts), e, e, same_stay(e), v), us)(start).symm, rounds_same(_, _, |s, x, g| along(Goes(D, Cons(us, outs), Table::push_all(us)(Table::push(ts, gives(o))), new)(push_vals(us)(Table::push(ts, gives(o)), push(e, v), s)), route_own(Cons(us, outs))(x), move_goes(D, _, _, rest)(_, _, own(Cons(us, outs)), exchange(us, ts, gives(o)), push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), old(s)), along(|w| Alike(exchange(us, ts, gives(o)), push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), w)), mapped(compute(o), same(s).symm), exchange_same(us, ts, gives(o), e, v, s)), x, g.snd)), _, r, h)))
     }
 
     theorem after_same<V, R>(x: Or<V, R>, a, b: V → Sort, r: R, f: (v: V) → a(v) → b(v)): After(x, a, r) → After(x, b, r) {

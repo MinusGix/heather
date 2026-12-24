@@ -21,14 +21,14 @@ asks = "What do the vector registers bring?"
 item = "word"
 forms = ["checksum"]
 why = """The sum again, with the library's loop for `Lanes<u32, 16>`: 16 words in a round, in four vector registers. The program and its proof are a line each. gcc and rustc have the plain loop: gcc makes no vectors for it at `-O2`, and rustc takes 8 words in a round at `-O`."""
-instructions = 0.99
+instructions = 0.81
 
 [checksum_by_hand]
 asks = "Does the library's loop cost anything?"
 item = "word"
 forms = ["checksum_by_hand"]
-why = """`checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time."""
-instructions = 0.91
+why = """No. This is `checksum` with its two loops written in the program, and the code of the loops is the same. `checksum` only has a precondition more, [which is tested and always holds](../../issues/native-precondition-that-always-holds.md)."""
+instructions = 0.79
 
 [sum_in_lanes]
 asks = "Words that get longer on the way"
@@ -225,3 +225,52 @@ item = "word"
 forms = ["add_big", "add_big_to"]
 why = """As fast as gcc, and the carry comes without a jump. gcc has four instructions fewer, and that costs nothing here, since each word waits for the carry of the last. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two."""
 instructions = 16.34
+
+[queens]
+asks = "A function that calls itself in a loop"
+item = "queen"
+forms = ["queens"]
+why = """One queen after the other is tried with a call, where gcc has a loop. So we make twice as many calls, and each saves and fetches up to eight words. [A loop around the recursion](../../issues/loop-around-a-call-of-the-function-itself.md) is refused today. [A jump for the last call](../../issues/optimizer-last-call-is-a-jump.md) takes 9.3 cycles by hand, in place of 12.8."""
+instructions = 60.94
+
+[radix_sort]
+asks = "Counting, places that come from the data, and two buffers that change roles"
+item = "word"
+forms = ["radix_sort"]
+why = """The count of the shift isn't kept in `rcx`, the only register that a shift takes it from. So seven of 18 instructions in the last loop move words out of its way and back. [Without them](../what-if/shift/radix_sort.s) we are faster than gcc -O2: 16.1 cycles. [Issue](../../issues/native-shift-count-stays-in-rcx.md)."""
+instructions = 142.33
+
+[interpreter]
+asks = "One of ten things in each round, and nobody knows which"
+item = "instruction"
+forms = ["interpreter"]
+why = """Ten tests one after the other, where gcc jumps through a table. With [the tests as a tree](../../issues/optimizer-tests-on-one-word-as-a-tree.md), written by hand, it takes 7.8 cycles."""
+instructions = 32.95
+
+[count_words]
+asks = "A hash table with insertion and lookup in one buffer"
+item = "word"
+forms = ["count_words"]
+why = """As fast as gcc, with half as many instructions more. Those are the masks and the doubled places, and nothing waits for them. Rust is faster in the first cache. It doesn't have fewer instructions, but only 1.3 of its jumps are taken for a word, and 3.5 of gcc's, and [the model](../clock/README.md) says the same."""
+instructions = 27.73
+
+[automaton]
+asks = "The inner loop of a regular expression, where each load says where the next one is"
+item = "byte"
+forms = ["automaton"]
+why = """As fast as all others, since each load needs the one before: about seven cycles a byte, however the rest is written. We have two instructions more, and they cost nothing."""
+instructions = 13.03
+
+[lz4]
+asks = "Loops in a loop, lengths from the data, and copies that overlap"
+item = "byte"
+forms = ["lz4", "lz4_into"]
+why = """In the first cache gcc is twice as fast. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. Larger data is 1.1 times gcc's, and as fast as Rust's. [Which functions are routines](../../issues/optimizer-chooses-what-is-a-routine.md) matters: with four in place of one it takes 5.8 cycles. The first form gives back the length too, and C can't receive that."""
+instructions = 11.01
+
+[json_scan]
+asks = "Branches that depend on each byte, with small loops behind them"
+item = "byte"
+forms = ["json_scan"]
+why = """Eight comparisons for each byte of a number or word, to find where it ends. gcc asks first whether the byte is above 32, and nearly all are. [By hand](../../issues/optimizer-tests-on-one-word-as-a-tree.md) that takes 5.0 cycles in place of 6.5."""
+instructions = 21.85

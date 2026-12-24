@@ -55,7 +55,7 @@ theorem fill_whole<R: Fetches, F: Attempts>(draft: F, from: R, empty: F.text(dra
     rw(fill, copy_drains(input, writer(draft)));
     match out.close.finish {
         complete(_, whole) => match (drained(input)).trouble {
-            None => chain(whole, chain(all, came)),
+            None => whole.trans(all.trans(came)),
             Some(_) => (),
         },
         failed(_, _, _) => (),

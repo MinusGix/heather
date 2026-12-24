@@ -95,7 +95,7 @@ namespace Undisturbed {
         }
     }
 
-    theorem nobody<B>({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { x: Nat }, { k: Home(n) }, none: calm.runs(x) == None, runs: calm.runs(x) == Some(k)): B { impossible_ft(chain(flip(same_image(|o: Option<Home(n)>| Option::isSome(o), none)), same_image(|o: Option<Home(n)>| Option::isSome(o), runs))) }
+    theorem nobody<B>({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { x: Nat }, { k: Home(n) }, none: calm.runs(x) == None, runs: calm.runs(x) == Some(k)): B { impossible_ft(same_image(|o: Option<Home(n)>| Option::isSome(o), none).symm.trans(same_image(|o: Option<Home(n)>| Option::isSome(o), runs))) }
 
     theorem travels_one({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), t, x: Nat, h: Place(_, isa, cfg, own, run, calm, I, K, A, t, x)): Or::<Place(_, isa, cfg, own, run, calm, I, K, A, t, x + 1), Gets(_, isa, cfg, own, run, calm, K, A, t)> {
         match h.at {
@@ -130,7 +130,7 @@ namespace Undisturbed {
         match d generalizing (x, at, h) {
             Zero => Inl(eq_subst_r(|x: Nat| Place(_, isa, cfg, own, run, calm, I, K, A, t, x), no_later(at), h)),
             Succ(d) => match travels_one(calm, I, K, A, leads, t, x, h) {
-                Inl(h) => travels(calm, I, K, A, leads, t, d, x + 1, u, chain(one_later(x, d), at), h),
+                Inl(h) => travels(calm, I, K, A, leads, t, d, x + 1, u, one_later(x, d).trans(at), h),
                 Inr(done) => Inr(done)
             }
         }

@@ -128,29 +128,16 @@ theorem stays({ k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at: u64 }, { in
     Stays { own: λ low => if at_top: next = at { by omega } else { match off(⟨by omega, at_top⟩) {} }, parents: Refl(), place: Refl() }
 }
 
-theorem says({ a, b, n: u64 }, e: (leb(Succ(a.toNat()), n.toNat()) && ! BitVec::eq_bit(a, b)) = true): a < n ∧ a != b {
-    if on: a < n && a != b { on } else { impossible_ft(e) }
-}
-
-theorem denies({ a, b, n: u64 }, e: (leb(Succ(a.toNat()), n.toNat()) && ! BitVec::eq_bit(a, b)) = false): ¬(a < n ∧ a != b) {
-    if on: a < n && a != b { impossible_tf(e) } else { on }
-}
-
 theorem root_is({ k: ℕ }, parents: Buffer(u32, k), n, x: u64, fits: n.toNat() <= k, { top, depth: ℕ → ℕ }, leads: Roots(n.toNat(), up(parents), top, depth), inside: x < n): {
     let found := root(k, parents, n, x, fits);
     found.fst.toNat() = top(x.toNat()) ∧ Roots(n.toNat(), up(found.snd), top, depth)
 } {
-    apply Loop::keeps(root::loop(k, parents, n, x, fits),
-        λ now => Walk(k, n.toNat(), top, depth, x.toNat(), now.parents, now.at, now.left), _,
-        Q = λ end => end.at.toNat() = top(x.toNat()) ∧ Roots(n.toNat(), up(end.parents), top, depth));
+    rw(root);
+    apply Loop::keeps(root::loop(k, parents, n, x, fits), λ now => Walk(k, n.toNat(), top, depth, x.toNat(), now.parents, now.at, now.left));
     ?start := Walk { leads: leads, inside: inside, same: Refl(), enough: Inl(Roots::steps_small(depth, inside)) };
-    ?round := λ s h walk => {
-        apply Bool::either_with(_, Refl(), λ(then: (parents: Buffer(u32, k), at: u64, left: u64)) => Walk(k, n.toNat(), top, depth, x.toNat(), then.parents, then.at, then.left));
-        ?taken := λ e => walk.climbs(climbs(h.left, says(e)));
-        ?skipped := λ e => walk.stays(stays(denies(e)));
-    };
-    ?end := λ s stop walk => {
-        have no: ¬(0 < s.left ∧ s.at < n) := stop;
-        walk.ends(if more: 0 < s.left { false_elim(no(⟨more, walk.inside⟩)) } else { by omega })
+    ?round := λ now more walk => if on: _ { walk.climbs(climbs(more.left, on)) } else { walk.stays(stays(on)) };
+    ?end := λ now over walk => {
+        have here := walk.inside;
+        walk.ends(by omega)
     };
 }

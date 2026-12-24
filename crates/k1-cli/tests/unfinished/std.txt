@@ -123,6 +123,7 @@ std::data::lanes::Words::sum_by_same
 std::data::lanes::Words::sums_body
 std::data::lanes::Words::sums_by_same
 std::data::lanes::first::Loop::search_in_lanes
+std::data::lanes::fold::Lanes::fold_gathered::loop_eq
 std::data::lanes::rounds::Lanes::rounds_while::loop_eq
 std::data::lanes::rounds::Loop::count_in_rounds
 std::data::lanes::rounds::Loop::count_widened
@@ -170,6 +171,7 @@ std::data::uf::cc::examples::before_closing
 std::data::uf::cc::examples::not_from_one
 std::data::uf::constraints::Constraints::join_ok
 std::data::uf::constraints::Constraints::joined
+std::data::uf::constraints::Watched::joined
 std::data::uf::examples::apart
 std::data::uf::examples::because
 std::data::uf::examples::follows

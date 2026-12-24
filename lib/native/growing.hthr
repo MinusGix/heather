@@ -404,7 +404,7 @@ register native growing_at::native;
 register native calls_at;
 
 // The same with another memory of the same length.
-fn growing_with(h: Growing, space: Space, long: len(space.words) = len(h.space.words)) → Growing { Growing::mk(space, h.long, trans(_, _, _, h.known, sym(_, _, long)), h.small) }
+fn growing_with(h: Growing, space: Space, long: len(space.words) = len(h.space.words)) → Growing { Growing::mk(space, h.long, h.known.trans(long.symm), h.small) }
 
 fn growing_put(h: &mut Growing, i, x: u64) {
     if low: i < h.long {

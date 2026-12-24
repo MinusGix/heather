@@ -68,7 +68,7 @@ namespace Places {
                         let two = and_parts_(_, _, one.snd);
                         let three = and_parts_(_, _, two.snd);
                         let four = and_parts_(_, _, three.snd);
-                        chain(mapped(|x: Know| Says::mk(x, b, c, d, e), know_same_is(a, a2, one.fst)), chain(mapped(|x: Know| Says::mk(a2, x, c, d, e), know_same_is(b, b2, two.fst)), chain(mapped(|x: Bool| Says::mk(a2, b2, x, d, e), bit_same_is(c, c2, three.fst)), chain(mapped(|x: Bool| Says::mk(a2, b2, c2, x, e), bit_same_is(d, d2, four.fst)), mapped(|x: Bool| Says::mk(a2, b2, c2, d2, x), bit_same_is(e, e2, four.snd))))))
+                        mapped(|x: Know| Says::mk(x, b, c, d, e), know_same_is(a, a2, one.fst)).trans(mapped(|x: Know| Says::mk(a2, x, c, d, e), know_same_is(b, b2, two.fst)).trans(mapped(|x: Bool| Says::mk(a2, b2, x, d, e), bit_same_is(c, c2, three.fst)).trans(mapped(|x: Bool| Says::mk(a2, b2, c2, x, e), bit_same_is(d, d2, four.fst)).trans(mapped(|x: Bool| Says::mk(a2, b2, c2, d2, x), bit_same_is(e, e2, four.snd))))))
                     }
                 }
             }
@@ -79,8 +79,8 @@ namespace Places {
                 Nil => |_, _, _| Refl(),
                 Cons(e, xs) with (ih) => |h, m, over| {
                     let two = and_parts_(_, _, h);
-                    let not_: of_name(e, m) == quiet() = side_false(_, _, _, not_same(_, _, |p| not_over(_, _, less_now(_, _, two.fst), along(|m: Nat| n <= m, flip(p), over))));
-                    chain(mapped(|s: Says| Places::Short::either(s, about(xs, m)), not_), chain(mapped(Places::Short::either(quiet()), ih(two.snd, m, over)), Refl()))
+                    let not_: of_name(e, m) == quiet() = side_false(_, _, _, not_same(_, _, |p| not_over(_, _, less_now(_, _, two.fst), along(|m: Nat| n <= m, p.symm, over))));
+                    mapped(|s: Says| Places::Short::either(s, about(xs, m)), not_).trans(mapped(Places::Short::either(quiet()), ih(two.snd, m, over)).trans(Refl()))
                 }
             }
         }
@@ -102,14 +102,14 @@ namespace Places {
                     let own = and_parts_(_, _, two.fst);
                     let more = and_parts_(_, _, own.snd);
                     let three = and_parts_(_, _, two.snd);
-                    let near_is: near == near_of(row_at(t, i)) = flip(mapped(near_of, e));
-                    Good_row::mk(|m, over| along(|xs: List<Near>| about(xs, m) == quiet(), near_is, below_quiet(t.size, near)(one.fst, m, over)), along(|xs: List<Near>| OfItself(about(xs, i)), near_is, OfItself::mk(own.fst, not_true(_, |yes| impossible_tf(chain(flip(more.fst), mapped(Bool::not, yes)))), know_same_is(_, _, more.snd))), |over| along(|xs: List<Near>| about(xs, i) == itself(), near_is, match Places::either(_, _, three.fst) {
+                    let near_is: near == near_of(row_at(t, i)) = mapped(near_of, e);
+                    Good_row::mk(|m, over| along(|xs: List<Near>| about(xs, m) == quiet(), near_is, below_quiet(t.size, near)(one.fst, m, over)), along(|xs: List<Near>| OfItself(about(xs, i)), near_is, OfItself::mk(own.fst, not_true(_, |yes| impossible_tf(more.fst.symm.trans(mapped(Bool::not, yes)))), know_same_is(_, _, more.snd))), |over| along(|xs: List<Near>| about(xs, i) == itself(), near_is, match Places::either(_, _, three.fst) {
                         Inl(low) => false_elim(not_over(_, _, less_now(_, _, low), over)),
                         Inr(yes) => says_same_is(_, _, yes)
                     }), |j, low, no, b| along(|xs: List<Near>| about(xs, j) == flipped(pair_of(t, j, i)), near_is, match Places::either(_, _, every_one(t.size, _, three.snd, j, low)) {
                         Inl(e) => false_elim(no(same_eq(_, _, e))),
                         Inr(yes) => match Places::either(_, _, yes) {
-                            Inl(gone_) => impossible_ft(chain(flip(mapped(Bool::not, here_there(_, b))), gone_)),
+                            Inl(gone_) => impossible_ft(mapped(Bool::not, here_there(_, b)).symm.trans(gone_)),
                             Inr(yes) => says_same_is(_, _, yes)
                         }
                     }))
@@ -139,7 +139,7 @@ namespace Places {
             let row: (i: Nat) → Here(row_at(t, i)) → Good_row(k, t, i) = |i, a| good_row(k, t, i, every_one(t.size, row_good(k, t), more.fst, i, here_below(t, i, a)), a);
             let owners: (j: Nat) → j < k → Here(row_at(t, j)) = |j, low| {
                 let go: (r: Row) → row_test(k, t, j, r) == true → Here(r) = |r| match r {
-                    gone(_) => |h| impossible_ft(chain(flip(mapped(Bool::not, leb_true(_, _, low))), h)),
+                    gone(_) => |h| impossible_ft(mapped(Bool::not, leb_true(_, _, low)).symm.trans(h)),
                     here(_, _, _, _, _) => |_| ()
                 };
                 go(row_at(t, j), every_one(t.size, row_good(k, t), more.fst, j, lt_past(_, _, _, low, big)))
@@ -149,23 +149,23 @@ namespace Places {
                 Inl(low) => low,
                 Inr(over) => false_elim(some(at_over(p.now)(r, over)))
             };
-            Fine::mk(Good::mk(owners, |i, j, no, a, b| (row(i, a)).pairs(j, here_below(t, j, b), no, b), |i, n, over| nothing_said(t, i, n, |a| (row(i, a)).fresh(n, over)), |i, a| (row(i, a)).own), |i, over, a| (row(i, a)).alone(over), |a| impossible_ft(chain(flip(mapped(Bool::not, here_there(_, a))), first.snd)), |r| match below_or_ge(r, len(p.now)) {
+            Fine::mk(Good::mk(owners, |i, j, no, a, b| (row(i, a)).pairs(j, here_below(t, j, b), no, b), |i, n, over| nothing_said(t, i, n, |a| (row(i, a)).fresh(n, over)), |i, a| (row(i, a)).own), |i, over, a| (row(i, a)).alone(over), |a| impossible_ft(mapped(Bool::not, here_there(_, a)).symm.trans(first.snd)), |r| match below_or_ge(r, len(p.now)) {
                 Inl(low) => less_now(_, _, (and_parts_(_, _, name_(r, low))).fst),
-                Inr(over) => along(|n: Nat| up(k, n) < t.size, flip(at_over(p.now)(r, over)), along(|m: Nat| m < t.size, flip(chain(up_is(k, 0), zero_plus(k))), big))
+                Inr(over) => along(|n: Nat| up(k, n) < t.size, at_over(p.now)(r, over), along(|m: Nat| m < t.size, up_is(k, 0).trans(zero_plus(k)).symm, big))
             }, |r, q, e, some| {
-                let test = every_one(len(p.now), _, (and_parts_(_, _, name_(r, listed(r, some)))).snd, q, listed(q, |z| some(chain(e, z))));
+                let test = every_one(len(p.now), _, (and_parts_(_, _, name_(r, listed(r, some)))).snd, q, listed(q, |z| some(e.trans(z))));
                 match Places::either(_, _, test) {
                     Inl(e) => same_eq(_, _, e),
                     Inr(test) => match Places::either(_, _, test) {
                         Inl(z) => false_elim(some(same_eq(_, _, z))),
-                        Inr(no) => impossible_ft(chain(flip(mapped(Bool::not, same_yes(_, _, e))), no))
+                        Inr(no) => impossible_ft(mapped(Bool::not, same_yes(_, _, e)).symm.trans(no))
                     }
                 }
             })
         }
 
         // ## Does `f` say all that is written?
-        theorem from_row(k: Nat, p: Known, x: Name, z: Source): (what(k, p)).not_from(x, z) == Bool::and(there(row_named(k, p, x)), missing(from_of(row_named(k, p, x)), z)) { by_arg(number(k, name_there(now(p), x)), |b: Bool| b == Bool::and(there(row_named(k, p, x)), missing(from_of(row_named(k, p, x)), z)), false, |i| Bool::and(there(row_at(p.rows, i)), missing(from_of(row_at(p.rows, i)), z)), |e| flip(mapped(|r: Row| Bool::and(there(r), missing(from_of(r), z)), from_none(_, Row::gone(0), row_at(p.rows), e))), |i, e| flip(mapped(|r: Row| Bool::and(there(r), missing(from_of(r), z)), from_some(_, Row::gone(0), row_at(p.rows), i, e)))) }
+        theorem from_row(k: Nat, p: Known, x: Name, z: Source): (what(k, p)).not_from(x, z) == Bool::and(there(row_named(k, p, x)), missing(from_of(row_named(k, p, x)), z)) { by_arg(number(k, name_there(now(p), x)), |b: Bool| b == Bool::and(there(row_named(k, p, x)), missing(from_of(row_named(k, p, x)), z)), false, |i| Bool::and(there(row_at(p.rows, i)), missing(from_of(row_at(p.rows, i)), z)), |e| mapped(|r: Row| Bool::and(there(r), missing(from_of(r), z)), from_none(_, Row::gone(0), row_at(p.rows), e)).symm, |i, e| mapped(|r: Row| Bool::and(there(r), missing(from_of(r), z)), from_some(_, Row::gone(0), row_at(p.rows), i, e)).symm) }
 
         // A name that something is known of is one of the first `names_in`.
         inductive Counted(k: Nat, p: Known, x: Name) {
@@ -180,7 +180,7 @@ namespace Places {
         theorem counted(k: Nat, p: Known, x: Name, some: Named(now(p), x)): Counted(k, p, x) {
             match x generalizing (some) {
                 reg(r) => match below_or_ge(r, len(p.now)) {
-                    Inl(low) => Counted::numbered(up(k, r), along(|n: Nat| n < k + len(p.now), flip(up_is(k, r)), swap_lt(r, k, _, low)), name_number(k, Name::reg(r), up(k, r), Refl())),
+                    Inl(low) => Counted::numbered(up(k, r), along(|n: Nat| n < k + len(p.now), up_is(k, r), swap_lt(r, k, _, low)), name_number(k, Name::reg(r), up(k, r), Refl())),
                     Inr(over) => false_elim(some(at_over(p.now)(r, over)))
                 },
                 root(j) => match below_or_ge(j, k) {
@@ -199,7 +199,7 @@ namespace Places {
 
         theorem numberless(k: Nat, p: Known, x: Name): number(k, x) == None → name_there(now(p), x) == x {
             match x {
-                reg(r) => |h| Option::none_ne_some(up(k, r), flip(h), _),
+                reg(r) => |h| Option::none_ne_some(up(k, r), h, _),
                 root(_) => |_| Refl()
             }
         }
@@ -212,22 +212,22 @@ namespace Places {
                 let one = and_parts_(_, _, every_one(n, _, two.fst, i, low));
                 (and_parts_(_, _, one.fst), one.snd)
             };
-            let none_of: (x: Name) → number(k, x) == None → number(k, name_there(now(p), x)) == None = |x, h| chain(mapped(number(k), numberless(k, p, x, h)), h);
+            let none_of: (x: Name) → number(k, x) == None → number(k, name_there(now(p), x)) == None = |x, h| mapped(number(k), numberless(k, p, x, h)).trans(h);
             Told_all::mk(|x, s, u| match counted(k, p, x, s) {
                 numbered(i, low, e) => bit_over(_, _, along(|x: Name| le_bit(a.use_(x), f.use_(x)) == true, e, (row(i, low)).fst.fst), u),
-                unnumbered(e) => impossible_ft(chain(flip(from_none(_, _, _, none_of(x, e))), u))
+                unnumbered(e) => impossible_ft(from_none(_, _, _, none_of(x, e)).symm.trans(u))
             }, |x, y, s, t| match counted(k, p, x, s) {
                 numbered(i, low, e) => match counted(k, p, y, t) {
                     numbered(j, low2, g) => along(|x: Name| le_know(a.know(x, y), f.know(x, y)) == true, e, along(|y: Name| le_know(a.know(name(k, i), y), f.know(name(k, i), y)) == true, g, every_one(n, _, (row(i, low)).snd, j, low2))),
-                    unnumbered(g) => along(|q: Know| le_know(q, f.know(x, y)) == true, flip(nothing_known(k, p.rows, name_there(now(p), x), name_there(now(p), y), |_, j, _, q| Option::none_ne_some(j, chain(flip(none_of(y, g)), q), _))), Refl())
+                    unnumbered(g) => along(|q: Know| le_know(q, f.know(x, y)) == true, nothing_known(k, p.rows, name_there(now(p), x), name_there(now(p), y), |_, j, _, q| Option::none_ne_some(j, Eq::trans(none_of(y, g), q), _)).symm, Refl())
                 },
-                unnumbered(e) => along(|q: Know| le_know(q, f.know(x, y)) == true, flip(nothing_known(k, p.rows, name_there(now(p), x), name_there(now(p), y), |i, _, q, _| Option::none_ne_some(i, chain(flip(none_of(x, e)), q), _))), Refl())
+                unnumbered(e) => along(|q: Know| le_know(q, f.know(x, y)) == true, nothing_known(k, p.rows, name_there(now(p), x), name_there(now(p), y), |i, _, q, _| Option::none_ne_some(i, Eq::trans(none_of(x, e), q), _)).symm, Refl())
             }, |i, j, u| {
                 let both = and_parts_(_, _, (and_parts_(_, _, u)).fst);
                 bit_over(_, _, every_one(k, _, every_one(k, _, two.snd, i, less_now(_, _, both.fst)), j, less_now(_, _, both.snd)), u)
             }, |x, s, z, u| match counted(k, p, x, s) {
                 numbered(i, low, e) => along(|x: Name| from(x) == true, e, (row(i, low)).fst.snd),
-                unnumbered(e) => impossible_ft(chain(flip(from_none(_, _, _, none_of(x, e))), u))
+                unnumbered(e) => impossible_ft(from_none(_, _, _, none_of(x, e)).symm.trans(u))
             })
         }
 
@@ -239,15 +239,15 @@ namespace Places {
             let p = g.start;
             let T = told_all_(k, p, f, from_itself(k, p), h);
             tells_weaker(k, p, f, _, no, T, |x, z, a, u| {
-                let both = and_parts_(_, _, chain(flip(from_row(k, p, x, z)), u));
+                let both = and_parts_(_, _, from_row(k, p, x, z).symm.trans(u));
                 let go: (r: Row) → there(r) == true → missing(from_of(r), z) == true → (match r {
                     gone(_) => true,
                     here(_, _, _, _, from) => Bool::not(missing(from, Source::name(x)))
                 }) == true → same_source(Source::name(x), z) == true → Empty = |r| match r {
                     gone(_) => |h, _, _, _| impossible_ft(h),
-                    here(_, _, _, _, from) => |_, m, i, s| impossible_ft(chain(flip(mapped(Bool::not, along(|z: Source| missing(from, z) == true, flip(same_source_is(_, z)(s)), m))), i))
+                    here(_, _, _, _, from) => |_, m, i, s| impossible_ft(Eq::trans(Eq::symm(mapped(Bool::not, along(|z: Source| missing(from, z) == true, same_source_is(_, z)(s), m))), i))
                 };
-                chain(own(x, z), mapped(Bool::not, not_true(_, go(row_named(k, p, x), both.fst, both.snd, T.from_(x, a, z, u)))))
+                own(x, z).trans(mapped(Bool::not, not_true(_, go(row_named(k, p, x), both.fst, both.snd, T.from_(x, a, z, u)))))
             })
         }
 
@@ -260,17 +260,17 @@ namespace Places {
                 root(j) => {
                     let low: j < k = match below_or_ge(j, k) {
                         Inl(low) => low,
-                        Inr(over) => impossible_ft(chain(flip(mapped(there, from_none(number(k, Name::root(j)), Row::gone(0), row_at(p.rows), side_false(_, _, _, not_true(_, |yes| not_over(_, _, less_now(_, _, yes), over)))))), here_))
+                        Inr(over) => impossible_ft(mapped(there, from_none(number(k, Name::root(j)), Row::gone(0), row_at(p.rows), side_false(_, _, _, not_true(_, |yes| not_over(_, _, less_now(_, _, yes), over))))).symm.trans(here_))
                     };
                     {
                         let low = within_more(j, k, h, low, in_);
-                        chain(mapped(there, from_some(number(h, Name::root(j)), Row::gone(0), row_at(t.rows), j, side_true(_, _, _, leb_true(_, _, low)))), here_there(_, F.good.owners(j, low)))
+                        mapped(there, from_some(number(h, Name::root(j)), Row::gone(0), row_at(t.rows), j, side_true(_, _, _, leb_true(_, _, low)))).trans(here_there(_, F.good.owners(j, low)))
                     }
                 },
                 reg(r) => {
                     let i = up(k, now(p)(r));
                     let a = there_here(row_at(p.rows, i))(here_);
-                    let says: (what(k, p)).know(Name::reg(r), Name::reg(r)) == Know::beside = chain(side_true(_, _, _, and_true(_, _, here_, here_)), mapped(|s: Says| s.to, E.alone(i, owners_first(k, _), a)));
+                    let says: (what(k, p)).know(Name::reg(r), Name::reg(r)) == Know::beside = side_true(_, _, _, and_true(_, _, here_, here_)).trans(mapped(|s: Says| s.to, E.alone(i, owners_first(k, _), a)));
                     match told_bool(there(row_at(t.rows, up(h, now(t)(r))))) {
                         Inl(yes) => yes,
                         Inr(no) => {
@@ -301,8 +301,8 @@ namespace Places {
             let p = g.finish;
             let T = told_all_(k, p, what(h, t), kept_from(k, h, p, t), (and_parts_(_, _, word_)).fst);
             tells_weaker(k, p, _, _, E.nameless, T, |x, z, a, u| {
-                let both = and_parts_(_, _, chain(flip(from_row(k, p, x, z)), u));
-                chain(from_row(h, t, x, z), and_true(_, _, still_there(le_plus_(k, own), E, F, x, both.fst, T.know(x, x, a, a)), all_from_right(_, z, both.snd, _)(kept_from_all(k, h, p, t, x, both.fst, T.from_(x, a, z, u)))))
+                let both = and_parts_(_, _, from_row(k, p, x, z).symm.trans(u));
+                from_row(h, t, x, z).trans(and_true(_, _, still_there(le_plus_(k, own), E, F, x, both.fst, T.know(x, x, a, a)), all_from_right(_, z, both.snd, _)(kept_from_all(k, h, p, t, x, both.fst, T.from_(x, a, z, u)))))
             })
         }
 
@@ -314,7 +314,7 @@ namespace Places {
                     let two = none_first(_, _, h);
                     match same_or_less(i, n, low) {
                         Inl(low) => ih(two.fst, i, low),
-                        Inr(e) => along(|i: Nat| why(i) == None, flip(e), two.snd)
+                        Inr(e) => along(|i: Nat| why(i) == None, e, two.snd)
                     }
                 }
             }
@@ -331,7 +331,7 @@ namespace Places {
                 let here_: gives(g, r) == true = here_there(_, used_here(reg_row(n, g.finish, r))(u));
                 let small: r < len(g.finish.now) = match below_or_ge(r, len(g.finish.now)) {
                     Inl(low) => low,
-                    Inr(over) => false_elim(E.nameless(along(|i: Nat| Here(row_at(g.finish.rows, i)), chain(mapped(up(n), at_over(g.finish.now)(r, over)), chain(up_is(n, 0), zero_plus(n))), there_here(_)(here_))))
+                    Inr(over) => false_elim(E.nameless(along(|i: Nat| Here(row_at(g.finish.rows, i)), mapped(up(n), at_over(g.finish.now)(r, over)).trans(up_is(n, 0).trans(zero_plus(n))), there_here(_)(here_))))
                 };
                 or_right(_, _, mapped(Bool::not, here_), none_or(_, _, none_below(_, _, (none_first(_, _, each_(j, over, low))).fst, r, small)))
             }, |i, j, small, over, low| none_or(_, _, none_below(_, _, (none_first(_, _, each_(j, over, low))).snd, i, small)))
@@ -374,17 +374,17 @@ namespace Places {
             Kept::mk(|x, used, foreign| {
                 let one = a.others(x, used, foreign);
                 let two = b.others(x, one.fst.fst, one.snd);
-                ((two.fst.fst, chain(two.fst.snd, one.fst.snd)), two.snd)
+                ((two.fst.fst, two.fst.snd.trans(one.fst.snd)), two.snd)
             }, |j, c, p, yes, above, below, there| {
                 let one = a.firm_(j, c, p, yes, above, below, there);
                 let up = a.firm_(j, p, p, yes, under_self(p), below, there);
                 let two = b.firm_(j, c, p, yes, above, below, up.fst(there));
-                (|h| two.fst(one.fst(h)), chain(two.snd, one.snd))
+                (|h| two.fst(one.fst(h)), two.snd.trans(one.snd))
             }, |i, c, there, none_| {
                 let one = a.cells(i, c, there, none_);
                 let two = b.cells(i, c, one.there, one.alone);
-                Stays::mk(two.there, two.alone, chain(two.same_, one.same_))
-            }, |j| chain(b.roots(j), a.roots(j)))
+                Stays::mk(two.there, two.alone, two.same_.trans(one.same_))
+            }, |j| b.roots(j).trans(a.roots(j)))
         }
 
         // One run after the other.
@@ -412,9 +412,9 @@ namespace Places {
             }
         }
 
-        theorem exits_left({ k: Nat }, { t: Known }, F: Fine(k, t), xs, ys: List<Option<Known>>, A: (l: Nat) → Exit(k, t, at_or(xs, None)(l)), B: (l: Nat) → Exit(k, t, at_or(ys, None)(l)), l: Nat, { s0: Start }, { s: State }, { m: Machine }, { at_: Path() → Adr }, h: Stands(k, s0, at_or(xs, None)(l), s, m, at_)): Stands(k, s0, at_or(join_exits(k, t, xs, ys), None)(l), s, m, at_) { along(|o: Option<Known>| Stands(k, s0, o, s, m, at_), flip(exits_at(k, t, xs, ys, l)), join_is_left(F, _, _, A(l), B(l), h)) }
+        theorem exits_left({ k: Nat }, { t: Known }, F: Fine(k, t), xs, ys: List<Option<Known>>, A: (l: Nat) → Exit(k, t, at_or(xs, None)(l)), B: (l: Nat) → Exit(k, t, at_or(ys, None)(l)), l: Nat, { s0: Start }, { s: State }, { m: Machine }, { at_: Path() → Adr }, h: Stands(k, s0, at_or(xs, None)(l), s, m, at_)): Stands(k, s0, at_or(join_exits(k, t, xs, ys), None)(l), s, m, at_) { along(|o: Option<Known>| Stands(k, s0, o, s, m, at_), exits_at(k, t, xs, ys, l), join_is_left(F, _, _, A(l), B(l), h)) }
 
-        theorem exits_right({ k: Nat }, { t: Known }, F: Fine(k, t), xs, ys: List<Option<Known>>, A: (l: Nat) → Exit(k, t, at_or(xs, None)(l)), B: (l: Nat) → Exit(k, t, at_or(ys, None)(l)), l: Nat, { s0: Start }, { s: State }, { m: Machine }, { at_: Path() → Adr }, h: Stands(k, s0, at_or(ys, None)(l), s, m, at_)): Stands(k, s0, at_or(join_exits(k, t, xs, ys), None)(l), s, m, at_) { along(|o: Option<Known>| Stands(k, s0, o, s, m, at_), flip(exits_at(k, t, xs, ys, l)), join_is_right(F, _, _, A(l), B(l), h)) }
+        theorem exits_right({ k: Nat }, { t: Known }, F: Fine(k, t), xs, ys: List<Option<Known>>, A: (l: Nat) → Exit(k, t, at_or(xs, None)(l)), B: (l: Nat) → Exit(k, t, at_or(ys, None)(l)), l: Nat, { s0: Start }, { s: State }, { m: Machine }, { at_: Path() → Adr }, h: Stands(k, s0, at_or(ys, None)(l), s, m, at_)): Stands(k, s0, at_or(join_exits(k, t, xs, ys), None)(l), s, m, at_) { along(|o: Option<Known>| Stands(k, s0, o, s, m, at_), exits_at(k, t, xs, ys, l), join_is_right(F, _, _, A(l), B(l), h)) }
 
         theorem at_only(l: Nat, t: Known): at_or(only_there(l, t), None)(l) == Some(t) {
             match l {
@@ -446,7 +446,7 @@ namespace Places {
                         Inr(h) => {
                             let ⟨l, is_, first⟩ = h;
                             let r = one(s, m, at_, w, Some(l), s3, first);
-                            Ran::mk(r.machine, r.to, Inr(⟨l, (is_, r.acts)⟩), along(|e: Option<Nat>| Stands(k, s0, exit_of(None, xs, e), s3, r.machine, r.to), flip(is_), r.world), r.kept)
+                            Ran::mk(r.machine, r.to, Inr(⟨l, (is_, r.acts)⟩), along(|e: Option<Nat>| Stands(k, s0, exit_of(None, xs, e), s3, r.machine, r.to), is_, r.world), r.kept)
                         }
                     },
                     Some(u) => {
@@ -462,7 +462,7 @@ namespace Places {
                                 Inr(h) => {
                                     let ⟨l, is_, first⟩ = h;
                                     let r = one(s, m, at_, w, Some(l), s3, first);
-                                    Ran::mk(r.machine, r.to, Inr(⟨l, (is_, r.acts)⟩), along(|e: Option<Nat>| Stands(k, s0, exit_of(o, join_exits(k, t, xs, ys), e), s3, r.machine, r.to), flip(is_), exits_left(F, xs, ys, E.snd, |l| exit_past(E.fst, _, B.snd(l)), l, r.world)), r.kept)
+                                    Ran::mk(r.machine, r.to, Inr(⟨l, (is_, r.acts)⟩), along(|e: Option<Nat>| Stands(k, s0, exit_of(o, join_exits(k, t, xs, ys), e), s3, r.machine, r.to), is_.symm, exits_left(F, xs, ys, E.snd, |l| exit_past(E.fst, _, B.snd(l)), l, r.world)), r.kept)
                                 }
                             }
                         };
@@ -486,11 +486,11 @@ namespace Places {
                         let ⟨i, is_, yes, no⟩ = run;
                         let is_ = num.same_(w, x, i, is_);
                         match told_bool(same(i, 0)) {
-                            Inl(zero) => ran_as(two(s, m, at_, w, e, s2, no(zero)), |_, h| ⟨i, (is_, (|z| impossible_tf(chain(flip(zero), z)), |_| h))⟩, |_, _, h| match e generalizing (h) {
+                            Inl(zero) => ran_as(two(s, m, at_, w, e, s2, no(zero)), |_, h| ⟨i, (is_, (|z| impossible_tf(Eq::trans(zero, z)), |_| h))⟩, |_, _, h| match e generalizing (h) {
                                 None => join_is_right(F, n, o, E.fst, B.fst, h),
                                 Some(l) => exits_right(F, xs, ys, E.snd, B.snd, l, h)
                             }),
-                            Inr(some) => ran_as(one(s, m, at_, w, e, s2, yes(some)), |_, h| ⟨i, (is_, (|_| h, |z| impossible_ft(chain(flip(some), z))))⟩, |_, _, h| match e generalizing (h) {
+                            Inr(some) => ran_as(one(s, m, at_, w, e, s2, yes(some)), |_, h| ⟨i, (is_, (|_| h, |z| impossible_ft(Eq::trans(some, z))))⟩, |_, _, h| match e generalizing (h) {
                                 None => join_is_left(F, n, o, E.fst, B.fst, h),
                                 Some(l) => exits_left(F, xs, ys, E.snd, B.snd, l, h)
                             })
@@ -506,14 +506,14 @@ namespace Places {
                 ok(n, xs) => |s, m, at_, w, e, s2, run| match run {
                     Inl(h) => {
                         let ⟨is_, h⟩ = h;
-                        along(|e: Option<Nat>| Ran(k, s0, firm, exit_of(join_exit(k, t, n, at_or(xs, None)(0)), tail(xs), e), s, m, at_, s2, Runs(A, Code::block(a))(m)(e)), flip(is_), match h {
+                        along(|e: Option<Nat>| Ran(k, s0, firm, exit_of(join_exit(k, t, n, at_or(xs, None)(0)), tail(xs), e), s, m, at_, s2, Runs(A, Code::block(a))(m)(e)), is_.symm, match h {
                             Inl(h) => ran_as(one(s, m, at_, w, None, s2, h), |_, h| Inl((Refl(), Inl(h))), |_, _, h| join_is_left(F, _, _, E.fst, E.snd(0), h)),
                             Inr(h) => ran_as(one(s, m, at_, w, Some(0), s2, h), |_, h| Inl((Refl(), Inr(h))), |_, _, h| join_is_right(F, _, _, E.fst, E.snd(0), h))
                         })
                     },
                     Inr(h) => {
                         let ⟨l, is_, h⟩ = h;
-                        along(|e: Option<Nat>| Ran(k, s0, firm, exit_of(join_exit(k, t, n, at_or(xs, None)(0)), tail(xs), e), s, m, at_, s2, Runs(A, Code::block(a))(m)(e)), flip(is_), ran_as(one(s, m, at_, w, Some(Succ(l)), s2, h), |_, h| Inr(⟨l, (Refl(), h)⟩), |x, to, h| along(|o: Option<Known>| Stands(k, s0, o, s2, x, to), flip(at_tail_(xs, l)), h)))
+                        along(|e: Option<Nat>| Ran(k, s0, firm, exit_of(join_exit(k, t, n, at_or(xs, None)(0)), tail(xs), e), s, m, at_, s2, Runs(A, Code::block(a))(m)(e)), is_.symm, ran_as(one(s, m, at_, w, Some(Succ(l)), s2, h), |_, h| Inr(⟨l, (Refl(), h)⟩), |x, to, h| along(|o: Option<Known>| Stands(k, s0, o, s2, x, to), at_tail_(xs, l), h)))
                     }
                 }
             }
@@ -635,7 +635,7 @@ namespace Places {
 
         // What the caller may not change, the routine doesn't.
         theorem still_fixed(k: Nat, f: Facts, c: Call, steady, fixed: Nat → Bool, h: keeps_firm(k, f, c, steady, fixed) == true, i, j, a: Nat, low: i < k, yes: fixed(i) == true, e: arg(c.lent, j) == Some(a)): Or<steady(j) == true, not_in(f, a, i) == true> {
-            let all = or_right(_, _, chain(mapped(Bool::not, yes), Refl()), every_one(k, _, h, i, low));
+            let all = or_right(_, _, mapped(Bool::not, yes).trans(Refl()), every_one(k, _, h, i, low));
             match Places::either(_, _, every_one(count(c), _, all, j, arg_low(c.lent, j, a, e))) {
                 Inl(yes) => Inl(yes),
                 Inr(no) => Inr(along(|o: Option<Nat>| from_arg(o, true, |a| not_in(f, a, i)) == true, e, no))
@@ -649,8 +649,8 @@ namespace Places {
             |x, p, h| match x generalizing (h) {
                 reg(r) => {
                     let go: (o: Option<Nat>) → from_arg(o, Cell::none, |a| into(n, ps, s.regs(a))) == (Places::enter(c, s)).regs(r) → In(n, p) = |o| match o {
-                        None => |e| false_elim(along(|v: Cell| Points(v, p), flip(e), h)),
-                        Some(a) => |e| ours_in((into_points(s.regs(a), p, along(|v: Cell| Points(v, p), flip(e), h))).fst)
+                        None => |e| false_elim(along(|v: Cell| Points(v, p), e.symm, h)),
+                        Some(a) => |e| ours_in((into_points(s.regs(a), p, along(|v: Cell| Points(v, p), e.symm, h))).fst)
                     };
                     go(arg(c.passed, r), Refl())
                 },
@@ -677,7 +677,7 @@ namespace Places {
             let lend = Lendable::mk(T.lent, lent_apart(f, c.lent, fixed_in(g), T.apart_));
             let stays_ = still_fixed(k, f, c, fixed_in(g), _, T.fixed_);
             let inside_ = world_weaker(start_told(g, lifted(k, f, c), no, |_, _| Refl(), T.tells_), along(|n: Nat| World(n, Start::mk(Places::enter(c, s), fixed_in(g)), lifted(k, f, c), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q))), T.many, enter_right(w, c, lend, fit, |i, j, a, low, yes, e| stays_(i, j, a, low, yes, e))));
-            let went = along(|n: Nat| Went(n, Start::mk(Places::enter(c, s), fixed_in(g)), firm_of(g), what(n, g.finish), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q)), u, A(enter_machine(c, m))), flip(T.many), good(_, _, _, inside_, along(|n: Nat| Owned(n, Places::enter(c, s)), T.many, enter_owned(c, s)), u, run));
+            let went = along(|n: Nat| Went(n, Start::mk(Places::enter(c, s), fixed_in(g)), firm_of(g), what(n, g.finish), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q)), u, A(enter_machine(c, m))), T.many.symm, good(_, _, _, inside_, along(|n: Nat| Owned(n, Places::enter(c, s)), T.many, enter_owned(c, s)), u, run));
             Called_right::mk(went.machine, went.to, went.acts, done_believed(leaves_less(F, g, E, firm, ways, c, ok), Done::mk(w, lend, fit, |j, yes| or_left_(_, _, yes), |i, j, a, low, yes, e| stays_(i, j, a, low, yes, e), went.world, went.kept)))
         }
 
@@ -698,7 +698,7 @@ namespace Places {
         theorem step_right({ k: Nat }, { s0: Start }, { firm: Nat → Bool }, t, n: Known, D: State → State → Sort, A: Machine → Machine → Sort, one: (s: State) → (m: Machine) → (at_: Path() → Adr) → World(k, s0, what(k, t), s, m, at_) → (u: State) → D(s)(u) → Went(k, s0, firm, what(k, n), s, m, at_, u, A(m))): Right(k, s0, firm, |s, e, u| Pair<e == None<Nat>, D(s)(u)>, |s, e, u| Pair<e == None<Nat>, A(s)(u)>, t, Some(n), Nil) {
             |s, m, at_, w, e, u, run| {
                 let went = one(s, m, at_, w, u, run.snd);
-                along(|e: Option<Nat>| Ran(k, s0, firm, exit_of(Some(n), Nil, e), s, m, at_, u, |x| Pair<e == None<Nat>, A(m)(x)>), flip(run.fst), Ran::mk(went.machine, went.to, (Refl(), went.acts), went.world, went.kept))
+                along(|e: Option<Nat>| Ran(k, s0, firm, exit_of(Some(n), Nil, e), s, m, at_, u, |x| Pair<e == None<Nat>, A(m)(x)>), run.fst, Ran::mk(went.machine, went.to, (Refl(), went.acts), went.world, went.kept))
             }
         }
 
@@ -732,12 +732,12 @@ namespace Places {
             match c {
                 skip => |t, _, s, m, at_, w, e, s2, run| {
                     let ⟨is_, same_⟩ = run;
-                    along(|e: Option<Nat>| Ran(k, begun(ways, s0), firm, exit_of(Some(t), Nil, e), s, m, at_, s2, |x| Pair<e == None<Nat>, m == x>), flip(is_), along(|s2: State| Ran(k, begun(ways, s0), firm, Some(t), s, m, at_, s2, |x| Pair<None<Nat> == None<Nat>, m == x>), same_, Ran::mk(m, at_, (Refl(), Refl()), w, kept_self(_, firm, s, m, at_))))
+                    along(|e: Option<Nat>| Ran(k, begun(ways, s0), firm, exit_of(Some(t), Nil, e), s, m, at_, s2, |x| Pair<e == None<Nat>, m == x>), is_, along(|s2: State| Ran(k, begun(ways, s0), firm, Some(t), s, m, at_, s2, |x| Pair<None<Nat> == None<Nat>, m == x>), same_, Ran::mk(m, at_, (Refl(), Refl()), w, kept_self(_, firm, s, m, at_))))
                 },
                 only(keep) => |t, F, s, m, at_, w, e, s2, run| {
                     let ⟨is_, same_⟩ = run;
                     let u = do_only(t, keep);
-                    along(|e: Option<Nat>| Ran(k, begun(ways, s0), firm, exit_of(Some(u), Nil, e), s, m, at_, s2, |x| Pair<e == None<Nat>, m == x>), flip(is_), along(|s2: State| Ran(k, begun(ways, s0), firm, Some(u), s, m, at_, s2, |x| Pair<None<Nat> == None<Nat>, m == x>), same_, Ran::mk(m, at_, (Refl(), Refl()), world_weaker((do_only_right(F, keep)).snd, w), kept_self(_, firm, s, m, at_))))
+                    along(|e: Option<Nat>| Ran(k, begun(ways, s0), firm, exit_of(Some(u), Nil, e), s, m, at_, s2, |x| Pair<e == None<Nat>, m == x>), is_, along(|s2: State| Ran(k, begun(ways, s0), firm, Some(u), s, m, at_, s2, |x| Pair<None<Nat> == None<Nat>, m == x>), same_, Ran::mk(m, at_, (Refl(), Refl()), world_weaker((do_only_right(F, keep)).snd, w), kept_self(_, firm, s, m, at_))))
                 },
                 op(o) => ops(o),
                 call(c) => calls(c),
@@ -746,7 +746,7 @@ namespace Places {
                 block(a) with (body) => |t, F| block_right(a, t, _, F, fine(a, t, F), body(t, F)),
                 leave(l) => |t, _, s, m, at_, w, e, s2, run| {
                     let ⟨is_, same_⟩ = run;
-                    along(|e: Option<Nat>| Ran(k, begun(ways, s0), firm, exit_of(None, only_there(l, t), e), s, m, at_, s2, |x| Pair<e == Some(l), m == x>), flip(is_), along(|s2: State| Ran(k, begun(ways, s0), firm, at_or(only_there(l, t), None)(l), s, m, at_, s2, |x| Pair<Some(l) == Some(l), m == x>), same_, Ran::mk(m, at_, (Refl(), Refl()), along(|o: Option<Known>| Stands(k, begun(ways, s0), o, s, m, at_), flip(at_only(l, t)), w), kept_self(_, firm, s, m, at_))))
+                    along(|e: Option<Nat>| Ran(k, begun(ways, s0), firm, exit_of(None, only_there(l, t), e), s, m, at_, s2, |x| Pair<e == Some(l), m == x>), is_, along(|s2: State| Ran(k, begun(ways, s0), firm, at_or(only_there(l, t), None)(l), s, m, at_, s2, |x| Pair<Some(l) == Some(l), m == x>), same_, Ran::mk(m, at_, (Refl(), Refl()), along(|o: Option<Known>| Stands(k, begun(ways, s0), o, s, m, at_), at_only(l, t).symm, w), kept_self(_, firm, s, m, at_))))
                 },
                 repeat(a) with (body) => |t, F| {
                     let J = join_right(writes(a), F, goes_self(F), goes_self(F));
@@ -768,16 +768,16 @@ namespace Places {
             let same_: (i: Nat) → Here(row_at(v, i)) → row_at(v, i) == row_at(t, i) = |i, h| match below_or_ge(i, t.size) {
                 Inl(low) => push_old(t, Row::gone(k), i, low),
                 Inr(over) => match eq_dec(i, t.size) {
-                    Inl(e) => false_elim(along(Here, chain(mapped(row_at(v), e), push_new(t, Row::gone(k))), h)),
+                    Inl(e) => false_elim(along(Here, mapped(row_at(v), e).trans(push_new(t, Row::gone(k))), h)),
                     Inr(no) => false_elim(not_past(i, t.size, over, no, here_below(v, i, h)))
                 }
             };
-            let nameless: Nameless(k, v) = |h| along(Here, chain(mapped(row_at(v), flip((started(k)).size)), push_new(t, Row::gone(k))), h);
-            let rows: Weaker(facts(k, v), facts(k, t)) = facts_weaker(k, v, facts(k, t), |x, i, e, h| chain(read_use(k, t, x, i, e), chain(flip(mapped(usable, same_(i, used_here(_)(h)))), h)), |x, y, i, j, e, f, h, g| {
+            let nameless: Nameless(k, v) = |h| along(Here, Eq::trans(mapped(row_at(v), (started(k)).size), push_new(t, Row::gone(k))), h);
+            let rows: Weaker(facts(k, v), facts(k, t)) = facts_weaker(k, v, facts(k, t), |x, i, e, h| read_use(k, t, x, i, e).trans(Eq::trans(mapped(usable, same_(i, used_here(_)(h))), h)), |x, y, i, j, e, f, h, g| {
                 let a = along(Here, same_(i, h), h);
                 let b = along(Here, same_(j, g), g);
-                mild_same(_, _, flip(chain(read_pair(k, t, x, y, i, j, e, f, a, b), flip(mapped(|r: Row| (about(near_of(r), j)).to, same_(i, h))))))
-            }, |i, j, a, b, h, g, no| and_true(_, _, and_true(_, _, leb_true(_, _, a), leb_true(_, _, b)), and_true(_, _, and_true(_, _, here_there(_, along(Here, same_(i, h), h)), here_there(_, along(Here, same_(j, g), g))), mapped(Bool::not, chain(flip(mapped(|r: Row| (about(near_of(r), j)).both, same_(i, h))), no)))), |x, i, e, h, z, m| chain(read_from(k, t, x, i, e, z), and_true(_, _, here_there(_, along(Here, same_(i, h), h)), along(|r: Row| missing(from_of(r), z) == true, same_(i, h), m))));
+                mild_same(_, _, read_pair(k, t, x, y, i, j, e, f, a, b).trans(mapped(|r: Row| (about(near_of(r), j)).to, same_(i, h)).symm).symm)
+            }, |i, j, a, b, h, g, no| and_true(_, _, and_true(_, _, leb_true(_, _, a), leb_true(_, _, b)), and_true(_, _, and_true(_, _, here_there(_, along(Here, same_(i, h), h)), here_there(_, along(Here, same_(j, g), g))), mapped(Bool::not, mapped(|r: Row| (about(near_of(r), j)).both, same_(i, h)).symm.trans(no)))), |x, i, e, h, z, m| read_from(k, t, x, i, e, z).trans(and_true(_, _, here_there(_, along(Here, same_(i, h), h)), along(|r: Row| missing(from_of(r), z) == true, same_(i, h), m))));
             let f = starts(plain_facts());
             says_weaker(k, v, nameless, |_| 0, f, f, weaker_trans(rows, start_right(k)), Says_less::mk(|x, a| match x generalizing (a) {
                 reg(_) => false_elim(a(Refl())),
@@ -810,13 +810,13 @@ namespace Places {
             let f = what(k, p);
             match counted(k, p, x, used_named(k, p, no, x, u)) {
                 numbered(i, less, e) => {
-                    let two = and_parts_(_, _, or_right(_, _, mapped(Bool::not, along(|x: Name| f.use_(x) == true, flip(e), u)), every_one(names_in(k, p), _, h, i, less)));
+                    let two = and_parts_(_, _, or_right(_, _, mapped(Bool::not, along(|x: Name| f.use_(x) == true, e.symm, u)), every_one(names_in(k, p), _, h, i, less)));
                     along(|x: Name| f.know(x, Name::root(j)) == Know::apart, e, match one_or_other(j, low) {
-                        Inl(z) => along(|j: Nat| f.know(name(k, i), Name::root(j)) == Know::apart, flip(z), is_apart_(_)(two.fst)),
-                        Inr(z) => along(|j: Nat| f.know(name(k, i), Name::root(j)) == Know::apart, flip(z), is_apart_(_)(two.snd))
+                        Inl(z) => along(|j: Nat| f.know(name(k, i), Name::root(j)) == Know::apart, z, is_apart_(_)(two.fst)),
+                        Inr(z) => along(|j: Nat| f.know(name(k, i), Name::root(j)) == Know::apart, z, is_apart_(_)(two.snd))
                     })
                 },
-                unnumbered(e) => impossible_ft(chain(flip(from_none(_, false, _, chain(mapped(number(k), numberless(k, p, x, e)), e))), u))
+                unnumbered(e) => impossible_ft(from_none(_, false, _, mapped(number(k), numberless(k, p, x, e)).trans(e)).symm.trans(u))
             }
         }
 
@@ -828,12 +828,12 @@ namespace Places {
             let two = and_parts_(_, _, more.snd);
             let open = and_parts_(_, _, more.fst);
             let moves: (j: Nat) → j < 2 → firm_of(g)(j) == false = |j, low| match one_or_other(j, low) {
-                Inl(e) => along(|j: Nat| firm_of(g)(j) == false, flip(e), not_not(_, open.fst)),
-                Inr(e) => along(|j: Nat| firm_of(g)(j) == false, flip(e), not_not(_, open.snd))
+                Inl(e) => along(|j: Nat| firm_of(g)(j) == false, e, not_not(_, open.fst)),
+                Inr(e) => along(|j: Nat| firm_of(g)(j) == false, e, not_not(_, open.snd))
             };
             let T = told_all_(k, g.finish, crossed_facts(what(k, g.start)), crossed_from(g), (and_parts_(_, _, two.snd)).fst);
             let told: Weaker(what(k, g.finish), crossed_facts(what(k, g.start))) = tells_weaker(k, g.finish, _, _, E.nameless, T, |x, z, a, u| {
-                let both = and_parts_(_, _, chain(flip(from_row(k, g.finish, x, z)), u));
+                let both = and_parts_(_, _, from_row(k, g.finish, x, z).symm.trans(u));
                 let was = row_named(k, g.start, crossed_name(x));
                 let go: (r: Row) → there(r) == true → missing(from_of(r), z) == true → (match r {
                     gone(_) => true,
@@ -845,7 +845,7 @@ namespace Places {
                         and_true(_, _, h.fst, all_from_right(_, z, m, _)(h.snd))
                     }
                 };
-                chain(from_row(k, g.start, crossed_name(x), z), go(_, both.fst, both.snd, T.from_(x, a, z, u)))
+                from_row(k, g.start, crossed_name(x), z).trans(go(_, both.fst, both.snd, T.from_(x, a, z, u)))
             });
             |s, m, at_, w, _, u, run| {
                 let went = swap_right(s, m, at_, w, u, run, le_of_leb(_, _, (and_parts_(_, _, all_.fst)).snd), |j, low| (or_no(_, _, moves(j, low))).fst, moves, elsewhere_right(k, g.start, no, two.fst));
@@ -915,7 +915,7 @@ namespace Places {
                                     let after = right(with_own(n, own, s))(_, _, _, open_right(own, b, w, opened_says(own, S), held, new), None, v, run);
                                     let kept = promise_kept(g, own, t, xs, h);
                                     let ends = nothing_left(g, own, E, t, X.fst.fine, kept.snd, kept.fst);
-                                    along(|u: State| Went(n, Start::mk(s, fixed_in(g)), firm_of(g), what(n, g.finish), s, m, at_, u, Routine_acts(A, r)(m)), flip(is_), Went::mk(without_frame(b, m, after.machine), after.to, ⟨b, (new, ⟨after.machine, (after.acts, Refl())⟩)⟩, close_right(w.lies, held, new, after.world, after.kept, |j, yes| or_left_(_, _, yes), ends), close_kept(w.lies, new, after.kept)))
+                                    along(|u: State| Went(n, Start::mk(s, fixed_in(g)), firm_of(g), what(n, g.finish), s, m, at_, u, Routine_acts(A, r)(m)), is_, Went::mk(without_frame(b, m, after.machine), after.to, ⟨b, (new, ⟨after.machine, (after.acts, Refl())⟩)⟩, close_right(w.lies, held, new, after.world, after.kept, |j, yes| or_left_(_, _, yes), ends), close_kept(w.lies, new, after.kept)))
                                 }
                             }
                         };
@@ -933,7 +933,7 @@ namespace Places {
                     let ⟨sent, v, run, is_⟩ = run;
                     let g = sigs(P)(c.routine);
                     let L = ahead_right(F, loose_lent(g, c));
-                    along(|u: State| Went(k, begun(ways, s0), firm, what(k, do_call(k, ahead(k, t, loose_lent(g, c)), g, c)), s, m, at_, u, (Machinery(G, Succ(d))).call(c)(m)), flip(is_), checked_call(L.goes.fine, firm, ways, world_weaker(L.less, w), c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, body_right(P, d, O, P(c.routine), pass(c.routine), ih), v, run))
+                    along(|u: State| Went(k, begun(ways, s0), firm, what(k, do_call(k, ahead(k, t, loose_lent(g, c)), g, c)), s, m, at_, u, (Machinery(G, Succ(d))).call(c)(m)), is_, checked_call(L.goes.fine, firm, ways, world_weaker(L.less, w), c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, body_right(P, d, O, P(c.routine), pass(c.routine), ih), v, run))
                 })), |o, t, F| ops_right(sigs(P), k, firm, ways, o, t, F, Meaning(G, Succ(d)), Machinery(G, Succ(d)), |_, _, h| h, |_, _, h| h), Same_numbers::mk(|_, _, _, _, _, _, w, r, n, h| w.words(r, n, h)), c)
             }
         }

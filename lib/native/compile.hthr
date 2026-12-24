@@ -32,7 +32,7 @@ namespace Native {
     // A routine is still there when it is better.
     theorem better_part(rules: Optimize::Rules(), parts: List<Part>, f: Routine, h: IsPart(parts, f)): IsPart(Optimize::improved_parts(rules, parts), f) {
         let t = Optimize::usual_tools(rules);
-        ⟨Optimize::improved_code(t, f)(h.witness), chain(Optimize::program_improved(t, f, parts), mapped(|x: Option<Code(f.ways, Table::of_list(f.params))>| Optimize::then_some(Optimize::improved_code(t, f), x), h.proof))⟩
+        ⟨Optimize::improved_code(t, f)(h.witness), Optimize::program_improved(t, f, parts).trans(mapped(|x: Option<Code(f.ways, Table::of_list(f.params))>| Optimize::then_some(Optimize::improved_code(t, f), x), h.proof))⟩
     }
 
     // The bytes return what the program returns, when calls go at most `depth` levels deep.
@@ -72,6 +72,6 @@ namespace Native {
             None => |_, no| false_elim(none_is_some(_, no)),
             Some(before) => |is, h| Before::mk(before, is, mapped(|x: Option<Code(f.ways, Table::of_list(f.params))>| if_there(x, c), h))
         };
-        by_code(program_of(parts)(f), Refl(), chain(flip(Optimize::program_improved(t, f, parts)), found))
+        by_code(program_of(parts)(f), Refl(), Eq::trans(Optimize::program_improved(t, f, parts), found))
     }
 }

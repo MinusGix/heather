@@ -58,7 +58,7 @@ theorem stride_rest(k, rest: Nat, enough: Succ(k) <= Succ(rest)): sub(Succ(k), s
 
 theorem stride_join(k, n: Nat, left: n == sub(Succ(k), stack_stride(Succ(k)))): stack_stride(Succ(k)) + n == Succ(k) {
     let eq = le_add(stack_stride(Succ(k)), Succ(k), min_le_l(Succ(k), 4096));
-    trans(stack_stride(Succ(k)) + n, stack_stride(Succ(k)) + sub(Succ(k), stack_stride(Succ(k))), Succ(k), map_eq(|j: Nat| stack_stride(Succ(k)) + j, n, sub(Succ(k), stack_stride(Succ(k))), left), eq)
+    map_eq(|j: Nat| stack_stride(Succ(k)) + j, n, sub(Succ(k), stack_stride(Succ(k))), left).trans(eq)
 }
 
 theorem stride_zero(n: Nat, h: n <= 0): 0 == n { le_antisym(0, n, nonneg(n), h) }
@@ -99,7 +99,7 @@ theorem touches_with_append(emit: Nat → List<BitVec(8)>, deltas: List<Nat>, ta
             let bs = emit(step);
             let xs = touches_with(emit, rest, tail);
             let ys = touches_with(emit, rest, append(tail, more));
-            trans(append(append(bs, xs), more), append(bs, append(xs, more)), append(bs, ys), append_assoc(bs, xs, more), map_eq(|l: List<BitVec(8)>| append(bs, l), append(xs, more), ys, ih))
+            append_assoc(bs, xs, more).trans(map_eq(|l: List<BitVec(8)>| append(bs, l), append(xs, more), ys, ih))
         },
     }
 }
@@ -189,8 +189,8 @@ theorem stack_grown_loaded(start: Nat, x: X86Profile, base, size, top, depth: Na
         let d = add_le_mono_r(depth, n, end, le_of_lt(n, end, below));
         let safe = le_trans(n + depth + 4096, end + depth + 4096, top, add_le_mono_r(4096, n + depth, end + depth, d), separated);
         let old = loaded(a, below);
-        And::mk(chain(cong_fn(|cells: BitVec(64) → BitVec(8)| cells(a), grown.cells), old.left), chain(grown.kept(a, Inl(safe)), old.right))
+        And::mk(cong_fn(|cells: BitVec(64) → BitVec(8)| cells(a), grown.cells).trans(old.left), grown.kept(a, Inl(safe)).trans(old.right))
     }
 }
 
-theorem stack_grown_holds(r: DataRegion, top, depth: Nat, v: Nat → BitVec(8), before, after: X86Memory(r.profile), holds: DataRegion::Holds(r, v, before), grown: StackGrown(r.profile, top, depth, before, after)): DataRegion::Holds(r, v, after) { |p: Nat, inside: p < r.size| chain(cong_fn(|cells: BitVec(64) → BitVec(8)| cells(advance_rip(r.low, p)), grown.cells), holds(p, inside)) }
+theorem stack_grown_holds(r: DataRegion, top, depth: Nat, v: Nat → BitVec(8), before, after: X86Memory(r.profile), holds: DataRegion::Holds(r, v, before), grown: StackGrown(r.profile, top, depth, before, after)): DataRegion::Holds(r, v, after) { |p: Nat, inside: p < r.size| cong_fn(|cells: BitVec(64) → BitVec(8)| cells(advance_rip(r.low, p)), grown.cells).trans(holds(p, inside)) }

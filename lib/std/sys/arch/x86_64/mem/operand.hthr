@@ -507,7 +507,7 @@ struct MemoryStep<M>(access: ByteReadAccess<M>, form: MemoryForm, byte: BitVec(8
 theorem memory_effect_unique<A, B>(f: A → B, left, right: A, first, second: B, byte: left == right, a: first == f(left), b: second == f(right)): first == second { by rw(a, b, byte) }
 
 theorem memory_same<M>(access: ByteReadAccess<M>, form: MemoryForm, before, first, second: MachineState<M>, left, right: BitVec(8), left_step: MemoryStep<M>(access, form, left, before, first), right_step: MemoryStep<M>(access, form, right, before, second)): first == second {
-    let eq := Option::some_inj(left, right, chain(flip(left_step.present), right_step.present));
+    let eq := Option::some_inj(left, right, Eq::trans(left_step.present, right_step.present));
     memory_effect_unique<BitVec(8), MachineState<M>>(|v: BitVec(8)| memory_after(form, v, before), left, right, first, second, eq, left_step.execution, right_step.execution)
 }
 
@@ -518,7 +518,7 @@ theorem operand_imm32_roundtrip(d: BitVec(32)): imm32_from_bytes(imm32_byte0(d),
     let x := BitVec::concat_take_drop(8, 8, top);
     let y := BitVec::concat_take_drop(8, 16, hi);
     let z := BitVec::concat_take_drop(8, 24, d);
-    chain(cong(BitVec::concat(imm32_byte0(d), m := 24), BitVec::concat(imm32_byte1(d), BitVec::concat(imm32_byte2(d), imm32_byte3(d))), hi, chain(cong(BitVec::concat(imm32_byte1(d), m := 16), BitVec::concat(imm32_byte2(d), imm32_byte3(d)), top, x), y)), z)
+    cong(BitVec::concat(imm32_byte0(d), m := 24), BitVec::concat(imm32_byte1(d), BitVec::concat(imm32_byte2(d), imm32_byte3(d))), hi, cong(BitVec::concat(imm32_byte1(d), m := 16), BitVec::concat(imm32_byte2(d), imm32_byte3(d)), top, x).trans(y)).trans(z)
 }
 
 theorem disp32_back(make: BitVec(32) → MemAddress, d: BitVec(32), rest: List<BitVec(8)>): read_disp32(make, append(imm32_list(d), rest)) == Some(MemFound::mk(make(d), rest)) { cong(|v: BitVec(32)| Some(MemFound::mk(make(v), rest)), imm32_from_bytes(imm32_byte0(d), imm32_byte1(d), imm32_byte2(d), imm32_byte3(d)), d, operand_imm32_roundtrip(d)) }
@@ -648,7 +648,7 @@ theorem read_address_complete(r0, r1, r2: Bool, a: MemAddress, rest: List<BitVec
             BaseDisp32(b, d) => read_base32_complete(r0, r1, r2, b, d, rest),
             SibPlain(b, i, s) => read_sib_complete(r0, r1, r2, b, i, s, rest),
             SibDisp8(b, i, s, d) => found_back(|x: Gpr, y: Gpr, t: Scale| AtLea(SibDisp8(x, y, t, d)), b, i, s, rest),
-            SibDisp32(b, i, s, d) => chain(disp32_back(|v: BitVec(32)| AtLea(SibDisp32(operand_gpr(b), operand_gpr(i), operand_scale(s), v)), d, rest), found_back(|x: Gpr, y: Gpr, t: Scale| AtLea(SibDisp32(x, y, t, d)), b, i, s, rest)),
+            SibDisp32(b, i, s, d) => disp32_back(|v: BitVec(32)| AtLea(SibDisp32(operand_gpr(b), operand_gpr(i), operand_scale(s), v)), d, rest).trans(found_back(|x: Gpr, y: Gpr, t: Scale| AtLea(SibDisp32(x, y, t, d)), b, i, s, rest)),
         },
     }
 }

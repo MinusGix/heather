@@ -45,3 +45,12 @@ heather-k1 check lib/std/number/words.hthr --root lib --wire-out words.k1
   and halving. Of the 147 that neither checker finished, 84 are left.
 - 2026-12-24: Words. The checker finds out what a function does to the bits of a word, and then works it out for known words in one step (`K1/Word.lean`, with a
   proof by induction on the bits). The three of `number::words` and 21 of the 30 certificates of `bv_decide` are among the 30 that finish now. Of the 84, 54 are left.
+- 2026-12-24: The first refusal, and it was wrong: `back_right` in [coming_back.hthr](../lib/native/owning/proofs/coming_back.hthr). The small Rust kernel accepts it.
+  **Whoever writes the next checker will meet this too.** Take a structure with η, `struct Value { ty: Ty, val: F(ty) }`, and ask these two one after the other:
+
+  1. `x.ty = mk(x.ty, x.val).ty`. Both sides are a projection, so the checker first compares what they project from: `x = mk(x.ty, x.val)`. By η that asks for the first fields, and so for question 1
+     again, which is still open. A question that comes back to itself has to be a no there, or the checker never ends. So the inner `x = mk(…)` is a no as well. Then the checker computes `mk(…).ty` to `x.ty`, and question 1 is a yes.
+  2. `x = mk(x.ty, x.val)`. If the no from inside of question 1 was remembered, this is refused. It is a yes: both fields are equal.
+
+  So a no may be remembered only if it doesn't rest on a question that is still open. `same` in `K1/Checker.lean` keeps the outermost open question that a no rests on, and the example stands as a `#guard` in
+  `K1/Accept.lean`. A yes was never affected, since each comes with a derivation.

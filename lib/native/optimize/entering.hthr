@@ -33,10 +33,10 @@ namespace Native {
         // One more old value, at place `m` if it is used.
         theorem shown_push(live: List<Nat>, to: Table<Nat>, old, new: Table<Value>, w: Value, m: Nat, a: Shown(live, to, old, new), i: Places::has(old.size, live) == true → Table::get(new, m) == Some(w)): Shown(live, Table::push(to, m), Table::push(old, w), new) {
             Shown::mk(mapped(|n: Nat| n + 1, a.size), |n, h, u, q| match split(n, old.size, Table::get_below(Table::push(old, w), n, u, q)) {
-                before(low) => chain(mapped(Table::get(new), number_older(to, m, n, carry(|k: Nat| n < k, old.size, to.size, flip(a.size), low))), a.each(n, h, u, chain(flip(Table::get_older(old, w, n, low)), q))),
+                before(low) => mapped(Table::get(new), number_older(to, m, n, carry(|k: Nat| n < k, old.size, to.size, a.size, low))).trans(a.each(n, h, u, Table::get_older(old, w, n, low).symm.trans(q))),
                 last(e) => {
-                    let is: w == u = Option::some_inj(w, u, chain(flip(Table::get_newest(old, w)), chain(mapped(Table::get(Table::push(old, w)), flip(e)), q)));
-                    chain(mapped(Table::get(new), number_newest(to, m, n, chain(e, flip(a.size)))), chain(i(carry(|n: Nat| Places::has(n, live) == true, n, old.size, e, h)), mapped(Some::<Value>, is)))
+                    let is: w == u = Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(Table::get(Table::push(old, w)), e.symm).trans(q)));
+                    mapped(Table::get(new), number_newest(to, m, n, Eq::trans(e, a.size))).trans(i(carry(|n: Nat| Places::has(n, live) == true, n, old.size, e, h)).trans(mapped(Some::<Value>, is)))
                 }
             })
         }

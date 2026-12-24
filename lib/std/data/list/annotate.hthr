@@ -42,7 +42,7 @@ fn ResultFacts<A, B>(xs: List<A>, read: A → Option<B>, o: Option<List<Pair<A, 
 
 theorem add_fact<A, B>(x: A, y: B, read: A → Option<B>, ok: read(x) == Some(y), ys: List<Pair<A, B>>, tail: annotations(ys, read), p: Pair<A, B>, m: Or<p == (x, y), Mem(p, ys)>): read(p.fst) == Some(p.snd) {
     match m {
-        Inl(h) => J(|v: Pair<A, B>, e: (x, y) == v| read(v.fst) == Some(v.snd), ok, sym(p, (x, y), h)),
+        Inl(h) => J(|v: Pair<A, B>, e: (x, y) == v| read(v.fst) == Some(v.snd), ok, h.symm),
         Inr(h) => tail(p, h),
     }
 }
@@ -72,7 +72,7 @@ theorem annotate_success<A, B>(xs: List<A>, read: A → Option<B>, ys: List<Pair
 
 theorem pair_eta<A, B>(p: Pair<A, B>): (p.fst, p.snd) == p = Refl();
 
-theorem attach_ok<A, B>(p: Pair<A, B>, t: List<Pair<A, B>>, first: Option<B>, rest: Option<List<Pair<A, B>>>, h: first == Some(p.snd), k: rest == Some(t)): attach(p.fst, first, rest) == Some(Cons(p, t)) { trans(attach(p.fst, first, rest), Some(Cons((p.fst, p.snd), t)), Some(Cons(p, t)), binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k), cong(|v: Pair<A, B>| Some(Cons(v, t)), (p.fst, p.snd), p, pair_eta(p))) }
+theorem attach_ok<A, B>(p: Pair<A, B>, t: List<Pair<A, B>>, first: Option<B>, rest: Option<List<Pair<A, B>>>, h: first == Some(p.snd), k: rest == Some(t)): attach(p.fst, first, rest) == Some(Cons(p, t)) { binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k).trans(cong(|v: Pair<A, B>| Some(Cons(v, t)), (p.fst, p.snd), p, pair_eta(p))) }
 
 theorem annotate_complete<A, B>(ys: List<Pair<A, B>>, read: A → Option<B>): annotations(ys, read) → annotate(inputs(ys), read) == Some(ys) {
     match ys {
@@ -91,7 +91,7 @@ theorem attach_none<A, B>(x: A, o: Option<B>): attach(x, o, None<List<Pair<A, B>
 theorem refused_step<A, B>(x, y: A, read: A → Option<B>, bad: read(x) == None<B>, t: List<A>, ih: Mem(x, t) → annotate(t, read) == None<List<Pair<A, B>>>, m: Or<x == y, Mem(x, t)>): annotate(Cons(y, t), read) == None<List<Pair<A, B>>> {
     match m {
         Inl(h) => cong(|o: Option<B>| attach(y, o, annotate(t, read)), read(y), None<B>, J(|v: A, e: x == v| read(v) == None<B>, bad, h)),
-        Inr(k) => trans(annotate(Cons(y, t), read), attach(y, read(y), None<List<Pair<A, B>>>), None<List<Pair<A, B>>>, cong(attach(y, read(y)), annotate(t, read), None<List<Pair<A, B>>>, ih(k)), attach_none(y, read(y))),
+        Inr(k) => cong(attach(y, read(y)), annotate(t, read), None<List<Pair<A, B>>>, ih(k)).trans(attach_none(y, read(y))),
     }
 }
 

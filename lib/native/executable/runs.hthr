@@ -166,7 +166,7 @@ namespace Elf {
     // Wherever the code is, the function does there what the object file says.
     theorem called_there({ code, tables, file, name: List<u8> }, { inside, fs: List<Named> }, written: object(code, inside, fs) = Some(file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, shared: Exported(file, tables, name, n, facts, tested, stack), e: Named, in_: Mem(e, fs), named: e.name = name, i: Somewhere(code)): Called(i.own, tables, i.base, Native::after_bytes(i.base, e.start), facts, A, f, n, tested, stack) {
         let l := linked_there(written, i.base, i.there);
-        same_claim(λ(a: Linear) => Called(i.own, tables, i.base, a, facts, A, f, n, tested, stack), chain(map_eq(address_in(i.base, symbols_of(fs)), _, _, flip(named)), l.symbols(symbol_of(e), mem_map(e, fs, symbol_of, in_))), shared(i.own, _, l))
+        same_claim(λ(a: Linear) => Called(i.own, tables, i.base, a, facts, A, f, n, tested, stack), Eq::trans(map_eq(address_in(i.base, symbols_of(fs)), _, _, named), l.symbols(symbol_of(e), mem_map(e, fs, symbol_of, in_))), shared(i.own, _, l))
     }
 
     // **A program that calls a function of an object file does what the function does.** `e` is the
@@ -182,7 +182,7 @@ namespace Elf {
 
     // ## A file with one function
     theorem tables_first(tables, padding, others, codes, stubs: List<u8>): Native::Part_of(tables, append(append(append(append(tables, padding), others), codes), stubs), 0) {
-        have all: append(append(append(append(tables, padding), others), codes), stubs) = append(tables, append(padding, append(others, append(codes, stubs)))) := chain(append_assoc(append(append(tables, padding), others), codes, stubs), chain(append_assoc(append(tables, padding), others, append(codes, stubs)), append_assoc(tables, padding, append(others, append(codes, stubs)))));
+        have all: append(append(append(append(tables, padding), others), codes), stubs) = append(tables, append(padding, append(others, append(codes, stubs)))) := append_assoc(append(append(tables, padding), others), codes, stubs).trans(append_assoc(append(tables, padding), others, append(codes, stubs)).trans(append_assoc(tables, padding, append(others, append(codes, stubs)))));
         eq_subst_l(λ(bytes: List<u8>) => Native::Part_of(tables, bytes, 0), all, part_between(Nil, tables, append(padding, append(others, append(codes, stubs)))))
     }
 

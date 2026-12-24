@@ -56,10 +56,10 @@ namespace Path<V: Compare> {
     // Turned around, the nodes come in the other order, and `a` is the last.
     theorem reverse(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → Reaches(g.reverse(), b, a) {
         match via generalizing (a) {
-            Nil => λ p => ⟨Nil, flip(p)⟩,
+            Nil => λ p => ⟨Nil, Eq::symm(p)⟩,
             Cons(x, _) with (ih) => λ p => {
                 let ⟨back, rest⟩ := ih(x, p.right);
-                ⟨back ++ [a], join(g.reverse(), b, x, a, back, [a], rest, ⟨chain(g.edge_reverse(x, a), p.left), Refl()⟩)⟩
+                ⟨back ++ [a], join(g.reverse(), b, x, a, back, [a], rest, ⟨g.edge_reverse(x, a).trans(p.left), Refl()⟩)⟩
             }
         }
     }

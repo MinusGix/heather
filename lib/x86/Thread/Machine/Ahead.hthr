@@ -81,7 +81,7 @@ namespace EarlyRight {
     theorem unmarked({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), missed: Nat, la: Linear, owned: Rights::Owned(own, la), a: PAddr, at: Frames::place(f, la) == a, b: Byte): List::foldl(|b, z| if beq(b, z.new) { z.old } else { b }, b, List::filter(|z| beq(z.addr, a), List::take(missed, x.marked))) == b {
         have none: List::filter(|z| beq(z.addr, a), List::take(missed, x.marked)) == Nil = List::filter_none(|z: ByteUpdate| beq(z.addr, a), List::take(missed, x.marked), |z, held| match Bool::decide(beq(z.addr, a)) {
             Inr(other) => other,
-            Inl(same) => false_elim(h.marks(z, la, Holding::in_take(missed, x.marked, held), owned, chain(at, flip(same_nat(z.addr, a, same)))))
+            Inl(same) => false_elim(h.marks(z, la, Holding::in_take(missed, x.marked, held), owned, at.trans(same_nat(z.addr, a, same).symm)))
         });
         eq_subst_l(|zs: List<ByteUpdate>| List::foldl(|b, z| if beq(b, z.new) { z.old } else { b }, b, zs) == b, none, Refl())
     }
@@ -92,12 +92,12 @@ namespace EarlyRight {
             let w = Member::of_map(g, bytes, held);
             have there: a == w.from.fst = same_image(|z: Pair<PAddr, Byte>| z.fst, w.is);
             have then': b == (g(w.from)).snd = same_image(|z: Pair<PAddr, Byte>| z.snd, w.is);
-            chain(then', chain(unmarked(h, missed, la, Inl(may), w.from.fst, chain(at, there), w.from.snd), right.data(data, w.from.fst, w.from.snd, la, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, bytes), pair_parts(w.from), w.held), may, chain(at, there))))
+            then'.trans(unmarked(h, missed, la, Inl(may), w.from.fst, at.trans(there), w.from.snd).trans(right.data(data, w.from.fst, w.from.snd, la, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, bytes), pair_parts(w.from), w.held), may, at.trans(there))))
         }, code = |code, a, b, la, c, held, is, at| {
             let w = Member::of_map(g, bytes, held);
             have there: a == w.from.fst = same_image(|z: Pair<PAddr, Byte>| z.fst, w.is);
             have then': b == (g(w.from)).snd = same_image(|z: Pair<PAddr, Byte>| z.snd, w.is);
-            chain(then', chain(unmarked(h, missed, la, Inr((c, is)), w.from.fst, chain(at, there), w.from.snd), right.code(code, w.from.fst, w.from.snd, la, c, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, bytes), pair_parts(w.from), w.held), is, chain(at, there))))
+            then'.trans(unmarked(h, missed, la, Inr((c, is)), w.from.fst, at.trans(there), w.from.snd).trans(right.code(code, w.from.fst, w.from.snd, la, c, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, bytes), pair_parts(w.from), w.held), is, at.trans(there))))
         })
     }
 
@@ -110,7 +110,7 @@ namespace EarlyRight {
             },
             false => RightRead(data = |_, a, b, la, held, may, at| {
                 have seen: Table::get(Memory::view(m, Agent::processor(j)), a) == b = Contents::held(Table::get(Memory::view(m, Agent::processor(j))), bytes, learned.snd, a, b, held);
-                chain(flip(seen), eq_subst_r(|a: PAddr| Table::get(Memory::view(m, Agent::processor(j)), a) == mem(la), at, h.data(la, may)))
+                Eq::trans(seen, eq_subst_r(|a: PAddr| Table::get(Memory::view(m, Agent::processor(j)), a) == mem(la), at, h.data(la, may)))
             }, code = |no| impossible_ft(no))
         }
     }
@@ -158,16 +158,16 @@ namespace EarlyRight {
                 let v = Member::of_map(g, w.from.bytes, held);
                 have there: a == v.from.fst = same_image(|z: Pair<PAddr, Byte>| z.fst, v.is);
                 have then': b == Address::byteAfter(v.from.fst, v.from.snd, bytes) = same_image(|z: Pair<PAddr, Byte>| z.snd, v.is);
-                have old: v.from.snd == mem(la) = was.data(data, v.from.fst, v.from.snd, la, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), may', chain(at, there));
-                have here: Address::byteAfter(v.from.fst, v.from.snd, bytes) == Address::byteAfter(Frames::place(f, la), v.from.snd, bytes) = same_image(|a: PAddr| Address::byteAfter(a, v.from.snd, bytes), flip(chain(at, there)));
-                chain(then', chain(here, chain(Placed::stored(placed, la, Inl(may'), s, v.from.snd, may), Holding::after_same(s, mem, la, v.from.snd, old))))
+                have old: v.from.snd == mem(la) = was.data(data, v.from.fst, v.from.snd, la, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), may', at.trans(there));
+                have here: Address::byteAfter(v.from.fst, v.from.snd, bytes) == Address::byteAfter(Frames::place(f, la), v.from.snd, bytes) = same_image(|a: PAddr| Address::byteAfter(a, v.from.snd, bytes), at.trans(there));
+                then'.trans(here.trans(Placed::stored(placed, la, Inl(may'), s, v.from.snd, may).trans(Holding::after_same(s, mem, la, v.from.snd, old))))
             }, code = |code, a, b, la, c, held, is, at| {
                 let v = Member::of_map(g, w.from.bytes, held);
                 have there: a == v.from.fst = same_image(|z: Pair<PAddr, Byte>| z.fst, v.is);
                 have then': b == Address::byteAfter(v.from.fst, v.from.snd, bytes) = same_image(|z: Pair<PAddr, Byte>| z.snd, v.is);
-                have old: v.from.snd == c = was.code(code, v.from.fst, v.from.snd, la, c, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), is, chain(at, there));
-                have here: Address::byteAfter(v.from.fst, v.from.snd, bytes) == Address::byteAfter(Frames::place(f, la), v.from.snd, bytes) = same_image(|a: PAddr| Address::byteAfter(a, v.from.snd, bytes), flip(chain(at, there)));
-                chain(then', chain(here, chain(Holding::code_stays(placed, la, c, is, s, v.from.snd, may), old)))
+                have old: v.from.snd == c = was.code(code, v.from.fst, v.from.snd, la, c, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), is, at.trans(there));
+                have here: Address::byteAfter(v.from.fst, v.from.snd, bytes) == Address::byteAfter(Frames::place(f, la), v.from.snd, bytes) = same_image(|a: PAddr| Address::byteAfter(a, v.from.snd, bytes), at.trans(there));
+                then'.trans(here.trans(Holding::code_stays(placed, la, c, is, s, v.from.snd, may).trans(old)))
             });
             eq_subst_l(|z: EarlyRead| RightRead(own, f, Stored::after(s, mem), z.code, z.bytes), w.is, now)
         })

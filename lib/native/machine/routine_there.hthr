@@ -104,7 +104,7 @@ namespace Native {
             let safe := unplanned(up, conv, u', x, ways, picked.code);
             have each: ((c: Bool) → done.ok = c → Flow_there(all_slots(way(c, plan.own, more), v), top, way(c, done.code, safe))) := λ c => match c {
                 true => λ yes => assigned_there(_, top, conv, picked.code, words, _, _, _, yes),
-                false => λ no => unplanned_there(up, _, top, _, conv, u', params, ways, picked.code, words, room_for(more, v.over), chain(flip(map_eq(λ(c: Bool) => either(c, unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code)), _, _, no)), b.snd))
+                false => λ no => unplanned_there(up, _, top, _, conv, u', params, ways, picked.code, words, room_for(more, v.over), map_eq(λ(c: Bool) => either(c, unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code)), _, _, no).symm.trans(b.snd))
             };
             each(done.ok, Refl())
         }

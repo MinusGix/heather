@@ -99,7 +99,7 @@ namespace Multiset<A: Compare> {
 
     fn size(m: Multiset<A>) → Nat { len(m.elems) }
 
-    theorem size_of(xs: List<A>): of(xs).size() = len(xs) { sym(len(xs), len(xs.sort()), perm_len(xs, xs.sort(), List::perm_sort(xs))) }
+    theorem size_of(xs: List<A>): of(xs).size() = len(xs) { perm_len(xs, xs.sort(), List::perm_sort(xs)).symm }
 
     theorem size_add(m, n: Multiset<A>): (m + n).size() = m.size() + n.size() {
         rw(size_of(m.elems ++ n.elems));
@@ -143,7 +143,7 @@ namespace Multiset<A: Compare> {
     instance Setoid<Multiset<A>> {
         same := λ m n => m = n,
         refl := λ m => Refl(),
-        symm := λ m n h => sym(m, n, h),
+        symm := λ m n h => h.symm,
         trans := λ m n k h g => trans(m, n, k, h, g),
     }
 

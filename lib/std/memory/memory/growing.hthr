@@ -61,10 +61,10 @@ namespace Pages({ count: u64 }) {
     theorem new_long(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): len((Pages::new(words, room, region)).words) = len(words) {
         let blank := Pages::clear(Pages::mk(words, room, region), table_words(count), region.words_in());
         let drawn := Loop::run(Pages::new::loop, (0, blank));
-        have none: len(blank.words) = len(words) := Loop::words_keep(Pages::clear::loop(Pages::mk(words, room, region), table_words(count), region.words_in()), Refl(), λ s => len(s.words) = len(words), λ i s low so_far => trans(_, _, _, length_replace(_, _, _), so_far), 0, Pages::mk(words, room, region), Refl());
+        have none: len(blank.words) = len(words) := Loop::words_keep(Pages::clear::loop(Pages::mk(words, room, region), table_words(count), region.words_in()), Refl(), λ s => len(s.words) = len(words), λ i s low so_far => length_replace(_, _, _).trans(so_far), 0, Pages::mk(words, room, region), Refl());
         have one: blank.KeptBehind(drawn) := Loop::words_rule(Pages::new::loop, Refl(), λ _ s => blank.KeptBehind(s), λ c s low so_far => Pages::kept_both(so_far, s.draw_kept(c, _)), blank, blank.kept_none(_));
         have two: drawn.KeptBehind(Pages::new(words, room, region)) := Loop::words_rule(Pages::new::loop2, Refl(), λ _ s => drawn.KeptBehind(s), λ p s low so_far => Pages::kept_both(so_far, s.put_page_kept(0, p, _, _, _)), drawn, drawn.kept_none(_));
-        trans(_, _, _, two.long, trans(_, _, _, one.long, none))
+        two.long.trans(one.long.trans(none))
     }
 
     theorem mark_page_long(s: Pages(count), p: u64): len((Pages::mark_page(s, p)).words) = len(s.words) {
@@ -72,9 +72,9 @@ namespace Pages({ count: u64 }) {
         if low: p < count { (s.mark_kept(16, 512 * p, true, _, _)).long } else { Refl() }
     }
 
-    theorem take_run_long(s: Pages(count), p, k: u64): len((Pages::take_run(s, p, k)).words) = len(s.words) { Loop::words_keep(Pages::take_run::loop(p, k), Refl(), λ t => len(t.words) = len(s.words), λ i t low so_far => trans(_, _, _, t.mark_page_long(p + i), so_far), 0, s, Refl()) }
+    theorem take_run_long(s: Pages(count), p, k: u64): len((Pages::take_run(s, p, k)).words) = len(s.words) { Loop::words_keep(Pages::take_run::loop(p, k), Refl(), λ t => len(t.words) = len(s.words), λ i t low so_far => t.mark_page_long(p + i).trans(so_far), 0, s, Refl()) }
 
-    theorem give_run_long(s: Pages(count), p, k: u64): len((Pages::give_run(s, p, k)).words) = len(s.words) { Loop::words_keep(Pages::give_run::loop(p, k), Refl(), λ t => len(t.words) = len(s.words), λ i t low so_far => trans(_, _, _, (t.give_kept(512 * (p + i), 512)).long, so_far), 0, s, Refl()) }
+    theorem give_run_long(s: Pages(count), p, k: u64): len((Pages::give_run(s, p, k)).words) = len(s.words) { Loop::words_keep(Pages::give_run::loop(p, k), Refl(), λ t => len(t.words) = len(s.words), λ i t low so_far => (t.give_kept(512 * (p + i), 512)).long.trans(so_far), 0, s, Refl()) }
 
     theorem put_away_long(s: Pages(count), p: u64, on: Bool): len((Pages::put_away(s, p, on)).words) = len(s.words) {
         rw(Pages::put_away);
@@ -88,20 +88,20 @@ namespace Room<M: Mover, count: u64> {
     theorem send_long(r: Room<M, count>, at: Option<u64>, b, i: u64): (Room::send(r, at, b, i)).long = r.long {
         match at {
             None => Refl(),
-            Some(at) => trans(_, _, _, M.long_out(r.mover, (Pages::put_away(r.pages, at >> 9, true)).words, at >> 9, b, i), Pages::put_away_long(r.pages, at >> 9, true))
+            Some(at) => M.long_out(r.mover, (Pages::put_away(r.pages, at >> 9, true)).words, at >> 9, b, i).trans(Pages::put_away_long(r.pages, at >> 9, true))
         }
     }
 
-    theorem send_out_long(r: Room<M, count>, b, k: u64): (Room::send_out(r, b, k)).long = r.long { Loop::words_keep(Room::send_out::loop(b, k), Refl(), λ t => t.long = r.long, λ i t low so_far => trans(_, _, _, Room::send_long(Room::mk((Pages::take(t.pages, 512)).snd, t.mover), (Pages::take(t.pages, 512)).fst, b, i), trans(_, _, _, (Pages::take_kept(t.pages, 512)).long, so_far)), 0, r, Refl()) }
+    theorem send_out_long(r: Room<M, count>, b, k: u64): (Room::send_out(r, b, k)).long = r.long { Loop::words_keep(Room::send_out::loop(b, k), Refl(), λ t => t.long = r.long, λ i t low so_far => Room::send_long(Room::mk((Pages::take(t.pages, 512)).snd, t.mover), (Pages::take(t.pages, 512)).fst, b, i).trans((Pages::take_kept(t.pages, 512)).long.trans(so_far)), 0, r, Refl()) }
 
     theorem fetch_long(r: Room<M, count>, p: Option<u64>, b, i: u64): (Room::fetch(r, p, b, i)).long = r.long {
         match p {
             None => Refl(),
-            Some(p) => trans(_, _, _, (Pages::give_kept(_, 512 * p, 512)).long, trans(_, _, _, Pages::put_away_long(_, p, false), M.long_back(r.mover, r.pages.words, b, i, p)))
+            Some(p) => (Pages::give_kept(_, 512 * p, 512)).long.trans(Pages::put_away_long(_, p, false).trans(M.long_back(r.mover, r.pages.words, b, i, p)))
         }
     }
 
-    theorem bring_back_long(r: Room<M, count>, b, k: u64): (Room::bring_back(r, b, k)).long = r.long { Loop::words_keep(Room::bring_back::loop(b, k), Refl(), λ t => t.long = r.long, λ i t low so_far => trans(_, _, _, t.fetch_long(t.pages.some_away, b, i), so_far), 0, r, Refl()) }
+    theorem bring_back_long(r: Room<M, count>, b, k: u64): (Room::bring_back(r, b, k)).long = r.long { Loop::words_keep(Room::bring_back::loop(b, k), Refl(), λ t => t.long = r.long, λ i t low so_far => t.fetch_long(t.pages.some_away, b, i).trans(so_far), 0, r, Refl()) }
 
     theorem take_long(r: Room<M, count>, n: u64): ((Room::take(r, n)).snd).long = r.long {
         rw(Room::take);
@@ -143,12 +143,12 @@ theorem piece_take_is(ws: List<u64>, count, n: u64, region: Region(count), long:
 
 theorem piece_take_long(ws: List<u64>, count, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_take(ws, count, n, region, long)).snd) = (512 * count).toNat() {
     rw(piece_take_is(ws, count, n, region, long));
-    trans(_, _, _, Room::take_long(piece(ws, count, region, long), n), long)
+    Room::take_long(piece(ws, count, region, long), n).trans(long)
 }
 
-theorem piece_new_long(ws: List<u64>, count: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_new(ws, count, region, long)).snd) = (512 * count).toNat() { trans(_, _, _, Pages::new_long(ws, whole_piece(region, long), region), long) }
+theorem piece_new_long(ws: List<u64>, count: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_new(ws, count, region, long)).snd) = (512 * count).toNat() { Pages::new_long(ws, whole_piece(region, long), region).trans(long) }
 
-theorem piece_give_long(ws: List<u64>, count, b, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_give(ws, count, b, n, region, long)).snd) = (512 * count).toNat() { trans(_, _, _, Room::give_long(piece(ws, count, region, long), b, n), long) }
+theorem piece_give_long(ws: List<u64>, count, b, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_give(ws, count, b, n, region, long)).snd) = (512 * count).toNat() { Room::give_long(piece(ws, count, region, long), b, n).trans(long) }
 
 // # The memory
 struct Growing {
@@ -208,7 +208,7 @@ namespace Growing {
     // `f` works on the `n` words from `start` on. It has to leave as many as there were.
     fn on<R>(self: &mut Growing, start, n: u64, there: start.toNat() + n.toNat() <= self.long.toNat(), f: (ws: List<u64>) → len(ws) = n.toNat() → Pair<R, List<u64>>, keeps: ∀ ws: List<u64>, ∀ long: len(ws) = n.toNat(), len((f(ws, long)).snd) = n.toNat()) → R {
         let done := Space::on(self.space, start, n, self.has(there), f);
-        self := Growing::mk(done.snd, self.long, trans(_, _, _, self.known, sym(_, _, Space::on_long(self.space, start, n, self.has(there), f, keeps))), self.small);
+        self := Growing::mk(done.snd, self.long, self.known.trans(Space::on_long(self.space, start, n, self.has(there), f, keeps).symm), self.small);
         done.fst
     }
 
@@ -330,7 +330,7 @@ namespace Growing {
     fn grown(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long, r: Bool, space: Space, says: Gives(h.space, h.long, count, r, space)) → Pair<Bool, Growing> {
         match r generalizing (says) {
             true => (true, Growing::mk(space, h.long + 512 * count, grown_long(h.known, (longer(h.small, few, low)).left, says), (longer(h.small, few, low)).right)),
-            false => (false, Growing::mk(space, h.long, trans(_, _, _, h.known, cong(λ(ws: List<u64>) => len(ws), _, _, sym(_, _, says.left))), h.small))
+            false => (false, Growing::mk(space, h.long, Eq::trans(h.known, cong(λ(ws: List<u64>) => len(ws), _, _, says.left)), h.small))
         }
     }
 

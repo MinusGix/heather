@@ -352,7 +352,7 @@ struct Means {
 }
 
 fn err_at(span: Span, message: impl Into<String>) -> Box<Error> {
-    Box::new(Error { span, message: message.into(), resource: false, shown: None })
+    Box::new(Error { span, message: message.into(), resource: false, shown: None, stating: false })
 }
 
 /// This declaration, with its own universes.
@@ -435,8 +435,9 @@ impl Definition<'_> {
     }
 }
 
-/// How to call a declaration with this header.
-fn modes(ast: &s::Ast<'_>, h: &s::Header, theorem: bool) -> Vec<Parameter> {
+/// How to call a declaration, and the names of its parameters. A plain function
+/// has none. A theorem always does, since its goals are named after them.
+pub(super) fn modes(ast: &s::Ast<'_>, h: &s::Header, theorem: bool) -> Vec<Parameter> {
     if !theorem && h.params.iter().all(|p| p.kind.mode == Mode::Explicit) { return vec![] }
     h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
 }
@@ -688,22 +689,25 @@ impl Module {
 impl<'a> Elab<'a, '_> {
     /// The parameters, the result and any measure.
     fn measured_header(&mut self, h: &'a s::Header, theorem: bool, ret_expr: Index, measure_expr: Option<Index>) -> Result<(E, Option<Falling>, Option<Lends>)> {
-        self.naming = Some((h.name.kind, "declaration"));
-        let _ = self.header(h, !theorem)?;
-        let mut ret = if theorem { self.claimed(ret_expr, &h.params)? } else { self.ty(ret_expr, 0)?.0 };
-        let lends = if theorem { None } else { Lends::of(self.ast, &h.params, ret_expr) };
-        if let Some(lends) = &lends { ret = self.returned(ret, lends.answers(), &self.lent_params(&h.params))?; }
-        let measure = measure_expr.map(|x| self.falling(x, 0).map_err(|e| {
-            Box::new(Error {
-                span: if e.span.end == 0 { self.ast[x].span } else { e.span },
-                message: format!("{NO_NUMBER}: {}", e.message),
-                resource: e.resource, shown: None,
-            })
-        })).transpose()?;
-        self.resolve()?;
-        self.all_filled()?;
-        let measure = match measure { Some((x, Some(by))) => Some((x, Some(self.closed_order(by)?))), measure => measure };
-        Ok((ret, measure, lends))
+        let module = self.module;
+        module.stating(|| {
+            self.naming = Some((h.name.kind, "declaration"));
+            let _ = self.header(h, !theorem)?;
+            let mut ret = if theorem { self.claimed(ret_expr, &h.params)? } else { self.ty(ret_expr, 0)?.0 };
+            let lends = if theorem { None } else { Lends::of(self.ast, &h.params, ret_expr) };
+            if let Some(lends) = &lends { ret = self.returned(ret, lends.answers(), &self.lent_params(&h.params))?; }
+            let measure = measure_expr.map(|x| self.falling(x, 0).map_err(|e| {
+                Box::new(Error {
+                    span: if e.span.end == 0 { self.ast[x].span } else { e.span },
+                    message: format!("{NO_NUMBER}: {}", e.message),
+                    resource: e.resource, shown: None, stating: false,
+                })
+            })).transpose()?;
+            self.resolve()?;
+            self.all_filled()?;
+            let measure = match measure { Some((x, Some(by))) => Some((x, Some(self.closed_order(by)?))), measure => measure };
+            Ok((ret, measure, lends))
+        })
     }
 
     /// The body, under the callback, which has this type. The context has the parameters.

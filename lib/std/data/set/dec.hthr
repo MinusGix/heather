@@ -37,8 +37,8 @@ theorem set_false_of<P>(b: Bool, r: DataReflects<P>(b), np: ¬P): b == false { d
 
 theorem set_reflects_same<P>(a, b: Bool, rb: DataReflects<P>(b)): DataReflects<P>(a) → a == b {
     match a {
-        true => |r: DataReflects<P>(true)| sym(b, true, set_true_of(b, rb, r.yes(Refl()))),
-        false => |r: DataReflects<P>(false)| sym(b, false, set_false_of(b, rb, r.no(Refl()))),
+        true => |r: DataReflects<P>(true)| set_true_of(b, rb, r.yes(Refl())),
+        false => |r: DataReflects<P>(false)| set_false_of(b, rb, r.no(Refl())),
     }
 }
 

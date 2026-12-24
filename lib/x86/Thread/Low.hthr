@@ -16,7 +16,7 @@ theorem same_width(x: Linear): Bits::zext(64, x) == x { BitVec::ofNat_toNat(x) }
 
 theorem unshifted(x: Bits(64)): x << 0 == x { by bv_decide }
 
-theorem same_width_twice(x: Linear): Bits::zext(64, Bits::zext(64, x)) == x { trans(Bits::zext(64, Bits::zext(64, x)), Bits::zext(64, x), x, same_width(Bits::zext(64, x)), same_width(x)) }
+theorem same_width_twice(x: Linear): Bits::zext(64, Bits::zext(64, x)) == x { same_width(Bits::zext(64, x)).trans(same_width(x)) }
 
 namespace Low {
     theorem of_nat(la: Linear, h: Lt(Bits::toNat(la), pow(2, 47))): Low(la) { leb_true(Succ(Bits::toNat(la)), pow(2, 47), h) }

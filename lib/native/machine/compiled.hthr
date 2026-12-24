@@ -102,7 +102,7 @@ namespace Native {
     theorem size_bytes(ls: List<AsmLine>): List::length(bytes_of_lines(ls)) = code_size(ls) {
         match ls {
             Nil => Refl(),
-            Cons(l, _) with (ih) => chain(length_append(l.bytes, _), map_eq(λ(n: Nat) => AsmLine::size(l) + n, _, _, ih))
+            Cons(l, _) with (ih) => length_append(l.bytes, _).trans(map_eq(λ(n: Nat) => AsmLine::size(l) + n, _, _, ih))
         }
     }
 
@@ -129,7 +129,7 @@ namespace Native {
                 let size := routine_sized(Site::mk(at_, to), m0.done, m0.f.ways);
                 let two := lines_append(own, _, first, later, h);
                 have there: Lines(own, after_bytes(base, at_ + built_size(m0)), later) := lines_after(own, base, at_, built_size(m0), first, later, size, two.snd);
-                have end: Low(after_bytes(base, (at_ + built_size(m0)) + code_size(later))) := low_at(_, _, map_eq(after_bytes(base), _, _, flip(chain(map_eq(λ(n: Nat) => at_ + n, _, _, both_sums(first, later, _, _, size, Refl())), add_assoc_r(at_, _, _)))), low);
+                have end: Low(after_bytes(base, (at_ + built_size(m0)) + code_size(later))) := low_at(_, _, map_eq(after_bytes(base), _, _, map_eq(λ(n: Nat) => at_ + n, _, _, both_sums(first, later, _, _, size, Refl())).trans(add_assoc_r(at_, _, _)).symm), low);
                 match i generalizing (is_) {
                     Zero => eq_subst_r(λ(m: Built) => RoutineAt(own, base, to, at_, m), some_same(_, _, is_), RoutineAt::mk(two.fst, low_start(own, sound, _, later, there, low_at(_, _, after_two(base, _, _), end)))),
                     Succ(i) => ih(at_ + built_size(m0), there, end, i, m, is_)
@@ -138,7 +138,7 @@ namespace Native {
         }
     }
 
-    theorem start_low(own: Rights, sound: Rights::Sound(own), base: Linear, to: Routine → Nat, at_: Nat, m: Built, h: RoutineAt(own, base, to, at_, m)): Low(after_bytes(base, at_)) { low_start(own, sound, _, _, h.there, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, at_)), _, _, routine_sized(Site::mk(at_, to), m.done, m.f.ways)), after_two(base, at_, built_size(m))), h.end)) }
+    theorem start_low(own: Rights, sound: Rights::Sound(own), base: Linear, to: Routine → Nat, at_: Nat, m: Built, h: RoutineAt(own, base, to, at_, m)): Low(after_bytes(base, at_)) { low_start(own, sound, _, _, h.there, low_at(_, _, map_eq(after_bytes(after_bytes(base, at_)), _, _, routine_sized(Site::mk(at_, to), m.done, m.f.ways)).trans(after_two(base, at_, built_size(m))), h.end)) }
 
     // ## One routine
     // The routine `x` was compiled for the layout `o`: its tests passed, and it is in memory
@@ -214,10 +214,10 @@ namespace Native {
                 let there := reached(g, d.snd, vs, r, d.fst);
                 Callable::mk(there.serves, le_trans(_, _, _, fits(g, d.snd, vs, r, d.fst), enough), there.low(fr.sound), there.regs)
             };
-            have slots': fr.slots = all_slots(m.done.slots, conv(f)) := chain(slots, map_eq(λ(n: Nat) => all_slots(n, conv(f)), _, _, it.slots));
+            have slots': fr.slots = all_slots(m.done.slots, conv(f)) := slots.trans(map_eq(λ(n: Nat) => all_slots(n, conv(f)), _, _, it.slots));
             have arr': Arrived(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, regs, x) := eq_subst_r(λ(n: Nat) => Arrived(own, fr, n, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, regs, x), it.slots, arr);
             have given': GivenInside(A, m.done.slots, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))) := eq_subst_r(λ(n: Nat) => GivenInside(A, n, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))), it.slots, given);
-            have entry: Entry(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) := Entry::mk(arr'.at_, mine.there, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)), after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.row, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked, arr'.up);
+            have entry: Entry(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) := Entry::mk(arr'.at_, mine.there, low_at(_, _, map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)).trans(after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.row, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked, arr'.up);
             Arrives::weaken(_, x, routine_right(fr, A, D', conv, sums, (sums(f)).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, calls_run(fr, A, few_of(f.params), D', o, below, base, home, o.start(f), ready, may_), regs, x, o_, slots', ok.fst, it.fits, entry, given', goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ t w g => match g {
                 ⟨l, came⟩ => ⟨l, eq_subst_l(λ(n: Nat) => Came(own, fr, n, changing((sums(f)).wrote), A, few_of(f.params), conv(f), f.ways, (sums(f)).back, r, entered(fr, regs, Memory::mk(x.mem, o_)), to, w, l, t), it.slots, came)⟩
             })
@@ -371,7 +371,7 @@ namespace Native {
     // ## The code of the system calls is there
     theorem low_before(own: Rights, sound: Rights::Sound(own), la: Linear, xs: List<Byte>, h: Rights::Holds(own, la, xs), end: Low(after_bytes(la, List::length(xs)))): Low(la) {
         match xs generalizing (h, end) {
-            Nil => low_at(_, _, flip(after_none(la)), end),
+            Nil => low_at(_, _, after_none(la).symm, end),
             Cons(b, _) => sound.low(la, Inr((b, h.fst)))
         }
     }
@@ -423,7 +423,7 @@ namespace Native {
                 let Here := λ(b: Bool) => Rights::Holds(own, after_bytes(base, way(b, at_, start)), Given::bytes(c));
                 match bool_dec(same(Given::name(c), Given::name(d))) {
                     Inl(yes) => eq_subst_l(Here, yes, eq_subst_l(λ(e: Given) => Rights::Holds(own, after_bytes(base, at_), Given::bytes(e)), same_given(c, d, yes), two.fst)),
-                    Inr(no) => eq_subst_l(Here, no, ih(_, eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, given_bytes(cs)), flip(after_two(base, at_, List::length(Given::bytes(d)))), two.snd)))
+                    Inr(no) => eq_subst_l(Here, no, ih(_, eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, given_bytes(cs)), after_two(base, at_, List::length(Given::bytes(d))), two.snd)))
                 }
             }
         }

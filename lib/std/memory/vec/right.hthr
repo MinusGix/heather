@@ -93,7 +93,7 @@ theorem no_less({ a, b: Nat }, less: a < b, none: b = 0): Empty { by omega }
 
 theorem next_len(len: u64, n: Nat, size: len.toNat() = n, { m: Nat }, more: m = n + 1, { room: u64 }, low: len < room): (len + 1).toNat() = m { by omega }
 
-theorem InBlock::stays({ bs, cs: Contents }, { b, size: Nat }, { xs: List<u64> }, l: InBlock(bs, b, size, xs), same: cs(b) = bs(b)): InBlock(cs, b, size, xs) { InBlock::mk(l.ws, trans(_, _, _, same, l.here), l.long, l.items, l.fits) }
+theorem InBlock::stays({ bs, cs: Contents }, { b, size: Nat }, { xs: List<u64> }, l: InBlock(bs, b, size, xs), same: cs(b) = bs(b)): InBlock(cs, b, size, xs) { InBlock::mk(l.ws, same.trans(l.here), l.long, l.items, l.fits) }
 
 // `x` is written behind the items.
 struct Behind<M: Remembers>(s: M, log: List<Ask>, bs: Contents, b, size: Nat, xs: List<u64>, h: M) {
@@ -113,10 +113,10 @@ theorem put_behind<M: Remembers>({ s: M }, { log: List<Ask> }, { bs: Contents },
         items: InBlock {
             ws: put_at(l.ws, i.toNat(), x, low_ws),
             here: bs.here(b.toNat(), _),
-            long: trans(_, _, _, length_replace(_, _, _), long),
+            long: length_replace(_, _, _).trans(long),
             items: {
                 rw(more, -is);
-                trans(_, _, _, take_next(_, i.toNat(), nth_put_at_same(l.ws, i.toNat(), x, low_ws)), cong(λ(ys: List<u64>) => append(ys, [x]), _, _, trans(_, _, _, List::take_put(l.ws, i.toNat(), x, low_ws), trans(_, _, _, cong(λ(n: Nat) => take(l.ws, n), _, _, is), l.items))))
+                take_next(_, i.toNat(), nth_put_at_same(l.ws, i.toNat(), x, low_ws)).trans(cong(λ(ys: List<u64>) => append(ys, [x]), _, _, List::take_put(l.ws, i.toNat(), x, low_ws).trans(cong(λ(n: Nat) => take(l.ws, n), _, _, is).trans(l.items))))
             },
             fits: {
                 rw(more);
@@ -170,10 +170,10 @@ theorem no_room_there({ room: u64 }, { size: Nat }, none: room = 0, is: room.toN
 // The first block.
 theorem VecAt::moved_new<M: Remembers>({ s, h1: M }, v: VecAt, xs: List<u64>, { bs: Contents }, b, x, n: u64, none: v.room.toNat() = 0, size: v.len.toNat() = len(xs), empty: xs = Nil, f: NewBlock(M.Now(s, [Ask::took(n.toNat())], h1), bs, n.toNat(), b.toNat()), is: n.toNat() = 4): Lies(s, (VecAt::move_to(v, h1, b, x, n)).snd, (VecAt::move_to(v, h1, b, x, n)).fst, append(xs, [x])) {
     rw(VecAt::move_to);
-    have no_items: v.len.toNat() = 0 := trans(_, _, _, size, cong(λ(xs: List<u64>) => len(xs), _, _, empty));
+    have no_items: v.len.toNat() = 0 := size.trans(cong(λ(xs: List<u64>) => len(xs), _, _, empty));
     rw(copy_none(h1, v.start, b, v.len, no_items));
     if some: v.room != 0 { false_elim(some(BitVec::toNat_inj(_, _, none))) } else {
-        have items: InBlock(bs.with (b.toNat(), Some(f.found)), b.toNat(), 4, xs) := InBlock::mk(f.found, bs.here(b.toNat(), _), trans(_, _, _, f.long, is), {
+        have items: InBlock(bs.with (b.toNat(), Some(f.found)), b.toNat(), 4, xs) := InBlock::mk(f.found, bs.here(b.toNat(), _), f.long.trans(is), {
             rw(empty);
             take_zero(_)
         }, {
@@ -190,9 +190,9 @@ theorem VecAt::moved_new<M: Remembers>({ s, h1: M }, v: VecAt, xs: List<u64>, { 
 theorem VecAt::moved_on<M: Remembers>({ s, h1: M }, v: VecAt, xs: List<u64>, { bs: Contents }, k: Nat, b, x, n: u64, room: v.room.toNat() = doubled(k), size: v.len.toNat() = len(xs), old: InBlock(bs, v.start.toNat(), doubled(k), xs), f: NewBlock(M.Now(s, Cons(Ask::took(n.toNat()), asked_from(k)), h1), bs, n.toNat(), b.toNat()), is: n.toNat() = doubled(Succ(k))): Lies(s, (VecAt::move_to(v, h1, b, x, n)).snd, (VecAt::move_to(v, h1, b, x, n)).fst, append(xs, [x])) {
     rw(VecAt::move_to);
     have some := doubled_some(k);
-    have apart: ¬(v.start.toNat() = b.toNat()) := λ same => none_or_some(trans(_, _, _, sym(_, _, f.free), trans(_, _, _, cong(bs, _, _, sym(_, _, same)), old.here)));
+    have apart: ¬(v.start.toNat() = b.toNat()) := λ same => none_or_some(Eq::trans(f.free, cong(bs, _, _, same.symm).trans(old.here)));
     let ds := bs.with (b.toNat(), Some(f.found));
-    have still: ds(v.start.toNat()) = Some(old.ws) := trans(_, _, _, bs.other(b.toNat(), _, apart), old.here);
+    have still: ds(v.start.toNat()) = Some(old.ws) := bs.other(b.toNat(), _, apart).trans(old.here);
     have in_old: v.len.toNat() <= len(old.ws) := {
         rw(size, old.long);
         old.fits
@@ -204,8 +204,8 @@ theorem VecAt::moved_on<M: Remembers>({ s, h1: M }, v: VecAt, xs: List<u64>, { b
         by omega
     };
     let c := copied_right(now_as(is, f.now), v.start, b, v.len, old.ws, f.found, still, bs.here(b.toNat(), _), apart, in_old, in_new);
-    have size_new: len(f.found) = doubled(Succ(k)) := trans(_, _, _, f.long, is);
-    have items: InBlock(c.cs, b.toNat(), doubled(Succ(k)), xs) := InBlock::mk(c.ws, c.here, trans(_, _, _, c.long, size_new), {
+    have size_new: len(f.found) = doubled(Succ(k)) := f.long.trans(is);
+    have items: InBlock(c.cs, b.toNat(), doubled(Succ(k)), xs) := InBlock::mk(c.ws, c.here, c.long.trans(size_new), {
         rw(-size);
         have first := c.first;
         rw(first, size);
@@ -220,12 +220,12 @@ theorem VecAt::moved_on<M: Remembers>({ s, h1: M }, v: VecAt, xs: List<u64>, { b
     };
     let t := put_behind(c.now, b, v.len, items, size, eq_subst_r(λ(n: Nat) => v.len.toNat() < n, is, less), x);
     // The old block is as it was, until it is given back.
-    have had: t.cs(v.start.toNat()) = Some(old.ws) := trans(_, _, _, t.others(_, apart), trans(_, _, _, c.others(_, apart), still));
-    have old_size: len(old.ws) = v.room.toNat() := trans(_, _, _, old.long, sym(_, _, room));
+    have had: t.cs(v.start.toNat()) = Some(old.ws) := t.others(_, apart).trans(c.others(_, apart).trans(still));
+    have old_size: len(old.ws) = v.room.toNat() := Eq::trans(old.long, room);
     have gave := M.given(s, _, _, _, t.now, v.start, v.room, old.ws, had, old_size);
     have all: Cons(Ask::gave(v.room.toNat()), Cons(Ask::took(doubled(Succ(k))), asked_from(k))) = asked_from(Succ(k)) := cong(λ(n: Nat) => Cons(Ask::gave(n), Cons(Ask::took(doubled(Succ(k))), asked_from(k))), _, _, room);
     if some: v.room != 0 {
-        Lies::mk(t.cs.with (v.start.toNat(), None), Succ(Succ(k)), now_log(all, gave), is, next_len(v.len, len(xs), size, len_one_more(xs, x), less), t.items.stays(t.cs.other(v.start.toNat(), _, λ same => apart(sym(_, _, same)))))
+        Lies::mk(t.cs.with (v.start.toNat(), None), Succ(Succ(k)), now_log(all, gave), is, next_len(v.len, len(xs), size, len_one_more(xs, x), less), t.items.stays(t.cs.other(v.start.toNat(), _, λ same => apart(same))))
     } else { false_elim(some(λ none => no_room_there(none, room, doubled_some(k)))) }
 }
 
@@ -322,8 +322,8 @@ theorem Lies::at<M: Remembers>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: 
                 have fits := b.fits;
                 have long := b.long;
                 have inside: i.toNat() < len(b.ws) := by omega;
-                have first: nth(xs, i.toNat()) = nth(b.ws, i.toNat()) := trans(_, _, _, cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, sym(_, _, b.items)), List::nth_start(b.ws, _, _, low));
-                trans(_, _, _, first, M.read(s, _, h, bs, now, v.start, i, b.ws, b.here, inside))
+                have first: nth(xs, i.toNat()) = nth(b.ws, i.toNat()) := Eq::trans(cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, b.items), List::nth_start(b.ws, _, _, low));
+                first.trans(M.read(s, _, h, bs, now, v.start, i, b.ws, b.here, inside))
             }
         }
     }
@@ -334,7 +334,7 @@ theorem Lies::see<M: Remembers, R>({ s, h: M }, { v: VecAt }, { xs: List<u64> },
         Lies::mk(bs, step, now, _, size, items) => match step generalizing (now, items) {
             Zero => {
                 have none: xs = Nil := items;
-                have zero: v.len = 0 := BitVec::toNat_inj(_, _, trans(_, _, _, size, cong(λ(xs: List<u64>) => len(xs), _, _, none)));
+                have zero: v.len = 0 := BitVec::toNat_inj(_, _, size.trans(cong(λ(xs: List<u64>) => len(xs), _, _, none)));
                 rw(VecAt::see, zero, none);
                 M.nothing(h, v.start, R, f)
             },
@@ -343,7 +343,7 @@ theorem Lies::see<M: Remembers, R>({ s, h: M }, { v: VecAt }, { xs: List<u64> },
                 have fits := b.fits;
                 have long := b.long;
                 have inside: v.len.toNat() <= len(b.ws) := by omega;
-                trans(_, _, _, M.seen(s, _, h, bs, now, v.start, v.len, b.ws, b.here, inside, R, f), cong(f, _, _, trans(_, _, _, cong(λ(n: Nat) => take(b.ws, n), _, _, size), b.items)))
+                M.seen(s, _, h, bs, now, v.start, v.len, b.ws, b.here, inside, R, f).trans(cong(f, _, _, cong(λ(n: Nat) => take(b.ws, n), _, _, size).trans(b.items)))
             }
         }
     }

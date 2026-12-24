@@ -245,6 +245,76 @@ The type checker then works on values too. Types become values, and going under 
 binder adds an unknown. When two stuck terms are compared, the type of each argument
 comes from the type of the head, so the kernel no longer infers it again.
 
+### The type of an open term
+
+The kernel remembers the type of each term while it checks one declaration. For a term with variables, that is only
+right where the variables are the same ones. The key is the term, together with **the context from the innermost
+variable that it mentions**. It was the whole context until 2026-12-24. A value used below a binder and beside it then
+had its type worked out twice, and one inside of it four times: 20 `if`s with a `let` in each ran out of steps.
+
+```
+Γ, t, u, w    ⊢  f(t)      is remembered under   Γ, t
+Γ, t, u′, w′  ⊢  f(t)      is found there
+Γ, t, u       ⊢  f(t)      is another term: `t` is written as the variable one out, and above as two out
+```
+
+**Why the key says enough.** Two facts about the code, and what follows from them:
+
+1. *A variable stands for one place in one context.* `fresh` gives each variable a number, and never the same one
+   twice. `enter_local` alone adds to the context, each time with a new variable, and it is added and taken away only at
+   the inner end. So as long as a variable is in the context, everything outside of it stays as it was, and once it is
+   taken away it doesn't come back. An environment is a list from the inside out and never changes either. The
+   environment that ends with a variable therefore says which variables are outside of it, in which order.
+2. *Inferring a type looks at the context only through the variables of the term.* `infer_node` reads the type of a
+   variable, which belongs to its number (`var_ty`). It delays parts of the term in the current environment, where
+   evaluation looks up the variables of that part and no others. When it writes a type back as a term (for `λ`), it
+   keeps the environment with it, so the positions mean the same later.
+
+Take a term in two contexts with the same key. The same spelling and the same environment from the innermost variable
+on give each variable of the term the same number in both, by 1. The two runs then read the same things, by 2, and
+infer the same type. What is farther in is a variable that the term doesn't mention, so neither run reads it.
+
+- **What about variables that only the type mentions?** For `p: Nat → n = n`, the type of `p(0)` is about `n`, which
+  isn't in the term. But `n` is outside of `p`, or `p` could not have that type. So by 1 it is in every context that `p` is in.
+- **A `let`** is written `(λ u. body)(value)`. To the checker `u` is a variable like others. Its value only matters
+  once the function is applied, and that is evaluation, which has environments of its own.
+- **When a variable goes out of scope,** the types that mention it stay in the table, but no context ends with
+  that variable again, so nothing finds them. If one were used by mistake, it would name a variable that isn't in the context:
+  `quote_value` refuses to write that.
+- **A key by position would be wrong:** `f(0)` has the same spelling for every `f` that is one variable out.
+
+**How the innermost variable is known.** Each node has a bit for each variable from outside, made from those of its
+parts when the node is made. A binder moves them by one. The last bit stands for all variables from 63 on. It stays
+set below a binder, so for such terms the answer can be a variable farther in than the true one. That key
+is longer than needed, and still right.
+
+**Tests.** [`remembered.rs`](../../crates/k1-modules/tests/remembered.rs) lets the kernel doubt this on all of std,
+x86, k1 and native. Wherever a term comes up in another context, it works the type out again
+([`recheck.rs`](../../crates/k1-arena/src/recheck.rs)), and both have to be spelled the same: 12.8 million types on
+2026-12-24. The random terms of [`agree.rs`](../../crates/k1-arena/tests/agree.rs) are doubted in the same way, and the
+small kernel has to agree about them. A key by position, a key that is one variable too short, and a term that forgets
+one of its variables are each noticed.
+
+**Another way** was built at the same time, on `claude/reader`: work out the variables of a term when its type is
+first asked for, and keep them in a table. It needs no memory in the nodes and is exact for more variables. But looking
+them up costs more than it saves: of the four files below, three take 0.4 to 2.1 % more instructions than without
+remembering, and with the bits in the nodes none takes more than 0.2 % more.
+
+**What it gives.** 40 `if`s with a `let` check, where 20 ran out of steps. The library has few such places, since the
+elaborator writes the most common ones without a binder. All of std takes 1.4 % fewer kernel steps, and x86 1.5 %. The
+time for all of it differs by less than it does from run to run. In instructions, to check one file with its imports in
+the cache:
+
+| File | Instructions |
+| --- | ---: |
+| `x86/Proofs/Encode/Parsed.hthr` | −9.6 % |
+| `std/crypto/aes.hthr` | −0.8 % |
+| `std/memory/store/table.hthr` | −0.6 % |
+| `x86/Thread/Memory.hthr` | +0.2 % |
+
+A node takes 32 bytes, and not 24. The most memory that a check of std or x86 needs changed less than it does from run
+to run.
+
 ## 7. Comparing terms
 
 Order of attempts for two terms of a known type:

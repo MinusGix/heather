@@ -388,7 +388,7 @@ theorem quot_binade_le(e, g: Int, p, w: Nat, wide: Succ(p) <= w): iLe(e, iadd(is
     let d = isub(b, OfNat(p));
     let t = isub(d, g);
     let u = OfNat(pos_part(t));
-    let h = le_respects(iadd(e, OfNat(Succ(p))), iadd(a, OfNat(p)), b, b, int_flip(iadd_assoc(e, OfNat(1), OfNat(p))), Refl(), iadd_le_mono_l(OfNat(Succ(p)), OfNat(w), e, wide));
+    let h = le_respects(iadd(e, OfNat(Succ(p))), iadd(a, OfNat(p)), b, b, iadd_assoc(e, OfNat(1), OfNat(p)).symm, Refl(), iadd_le_mono_l(OfNat(Succ(p)), OfNat(w), e, wide));
     let l = le_respects(isub(iadd(a, OfNat(p)), OfNat(p)), a, d, d, add_neg_cancel_r(a, OfNat(p)), Refl(), iadd_le_mono_r(iadd(a, OfNat(p)), b, int_neg(OfNat(p)), h));
     let r = le_respects(iadd(t, g), d, iadd(u, g), iadd(g, u), add_neg_cancel_l(d, g), iadd_comm(u, g), iadd_le_mono_r(t, u, g, quot_pos_bound(t)));
     le_respects(isub(a, OfNat(1)), e, isub(iadd(g, u), OfNat(1)), iadd(isub(g, OfNat(1)), u), add_neg_cancel_r(e, OfNat(1)), dswap(g, u, int_neg(OfNat(1))), iadd_le_mono_r(a, iadd(g, u), int_neg(OfNat(1)), ile_trans(a, d, iadd(g, u), l, r)))
@@ -481,7 +481,7 @@ theorem quot_fraction(n, j: Nat): IsQuot(Rat::mk(OfNat(n), j), n, Succ(j), OfNat
     let d = OfNat(Succ(j));
     let y = ofInt(OfNat(n));
     let p = rmul(x, ofInt(d));
-    same_trans(rmul(x, dnat_at(Succ(j), OfNat(0))), p, dnat_at(n, OfNat(0)), rmul_respects(x, x, dnat_at(Succ(j), OfNat(0)), ofInt(d), same_refl(x), drat_int(d)), same_trans(p, y, dnat_at(n, OfNat(0)), same_sym(y, p, same_scaled(y, p, d, Refl(), int_chain(mul_one(d), int_flip(one_mul(d))))), same_sym(dnat_at(n, OfNat(0)), y, drat_int(OfNat(n)))))
+    same_trans(rmul(x, dnat_at(Succ(j), OfNat(0))), p, dnat_at(n, OfNat(0)), rmul_respects(x, x, dnat_at(Succ(j), OfNat(0)), ofInt(d), same_refl(x), drat_int(d)), same_trans(p, y, dnat_at(n, OfNat(0)), same_sym(y, p, same_scaled(y, p, d, Refl(), mul_one(d).trans(one_mul(d).symm))), same_sym(dnat_at(n, OfNat(0)), y, drat_int(OfNat(n)))))
 }
 
 theorem quot_rat_parts(a: Int, j: Nat): SignedQuot(Rat::mk(a, j), ris_neg(Rat::mk(a, j)), natAbs(a), Succ(j), OfNat(0), OfNat(0)) {

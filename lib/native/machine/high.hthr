@@ -147,5 +147,5 @@ namespace Native {
         }
     }
 
-    theorem longer_clear(a, w, h: Width, x: Bits(64), c: Clear_from(h, x), longer_: narrower(a, w) = true, small: narrower(a, h) = false): low_part(w, x) = BitVec::resize(low_part(a, x), bits(w)) { chain(map_eq(low_part(w), _, _, flip(still_clear(a, w, h, x, c, longer_, small))), wider_right(a, w, x, longer_)) }
+    theorem longer_clear(a, w, h: Width, x: Bits(64), c: Clear_from(h, x), longer_: narrower(a, w) = true, small: narrower(a, h) = false): low_part(w, x) = BitVec::resize(low_part(a, x), bits(w)) { Eq::trans(map_eq(low_part(w), _, _, still_clear(a, w, h, x, c, longer_, small)), wider_right(a, w, x, longer_)) }
 }

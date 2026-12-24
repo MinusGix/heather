@@ -192,7 +192,7 @@ namespace Link<V: Compare> {
                     by ground(is_e, label_mem(m))
                 };
                 have way := spans.connects(x, y).mp(Reaches::edge(there));
-                have same: rest.label(x) = rest.label(y) := Reaches::keeps(λ z => rest.label(x) = rest.label(z), λ a b h edge => chain(h, others(a, b, edge)), Refl(), way);
+                have same: rest.label(x) = rest.label(y) := Reaches::keeps(λ z => rest.label(x) = rest.label(z), λ a b h edge => h.trans(others(a, b, edge)), Refl(), way);
                 let ⟨e, m, is_e⟩ := ends(x, y).mp(there);
                 match bridge(f, x, y, free, ⟨e, m, e.joins_iff(x, y).mpr(is_e)⟩, same) {}
             };
@@ -222,7 +222,7 @@ theorem Link::count_parts<V: Compare>(f: List<Link<V>>, s: FinSet<V>): f.Free() 
                 }, λ h => {
                     let ⟨x, m, is_c⟩ := FinSet::has_image(s, t.label, c).mp(h.left);
                     have other: ¬(t.label(x) = b) := by ground(is_c, h.right);
-                    FinSet::has_image(s, [e, ..t].label, c).mpr(⟨x, m, chain(Condition::skipped(other), is_c)⟩)
+                    FinSet::has_image(s, [e, ..t].label, c).mpr(⟨x, m, Condition::skipped(other).trans(is_c)⟩)
                 }⟩;
                 have less := FinSet::has_diff(parts, [b], c);
                 have only := FinSet::has_single(b, c);

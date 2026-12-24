@@ -70,20 +70,16 @@ namespace Native {
         match k {
             place => None,
             look => None,
-            owners => Owning::Thing::end
+            owners => Owning::Thing::end,
+            block(_) => Nil
         }
     }
 
     // What a program is lent from outside isn't in this sketch: no program here asks for anything.
     fn no_thing(k: Lent) → Lent::Val(k) {
-        let nothing := Thing::mk(Nil, Nil);
         match k {
-            memory => std::memory::space::Space::mk(Nil, nothing),
-            output => nothing,
-            input => nothing,
-            errors => nothing,
-            disk => nothing,
-            clock => nothing
+            memory => Space::mk(Nil, Thing::mk(Nil, Nil)),
+            _ => Thing::mk(Nil, Nil)
         }
     }
 
