@@ -1,9 +1,12 @@
-//! With [Arena::doubts], the kernel works every remembered type out again where it
+//! With [Arena::doubts], the kernel works out again what it remembers, where that
 //! is used in another context, and stops if the two differ. Only tests ask for
 //! that. It takes the time that remembering saves, and has no say in what the
 //! kernel accepts.
 use super::*;
-use value::T;
+use value::{T, V, Val};
+
+/// The most steps for one call that is computed again.
+const AGAIN: u64 = 1 << 28;
 
 impl Checker<'_> {
     /// `t` was remembered for the open term `e`. Infer its type once in each
@@ -17,7 +20,85 @@ impl Checker<'_> {
         let again = self.infer_node(self.db.node(e)).and_then(|t| self.spell(t));
         assert_eq!(again, self.spell(t), "a remembered type is another one here");
         (self.f, self.count, self.open, self.trying) = (limits, count, open, trying);
-        if let Some(n) = &mut self.db.doubts { *n += 1; }
+        if let Some(n) = &mut self.db.doubts { n.types += 1; }
+    }
+
+    /// Look again at each call that was found in another environment. With the values
+    /// of its variables put in, it has to be the same term in both: two sides that hold
+    /// the same call count as equal, also if nobody ever computes it. If somebody did,
+    /// compute it once more in the other environment. The calls inside of it go by
+    /// their whole environment meanwhile, so none is taken over from another one.
+    pub(super) fn recheck_calls(&mut self) {
+        let reused = std::mem::take(&mut self.vm.reused);
+        let limits = std::mem::replace(&mut self.f, Fuel::new(0));
+        let (count, open) = (self.count.take(), self.open.take());
+        // A number that was given deep inside another term can be one for that place alone.
+        let remembered = (std::mem::take(&mut self.vm.open), std::mem::take(&mut self.vm.spelled));
+        self.vm.whole = true;
+        let mut done = Doubts::default();
+        let mut same = HashSet::default();
+        for (t, e, first, env) in reused {
+            self.f = Fuel::new(AGAIN);
+            let known = self.vm.known(t);
+            let again = self.delay(e, env).and_then(|here| {
+                let there = self.delay(e, first)?;
+                let written = self.spell(there)? == self.spell(here)?;
+                let Some(v) = known.filter(|_| written) else { return Ok(written) };
+                let w = self.force(here)?;
+                self.same_result(v, w, &mut same)
+            });
+            match again {
+                Err(Error::Fuel | Error::Depth | Error::Overflow) => done.unfinished += 1,
+                again => assert_eq!(again, Ok(true), "a remembered call is another one here"),
+            }
+            if known.is_some() { done.computed += 1 }
+            done.calls += 1;
+        }
+        self.vm.whole = false;
+        (self.vm.open, self.vm.spelled) = remembered;
+        (self.f, self.count, self.open) = (limits, count, open);
+        if let Some(n) = &mut self.db.doubts { n.calls += done.calls; n.computed += done.computed; n.unfinished += done.unfinished; }
+    }
+
+    /// Whether two values are the same, part by part. Nothing here needs a type.
+    fn same_result(&mut self, v: V, w: V, same: &mut HashSet<(T, T)>) -> Result<bool> {
+        self.f.tick()?;
+        if v == w { return Ok(true); }
+        self.f.enter()?;
+        let ok = match (self.vm.val(v), self.vm.val(w)) {
+            (Val::Bind { tag, dom, body, env }, Val::Bind { tag: t, dom: d, body: b, env: n }) if tag == t => {
+                self.same_part(dom, d, same)? && {
+                    let x = self.vm.fresh(dom)?;
+                    let (l, r) = (self.close(body, env, x)?, self.close(b, n, x)?);
+                    self.same_part(l, r, same)?
+                }
+            }
+            (Val::App { .. }, Val::App { .. }) => {
+                let ((f, xs), (g, ys)) = (self.vm.spine(v), self.vm.spine(w));
+                xs.len() == ys.len() && self.same_result(f, g, same)? && self.same_parts(&xs, &ys, same)?
+            }
+            (Val::Node(s, xs), Val::Node(t, ys)) if s == t => self.same_parts(&xs[..s.arity()], &ys[..s.arity()], same)?,
+            (Val::Plus(n, x), Val::Plus(m, y)) if n == m => self.same_part(x, y, same)?,
+            (x, y) if x == y => true,
+            // One can be written in another way since, such as a word.
+            _ => {
+                let (x, y) = (self.vm.settled(v)?, self.vm.settled(w)?);
+                self.same_type(x, y)?
+            }
+        };
+        self.f.leave();
+        Ok(ok)
+    }
+    fn same_parts(&mut self, xs: &[T], ys: &[T], same: &mut HashSet<(T, T)>) -> Result<bool> {
+        for (&x, &y) in xs.iter().zip(ys) { if !self.same_part(x, y, same)? { return Ok(false) } }
+        Ok(true)
+    }
+    fn same_part(&mut self, x: T, y: T, same: &mut HashSet<(T, T)>) -> Result<bool> {
+        if self.alike(x, y)? || same.contains(&(x, y)) { return Ok(true); }
+        let (v, w) = (self.force(x)?, self.force(y)?);
+        let ok = self.same_result(v, w, same)?;
+        if ok { same.insert((x, y)); }
+        Ok(ok)
     }
 }
 
@@ -66,7 +147,7 @@ mod tests {
     #[test]
     fn a_type_belongs_to_a_variable_and_not_to_its_place() {
         let mut db = Arena::new(true);
-        db.doubts = Some(0);
+        db.doubts = Some(Doubts::default());
         let [nat, zero] = [Nat, Zero].map(|tag| db.make(tag, &[]).unwrap());
         let [v0, v1, v2] = [0, 1, 2].map(|i| db.var(i).unwrap());
         // f: Nat → n = n, and f: Nat → 0 = 0, after n.
@@ -104,7 +185,7 @@ mod tests {
     #[test]
     fn a_type_can_mention_more_than_its_term() {
         let mut db = Arena::new(true);
-        db.doubts = Some(0);
+        db.doubts = Some(Doubts::default());
         let [nat, zero] = [Nat, Zero].map(|tag| db.make(tag, &[]).unwrap());
         let [v0, v1, v2, v3] = [0, 1, 2, 3].map(|i| db.var(i).unwrap());
         // n: Nat, p: Nat → Nat × (n = n), and then `p(0).1` below more binders.
@@ -146,7 +227,7 @@ mod tests {
     /// `λ z. (λ p. p.fst, λ q. q.fst)`: `p` and `q` have different types, and the two
     /// bodies are one term. If the kernel thinks that it mentions only `z`, its type is
     /// wrong in the second. That is refused here by luck, and noticed with doubts.
-    fn two_pairs(mistaken: bool, doubts: Option<u64>) -> Result<()> {
+    fn two_pairs(mistaken: bool, doubts: Option<Doubts>) -> Result<()> {
         let mut db = Arena::new(true);
         let level = db.intern_level(&L::zero())?;
         let (nat, unit, x) = (db.make(Nat, &[])?, db.at_level(Unit, level)?, db.var(0)?);
@@ -165,11 +246,69 @@ mod tests {
 
     #[test]
     fn a_wrong_memory_does_harm() {
-        assert_eq!([two_pairs(false, None), two_pairs(false, Some(0))], [Ok(()), Ok(())]);
+        assert_eq!([two_pairs(false, None), two_pairs(false, Some(Doubts::default()))], [Ok(()), Ok(())]);
         assert_eq!(two_pairs(true, None), Err(Error::Mismatch));
     }
 
     #[test]
     #[should_panic(expected = "a remembered type is another one here")]
-    fn a_wrong_memory_is_noticed() { let _ = two_pairs(true, Some(0)); }
+    fn a_wrong_memory_is_noticed() { let _ = two_pairs(true, Some(Doubts::default())); }
+    /// `g = λ z. λ x. (λ n. n + 1)(x) + 1`, and a proof by `Refl` that `g(0)(1) = g(0)(other)`.
+    /// If the kernel thinks that the call inside mentions only `z`, it takes the
+    /// value that it had for the first `x`.
+    fn two_calls(other: u64, mistaken: bool, doubts: Option<Doubts>) -> Result<Option<Doubts>> {
+        let mut db = Arena::new(true);
+        let (nat, x) = (db.make(Nat, &[])?, db.var(0)?);
+        let next = db.make(Succ, &[x])?;
+        let next = db.make(Lam, &[nat, next])?;
+        let call = db.make(App, &[next, x])?;
+        let g = db.make(Succ, &[call])?;
+        let g = db.make(Lam, &[nat, g])?;
+        let g = db.make(Lam, &[nat, g])?;
+        let mut at = |x| {
+            let (z, x) = (db.literal(0)?, db.literal(x)?);
+            let f = db.make(App, &[g, z])?;
+            db.make(App, &[f, x])
+        };
+        let (l, r) = (at(1)?, at(other)?);
+        let (ty, proof) = (db.make(Id, &[nat, l, r])?, db.make(Refl, &[nat, l])?);
+        if mistaken { db.nodes[call.0 as usize].free = 2; }
+        db.doubts = doubts;
+        db.transaction(0, FUEL, |c| c.check(proof, ty))?;
+        Ok(db.doubts)
+    }
+
+    #[test]
+    fn a_wrong_call_would_prove_a_false_equation() {
+        assert_eq!(two_calls(1, false, None), Ok(None));
+        assert_eq!(two_calls(2, false, None), Err(Error::Mismatch));
+        assert_eq!(two_calls(2, true, None), Ok(None));
+    }
+
+    #[test]
+    #[should_panic(expected = "a remembered call is another one here")]
+    fn a_wrong_call_is_noticed() { let _ = two_calls(2, true, Some(Doubts::default())); }
+
+    /// `(λ i. f(c) + 1)(0) = (λ i. f(c) + 1)(1)` for a variable `c`: the call is the same below
+    /// each `i`. It is computed again for the second, which gives the same.
+    #[test]
+    fn a_call_is_known_below_a_variable_that_it_does_not_mention() {
+        let mut db = Arena::new(true);
+        let nat = db.make(Nat, &[]).unwrap();
+        let [x, y] = [0, 1].map(|i| db.var(i).unwrap());
+        let next = db.make(Succ, &[x]).unwrap();
+        let next = db.make(Lam, &[nat, next]).unwrap();
+        let call = db.make(App, &[next, y]).unwrap();
+        let g = db.make(Succ, &[call]).unwrap();
+        let g = db.make(Lam, &[nat, g]).unwrap();
+        let [l, r] = [0, 1].map(|i| { let i = db.literal(i).unwrap(); db.make(App, &[g, i]).unwrap() });
+        let same = db.make(Id, &[nat, l, r]).unwrap();
+        let ty = db.make(Pi, &[nat, same]).unwrap();
+        let proof = db.make(Refl, &[nat, l]).unwrap();
+        let proof = db.make(Lam, &[nat, proof]).unwrap();
+        db.doubts = Some(Doubts::default());
+        db.transaction(0, FUEL, |c| c.check(proof, ty)).unwrap();
+        let doubts = db.doubts.unwrap();
+        assert!(doubts.calls >= 1 && doubts.unfinished == 0, "{doubts:?}");
+    }
 }
