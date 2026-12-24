@@ -96,7 +96,7 @@ What the step needs from a heap is then the same for all three: the types of its
 | | |
 | --- | --- |
 | [`owning/op.hthr`](../../lib/native/owning/op.hthr) | the five operations of the compiler's language |
-| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 765 lines. It gives new code, or says why not |
+| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 842 lines. It gives new code, or says why not |
 | [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right`**, which is proved in [`step_right.hthr`](../../lib/native/owning/proofs/step_right.hthr), **and `Prints_a_beginning`**, proved in [`prints_right.hthr`](../../lib/native/owning/proofs/prints_right.hthr) |
 | [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* every memory that keeps the class `Remembers` does what the statement asks of a heap, once its four routines are compiled |
 | [`owning/fixed_code.hthr`](../../lib/native/owning/fixed_code.hthr) | *proved:* these four for a room of a size that never changes, blocks of several pages included |
@@ -232,15 +232,42 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 | --- | --- | --- |
 | **the reader** | **1.** `Slots<u64, n>` is a value of type `Ty::owning(block)`, and that is its `slots`. `Slots::new` is `take_block`, `s[i] := x` is `write_block`, and `s.get(i, _)` is `read_block`. Its types are fixed in `tactics/read.rs`, so no `register native` can add one | then `by read` makes what I wrote by hand in `squares.hthr` |
 | | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
-| | **3.** `heather build` sends each routine with a block through `InHeap::in_memory`. What comes out is a `Native` as any other. The number of its routine and what it calls have to be written out in the term, since `heather build` reads them there | the example does this by hand for its two routines |
+| | **3.** `heather build` compiles `memory_parts(…)` in place of its own list of routines, if one of them has a block. [What it has to write](#one-theorem-for-a-whole-program) | then no function needs a text of its own |
 | **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
 | | **5.** *Done.* `errors.out_of_memory()` writes the line and gives the status 71. `AllOrOutOfMemory(main, ran, why)` is the promise: the program does what `main` says, or it has written a beginning of it, then `out of memory`, the status is 71, and `why` holds, such as that Linux refused. (Without a reason, a program that always gives up would keep the promise too.) | [`ends.hthr`](../../lib/std/memory/examples/primes/ends.hthr) proves it for the primes with a heap that asks Linux. Your last function calls it on the way "ran out" |
-| **this side** | **6.** What `squares_in_memory.hthr` does for one function, for any: from `Native(f)` to a function that gets a heap, and its `Native`. [`runs_in`](../../lib/native/owning/in_program.hthr) is the general half of it: a program with more routines does the same | then 3 needs no code of its own for each function |
+| **this side** | **6.** *Done* for a whole program, for a room: [one theorem](#one-theorem-for-a-whole-program) | |
 | **the memory** | **7.** The vector that the reader reads, as library code: a block, its room and its length, with `new`, `push`, `xs[i]` and `len`. For each there is the theorem that it does what the one on `Vec` does. The sketch [`vec_with_room.hthr`](../../examples/compiler-sketch/vec_with_room.hthr) has nearly all of it (`push_view`, and `grow` as a loop) | 2 needs these theorems, and 1 has something to try. [One thing has to be settled first](#what-a-length-is) |
-| | **8.** A `main` that doesn't ask for a memory. `heather build` makes the heap that asks Linux (`begun`), calls the new routine with it, and on the way "ran out" `errors.out_of_memory()`. The theorem about the file is `AllOrOutOfMemory(main, ran, why)`, and `why` is that Linux refused | then nobody writes `memory: &mut Growing` any more. It needs 6. A function whose code with a block is written by hand is enough to try it, so it doesn't need 1 |
+| | **8.** The same start as in 6, with the memory that asks Linux in place of a room. `heather build` lends it (`begun`), so a `main` doesn't ask for it, and nobody says how many pages there are. The reason in `AllOrOutOfMemory(main, ran, why)` is then that Linux refused | then nobody writes `memory: &mut Growing` any more. `start_in_memory` is written for a room (`fixed_code`), and `growing_code` has the same four routines. It doesn't wait for the reader: `square_program` is there to try it with |
 | | **9.** A loop over the items on the memory from Linux, as a call through the second entrance (`part_of_block`). For one function it is written by hand (`space_divided`). It has to come out of the step for any | without it such a loop calls a routine for each item. The word in place, `v[i]` as one load, is the [machine code's](compiler-design.md#what-blocks-will-need) |
 
-**What each side hands to the next.** The library gives 2 its theorems (7). The reader gives `Native(f)` with blocks in its code (1, 2). The step makes a routine with a heap of it (6). `heather build` calls that for each routine (3), and gives the memory to the first one (8). Nothing goes back from a later step to an earlier one, so each can be tried with a piece that is written by hand in front of it.
+**What each side hands to the next.** The library gives 2 its theorems (7). The reader gives `Native(f)` with blocks in its code (1, 2). The step makes a program with a heap of it (6, and 8 for memory from Linux). `heather build` compiles that one (3). Nothing goes back from a later step to an earlier one, so each can be tried with a piece that is written by hand in front of it.
+
+### One theorem for a whole program
+
+```heather
+fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, 4) }
+fn olds → List<Part> { [part(write_errors::native), …, part(square_of::native), part(main::native)] }     // with blocks
+fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
+theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl())) }
+```
+
+**This is all that has to be written for a program,** whatever its functions are. `there` has the number of `main`, the number of the new start, what `main` is lent, which of these are the errors, and how many pages there are. The numbers of all other routines and what they call are in the parts already, so nobody writes them out. `olds` is in the order in which `heather build` has it: each routine after those that it calls. `last_words` is the usual `link` for `Errors::out_of_memory::native`, which has to be among them.
+
+`InHeap::memory_parts(there, plans, olds)` is then what is compiled: the start, the 14 routines of the heap, and each old routine, with a heap if it needs one. For every program that passes, [`program_in_memory.hthr`](../../lib/native/owning/program_in_memory.hthr) says:
+
+| Theorem | |
+| --- | --- |
+| `runs_in_memory` | With anything in the room, the start returns what `main` returns. **Or it ends early:** each thing that `main` was lent is as it was at that point, and that is a beginning of what `main` says. Then the errors got the line `out of memory`, and the status is 71 |
+| `does_in_memory` | With a room of zeros this is `Standalone::Does`, all that `Standalone::made` needs for the file. `new_main` is what the program does |
+| `all_or_out_of_memory` | For an output and errors: `AllOrOutOfMemory(main, new_main, why)`, the promise in the words of `std::world::tell`. The reason is `Too_little`: at that point the old program asks for `n` places, and the room didn't have so many |
+
+- **The start** makes the heap, calls `main`, and has the other way back. It is one piece of code for any list of things that `main` is lent, and proved once for all of them.
+- **Which routine needs a heap is found by `plans_of`,** and also which blocks a routine gets for good. That is only a proposal: if it is wrong, the program doesn't pass.
+- **[`square_program.hthr`](../../lib/native/owning/examples/square_program.hthr) meets every condition,** for all answers of Linux. Its `main` writes a block and reads it. [The primes below 500](../../lib/native/owning/examples/primes_program.hthr) pass the test too, with 9 routines before and 24 after. What their old `main` does for every answer of Linux is the reader's part.
+
+**The example found a gap.** The step refused each program that leaves early with its output, as `?` and `return` do. It took what is used up on that way as used up for the code behind as well. Now a label keeps all that isn't used up on a way *to it* (`used_on_ways`). No proof changed for this, since what a label keeps is a proposal too.
+
+**What is missing:** the finished file of such a program. The kernel can't run the compiler over so many routines in one proof. `heather build` does it routine by routine, and so the file comes with 3. And a `main` that takes `args`: the start hands on only the things that `main` is lent.
 
 ### What a length is
 

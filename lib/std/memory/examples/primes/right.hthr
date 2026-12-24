@@ -60,7 +60,7 @@ theorem Began::then({ a, b, c: Output }, first: Began(a, b), next: Began(b, c)):
     }⟩
 }
 
-theorem write_began(out: Output, t: Text): Began(out, (Output::write(out, t)).snd) {
+theorem write_began(out: Output, t: Text): Began(out, (Output::call(out, t)).snd) {
     match out {
         Output::mk(thing) => match thing {
             Thing::mk(answers, asked) => match answers {

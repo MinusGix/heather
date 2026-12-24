@@ -1,6 +1,8 @@
 // Numbers come in, one on each line, and are printed with the last one first.
 //
-//     backwards([b"1\n22", b"\n333\n"], out)      // prints 333, 22, 1
+//     backwards([Ok(b"1\n22"), Ok(b"\n333\n")], out)      // prints 333, 22, 1
+//
+// If the input breaks off, it prints nothing and says why.
 //
 // `backwards` is what it means, on lists. `backwards_on` is a program: it keeps the numbers in a memory, any
 // `M: Memory`, and nobody says how many there are. `lib/native/examples/backwards` makes a file of it that Linux starts.
@@ -9,6 +11,9 @@ import std::word;
 import std::num;
 import std::data::list::list;
 import std::world::read;
+import std::world::text;
+import std::core::result;
+import std::world::error;
 import std::world::output;
 import std::memory::lists;
 import std::memory::memory;
@@ -42,8 +47,16 @@ fn print_all(out: &mut Output, ns: List<u64>) {
     }
 }
 
-fn backwards<R: Read>(from: R, out: &mut Output) {
-    print_all(&mut out, rev(numbers(contents(from))));
+fn backwards<R: Read>(from: R, out: &mut Output) → Result<Unit, Error> {
+    let mut from := from;
+    let all := Read::all(&mut from);
+    match all.trouble {
+        Some(why) => Err(why),
+        None => {
+            print_all(&mut out, rev(numbers(all.text)));
+            Ok(())
+        },
+    }
 }
 
 // # On a memory
@@ -65,13 +78,11 @@ fn keep_piece<M: Memory>(all: &mut VecAt, n: &mut u64, h: &mut M, fine: &mut Boo
     }
 }
 
-fn keep_all<M: Memory, R: Read>(all: &mut VecAt, h: &mut M, from: &mut R) → Bool {
-    let mut n: u64 := 0;
-    let mut fine := true;
+fn keep_all<M: Memory, R: Read>(all: &mut VecAt, n: &mut u64, h: &mut M, fine: &mut Bool, from: &mut R) → Result<Unit, Error> {
     for piece in &mut from {
-        keep_piece(&mut all, &mut n, &mut h, &mut fine, piece);
+        keep_piece(&mut all, &mut n, &mut h, &mut fine, piece?);
     }
-    fine
+    Ok(())
 }
 
 fn say_all<M: Memory>(all: VecAt, h: M, out: &mut Output) {
@@ -80,11 +91,14 @@ fn say_all<M: Memory>(all: VecAt, h: M, out: &mut Output) {
     }
 }
 
-fn backwards_on<M: Memory, R: Read>(from: &mut R, h: &mut M, out: &mut Output) → Bool {
+// `Ok(false)`: there was no room.
+fn backwards_on<M: Memory, R: Read>(from: &mut R, h: &mut M, out: &mut Output) → Result<Bool, Error> {
     let mut all := VecAt::none;
-    let fine := keep_all(&mut all, &mut h, &mut from);
+    let mut n: u64 := 0;
+    let mut fine := true;
+    keep_all(&mut all, &mut n, &mut h, &mut fine, &mut from)?;
     if fine {
         say_all(all, h, &mut out);
     }
-    fine
+    Ok(fine)
 }

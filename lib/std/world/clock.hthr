@@ -7,6 +7,7 @@
 // A time is the number of nanoseconds since some moment, and only the difference of two
 // means something.
 import self::text;
+import self::error;
 import self::write;
 import self::read;
 import std::core::source;
@@ -76,8 +77,8 @@ struct Beside<C, W> {
 namespace Beside {
     fn now<C: Clock, W>(self: &mut Beside<C, W>) → Nat { self.clock.now() }
 
-    fn write<C, W: Write>(self: &mut Beside<C, W>, t: Text) {
-        self.out.write(t);
+    fn write<C, W: Write>(self: &mut Beside<C, W>, t: Text) → Result<Unit, Error> {
+        self.out.write(t)
     }
 }
 

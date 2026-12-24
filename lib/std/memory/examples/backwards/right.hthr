@@ -79,15 +79,42 @@ theorem keep_piece_right<M: Remembers>({ s: M }, { text: List<u8> }, all: VecAt,
     })
 }
 
-// The loop over the input has its parts in another order.
-fn in_order<M>(t: Pair<VecAt, Pair<M, Pair<u64, Bool>>>) → Pair<VecAt, Pair<u64, Pair<M, Bool>>> { (t.fst, (t.snd.snd.fst, (t.snd.fst, t.snd.snd.snd))) }
+// What the loop over the input does, one piece after another.
+theorem keep_next<M: Memory, R: Read>(all: VecAt, n: u64, h: M, fine: Bool, from: R): keep_all(all, n, h, fine, from) = match R.next(from) {
+    (None, after) => (Ok(()), (all, (n, (h, (fine, after))))),
+    (Some(piece), after) => match piece {
+        Err(why) => (Err(why), (all, (n, (h, (fine, after))))),
+        Ok(t) => keep_all((keep_piece(all, n, h, fine, t)).fst, (keep_piece(all, n, h, fine, t)).snd.fst, (keep_piece(all, n, h, fine, t)).snd.snd.fst, (keep_piece(all, n, h, fine, t)).snd.snd.snd, after),
+    },
+} { by ground(keep_all, keep_all::loop_eq) }
 
-theorem keep_all_right<M: Remembers, R: Read>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs), from: R): Keeping(s, contents(from), in_order(Loop::run(keep_all::loop, (coming(from), (VecAt::none, (h, (0, true))))))) {
-    rw(contents);
-    Loop::each_keeps(λ done t => Keeping(s, done.flatten, in_order(t)), coming(from), (VecAt::none, (h, (0, true))), Kept::mk(Lies::new(now), Refl()), λ done piece t k => {
-        let (all, (h, (n, fine))) := t;
-        eq_subst_r(λ(text: List<u8>) => Keeping(s, text, keep_piece(all, n, h, fine, piece)), List::flatten_snoc(done, piece).symm, keep_piece_right(all, n, h, fine, piece, k))
-    })
+// It has kept the whole text, or it says what went wrong with the input.
+fn Kept_all<M: Remembers, R>(s: M, text: List<u8>, all: Reading, r: Pair<Result<Unit, Error>, Pair<VecAt, Pair<u64, Pair<M, Pair<Bool, R>>>>>) → Type {
+    match r {
+        (Ok(_), (v, (n, (h, (fine, _))))) => Pair<all.trouble = None, Keeping(s, text ++ all.text, (v, (n, (h, fine))))>,
+        (Err(why), _) => all.trouble = Some(why),
+    }
+}
+
+theorem keep_all_right<M: Remembers, R: Read>({ s: M }, from: R): ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → Kept_all(s, text, (Read::all(from)).fst, keep_all(all, n, h, fine, from)) {
+    let Right := λ(from: R) => ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → Kept_all(s, text, (Read::all(from)).fst, keep_all(all, n, h, fine, from));
+    Source::induct(Right, λ from later text all n h fine k => {
+        rw(keep_next(all, n, h, fine, from), Read::all_next(from));
+        match R.next(from) generalizing (later) {
+            (None, _) => (Refl(), eq_subst_l(λ(text: List<u8>) => Keeping(s, text, (all, (n, (h, fine)))), (append_nil(text)).symm, k)),
+            (Some(piece), after) => match piece {
+                Err(_) => Refl(),
+                Ok(t) => {
+                    let next := keep_piece(all, n, h, fine, t);
+                    have rest := later(text ++ t, next.fst, next.snd.fst, next.snd.snd.fst, next.snd.snd.snd, keep_piece_right(all, n, h, fine, t, k));
+                    match keep_all(next.fst, next.snd.fst, next.snd.snd.fst, next.snd.snd.snd, after) generalizing (rest) {
+                        (Ok(_), (v, (n, (h, (fine, _))))) => (rest.fst, eq_subst_l(λ(text: List<u8>) => Keeping(s, text, (v, (n, (h, fine)))), append_assoc(text, t, _), rest.snd)),
+                        (Err(_), _) => rest,
+                    }
+                },
+            },
+        }
+    }, from)
 }
 
 // # Printing them
@@ -113,24 +140,36 @@ theorem say_all_right<M: Remembers>({ s, h: M }, { all: VecAt }, { xs: List<u64>
     end
 }
 
-// **It prints all numbers backwards. Or it prints nothing, and the memory says why it couldn't give more.**
-fn Says<M: Remembers>(s: M, before, all: Output, fine: Bool, out: Output) → Sort {
-    match fine {
-        true => out = all,
-        false => out = before ∧ No_room(s)
+// **It prints all numbers backwards. Or it prints nothing, and says what is wrong with the input. Or it prints nothing, and the
+// memory says why it couldn't give more.**
+fn Says<M: Remembers>(s: M, before: Output, whole: Pair<Result<Unit, Error>, Output>, answer: Result<Bool, Error>, out: Output) → Sort {
+    match answer {
+        Ok(enough) => match enough {
+            true => whole = (Ok(()), out),
+            false => whole.fst = Ok(()) ∧ out = before ∧ No_room(s),
+        },
+        Err(why) => whole = (Err(why), out),
     }
 }
 
 theorem backwards_right<M: Remembers, R: Read>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs), from: R, out: Output): Says(s, out, backwards(from, out), (backwards_on(from, h, out)).fst, (backwards_on(from, h, out)).snd.snd.snd) {
-    have kept := keep_all_right(now, from);
-    rw(backwards_on, keep_all);
-    match Loop::run(keep_all::loop, (coming(from), (VecAt::none, (h, (0, true))))) generalizing (kept) {
-        (all, (h1, (n, fine))) => match fine generalizing (kept) {
-            true => {
-                let kept: Kept(s, h1, contents(from), all, n) := kept;
-                say_all_right(kept.lies, out)
-            },
-            false => ⟨Refl(), kept⟩
+    have kept := keep_all_right(from, Nil, VecAt::none, 0, h, true, Kept::mk(Lies::new(now), Refl()));
+    rw(backwards_on, backwards);
+    match keep_all(VecAt::none, 0, h, true, from) generalizing (kept) {
+        (Ok(_), (all, (n, (h1, (fine, _))))) => {
+            rw(kept.fst);
+            match fine generalizing (kept) {
+                true => {
+                    let kept: Kept(s, h1, (Read::all(from)).fst.text, all, n) := kept.snd;
+                    rw(say_all_right(kept.lies, out));
+                    Refl()
+                },
+                false => ⟨Refl(), Refl(), kept.snd⟩
+            }
+        },
+        (Err(_), _) => {
+            rw(kept);
+            Refl()
         }
     }
 }

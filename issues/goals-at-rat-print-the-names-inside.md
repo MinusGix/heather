@@ -33,3 +33,7 @@ So a printer has to know which function is the `≈`, the `0`, the `1` and the `
 Whoever computes with matrices of fractions sees such goals all the time.
 
 **Done when** the table's right column is printed.
+
+## Log
+
+- 2026-12-24: The same for a type of the library or of a user. `theorem t<K: CommRing>(B, C: Matrix<K, 2, 2>): (B + B) * C ≈ C { ?g }` with `import std::linear;` shows `Matrix::add(B, B) * C ≈ C`. `*` is shown, since `Matrix::mul` is declared `as *`. `+` comes from `instance … AddCommMonoid<Matrix<K, m, n>> { add := Matrix::add, … }`. For `Rat` the printer has a list of names (`radd`, `rmul`, … in `print.rs`). One rule would do for all: a function that an instance gives for `add` is shown as `+`.

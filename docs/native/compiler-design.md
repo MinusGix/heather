@@ -1912,7 +1912,12 @@ that each have a theorem of their own, as in an [object file](#12-the-bytes-in-t
 The smallest program that reads is a `cat` from its input to its output, [`examples/pass`](../../lib/native/examples/pass.hthr). It is an ordinary loop, and there are two theorems about it:
 
 ```heather
-fn pass<R: Read>(input: &mut R, out: &mut Output) { for piece in &mut input { let _ := File::send_all(&mut out, piece); } }
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
+    for piece in &mut input {
+        out.write(piece?)?;
+    }
+    Ok(())
+}
 theorem pass_right: pass_program.Does(pass_main)      // the program does what the function says
 theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main)), calls, u)
 ```
@@ -1926,6 +1931,14 @@ So `heather build` puts a function in front of `main` that only makes the `Input
 
 *A loop over what comes.* `for piece in &mut input { … }` is a loop over the list of all pieces that will come, and afterwards `input` is what is left. No program has that list. [`source_in_turns`](../../lib/native/forms.hthr) proves that asking for one piece at a time gives the same loop and the same input afterwards, and it is registered as a pair: `(the loop, the input afterwards) == one loop that gives both`. The reader computes both when it comes to the first.
 
+*A loop over what comes that can be left,* with `piece?`, `break` or `return`, is another one, `Source::until` in [`source`](../../lib/std/core/source.hthr). It asks for one after the other as it stands, so the reader needs no theorem for it. What it doesn't ask for is still in `input`.
+
+*Files by name.* A program is lent a [`StandardDisk`](../../lib/std/world/disk.hthr): what Linux will answer, and one page. `open` puts the name into the page, with a zero behind it, and an opened file takes the page along for what comes, and the answers too. `close` brings both back. So nothing has to say that two files are apart: a second `open` would need the page as it was before, and that is refused as for any buffer. The three calls behind it are in [`files`](../../lib/native/files.hthr). Each tests what Linux would be told, and answers `EINVAL` itself if that makes no sense, such as closing a file below 3 (`LinuxCall::allowed`).
+
+*Routines that the library has* ([`routines`](../../lib/native/routines.hthr)). `Output::write` has two loops, one for a text that Linux takes in parts and one for signals. Every place that writes calls one routine for it, so a program with ten messages has these loops once.
+
+*A `return` out of a loop* gives a choice in a choice: whether the loop goes on, and whether the function does. In a function that is lent a thing, the inner choice has that thing in it, and no register holds one. So the reader moves the match on it into the arms of the match that makes it: `match (match x { p => a, q => b }) { … }` becomes `match x { p => match a { … }, q => match b { … } }`, and each way out goes at once where it leads. The equation has one `Refl()` for each arm (`inward` in `read/choice.rs`). [Out of two loops](../../issues/native-return-out-of-two-loops.md) that isn't enough. It is the same for `disk.open(name)`, which gives a file or an error, and the disk: `(match x { p => (a, s), q => (b, t) }).fst` is `match x { p => a, q => b }`.
+
 *A part of a buffer.* `read` says how many bytes came, and the next `write` sends that many. For that there are two operations, `prefix` (the first `n`) and `suffix` (all but the first `n`). They make no new buffer: the part has the number and the version of the whole one, so a store
 into the whole one makes the part old. Both are allowed only if `n` is at most the length. So `prefix` is no instruction at all, since `n` is the new length, and `suffix` is an addition and a subtraction, with a shift before them if the items are wider than a byte ([`part_of_buffer`](../../lib/native/machine/part_of_buffer.hthr)).
 
@@ -1935,7 +1948,7 @@ In Heather these are `take(xs, n)` and `drop(xs, n)`, with a test in front unles
 
 *A text to its end.* Linux may take a part of a text, and a signal can come first. `File::send_all` deals with both and calls itself after each. [`sending`](../../lib/native/sending.hthr) proves that it is two loops, one inside the other, and the reader reads those in its place. So it needs no stack.
 
-Each output has one routine for this, `Output::send_all` and `Errors::send_all`, and every use calls it. Copied into `main` at each place, a program with arguments and an input took more steps than one proof may.
+Each output has one routine for this, `Output::write` and `Errors::write`, and every use calls it. Copied into `main` at each place, a program with arguments and an input took more steps than one proof may.
 
 *The arguments of a program.* `fn main(args: List<Text>, out: &mut Output)` gets them, and `for a in args { … }` goes over them. Linux has put them on the stack: how many texts there are, then the address of each, and somewhere behind that the texts, each with a zero byte after it. The first one is the name of the program.
 
@@ -1960,7 +1973,7 @@ let status := errors.status_of(answer);      // 0, or a line on the errors and 1
 - **The line is `why.text` and a newline,** as in every other program: `no space left`, or `error 104`. A program without memory of its own can't put such a text together, so [`tell`](../../lib/std/world/tell.hthr) sends it in pieces, and a number digit by digit. [`File::sends_error`](../../lib/std/world/tells.hthr) proves that what arrives is that line, or a beginning of it if there was trouble with the errors too. It holds for whatever keeps what it was sent, such as a file on a disk or the pretended Linux of the tests.
 - **It doesn't have the name of the program in front yet,** as in `cat: no space left` (question 158). For that a program without `args` has to look at the stack too.
 
-**What is left.** Files and an output with a buffer ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
+**What is left.** An output with a buffer, and room for more than one page ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 

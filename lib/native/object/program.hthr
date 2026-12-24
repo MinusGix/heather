@@ -72,9 +72,4 @@ namespace Native {
             answers_there(own, base, o, parts, file_answers(own, base, all, FileFits::mk(rules, each, t.fst, more.snd), there), f, found, none, vs, r, goes)
         })
     }
-
-    // A program that Linux starts, made in pieces.
-    fn Standalone::in_pieces(all: Contents, name: Nat, room: Room, lent: List<Lent>, status: Bool) → Standalone { Standalone { parts: routines(all), code: all.compiled, name: name, room: room, lent: lent, status: status } }
-
-    theorem Standalone::pieces_right(rules: Optimize::Rules(), all: Contents, each: AllMade(rules, all.given, all.entrances, layout_in(true, all), all.placed), name: Nat, room: Room, lent: List<Lent>, status: Bool): (Standalone::in_pieces(all, name, room, lent, status)).Right { pieces_compile(rules, all, each) }
 }

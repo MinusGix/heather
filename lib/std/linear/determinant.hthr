@@ -1,0 +1,954 @@
+// The determinant, over any commutative ring, without division.
+//
+//     det_mul                 det(A * B) ≈ det(A) * det(B)
+//     Alternating::is_det     a function that is linear in each row, and 0 if two neighbouring rows are equal, is `det` times a number
+//     det_transpose           det(Aᵀ) ≈ det(A)
+//     Matrix::inverse_of_det  over a field, `A` has an inverse exactly if `det(A)` isn't 0
+//     find_det                computes it with elimination, and proves that it is the one
+//
+// `is_det` is the main theorem, and `det_mul` follows from it in one line. The laws, with neighbouring rows, are those of Artin's Algebra. After `det_alternating`, nobody
+// looks at the definition of `det` any more.
+export import self::inverse;
+import std::algebra::ring;
+import std::core;
+
+// # The definition
+
+// Without row `p` and without the first column.
+fn Matrix::minor<K>({ m, n: ℕ }, A: Matrix<K, Succ(m), Succ(n)>, p: ℕ) → Matrix<K, m, n> { A.others().without_row(p) }
+
+theorem Matrix::minor_at<K>({ m, n: ℕ }, { A: Matrix<K, Succ(m), Succ(n)> }, { p, i, j: ℕ }, { row: i < m }, { column: j < n }):
+    (A.minor(p))[i, j] = {
+        have there := skip_below(p, row);
+        A[skip(p, i), Succ(j)]
+    } {
+        rw(Matrix::minor, Matrix::without_row_at, Matrix::others_at);
+        Refl()
+    }
+
+theorem Matrix::minor_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, Succ(m), Succ(n)> }, h: A ≈ B, { p: ℕ }): A.minor(p) ≈ B.minor(p) {
+    λ i j row column => {
+        rw(Matrix::minor_at, Matrix::minor_at);
+        h(skip(p, i), Succ(j), skip_below(p, row), by omega)
+    }
+}
+
+register rw Matrix::minor_congr;
+
+// Neither row `p` counts nor the first column.
+theorem Matrix::minor_same<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, Succ(m), Succ(n)> }, { p: ℕ }, h: ∀ i, j: ℕ, ∀ row: i < Succ(m), ∀ column: j < n, ¬(i = p) → A[i, Succ(j)] ≈ B[i, Succ(j)]): A.minor(p) ≈ B.minor(p) {
+    λ i j row column => {
+        rw(Matrix::minor_at, Matrix::minor_at);
+        h(skip(p, i), j, skip_below(p, row), column, by ground(skip))
+    }
+}
+
+// By the first column: `A[0, 0] * det(…) - A[1, 0] * det(…) + …`.
+fn det<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>) → K {
+    match n generalizing (A) {
+        0 => 1,
+        k + 1 with (smaller) => ∑ i < Succ(k), (-1) ^ i * A[i, 0] * smaller(A.minor(i)),
+    }
+}
+
+theorem det_two<K: CommRing>(a, b, c, d: K): det([[a, b], [c, d]]) ≈ a * d - b * c {
+    have sum: 0 + (-1) ^ 0 * a * (0 + (-1) ^ 0 * d * 1) + (-1) ^ 1 * c * (0 + (-1) ^ 0 * b * 1) ≈ a * d - b * c := by ring;
+    sum
+}
+
+theorem det_three: det(([[6, 1, 1], [4, -2, 5], [2, 8, 7]]: Matrix<Int, 3, 3>)) = -306 { Refl() }
+
+theorem det_congr<K: CommRing>({ n: ℕ }, { A, B: Matrix<K, n, n> }, h: A ≈ B): det(A) ≈ det(B) {
+    match n generalizing (A, B, h) {
+        0 => K.refl(1),
+        k + 1 with (ih) => K.sum_congr(Succ(k), λ i row => K.mul_congr(K.mul_congr(K.refl, h(i, 0, row, by omega)), ih(_, _, Matrix::minor_congr(h)))),
+    }
+}
+
+register rw det_congr;
+
+// # Functions of the rows
+
+// Row `p` of `C` is `c` times row `p` of `A`, plus row `p` of `B`. All other rows of the three are the same.
+fn RowSum<K: CommRing>({ m, n: ℕ }, A, B, C: Matrix<K, m, n>, p: ℕ, c: K) → Sort {
+    ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, (i = p → C[i, j] ≈ A[i, j] * c + B[i, j]) ∧ (¬(i = p) → A[i, j] ≈ C[i, j] ∧ B[i, j] ≈ C[i, j])
+}
+
+// A number for each matrix that is linear in each row, and 0 if two neighbouring rows are equal.
+struct Alternating<K: CommRing, m: ℕ, n: ℕ>(D: Matrix<K, m, n> → K) {
+    congr: ∀ { A, B: Matrix<K, m, n> }, A ≈ B → D(A) ≈ D(B),
+    linear: ∀ { A, B, C: Matrix<K, m, n> }, ∀ { p: ℕ }, ∀ { c: K }, p < m → RowSum(A, B, C, p, c) → D(C) ≈ D(A) * c + D(B),
+    equal: ∀ A: Matrix<K, m, n>, ∀ p: ℕ, ∀ inside: Succ(p) < m, (∀ j: ℕ, ∀ column: j < n, A[p, j] ≈ A[Succ(p), j]) → D(A) ≈ 0,
+}
+
+// Without row `i`, which isn't row `p`, the row that was `p` is row `skip_back(i, p)`.
+theorem RowSum::minor<K: CommRing>({ m, n: ℕ }, { A, B, C: Matrix<K, Succ(m), Succ(n)> }, { p: ℕ }, { c: K }, h: RowSum(A, B, C, p, c), i: ℕ, other: ¬(i = p)): RowSum(A.minor(i), B.minor(i), C.minor(i), skip_back(i, p), c) {
+    λ r j row column => {
+        have ⟨at_p, others⟩ := h(skip(i, r), Succ(j), skip_below(i, row), by omega);
+        rw(Matrix::minor_at, Matrix::minor_at, Matrix::minor_at);
+        ⟨λ same => at_p(by ground(skip, skip_back, same, other)), λ apart => others(λ same => apart(by ground(skip, skip_back, same, other)))⟩
+    }
+}
+
+theorem det_linear<K: CommRing>({ n: ℕ }, { A, B, C: Matrix<K, n, n> }, { p: ℕ }, { c: K }, inside: p < n, h: RowSum(A, B, C, p, c)): det(C) ≈ det(A) * c + det(B) {
+    match n generalizing (A, B, C, p, inside, h) {
+        0 => false_elim(by omega),
+        k + 1 with (ih) => {
+            let term := λ(E: Matrix<K, Succ(k), Succ(k)>, i: ℕ, row: i < Succ(k)) => (-1) ^ i * E[i, 0] * det(E.minor(i));
+            have each: (∀ i: ℕ, ∀ row: i < Succ(k), term(C, i, row) ≈ term(A, i, row) * c + term(B, i, row)) := λ i row => {
+                have ⟨at_p, others⟩ := h(i, 0, row, by omega);
+                if here: i = p {
+                    // The other rows are the same.
+                    have from_a: A.minor(i) ≈ C.minor(i) := Matrix::minor_same(λ r j low column other => ((h(r, Succ(j), low, by omega)).right(λ same => other(same.trans(here.symm)))).left);
+                    have from_b: B.minor(i) ≈ C.minor(i) := Matrix::minor_same(λ r j low column other => ((h(r, Succ(j), low, by omega)).right(λ same => other(same.trans(here.symm)))).right);
+                    by ring(at_p(here), det_congr(from_a), det_congr(from_b))
+                } else {
+                    have minors := ih(A.minor(i), B.minor(i), C.minor(i), skip_back(i, p), by ground(skip_back, inside, row, here), h.minor(i, here));
+                    by ring((others(here)).left, (others(here)).right, minors)
+                }
+            };
+            calc {
+                det(C) ≈ K.sum(Succ(k), λ i row => term(A, i, row) * c + term(B, i, row)) := K.sum_congr(Succ(k), each),
+                ≈ K.sum(Succ(k), λ i row => term(A, i, row) * c) + det(B) := K.sum_add(Succ(k), _, _),
+                ≈ det(A) * c + det(B) := K.add_congr(K.symm(K.sum_mul(Succ(k), _, c)), K.refl),
+            }
+        },
+    }
+}
+
+// Rows `p` and `p + 1` have the same minor, and their terms cancel. The other minors have two equal rows too.
+theorem det_equal<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, p: ℕ, inside: Succ(p) < n, same: ∀ j: ℕ, ∀ column: j < n, A[p, j] ≈ A[Succ(p), j]): det(A) ≈ 0 {
+    match n generalizing (A, p, inside, same) {
+        0 => false_elim(by omega),
+        k + 1 with (ih) => {
+            have others: (∀ i: ℕ, ∀ row: i < Succ(k), ¬(i = p) → ¬(i = Succ(p)) → (-1) ^ i * A[i, 0] * det(A.minor(i)) ≈ 0) := λ i row a b => {
+                let q := skip_back(i, p);
+                have low: Succ(q) < k := by ground(skip_back, inside, row, a, b);
+                have gone: det(A.minor(i)) ≈ 0 := ih(A.minor(i), q, low, λ j column => {
+                    rw(Matrix::minor_at, Matrix::minor_at);
+                    have at_p: skip(i, q) = p := by ground(skip, skip_back, a);
+                    have at_next: skip(i, Succ(q)) = Succ(p) := by ground(skip, skip_back, a, b);
+                    rw(at_p, at_next);
+                    same(Succ(j), by omega)
+                });
+                by ring(gone)
+            };
+            have minors: A.minor(p) ≈ A.minor(Succ(p)) := λ r j row column => {
+                rw(Matrix::minor_at, Matrix::minor_at);
+                if here: r = p {
+                    have one: skip(p, r) = Succ(p) := by ground(skip, here);
+                    have other: skip(Succ(p), r) = p := by ground(skip, here);
+                    rw(one, other);
+                    K.symm(same(Succ(j), by omega))
+                } else {
+                    have both: skip(p, r) = skip(Succ(p), r) := by ground(skip, here);
+                    by rw(both)
+                }
+            };
+            calc {
+                det(A) ≈ (-1) ^ p * A[p, 0] * det(A.minor(p)) + (-1) ^ Succ(p) * A[Succ(p), 0] * det(A.minor(Succ(p))) := K.sum_pair(p, inside, others),
+                ≈ 0 := by ring(same(0, by omega), det_congr(minors)),
+            }
+        },
+    }
+}
+
+fn det_alternating<K: CommRing, n: ℕ> → Alternating<K, n, n>(det) { Alternating { congr: λ A B h => det_congr(h), linear: λ A B C p c inside h => det_linear(inside, h), equal: det_equal } }
+
+// # Moving rows
+
+fn swap(p, i: ℕ) → ℕ { if i = p { Succ(p) } else { if i = Succ(p) { p } else { i } } }
+
+theorem swap_inside({ m, p, i: ℕ }, inside: Succ(p) < m, row: i < m): swap(p, i) < m { by ground(swap, inside, row) }
+
+namespace Matrix<K>({ m, n: ℕ }) {
+    // Rows `p` and `p + 1` change places.
+    fn swapped(A: Matrix<K, m, n>, p: ℕ, inside: Succ(p) < m) → Matrix<K, m, n> {
+        Matrix::build(λ i j row column => {
+            have there := swap_inside(inside, row);
+            A[swap(p, i), j]
+        })
+    }
+
+    theorem swapped_at({ A: Matrix<K, m, n> }, { p, i, j: ℕ }, { inside: Succ(p) < m }, { row: i < m }, { column: j < n }):
+        (A.swapped(p, inside))[i, j] = {
+            have there := swap_inside(inside, row);
+            A[swap(p, i), j]
+        } {
+            Matrix::build_at.trans(Refl())
+        }
+
+    // `x` in place of row `p`.
+    fn with_row(A: Matrix<K, m, n>, p: ℕ, x: Vector<K, n>) → Matrix<K, m, n> { Matrix::build(λ i j row column => if i = p { x[j] } else { A[i, j] }) }
+
+    theorem with_row_at({ A: Matrix<K, m, n> }, { p, i, j: ℕ }, { x: Vector<K, n> }, { row: i < m }, { column: j < n }): (A.with_row(p, x))[i, j] = if i = p { x[j] } else { A[i, j] } { Matrix::build_at }
+
+    theorem with_row_here({ A: Matrix<K, m, n> }, { p, i, j: ℕ }, { x: Vector<K, n> }, { row: i < m }, { column: j < n }, here: i = p): (A.with_row(p, x))[i, j] = x[j] { Matrix::with_row_at.trans(Condition::taken(here)) }
+
+    theorem with_row_elsewhere({ A: Matrix<K, m, n> }, { p, i, j: ℕ }, { x: Vector<K, n> }, { row: i < m }, { column: j < n }, other: ¬(i = p)): (A.with_row(p, x))[i, j] = A[i, j] { Matrix::with_row_at.trans(Condition::skipped(other)) }
+}
+
+// `0 = D(x + y, x + y) = D(x, x) + D(x, y) + D(y, x) + D(y, y) = D(x, y) + D(y, x)`, for the rows `p` and `p + 1`.
+theorem Alternating::exchange<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> → K }, h: Alternating<K, m, n>(D), A: Matrix<K, m, n>, p: ℕ, inside: Succ(p) < m): D(A.swapped(p, inside)) ≈ -D(A) {
+    let q := Succ(p);
+    let x := A.row(p);
+    let y := A.row(q);
+    let two := λ(x, y: Vector<K, n>) => A.with_row(p, x).with_row(q, y);
+    have two_at: (∀ x, y: Vector<K, n>, ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, (two(x, y))[i, j] = if i = p { x[j] } else { if i = q { y[j] } else { A[i, j] } }) := λ x y i j row column => {
+        rw(Matrix::with_row_at, Matrix::with_row_at);
+        if a: i = p { if b: i = q { false_elim(by omega) } else { Refl() } } else { Refl() }
+    };
+    have equal: (∀ z: Vector<K, n>, D(two(z, z)) ≈ 0) := λ z => h.equal(two(z, z), p, inside, λ j column => {
+        have at_p: (two(z, z))[p, j] = z[j] := {
+            rw(two_at);
+            by ground
+        };
+        have at_q: (two(z, z))[q, j] = z[j] := {
+            rw(two_at);
+            by ground
+        };
+        rw(at_p, at_q);
+        K.refl
+    });
+    have second: (∀ z: Vector<K, n>, D(two(z, x + y)) ≈ D(two(z, x)) * 1 + D(two(z, y))) := λ z => h.linear(p := q, inside, λ i j row column => {
+        rw(two_at, two_at, two_at);
+        if at_p: i = p { ⟨λ at_q => false_elim(by omega), λ _ => ⟨K.refl, K.refl⟩⟩ } else {
+            if at_q: i = q {
+                rw(Vector::add_at);
+                ⟨λ _ => by ring, λ other => false_elim(other(at_q))⟩
+            } else { ⟨λ here => false_elim(at_q(here)), λ _ => ⟨K.refl, K.refl⟩⟩ }
+        }
+    });
+    have first: (∀ z: Vector<K, n>, D(two(x + y, z)) ≈ D(two(x, z)) * 1 + D(two(y, z))) := λ z => h.linear(p := p, by omega, λ i j row column => {
+        rw(two_at, two_at, two_at);
+        if at_p: i = p {
+            rw(Vector::add_at);
+            ⟨λ _ => by ring, λ other => false_elim(other(at_p))⟩
+        } else { ⟨λ here => false_elim(at_p(here)), λ _ => ⟨K.refl, K.refl⟩⟩ }
+    });
+    have before: D(two(x, y)) ≈ D(A) := h.congr(λ i j row column => {
+        rw(two_at, Matrix::row_at, Matrix::row_at);
+        if at_p: i = p { by rw(at_p.symm) } else { if at_q: i = q { by rw(at_q.symm) } else { K.refl } }
+    });
+    have after: D(two(y, x)) ≈ D(A.swapped(p, inside)) := h.congr(λ i j row column => {
+        rw(two_at, Matrix::row_at, Matrix::row_at, Matrix::swapped_at);
+        if at_p: i = p {
+            have moved: swap(p, i) = Succ(p) := by ground(swap, at_p);
+            by rw(moved)
+        } else {
+            if at_q: i = q {
+                have moved: swap(p, i) = p := by ground(swap, at_q);
+                by rw(moved)
+            } else {
+                have moved: swap(p, i) = i := by ground(swap, at_p, at_q);
+                by rw(moved)
+            }
+        }
+    });
+    by ring(before, after, equal(x + y), equal(x), equal(y), first(x + y), second(x), second(y))
+}
+
+// Two equal rows, wherever they are: exchanges bring the lower one up until it is below the other.
+theorem Alternating::equal_below<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> → K }, h: Alternating<K, m, n>(D), A: Matrix<K, m, n>, p, q: ℕ, order: p < q, inside: q < m, same: ∀ j: ℕ, ∀ column: j < n, A[p, j] ≈ A[q, j]): D(A) ≈ 0 {
+    match q generalizing (A, order, inside, same) {
+        0 => false_elim(by omega),
+        r + 1 with (ih) => if beside: p = r {
+            h.equal(A, p, by omega, λ j column => {
+                have next: Succ(p) = Succ(r) := by omega;
+                rw(next);
+                same(j, column)
+            })
+        } else {
+            have low: r < m := by omega;
+            have gone: D(A.swapped(r, inside)) ≈ 0 := ih(A.swapped(r, inside), by omega, low, λ j column => {
+                have at_p: swap(r, p) = p := by ground(swap, order, beside);
+                have at_r: swap(r, r) = Succ(r) := by ground(swap);
+                rw(Matrix::swapped_at, Matrix::swapped_at, at_p, at_r);
+                same(j, column)
+            });
+            by ring(gone, h.exchange(A, r, inside))
+        },
+    }
+}
+
+theorem Alternating::equal_rows<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> → K }, h: Alternating<K, m, n>(D), A: Matrix<K, m, n>, p, q: ℕ, inside: p < m, below: q < m, apart: ¬(p = q), same: ∀ j: ℕ, ∀ column: j < n, A[p, j] ≈ A[q, j]): D(A) ≈ 0 {
+    if order: p < q { h.equal_below(A, p, q, order, below, same) } else { h.equal_below(A, q, p, by omega, inside, λ j column => K.symm(same(j, column))) }
+}
+
+// Row `r` first, and then the others.
+fn to_top(r, i: ℕ) → ℕ {
+    match i {
+        0 => r,
+        k + 1 => skip(r, k),
+    }
+}
+
+theorem to_top_inside({ m, r, i: ℕ }, inside: r < Succ(m), row: i < Succ(m)): to_top(r, i) < Succ(m) { by ground(to_top, skip, inside, row) }
+
+theorem Alternating::bring_to_top<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), n> → K }, h: Alternating<K, Succ(m), n>(D), A, B: Matrix<K, Succ(m), n>, r: ℕ, inside: r < Succ(m), rows: ∀ i, j: ℕ, ∀ row: i < Succ(m), ∀ column: j < n, ∀ there: to_top(r, i) < Succ(m), B[i, j] ≈ A[to_top(r, i), j]): D(A) ≈ (-1) ^ r * D(B) {
+    match r generalizing (A, inside, rows) {
+        0 => {
+            have same: B ≈ A := λ i j row column => {
+                have here: to_top(0, i) = i := by ground(to_top, skip);
+                K.trans(rows(i, j, row, column, to_top_inside(inside, row)), by rw(here))
+            };
+            by ring(h.congr(same))
+        },
+        q + 1 with (ih) => {
+            have before := ih(A.swapped(q, inside), by omega, λ i j row column there => {
+                rw(Matrix::swapped_at);
+                have moved: to_top(Succ(q), i) = swap(q, to_top(q, i)) := by ground(to_top, swap, skip);
+                K.trans(rows(i, j, row, column, to_top_inside(inside, row)), by rw(moved))
+            });
+            by ring(before, h.exchange(A, q, inside))
+        },
+    }
+}
+
+// # Taking a row from the others
+
+// The first `q` entries, and then 0.
+fn Vector::upto<K: Semiring>({ m: ℕ }, c: Vector<K, m>, q: ℕ) → Vector<K, m> { Vector::build(λ i inside => if i < q { c[i] } else { 0 }) }
+
+theorem Vector::upto_at<K: Semiring>({ m: ℕ }, { c: Vector<K, m> }, { q, i: ℕ }, { inside: i < m }): (c.upto(q))[i] = if i < q { c[i] } else { 0 } { Vector::build_at }
+
+namespace Vector<K: Semiring>({ m: ℕ }) {
+    theorem upto_low(c: Vector<K, m>, { q, i: ℕ }, { inside: i < m }, low: i < q): (c.upto(q))[i] = c[i] { Vector::upto_at.trans(Condition::taken(low)) }
+
+    theorem upto_high(c: Vector<K, m>, { q, i: ℕ }, { inside: i < m }, high: ¬(i < q)): (c.upto(q))[i] = 0 { Vector::upto_at.trans(Condition::skipped(high)) }
+
+    // Only entry `q` is new.
+    theorem upto_next(c: Vector<K, m>, { q, i: ℕ }, { inside: i < m }, other: ¬(i = q)): (c.upto(Succ(q)))[i] = (c.upto(q))[i] {
+        rw(Vector::upto_at, Vector::upto_at);
+        by ground(other)
+    }
+
+    theorem upto_zero(c: Vector<K, m>, { q, i: ℕ }, { inside: i < m }, zero: c[i] ≈ 0): (c.upto(q))[i] ≈ 0 { if low: i < q { by rw(c.upto_low(low), zero) } else { by rw(c.upto_high(low)) } }
+}
+
+// Multiples of row `p` can be taken from the other rows: that would only count if row `p` were there twice.
+theorem Alternating::take_rows<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> → K }, h: Alternating<K, m, n>(D), A: Matrix<K, m, n>, p: ℕ, inside: p < m, c: Vector<K, m>, zero: c[p] ≈ 0, q: ℕ, enough: q <= m):
+    D(A.take_row(p, inside, c.upto(q))) ≈ D(A)
+{
+    match q {
+        0 => {
+            have same: A.take_row(p, inside, c.upto(0)) ≈ A := λ i j row column => {
+                rw(Matrix::take_row_at, Vector::upto_at);
+                by ring
+            };
+            h.congr(same)
+        },
+        s + 1 with (ih) => {
+            let before := A.take_row(p, inside, c.upto(s));
+            let after := A.take_row(p, inside, c.upto(Succ(s)));
+            have low: s < m := by omega;
+            have step: D(after) ≈ D(before) := if here: p = s {
+                have same: after ≈ before := λ i j row column => {
+                    rw(Matrix::take_row_at, Matrix::take_row_at);
+                    if at_s: i = s {
+                        have none: c[i] ≈ 0 := by rw(at_s.trans(here.symm), zero);
+                        by rw(c.upto_zero(none), c.upto_zero(none))
+                    } else { by rw(c.upto_next(at_s)) }
+                };
+                h.congr(same)
+            } else {
+                let twice := before.with_row(s, A.row(p));
+                have none: D(twice) ≈ 0 := h.equal_rows(twice, p, s, inside, low, here, λ j column => {
+                    rw(Matrix::with_row_here(Refl(s)), Matrix::with_row_elsewhere(here), Matrix::row_at, Matrix::take_row_at, c.upto_zero(zero));
+                    by ring
+                });
+                have sum: RowSum(twice, before, after, s, -c[s]) := λ i j row column => {
+                    rw(Matrix::take_row_at, Matrix::take_row_at);
+                    if at_s: i = s {
+                        have now: i < Succ(s) := by omega;
+                        have before: ¬(i < s) := by omega;
+                        rw(Matrix::with_row_here(at_s), Matrix::row_at, c.upto_low(now), c.upto_high(before), at_s);
+                        ⟨λ _ => by ring, λ other => false_elim(other(Refl()))⟩
+                    } else {
+                        rw(Matrix::with_row_elsewhere(at_s), Matrix::take_row_at, c.upto_next(at_s));
+                        ⟨λ here => false_elim(at_s(here)), λ _ => ⟨K.refl, K.refl⟩⟩
+                    }
+                };
+                by ring(h.linear(low, sum), none)
+            };
+            K.trans(step, ih(by omega))
+        },
+    }
+}
+
+// `c` with 0 at `p`.
+fn Vector::except<K: Semiring>({ m: ℕ }, c: Vector<K, m>, p: ℕ) → Vector<K, m> { Vector::build(λ i inside => if i = p { 0 } else { c[i] }) }
+
+namespace Vector<K: Semiring>({ m: ℕ }) {
+    theorem except_here(c: Vector<K, m>, { p: ℕ }, { inside: p < m }): (c.except(p))[p] = 0 { Vector::build_at.trans(Condition::taken(Refl(p))) }
+
+    theorem except_elsewhere(c: Vector<K, m>, { p, i: ℕ }, { inside: i < m }, other: ¬(i = p)): (c.except(p))[i] = c[i] { Vector::build_at.trans(Condition::skipped(other)) }
+}
+
+// All at once.
+theorem Alternating::take_row<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> → K }, h: Alternating<K, m, n>(D), A: Matrix<K, m, n>, p: ℕ, inside: p < m, c: Vector<K, m>): D(A.take_row(p, inside, c.except(p))) ≈ D(A) {
+    let c' := c.except(p);
+    have all: A.take_row(p, inside, c'.upto(m)) ≈ A.take_row(p, inside, c') := λ i j row column => by rw(Matrix::take_row_at, Matrix::take_row_at, c'.upto_low(row));
+    by ring(h.congr(all), h.take_rows(A, p, inside, c', K.same_of_eq(c.except_here), m, by omega))
+}
+
+// # By the first column
+
+namespace Matrix<K: Semiring>({ m, n: ℕ }) {
+    // `B` with a column of zeros before it.
+    fn padded(B: Matrix<K, m, n>) → Matrix<K, m, Succ(n)> {
+        Matrix::build(λ i j row column => match j {
+            0 => 0,
+            l + 1 => B[i, l],
+        })
+    }
+
+    // And with the row `1, 0, 0, …` above that.
+    fn corner(B: Matrix<K, m, n>) → Matrix<K, Succ(m), Succ(n)> {
+        Matrix::build(λ i j row column => match i {
+            0 => match j {
+                0 => 1,
+                _ + 1 => 0,
+            },
+            k + 1 => match j {
+                0 => 0,
+                l + 1 => B[k, l],
+            },
+        })
+    }
+
+    theorem padded_first({ B: Matrix<K, m, n> }, { i: ℕ }, { row: i < m }): (B.padded())[i, 0] = 0 { Matrix::build_at.trans(Refl()) }
+
+    theorem padded_rest({ B: Matrix<K, m, n> }, { i, j: ℕ }, { row: i < m }, { column: Succ(j) < Succ(n) }): (B.padded())[i, Succ(j)] = B[i, j] { Matrix::build_at.trans(Refl()) }
+
+    theorem corner_one({ B: Matrix<K, m, n> }): (B.corner())[0, 0] = 1 { Matrix::build_at.trans(Refl()) }
+
+    theorem corner_right({ B: Matrix<K, m, n> }, { j: ℕ }, { column: Succ(j) < Succ(n) }): (B.corner())[0, Succ(j)] = 0 { Matrix::build_at.trans(Refl()) }
+
+    theorem corner_below({ B: Matrix<K, m, n> }, { i: ℕ }, { row: Succ(i) < Succ(m) }): (B.corner())[Succ(i), 0] = 0 { Matrix::build_at.trans(Refl()) }
+
+    theorem corner_rest({ B: Matrix<K, m, n> }, { i, j: ℕ }, { row: Succ(i) < Succ(m) }, { column: Succ(j) < Succ(n) }): (B.corner())[Succ(i), Succ(j)] = B[i, j] { Matrix::build_at.trans(Refl()) }
+}
+
+theorem Matrix::corner_congr<K: Semiring>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B): A.corner() ≈ B.corner() {
+    λ i j row column => match i {
+        0 => match j {
+            0 => by rw(Matrix::corner_one, Matrix::corner_one),
+            _ + 1 => by rw(Matrix::corner_right, Matrix::corner_right),
+        },
+        k + 1 => match j {
+            0 => by rw(Matrix::corner_below, Matrix::corner_below),
+            l + 1 => by rw(Matrix::corner_rest, Matrix::corner_rest, h),
+        },
+    }
+}
+
+theorem Matrix::padded_congr<K: Semiring>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B): A.padded() ≈ B.padded() {
+    λ i j row column => match j {
+        0 => by rw(Matrix::padded_first, Matrix::padded_first),
+        l + 1 => by rw(Matrix::padded_rest, Matrix::padded_rest, h),
+    }
+}
+
+// If row `r` is `1, 0, 0, …`, take it to the top, and take its multiples from the others.
+theorem Alternating::unit_row<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), Succ(n)> → K }, h: Alternating<K, Succ(m), Succ(n)>(D), A: Matrix<K, Succ(m), Succ(n)>, r: ℕ, inside: r < Succ(m), one: A[r, 0] ≈ 1, zeros: ∀ j: ℕ, ∀ column: j < n, A[r, Succ(j)] ≈ 0):
+    D(A) ≈ (-1) ^ r * D(A.minor(r).corner())
+{
+    let c := A.first().except(r);
+    let E := A.take_row(r, inside, c);
+    have moved: D(E) ≈ (-1) ^ r * D(A.minor(r).corner()) := h.bring_to_top(E, A.minor(r).corner(), r, inside, λ i j row column there => {
+        rw(Matrix::take_row_at);
+        match i {
+            0 => {
+                have top: (A.minor(r).corner())[0, j] ≈ A[r, j] - c[r] * A[r, j] := {
+                    rw(A.first().except_here);
+                    match j {
+                        0 => {
+                            rw(Matrix::corner_one, one);
+                            by ring
+                        },
+                        l + 1 => {
+                            rw(Matrix::corner_right, zeros(l, by omega));
+                            by ring
+                        },
+                    }
+                };
+                top
+            },
+            k + 1 => {
+                have low := skip_below(r, row);
+                have other: ¬(skip(r, k) = r) := by ground(skip);
+                have below: (A.minor(r).corner())[Succ(k), j] ≈ A[skip(r, k), j] - c[skip(r, k)] * A[r, j] := {
+                    rw(A.first().except_elsewhere(other), Matrix::first, Matrix::column_at);
+                    match j {
+                        0 => {
+                            rw(Matrix::corner_below, one);
+                            by ring
+                        },
+                        l + 1 => {
+                            rw(Matrix::corner_rest, Matrix::minor_at, zeros(l, by omega));
+                            by ring
+                        },
+                    }
+                };
+                below
+            },
+        }
+    });
+    by ring(moved, h.take_row(A, r, inside, A.first()))
+}
+
+namespace Matrix<K: Semiring>({ m, n: ℕ }) {
+    // The first `q` rows begin with 0.
+    fn cleared(A: Matrix<K, m, Succ(n)>, q: ℕ) → Matrix<K, m, Succ(n)> { Matrix::build(λ i j row column => if i < q { (A.others().padded())[i, j] } else { A[i, j] }) }
+
+    theorem cleared_below(A: Matrix<K, m, Succ(n)>, { q, i, j: ℕ }, { row: i < m }, { column: j < Succ(n) }, low: i < q): (A.cleared(q))[i, j] = (A.others().padded())[i, j] { Matrix::build_at.trans(Condition::taken(low)) }
+
+    theorem cleared_above(A: Matrix<K, m, Succ(n)>, { q, i, j: ℕ }, { row: i < m }, { column: j < Succ(n) }, high: ¬(i < q)): (A.cleared(q))[i, j] = A[i, j] { Matrix::build_at.trans(Condition::skipped(high)) }
+
+    // Only row `q` is new.
+    theorem cleared_next(A: Matrix<K, m, Succ(n)>, { q, i, j: ℕ }, { row: i < m }, { column: j < Succ(n) }, other: ¬(i = q)): (A.cleared(Succ(q)))[i, j] = (A.cleared(q))[i, j] {
+        if low: i < q {
+            have low': i < Succ(q) := by omega;
+            A.cleared_below(low').trans(A.cleared_below(low).symm)
+        } else {
+            have high: ¬(i < Succ(q)) := by omega;
+            A.cleared_above(high).trans(A.cleared_above(low).symm)
+        }
+    }
+
+    // Only the first column changes.
+    theorem cleared_rest(A: Matrix<K, m, Succ(n)>, { q, i, j: ℕ }, { row: i < m }, { column: Succ(j) < Succ(n) }): (A.cleared(q))[i, Succ(j)] = A[i, Succ(j)] {
+        if low: i < q { A.cleared_below(low).trans(Matrix::padded_rest.trans(Matrix::others_at)) } else { A.cleared_above(low) }
+    }
+}
+
+// Row `r` is `A[r, 0]` times `1, 0, 0, …`, plus the row that begins with 0.
+theorem Alternating::by_first_column<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), Succ(n)> → K }, h: Alternating<K, Succ(m), Succ(n)>(D), A: Matrix<K, Succ(m), Succ(n)>, q: ℕ, enough: q <= Succ(m)):
+    D(A) ≈ (∑ r < q, (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.cleared(q))
+{
+    match q {
+        0 => {
+            have same: A.cleared(0) ≈ A := λ i j row column => K.same_of_eq(A.cleared_above(by omega));
+            by ring(h.congr(same))
+        },
+        s + 1 with (ih) => {
+            have low: s < Succ(m) := by omega;
+            let e: Vector<K, Succ(n)> := Vector::on_top(1, 0);
+            let peeled := A.cleared(s).with_row(s, e);
+            have sum: RowSum(peeled, A.cleared(Succ(s)), A.cleared(s), s, A[s, 0]) := λ i j row column => if at_s: i = s {
+                have high: ¬(i < s) := by omega;
+                have now: i < Succ(s) := by omega;
+                rw(A.cleared_above(high), A.cleared_below(now), Matrix::with_row_here(at_s));
+                ⟨λ _ => match j {
+                    0 => {
+                        rw(Vector::on_top_first, Matrix::padded_first, at_s);
+                        by ring
+                    },
+                    l + 1 => {
+                        rw(Vector::on_top_next, Vector::zero_at, Matrix::padded_rest, Matrix::others_at, at_s);
+                        by ring
+                    },
+                }, λ other => false_elim(other(at_s))⟩
+            } else {
+                rw(Matrix::with_row_elsewhere(at_s), A.cleared_next(at_s));
+                ⟨λ here => false_elim(at_s(here)), λ _ => ⟨K.refl, K.refl⟩⟩
+            };
+            have is_minor: peeled.minor(s) ≈ A.minor(s) := Matrix::minor_same(λ i j row column other => by rw(Matrix::with_row_elsewhere(other), A.cleared_rest));
+            have unit: D(peeled) ≈ (-1) ^ s * D(peeled.minor(s).corner()) := h.unit_row(peeled, s, low, by rw(Matrix::with_row_here(Refl(s)), Vector::on_top_first), λ j column => by rw(Matrix::with_row_here(Refl(s)), Vector::on_top_next, Vector::zero_at));
+            have corner: D(peeled.minor(s).corner()) ≈ D(A.minor(s).corner()) := h.congr(Matrix::corner_congr(is_minor));
+            by ring(ih(by omega), h.linear(low, sum), unit, corner)
+        },
+    }
+}
+
+// # There is only one
+
+theorem RowSum::padded<K: CommRing>({ m, n: ℕ }, { A, B, C: Matrix<K, m, n> }, { p: ℕ }, { c: K }, h: RowSum(A, B, C, p, c)): RowSum(A.padded(), B.padded(), C.padded(), p, c) {
+    λ i j row column => match j {
+        0 => {
+            rw(Matrix::padded_first, Matrix::padded_first, Matrix::padded_first);
+            ⟨λ _ => by ring, λ _ => ⟨K.refl, K.refl⟩⟩
+        },
+        l + 1 => {
+            rw(Matrix::padded_rest, Matrix::padded_rest, Matrix::padded_rest);
+            h(i, l, row, by omega)
+        },
+    }
+}
+
+theorem RowSum::corner<K: CommRing>({ m, n: ℕ }, { A, B, C: Matrix<K, m, n> }, { p: ℕ }, { c: K }, h: RowSum(A, B, C, p, c)): RowSum(A.corner(), B.corner(), C.corner(), Succ(p), c) {
+    λ i j row column => match i {
+        0 => match j {
+            0 => {
+                rw(Matrix::corner_one, Matrix::corner_one, Matrix::corner_one);
+                ⟨λ here => false_elim(by omega), λ _ => ⟨K.refl, K.refl⟩⟩
+            },
+            l + 1 => {
+                rw(Matrix::corner_right, Matrix::corner_right, Matrix::corner_right);
+                ⟨λ here => false_elim(by omega), λ _ => ⟨K.refl, K.refl⟩⟩
+            },
+        },
+        k + 1 => match j {
+            0 => {
+                rw(Matrix::corner_below, Matrix::corner_below, Matrix::corner_below);
+                ⟨λ _ => by ring, λ _ => ⟨K.refl, K.refl⟩⟩
+            },
+            l + 1 => {
+                rw(Matrix::corner_rest, Matrix::corner_rest, Matrix::corner_rest);
+                have ⟨at_p, others⟩ := h(k, l, by omega, by omega);
+                ⟨λ here => at_p(by omega), λ other => others(by omega)⟩
+            },
+        },
+    }
+}
+
+// If `D` is such a function, so is `B ↦ D(B.padded())`.
+fn Alternating::padded<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, Succ(n)> → K }, h: Alternating<K, m, Succ(n)>(D)) → Alternating<K, m, n>(λ B => D(B.padded())) {
+    Alternating {
+        congr: λ A B same => h.congr(Matrix::padded_congr(same)),
+        linear: λ A B C p c inside sum => h.linear(inside, sum.padded()),
+        equal: λ A p inside same => h.equal(A.padded(), p, inside, λ j column => match j {
+            0 => by rw(Matrix::padded_first, Matrix::padded_first),
+            l + 1 => {
+                rw(Matrix::padded_rest, Matrix::padded_rest);
+                same(l, by omega)
+            },
+        }),
+    }
+}
+
+fn Alternating::corner<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), Succ(n)> → K }, h: Alternating<K, Succ(m), Succ(n)>(D)) → Alternating<K, m, n>(λ B => D(B.corner())) {
+    Alternating {
+        congr: λ A B same => h.congr(Matrix::corner_congr(same)),
+        linear: λ A B C p c inside sum => h.linear(by omega, sum.corner()),
+        equal: λ A p inside same => h.equal(A.corner(), Succ(p), by omega, λ j column => match j {
+            0 => by rw(Matrix::corner_below, Matrix::corner_below),
+            l + 1 => {
+                rw(Matrix::corner_rest, Matrix::corner_rest);
+                same(l, by omega)
+            },
+        }),
+    }
+}
+
+// All of the first column at once. The term for row `r` has `D` of a smaller matrix.
+theorem Alternating::expand<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), Succ(n)> → K }, h: Alternating<K, Succ(m), Succ(n)>(D), A: Matrix<K, Succ(m), Succ(n)>):
+    D(A) ≈ (∑ r < Succ(m), (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded())
+{
+    have all: A.cleared(Succ(m)) ≈ A.others().padded() := λ i j row column => K.same_of_eq(A.cleared_below(row));
+    by ring(h.by_first_column(A, Succ(m), by omega), h.congr(all))
+}
+
+// `m` rows with fewer than `m` numbers each.
+theorem Alternating::more_rows<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> → K }, h: Alternating<K, m, n>(D), more: n < m, A: Matrix<K, m, n>): D(A) ≈ 0 {
+    match n generalizing (m, D, h, more, A) {
+        // A row without numbers is twice itself.
+        0 => {
+            have sum: RowSum(A, A, A, 0, 1) := λ i j _ column => false_elim(by omega);
+            by ring(h.linear(more, sum))
+        },
+        k + 1 with (ih) => match m {
+            0 => false_elim(by omega),
+            l + 1 => {
+                have rest: D(A.others().padded()) ≈ 0 := ih(Succ(l), λ B => D(B.padded()), h.padded(), by omega, A.others());
+                have minors: (∀ r: ℕ, D(A.minor(r).corner()) ≈ 0) := λ r => ih(l, λ B => D(B.corner()), h.corner(), by omega, A.minor(r));
+                calc {
+                    D(A) ≈ (∑ r < Succ(l), (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded()) := h.expand(A),
+                    ≈ 0 + 0 := K.add_congr(K.sum_zero(Succ(l), λ r low => by ring(minors(r))), rest),
+                    ≈ 0 := by ring,
+                }
+            },
+        },
+    }
+}
+
+theorem Matrix::identity_corner<K: Semiring, k: ℕ>: (Matrix::identity<K, k>).corner() ≈ Matrix::identity<K, Succ(k)> {
+    λ i j row column => match i {
+        0 => match j {
+            0 => by rw(Matrix::corner_one, Matrix::identity, Matrix::scalar_same),
+            l + 1 => {
+                have apart: ¬(0 = Succ(l)) := by omega;
+                by rw(Matrix::corner_right, Matrix::identity, Matrix::scalar_other(apart))
+            },
+        },
+        r + 1 => match j {
+            0 => {
+                have apart: ¬(Succ(r) = 0) := by omega;
+                by rw(Matrix::corner_below, Matrix::identity, Matrix::scalar_other(apart))
+            },
+            l + 1 => {
+                have same: ((if r = l { (1: K) } else { 0 }) = if Succ(r) = Succ(l) { 1 } else { 0 }) := by ground;
+                rw(Matrix::corner_rest, Matrix::identity, Matrix::scalar_at, Matrix::scalar_at);
+                K.same_of_eq(same)
+            },
+        },
+    }
+}
+
+// There is only one such function, up to its value at the identity.
+theorem Alternating::is_det<K: CommRing>({ n: ℕ }, { D: Matrix<K, n, n> → K }, h: Alternating<K, n, n>(D), A: Matrix<K, n, n>): D(A) ≈ det(A) * D(Matrix::identity) {
+    match n generalizing (D, h, A) {
+        0 => {
+            have empty: A ≈ Matrix::identity := λ i j row _ => false_elim(by omega);
+            K.trans(h.congr(empty), K.symm(K.one_mul))
+        },
+        k + 1 with (ih) => {
+            let one: K := D(Matrix::identity);
+            have rest: D(A.others().padded()) ≈ 0 := h.padded().more_rows(by omega, A.others());
+            have minors: (∀ r: ℕ, D(A.minor(r).corner()) ≈ det(A.minor(r)) * one) := λ r => K.trans(ih(λ B => D(B.corner()), h.corner(), A.minor(r)), K.mul_congr(K.refl, h.congr(Matrix::identity_corner)));
+            calc {
+                D(A) ≈ (∑ r < Succ(k), (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded()) := h.expand(A),
+                ≈ (∑ r < Succ(k), (-1) ^ r * A[r, 0] * det(A.minor(r)) * one) + 0 := K.add_congr(K.sum_congr(Succ(k), λ r low => by ring(minors(r))), rest),
+                ≈ det(A) * one := K.trans(K.add_zero, K.symm(K.sum_mul(Succ(k), _, one))),
+            }
+        },
+    }
+}
+
+// Row `i` of `A * B` is row `i` of `A`, times `B`. So a function of the rows is one again after `* B`.
+fn Alternating::after<K: CommRing>({ m, n, l: ℕ }, { D: Matrix<K, m, l> → K }, h: Alternating<K, m, l>(D), B: Matrix<K, n, l>) → Alternating<K, m, n>(λ A => D(A * B)) {
+    Alternating {
+        congr: λ A A' same => h.congr(by rw(same)),
+        linear: λ X Y Z p c inside sum => h.linear(inside, λ i j row column => {
+            rw(Matrix::mul_at, Matrix::mul_at, Matrix::mul_at);
+            ⟨λ here => {
+                rw(K.sum_mul, -K.sum_add);
+                K.sum_congr(n, λ k low => by ring((sum(i, k, row, low)).left(here)))
+            }, λ other => ⟨
+                K.sum_congr(n, λ k low => by rw(((sum(i, k, row, low)).right(other)).left)),
+                K.sum_congr(n, λ k low => by rw(((sum(i, k, row, low)).right(other)).right)),
+                ⟩⟩
+        }),
+        equal: λ A p inside same => h.equal(A * B, p, inside, λ j column => {
+            rw(Matrix::mul_at, Matrix::mul_at);
+            K.sum_congr(n, λ k low => by rw(same(k, low)))
+        }),
+    }
+}
+
+// `A ↦ det(A * B)` is such a function, and at the identity it is `det(B)`.
+theorem det_mul<K: CommRing>({ n: ℕ }, A, B: Matrix<K, n, n>): det(A * B) ≈ det(A) * det(B) { K.trans(det_alternating.after(B).is_det(A), by rw(Matrix::identity_mul)) }
+
+theorem Alternating::zero_row<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> → K }, h: Alternating<K, m, n>(D), A: Matrix<K, m, n>, p: ℕ, inside: p < m, zero: ∀ j: ℕ, ∀ column: j < n, A[p, j] ≈ 0): D(A) ≈ 0 {
+    have sum: RowSum(A, A, A, p, 1) := λ i j row column => ⟨λ here => {
+        rw(here, zero(j, column));
+        by ring
+    }, λ _ => ⟨K.refl, K.refl⟩⟩;
+    by ring(h.linear(inside, sum))
+}
+
+// # Columns
+
+theorem det_one<K: CommRing, n: ℕ>: det(Matrix::identity<K, n>) ≈ 1 {
+    match n {
+        0 => K.refl(1),
+        k + 1 with (ih) => {
+            let one := Matrix::identity<K, Succ(k)>;
+            have minor: one.minor(0) ≈ Matrix::identity := λ i j row column => {
+                have same: ((if skip(0, i) = Succ(j) { (1: K) } else { 0 }) = if i = j { 1 } else { 0 }) := by ground(skip);
+                rw(Matrix::minor_at, Matrix::identity, Matrix::scalar_at, Matrix::scalar_at);
+                K.same_of_eq(same)
+            };
+            calc {
+                det(one) ≈ (-1) ^ 0 * one[0, 0] * det(one.minor(0)) := K.sum_single(0, by omega, λ i row other => {
+                    have zero: one[i, 0] = 0 := Matrix::scalar_other(other);
+                    rw(zero);
+                    by ring
+                }),
+                ≈ det(one.minor(0)) := {
+                    rw(Matrix::identity, Matrix::scalar_same);
+                    by ring
+                },
+                ≈ 1 := by rw(minor, ih),
+            }
+        },
+    }
+}
+
+// `RowSum` for the columns.
+fn ColumnSum<K: CommRing>({ m, n: ℕ }, A, B, C: Matrix<K, m, n>, p: ℕ, c: K) → Sort {
+    ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, (j = p → C[i, j] ≈ A[i, j] * c + B[i, j]) ∧ (¬(j = p) → A[i, j] ≈ C[i, j] ∧ B[i, j] ≈ C[i, j])
+}
+
+theorem ColumnSum::minor<K: CommRing>({ m, n: ℕ }, { A, B, C: Matrix<K, Succ(m), Succ(n)> }, { p: ℕ }, { c: K }, h: ColumnSum(A, B, C, Succ(p), c), i: ℕ): ColumnSum(A.minor(i), B.minor(i), C.minor(i), p, c) {
+    λ r j row column => {
+        have ⟨at_p, others⟩ := h(skip(i, r), Succ(j), skip_below(i, row), by omega);
+        rw(Matrix::minor_at, Matrix::minor_at, Matrix::minor_at);
+        ⟨λ here => at_p(by omega), λ other => others(by omega)⟩
+    }
+}
+
+// `det` is linear in each column too.
+theorem det_column_linear<K: CommRing>({ n: ℕ }, { A, B, C: Matrix<K, n, n> }, { p: ℕ }, { c: K }, inside: p < n, h: ColumnSum(A, B, C, p, c)): det(C) ≈ det(A) * c + det(B) {
+    match n generalizing (A, B, C, p, inside, h) {
+        0 => false_elim(by omega),
+        k + 1 with (ih) => {
+            let term := λ(E: Matrix<K, Succ(k), Succ(k)>, i: ℕ, row: i < Succ(k)) => (-1) ^ i * E[i, 0] * det(E.minor(i));
+            have each: (∀ i: ℕ, ∀ row: i < Succ(k), term(C, i, row) ≈ term(A, i, row) * c + term(B, i, row)) := λ i row => match p {
+                0 => {
+                    have others := λ(r, j: ℕ, low: r < Succ(k), column: j < k) => (h(r, Succ(j), low, by omega)).right(by omega);
+                    have from_a: A.minor(i) ≈ C.minor(i) := Matrix::minor_same(λ r j low column _ => (others(r, j, low, column)).left);
+                    have from_b: B.minor(i) ≈ C.minor(i) := Matrix::minor_same(λ r j low column _ => (others(r, j, low, column)).right);
+                    by ring((h(i, 0, row, by omega)).left(Refl()), det_congr(from_a), det_congr(from_b))
+                },
+                q + 1 => {
+                    have ⟨from_a, from_b⟩ := (h(i, 0, row, by omega)).right(by omega);
+                    by ring(from_a, from_b, ih(_, _, _, q, by omega, h.minor(i)))
+                },
+            };
+            calc {
+                det(C) ≈ K.sum(Succ(k), λ i row => term(A, i, row) * c + term(B, i, row)) := K.sum_congr(Succ(k), each),
+                ≈ K.sum(Succ(k), λ i row => term(A, i, row) * c) + det(B) := K.sum_add(Succ(k), _, _),
+                ≈ det(A) * c + det(B) := K.add_congr(K.symm(K.sum_mul(Succ(k), _, c)), K.refl),
+            }
+        },
+    }
+}
+
+// If the columns `p` and `q` are equal, then `A` is `A * E`, where `E` takes column `p` for both. Row `q` of `E` is 0, so `det(A) ≈ det(A) * 0`.
+theorem det_equal_columns<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, p, q: ℕ, inside: p < n, below: q < n, apart: ¬(p = q), same: ∀ i: ℕ, ∀ row: i < n, A[i, p] ≈ A[i, q]): det(A) ≈ 0 {
+    let from: ℕ → ℕ := λ j => if j = q { p } else { j };
+    let E: Matrix<K, n, n> := Matrix::build(λ l j _ _ => if l = from(j) { (1: K) } else { 0 });
+    have E_at: (∀ l, j: ℕ, ∀ row: l < n, ∀ column: j < n, E[l, j] = if l = from(j) { 1 } else { 0 }) := λ l j row column => Matrix::build_at;
+    have taken: A * E ≈ A := λ i j row column => {
+        have small: from(j) < n := if at_q: j = q { inside } else { column };
+        have moved: (∀ k: ℕ, ∀ low: k < n, k = from(j) → A[i, k] ≈ A[i, j]) := λ k low is => if at_q: j = q {
+            calc {
+                A[i, k] ≈ A[i, p] := by rw(is.trans(Condition::taken(at_q))),
+                ≈ A[i, q] := same(i, row),
+                ≈ A[i, j] := by rw(at_q.symm),
+            }
+        } else { by rw(is.trans(Condition::skipped(at_q))) };
+        calc {
+            (A * E)[i, j] ≈ ∑ l < n, A[i, l] * E[l, j] := K.same_of_eq(Matrix::mul_at),
+            ≈ A[i, from(j)] * E[from(j), j] := K.sum_single(from(j), small, λ l low other => by rw(E_at, Condition::skipped(other), K.mul_zero)),
+            ≈ A[i, from(j)] := by rw(E_at, Condition::taken(Refl(from(j))), K.mul_one),
+            ≈ A[i, j] := moved(from(j), small, Refl()),
+        }
+    };
+    have none: det(E) ≈ 0 := det_alternating.zero_row(E, q, below, λ j column => {
+        have other: ¬(q = from(j)) := if at_q: j = q { by omega } else { by omega };
+        by rw(E_at, Condition::skipped(other))
+    });
+    calc {
+        det(A) ≈ det(A) * det(E) := by rw(-det_mul(A, E), taken),
+        ≈ 0 := by ring(none),
+    }
+}
+
+theorem det_transpose<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>): det(Aᵀ) ≈ det(A) {
+    have h: Alternating<K, n, n>(λ E => det(Eᵀ)) := Alternating {
+        congr: λ A B same => by rw(same),
+        linear: λ A B C p c inside sum => det_column_linear(inside, λ i j row column => {
+            rw(Matrix::transpose_at, Matrix::transpose_at, Matrix::transpose_at);
+            sum(j, i, column, row)
+        }),
+        equal: λ A p inside same => det_equal_columns(Aᵀ, p, Succ(p), by omega, inside, by omega, λ i row => {
+            rw(Matrix::transpose_at, Matrix::transpose_at);
+            same(i, row)
+        }),
+    };
+    have one: det((Matrix::identity<K, n>)ᵀ) ≈ 1 := by rw(Matrix::transpose_identity, det_one);
+    by ring(h.is_det(A), one)
+}
+
+// # The determinant and the inverse
+
+// If the rows times the numbers `y` add up to 0, and `y[p]` is 1, then the determinant is 0. The identity with `y` as its column `p` has the
+// determinant 1, and row `p` of its transpose times `A` is 0.
+theorem det_dependent<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, y: Vector<K, n>, gone: Aᵀ * y ≈ 0, p: ℕ, inside: p < n, one: y[p] ≈ 1): det(A) ≈ 0 {
+    let c: Vector<K, n> := Vector::build(λ i row => -y[i]);
+    let E := (Matrix::identity<K, n>).take_row(p, inside, c.except(p));
+    have is_one: det(E) ≈ 1 := K.trans(det_alternating.take_row(Matrix::identity, p, inside, c), det_one);
+    have column: (∀ i: ℕ, ∀ row: i < n, E[i, p] ≈ y[i]) := λ i row => {
+        rw(Matrix::take_row_at, Matrix::identity, Matrix::scalar_same);
+        if here: i = p {
+            have y_i: y[i] ≈ 1 := by rw(here, one);
+            have c_i: (c.except(p))[i] = 0 := Vector::build_at.trans(Condition::taken(here));
+            rw(Matrix::scalar_at, Condition::taken(here), c_i, y_i);
+            by ring
+        } else {
+            rw(Matrix::scalar_other(here), c.except_elsewhere(here), Vector::build_at);
+            by ring
+        }
+    };
+    have zeros: det(Eᵀ * A) ≈ 0 := det_alternating.zero_row(_, p, inside, λ j low => {
+        have here := gone(j, low);
+        rw(Matrix::apply_at, Vector::zero_at) in here;
+        rw(Matrix::mul_at, -here);
+        K.sum_congr(n, λ i row => by rw(Matrix::transpose_at, Matrix::transpose_at, column, K.mul_comm))
+    });
+    by ring(det_transpose(E), is_one, det_mul(Eᵀ, A), zeros)
+}
+
+// `A` has an inverse exactly if `det(A)` isn't 0.
+theorem Inverse::det_apart<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<K, n, n>, right: A * B ≈ Matrix::identity): ¬(det(A) ≈ 0) {
+    λ zero => {
+        have product: det(A) * det(B) ≈ 1 := by rw(-det_mul(A, B), right, det_one);
+        K.one_ne_zero(by ring(product, zero))
+    }
+}
+
+theorem Matrix::inverse_of_det<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>, apart: ¬(det(A) ≈ 0)): ∃ B: Matrix<K, n, n>, A * B ≈ Matrix::identity ∧ B * A ≈ Matrix::identity {
+    match A.inverse() {
+        found(B, right, left) => ⟨B, right, left⟩,
+        none(y, gone, j, inside, one) => false_elim(apart(det_dependent(A, y, gone, j, inside, one))),
+    }
+}
+
+// # Computing it
+
+// After taking multiples of row `p` from the others, the first column is 0 but for `A[p, 0]`.
+theorem det_eliminate<K: CommRing>({ k: ℕ }, A: Matrix<K, Succ(k), Succ(k)>, p: ℕ, inside: p < Succ(k), d: K, inverse: A.first()[p] * d ≈ 1):
+    det(A) ≈ (-1) ^ p * A.first()[p] * det((A.take_row(p, inside, (A.first().times(d)).except(p))).minor(p))
+{
+    let c := A.first().times(d);
+    let B := A.take_row(p, inside, c.except(p));
+    calc {
+        det(A) ≈ det(B) := K.symm(det_alternating.take_row(A, p, inside, c)),
+        ≈ (-1) ^ p * B[p, 0] * det(B.minor(p)) := K.sum_single(p, inside, λ i row other => {
+            have gone: B[i, 0] ≈ 0 := {
+                rw(Matrix::take_row_at, c.except_elsewhere(other), Vector::times_at, Matrix::first, Matrix::column_at);
+                rw(Matrix::first, Matrix::column_at) in inverse;
+                by ring(inverse)
+            };
+            rw(gone);
+            by ring
+        }),
+        ≈ (-1) ^ p * A.first()[p] * det(B.minor(p)) := {
+            rw(Matrix::take_row_at, c.except_here, Matrix::first, Matrix::column_at);
+            by ring
+        },
+    }
+}
+
+// The determinant and the proof that it is the one, with elimination: `n³` steps in place of `n!`.
+fn find_det<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>) → ∃ d: K, d ≈ det(A) {
+    match n generalizing (A) {
+        0 => ⟨1, K.refl(1)⟩,
+        k + 1 with (smaller) => match A.first().find_inverse {
+            Inl(⟨p, inside, d, inverse⟩) => {
+                let B := (A.take_row(p, inside, (A.first().times(d)).except(p))).minor(p);
+                have ⟨rest, is_rest⟩ := smaller(B.short());
+                have ⟨x, is_x⟩ := K.short((-1) ^ p * A.first()[p] * rest);
+                ⟨x, by ring(is_x, is_rest, det_congr(Matrix::short_same(A := B)), det_eliminate(A, p, inside, d, inverse))⟩
+            },
+            Inr(zero) => ⟨0, K.symm(K.sum_zero(Succ(k), λ i row => {
+                have first := zero(i, row);
+                rw(Matrix::first, Matrix::column_at, Vector::zero_at) in first;
+                rw(first);
+                by ring
+            }))⟩,
+        },
+    }
+}
+
+// `A[i, j]` is `1 / (i + j + 1)`, with 10 rows.
+theorem det_hilbert: det(Matrix::hilbert(10)) ≈ 1 / 46206893947914691316295628839036278726983680000000000 {
+    let found := find_det(Matrix::hilbert(10));
+    calc {
+        det(Matrix::hilbert(10)) ≈ found.witness := same_sym(_, _, found.proof),
+        ≈ 1 / 46206893947914691316295628839036278726983680000000000 := Refl(),
+    }
+}
