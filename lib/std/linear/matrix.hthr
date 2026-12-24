@@ -55,9 +55,11 @@ namespace Matrix {
 
 // # The same matrix
 
+fn Matrix::Same<K>({ m, n: ℕ }, same: K → K → Sort, A, B: Matrix<m, n, K>) → Sort { ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, same(A.at(i, j), B.at(i, j)) }
+
 inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
     Setoid {
-        same: λ A B => ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, A.at(i, j) ≈ B.at(i, j),
+        same: λ A B => Matrix::Same(K.same, A, B),
         refl: λ A i j _ _ => K.refl(_),
         symm: λ A B h i j row column => K.symm(h(i, j, row, column)),
         trans: λ A B C h g i j row column => K.trans(h(i, j, row, column), g(i, j, row, column)),
@@ -86,15 +88,21 @@ fn Matrix::all_or_not({ P: ℕ → Sort }, test: ∀ i: ℕ, P(i) ∨ ¬P(i), n:
     }
 }
 
-fn Matrix::same_or_not<K: Setoid>({ m, n: ℕ }, test: DecidableRel<K>(K.same), A, B: Matrix<m, n, K>) → A ≈ B ∨ ¬(A ≈ B) {
+fn Matrix::same_or_not<K>({ m, n: ℕ }, { same: K → K → Sort }, test: DecidableRel<K>(same), A, B: Matrix<m, n, K>) → Matrix::Same(same, A, B) ∨ ¬Matrix::Same(same, A, B) {
     match Matrix::all_or_not(λ i => Matrix::all_or_not(λ j => test.rel_dec(A.entry(i, j), B.entry(i, j)), n), m) {
         Inl(yes) => Inl(λ i j row column => yes(i, row, j, column)),
-        Inr(no) => Inr(λ same => no(λ i row j column => same(i, j, row, column))),
+        Inr(no) => Inr(λ all => no(λ i row j column => all(i, j, row, column))),
     }
 }
 
-// For matrices that are written down, `Matrix::by_test(Refl())` compares all entries.
-theorem Matrix::by_test<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<m, n, K> }, inst test: DecidableRel<K>(K.same), equal: or_bit(Matrix::same_or_not(test, A, B)) = true): A ≈ B {
+// So `if A ≈ B { … }` compares all entries.
+inst fn Matrix::test<K>({ m, n: ℕ }, { same: K → K → Sort }, inst test: DecidableRel<K>(same), { A, B: Matrix<m, n, K> }) → Decide<Matrix::Same(same, A, B)> {
+    let answer := Matrix::same_or_not(test, A, B);
+    Decide { dec: answer, bit: or_bit(answer), reflects: or_bit_reflects(answer) }
+}
+
+// For matrices that are written down, `Matrix::by_test(Refl())` proves `A ≈ B`.
+theorem Matrix::by_test<K>({ m, n: ℕ }, { same: K → K → Sort }, { A, B: Matrix<m, n, K> }, inst test: DecidableRel<K>(same), equal: or_bit(Matrix::same_or_not(test, A, B)) = true): Matrix::Same(same, A, B) {
     (or_bit_reflects(Matrix::same_or_not(test, A, B))).left(equal)
 }
 

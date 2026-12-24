@@ -30,9 +30,9 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
 - `rw(h)` with `h: A ≈ B` goes through products, transposes and `dot`, and `rw(Matrix::mul_assoc)` finds its place. For a function of your own, prove
   `f_congr` and write `register rw f_congr;`.
 - `A * B` is the product for all sizes that fit, and `Aᵀ` the transpose. `A ^ k` is for square matrices.
-- `(solve(A, b)).is(x) = true` is proved by `Refl()` for matrices that are written down, and `A ≈ B` by
-  `Matrix::by_test(K := Rat, Refl())` ([issue](../../../issues/goal-at-a-concrete-type-does-not-say-the-type.md)). For numbers mod 7, `solve` needs
-  `inst fn seven → DecidableField<Mod(7)> { Mod::decidable_field(prime) }`.
+- `Matrix::by_test(Refl())` proves `A ≈ B` for matrices that are written down, and `if A ≈ B { … }` compares them. This works for numbers in `ℕ`, `Int`,
+  `Rat` and `Mod(n)`.
+- `(solve(A, b)).is(x) = true` is proved by `Refl()`. For numbers mod 7, `solve` needs `inst fn seven → DecidableField<Mod(7)> { Mod::decidable_field(prime) }`.
 - To prove `A ≈ B`, start with `λ i j row column =>`, and use the theorems about sums: `K.sum_congr`, `K.sum_swap`, `K.mul_sum`,
   `K.sum_mul`, `K.sum_add` and `K.sum_single`. `rw(Matrix::at)` opens the entries where a step has to see an `if`.
 

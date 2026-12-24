@@ -351,4 +351,4 @@ theorem Quadratic::shift_matrix: Quadratic::shift_linear.matrix(Quadratic::basis
     [0, 1, 2],
     [0, 0, 1],
 ])
-{ Matrix::by_test(K := Rat, Refl()) }
+{ Matrix::by_test(Refl()) }

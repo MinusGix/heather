@@ -40,3 +40,7 @@ The types of `x` and `y` would say it.
 ## Done when
 
 `t` checks as it stands.
+
+## Log
+
+- 2026-12-24: 2026-12-24: `lib/std/linear` doesn't need the workaround any more. `A ≈ B` is `Matrix::Same(same, A, B)` there, with the relation `same` of the entries as an argument. At `Rat` this is `rSame`, and the instance `DecidableRel<Rat>(rSame)` is found. `Vector::ext(K := Rat, …)` in [4-spaces.hthr](../docs/library/matrices/4-spaces.hthr) still needs it, so the issue stays open.

@@ -2,6 +2,7 @@
 export import std::num::int;
 export import std::algebra::ordered_ring;
 export import std::num::operators;
+import std::core::relation::props;
 
 theorem Int::lt_split({ x, y: Int }, h: iLt(x, y), z: Int): iLt(x, z) ∨ iLt(z, y) {
     match ilt_trichotomy(x, z) {
@@ -56,6 +57,8 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
         pos_of_mul_pos: λ x y hx h => ilt_of_mul_lt_mul_l(OfNat(0), y, x, hx, lt_respects(OfNat(0), imul(x, OfNat(0)), imul(x, y), imul(x, y), sym(_, _, imul_zero(x)), Refl(), h)),
     }
 }
+
+inst fn Int::same_decidable → DecidableRel<Int>(λ x y => x = y) { DecidableRel::mk(λ x y => (Int::eq_decide: Decide<x = y>).dec) }
 
 // `a % b` is never negative, and `b * (a / b) + a % b = a`.
 instance Operator::Div<Int> {
