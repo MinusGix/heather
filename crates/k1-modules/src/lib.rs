@@ -490,6 +490,9 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
         for p in &h.params {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
+            // `M` in `<M: Monoid>` is a type too, and its universe can't be
+            // written beside the class. In `<n: Nat>` the domain is no sort.
+            if p.kind.generic && p.kind.mode == s::Mode::Annotated && matches!(&**domain, Node::Sort(_)) { return }
             if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
                     small.push(p.kind.ty);

@@ -1057,6 +1057,24 @@ fn proof_constrains_inferred_universe() {
     assert_eq!(b.modules["a"].declarations()[1].univ_params, 0);
 }
 
+/// After an error, a module is checked again with all of its imports, and these
+/// are stated without their proofs.
+#[test]
+fn a_proof_that_narrows_a_bound_hides_no_error() {
+    let c = Cache::new();
+    let base = "class One<A> { one: A }
+        axiom small(T: Sort, x: T): x == x;
+        theorem narrow<M: One>(x: M): x == x = small(M, x);
+        theorem wide<M: One>(x: M): x == x = Refl();
+        theorem mixed<A, M: One, n: Nat>(a: A, x: M): x == x = small(M, x);";
+    let run = |app: &str| build(&c.0, &[("base", base), ("app", app)]);
+    let b = run("import base; theorem use(x: Nat): x == x = small(Nat, x);").unwrap();
+    let universes = |name: &str| b.modules["base"].declarations().iter().find(|d| d.name == name).unwrap().univ_params;
+    assert_eq!((universes("narrow"), universes("wide"), universes("mixed")), (0, 1, 1));
+    let error = run("import base; fn wrong -> Nat { nonsense }").unwrap_err().to_string();
+    assert!(error.contains("unknown name `nonsense`"), "{error}");
+}
+
 #[test]
 fn qualified_instance_reference_invalidates_consumer() {
     let cache = Cache::new();
