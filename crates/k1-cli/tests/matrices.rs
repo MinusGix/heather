@@ -33,6 +33,29 @@ fn the_library_has_them() {
     assert!(ok, "{text}");
 }
 
+/// A literal could be a vector or a matrix here, and nothing says which semiring it is about. The search
+/// for that stops where it finds two, so the message is about terms that are still there.
+#[test]
+fn an_instance_with_a_mistake_has_one_message() {
+    let imports = "import std::linear;
+import std::number::field;
+instance<K: Semiring, n: ℕ> Operator::FromList<Vector<K, n>, K> { from_list := λ xs => Matrix { entry: λ i _ => or_pad(nth(xs, i), 0) } }
+";
+    let wrong = "instance<K: Semiring, m, n: ℕ> Operator::FromList<Matrix<K, m, n>, List<K>> { from_list := Matrix::from_rows }\n";
+    let rest = |rows: &str| format!("fn orders → Matrix<Rat, 2, 2> {{ {rows} }}\ntheorem coffee_and_cake: solve(orders, [17, 19]).is([3, 4]) {{ Refl() }}\n");
+    let sources = [
+        format!("{imports}{}", rest("Matrix::of([[3, 2], [1, 4]])")),
+        format!("{imports}{wrong}{}", rest("Matrix::of([[3, 2], [1, 4]])")),
+        format!("{imports}{wrong}{}", rest("[[3, 2], [1, 4]]")),
+        format!("{imports}{}", rest("[[3, 2], [1, 4]]")),
+    ];
+    let found = check("literal-instances", &sources);
+    assert!(found[0].0, "{}", found[0].1);
+    for ((ok, text), at) in found[1..].iter().zip([":4:61: error: type mismatch\n", ":4:61: error: type mismatch\n", ":4:33: error: type mismatch\n"]) {
+        assert!(!ok && text.contains(at) && text.matches("error: ").count() == 1 && !text.contains("panicked"), "{text}");
+    }
+}
+
 /// Each source, after the program above, and what its message has to say.
 const REFUSED: &[(&str, &str)] = &[
     // Goals are printed with the symbols. An entry shows as what the instance of `Index` does.
