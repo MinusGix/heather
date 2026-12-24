@@ -135,6 +135,9 @@ theorem of_both(d, a, b: ℕ, h: d ∣ a, g: d ∣ b): d ∣ a ∧ ¬¬(d ∣ b)
 
 theorem of_integers: (-3: Int) ∣ 12 { Refl() }
 
+// `omega` knows what is left and how often `d` goes into `n`.
+theorem of_different_numbers(n, m: ℕ, h: 6 ∣ n, g: 9 ∣ m): 3 ∣ n + m { by omega }
+
 theorem of_any<K: Divisibility>(a, b: K, h: a ∣ b): a ∣ b { h }
 
 fn divides_first(d, n: ℕ) → ℕ { if d ∣ n { n / d } else { 0 } }

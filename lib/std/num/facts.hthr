@@ -13,11 +13,17 @@ namespace Nat {
         }
     }
 
-    // Nothing is taken off by a zero divisor.
-    theorem mod_known(n, d: Nat): mod(n, d) <= n ∧ (d <= 0 ∧ mod(n, d) = n ∨ mod(n, d) < d) {
+    theorem rest_and_multiple(n, d: Nat): mod(n, d) + div(n, d) * d = n {
+        have e: div(n, d) * d + mod(n, d) = n := div_mul_add_mod(n, d);
+        by omega
+    }
+
+    // Nothing is taken off by a zero divisor. `omega` uses a fact at its first
+    // term, so this one is about each `%`, and the quotient comes with it.
+    theorem mod_known(n, d: Nat): mod(n, d) + div(n, d) * d = n ∧ (d <= 0 ∧ mod(n, d) = n ∨ mod(n, d) < d) {
         match d {
-            0 => ⟨mod_le(n, 0), Inl(⟨le_refl(0), mod_zero(n)⟩)⟩,
-            c + 1 => ⟨mod_le(n, Succ(c)), Inr(mod_lt(n, Succ(c), by omega))⟩,
+            0 => ⟨rest_and_multiple(n, 0), Inl(⟨le_refl(0), mod_zero(n)⟩)⟩,
+            c + 1 => ⟨rest_and_multiple(n, Succ(c)), Inr(mod_lt(n, Succ(c), by omega))⟩,
         }
     }
 
