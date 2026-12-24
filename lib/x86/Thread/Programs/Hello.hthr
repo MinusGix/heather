@@ -8,12 +8,10 @@ import std::world::linux::{ Send };
 import x86::Arith::Scalar;
 import x86::Base::Bits;
 import x86::Base::Size;
-import x86::Base::Lts;
 import x86::Config::Config;
 import x86::Config::Feature;
 import x86::Init::Basic;
 import x86::Isa;
-import x86::Machine::Machine;
 import x86::State::Regs;
 import x86::State::Segment;
 import x86::Std::BitVec;
@@ -22,11 +20,11 @@ import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::Asm;
-import x86::Thread::Assumptions;
 import x86::Thread::Compare;
 import x86::Thread::Conversation;
 import x86::Thread::Encoded;
 import x86::Thread::Features;
+import x86::Thread::Image;
 import x86::Thread::Linux;
 import x86::Thread::Outside;
 import x86::Thread::Path;
@@ -34,12 +32,12 @@ import x86::Thread::Placed;
 import x86::Thread::Proceeds;
 import x86::Thread::Program;
 import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Start;
 import x86::Thread::SysCall;
 import x86::Thread::SysCallRuns;
 import x86::Thread::SystemCalls;
 import x86::Thread::Talks;
 import x86::Thread::WholeRun;
-import x86::Thread::Theorem::{ Stands };
 import x86::Thread::Tree::{ Rights, Linear };
 import x86::Thread::View;
 import x86::Thread::View::{ View };
@@ -152,20 +150,18 @@ namespace Hello {
         }
     }
 
-    // On the full machine, in every run where the thread is undisturbed and Linux does as assumed: its calls are
-    // those that `out.send(b"Hello!\n")` makes and then the end of the program, and it gets to each of them.
-    theorem on_machine(
-        { n: Nat }, { cfg: Config(n) }, { own: Rights },
-        { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
-        { calm: Undisturbed(_, Isa::x86Isa, cfg, Rights::using(own, features), run) },
-        linux: Heeds(n, cfg, Rights::using(own, features), run, calm, Linux::kernel(Rights::using(own, features))),
-        { t: Nat }, { v: View }, at: Stands(n, cfg, Rights::using(own, features), run, calm, t, v),
-        p: Program(Rights::using(own, features), v.rip, code), given: Given(own, v.rip, v.mem),
-        { calls: History }, { u: Nat },
-        made: Made(n, cfg, Rights::using(own, features), run, calm, t, calls, u),
-    ):
-        AsksNext(n, cfg, Rights::using(own, features), run, calm, Program::Says(main), calls, u)
-    {
-        calls_of_main(linux, Refl(), main, at, works(p, v, Refl(), given), made)
+    // As a file: one part, with the code and then the text. It comes right after the headers.
+    fn program → Executable {
+        Executable {
+            image: Image { entry: 0x4000B0, parts: [Part { start: 0x4000B0, use: Use::run, bytes: Code::bytes(code) ++ text }] },
+            features: features,
+            room: 0,
+        }
+    }
+
+    // **On the full machine:** Linux started the program, with whatever arguments. Then its calls are those that
+    // `out.send(b"Hello!\n")` makes and then the end of the program, and it gets to each of them.
+    theorem on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, hello: Process(n, cfg, program, command), { calls: History }, { u: Nat }, did: hello.Did(calls, u)): hello.Next(Program::Says(main), calls, u) {
+        hello.follows_main(Refl(), main, λ _ v begins => works(own := _, begins.code(Refl(), code, right, text, Inl(Refl())), v, Refl(), begins.after_code(Refl(), code, text, Inl(Refl()))), did)
     }
 }

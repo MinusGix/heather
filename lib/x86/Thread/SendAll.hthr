@@ -5,6 +5,7 @@ import std::core::source;
 import std::data::bitvec::facts;
 import std::data::bitvec::ring;
 import std::data::bitvec::sresize;
+import std::core::result::{ Result };
 import std::data::list::list;
 import std::num;
 import std::tactic::ground;

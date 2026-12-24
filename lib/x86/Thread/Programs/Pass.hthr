@@ -9,13 +9,11 @@ import std::world::error::{ Error };
 import std::world::linux::{ Answer, Receive, Received::Less, Send };
 import x86::Arith::Scalar;
 import x86::Base::Bits;
-import x86::Base::Lts;
 import x86::Base::Size;
 import x86::Config::Config;
 import x86::Config::Feature;
 import x86::Init::Basic;
 import x86::Isa;
-import x86::Machine::Machine;
 import x86::State::Regs;
 import x86::State::Segment;
 import x86::Std::BitVec;
@@ -24,11 +22,11 @@ import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::Asm;
-import x86::Thread::Assumptions;
 import x86::Thread::Compare;
 import x86::Thread::Conversation;
 import x86::Thread::Encoded;
 import x86::Thread::Features;
+import x86::Thread::Image;
 import x86::Thread::Linux;
 import x86::Thread::Machine::Lists::{ nil_cons, same_nat };
 import x86::Thread::Outside;
@@ -38,10 +36,10 @@ import x86::Thread::Proceeds;
 import x86::Thread::Program;
 import x86::Thread::Ranges;
 import x86::Thread::SendAll;
+import x86::Thread::Start;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::SysCall;
 import x86::Thread::SystemCalls;
-import x86::Thread::Theorem::{ Stands };
 import x86::Thread::Tree::{ Rights, Linear };
 import x86::Thread::View::{ View };
 import x86::Thread::View;
@@ -480,26 +478,25 @@ namespace Pass {
         }
     }
 
-    // On the full machine, in every run where the thread is undisturbed and Linux does as assumed: whatever the
+    // As a file: one part, with the code. It comes right after the headers.
+    fn program → Executable {
+        Executable {
+            image: Image { entry: 0x4000B0, parts: [Part { start: 0x4000B0, use: Use::run, bytes: Code::bytes(code) ++ Nil }] },
+            features: features,
+            room: 4096,
+        }
+    }
+
+    // **On the full machine:** Linux started the program, with whatever arguments. Then, whatever the
     // calls so far, those about the input are the first that `main` makes about its input, with the answers of
     // this run, and those about the output are the first that it makes about its output. The program ends
     // when `main` is through, and not before, with the status 0, and it asks for nothing else.
-    theorem on_machine(
-        { n: Nat }, { cfg: Config(n) }, { own: Rights },
-        { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
-        { calm: Undisturbed(_, Isa::x86Isa, cfg, Rights::using(own, features), run) },
-        linux: Heeds(n, cfg, Rights::using(own, features), run, calm, Linux::kernel(Rights::using(own, features))),
-        { t: Nat }, { v: View }, at: Stands(n, cfg, Rights::using(own, features), run, calm, t, v),
-        p: Program(Rights::using(own, features), v.rip, code),
-        mine: Mine(own, v.gpr.rsp + Asm::back(4096)),
-        { calls: History }, { u: Nat },
-        made: Made(n, cfg, Rights::using(own, features), run, calm, t, calls, u),
-    ):
-        AsksNext(n, cfg, Rights::using(own, features), run, calm, World::Planned(whose, plan), calls, u)
-    {
-        calls_of_a_plan(cfg, Rights::using(own, features), run, calm, linux, Refl(), whose, plan, t, v, at, λ answers => {
+    theorem on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, cat: Process(n, cfg, program, command), { calls: History }, { u: Nat }, did: cat.Did(calls, u)): cat.Next(World::Planned(whose, plan), calls, u) {
+        cat.follows_plan(Refl(), plan, λ stack v begins answers => {
             let start := World::start(answers);
+            have p: Program(Rights::using(program.rights(stack), features), v.rip, code) := begins.code(Refl(), code, right, Nil, Inl(Refl()));
+            have mine: Mine(program.rights(stack), v.gpr.rsp + Asm::back(4096)) := begins.room(4096, le_refl(_));
             Proceeds::runs(start, v, AtRead(v.rip, v.gpr.rsp + Asm::back(4096)), first(p, v, Refl()), round(p, mine, answers, answers(0), start, Refl(), Where(same = Refl(), quiet = λ _ => Refl())))
-        }, calls, u, made)
+        }, did)
     }
 }

@@ -5,22 +5,19 @@ import std::num;
 import std::world::error::{ Error };
 import std::world::linux::{ Answer, Receive, Received::Less, Send };
 import x86::Base::Bits;
-import x86::Base::Lts;
 import x86::Config::Config;
 import x86::Config::Feature;
 import x86::Init::Basic;
 import x86::Isa;
-import x86::Machine::Machine;
 import x86::Std::BitVec;
 import x86::Std::List;
-import x86::Thread::Assumptions;
 import x86::Thread::Conversation;
 import x86::Thread::Linux;
 import x86::Thread::Proceeds;
+import x86::Thread::Start;
 import x86::Thread::Replies;
 import x86::Thread::SystemCalls;
 import x86::Thread::Talks;
-import x86::Thread::Theorem;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::WholeRun;
@@ -153,21 +150,9 @@ namespace Program {
     }
 }
 
-// Take machine code that is proved to make the calls of `main`, whatever the answers. Then in every run in
-// which the thread is undisturbed and Linux keeps to its part, its calls are the first that `main` makes with
-// the answers of this run, for any number of calls. And after each answer it gets to the next one.
-theorem calls_of_main(
-    { n: Nat }, { cfg: Config(n) }, { own: Rights },
-    { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
-    { calm: Undisturbed(_, Isa::x86Isa, cfg, own, run) },
-    linux: Heeds(n, cfg, own, run, calm, Linux::kernel(own)),
-    uses: List::contains(own.features, Feature::syscall) = true,
-    main: Out → Out,
-    { t: Nat }, { v: View }, at: Stands(n, cfg, own, run, calm, t, v),
-    program: (answers: Nat → List<Linux::Reply>) → Proceeds(own, Program::whose, λ _ _ => Empty, Program::Asked(main, answers), World::start(answers), v),
-    { calls: History }, { u: Nat }, made: Made(n, cfg, own, run, calm, t, calls, u),
-):
-    AsksNext(n, cfg, own, run, calm, Program::Says(main), calls, u)
-{
-    AsksNext::allow(Program::says(main, calls), calls_of_a_program(cfg, own, run, calm, linux, uses, Program::whose, Program::Asked(main), t, v, at, program, calls, u, made))
+// **Linux started the program, and its machine code makes the calls of `main`, whatever the answers. Then in this run
+// too:** its calls are the first that `main` makes with the answers of the run, for any number of calls, and after
+// each answer it gets to the next one.
+theorem Process::follows_main({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, main: Out → Out, works: program.Works(command, Program::whose, Program::Asked(main)), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(Program::Says(main), calls, u) {
+    AsksNext::allow(Program::says(main, calls), p.follows(uses, works, did))
 }

@@ -390,21 +390,3 @@ theorem calls_of_a_program(
     };
     AsksNext(time = next.time, home = next.home, regs = next.regs, call = next.call, says = follows, going = next.going)
 }
-
-// For a program with a plan for each thing: all calls up to this one are the first of the plan, and all of it
-// when this one is about the last thing.
-theorem calls_of_a_plan(
-    { n: Nat }, cfg: Config(n), own: Rights,
-    run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)),
-    calm: Undisturbed(_, Isa::x86Isa, cfg, own, run),
-    heeds: Heeds(n, cfg, own, run, calm, Linux::kernel(own)),
-    uses: List::contains(own.features, Feature::syscall) = true,
-    whose: Linux::Request → Nat, plan: World::Plan,
-    t: Nat, v: View, at: Stands(n, cfg, own, run, calm, t, v),
-    program: (answers: Nat → List<Linux::Reply>) → Proceeds(own, whose, λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), World::start(answers), v),
-    calls: History, u: Nat, made: Made(n, cfg, own, run, calm, t, calls, u),
-):
-    AsksNext(n, cfg, own, run, calm, World::Planned(whose, plan), calls, u)
-{
-    AsksNext::allow(World::planned(whose, plan, calls), calls_of_a_program(cfg, own, run, calm, heeds, uses, whose, λ answers o => World::Within(plan, answers, World::all_asked(o)), t, v, at, program, calls, u, made))
-}
