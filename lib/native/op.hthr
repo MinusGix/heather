@@ -60,13 +60,13 @@ namespace Native {
 
     // What is done to lanes. They have words of this width.
     inductive LaneOp {
-        each(k: Arith, w: Width),
+        each_lane(k: Arith, w: Width),
         // The same word in every lane.
-        all(w: Width),
+        every_lane(w: Width),
         // Neighbours in a buffer.
-        load(w: Width),
+        load_lanes(w: Width),
         // All of them, as one word.
-        folded(k: Arith, w: Width)
+        fold_lanes(k: Arith, w: Width)
     }
 
     inductive Op {
@@ -113,19 +113,19 @@ namespace Native {
 
     fn lanes_take(n: Nat, o: LaneOp) → List<Ty> {
         match o {
-            each(_, w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
-            all(w) => [Ty::word(w)],
-            load(w) => [Ty::buffer(w), Ty::word(Width::w64)],
-            folded(_, w) => [Ty::lanes(n, LaneTy::word(w))]
+            each_lane(_, w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
+            every_lane(w) => [Ty::word(w)],
+            load_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64)],
+            fold_lanes(_, w) => [Ty::lanes(n, LaneTy::word(w))]
         }
     }
 
     fn lanes_give(n: Nat, o: LaneOp) → Ty {
         match o {
-            each(_, w) => Ty::lanes(n, LaneTy::word(w)),
-            all(w) => Ty::lanes(n, LaneTy::word(w)),
-            load(w) => Ty::lanes(n, LaneTy::word(w)),
-            folded(_, w) => Ty::word(w)
+            each_lane(_, w) => Ty::lanes(n, LaneTy::word(w)),
+            every_lane(w) => Ty::lanes(n, LaneTy::word(w)),
+            load_lanes(w) => Ty::lanes(n, LaneTy::word(w)),
+            fold_lanes(_, w) => Ty::word(w)
         }
     }
 
@@ -273,10 +273,10 @@ namespace Native {
 
     fn lanes_compute(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Val(lanes_give(n, o)) {
         match o {
-            each(k, _) => |v| Lanes::both(arith_of(k), v.fst, v.snd.fst),
-            all(_) => |v| Lanes::all(n, v.fst),
-            load(_) => |v| neighbours(n, v.fst, BitVec::toNat(v.snd.fst)),
-            folded(k, _) => |v| Lanes::together(arith_of(k), unit_of(k), v.fst)
+            each_lane(k, _) => |v| Lanes::both(arith_of(k), v.fst, v.snd.fst),
+            every_lane(_) => |v| Lanes::all(n, v.fst),
+            load_lanes(_) => |v| neighbours(n, v.fst, BitVec::toNat(v.snd.fst)),
+            fold_lanes(k, _) => |v| Lanes::together(arith_of(k), unit_of(k), v.fst)
         }
     }
 
@@ -329,7 +329,7 @@ namespace Native {
 
     fn Lanes_fine(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Sort {
         match o {
-            load(_) => |v| BitVec::toNat(v.snd.fst) + n <= len(v.fst),
+            load_lanes(_) => |v| BitVec::toNat(v.snd.fst) + n <= len(v.fst),
             _ => |_| Unit
         }
     }

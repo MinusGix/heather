@@ -264,20 +264,20 @@ namespace Native {
 
         fn same_lane_op(a, b: LaneOp) → Option<a == b> {
             match a {
-                each(k, v) => match b {
-                    each(l, w) => same_with(LaneOp::each, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
+                each_lane(k, v) => match b {
+                    each_lane(l, w) => same_with(LaneOp::each_lane, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
                     _ => None
                 },
-                all(v) => match b {
-                    all(w) => same_one(LaneOp::all, widths(v, w)),
+                every_lane(v) => match b {
+                    every_lane(w) => same_one(LaneOp::every_lane, widths(v, w)),
                     _ => None
                 },
-                load(v) => match b {
-                    load(w) => same_one(LaneOp::load, widths(v, w)),
+                load_lanes(v) => match b {
+                    load_lanes(w) => same_one(LaneOp::load_lanes, widths(v, w)),
                     _ => None
                 },
-                folded(k, v) => match b {
-                    folded(l, w) => same_with(LaneOp::folded, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
+                fold_lanes(k, v) => match b {
+                    fold_lanes(l, w) => same_with(LaneOp::fold_lanes, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
                     _ => None
                 }
             }
@@ -387,10 +387,10 @@ namespace Native {
 
         fn lane_op_number(o: LaneOp) → Nat {
             match o {
-                each(k, w) => mul(8, arith_number(k)) + width_number(w),
-                all(w) => 80 + width_number(w),
-                load(w) => 90 + width_number(w),
-                folded(k, w) => 100 + mul(8, arith_number(k)) + width_number(w)
+                each_lane(k, w) => mul(8, arith_number(k)) + width_number(w),
+                every_lane(w) => 80 + width_number(w),
+                load_lanes(w) => 90 + width_number(w),
+                fold_lanes(k, w) => 100 + mul(8, arith_number(k)) + width_number(w)
             }
         }
 

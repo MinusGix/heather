@@ -142,10 +142,10 @@ namespace Native {
 
             fn lanes_shown(n: Nat, o: LaneOp, xs: List<Text()>) → Text() {
                 match o {
-                    each(k, _) => between(arith_sign(k), xs),
-                    all(_) => called(b"Lanes::all", xs),
-                    load(_) => called(b"Lanes::load", xs),
-                    folded(_, _) => called(b"Lanes::together", xs)
+                    each_lane(k, _) => between(arith_sign(k), xs),
+                    every_lane(_) => called(b"Lanes::all", xs),
+                    load_lanes(_) => called(b"Lanes::load", xs),
+                    fold_lanes(_, _) => called(b"Lanes::together", xs)
                 }
             }
 

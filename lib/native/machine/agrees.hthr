@@ -846,13 +846,13 @@ namespace Native {
             known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             random => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             lanes(m, o) => match o generalizing (xs, ok) {
-                each(k, w) => match Spread::lane_op(k, w) generalizing (ok) {
+                each_lane(k, w) => match Spread::lane_op(k, w) generalizing (ok) {
                     None => impossible_ft(ok),
                     Some(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
                 },
-                all(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
-                load(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
-                folded(k, w) => match Spread::adds_up(k, w) generalizing (ok) {
+                every_lane(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                load_lanes(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                fold_lanes(k, w) => match Spread::adds_up(k, w) generalizing (ok) {
                     None => impossible_ft(ok),
                     Some(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
                 }

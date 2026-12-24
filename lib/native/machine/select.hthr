@@ -363,7 +363,7 @@ namespace Native {
     // An operation on `m` lanes, from word `n` on.
     fn choose_lanes(m: Nat, o: LaneOp, at_: Nat → Desc, n: Nat) → Chosen {
         match o {
-            each(k, w) => {
+            each_lane(k, w) => {
                 let a := registers_of(at_(0));
                 let b := registers_of(at_(1));
                 let count := registers_for(m, w);
@@ -372,14 +372,14 @@ namespace Native {
                     Some(o) => Chosen::mk(and_then(Spread::whole(m, w), and_then(and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)), and_then(is_lanes(at_(1)), Spread::low_registers(b, count, n)))), Spread::both_code(o, a, b, n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
                 }
             },
-            all(w) => Chosen::mk(and_then(Spread::whole(m, w), is_word(at_(0))), Spread::all_code(w, word_arg(at_(0)), n), Desc::lanes(Spread::Registers::mk(Spread::all_place(w, n), 0), w), Spread::all_place(w, n) + 2, Nil),
-            load(w) => {
+            every_lane(w) => Chosen::mk(and_then(Spread::whole(m, w), is_word(at_(0))), Spread::all_code(w, word_arg(at_(0)), n), Desc::lanes(Spread::Registers::mk(Spread::all_place(w, n), 0), w), Spread::all_place(w, n) + 2, Nil),
+            load_lanes(w) => {
                 let p := buf_of(at_(0)).ptr;
                 let i := word_arg(at_(1));
                 let count := registers_for(m, w);
                 Chosen::mk(and_then(Spread::whole(m, w), and_then(and_then(is_buffer(at_(0)), arg_below(p, n)), and_then(is_word(at_(1)), arg_below(i, n)))), Spread::load_code(place_in(w, p, i), n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
             },
-            folded(k, w) => {
+            fold_lanes(k, w) => {
                 let a := registers_of(at_(0));
                 let count := registers_for(m, w);
                 let t := Spread::halvings(count)(count);

@@ -94,7 +94,7 @@ namespace Native {
         // ## Every one of them
         theorem lanes_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), m: Nat, o: LaneOp, v: Vals(lanes_take(m, o)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, lanes_take(m, o))(v)(at_)(s), fine: Lanes_fine(m, o)(v), ok: (choose_lanes(m, o, at_, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_lanes(m, o, at_, n), lanes_give(m, o), lanes_compute(m, o)(v), s) {
             match o generalizing (v, h, fine, ok) {
-                each(k, w) => match e: lane_op(k, w) generalizing (ok) {
+                each_lane(k, w) => match e: lane_op(k, w) generalizing (ok) {
                     None => impossible_ft(ok),
                     Some(o) => {
                         let t := both_true(_, _, ok);
@@ -107,13 +107,13 @@ namespace Native {
                         new_lanes(A, who, next, n, now, _, m, w, _, s, both_code_made(f, o, _, _, n, count, s, low_a, low_b), each_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
                     }
                 },
-                all(w) => {
+                every_lane(w) => {
                     let t := both_true(_, _, ok);
                     let x := word_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, t.snd);
                     let count := registers_for(m, w);
                     new_lanes(A, who, next, n, now, _, m, w, _, s, all_code_made(f, w, _, n, s), eq_subst_r(λ(v: Bits(bits(w))) => Shows(m, bits(w), lanes_in(w), count, std::data::lanes::core::Lanes::all(m, v), all_in(w, n), run_all(all_code(w, word_arg(at_(0)), n))(s)), x, all_code_shows(w, word_arg(at_(0)), n, m, lanes_in(w), count, s, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), in_register(w))), λ q _ => by omega)
                 },
-                load(w) => {
+                load_lanes(w) => {
                     let t := both_true(_, _, ok);
                     let u := both_true(_, _, t.snd);
                     let a := both_true(_, _, u.fst);
@@ -125,7 +125,7 @@ namespace Native {
                     let r := load_code_right(d.ptr, word_arg(at_(1)), k, n, count, lanes_in(w), m, s, lies, A.reads(who(d.area)), cong_fn(λ(x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.fst)), bytes_in(w), fine, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), a.snd, b.snd);
                     new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, eq_subst_l(λ(x: Lanes<Bits(bits(w)), m>) => Shows(m, bits(w), lanes_in(w), count, x, from_(n), run_all(load_code(place_in(w, d.ptr, word_arg(at_(1))), n, count))(s)), neighbours_are(m, v.fst, k, fine), r.shows), low_from(n, count, _, le_refl(_)))
                 },
-                folded(k, w) => match e: adds_up(k, w) generalizing (ok) {
+                fold_lanes(k, w) => match e: adds_up(k, w) generalizing (ok) {
                     None => impossible_ft(ok),
                     Some(o) => {
                         let t := both_true(_, _, ok);
