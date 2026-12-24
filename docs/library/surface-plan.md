@@ -25,9 +25,7 @@ theorem DerivOn::sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedF
 What it should be:
 
 ```
-theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, λ x => f(x) - g(x), λ x => p(x) - q(x)) {
-    hf.add(hg.neg())
-}
+theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, f - g, p - q) { hf.add(hg.neg) }
 ```
 
 ## Decided
@@ -101,7 +99,8 @@ started) or **discuss**.
 | Library theorems over a class bound | done | [[class-bounds-in-the-library]] |
 | `section<K: OrderedField> { … }` shares parameters, and `namespace Bound<K: OrderedRing> { … }` does so under a name | done | [[k1-section-parameters]], [[parameters-on-a-namespace]] |
 | A theorem's name where a `∀` is expected, also when calls leave some of its arguments out | done | |
-| Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |
+| Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | done, see [the design](../language/calls-and-bundles-design.md) | [[method-calls-on-propositions]] |
+| `f * g`, `c * f`, `-f`, `f ^ n` and `g ∘ f` for functions | done, see [the design](../language/calls-and-bundles-design.md#2-operators-on-functions) | [[functions-written-pointwise]] |
 | Structs for arguments that travel together | discuss, with examples | [[structs-for-repeated-arguments]] |
 
 ### Names
@@ -136,14 +135,14 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | `x ^ n`, `∑`, `e / 2` | done, [[k1-math-notation]] |
 | Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | `linarith` done, the order tactic is open: [[ring-for-any-class]] |
 | `calc` over `<=`, `<` and `≈` of a class. It only needs eight instances of `Trans`, such as `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }` | done |
-| `hx.add(hy)` on a `Bound` and a `Nearby` | agreed, [[method-calls-on-propositions]] |
+| `hx.add(hy)` on a `Bound` and a `Nearby` | done, [[method-calls-on-propositions]] |
 | `m + 1` as a pattern | done |
 | A theorem that joins `Bound(x, e)` to `\|x\|` | agreed. `Bound` itself can stay |
 | Files about `Rat` in `lib/std/num/rat/` | begun, with `rat/field.hthr` |
 | The part of `Semiring` that is only about `+`, and the order apart from the ring | done, [parts share one `≈`](algebra-hierarchy-design.md#parts-share-one-) |
 | The bounds bundled into the derivative | discuss, tried and works |
 | One name for the seven arguments of a step in `Nearby` | discuss |
-| `f * g` for functions | discuss, [[functions-written-pointwise]] |
+| `f * g` for functions | done, [[functions-written-pointwise]] |
 
 ## Order
 

@@ -658,6 +658,7 @@ fn goals_print_as_source() {
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
         ("b: Bool", "(if false { 1 } else { 2 }) == 1"),
         ("a, b: Nat", "mul(a, b) == a * b"),
+        ("f, g: Nat -> Nat", "f * g + 1 == g"),
         ("a, b: u8", "a + 1 == b * 2 - 3"),
         ("a, b: u64", "a & 255 == b >> 8"),
         ("n: u64", "n.toNat() < 9 -> n < 9"),
