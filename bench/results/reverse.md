@@ -1,7 +1,7 @@
 # reverse: two places that move towards each other
 
-2026-12-24 20:32 UTC, commit 72f2826f6  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 22:27 UTC, commit 00578491a with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc -O2, although the place on the right is computed anew in each round, and gcc steps two pointers. Vectors make it 2.4 to 6.5 times as fast.
@@ -10,11 +10,11 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.01 (1.01–1.01) | 1.01 (1.00–1.01) | 0.15 (0.15–0.15) | 1.01 (0.98–1.01) |
-| 131,072 | 1.06 (1.06–1.07) | 1.07 (1.06–1.07) | 0.24 (0.24–0.24) | 1.07 (1.07–1.07) |
-| 4,194,304 | 1.22 (1.21–1.25) | 1.20 (1.19–1.22) | 0.47 (0.46–0.53) | 1.21 (1.20–1.23) |
-| instructions | 4.56 | 4.03 | 0.74 | 5.03 |
-| bytes of code | 94 | 48 | 418 | 76 |
+| 4,096 | 1.01 (0.98–1.01) | 0.97 (0.84–1.01) | 0.14 (0.14–0.15) | 1.01 (0.91–1.01) |
+| 131,072 | 1.06 (1.06–1.06) | 1.06 (0.80–1.08) | 0.24 (0.23–0.24) | 1.06 (1.01–1.07) |
+| 4,194,304 | 1.19 (1.16–1.35) | 1.18 (1.17–1.32) | 0.51 (0.50–0.51) | 1.16 (1.11–1.17) |
+| instructions | 4.56 | 4.03 | 0.68 | 5.03 |
+| bytes of code | 94 | 48 | 414 | 76 |
 
 ## Heather
 

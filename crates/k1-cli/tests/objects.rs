@@ -567,7 +567,7 @@ fn below(n: u64, h: 1 <= rank(n < 5)) → u64 { n }
 }
 
 /// Two files have native code of the same name, and a file calls both. Several functions
-/// call the same ones, and one of those is exported, too.
+/// call the same ones, and one of those is exported, too. That one calls itself, so the build makes it a routine.
 const HELPER: &str = "
 fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 fn mix::native → Native(mix) { by read }
@@ -586,8 +586,6 @@ import other;
 fn both(n: u64) → u64 { mix(stir(n, 3), 3) }
 fn four(a, b: u64) → u64 { twice(mix(a, b), twice(b, a)) }
 fn fibonacci(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1) + fibonacci(n - 2) } }
-fn fibonacci::native → Native(fibonacci) { by read }
-register native fibonacci::native;
 fn far(n, m: u64) → u64 { mix(fibonacci(n), fibonacci(m)) }
 ";
 const CALLS_CALLER: &str = r#"
@@ -621,7 +619,7 @@ fn a_file_has_each_function_once() {
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let proof = at.read("proof.hthr");
     let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
-    assert_eq!(parts, ["helper::mix::native", "other::mix::native", "calls::fibonacci::native", "both::native", "helper::twice::native", "four::native", "far::native"].map(|n| format!("Native::part({n})")));
+    assert_eq!(parts, ["helper::mix::native", "other::mix::native", "chosen_routines::calls::fibonacci::native", "both::native", "helper::twice::native", "four::native", "far::native"].map(|n| format!("Native::part({n})")));
     // A debugger can name the others, too.
     assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");

@@ -1,7 +1,7 @@
 # heapsort: places that double in each round, so no test may wrap
 
-2026-12-24 20:32 UTC, commit 72f2826f6  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 22:27 UTC, commit 00578491a with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster. **This was written for older machine code, with 220.01 instructions.**
@@ -10,11 +10,11 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 218.85 (207.47–228.02) | 219.42 (211.16–224.40) | 216.08 (207.86–220.20) | 199.75 (192.94–202.99) |
-| 131,072 | 334.52 (325.14–340.33) | 330.62 (315.51–332.88) | 325.31 (311.18–328.44) | 295.97 (290.83–304.32) |
-| 1,048,576 | 457.57 (437.41–467.68) | 451.85 (440.62–460.64) | 443.46 (433.61–453.72) | 414.41 (395.09–426.38) |
-| instructions | 198.85 | 156.21 | 145.77 | 133.68 |
-| bytes of code | 413 | 73 | 283 | 289 |
+| 4,096 | 215.44 (210.96–222.80) | 218.89 (212.17–224.24) | 213.56 (208.01–224.56) | 196.45 (193.33–198.04) |
+| 131,072 | 331.35 (318.90–336.66) | 327.21 (315.28–332.66) | 320.67 (310.01–332.28) | 296.53 (288.39–304.87) |
+| 1,048,576 | 430.38 (406.34–445.42) | 430.01 (418.58–440.92) | 428.33 (413.52–434.30) | 392.68 (382.69–404.05) |
+| instructions | 189.35 | 156.21 | 145.77 | 133.68 |
+| bytes of code | 567 | 73 | 283 | 289 |
 
 ## Heather
 
@@ -22,8 +22,6 @@ Cycles for one word: the middle of four places for the code, and from the best t
 // Heapsort in place. The word at `i` is at least as large as those at `2 * i + 1` and
 // `2 * i + 2`, so the largest is in front.
 import std::word;
-import native::native;
-import native::forms;
 import std::data::list::buffer;
 
 // The larger of the words at `left` and next to it.
@@ -68,9 +66,7 @@ fn sink(n: Nat, a: &mut Buffer(u32, n), start, m: u64, fits: m.toNat() <= n) →
 }
 
 // Functions that others call need these two lines to be compiled.
-fn sink::native → Native(sink) { by read }
 
-register native sink::native;
 
 fn heapsort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
     let mut a = Buffer::mk(xs, fits);
@@ -129,138 +125,157 @@ In front of each instruction is how often it runs for one word. A dot stands for
 ```
 Heather                                     gcc -O2
 L1:                                                ·  push rbp
-    1.50  lea rax,[rcx-0x2]                        ·  mov rbp,rsi
-    1.50  movabs r8,0x7fffffffffffffff             ·  shr rbp,1
-    1.50  cmp rdx,r8                               ·  push rbx
-    1.50  ja L8                                    ·  je L3
-L2:                                                ·  mov rbx,rdi
-    7.99  cmp rcx,0x2                              ·  mov rdx,rsi
-    7.99  jb L7                             L1:
-    7.98  mov r8,rdx                            0.50  sub rbp,0x1
-    7.98  shl r8,1                              0.50  mov rdi,rbx
-    7.98  cmp r8,rax                            0.50  mov rsi,rbp
-    7.98  ja L6                                 0.50  call <sink>
-    6.49  lea r9,[r8+0x1]                       0.50  test rbp,rbp
-    6.49  add r8,0x2                            0.50  jne L1
-    6.49  cmp r8,rcx                               ·  nop DWORD PTR [rax+0x0]
-    6.49  jae L3                            L2:
-    6.46  mov r10d,DWORD PTR [rdi+r9*4]         1.00  sub rdx,0x1
-    6.46  mov r11d,DWORD PTR [rdi+r8*4]         1.00  mov eax,DWORD PTR [rbx]
-    6.46  cmp r10d,r11d                         1.00  xor esi,esi
-    6.46  jb L4                                 1.00  mov rdi,rbx
-    3.38  mov r8,r9                             1.00  mov ecx,DWORD PTR [rbx+rdx*4]
-    3.38  jmp L4                                1.00  mov DWORD PTR [rbx],ecx
-L3:                                             1.00  mov DWORD PTR [rbx+rdx*4],eax
-    0.04  mov r8,r9                             1.00  call <sink>
-L4:                                             1.00  cmp rdx,0x1
-    6.49  mov r9d,DWORD PTR [rdi+rdx*4]         1.00  jne L2
-    6.49  mov r10d,DWORD PTR [rdi+r8*4]     L3:
-    6.49  cmp r9d,r10d                             ·  pop rbx
-    6.49  jae L5                                   ·  pop rbp
-    6.19  mov DWORD PTR [rdi+rdx*4],r10d           ·  ret
-    6.19  mov DWORD PTR [rdi+r8*4],r9d                nop DWORD PTR [rax+0x0]
-    6.19  mov rdx,r8                          143.21  in sink
-    6.19  movabs r8,0x7fffffffffffffff
-    6.19  cmp rdx,r8
-    6.19  jbe L2
-          jmp L8
+       ·  sub rsp,0x10                             ·  mov rbp,rsi
+       ·  lea rax,[rdx-0x2]                        ·  shr rbp,1
+       ·  mov rcx,rdx                              ·  push rbx
+       ·  shr rcx,1                                ·  je L3
+       ·  mov QWORD PTR [rsp],r14                  ·  mov rbx,rdi
+       ·  mov QWORD PTR [rsp+0x8],r15              ·  mov rdx,rsi
+       ·  cmp rcx,0x0                       L1:
+       ·  je L10                                0.50  sub rbp,0x1
+L2:                                             0.50  mov rdi,rbx
+    0.50  sub rcx,0x1                           0.50  mov rsi,rbp
+    0.50  mov r8,rcx                            0.50  call <sink>
+    0.50  movabs r9,0x7fffffffffffffff          0.50  test rbp,rbp
+    0.50  cmp rcx,r9                            0.50  jne L1
+    0.50  ja L9                                    ·  nop DWORD PTR [rax+0x0]
+L3:                                         L2:
+    1.44  cmp rdx,0x2                           1.00  sub rdx,0x1
+    1.44  jb L8                                 1.00  mov eax,DWORD PTR [rbx]
+    1.44  mov r9,rcx                            1.00  xor esi,esi
+    1.44  shl r9,1                              1.00  mov rdi,rbx
+    1.44  cmp r9,rax                            1.00  mov ecx,DWORD PTR [rbx+rdx*4]
+    1.44  ja L7                                 1.00  mov DWORD PTR [rbx],ecx
+    0.94  lea r10,[r9+0x1]                      1.00  mov DWORD PTR [rbx+rdx*4],eax
+    0.94  add r9,0x2                            1.00  call <sink>
+    0.94  cmp r9,rdx                            1.00  cmp rdx,0x1
+    0.94  jae L4                                1.00  jne L2
+    0.93  mov r11d,DWORD PTR [rdi+r10*4]    L3:
+    0.93  mov r14d,DWORD PTR [rdi+r9*4]            ·  pop rbx
+    0.93  cmp r11d,r14d                            ·  pop rbp
+    0.93  jb L5                                    ·  ret
+    0.46  mov r9,r10                                  nop DWORD PTR [rax+0x0]
+    0.46  jmp L5                              143.21  in sink
+L4:
+    0.01  mov r9,r10
 L5:
-    0.30  mov rdx,rcx
-    0.30  movabs r8,0x7fffffffffffffff
-    0.30  cmp rdx,r8
-    0.30  jbe L2
-          jmp L8
+    0.94  mov r10d,DWORD PTR [rdi+rcx*4]
+    0.94  mov r11d,DWORD PTR [rdi+r9*4]
+    0.94  cmp r10d,r11d
+    0.94  jae L6
+    0.77  mov DWORD PTR [rdi+rcx*4],r11d
+    0.77  mov DWORD PTR [rdi+r9*4],r10d
+    0.77  mov rcx,r9
+    0.77  movabs r9,0x7fffffffffffffff
+    0.77  cmp rcx,r9
+    0.77  jbe L3
+          jmp L9
 L6:
-    1.49  mov rax,rdi
-    1.49  mov rdx,rsi
-    1.49  jmp L9
+    0.17  mov rcx,rdx
+    0.17  movabs r9,0x7fffffffffffffff
+    0.17  cmp rcx,r9
+    0.17  jbe L3
+          jmp L9
 L7:
+    0.50  mov rcx,r8
+    0.50  cmp rcx,0x0
+    0.50  je L10
+    0.50  jmp L2
+L8:
+          mov rcx,r8
+          cmp rcx,0x0
+          je L10
+          jmp L2
+L9:
+          mov rcx,r8
+          cmp rcx,0x0
+          jne L2
+L10:
+       ·  cmp rdx,0x1
+       ·  jbe L19
+L11:
+    1.00  mov eax,DWORD PTR [rdi+rcx*4]
+    1.00  lea r8,[rdx-0x1]
+    1.00  mov r9d,DWORD PTR [rdi+r8*4]
+    1.00  mov DWORD PTR [rdi+rcx*4],r9d
+    1.00  mov DWORD PTR [rdi+r8*4],eax
+    1.00  lea rax,[rdx-0x3]
+    1.00  mov r9,rcx
+    1.00  movabs r10,0x7fffffffffffffff
+    1.00  cmp rcx,r10
+    1.00  ja L18
+L12:
+    6.55  cmp rdx,0x2
+    6.55  je L16
+    6.54  mov r10,rcx
+    6.54  shl r10,1
+    6.54  cmp r10,rax
+    6.54  ja L17
+    5.55  lea r11,[r10+0x1]
+    5.55  add r10,0x2
+    5.55  cmp r10,r8
+    5.55  jae L13
+    5.53  mov r14d,DWORD PTR [rdi+r11*4]
+    5.53  mov r15d,DWORD PTR [rdi+r10*4]
+    5.53  cmp r14d,r15d
+    5.53  jb L14
+    2.92  mov r10,r11
+    2.92  jmp L14
+L13:
+    0.02  mov r10,r11
+L14:
+    5.55  mov r11d,DWORD PTR [rdi+rcx*4]
+    5.55  mov r14d,DWORD PTR [rdi+r10*4]
+    5.55  cmp r11d,r14d
+    5.55  jae L15
+    5.42  mov DWORD PTR [rdi+rcx*4],r14d
+    5.42  mov DWORD PTR [rdi+r10*4],r11d
+    5.42  mov rcx,r10
+    5.42  movabs r10,0x7fffffffffffffff
+    5.42  cmp rcx,r10
+    5.42  jbe L12
+          jmp L18
+L15:
+    0.13  mov rcx,r8
+    0.13  movabs r10,0x7fffffffffffffff
+    0.13  cmp rcx,r10
+    0.13  jbe L12
+          jmp L18
+L16:
+       ·  mov rdx,r8
+       ·  mov rcx,r9
+       ·  cmp rdx,0x1
+       ·  ja L11
+       ·  jmp L19
+L17:
+    0.99  mov rdx,r8
+    0.99  mov rcx,r9
+    0.99  cmp rdx,0x1
+    0.99  ja L11
+          jmp L19
+L18:
+          mov rdx,r8
+          mov rcx,r9
+          cmp rdx,0x1
+          ja L11
+L19:
+       ·  mov r14,QWORD PTR [rsp]
+       ·  mov r15,QWORD PTR [rsp+0x8]
        ·  mov rax,rdi
        ·  mov rdx,rsi
-       ·  jmp L9
-L8:
-          mov rax,rdi
-          mov rdx,rsi
-L9:
-    1.50  ret
-L10:
+       ·  add rsp,0x10
+       ·  ret
+L20:
        ·  mov eax,0x0
        ·  cmp rdx,rsi
        ·  setbe al
        ·  ret
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-L11:
-       ·  sub rsp,0x20
-       ·  mov rax,rdx
-       ·  shr rax,1
-       ·  mov QWORD PTR [rsp],r12
-       ·  mov QWORD PTR [rsp+0x8],r13
-       ·  mov QWORD PTR [rsp+0x10],r14
-       ·  mov QWORD PTR [rsp+0x18],r15
-       ·  mov r12,rax
-       ·  mov r13,rdx
-       ·  cmp r12,0x0
-       ·  je L13
-L12:
-    0.50  sub r12,0x1
-    0.50  mov rdx,r12
-    0.50  mov rcx,r13
-    0.50  call L1
-    0.50  mov rdi,rax
-    0.50  mov rsi,rdx
-    0.50  cmp r12,0x0
-    0.50  jne L12
-L13:
-       ·  cmp r13,0x1
-       ·  jbe L15
-L14:
-    1.00  mov eax,DWORD PTR [rdi+r12*4]
-    1.00  sub r13,0x1
-    1.00  mov ecx,DWORD PTR [rdi+r13*4]
-    1.00  mov DWORD PTR [rdi+r12*4],ecx
-    1.00  mov DWORD PTR [rdi+r13*4],eax
-    1.00  mov rdx,r12
-    1.00  mov rcx,r13
-    1.00  call L1
-    1.00  mov rdi,rax
-    1.00  mov rsi,rdx
-    1.00  cmp r13,0x1
-    1.00  ja L14
-L15:
-       ·  mov r12,QWORD PTR [rsp]
-       ·  mov r13,QWORD PTR [rsp+0x8]
-       ·  mov r14,QWORD PTR [rsp+0x10]
-       ·  mov r15,QWORD PTR [rsp+0x18]
-       ·  mov rax,rdi
-       ·  mov rdx,rsi
-       ·  add rsp,0x20
-       ·  ret
 a call starts here:
-       ·  call L10
+       ·  call L20
        ·  cmp eax,0x0
-       ·  jne L11
+       ·  jne L1
           ud2
-          nop DWORD PTR [rax]
+          nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 198.85 for this machine code.
+`instructions` in bench/programs.toml is 189.35 for this machine code.

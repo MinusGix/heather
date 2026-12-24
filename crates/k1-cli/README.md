@@ -165,8 +165,9 @@ In a project, `heather build` without a file compiles the functions in `exports`
 header to `target`. The first build or run checks `lib/native`, which takes about a minute, once for all projects.
 
 - The output names the processors that the code is for: every 64-bit x86 processor, on Linux.
-- An exported function can call others, and itself. A function that is called needs `register native` for its code in Heather. The header says how many bytes of stack a function
-  uses, unless it calls itself, since then that depends on the arguments.
+- An exported function can call others, and itself. The others are written into it, but for those that call themselves. If all in one would be too much for a proof, `heather build` keeps some
+  functions apart, and `--report` says which and why. `register native` keeps a function apart in any case, for example because others call it, too.
+- The header says how many bytes of stack a function uses, unless it calls itself, since then that depends on the arguments.
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
 - A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
 - C can't pass proofs. So before anything else the code tests the preconditions that it can, the proofs inside of a struct such as `struct Digit { value: u64, small: value < 10 }`, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).

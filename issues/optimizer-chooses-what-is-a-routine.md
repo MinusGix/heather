@@ -1,6 +1,6 @@
 ---
 title: The compiler should choose which functions are routines of their own
-status: open
+status: closed
 labels: [native,perf,optimizer,ergonomics]
 area: heather-in-heather
 milestone: [nc-optimizer]
@@ -41,3 +41,7 @@ In `lz4` three of the four are called for each part of about nine bytes. In `jso
 ## Done when
 
 Neither `lz4` nor `json_scan` nor `radix_sort` in the race has the two lines, and none of them is slower.
+
+## Log
+
+- 2026-12-24: Built in heather build: a function that calls itself gets a routine, and if all in one is too much for a proof, the one that is called in the fewest loops, then the largest. Neither lz4 nor json_scan nor radix_sort has the two lines now, nor any other program of the race. What a call saves and fetches isn't in the report, which is in [[heather-build-tries-a-choice-of-routines-again]].

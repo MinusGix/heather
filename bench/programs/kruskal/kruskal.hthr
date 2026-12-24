@@ -8,8 +8,6 @@
 // `Weighted::spanning_forest` in `std::graph::kruskal` is the same algorithm on any type of towns,
 // with a proof that nothing connects as much and costs less.
 import std::word;
-import native::native;
-import native::forms;
 import std::data::list::buffer;
 
 // # Sorting
@@ -47,9 +45,7 @@ fn sink(k: Nat, a: &mut Buffer(u64, k), start, m: u64, fits: m.toNat() <= k) →
 }
 
 // Functions that others call need these two lines to be compiled.
-fn sink::native → Native(sink) { by read }
 
-register native sink::native;
 
 fn sort(k: Nat, a: &mut Buffer(u64, k), n: u64, fits: n.toNat() <= k) → Unit {
     let mut i = n >> 1;
@@ -67,9 +63,7 @@ fn sort(k: Nat, a: &mut Buffer(u64, k), n: u64, fits: n.toNat() <= k) → Unit {
     }
 }
 
-fn sort::native → Native(sort) { by read }
 
-register native sort::native;
 
 // # Union-find
 // The root of `x`. Each town on the way gets the parent of its parent, so the next way is shorter.
@@ -90,9 +84,7 @@ fn root(k: Nat, parents: &mut Buffer(u32, k), n, x: u64, fits: n.toNat() <= k) �
     at
 }
 
-fn root::native → Native(root) { by read }
 
-register native root::native;
 
 // # The algorithm
 struct Road {
