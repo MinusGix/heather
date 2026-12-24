@@ -121,6 +121,8 @@ namespace Table<K: Hash + Compare, V>({ homes, room: Nat }) {
     }
 
     // Moves what is in the first `k` slots into this table, the last one first.
+    // workaround: [[equation-of-a-function-with-proof-arguments]]. Counting up with
+    // `decreases` would do as well.
     fn pour({ n: Nat }, t: Table<K, V>(homes, room), slots: Marked<Pair<Pair<Nat, K>, V>>(n), k: Nat) → t.count + List::used(take(slots.list(), k)) <= room → Table<K, V>(homes, room) {
         match k {
             0 => λ _ => t,

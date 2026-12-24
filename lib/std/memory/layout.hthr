@@ -234,10 +234,7 @@ namespace List<P: Compare, V> {
     }
 
     theorem without_same(p: P, e: Pair<P, V>, t: List<Pair<P, V>>, h: p = e.fst): [e, ..t].without(p) = t {
-        trans(_, _, _, Condition::taken({
-            rw(h);
-            P.le_refl(_)
-        }), Condition::taken(h))
+        trans(_, _, _, Condition::taken(P.le_of_same(P.same_of_eq(h))), Condition::taken(h))
     }
 
     theorem without_before(p: P, e: Pair<P, V>, t: List<Pair<P, V>>, new: ¬(p = e.fst), h: p <= e.fst): [e, ..t].without(p) = [e, ..t] { trans(_, _, _, Condition::taken(h), Condition::skipped(new)) }
@@ -333,10 +330,7 @@ section<P: Compare, V>(p: P, v: V, e: Pair<P, V>, t: List<Pair<P, V>>) {
     theorem List::put_before(new: ¬(p = e.fst), h: p <= e.fst): [e, ..t].put(p, v) = [(p, v), e, ..t] { trans(_, _, _, Condition::skipped(new), Condition::taken(h)) }
 
     theorem List::put_after(h: ¬(p <= e.fst)): [e, ..t].put(p, v) = [e, ..t.put(p, v)] {
-        trans(_, _, _, Condition::skipped(λ same => h({
-            rw(same);
-            P.le_refl(_)
-        })), Condition::skipped(h))
+        trans(_, _, _, Condition::skipped(apart(h)), Condition::skipped(h))
     }
 }
 
@@ -620,10 +614,7 @@ namespace List<P: Compare + Home, V> {
                         } else { trans(_, _, _, Condition::skipped(same), sym(_, _, lookup_before(P.lt_of_not_le(λ back => same(P.eq_of_le(stop, back))), increasing))) }
                     } else {
                         rw(read_pass(p, i, _, e, stop), ih(Succ(i), t, (cons_inj(_, _, _, _, fits)).snd, increasing.snd));
-                        sym(_, _, Condition::skipped(λ same => stop({
-                            rw(same);
-                            P.le_refl(_)
-                        })))
+                        sym(_, _, Condition::skipped(apart(stop)))
                     }
                 } else {
                     rw(lay_gap(Entry::home, e, t, m, first)) in fits;

@@ -13,7 +13,8 @@ export import std::data::list::facts;
 export import std::tactic::ground;
 
 // What `if h: P { yes(h) } else { no }` is, whichever way the test goes. For a test
-// that is a `Bool` there is a rule of its own.
+// that is a `Bool` there is a rule of its own. These rules should be in
+// `std::core::condition`: [[rules-for-an-if-that-uses-its-test]].
 theorem Condition::if_rule<P, A>({ d: Decide<P> }, { yes: P → A }, { no: A }, Q: A → Sort, taken: ∀ h: P, Q(yes(h)), skipped: ¬P → Q(no)): Q(Condition::choose(d, yes, no)) {
     have at: (∀ bit: Bool, ∀ e: d.bit = bit, Q(Condition::choose_bit(d, yes, no, bit, e))) := λ bit => match bit {
         false => λ e => skipped(Condition::no(d, e)),
@@ -39,9 +40,26 @@ theorem Bool::if_both<A>(b: Bool): ∀ yes: b = true → A, ∀ no: b = false �
 
 // When it is known how the test goes, `if h: P { … } else { … }` is one of its sides.
 // Such an `if` looks at the bit of the test, so `yes` gets what that says.
-theorem Condition::if_taken<P, A>(inst d: Decide<P>, { yes: d.bit = true → A }, { no: A }, h: P, { side: A }, same: ∀ e: d.bit = true, yes(e) = side): (if e: d.bit { yes(e) } else { no }) = side { Bool::if_rule(d.bit, yes, no, λ r => r = side, same, λ off => false_elim(Condition::no(d, off, h))) }
+theorem Bool::if_taken<A>({ b: Bool }, { yes: b = true → A }, { no: A }, on: b = true, { side: A }, same: ∀ e: b = true, yes(e) = side): (if e: b { yes(e) } else { no }) = side { Bool::if_rule(b, yes, no, λ r => r = side, same, λ off => false_elim(clash(trans(_, _, _, sym(_, _, off), on)))) }
 
-theorem Condition::if_skipped<P, A>(inst d: Decide<P>, { yes: d.bit = true → A }, { no: A }, not: ¬P): (if e: d.bit { yes(e) } else { no }) = no { Bool::if_rule(d.bit, yes, no, λ r => r = no, λ on => false_elim(not(Condition::yes(d, on))), λ _ => Refl()) }
+theorem Bool::if_skipped<A>({ b: Bool }, { yes: b = true → A }, { no: A }, off: b = false): (if e: b { yes(e) } else { no }) = no { Bool::if_rule(b, yes, no, λ r => r = no, λ on => false_elim(clash(trans(_, _, _, sym(_, _, off), on))), λ _ => Refl()) }
+
+theorem Bool::on_or_off(b: Bool): b = true ∨ b = false {
+    match b {
+        false => Inr(Refl()),
+        true => Inl(Refl())
+    }
+}
+
+// What a proof says about the bit of a test.
+theorem Condition::on<P>(inst d: Decide<P>, h: P): d.bit = true {
+    match Bool::on_or_off(d.bit) {
+        Inl(on) => on,
+        Inr(off) => false_elim(Condition::no(d, off, h))
+    }
+}
+
+theorem Condition::off<P>(inst d: Decide<P>, not: ¬P): d.bit = false { Condition::is_false(_, λ on => not(Condition::yes(d, on))) }
 
 namespace List<A> {
     theorem nth_append_last(xs: List<A>, x: A): ∀ i: Nat, nth(append(xs, [x]), i) = (if i = len(xs) { Some(x) } else { nth(xs, i) }) {

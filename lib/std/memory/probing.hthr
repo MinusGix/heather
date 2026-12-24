@@ -177,17 +177,17 @@ namespace Marked<A>({ n: Nat }) {
 
     theorem shift_in_stops(s: Marked<A>(n), i: Nat, x: A, past: ¬(i < n)): Marked::shift_in(s, i, x) = s {
         rw(shift_in_eq(s, i, x));
-        Condition::if_skipped(past)
+        Bool::if_skipped(Condition::off(past))
     }
 
     theorem shift_in_ends(s: Marked<A>(n), i: Nat, x: A, h: i < n, empty: s.list().slot(i) = None): Marked::shift_in(s, i, x) = Marked::set(s, i, x, h) {
         rw(shift_in_eq(s, i, x), s.list_get(i), empty);
-        Condition::if_taken(h, λ _ => Refl())
+        Bool::if_taken(Condition::on(h), λ _ => Refl())
     }
 
     theorem shift_in_goes(s: Marked<A>(n), i: Nat, x: A, h: i < n, y: A, full: s.list().slot(i) = Some(y)): Marked::shift_in(s, i, x) = Marked::shift_in(Marked::set(s, i, x, h), i + 1, y) {
         rw(shift_in_eq(s, i, x), s.list_get(i), full);
-        Condition::if_taken(h, λ _ => Refl())
+        Bool::if_taken(Condition::on(h), λ _ => Refl())
     }
 
     // From the end on, nothing changes.
@@ -245,17 +245,17 @@ namespace Marked<A>({ n: Nat }) {
 
     theorem close_up_at_end(s: Marked<A>(n), home: A → Nat, i: Nat, h: ¬(i + 1 < n)): Marked::close_up(s, home, i) = s {
         rw(close_up_eq(s, home, i));
-        Condition::if_skipped(h)
+        Bool::if_skipped(Condition::off(h))
     }
 
     theorem close_up_at_gap(s: Marked<A>(n), home: A → Nat, i: Nat, h: i + 1 < n, empty: s.list().slot(i + 1) = None): Marked::close_up(s, home, i) = s {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), empty);
-        Condition::if_taken(h, λ _ => Refl())
+        Bool::if_taken(Condition::on(h), λ _ => Refl())
     }
 
     theorem close_up_at_home(s: Marked<A>(n), home: A → Nat, i: Nat, h: i + 1 < n, y: A, full: s.list().slot(i + 1) = Some(y), stays: ¬(home(y) <= i)): Marked::close_up(s, home, i) = s {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), full);
-        Condition::if_taken(h, λ _ => Condition::skipped(stays))
+        Bool::if_taken(Condition::on(h), λ _ => Condition::skipped(stays))
     }
 
     // The slots after one round: `y` has moved from `i + 1` to `i`.
@@ -263,7 +263,7 @@ namespace Marked<A>({ n: Nat }) {
 
     theorem close_up_goes(s: Marked<A>(n), home: A → Nat, i: Nat, h: i + 1 < n, y: A, full: s.list().slot(i + 1) = Some(y), back: home(y) <= i): Marked::close_up(s, home, i) = Marked::close_up(s.moved_back(i, y, h), home, i + 1) {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), full);
-        Condition::if_taken(h, λ _ => Condition::taken(back))
+        Bool::if_taken(Condition::on(h), λ _ => Condition::taken(back))
     }
 
     theorem list_moved_back(s: Marked<A>(n), i: Nat, y: A, h: i + 1 < n): (s.moved_back(i, y, h)).list() = replace(replace(s.list(), i + 1, None), i, Some(y)) { cong(λ(xs: List<Option<A>>) => replace(xs, i, Some(y)), _, _, s.list_take(i + 1)) }
@@ -567,16 +567,16 @@ namespace Marked<P: Compare + Home, V>({ n: Nat }) {
 
     theorem write_shifts(s: Marked<Pair<P, V>>(n), i: Nat, p: P, v: V): Marked::write(s, i, None, p, v) = Marked::shift_in(s, i, (p, v)) {
         match lt_or_ge(i, n) {
-            Inl(h) => Condition::if_taken(h, λ _ => Refl()),
+            Inl(h) => Bool::if_taken(Condition::on(h), λ _ => Refl()),
             Inr(past) => {
                 have past: ¬(i < n) := by omega;
                 rw(shift_in_stops(s, i, (p, v), past));
-                Condition::if_skipped(past)
+                Bool::if_skipped(Condition::off(past))
             }
         }
     }
 
-    theorem write_stores(s: Marked<Pair<P, V>>(n), i: Nat, p: P, v: V, h: i < n, w: V): Marked::write(s, i, Some(w), p, v) = Marked::set(s, i, (p, v), h) { Condition::if_taken(h, λ _ => Refl()) }
+    theorem write_stores(s: Marked<Pair<P, V>>(n), i: Nat, p: P, v: V, h: i < n, w: V): Marked::write(s, i, Some(w), p, v) = Marked::set(s, i, (p, v), h) { Bool::if_taken(Condition::on(h), λ _ => Refl()) }
 
     theorem list_write(s: Marked<Pair<P, V>>(n), i: Nat, p: P, v: V): (Marked::write(s, i, s.read(i, p), p, v)).list() = s.list().change_from(i, λ t => t.write_here(p, v)) {
         have size: len(s.list()) = n := s.list_len();

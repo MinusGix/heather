@@ -441,8 +441,11 @@ theorem load_right(…): Holds(slots)(mem) → slot_at(slots)(i) = Some(x) → l
 ```
 
 - *Reading needs a proof* that the slot was written. Without it there is no call that one could write. So it is impossible, and not undefined.
-- *Asking "was it written?"* is fine in a proof. Compiled, it is refused, because nobody remembers. A hash table remembers in marks of its own: one byte for each slot, filled at the start, and `same: ∀ i. marks[i] = 1 → slots.written(i)` in its record. Then finding a mark *is* the proof.
+- *Asking "was it written?"* is fine in a proof. Compiled, it is refused, because nobody remembers. A hash table remembers in marks of its own: one byte for each slot, filled at the start, and a proof in its record that the marks tell the truth. Then finding a mark *is* the proof. The library has this as a type, `Marked<A>(n)`.
 - *If the elements own memory,* giving back the table means giving back each written one. Only the marks know which. So a type with `Slots` of such elements has to say how it finds them, with a proof that it agrees. `Vec` and `Buffer` say "the first `len`".
+
+**In the library** these are in [lib/std/memory](../../lib/std/memory/README.md), with their theorems and two hash tables on top. `Slots` calls it `s.Written(i)`, and `s.look(i)` is what a proof may ask.
+`Table<K, V>(homes, room)` has a fixed size and asks once. `HashMap<K, V>` grows. In both, the entries stand in the order of their homes and keys, so where they are doesn't depend on how they got there.
 
 **A list of `n` zeros** is something else: `List::filled(n, 0)` has contents, the same ones each time, and somebody has to write them. New pages from Linux are zero, so a large one can be free. That uses a promise of Linux, with a name of its own: `ZeroPages`.
 
@@ -779,7 +782,7 @@ Each step is useful if the next one never comes.
 
 | | Step | Strong when | Needs |
 | --- | --- | --- | --- |
-| 1 | **The types:** `Vec`, `Buffer(n)`, `Slots(n)` in `lib/std`, with their meaning and theorems. No compiler | a hash table with marks is written and proved with them | nothing. Can start now |
+| 1 | **The types:** `Vec`, `Buffer(n)`, `Slots(n)` in `lib/std`, with their meaning and theorems. No compiler | a hash table with marks is written and proved with them | nothing. **Done:** [lib/std/memory](../../lib/std/memory/README.md). [Question 120](#16-questions-for-minus) is about its size |
 | 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | calls in `lib/native/machine` |
 | 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2 |
 | 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6 |
@@ -873,3 +876,17 @@ long_work(n);
 ```
 
 Choices: (a) After the last use, so `long_work` has that room. (b) At the closing brace, as in Rust. *Recommended:* (a). Rust waits because giving back can *do* something there, such as opening a lock. Here it only gives memory back, and no value can tell when. The ownership design has (b) today, so this one is for both.
+
+**120. When does a hash table shrink?**
+
+*New, from step 1.*
+
+`HashMap` has room for 3, 6, 12, 24, … entries. With the 13th entry it moves to a table for 24. Now one entry is removed.
+
+- (a) It moves back at once. The size always follows from the number of entries. So two tables with the same entries are the same, and no operation's cost depends on what was done before. This is what is written and proved now.
+  A program that adds and removes one entry again and again, just at 12 and 13, moves all of them each time.
+- (b) It stays large until the program says `m.shrink()`, as in Rust. No such border, but the size then remembers the largest number there ever was: two tables with the same entries can differ, and going over a table that was large once stays slow.
+- (c) It moves back when it is only a quarter full. Moves are rare, as adding many entries pays for them, and the size still remembers a little: the same entries can be in one of two sizes.
+
+*Recommended:* (a). It gives the plainest theorem, `HashMap::ext`. A program that works at a border, or can't afford a move, says how many entries there can be and takes `Table`, which never moves.
+A table in one piece can't have everything: if it is always the same for the same entries, it has to move at some border, in both directions.

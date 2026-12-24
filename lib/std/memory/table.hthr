@@ -32,6 +32,7 @@ theorem place_in_order<K: Compare>({ p, q: Pair<Nat, K> }, h: p <= q): p.fst <= 
         Inr(no) => {
             have less: q.fst < p.fst := by omega;
             have less: q < p := Inl(less);
+            // workaround: [[compare-at-a-known-type]]
             false_elim(not_less<Pair<Nat, K>>(h, less))
         }
     }
