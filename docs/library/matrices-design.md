@@ -66,13 +66,13 @@ The same theorems, before and after. A step of the elaborator or the kernel does
 
 | | Lines, characters | Steps of the elaborator | Steps of the kernel |
 | --- | --- | --- | --- |
-| `mul_assoc` | 9, 539 → 11, 668 | 0.33 → 0.32 million | 15,000 → 26,000 |
-| `matrix.hthr` | 225, 10473 → 255, 14101 | 2.2 → 2.6 million | 0.35 → 0.41 million |
-| `first_from`, one step of elimination | 25, 1031 → 36, 1247 | 0.44 → 3.0 million | 56,000 → 99,000 |
-| `solve` | 17, 846 → 17, 829 | 0.15 → 0.19 million | 41,000 → 99,000 |
-| `solve.hthr` | 206, 8670 → 261, 11707 | 2.0 → 6.4 million | 1.6 → 6.9 million |
-| `find_det`, the determinant by elimination | 17, 645 → 19, 683 | 0.19 → 0.36 million | 106,000 → 139,000 |
-| `determinant.hthr` | 859, 36401 → 789, 37163 | 6.0 → 26 million | 2.3 → 11 million |
+| `mul_assoc` | 9, 539 → 11, 667 | 0.33 → 0.33 million | 15,000 → 34,000 |
+| `matrix.hthr` | 225, 10473 → 254, 13126 | 2.2 → 2.8 million | 0.35 → 0.36 million |
+| `first_from`, one step of elimination | 25, 1031 → 36, 1247 | 0.44 → 4.6 million | 56,000 → 60,000 |
+| `solve` | 17, 846 → 17, 829 | 0.15 → 0.19 million | 41,000 → 96,000 |
+| `solve.hthr` | 206, 8670 → 261, 11676 | 2.0 → 7.9 million | 1.6 → 6.9 million |
+| `find_det`, the determinant by elimination | 17, 645 → 19, 683 | 0.19 → 0.24 million | 106,000 → 55,000 |
+| `determinant.hthr` | 859, 36401 → 804, 36771 | 6.0 → 30 million | 2.3 → 9.7 million |
 
 A product of matrices costs what it did. What costs more is a proof that changes the *place* of an entry, and there are two reasons. Neither is the statement or the idea of a proof:
 

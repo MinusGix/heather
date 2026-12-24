@@ -11,7 +11,7 @@ You can multiply a matrix by a vector and prove that moving the matrix to the ot
 
 [The page of examples](../examples/mathematics/matrices.hthr) writes `[[1, 2], [3, 4]]`, `solve(A, b).finds([3, 4])` and `solve(line, heights).impossible_by([1, -2, 1, 0])`.
 
-Tested: with claude/next 3a713335c, `scripts/test` gave 1297 passed, 0 failed, 12 ignored. Only the lists of unfinished proofs in `crates/k1-cli/tests/unfinished`, which that run wrote, and documents changed after it.
+Tested: f65710212, which has claude/style-d71c8c 872f4c5c8 in it. `scripts/test` gave 1336 passed, 2 failed, 12 ignored. Neither is from here: `programs_in_bench_give_the_answers_of_c`, since `json_scan` needs more steps than a proof may take ([[optimizer-looks-ahead-into-every-loop]]), and `full_data`, since `std/data/list/mem.hthr` writes out a path that this test couldn't read before 7659097f1.
 
 ## Remaining
 - Spaces, bases and the dimension are a [trial](../docs/library/matrices/4-spaces.hthr), and go into the library when Minus has read it (question 236).

@@ -225,18 +225,15 @@ std::linear::determinant::Alternating::by_first_column
 std::linear::determinant::Alternating::exchange
 std::linear::determinant::Alternating::unit_row
 std::linear::determinant::Matrix::corner_congr
+std::linear::determinant::Matrix::identity_corner
 std::linear::determinant::RowSum::corner
 std::linear::determinant::det_eliminate
 std::linear::determinant::det_equal
 std::linear::determinant::det_hilbert
 std::linear::inverse::Matrix::example_inverse_is
-std::linear::matrix::$instance
 std::linear::matrix::Matrix::example_three_steps
-std::linear::paths::len_ways
 std::linear::power::Matrix::example_hundredth
 std::linear::power::Matrix::fast_pow_eq
-std::linear::power::Matrix::pow_fast
-std::linear::power::Matrix::pow_fixed
 std::linear::program::Matrix::mul_into::loop2_eq
 std::linear::program::Matrix::mul_into::loop3_eq
 std::linear::program::Matrix::mul_into::loop_eq
@@ -245,7 +242,7 @@ std::linear::program::Matrix::sizes
 std::linear::solve::Matrix::hilbert_answer
 std::linear::solve::Matrix::parallel_answer
 std::linear::solve::Matrix::textbook_answer
-std::linear::solve::Solved::first_from
+std::linear::unknowns::Matrix::more_unknowns
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
 std::memory::examples::count_words::loop_eq
 std::memory::examples::count_words_right
@@ -740,9 +737,6 @@ std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
-std::text::edit_row::EditRow::distance::loop
-std::text::edit_row::EditRow::distance::loop2_eq
-std::text::edit_row::EditRow::distance::loop3
 std::text::edit_row::EditRow::distance::loop2_eq
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
