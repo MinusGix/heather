@@ -25,7 +25,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - A short test of a loop stands at the end of each arm that goes on with it, a stored word that the next round reads has its address first, and a constant is stored without a register. `bubble_pass` went from 4.9 cycles for each item to 1.7 (gcc 1.3), and `utf8_valid` from 3.8 to 1.7. None of these can make code wrong: they are guesses before the proof.
 - If the direction flag was clear at the call, it's clear at the return, and nothing is assumed about the caller (`Still_up` in `frame`).
 - Values of 128 bits go to the vector registers (from the x86 session).
-- The last full `scripts/test` of this branch was on 76e6ea637: 1207 passed, 0 failed, 17 ignored.
+- The full `scripts/test` last ran on a3092a424 (see the commit that has the counts).
 - `program_good`: every line of a program below 2 GiB has bytes. `compile` tests only the length.
 - `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
 
@@ -33,7 +33,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - Refused: changing a table of constants.
 - No test that can refuse a program is only the compiler's any more. Section 10 of the design lists those that are left, which are up to the author.
 - The operations for owned data (`Owning::Op`) have no machine code yet. A program with one is refused.
-- Outside loops, words that live across a call go to the stack. A last call isn't a jump. A word is moved more often than needed [around a call to the outside](../issues/native-moves-around-given-calls.md) and [in the rounds of SHA-256](../issues/native-moves-in-sha256-rounds.md).
+- Outside loops, words that live across a call go to the stack. A last call isn't a jump. A word is moved more often than needed [around a call to the outside](../issues/native-moves-around-given-calls.md).
 - Nothing follows the processor model yet, and nobody chooses where a loop starts ([[native-loop-placement]]).
 - Object files are in a [note of their own](native-object-files.md).
 
@@ -41,7 +41,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order: a constant that is written twice; the moves in `sha256`; last calls as jumps; short jumps (a list of guesses, and long ones if a guess is wrong, as with plans).
+In this order: last calls as jumps; short jumps (a list of guesses, and long ones if a guess is wrong, as with plans).
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 
