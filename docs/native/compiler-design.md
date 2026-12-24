@@ -1738,10 +1738,10 @@ The aim is that a program is refused only for something that its author can see.
 | what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody | done: `agrees`, below |
 | the summaries of the routines have settled, `settle`, and each routine agrees with its own | nobody | done: `always_fits` |
 | the convention names places that may be used, `of_regs` and `has_places` | nobody | done for C's convention: `has_code`. Another convention is tested once |
-| a store goes to a buffer that the callers were told of, `may_through` | nobody should | `see` reports what changes on the ways out of a routine. A store on a way that never ends isn't on one. So `see` has to say, too, what changes at all |
+| a store goes to a buffer that the callers were told of, `may_through` | nobody | done: `agrees`. `see` used to report only what changes on the ways out of a routine. Now one label more, which no code goes to, hears of every store (`seen_ever`). So `endless` compiles, which fills a buffer and then never comes back |
 | the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody | done: `program_good`, below. `compile` tests only that the program is below 2 GiB. The same test is still in the first lines of a whole program (`main_ok`) and in object files (`outcome`, `guarded`), where it can only fail for a size, too |
 
-Apart from the old buffers and the table of constants, none of these refuses any of the examples.
+So what is left is up to the author: a table of constants, an old buffer, two buffers that may be the same, a routine that isn't given, and sizes. None of these refuses any of the examples.
 
 **The translation agrees with the look ahead.** `see` runs before `select_code` and says which buffers go to each label, and which have changed on the way. The translation relies on that at every jump. It used to
 test it there. Now `agrees` proves it for all code:

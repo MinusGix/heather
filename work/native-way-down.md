@@ -31,7 +31,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 
 ## Remaining
 - Refused: changing a table of constants.
-- One test on a program is still ours and should be a theorem: that a store goes to a buffer that the callers know of. It could only refuse a store on a way that never ends, and the reader makes no such code. Section 10 of the design lists every test that can refuse a program.
+- No test that can refuse a program is only the compiler's any more. Section 10 of the design lists those that are left, which are up to the author.
 - The operations for owned data (`Owning::Op`) have no machine code yet. A program with one is refused.
 - Outside loops, words that live across a call go to the stack. A last call isn't a jump. A word is moved more often than needed [around a call to the outside](../issues/native-moves-around-given-calls.md) and [in the rounds of SHA-256](../issues/native-moves-in-sha256-rounds.md).
 - Nothing follows the processor model yet, and nobody chooses where a loop starts ([[native-loop-placement]]).
