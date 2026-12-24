@@ -121,10 +121,19 @@ namespace Native {
         }
     }
 
+    // Places and owners are gone before machine code is made.
+    fn NothingShows(d: Desc) → Sort {
+        match d {
+            gone => Unit,
+            _ => Empty
+        }
+    }
+
     fn Shows(area: Nat → Range, t: Ty) → Val(t) → Desc → Mach → Sort {
         match t {
             word(w) => λ v d s => WordShows(w, v, d, s),
             bit => λ v d s => BitShows(v, d, s),
+            owning(_) => λ _ d _ => NothingShows(d),
             buffer(w) => λ v d s => BufferShows(area, w, v, d, s),
             thing(j) => λ v d s => ThingShows(j, v, d, s)
         }
@@ -186,6 +195,7 @@ namespace Native {
                 held(a) => h,
                 _ => h
             },
+            owning(_) => h,
             buffer(w) => match d generalizing (h, g) {
                 buffer(b) => BufShows::mk(h.size, lies_same(w, m.bytes, m'.bytes, area(b.area), _, v, h.lies, g)),
                 changed(a) => match a generalizing (h) {
@@ -368,6 +378,7 @@ namespace Native {
         match t generalizing (v) {
             word(_) => (),
             bit => (),
+            owning(_) => (),
             buffer(_) => (),
             thing(_) => ()
         }
@@ -377,6 +388,7 @@ namespace Native {
         match t generalizing (v, h) {
             word(_) => false_elim(h),
             bit => false_elim(h),
+            owning(_) => false_elim(h),
             buffer(_) => match b generalizing (h) {
                 mk(p, a, _, _) => match a generalizing (h) {
                     at_(_) => h.size,
@@ -473,6 +485,7 @@ namespace Native {
         match t generalizing (v, h) {
             word(_) => h,
             bit => h,
+            owning(_) => h,
             buffer(w) => match d generalizing (old, h) {
                 buffer(b) => BufShows::mk(h.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, arg_value(s, b.ptr), v), same_(b.area, old.snd), h.lies)),
                 _ => h

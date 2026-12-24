@@ -336,6 +336,7 @@ namespace Native {
                     word(_) => both_hold(_, _, first_word(all, _, low_, base, le, _, h), ih(all, later, low_, base + 1, n, le', next_word(all, _, base, _, h))),
                     bit => both_hold(_, _, first_word(all, _, low_, base, le, _, h), ih(all, later, low_, base + 1, (settle(at_(0), n)).next, le', next_word(all, _, base, _, h))),
                     thing(_) => ih(all, later, low_, base + 0, n, le_trans(_, _, _, le, at_most_more(base, 0)), λ k more => h(k, le_trans(_, _, _, at_most_more(base, 0), more))),
+                    owning(_) => Refl(),
                     buffer(_) => {
                         let g := next_word(all, _, base, _, h);
                         both_hold(_, _, first_word(all, _, low_, base, le, _, h), both_hold(_, _, first_word(all, _, low_, base + 1, le', _, g), ih(all, later, low_, base + 2, n, le_trans(_, _, _, le, at_most_more(base, 2)), λ k le => next_word(all, _, base + 1, _, g)(k, two_more(base, k, le)))))
@@ -389,6 +390,7 @@ namespace Native {
                     let kept := stays_later(A, who, next, n, _, Ty::thing(j), vs.fst, at_(0), s, _, r.ran.le, r.ran.at_, r.ran.mem, now, known(0), h.fst);
                     SentRight::mk(r.ran, λ t mem g => (thing_there(j, vs.fst, at_(0), _, t, shown_now(under(A, who), _, Ty::thing(j), vs.fst, at_(0), _, kept), b.fst, mem), r.there(t, mem, g)))
                 },
+                owning(_) => impossible_ft(ok),
                 buffer(w) => {
                     let b := both_true(_, _, ok);
                     let r := ih(vs.snd, λ j => at_(Succ(j)), base + 2, n, s, λ i => known(Succ(i)), h.snd, b.snd);
@@ -423,6 +425,7 @@ namespace Native {
                 word(_) => (h.fst, ih(vs.snd, base + 1, areas, k, is_, h.snd)),
                 bit => (h.fst, ih(vs.snd, base + 1, areas, k, is_, h.snd)),
                 thing(_) => (h.fst, ih(vs.snd, base + 0, areas, k, is_, h.snd)),
+                owning(_) => ((), ih(vs.snd, base + 1, areas, k, is_, h.snd)),
                 buffer(w) => (BufShows::mk(h.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, s.at(base), vs.fst), chain(map_eq(area', _, _, flip(nothing_added(k))), chain(is_(0, some_more(buffers_in(rest))), map_eq(area, _, _, nth_first(areas)))), h.fst.lies)), ih(vs.snd, base + 2, later_areas(Ty::buffer(w), areas), Succ(k), λ j small => chain(map_eq(area', _, _, place_after(k, j)), chain(is_(Succ(j), next_below(j, _, small)), map_eq(area, _, _, nth_later(w, areas, j)))), h.snd))
             }
         }
@@ -436,6 +439,7 @@ namespace Native {
                 word(_) => ih(k),
                 bit => ih(k),
                 thing(_) => ih(k),
+                owning(_) => ih(k),
                 buffer(_) => map_eq(λ(n: Nat) => Succ(n), _, _, ih(Succ(k)))
             }
         }
@@ -448,6 +452,7 @@ namespace Native {
                 word(_) => ih(λ j => at_(Succ(j))),
                 bit => ih(λ j => at_(Succ(j))),
                 thing(_) => ih(λ j => at_(Succ(j))),
+                owning(_) => ih(λ j => at_(Succ(j))),
                 buffer(_) => map_eq(λ(n: Nat) => Succ(n), _, _, ih(λ j => at_(Succ(j))))
             }
         }
@@ -461,6 +466,7 @@ namespace Native {
                 word(_) => ih(λ j => at_(Succ(j)), base + 1, n, λ i => known(Succ(i)), (both_true(_, _, ok)).snd),
                 bit => ih(λ j => at_(Succ(j)), base + 1, (settle(at_(0), n)).next, λ i => known(Succ(i)), (both_true(_, _, ok)).snd),
                 thing(_) => ih(λ j => at_(Succ(j)), base + 0, n, λ i => known(Succ(i)), (both_true(_, _, ok)).snd),
+                owning(_) => impossible_ft(ok),
                 buffer(_) => {
                     let b := both_true(_, _, ok);
                     λ a small => match a generalizing (small) {
@@ -497,6 +503,7 @@ namespace Native {
             word(w) => λ at' below => chain(map_eq(low_part(w), _, _, below(base, before_next(_, _, le))), h),
             bit => λ at' below => chain(below(base, before_next(_, _, le)), h),
             thing(_) => λ _ _ => h,
+            owning(_) => λ _ _ => (),
             buffer(w) => λ at' below => {
                 let b := before_two(_, _, le);
                 BufShows::mk(chain(below(base + 1, b.snd), h.size), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, area(first_area(areas)), p, v), below(base, b.fst), h.lies))
@@ -511,6 +518,7 @@ namespace Native {
             word(_) => (),
             bit => (),
             thing(_) => le_refl(_),
+            owning(_) => (),
             buffer(_) => (le_refl(_), one_known(k, buffers_in(us), next, h))
         }
     }
@@ -521,6 +529,7 @@ namespace Native {
             word(_) => map_eq(own_areas(us), _, _, flip(nothing_added(k))),
             bit => map_eq(own_areas(us), _, _, flip(nothing_added(k))),
             thing(_) => map_eq(own_areas(us), _, _, flip(nothing_added(k))),
+            owning(_) => map_eq(own_areas(us), _, _, flip(nothing_added(k))),
             buffer(_) => map_eq(own_areas(us), _, _, one_added(k))
         }
     }
@@ -530,6 +539,7 @@ namespace Native {
             word(_) => skip_none(k, buffers_in(us)),
             bit => skip_none(k, buffers_in(us)),
             thing(_) => skip_none(k, buffers_in(us)),
+            owning(_) => skip_none(k, buffers_in(us)),
             buffer(_) => skip_one(k, buffers_in(us))
         }
     }
@@ -739,6 +749,7 @@ namespace Native {
             word(w) => λ v g => chain(map_eq(low_part(w), _, _, first_there(a, b, end, 1, s, u, h, le_of_leb(1, 1, Refl()), most)), g),
             bit => λ v g => chain(first_there(a, b, end, 1, s, u, h, le_of_leb(1, 1, Refl()), most), g),
             thing(j) => λ v g => (Refl(), chain(map_eq(λ(m: Memory) => m.world(Lent::number(j)), _, _, mem), g.snd)),
+            owning(_) => λ _ _ => (),
             buffer(w) => λ v g => buffer_there(area, w, v, Buf::mk(Arg::at_(a), Arg::at_(a + 1), first_area(areas), 0), b, s, u, g, mem, first_there(a, b, end, 2, s, u, h, le_of_leb(1, 2, Refl()), most), one_there(a, b, end, 2, 1, s, u, h, le_of_leb(2, 2, Refl()), most))
         }
     }

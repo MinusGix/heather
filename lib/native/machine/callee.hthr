@@ -275,6 +275,7 @@ namespace Native {
                 word(w) => λ vs a b as_ bs h c g => (chain(map_eq(low_part(w), _, _, first_there(a, b, _, 1, s, u, h, le_of_leb(1, 1, Refl()), after_least(us)(a + 1))), g.fst), ih(vs.snd, a + 1, b + 1, as_, bs, same_after(a, b, _, 1, s, u, h), c, g.snd)),
                 bit => λ vs a b as_ bs h c g => (chain(first_there(a, b, _, 1, s, u, h, le_of_leb(1, 1, Refl()), after_least(us)(a + 1)), g.fst), ih(vs.snd, a + 1, b + 1, as_, bs, same_after(a, b, _, 1, s, u, h), c, g.snd)),
                 thing(k) => λ vs a b as_ bs h c g => ((Refl(), chain(things(k), g.fst.snd)), ih(vs.snd, a + 0, b + 0, as_, bs, same_after(a, b, _, 0, s, u, h), c, g.snd)),
+                owning(_) => λ vs a b as_ bs h c g => ((), ih(vs.snd, a + 1, b + 1, as_, bs, same_after(a, b, _, 1, s, u, h), c, g.snd)),
                 buffer(w) => λ vs a b as_ bs h c g => (BufShows::mk(chain(one_there(a, b, _, 2, 1, s, u, h, le_of_leb(2, 2, Refl()), after_least(us)(a + 2)), g.fst.size), c.fst(w, u.at(b), vs.fst, eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, area(first_area(as_)), p, vs.fst), first_there(a, b, _, 2, s, u, h, le_of_leb(1, 2, Refl()), after_least(us)(a + 2)), g.fst.lies))), ih(vs.snd, a + 2, b + 2, _, _, same_after(a, b, _, 2, s, u, h), c.snd, g.snd))
             }
         }
@@ -322,6 +323,7 @@ namespace Native {
                 word(_) => ih(k, k', h),
                 bit => ih(k, k', h),
                 thing(_) => ih(k, k', h),
+                owning(_) => ih(k, k', h),
                 buffer(w) => {
                     let one := h(0, some_more(buffers_in(us)));
                     have there: area(k) = area'(k') := chain(map_eq(area, _, _, flip(nothing_added(k))), chain(one.fst, map_eq(area', _, _, nothing_added(k'))));

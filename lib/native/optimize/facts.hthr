@@ -37,6 +37,7 @@ namespace Native {
             match t {
                 word(_) => Range,
                 bit => Option<Bool>,
+                owning(_) => Unit,
                 buffer(_) => Length,
                 thing(_) => Unit
             }
@@ -46,6 +47,7 @@ namespace Native {
             match t {
                 word(w) => |r, x| Within(r, BitVec::toNat(x)),
                 bit => |k, b| Agrees(k, b),
+                owning(_) => |_, _| Unit,
                 buffer(_) => |l, xs| Pair<l.least <= len(xs), at_most_some(len(xs), l.most)>,
                 thing(_) => |_, _| Unit
             }
@@ -55,6 +57,7 @@ namespace Native {
             match t {
                 word(w) => Range::all(bits(w)),
                 bit => None,
+                owning(_) => (),
                 buffer(_) => Length::mk(0, None),
                 thing(_) => ()
             }
@@ -64,6 +67,7 @@ namespace Native {
             match t {
                 word(w) => |x| all_right(bits(w), x),
                 bit => |_| (),
+                owning(_) => |_| (),
                 buffer(_) => |_| (nonneg(_), ()),
                 thing(_) => |_| ()
             }
@@ -108,6 +112,7 @@ namespace Native {
             match t {
                 word(_) => |a, b| Range::meet(a, b),
                 bit => |a, b| first_some(a, b),
+                owning(_) => |_, _| (),
                 buffer(_) => |a, b| Length::mk(max(a.least, b.least), least_some(a.most, b.most)),
                 thing(_) => |_, _| ()
             }
@@ -117,6 +122,7 @@ namespace Native {
             match t {
                 word(_) => |a, b, _, i, j| meet_right(a, b, _, i, j),
                 bit => |a, b, v, i, j| first_some_right(a, b, v, i, j),
+                owning(_) => |_, _, _, _, _| (),
                 buffer(_) => |a, b, _, i, j| (max_le(a.least, b.least, _, i.fst, j.fst), least_some_right(a.most, b.most, _)(i.snd, j.snd)),
                 thing(_) => |_, _, _, _, _| ()
             }
@@ -127,6 +133,7 @@ namespace Native {
             match t {
                 word(_) => |r| one_of(Range::single(r), Some(BitVec::ofNat(r.lo)), None),
                 bit => |k| k,
+                owning(_) => |_| None,
                 buffer(_) => |_| None,
                 thing(_) => |_| None
             }
@@ -138,6 +145,7 @@ namespace Native {
             match t {
                 word(_) => |r, x, i| only_word(r, x, i),
                 bit => |_, _, i| i,
+                owning(_) => |_, _, _| (),
                 buffer(_) => |_, _, _| (),
                 thing(_) => |_, _, _| ()
             }
@@ -147,6 +155,7 @@ namespace Native {
             match t {
                 word(_) => |x| Range::just(BitVec::toNat(x)),
                 bit => |b| Some(b),
+                owning(_) => |_| (),
                 buffer(_) => |xs| Length::mk(len(xs), Some(len(xs))),
                 thing(_) => |_| ()
             }
@@ -156,6 +165,7 @@ namespace Native {
             match t {
                 word(_) => |_| just_right(_),
                 bit => |_| Refl(),
+                owning(_) => |_| (),
                 buffer(_) => |_| (le_refl(_), le_refl(_)),
                 thing(_) => |_| ()
             }
@@ -176,6 +186,7 @@ namespace Native {
             match t {
                 word(_) => |a, b| Bool::or(leb(Succ(b.lo), a.lo), leb(Succ(a.hi), b.hi)),
                 bit => |a, b| new_some(a, b),
+                owning(_) => |_, _| false,
                 buffer(_) => |a, b| Bool::or(leb(Succ(b.least), a.least), new_some(a.most, b.most)),
                 thing(_) => |_, _| false
             }

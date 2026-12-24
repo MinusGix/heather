@@ -521,7 +521,7 @@ let rest := tail(xs);
 swap(first, &mut rest[0]);        // fine: `rest` lies in xs[1..], and 0 isn't there
 ```
 
-With `&mut{xs} [A]` the `swap` is refused, because `rest[0]` could be `xs[0]`. *Proved:* `outside_aside`, in [`places.hthr`](../../examples/compiler-sketch/places.hthr). An element outside of the named range is apart from all that lies in it, so a write through the result doesn't change it, and a proof about `xs[0]` goes on.
+With `&mut{xs} [A]` the `swap` is refused, because `rest[0]` could be `xs[0]`. *Proved:* `outside_apart`, in [`windows.hthr`](../../examples/compiler-sketch/windows.hthr). An element outside of the named range is apart from all that lies in it, so a write through the result doesn't change it, and a proof about `xs[0]` goes on.
 (In the prototype a signature can only name a whole parameter. `rest_from` returns a slice of its slice, and the caller may use the other half of the array beside it: `uses_returned`. A range in the braces needs a number in the signature, which it doesn't have yet.)
 
 A wider name is always allowed, and says less. If the body returns something outside of the name, the function is refused.
@@ -1178,7 +1178,7 @@ round a loop, and two places that change names in every round all pass. `swap` i
 | --- | --- | --- | --- |
 | 1 ✓ | **Move the prototype** as it is | `references_right` and `never_restless` in `lib`, with all programs and all refusals | new files only |
 | 2 ✓ | **What the outline needs from the small language** | `last = None`, handed to a label, has a meaning, and the theorems hold again | `owning/` |
-| 3 | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and 74 lines in 18 files |
+| 3, but for `op.hthr` | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and short lines in 19 files |
 | 4 | **The outline of real code** | the programs of §3 that need no slices, as the compiler's code, pass or are refused with the reason | `owning/` |
 | 5 | **The outline is right** | theorem: when a program returns, its outline does too, with the same places | `owning/` |
 | 6 | **Down to addresses** | theorem: the code with loads and stores returns the same, and memory holds what the owners are. For the optimizer it hands on three facts with each load and store: from which others its address is `apart`, that it is a cell of the present memory, and whether it goes through an `&`, so that nothing changes there while the `&` is used ([§8](#8-optimizer-and-machine)) | `owning/`, `value.hthr`, **`op.hthr`** for the second and last time |
@@ -1200,7 +1200,7 @@ Parts 1 and 2 disturb nobody. After 3, the reader can start on 8 while I do 4 to
 | `rules_right`, `built_in_right`, `own_right`, `opened_right` | the same | 4,940 | as they are, but for part 2 |
 | `alike`, `reads` | the same | 630 | as they are. Part 5 uses `alike` |
 | `programs`, `slices`, `compare` | `examples/` | 1,120 | as they are. Part 4 adds the same programs as real code |
-| `places` (one folder up) | types to `value.hthr`, the rest to `things` and `op` | 970 | changes, see below |
+| `places` (one folder up) | `paths`, `things`, `op`, `proofs/things_right`, `proofs/op_right`. Ranges stay as `windows` | 970 | 880 new lines, and 120 for `windows` |
 | `outline` | `outline` | 180 | written again for typed code |
 | `append_in_place` | stays, until part 9 replaces it | 280 | |
 
@@ -1208,7 +1208,7 @@ Parts 1 and 2 disturb nobody. After 3, the reader can start on 8 while I do 4 to
 
 **Theorems that move as they are:** all in the table with "as it is". Among them are `references_right`, `one_at_a_time`, `never_restless` and `call_world`, the hard one about calls.
 
-**Theorems that change:** in part 2, those that go through the operations one by one: `op_right`, and one lemma each in `named_right`, `table_right`, `turns_right`, `one_at_a_time`, `reads` and `settles`. The laws of `places.hthr` (`get_put`, `get_over_put`, `outside_stays`) keep their proofs, but `nowhere` gives each a case more.
+**Theorems that change:** in part 2, those that go through the operations one by one: `op_right`, and one lemma each in `named_right`, `table_right`, `turns_right`, `one_at_a_time`, `reads` and `settles`. In part 3, the laws of the sketch (`get_put`, `get_over_put`, `outside_stays`, `out_into`) are proved again, for the places of the rules. That took 270 lines instead of 530, since one kind of step is left of three.
 
 **New theorems:** parts 5 and 6. `references_right` stands between them, and nobody has to open it.
 
@@ -1223,6 +1223,12 @@ the program on values  →  its outline on values  →  its outline on the machi
 - **`&` and `&mut` are two types.** A copy of an `&` is an `&`, and the outline has to know which to write. For a value that a label takes, only its type can say it. So the compiler's language gets `place` and `look`, and the reader knows which from the source. The small language has both already (`reads` in `same`), so this is work for parts 3 and 4.
 
 #### Part 3: what exactly comes into `op.hthr`
+
+**What is in, and what isn't.** The types are in `value.hthr`, with the lines that the other files need for them. The operations, their laws and an example are in `owning/`. The constructor in `op.hthr` is missing, with a dozen more lines in seven files of other threads and a small theorem in `read.hthr`. One of these files, `optimize/straight.hthr`, is newer than the count below.
+
+**A place in the compiler's language is the same thing as in the rules:** the same path of cell numbers, from the same file, [`paths.hthr`](../../lib/native/owning/paths.hthr). So "with the same places" in part 5 is an equation, and nothing has to be translated.
+All owners together are one node, and owner `j` is its cell `j`. Going to a place is then one plain recursion, and [`things.hthr`](../../lib/native/owning/things.hthr) has no case for "which owner". The old `places.hthr` is gone. What it said about ranges is in [`windows.hthr`](../../examples/compiler-sketch/windows.hthr), for the new places.
+
 
 **One constructor, and not thirteen.** The operations on places get a type of their own, and the compiler's language takes it in as a whole. The types do the same:
 
@@ -1244,7 +1250,7 @@ inductive Ty {
 I tried this on a copy, and all of `lib/native` checks, also with today's `master`. Outside of `value.hthr` (77 lines, nearly all of them the types themselves), `op.hthr` (12) and `owning/`, it took **74 lines in 18 files**. The optimizer's say "nothing is known of this", and machine code's say "refused", since neither ever gets such code. With thirteen constructors, the lines about operations would be thirteen
 times as many. `Width` has to stay in `value.hthr`: the reader asks for it by its full name.
 
-**The table of operations changes before it goes in.** The three threads agreed to [the old one](../native/place-operations.md#what-changed-after-the-answers), so they should look at this:
+**The table of operations changes before it goes in.** The three threads agreed to [the old one](../native/place-operations.md#what-changed-after-the-answers), so they should look at [the new one](../native/place-operations.md#the-table):
 
 - **`step` in place of `part`, `item` and `inside`.** The prototype has one operation from an owned pointer, or a slice, to a cell of what it leads to. The proofs know no place for "the whole block", which is what `inside` gives. For machine code it is a load and an addition, or for a slice only the addition.
 - **A place is one cell**: one word or one reference. A struct is lent as its fields. So `step` has the size of an element in bytes and also in cells: field `b` of `xs[i]`, for `struct { a, b, c: u64 }`, is the cell `3·i + 1`, `24·i + 8` bytes in.
@@ -1278,7 +1284,7 @@ My estimates have been too low by half or more nearly every time. So here are tw
 | --- | ---: | ---: | --- |
 | 1 | 0 new, 19,700 moved | 100 | imports and names |
 | 2 | 150 | 400, and it was 10 | two cases in about ten proofs. It was two |
-| 3 | 200 | 400 | 163 lines are measured. The rest is `step` and `nowhere` in the laws |
+| 3 | 200 | 400, and it was 1,100 | I had counted what the other files need, and not that the sketch's 970 lines had to be written again for the places of the rules |
 | 4 | 300 | 700 | half of it is calls, with several ways to return |
 | 5 | 1,000 | 2,500 | calls again: what is lent, seen from both sides |
 | 6 | 1,200 | 3,000 | words become bytes, and a cell gets a size |

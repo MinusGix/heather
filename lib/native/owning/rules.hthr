@@ -52,62 +52,9 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
+export import self::paths;
 
 namespace Places {
-    theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
-
-    fn on_side<B>(near: Bool, x, y: B) → B {
-        match near {
-            true => x,
-            false => y
-        }
-    }
-
-    // # Places
-    // A place is a path in the owners' trees, innermost step first: `[2, 0]` is cell 2 of what
-    // lies in the cell of owner 0. `[0]` is that owner's own cell.
-    fn Path → Sort { List<Nat> }
-
-    // `c` is `p`, or lies somewhere below it.
-    fn Under(c, p: Path()) → Sort { Exists<Path()>(|rest| append(rest, p) == c) }
-
-    // `c` lies below `p` and isn't `p`.
-    fn Below(c, p: Path()) → Sort { Exists<Nat>(|i| Exists<Path()>(|rest| Cons(i, append(rest, p)) == c)) }
-
-    // Neither lies in the other.
-    struct Apart(p, q: Path()) {
-        left: Under(p, q) → Empty,
-        right: Under(q, p) → Empty
-    }
-
-    fn eq_path(xs, ys: Path()) → Bool {
-        match xs generalizing (ys) {
-            Nil => match ys {
-                Nil => true,
-                Cons(_, _) => false
-            },
-            Cons(x, _) with (ih) => match ys {
-                Nil => false,
-                Cons(y, ys) => Bool::and(same(x, y), ih(ys))
-            }
-        }
-    }
-
-    fn one_further(i: Nat, o: Option<Path()>) → Option<Path()> {
-        match o {
-            None => None,
-            Some(rest) => Some(Cons(i, rest))
-        }
-    }
-
-    // `c` without the part `p` that it ends with.
-    fn strip(p, c: Path()) → Option<Path()> {
-        match c {
-            Nil => on_side(eq_path(Nil, p), Some(Nil), None),
-            Cons(i, c) with (ih) => on_side(eq_path(Cons(i, c), p), Some(Nil), one_further(i, ih))
-        }
-    }
-
     // # What a program means
     // A cell holds a word, a place, or owns a node with the cells `0 … last`.
     inductive Cell {

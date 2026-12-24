@@ -1,0 +1,259 @@
+// What a routine can reach through references, as one value, and what the types `place`, `look` and
+// `owners` of the compiler's language hold.
+//
+// A place is a path of cell numbers, innermost first, the same one that the check and its proofs speak
+// of. All owners together are one node, and owner `j` is its cell `j`. So going to a place is one plain
+// recursion. Nothing here speaks of addresses.
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import self::paths;
+
+namespace Native {
+    namespace Owning {
+        // # Types
+        inductive Kind {
+            // `&mut` and `&`.
+            place,
+            look,
+            // All that the routine can reach. It is one value, and code only ever uses the newest one.
+            owners
+        }
+
+        // What lies in memory.
+        inductive Thing {
+            // `n` bits.
+            word(n: Nat, v: BitVec(n)),
+            // A stored `&mut`, or an `&` with `reads`. `None` is 0.
+            ref(reads: Bool, to: Option<Places::Path()>),
+            // Bytes of which nothing is known.
+            gap(size: Nat),
+            // An owned pointer: to nothing, or to a block with these cells.
+            empty,
+            node(cells: Thing),
+            // Cells side by side.
+            end,
+            beside(cell, rest: Thing)
+        }
+
+        // `None` is `nowhere`: the place in an `Option<&mut A>` that is `None`.
+        fn Place → Sort { Option<Places::Path()> }
+
+        fn Held(k: Kind) → Sort {
+            match k {
+                place => Place(),
+                look => Place(),
+                owners => Thing
+            }
+        }
+
+        // The answer computes, so a value that is carried along it isn't stuck.
+        fn same_kind(a, b: Kind) → Option<a == b> {
+            match a {
+                place => match b {
+                    place => Some(Refl()),
+                    _ => None
+                },
+                look => match b {
+                    look => Some(Refl()),
+                    _ => None
+                },
+                owners => match b {
+                    owners => Some(Refl()),
+                    _ => None
+                }
+            }
+        }
+
+        theorem same_kind_self(a: Kind): same_kind(a, a) == Some(Refl()) {
+            match a {
+                _ => Refl()
+            }
+        }
+
+        // # Going to a place
+        fn cell_at(t: Thing) → Nat → Option<Thing> {
+            match t {
+                beside(x, _) with (_, rest) => |i| match i {
+                    Zero => Some(x),
+                    Succ(i) => rest(i)
+                },
+                _ => |_| None
+            }
+        }
+
+        fn with_cell(t: Thing) → Nat → Thing → Thing {
+            match t {
+                beside(x, more) with (_, rest) => |i, y| match i {
+                    Zero => Thing::beside(y, more),
+                    Succ(i) => Thing::beside(x, rest(i, y))
+                },
+                word(n, v) => |_, _| Thing::word(n, v),
+                ref(reads, to) => |_, _| Thing::ref(reads, to),
+                gap(n) => |_, _| Thing::gap(n),
+                empty => |_, _| Thing::empty,
+                node(x) => |_, _| Thing::node(x),
+                end => |_, _| Thing::end
+            }
+        }
+
+        // Cell `i` of the block that this pointer owns.
+        fn go(t: Thing, i: Nat) → Option<Thing> {
+            match t {
+                node(cells) => cell_at(cells)(i),
+                _ => None
+            }
+        }
+
+        fn change(t: Thing, i: Nat, y: Thing) → Thing {
+            match t {
+                node(cells) => Thing::node(with_cell(cells)(i, y)),
+                _ => t
+            }
+        }
+
+        fn find(c: Places::Path()) → Thing → Option<Thing> {
+            match c {
+                Nil => |o| Some(o),
+                Cons(i, _) with (up) => |o| Option::and_then(up(o), |t| go(t, i))
+            }
+        }
+
+        fn changed(o: Thing, i: Nat, v: Thing, t: Option<Thing>, up: Thing → Thing → Thing) → Thing {
+            match t {
+                None => o,
+                Some(t) => up(change(t, i, v), o)
+            }
+        }
+
+        // `o` with `v` at the place `c`. If there is no such place, nothing changes.
+        fn put(c: Places::Path()) → Thing → Thing → Thing {
+            match c {
+                Nil => |v, _| v,
+                Cons(i, c) with (up) => |v, o| changed(o, i, v, find(c)(o), up)
+            }
+        }
+
+        fn or_gap(t: Option<Thing>) → Thing {
+            match t {
+                None => Thing::gap(0),
+                Some(t) => t
+            }
+        }
+
+        fn thing_at(o: Thing, p: Place()) → Option<Thing> { Option::and_then(p, |c| find(c)(o)) }
+
+        fn there(o: Thing, p: Place()) → Thing { or_gap(thing_at(o, p)) }
+
+        fn with_thing(o: Thing, p: Place(), v: Thing) → Thing {
+            match p {
+                None => o,
+                Some(c) => put(c)(v, o)
+            }
+        }
+
+        // # Sizes, in bytes
+        fn size(t: Thing) → Nat {
+            match t {
+                word(n, _) => div(n, 8),
+                ref(_, _) => 8,
+                gap(n) => n,
+                empty => 8,
+                node(_) => 8,
+                end => 0,
+                beside(_, _) with (cell, rest) => cell + rest
+            }
+        }
+
+        // Where cell `i` begins, in the block of an owned pointer.
+        fn before(cells: Thing) → Nat → Nat {
+            match cells {
+                beside(x, _) with (_, rest) => |i| match i {
+                    Zero => 0,
+                    Succ(i) => size(x) + rest(i)
+                },
+                _ => |_| 0
+            }
+        }
+
+        fn starts(t: Thing, i: Nat) → Nat {
+            match t {
+                node(cells) => before(cells)(i),
+                _ => 0
+            }
+        }
+
+        // # What a routine is lent
+        // A routine sees each thing that it is lent as an owner of its own. So its places are renamed on
+        // the way in, and back on the way out. On the machine all of this is nothing: the addresses are
+        // the same.
+        struct Loan {
+            reads: Bool,
+            at: Place()
+        }
+
+        fn or_place(p, q: Place()) → Place() {
+            match p {
+                None => q,
+                Some(_) => p
+            }
+        }
+
+        // The caller's place, in the routine's names. If it lies in two of them, the last one counts, as in the
+        // rules (`Places::inner`).
+        fn inward_from(ps: List<Loan>) → Nat → Places::Path() → Place() {
+            match ps {
+                Nil => |_, _| None,
+                Cons(p, _) with (rest) => |j, c| or_place(rest(Succ(j), c), Option::and_then(p.at, |at| Option::map(Places::strip(at, c), |further| append(further, [j]))))
+            }
+        }
+
+        fn inward(ps: List<Loan>, c: Places::Path()) → Place() { inward_from(ps)(0, c) }
+
+        fn at_lent(p: Option<Loan>) → Place() { Option::and_then(p, |p| p.at) }
+
+        // The routine's place, in the caller's names.
+        fn outward(ps: List<Loan>) → Places::Path() → Place() {
+            |c| match c {
+                Nil => None,
+                Cons(i, c) with (up) => match c {
+                    Nil => at_lent(nth(ps, i)),
+                    Cons(_, _) => Option::map(up, |c| Cons(i, c))
+                }
+            }
+        }
+
+        fn renamed(f: Places::Path() → Place(), t: Thing) → Thing {
+            match t {
+                word(n, v) => Thing::word(n, v),
+                ref(reads, to) => Thing::ref(reads, Option::and_then(to, f)),
+                gap(n) => Thing::gap(n),
+                empty => Thing::empty,
+                node(_) with (cells) => Thing::node(cells),
+                end => Thing::end,
+                beside(_, _) with (cell, rest) => Thing::beside(cell, rest)
+            }
+        }
+
+        fn lent_cells(f: Places::Path() → Place(), o: Thing, ps: List<Loan>) → Thing {
+            match ps {
+                Nil => Thing::end,
+                Cons(p, _) with (rest) => Thing::beside(renamed(f, there(o, p.at)), rest)
+            }
+        }
+
+        fn lent(ps: List<Loan>, o: Thing) → Thing { Thing::node(lent_cells(inward(ps), o, ps)) }
+
+        // Each thing goes back to its place, in the caller's names. What was lent for reading is still there,
+        // as it was.
+        fn back(f: Places::Path() → Place(), now: Thing, ps: List<Loan>) → Nat → Thing → Thing {
+            match ps {
+                Nil => |_, o| o,
+                Cons(p, _) with (rest) => |j, o| rest(Succ(j), Places::on_side(p.reads, o, with_thing(o, p.at, renamed(f, there(now, Some([j]))))))
+            }
+        }
+
+        fn given_back(ps: List<Loan>, was, now: Thing) → Thing { back(outward(ps), now, ps)(0, was) }
+    }
+}

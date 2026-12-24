@@ -64,6 +64,15 @@ namespace Native {
         }
     }
 
+    // Places and owners aren't in this sketch either.
+    fn nothing_owned(k: Owning::Kind) → Owning::Held(k) {
+        match k {
+            place => None,
+            look => None,
+            owners => Owning::Thing::end
+        }
+    }
+
     // What a program is lent from outside isn't in this sketch: no program here asks for anything.
     fn no_thing → Thing { Thing::mk(Nil, Nil) }
 
@@ -74,6 +83,7 @@ namespace Native {
             word(w) => BitVec::ofNat(c),
             bit => same(c, 1),
             buffer(w) => words(bits(w), or_nil(mem(c))),
+            owning(k) => nothing_owned(k),
             thing(_) => no_thing()
         }
     }
@@ -111,6 +121,7 @@ namespace Native {
             word(_) => |v, _, mem| (BitVec::toNat(v), mem),
             bit => |v, _, mem| (of_bit(v), mem),
             buffer(_) => |v, b, mem| (b, change(mem, b, Some(contents(v)))),
+            owning(_) => |_, _, mem| (0, mem),
             thing(_) => |_, _, mem| (0, mem)
         }
     }
@@ -955,6 +966,7 @@ namespace Native {
         match t {
             word(_) => |v, _, c, _| c == BitVec::toNat(v),
             bit => |v, _, c, _| c == of_bit(v),
+            owning(k) => |v, _, _, _| v == nothing_owned(k),
             thing(_) => |v, _, _, _| v == no_thing(),
             buffer(_) => |v, h, c, mem| match h {
                 is_(_) => mem(c) == Some(contents(v)),
@@ -977,6 +989,7 @@ namespace Native {
         match t generalizing (v, s) {
             word(_) => chain(flip(p), s),
             bit => chain(flip(p), s),
+            owning(_) => s,
             thing(_) => s,
             buffer(w) => match g generalizing (still) {
                 is_(a) => {
@@ -1099,6 +1112,7 @@ namespace Native {
         match u generalizing (h) {
             word(_) => (),
             bit => (),
+            owning(_) => (),
             thing(_) => (),
             buffer(_) => {
                 let a = area_there(holds(k), k, |_| None)(h);
@@ -1125,6 +1139,7 @@ namespace Native {
                 let one: seen(u, cs(0), mem) == vs.fst = match u generalizing (vs, there, h) {
                     word(_) => chain(mapped(|c: Nat| BitVec::ofNat(c), h.fst), BitVec::ofNat_toNat(vs.fst)),
                     bit => chain(mapped(|c: Nat| same(c, 1), h.fst), bit_back(vs.fst)),
+                    owning(_) => flip(h.fst),
                     thing(_) => flip(h.fst),
                     buffer(w) => chain(mapped(|o: Option<List<Nat>>| words(bits(w), or_nil(o)), carry(|h: Held| Shown(Ty::buffer(w))(vs.fst)(h)(cs(0))(mem), hs(0), Held::is_(there.fst.witness), there.fst.proof, h.fst)), words_back(vs.fst))
                 };
@@ -1139,6 +1154,7 @@ namespace Native {
             Cons(u, _) with (ih) => |vs, hs, cs, mem, there, h| (match u generalizing (vs, there, h) {
                 word(_) => (),
                 bit => (),
+                owning(_) => (),
                 thing(_) => (),
                 buffer(w) => ⟨contents(vs.fst), carry(|h: Held| Shown(Ty::buffer(w))(vs.fst)(h)(cs(0))(mem), hs(0), Held::is_(there.fst.witness), there.fst.proof, h.fst)⟩
             }, ih(vs.snd, |i| hs(Succ(i)), |i| cs(Succ(i)), mem, there.snd, h.snd))
@@ -1460,6 +1476,7 @@ namespace Native {
     fn is_more(t: Ty) → Bool {
         match t {
             buffer(_) => true,
+            owning(_) => true,
             thing(_) => true,
             _ => false
         }
@@ -1487,6 +1504,7 @@ namespace Native {
             word(_) => (Refl(), Refl()),
             bit => (Refl(), Refl()),
             buffer(_) => impossible_tf(plain),
+            owning(_) => impossible_tf(plain),
             thing(_) => impossible_tf(plain)
         }
     }
@@ -1724,6 +1742,7 @@ namespace Native {
                     buffer(_) => |p| chain(flip(same_name(p)), flip(no_step(j))),
                     word(_) => |p| false_elim(not_area(Held::other, a, |no| no, p)),
                     bit => |p| false_elim(not_area(Held::other, a, |no| no, p)),
+                    owning(_) => |p| false_elim(not_area(Held::other, a, |no| no, p)),
                     thing(_) => |p| false_elim(not_area(Held::other, a, |no| no, p))
                 },
                 Succ(i) => |p| chain(ih(Succ(j), i, a, p), name_shift(j, i))
@@ -1753,6 +1772,7 @@ namespace Native {
                     buffer(_) => |_| there.fst,
                     word(_) => |p| false_elim(not_area(Held::other, a, |no| no, p)),
                     bit => |p| false_elim(not_area(Held::other, a, |no| no, p)),
+                    owning(_) => |p| false_elim(not_area(Held::other, a, |no| no, p)),
                     thing(_) => |p| false_elim(not_area(Held::other, a, |no| no, p))
                 },
                 Succ(i) => |p| ih(|i| hs(Succ(i)), there.snd, Succ(j), i, a, p)
