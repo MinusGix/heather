@@ -179,6 +179,15 @@ theorem iff_sym<P, Q>(h: Iff<P, Q>): Iff<Q, P> { Iff::mk(mp = h.mpr, mpr = h.mp)
 
 theorem iff_trans<P, Q, R>(h1: Iff<P, Q>, h2: Iff<Q, R>): Iff<P, R> { Iff::mk(mp = |p: P| h2.mp(h1.mp(p)), mpr = |r: R| h1.mpr(h2.mpr(r))) }
 
+// The same by the names to use. `h.symm` and `h.trans(g)` are these too.
+namespace Iff {
+    theorem refl<P>(): Iff<P, P> { iff_refl() }
+
+    theorem symm<P, Q>(h: Iff<P, Q>): Iff<Q, P> { iff_sym(h) }
+
+    theorem trans<P, Q, R>(h: Iff<P, Q>, g: Iff<Q, R>): Iff<P, R> { iff_trans(h, g) }
+}
+
 // The record from its two directions, positionally: what a generated proof
 // calls, with the sides as type arguments.
 theorem iff_of<P, Q>(mp: P → Q, mpr: Q → P): Iff<P, Q> { Iff::mk(mp = mp, mpr = mpr) }

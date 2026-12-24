@@ -39,6 +39,7 @@ REST = "if x != y { return Ok(false); }"
 KEY = "self.vm.env_from(n.innermost())?"
 BITS = "free |= child.free >> tag.binds(i) | child.free & FAR;"
 BIT = "1 << a[0].min(63)"
+PLACE = "let place = (e, self.vm.outside(env, i)?);"
 def without(kind, part):
     return f"todo.extend(xs.into_iter().zip(ys).enumerate().filter(|(i, _)| !(matches!(x, {kind}(..)) && *i == {part - 1})).map(|p| p.1));"
 def unless(pattern):
@@ -64,6 +65,15 @@ CHOSEN = [(SAME, *c) for c in [
         "map(|_| N(self.ctx.len() as u32 - i)).ok_or(Error::Unbound(i))"),
     ("value", "a new variable gets the environment of one that went away", "let env = self.vm.extend(below, x)?;",
         "let env = match self.vm.envs[below.0 as usize].first { N(0) => self.vm.extend(below, x)?, n => { self.vm.envs[n.0 as usize].t = x; n } };"),
+    # From where on a call is remembered.
+    ("value", "a call is remembered from one variable too far out", PLACE, "let place = (e, self.vm.outside(env, i + 1).unwrap_or(self.vm.root(0)));"),
+    ("value", "a call is remembered from the outermost variable", PLACE, "let place = (e, self.vm.outside(env, n.loose_bvars - 1)?);"),
+    ("value", "a call is remembered by what its innermost variable stands for, whatever is outside", PLACE,
+        "let place = (e, N(self.vm.envs[self.vm.outside(env, i)?.0 as usize].t.0));"),
+    ("value", "a call is remembered without its environment", PLACE, "let place = (e, N(0)); self.vm.outside(env, i)?;"),
+    ("value", "a call forgets the universes of its environment", PLACE, """let place = (e, { let mut n = self.vm.outside(env, i)?; let mut ts = vec![];
+            while self.vm.envs[n.0 as usize].t != NONE { ts.push(self.vm.envs[n.0 as usize].t); n = self.vm.envs[n.0 as usize].up; }
+            let mut n = N(0); for t in ts.into_iter().rev() { n = self.vm.extend(n, t)?; } n });""".replace("\n            ", " ")),
     # Which variables a term mentions.
     *(("arena", f"a node forgets the variables of part {i + 1}", BITS, f"if i != {i} {{ {BITS} }}") for i in range(4)),
     ("arena", "a binder doesn't move the variables", BITS, "free |= child.free;"),
