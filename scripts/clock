@@ -192,7 +192,7 @@ def disassembled(exe, *where):
 
 
 def write_steps(reader, exe, ran, path, without=()):
-    """The steps for the places that ran, and what is written at each. Nothing is done at the places `without`."""
+    """The steps for the places that ran, and what is written at each. Those at the places `without` do nothing and take no room."""
     code = disassembled(exe)
     # A table among the code can make objdump start in the middle of an instruction.
     while missing := sorted(ran - code.keys()):
@@ -205,6 +205,7 @@ def write_steps(reader, exe, ran, path, without=()):
         if "unknown" in s:
             print(f"{exe.parent.name} {exe.name}: the model doesn't know `{s['unknown']}`", file=sys.stderr)
             s = {"slots": 1, "flags": "", "pieces": [], "place": None}
+        if at in without: s = {**s, "slots": 0}
         p, steps[at] = s["place"], s
         lines.append(f"step {at:x} {s['slots']} {s['flags'] or '-'} {after:x}")
         if p: lines.append(f"place {p['base']} {p['index']} {p['scale']} {p['far'] % 2 ** 64} {p['size']}")

@@ -25,4 +25,7 @@ Counters for wrong guesses would show it, and the machine that I have has none.
 
 It also means that a difference of 10% for one program in `scripts/race` can be chance. The number of instructions isn't.
 
-**Done when** we know the reason, or `scripts/race` takes the time at several addresses.
+`scripts/race` takes the time at four addresses now, for gcc's and Rust's code too, and the middle one counts. gcc's code varies nearly as much. The `interpreter` of the race, over eight addresses: 9.5 to 13.0 cycles for an instruction,
+and with [its tests as a tree](optimizer-tests-on-one-word-as-a-tree.md) 7.3 to 8.9. Without this I would have reported that a second routine costs `json_scan` 15%. It costs nothing.
+
+**Done when** we know what makes `+16` slow, and the compiler avoids it.
