@@ -69,7 +69,9 @@ Four equations take it apart. `of_both` and `of_each` turn an operation on value
 `Loop::each_in_groups` adds up neighbours first.
 
 Two more are for loops that write, in [`lanes/write.hthr`](../../lib/std/data/lanes/write.hthr). `Loop::write_in_lanes` is for `out[i] := xs[i] + ys[i]`, and finds the sum itself. `Loop::change_in_lanes` is for `out[i] := out[i] ⊕ key`. There one has to say what happens to the value, `λ i h x => x ⊕ key`. They need no law, since every place is written once.
-`Lanes::first_by` is the search with a `u64`. Its theorem has the library's `first_from` on the other side, and not yet the `while` of whoever writes `memchr`.
+
+A search is the third kind, in [`lanes/first.hthr`](../../lib/std/data/lanes/first.hthr). On the left of `Loop::search_in_lanes` is `while i < m && xs[i] != c { i := i + 1; }` with a word `i`, for any test after the `&&`. On the right is *the same loop, started later*: `Lanes::skip` goes over the blocks in which it doesn't stop.
+So there's no new loop for the last places, and it needs no law. Heather finds the test itself, also for `(xs[i] == 32 || xs[i] == 9)` and for `xs[i] == ys[i]`.
 
 ## Three ways to get there
 
