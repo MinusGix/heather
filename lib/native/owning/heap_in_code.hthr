@@ -1,0 +1,208 @@
+// The heap of the library does in the code what the step asks of a heap (`In_code` in `memory_says`). So there is one.
+import std::std;
+import std::word;
+import std::num;
+import std::memory::heap;
+import std::memory::heap::contract;
+import std::memory::heap::contents;
+import std::memory::heap::state;
+import std::memory::heap::whole;
+import std::memory::heap::in_place;
+import std::memory::lists;
+import native::native::{ Native };
+import native::native::{ Linked };
+import native::native;
+import native::program;
+import native::value;
+import native::read;
+import native::heap;
+import native::owning::memory;
+import native::owning::memory_says;
+
+namespace Native {
+    namespace Owning {
+        namespace Memory {
+            // Its buffer has fewer than 2^64 words, and no block is larger than a page.
+            fn Good_pages({ count: u64 }, s: Own(count)) → Sort { len(s.room.pages.words) < pow(2, 64) ∧ ∀ b: ℕ, ∀ ws: List<u64>, s.block(b) = Some(ws) → len(ws) <= 512 }
+
+            // A block of more than a page isn't there, and otherwise the heap says why.
+            fn No_pages({ count: u64 }, s: Own(count), n: ℕ) → Sort { n <= 512 → s.Refused(n) }
+
+            theorem sum_fits(a, b: u64, over: ¬(a + b < a)): (a + b).toNat() = a.toNat() + b.toNat() { by omega }
+
+            theorem sum_over(a, b: u64, over: a + b < a): pow(2, 64) <= a.toNat() + b.toNat() { by omega }
+
+            theorem some_words(a, b: u64, sum: (a + b).toNat() = a.toNat() + b.toNat(), some: 0 < a.toNat() + b.toNat()): ¬(a + b = 0) {
+                λ e => {
+                    have zero: (a + b).toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, e);
+                    by omega
+                }
+            }
+
+            fn first_word(r: Option<u64>) → u64 {
+                match r {
+                    None => 0,
+                    Some(b) => b
+                }
+            }
+
+            fn there_was(r: Option<u64>) → Bool {
+                match r {
+                    None => false,
+                    Some(_) => true
+                }
+            }
+
+            theorem now_is({ count: u64 }, s: Own(count), { n, b: Nat }, { h: Pages(count) }, f: Fresh(count, s, n, b, h)): (c: Nat) → f.now.block(c) = on_side(same(c, b), Some(f.found), s.block(c)) {
+                λ c => match is: same(c, b) {
+                    true => {
+                        rw(same_sound(c, b, is));
+                        f.here
+                    },
+                    false => f.others(c, ne_of_same(c, b, is))
+                }
+            }
+
+            // One block more, of at most a page.
+            theorem still_pages({ count: u64 }, s, after: Own(count), b: Nat, found: List<u64>, small: len(found) <= 512, before: ∀ b: ℕ, ∀ ws: List<u64>, s.block(b) = Some(ws) → len(ws) <= 512, now: (c: Nat) → after.block(c) = on_side(same(c, b), Some(found), s.block(c))): ∀ b: ℕ, ∀ ws: List<u64>, after.block(b) = Some(ws) → len(ws) <= 512 {
+                λ c ws there => {
+                    have is := trans(_, _, _, sym(_, _, now(c)), there);
+                    match on: same(c, b) {
+                        true => eq_subst_l(λ(ws: List<u64>) => len(ws) <= 512, Option::some_inj(_, _, is), small),
+                        false => before(c, ws, is)
+                    }
+                }
+            }
+
+            theorem answered({ count: u64 }, q: Program(), s: Own(count), good: Good_pages(s), a, b: u64, sum: (a + b).toNat() = a.toNat() + b.toNat(), r: Option<u64>, after: Pages(count), kept: len(after.words) = len(s.room.pages.words), runs: Takes(Returns(q), count, s.room.pages.words, a, b, there_was(r), first_word(r), after.words), says: TakeSays(count, s, a + b, r, after)): Took(heap(count), Returns(q), count, λ(s: Own(count)) => s.room.pages.words, λ(s: Own(count)) => Good_pages(s), s, a, b) ∨ No_room(Returns(q), count, λ(s: Own(count)) => s.room.pages.words, λ(s: Own(count)) n => No_pages(s, n), s, a, b) {
+                match r generalizing (runs, says) {
+                    None => {
+                        rw(says.left) in runs;
+                        Inr(No_room::mk(_, runs, Inr(λ small => {
+                            have why := says.right;
+                            rw(sum) in why;
+                            why(small)
+                        })))
+                    },
+                    Some(at_) => {
+                        have short: len(says.now.room.pages.words) < pow(2, 64) := {
+                            rw(says.same, kept);
+                            good.left
+                        };
+                        rw(-says.same) in runs;
+                        Inl(Took::mk(at_, says.now, ⟨short, still_pages(s, says.now, at_.toNat(), says.found, eq_subst_r(λ(n: Nat) => n <= 512, says.long, says.small), good.right, now_is(s, says))⟩, says.found, runs, trans(_, _, _, says.long, sum), says.free, now_is(s, says)))
+                    }
+                }
+            }
+
+            theorem pages_takes({ count: u64 }, q: Program(), l: Linked(heap_block::native, q), s: Own(count), good: Good_pages(s), a, b: u64, some: 0 < a.toNat() + b.toNat()): Took(heap(count), Returns(q), count, λ(s: Own(count)) => s.room.pages.words, λ(s: Own(count)) => Good_pages(s), s, a, b) ∨ No_room(Returns(q), count, λ(s: Own(count)) => s.room.pages.words, λ(s: Own(count)) n => No_pages(s, n), s, a, b) {
+                have runs := Native::runs(heap_block::native, q, l)(count, ((), ()))(s.room.pages, (good.left, ()))(a, ((), ()))(b, ((), ()));
+                if over: a + b < a {
+                    have is: heap_block(count, s.room.pages, a, b) = (None, s.room.pages) := {
+                        rw(heap_block);
+                        Condition::taken(over)
+                    };
+                    rw(is) in runs;
+                    Inr(No_room::mk(_, runs, Inl(sum_over(a, b, over))))
+                } else {
+                    have sum := sum_fits(a, b, over);
+                    have not_none: ¬(a + b = 0) := some_words(a, b, sum, some);
+                    have is: heap_block(count, s.room.pages, a, b) = Pages::take(s.room.pages, a + b) := {
+                        rw(heap_block);
+                        trans(_, _, _, Condition::skipped(over), Condition::skipped(not_none))
+                    };
+                    rw(is) in runs;
+                    answered(q, s, good, a, b, sum, _, _, (Pages::take_kept(s.room.pages, a + b)).long, runs, State::take_says(s, a + b))
+                }
+            }
+
+            theorem pages_takes_none({ count: u64 }, q: Program(), l: Linked(heap_block::native, q), s: Own(count), good: Good_pages(s)): Takes(Returns(q), count, s.room.pages.words, 0, 0, true, 0, s.room.pages.words) { Native::runs(heap_block::native, q, l)(count, ((), ()))(s.room.pages, (good.left, ()))(0, ((), ()))(0, ((), ())) }
+
+            theorem pages_gives_none({ count: u64 }, q: Program(), l: Linked(heap_drop::native, q), s: Own(count), good: Good_pages(s), at_: u64): Drops(Returns(q), count, s.room.pages.words, at_, 0, s.room.pages.words) { Native::runs(heap_drop::native, q, l)(count, ((), ()))(s.room.pages, (good.left, ()))(at_, ((), ()))(0, ((), ())) }
+
+            theorem some_size(n: u64, { size: Nat }, is: size = n.toNat(), some: 0 < size): n != 0 {
+                λ e => {
+                    have zero: n.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, e);
+                    by omega
+                }
+            }
+
+            theorem pages_gives({ count: u64 }, q: Program(), l: Linked(heap_drop::native, q), s: Own(count), good: Good_pages(s), at_, n: u64, old: List<u64>, here: s.block(at_.toNat()) = Some(old), long: len(old) = n.toNat(), some: 0 < len(old)): Good_pages(s.give(at_.toNat(), len(old))) ∧ Drops(Returns(q), count, s.room.pages.words, at_, n, (s.give(at_.toNat(), len(old))).room.pages.words) {
+                have runs := Native::runs(heap_drop::native, q, l)(count, ((), ()))(s.room.pages, (good.left, ()))(at_, ((), ()))(n, ((), ()));
+                have small: n.toNat() <= 512 := {
+                    have most := good.right(at_.toNat(), old, here);
+                    rw(long) in most;
+                    most
+                };
+                have pages := State::give_pages(s, at_, n, old, here, long, small);
+                have is: heap_drop(count, s.room.pages, at_, n) = Pages::give(s.room.pages, at_, n) := {
+                    rw(heap_drop);
+                    if not: n != 0 { Refl() } else { false_elim(not(some_size(n, long, some))) }
+                };
+                rw(is, -pages) in runs;
+                ⟨⟨{
+                    rw(pages, (Pages::give_kept(s.room.pages, at_, n)).long);
+                    good.left
+                }, λ c ws there => {
+                    rw(State::give_right(s, at_.toNat(), old, here, c)) in there;
+                    match on: same(c, at_.toNat()) {
+                        true => by ground(there),
+                        false => good.right(c, ws, there)
+                    }
+                }⟩, runs⟩
+            }
+
+            theorem pages_inside({ count: u64 }, s: Own(count), at_: Nat, old: List<u64>, here: s.block(at_) = Some(old)): at_ + len(old) <= len(s.room.pages.words) {
+                let l := s.lying(at_, old, here);
+                have long := l.long;
+                have inside := l.inside;
+                have room := s.room.pages.room;
+                by omega
+            }
+
+            theorem pages_reads({ count: u64 }, s: Own(count), at_, i: Nat, old: List<u64>, here: s.block(at_) = Some(old), low: i < len(old)): nth(s.room.pages.words, at_ + i) = nth(old, i) {
+                let l := s.lying(at_, old, here);
+                have less: i < l.m.toNat() := eq_subst_r(λ(n: Nat) => i < n, l.long, low);
+                sym(_, _, trans(_, _, _, cong(λ(ys: List<u64>) => nth(ys, i), _, _, l.is), trans(_, _, _, List::nth_start(_, _, _, less), List::nth_from(_, _, _))))
+            }
+
+            theorem pages_writes({ count: u64 }, s: Own(count), good: Good_pages(s), at_, i: Nat, old: List<u64>, x: u64, here: s.block(at_) = Some(old), low: i < len(old)): Good_pages(s.store(at_, replace(old, i, x))) ∧ (s.store(at_, replace(old, i, x))).room.pages.words = replace(s.room.pages.words, at_ + i, x) {
+                have inside := pages_inside(s, at_, old, here);
+                have short := good.left;
+                have low_at: at_ < pow(2, 64) := by omega;
+                have is: (BitVec::ofNat(at_): u64).toNat() = at_ := BitVec::toNat_ofNat(64, at_, low_at);
+                have long: len(replace(old, i, x)) = len(old) := length_replace(_, _, _);
+                have there: s.block((BitVec::ofNat(at_): u64).toNat()) = Some(old) := {
+                    rw(is);
+                    here
+                };
+                have words: (s.store(at_, replace(old, i, x))).room.pages.words = put_window(s.room.pages.words, at_, replace(old, i, x)) := eq_subst_r(λ(b: Nat) => (s.store(b, replace(old, i, x))).room.pages.words = put_window(s.room.pages.words, b, replace(old, i, x)), sym(_, _, is), (State::store_words(s, BitVec::ofNat(at_), old, there, replace(old, i, x), long)).left);
+                let l := s.lying(at_, old, here);
+                have room := le_trans(_, _, _, l.inside, s.room.pages.room);
+                have all := trans(_, _, _, words, List::put_there(s.room.pages.words, old, at_, l.m.toNat(), i, at_ + i, x, l.is, room, low, Refl(), by omega));
+                ⟨⟨{
+                    rw(all, length_replace(s.room.pages.words, at_ + i, x));
+                    short
+                }, still_pages(s, _, at_, replace(old, i, x), eq_subst_r(λ(n: Nat) => n <= 512, long, good.right(at_, old, here)), good.right, λ c => State::store_right(s, at_, old, replace(old, i, x), here, long, c))⟩, all⟩
+            }
+
+            // **The heap of the library is one of those that the step may have.**
+            fn pages_in_code(count: u64, q: Program(), take_: Linked(heap_block::native, q), drop_: Linked(heap_drop::native, q)) → In_code(heap<Alone(count)>(count), Returns(q)) {
+                In_code::mk(count, λ s => s.room.pages.words, λ s n => No_pages(s, n), λ s => Good_pages(s), λ s good => good.left,
+                    λ s good a b some => pages_takes(q, take_, s, good, a, b, some),
+                    λ s good at_ n old here long some => {
+                        have both := pages_gives(q, drop_, s, good, at_, n, old, here, long, some);
+                        (both.left, both.right)
+                    },
+                    λ s good => pages_takes_none(q, take_, s, good),
+                    λ s good at_ => pages_gives_none(q, drop_, s, good, at_),
+                    λ s good at_ old here => pages_inside(s, at_, old, here),
+                    λ s good at_ i old here low => pages_reads(s, at_, i, old, here, low),
+                    λ s good at_ i old x here low => {
+                        have both := pages_writes(s, good, at_, i, old, x, here, low);
+                        (both.left, both.right)
+                    })
+            }
+        }
+    }
+}
