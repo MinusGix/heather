@@ -1,7 +1,9 @@
 # Method calls on hypotheses, operators on functions, and bundles
 
-Status: decided by Minus on 2026-12-23, and being built on `claude/build-notation`. The
-[decisions](#decided) are at the end. The prototype and the trials (`1-calls.hthr` to
+Status: method calls and operators on functions are built, 2026-12-24
+(`crates/elab-v2-arena/src/methods.rs` and `pointwise.rs`). The examples and refusals are in
+`crates/k1-cli/tests/calls.hthr` and `calls.rs`. The struct `Step` comes with the rewrite of
+`lib/std/analysis`. The [decisions](#decided) are at the end. The trials (`1-calls.hthr` to
 `4-target.hthr`) are on the branch `claude/design-calls`, in
 `docs/language/calls-and-bundles/`.
 
@@ -11,7 +13,7 @@ Three things make statements and proofs shorter:
 2. `f * g` is the function `λ x => f(x) * g(x)`.
 3. Arguments that always travel together become a struct.
 
-In this document, **checked** means that the prototype did it. **Assumed** means that
+In this document, **checked** means that a program did it. **Assumed** means that
 nobody has tried it.
 
 ## The result in one theorem
@@ -99,6 +101,10 @@ method `at`, and `Held::at` takes no `Held`; without this rule that file stops c
 means that one. For a struct, a field wins over a method, as today. There is no ranking
 and no trying of alternatives: the first name that fits is the one.
 
+**A receiver that changes.** The same rule holds for a parameter `to: &mut Log`. With
+`fn Log::write(n: Nat, to: &mut Log)`, `log.write(3);` changes `log`, though it isn't the first
+argument.
+
 **Facts of a class have no methods.** With `hx: 0 < x`, `<` is the class's own, so the
 only place to look would be the class `K`. That is already written `K.half_pos(hx)`, and
 one spelling is enough. The message says it (below).
@@ -172,19 +178,18 @@ A call is better in two cases:
 
 - **Nothing to start from.** `Deriv::constant(c)` and `Nearby::within(he)` have no
   receiver.
-- **The chain would start with a number.** `Deriv::constant(1).sub(Deriv::id)` says `no
-  instance`: the receiver is read before the goal is, so `1` is a `Nat`.
-  `Deriv::sub(Deriv::constant(1), Deriv::id)` works, because the goal gets there first.
-  The message should name the `1`. This is a real limit of reading left to right, and
-  session 2 (numerals) has the same question.
+- **The chain would start with a number.** In `Deriv::constant(1).sub(Deriv::id)` the
+  receiver is read before the goal is, so `1` is a `Nat`. The message says so: ``there is no
+  instance of `OrderedField<Nat>`. Nothing says which type `1` has here, so it is a `Nat`. Write
+  the type, as in `(1: T)` ``. `Deriv::sub(Deriv::constant(1), Deriv::id)` works, because the
+  goal gets there first. This is a real limit of reading left to right.
 
 The order of the arguments is the order of the statement: for the goal `Deriv(d, f + g,
 …)`, `hg.add(hf)` is refused, and the message shows `g + f` against `f + g`.
 
 **Proposed style.** A dot when the value before it is the thing being worked on, and a
 qualified call to begin. No `()` when nothing is written in it, on proofs: `hg.neg`, as
-`K.half_pos` was decided. The target line in the surface plan has `hf.add(hg.neg())`;
-both check.
+`K.half_pos` was decided. `hg.neg()` checks too.
 
 ---
 
@@ -192,7 +197,7 @@ both check.
 
 ## The rule
 
-> If a side of `+ - * %` or prefix `-` is a function, the operator works on the values,
+> If a side of `+ - * / %`, the base of `^`, or what follows a prefix `-` is a function, the operator works on the values,
 > and the result is the lambda that one would have written.
 
 `f * g` **is** `λ x => f(x) * g(x)`. It is not an instance for function types, and no
@@ -214,9 +219,9 @@ trace of the operator stays behind.
 | `f * λ x => x` | `λ x => f(x) * x` | checked |
 | `g ∘ f` | `λ x => g(f(x))` | checked |
 | `2 * f` with `f: Nat → Nat` | `λ x => 2 * f(x)` | checked |
-| `2 * f` with `f: K → K` | refused, as `2 * x` is today | session 2 |
-| `f ^ n` | should be `λ x => f(x) ^ n` | refused today, session 2 |
-| `f / g` | refused | session 1, see below |
+| `2 * f`, `f ^ n`, `f / 2` | `λ x => 2 * f(x)`, `λ x => f(x) ^ n`, … | checked |
+| `f / g` with `apart: ∀ x: K, 0 < g(x)` in scope | `λ x => f(x) / g(x)` | checked |
+| `f / g` otherwise | refused, see below | checked |
 | `f <= g`, `f ≈ g` | refused | [decision 5](#decided) |
 
 **Mixed sides.** One side may be a value of the type that the function gives. Both sides
@@ -237,10 +242,12 @@ a type a multiplication (a convolution, say) would be a trap.
 state its result: `Deriv(d, g ∘ f, (q ∘ f) * p)`.
 
 **Division.** `x / y` needs a proof that `y` is apart from zero. For `f / g` that is a
-proof at every point, and the lambda has none in scope: `d(x)` isn't known inside `λ x
-=> …`. The library's way, `f * r` with `r(x) * g(x) ≈ 1` on `d`, fits operators on
-functions as it is. If session 1 chooses a division that takes no proof, `f / g` works
-by the same rule with nothing to add.
+proof at every point, and most often there is only one for points in `d`, which isn't known
+inside `λ x => …`. The library's way, `f * r` with `r(x) * g(x) ≈ 1` on `d`, fits operators on
+functions as it is.
+
+**A longer sum costs no more for each term.** An operator asks whether its sides are functions,
+and each one inside would ask again. What the outer one found out is kept for them.
 
 ## How goals look
 
@@ -367,9 +374,8 @@ y h _ _ _ near` becomes `λ x y h _ near`.
 the same thing. The name `Step` is also used in `lib/x86` and in the SAT checker. That
 only matters in a file that imports both.
 
-`h` is there because no absolute value is needed to say that points are near. If session
-2 adds `|x|` for any ordered ring, `near` can be written `|y - x| <= h`. The struct
-doesn't change.
+**Built** in `lib/std/analysis/nearby.hthr`, with `near: |y - x| <= h`. `h` is any bound on the
+distance, since the distance itself would need an absolute value.
 
 ## A derivative that carries its bounds
 
@@ -484,24 +490,12 @@ the calls. No new feature is needed. Assumed, not tried.
 
 ---
 
-# What the prototype showed
+# What building it showed
 
-It is about 400 new lines in `crates/elab-v2-arena`, mostly in `methods.rs` and
-`pointwise.rs`.
+It is about 450 new lines in `crates/elab-v2-arena`. No file of the library had to change, and
+none of the method calls that it had already fills another argument than before.
 
-| Check, on the branch with master `4f9448cf4` merged, from empty caches | Result |
-|---|---|
-| `lib/std`, `lib/k1`, `lib/native` | 17,656 declarations pass, no file changed |
-| `lib/x86`, `lib/c0` | pass, no file changed |
-| `scripts/test -p heather-elab-v2-arena` | 292 passed, 2 ignored |
-| `scripts/test -p heather-k1-cli --test front_door --test diagnostics` | 31 passed |
-| Method calls that the library has already (352) | none changes which argument is filled |
-| Time for a cold check of `lib/std/analysis.hthr`, three runs each, before the merge | 5.7–6.0 s without, 5.4–5.9 s with: no difference |
-
-The full suite has not run, nor the tests of the formatter and the language server.
-
-Building it turned up four faults that hide behind these features. The prototype fixes
-them, and they are worth keeping whatever is decided here:
+Four faults were hiding behind these features, and are repaired:
 
 - After `let ⟨m, bf⟩ := h;` the goal `Deriv(…)` had turned into its `∀`, so the proofs
   that a call left out weren't found. A goal now keeps its name.
@@ -510,23 +504,8 @@ them, and they are worth keeping whatever is decided here:
 - A lambda is now checked against a goal whose name stands for a `∀`.
 - Goals and errors showed lambdas that were applied but not reduced.
 
-**What is missing in the prototype.** Methods on something lent with `&mut` (`lend.rs`)
-still use the old lookup. The message `no instance` for a number in a receiver names
-nothing. A pattern in a lambda, `λ x y h ⟨dx, dy, near⟩ => …`, isn't parsed, and would
-help with every bundle.
-
-**Not tried:** the rest of the analysis files with these forms; `Step` in
-`continuous.hthr` and `ftc.hthr`; the Swiss table, `pcm` and `c0`; `rw` along a
-hypothesis that was stated with `f * g` (the term is the same, so I assume that nothing
-changes).
-
-# Where this touches the other sessions
-
-| Session | Where |
-|---|---|
-| 1, division | `f / g` is refused, because the proof at each point isn't in scope. A division without a proof would work at once |
-| 2, numerals, powers, sums, `\|x\|` | `2 * f` and `f ^ n` follow from `2 * x` and `x ^ n`: whoever adds an operator should go through `Elab::operate`, and gets functions with it. A number in a receiver is a `Nat`. `Step.near` and `Bound` could be written with `\|x\|` |
-| 4, goals | Both change `surface.rs`, `scope.rs`, `nominal.rs` and `lib.rs`. A trial merge with `claude/design-goals` (`e00d44bad`) conflicts in one place in `surface.rs`, where that branch adds an argument to `field_call` in lines that I indented, and in the cache key. Goals that keep their name, and the new way they are printed, change what `apply`, `rw` and named goals start from |
+**What isn't there.** A pattern in a lambda, `λ x y h ⟨dx, dy, near⟩ => …`, isn't parsed, and
+would help with every bundle. A lambda like `λ x => g(f(x))` isn't shown as `g ∘ f` in a goal.
 
 # Older notes that this goes against
 
@@ -539,21 +518,6 @@ changes).
 - [Receiver member resolution](classes/receiver-member-resolution-design.md) also weighs
   functions in scope that aren't in the type's namespace. K1 doesn't, and this keeps it
   so: after a dot comes something of that type.
-- The surface plan's target for `Deriv::sub` writes the lambdas out and has `hg.neg()`.
-  This proposes `f - g` and `hg.neg`.
-
-# Order of work
-
-1. **Method calls**, with the four fixes and their tests. Merge with session 4 first,
-   since both change the same files. Add `&mut` receivers and the message for numbers.
-2. **Operators on functions** and `∘`, with the printing. Independent of 1.
-3. **Rewrite the analysis files**, one commit each: `bound`, `nearby`, `derivative`,
-   `continuous`, `mean_value`, `ftc`, `taylor`. `1-calls.hthr` is most of the third.
-4. **`Step`**, in the same files. It is easier to review after 3 than mixed with it.
-5. **`Target`** in P3109. Independent of everything above.
-6. **The Swiss table**, with a short design first. `pcm` goes with the separation
-   algebra.
-7. **`BoundedDeriv`**, with the first file that differentiates formulas.
 
 # Decided
 

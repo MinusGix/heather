@@ -104,7 +104,10 @@ impl Elab<'_, '_> {
     /// The same, with these names for the context, innermost last.
     pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String {
         let t = self.a.zonk(t).unwrap_or(t);
-        Printer::new(self.module, self.a, Some(self.ast), names).show(t, length)
+        let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
+        let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
+        printer.message = true;
+        printer.show(t, length)
     }
 
     /// Two terms that differ. Where their texts don't, a hidden argument does,
@@ -136,6 +139,10 @@ impl Elab<'_, '_> {
                 && let Some((Some(n), _)) = ctx[..i].iter().rev().nth(of as usize) => format!("{BOUND}{}", self.ast[*n]),
             None => match self.starts.iter().rev().find(|s| s.0 == i) {
                 Some(&(_, n)) => self.ast[n].to_owned(),
+                None if let Some(at) = self.points.iter().position(|&p| p == i) => {
+                    let free = |x: &&str| !ctx.iter().any(|c| c.0.is_some_and(|n| *self.ast[n] == **x));
+                    ["x", "y", "z", "u", "v", "w"].into_iter().filter(free).nth(at).map_or_else(|| format!("@{}", depth - 1 - i), str::to_owned)
+                }
                 None => format!("@{}", depth - 1 - i),
             },
             Some((_, "_")) => "_".into(),
@@ -192,11 +199,13 @@ pub(super) struct Printer<'a> {
     max: usize,
     /// Show the hidden arguments too.
     full: bool,
+    /// For a message: `f * g` for `λ x => f(x) * g(x)`.
+    message: bool,
 }
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -294,7 +303,15 @@ impl<'a> Printer<'a> {
             Snd(p) => format!("{}.snd", self.term(p, ATOM, false)),
             Pi(a, b) => return self.arrow(t, a, b),
             Sigma(a, b) => return self.sigma(t, a, b),
-            Lam(..) => return (0, self.lambda(t, known)),
+            Lam(_, body) => {
+                if self.message && let Some((op, _)) = self.calculated(body) && !matches!(op, "0" | "1") && self.mentions(body, 0) && self.by_points(body) {
+                    self.scope.push("_".into());
+                    let text = self.pointwise(body);
+                    self.scope.pop();
+                    return text
+                }
+                return (0, self.lambda(t, known))
+            }
             ElimNat(motive, base, step, x) => return self.number_match([motive, base, step, x], known),
             Global(..) | Rec(..) | App(..) => return self.spine(t, known),
         };
@@ -439,6 +456,45 @@ impl<'a> Printer<'a> {
         let body = self.term(b, 0, false);
         self.scope.pop();
         (ATOM, format!("Sigma(|{name}: {domain}| {body})"))
+    }
+
+    /// Whether the body of a function is operators on functions at its argument,
+    /// and on values that don't mention it.
+    fn by_points(&mut self, body: E) -> bool {
+        if !self.mentions(body, 0) { return true }
+        match self.calculated(body) {
+            Some(("+" | "-" | "*" | "/" | "%", given)) => given.into_iter().all(|x| self.by_points(x)),
+            Some(("^", given)) => self.by_points(given[0]) && !self.mentions(given[1], 0),
+            Some(_) => false,
+            None => matches!(self.a.get(body), App(f, x) if self.a.get(x) == Var(0) && !self.mentions(f, 0)),
+        }
+    }
+
+    /// An operator, a quotient or a power, with its operands.
+    fn calculated(&mut self, t: E) -> Option<(&'static str, Vec<E>)> {
+        if let Some((op, given)) = self.operation(t) {
+            if op == "*" && let Some((declared::INVERSE, over)) = self.operation(given[1]) { return Some(("/", vec![given[0], over[0]])) }
+            return Some((op, given))
+        }
+        let (Global(id, _), args) = self.a.head_args(t) else { return None };
+        let n = if self.m.symbol_of(id) == Some("^") { self.signature(id)?.domains.len() } else { return None };
+        let &[.., x, y] = &args[..] else { return None };
+        (args.len() == n).then(|| ("^", vec![x, y]))
+    }
+
+    fn pointwise(&mut self, body: E) -> (u8, String) {
+        if self.mentions(body, 0) {
+            if let Some((op, given)) = self.calculated(body) {
+                let (own, l, r) = if given.len() == 1 { (PREFIX, PREFIX, PREFIX) } else { powers(op) };
+                let texts: Vec<_> = given.into_iter().zip([l, r]).map(|(x, level)| {
+                    let (own, text) = self.pointwise(x);
+                    if own < level { format!("({text})") } else { text }
+                }).collect();
+                return (own, if let [x] = &texts[..] { format!("{op}{x}") } else { texts.join(&format!(" {op} ")) })
+            }
+            if let App(f, _) = self.a.get(body) { return (ATOM, self.term(f, ATOM, false)) }
+        }
+        (ATOM, self.term(body, ATOM, true))
     }
 
     fn lambda(&mut self, mut t: E, known: bool) -> String {
@@ -1417,4 +1473,22 @@ fn escaped(codes: &[u32], quote: char, bytes: bool, most: usize) -> String {
     text.push(quote);
     if codes.len() > most { text += " ++ …" }
     text
+}
+
+impl Arena {
+    /// Apply every function that is written out where it is called.
+    fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.tick(d)?;
+        let old = self.get(x);
+        let node = old.map(|c, _| self.beta_inside(c, memo, d + 1))?;
+        // A binder keeps the name that the source gave it.
+        let mut y = if node == old { x } else { let name = self.labelled(x); self.binder(node, name)? };
+        if let App(f, _) = node && matches!(self.get(f), Lam(..)) {
+            let done = self.beta(y)?;
+            y = self.beta_inside(done, memo, d + 1)?;
+        }
+        memo.insert(x, y);
+        Ok(y)
+    }
 }

@@ -2,10 +2,12 @@
 # scripts/test [cargo test arguments...]
 # scripts/test --isolate PACKAGE TARGET TEST
 # scripts/test --checks
-# Without arguments it checks the libraries and runs every test,
+# scripts/test --lints
+# Without arguments it checks the libraries, runs clippy and every test,
 # several test binaries at once (scripts/run-test-binaries, which
 # HEATHER_TEST_JOBS bounds). Focused runs go through cargo alone. --checks
-# does what comes before the tests: the scripts, the build and the libraries.
+# does what comes before the tests: the scripts, the build, the libraries and
+# clippy. --lints runs clippy alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,6 +29,7 @@ case "${1:-}" in
     set -- -p "$2" --test "$3" "$4" -- --exact
     ;;
   --checks) scope=checks ;;
+  --lints) scope=lints ;;
   ?*) scope=focused ;;
 esac
 report_checkout() {
@@ -38,16 +41,43 @@ report_checkout() {
   if [[ -n $output ]]; then
     mapfile -t failures < <(sed -nE 's/ - should panic( .*)?( \.\.\. )/\2/; s/^test (.*) \.\.\. FAILED$/\1/p' "$output")
   fi
+  if (( lints != 0 )); then failures+=(lints); fi
   scripts/master-status --cached -- "${failures[@]}" >&2 || echo 'Master verification unavailable.' >&2
-  rm -f ${output:+"$output"} ${library_log:+"$library_log"}
+  rm -f ${output:+"$output"} ${library_log:+"$library_log"} ${lint_log:+"$lint_log"}
 }
-output= library= library_log= step=
+output= library= library_log= lint_log= lints=0 step=
 trap report_checkout EXIT
+
+older() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | head -1) == "$1" ]]; }
+
+# This is the only place that says how clippy runs, and GitHub's check comes
+# here too. It has the newest stable Rust, whose clippy often knows more.
+lint() {
+  local status=0 here newest deny=()
+  here=$(rustc --version | cut -d' ' -f2)
+  # Cargo's setting names every lint. With -D warnings, the crates that use a
+  # crate with a lint aren't looked at. Cargo before 1.97 ignores the setting.
+  if older "$here" 1.97.0; then deny=(-- -D warnings); fi
+  CARGO_BUILD_WARNINGS=deny cargo clippy --keep-going --workspace --exclude heather-core-kernel --no-deps --all-targets "${deny[@]}" || status=1
+  if (( status == 0 )); then echo '== lints: passed =='; else echo '== lints: FAILED =='; fi
+  # It exits with 100 if there is an update.
+  newest=$(timeout 10 rustup check 2>/dev/null | sed -nE 's/^stable-.*[^0-9.]([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' || true)
+  if [[ -z $newest ]]; then
+    echo "Clippy is from Rust $here. Is GitHub's newer? \`rustup check\` gave no answer."
+  elif older "$here" "$newest"; then
+    echo "Clippy is from Rust $here, and GitHub's from $newest may find more: rustup toolchain install $newest --profile minimal --component clippy && RUSTUP_TOOLCHAIN=$newest scripts/test --lints"
+  fi
+  return "$status"
+}
 suite_started=$SECONDS
 
 # Keep nested corpus builds in the same target directory as the outer build.
 export CARGO_TARGET_DIR="$(realpath -m "${CARGO_TARGET_DIR:-target}")"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
+if [[ $scope == lints ]]; then
+  lint || lints=$?
+  exit "$lints"
+fi
 if [[ $scope == full || $scope == checks ]]; then
   step='tests of the scripts'
   python3 scripts/test-sentinel.py
@@ -76,15 +106,24 @@ if [[ $scope == full || $scope == checks ]]; then
   if [[ $scope == full ]]; then
     step='build of the tests'
     cargo test --workspace --no-run
-    step='library check'
   fi
+  # What clippy says must not hide what the tests say, so it is reported and
+  # fails the run at the end.
+  step=lints
+  lint_log=$(mktemp)
+  CARGO_TERM_QUIET=true lint > "$lint_log" 2>&1 || lints=$?
+  step='library check'
   library_status=0
   wait "$library" || library_status=$?
   library=
   cat "$library_log"
   if (( library_status != 0 )); then exit "$library_status"; fi
   step=
-  if [[ $scope == checks ]]; then exit 0; fi
+  if [[ $scope == checks ]]; then
+    cat "$lint_log"
+    if (( lints != 0 )); then step=lints; fi
+    exit "$lints"
+  fi
 fi
 
 # Allow room for mold's 8 GiB virtual reservation during nested release builds.
@@ -103,6 +142,7 @@ set -e
 read -r passed failed ignored < <(awk '
   /^test result:/ { passed += $4; failed += $6; ignored += $8 }
   END { printf "%d %d %d\n", passed, failed, ignored }' "$output")
+if [[ -n $lint_log ]]; then printf '\n'; cat "$lint_log"; fi
 # 102: a test binary ended without results, whatever the others reported.
 if (( status == 102 || (status != 0 && failed == 0) )); then
   echo "== suite: INCOMPLETE (exit $status, $passed passed, $failed failed) =="
@@ -114,4 +154,5 @@ if $isolate && (( passed + failed != 1 )); then
 fi
 printf "runner wall time: %ds\n" "$((SECONDS - suite_started))"
 printf '\n== suite: %d passed, %d failed, %d ignored ==\n' "$passed" "$failed" "$ignored"
+if (( status == 0 )); then status=$lints; fi
 exit "$status"

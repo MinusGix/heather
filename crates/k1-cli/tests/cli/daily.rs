@@ -91,7 +91,7 @@ fn imported_axioms_and_wire_json() {
 fn offline_gc() {
     let p = Project::new("gc");
     let root = p.0.to_str().unwrap();
-    let app = p.put("app.hthr", "axiom x: Nat; register simp x;");
+    let app = p.put("app.hthr", "axiom x: Nat; register native x;");
     run(&["check", "--cache", root, &app], true);
     let dir = p.0.join("segments");
     let before = fs::read_dir(&dir).unwrap().count();

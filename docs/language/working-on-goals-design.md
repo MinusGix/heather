@@ -5,7 +5,7 @@ for several goals, `rw` in any goal and along `≈`, and chains in a plain order
 
 Status: decided by Minus on 2026-12-23 ([what was decided](#decided)) and built on
 `claude/build-notation`. The examples are in `crates/k1-cli/tests/goals.hthr`, and the refusals in
-`goals.rs` beside it. The library uses `rw(h); p`. The rest of it is converted later.
+`goals.rs` beside it. The library uses `rw(h); p`. The rest of its `J`s go folder by folder.
 
 The counts in this document come from the prototype on `claude/design-goals`, whose scripts replaced
 text and checked the file. They say that a proof can be written so, and not that it reads better.

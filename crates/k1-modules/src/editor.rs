@@ -597,9 +597,9 @@ impl<'w> Walk<'w> {
             (self.broken, self.bool_taut, spent, first) = (plan.from.broken.clone(), plan.from.bool_taut, plan.from.spent, plan.first);
             state.checkpoints.extend(plan.old.checkpoints.iter().take_while(|cp| cp.root <= plan.from.root).cloned());
             self.keep(&mut state.roots, &mut diagnostics, plan.old, 0..first);
-            for i in plan.from.root..first {
+            for (i, root) in plan.old.roots.iter().enumerate().take(first).skip(plan.from.root) {
                 if self.stop.asked() { return Ok(Outcome { state, diagnostics, checked: 0, stopped: true }) }
-                self.pass_by(i, Some(&plan.old.roots[i]), start)?;
+                self.pass_by(i, Some(root), start)?;
             }
         } else {
             state.checkpoints.push(self.checkpoint(0, spent));
