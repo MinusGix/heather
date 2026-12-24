@@ -24,7 +24,10 @@ inst fn Domain::le_test<L: Domain>({ x, y: L }) → Decide<x <= y> { L.le_decide
 fn Domain::solve<L: Domain>(f: L → L, n: ℕ, x: L) → L {
     match n generalizing (x) {
         0 => x,
-        _ + 1 with (more) => if f(x) <= x { x } else { more(f(x)) }
+        _ + 1 with (more) => {
+            let y := f(x);
+            if y <= x { x } else { more(y) }
+        }
     }
 }
 
