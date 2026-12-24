@@ -93,11 +93,30 @@ As on x86: nobody else writes the thread's memory, addresses are in the lower ha
 | Way | What it shows | Cost |
 | --- | --- | --- |
 | **Replay the 2,064 recorded steps** | our model agrees with real processors, on 31 of arm64-hol's 34 kinds of such instructions. The three without a record are new ones, such as `abs` and `min`. This worked for x86 with [6,280 cases](rattle-x86-port.md#checking-it-against-real-processors) | small: a script like `replay.py` |
-| **QEMU**, on any computer | many random cases, whole programs that the compiler wrote. QEMU can be wrong too, so a difference is a question, not a verdict | one package, `qemu-user`. Tried here |
+| **QEMU**, on any computer | many random cases, whole programs that the compiler wrote. QEMU can be wrong too, so a difference is a question, not a verdict | the random cases are ready: `scripts/arm64/cases.py`, below |
 | **A real ARM processor at GitHub** | the same random cases, on hardware. GitHub gives [ARM machines](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) to public repositories without charge, and this one is public | a workflow that is started by hand (question 272) |
 | Arm's list of encodings | our decoder knows each word, or says that it doesn't | later |
 
-A recorded step has the stack pointer, the flags, four registers, four SIMD registers and 64 bytes of memory. It can't show that some other register changed. The random cases have to compare all of them.
+A recorded step has the stack pointer, the flags, four registers, four SIMD registers and 64 bytes of memory. It can't show that some other register changed. The random cases compare all of them.
+
+### The random cases
+
+[`scripts/arm64/cases.py`](../../scripts/arm64/cases.py) takes an instruction from a [list](../../scripts/arm64/forms.py), fills registers, flags and memory at random, runs the one instruction, and compares every register, the flags, the vector registers and 128 KiB of memory with what was there before. The list has 118 ways to write an instruction: integers, branches, loads and stores. It is written from Arm's manual, and the assembler makes the bytes, so no model decides what is tried. There is no Heather in it yet: a model is tested by writing its answers into the same kind of file, and `compare` shows the differences.
+
+What was done with it on 2026-12-24, all in QEMU 8.2.2:
+
+| Check | Result |
+| --- | --- |
+| 54 answers worked out by hand from the manual | all equal |
+| 1,000,000 random cases: only what the instruction names has changed | true for all 998,877 that QEMU can answer |
+| Errors that were put into the answers of 3,000 cases | all found |
+
+This tests the tester, and QEMU only a little: that a sum is the right one is known for the 54. No ARM processor has run it, though the script is made for that too (question 272).
+
+It already found two things that a model has to decide:
+
+- **Linux lets a program put anything into the top byte of an address.** `ldr x0, [x1]` reads the same with `x1 = 0xab00002a5c36fe00` as without the `ab`. A model with plain 64-bit addresses says that there is no such memory. That is safe, but then it is a rule of ours and not of the processor.
+- **QEMU doesn't check that the stack pointer is a multiple of 16** when it is used for memory. A processor under Linux stops the program. The script gives no answer in these cases, so only a real processor can test this rule.
 
 ## Order of work
 

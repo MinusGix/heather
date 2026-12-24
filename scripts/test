@@ -52,6 +52,7 @@ if [[ $scope == full || $scope == checks ]]; then
   step='tests of the scripts'
   python3 scripts/test-sentinel.py
   python3 scripts/test-run-test-binaries.py
+  python3 scripts/test-arm64-cases.py
   step='release build'
   cargo build --release -p heather-k1-cli --bin heather
   step='format of lib/'
