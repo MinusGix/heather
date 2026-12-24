@@ -2,7 +2,7 @@
 title: A function can't call itself by its full name or with a dot
 status: open
 labels: [lost-in-cutover]
-area: elaborator
+area: language
 milestone: [none]
 created: 2026-12-24
 updated: 2026-12-24

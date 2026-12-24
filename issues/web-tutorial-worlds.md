@@ -11,7 +11,8 @@ milestone: [none]
 The page had a tutorial in the manner of Lean's Natural Number Game: 49 levels in five
 worlds (propositions, addition, multiplication, lists, and a proved little compiler).
 The files are in `web/worlds/`. Without the page ([[wasm-build]]) nobody can play them, and
-four of the five don't check with today's Heather. They need `Refl()` and the new import paths, and no
+four of the five don't check with today's Heather. `propositions.hthr` does, and
+`crates/k1-cli/tests/front_door.rs` holds it to that. They need `Refl()` and the new import paths, and no
 feature that is gone ([[k1-legacy-examples-and-web]]).
 
 A level is a comment, a statement and a solution. The player sees the goal and writes the body:

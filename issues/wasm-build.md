@@ -28,7 +28,8 @@ theorem same(n: Nat, h: n = 3): n = 3 { ?goal }
    server needs the same ([[lsp-from-the-meta-layer]]), so build it once.
    Reusable: `git show legacy-final-2026-12:crates/web/src/lib.rs` and `host.rs`.
 3. Ship the library as sources and checked modules, and fetch a module when it is needed.
-4. Build it again in `.github/workflows/web.yml`.
+4. Build it again in `.github/workflows/web.yml`, whose job `page` waits for `crates/web/Cargo.toml` and is always skipped.
+   All six files named in `web/library-roots.txt` have moved or are gone, and `web/src/app.js` still writes `refl`.
 
 The tutorial is [[web-tutorial-worlds]]. Compiling Heather programs to WebAssembly is
 [[wasm-codegen-backend]]. The page is meant for formaliz.ing.

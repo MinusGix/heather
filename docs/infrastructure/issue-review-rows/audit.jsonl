@@ -13,3 +13,55 @@
 {"id": "K-10", "verdict": "meant", "issues": [], "reason": "docs/kernel/minimal-core-redesign.md (what is out) and docs/kernel/k1-spec.md §1: no layers, no El, data types by name. What users had from it is owned elsewhere: kernel-model for the model, generators-in-the-language for code as data", "tried": ""}
 {"id": "C-02", "verdict": "meant", "issues": [], "reason": "Nothing read .heather/config.toml, so it was deleted on 2026-12-23 (4f56c441b); docs/infrastructure/projects-and-packaging-design.md decides one heather.toml per project and refuses [policy] and [paths]. Limits are limits-flag", "tried": ""}
 {"id": "C-03", "verdict": "has", "issues": ["limits-flag", "command-line-small-gaps"], "reason": "Limits and the running declaration in the first, exit statuses in the second (tried: 1 for all)", "tried": ""}
+{"id": "C-04", "verdict": "has", "issues": ["json-diagnostics", "diagnostic-source-syntax-highlighting", "cli-frontend-redesign"], "reason": "Tried: --json prints nothing on standard output for a failed check; --format short and --max-output added to the overview", "tried": ""}
+{"id": "C-05", "verdict": "has", "issues": ["check-one-declaration", "check-a-snippet", "cli-frontend-redesign"], "reason": "Targets, snippets and run records each have an owner. --plan isn't needed when std checks in seconds", "tried": ""}
+{"id": "C-06", "verdict": "has", "issues": ["json-diagnostics"], "reason": "The 25 pages, the codes and explain", "tried": ""}
+{"id": "C-07", "verdict": "has", "issues": ["lint-roadmap"], "reason": "Warnings, --review and --fix are rewritten there", "tried": ""}
+{"id": "C-08", "verdict": "has", "issues": ["axioms-behind-a-theorem", "cli-frontend-redesign", "lint-roadmap"], "reason": "Axioms has its own; goals and explain-import are in the overview, unused imports with the lints", "tried": ""}
+{"id": "C-09", "verdict": "has", "issues": ["heather-eval"], "reason": "Class should be A, not E: run can't replace it (tried: Option refused)", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-I/hv.hthr"}
+{"id": "C-10", "verdict": "part", "issues": ["check-worker-threads", "diagnostic-source-syntax-highlighting"], "reason": "Threads and NO_COLOR are owned. The library path is in heather --version, and traces are --timings, --profile, --watch and scripts/perf. The other variables were for the old code", "tried": ""}
+{"id": "C-11", "verdict": "has", "issues": ["declaration-slice-replay", "command-line-small-gaps", "lsp-from-the-meta-layer"], "reason": "Tried: watch refuses a file outside a project. A process that stays is in the first and third", "tried": ""}
+{"id": "C-12", "verdict": "new", "issues": ["heather-verify", "check-worker-threads", "check-one-declaration", "failing-blocks-in-language"], "reason": "verify, --no-cache and --jobs had no issue; tried: both options are unknown", "tried": ""}
+{"id": "C-13", "verdict": "part", "issues": ["command-line-small-gaps", "semantic-cache-lifecycle"], "reason": "Only new --name and gc are losses. The rest was decided by Minus on 2026-12-23. init with a folder says what to do", "tried": ""}
+{"id": "C-14", "verdict": "part", "issues": ["command-line-small-gaps"], "reason": "Tried: a folder is printed without file names. Refusing a file that doesn't parse is right, and the message is good", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-I/fd/a.hthr"}
+{"id": "C-15", "verdict": "meant", "issues": [], "reason": "Its tasks only called scripts/*, which are called directly now; the file that held them was deleted on 2026-12-23 because nothing read it (4f56c441b)", "tried": ""}
+{"id": "C-16", "verdict": "part", "issues": ["cli-frontend-redesign", "core-kernel-bootstrap"], "reason": "Only probe is lost (in the overview) and .k0 files for user code (core-kernel-bootstrap). crates/sat/examples/dimacs.rs does what sat did", "tried": ""}
+{"id": "C-17", "verdict": "has", "issues": ["machine-code-speed-tools", "isa-checked-peephole-rules"], "reason": "Cost view, simulator and measuring in the first, superopt and rule mining in the second", "tried": ""}
+{"id": "C-18", "verdict": "has", "issues": ["no-c-in-the-build"], "reason": "The C path goes away and heather build takes the new compiler; decided by Minus on 2026-12-23", "tried": ""}
+{"id": "C-19", "verdict": "new", "issues": ["declarations-in-any-order", "k1-legacy-examples-and-web"], "reason": "Tried: import cycle and unknown name for a later theorem. The showcase programs are in the second", "tried": ""}
+{"id": "E-01", "verdict": "has", "issues": ["lsp-from-the-meta-layer", "vscode-lsp-client"], "reason": "All of it is in the first, with the old protocol tests as a list to meet", "tried": ""}
+{"id": "E-03", "verdict": "has", "issues": ["lsp-from-the-meta-layer"], "reason": "Completion; added that it worked in files that don't parse", "tried": ""}
+{"id": "E-04", "verdict": "has", "issues": ["lsp-from-the-meta-layer", "lint-roadmap"], "reason": "Needs to know what a file uses from an import, which is with the lints", "tried": ""}
+{"id": "E-05", "verdict": "has", "issues": ["lsp-from-the-meta-layer"], "reason": "The five limits of Client::check read in lazy.rs and added", "tried": ""}
+{"id": "E-06", "verdict": "has", "issues": ["wasm-build"], "reason": "Size, threads, solver and the old files are there", "tried": ""}
+{"id": "E-07", "verdict": "has", "issues": ["wasm-build", "k1-legacy-scripts"], "reason": "Added library-roots.txt and the skipped job", "tried": ""}
+{"id": "E-08", "verdict": "part", "issues": ["web-tutorial-worlds"], "reason": "Four of five fail (tried). propositions.hthr is tested in crates/k1-cli/tests/front_door.rs, so not none", "tried": ""}
+{"id": "E-09", "verdict": "has", "issues": ["tree-sitter-grammar-drift", "lsp-from-the-meta-layer"], "reason": "The commit of the grammar added to the first, the removed server is in the second", "tried": ""}
+{"id": "E-10", "verdict": "has", "issues": ["tree-sitter-grammar-drift"], "reason": "Counted myself: all 16 words are missing from grammar.js, and register and derive too", "tried": ""}
+{"id": "E-11", "verdict": "has", "issues": ["tree-sitter-grammar-drift", "k1-legacy-scripts"], "reason": "Ran it: it stops at crates/syntax/src/parser.rs", "tried": ""}
+{"id": "E-12", "verdict": "untrue", "issues": [], "reason": "Both notes were rewritten on this branch on 2026-12-23 and describe today", "tried": "work/release-editor.md"}
+{"id": "P-01", "verdict": "has", "issues": ["declaration-slice-replay"], "reason": "Tried: the edited file is checked whole", "tried": ""}
+{"id": "P-02", "verdict": "has", "issues": ["check-one-declaration"], "reason": "Tried: a name is taken for a path", "tried": ""}
+{"id": "P-03", "verdict": "has", "issues": ["module-interface-schema-hardening"], "reason": "Tried with a changed copy of the program: it took the other build's result. README key is out of date too", "tried": ""}
+{"id": "P-04", "verdict": "meant", "issues": [], "reason": "Minus decided on 2026-12-23: each project has its own cache (docs/infrastructure/projects-and-packaging-design.md, decision 1). The scripts are in k1-legacy-scripts and releases-to-download", "tried": ""}
+{"id": "P-05", "verdict": "has", "issues": ["semantic-cache-lifecycle"], "reason": "Tried: six edits leave six segments, and gc reclaims nothing", "tried": ""}
+{"id": "P-06", "verdict": "new", "issues": ["declarations-in-any-order"], "reason": "Tried both. The old design was decided by Minus on 2026-12-13, so it is a question, not a drop", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-I/q.hthr"}
+{"id": "P-07", "verdict": "new", "issues": ["check-worker-threads"], "reason": "Tried: --jobs unknown; one use of grind took away the second thread", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-I/w2.hthr"}
+{"id": "P-08", "verdict": "has", "issues": ["declaration-slice-replay", "lsp-from-the-meta-layer"], "reason": "watch starts a process per save (read watch.rs); Client::check is the way back", "tried": ""}
+{"id": "P-09", "verdict": "has", "issues": ["limits-flag", "testing-architecture"], "reason": "Tried: a killed run writes nothing. Memory per declaration added", "tried": ""}
+{"id": "P-10", "verdict": "has", "issues": ["machine-code-speed-tools"], "reason": "Speed of compiled code beside GCC and Clang", "tried": ""}
+{"id": "P-11", "verdict": "part", "issues": ["perf-tracking-consistent-environment"], "reason": "Counts of cache work added there; only_what_changed_is_opened covers one edit. Stack per frame: crates/k1/src/nesting.rs gives deep terms a stack of their own", "tried": ""}
+{"id": "P-12", "verdict": "meant", "issues": [], "reason": "unsafe is forbidden in the workspace (Cargo.toml), and perf/README.md says that old measurements are in the tag", "tried": ""}
+{"id": "D-01", "verdict": "has", "issues": ["sentinel-seed-follows-master", "suite-and-ci-miss-files"], "reason": "Its cause was known; test-sentinel.py isn't run, though it passes (14 tests)", "tried": ""}
+{"id": "D-02", "verdict": "new", "issues": ["suite-and-ci-miss-files", "wasm-build"], "reason": "Read web.yml: the paths and the skipped job are as described", "tried": ""}
+{"id": "D-03", "verdict": "part", "issues": ["suite-and-ci-miss-files", "testing-architecture"], "reason": "Every file of lib/c0, k1 and x86 is reached from its entry today (counted). One lane is on purpose (CLAUDE.md)", "tried": ""}
+{"id": "D-04", "verdict": "part", "issues": ["k1-legacy-scripts"], "reason": "My count is 54 of 78 after starting each; test-census, signature-census, k0-crosscheck and parts of float-conformance work", "tried": ""}
+{"id": "D-05", "verdict": "meant", "issues": [], "reason": "perf/README.md: scripts/perf replaces them. Native benchmarks are machine-code-speed-tools", "tried": ""}
+{"id": "D-06", "verdict": "meant", "issues": [], "reason": "Deleted on 2026-12-23 in 4f56c441b, because nothing read it", "tried": ""}
+{"id": "D-07", "verdict": "has", "issues": ["k1-legacy-examples-and-web", "k1-ring-opaque-atoms", "function-calls-itself-by-full-name"], "reason": "Tried: ring(h) on Nat is refused, and k.tri() inside its own function too, which had no issue", "tried": "/tmp/claude-0/s/677806841849/scratchpad/try-I/ring.hthr"}
+{"id": "D-08", "verdict": "has", "issues": ["k1-book-revision"], "reason": "Waits for the notation, as Minus decided", "tried": ""}
+{"id": "D-09", "verdict": "has", "issues": ["json-diagnostics"], "reason": "The 25 pages are named there", "tried": ""}
+{"id": "D-10", "verdict": "has", "issues": ["k1-legacy-examples-and-web"], "reason": "All 33 tried, none checks", "tried": ""}
+{"id": "D-11", "verdict": "has", "issues": ["web-tutorial-worlds", "wasm-build"], "reason": "As E-06 to E-08", "tried": ""}
+{"id": "D-12", "verdict": "part", "issues": ["docs-links-and-commands", "k1-legacy-scripts"], "reason": "Counted: 720 broken links of 1,902 in docs today, since the map with 189 is deleted. work/ is up to date on this branch", "tried": ""}
+{"id": "D-13", "verdict": "has", "issues": ["docs-links-and-commands"], "reason": "New issue: links and commands in all documents", "tried": ""}
