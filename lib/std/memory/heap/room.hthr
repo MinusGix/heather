@@ -127,6 +127,9 @@ namespace Pages({ count: u64 }) {
     }
 
     // # Pages that are elsewhere
+    // These are the words now. There are as many as before.
+    fn become(self: &mut Pages(count), words: List<u64>, long: len(words) = len(self.words)) { self := Pages::mk(words, eq_subst_l(λ(n: Nat) => 512 * count.toNat() <= n, long, self.room), self.region); }
+
     fn away_word(s: Pages(count), r: u64, k: r < rows(count)) → u64 { s.get(away_at(count, r), s.region.away_in(r, k)) }
 
     fn some_away(s: Pages(count)) → Option<u64> { first_set(rows(count), λ r low => s.away_word(r, low)) }
@@ -155,7 +158,9 @@ namespace Room<M: Mover, count: u64> {
             None => {},
             Some(at) => {
                 self.pages.put_away(at >> 9, true);
-                self.mover.out(at >> 9, b, i);
+                let moved := M.out(self.mover, self.pages.words, at >> 9, b, i);
+                self.mover := moved.fst;
+                self.pages.become(moved.snd, M.long_out(_, _, _, _, _));
             }
         }
     }
@@ -173,7 +178,9 @@ namespace Room<M: Mover, count: u64> {
         match p {
             None => {},
             Some(p) => {
-                self.mover.back(b, i, p);
+                let moved := M.back(self.mover, self.pages.words, b, i, p);
+                self.mover := moved.fst;
+                self.pages.become(moved.snd, M.long_back(_, _, _, _, _));
                 self.pages.put_away(p, false);
                 self.pages.give(512 * p, 512);
             }

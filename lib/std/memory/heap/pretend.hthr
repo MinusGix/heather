@@ -222,9 +222,11 @@ namespace Shelf {
 instance Mover<Shelf> {
     most := 16,
     place := Shelf::place,
-    out := λ m _ _ _ => m,
-    back := λ m _ _ _ => m,
-    done := λ m b _ => m.done_at(place_at(b.toNat(), 16))
+    out := λ m words _ _ _ => (m, words),
+    back := λ m words _ _ _ => (m, words),
+    done := λ m b _ => m.done_at(place_at(b.toNat(), 16)),
+    long_out := λ _ _ _ _ _ => Refl(),
+    long_back := λ _ _ _ _ _ => Refl()
 }
 
 namespace Shelf {
@@ -362,8 +364,8 @@ instance Moves<Shelf> {
     },
     same := λ m after held => sum_same(16, _, _, λ i low => trans(_, _, _, sym(_, _, after.held_here(i, low)), trans(_, _, _, held(place_of(i)), m.held_here(i, low)))),
     placed := λ m k some room => m.placed(k, some, room),
-    went := λ m _ b _ _ _ => m.unchanged(b.toNat()),
-    came := λ m b _ _ _ _ => m.unchanged(b.toNat()),
+    went := λ m words p b _ _ _ => ⟨m.unchanged(b.toNat()), OnlyPages::none(words, p.toNat(), 1)⟩,
+    came := λ m words b _ p _ _ => ⟨m.unchanged(b.toNat()), OnlyPages::none(words, p.toNat(), 1)⟩,
     left := λ m b k had => m.no_place(b.toNat(), k.toNat(), had, _, Refl()),
     write := λ m b xs => m.write_at(place_at(b, 16), xs),
     wrote := λ m b xs room => m.wrote(b, xs, room, _, Refl())
