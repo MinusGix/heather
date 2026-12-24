@@ -1228,6 +1228,28 @@ fn a_program_reads_its_input_to_the_end() {
     assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
 }
 
+/// Nobody says how much memory it may have. It asks Linux, and if there is no more, it says so.
+#[test]
+fn a_program_gets_its_memory_from_linux() {
+    let at = Place::new("memory");
+    at.ok(&["build", &format!("{ROOT}/lib/native/examples/primes/on_linux.hthr"), "--out", "primes", "--proof", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("theorem made: whole.Made(main, file)"));
+    let all: String = (2..500).filter(|n| (2..*n).all(|p| n % p != 0)).map(|n| format!("{n}\n")).collect();
+    let run = |limit: &str| Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./primes")]).output().unwrap();
+    let ran = |out: std::process::Output| (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+    assert_eq!(ran(run("")), (Some(0), all.clone(), String::new()));
+    // With less and less room Linux refuses at some point. What it printed until then is right.
+    let (mut enough, mut refused) = (0, 0);
+    for size in (160..=260).step_by(10) {
+        match ran(run(&format!("ulimit -v {size};"))) {
+            (Some(0), out, errors) => { enough += 1; assert_eq!((out, errors), (all.clone(), String::new())) }
+            (Some(71), out, errors) => { refused += 1; assert!(all.starts_with(&out) && out.len() < all.len() && errors == "out of memory\n", "{size}: {out} {errors}") }
+            other => panic!("{size}: {other:?}"),
+        }
+    }
+    assert!(enough > 0 && refused > 0, "{enough} {refused}");
+}
+
 #[test]
 fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
