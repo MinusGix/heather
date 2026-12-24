@@ -36,7 +36,7 @@ theorem Thing::fewer(thing: Thing, file: u64, t: Text): Answer::Less(Thing::left
             Cons(answer, rest) => {
                 let before := Thing { answers: Cons(answer, rest), asked: asked };
                 let after := (Thing::write(before, file, t)).snd;
-                have any: ∀ a: Answer<Nat>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
+                have any: ∀ a: Answer<u64>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
                     Answer::interrupted => le_refl(Succ(len(rest))),
                     _ => (),
                 };
@@ -49,17 +49,17 @@ theorem Thing::fewer(thing: Thing, file: u64, t: Text): Answer::Less(Thing::left
 namespace Output {
     fn write(self: &mut Output, t: Text) → u64 { self.thing.write(1, t) }
 
-    fn send(self: &mut Output, t: Text) → Answer<Nat> { Answer::of(self.write(t)) }
+    fn send(self: &mut Output, t: Text) → Answer<u64> { Answer::of(self.write(t)) }
 }
 
 namespace Errors {
     fn write(self: &mut Errors, t: Text) → u64 { self.thing.write(2, t) }
 
-    fn send(self: &mut Errors, t: Text) → Answer<Nat> { Answer::of(self.write(t)) }
+    fn send(self: &mut Errors, t: Text) → Answer<u64> { Answer::of(self.write(t)) }
 }
 
 // The same for something that has a thing inside.
-theorem Answer::less_inside<F>({ thing: F → Thing }, { from: F }, answer: Answer<Nat>, after: F, less: Answer::Less(Thing::left, thing(from), (answer, thing(after)))): Answer::Less(λ f => (thing(f)).left, from, (answer, after)) {
+theorem Answer::less_inside<F>({ thing: F → Thing }, { from: F }, answer: Answer<u64>, after: F, less: Answer::Less(Thing::left, thing(from), (answer, thing(after)))): Answer::Less(λ f => (thing(f)).left, from, (answer, after)) {
     match answer {
         Answer::interrupted => less,
         _ => (),

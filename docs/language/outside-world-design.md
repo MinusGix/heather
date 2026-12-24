@@ -277,7 +277,7 @@ A list of calls and answers appears in that statement. It is part of the stateme
 
 ```heather
 class Send<F> {
-    send: &mut F → Text → Answer<Nat>,      // `did(n)`: it took n bytes. Or a signal came first, or it failed
+    send: &mut F → Text → Answer<u64>,      // `did(n)`: it took n bytes. Or a signal came first, or it failed
     …
 }
 

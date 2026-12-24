@@ -132,7 +132,7 @@ theorem index_sub_is(n, k: Nat): index_sub(n, k) = n - k {
     }
 }
 
-theorem drop_shorter(t: Text, n: Nat, some: 0 < n ∧ n <= len(t)): len(drop(t, n)) < len(t) { by ground(len_drop(t, n), index_sub_is(len(t), n), some) }
+theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.toNat() <= len(t)): len(drop(t, n.toNat())) < len(t) { by ground(len_drop(t, n.toNat()), index_sub_is(len(t), n.toNat()), some) }
 
 // An open file. `F` is what stands for it in the calls: a descriptor.
 struct File<F> {
@@ -142,14 +142,14 @@ struct File<F> {
 // # Writing
 class Send<F: Type> {
     // The answer is how many bytes it took.
-    send: &mut F → Text → Answer<Nat>,
+    send: &mut F → Text → Answer<u64>,
     signals: F → Nat,
     less: ∀ file: F, ∀ t: Text, Answer::Less(signals, file, send(file, t)),
 }
 
-fn Took<F>(sent: F → Text, file: F, t: Text, got: Pair<Answer<Nat>, F>) → Sort {
+fn Took<F>(sent: F → Text, file: F, t: Text, got: Pair<Answer<u64>, F>) → Sort {
     match got {
-        (Answer::did(n), after) => sent(after) = sent(file) ++ take(t, n),
+        (Answer::did(n), after) => sent(after) = sent(file) ++ take(t, n.toNat()),
         (_, after) => sent(after) = sent(file),
     }
 }
@@ -163,7 +163,7 @@ class Takes<F: Send> {
 
 namespace File {
     // The first bytes of `t`, after any number of signals.
-    fn send_some<F: Send>(file: &mut F, t: Text) → Result<Nat, Error> {
+    fn send_some<F: Send>(file: &mut F, t: Text) → Result<u64, Error> {
         let (answer, after) := insist(F.signals, λ file => F.send(file, t), λ file => F.less(file, t), file);
         file := after;
         answer
@@ -173,9 +173,9 @@ namespace File {
     fn send_all<F: Send>(file: &mut F, t: Text) → Option<Error> decreases len(t) {
         if t = b"" { None } else {
             match send_some(&mut file, t) {
-                Ok(n) => if some: 0 < n && n <= len(t) {
-                    have shorter: len(drop(t, n)) < len(t) := drop_shorter(t, n, some);
-                    send_all(&mut file, drop(t, n))
+                Ok(n) => if some: 0 < n && n.toNat() <= len(t) {
+                    have shorter: len(drop(t, n.toNat())) < len(t) := drop_shorter(t, n, some);
+                    send_all(&mut file, drop(t, n.toNat()))
                 } else { Some(Error::impossible) },
                 Err(why) => Some(why),
             }
@@ -183,21 +183,21 @@ namespace File {
     }
 }
 
-fn Asked<F>(sent: F → Text, t: Text, file: F, got: Pair<Result<Nat, Error>, F>) → Sort {
+fn Asked<F>(sent: F → Text, t: Text, file: F, got: Pair<Result<u64, Error>, F>) → Sort {
     match got {
-        (Ok(n), after) => sent(after) = sent(file) ++ take(t, n),
+        (Ok(n), after) => sent(after) = sent(file) ++ take(t, n.toNat()),
         (Err(_), after) => sent(after) = sent(file),
     }
 }
 
-theorem asked_later<F>({ sent: F → Text }, { t: Text }, { before, file: F }, same: sent(file) = sent(before), got: Pair<Result<Nat, Error>, F>, asked: Asked(sent, t, file, got)): Asked(sent, t, before, got) {
+theorem asked_later<F>({ sent: F → Text }, { t: Text }, { before, file: F }, same: sent(file) = sent(before), got: Pair<Result<u64, Error>, F>, asked: Asked(sent, t, file, got)): Asked(sent, t, before, got) {
     match got {
         (Ok(_), _) => by ground(asked, same),
         (Err(_), _) => by ground(asked, same),
     }
 }
 
-theorem asks_once<F>({ sent: F → Text }, { file: F }, { t: Text }, got: Pair<Answer<Nat>, F>, took: Took(sent, file, t, got)): Insist(Asked(sent, t), file, got) {
+theorem asks_once<F>({ sent: F → Text }, { file: F }, { t: Text }, got: Pair<Answer<u64>, F>, took: Took(sent, file, t, got)): Insist(Asked(sent, t), file, got) {
     match got {
         (Answer::did(_), _) => took,
         (Answer::interrupted, _) => λ last asked => asked_later(took, last, asked),
@@ -225,20 +225,20 @@ theorem File::sends_all<F: Takes>(t: Text, file: F): Arrived(F.sent((File::send_
                         Refl()
                     }⟩,
                     Ok(n) => {
-                        have whole: F.sent(after) ++ drop(t, n) = F.sent(file) ++ t := calc {
-                            F.sent(after) ++ drop(t, n) = (F.sent(file) ++ take(t, n)) ++ drop(t, n) := {
+                        have whole: F.sent(after) ++ drop(t, n.toNat()) = F.sent(file) ++ t := calc {
+                            F.sent(after) ++ drop(t, n.toNat()) = (F.sent(file) ++ take(t, n.toNat())) ++ drop(t, n.toNat()) := {
                                 rw(asked);
                                 Refl()
                             },
-                            = F.sent(file) ++ take(t, n) ++ drop(t, n) := append_assoc(_, _, _),
-                            = F.sent(file) ++ t := by rw(take_append_drop(t, n)),
+                            = F.sent(file) ++ take(t, n.toNat()) ++ drop(t, n.toNat()) := append_assoc(_, _, _),
+                            = F.sent(file) ++ t := by rw(take_append_drop(t, n.toNat())),
                         };
-                        if some: 0 < n && n <= len(t) {
-                            let rest := shorter(drop(t, n), drop_shorter(t, n, some), after);
+                        if some: 0 < n && n.toNat() <= len(t) {
+                            let rest := shorter(drop(t, n.toNat()), drop_shorter(t, n, some), after);
                             rw(whole) in rest;
                             rest
                         } else {
-                            ⟨drop(t, n), flip(whole)⟩
+                            ⟨drop(t, n.toNat()), flip(whole)⟩
                         }
                     },
                 },

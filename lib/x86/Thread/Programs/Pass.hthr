@@ -63,9 +63,9 @@ namespace Pass {
     }
 
     // Whether all of it was taken.
-    fn whole(answer: Answer<Nat>, t: List<Byte>) → Bool {
+    fn whole(answer: Answer<Bits(64)>, t: List<Byte>) → Bool {
         match answer {
-            Answer::did(n) => beq(n, len(t)),
+            Answer::did(n) => beq(n.toNat(), len(t)),
             _ => false
         }
     }
@@ -185,7 +185,7 @@ namespace Pass {
 
     fn exit → Linux::Request { Linux::Request::exit(bv(0, 64)) }
 
-    fn goes_on(t: List<Byte>, input: In, sent: Pair<Answer<Nat>, Out>) → Pair<In, Out> { if whole(sent.fst, t) { main(input, sent.snd) } else { (input, sent.snd) } }
+    fn goes_on(t: List<Byte>, input: In, sent: Pair<Answer<Bits(64)>, Out>) → Pair<In, Out> { if whole(sent.fst, t) { main(input, sent.snd) } else { (input, sent.snd) } }
 
     fn follow(answer: Answer<List<Byte>>, input: In, out: Out) → Pair<In, Out> {
         match answer {
@@ -248,7 +248,7 @@ namespace Pass {
     }
 
     theorem over_is(a: Linux::Reply, real: ¬(a.word = BitVec::neg(bv(4, 64))), none: some(a.word) = false, input: In, out: Out): follow(In::answer(a), input, out) = (input, out) {
-        let k := Bits::toNat(BitVec::neg(a.word));
+        let k := BitVec::neg(a.word);
         let n := Bits::toNat(a.word);
         have fits: follow(if n <= In::room { Answer::did(a.text(n)) } else { Answer::failed(Error::impossible) }, input, out) = (input, out) := match none_is(a.word, none) {
             Inl(zero) => {
@@ -257,12 +257,12 @@ namespace Pass {
             },
             Inr(large) => if small: n <= In::room { false_elim(by omega) } else { Refl() }
         };
-        have each: (error: Bool) → follow(In::given(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(n) }, a), input, out) = (input, out) := λ error => match error {
+        have each: (error: Bool) → follow(In::given(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(a.word) }, a), input, out) = (input, out) := λ error => match error {
             true => if four: k = 4 { false_elim(real(SendAll::is_four(a.word, four))) } else { Refl() },
             false => fits
         };
         rw(In::answer, Answer::of);
-        each(Bool::and(leb(1, k), leb(k, 4095)))
+        each(_)
     }
 
     theorem text_length(a: Linux::Reply, n: Nat): len(a.text(n)) = n { chain(SendAll::len_is(a.text(n)), Linux::firsts_length(a.bytes, n)) }
@@ -277,8 +277,8 @@ namespace Pass {
     theorem piece_is(a: Linux::Reply, some: some(a.word) = true, input: In, out: Out): follow(In::answer(a), input, out) = goes_on(a.text(Bits::toNat(a.word)), input, Out::send(out, a.text(Bits::toNat(a.word)))) {
         let n := Bits::toNat(a.word);
         have ok := some_is(a.word, some);
-        have did: Answer::of(a.word) = Answer::did(n) := SendAll::not_an_error(a.word, 4097, by omega, by ground);
-        have fits: In::given(Answer::did(n), a) = Answer::did(a.text(n)) := if small: n <= In::room { Refl() } else { false_elim(small(ok.right)) };
+        have did: Answer::of(a.word) = Answer::did(a.word) := SendAll::not_an_error(a.word, 4097, by omega, by ground);
+        have fits: In::given(Answer::did(a.word), a) = Answer::did(a.text(n)) := if small: n <= In::room { Refl() } else { false_elim(small(ok.right)) };
         rw(In::answer, did, fits);
         follow_some(a.text(n), input, out, eq_subst_l(λ(k: Nat) => 0 < k, text_length(a, n), ok.left))
     }
@@ -286,20 +286,20 @@ namespace Pass {
     theorem all_is(a: Linux::Reply, some: some(a.word) = true): whole(Answer::of(a.word), a.text(Bits::toNat(a.word))) = true {
         let n := Bits::toNat(a.word);
         have ok := some_is(a.word, some);
-        have did: Answer::of(a.word) = Answer::did(n) := SendAll::not_an_error(a.word, 4097, by omega, by ground);
+        have did: Answer::of(a.word) = Answer::did(a.word) := SendAll::not_an_error(a.word, 4097, by omega, by ground);
         rw(did, whole, text_length(a, n));
         same_self(n)
     }
 
     theorem part_is(a: Linux::Reply, y: Bits(64), less: ¬(y = a.word)): whole(Answer::of(y), a.text(Bits::toNat(a.word))) = false {
         let n := Bits::toNat(a.word);
-        let k := Bits::toNat(BitVec::neg(y));
+        let k := BitVec::neg(y);
         have by_bit: (b: Bool) → (beq(Bits::toNat(y), n) = b) → (beq(Bits::toNat(y), n) = false) := λ b is => match b generalizing (is) {
             true => false_elim(less(BitVec::toNat_inj(y, a.word, same_nat(_, _, is)))),
             false => is
         };
         have other: beq(Bits::toNat(y), n) = false := by_bit(_, Refl());
-        have each: (error: Bool) → whole(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(Bits::toNat(y)) }, a.text(n)) = false := λ error => match error {
+        have each: (error: Bool) → whole(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(y) }, a.text(n)) = false := λ error => match error {
             true => if k = 4 { Refl() } else { Refl() },
             false => {
                 rw(whole, text_length(a, n));
@@ -307,7 +307,7 @@ namespace Pass {
             }
         };
         rw(Answer::of);
-        each(Bool::and(leb(1, k), leb(k, 4095)))
+        each(_)
     }
 
     // # The three things: the input, the output, and the end of the program

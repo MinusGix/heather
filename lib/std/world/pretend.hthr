@@ -20,26 +20,27 @@ import std::tactic::ground;
 // # Writing
 // It answers in this order, and then it takes everything.
 struct Takers {
-    answers: List<Answer<Nat>>,
+    answers: List<Answer<u64>>,
     sent: Text,
     // What each call was given, in order.
     calls: List<Text>,
 }
 
-fn Takers::new(answers: List<Answer<Nat>>) → Takers { Takers { answers: answers, sent: b"", calls: [] } }
+fn Takers::new(answers: List<Answer<u64>>) → Takers { Takers { answers: answers, sent: b"", calls: [] } }
 
-fn Takers::send(self: &mut Takers, t: Text) → Answer<Nat> {
+fn Takers::send(self: &mut Takers, t: Text) → Answer<u64> {
     self.calls := self.calls ++ [t];
     match self.answers {
         Nil => {
-            self.sent := self.sent ++ t;
-            Answer::did(len(t))
+            let n: u64 := BitVec::ofNat(len(t));
+            self.sent := self.sent ++ take(t, n.toNat());
+            Answer::did(n)
         },
         Cons(answer, rest) => {
             self.answers := rest;
             match answer {
                 Answer::did(n) => {
-                    self.sent := self.sent ++ take(t, n);
+                    self.sent := self.sent ++ take(t, n.toNat());
                 },
                 _ => {},
             }
@@ -59,7 +60,7 @@ instance Takes<Takers> {
     took := λ _ _ => by ground(Takers::send, Took, take_len)
 }
 
-fn greeted(answers: List<Answer<Nat>>) → Pair<Option<Error>, Takers> {
+fn greeted(answers: List<Answer<u64>>) → Pair<Option<Error>, Takers> {
     let mut out := writer(File { raw: Takers::new(answers) });
     greet(&mut out, b"Ada");
     match out.close.finish {
@@ -163,7 +164,7 @@ theorem up_to_the_trouble: read([Answer::did(b"Hel"), Answer::failed(Error { num
 // What is written to a draft gets these answers.
 struct Drawer {
     disk: Disk,
-    answers: List<Answer<Nat>>,
+    answers: List<Answer<u64>>,
 }
 
 fn Drawer::rename(self: &mut Drawer, file: Takers, name: Text) → Answer<Unit> {
