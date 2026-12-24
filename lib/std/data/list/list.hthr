@@ -197,35 +197,35 @@ theorem pairwise_nodup<A>(xs: List<A>, r: A → A → Sort, irr: (x: A) → r(x,
     }
 }
 
-fn Found<A>(xs: List<A>, o: Option<A>) → Sort {
+fn OneOf<A>(xs: List<A>, o: Option<A>) → Sort {
     match o {
         None => Unit,
         Some(a) => Mem(a, xs)
     }
 }
 
-theorem found_tail<A>(x: A, t: List<A>, o: Option<A>): Found(t, o) → Found(Cons(x, t), o) {
+theorem found_tail<A>(x: A, t: List<A>, o: Option<A>): OneOf(t, o) → OneOf(Cons(x, t), o) {
     match o {
         None => |h: Unit| Triv,
         Some(a) => |h: Mem(a, t)| mem_cons(a, x, t, h)
     }
 }
 
-theorem found_step<A>(x: A, t: List<A>, b: Bool, o: Option<A>, h: Found(t, o)): Found(Cons(x, t), choose(b, Some(x), o)) {
+theorem found_step<A>(x: A, t: List<A>, b: Bool, o: Option<A>, h: OneOf(t, o)): OneOf(Cons(x, t), choose(b, Some(x), o)) {
     match b {
         true => mem_head(x, t),
         false => found_tail(x, t, o, h)
     }
 }
 
-theorem found<A>(xs: List<A>, p: A → Bool): Found(xs, find(xs, p)) {
+theorem found<A>(xs: List<A>, p: A → Bool): OneOf(xs, find(xs, p)) {
     match xs {
         Nil => Triv,
         Cons(x, t) with (ih) => found_step(x, t, p(x), find(t, p), ih)
     }
 }
 
-theorem list_find_sound<A>(xs: List<A>, p: A → Bool, a: A, e: find(xs, p) == Some(a)): Pair<Mem(a, xs), p(a) == true> { (J(|o: Option<A>, h: find(xs, p) == o| Found(xs, o), found(xs, p), e), J(|o: Option<A>, h: find(xs, p) == o| Search(xs, p, o), searched(xs, p), e)) }
+theorem list_find_sound<A>(xs: List<A>, p: A → Bool, a: A, e: find(xs, p) == Some(a)): Pair<Mem(a, xs), p(a) == true> { (J(|o: Option<A>, h: find(xs, p) == o| OneOf(xs, o), found(xs, p), e), J(|o: Option<A>, h: find(xs, p) == o| Search(xs, p, o), searched(xs, p), e)) }
 
 theorem list_find_none<A>(xs: List<A>, p: A → Bool, e: find(xs, p) == None<A>): (x: A) → Mem(x, xs) → p(x) == false { J(|o: Option<A>, h: find(xs, p) == o| Search(xs, p, o), searched(xs, p), e) }
 

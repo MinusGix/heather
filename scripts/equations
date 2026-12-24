@@ -29,6 +29,7 @@ SYMM = ("flip", "sym", "path_sym", "int_flip", "rel_symm", "data_sym")
 TRANS = ("chain", "trans", "path_trans", "int_chain", "rel_comp_eq", "data_trans")
 CALL = re.compile(r"(?<![\w':.@])(%s)(<)?" % "|".join(SYMM + TRANS))
 # What can't stand before a dot, since only the goal says what it proves.
+ERROR = re.compile(r"(?m)^(\S+\.hthr):(\d+):(\d+): error: (.*)")
 OPEN_ENDED = re.compile(r"(?:by|match|if|let|have|calc|J|j|Refl|λ|\?\w*|_)\b|[|{?]|Refl\(\)")
 
 
@@ -66,6 +67,9 @@ def own_regions(code):
         around = [s for s in spaces if s[0] < m.start() < s[1]]
         if around: out[m[2]].append(max(around))
         elif not m[1]: out[m[2]].append((0, len(code)))
+    # Or a parameter or a local value, in its declaration.
+    for m in re.finditer(r"(?<![\w'.:])(%s)\s*:(?!:)|\b(?:let|have)\s+(%s)\b" % (("|".join(SYMM + TRANS),) * 2), code):
+        out[m[1] or m[2]].append((max(code.rfind("\n\n", 0, m.start()), 0), code.find("\n\n", m.start()) % (len(code) + 1)))
     return out
 
 
@@ -74,6 +78,8 @@ class Site:
 
     def __init__(self, start, end, name, args):
         self.start, self.end, self.name, self.args, self.level, self.inner = start, end, name, args, 0, []
+        self.forced = False  # whether it can only be a function call
+        self.least = 0  # the shortest form that it may have
 
     def forms(self):
         return 3 if self.name in SYMM else 2
@@ -130,7 +136,7 @@ def render(text, top):
         # Another call on the list can stand before a dot in each of its forms.
         first = any(x.start == a and x.end == b for x in s.inner)
         simple = first or dots.is_chain(seen) and not OPEN_ENDED.match(seen)
-        if not simple and s.level < s.forms() - 1: s.level = s.forms() - 1
+        if not simple: s.forced, s.level = True, s.forms() - 1
         symm = s.name in SYMM
         if s.level == s.forms() - 1:
             emit("Eq::symm(" if symm else "Eq::trans(")
@@ -157,69 +163,189 @@ def main():
     args.add_argument("--root", type=pathlib.Path, default=pathlib.Path("lib"))
     args.add_argument("--cache", default="target/k1-cache")
     args.add_argument("--heather", default="target/release/heather", help="the checker")
+    args.add_argument("--seconds", type=int, default=15, help="how long a file may take")
+    args.add_argument("--jobs", type=int, default=4, help="how many runs of the checker at once")
+    args.add_argument("--rounds", type=int, default=40, help="how often to try calls again by themselves")
     args = args.parse_args()
     root = args.root.resolve()
+    if "theorem Eq::trans<" not in (root / "std/core/logic.hthr").read_text(encoding="utf-8"):
+        sys.exit("`std::core::logic` has to declare `Eq::symm` and `Eq::trans` first")
     files = sorted({f.resolve() for p in args.paths for f in (p.rglob("*.hthr") if p.is_dir() else [p])})
     old = {f: f.read_text(encoding="utf-8") for f in files}
     tops = {f: t for f, text in old.items() if (t := sites(text))}
+    # workaround: [[second-try-changes-the-statement]]. Where a theorem is a rule for a tactic, its
+    # statement has to stay as it is written, and a bare `h` can change that.
+    def every(calls):
+        for s in calls:
+            yield s
+            yield from every(s.inner)
+    for f, calls in tops.items():
+        if re.search(r"(?m)^\s*register\b", old[f]):
+            for s in every(calls):
+                if s.name in SYMM: s.least = s.level = 1
     now = {f: render(old[f], t) for f, t in tops.items()}
     print(f"{sum(len(n[1]) for n in now.values())} calls in {len(tops)} files", flush=True)
     # Only proofs change, so each file is checked by itself, and what it imports is as it was. The
     # files don't wait for each other then.
-    todo, tried, given_up = set(tops), collections.Counter(), []
+    given_up, reasons = [], {}
     with tempfile.TemporaryDirectory() as scratch:
         copies = {f: pathlib.Path(scratch, f"f{i}.hthr") for i, f in enumerate(tops)}
         origin = {str(c): f for f, c in copies.items()}
 
-        def check(files):
-            run = subprocess.run([HERE / "capped", args.heather, "check", "--root", root, "--cache", args.cache, *(copies[f] for f in files)],
-                                 capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "16", "CPU_SECONDS": "3000"})
+        def heather(files, seconds=None):
+            run = subprocess.run([HERE / "capped", args.heather, "check", "--root", root, "--cache", args.cache, *files], timeout=seconds,
+                                 capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "3000"})
             return run.returncode, run.stdout + run.stderr
 
-        n = 0
+        def check(batch):
+            """What the checker says of some files. A new form can make a comparison endless, so there is
+            a limit, and then each file is tried alone."""
+            try:
+                failed, text = heather([copies[f] for f in batch], 30 + args.seconds * len(batch))
+                # After a file that it can't read, the checker says nothing about the others.
+                unread = len(batch) > 1 and re.search(r"(?m): error: (?:cannot import|expected [^\n]*, found)", text)
+                if not failed or ERROR.search(text) and not unread: return [(batch, text)]
+            except subprocess.TimeoutExpired: pass
+            if len(batch) == 1: return [(batch, None)]
+            return [result for f in batch for result in check([f])]
+
+        def errors_in(files):
+            """The errors in each of these files, as places in it with a text. Then the files that took
+            too long, and those with errors that weren't shown."""
+            for f in files:
+                # The copy lies elsewhere, so what names a place relative to it, or itself, changes.
+                parts, text = f.relative_to(root).with_suffix("").parts, now[f][0]
+                for word, place in (("self", parts[:-1]), ("super", parts[:-2])):
+                    text = re.sub(rf"(?m)^((?:export )?import ){word}::", "".join([r"\g<1>", *(p + "::" for p in place)]), text)
+                text = re.sub(rf"(?m)(?<![\w:]){'::'.join(parts)}::(?![^\n]*;\s*$)", copies[f].stem + "::", text)
+                copies[f].write_text(text, encoding="utf-8")
+            errors, unseen, slow, order = collections.defaultdict(list), set(), set(), sorted(files)
+            # A run shows 100 errors at most, so each takes a few files.
+            batches = [order[i:i + 8] for i in range(0, len(order), 8)]
+            with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool: runs = [result for some in pool.map(check, batches) for result in some]
+            for batch, text in runs:
+                if text is None:
+                    slow.update(batch)
+                    continue
+                seen, f = set(), None
+                for m in ERROR.finditer(text):
+                    if m[1] not in origin: sys.exit("the library has to check before: " + m[0])
+                    f = origin[m[1]]
+                    seen.add(f)
+                    starts = [0] + [n.end() for n in re.finditer("\n", now[f][0])]
+                    errors[f].append((starts[int(m[2]) - 1] + int(m[3]) - 1, m[4]))
+                # The last file that is shown can have more errors, too.
+                if "of which these are the first" in text: unseen.update(set(batch) - seen | {f})
+            return errors, slow, unseen
+
+        # The library as it was has to check, and that fills the cache.
+        failed, text = heather(args.paths)
+        if failed: sys.exit("the library has to check before:\n" + text[-3000:])
+
+        # First the shortest form for every call, and the next one where there is an error.
+        n, todo, tried = 0, set(tops), collections.Counter()
         while todo:
             n += 1
-            for f in todo:
-                parent = "::".join(f.parent.relative_to(root).parts)
-                copies[f].write_text(re.sub(r"(?m)^((?:export )?import )self::", rf"\g<1>{parent}::" if parent else r"\1", now[f][0]), encoding="utf-8")
-            errors, unseen, order = collections.defaultdict(list), set(), sorted(todo)
-            # The first run fills the cache. A run shows 100 errors at most, so each takes a few files.
-            batches = [order] if n == 1 else [order[i:i + 20] for i in range(0, len(order), 20)]
-            with concurrent.futures.ThreadPoolExecutor(4) as pool: runs = list(pool.map(check, batches))
-            for batch, (failed, text) in zip(batches, runs):
-                found = collections.defaultdict(list)
-                for m in re.finditer(r"(?m)^(\S+\.hthr):(\d+):(\d+): error", text):
-                    if m[1] not in origin: sys.exit("the library has to check before: " + m[0])
-                    found[origin[m[1]]].append((int(m[2]), int(m[3])))
-                if failed and not found: sys.exit(text[-3000:])
-                if "of which these are the first" in text: unseen.update(set(batch) - set(found))
-                errors.update(found)
+            errors, slow, unseen = errors_in(todo)
+            for f in slow:
+                # Nothing says which call it is, so all of them get the form that asks for the least.
+                change = [c[2] for c in now[f][1] if c[2].level < c[2].forms() - 1]
+                for s in change: s.level = s.forms() - 1
+                if not change: given_up.append(f)
+                now[f] = render(old[f], tops[f])
             for f, places in errors.items():
                 text, calls = now[f]
-                starts = [0] + [m.end() for m in re.finditer("\n", text)]
                 change = set()
-                for row, column in places:
-                    at = starts[row - 1] + column - 1
-                    start = max(text.rfind("\n\n", 0, at), 0)
-                    end = text.find("\n\n", at)
+                for at, _ in places:
+                    start, end = max(text.rfind("\n\n", 0, at), 0), text.find("\n\n", at)
                     here = [c for c in calls if start <= c[0] and (end < 0 or c[0] < end) and c[2].level < c[2].forms() - 1]
-                    tried[f, text.count("\n", 0, start)] += 1
+                    tried[f, start] += 1
                     # The innermost call around the error, else the next one, else the one before.
                     around = sorted((c for c in here if c[0] <= at < c[1]), key=lambda c: c[1] - c[0])
                     after, before = [c for c in here if c[0] >= at], [c for c in here if c[1] <= at]
-                    pick = here if tried[f, text.count("\n", 0, start)] > 8 else around[:1] or after[:1] or before[-1:]
+                    pick = here if tried[f, start] > 1 else around[:1] or after[:1] or before[-1:]
                     change.update(c[2] for c in pick)
                 for s in change: s.level += 1
-                if not change: given_up.append(f)
+                if not change and f not in unseen:
+                    given_up.append(f)
+                    at, message = places[0]
+                    reasons[f] = f"{text.count(chr(10), 0, at) + 1}: {message}"
                 now[f] = render(old[f], tops[f])
-            todo = (set(errors) | unseen) - set(given_up)
-            print(f"round {n}: {sum(map(len, errors.values()))} errors in {len(errors)} files", flush=True)
+            todo = (set(errors) | unseen | slow) - set(given_up)
+            print(f"round {n}: {sum(map(len, errors.values()))} errors in {len(errors)} files, {len(slow)} took too long", flush=True)
+
+        # An error isn't always at the call that causes it. So each call with a longer form is tried again
+        # by itself, one of a declaration at a time.
+        left = collections.defaultdict(list)
+        for f in set(tops) - set(given_up):
+            for _, _, s in now[f][1]:
+                for level in range(s.least, s.level):
+                    if not s.forced: left[f, old[f].count("\n\n", 0, s.start)].append((s, level))
+        why, n = collections.Counter(), 0
+        while left and n < args.rounds:
+            n += 1
+            trial = {}
+            for key, options in list(left.items()):
+                s, level = options.pop(0)
+                if not options: del left[key]
+                trial[key] = s, level, s.level
+                s.level = level
+            files = {f for f, _ in trial}
+            for f in files: now[f] = render(old[f], tops[f])
+            errors, slow, unseen = errors_in(files)
+            bad = {(f, now[f][0].count("\n\n", 0, at)): message for f, places in errors.items() for at, message in places}
+            whole = slow | {f for f, part in bad if (f, part) not in trial}
+            better = 0
+            for key, (s, level, was) in trial.items():
+                if key[0] in unseen and key not in bad:
+                    # It wasn't said whether this one is right.
+                    s.level = was
+                    left[key] = [(s, level), *left.get(key, [])]
+                elif key in bad or key[0] in whole:
+                    s.level = was
+                    why[re.sub(r"`[^`]*`", "`…`", bad.get(key, "with others"))[:90]] += 1
+                else:
+                    better += 1
+                    left[key] = [(x, l) for x, l in left.get(key, []) if x is not s]
+                    if not left[key]: del left[key]
+            for f in files: now[f] = render(old[f], tops[f])
+            print(f"again {n}: {better} of {len(trial)} calls get a shorter form", flush=True)
+        # Nothing goes out that wasn't checked as it is now.
+        while True:
+            errors, slow, unseen = errors_in(set(tops) - set(given_up))
+            if not (errors or slow or unseen): break
+            for f in slow | unseen | set(errors):
+                given_up.append(f)
+                reasons[f] = " has an error at the end"
     for f in given_up: del tops[f], now[f]
     for f in tops: f.write_text(now[f][0], encoding="utf-8")
+    # Now all of them together. A statement can be written differently than before, by the same issue,
+    # and then a proof that uses it may need a longer form.
+    for n in range(30):
+        failed, text = (lambda run: (run.returncode, run.stdout + run.stderr))(subprocess.run(
+            [HERE / "capped", args.heather, "check", "--root", root, "--cache", args.cache, *args.paths],
+            capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "3000"}))
+        change = {}
+        for m in ERROR.finditer(text) if failed else ():
+            f = pathlib.Path(m[1]).resolve()
+            if f not in tops: continue
+            body, calls = now[f]
+            at = ([0] + [x.end() for x in re.finditer("\n", body)])[int(m[2]) - 1] + int(m[3]) - 1
+            start, end = max(body.rfind("\n\n", 0, at), 0), body.find("\n\n", at)
+            here = [c for c in calls if start <= c[0] and (end < 0 or c[0] < end) and c[2].level < c[2].forms() - 1]
+            change.setdefault(f, []).extend(c[2] for c in here)
+        if not change: break
+        print(f"together {n + 1}: {sum(map(len, change.values()))} calls in {len(change)} files get their longest form", flush=True)
+        for f, calls in change.items():
+            for s in calls: s.level = s.forms() - 1
+            now[f] = render(old[f], tops[f])
+            f.write_text(now[f][0], encoding="utf-8")
+    if failed: print("still wrong, by hand:\n  " + "\n  ".join(dict.fromkeys(m[0][:200] for m in ERROR.finditer(text))))
     levels = collections.Counter((s.name in SYMM, s.level) for f in tops for _, _, s in now[f][1])
     print("h instead of flip(h):", levels[True, 0], " h.symm:", levels[True, 1], " Eq::symm(h):", levels[True, 2])
     print("h.trans(g):", levels[False, 0], " Eq::trans(h, g):", levels[False, 1])
-    for f in given_up: print("not changed:", f.relative_to(root))
+    for message, count in why.most_common(12): print(f"{count:6} tries: {message}")
+    for f in given_up: print(f"not changed: {f.relative_to(root)}:{reasons.get(f, ' too slow')}")
     print("Now `heather fmt --write`, and check everything.")
 
 

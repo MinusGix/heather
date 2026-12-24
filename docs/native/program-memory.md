@@ -2,6 +2,8 @@
 
 Status: **proposed, 2026-12-24.** One program is built this way and proved, from its source to the 4911 bytes that Linux starts. [What is built](#what-is-built) says where. This page is about steps 4 and 7 of the [memory design](memory-design.md#15-the-order-of-work).
 
+> **This is the first step, and not how programs will get their memory.** By default the heap will ask Linux whenever it needs more, as `malloc` does ([question 113](memory-design.md#16-questions-for-minus)). A fixed room was the smallest thing with which a program that pushes could be proved down to its bytes. It stays as a choice, for a program that must know its limit.
+
 ## In short
 
 - **You write `fn main(out: &mut Output)` and `v.push(x)`.** Nothing about memory.

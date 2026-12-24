@@ -12,7 +12,12 @@ impl Request {
     pub fn name(&self) -> String { format!("{}::{}", self.target, self.kind) }
 
     /// The class at the type that it makes an instance of.
-    pub fn instance(&self) -> Option<String> { (self.kind == "decidable_eq").then(|| format!("DecEq<{}>", self.target)) }
+    pub fn instance(&self) -> Option<String> { self.class().map(|(_, class)| format!("{class}<{}>", self.target)) }
+
+    /// That class, and where it is.
+    pub(super) fn class(&self) -> Option<(&'static str, &'static str)> {
+        match self.kind { "decidable_eq" => Some((HOME, "DecEq")), "show" => Some((format::HOME, "Show")), _ => None }
+    }
 }
 
 pub fn request(ast: &s::Ast<'_>, root: s::DeclId) -> Result<Option<Request>> {
@@ -22,8 +27,9 @@ pub fn request(ast: &s::Ast<'_>, root: s::DeclId) -> Result<Option<Request>> {
     { return Ok(None) }
     let kind = match ast[h.name.kind] {
         "decidable_eq" => "decidable_eq",
+        "show" => "show",
         "ext" => "ext",
-        other => return Err(tactics::err(format!("there is no generator `{other}`. There are `decidable_eq` and `ext`")).at(ast[root].span)),
+        other => return Err(tactics::err(format!("there is no generator `{other}`. There are `decidable_eq`, `show` and `ext`")).at(ast[root].span)),
     };
     let X::Path(path) = &ast[strip_wrappers(ast, *t)].kind else {
         return Err(tactics::err(format!("`{kind}` takes the name of one type")).at(ast[*t].span))
@@ -93,6 +99,11 @@ impl Module {
         let d = &self.derivations.pending[index].1;
         let k::Decl::IndBlock(mut block) = self.reference_input(d, self.arity(target))? else { return Err("expected inductive target".into()) };
         let payload_hash = payload(&block)?;
+        if req.kind == "show" {
+            let id = self.generate_show(ast, &req, target, &block, accept, scratch)?;
+            self.note_generated(req, id, payload_hash);
+            return Ok(())
+        }
         let mut univ_params = block.univ_params;
         let params = block.params.len();
         let refused = |m: &Self, e| m.refused(&req, target, params, e);
@@ -125,16 +136,20 @@ impl Module {
             modes
         });
         self.register(&name, id, modes);
-        self.delta.entries.push(registry::RegistryRow {
-            table: format!("derive::{}", req.kind), head: req.target,
-            decl_id: id, priority: 0, payload_hash,
-        });
+        self.note_generated(req, id, payload_hash);
         accept(Checked::Term(CheckedTerm { decl, univ_params }));
         Ok(())
     }
 
+    fn note_generated(&mut self, req: Request, id: u32, payload_hash: [u8; 32]) {
+        self.delta.entries.push(registry::RegistryRow {
+            table: format!("derive::{}", req.kind), head: req.target,
+            decl_id: id, priority: 0, payload_hash,
+        });
+    }
+
     /// How a message calls a field of a type with `params` parameters.
-    fn field_of(&self, target: u32, params: usize, (ctor, field): builder::Place) -> String {
+    pub(super) fn field_of(&self, target: u32, params: usize, (ctor, field): builder::Place) -> String {
         let family = &self.families[&target];
         let ctor = target + 1 + ctor as u32;
         let label = family.projections.get(field).map(String::as_str)
@@ -146,7 +161,7 @@ impl Module {
         }
     }
 
-    fn refused(&self, req: &Request, target: u32, params: usize, e: builder::Error) -> Box<Error> {
+    pub(super) fn refused(&self, req: &Request, target: u32, params: usize, e: builder::Error) -> Box<Error> {
         use builder::Error as E;
         let name = &req.target;
         let field = |place| self.field_of(target, params, place);

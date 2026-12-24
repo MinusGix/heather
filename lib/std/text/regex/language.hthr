@@ -2,13 +2,7 @@
 // A concatenation supplies a split. A star supplies all of its pieces,
 // including any number of empty words.
 import self::core;
-
-fn Regex::concat(ws: List<List<Nat>>) → List<Nat> {
-    match ws {
-        Nil => Nil,
-        Cons(x, t) with (ih) => append(x, ih)
-    }
-}
+import std::data::list::flatten;
 
 fn Regex::Each(P: List<Nat> → Sort, ws: List<List<Nat>>) → Sort {
     match ws {
@@ -19,7 +13,7 @@ fn Regex::Each(P: List<Nat> → Sort, ws: List<List<Nat>>) → Sort {
 
 struct Regex::Starred(P: List<Nat> → Sort, w: List<Nat>) {
     pieces: List<List<Nat>>,
-    joined: w == Regex::concat(pieces),
+    joined: w == List::flatten(pieces),
     each: Regex::Each(P, pieces),
 }
 
@@ -103,17 +97,17 @@ theorem Regex::split_step(P, Q: List<Nat> → Sort, c: Nat, w: List<Nat>): Iff<R
 
 // In a star the first several pieces may be empty. Repeatedly apply
 // the two-way split above until we reach a piece containing the letter.
-theorem Regex::star_step(P: List<Nat> → Sort, c: Nat, w: List<Nat>, ws: List<List<Nat>>): Cons(c, w) == Regex::concat(ws) → Regex::Each(P, ws) → Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w) {
+theorem Regex::star_step(P: List<Nat> → Sort, c: Nat, w: List<Nat>, ws: List<List<Nat>>): Cons(c, w) == List::flatten(ws) → Regex::Each(P, ws) → Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w) {
     match ws {
         Nil => λ e h => false_elim(cons_ne_nil(c, w, e)),
-        Cons(x, t) with (ih) => λ e h => match Regex::split_cons(P, |v: List<Nat>| v == Regex::concat(t), c, w, x, Regex::concat(t), e, h.left, Refl()) {
+        Cons(x, t) with (ih) => λ e h => match Regex::split_cons(P, |v: List<Nat>| v == List::flatten(t), c, w, x, List::flatten(t), e, h.left, Refl()) {
             Inl(s) => Regex::Split::mk(s.u, s.v, s.joined, s.left, Regex::Starred::mk(t, s.right, h.right)),
             Inr(p) => ih(p.right, h.right),
         },
     }
 }
 
-theorem Regex::star_cons(P: List<Nat> → Sort, c: Nat, w: List<Nat>): Iff<Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w), Regex::Starred(P, Cons(c, w))> { ⟨λ(s: Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w)) => Regex::Starred::mk(Cons(Cons(c, s.u), s.right.pieces), cong_fn(Cons<Nat>(c), trans(w, append(s.u, s.v), append(s.u, Regex::concat(s.right.pieces)), s.joined, cong_append_r(s.u, s.v, Regex::concat(s.right.pieces), s.right.joined))), ⟨s.left, s.right.each⟩), λ d => Regex::star_step(P, c, w, d.pieces, d.joined, d.each)⟩ }
+theorem Regex::star_cons(P: List<Nat> → Sort, c: Nat, w: List<Nat>): Iff<Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w), Regex::Starred(P, Cons(c, w))> { ⟨λ(s: Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w)) => Regex::Starred::mk(Cons(Cons(c, s.u), s.right.pieces), cong_fn(Cons<Nat>(c), trans(w, append(s.u, s.v), append(s.u, List::flatten(s.right.pieces)), s.joined, cong_append_r(s.u, s.v, List::flatten(s.right.pieces), s.right.joined))), ⟨s.left, s.right.each⟩), λ d => Regex::star_step(P, c, w, d.pieces, d.joined, d.each)⟩ }
 
 theorem Regex::split_congr(P, R, Q: List<Nat> → Sort, w: List<Nat>, eq: (u: List<Nat>) → Iff<P(u), R(u)>): Iff<Regex::Split(P, Q, w), Regex::Split(R, Q, w)> { ⟨λ s => Regex::Split::mk(s.u, s.v, s.joined, eq(s.u).mp(s.left), s.right), λ s => Regex::Split::mk(s.u, s.v, s.joined, eq(s.u).mpr(s.left), s.right)⟩ }
 

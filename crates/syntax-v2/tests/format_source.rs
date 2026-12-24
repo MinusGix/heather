@@ -322,3 +322,21 @@ fn every_calculation_step_has_a_line() {
         assert_eq!(format_source(src).unwrap(), expected);
     }
 }
+
+/// The values in a text are written as they are elsewhere, and stay on one line.
+#[test]
+fn values_in_a_text() {
+    let long = "a_long_name + another_long_name + ".repeat(5);
+    for (source, expected) in [
+        ("fn a -> T { f\"x {  n+1 }{ g( a,b ) }, {{}}\" }", "fn a → T { f\"x {n + 1}{g(a, b)}, {{}}\" }\n".to_owned()),
+        ("fn a -> T { f\"{ f\"<{x}>\" }\" }", "fn a → T { f\"{f\"<{x}>\"}\" }\n".to_owned()),
+        ("fn a -> T { f\"{match c { Red=>1,Blue=>2 }}\" }", "fn a → T {\n    f\"{match c { Red => 1, Blue => 2 }}\"\n}\n".to_owned()),
+        (&*format!("fn a -> T {{ f\"{{{long}1}}\" }}"), format!("fn a → T {{\n    f\"{{{long}1}}\"\n}}\n")),
+    ] {
+        let ast = parse_file(source);
+        assert!(ast.errors.is_empty(), "{source}: {:?}", ast.errors);
+        let printed = format_width(source, Some(100), false).unwrap();
+        assert_eq!(printed, expected);
+        assert_eq!(format_source(&printed).unwrap(), printed);
+    }
+}

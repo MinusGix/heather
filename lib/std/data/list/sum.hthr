@@ -132,3 +132,8 @@ namespace List<A> {
         }
     }
 }
+
+namespace List<A: AddCommMonoid> {
+    // For a loop over the items: `x` comes after those that are done.
+    theorem sum_last(xs: List<A>, x: A): (∑ y ∈ xs ++ [x], y) ≈ (∑ y ∈ xs, y) + x { A.trans(List::sum_append(xs, [x], λ y => y), A.add_congr(A.refl(_), AddCommMonoid::add_zero(x))) }
+}

@@ -11,6 +11,7 @@
 // docs/language/outside-world-design.md has the design.
 import self::text;
 import self::error;
+import std::text::show;
 import std::tactic::ground;
 
 class Write<W> {
@@ -33,9 +34,7 @@ instance Writes<Text> {
 
 // # A program that prints
 fn greet<W: Write>(out: &mut W, name: Text) {
-    out.write(b"Hello, ");
-    out.write(name);
-    out.write(b"!\n");
+    out.write(f"Hello, {name}!\n");
 }
 
 // In memory, one can look at what it does.
@@ -45,8 +44,8 @@ theorem greets_ada: greet(b"", b"Ada") = b"Hello, Ada!\n" { Refl() }
 theorem greet_adds<W: Writes>(out: W, name: Text): {
     let was := out.text;
     greet(&mut out, name);
-    out.text = was ++ b"Hello, " ++ name ++ b"!\n"
-} { by ground(greet, W.adds(_, _), append_assoc) }
+    out.text = was ++ f"Hello, {name}!\n"
+} { W.adds(out, _) }
 
 // # A buffer
 // Small writes wait here until they fill a page.
