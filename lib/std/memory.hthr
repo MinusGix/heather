@@ -1,0 +1,4 @@
+// Memory that a program holds: vectors that grow, buffers of a fixed size, and
+// slots that are written in any order. `docs/native/memory-design.md` says how a
+// compiled program gets the room for them.
+export import self::memory::vec;

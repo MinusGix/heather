@@ -1,0 +1,56 @@
+// Lists that change at their end or at one place, as an array does. `Vec` and
+// `Buffer` have such a list as their value.
+//
+// `nth(xs, i)` is `Some(x)` or `None`, and each theorem here says what it is after
+// a change, for every `i`.
+import std::core;
+export import std::num;
+export import std::data::list::list;
+export import std::data::list::words;
+export import std::data::list::facts;
+export import std::tactic::ground;
+
+namespace List<A> {
+    theorem nth_append_last(xs: List<A>, x: A): ∀ i: Nat, nth(append(xs, [x]), i) = (if i = len(xs) { Some(x) } else { nth(xs, i) }) {
+        match xs {
+            Nil => λ i => match i {
+                0 => Refl(),
+                i + 1 => Refl()
+            },
+            Cons(_, _) with (ih) => λ i => match i {
+                0 => Refl(),
+                i + 1 => ih(i)
+            }
+        }
+    }
+
+    // All but the last item, and the last one.
+    fn split_last(xs: List<A>) → Pair<List<A>, Option<A>> {
+        match xs {
+            Nil => (Nil, None),
+            Cons(x, _) with (ih) => match ih.snd {
+                None => (Nil, Some(x)),
+                Some(last) => (Cons(x, ih.fst), Some(last))
+            }
+        }
+    }
+
+    theorem split_last_append(xs: List<A>, x: A): split_last(append(xs, [x])) = (xs, Some(x)) {
+        match xs {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => by ground(ih)
+        }
+    }
+
+    theorem nth_replace(xs: List<A>, x: A): ∀ i, j: Nat, i < len(xs) → nth(replace(xs, i, x), j) = (if j = i { Some(x) } else { nth(xs, j) }) {
+        match xs {
+            Nil => λ i _ h => false_elim(below_empty(i, h)),
+            Cons(_, t) with (ih) => λ i j h => match (i, j) {
+                (0, 0) => Refl(),
+                (0, j + 1) => Refl(),
+                (i + 1, 0) => Refl(),
+                (i + 1, j + 1) => ih(i, j, by omega)
+            }
+        }
+    }
+}

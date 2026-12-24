@@ -1,0 +1,24 @@
+// Small programs with memory of their own, and what they do.
+import std::core;
+import std::core::loop;
+import self::vec;
+
+fn squares(n: Nat) → Vec<Nat> {
+    let mut v := Vec::with_room(n);
+    for i in n {
+        v.push(i * i);
+    }
+    v
+}
+
+// What it should be, without a vector and without a loop.
+fn first_squares(n: Nat) → List<Nat> {
+    match n {
+        0 => Nil,
+        i + 1 with (before) => append(before, [i * i])
+    }
+}
+
+theorem squares_right(n: Nat): squares(n).items = first_squares(n) {
+    Loop::count_rule(squares::loop(n), Refl(), λ i v => v.items = first_squares(i), λ i v _ same => by rw(same), Vec::new, Refl())
+}
