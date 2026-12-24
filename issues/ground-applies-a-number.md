@@ -45,6 +45,9 @@ namespace Native {
 
 `needs_no_plan` in `lib/native/machine/no_plan.hthr` puts its conditions together with `both_hold` by hand, and `ground` can't be tried there for this reason.
 
+**How often it matters:** in the proofs about ownership (`lib/native/owning/proofs`, those of part 5) I replaced 50 equations that are proved by hand with `by ground`. It proved 10. 17 of the other 40 ended with
+`constructor arity`. An example is `have refs_: len(K.refs) == len(ps)` in `calls_drawn.hthr`, with functions such as `find: Path → Thing → Option<Thing>` in scope.
+
 ## Done when
 
 The first example is proved, and the second fails with a goal that one can read.
