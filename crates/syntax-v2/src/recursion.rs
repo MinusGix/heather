@@ -8,16 +8,16 @@ use crate::*;
 use crate::hash::{HashMap, HashSet};
 
 /// What a name in the body stands for.
-enum Bound {
+pub(crate) enum Bound {
     /// This many constructors inside of the value.
     Inside(ExprId, usize),
     /// `let` and assignments.
     Same(ExprId),
 }
 
-fn within(inner: Span, outer: Span) -> bool { outer.start <= inner.start && inner.end <= outer.end }
+pub(crate) fn within(inner: Span, outer: Span) -> bool { outer.start <= inner.start && inner.end <= outer.end }
 
-struct Body<'a, 's> {
+pub(crate) struct Body<'a, 's> {
     ast: &'a Ast<'s>,
     bound: HashMap<SymId, Vec<Bound>>,
 }
@@ -53,7 +53,7 @@ impl Ast<'_> {
         if uses == 0 { return None }
 
         let mut calls: Vec<(ExprId, &[Node<Arg>])> = vec![];
-        let mut bodies = Body { ast: self, bound: HashMap::default() };
+        let mut bodies = Body::new(self);
         for &x in &exprs {
             if let Expr::Call(f, args) = &self[x].kind && let Expr::Path(p) = &self[self.callee(*f)].kind && mine(p) { calls.push((x, args)); }
             bodies.bind(&self[x].kind);
@@ -79,7 +79,7 @@ impl Ast<'_> {
     }
 
     /// The names of the namespaces around a declaration, and its own.
-    fn path_to(&self, id: DeclId, h: &Header) -> Vec<SymId> {
+    pub(crate) fn path_to(&self, id: DeclId, h: &Header) -> Vec<SymId> {
         let mut spaces: Vec<_> = self.decls.iter().filter_map(|d| match &d.kind.item {
             Item::Namespace(n, _) if within(self[id].span, d.span) && self[n.kind] != "section" => Some((d.span.start, n.kind)),
             _ => None,
@@ -102,8 +102,12 @@ impl Ast<'_> {
     }
 }
 
-impl Body<'_, '_> {
-    fn bind(&mut self, x: &Expr) {
+impl<'a, 's> Body<'a, 's> {
+    pub(crate) fn new(ast: &'a Ast<'s>) -> Self { Self { ast, bound: HashMap::default() } }
+
+    pub(crate) fn names(&self) -> impl Iterator<Item = SymId> { self.bound.keys().copied() }
+
+    pub(crate) fn bind(&mut self, x: &Expr) {
         match x {
             Expr::Match(x, _, _, arms) => for arm in arms {
                 self.pattern(arm.kind.pat, *x, 0);

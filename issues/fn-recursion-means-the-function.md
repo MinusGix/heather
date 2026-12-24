@@ -1,6 +1,6 @@
 ---
 title: A function can call itself only in a match that is its whole body
-status: open
+status: closed
 labels: [elaboration, recursion, design, lost-in-cutover]
 area: language
 created: 2026-09-25
@@ -41,3 +41,7 @@ Measures that have to be found are in [[measures-found-again]], the qualified na
 The three programs check.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/fn-recursion-means-the-function.md`.
+
+## Log
+
+- 2026-12-24: Done. The recursion is on a part of a parameter wherever the `match` stands, or by a number that is searched for. The three programs are in `crates/k1-cli/tests/recursion.hthr`, and what is refused is in `recursion.rs`.

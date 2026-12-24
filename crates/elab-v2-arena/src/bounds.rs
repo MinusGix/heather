@@ -190,7 +190,11 @@ impl Module {
     /// borrowed.
     pub(super) fn expand_bounds(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId) -> Result<Expansion> {
         let mut done = Expansion { exprs: ast.exprs.len(), symbols: ast.symbols.len(), params: vec![] };
-        let members = if let Item::Mutual(ids) = &ast[root].kind.item { ids.clone() } else { vec![root] };
+        let members = match (&ast[root].kind.item, ast.arguments_of(root)) {
+            (Item::Mutual(ids), _) => ids.clone(),
+            (_, Some(ids)) => ids.to_vec(),
+            _ => vec![root],
+        };
         for id in members {
             if let Err(e) = self.expand_header(ast, id, &mut done) {
                 done.undo(ast);

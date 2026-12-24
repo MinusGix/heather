@@ -1,5 +1,6 @@
-// Products with a small constant. An address can be `x + x * 4`, and the processor has it after
-// one cycle, where a product takes three. So `x * 10` is two addresses.
+// Products with 3, 5 and 9. An address can be `x + x * 4`, which takes two cycles where a product
+// takes three. Two addresses, as for `x * 10`, take three or four, so all other constants are left
+// to the product.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
@@ -34,7 +35,7 @@ namespace Native {
     // `x + x * s`.
     fn with_multiple(x: Arg, s: Scale) → At { At::mk(x, Some((x, s)), BitVec::ofNat(0)) }
 
-    fn multiple(s: Scale) → Bits(64) {
+    fn multiple(s: Scale) → BitVec(64) {
         match s {
             x1 => BitVec::ofNat(2),
             x2 => BitVec::ofNat(3),
@@ -43,62 +44,43 @@ namespace Native {
         }
     }
 
-    // One such step, or two.
-    struct Steps {
-        first: Scale,
-        second: Option<Scale>
-    }
-
-    fn steps_number(p: Steps) → Bits(64) {
-        match p.second {
-            None => multiple(p.first),
-            Some(s) => BitVec::mul(multiple(p.first), multiple(s))
-        }
-    }
-
-    // 3, 5, 9, 6, 10, 18, 15, 27, 45, 25 and 81. The optimizer makes a shift of 2 and 4.
-    fn all_steps → List<Steps> {
-        let twice := λ(s, t: Scale) => Steps::mk(s, Some(t));
-        [Steps::mk(Scale::x2, None), Steps::mk(Scale::x4, None), Steps::mk(Scale::x8, None), twice(Scale::x2, Scale::x1), twice(Scale::x4, Scale::x1), twice(Scale::x8, Scale::x1), twice(Scale::x4, Scale::x2), twice(Scale::x8, Scale::x2), twice(Scale::x8, Scale::x4), twice(Scale::x4, Scale::x4), twice(Scale::x8, Scale::x8)]
-    }
-
-    fn steps_among(k: Bits(64), ps: List<Steps>) → Option<Steps> {
-        match ps {
+    fn scale_among(k: Bits(64), ss: List<Scale>) → Option<Scale> {
+        match ss {
             Nil => None,
-            Cons(p, _) with (rest) => way(BitVec::eq_bit(steps_number(p), k), Some(p), rest)
+            Cons(s, _) with (rest) => way(BitVec::eq_bit(multiple(s), k), Some(s), rest)
         }
     }
 
-    fn steps_of(y: Arg) → Option<Steps> {
+    // The scale with which `y` is a multiple, if there is one. The optimizer makes a shift of 2.
+    fn multiple_of(y: Arg) → Option<Scale> {
         match y {
             at_(_) => None,
-            imm(k) => steps_among(k, all_steps)
+            imm(k) => scale_among(k, [Scale::x2, Scale::x4, Scale::x8])
         }
     }
 
-    theorem among_right(k: Bits(64), p: Steps, ps: List<Steps>, is_: steps_among(k, ps) = Some(p)): steps_number(p) = k {
-        match ps generalizing (is_) {
-            Nil => false_elim(none_is_some(p, is_)),
-            Cons(q, ps) with (ih) => match bool_dec(BitVec::eq_bit(steps_number(q), k)) {
-                Inl(yes) => chain(map_eq(steps_number, _, _, flip(Option::some_inj(_, _, chain(flip(way_true(_, _, _, yes)), is_)))), BitVec::eq_of_eq_bit(64, _, _, yes)),
+    theorem among_right(k: Bits(64), s: Scale, ss: List<Scale>, is_: scale_among(k, ss) = Some(s)): multiple(s) = k {
+        match ss generalizing (is_) {
+            Nil => false_elim(none_is_some(s, is_)),
+            Cons(t, ss) with (ih) => match bool_dec(BitVec::eq_bit(multiple(t), k)) {
+                Inl(yes) => chain(map_eq(multiple, _, _, flip(Option::some_inj(_, _, chain(flip(way_true(_, _, _, yes)), is_)))), BitVec::eq_of_eq_bit(64, _, _, yes)),
                 Inr(no) => ih(chain(flip(way_false(_, _, _, no)), is_))
             }
         }
     }
 
-    theorem steps_right(y: Arg, s: Mach, p: Steps, is_: steps_of(y) = Some(p)): steps_number(p) = arg_value(s, y) {
+    theorem scale_right(y: Arg, st: Mach, s: Scale, is_: multiple_of(y) = Some(s)): multiple(s) = arg_value(st, y) {
         match y generalizing (is_) {
-            at_(_) => false_elim(none_is_some(p, is_)),
-            imm(k) => among_right(k, p, all_steps, is_)
+            at_(_) => false_elim(none_is_some(s, is_)),
+            imm(k) => among_right(k, s, _, is_)
         }
     }
 
-    // `x * 10` is two addresses, and `x * 7` is a product with the constant in the instruction.
-    theorem ten_steps: steps_of(Arg::imm(BitVec::ofNat(10))) = Some(Steps::mk(Scale::x4, Some(Scale::x1))) { Refl() }
+    theorem five_is_an_address: multiple_of(Arg::imm(BitVec::ofNat(5))) = Some(Scale::x4) { Refl() }
 
-    theorem seven_steps: steps_of(Arg::imm(BitVec::ofNat(7))) = None { Refl() }
+    theorem ten_is_a_product: multiple_of(Arg::imm(BitVec::ofNat(10))) = None { Refl() }
 
-    theorem multiple_right(x: Bits(64), s: Scale): BitVec::add(BitVec::add(x, Act::scaled(x, s)), signed_far(BitVec::ofNat(0))) = BitVec::mul(x, multiple(s)) {
+    theorem multiple_right(x: BitVec(64), s: Scale): BitVec::add(BitVec::add(x, Act::scaled(x, s)), signed_far(BitVec::ofNat(0))) = BitVec::mul(x, multiple(s)) {
         match s {
             x1 => by bv_decide,
             x2 => by bv_decide,

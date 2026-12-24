@@ -1,6 +1,6 @@
 ---
 title: "Let a theorem call itself on something smaller, with `decreases`"
-status: open
+status: closed
 labels: [recursion, proofs, elaborator, lost-in-cutover]
 area: language
 created: 2026-12-24
@@ -43,3 +43,4 @@ The planned `induct f(x)` will cover the case where the proof follows the functi
 
     - A theorem calls itself only when the `match` on its argument comes first. `theorem t(gap, n: ℕ): 0 <= n { match nat_le_dec(5, n) { Inl(h) => nonneg(n), Inr(h) => match gap { 0 => nonneg(n), k + 1 => t(k, n) } } }` says "unknown name `t`".
     - What the recursion goes over can't be implicit: `theorem imp({ n: ℕ }, h: 0 <= n): 0 = 0 { match n { 0 => Refl(), k + 1 => imp(nonneg(k)) } }`.
+- 2026-12-24: Done: `hf_le` checks, with `decreases n` and without it. `t(gap, n)` and `imp` from the log above check too, and so does a `mut` parameter. `depth 3` is an error.
