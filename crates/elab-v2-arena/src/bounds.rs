@@ -48,11 +48,14 @@ fn params_mut<'a>(ast: &'a mut s::Ast<'_>, id: s::DeclId) -> &'a mut Vec<s::Node
 }
 
 impl Module {
-    fn bounds(&self, ast: &s::Ast<'_>, ty: Index) -> Option<Vec<(u32, Index)>> {
-        let mut todo = vec![ty];
+    /// The classes, and whether it says `Type` before them, as an import does if
+    /// the proof of a theorem needs that.
+    fn bounds(&self, ast: &s::Ast<'_>, ty: Index) -> Option<(Vec<(u32, Index)>, bool)> {
+        let (mut todo, mut small) = (vec![ty], false);
         let mut bounds = Vec::new();
         while let Some(i) = todo.pop() {
             let (head, arity) = match &ast[i].kind {
+                X::Sort(None) if i != ty => { small = true; continue }
                 X::Binary(Binary::Add, a, b) => { todo.extend([*b, *a]); continue }
                 X::Group(a) => { todo.push(*a); continue }
                 X::Generic(f, args, _) | X::Call(f, args) => (*f, args.len() + 1),
@@ -65,7 +68,7 @@ impl Module {
             if !self.families.get(&id)?.class { return None }
             bounds.push((id, i));
         }
-        Some(bounds)
+        Some((bounds, small))
     }
 
     /// The classes that this one needs, as in `class Order<A: Setoid>`. The list
@@ -163,9 +166,9 @@ impl Module {
         let mut params = h.params.clone();
         let ast = ast.to_mut();
         let mut dictionaries = Vec::new();
-        for (i, name, bounds) in resolved {
+        for (i, name, (bounds, small)) in resolved {
             params[i].kind.mode = Mode::Implicit;
-            params[i].kind.ty = push(ast, name.span, X::InferredSort);
+            params[i].kind.ty = push(ast, name.span, if small { X::Sort(None) } else { X::InferredSort });
             let value = push(ast, name.span, X::Path(vec![name]));
             let bounds = bounds.into_iter().map(|(class, i)| match &ast[i].kind {
                 X::Generic(f, args, _) | X::Call(f, args) => Bound { class, at: Some((i, *f)), args: args.clone() },

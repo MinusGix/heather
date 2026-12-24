@@ -464,6 +464,15 @@ fn infers_universe(ast: &s::Ast<'_>, id: s::DeclId) -> bool {
     matches!(&ast[id].kind.item, Item::Theorem(h, ..) if h.params.iter().any(|p| matches!(ast[p.kind.ty].kind, s::Expr::InferredSort)))
 }
 
+/// Whether this is a name, perhaps with arguments, or a sum of them.
+fn is_named(ast: &s::Ast<'_>, id: s::ExprId) -> bool {
+    match ast[id].kind {
+        s::Expr::Group(x) | s::Expr::Binary(s::Binary::Add, x, _) => is_named(ast, x),
+        s::Expr::Path(_) | s::Expr::Call(..) | s::Expr::Generic(..) => true,
+        _ => false,
+    }
+}
+
 /// Leave the body out of a declaration. The type that it was found to have is
 /// needed if the body can narrow its universes.
 fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
@@ -477,7 +486,10 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
         for p in &h.params {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
-            if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
+            // `F: Order` is a type too, with a dictionary after the types.
+            if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort)
+                || p.kind.generic && is_named(ast, p.kind.ty) && matches!(&**domain, Node::Sort(_))
+            {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
                     small.push(p.kind.ty);
                 } else {
@@ -486,7 +498,15 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
             }
         }
         if usize::from(univ_params) != arity { return }
-        for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
+        for i in small {
+            let old = ast[i].clone();
+            let sort = s::Node { span: old.span, kind: s::Expr::Sort(None) };
+            ast.exprs[i.0 as usize].kind = if matches!(old.kind, s::Expr::InferredSort) { sort.kind } else {
+                let first = s::ExprId(ast.exprs.len() as u32);
+                ast.exprs.extend([sort, old]);
+                s::Expr::Binary(s::Binary::Add, first, s::ExprId(first.0 + 1))
+            };
+        }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
     if let Item::Theorem(h, t, _) | Item::Fn(h, t, _) = item {
@@ -886,7 +906,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules13/inputs-2";
+const KEY: &[u8] = b"K1DB/modules13/inputs-4";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);

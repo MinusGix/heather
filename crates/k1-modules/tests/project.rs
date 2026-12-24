@@ -1029,6 +1029,19 @@ fn needs_of_a_class_reach_importers() {
     checked(&build(&c.0, &[("app", &app), ("eqv", eqv), ("order", order)]).unwrap(), &["app"]);
 }
 
+/// A proof can say that a type is small, also of one with a bound. After a
+/// mistake all imports are stated again, and it is the mistake that is reported.
+#[test]
+fn small_types_with_bounds_are_stated_again() {
+    let c = Cache::new();
+    let eqv = "class Eqv<A> { same as ≈: A -> A -> Sort, refl: ∀ x: A, x ≈ x }
+        theorem kept({ α: Type }, x: α): x == x { Refl() }
+        theorem narrow<K: Eqv>(x: K): x == x { kept(x) }";
+    let app = "import eqv; import base; theorem wrong<K: Eqv>(x: K): x ≈ x { narrow(x) }";
+    let err = build(&c.0, &[("app", app), ("base", "theorem other: 1 == 1 { Refl() }"), ("eqv", eqv)]).unwrap_err();
+    assert!(err.to_string().contains("type mismatch"), "{err}");
+}
+
 #[test]
 fn namespace_cutoff() {
     let c = Cache::new();
