@@ -1,4 +1,8 @@
-// Orders, lattices, Galois connections and fixpoints.
+// Orders, joins and meets, Galois connections, and equations solved by repeated steps.
+//
+// `Preorder`, `PartialOrder` and `Order` are in `std::algebra::order`. `order` and `lattice`
+// have such classes for relations that aren't the `<=` of a type.
+export import self::order::semilattice;
 export import self::order::order;
 export import self::order::lattice;
 export import self::order::galois;

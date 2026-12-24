@@ -304,21 +304,6 @@ theorem rev_involutive<A>(xs: List<A>): rev(rev(xs)) == xs {
     }
 }
 
-theorem sum_map_nil<A>(f: A → Nat): sum_map(Nil, f) == 0 { Refl() }
-
-theorem sum_map_cons<A>(x: A, t: List<A>, f: A → Nat): sum_map(Cons(x, t), f) == f(x) + sum_map(t, f) { Refl() }
-
-theorem sum_map_swap_ends(a, b, c: Nat): (a + b) + c == (c + b) + a = ring();
-
-theorem extend_sum(x, a, b, c: Nat, h: a == b + c): x + a == (x + b) + c { by omega }
-
-theorem sum_map_append<A>(xs, ys: List<A>, f: A → Nat): sum_map(append(xs, ys), f) == sum_map(xs, f) + sum_map(ys, f) {
-    match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => extend_sum(f(x), sum_map(append(t, ys), f), sum_map(t, f), sum_map(ys, f), ih)
-    }
-}
-
 theorem count_nil<A>(p: A → Bool): count(Nil, p) == 0 { Refl() }
 
 theorem filter_size<A>(x: A, t: List<A>, b: Bool, n: Nat, h: n == len(t)): choose(b, Succ(n), n) == len(choose(b, Cons(x, t), t)) {
@@ -889,20 +874,6 @@ theorem list_nth_snoc_other<A>(xs: List<A>, x: A, i: Nat): ((i == len(xs)) → E
     }
 }
 
-theorem sum_map_update_nth<A>(xs: List<A>, f: A → Nat, i: Nat, g: A → A, x: A): nth(xs, i) == Some(x) → sum_map(update(xs, i, g), f) + f(x) == sum_map(xs, f) + f(g(x)) {
-    match xs generalizing (i) {
-        Nil => |h: None<A> == Some(x)| false_elim(lookup_none_ne_some(x, h)),
-        Cons(a, t) with (ih) => match i {
-            Zero => |h: Some(a) == Some(x)| J(|y: A, e: a == y| (f(g(a)) + sum_map(t, f)) + f(y) == (f(a) + sum_map(t, f)) + f(g(y)), sum_head(f(g(a)), f(a), sum_map(t, f)), lookup_some_injective(a, x, h)),
-            Succ(j) => |h: nth(t, j) == Some(x)| sum_tail(f(a), sum_map(update(t, j, g), f), f(x), sum_map(t, f), f(g(x)), ih(j, h)),
-        },
-    }
-}
-
-theorem sum_map_update<A>(xs: List<A>, f: A → Nat, i: Nat, g: A → A, h: i < len(xs)): sum_map(update(xs, i, g), f) + f(list_at(xs, i, h)) == sum_map(xs, f) + f(g(list_at(xs, i, h))) { sum_map_update_nth(xs, f, i, g, list_at(xs, i, h), at_nth(xs, i, h)) }
-
-theorem sum_map_update_past<A>(xs: List<A>, i: Nat, g: A → A, f: A → Nat, h: len(xs) <= i): sum_map(update(xs, i, g), f) == sum_map(xs, f) { cong_fn(|ys: List<A>| sum_map(ys, f), update_past(xs, i, g, h)) }
-
 // Prefixes and suffixes, with truncated subtraction on indices.
 fn index_sub(n, k: Nat) → Nat {
     match n generalizing (k) {
@@ -1450,16 +1421,18 @@ theorem bit_add(b: Bool, n: Nat): choose(b, Succ(n), n) == bit_num(b) + n {
 
 theorem count_cons<A>(x: A, t: List<A>, p: A → Bool): count(Cons(x, t), p) == bit_num(p(x)) + count(t, p) { bit_add(p(x), count(t, p)) }
 
-theorem count_eq_sum_map<A>(xs: List<A>, p: A → Bool): count(xs, p) == sum_map(xs, |x: A| bit_num(p(x))) {
+theorem count_append<A>(xs, ys: List<A>, p: A → Bool): count(append(xs, ys), p) = count(xs, p) + count(ys, p) {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => trans(count(Cons(x, t), p), bit_num(p(x)) + count(t, p), sum_map(Cons(x, t), |a: A| bit_num(p(a))), count_cons(x, t, p), cong_fn(|n: Nat| bit_num(p(x)) + n, ih)),
+        Nil => by omega,
+        Cons(x, t) with (ih) => {
+            let bit := p(x);
+            have either: (∀ b: Bool, choose(b, Succ(count(append(t, ys), p)), count(append(t, ys), p)) = choose(b, Succ(count(t, p)), count(t, p)) + count(ys, p)) := λ b => match b {
+                true => by omega,
+                false => ih,
+            };
+            either(bit)
+        },
     }
-}
-
-theorem count_append<A>(xs, ys: List<A>, p: A → Bool): count(append(xs, ys), p) == count(xs, p) + count(ys, p) {
-    let f = |x: A| bit_num(p(x));
-    trans(count(append(xs, ys), p), sum_map(append(xs, ys), f), count(xs, p) + count(ys, p), count_eq_sum_map(append(xs, ys), p), trans(sum_map(append(xs, ys), f), sum_map(xs, f) + sum_map(ys, f), count(xs, p) + count(ys, p), sum_map_append(xs, ys, f), sym(count(xs, p) + count(ys, p), sum_map(xs, f) + sum_map(ys, f), binary(|a, b: Nat| a + b, count(xs, p), sum_map(xs, f), count(ys, p), sum_map(ys, f), count_eq_sum_map(xs, p), count_eq_sum_map(ys, p)))))
 }
 
 // Boolean search exposes both a witness on success and the pointwise
@@ -1612,8 +1585,6 @@ fn list_filter<A>(xs: List<A>, p: A → Bool) → List<A> { foldr(xs, |x: A, t: 
 
 fn list_count<A>(xs: List<A>, p: A → Bool) → Nat { foldr(xs, |x: A, n: Nat| choose(p(x), Succ(n), n), 0) }
 
-fn list_sum_map<A>(xs: List<A>, f: A → Nat) → Nat { foldr(xs, |x: A, n: Nat| f(x) + n, 0) }
-
 fn list_Mem<A>(a: A, xs: List<A>) → Sort { ∃ i: Nat, nth(xs, i) == Some(a) }
 
 fn list_NoDup<A>(xs: List<A>) → Sort { Pairwise(xs, |x, y: A| (x == y) → Empty) }
@@ -1648,13 +1619,6 @@ theorem list_count_eq<A>(xs: List<A>, p: A → Bool): list_count(xs, p) == count
     }
 }
 
-theorem list_sum_map_eq<A>(xs: List<A>, f: A → Nat): list_sum_map(xs, f) == sum_map(xs, f) {
-    match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => cong_fn(|n: Nat| f(x) + n, ih)
-    }
-}
-
 struct ListIndex(n: Nat) {
     index: Nat,
     valid: index < n
@@ -1666,55 +1630,10 @@ theorem at_squashed_append_left<A>(xs, ys: List<A>, i: Nat, p: IndexBound(i, len
 
 theorem at_squashed_snoc_last<A>(xs: List<A>, x: A, h: IndexBound(len(xs), len(append(xs, [x])))): at_squashed(append(xs, [x]), len(xs), h) == x { list_at_of_nth(append(xs, [x]), len(xs), x, h.below, list_nth_snoc_here(xs, x)) }
 
-theorem sum_map_pos_split(a, b: Nat, h: 0 < a + b): Or<0 < a, 0 < b> {
-    match a generalizing (h) {
-        Zero => Inr(h),
-        Succ(i) => Inl(list_zero_lt(i))
-    }
-}
-
-theorem sum_map_pos<A>(xs: List<A>, f: A → Nat): 0 < sum_map(xs, f) → ∃ i: Nat, Pair<i < len(xs), ∃ x: A, Pair<nth(xs, i) == Some(x), 0 < f(x)>> {
-    match xs {
-        Nil => |h: 0 < 0| false_elim(below_empty(0, h)),
-        Cons(x, t) with (ih) => |h: 0 < f(x) + sum_map(t, f)| match sum_map_pos_split(f(x), sum_map(t, f), h) {
-            Inl(p) => ⟨0, (list_zero_lt(len(t)), ⟨x, (sym(Some(x), Some(x), Refl()), p)⟩)⟩,
-            Inr(q) => {
-                let w = ih(q);
-                ⟨Succ(w.witness), (list_lt_succ(w.witness, len(t), w.proof.fst), w.proof.snd)⟩
-            },
-        },
-    }
-}
-
 fn list_times(n, c: Nat) → Nat {
     match n {
         Zero => 0,
         Succ(i) with (ih) => c + ih
-    }
-}
-
-theorem sum_map_const<A>(xs: List<A>, f: A → Nat, c: Nat): Pi(|x: A| Mem(x, xs) → f(x) == c) → sum_map(xs, f) == list_times(len(xs), c) {
-    match xs {
-        Nil => |u: Pi(|a: A| Empty → f(a) == c)| Refl(),
-        Cons(x, t) with (ih) => |u: Pi(|a: A| Mem(a, Cons(x, t)) → f(a) == c)| binary(|a, b: Nat| a + b, f(x), c, sum_map(t, f), list_times(len(t), c), u(x, mem_head(x, t)), ih(|a: A, m: Mem(a, t)| u(a, mem_cons(a, x, t, m)))),
-    }
-}
-
-theorem sum_le_step(a, b, c, d: Nat, p: a <= c, q: b <= d): a + b <= c + d { by omega }
-
-theorem sum_map_le_mul<A>(xs: List<A>, f: A → Nat, c: Nat): Pi(|x: A| Mem(x, xs) → f(x) <= c) → sum_map(xs, f) <= list_times(len(xs), c) {
-    match xs {
-        Nil => |u: Pi(|a: A| Empty → f(a) <= c)| le_base(0),
-        Cons(x, t) with (ih) => |u: Pi(|a: A| Mem(a, Cons(x, t)) → f(a) <= c)| sum_le_step(f(x), sum_map(t, f), c, list_times(len(t), c), u(x, mem_head(x, t)), ih(|a: A, m: Mem(a, t)| u(a, mem_cons(a, x, t, m)))),
-    }
-}
-
-theorem sum_distribute(a, b, c, d, e: Nat, p: b + d == e): (a + b) + (c + d) == (a + c) + e { by omega }
-
-theorem sum_map_add<A>(xs: List<A>, f, g: A → Nat): sum_map(xs, f) + sum_map(xs, g) == sum_map(xs, |x: A| f(x) + g(x)) {
-    match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => sum_distribute(f(x), sum_map(t, f), g(x), sum_map(t, g), sum_map(t, |a: A| f(a) + g(a)), ih)
     }
 }
 

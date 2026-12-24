@@ -370,7 +370,7 @@ pub(super) struct Arena {
     pub(super) has_lets: bool,
     /// The function that is being defined by a measure, and how many arguments
     /// it takes besides the proof that the measure goes down.
-    pub(super) itself: Option<(String, usize)>,
+    pub(super) itself: Option<super::print::Itself>,
     /// If a hole sees a variable and also gets it as an argument, take the argument.
     presuming: bool,
     /// Comparing the sides of a proof by evaluation. Its calls are there to be

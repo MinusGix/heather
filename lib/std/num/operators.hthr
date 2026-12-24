@@ -97,7 +97,3 @@ namespace Operator {
 
     inst fn nat_position → Position<Nat> { Position::mk(λ x => x) }
 }
-
-// A larger argument never gives a smaller value. It asks for no laws, only for a type
-// that has `<=`.
-fn Monotone<A: Operator::Order, B: Operator::Order>(f: A → B) → Sort { ∀ x, y: A, x <= y → f(x) <= f(y) }

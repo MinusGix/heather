@@ -137,7 +137,14 @@ theorem join<K: OrderedField>({ f, g: K → K }, { e, a, b, z: K }, left: Patch(
     }
 }
 
-theorem last<K: Order>(x, y, z: K, h: x <= y, k: y <= z): x <= z { Order::le_trans(g := k) }
+// `abel` changes the order of a sum, for `=` and for `≈`, and for each type with a `+`.
+theorem reordered<K: AddCommMonoid>(f: K → K, x, y, z: K): (f(x) + 0) + (y + z) ≈ z + (y + f(x)) { by abel }
+
+theorem reordered_twice<K: AddCommMonoid>(x, y: K): (x + y) + x ≈ x + (x + y) { by abel }
+
+theorem reordered_in_a_ring<K: CommRing>(x, y, z: K): x * y + (z + x) ≈ x + (z + x * y) { by abel }
+
+theorem last<K: Order>(x, y, z: K, h: x < y, k: y <= z): x < z { Order::lt_of_lt_of_le(g := k) }
 
 inductive Color {
     Red,

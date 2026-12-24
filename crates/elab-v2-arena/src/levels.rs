@@ -34,20 +34,26 @@ pub(super) fn number<T: PartialEq>(seen: &mut Vec<T>, x: T) -> usize {
 }
 pub(super) type Mark = (usize, usize, usize, usize, usize);
 impl Levels {
-    pub fn bind(&mut self, ast: &s::Ast<'_>, h: &s::Header) -> Result<()> {
-        let generic = || h.params.iter().filter(|p| matches!(ast[p.kind.ty].kind, X::InferredSort));
-        self.rigid = h.universes.len() + generic().count();
+    /// Several headers are those of functions that call each other. A type
+    /// parameter with the same name in two of them has the same universe.
+    pub fn bind(&mut self, ast: &s::Ast<'_>, hs: &[&s::Header]) -> Result<()> {
+        let mut generic: Vec<SymId> = vec![];
+        for p in hs.iter().flat_map(|h| &h.params).filter(|p| matches!(ast[p.kind.ty].kind, X::InferredSort)) {
+            if hs.len() == 1 || !generic.contains(&p.kind.name.kind) { generic.push(p.kind.name.kind) }
+        }
+        let universes = || hs.iter().flat_map(|h| &h.universes);
+        self.rigid = universes().count() + generic.len();
         ensure(u16::try_from(self.rigid).is_ok(), "too many universes")?;
-        for name in &h.universes {
+        for name in universes() {
             self.charge(self.params.len())?;
             ensure(!self.params.contains(&name.kind), "duplicate universe").map_err(|e| e.at(name.span))?;
             self.params.push(name.kind);
         }
         // Keep the possible generalized parameters below all inference slots.
         self.slots.resize_with(self.rigid, || Slot { site: None, name: None, value: None, cache: None });
-        for p in generic() {
+        for name in generic {
             let l = self.fresh(None)?;
-            self.generic.push((p.kind.name.kind, l));
+            self.generic.push((name, l));
         }
         Ok(())
     }

@@ -30,6 +30,8 @@ The last line is an equation of two tables, slot by slot. [examples.hthr](exampl
 | [hash_map.hthr](hash_map.hthr) | a finite map, `m.map()` | a hash table that grows and shrinks |
 | [hash.hthr](hash.hthr) | | `Hash<K>`: a word for each key. No seed, so a program does the same each time |
 
+How a `Vec` lies on a heap, and what `push` does there, is in [vec](vec): `Lies::push` in [right.hthr](vec/right.hthr) is the theorem, and [one program](../../../docs/native/program-memory.md) uses it.
+
 The rest is how the tables are proved. [layout.hthr](layout.hthr) says on lists where each entry goes, [probing.hthr](probing.hthr) goes over the slots and does what the lists say, and [moving.hthr](moving.hthr) moves a table into one of another size.
 
 ## Where an entry goes
@@ -86,7 +88,7 @@ With a mover for as many pages as the heap has, only the number of free pages co
 | `take_same` | which block one gets depends only on what is in use |
 | `pages_less` | a program that never holds more doesn't need more pages. [One run says less](../../../docs/native/ran-out.md#a-box-that-nobody-uses) |
 
-[pages.hthr](heap/pages.hthr) and [room.hthr](heap/room.hthr) are the program, and say what it costs. [contract.hthr](heap/contract.hthr) has the promises, [state.hthr](heap/state.hthr) and [limit.hthr](heap/limit.hthr) keep them, and [examples.hthr](heap/examples.hthr) runs it.
+[pages.hthr](heap/pages.hthr) and [room.hthr](heap/room.hthr) are the program, and say what it costs. [contract.hthr](heap/contract.hthr) has the promises, [state.hthr](heap/state.hthr) and [limit.hthr](heap/limit.hthr) keep them, and [examples.hthr](heap/examples.hthr) runs it. [in_place.hthr](heap/in_place.hthr) reads and writes single words of a block, which is what a compiled program does.
 
 The next section has a program on it. Another one is `six_runs` in [memory.hthr](../../../examples/compiler-sketch/memory.hthr).
 

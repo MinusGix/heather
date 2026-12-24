@@ -81,8 +81,8 @@ impl Simp<'_> {
             sym: get("same_sym")?,
             trans: get("same_trans")?,
             add: get("radd_respects")?,
-            neg: get("rneg_respects")?,
-            mul: get("rmul_respects")?,
+            neg: Some(get("rneg_respects")?),
+            mul: Some(get("rmul_respects")?),
         };
         // rsub is definitionally addition of a negation.
         let sub = get("rsub")?;
