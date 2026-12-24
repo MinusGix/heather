@@ -184,7 +184,7 @@ namespace Arguments {
     // The same as a word of any size.
     theorem counted_word(w: Native::Width, from: u64, stack: Text): BitVec::ofNat(len(arguments(from, stack)), n := Native::bits(w)) == BitVec::resize(count(stack), Native::bits(w)) { map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := Native::bits(w)), _, _, counted(from, stack).symm) }
 
-    theorem each(from: u64, stack: Text, i: u64, n: ℕ, h: n < len(arguments(from, stack)), p: i.toNat() == n): at(arguments(from, stack), n, h) == text(from, stack, i) {
+    theorem each(from: u64, stack: Text, i: u64, n: ℕ, h: ∥n < len(arguments(from, stack))∥, p: i.toNat() == n): at(arguments(from, stack), n, h) == text(from, stack, i) {
         have all := counted(from, stack);
         have inside: n < (count(stack)).toNat() := by omega;
         have number: BitVec::ofNat(n) = i := map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, p.symm).trans(BitVec::ofNat_toNat(i));
