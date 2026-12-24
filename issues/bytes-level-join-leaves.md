@@ -32,3 +32,4 @@ lowering's theorem covers the leaf, zero axioms.
 ## Log
 
 - 2026-12-24: Closed: done. Code can jump to any label around it, so what follows a branch is there once. return and break in the source are in pure-imperative-statements. lib/native/code.hthr, block and jump; docs/native/compiler-design.md §6, Labels settle several questions at once
+- 2026-12-24: Closed: done. Code can jump to any label around it, so what follows a branch is there once. lib/native/code.hthr, block and jump; docs/native/compiler-design.md §6. return and break in the source are in pure-imperative-statements
