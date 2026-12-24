@@ -57,6 +57,9 @@ impl Family {
         self.ctors[k].children.iter().map(|&(field, _, arity)| (field, arity)).collect()
     }
 
+    /// How much an arm of a match gets: the fields, and the results for the children.
+    pub(super) fn inputs_of(&self, k: usize) -> usize { self.ctors[k].fields + self.ctors[k].children.len() }
+
     pub(super) fn has_constructor(&self, id: u32) -> bool {
         id.checked_sub(self.first_ctor).is_some_and(|i| (i as usize) < self.ctors.len())
     }

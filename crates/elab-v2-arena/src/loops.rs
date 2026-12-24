@@ -62,6 +62,7 @@ impl Module {
             for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = a.zonk(*x)? }
             let name = format!("{name}::{short}");
             for name in [name.clone(), format!("{name}_eq")] {
+                if self.written.borrow().is_some() { break }
                 self.fresh(&name).map_err(|mut e| {
                     e.message = format!("the loop here is declared as `{name}`, but this module already declares that name");
                     e.at(ast[stmt].span)

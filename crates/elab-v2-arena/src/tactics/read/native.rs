@@ -117,6 +117,11 @@ impl Reader<'_, '_, '_> {
 
     /// The code of the closed function `f`, whose routine gets this name.
     pub(super) fn function(&mut self, a: Local, f: Local, name: Local) -> Result<Made> {
+        // `NativeCode` is about functions between values.
+        if self.t.el.carrier_level(a, 0)? != 0 {
+            let f = self.t.show(f);
+            return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. For a function that works for any type, write one for the type that you want, and let it call `{f}`")))
+        }
         // The context of all that follows: a program, what the calls need of
         // it, for a recursion what holds of smaller calls, and the parameters.
         let program = self.t.global("Program")?;
@@ -135,6 +140,14 @@ impl Reader<'_, '_, '_> {
         let mut scope = self.t.empty_scope()?;
         let count = shape.params.len();
         self.t.parameters = (self.t.level() - count, count);
+        if let N::Global(id, _) = self.t.el.a.get(f) {
+            self.root = Some(id);
+            let ast = self.t.el.ast;
+            self.t.names = match self.t.el.module.written_as(ast, id) {
+                Some((root, _)) if let crate::Item::Fn(h, ..) = &ast[root].kind.item => h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect(),
+                _ => vec![],
+            };
+        }
         let mut e = self.t.exp(f);
         for i in 0..count { let x = self.t.var(count - 1 - i)?; e.args.push(self.t.src(x)); }
         let whole = self.t.whole(&e)?;
@@ -533,7 +546,7 @@ impl Reader<'_, '_, '_> {
         self.t.ctx.clear();
         let shape = self.shape(a)?;
         self.t.ctx = ctx;
-        if args.len() != shape.params.len() { let x = self.view_term(&View::Call { f, by, args })?; return self.refuse(x, "this function is given too few or too many arguments") }
+        if args.len() != shape.params.len() { let x = args.iter().try_fold(f, |f, a| { let a = self.t.term(a)?; self.t.apply(f, &[a]) })?; return self.refuse(x, "this function is given too few or too many arguments") }
         // Arguments first.
         let (mut value, mut terms, mut at, mut values) = (f, vec![], vec![], vec![]);
         for (i, arg) in args.iter().enumerate() {
