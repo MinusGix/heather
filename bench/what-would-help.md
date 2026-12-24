@@ -7,7 +7,7 @@ The first part is about seven larger programs, and new. [The second](#the-first-
 Written on 2026-12-24. Most of the race is one loop. These have several, with tests that depend on the data and calls: [`queens`](programs/queens/queens.hthr),
 [`radix_sort`](programs/radix_sort/radix_sort.hthr), [`interpreter`](programs/interpreter/interpreter.hthr), [`count_words`](programs/count_words/count_words.hthr) (a hash table),
 [`automaton`](programs/automaton/automaton.hthr) (a regular expression), [`lz4`](programs/lz4/lz4.hthr) and [`json_scan`](programs/json_scan/json_scan.hthr).
-All seven compiled at fdc6c4a4b and gave C's answers. Since 54044eeb5 `json_scan` is refused: [every proof takes more steps now](../issues/optimizer-looks-ahead-into-every-loop.md), and it was the closest to the limit. Two are as fast as `gcc -O2`, and five are slower. For four of those one change explains most of it:
+All seven compiled at fdc6c4a4b and gave C's answers. `json_scan` was refused for a while, since [every proof took more steps](../issues/optimizer-looks-ahead-into-every-loop.md) and it was the closest to the limit. It has one routine more now. Two are as fast as `gcc -O2`, and five are slower. For four of those one change explains most of it:
 
 | | Change | For | What it brings, in cycles for an item in the first cache |
 | --- | --- | --- | --- |

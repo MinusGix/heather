@@ -366,7 +366,11 @@ impl Questions {
 
     fn report(&self, client: &Client<'_>, code: &Code, own: &str, path: &str, part: &str, names: &str, params: &[&str]) -> Result<Report, String> {
         let question = format!("{own}{rules}    fn report → Nat {{ Native::answer(Native::Optimize::Report::everything(rules, {names}, {part})) }}\n", rules = self.rules);
-        let said = ask(client, "say what the optimizer did", &self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
+        // This proves nothing, so it may take longer than a proof.
+        let said = ask(client, "say what the optimizer did", &self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| {
+            let last = trial.len() - 1;
+            text_with(&mut trial, last, &mut Fuel::new(10 * STEPS), || format!("that takes more than {} million steps", 10 * STEPS / 1_000_000))
+        });
         let source = self.files.iter().find_map(|file| Some((file, path.strip_prefix(&file.name)?.strip_prefix("::")?)));
         let source = source.and_then(|(file, name)| {
             let ast = parse_file(&file.text);
@@ -751,8 +755,14 @@ fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> { Ok(te
 /// The same, with the steps that the kernel needed for it.
 fn text_and_steps(trial: &mut Elaborated<'_>, i: usize) -> Result<(Vec<u8>, u64), String> {
     let mut fuel = Fuel::new(STEPS);
-    let value = trial.value(i, &mut fuel).map_err(|e| match e {
-        heather_k1::Error::Fuel => too_long("this one"),
+    let bytes = text_with(trial, i, &mut fuel, || too_long("this one"))?;
+    Ok((bytes, STEPS - fuel.remaining()))
+}
+
+/// `out` says what it means that the fuel is used up.
+fn text_with(trial: &mut Elaborated<'_>, i: usize, fuel: &mut Fuel, out: impl Fn() -> String) -> Result<Vec<u8>, String> {
+    let value = trial.value(i, fuel).map_err(|e| match e {
+        heather_k1::Error::Fuel => out(),
         e => format!("the kernel can't run the compiler on it ({e:?})"),
     })?;
     let words = match &*value {
@@ -765,7 +775,7 @@ fn text_and_steps(trial: &mut Elaborated<'_>, i: usize) -> Result<(Vec<u8>, u64)
     while bytes.last() == Some(&0) { bytes.pop(); }
     bytes.pop();
     bytes.reverse();
-    Ok((bytes, STEPS - fuel.remaining()))
+    Ok(bytes)
 }
 
 // ## What a call passes
