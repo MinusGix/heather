@@ -22,8 +22,8 @@ the others were compared:
 | `std` | 311 of 408 | yes | the same, in all of its 17 top files |
 | `k1` | 21 of 23 | yes | the same |
 | `c0` | 14 of 25 | yes | the same |
-| `x86` | 416 of 511 | not known when this was written | not compared |
-| `native` | 33 of 46 | not known when this was written | not compared |
+| `x86` | 414 of 511 | yes | the same |
+| `native` | 33 of 46 | yes | the same, in all of its 13 top files |
 
 So the pass is possible with a script, and the errors of a script are found.
 
@@ -53,8 +53,8 @@ the rest is work for the script.
 which stay `==`. Two things came up:
 
 - `f(a == b, c)` can't become `f(a = b, c)`, since that gives the argument called `a`.
-  It has to be `f((a = b), c)`. This was the reason for six of the files that didn't
-  check. If `f` does have a parameter `a`, the file may still check and say something
+  It has to be `f((a = b), c)`. This was the reason for most of the files that parsed
+  and didn't check. If `f` does have a parameter `a`, the file may still check and say something
   else. That is found by comparing the terms.
 - The script changes `==` only in the statement of a `theorem` or a `have`. In types of
   fields, in `fn … → Sort` and in the function that `J` takes it doesn't know which of the
