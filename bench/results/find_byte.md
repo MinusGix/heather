@@ -1,6 +1,6 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 12:44 UTC, commit 0c63c1adf with changes  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.93 (0.99) | 0.96 (0.99) | 0.94 (0.99) | 0.94 (0.99) |
-| 524,288 | 0.98 (1.23) | 0.97 (0.98) | 0.95 (0.98) | 0.94 (0.98) |
-| 16,777,216 | 1.03 (1.39) | 1.00 (1.03) | 0.98 (1.03) | 0.98 (1.06) |
-| instructions | 6.03 | 5.01 | 5.01 | 5.01 |
-| bytes of code | 69 | 34 | 33 | 33 |
+| 16,384 | 0.91 (0.99) | 0.97 (0.97) | 0.96 (0.99) | 0.96 (0.99) |
+| 524,288 | 0.95 (0.98) | 0.97 (0.98) | 0.94 (0.98) | 0.98 (0.98) |
+| 16,777,216 | 0.94 (1.45) | 0.96 (1.02) | 1.01 (1.48) | 0.95 (1.02) |
+| instructions | 6.04 | 5.01 | 5.01 | 5.01 |
+| bytes of code | 70 | 34 | 33 | 33 |
 
 ## Heather
 
@@ -81,12 +81,12 @@ L4:                                                 ·  mov rax,rcx
        ·  setbe al                                     cs nop WORD PTR [rax+rax*1+0x0]
        ·  ret                                          nop DWORD PTR [rax+0x0]
 a call starts here:
+       ·  cld
        ·  call L4
        ·  cmp eax,0x0
        ·  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop
 ```
 
-`instructions` in bench/programs.toml is 6.03 for this machine code.
+`instructions` in bench/programs.toml is 6.04 for this machine code.

@@ -1,6 +1,6 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-24 12:44 UTC, commit 0c63c1adf with changes  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.65 (0.67) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
-| 524,288 | 0.69 (0.70) | 0.07 (0.07) | 0.06 (0.07) | 0.07 (0.07) |
-| 16,777,216 | 0.80 (0.86) | 0.25 (0.25) | 0.24 (0.25) | 0.25 (0.25) |
-| instructions | 5.13 | 0.10 | 0.10 | 0.09 |
-| bytes of code | 177 | 17 | 17 | 12 |
+| 16,384 | 0.66 (0.77) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
+| 524,288 | 0.68 (0.68) | 0.06 (0.07) | 0.06 (0.07) | 0.06 (0.07) |
+| 16,777,216 | 0.79 (0.80) | 0.25 (0.25) | 0.25 (0.25) | 0.25 (0.25) |
+| instructions | 5.14 | 0.10 | 0.10 | 0.09 |
+| bytes of code | 178 | 17 | 17 | 12 |
 
 ## Heather
 
@@ -117,6 +117,7 @@ L7:
 L8:
        ·  ret
 a call starts here:
+       ·  cld
        ·  call L5
        ·  cmp eax,0x0
        ·  jne L9
@@ -127,7 +128,7 @@ L9:
        ·  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 5.13 for this machine code.
+`instructions` in bench/programs.toml is 5.14 for this machine code.

@@ -1,6 +1,6 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-24 12:44 UTC, commit 0c63c1adf with changes  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,10 +10,10 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 64 | 46.10 (49.58) | 41.67 (44.25) | 42.96 (43.93) | 50.30 (52.46) |
-| 1,024 | 272.56 (288.59) | 247.71 (291.35) | 259.40 (268.75) | 364.06 (374.91) |
-| instructions | 139.45 | 136.55 | 136.55 | 107.39 |
-| bytes of code | 145 | 81 | 81 | 84 |
+| 64 | 47.08 (48.54) | 42.81 (45.28) | 43.98 (44.56) | 51.60 (52.54) |
+| 1,024 | 268.64 (271.69) | 265.45 (325.40) | 265.97 (268.95) | 365.32 (375.23) |
+| instructions | 138.48 | 136.55 | 136.55 | 107.39 |
+| bytes of code | 164 | 81 | 81 | 84 |
 
 ## Heather
 
@@ -67,7 +67,7 @@ Heather                                      gcc -O2
 L1:                                              0.02  test rsi,rsi
     0.02  mov eax,0x0                            0.02  je L4
     0.02  cmp rax,rdx                            0.02  mov ecx,DWORD PTR [rdi]
-    0.02  jae L8                                 0.02  mov r9,rdi
+    0.02  jae L7                                 0.02  mov r9,rdi
 L2:                                              0.02  xor r10d,r10d
     1.00  mov ecx,DWORD PTR [rdi+rax*4]          0.02  nop DWORD PTR [rax]
     1.00  mov r8,rax                         L1:
@@ -85,34 +85,38 @@ L3:                                              1.00  add r10,0x1
 L4:                                             16.52  mov edx,DWORD PTR [rax-0x4]
     0.06  mov DWORD PTR [rdi+rax*4],ecx         16.52  mov r8,rax
     0.06  lea rax,[r8+0x1]                      16.52  cmp ecx,edx
-    0.06  jmp L7                                16.52  jae L2
-L5:                                             15.58  mov DWORD PTR [rax],edx
-    0.94  cmp rax,rdx                           15.58  sub rax,0x4
-    0.94  jae L6                                15.58  cmp rax,rdi
-    0.94  mov DWORD PTR [rdi+rax*4],ecx         15.58  jne L3
-    0.94  lea rax,[r8+0x1]                       0.05  jmp L1
-    0.94  jmp L7                                       nop WORD PTR [rax+rax*1+0x0]
-L6:                                          L4:
-          lea rax,[r8+0x1]                       0.02  ret
-L7:                                                    cs nop WORD PTR [rax+rax*1+0x0]
-    1.00  cmp rax,rdx                                  nop DWORD PTR [rax+rax*1+0x0]
-    1.00  jb L2
-L8:
+    0.06  cmp rax,rdx                           16.52  jae L2
+    0.06  jb L2                                 15.58  mov DWORD PTR [rax],edx
+          jmp L7                                15.58  sub rax,0x4
+L5:                                             15.58  cmp rax,rdi
+    0.94  cmp rax,rdx                           15.58  jne L3
+    0.94  jae L6                                 0.05  jmp L1
+    0.94  mov DWORD PTR [rdi+rax*4],ecx                nop WORD PTR [rax+rax*1+0x0]
+    0.94  lea rax,[r8+0x1]                   L4:
+    0.94  cmp rax,rdx                            0.02  ret
+    0.94  jb L2                                        cs nop WORD PTR [rax+rax*1+0x0]
+    0.02  jmp L7                                       nop DWORD PTR [rax+rax*1+0x0]
+L6:
+          lea rax,[r8+0x1]
+          cmp rax,rdx
+          jb L2
+L7:
     0.02  mov rax,rdi
     0.02  mov rdx,rsi
     0.02  ret
-L9:
+L8:
     0.02  mov eax,0x0
     0.02  cmp rdx,rsi
     0.02  setbe al
     0.02  ret
 a call starts here:
-    0.02  call L9
+    0.02  cld
+    0.02  call L8
     0.02  cmp eax,0x0
     0.02  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax+rax*1+0x0]
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 139.45 for this machine code.
+`instructions` in bench/programs.toml is 138.48 for this machine code.

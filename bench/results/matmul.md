@@ -1,6 +1,6 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-24 12:44 UTC, commit 0c63c1adf with changes  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one product: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 1.38 (1.40) | 0.73 (0.78) | 0.29 (0.31) | 0.67 (0.67) |
+| 1,024 | 1.38 (1.40) | 0.77 (0.78) | 0.30 (0.31) | 0.66 (0.67) |
 | instructions | 10.35 | 4.08 | 0.92 | 2.53 |
-| bytes of code | 589 | 151 | 131 | 2189 |
+| bytes of code | 590 | 151 | 131 | 2189 |
 
 ## Heather, `matmul_32` is measured
 
@@ -226,6 +226,7 @@ L18:
        ·  add rsp,0x10
        ·  ret
 a call starts here:
+       ·  cld
        ·  call L9
        ·  cmp eax,0x0
        ·  jne L19
@@ -235,7 +236,7 @@ L19:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop DWORD PTR [rax]
+          xchg ax,ax
 ```
 
 `instructions` in bench/programs.toml is 10.35 for this machine code.

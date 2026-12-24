@@ -1,20 +1,20 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-24 12:44 UTC, commit 0c63c1adf with changes  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: the next index is computed apart, and there is a jump over its move. That isn't what makes it slow. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. With an index the load waits four cycles, and Rust's code does the same. [By hand, with two `lea`](../what-if/address/bubble_pass.s), it is 1.8 cycles.
+The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: the next index is computed apart, and there is a jump over its move. That isn't what makes it slow. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. With an index the load waits four cycles, and Rust's code does the same. [By hand, with two `lea`](../what-if/address/bubble_pass.s), it is 1.8 cycles. **This was written for older machine code, with 10.95 instructions.**
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 4.80 (4.93) | 1.25 (1.26) | 1.24 (1.46) | 4.86 (4.93) |
-| 131,072 | 4.85 (4.91) | 1.16 (1.21) | 1.16 (1.66) | 4.85 (4.91) |
-| 2,097,152 | 5.15 (6.38) | 1.61 (1.76) | 1.61 (2.59) | 5.17 (6.96) |
-| instructions | 10.95 | 8.93 | 8.93 | 8.47 |
-| bytes of code | 123 | 40 | 40 | 136 |
+| 4,096 | 1.61 (1.67) | 1.21 (1.25) | 1.20 (1.26) | 4.86 (4.92) |
+| 131,072 | 1.56 (1.64) | 1.14 (1.16) | 1.15 (1.21) | 4.69 (4.91) |
+| 2,097,152 | 2.10 (2.16) | 1.59 (1.71) | 1.57 (1.66) | 5.12 (5.29) |
+| instructions | 11.95 | 8.93 | 8.93 | 8.47 |
+| bytes of code | 138 | 40 | 40 | 136 |
 
 ## Heather, `bubble_pass` is measured
 
@@ -76,27 +76,30 @@ L1:                                               ·  cmp rsi,0x1
        ·  sub rdx,0x1                             ·  jbe L3
        ·  mov eax,0x0                             ·  lea rcx,[rdi+rsi*4-0x4]
        ·  cmp rax,rdx                             ·  nop DWORD PTR [rax+rax*1+0x0]
-       ·  jae L5                           L1:
+       ·  jae L4                           L1:
 L2:                                            1.00  mov eax,DWORD PTR [rdi]
-    1.00  mov ecx,DWORD PTR [rdi+rax*4]        1.00  mov edx,DWORD PTR [rdi+0x4]
-    1.00  lea r8,[rax+0x1]                     1.00  cmp edx,eax
-    1.00  mov r9d,DWORD PTR [rdi+r8*4]         1.00  jae L2
-    1.00  cmp r9d,ecx                          0.97  mov DWORD PTR [rdi],edx
-    1.00  jae L3                               0.97  mov DWORD PTR [rdi+0x4],eax
-    0.97  mov DWORD PTR [rdi+rax*4],r9d    L2:
-    0.97  mov DWORD PTR [rdi+r8*4],ecx         1.00  add rdi,0x4
-    0.97  mov rax,r8                           1.00  cmp rdi,rcx
-    0.97  jmp L4                               1.00  jne L1
-L3:                                        L3:
-    0.03  mov rax,r8                              ·  ret
-L4:                                                  nop DWORD PTR [rax+rax*1+0x0]
-    1.00  cmp rax,rdx
-    1.00  jb L2
-L5:
+    1.00  lea rcx,[rdi+rax*4]                  1.00  mov edx,DWORD PTR [rdi+0x4]
+    1.00  mov ecx,DWORD PTR [rcx]              1.00  cmp edx,eax
+    1.00  lea r8,[rax+0x1]                     1.00  jae L2
+    1.00  mov r9d,DWORD PTR [rdi+r8*4]         0.97  mov DWORD PTR [rdi],edx
+    1.00  cmp r9d,ecx                          0.97  mov DWORD PTR [rdi+0x4],eax
+    1.00  jae L3                           L2:
+    0.97  mov DWORD PTR [rdi+rax*4],r9d        1.00  add rdi,0x4
+    0.97  lea rax,[rdi+r8*4]                   1.00  cmp rdi,rcx
+    0.97  mov DWORD PTR [rax],ecx              1.00  jne L1
+    0.97  mov rax,r8                       L3:
+    0.97  cmp rax,rdx                             ·  ret
+    0.97  jb L2                                      nop DWORD PTR [rax+rax*1+0x0]
+       ·  jmp L4
+L3:
+    0.03  mov rax,r8
+    0.03  cmp rax,rdx
+    0.03  jb L2
+L4:
        ·  mov rax,rdi
        ·  mov rdx,rsi
        ·  ret
-L6:
+L5:
        ·  mov eax,0x0
        ·  cmp rdx,rsi
        ·  setbe al
@@ -107,11 +110,12 @@ L6:
        ·  and eax,r11d
        ·  ret
 a call starts here:
-       ·  call L6
+       ·  cld
+       ·  call L5
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop DWORD PTR [rax+rax*1+0x0]
+          nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 10.95 for this machine code.
+`instructions` in bench/programs.toml is 11.95 for this machine code.

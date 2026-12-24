@@ -1,6 +1,6 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 12:44 UTC, commit 0c63c1adf with changes  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 13.62 (13.78) | 10.81 (11.06) | 11.42 (11.62) | 11.83 (12.18) |
-| 8,192 | 14.30 (14.72) | 11.34 (11.81) | 11.38 (11.79) | 12.76 (12.92) |
-| 262,144 | 14.66 (15.93) | 11.86 (12.30) | 11.83 (13.19) | 13.40 (13.46) |
-| instructions | 83.97 | 61.50 | 50.19 | 62.38 |
-| bytes of code | 1103 | 568 | 479 | 493 |
+| 256 | 13.81 (14.04) | 10.89 (11.24) | 11.30 (11.60) | 12.27 (12.49) |
+| 8,192 | 14.42 (14.59) | 11.41 (11.49) | 11.55 (11.79) | 12.98 (13.08) |
+| 262,144 | 14.79 (14.97) | 11.54 (11.98) | 11.60 (12.16) | 13.13 (14.57) |
+| instructions | 83.98 | 61.50 | 50.19 | 62.38 |
+| bytes of code | 1104 | 568 | 479 | 493 |
 
 ## Heather
 
@@ -421,6 +421,7 @@ L19:
     0.02  add rsp,0x28
     0.02  ret
 a call starts here:
+    0.02  cld
     0.02  call L7
     0.02  cmp eax,0x0
     0.02  jne L20
@@ -430,7 +431,6 @@ L20:
     0.02  cmp eax,0x0
     0.02  jne L1
           ud2
-          nop
 ```
 
-`instructions` in bench/programs.toml is 83.97 for this machine code.
+`instructions` in bench/programs.toml is 83.98 for this machine code.

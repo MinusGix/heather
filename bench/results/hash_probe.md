@@ -1,20 +1,20 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 12:44 UTC, commit 0c63c1adf with changes  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict.
+One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict. **This was written for older machine code, with 39.41 instructions.**
 
 Cycles for one lookup: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 43.11 (46.36) | 41.65 (43.56) | 42.43 (46.48) | 45.08 (48.89) |
-| 65,536 | 49.95 (52.97) | 42.24 (44.69) | 44.16 (46.89) | 47.37 (54.38) |
-| 2,097,152 | 70.24 (71.47) | 59.32 (63.00) | 61.13 (68.34) | 65.17 (71.96) |
-| instructions | 39.41 | 18.91 | 18.91 | 22.78 |
-| bytes of code | 147 | 62 | 61 | 78 |
+| 2,048 | 44.96 (46.03) | 41.82 (43.20) | 42.75 (43.23) | 46.24 (47.32) |
+| 65,536 | 52.29 (53.25) | 44.23 (44.83) | 43.46 (45.39) | 48.10 (48.58) |
+| 2,097,152 | 80.06 (82.48) | 62.84 (63.74) | 60.31 (64.04) | 62.11 (65.84) |
+| instructions | 40.41 | 18.91 | 18.91 | 22.78 |
+| bytes of code | 148 | 62 | 61 | 78 |
 
 ## Heather
 
@@ -98,12 +98,13 @@ L7:
     1.00  setb al
     1.00  ret
 a call starts here:
+    1.00  cld
     1.00  call L7
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax]
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 39.41 for this machine code.
+`instructions` in bench/programs.toml is 40.41 for this machine code.

@@ -13,6 +13,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - The work grows in proportion to the program, up to 200 operations in a row, and also where rules turn a row's operations into each other. A test counts it for 20 kinds of row. The heap's `take`, `give` and `Pages::new` compile.
 - `heather build --missing-facts` says which facts would have helped.
 - Checked in full on 5d9edc4bb, with master db6b9db4a: 1186 tests passed and none failed, and all of `lib/` from an empty cache with `--deny-axioms`.
+- One spelling for sums (4dc75db8f to 7ed45848e), merged with `claude/next` 553a992c1 and later: all of `lib/native` checks with `--deny-axioms`, 27,614 declarations. The race's 24 programs give C's answers. `objects`, `native_read`, `division`, `calls`, `words`, `race` and `optimizer_grows_in_line` pass, 31 tests. No full suite of its own.
 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
