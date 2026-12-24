@@ -873,7 +873,7 @@ impl Module {
         // With variables for some `let`s first. A type can need the value of one.
         let waiting = self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty());
         let mut bound = match body {
-            Some(x) if matches!(item, Item::Fn(..)) && named.is_empty() && !waiting => Some(arena.bind_lets(self, x, &mut HashMap::default(), 0)?).filter(|&y| y != x),
+            Some(x) if matches!(item, Item::Fn(..)) && named.is_empty() && !waiting && arena.has_lets && arena.repeats(self, x)? => Some(arena.bind_lets(self, x, &mut HashMap::default(), 0)?).filter(|&y| y != x),
             _ => None,
         };
         let (id, ty, decl, checked, defaults) = loop {

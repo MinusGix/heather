@@ -16,6 +16,9 @@ impl Arena {
     }
 }
 
+/// The value of each `let`, and its type.
+type Lets = Vec<(E, E)>;
+
 /// Where the values of some `let`s are used.
 #[derive(Default)]
 struct Uses {
@@ -44,6 +47,7 @@ impl Arena {
         // Uses share the actual value. Keep even discarded versions and
         // unused proofs in the term so K1 checks deferred conversions.
         let Some((&(value, ty), before)) = lets.split_last() else { return Ok(x) };
+        self.has_lets = true;
         let mut f = self.shift(x, 1)?;
         f = self.put(Lam(ty, f))?;
         if !before.is_empty() {
@@ -63,7 +67,7 @@ impl Arena {
     }
 
     /// The `let`s in front of a term, as [Self::after_lets] writes them.
-    fn lets_before(&mut self, x: E) -> Result<Option<(Vec<(E, E)>, E)>> {
+    fn lets_before(&mut self, x: E) -> Result<Option<(Lets, E)>> {
         let App(f, value) = self.get(x) else { return Ok(None) };
         let (f, mut rest) = match self.get(f) {
             App(f, all) if let Lam(unit, inner) = self.get(f) && matches!(self.get(unit), Unit(_)) && !self.mentions(inner, 0, 0)? => (inner, Some(all)),
@@ -91,9 +95,15 @@ impl Arena {
     pub(super) fn bind_lets(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
         self.tick(d)?;
         if let Some(&y) = memo.get(&x) { return Ok(y) }
+        // Each value is part of those after it. From the first one on, none is deep.
+        let before = self.lets_before(x)?;
+        if let Some((lets, _)) = &before {
+            for &(v, _) in lets { self.bind_lets(module, v, memo, d + 1)?; }
+        }
         let node = self.get(x).map(|y, _| self.bind_lets(module, y, memo, d + 1))?;
         let mut y = self.put(node)?;
-        if let Some((lets, body)) = self.lets_before(y)? {
+        let now = if y == x { before } else { self.lets_before(y)? };
+        if let Some((lets, body)) = now {
             let mut uses = Uses { bound: vec![false; lets.len()], ..Uses::default() };
             for &(v, ty) in &lets {
                 uses.values.push(v);
@@ -120,6 +130,38 @@ impl Arena {
         Ok(y)
     }
 
+    /// Whether an arm of this match runs once each time that the match does.
+    /// Those of a recursion run for each part of the value.
+    fn runs_arms_once(&self, module: &Module, head: solve::Node) -> bool {
+        matches!(head, Rec(id, _) if module.recursors.get(&id).is_some_and(|f| !module.families[f].co && !module.families[f].recursive()))
+    }
+
+    /// Whether anything in `x` can run more than once: a function that isn't an
+    /// arm of a match or given its argument right there.
+    pub(super) fn repeats(&mut self, module: &Module, x: E) -> Result<bool> {
+        let mut seen = HashSet::default();
+        // With whether the body of the first `λ`s runs once.
+        let mut todo = vec![(x, true)];
+        while let Some((mut x, once)) = todo.pop() {
+            while once && let Lam(_, body) = self.get(x) { x = body; }
+            if !seen.insert(x) { continue }
+            self.tick(0)?;
+            match self.get(x) {
+                Lam(..) => return Ok(true),
+                App(..) => {
+                    let (head, args) = self.head_args(x);
+                    let arms = self.runs_arms_once(module, head);
+                    todo.extend(args.into_iter().map(|y| (y, arms)));
+                    let mut f = x;
+                    while let App(g, _) = self.get(f) { f = g; }
+                    todo.push((f, true));
+                }
+                node => { node.map(|y, _| { todo.push((y, false)); Ok(y) })?; }
+            }
+        }
+        Ok(false)
+    }
+
     /// Find the `wanted` values in `x` that are at a place that can run often.
     fn note_uses(&mut self, module: &Module, x: E, depth: u32, runs: Runs, uses: &mut Uses) -> Result<()> {
         self.tick(depth as usize)?;
@@ -139,8 +181,7 @@ impl Arena {
             App(..) => {
                 let (head, args) = self.head_args(x);
                 let args = args.to_vec();
-                // An arm runs once, unless the match is a recursion.
-                let arms = matches!(head, Rec(id, _) if module.recursors.get(&id).is_some_and(|f| !module.families[f].co && !module.families[f].recursive()));
+                let arms = self.runs_arms_once(module, head);
                 for y in args { self.note_part(module, y, arms, depth, runs, uses)? }
                 // `(λ y. b)(v)` runs `b` once.
                 let mut f = x;
