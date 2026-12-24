@@ -85,6 +85,11 @@ impl Known {
     }
 }
 
+fn gcd(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 { (a, b) = (b, a % b); }
+    a.abs().max(1)
+}
+
 /// Find `c` with `goal = c[0] * given[0] + c[1] * given[1] + …`. This is
 /// Buchberger's algorithm, stopped as soon as the goal reduces to zero.
 pub fn combination(goal: &Poly, given: &[Poly]) -> Option<Vec<Poly>> {
@@ -111,8 +116,11 @@ pub fn combination(goal: &Poly, given: &[Poly]) -> Option<Vec<Poly>> {
         for b in &basis {
             let (q, k) = b.poly.lead()?;
             let both = p.zip(q, u32::max);
-            // Leading terms with no atom in common give nothing new.
-            if both.0 == p.0 + q.0 { continue }
+            let common = gcd(c, k);
+            // Leading terms with nothing in common give nothing new. Numbers
+            // count too: `2 * x = 1` and `4 * y = 1` give `x = 2 * y`.
+            if both.0 == p.0 + q.0 && common == 1 { continue }
+            let (c, k) = (c / common, k / common);
             let zero = Known { poly: Poly::default(), from: vec![Poly::default(); given.len()] };
             let pair = zero.plus(k, &both.zip(p, |a, b| a - b), &new)?.plus(-c, &both.zip(q, |a, b| a - b), b)?;
             queue.push_back(pair);
