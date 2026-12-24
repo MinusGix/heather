@@ -985,6 +985,7 @@ impl Elab<'_, '_> {
     /// Put another term for each eliminator applied to this value. It gets the
     /// eliminator, and for arms with facts the equation that they are given.
     /// With a `change`, what comes after the new term still has its type.
+    #[allow(clippy::type_complexity)]
     pub(super) fn replaced(&mut self, x: E, old: E, change: Option<Change>, with: &mut dyn FnMut(&mut Self, E, Option<E>) -> Result<E>, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let node = self.a.get(x);
