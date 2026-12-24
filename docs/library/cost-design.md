@@ -313,6 +313,7 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 - **What the vector holds.** That it holds what was pushed is shown by an example, and not proved.
 - **`merge_sort(before, xs).fst = xs.sort()`,** where `sort` is the one of `std::finite`, which isn't on `master` yet. With `Comparison` for every `A: Compare` it follows from `List::sort_unique`, `perm_merge_sort` and `sorted_merge_sort` in one line. I checked that against its branch.
 - **That equal elements keep their order.** `merge` takes from the left list unless it has to take from the right one, so they do. It isn't proved.
+- **Operations in any universe.** `class Operation<F: Type, X: Type, Y: Type>` keeps to the lowest one because of [an error that is repaired on `claude/next`](../../issues/import-fails-if-a-proof-fixes-a-universe.md). When that is on `master`, the three `: Type` and their comment can go.
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
 - **Compiled programs** (§6). It waits for `Cost(model, code, values)`, and for a compiler that reads calls of something lent.
 - **The rules of functions that call themselves** are written by hand (question 192).
