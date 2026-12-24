@@ -4,7 +4,7 @@ status: open
 labels: [elaborator,proofs,match]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 A proof about a function that branches on `c` has to know, in each branch, how `c` came out. In K1
@@ -38,3 +38,14 @@ The previous front end's designs are [[match-with-equation]] and [[match-equatio
 ## Done when
 
 Both examples check, and `find_round` in the sketch no longer takes its two decisions as arguments.
+
+## Log
+
+- 2026-12-24: The same with `if` in a proof. The branch knows the test, and the goal doesn't:
+
+      import std::core;
+      theorem t(m, n: Nat, h: m <= n): (if m <= n { 1 } else { 2 }) = 1 { if k: m <= n { Refl() } else { by omega } }
+
+  In the first branch the goal is still `(if m <= n { 1 } else { 2 }) == 1`. `rw(Condition::taken(k));` takes the step, if the `if` is written
+  in the goal. If it is inside a function such as `xs.insert(x)`, one needs a theorem for each branch first
+  (`insert_le` and `insert_gt` in `lib/std/finite/sorted.hthr`).
