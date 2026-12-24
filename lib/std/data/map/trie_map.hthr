@@ -54,6 +54,8 @@ namespace TrieMap<K: Route, V: Type> {
 
     fn remove(m: TrieMap<K, V>, k: K) → TrieMap<K, V> { put(m, k, None) }
 
+    fn size(m: TrieMap<K, V>) → ℕ { m.trie.size() }
+
     // The entries, in the order of their paths.
     fn entries(m: TrieMap<K, V>) → List<Pair<K, V>> { m.trie.onto(Nil) }
 
@@ -167,14 +169,17 @@ namespace TrieMap<K: Route, V: Type> {
 
 // Which finite map it is.
 namespace TrieMap<K: Route, V: Type> {
-    theorem lookup_entries(m: TrieMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) {
+    theorem leads(m: TrieMap<K, V>): Leads(λ k => Some(K.path(k)), m.trie) {
         let placed := Trie::in_place_recover(m.in_place);
-        trans(
-            _, _, _,
-            Trie::lookup_onto(m.trie, Nil, λ k => Some(K.path(k)), λ p e found => by rw(placed(p, e, found)), λ j k p hj hk => K.path_inj(j, k, by ground(hj, hk)), a),
-            Option::or_none(m.get(a))
-        )
+        Leads {
+            there: λ p e found => by rw(placed(p, e, found)),
+            apart: λ j k p hj hk => K.path_inj(j, k, by ground(hj, hk)),
+        }
     }
+
+    theorem lookup_entries(m: TrieMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) { trans(_, _, _, Trie::lookup_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), a), Option::or_none(m.get(a))) }
+
+    theorem size_to_map(m: TrieMap<K, V>): m.to_map().size() = m.size() { trans(_, _, _, Trie::len_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), λ _ _ _ => Refl()), plus_zero_right(m.size())) }
 
     theorem get_to_map(m: TrieMap<K, V>, a: K): m.to_map().get(a) = m.get(a) { trans(_, _, _, FinMap::get_of(m.entries(), a), lookup_entries(m, a)) }
 
@@ -200,6 +205,10 @@ namespace TrieMap<K: Route, V: Type> {
 
     theorem to_map_keep(m: TrieMap<K, V>, p: K → Bool): m.keep(p).to_map() = m.to_map().keep(p) {
         FinMap::ext(λ a => by ground(get_to_map(m.keep(p), a), get_keep(m, p, a), FinMap::get_keep(m.to_map(), p, a), get_to_map(m, a)))
+    }
+
+    theorem to_map_map_values<W>(m: TrieMap<K, V>, f: K → V → W): m.map_values(f).to_map() = m.to_map().map_values(f) {
+        FinMap::ext(λ a => by ground(TrieMap::get_to_map(m.map_values(f), a), get_map_values(m, f, a), FinMap::get_map_values(m.to_map(), f, a), get_to_map(m, a)))
     }
 
     theorem to_map_merge(m, n: TrieMap<K, V>): m.merge(n).to_map() = m.to_map().merge(n.to_map()) {

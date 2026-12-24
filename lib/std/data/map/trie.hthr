@@ -45,6 +45,14 @@ namespace Trie<V: Type> {
         }
     }
 
+    // How many values there are.
+    fn size(t: Trie<V>) → ℕ {
+        match t {
+            leaf => 0,
+            node(o, _, _) with (left, right) => (if o.is_some() { 1 } else { 0 }) + left + right,
+        }
+    }
+
     // A node, or nothing if there is nothing in it.
     fn branch(o: Option<V>, l, r: Trie<V>) → Trie<V> {
         match o {

@@ -69,6 +69,8 @@ const RESULTS: &[(&str, &str, &str)] = &[
         eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
         cc_rollback_close fenwick_range_sum_spec seg_lookup_modify_other seg_query_modify TreeMap::get_insert \
         TreeMap::get_remove TreeMap::to_map_insert TreeMap::to_map_remove TreeMap::depth_bound \
+        TrieMap::ext TrieMap::to_map_insert TrieMap::to_map_merge TrieMap::to_map_intersect TrieMap::to_map_difference \
+        TrieMap::get_starting_with TrieMap::longest_is_longest \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
 ];
 

@@ -31,16 +31,16 @@ what it gave before. Then the same for `remove`, and that `to_list` is sorted.
 | File in `lib/std/data` | Proved today | In the old file and not here |
 |---|---|---|
 | `tree/wbtree.hthr` (balanced tree) | **replaced** by `tree/tree_map.hthr`: `TreeMap` carries its proofs, and has the lookup laws, the entries in order, that it is balanced and not deep. Only the interval tree still uses the old file | first and last entry, splitting at a key, union and the others, `map`, `filter` |
-| `map/patricia.hthr` (trie on numbers) | lookup of the key just set | lookup of other keys, laws for `remove`; union, intersection and difference; the sorted list |
-| `map/byte_trie.hthr` (trie on bytes) | the laws for set, remove and subtrie | the longest stored prefix, union and the others, the list of keys |
+| `map/patricia.hthr` (trie on numbers), `map/byte_trie.hthr` (trie on bytes) | **replaced** by `map/trie_map.hthr`: `TrieMap` has keys of every type that can be written as bits, and carries its proofs. The lookup laws, `merge`, `intersect` and `difference`, the size, and that two maps with the same values are equal. `map/prefix.hthr`: the keys that begin with a list, and the longest stored one | nodes that skip a stretch without branches |
 | `tree/bit_tree.hthr` (set of numbers) | insert and union | remove, smallest and largest, next and previous member, count, the sorted list |
 | `tree/interval_tree.hthr` | one interval, and an example | `remove`; "some stored interval overlaps this one" and "covers this point" are answered correctly |
 | `hash/robin_hood.hthr` (hash table) | a hit means the entry is stored, for a table that satisfies the invariant | the lookup laws after set and remove, that they keep the invariant, the size |
 | `tree/eytzinger.hthr`, `tree/static_btree.hthr` (search in a sorted array) | the length of the layout, and examples | the search finds the right position |
 
-`map/nat_map.hthr` has the lookup laws, and shows the form that the others should
-take. `map/assoc.hthr` lacks two: removing `k` leaves the other keys alone, and
-what a lookup finds is in the list.
+`map/nat_map.hthr` has the lookup laws, and the e-graph and the congruence closure use
+it. It finds the path of `k` by counting up to `k`, where `TrieMap` halves it.
+`map/assoc.hthr` is gone: `List::lookup`, `put` and `without` in `lib/std/finite/entries.hthr`
+and `tree/around.hthr` have all of its laws.
 
 An old map carried the proof that it is well formed, so its laws needed no
 premise. A new one asks the caller for it (`WBCached(o, t)`, `RHInvariant(m)`).
@@ -81,3 +81,6 @@ sequences are [[heaps-sequences-and-range-trees-laws]].
 
 - 2026-12-24: `lib/std/data/tree/tree_map.hthr` is done. The interval tree keeps the largest end below each node, which turning a branch has to compute again. So it needs the tree of
   `balanced.hthr` with a value at each node that is made from the ones below, or its own copy. Then `wbtree.hthr` can go.
+- 2026-12-24: `lib/std/data/map/trie_map.hthr` is done, and the two old tries are deleted. A key alone in its part of the trie still has a node for each bit, where the Patricia trie had one.
+  A node for a stretch without branches would save that, and only `trie.hthr` would change. `nat_map.hthr` can become a `TrieMap<ℕ, A>` when its users don't build `MNode` themselves
+  (`uf/cc/core.hthr`, `uf/cc/index.hthr` and `vec/array_dense.hthr` do).
