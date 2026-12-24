@@ -5,8 +5,8 @@
 //! fn odd(n: Nat) → Bool { match n { Zero => false, Succ(k) => even(k) } }
 //! ```
 //!
-//! They are one function of a measure, `even#all`, which takes the arguments of
-//! any of them. Those have a type of their own, with a constructor for each member:
+//! They are one function, `even#all`, which takes the arguments of any of them.
+//! Those have a type of their own, with a constructor for each member:
 //!
 //! ```text
 //! inductive even::#arguments { even(n: Nat), odd(n: Nat) }
@@ -17,10 +17,14 @@
 //! ```
 //!
 //! So `odd(n)` is `even#all(odd(n))`, and its equation is that of `even#all`
-//! there. `Result` and the measure are also a `match` on `w`, which is
-//! [Group::choose]. Everything after that is as for one function.
+//! there. `Result` is also a `match` on `w`, which is [Group::choose].
 //!
-//! A call can also hand on the same number, as long as that can't go on forever:
+//! If every call is on a part of a parameter, as here, the recursors of the
+//! types can compute `even#all` ([parts]). Otherwise a number has to get
+//! smaller at each call. This measure is another `match` on `w`, and
+//! everything after that is as for one function.
+//!
+//! With a measure, a call can also hand on the same number, as long as that can't go on forever:
 //! a parser for expressions calls the one for terms on the same text. The members
 //! get ranks then, and what gets smaller is the number first and the rank second.
 use super::*;
@@ -36,23 +40,24 @@ pub(in crate) struct Member<'a> {
     pub lends: Option<Lends>,
     root: s::DeclId,
     body: Index,
-    params: Vec<(Option<s::SymId>, E)>,
-    ret: E,
-    measure: E,
+    pub params: Vec<(Option<s::SymId>, E)>,
+    pub ret: E,
+    /// What gets smaller, if a number has to.
+    measure: Option<E>,
 }
 
 pub(in crate) struct Group<'a> {
     pub members: Vec<Member<'a>>,
-    theorem: bool,
+    pub theorem: bool,
     /// The type of the arguments, its first constructor and its recursor, all at
     /// these universes.
     arguments: E,
-    first_ctor: u32,
+    pub first_ctor: u32,
     rec: u32,
     universes: u32,
     /// The universe of that type, and that of the results.
     level: u32,
-    result: u32,
+    pub result: u32,
     /// How much a rank counts for each member. Empty if every call has a smaller number.
     ranks: Vec<usize>,
     /// The calls that keep the number, by caller and callee. They need ranks.
@@ -91,7 +96,7 @@ impl Group<'_> {
     fn measure_at(&self, a: &mut Arena, ops: Option<[u32; 2]>, w: E) -> Result<E> {
         let mut arms = vec![];
         for (i, m) in self.members.iter().enumerate() {
-            let x = self.ranked(a, ops, i, m.measure)?;
+            let x = self.ranked(a, ops, i, m.measure.ok_or(NO_MEASURE)?)?;
             arms.push(m.abstracted(a, x)?);
         }
         self.choose(a, E::NAT, 0, &arms, w)
@@ -117,16 +122,18 @@ impl Group<'_> {
     }
 
     /// The arguments of a member as one value.
-    fn packed(&self, a: &mut Arena, which: usize, args: &[E]) -> Result<E> {
+    pub fn packed(&self, a: &mut Arena, which: usize, args: &[E]) -> Result<E> {
         let ctor = a.put(S::Global(self.first_ctor + which as u32, self.universes))?;
         a.apply(ctor, args)
     }
 
-    /// A callback for any member. What it is called with is smaller than `here`,
-    /// which is in the context.
-    fn callback(&self, a: &mut Arena, (lt, ops): (u32, Option<[u32; 2]>), here: E) -> Result<E> {
+    /// A callback for any member. If `here` is given, a number in the context,
+    /// then what it is called with is smaller than that.
+    fn callback(&self, a: &mut Arena, here: Option<(Order, E)>) -> Result<E> {
         let w = a.put(S::Var(0))?;
-        let (measure, out) = (self.measure_at(a, ops, w)?, self.result_at(a, w)?);
+        let out = self.result_at(a, w)?;
+        let Some((Order { lt, ops }, here)) = here else { return a.put(S::Pi(self.arguments, out)) };
+        let measure = self.measure_at(a, ops, w)?;
         let (lt, here) = (a.put(S::Global(lt, 0))?, a.shift(here, 1)?);
         let less = a.apply(lt, &[measure, here])?;
         let out = a.shift(out, 1)?;
@@ -147,6 +154,13 @@ impl Group<'_> {
     }
 }
 
+/// What makes a number smaller, and `+` and `*` for the ranks if they are there.
+#[derive(Clone, Copy)]
+struct Order { lt: u32, ops: Option<[u32; 2]> }
+
+/// Some call isn't on a part of a parameter, and no measure is given.
+pub(in crate) const NO_MEASURE: &str = "these functions need a measure";
+
 /// `a`, `b` and `c`, each as code.
 fn listed<'n>(names: impl Iterator<Item = &'n str>) -> String {
     let names: Vec<_> = names.map(|n| format!("`{n}`")).collect();
@@ -160,21 +174,22 @@ fn listed<'n>(names: impl Iterator<Item = &'n str>) -> String {
 fn operations(module: &Module) -> Option<[u32; 2]> { module.operations().map(|ops| [ops[0], ops[1]]) }
 
 impl Elab<'_, '_> {
-    /// Call a member, given the callback and the arguments: prove that a number
-    /// gets smaller, or that it stays and the rank does.
+    /// Call a member, given the callback and the arguments. With a measure, prove
+    /// that it gets smaller, or that it stays and the rank does.
     pub(super) fn call_member(&mut self, group: &Group<'_>, which: usize, ((f, ty), args): ((E, E), &[E]),
         failed: &dyn Fn(Box<Error>) -> Box<Error>, d: usize) -> Result<E>
     {
         let ops = operations(self.module);
         let own = self.measured.and_then(|m| group.members.iter().position(|g| std::ptr::eq(g.header, m.header))).ok_or("expected a member")?;
         let w = group.packed(self.a, which, args)?;
+        let Some(measure) = group.members[which].measure else { return self.a.put(S::App(f, w)) };
         let ty = self.a.whnf(self.module, ty, d)?;
         let S::Pi(_, rest) = self.a.get(ty) else { return Err("expected a callback".into()) };
         let rest = self.a.sub(rest, w)?;
         let S::Pi(goal, _) = self.a.get(rest) else { return Err("expected a callback".into()) };
         let S::App(less, old) = self.a.get(goal) else { return Err("expected an order".into()) };
         let S::App(lt, _) = self.a.get(less) else { return Err("expected an order".into()) };
-        let new = self.a.instantiate(group.members[which].measure, args)?;
+        let new = self.a.instantiate(measure, args)?;
         // The numbers alone, which any message is about.
         let before = group.unranked(self.a, old);
         let after = self.a.put(S::Succ(before))?;
@@ -250,9 +265,10 @@ impl Module {
         }
         // Without ranks first. The calls that need them show which.
         let mut ranks = vec![];
+        let measured = ids.iter().all(|&id| measure_for(ast, id).is_some());
         let batch = loop {
             let mut again = None;
-            let made = self.publish_measured(accept, |module, means| {
+            let made = self.publish_measured(accept, measured, |module, means| {
                 let made = module.elaborate_group(ast, ids, &names, theorem, &ranks, means, scratch)?;
                 made.map_err(|found| { again = Some(found); "ranks".into() })
             });
@@ -302,7 +318,7 @@ impl Module {
         ctx.clear();
         children.clear();
         arena.levels.bind(ast, &[h])?;
-        self.around(ast, id, |module| Elab::new(ast, module, arena, ctx, children).measured_header(h, theorem, *ret, measure).map(|_| ()))
+        self.around(ast, id, |module| Elab::new(ast, module, arena, ctx, children).measured_header(h, theorem, *ret, Some(measure)).map(|_| ()))
     }
 
     fn arguments_name(first: &str) -> String { format!("{first}::#arguments") }
@@ -397,10 +413,11 @@ impl Module {
         result
     }
 
-    /// The declarations of a group, or the ranks that it needs.
+    /// The declarations of a group, or the ranks that it needs. Without `means`
+    /// every call has to be on a part of a parameter.
     #[allow(clippy::too_many_arguments)]
     fn elaborate_group(&mut self, ast: &s::Ast<'_>, ids: &[s::DeclId], names: &[String], theorem: bool, ranks: &[usize],
-        means: &Means, scratch: &mut Scratch) -> Result<std::result::Result<Batch, Vec<usize>>>
+        means: Option<&Means>, scratch: &mut Scratch) -> Result<std::result::Result<Batch, Vec<usize>>>
     {
         let Scratch { arena, ctx, memo, children } = scratch;
         arena.reset();
@@ -423,7 +440,7 @@ impl Module {
         let arguments = arena.put(S::Global(id, universes))?;
         let mut group = Group { members: vec![], theorem, arguments, first_ctor, rec, universes, level, result: 0, ranks: ranks.to_vec(), level_calls: RefCell::default() };
         for (ctor, (&(id, h, ret_expr, body), name)) in (first_ctor..).zip(headers.iter().zip(names)) {
-            let measure = measure_for(ast, id).ok_or("expected a measure")?;
+            let measure = means.map(|_| measure_for(ast, id).ok_or(NO_MEASURE)).transpose()?;
             let (member, result) = self.around(ast, id, |module| {
                 ctx.clear();
                 let mut el = Elab::new(ast, module, arena, ctx, children);
@@ -449,12 +466,12 @@ impl Module {
 
         // Then the bodies, each with a callback for all of them.
         let ops = operations(self);
-        let order = (means.laws.lt, ops);
+        let order = means.map(|m| Order { lt: m.laws.lt, ops });
         arena.itself = Some(Itself { names: group.members.iter().map(|m| (ast[m.header.name.kind].to_owned(), m.params.len())).collect(), together: Some(first_ctor) });
-        let mut arms = vec![];
+        let (mut arms, mut bodies) = (vec![], vec![]);
         for (i, m) in group.members.iter().enumerate() {
-            let here = group.ranked(arena, ops, i, m.measure)?;
-            let callback = group.callback(arena, order, here)?;
+            let here = match (order, m.measure) { (Some(order), Some(x)) => Some((order, group.ranked(arena, ops, i, x)?)), _ => None };
+            let callback = group.callback(arena, here)?;
             let body = self.around(ast, m.root, |module| {
                 ctx.clear();
                 ctx.extend(m.params.iter().copied());
@@ -462,6 +479,7 @@ impl Module {
                 el.locals.extend((0..m.header.params.len()).filter(|&j| m.header.params[j].kind.mode == Mode::Inst));
                 el.measured_body(Measured { header: m.header, measure: m.measure, group: Some(&group) }, callback, group.theorem, m.ret, m.body, m.lends.as_ref())
             })?;
+            bodies.push(body);
             let arm = arena.put(S::Lam(callback, body))?;
             arms.push(m.abstracted(arena, arm)?);
         }
@@ -479,8 +497,9 @@ impl Module {
         // One function for all of them.
         let univ_params = arena.levels.generalize()?;
         let w = arena.put(S::Var(0))?;
-        let (ret, measure) = (group.result_at(arena, w)?, group.measure_at(arena, ops, w)?);
-        let callback = group.callback(arena, order, measure)?;
+        let ret = group.result_at(arena, w)?;
+        let measure = order.map(|order| Ok::<_, Box<Error>>((order, group.measure_at(arena, ops, w)?))).transpose()?;
+        let callback = group.callback(arena, measure)?;
         let body = {
             let out = arena.shift(ret, 1)?;
             let goal = arena.put(S::Pi(callback, out))?;
@@ -490,17 +509,49 @@ impl Module {
             let choice = group.choose(arena, goal, level, &arms, w)?;
             arena.put(S::App(choice, rec))?
         };
+        let shared = format!("{}#all", names[0]);
+        let first = self.tactics.as_ref().unwrap().env.len() as u32;
+        let all = first + u32::from(!theorem);
+        let at = ast[group.members[0].body].span;
+        // The arms of the shared function, and of the proof of its equation.
+        let on_parts = if means.is_some() { None } else {
+            let ls = (0..univ_params).map(|i| arena.levels.put(KL::param(i))).collect::<Result<_>>()?;
+            let ls = arena.levels.list(ls)?;
+            let function = arena.put(S::Global(all, ls))?;
+            for x in &mut bodies {
+                *x = arena.sub(*x, function)?;
+                *x = arena.zonk(*x)?;
+            }
+            for p in group.members.iter_mut().flat_map(|m| &mut m.params) { p.1 = arena.zonk(p.1)?; }
+            ctx.clear();
+            let found = Elab::new(ast, self, arena, ctx, children).on_parts(&group, &bodies, function)?.ok_or_else(|| err_at(at, NO_MEASURE))?;
+            let run = group.choose(arena, ret, group.result, &found.arms, w)?;
+            Some((function, run, found.proofs))
+        };
         let mut memo = HashMap::default();
         let mut export = |arena: &mut Arena, x: E| -> Result<KE> {
             let x = arena.zonk(x)?;
             arena.kernel_expr(x, &mut memo, 0)
         };
-        let shared = format!("{}#all", names[0]);
-        let first = self.tactics.as_ref().unwrap().env.len() as u32;
-        let whole = Definition { name: &shared, universes: univ_params, theorem, doms: vec![export(arena, group.arguments)?], ret: export(arena, ret)?, measure: export(arena, measure)?,
+        let measure = measure.map(|m| export(arena, m.1)).transpose()?;
+        let whole = Definition { name: &shared, universes: univ_params, theorem, doms: vec![export(arena, group.arguments)?], ret: export(arena, ret)?,
             callback: export(arena, callback)?, body: export(arena, body)? };
-        let at = ast[group.members[0].body].span;
-        let mut decls = whole.declare(self, means, at).map_err(|e| {
+        let declared = match (means, measure, on_parts) {
+            (Some(means), Some(measure), _) => whole.declare(self, means, &measure, at),
+            (_, _, Some((function, run, proofs))) => {
+                let right = arena.sub(body, function)?;
+                let left = arena.put(S::App(function, w))?;
+                let holds = arena.put(S::Id(ret, left, right))?;
+                let proof = if theorem { None } else {
+                    let proof = group.choose(arena, holds, group.result, &proofs, w)?;
+                    Some([export(arena, right)?, export(arena, proof)?])
+                };
+                let run = export(arena, run)?;
+                whole.declare_computed(self, run, proof, at)
+            }
+            _ => Err(NO_MEASURE.into()),
+        };
+        let mut decls = declared.map_err(|e| {
             // Each member's own part says which of them is wrong.
             let env = &self.tactics.as_ref().unwrap().env;
             let wrong = arms.iter().zip(&group.members).find(|(arm, _)| export(arena, **arm).is_ok_and(|x| env.infer(univ_params, &x, GAS).is_err()));
@@ -508,8 +559,7 @@ impl Module {
         })?;
         let mut about = vec![(decls.len() - 1, (!theorem).then(|| format!("{shared}_eq")), at)];
 
-        // Each member is the shared function at its number.
-        let all = first + u32::from(!theorem);
+        // Each member is the shared function at its arguments.
         let own_first = first + decls.len() as u32;
         let (mut functions, mut equations) = (vec![], vec![]);
         for (i, m) in group.members.iter().enumerate() {

@@ -8,6 +8,8 @@ use super::{HashMap, loops, print::Itself,
 mod call;
 pub(super) use call::Measured;
 mod group;
+pub(super) use group::NO_MEASURE;
+mod parts;
 mod equation;
 mod walk;
 use heather_k1_omega::NatArithLemmas;
@@ -330,7 +332,6 @@ struct Definition<'a> {
     universes: u16,
     doms: Vec<KE>,
     ret: KE,
-    measure: KE,
     /// The type of the callback, and the body under it.
     callback: KE,
     body: KE,
@@ -355,8 +356,8 @@ fn own(id: u32, universes: u16) -> KE { Const(id, (0..universes).map(KL::param).
 impl Definition<'_> {
     /// Declare `f#step`, `f`, `f#agrees` and `f_eq`, or only `f` for a theorem.
     /// The view for tactics gets them too.
-    fn declare(&self, module: &mut Module, Means { laws, sup }: &Means, at: Span) -> Result<Vec<k::Decl>> {
-        let &Self { universes, ref doms, ref ret, ref measure, ref callback, ref body, .. } = self;
+    fn declare(&self, module: &mut Module, Means { laws, sup }: &Means, measure: &KE, at: Span) -> Result<Vec<k::Decl>> {
+        let &Self { universes, ref doms, ref ret, ref callback, ref body, .. } = self;
         let env = &mut module.tactics.as_mut().unwrap().env;
         // The universes of a result, and of a result for any arguments.
         let level = sort_of(env, universes, doms, ret)?;
@@ -399,6 +400,32 @@ impl Definition<'_> {
         })?;
         let mut decls = vec![step_decl, decl];
         decls.extend(equations);
+        Ok(decls)
+    }
+
+    /// The same for a function that something else computes than a measure. The
+    /// body is under the parameters, as are the right side of the equation and
+    /// its proof.
+    fn declare_computed(&self, module: &mut Module, run: KE, equation: Option<[KE; 2]>, at: Span) -> Result<Vec<k::Decl>> {
+        let &Self { universes, ref doms, ref ret, ref callback, ref body, .. } = self;
+        let env = &mut module.tactics.as_mut().unwrap().env;
+        let def = |ty: KE, body: KE, reducible| k::Decl::Def { univ_params: universes, ty: kbind(doms, ty, false), body: kbind(doms, body, true), reducible };
+        let whole = def(ret.clone(), run, !self.theorem);
+        let Some([right, proof]) = equation else { return Ok(vec![whole]) };
+        let first = env.len() as u32;
+        let given: Vec<_> = (0..doms.len()).rev().map(kv).collect();
+        let step = def(Pi(callback.clone(), kshift(ret, 1)?).expr(), Lam(callback.clone(), body.clone()).expr(), true);
+        let function = own(first + 1, universes);
+        let once = own(first, universes).apps(given.iter().cloned()).app(function.clone());
+        let agrees = def(Id(ret.clone(), once, right.clone()).expr(), Refl(ret.clone(), right.clone()).expr(), false);
+        let equation = def(Id(ret.clone(), function.apps(given), right).expr(), proof, false);
+        let decls = vec![step, whole, agrees, equation];
+        for decl in &decls {
+            // The arena checks the proofs before anything is published.
+            let k::Decl::Def { ty, reducible, .. } = decl else { unreachable!() };
+            let view = if *reducible { decl.clone() } else { k::Decl::Axiom { univ_params: universes, ty: ty.clone() } };
+            env.add(&view, GAS).map_err(|e| Error::kernel(e, crate::REJECTED).at(at))?;
+        }
         Ok(decls)
     }
 }
@@ -448,8 +475,8 @@ impl Module {
         let step_name = format!("{name}#step");
         if !theorem { self.fresh(&step_name).map_err(|e| e.at(h.name.span))?; }
 
-        let Batch { first, universes, loops, .. } = self.publish_measured(accept, |module, means| {
-            module.elaborate_decreases(ast, h, theorem, ret_expr, body_expr, measure_expr, means, scratch)
+        let Batch { first, universes, loops, .. } = self.publish_measured(accept, true, |module, means| {
+            module.elaborate_decreases(ast, h, theorem, ret_expr, body_expr, measure_expr, means.unwrap(), scratch)
         })?;
         let modes = modes(ast, h, theorem);
         if theorem {
@@ -472,16 +499,19 @@ impl Module {
         self.declare_notation(ast, h, fn_id)
     }
 
-    /// Install what recursion along a measure needs, and publish what `build`
-    /// makes with it. If anything fails, nothing is left behind.
-    fn publish_measured(&mut self, accept: &mut impl FnMut(Checked), build: impl FnOnce(&mut Self, &Means) -> Result<Batch>) -> Result<Batch> {
+    /// Publish what `build` makes. If there is a measure, install what recursion
+    /// along it needs first. If anything fails, nothing is left behind.
+    fn publish_measured(&mut self, accept: &mut impl FnMut(Checked), measured: bool,
+        build: impl FnOnce(&mut Self, Option<&Means>) -> Result<Batch>) -> Result<Batch>
+    {
         // Stage NatArithLemmas + Acc/nat_lt_wf support atomically.
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = state.omega.is_none();
         let new_decreases = state.decreases.is_none();
         state.dispatching = true;
-        let prepared = (|| -> Result<Means> {
+        let prepared = (|| -> Result<Option<Means>> {
             self.sync_tactics_env(&mut state)?;
+            if !measured { return Ok(None) }
             if new_omega {
                 let (laws, block) = NatArithLemmas::install_with_decls(&mut state.env)?;
                 state.pending.extend(block);
@@ -492,12 +522,12 @@ impl Module {
                 let sup = install_support(&mut state, &laws)?;
                 state.decreases = Some(sup);
             }
-            Ok(Means { laws, sup: state.decreases.unwrap() })
+            Ok(Some(Means { laws, sup: state.decreases.unwrap() }))
         })();
         self.tactics = Some(state);
 
         let result = prepared.and_then(|means| {
-            let batch = build(self, &means)?;
+            let batch = build(self, means.as_ref())?;
             // Arena rejection must take the same rollback path as K1
             // rejection, before any declaration reaches the callback.
             self.settled()?;
@@ -593,7 +623,8 @@ impl Module {
         arena.levels.bind(ast, &[h])?;
 
         let mut el = Elab::new(ast, self, arena, ctx, children);
-        let (ret, measure, lends) = el.measured_header(h, theorem, ret_expr, measure_expr)?;
+        let (ret, measure, lends) = el.measured_header(h, theorem, ret_expr, Some(measure_expr))?;
+        let measure = measure.ok_or(NO_MEASURE)?;
         let k = h.params.len();
 
         // In the body the function is a callback, which also takes a proof
@@ -608,7 +639,7 @@ impl Module {
             callback = el.a.put(S::Pi(dom, callback))?;
         }
         el.a.itself = Some(Itself { names: vec![(ast[h.name.kind].to_owned(), k)], together: None });
-        let body = el.measured_body(Measured { header: h, measure, group: None }, callback, theorem, ret, body_expr, lends.as_ref())?;
+        let body = el.measured_body(Measured { header: h, measure: Some(measure), group: None }, callback, theorem, ret, body_expr, lends.as_ref())?;
 
         let universes = el.a.levels.generalize()?;
         let mut found = std::mem::take(&mut el.loops);
@@ -647,27 +678,27 @@ impl Module {
                 .map_err(|e| Error::kernel(e, "K1 rejected a loop").at(at))?;
         }
         let name = ast[h.name.kind];
-        decls.extend(Definition { name, universes, doms, ret, measure, callback, body, theorem }.declare(self, means, at)?);
+        decls.extend(Definition { name, universes, doms, ret, callback, body, theorem }.declare(self, means, &measure, at)?);
         let about = vec![(decls.len() - 1, (!theorem).then(|| format!("{name}_eq")), at)];
         Ok(Batch { decls, first, universes, loops, about })
     }
 }
 
 impl<'a> Elab<'a, '_> {
-    /// The parameters, the result and the measure, which has to be a number.
-    fn measured_header(&mut self, h: &'a s::Header, theorem: bool, ret_expr: Index, measure_expr: Index) -> Result<(E, E, Option<Lends>)> {
+    /// The parameters, the result and any measure, which has to be a number.
+    fn measured_header(&mut self, h: &'a s::Header, theorem: bool, ret_expr: Index, measure_expr: Option<Index>) -> Result<(E, Option<E>, Option<Lends>)> {
         self.naming = Some((h.name.kind, "declaration"));
         let _ = self.header(h, !theorem)?;
         let mut ret = if theorem { self.claimed(ret_expr, &h.params)? } else { self.ty(ret_expr, 0)?.0 };
         let lends = if theorem { None } else { Lends::of(self.ast, &h.params, ret_expr) };
         if let Some(lends) = &lends { ret = self.returned(ret, lends.answers(), &self.lent_params(&h.params))?; }
-        let measure = self.measure(measure_expr, 0).map_err(|e| {
+        let measure = measure_expr.map(|x| self.measure(x, 0).map_err(|e| {
             Box::new(Error {
-                span: if e.span.end == 0 { self.ast[measure_expr].span } else { e.span },
+                span: if e.span.end == 0 { self.ast[x].span } else { e.span },
                 message: format!("{NO_NUMBER}: {}", e.message),
                 resource: e.resource, shown: None,
             })
-        })?;
+        })).transpose()?;
         self.resolve()?;
         self.all_filled()?;
         Ok((ret, measure, lends))

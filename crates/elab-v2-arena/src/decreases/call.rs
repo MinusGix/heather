@@ -2,12 +2,13 @@
 use super::super::*;
 use super::{NOT_SMALLER, group::Group};
 
-/// The function being defined by a measure, while its body is elaborated.
+/// The function being defined by a measure, or together with others, while its
+/// body is elaborated.
 #[derive(Clone, Copy)]
 pub(in crate) struct Measured<'a> {
     pub header: &'a s::Header,
-    /// The measure, in the scope of the parameters.
-    pub measure: E,
+    /// Any measure, in the scope of the parameters.
+    pub measure: Option<E>,
     /// The functions that are defined together with it, itself included.
     pub group: Option<&'a Group<'a>>,
 }

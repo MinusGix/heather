@@ -291,11 +291,14 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   ```heather
   fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }
   fn odd(n: Nat) → Bool { match n { Zero => false, Succ(k) => even(k) } }
-  theorem next(n: Nat): even(Succ(n)) = odd(n) { even_eq(Succ(n)) }
+  theorem next(n: Nat): even(Succ(n)) = odd(n) { Refl() }
   ```
 
-  `Refl()` computes `even(4)`, but proves `next` no more than for other functions with a
-  measure. [together.hthr](../crates/k1-cli/tests/together.hthr) has more, with a small parser.
+  `Refl()` proves `next` because every call is on a part of the parameter, or on a part of a
+  part. Functions that go by a number, or that write `decreases`, compute only for known
+  values such as `even(4)`. For the others, `even_eq(Succ(n))` is the step.
+  [together_parts.hthr](../crates/k1-cli/tests/together_parts.hthr) has an example of each
+  form, and [together.hthr](../crates/k1-cli/tests/together.hthr) a small parser.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure

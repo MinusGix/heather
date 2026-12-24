@@ -1183,7 +1183,7 @@ impl Arena {
         stack.truncate(extra);
         Ok(Some(value))
     }
-    fn index_domains(
+    pub(super) fn index_domains(
         &mut self,
         module: &Module,
         id: u32,
@@ -1224,7 +1224,7 @@ impl Arena {
         self.parts.retain(|p| p.0 < start);
         Ok(body)
     }
-    fn bind_pi(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
+    pub(super) fn bind_pi(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
         for &(name, t) in ds.iter().rev() { body = self.binder(Pi(t, body), name)? }
         Ok(body)
     }
@@ -2408,7 +2408,7 @@ impl Elab<'_, '_> {
     }
 
     // The induction hypotheses of a constructor with its fields at `start`.
-    fn push_children(
+    pub(super) fn push_children(
         &mut self, children: &[(usize, u16, usize)], start: usize, motives: &[E], params: usize,
     ) -> Result<()> {
         for &(pos, child, arity) in children {

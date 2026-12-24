@@ -217,6 +217,12 @@ impl Module {
         if let Item::Mutual(ids) = &ast[root].kind.item && ast.is_recursion(root) && ids.iter().any(|&id| decreases::measure_for(ast, id).is_none()) {
             let ids = ids.clone();
             if self.parameters_failed(ast, &ids)? { return Err("a parameter has an error".into()) }
+            if ids.iter().all(|&id| decreases::measure_for(ast, id).is_none()) {
+                match self.elaborated(ast, root, accept, scratch) {
+                    Err(e) if e.message == decreases::NO_MEASURE => {}
+                    result => return result,
+                }
+            }
             return self.with_measures(ast, root, &ids, accept, scratch)
         }
         self.elaborated(ast, root, accept, scratch).or_else(|e| {

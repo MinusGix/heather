@@ -593,8 +593,8 @@ impl Elab<'_, '_> {
         let mut facts = vec![];
         if matches!(c.shape, Shape::Bit) {
             facts.push(e);
-            if let Some(m) = self.measured {
-                let m = self.a.shift(m.measure, (self.ctx.len() - m.header.params.len()) as u32)?;
+            if let Some(m) = self.measured && let Some(measure) = m.measure {
+                let m = self.a.shift(measure, (self.ctx.len() - m.header.params.len()) as u32)?;
                 facts.extend(self.positive_measure(&c, yes, e, m)?);
             }
         } else {

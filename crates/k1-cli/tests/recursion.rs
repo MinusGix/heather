@@ -82,6 +82,13 @@ fn neighbours_call_each_other() {
     assert!(ok, "{text}");
 }
 
+/// They compute on `Succ(k)` as one function does, if each call is on a part.
+#[test]
+fn neighbours_compute_on_parts() {
+    let (ok, text) = check("together-parts", &[include_str!("together_parts.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
 /// What is made for a group isn't counted.
 #[test]
 fn a_group_counts_as_what_is_written() {
