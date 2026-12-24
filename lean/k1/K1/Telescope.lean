@@ -362,8 +362,8 @@ theorem stack_same (ts : List Expr) (as : List V) (ρ ρ' : Env) :
 
 /-! ## The arguments of a typed application -/
 
-theorem Fits.args {f : Expr} {args : List Expr} {ρ : Env} (h : Fits ν γ ρ (apps f args)) :
-    Fits ν γ ρ f ∧ ∀ a ∈ args, Fits ν γ ρ a := by
+theorem Fits.args {u : Nat} {f : Expr} {args : List Expr} {ρ : Env} (h : Fits u ν γ ρ (apps f args)) :
+    Fits u ν γ ρ f ∧ ∀ a ∈ args, Fits u ν γ ρ a := by
   induction args generalizing f with
   | nil => exact ⟨h, nofun⟩
   | cons a as ih =>
@@ -372,7 +372,7 @@ theorem Fits.args {f : Expr} {args : List Expr} {ρ : Env} (h : Fits ν γ ρ (a
 
 /-- They are in the domains of the function's own type, whatever type the term
 was given on the way. -/
-theorem Fits.fit {f : Expr} {args : List Expr} {ρ : Env} (h : Fits ν γ ρ (apps f args))
+theorem Fits.fit {u : Nat} {f : Expr} {args : List Expr} {ρ : Env} (h : Fits u ν γ ρ (apps f args))
     (hf : eval ν γ ρ f ∈' piT T ρ' k) (len : args.length = T.length) :
     Fit T ρ' (args.map (eval ν γ ρ)) := by
   induction args generalizing f T ρ' k with
