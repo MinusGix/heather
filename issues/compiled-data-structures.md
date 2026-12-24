@@ -16,11 +16,12 @@ arithmetic solver were there too.
 
 Today the structures are ordinary library code (`lib/std/data/hash/swiss_table.hthr`,
 `robin_hood.hthr`, `lib/std/data/tree/fenwick.hthr`, …) and nothing compiles them. The new compiler
-takes functions on words and lists that don't call others, and can't compile an in-place sort yet.
+takes functions on words and lists that don't call others. It compiles an in-place sort
+(`lib/native/examples/sort.hthr`), without a proof that the result is sorted ([[sort-sorted-out-correct]]).
 
 ## What should happen
 
-`docs/native/compiler-design.md` part E ends with an in-place sort, a hash table and a growable buffer.
+`docs/native/compiler-design.md` part E ends with an in-place sort, a hash table and a growable buffer. The sort is there.
 After those, the rest is a good test of whether ordinary library code compiles well:
 
 - One source for each structure. Before, each had a second version written for the compiler, and mostly
