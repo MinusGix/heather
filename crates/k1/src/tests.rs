@@ -113,6 +113,40 @@ fn canonical_floors_and_offsets() {
     assert_eq!(p1.subst(&[]), Err(Error::Level));
 }
 
+/// Levels are compared by their written form. That must be the same as
+/// comparing their values for every choice of the parameters. Both kernels
+/// share this code, so comparing them with each other can't find a mistake.
+#[test]
+fn levels_mean_what_they_compute() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed >> 11) % n };
+    let mut level = || (0..below(4)).fold(L::constant(below(4)), |l, _| {
+        l.max(&L::param(below(3) as u16).add(below(4)).unwrap())
+    });
+    // Offsets are at most 3 and floors at most 6, so 8 tells any two apart.
+    let points: Vec<[u64; 3]> = (0..729).map(|i| [i % 9, i / 9 % 9, i / 81]).collect();
+    let value = |l: &L, at: &[u64; 3]| l.offsets().iter().fold(l.floor(), |n, &(p, k)| n.max(at[p as usize] + k));
+    let (mut below_or_equal, mut same) = (0, 0);
+    for _ in 0..3000 {
+        let (a, b, args) = (level(), level(), [level(), level(), level()]);
+        assert!(a.validate(3).is_ok());
+        let holds = |f: &dyn Fn(u64, u64) -> bool| points.iter().all(|at| f(value(&a, at), value(&b, at)));
+        assert_eq!(a.is_leq(&b), holds(&|x, y| x <= y), "{a:?} <= {b:?}");
+        assert_eq!(a == b, holds(&|x, y| x == y), "{a:?} = {b:?}");
+        below_or_equal += u32::from(a.is_leq(&b));
+        same += u32::from(a == b);
+        let (max, next, other) = (a.max(&b), a.succ().unwrap(), a.subst(&args).unwrap());
+        for at in &points {
+            assert_eq!(value(&max, at), value(&a, at).max(value(&b, at)));
+            assert_eq!(value(&next, at), value(&a, at) + 1);
+            let inner = [0, 1, 2].map(|i| value(&args[i], at));
+            assert_eq!(value(&other, at), value(&a, &inner), "{a:?} at {args:?}");
+        }
+        assert!(max.validate(3).is_ok() && next.validate(3).is_ok() && other.validate(3).is_ok());
+    }
+    assert!(below_or_equal > 300 && same > 30);
+}
+
 #[test]
 fn polymorphic_identity_and_absolute_globals() {
     let mut env = Env::default();
@@ -1180,6 +1214,9 @@ fn a_vacant_id_is_unknown_until_it_is_filled() {
     assert_eq!(env.fill(1, &axiom(Nat.expr()), GAS), Err(Error::InvalidBlock));
     assert_eq!(env.len(), 3);
     assert_eq!(env.def_eq(0, &Const(0, vec![]).expr(), &Const(1, vec![]).expr(), GAS), Ok(true));
+    // The last one may be filled too, with nothing after it.
+    env.leave(4);
+    assert_eq!(env.fill(3, &alias(1), GAS), Ok(3..4));
 }
 
 #[test]
@@ -1193,4 +1230,37 @@ fn equal_spellings_with_universes_are_not_evaluated() {
     assert_eq!(env.def_eq(0, &at(z()), &at(z()), 200), Ok(true));
     // Another universe is another spelling, so this has to count.
     assert_eq!(env.def_eq(0, &at(z()), &at(L::constant(1)), 200), Err(Error::Fuel));
+}
+
+/// A step that reads or copies a large number or level pays by its size. A
+/// file of 2 MB with one number could otherwise keep a replay busy for hours.
+#[test]
+fn large_atoms_cost_more_fuel() {
+    let big = |words: usize| { let mut n = vec![0; words]; n[words - 1] = 1; NatBig(n).expr() };
+    let wide = |params: u16| (0..params).fold(z(), |l, i| l.max(&L::param(i)));
+    // Take one off, and drop the result.
+    let step = |n: Expr| ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), zero())), n).expr();
+    let env = Env::default();
+    for (small, large) in [(big(2), big(1600)), (Sort(wide(2)).expr(), Sort(wide(1600)).expr())] {
+        assert!(env.infer(1600, &small, 1).is_ok());
+        assert_eq!(env.infer(1600, &large, 100), Err(Error::Fuel));
+        assert!(env.infer(1600, &large, 101).is_ok());
+    }
+    let need = |n: Expr| (0..).find(|&gas| env.whnf(0, &step(n.clone()), gas).is_ok()).unwrap();
+    // Once to infer the number's type, and once to take one off.
+    assert_eq!(need(big(1600)) - need(big(2)), 200);
+    // Two equal numbers, each written out.
+    assert_eq!(env.def_eq(0, &big(2), &big(2), 20), Ok(true));
+    assert_eq!(env.def_eq(0, &big(1600), &big(1600), 200), Err(Error::Fuel));
+    assert_eq!(env.def_eq(0, &big(1600), &big(1600), 2000), Ok(true));
+}
+
+/// The context of a reduction is checked like everything else.
+#[test]
+fn reduction_needs_a_context_of_types() {
+    let env = Env::default();
+    assert_eq!(env.whnf_in(0, &[nat()], &Succ(var(0)).expr(), 1000), Ok(Succ(var(0)).expr()));
+    for ctx in [vec![NatLit(0).expr()], vec![nat(), var(0)], vec![Sort(L::param(0)).expr()], vec![var(0)]] {
+        assert!(matches!(env.whnf_in(0, &ctx, &nat(), 1000), Err(Error::Mismatch | Error::Expected(_) | Error::Level | Error::Unbound(0))), "{ctx:?}");
+    }
 }

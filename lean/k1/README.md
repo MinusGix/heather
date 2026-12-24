@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,248 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,258 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -143,7 +143,7 @@ J whose path computes to the loop slot. All three cases remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,248 public theorems are checked without admitted proofs or project axioms.
+All 1,258 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -152,8 +152,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
 | `propext`, `Quot.sound` | 1,128 | 235 | 13 | 134 | 89 | 584 | 19 |
-| `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,248 | 296 | 26 | 135 | 90 | 593 | 23 |
+| `propext`, `Classical.choice`, `Quot.sound` | 51 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Total | 1,258 | 296 | 26 | 135 | 90 | 593 | 23 |
+
+On 2026-12-24 `K1.Sets` got ten theorems about [families and records](#mutual-indexed-families-and-records).
+A build from scratch and both audits above passed with Lean 4.19.0, over 11,725
+declarations in 43 modules. The ten use choice, as `K1.Sets` does throughout.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
 private helpers. All 11 use exactly `propext` and `Quot.sound`. The
@@ -4041,8 +4045,8 @@ appSet r (pairSet a f) = s a f (lamSet (B a) fun b => appSet r (appSet f b))
 ```
 
 Constant C and a step ignoring f give ordinary initiality. B, C and s
-are Lean functions on sets. Indexed and mutual inductives, translation
-from nominal declarations and syntactic W rules remain open.
+are Lean functions on sets. Translation from nominal declarations and
+syntactic W rules remain open.
 
 ### Streams
 
@@ -4052,6 +4056,31 @@ typed head and tail, and a unique unfold satisfying both observation
 equations for any Lean state type and transition with outputs in A.
 Connecting this finality result to nominal checking, syntax and projection
 reduction remains open.
+
+### Mutual indexed families and records
+
+These are the sets that `IndBlock` and `CoIndDecl` need. Nothing connects them to
+the syntax yet. The [plan](../../docs/kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)
+says what that takes.
+
+`treeSet A B o t z` is a whole mutual block at once. A label in A is a constructor with
+its plain fields, B(a) are its recursive positions, `o a` is the member and the indices
+that it builds, and `t a b` those of the child at b. So z is a member with its indices.
+
+* `tree_sup` is the constructor. `tree_rec` is the recursor with its ι equation, for a
+  motive in any universe.
+* `tree_inv` and `tree_index_unique` say that a tree determines its label, its children
+  and its index.
+* `tree_restrict` drops the labels that no tree at z can reach. With it
+  `treeSet_mem_ULevel` puts each member in its own universe, also when another
+  member of the block is larger. It asks nothing of the size of the indices.
+* `piSet_domain` says that a function determines its domain.
+
+`recordSet O B t z` is a coinductive record at index z, with its plain observations in
+O(z) and a child at index `t z b` for each b in B(z). An element gives an answer at every
+finite depth. `record_observe` types the projections, and `record_corec` gives `Corec` with
+its computation rules, for states in any universe. K1 has no rule that makes two
+producers equal, so nothing here says that the producer is unique.
 
 ## Nominal declarations
 
