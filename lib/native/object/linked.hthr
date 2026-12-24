@@ -23,8 +23,10 @@ import self::write;
 
 namespace Elf {
     // The bytes are in memory from `la` on, the thread may run them, and they are in the lower
-    // half of the addresses, where Linux puts programs.
+    // half of the addresses, where Linux puts programs. The processor has what the compiler
+    // writes code for, and the thread may use it.
     struct Loaded(own: Rights, la: Linear, code: List<u8>) {
+        offers: Native::Target::Offered(Native::Target::usual, own.features),
         there: Rights::Holds(own, la, code),
         low: BitVec::toNat(la) + len(code) < pow(2, 47)
     }
@@ -61,7 +63,7 @@ namespace Elf {
     theorem loaded_parts(own: Rights, la: Linear, xs, ys: List<u8>, h: Loaded(own, la, append(xs, ys))): Pair<Loaded(own, la, xs), Loaded(own, BitVec::add(la, BitVec::ofNat(len(xs))), ys)> {
         let two := Native::held_parts(own, xs, ys)(la, h.there);
         have reach: BitVec::toNat(la) + len(xs) < pow(2, 47) := in_reach(_, _, _, _, _, h.low, len_append(xs, ys));
-        (Loaded::mk(two.fst, reach), Loaded::mk(eq_subst_r(λ(n: Nat) => Rights::Holds(own, BitVec::add(la, BitVec::ofNat(n)), ys), length_same(xs), two.snd), eq_subst_l(λ(n: Nat) => n + len(ys) < pow(2, 47), place_number(la, len(xs), reach), after_reach(_, _, _, _, _, h.low, len_append(xs, ys)))))
+        (Loaded::mk(h.offers, two.fst, reach), Loaded::mk(h.offers, eq_subst_r(λ(n: Nat) => Rights::Holds(own, BitVec::add(la, BitVec::ofNat(n)), ys), length_same(xs), two.snd), eq_subst_l(λ(n: Nat) => n + len(ys) < pow(2, 47), place_number(la, len(xs), reach), after_reach(_, _, _, _, _, h.low, len_append(xs, ys)))))
     }
 
     // Where the code of a file that we write starts. Section 2 has it.
@@ -84,7 +86,7 @@ namespace Elf {
     // ## The assumption can hold
     // Every file that we write can be linked and loaded at any place in the lower half with
     // enough room after it. So `Linked` contradicts nothing.
-    fn rights_at(la: Linear, code: List<u8>) → Rights { Rights::mk(λ _ => false, λ _ => false, λ a => nth(code, sub(BitVec::toNat(a), BitVec::toNat(la)))) }
+    fn rights_at(la: Linear, code: List<u8>) → Rights { Rights::mk(λ _ => false, λ _ => false, λ a => nth(code, sub(BitVec::toNat(a), BitVec::toNat(la))), Native::Target::features(Native::Target::usual)) }
 
     theorem one_later(n, i: Nat): n + 1 + i = n + Succ(i) { by omega }
 
@@ -101,7 +103,7 @@ namespace Elf {
 
     theorem only_past(a, i: Nat): sub(a + i, a) = i { chain(map_eq(λ(n: Nat) => sub(n, a), _, _, add_comm(a, i)), add_sub_cancel(i, a)) }
 
-    theorem loaded_at(la: Linear, code: List<u8>, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Loaded(rights_at(la, code), la, code) { Loaded::mk(eq_subst_r(λ(a: Linear) => Rights::Holds(rights_at(la, code), a, code), Linear::plus_zero(la), holds_from(rights_at(la, code), la, code)(0, λ i below => map_eq(λ(n: Nat) => nth(code, n), _, _, chain(map_eq(λ(n: Nat) => sub(n, BitVec::toNat(la)), _, _, place_number(la, i, below_top(_, _, _, _, below, room))), only_past(_, i))))), room) }
+    theorem loaded_at(la: Linear, code: List<u8>, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Loaded(rights_at(la, code), la, code) { Loaded::mk(λ _ is_ => is_, eq_subst_r(λ(a: Linear) => Rights::Holds(rights_at(la, code), a, code), Linear::plus_zero(la), holds_from(rights_at(la, code), la, code)(0, λ i below => map_eq(λ(n: Nat) => nth(code, n), _, _, chain(map_eq(λ(n: Nat) => sub(n, BitVec::toNat(la)), _, _, place_number(la, i, below_top(_, _, _, _, below, room))), only_past(_, i))))), room) }
 
     fn address_in(la: Linear, symbols: List<Symbol>) → List<u8> → Linear {
         match symbols {

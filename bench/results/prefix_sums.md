@@ -1,18 +1,18 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-As fast as gcc -O2, with one loop for the buffer and the total. **This was written for older machine code.**
+As fast as gcc -O2, with one loop for the buffer and the total. The load is an instruction of its own, and gcc adds the word straight from memory.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.99 (1.00) | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) |
+| 4,096 | 0.98 (1.00) | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) |
 | 131,072 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) |
-| 4,194,304 | 1.09 (1.10) | 1.08 (1.10) | 1.03 (1.10) | 1.09 (1.10) |
+| 4,194,304 | 1.03 (1.10) | 1.09 (1.10) | 1.09 (1.10) | 1.09 (1.10) |
 | instructions | 6.05 | 5.02 | 5.02 | 2.44 |
 | bytes of code | 77 | 31 | 31 | 127 |
 
@@ -84,4 +84,4 @@ a call starts here:
           nop DWORD PTR [rax]
 ```
 
-`code` in bench/programs.toml is `eadd07be36cfb2da` for this machine code.
+`instructions` in bench/programs.toml is 6.05 for this machine code.

@@ -17,7 +17,7 @@ namespace Layout {
 
     fn word(k: Nat) → Layout { Layout::mk(pow(2, k), k) }
 
-    fn Aligned(l: Layout, at: Nat) → Sort { Divides(align(l), at) }
+    fn Aligned(l: Layout, at: Nat) → Sort { align(l) ∣ at }
 
     fn offset_of(l, next: Layout) → Nat { round_up(l.size, align(next)) }
 
@@ -39,7 +39,7 @@ namespace Layout {
 
     theorem offset_of_least(l, next: Layout, at: Nat, aligned: Aligned(next, at), past: l.size <= at): offset_of(l, next) <= at = round_up_least(l.size, align(next), at, align_pos(next), aligned, past);
 
-    theorem aligned_of_dvd(l, m: Layout, at: Nat, finer: Divides(align(l), align(m)), aligned: Aligned(m, at)): Aligned(l, at) = dvd_trans(align(l), align(m), at, align_pos(l), finer, aligned);
+    theorem aligned_of_dvd(l, m: Layout, at: Nat, finer: align(l) ∣ align(m), aligned: Aligned(m, at)): Aligned(l, at) = dvd_trans(align(l), align(m), at, align_pos(l), finer, aligned);
 
     theorem aligned_zero(l: Layout): Aligned(l, 0) = dvd_zero(align(l));
 
@@ -53,9 +53,9 @@ namespace Layout {
 
     theorem extend_log_r(l, next: Layout): next.align_log <= extend(l, next).align_log = le_max_r(l.align_log, next.align_log);
 
-    theorem extend_align_l(l, next: Layout): Divides(align(l), align(extend(l, next))) = pow_dvd_pow_of_le(2, l.align_log, extend(l, next).align_log, self_succ(1), extend_log_l(l, next));
+    theorem extend_align_l(l, next: Layout): align(l) ∣ align(extend(l, next)) = pow_dvd_pow_of_le(2, l.align_log, extend(l, next).align_log, self_succ(1), extend_log_l(l, next));
 
-    theorem extend_align_r(l, next: Layout): Divides(align(next), align(extend(l, next))) = pow_dvd_pow_of_le(2, next.align_log, extend(l, next).align_log, self_succ(1), extend_log_r(l, next));
+    theorem extend_align_r(l, next: Layout): align(next) ∣ align(extend(l, next)) = pow_dvd_pow_of_le(2, next.align_log, extend(l, next).align_log, self_succ(1), extend_log_r(l, next));
 
     theorem extend_aligned_l(l, next: Layout, at: Nat, aligned: Aligned(extend(l, next), at)): Aligned(l, at) = aligned_of_dvd(l, extend(l, next), at, extend_align_l(l, next), aligned);
 

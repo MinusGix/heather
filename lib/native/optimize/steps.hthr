@@ -270,9 +270,10 @@ namespace Native {
             }
         }
 
-        // How many values may be kept during a round, those that it only keeps for later included. On
-        // x86-64 nine registers are free without saving them first, and a round computes in the rest.
-        fn values_enough → Nat { 8 }
+        // How many values may be kept during a round, those that it only keeps for later included.
+        // x86-64 has 15 registers for them, and a round computes in the other four. Those that
+        // belong to the caller are saved once, before the outermost loop.
+        fn values_enough → Nat { 11 }
 
         // ## As values that the loop carries
         fn in_first(us: List<Ty>, t, u: Ty, q: Option<u == t>) → Option<In<Ty>(Cons(u, us), t)> {

@@ -520,6 +520,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             && &self.source[self.ast[TokId(self.pos.0+1)].span] == "¹"
     }
 
+    fn transposed(&self) -> bool { self.kind() == Invalid && &self.source[self.ast[self.pos].span] == "ᵀ" }
+
     fn operator_name(&mut self) -> Parsed<Name> {
         if self.inverse() {
             let start = self.bump().span.start;
@@ -535,9 +537,9 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             return Ok(self.intern_name(self.node(start, ()).span, "|_| <="));
         }
         let k = self.kind();
-        if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Concat | Lt | Le |
+        if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Divides | Concat | Lt | Le |
             Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
-            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏")
+            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "ᵀ")
         { return self.error("operator"); }
         let first = self.bump().span;
         if matches!(k, Lt | Gt) && self.start() == first.end { self.eat(k); }
@@ -1055,7 +1057,7 @@ fn infix(k: Kind) -> Option<(Binary, u8, u8)> {
         And => (B::And, 4),
         Eq => (B::Eq, 5), Ne => (B::Ne, 5),
         Lt => (B::Lt, 5), Le => (B::Le, 5),
-        Gt => (B::Gt, 5), Ge => (B::Ge, 5),
+        Gt => (B::Gt, 5), Ge => (B::Ge, 5), Divides => (B::Divides, 5),
         Then => (B::Then, 12), Compose => (B::Compose, 12),
         Plus => (B::Add, 10), Minus => (B::Sub, 10),
         Star => (B::Mul, 11), Slash => (B::Div, 11), Percent => (B::Rem, 11),
@@ -1273,7 +1275,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 Colon | Pipe => {}
                 Semi if brackets > 0 => {}
                 Ident | Nat | Str | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
-                Not | Squash | Assign | Eq | Then | Compose | Approx | Concat | Ge | Le | Ne | And | Or | Conj | Disj | Iff => {}
+                Not | Squash | Assign | Eq | Then | Compose | Approx | Divides | Concat | Ge | Le | Ne | And | Or | Conj | Disj | Iff => {}
                 _ => return None,
             }
         }
@@ -1315,7 +1317,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     // Keep λ usable as an ordinary identifier, including calls like λ(x).
     fn lambda_start(&self) -> bool {
         let next = self.ast[TokId(self.pos.0+1)].kind;
-        matches!(next, Ident | By | Pub | Hole | LParen | LBrace)
+        matches!(next, Ident | By | Pub | Hole | LParen | LBrace | FatArrow)
             && matches!(&self.source[self.ast[self.pos].span], "λ" | "fun")
             && (!matches!(next, LParen | LBrace) || self.binder_start(2)
                 || next == LBrace && matches!(&self.ast.tokens[self.pos.0 as usize+2..],
@@ -1540,7 +1542,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 return Ok(Operand::More);
             }
             // A bare operator in an argument slot denotes the operation.
-            Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Lt | Le | Ge | Concat | Invalid | Or | And
+            Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Divides | Lt | Le | Ge | Concat | Invalid | Or | And
                 if &self.source[self.ast[self.pos].span] != "·" && matches!(self.ast[TokId(self.pos.0+1)].kind, Comma | RParen)
                     && (matches!(stack.last(), Some(Frame::Call(..) | Frame::Parens(..))) ||
                         self.pos.0 > 0 && self.ast[TokId(self.pos.0-1)].kind == Define) => {
@@ -1622,7 +1624,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     } else if let [param] = params.as_slice()
                         && (infix(self.kind()).is_some() && self.kind() != Arrow
                             || self.kind() == LParen && !self.typed_binder_group()
-                            || self.kind() == Invalid && (self.inverse() || self.symbol_infix(0).is_some())
+                            || self.kind() == Invalid && (self.inverse() || self.transposed() || self.symbol_infix(0).is_some())
                             || matches!(self.kind(), Pipe | Then | Compose | Concat | Approx | LBracket | Scope
                                 | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
                     {
@@ -1675,8 +1677,14 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 return Ok(Operand::More);
             }
             Ident if self.lambda_start() => {
-                self.bump();
+                let sign = self.bump().span;
                 let mut params = Vec::new();
+                // `λ => e` is a function of `Unit`.
+                if self.kind() == FatArrow {
+                    let name = self.intern_name(sign, "_");
+                    let ty = self.head(sign, "Unit");
+                    params.push(Node { span: sign, kind: Param { generic: false, braced: false, mode: Mode::Explicit, name, ty } });
+                }
                 self.lambda_binders(&mut params)?;
                 self.need(FatArrow, "=> after lambda parameters")?;
                 if matches!(stack.last(), Some(Frame::Angles(..))) {
@@ -1878,7 +1886,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             // active as well. Count that frame only while reading the prefix.
             let mut lhs = if let Some(lhs) = given.take() { lhs } else if self.kind() == Ident && match self.ast[TokId(self.pos.0+1)].kind {
                 Ident | Hole | By | Pub | Turnstile | LBrace | LBracket | Assign | Define => false,
-                LParen => !matches!(self.word(), "λ" | "fun"),
+                LParen | FatArrow => !matches!(self.word(), "λ" | "fun"),
                 _ => true,
             } {
                 // An ordinary name with no contextual prefix or argument label.
@@ -1989,7 +1997,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         lhs = self.push(start, Expr::Project(lhs, field));
                         continue;
                     }
-                    Invalid if self.inverse() => {
+                    Invalid if self.inverse() || self.transposed() => {
                         let op = self.operator_name()?;
                         let f = self.push_node(Node { span: op.span, kind: Expr::Path(vec![op]) });
                         lhs = self.call(start, f, &[lhs]);
@@ -2319,7 +2327,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         loop {
             let at = self.start();
             let above = !args.is_empty();
-            if above && matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Iff | Arrow) {
+            if above && matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Divides | Iff | Arrow) {
                 self.given = Some(self.head(Span { start: at, end: at }, ":end"));
             }
             let outer = std::mem::replace(&mut self.end_above, above);

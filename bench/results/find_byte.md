@@ -1,18 +1,18 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-As fast as gcc, with one test for each part of `i < n && …`. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either. **This was written for older machine code.**
+As fast as gcc, with two tests in a round, as the source has them. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.97 (0.99) | 0.95 (0.99) | 0.99 (0.99) | 0.99 (0.99) |
-| 524,288 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) |
-| 16,777,216 | 0.97 (1.39) | 0.97 (1.04) | 0.98 (1.54) | 1.00 (1.26) |
+| 16,384 | 0.97 (0.99) | 0.99 (0.99) | 0.98 (0.99) | 0.99 (0.99) |
+| 524,288 | 0.97 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) |
+| 16,777,216 | 1.02 (1.12) | 0.98 (1.59) | 1.00 (2.20) | 0.97 (1.19) |
 | instructions | 6.03 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 69 | 34 | 33 | 33 |
 
@@ -89,4 +89,4 @@ a call starts here:
           nop
 ```
 
-`code` in bench/programs.toml is `1a7edd4664d7452a` for this machine code.
+`instructions` in bench/programs.toml is 6.03 for this machine code.

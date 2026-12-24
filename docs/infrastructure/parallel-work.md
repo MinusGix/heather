@@ -43,10 +43,12 @@ A small change in another area is fine if you say so in the commit. For a large 
 On `master` are the optimizer, the reader that reads each loop once, object files, a proof about the program that `heather run` starts, machine code whose loops test at their end and that can
 lend a function the output, a heap, the system calls of a whole run, a small `cat`, interval trees, AES and GCM, loops over lanes, Dijkstra on any graph, a register allocator that spills only if
 needed, UTF-8 and edit distance, the functions on real numbers with their digits, one product on ℕ (`*` computes), `rw` along the ≈ of each part, the ownership prototype with its check for whole
-programs, and the Lean proof that data types keep the logic consistent.
-`claude/next` holds what is being tested together before it goes there: matrices, patterns that name their fields, undo and congruence closure, and slices in the ownership prototype.
+programs, the Lean proof that data types keep the logic consistent, and a choice between two words without a jump.
+`claude/next` holds what is being tested together before it goes there: matrices and their symbols, `d ∣ n` and `λ => e`, patterns that name their fields, undo and congruence closure, a check that
+shows every error, and slices in the ownership prototype.
 
-1. The optimizer's choice between two words without a jump, a `cat` with file names, and a heap for large blocks, in whatever order they are tested. Each merges `master` first.
+1. The rule for instances (question 286), which merges `claude/next` first, since both changed how an operator finds its meaning.
+   Then `heather run` in less than 2 seconds, a `cat` with file names, and a heap for large blocks, in whatever order they are tested. Each merges `master` first.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.

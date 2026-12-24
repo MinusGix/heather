@@ -6,7 +6,7 @@
 import std::linear;
 
 theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>, D: Matrix<q, r, K>):
-    ((A.mul(B)).mul(C)).mul(D) ≈ (A.mul(B)).mul(C.mul(D))
+    A * B * C * D ≈ A * B * (C * D)
 {
     Matrix::mul_assoc(_, _, _)
 }
@@ -14,7 +14,7 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
 
 | File | What is there |
 | --- | --- |
-| [matrix.hthr](matrix.hthr) | `Matrix<m, n, K>` and `Vector<n, K>`, `mul`, `transpose`, `dot`, and that the matrices of size `n × n` are a semiring |
+| [matrix.hthr](matrix.hthr) | `Matrix<m, n, K>` and `Vector<n, K>`, `A * B`, `Aᵀ`, `dot`, and that the matrices of size `n × n` are a semiring |
 | [paths.hthr](paths.hthr) | The powers of a matrix count the ways through a graph |
 | [solve.hthr](solve.hthr) | `solve(A, b)` finds `x` with `A.mul(x) ≈ b`, or proves that there is none. An example with two unknowns and fractions is at the end |
 | [inverse.hthr](inverse.hthr) | `A.inverse`, or a proof that there is none, and that a right inverse is a left inverse |
@@ -29,8 +29,7 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
   sum write `A.entry(i, k)`. `A[i, j]` will replace both ([issue](../../../issues/matrix-symbols.md)).
 - `rw(h)` with `h: A ≈ B` goes through products, transposes and `dot`, and `rw(Matrix::mul_assoc)` finds its place. For a function of your own, prove
   `f_congr` and write `register rw f_congr;`.
-- For square matrices, `A * B` and `A ^ k` work too. In all other cases the product is `A.mul(B)`, until `*` can stand for it
-  ([issue](../../../issues/matrix-symbols.md)).
+- `A * B` is the product for all sizes that fit, and `Aᵀ` the transpose. `A ^ k` is for square matrices.
 - `(solve(A, b)).is(x) = true` is proved by `Refl()` for matrices that are written down, and `A ≈ B` by
   `Matrix::by_test(K := Rat, Refl())` ([issue](../../../issues/goal-at-a-concrete-type-does-not-say-the-type.md)). For numbers mod 7, `solve` needs
   `inst fn seven → DecidableField<Mod(7)> { Mod::decidable_field(prime) }`.

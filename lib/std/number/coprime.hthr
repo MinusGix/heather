@@ -36,13 +36,13 @@ namespace Coprime {
     }
 
     // Two numbers are coprime when every common divisor is `1`.
-    theorem of({ a, b: ℕ }, h: ∀ d: ℕ, Divides(d, a) → Divides(d, b) → d = 1): Coprime(a, b) {
-        have common: Divides(gcd(a, b), a) ∧ Divides(gcd(a, b), b) := gcd_divides(a, b);
+    theorem of({ a, b: ℕ }, h: ∀ d: ℕ, d ∣ a → d ∣ b → d = 1): Coprime(a, b) {
+        have common: gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b := gcd_divides(a, b);
         h(gcd(a, b), common.left, common.right)
     }
 
-    theorem common({ a, b, d: ℕ }, h: Coprime(a, b), left: Divides(d, a), right: Divides(d, b)): d = 1 {
-        have all: Divides(d, gcd(a, b)) := divides_gcd(left, right);
+    theorem common({ a, b, d: ℕ }, h: Coprime(a, b), left: d ∣ a, right: d ∣ b): d = 1 {
+        have all: d ∣ gcd(a, b) := divides_gcd(left, right);
         rw(h) in all;
         have small: d <= 1 := Divides::le(all, by omega);
         have pos: 0 < d := Divides::pos(all, by omega);
@@ -56,24 +56,24 @@ namespace Coprime {
 
     // Euclid's lemma. `d` divides both `b * d` and `b * a`, so it divides
     // `gcd(b * d, b * a) = b * gcd(d, a) = b`.
-    theorem divides_of_mul({ d, a, b: ℕ }, h: Coprime(d, a), g: Divides(d, a * b)): Divides(d, b) {
+    theorem divides_of_mul({ d, a, b: ℕ }, h: Coprime(d, a), g: d ∣ a * b): d ∣ b {
         have swap: a * b = b * a := by ring;
         rw(swap) in g;
-        have all: Divides(d, gcd(b * d, b * a)) := divides_gcd(Divides::mul_left(Divides::refl(d), b), g);
+        have all: d ∣ gcd(b * d, b * a) := divides_gcd(Divides::mul_left(Divides::refl(d), b), g);
         have same: b * 1 = b := by ring;
         rw(gcd_mul(b, d, a), h, same) in all;
         all
     }
 
     // Coprime numbers that both divide `n` divide it together.
-    theorem mul_divides({ a, b, n: ℕ }, h: Coprime(a, b), left: Divides(a, n), right: Divides(b, n)): Divides(a * b, n) {
+    theorem mul_divides({ a, b, n: ℕ }, h: Coprime(a, b), left: a ∣ n, right: b ∣ n): a * b ∣ n {
         have ⟨k, hk⟩ := Divides::factor(left);
         rw(hk) in right;
         rw(hk);
         Divides::mul(Divides::refl(a), divides_of_mul(symm(h), right))
     }
 
-    theorem of_divides({ a, b, c: ℕ }, h: Coprime(a, b), g: Divides(c, a)): Coprime(c, b) {
+    theorem of_divides({ a, b, c: ℕ }, h: Coprime(a, b), g: c ∣ a): Coprime(c, b) {
         of(λ d left right => common(h, Divides::trans(left, g), right))
     }
 
