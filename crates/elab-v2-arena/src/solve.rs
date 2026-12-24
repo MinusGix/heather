@@ -452,6 +452,8 @@ impl Arena {
             [self.moved.order.len(), self.imported.order.len(), self.heads.order.len(), self.sent.order.len()],
         )
     }
+    /// Whether the term is still there, after a [Self::rollback].
+    pub(super) fn holds(&self, x: ExprId) -> bool { x.index() < self.nodes.len() }
     pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links), found): Mark) {
         self.links.truncate(links);
         for (m, old) in self.renamed.drain(renamed..).rev() { self.slots[m.0 as usize].solution = Some(old); }
@@ -1602,25 +1604,42 @@ impl Arena {
 
     /// Give up early, for terms that can be compared in another way.
     fn attempt_within(&mut self, module: &Module, a: ExprId, b: ExprId, defer: bool) -> Result<()> {
-        self.within(|this| this.attempt_once(module, a, b, defer))
+        self.within(super::calls::TRIAL, |this| this.attempt_once(module, a, b, defer))
     }
 
     /// Whether two terms are equal, as far as a few steps tell. Fills nothing.
     pub(super) fn equal_within(&mut self, module: &Module, a: ExprId, b: ExprId) -> bool {
         let mark = self.mark();
-        let equal = self.within(|this| this.compare(module, a, b, 0, false)).is_ok();
+        let equal = self.within(super::calls::TRIAL, |this| this.compare(module, a, b, 0, false)).is_ok();
         self.rollback(mark);
         equal
     }
 
-    fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
+    /// With no more than this many steps.
+    fn within(&mut self, steps: usize, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let rest = self.levels.fuel.saturating_sub(steps);
         self.levels.fuel -= rest;
         self.next_ask = self.next_ask.saturating_sub(rest);
         let result = f(self);
         self.levels.fuel += rest;
         self.next_ask = self.next_ask.saturating_add(rest);
         result
+    }
+
+    /// Whether a universe in the term isn't known yet.
+    fn has_open_level(&mut self, x: ExprId) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![self.zonk(x)?], HashSet::default());
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue }
+            self.tick(0)?;
+            let node = self.get(x);
+            if let Some(level) = node.level() && !self.levels.is_closed(level)? { return Ok(true) }
+            if let Global(_, args) | Rec(_, args) = node {
+                for level in self.levels.args(args).to_vec() { if !self.levels.is_closed(level)? { return Ok(true) } }
+            }
+            todo.extend(node.children());
+        }
+        Ok(false)
     }
 
     /// The hole that keeps `x` from reducing.
@@ -2018,6 +2037,26 @@ impl Arena {
             (Pi(a, x), Pi(b, y)) | (Lam(a, x), Lam(b, y)) | (Sigma(a, x), Sigma(b, y)) => {
                 self.compare(module, a, b, d + 1, defer)?;
                 self.beneath(a, |s| s.compare(module, x, y, d + 1, defer))?;
+                Ok(None)
+            }
+            // Any two proofs in bars are the same, and the kernel knows that. What is
+            // in them can still say what a hole is, if it fits as a whole and shows
+            // quickly. A universe that is open in one of them is settled only here.
+            (MkSquash(p, x), MkSquash(q, y)) => {
+                self.compare(module, p, q, d + 1, defer)?;
+                let (mark, open) = (self.mark(), self.open_count());
+                if self.within(1 << 14, |this| this.compare(module, x, y, d + 1, false)).is_ok() && self.open_count() == open { return Ok(None) }
+                self.rollback(mark);
+                if self.has_open_level(x)? || self.has_open_level(y)? {
+                    let mark = self.mark();
+                    match self.compare(module, x, y, d + 1, defer) {
+                        Err(e) if e.is_resource_error() => return Err(e),
+                        // While only trying, it would stay open.
+                        Err(_) if self.trying => return ensure(false, super::calls::UNDECIDED).map(|()| None),
+                        Err(_) => self.rollback(mark),
+                        Ok(()) => {}
+                    }
+                }
                 Ok(None)
             }
             (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {

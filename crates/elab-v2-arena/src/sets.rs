@@ -65,9 +65,51 @@ impl Elab<'_, '_> {
         let ty = self.a.whnf(self.module, ty, d)?;
         let Pi(list, _) = self.a.get(ty) else { return Err("the function of `FromList`".into()) };
         let xs = self.check(i, list, d + 1)?;
-        let x = self.a.put(App(make, xs))?;
+        let fits = self.revealed((instance, class), "fits", d)?;
+        let proof = self.fitting([fits, xs, t], i, d)?;
+        let x = self.a.apply(make, &[xs, proof])?;
         let x = self.a.beta(x)?;
         self.a.zonk(x).map(Some)
+    }
+
+    /// A proof that `xs` fits `t`, as the instance asks for it. How long the list
+    /// is can also say what a size is that isn't known yet.
+    fn fitting(&mut self, [fits, xs, t]: [E; 3], i: Index, d: usize) -> Result<E> {
+        let bound = self.a.apply(fits, &[xs])?;
+        let bound = self.a.beta(bound)?;
+        let shown = self.a.whnf(self.module, bound, d)?;
+        if let Unit(level) = self.a.get(shown) { return self.a.put(Triv(level)) }
+        if let Id(ty, a, b) = self.a.get(shown) && let Some(n) = self.count_of(a, d)? {
+            let known = self.a.number(vec![n])?;
+            let known = self.a.put(known)?;
+            if self.tried(|el| el.equate(known, b))?.is_ok() { return self.a.put(Refl(ty, b)) }
+            if let Some(m) = self.count_of(b, d)? {
+                let t = self.format_local(t, self.ctx.len());
+                return Err(tactics::err(format!("this list has {n} item{}, and `{t}` takes {m}", if n == 1 { "" } else { "s" })).at(self.ast[i].span))
+            }
+        }
+        self.by_call("omega", &[], bound, d).map_err(|mut e| {
+            // Nothing in the source says that this needs a tactic.
+            if e.message == tactics::SYNC { self.module.asked.set(true) }
+            if e.message.starts_with("omega: ") {
+                let t = self.format_local(t, self.ctx.len());
+                e.message = format!("nothing here shows that this list fits `{t}`: {}", &e.message[7..])
+            }
+            e.at(self.ast[i].span)
+        })
+    }
+
+    /// The number that this computes to, one step at a time.
+    fn count_of(&mut self, mut x: E, d: usize) -> Result<Option<u64>> {
+        for n in 0.. {
+            x = self.a.whnf(self.module, x, d)?;
+            match self.a.get(x) {
+                Succ(before) => x = before,
+                Zero => return Ok(Some(n)),
+                node => return Ok(match self.a.words(node).as_deref() { Some([]) => Some(n), Some([m]) => n.checked_add(*m), _ => None }),
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn of_sets(&mut self, sign: &'static str, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {

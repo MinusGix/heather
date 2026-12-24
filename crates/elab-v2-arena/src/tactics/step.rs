@@ -978,7 +978,11 @@ impl Elab<'_, '_> {
             let end = self.a.zonk(ty)?;
             let (relation, ..) = self.sides(end)?.ok_or("rw law")?;
             if let Some(same) = about { ensure(self.is_same(same, relation)?, "rw law")?; }
-            for (hole, dom) in later { self.new_proof(walk, new, hole, dom, d)?; }
+            for (hole, dom) in later {
+                // A later part can say what it is, as for the terms of a sum.
+                let now = self.a.whnf(self.module, hole, d)?;
+                if self.a.open_head(now) { self.new_proof(walk, new, hole, dom, d)?; }
+            }
             return Ok((self.a.zonk(new)?, self.a.zonk(f)?, None))
         }
         if let Some(p) = forward {

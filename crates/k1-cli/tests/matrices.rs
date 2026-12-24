@@ -33,25 +33,36 @@ fn the_library_has_them() {
     assert!(ok, "{text}");
 }
 
-/// A literal could be a vector or a matrix here, and nothing says which semiring it is about. The search
+/// A literal could be a line or a grid here, and nothing says which semiring it is about. The search
 /// for that stops where it finds two, so the message is about terms that are still there.
 #[test]
 fn an_instance_with_a_mistake_has_one_message() {
-    let imports = "import std::linear;
-import std::number::field;
-instance<K: Semiring, n: ℕ> Operator::FromList<Vector<K, n>, K> { from_list := λ xs => Matrix { entry: λ i _ => or_pad(nth(xs, i), 0) } }
+    let grids = "import std::algebra::field;
+import std::data::list::list;
+import std::num::rat::field;
+import std::number::fractions;
+
+struct Grid<K, m: ℕ, n: ℕ> { rows: List<List<K>> }
+
+fn Line(K: Sort, n: ℕ) → Sort { Grid<K, n, 1> }
+
+fn Line::of<K: Semiring>({ n: ℕ }, xs: List<K>) → Line(K, n) { Grid { rows: map(xs, λ x => [x + 0]) } }
+
+instance<K: Semiring, n: ℕ> Operator::FromList<Line(K, n), K> { from_list := λ xs _ => Line::of(xs) }
+
+fn shown<K: CommRing + DecidableField>({ m, n: ℕ }, A: Grid<K, m, n>, b: Line(K, m)) → Bool { true }
 ";
-    let wrong = "instance<K: Semiring, m, n: ℕ> Operator::FromList<Matrix<K, m, n>, List<K>> { from_list := Matrix::from_rows }\n";
-    let rest = |rows: &str| format!("fn orders → Matrix<Rat, 2, 2> {{ {rows} }}\ntheorem coffee_and_cake: solve(orders, [17, 19]).is([3, 4]) {{ Refl() }}\n");
+    let wrong = "instance<K: Semiring, m, n: ℕ> Operator::FromList<Grid<K, m, n>, List<K>> { from_list := λ rows _ => Grid { rows: rows } }\n";
+    let rest = |rows: &str| format!("fn orders → Grid<Rat, 2, 2> {{ {rows} }}\ntheorem two_lines: shown(orders, [17, 19]) = true {{ Refl() }}\n");
     let sources = [
-        format!("{imports}{}", rest("Matrix::of([[3, 2], [1, 4]])")),
-        format!("{imports}{wrong}{}", rest("Matrix::of([[3, 2], [1, 4]])")),
-        format!("{imports}{wrong}{}", rest("[[3, 2], [1, 4]]")),
-        format!("{imports}{}", rest("[[3, 2], [1, 4]]")),
+        format!("{grids}{}", rest("Grid { rows: [[3, 2], [1, 4]] }")),
+        format!("{grids}{wrong}{}", rest("Grid { rows: [[3, 2], [1, 4]] }")),
+        format!("{grids}{wrong}{}", rest("[[3, 2], [1, 4]]")),
+        format!("{grids}{}", rest("[[3, 2], [1, 4]]")),
     ];
     let found = check("literal-instances", &sources);
     assert!(found[0].0, "{}", found[0].1);
-    for ((ok, text), at) in found[1..].iter().zip([":4:61: error: type mismatch\n", ":4:61: error: type mismatch\n", ":4:33: error: type mismatch\n"]) {
+    for ((ok, text), at) in found[1..].iter().zip([":15:59: error: type mismatch\n", ":15:59: error: type mismatch\n", ":15:31: error: type mismatch\n"]) {
         assert!(!ok && text.contains(at) && text.matches("error: ").count() == 1 && !text.contains("panicked"), "{text}");
     }
 }
@@ -61,6 +72,9 @@ const REFUSED: &[(&str, &str)] = &[
     // Goals are printed with the symbols. An entry shows as what the instance of `Index` does.
     ("theorem t<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, i, j: ℕ, hi: i < m, hj: j < p): (2 * A * B)ᵀ[j, i] ≈ 0 { ?goal }",
         "goal: (2 * A * B)ᵀ.entry(j, i) ≈ 0\n"),
+    // With the proofs in the term, `T[i, j]` is that entry again. Which proofs they are doesn't matter.
+    ("theorem t({ m, n: ℕ }, T: Table(m, Succ(n)), i: ℕ, rows: ∀ k: ℕ, k < m, row: i < m): T.at(i, n, Squash::mk(rows(i)), Squash::mk(by omega)) = T[i, 0] { ?goal }",
+        "goal: T[i, n] == T[i, 0]\n"),
     ("theorem t<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): A * B * C ≈ A * (B * C) { rw(-Matrix::mul_assoc); ?goal }",
         "goal: A * B * C ≈ A * B * C\n"),
     ("fn t({ m, n, p, q: ℕ }, A: Matrix<m, n, Int>, B: Matrix<p, q, Int>) → Matrix<m, q, Int> {\n    A * B\n}",

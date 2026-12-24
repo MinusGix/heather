@@ -538,7 +538,16 @@ impl Elab<'_, '_> {
         let (found, _) = self.access("Index", ["within", "get"], value, xs, i, d)?;
         let proof = self.inside(found.bound, i, d)?;
         let x = self.a.put(App(found.run, proof))?;
-        Ok((self.a.beta(x)?, found.item))
+        let mut x = self.a.beta(x)?;
+        // `A[i, j]` is about `i`, `j` and a proof for each, and not about the
+        // pair that they came in.
+        if matches!(self.ast[i].kind, X::Tuple(_)) {
+            let (head, args) = self.a.head_args(x);
+            let args = args.iter().map(|&y| if y == value.0 { Ok(y) } else { self.a.plain(self.module, y, d) }).collect::<Result<Vec<_>>>()?;
+            let head = self.a.put(head)?;
+            x = self.a.apply(head, &args)?;
+        }
+        Ok((x, found.item))
     }
 
     /// The new value of `xs` after `xs[i] := v`, for `v` of the type it takes.
@@ -560,7 +569,8 @@ impl Elab<'_, '_> {
     /// is the one that `xs.at(i)` finds for an argument that is left out: the
     /// oldest, so that one that is added later changes nothing.
     fn inside(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
-        let bound = self.a.zonk(bound)?;
+        let mut bound = self.a.zonk(bound)?;
+        if matches!(self.ast[i].kind, X::Tuple(_)) { bound = self.a.plain(self.module, bound, d)?; }
         if self.a.unsolved(bound)? == 0 {
             for depth in 1..=self.ctx.len() {
                 if self.renamed(depth) { continue }
@@ -571,6 +581,12 @@ impl Elab<'_, '_> {
                 let ty = self.a.zonk(ty)?;
                 if ty == bound || self.peeked(|el| Ok(el.equate(ty, bound).is_ok()))? { return self.a.put(Var(k)) }
             }
+        }
+        // A place in a matrix is two numbers. Each half has its own proof.
+        if let Some((_, [p, q])) = self.both_parts(bound, d)? {
+            let left = self.inside(p, i, d)?;
+            let right = self.inside(q, i, d)?;
+            return Ok(self.known_call("std::core::logic", "And::mk", &[(left, p), (right, q)])?.0)
         }
         self.in_range(bound, i, d)
     }

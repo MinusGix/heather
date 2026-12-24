@@ -151,6 +151,10 @@ fn differing(a: &mut Arena, x: E, y: E) -> Vec<(E, E, u32)> {
     while let Some((x, y, depth)) = todo.pop() {
         if !seen.insert((x, y)) { continue }
         let (l, r) = (a.get(x), a.get(y));
+        // Two proofs in bars are the same.
+        if let (MkSquash(p, _), MkSquash(q, _)) = (l, r) { todo.push((p, q, depth)); continue }
+        // `([a, b]: T)` has the type of the value, where the term is only the value.
+        if let (None, Some(value)) = (typed(a, x), typed(a, y)) { todo.push((x, value, depth)); continue }
         let same = match (l, r) {
             (Zero, Lit(0)) | (Lit(0), Zero) => true,
             (Sort(l), Sort(r)) | (Unit(l), Unit(r)) | (Triv(l), Triv(r)) | (Empty(l), Empty(r)) | (SEmpty(l), SEmpty(r)) => equal(a, l, r),
@@ -168,6 +172,13 @@ fn differing(a: &mut Arena, x: E, y: E) -> Vec<(E, E, u32)> {
         todo.extend(parts.into_iter().rev());
     }
     found
+}
+
+/// The value in `(x: T)`, which is a `let` for that value.
+fn typed(a: &mut Arena, t: E) -> Option<E> {
+    let App(f, x) = a.get(t) else { return None };
+    let Lam(_, body) = a.get(f) else { return None };
+    (a.shift(x, 1).ok()? == body).then_some(x)
 }
 
 fn equal(a: &mut Arena, x: u32, y: u32) -> bool {
