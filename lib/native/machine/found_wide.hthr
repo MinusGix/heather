@@ -1,0 +1,209 @@
+// Each 128-bit instruction that a routine can have has bytes.
+//
+// `two_real` says which ones the target has, and no routine can have another one.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::data::bitvec::core;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::Line;
+import x86::Encode::Encoder;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::Operands;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::General::{ Move, Sign };
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Vecs;
+import native::table;
+import self::does;
+import native::machine::does::{ Native::Does };
+import self::ins;
+import self::words;
+import self::finds;
+import self::found;
+import self::frame;
+
+namespace Native {
+    namespace Bytes {
+        fn vec_field(x: Xmm) → RegField { RegField::vec(Bits::toNat(Xmm::reg(x))) }
+
+        theorem vec_there(x: Xmm): Register_there(vec_field(x)) {
+            match x {
+                _ => Register_there::mk(Refl(), Refl(), Refl(), λ d h _ => Refl())
+            }
+        }
+
+        // ## Two operands
+        theorem found_lanes(op: PackedOp, lane: Size, d, l: Xmm, real: lanes_real(op, lane) = true): Found(Asm::simd(op, lane, d, l)) {
+            match op generalizing (real) {
+                padd => match lane {
+                    _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))
+                },
+                psub => match lane {
+                    _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))
+                },
+                pand => match lane generalizing (real) {
+                    b64 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                pandn => match lane generalizing (real) {
+                    b64 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                por => match lane generalizing (real) {
+                    b64 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                pxor => match lane generalizing (real) {
+                    b64 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                pmull => match lane generalizing (real) {
+                    b16 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                pavg => match lane generalizing (real) {
+                    b8 => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
+                    b16 => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
+                    _ => impossible_ft(real)
+                },
+                padds(unsigned) => match lane generalizing (real) {
+                    b8 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    b16 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                padds(signed) => match lane generalizing (real) {
+                    b8 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    b16 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                psubs(unsigned) => match lane generalizing (real) {
+                    b8 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    b16 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                psubs(signed) => match lane generalizing (real) {
+                    b8 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    b16 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
+                pmin(unsigned) => match lane generalizing (real) {
+                    b8 => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
+                    _ => impossible_ft(real)
+                },
+                pmin(signed) => match lane generalizing (real) {
+                    b16 => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
+                    _ => impossible_ft(real)
+                },
+                pmax(unsigned) => match lane generalizing (real) {
+                    b8 => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
+                    _ => impossible_ft(real)
+                },
+                pmax(signed) => match lane generalizing (real) {
+                    b16 => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
+                    _ => impossible_ft(real)
+                },
+                _ => impossible_ft(real)
+            }
+        }
+
+        theorem found_equal(lane: Size, d, l: Xmm, real: leb(Size::bits(lane), 32) = true): Found(Asm::pcmpeq(lane, d, l)) {
+            match lane generalizing (real) {
+                b64 => impossible_ft(real),
+                _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))
+            }
+        }
+
+        theorem found_greater(lane: Size, d, l: Xmm, real: leb(Size::bits(lane), 32) = true): Found(Asm::pcmpgt(lane, d, l)) {
+            match lane generalizing (real) {
+                b64 => impossible_ft(real),
+                _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))
+            }
+        }
+
+        theorem found_mixed(half: Half, lane: Lane, d, l: Xmm, real: two_real(VecTwo::two_mixed(half, lane)) = true): Found(Asm::punpck(half, lane, d, l)) {
+            match lane generalizing (real) {
+                single => impossible_ft(real),
+                double => impossible_ft(real),
+                b64 => match half {
+                    _ => Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))
+                },
+                _ => match half {
+                    _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))
+                }
+            }
+        }
+
+        theorem found_packed(sign: Sign, size: PackSize, d, l: Xmm, real: two_real(VecTwo::two_packed(sign, size)) = true): Found(Asm::pack(sign, size, d, l)) {
+            match sign generalizing (real) {
+                unsigned => match size generalizing (real) {
+                    wb => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    dw => impossible_ft(real)
+                },
+                signed => match size {
+                    _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))
+                }
+            }
+        }
+
+        theorem found_vec_shift(op: ShiftOp, lane: Size16Up, d: Xmm, count: Bits(8), real: two_real(VecTwo::two_shifted(op, lane, count)) = true): Found(Asm::pshift(op, lane, d, count)) {
+            match op generalizing (real) {
+                shl => match lane {
+                    _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), vec_there(d))))
+                },
+                shr => match lane {
+                    _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), vec_there(d))))
+                },
+                sar => match lane generalizing (real) {
+                    b64 => impossible_ft(real),
+                    _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), vec_there(d))))
+                },
+                rol => match lane generalizing (real) {
+                    _ => impossible_ft(real)
+                },
+                ror => match lane generalizing (real) {
+                    _ => impossible_ft(real)
+                }
+            }
+        }
+
+        theorem found_two(o: VecTwo, d, l: Xmm, real: two_real(o) = true): Found(two_code(o, d, l)) {
+            match o generalizing (real) {
+                two_lanes(op, lane) => found_lanes(op, lane, d, l, real),
+                two_equal(lane) => found_equal(lane, d, l, real),
+                two_greater(lane) => found_greater(lane, d, l, real),
+                two_mixed(half, lane) => found_mixed(half, lane, d, l, real),
+                two_packed(sign, size) => found_packed(sign, size, d, l, real),
+                two_distance => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
+                two_shifted(op, lane, count) => found_vec_shift(op, lane, d, count, real)
+            }
+        }
+
+        // ## Moves
+        theorem found_vec_copy(d, l: Xmm): Found(Asm::movdqa(d, l)) { Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))) }
+
+        theorem found_shuffle(d, l: Xmm, which: Nat): Found(Asm::pshufd(d, l, which)) { Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))) }
+
+        theorem found_from(d: Xmm, l: Nat): Found(Instr::simdMove(SimdMove::movFromInt(Encoding::legacy, Size16Up::b64, Xmm::reg(d), GprMem::reg(reg(l))))) { Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), gpr_field(l))) }
+
+        theorem found_to(d: Nat, l: Xmm): Found(Instr::simdMove(SimdMove::movToInt(Encoding::legacy, Size16Up::b64, GprMem::reg(reg(d)), Xmm::reg(l)))) { Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(l), gpr_field(d))) }
+
+        theorem found_signs(d: Nat, l: Xmm): Found(Instr::simdMove(SimdMove::pmovmskb(VecForm::legacy, reg(d), Xmm::reg(l)))) { Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), vec_there(l))) }
+
+        theorem found_vec_load(d: Xmm, a: Where_at, k: Bits(32), known: Origin_there(a)): Found(Asm::movdqu(d, address_of(a, k))) { Or::Inl(memory_form(_, a, k, Refl(), Refl(), vec_there(d), known)) }
+
+        theorem found_vec_store(l: Xmm, a: Where_at, k: Bits(32), known: Origin_there(a)): Found(Asm::movdquStore(address_of(a, k), l)) { Or::Inl(memory_form(_, a, k, Refl(), Refl(), vec_there(l), known)) }
+    }
+}

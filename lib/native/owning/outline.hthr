@@ -12,6 +12,7 @@ import std::core;
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::bitvec::core;
+import std::data::lanes::core;
 import std::data::list::list;
 import native::table;
 import native::value;
@@ -48,15 +49,43 @@ namespace Native {
             }
         }
 
+        // Several lanes are a list of this many words, and a bit is a word of one bit.
+        fn lane_bits(k: LaneTy) → Nat {
+            match k {
+                word(w) => bits(w),
+                bit => 1
+            }
+        }
+
+        fn from_lane(k: LaneTy) → In_lane(k) → BitVec(lane_bits(k)) {
+            match k {
+                word(_) => |v| v,
+                bit => |b| BitVec::ofNat(Places::on_side(b, 1, 0))
+            }
+        }
+
+        fn to_lane(k: LaneTy) → BitVec(lane_bits(k)) → In_lane(k) {
+            match k {
+                word(_) => |v| v,
+                bit => |v| Bool::not(same(BitVec::toNat(v), 0))
+            }
+        }
+
+        fn lanes_if<A>(n: Nat, other: A, xs: List<A>, full: Option<len(xs) == n>) → Lanes<A, n> {
+            match full {
+                None => Lanes::all(n, other),
+                Some(full) => Lanes::mk(xs, full)
+            }
+        }
+
+        fn as_lanes<A>(n: Nat, other: A, xs: List<A>) → Lanes<A, n> { lanes_if(n, other, xs, same_count(len(xs))(n)) }
+
         fn number(t: Ty) → Val(t) → Nat {
             match t {
                 word(_) => |v| BitVec::toNat(v),
                 bit => |b| on_side(b, 1, 0),
                 buffer(w) => digits(bits(w)),
-                lanes(_, k) => match k {
-                    word(w) => |v| digits(bits(w))(v.items),
-                    bit => |v| digits(1)(map(v.items, |b| on_side(b, 1, 0)))
-                },
+                lanes(_, k) => |x| digits(lane_bits(k))(map(x.items, from_lane(k))),
                 _ => |_| 0
             }
         }
@@ -74,11 +103,8 @@ namespace Native {
                 word(_) => |n| BitVec::ofNat(n),
                 bit => |n| Bool::not(same(n, 0)),
                 buffer(w) => |n| undigits(bits(w), n)(n),
-                lanes(m, k) => match k {
-                    word(w) => |n| neighbours(m, undigits(bits(w), n)(n), 0),
-                    bit => |n| Lanes::each(|b| BitVec::eq_bit(b, 1), neighbours(m, undigits(1, n)(n), 0))
-                },
                 thing(_) => |_| std::world::thing::Thing::mk(Nil, Nil),
+                lanes(n, k) => |m| as_lanes(n, to_lane(k)(BitVec::zero()), map(undigits(lane_bits(k), m)(m), to_lane(k))),
                 owning(k) => |_| no_value(k)
             }
         }
@@ -117,7 +143,7 @@ namespace Native {
                 // `named(j)` of the value `x`.
                 named(j, x: Nat),
                 // `lend` of these places, from the owners `o`.
-                seen(refs: List<Nat>, ways: List<Bool>, o: Nat),
+                seen(refs: List<Nat>, ways: List<How>, o: Nat),
                 // A place that came back from a routine which was lent these. Its register has the place in our
                 // names already.
                 back(refs: List<Nat>),
@@ -129,7 +155,7 @@ namespace Native {
                 // These values are what we own now.
                 these(ns: List<Nat>),
                 // A routine is done, and left `left`. Before it we had `was`.
-                away(refs: List<Nat>, ways: List<Bool>, was: List<Nat>, left: Nat)
+                away(refs: List<Nat>, ways: List<How>, was: List<Nat>, left: Nat)
             }
 
             struct At {
@@ -157,7 +183,24 @@ namespace Native {
                 }
             }
 
-            fn same_bits(xs: List<Bool>) → List<Bool> → Bool {
+            fn same_how(a, b: How) → Bool {
+                match a {
+                    write => match b {
+                        write => true,
+                        _ => false
+                    },
+                    read => match b {
+                        read => true,
+                        _ => false
+                    },
+                    along => match b {
+                        along => true,
+                        _ => false
+                    }
+                }
+            }
+
+            fn same_hows(xs: List<How>) → List<How> → Bool {
                 match xs {
                     Nil => |ys| match ys {
                         Nil => true,
@@ -165,7 +208,7 @@ namespace Native {
                     },
                     Cons(x, _) with (ih) => |ys| match ys {
                         Nil => false,
-                        Cons(y, ys) => Bool::and(on_side(x, y, Bool::not(y)), ih(ys))
+                        Cons(y, ys) => Bool::and(same_how(x, y), ih(ys))
                     }
                 }
             }
@@ -272,7 +315,7 @@ namespace Native {
                         _ => Now::these(Nil)
                     },
                     away(refs, ways, was, left) => match b {
-                        away(refs2, ways2, was2, left2) => on_side(Bool::and(Bool::and(same_all(refs)(refs2), same_bits(ways)(ways2)), same(left, left2)), Now::away(refs, ways, both(was, was2), left), Now::these(Nil)),
+                        away(refs2, ways2, was2, left2) => on_side(Bool::and(Bool::and(same_all(refs)(refs2), same_hows(ways)(ways2)), same(left, left2)), Now::away(refs, ways, both(was, was2), left), Now::these(Nil)),
                         _ => Now::these(Nil)
                     }
                 }
@@ -541,7 +584,7 @@ namespace Native {
                     filled(_) => if_none(no_place(a, x(0)), plain_op(a, Places::Op::filled(n, x(0)))),
                     share => if_none(no_place(a, x(0)), plain_op(a, Places::Op::same(n, x(0), true))),
                     full(_) => uses(Places::Op::full(n, x(0)), x(0), x(1)),
-                    step(_, cells, cell, _, _) => if_none(first_not(no_place(a, x(0)), new_owners(a, x(2))), Step::mk([does(Places::Op::word(n, cell_number(cells, cell), [x(1)])), does(Places::Op::step(n, x(0), n, Places::one_cell(), far_names(a, far)))], Is::good, a.now)),
+                    step(_, cells, cell, _, _) => if_none(first_not(no_places(a, [x(0), x(1)]), new_owners(a, x(2))), Step::mk([does(Places::Op::word(n, cell_number(cells, cell), [x(1)])), does(Places::Op::step(n, x(0), n, Places::one_cell(), far_names(a, far)))], Is::good, a.now)),
                     get(_, c) => uses(match c {
                         word(_) => Places::Op::load_word(n, x(0)),
                         ref(_) => Places::Op::load_ref(n, x(0), far_names(a, far))
@@ -563,7 +606,7 @@ namespace Native {
                         let refs = Places::Short::tail(Places::Short::tail(xs));
                         match a.now {
                             these(_) => Stepped::no(Not::unpaired(n)),
-                            away(refs2, ways2, was, left) => if_none(or_not(Bool::and(Bool::and(same_all(refs)(refs2), same_bits(ways)(ways2)), Bool::and(Places::has(was, x(0)), same(left, x(1)))), Not::unpaired(n)), Step::mk(Nil, Is::good, Now::these([n])))
+                            away(refs2, ways2, was, left) => if_none(or_not(Bool::and(Bool::and(same_all(refs)(refs2), same_hows(ways)(ways2)), Bool::and(Places::has(was, x(0)), same(left, x(1)))), Not::unpaired(n)), Step::mk(Nil, Is::good, Now::these([n])))
                         }
                     },
                     out_of(r, _) => match is_at(a, x(0)) {
@@ -605,23 +648,24 @@ namespace Native {
                 ok(lent: Lent)
             }
 
-            fn one_lent(a: At, x, free: Nat, reads: Bool, way: Places::Way, rest: Lending) → Lending {
+            fn one_lent(a: At, x, free: Nat, how: How, way: Places::Way, rest: Lending) → Lending {
                 match rest {
                     no(w) => Lending::no(w),
-                    ok(l) => match along_way(way) {
-                        None => on_side(Bool::or(Bool::not(reads), read_only(way)), Lending::ok(Lent::mk(l.code, Cons(x, l.regs))), Lending::no(Not::unpaired(x))),
+                    // Where the routine doesn't write, the code has to say so, and only there.
+                    ok(l) => on_side(same(on_side(stays(how), 1, 0), on_side(read_only(way), 1, 0)), match along_way(way) {
+                        None => Lending::ok(Lent::mk(l.code, Cons(x, l.regs))),
                         Some(way) => match is_at(a, x) {
                             own(j) => Lending::ok(Lent::mk(Cons(does(Places::Op::lend(free, j, way)), l.code), Cons(free, l.regs))),
                             _ => Lending::no(Not::no_owner(x))
                         }
-                    }
+                    }, Lending::no(Not::unpaired(x)))
                 }
             }
 
-            fn all_lent(a: At, ways: List<Bool>, refs: List<Nat>) → List<Places::Way> → (free: Nat) → Lending {
+            fn all_lent(a: At, ways: List<How>, refs: List<Nat>) → List<Places::Way> → (free: Nat) → Lending {
                 match refs generalizing (ways) {
                     Nil => |_, _| Lending::ok(Lent::mk(Nil, Nil)),
-                    Cons(x, _) with (ih) => |hows, free| one_lent(a, x, free, Places::at_or(ways, false)(0), Places::at_or(hows, Places::Way::write)(0), ih(Places::Short::tail(ways), Places::Short::tail(hows), Succ(free)))
+                    Cons(x, _) with (ih) => |hows, free| one_lent(a, x, free, Places::at_or(ways, How::write)(0), Places::at_or(hows, Places::Way::write)(0), ih(Places::Short::tail(ways), Places::Short::tail(hows), Succ(free)))
                 }
             }
 
@@ -663,7 +707,7 @@ namespace Native {
 
             struct Lended {
                 refs: List<Nat>,
-                ways: List<Bool>,
+                ways: List<How>,
                 was: List<Nat>
             }
 
@@ -749,23 +793,25 @@ namespace Native {
                 on_side(same(x(0), n), Some(x(1)), on_side(same(x(1), n), Some(x(0)), None))
             }
 
+            // Is this a `surely_apart` about `n`?
+            fn far_with(n: Nat, o: Native::Op, ns, rest: List<Nat>) → List<Nat> {
+                match o {
+                    owning(p) => match p {
+                        surely_apart(_, _) => match other_than(n, ns) {
+                            None => rest,
+                            Some(y) => Cons(y, rest)
+                        },
+                        _ => Nil
+                    },
+                    _ => Nil
+                }
+            }
+
             // The `surely_apart` that come right after the value `n`. That is where a proof goes that a new
             // place is apart from others.
             fn far_from(n: Nat, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → List<Nat> {
                 match c {
-                    set(_, _, o, xs, _) with (rest) => {
-                        let ns = numbers(Native::takes(o))(xs);
-                        match o {
-                            owning(p) => match p {
-                                surely_apart(_, _) => match other_than(n, ns) {
-                                    None => rest,
-                                    Some(y) => Cons(y, rest)
-                                },
-                                _ => Nil
-                            },
-                            _ => Nil
-                        }
-                    },
+                    set(_, _, o, xs, _) with (rest) => far_with(n, o, numbers(Native::takes(o))(xs), rest),
                     _ => Nil
                 }
             }

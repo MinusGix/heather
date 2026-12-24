@@ -112,17 +112,17 @@ namespace Native {
 
         theorem may_come_down({ own: Rights }, f: Frame(own), c: Size, x, d: Nat, s: Mach): VecFine(f, VecIns::vec_def(d, comes_down(c, x)), s) {
             match c {
-                b8 => (),
-                b16 => (),
+                b8 => Refl(),
+                b16 => Refl(),
                 b32 => (),
                 b64 => ()
             }
         }
 
-        theorem fold_code_made({ own: Rights }, f: Frame(own), o: VecTwo, parts: Nat → Size, t: Nat): (x, d: Nat) → (s: Mach) → Made(own, f, d, fold_code(o, parts, t)(x)(d), fold_next(t)(d), s) {
+        theorem fold_code_made({ own: Rights }, f: Frame(own), o: VecTwo, real: two_real(o) = true, parts: Nat → Size, t: Nat): (x, d: Nat) → (s: Mach) → Made(own, f, d, fold_code(o, parts, t)(x)(d), fold_next(t)(d), s) {
             match t {
                 Zero => λ _ d s => made_nothing(f, d, s),
-                Succ(t) with (ih) => λ x d s => made_then(made_one(f, d, d + 2, le_refl(_), comes_down(parts(t), x), s, may_come_down(f, parts(t), x, d, s)), made_then(made_one(f, d + 2, d + 4, by omega, VecOp::vec_two(o, x, d), _, ()), ih(d + 2, d + 4, _)))
+                Succ(t) with (ih) => λ x d s => made_then(made_one(f, d, d + 2, le_refl(_), comes_down(parts(t), x), s, may_come_down(f, parts(t), x, d, s)), made_then(made_one(f, d + 2, d + 4, by omega, VecOp::vec_two(o, x, d), _, real), ih(d + 2, d + 4, _)))
             }
         }
 
@@ -186,12 +186,12 @@ namespace Native {
             }
         }
 
-        theorem wide_code_made({ own: Rights }, f: Frame(own), o: VecTwo, t: Nat): (a: Registers) → (d: Nat) → Low(a, doubled(t), d) → (s: Mach) → Made(own, f, d, wide_code(o, t)(a)(d), wide_next(t)(d), s) {
+        theorem wide_code_made({ own: Rights }, f: Frame(own), o: VecTwo, real: two_real(o) = true, t: Nat): (a: Registers) → (d: Nat) → Low(a, doubled(t), d) → (s: Mach) → Made(own, f, d, wide_code(o, t)(a)(d), wide_next(t)(d), s) {
             match t {
                 Zero => λ _ d _ s => made_nothing(f, d, s),
                 Succ(t) with (ih) => λ a d low s => {
                     let m := doubled(t);
-                    made_then(both_code_made(f, o, a, rest_of(a, m), d, m, s, λ q less => low(q, by omega), low_rest(a, m, d, low)), ih(from_(d), d + 2 * m, low_from(d, m, _, le_refl(_)), _))
+                    made_then(both_code_made(f, o, a, rest_of(a, m), d, m, s, λ q less => low(q, by omega), low_rest(a, m, d, low), real), ih(from_(d), d + 2 * m, low_from(d, m, _, le_refl(_)), _))
                 }
             }
         }
@@ -240,6 +240,7 @@ namespace Native {
         // **`together` of `2 ^ t` full registers,** for the operations of the source that have the laws.
         theorem together_code_right({ own: Rights }, f: Frame(own), k: Arith, w: Width, { o: VecTwo }, chosen: lane_op(k, w) = Some(o), laws: CommMonoid<Bits(bits(w))>(λ a b => arith_of(k, a, b)), t: Nat, a: Registers, d: Nat, low: Low(a, doubled(t), d), s: Mach, x: Lanes<Bits(bits(w)), lanes_of(doubled(steps(w)), t)>, h: Shows(lanes_of(doubled(steps(w)), t), bits(w), doubled(steps(w)), doubled(t), x, a, s)): Together(own, f, w, d, Succ(together_place(w, t, d)), together_place(w, t, d), together_code(o, w, t, a, d), Lanes::together(λ a b => arith_of(k, a, b), laws.laws.monoid.unit, x), s) {
             let does_ := lane_op_right(k, w, o, chosen);
+            let real := lane_op_real(k, w, o, chosen);
             let u := wide_end(t)(a)(d);
             let e := wide_next(t)(d);
             let s1 := run_all(wide_code(o, t)(a)(d))(s);
@@ -250,7 +251,7 @@ namespace Native {
             have last: Bits::lane(both_at(s2.at, place), bits(w), 0) = Lanes::together(λ a b => arith_of(k, a, b), laws.laws.monoid.unit, one.witness) := fold_code_shows(does_, laws, parts_of(w), steps(w))(parts_fit(w), u, e, wide_end_low(t)(a, d, low), s1, one.witness, one.proof.fst);
             let rest := append(fold_code(o, parts_of(w), steps(w))(u)(e), [WordIns::vector(VecIns::vec_to(there, place))]);
             have end_: run_all(together_code(o, w, t, a, d))(s) = Mach::set(s2, there, s2.at(place)) := chain(run_append(wide_code(o, t)(a)(d), rest)(s), run_append(fold_code(o, parts_of(w), steps(w))(u)(e), [WordIns::vector(VecIns::vec_to(there, place))])(s1));
-            Together::mk(made_then(wide_code_made(f, o, t)(a, d, low, s), made_then(fold_code_made(f, o, parts_of(w), steps(w))(u, e, s1), made_word(f, there, VecIns::vec_to(there, place), _, s2, (), Refl()))), chain(cong_fn(λ(m: Mach) => low_part(w, m.at(there)), end_), chain(cong_fn(low_part(w), put_same(s2.at, there, _)), chain(low_lane_is(w, s2.at(place), s2.at(Succ(place))), chain(last, one.proof.snd)))))
+            Together::mk(made_then(wide_code_made(f, o, real, t)(a, d, low, s), made_then(fold_code_made(f, o, real, parts_of(w), steps(w))(u, e, s1), made_word(f, there, VecIns::vec_to(there, place), _, s2, (), Refl()))), chain(cong_fn(λ(m: Mach) => low_part(w, m.at(there)), end_), chain(cong_fn(low_part(w), put_same(s2.at, there, _)), chain(low_lane_is(w, s2.at(place), s2.at(Succ(place))), chain(last, one.proof.snd)))))
         }
 
         // Four words of 32 bits: PSHUFD, PADDD, PSHUFD, PADDD, and MOVQ.

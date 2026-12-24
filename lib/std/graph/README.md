@@ -8,15 +8,15 @@ import std::graph;
 
 // 0 → 1 → 2 → 1, 2 → 3
 fn walk → Graph<ℕ> {
-    let edges := FinSet::of([(0, 1), (1, 2), (2, 1), (2, 3)]);
-    Graph::of(FinSet::of([0, 1, 2, 3]), λ a b => edges.has((a, b)))
+    let edges: FinSet<Pair<ℕ, ℕ>> := [(0, 1), (1, 2), (2, 1), (2, 3)];
+    Graph::of(FinSet::of([0, 1, 2, 3]), λ a b => (a, b) ∈ edges)
 }
 
 theorem there: Reaches(walk, 0, 3) { walk.has_reach(0, 3).mp(Refl()) }
 
 theorem not_back: ¬Reaches(walk, 3, 0) { λ way => impossible_ft(walk.has_reach(3, 0).mpr(way)) }
 
-theorem around: walk.loop(0, 1) = FinSet::of([1, 2]) { Refl() }
+theorem around: walk.loop(0, 1) = [1, 2] { Refl() }
 ```
 
 Each notion has two sides. A **claim** says what it means, always about paths: `Reaches(g, a, b)`, `Dominates(g, s, a, b)`, `Live(code, a, r)`.
@@ -53,7 +53,7 @@ What holds at a node often follows from what holds after it. A `Flow` says how, 
 fn flow(code: Code<V, R>) → Flow<V, FinSet<R>> {
     Flow {
         graph: code.graph,
-        pass: λ a after => code.reads(a) | (after - code.writes(a)),
+        pass: λ a after => code.reads(a) ∪ (after ∖ code.writes(a)),
         mono: …,
     }
 }

@@ -1,0 +1,135 @@
+// `cat` as it could look, after Minus's reading of examples/world/cat.hthr on 24 December 2026.
+//
+// A sketch. Nothing here is checked, since `f"…"`, `?`, `defer`, a `write` that returns a `Result` and
+// `(out: …, errors: …)` aren't built. docs/library/surface-plan.md says what each piece needs.
+import std::world;
+
+// # The program
+//
+// `cat a b c`: the files one after the other. One that can't be read doesn't stop it.
+
+// `file` is something that can be read, and `out` something that can be written. `copy` needs no more.
+fn print_file<R: Read, D: Files<R>, O: Write>(
+    disk: &mut D,
+    name: Text,
+    out: &mut O,
+) → Result<Unit, CopyError>
+{
+    let mut file := disk.open(name).map_err(CopyError::reading)?;
+    defer disk.close(file);
+    copy(&mut file, &mut out)
+}
+
+// Whether every file could be read. `Err` is trouble with the output, and then there is no use in going on.
+fn cat<R: Read, D: Files<R>, O: Write, E: Write>(
+    disk: &mut D,
+    names: List<Text>,
+    out: &mut O,
+    errors: &mut E,
+) → Result<Bool, Error>
+{
+    let mut fine := true;
+    for name in names {
+        match print_file(&mut disk, name, &mut out) {
+            Ok(_) => {},
+            Err(CopyError::reading(why)) => {
+                errors.write(f"cat: {name}: {why}\n")?;
+                fine := false;
+            },
+            Err(CopyError::writing(why)) => return Err(why),
+        }
+    }
+    Ok(fine)
+}
+
+// `args` are the words after the name of the program. An `Err` is told on `errors`, and the status is 1.
+fn main<R: Read, D: Files<R>, O: Write, E: Write>(
+    args: List<Text>,
+    out: &mut O,
+    errors: &mut E,
+    disk: &mut D,
+) → Result<u8, Error>
+{
+    let fine := cat(&mut disk, args, &mut out, &mut errors)?;
+    Ok(if fine { 0 } else { 1 })
+}
+
+// # On a small disk
+//
+// `lilies` isn't there, and the others are shown.
+theorem poem: {
+    let mut disk := Disk::of([(b"roses", b"Roses are red,\n"), (b"violets", b"violets are blue.\n")]);
+    let mut out := b"";
+    let mut errors := b"";
+    let answer := cat(&mut disk, [b"roses", b"lilies", b"violets"], &mut out, &mut errors);
+
+    answer = Ok(false)
+    ∧ out = b"Roses are red,\nviolets are blue.\n"
+    ∧ errors = b"cat: lilies: no such file\n"
+} { by decide }
+
+// # What it does
+//
+// One theorem for each case that somebody asks about, and one that says what each answer means.
+
+// **All is well.** If every file can be read and the output takes everything, `cat` is what its name
+// says: the texts one after the other, and not a word more.
+theorem cat_joins<R: Reads, D: Files<R>, O: Writes, E: Writes>(
+    disk: D,
+    names: List<Text>,
+    out: O,
+    errors: E,
+    texts: List<Text>,
+    readable: disk.read_all(names) = Ok(texts),
+    room: out.takes(texts.flatten()),
+):
+{
+    let was := (out: out.text, errors: errors.text);
+    let answer := cat(&mut disk, names, &mut out, &mut errors);
+
+    answer = Ok(true)
+    ∧ out.text = was.out ++ texts.flatten()
+    ∧ errors.text = was.errors
+}
+{ … }
+
+// **What the answer tells.** Nobody has to know beforehand whether all will be well.
+theorem cat_tells<R: Reads, D: Files<R>, O: Writes, E: Writes>(
+    disk: D,
+    names: List<Text>,
+    out: O,
+    errors: E,
+):
+{
+    let was := (out: out.text, errors: errors.text);
+    let files := disk.reads(names);
+
+    match cat(&mut disk, names, &mut out, &mut errors) {
+        // Every file was read, and `out` has all of them.
+        Ok(true) =>
+            (∀ file ∈ files, file.is_whole)
+            ∧ out.text = was.out ++ files.flat_map(text),
+
+        // One wasn't. `out` has what came out of each, and `errors` a line for each that broke off.
+        Ok(false) =>
+            (∃ file ∈ files, ¬file.is_whole)
+            ∧ out.text = was.out ++ files.flat_map(text)
+            ∧ errors.text = was.errors ++ files.flat_map(complaint),
+
+        // The output gave up. What arrived is a beginning.
+        Err(_) => Begins(out.text, was.out ++ files.flat_map(text)),
+    }
+}
+{ … }
+
+// A file that breaks off in the middle has a text *and* a trouble, so `disk.reads` gives both:
+//
+//     struct Reading { name: Text, text: Text, trouble: Option<Error> }
+//
+// It is only in the theorem that speaks of trouble. `cat_joins` needs none of it.
+fn complaint(file: Reading) → Text {
+    match file.trouble {
+        None => b"",
+        Some(why) => f"cat: {file.name}: {why}\n",
+    }
+}

@@ -4,10 +4,13 @@ import std::number::division;
 import std::word;
 import self::core;
 
+// `test(i)`, where `i < m` comes from what is around it, as in `xs[i]`.
+fn passes({ m: Nat }, test: (i: Nat) → i < m → Bool, i: Nat, h: i < m := by omega) → Bool { test(i, h) }
+
 // The first place from `i` on that passes, or `m`.
 fn first_from(m: Nat, test: (i: Nat) → i < m → Bool, i: Nat) → Nat {
     let mut i = i;
-    while i < m && ! test(i, by omega) {
+    while i < m && ! passes(test, i) {
         i := i + 1;
     }
     i

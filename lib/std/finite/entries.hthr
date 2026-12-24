@@ -116,11 +116,11 @@ namespace List<K: Compare, V> {
             (Cons((k, v), s), Cons((l, w), t)) => λ keys h same => {
                 have ⟨key, rest⟩ := cons_inj(k, l, s.keys(), t.keys(), keys);
                 have value: v = w := by ground(same(k), K.eq_bit(k, l), K.eq_bit(k, k));
-                have fresh: s.lookup(k).is_some() = false := {
+                have fresh: ¬s.lookup(k).is_some() := {
                     rw(-has_keys(s, k));
                     Increasing::head_new(h)
                 };
-                have fresh2: t.lookup(k).is_some() = false := {
+                have fresh2: ¬t.lookup(k).is_some() := {
                     rw(-has_keys(t, k), -rest, has_keys(s, k));
                     fresh
                 };
@@ -172,7 +172,7 @@ theorem List::lookup_tabulate<K: Compare, V>(xs: List<K>, f: K → V, a: K): map
     }
 }
 
-theorem List::mem_of_lookup<K: Compare, V>(xs: List<Pair<K, V>>, a: K, v: V): xs.lookup(a) = Some(v) → Mem((a, v), xs) {
+theorem List::mem_of_lookup<K: Compare, V>(xs: List<Pair<K, V>>, a: K, v: V): xs.lookup(a) = Some(v) → (a, v) ∈ xs {
     match xs {
         Nil => λ none => by ground(),
         Cons(e, t) with (ih) => λ found => if here: a = e.fst { Inl(by ground(found, here)) } else { Inr(ih(by ground(found, K.eq_bit(a, e.fst)))) }
