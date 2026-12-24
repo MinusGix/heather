@@ -127,7 +127,7 @@ namespace EditRow {
         now
     }
 
-    theorem inner(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64), done: List<u8>, short: len(done) + 1 < 0xffffffff, short_y: len(ys) < 0xffffffff, x: u8, r: Buffer(u32, Succ(len(ys))), corner, left: u32, start: Between(done, x, ys, r, corner, left, 0)): IsRow(append(done, [x]), ys, (Loop::run(distance::loop3(row, xs, ys, room, small, x), (r, (corner, (left, 0))))).fst) {
+    theorem inner(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row)), done: List<u8>, short: len(done) + 1 < 0xffffffff, short_y: len(ys) < 0xffffffff, x: u8, r: Buffer(u32, Succ(len(ys))), corner, left: u32, start: Between(done, x, ys, r, corner, left, 0)): IsRow(append(done, [x]), ys, (Loop::run(distance::loop3(row, xs, ys, room, small, x), (r, (corner, (left, 0))))).fst) {
         Loop::repeat_rule(distance::loop3(row, xs, ys, room, small, x), Refl(),
             λ s => InRow(done, x, ys, s),
             λ s => IsRow(append(done, [x]), ys, s.fst),
@@ -165,7 +165,7 @@ namespace EditRow {
     // Before each round of the outer loop, `done` is what it has seen of `xs`.
     fn Rows(xs, ys, rest: List<u8>, r: Buffer(u32, Succ(len(ys))), i: u32) → Sort { ∃ done: List<u8>, append(done, rest) = xs ∧ i.toNat() = len(done) ∧ IsRow(done, ys, r) }
 
-    theorem outer_round(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64), short: len(xs) < 0xffffffff, short_y: len(ys) < 0xffffffff, x: u8, rest: List<u8>, r, t: Buffer(u32, Succ(len(ys))), i: u32, before: Rows(xs, ys, Cons(x, rest), r, i), put: Put(r, t, 0, i + 1)): Rows(xs, ys, rest, (Loop::run(distance::loop3(row, xs, ys, room, small, x), (t, (i, (i + 1, 0))))).fst, i + 1) {
+    theorem outer_round(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row)), short: len(xs) < 0xffffffff, short_y: len(ys) < 0xffffffff, x: u8, rest: List<u8>, r, t: Buffer(u32, Succ(len(ys))), i: u32, before: Rows(xs, ys, Cons(x, rest), r, i), put: Put(r, t, 0, i + 1)): Rows(xs, ys, rest, (Loop::run(distance::loop3(row, xs, ys, room, small, x), (t, (i, (i + 1, 0))))).fst, i + 1) {
         let ⟨done, whole, count, is_row⟩ := before;
         have size: len(append(done, Cons(x, rest))) = len(done) + len(Cons(x, rest)) := len_append(_, _);
         rw(whole) in size;
@@ -175,7 +175,7 @@ namespace EditRow {
         ⟨append(done, [x]), trans(_, _, _, append_assoc(done, [x], rest), whole), by omega, inner(row, xs, ys, room, small, done, by omega, short_y, x, t, i, i + 1, start)⟩
     }
 
-    theorem outer(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64), short: len(xs) < 0xffffffff, short_y: len(ys) < 0xffffffff, r: Buffer(u32, Succ(len(ys))), start: IsRow(Nil, ys, r)): IsRow(xs, ys, (Loop::run(distance::loop2(row, xs, ys, room, small), (xs, (r, 0)))).fst) {
+    theorem outer(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row)), short: len(xs) < 0xffffffff, short_y: len(ys) < 0xffffffff, r: Buffer(u32, Succ(len(ys))), start: IsRow(Nil, ys, r)): IsRow(xs, ys, (Loop::run(distance::loop2(row, xs, ys, room, small), (xs, (r, 0)))).fst) {
         have all: Rows(xs, ys, Nil, (Loop::run(distance::loop2(row, xs, ys, room, small), (xs, (r, 0)))).fst, (Loop::run(distance::loop2(row, xs, ys, room, small), (xs, (r, 0)))).snd) := Loop::each_rule(distance::loop2(row, xs, ys, room, small), Refl(),
             λ rest s => Rows(xs, ys, rest, s.fst, s.snd),
             λ x rest s before => outer_round(row, xs, ys, room, small, short, short_y, x, rest, s.fst, _, s.snd, before, put_set()),
@@ -210,7 +210,7 @@ namespace EditRow {
         by omega
     }
 
-    theorem fill(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64), short_y: len(ys) < 0xffffffff, r: Buffer(u32, Succ(len(ys)))): Filled(ys, (Loop::run(distance::loop(row, xs, ys, room, small), (r, 0))).fst, (Loop::run(distance::loop(row, xs, ys, room, small), (r, 0))).snd) ∧ (Loop::run(distance::loop(row, xs, ys, room, small), (r, 0))).snd.toNat() = len(ys) {
+    theorem fill(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row)), short_y: len(ys) < 0xffffffff, r: Buffer(u32, Succ(len(ys)))): Filled(ys, (Loop::run(distance::loop(row, xs, ys, room, small), (r, 0))).fst, (Loop::run(distance::loop(row, xs, ys, room, small), (r, 0))).snd) ∧ (Loop::run(distance::loop(row, xs, ys, room, small), (r, 0))).snd.toNat() = len(ys) {
         Loop::repeat_rule(distance::loop(row, xs, ys, room, small), Refl(),
             λ s => Filled(ys, s.fst, s.snd),
             λ s => Filled(ys, s.fst, s.snd) ∧ s.snd.toNat() = len(ys),
@@ -235,7 +235,7 @@ namespace EditRow {
     }
 
     // The program computes the distance.
-    theorem distance_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64), short: len(xs) < 0xffffffff, short_y: len(ys) < 0xffffffff): (distance(row, xs, ys, room, small)).toNat() = xs.distance(ys) {
+    theorem distance_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row)), short: len(xs) < 0xffffffff, short_y: len(ys) < 0xffffffff): (distance(row, xs, ys, room, small)).toNat() = xs.distance(ys) {
         let ready := fill(row, xs, ys, room, small, short_y, Buffer::mk(row, room));
         let s := Loop::run(distance::loop(row, xs, ys, room, small), (Buffer::mk(row, room), 0));
         let ⟨filled, end⟩ := ready;

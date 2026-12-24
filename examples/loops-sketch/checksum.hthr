@@ -22,7 +22,7 @@ fn checksum(xs: List<u32>) → u32 {
 
 // What is there so far, with what is left, is always all of it.
 // workaround: [[inferred-word-type-is-a-type-mismatch]]. That is why the facts about sums say `<u32>`.
-theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) = ∑ x ∈ xs, x {
+theorem checksum_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
     let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
 

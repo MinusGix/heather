@@ -1,24 +1,4 @@
 // A jump of the code, and its outline: they go to the same label with the same values.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::owning::rules;
-import native::owning::table;
-import native::owning::check;
-import native::owning::things;
-import native::owning::op;
-import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
-import self::shown;
-import self::words_drawn;
-import self::steps_drawn;
-import self::copies_drawn;
 import self::arrives;
 
 namespace Native {
@@ -193,11 +173,10 @@ namespace Native {
                     Cons(u, us) with (ih) => |xs, vs, args| match xs {
                         Nil => false_elim(args),
                         Cons(x, xs) => {
-                            let on: (b: Bool) → is_owners(u) == b → Given_back(g, Places::on_side(b, Some(x), first_owners(us)(xs)), Places::on_side(b, Some(things_in(Value::mk(u, vs.fst))), left_owners(us)(vs.snd))) = |b| match b {
-                                true => |e| Given_back::one(x, _, chain(args.fst, Places::mapped(Some::<Value>, owners_value(u, vs.fst, e)))),
-                                false => |_| ih(xs, vs.snd, args.snd)
-                            };
-                            on(_, Refl())
+                            match e: is_owners(u) {
+                                true => Given_back::one(x, _, chain(args.fst, Places::mapped(Some::<Value>, owners_value(u, vs.fst, e)))),
+                                false => ih(xs, vs.snd, args.snd)
+                            }
                         }
                     }
                 }

@@ -1,13 +1,16 @@
 //! Calls to the functions that are being defined by a measure.
 use super::super::*;
-use super::{NOT_SMALLER, group::Group};
+use super::{By, NOT_SMALLER, group::Group};
 
-/// The function being defined by a measure, while its body is elaborated.
+/// The function being defined by a measure, or together with others, while its
+/// body is elaborated.
 #[derive(Clone, Copy)]
 pub(in crate) struct Measured<'a> {
     pub header: &'a s::Header,
-    /// The measure, in the scope of the parameters.
-    pub measure: E,
+    /// Any measure, in the scope of the parameters.
+    pub measure: Option<E>,
+    /// The order of the measure, if it is no number.
+    pub by: Option<By>,
     /// The functions that are defined together with it, itself included.
     pub group: Option<&'a Group<'a>>,
 }
@@ -99,7 +102,7 @@ impl<'a> Elab<'a, '_> {
             ty = self.a.whnf(self.module, ty, d)?;
             let Pi(goal, cod) = self.a.get(ty) else { return Err("expected function".into()) };
             let goal = self.a.zonk(goal)?;
-            let proof = self.decrease(goal, d).map_err(failed)?;
+            let proof = self.goes_down(goal, m.by, d).map_err(failed)?;
             x = self.a.put(App(x, proof))?;
             ty = self.a.sub(cod, proof)?;
         }

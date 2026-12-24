@@ -18,6 +18,7 @@ import self::counting;
 import self::mover;
 import self::room;
 import self::runs;
+import self::runs::{ Fits };
 import self::steps;
 import self::away;
 
