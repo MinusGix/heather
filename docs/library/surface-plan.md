@@ -161,7 +161,7 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file with the recommended answers to
-  [questions 400 to 404](../questions.md#quick-ones). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
+  [questions 400 to 404](../questions.md#400-to-407-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
 
 Three pieces of it:
 
@@ -233,6 +233,7 @@ name means, and "try" needs types, so a script changes it and the check decides.
 | `append(xs, ys)` | 1,020 in 105 | `xs ++ ys` | `rename` | Yes, and it is the same term |
 | `same(a, b)` as a `Bool` | up to 964 in 151. Some are a local name | `a == b` | `rename` | Yes, and it is the same term: the instance that decides `a = b` on `ℕ` has `same(a, b)` as its answer ([condition.hthr](../../lib/std/core/condition.hthr#L8)) |
 | `same(a, b) = true` in a statement | 72 in 25 | `a = b` | by hand, it says something else | Yes |
+| `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)`, question 407 | by a script, since it is the same term | Needs [[bool-as-proposition]], which sorts the rest |
 | `(f(x)).left` | 654 in 119 | `f(x).left` | `fmt` | Yes |
 | `K.add_assoc(_, _, _)` | about 700 with two or more `_` | `K.add_assoc` | try | Yes for theorems, where a proof is expected |
 | `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | one name, question 406 | `rename` | Both work, for one thing |
@@ -240,7 +241,7 @@ name means, and "try" needs types, so a script changes it and the check decides.
 | `cong(f, _, _, h)`, `cong_fn(f, h)` | 827 and 714 | one name, and `rw(h)` where that does it | `rename` | The same |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer(A, n)`, `Lanes(n, A)`, `Vector<A>(n)` and `Matrix<K, m, n>` are four ways to give a type its size: question 400.
+`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`: question 400.
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 
@@ -268,7 +269,7 @@ The newer files have less of this, but not none. What the "files that show the s
 
 ### What comes next
 
-1. The answers to 400 to 406.
+1. The answers to 400 to 407.
 2. A cloud session checks the trial.
 3. The repair of `lib/std/linear`, after `claude/matrices` is merged: that branch changes the same lines and has four more files in the same style.
 4. The other files that show the style, then lists as a whole with `rename`, a folder at a time.
