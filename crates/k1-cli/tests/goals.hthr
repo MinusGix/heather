@@ -478,3 +478,30 @@ theorem rw_everywhere<A>(x: A, xs, ys: List<A>, h: append(xs, xs) = ys): append(
     rw(h);
     ⟨(Refl(): append(ys, [x]) = append(ys, [x])), Refl()⟩
 }
+
+// The operations and laws of a class, for a type that has an instance.
+class Sized<A> {
+    size: A → Nat,
+    some: ∀ a: A, 0 < size(a),
+}
+
+struct Box { width: Nat }
+
+instance Sized<Box> {
+    size := λ box => box.width + 1,
+    some := λ _ => by omega
+}
+
+theorem Sized::twice<A: Sized>(a: A): 0 < A.size(a) + A.size(a) {
+    have some := A.some(a);
+    by omega
+}
+
+theorem size_of_a_box(box: Box): Box.size(box) = box.size ∧ 0 < box.size { ⟨Refl(), Box.some(box)⟩ }
+
+theorem theorem_about_the_class(box: Box): 0 < box.size + box.size { Box.twice(box) }
+
+// What the type has itself comes first after the dot of a value.
+fn Box::some(box: Box) → Nat { box.width }
+
+theorem its_own_first(box: Box): box.some = box.width ∧ 0 < box.size { ⟨Refl(), Box.some(box)⟩ }
