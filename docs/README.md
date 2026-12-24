@@ -17,6 +17,7 @@ CLAUDE.md says when each one applies.
 - [K0 metatheory in Heather](kernel/k0-metatheory.md) maps the remaining soundness assumptions to Lean proofs and gives the focused replay procedure.
 - `kernel/trust-and-bootstrap-status.md`: end-to-end inventory of Heather's trust & bootstrap stack (`K0`, Lean 4 metatheory, `C0`/`c0_high`, `K0.5` ELF, `Ψ`/`bytes_level`), honest TCB gap audit, and staged roadmap to full verified bootstrap.
 - [The fast kernel](kernel/k1-fast-kernel-design.md): design for lazy evaluation, real numbers and packed words in `k1-arena`, with the same rules as `k1`. All of it is built.
+- [Review of the two K1 kernels](kernel/k1-review-2026-12.md), December 2026: what was found, which rules and checks have a test, what is left to look at, and how to run the checks again.
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [Leaving out proofs that are in scope](language/proofs-from-scope-design.md): `K.half_pos` instead of `K.half_pos(hx)`, and `h: P := by omega` for a proof that a tactic finds at each call.
 - [Numerals, powers, sums and `|x|` for any class](language/class-notation-design.md): `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`.
