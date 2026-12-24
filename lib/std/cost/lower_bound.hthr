@@ -186,7 +186,7 @@ theorem lower_bound_cost<N: Natural, A, F: Operation<Pair<A, A>, Bool>, K: Order
         have some: 0 < hi.toNat() - lo.toNat() := by omega;
         if _ { by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.above)) } else { by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.below)) }
     };
-    ?end := λ now over so_far => by linarith(so_far, K.mul_nonneg(K.of_nat_nonneg(width(now.snd.snd.toNat() - now.snd.fst.toNat())), nonneg));
+    ?end := λ now over so_far => by linarith(so_far, K.mul_nonneg(K.of_nat_nonneg(width(now.hi.toNat() - now.lo.toNat())), nonneg));
 }
 
 // An operation that counts its calls. The width of `n` is `log₂ n + 1`.
