@@ -141,6 +141,10 @@ namespace OrderedRing<K: OrderedRing> {
         })
     }
 
+    theorem square_lt({ x, y: K }, hx: 0 <= x, h: x < y): x * x < y * y { by linarith(K.mul_pos(K.sub_pos(h), (by linarith: 0 < x + y))) }
+
+    theorem le_of_square_le({ x, y: K }, hy: 0 <= y, h: x * x <= y * y): x <= y { K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.square_lt(hy, back))) }
+
     theorem pow_two_nonneg(x: K): 0 <= x ^ 2 { by linarith(K.square_nonneg(x)) }
 
     theorem pow_nonneg({ x: K }, hx: 0 <= x, n: Nat): 0 <= x ^ n {

@@ -105,7 +105,16 @@ theorem Bool::rank_injective(a, b: Bool): Bool::rank(a) = Bool::rank(b) → a = 
 
 inst fn Bool::order → Order<Bool> { Order::along(Bool::rank, Bool::rank_injective, λ _ _ h => h) }
 
-inst fn Bool::compare → Compare<Bool> { Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h) }
+// Only `<=` goes by the number. `=` is the plain comparison of the core, because the compiler
+// has machine code for that: with this order in scope it still tests a precondition `b = true`.
+inst fn Bool::compare → Compare<Bool> {
+    let ranked := Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h);
+    Compare {
+        le_decide: ranked.le_decide,
+        eq_decide: λ x y => Decide::eq_dec,
+        compare: ranked.compare,
+    }
+}
 
 inst fn Int::compare → Compare<Int> {
     Compare::of(λ a b => match ile_dec(b, a) {

@@ -103,7 +103,7 @@ inductive Advance (D : Signature) : Expr → Prop where
   | nat : Advance D n → Advance D (.ElimNat m b r n)
   | step : Step D x y → Advance D x
 
-private theorem stepShift {y} (a : Step D e y) : ∃ z, Step D (e.shift 1 0) z := by
+private theorem stepShift [Bare D] {y} (a : Step D e y) : ∃ z, Step D (e.shift 1 0) z := by
   induction a <;> simp only [Expr.shift, Expr.mapVars] at *
   · rename_i i h; exact ⟨_, .delta i h⟩
   · exact ⟨_, .beta⟩
@@ -116,13 +116,14 @@ private theorem stepShift {y} (a : Step D e y) : ∃ z, Step D (e.shift 1 0) z :
   · exact ⟨_, .litZero⟩
   · exact ⟨_, .succ⟩
   · exact ⟨_, .litSucc⟩
+  case rule t _ _ => exact (Bare.target t).elim
   all_goals
     rename_i ih
     obtain ⟨_,h⟩ := ih
     first | exact ⟨_, .appFn h⟩ | exact ⟨_, .fstArg h⟩ | exact ⟨_, .sndArg h⟩
           | exact ⟨_, .path h⟩ | exact ⟨_, .packed h⟩ | exact ⟨_, .inner h⟩ | exact ⟨_, .target h⟩
 
-private theorem advanceShift (b : Advance D e) : Advance D (e.shift 1 0) := by
+private theorem advanceShift [Bare D] (b : Advance D e) : Advance D (e.shift 1 0) := by
   induction b with
   | step a => obtain ⟨_,h⟩ := stepShift a; exact .step h
   | _ => simp only [Expr.shift, Expr.mapVars] at *; constructor <;> assumption
@@ -178,7 +179,7 @@ private theorem tailTower {A} (h : Tower (A :: G)) : Tower G :=
   fun i B t => h (i+1) B t
 
 set_option maxHeartbeats 1200000 in
-private theorem inspect (h : HasType D G e T) : Check D G e T := by
+private theorem inspect [Bare D] (h : HasType D G e T) : Check D G e T := by
   apply HasType.rec
     (motive_1 := fun g x t _ => Check D g x t)
     (motive_2 := fun g x t _ => Before D g x t)
@@ -268,11 +269,11 @@ private theorem inspect (h : HasType D G e T) : Check D G e T := by
       | succ => exact .inl (.step .litSucc)
 
 /-- Unrestricted typing, including the binder application rule. -/
-theorem classify (tower : Tower G) (h : HasType D G e T) (d : Demand T k) :
+theorem classify [Bare D] (tower : Tower G) (h : HasType D G e T) (d : Demand T k) :
     Result D G e k :=
   inspect h tower d
 
-theorem higher_spine {A x y p q} (tower : Tower G) (a : Apart p q)
+theorem higher_spine [Bare D] {A x y p q} (tower : Tower G) (a : Apart p q)
     (h : HasType D G e (.Id (.Id A x y) p q)) :
     Obstacle D G ∨ Advance D e ∨ Blocked e := by
   rcases classify tower h (.higher a) with o | r | b | v
@@ -290,11 +291,11 @@ private theorem pushTower {A} (t : Tower G) (a : Simple A) : Tower (A :: G) := b
 private theorem loopsTower : Tower loops.raw :=
   pushTower (pushTower (pushTower (by intro i A h; simp [nil] at h) .sort) .point) .loop
 
-theorem k_spine (h : HasType D loops.raw e kGoal) :
+theorem k_spine [Bare D] (h : HasType D loops.raw e kGoal) :
     Obstacle D loops.raw ∨ Advance D e ∨ Blocked e :=
   higher_spine loopsTower .refl h
 
-theorem uip_spine (h : HasType D twice.raw e uipGoal) :
+theorem uip_spine [Bare D] (h : HasType D twice.raw e uipGoal) :
     Obstacle D twice.raw ∨ Advance D e ∨ Blocked e :=
   higher_spine (pushTower loopsTower .loop) (.vars (by decide)) h
 
@@ -324,7 +325,7 @@ theorem typed_blocked (D : Signature) :
 
 /-- No family-alignment assumption is needed to extract a concrete
 obstruction from a normal Ready representative. -/
-theorem ready_obstacle {Γ : Scope} {A x y p q} (tower : Tower Γ.raw)
+theorem ready_obstacle [Bare D] {Γ : Scope} {A x y p q} (tower : Tower Γ.raw)
     (a : Apart p q) (h : HasType D Γ.raw e (.Id (.Id A x y) p q))
     (normal : ¬ Advance D e) (r : Core.Ready D Γ e) : Obstacle D Γ.raw := by
   rcases higher_spine tower a h with o | step | b
@@ -334,14 +335,6 @@ theorem ready_obstacle {Γ : Scope} {A x y p q} (tower : Tower Γ.raw)
 
 /-! Conversion only needs to transport seven tests. At a higher identity
 we inspect the base and the two endpoints independently. -/
-
-theorem step_unique {x y} (a : Step D e x) (b : Step D e y) : x = y := by
-  induction a generalizing y <;> cases b <;> try rfl
-  all_goals first
-    | congr 1; apply_assumption; assumption
-    | rename_i h; cases h
-    | solve | rename_i h _; cases h
-    | rename_i _ h _ t; exact Option.some.inj (h.symm.trans t)
 
 theorem whnf_unique {x y} (a : Whnf D e x) (b : Whnf D e y) : x = y := by
   induction a with
@@ -411,13 +404,14 @@ private theorem seeRigid (n : ∀ y, ¬ Step D T y) :
     exact v
   · exact fun v => ⟨_,.done n,v⟩
 
-private theorem edgeTests {u} (ok : Local D G) (a : HasType D G S (.Sort u))
+private theorem edgeTests [Bare D] {u} (ok : Local D G) (a : HasType D G S (.Sort u))
     (b : HasType D G T (.Sort u)) (h : Edge D G (.Sort u) S T) :
     Sees D S k ↔ Sees D T k := by
   generalize eq : Expr.Sort u = U at h
   cases h <;> try contradiction
   case compute c => exact seeStep c
   case change c d => cases eq; exact ok a b (.change c d) (.change c d)
+  case struct s _ => exact (Bare.struct (by assumption)).elim
   case app c d =>
     refine ok a b ?_ (.app c d eq.symm)
     rw [eq]
@@ -439,7 +433,7 @@ private theorem edgeTests {u} (ok : Local D G) (a : HasType D G S (.Sort u))
     constructor <;> rintro (d | d) <;> cases d <;> left <;> constructor
 
 /-- Transport along zigzags with no restriction on intermediate types. -/
-private theorem transport {R} (h : Conv D G R S T) (k : Kind) :
+private theorem transport [Bare D] {R} (h : Conv D G R S T) (k : Kind) :
     ∀ v, Local D G → R = .Sort v → (Sees D S k ↔ Sees D T k) := by
   apply Conv.rec (motive_1 := fun _ _ _ _ => True) (motive_2 := fun _ _ _ _ => True)
     (motive_3 := fun H R x y _ => ∀ v, Local D H → R = .Sort v → (Sees D x k ↔ Sees D y k))
@@ -455,11 +449,11 @@ private theorem transport {R} (h : Conv D G R S T) (k : Kind) :
     subst_vars
     exact (edgeTests loc a c.left b).trans (ih _ loc rfl)
 
-theorem conv_tests {u} (ok : Local D G) (h : Conv D G (.Sort u) S T) :
+theorem conv_tests [Bare D] {u} (ok : Local D G) (h : Conv D G (.Sort u) S T) :
     Sees D S k ↔ Sees D T k :=
   transport h k u ok rfl
 
-theorem no_clash (ok : Local D G) : ¬ Clash D G := by
+theorem no_clash [Bare D] (ok : Local D G) : ¬ Clash D G := by
   intro c
   cases c with
   | single p d n h => exact n (compatible p ((conv_tests ok h).mpr (seesDemand d)))
@@ -470,12 +464,12 @@ def Transparent (D : Signature) := ∀ i ls, InstanceOf D i ls → D.bodyAt i ls
 
 def StableTails (D : Signature) (G : Ctx) := ∀ H, H <:+ G → Local D H
 
-theorem no_obstacle (ng : Transparent D) (ok : StableTails D G) : ¬ Obstacle D G := by
+theorem no_obstacle [Bare D] (ng : Transparent D) (ok : StableTails D G) : ¬ Obstacle D G := by
   rintro (⟨_,_,i,h⟩ | ⟨_,t,c⟩)
   · exact ng _ _ i h
   · exact no_clash (ok _ t) c
 
-theorem normal_higher {A x y p q} (ng : Transparent D) (ok : StableTails D G)
+theorem normal_higher [Bare D] {A x y p q} (ng : Transparent D) (ok : StableTails D G)
     (tower : Tower G) (a : Apart p q) (h : HasType D G e (.Id (.Id A x y) p q))
     (normal : ¬ Advance D e) : Blocked e := by
   rcases higher_spine tower a h with o | r | b
@@ -633,7 +627,7 @@ theorem blocked_k_iff :
 theorem exclude_uip_root (cover : RootCoverage D) : ¬ HasType D [] f uipSchema :=
   fun h => root_iff.mp cover _ (abstract_k (specialize_uip_k h))
 
-theorem exclude_k_spine (ng : Transparent D) (ok : StableTails D loops.raw)
+theorem exclude_k_spine [Bare D] (ng : Transparent D) (ok : StableTails D loops.raw)
     (norm : HasNormalRepresentative D loops.raw (fresh (fresh (fresh f))) kGoal)
     (stuck : ∀ t, HasType D loops.raw t kGoal → Blocked t → Covers D loops t kGoal KFam) :
     ¬ HasType D [] f kSchema := by
@@ -642,7 +636,7 @@ theorem exclude_k_spine (ng : Transparent D) (ok : StableTails D loops.raw)
   obtain ⟨t,d,n⟩ := norm h
   exact ⟨t,.inr (stuck t d (normal_higher ng ok loopsTower .refl d n))⟩
 
-theorem exclude_uip_spine (ng : Transparent D) (ok : StableTails D twice.raw)
+theorem exclude_uip_spine [Bare D] (ng : Transparent D) (ok : StableTails D twice.raw)
     (norm : HasNormalRepresentative D twice.raw (fresh (atLoops f)) uipGoal)
     (stuck : ∀ t, HasType D twice.raw t uipGoal → Blocked t → Covers D twice t uipGoal UIPFam) :
     ¬ HasType D [] f uipSchema := by
