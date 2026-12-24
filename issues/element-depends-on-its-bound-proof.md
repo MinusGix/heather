@@ -1,6 +1,6 @@
 ---
 title: `xs[i]` and `xs[j]` stay different after `rw(i = j)`, because each carries its own proof
-status: open
+status: closed
 labels: [elaborator,lists]
 area: language
 created: 2026-12-24
@@ -33,3 +33,6 @@ the element doesn't depend on the proof.
 ## Log
 
 - 2026-12-24: The search in [eytzinger.hthr](../lib/std/data/tree/eytzinger.hthr) says `at(xs, i, inside)`, and its proof takes the element from `read_index` and rewrites with `at_of_nth(xs, i, _, item, here)`. `nth(xs, i) = Some(xs[i])` isn't provable from `(read_index(xs, i, inside)).found`.
+- 2026-12-24: Closed by [[any-two-proofs-in-bars]]. `at` takes its proof in bars, so `same` checks as written, and
+  `(read_index(xs, i, inside)).found` proves `nth(xs, i) = Some(xs[i])`. Test: `moved_in_a_list` in
+  `crates/k1-cli/tests/bars.hthr`.

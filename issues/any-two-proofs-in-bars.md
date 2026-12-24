@@ -74,10 +74,10 @@ Tests: `crates/k1-cli/tests/bars.hthr`. The whole library checks in the time tha
 `Operator::Store`. So this holds for each container with `xs[i]`: lists, arrays, buffers, vectors and slots. A proof
 without bars can still be given everywhere ([[infer-through-squash-hypothesis]]), so callers stay as they are.
 
-**What it cost the library:** 21 of 1589 files changed, with 24 lines less than before. A cold check of everything takes as long as it did (99.4 s against
+**What it cost the library:** 20 of its files changed (70 lines in, 86 out, with a README). A cold check of everything takes as long as it did (99.4 s against
 99.2 s and 100.3 s). The changes, by kind:
 
-- About 25 statements take their proof in bars, most of them in `lib/std/data/list/words.hthr` and `list.hthr`. A
+- Some 35 functions and theorems take their proof in bars, most of them in `lib/std/data/list/words.hthr` and `list.hthr`. A
   theorem about `at(xs, i, h)` with a bare `h` works, but `_` doesn't find `h` in it: in the term that it is compared
   with, any proof can stand.
 - `Native::Form::at` and `put_at` do so too, which are how the compiler reads `xs[i]`.
@@ -87,4 +87,4 @@ without bars can still be given everywhere ([[infer-through-squash-hypothesis]])
 a proof in bars that has no name.
 
 What still has bare proofs: the body of a loop, as in `Loop::count(m, λ i s h => …)`. A theorem that compares two loops
-needs `le_unique` for its `h: i < m` (23 uses, most in `lib/std/data/lanes`). The same change would do there.
+needs `le_unique` for its `h: i < m`: [[loop-body-takes-its-proof-in-bars]].
