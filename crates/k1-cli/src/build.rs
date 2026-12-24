@@ -1,4 +1,5 @@
 pub(super) mod native;
+mod place;
 
 use heather_k1::hash::HashSet;
 use super::{Args, Workspace, check_output, files, help, project};

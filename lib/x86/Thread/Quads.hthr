@@ -69,6 +69,11 @@ namespace Quad {
         Quad(first = at(0, Refl()), second = at(1, Refl()), third = at(2, Refl()), fourth = at(3, Refl()))
     }
 
+    // PXOR
+    fn xored(x, k: Bits(128)) → Bits(128) { Made::by (Operands::applied(|_, _| Lanes::zipLanes(64, |a, b| PackedOp::apply(a, b, PackedOp::pxor)), 128, 128), (x, (x, (k, ())))) }
+
+    theorem xored_is(x, k: Bits(128)): xored(x, k) == x ⊕ k { chain(Operands::applied_is(|_, _| Lanes::zipLanes(64, |a, b| PackedOp::apply(a, b, PackedOp::pxor)), x, x, k), Lanes::zip_xor(x, k)) }
+
     // PADDD
     theorem sum({ old, x, y: Bits(128) }, { a, b, c, d, a', b', c', d': Bits(32) }, p: Quad(x, a, b, c, d), q: Quad(y, a', b', c', d')): Quad(Made::by (Operands::applied(|_, _| Lanes::zipLanes(32, |a, b| PackedOp::apply(a, b, PackedOp::padd)), 128, 128), (old, (x, (y, ())))), a + a', b + b', c + c', d + d') {
         let add: Bits(32) → Bits(32) → Bits(32) = |a, b| PackedOp::apply(a, b, PackedOp::padd);

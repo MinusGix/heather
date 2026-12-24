@@ -65,7 +65,7 @@ fn project(bench: bool) {
     // The small kernel checks every proof. Evaluation needs only definitions.
     let decls = wire::decode(&bytes).unwrap();
     let report = reference(&decls, 400_000_000).unwrap();
-    assert_eq!((report.entries, report.axioms), (3196, 0));
+    assert_eq!((report.entries, report.axioms), (3197, 0));
     assert!(report.unfinished.is_empty() && report.dependent.is_empty(), "{report:?}");
     let env = wire::replay(&statements(&decls), LIMITS).unwrap();
     assert_eq!(env.len(), module.env().len());

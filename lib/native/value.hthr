@@ -1,9 +1,11 @@
-// What the compiler's language can hold: machine words, single bits, and
-// buffers of words.
+// What the compiler's language can hold: machine words, single bits, buffers of
+// words, and the things that a program is lent from outside.
 import std::core;
 import std::core::loop;
 import std::data::bitvec::core;
+import std::world::thing;
 import self::table;
+import self::outside;
 
 namespace Native {
     // The word sizes that a processor has.
@@ -26,14 +28,17 @@ namespace Native {
     inductive Ty {
         word(w: Width),
         bit,
-        buffer(w: Width)
+        buffer(w: Width),
+        // It takes no register and no memory.
+        thing(k: Lent)
     }
 
     fn Val(t: Ty) → Sort {
         match t {
             word(w) => BitVec(bits(w)),
             bit => Bool,
-            buffer(w) => List<BitVec(bits(w))>
+            buffer(w) => List<BitVec(bits(w))>,
+            thing(_) => Thing
         }
     }
 
@@ -67,6 +72,13 @@ namespace Native {
         }
     }
 
+    fn at_lent(a, b: Lent, p: Option<a = b>) → Option<Ty::thing(a) == Ty::thing(b)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Lent, _: a = x| Ty::thing(a) == Ty::thing(x), Refl(), p))
+        }
+    }
+
     fn same_ty(t, u: Ty) → Option<t == u> {
         match t {
             word(a) => match u {
@@ -79,6 +91,10 @@ namespace Native {
             },
             buffer(a) => match u {
                 buffer(b) => at_width(Ty::buffer, a, b, same_width(a, b)),
+                _ => None
+            },
+            thing(a) => match u {
+                thing(b) => at_lent(a, b, Lent::same_(a, b)),
                 _ => None
             }
         }
@@ -97,7 +113,39 @@ namespace Native {
         match t {
             word(a) => cong(at_width(Ty::word, a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
             bit => Refl(),
-            buffer(a) => cong(at_width(Ty::buffer, a, a), same_width(a, a), Some(Refl()), same_width_self(a))
+            buffer(a) => cong(at_width(Ty::buffer, a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
+            thing(a) => cong(at_lent(a, a), Lent::same_(a, a), Some(Refl()), Lent::same_self(a))
+        }
+    }
+
+    // The same for lists. Each comparison computes to `Refl()` for equal things.
+    fn cons_same<A>(x, y: A, xs, ys: List<A>, p: Option<x == y>, q: Option<xs == ys>) → Option<Cons(x, xs) == Cons(y, ys)> {
+        match p {
+            None => None,
+            Some(p) => match q {
+                None => None,
+                Some(q) => Some(J(|z: A, _: x == z| Cons(x, xs) == Cons(z, ys), J(|zs: List<A>, _: xs == zs| Cons(x, xs) == Cons(x, zs), Refl(), q), p))
+            }
+        }
+    }
+
+    fn same_all<A>(same_one: (a, b: A) → Option<a == b>, xs: List<A>) → (ys: List<A>) → Option<xs == ys> {
+        match xs {
+            Nil => |ys| match ys {
+                Nil => Some(Refl()),
+                Cons(_, _) => None
+            },
+            Cons(x, xs) with (ih) => |ys| match ys {
+                Nil => None,
+                Cons(y, ys) => cons_same(x, y, xs, ys, same_one(x, y), ih(ys))
+            }
+        }
+    }
+
+    theorem same_all_self<A>(same_one: (a, b: A) → Option<a == b>, self_: (a: A) → same_one(a, a) == Some(Refl()), xs: List<A>): same_all(same_one, xs)(xs) == Some(Refl()) {
+        match xs {
+            Nil => Refl(),
+            Cons(x, xs) with (ih) => cong_args(|p, q| cons_same(x, x, xs, xs, p, q), self_(x), ih)
         }
     }
 

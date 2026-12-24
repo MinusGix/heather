@@ -81,14 +81,14 @@ fn wave3_without_tactic_proofs() {
     check(&mut m, source!("wave3", pair), 3);
 }
 
-// Each full wave includes the 59 declarations installed by the first
+// Each full wave includes the 60 declarations installed by the first
 // omega proof. Replay the complete callback stream in import order.
 #[test]
 fn wave2_full() {
     let mut m = Module::default();
     let mut decls = vec![];
     decls.extend(check(&mut m, source!("wave2", bool), 15));
-    decls.extend(check(&mut m, source!("wave2", nat), 21 + 59));
+    decls.extend(check(&mut m, source!("wave2", nat), 21 + 60));
     decls.extend(check(&mut m, source!("wave2", option), 14));
     decls.extend(check(&mut m, source!("wave2", list), 16));
     decls.extend(check(&mut m, source!("wave2", result), 8));
@@ -109,7 +109,7 @@ fn wave3_full() {
     let mut decls = vec![];
     decls.extend(check(&mut m, source!("wave3", bool), 15));
     decls.extend(check(&mut m, source!("wave3", logic), 2));
-    decls.extend(check(&mut m, source!("wave3", nat), 21 + 59));
+    decls.extend(check(&mut m, source!("wave3", nat), 21 + 60));
     decls.extend(check(&mut m, source!("wave3", option), 13));
     decls.extend(check(&mut m, source!("wave3", list), 17));
     decls.extend(check(&mut m, source!("wave3", store), 8));
@@ -145,7 +145,7 @@ fn project(wave: &str, entry: &str, expected: &[(&str,usize)]) {
 #[test]
 fn wave4_full() {
     project("wave4", "entry.hthr", &[
-        ("support", 15 + 59),
+        ("support", 15 + 60),
         ("bitvec", 14),
         ("nat_map", 10),
         ("incremental_cc", 9),
@@ -174,7 +174,7 @@ fn wave4_full() {
 #[test]
 fn wave5_full() {
     project("wave5", "entry.hthr", &[
-        ("support", 10 + 59),
+        ("support", 10 + 60),
         ("bitblast", 4),
         ("bitvec_omega", 8),
         ("cdcl_replay_complete", 2),

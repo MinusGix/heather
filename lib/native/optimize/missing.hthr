@@ -196,7 +196,8 @@ namespace Native {
                 match t {
                     word(_) => |v| Option::map(v, |v| number_shown(BitVec::toNat(v))),
                     bit => |v| Option::map(v, bit_shown),
-                    buffer(_) => |_| None
+                    buffer(_) => |_| None,
+                    thing(_) => |_| None
                 }
             }
 
@@ -253,11 +254,11 @@ namespace Native {
                 }
             }
 
-            fn sentence(old, new, facts: Text()) → Text() { joined([b"`", old, b"` is `", new, b"`, if this is known: ", facts]) }
+            fn sentence(old, new, name, facts: Text()) → Text() { joined([b"`", old, b"` is `", new, b"` by the rule `", name, b"`, if this is known: ", facts]) }
 
             fn quoted(x: Text()) → Text() { joined([b"`", x, b"`"]) }
 
-            fn waiting(names: List<Text()>, d: Derivation(facts()), G: Graph(facts()), r: Rule(facts()), f: Node, b: Option<Bound(facts(), r.vars)>) → List<Text()> {
+            fn waiting(names: List<Text()>, d: Derivation(facts()), G: Graph(facts()), name: Text(), r: Rule(facts()), f: Node, b: Option<Bound(facts(), r.vars)>) → List<Text()> {
                 match b {
                     None => Nil,
                     Some(b) => match r.new(b.known) {
@@ -266,7 +267,7 @@ namespace Native {
                             None => Nil,
                             Some(open_) => match open_ {
                                 Nil => Nil,
-                                Cons(_, _) => [sentence(op_shown(f.op, map(f.args, class_shown(names, G, 4)(part_shown))), nth_text(terms_shown(names, G, r.vars, [gives(r.top)], i.new)(op_shown, b.ns), 0), listed(map(open_, quoted)))]
+                                Cons(_, _) => [sentence(op_shown(f.op, map(f.args, class_shown(names, G, 4)(part_shown))), nth_text(terms_shown(names, G, r.vars, [gives(r.top)], i.new)(op_shown, b.ns), 0), name, listed(map(open_, quoted)))]
                             }
                         }
                     }
@@ -277,7 +278,7 @@ namespace Native {
                 let seen = sights(facts(), G, f.args);
                 joined_lists(map(Shelf::find(t.rules)(op_number(f.op)), |e| match may_fit(commutes(f.op), e.needs, seen) {
                     false => Nil,
-                    true => as_op(e.rule.top, f, same_op(e.rule.top, f.op), |ns| Graph::matches(facts(), G, e.rule.vars, takes(e.rule.top), e.rule.args)(ns, nothing_found(e.rule.vars), |s| waiting(names, t.derive, G, e.rule, f, Graph::bound(facts(), G, e.rule.vars)(s))))
+                    true => as_op(e.rule.top, f, same_op(e.rule.top, f.op), |ns| Graph::matches(facts(), G, e.rule.vars, takes(e.rule.top), e.rule.args)(ns, nothing_found(e.rule.vars), |s| waiting(names, t.derive, G, e.name, e.rule, f, Graph::bound(facts(), G, e.rule.vars)(s))))
                 }))
             }
 

@@ -75,6 +75,21 @@ namespace Below<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { m: Nat }, v
         have there': i + len(b.items) <= m := by omega;
         chain(same(laws, value, by omega, there, there'), more(laws, value, i, b.items, at, there', λ j h less => gives(j, h, by omega)))
     }
+
+    // A round: the totals of `n` places more.
+    theorem round({ n, t: Nat }, gather: Lanes(n, A) → Lanes(t, A), keeps: ∀ x: Lanes(n, A), CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), { block: (i: Nat) → i + n <= m → Lanes(n, A) }, gives: Gives(n, m, value, block), totals: Lanes(t, A), i: Nat, at: i <= m, there: i + n <= m, so_far: CommMonoid::total(laws, totals.items) = below(laws, value, i, at)):
+        CommMonoid::total(laws, (Lanes::both(op, totals, gather(block(i, there)))).items) = below(laws, value, i + n, there)
+    {
+        let sum := CommMonoid::total(laws);
+        let b := block(i, there);
+        let c := gather(b);
+        calc {
+            sum(pairwise(op, totals.items, c.items)) = op(sum(totals.items), sum(c.items)) := CommMonoid::of_pairwise(laws, _, _, chain(totals.full, flip(c.full))),
+            = op(sum(totals.items), sum(b.items)) := cong_fn(op(sum(totals.items)), keeps(b)),
+            = op(below(laws, value, i, at), sum(b.items)) := cong_fn(λ t => op(t, sum(b.items)), so_far),
+            = below(laws, value, i + n, there) := flip(Below::block(laws, value, b, i, at, there, λ j => gives(i, j, there))),
+        }
+    }
 }
 
 namespace Lanes {
@@ -90,17 +105,7 @@ namespace Lanes {
             λ k totals h so_far g => {
                 have next: n * k + n = n * Succ(k) := by ring;
                 have before: n * k <= m := by omega;
-                have round: ∀ there: n * k + n <= m, sum((both(op, totals, gather(block(n * k, there)))).items) = below(n * Succ(k), g) := λ there => {
-                    let b := block(n * k, there);
-                    let c := gather(b);
-                    calc {
-                        sum(pairwise(op, totals.items, c.items)) = op(sum(totals.items), sum(c.items)) := CommMonoid::of_pairwise(laws, _, _, chain(totals.full, flip(c.full))),
-                        = op(sum(totals.items), sum(b.items)) := cong_fn(op(sum(totals.items)), keeps(b)),
-                        = op(below(n * k, before), sum(b.items)) := cong_fn(λ t => op(t, sum(b.items)), so_far(before)),
-                        = below(n * k + n, there) := flip(Below::block(laws, value, b, n * k, before, there, λ j => gives(n * k, j, there))),
-                        = below(n * Succ(k), g) := Below::same(laws, value, next, there, g),
-                    }
-                };
+                have round: ∀ there: n * k + n <= m, sum((both(op, totals, gather(block(n * k, there)))).items) = below(n * Succ(k), g) := λ there => chain(Below::round(laws, value, gather, keeps, gives, totals, n * k, before, there, so_far(before)), Below::same(laws, value, next, there, g));
                 round(_)
             }, all(t, laws.laws.monoid.unit), λ h => chain(CommMonoid::of_units(laws, t), Below::same(laws, value, k = 0, by omega, by omega, h)));
         have last: ∀ h: done + m % n <= m, fold_gathered(n, t, m, op, laws.laws.monoid.unit, gather, value, block) = below(done + m % n, h) := Loop::count_rule(fold_gathered::loop2(n, m, op, value), Refl(), λ r total => ∀ h: done + r <= m, total = below(done + r, h),

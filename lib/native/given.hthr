@@ -1,0 +1,188 @@
+// The system calls, as routines whose code isn't made by the compiler.
+//
+// A program calls them like its own routines. What they return is said here, for all programs. It is
+// what `Thing::ask` says: the next answer from the list, and the thing afterwards. The code of each
+// is written by hand (`machine/given`), and `machine/given_right` proves that it does this.
+//
+//   Given    the calls that there are
+//   given    what a routine returns, if it is one of these. The name and the types have to be right
+//
+// docs/native/compiler-design.md, section 10, "System calls", explains it.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::num::nat;
+import std::world::thing;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+
+namespace Native {
+    // A file that every program has open when it starts, and that it can write to.
+    inductive Sink {
+        output,
+        errors
+    }
+
+    namespace Sink {
+        fn file(k: Sink) → Nat {
+            match k {
+                output => 1,
+                errors => 2
+            }
+        }
+
+        fn lent(k: Sink) → Lent {
+            match k {
+                output => Lent::output,
+                errors => Lent::errors
+            }
+        }
+    }
+
+    inductive Given {
+        // `out.send(text)`
+        write(to: Sink)
+    }
+
+    namespace Given {
+        // The other routines have the digests of their names, which are far larger.
+        fn name(c: Given) → Nat {
+            match c {
+                write(k) => Sink::file(k)
+            }
+        }
+
+        fn named(n: Nat) → Option<Given> {
+            match n {
+                1 => Some(Given::write(Sink::output)),
+                2 => Some(Given::write(Sink::errors)),
+                _ => None
+            }
+        }
+
+        // All of them.
+        fn all → List<Given> { [Given::write(Sink::output), Given::write(Sink::errors)] }
+
+        fn params(c: Given) → List<Ty> {
+            match c {
+                write(k) => [Ty::thing(Sink::lent(k)), Ty::buffer(Width::w8)]
+            }
+        }
+
+        // First what a function returns, and then what its `&mut` arguments are afterwards.
+        fn ways(c: Given) → Ways() {
+            match c {
+                write(k) => [[Ty::word(Width::w64), Ty::thing(Sink::lent(k))]]
+            }
+        }
+
+        fn routine(c: Given) → Routine { Routine::mk(name(c), params(c), ways(c)) }
+
+        fn does(c: Given) → Vals(params(c)) → Left(ways(c)) {
+            match c {
+                write(k) => |v| {
+                    let got = Thing::ask(v.fst, Linux::Request::write(BitVec::ofNat(Sink::file(k)), v.snd.fst));
+                    Inl((got.fst.word, (got.snd, ())))
+                }
+            }
+        }
+    }
+
+    fn moved_does(a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, d: Vals(a) → Left(u)) → Option<Vals(b) → Left(w)> {
+        match p {
+            None => None,
+            Some(p) => match q {
+                None => None,
+                Some(q) => Some(carry(|w: Ways()| Vals(b) → Left(w), u, w, q, carry(|a: List<Ty>| Vals(a) → Left(u), a, b, p, d)))
+            }
+        }
+    }
+
+    // `f` as one of these calls, if it has the types of this one.
+    fn given_as(c: Option<Given>, f: Routine) → Option<Vals(f.params) → Left(f.ways)> {
+        match c {
+            None => None,
+            Some(c) => moved_does(Given::params(c), f.params, Given::ways(c), f.ways, same_all(same_ty, Given::params(c))(f.params), same_all(same_all(same_ty), Given::ways(c))(f.ways), Given::does(c))
+        }
+    }
+
+    fn given(f: Routine) → Option<Vals(f.params) → Left(f.ways)> { given_as(Given::named(f.name), f) }
+
+    // It returns `x` for `v`, if it is one of these.
+    fn Gives(f: Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x: Left(f.ways)) → Sort {
+        match d {
+            None => Empty,
+            Some(d) => d(v) == x
+        }
+    }
+
+    theorem gives_one_way(f: Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x, y: Left(f.ways)): Gives(f, d, v, x) → Gives(f, d, v, y) → x == y {
+        match d {
+            None => |h, _| false_elim(h),
+            Some(_) => |h, g| chain(flip(h), g)
+        }
+    }
+
+    // Each of them is what its own routine does.
+    theorem given_self(c: Given): given(Given::routine(c)) == Some(Given::does(c)) {
+        match c {
+            write(k) => match k {
+                Sink::output => Refl(),
+                Sink::errors => Refl()
+            }
+        }
+    }
+
+    // ## Which one it is
+    struct Meant {
+        f: Routine,
+        does: Vals(f.params) → Left(f.ways)
+    }
+
+    fn if_meant<A>(o: Option<A>, no: A) → A {
+        match o {
+            None => no,
+            Some(x) => x
+        }
+    }
+
+    theorem moved_meant(name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, c: Vals(a) → Left(u), d: Vals(b) → Left(w), h: moved_does(a, b, u, w, p, q, c) == Some(d)): Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, b, w), d) {
+        match p generalizing (h) {
+            None => Option::none_ne_some(d, h)(_),
+            Some(p) => match q generalizing (h) {
+                None => Option::none_ne_some(d, h)(_),
+                Some(q) => J(|b: List<Ty>, p: a == b| (d: Vals(b) → Left(w)) → moved_does(a, b, u, w, Some(p), Some(q), c) == Some(d) → Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, b, w), d), J(|w: Ways(), q: u == w| (d: Vals(a) → Left(w)) → moved_does(a, a, u, w, Some(Refl()), Some(q), c) == Some(d) → Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, a, w), d), |d, h| mapped(|e: Vals(a) → Left(u)| Meant::mk(Routine::mk(name, a, u), e), mapped(|o: Option<Vals(a) → Left(u)>| if_meant(o, c), h)), q), p)(d, h)
+            }
+        }
+    }
+
+    theorem named_right(n: Nat, c: Given, h: Given::named(n) == Some(c)): Given::name(c) == n {
+        match n generalizing (h) {
+            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            _ => Option::none_ne_some(c, h)(_)
+        }
+    }
+
+    theorem given_is(f: Routine, d: Vals(f.params) → Left(f.ways), h: given(f) == Some(d)): Exists<Given>(|c| Meant::mk(Given::routine(c), Given::does(c)) == Meant::mk(f, d)) {
+        match f generalizing (d, h) {
+            Routine::mk(name, b, w) => {
+                have by_name: ((o: Option<Given>) → Given::named(name) == o → given_as(o, Routine::mk(name, b, w)) == Some(d) → Exists<Given>(|c| Meant::mk(Given::routine(c), Given::does(c)) == Meant::mk(Routine::mk(name, b, w), d))) = |o| match o {
+                    None => |_, h| Option::none_ne_some(d, h)(_),
+                    Some(c) => |p, h| ⟨c, chain(moved_meant(Given::name(c), _, b, _, w, _, _, Given::does(c), d, h), mapped(|n: Nat| Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩
+                };
+                by_name(_, Refl(), h)
+            }
+        }
+    }
+
+    // What holds of each of them holds of a routine that is one.
+    theorem given_each.[u](P: (f: Routine) → (Vals(f.params) → Left(f.ways)) → Sort(u), each: (c: Given) → P(Given::routine(c), Given::does(c)), f: Routine, d: Vals(f.params) → Left(f.ways), h: given(f) == Some(d)): P(f, d) {
+        let it = given_is(f, d, h);
+        J(|m: Meant, _: Meant::mk(Given::routine(it.witness), Given::does(it.witness)) == m| P(m.f, m.does), each(it.witness), it.proof)
+    }
+}

@@ -94,13 +94,20 @@ impl Elab<'_, '_> {
             "bv_decide" => return self.bv_decide(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
-            "rule" => return self.optimizer_rules(args, d),
+            "rule" => return self.optimizer_rules(args, goal, d),
             "rules" => return self.every_rule(args, d),
             "positivity" => {
                 if let Some(a) = args.first() { return Err(err("positivity takes no arguments. It uses what is in scope").at(a.span)) }
                 return self.positivity(goal, d)
             }
             _ => {}
+        }
+        // What fails is then about one half.
+        if name == "omega" && args.is_empty() && let Some((make, [left, right])) = self.both_parts(goal, d)? {
+            let first = self.run_tactic(name, args, left, d + 1)?;
+            let second = self.run_tactic(name, args, right, d + 1)?;
+            let make = self.a.put(make)?;
+            return self.a.apply(make, &[left, right, first, second])
         }
         self.synchronized()?;
         self.resolve()?;
@@ -117,6 +124,15 @@ impl Elab<'_, '_> {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
         })
+    }
+
+    /// The two halves of a goal that is an `∧`, perhaps by a name for it.
+    fn both_parts(&mut self, goal: Local, d: usize) -> Result<Option<(super::solve::Node, [Local; 2])>> {
+        let orders = self.orders();
+        let and = self.module.library("std::core::logic", "And");
+        let goal = self.a.beta(goal)?;
+        let goal = self.a.expose(self.module, goal, &|id| orders.contains(&id) || and == Some(id), d)?;
+        Ok(self.both(goal))
     }
 
     /// The claims in the context, and those of [Self::claims_in_scope].
@@ -257,10 +273,6 @@ impl Elab<'_, '_> {
             values.push(self.computed(term, d).map(|v| format!("\n{side}: {v}")));
         }
         if let [Some(l), Some(r)] = &values[..] { text += l; text += r }
-        let sealed = [x, y].into_iter().any(|t| {
-            matches!(self.a.head_of(t), super::solve::Node::Global(id, _) if self.module.arith_op(id) == Some("*"))
-        });
-        if sealed { text += "\nNat `*` does not compute here. Use `by ring`, or `by omega` for literals" }
         e.shown = Some(text.into());
         e
     }
@@ -776,8 +788,7 @@ impl Elab<'_, '_> {
                 };
                 if self.rat_goal(&goal) {
                     let ids = self.rat_ids()?;
-                    let (raw, path) = self.state().omega.as_ref().ok_or_else(||err("missing Nat arithmetic"))?.product();
-                    simp.with_names(&goal, |s, g| s.rat_ring(g, ids, &laws, Some((raw, path))))
+                    simp.with_names(&goal, |s, g| s.rat_ring(g, ids, &laws))
                 } else {
                     simp.with_names(&goal, |s, g| s.nat_ring(g, &laws))
                 }.map_err(ProofError::from)
@@ -1292,7 +1303,7 @@ fn context(goal: &E, proofs: &[E], domains: &[E]) -> Result<Vec<E>> {
 }
 
 // Elaborate the induction proofs in isolation. Inline only closed bodies,
-// about the recursive operations. Then carry each law over to the sealed `*`.
+// about the operations of `omega`.
 // No helper names or axioms enter the caller's module.
 fn ring_laws(laws: &NatArithLemmas) -> Result<Vec<E>> {
     fn inline(t: &E, defs: &[E]) -> k::Result<E> {
@@ -1301,31 +1312,21 @@ fn ring_laws(laws: &NatArithLemmas) -> Result<Vec<E>> {
         }
         Ok(t.map(&mut (), |_, x, _| inline(x, defs), |_, l| Ok(l.clone()))?.expr())
     }
-    // The statement, as a function of the multiplication.
-    fn about(t: &E, raw: u32, depth: u32) -> k::Result<E> {
-        if matches!(**t, Const(i, _) if i == raw) { return Ok(Var(depth).expr()) }
-        Ok(t.map(&mut (), |_, x, d| about(x, raw, depth + d), |_, l| Ok(l.clone()))?.expr())
-    }
-    let (raw, path) = laws.product();
     let mut module = super::Module::default();
     let mut batch = vec![];
     module.extend_with(&s::parse_file(include_str!("ring.hthr")), |d| batch.push(d))?;
     let [add, mul] = ["add", "mul"].map(|name| module.lookup(name));
-    let (mut defs, mut types) = (vec![], vec![]);
+    let mut defs = vec![];
     for (i, decl) in module.reference_batch(0, &batch)?.into_iter().enumerate() {
-        let k::Decl::Def { body, ty, .. } = decl else { return Err(err("expected ring definition")) };
-        types.push(inline(&ty, &defs)?);
+        let k::Decl::Def { body, .. } = decl else { return Err(err("expected ring definition")) };
         defs.push(if Some(i as u32) == add { Const(laws.add, vec![]).expr() }
-            else if Some(i as u32) == mul { Const(raw, vec![]).expr() }
+            else if Some(i as u32) == mul { Const(laws.mul, vec![]).expr() }
             else { inline(&body, &defs)? });
     }
-    let binary = bind(&[Nat.expr(), Nat.expr()], Nat.expr(), false);
-    let same = Id(binary.clone(), Const(raw, vec![]).expr(), var(0)).expr();
     let mut found = vec![Const(laws.add, vec![]).expr(), Const(laws.mul, vec![]).expr()];
     for name in ["az","za","next","aa","ac","mz","ms","ma","mc","dist"] {
         let i = module.lookup(name).ok_or_else(||err("missing ring law"))? as usize;
-        let motive = bind(&[binary.clone(), same.clone()], about(&types[i], raw, 1)?, true);
-        found.push(if name.starts_with(['m', 'd']) { J(motive, defs[i].clone(), path.clone()).expr() } else { defs[i].clone() });
+        found.push(defs[i].clone());
     }
     Ok(found)
 }

@@ -66,6 +66,15 @@ namespace Native {
 
         theorem rem_shifted({ n: Nat }, x: BitVec(n), k: Nat, h: k < n): BitVec::urem(x, BitVec::shift_left(1, k)) == x & (BitVec::shift_left(BitVec::ofNat(1, n := n), k) - 1) { BitVec::toNat_inj(_, _, chain(BitVec::toNat_urem(x, _), chain(mapped(mod(BitVec::toNat(x)), one_shifted(n, k, h)), chain(flip(BitVec::toNat_band_low_mask(n, k, x)), mapped(|m: BitVec(n)| BitVec::toNat(x & m), low_bits(n, k, h)))))) }
 
+        // Shifting down makes a word smaller, so what lies `(y - x) >> k` above `x` isn't above `y`.
+        theorem shifted_low(n: Nat, x: BitVec(n), k: Nat): (x >> k).toNat() <= x.toNat() { by omega }
+
+        theorem next_low(n: Nat, x, z: BitVec(n), h: x < z): (x + 1).toNat() <= z.toNat() { by omega }
+
+        theorem less_low(n: Nat, x, c: BitVec(n), h: c <= x): (x - c).toNat() <= x.toNat() { by omega }
+
+        theorem middle_low(n: Nat, x, y: BitVec(n), k: Nat, h: x < y): (x + ((y - x) >> k)).toNat() <= y.toNat() { by omega }
+
         // A word with one bit is one of these. The number of zeros below the bit is `k`.
         theorem one_bit_value(n: Nat, x: BitVec(n)): BitVec::count_ones(x) == 1 → BitVec::toNat(x) == pow(2, BitVec::trailing_zeros(x)) {
             match x {

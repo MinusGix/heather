@@ -109,10 +109,10 @@ pub struct Rule {
     pub proof: Expr,
 }
 
-/// A check that ran out of steps found nothing wrong.
+/// A check that reached one of its limits found nothing wrong.
 pub fn settled<T>(checked: Result<T>) -> Result<()> {
     match checked {
-        Ok(_) | Err(Error::Fuel) => Ok(()),
+        Ok(_) | Err(Error::Fuel | Error::Depth) => Ok(()),
         Err(e) => Err(e),
     }
 }

@@ -32,15 +32,18 @@ import x86::Thread::Encoded;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Features;
 import x86::Thread::Linux;
+import x86::Thread::Machine::Lists::{ nil_cons };
 import x86::Thread::Outside;
 import x86::Thread::Path;
 import x86::Thread::Placed;
+import x86::Thread::Proceeds;
 import x86::Thread::Program;
 import x86::Thread::SendAll;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::SysCall;
 import x86::Thread::SysCallRuns;
-import x86::Thread::Talks;
+import x86::Thread::SystemCalls;
+import x86::Thread::WholeRun;
 import x86::Thread::Theorem::{ Stands };
 import x86::Thread::Tree::{ Rights, Linear };
 import x86::Thread::View::{ View };
@@ -82,55 +85,47 @@ namespace WriteAll {
         let _ := File::send_all(&mut out, text);
     }
 
-    // `r` is left to be written after the calls `h`, and there is some. `start` and `size` say where it is.
-    record Left(own: Rights, h: History, r: List<Byte>, to: Bits(64), start: Linear, size: Bits(64), mem: Bytewise) {
+    // The calls of the program in Heather, from any point on.
+    fn still(answers: List<Linux::Reply>, r: List<Byte>) → List<Linux::Request> { SendAll::calls(answers, r) ++ [Linux::Request::exit(bv(0, 64))] }
+
+    theorem source(answers: List<Linux::Reply>): Program::asks(main, answers) = still(answers, text) { map_eq(λ(asked: List<Linux::Request>) => asked ++ [Linux::Request::exit(bv(0, 64))], _, _, SendAll::asks(answers, text, Nil)) }
+
+    // `r` is left to be written, and there is some. `start` and `size` say where it is.
+    record Left(own: Rights, r: List<Byte>, to: Bits(64), start: Linear, size: Bits(64), mem: Bytewise) {
         output: to = bv(1, 64),
         sized: Bits::toNat(size) = len(r),
         there: Linux::Text(own, mem, start, r),
         some: ¬(r = Nil),
         small: len(r) < 4294967296,
-        unsent: SendAll::Unsent(Program::answers(h), text, r),
     }
 
-    fn LeftAt(own: Rights, h: History, r: List<Byte>) → Views { λ w => Left(own, h, r, w.gpr.rdi, w.gpr.rsi, w.gpr.rdx, w.mem) }
+    fn LeftAt(own: Rights, r: List<Byte>) → Views { λ w => Left(own, r, w.gpr.rdi, w.gpr.rsi, w.gpr.rdx, w.mem) }
 
-    record Asking(own: Rights, base: Linear, h: History, r: List<Byte>, w: View) {
+    record Asking(own: Rights, base: Linear, r: List<Byte>, w: View) {
         rip: w.rip = base + bv(22, 64),
         rax: w.gpr.rax = bv(1, 64),
-        left: LeftAt(own, h, r)(w),
+        left: LeftAt(own, r)(w),
     }
 
-    theorem to_ask({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), h: History, r: List<Byte>, v: View, at: v.rip = base + bv(17, 64), l: LeftAt(own, h, r)(v)): Eventually(Rights::using(own, features), Asking(own, base, h, r), v) {
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base, h, r), 17, v, at, λ us => Asking(rip = Refl(), rax = Refl(), left = l))
+    theorem to_ask({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), r: List<Byte>, v: View, at: v.rip = base + bv(17, 64), l: LeftAt(own, r)(v)): Eventually(Rights::using(own, features), Asking(own, base, r), v) {
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base, r), 17, v, at, λ us => Asking(rip = Refl(), rax = Refl(), left = l))
     }
 
-    theorem first({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, at: v.rip = base, there: Linux::Text(own, v.mem, base + bv(57, 64), text)): Eventually(Rights::using(own, features), Asking(own, base, Nil, text), v) {
+    theorem first({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, at: v.rip = base, there: Linux::Text(own, v.mem, base + bv(57, 64), text)): Eventually(Rights::using(own, features), Asking(own, base, text), v) {
         have starts: ((base + bv(5, 64)) + bv(7, 64)) + bv(45, 64) = base + bv(57, 64) := chain(map_eq(λ(a: Linear) => a + bv(45, 64), _, _, Linear::plus_plus(base, 5, 7)), Linear::plus_plus(base, 12, 45));
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base, Nil, text), 0, v, chain(at, flip(Linear::plus_zero(base))), λ us => Asking(rip = Refl(), rax = Refl(), left = Left(output = Refl(), sized = Refl(), there = eq_subst_l(λ(a: Linear) => Linux::Text(own, v.mem, a, text), starts, there), some = λ none => impossible_ft(map_eq(λ(t: List<Byte>) => List::isEmpty(t), _, _, none)), small = by ground, unsent = Refl())))
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base, text), 0, v, chain(at, flip(Linear::plus_zero(base))), λ us => Asking(rip = Refl(), rax = Refl(), left = Left(output = Refl(), sized = Refl(), there = eq_subst_l(λ(a: Linear) => Linux::Text(own, v.mem, a, text), starts, there), some = λ none => impossible_ft(map_eq(λ(t: List<Byte>) => List::isEmpty(t), _, _, none)), small = by ground)))
     }
 
-    // The last one of the calls `h` was to write `r`, and RAX is the answer.
-    record Back(own: Rights, base: Linear, h: History, r: List<Byte>, w: View) {
-        rip: w.rip = base + bv(24, 64),
-        output: w.gpr.rdi = bv(1, 64),
-        sized: Bits::toNat(w.gpr.rdx) = len(r),
-        there: Linux::Text(own, w.mem, w.gpr.rsi, r),
-        some: ¬(r = Nil),
-        small: len(r) < 4294967296,
-        unsent: SendAll::Unsent(Program::answers(h), text, SendAll::left(w.gpr.rax, r)),
-    }
-
-    record Ending(base: Linear, h: History, w: View) {
+    record Ending(base: Linear, w: View) {
         rip: w.rip = base + bv(55, 64),
         rax: w.gpr.rax = bv(231, 64),
         rdi: w.gpr.rdi = bv(0, 64),
-        unsent: SendAll::Unsent(Program::answers(h), text, Nil),
     }
 
-    // It writes again, or ends.
-    inductive Next(own: Rights, base: Linear, h: History, w: View) {
-        again(r: List<Byte>, at: w.rip = base + bv(17, 64), left: LeftAt(own, h, r)(w)),
-        ends(ending: Ending(base, h, w)),
+    // It writes `r` next, or ends if that is empty.
+    inductive Next(own: Rights, base: Linear, r: List<Byte>, w: View) {
+        again(at: w.rip = base + bv(17, 64), left: LeftAt(own, r)(w)),
+        ends(ending: Ending(base, w), none: r = Nil),
     }
 
     theorem is_zero(x: Bits(64), h: beq(x & x, bv(0, 64)) = true): x = bv(0, 64) { by bv_decide }
@@ -147,25 +142,24 @@ namespace WriteAll {
 
     theorem only_a_part(n, k, m: Nat, h: (! blt(n, k)) = false, is: k = m): n < m { by ground(h, is) }
 
-    // From the answer to the next call. The four ways are those of `SendAll::left`.
-    theorem on({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), h: History, r: List<Byte>, v: View, b: Back(own, base, h, r, v)): Eventually(Rights::using(own, features), Next(own, base, h), v) {
+    // From the answer `x` to the next call. The four ways are those of `SendAll::left`.
+    theorem on({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), r: List<Byte>, v: View, rip: v.rip = base + bv(24, 64), b: LeftAt(own, r)(v)): Eventually(Rights::using(own, features), Next(own, base, SendAll::left(v.gpr.rax, r)), v) {
         let x := v.gpr.rax;
         let size := v.gpr.rdx;
         let n := Bits::toNat(x);
-        // It gives up, or all is written.
-        have over: (SendAll::left(x, r) = Nil) → SendAll::Unsent(Program::answers(h), text, Nil) := λ none => eq_subst_r(λ(left: List<Byte>) => SendAll::Unsent(Program::answers(h), text, left), none, b.unsent);
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [17, 55], Next(own, base, h), 24, v, b.rip, λ us => (λ signal => {
+        let After := Next(own, base, SendAll::left(x, r));
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [17, 55], After, 24, v, rip, λ us => (λ signal => {
             have same: SendAll::left(x, r) = r := map_eq(λ(x: Bits(64)) => SendAll::left(x, r), _, _, Compare::equal(x, Asm::back(4), signal));
-            Next::again(r, Refl(), Left(output = b.output, sized = b.sized, there = b.there, some = b.some, small = b.small, unsent = eq_subst_r(λ(left: List<Byte>) => SendAll::Unsent(Program::answers(h), text, left), same, b.unsent)))
+            Next::again(Refl(), eq_subst_l(λ(r: List<Byte>) => Left(own, r, v.gpr.rdi, v.gpr.rsi, size, v.mem), same, b))
         }, λ real => {
             have real: ¬(x = BitVec::neg(bv(4, 64))) := Compare::unequal(x, Asm::back(4), real);
             (λ zero => {
                 have zero: n = 0 := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is_zero(x, zero));
-                Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_), unsent = over(SendAll::gives_up(x, r, real, Inl(zero)))))
+                Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inl(zero)))
             }, λ some => (λ all => {
                 have all: (! blt(n, Bits::toNat(size))) = true := chain(map_eq(λ(b: Bool) => ! b, _, _, flip(Compare::below64(x, size))), all);
                 have all: len(r) <= n := all_of_it(n, Bits::toNat(size), len(r), all, b.sized);
-                Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_), unsent = over(SendAll::gives_up(x, r, real, Inr(all)))))
+                Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inr(all)))
             }, λ part => {
                 have some: 0 < n := not_zero(x, some);
                 have part: (! blt(n, Bits::toNat(size))) = false := chain(map_eq(λ(b: Bool) => ! b, _, _, flip(Compare::below64(x, size))), part);
@@ -173,35 +167,14 @@ namespace WriteAll {
                 have small: len(r) < 4294967296 := b.small;
                 have less := SendAll::len_left(r, n, by omega);
                 have word: bv(n, 64) = x := BitVec::ofNat_toNat(x);
-                have left: SendAll::left(x, r) = drop(r, n) := SendAll::took(x, r, some, part, b.small);
                 have some': ¬(drop(r, n) = Nil) := λ none => {
                     have none: len(drop(r, n)) = 0 := map_eq(λ(t: List<Byte>) => len(t), _, _, none);
                     by omega
                 };
-                Next::again(drop(r, n), Refl(), Left(output = b.output, sized = SendAll::count_left(size, x, r, b.sized, by omega), there = eq_subst_r(λ(x: Bits(64)) => Linux::Text(own, v.mem, v.gpr.rsi + x, drop(r, n)), word, SendAll::rest_there(r, v.gpr.rsi, n, b.there)), some = some', small = by omega, unsent = eq_subst_r(λ(rest: List<Byte>) => SendAll::Unsent(Program::answers(h), text, rest), left, b.unsent)))
+                have rest: Left(own, drop(r, n), v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem) := Left(output = b.output, sized = SendAll::count_left(size, x, r, b.sized, by omega), there = eq_subst_r(λ(x: Bits(64)) => Linux::Text(own, v.mem, v.gpr.rsi + x, drop(r, n)), word, SendAll::rest_there(r, v.gpr.rsi, n, b.there)), some = some', small = by omega);
+                Next::again(Refl(), eq_subst_l(λ(r: List<Byte>) => Left(own, r, v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem), SendAll::took(x, r, some, part, b.small), rest))
             }))
         }))
-    }
-
-    // The calls of the program in Heather.
-    theorem source(answers: List<Sight>): Program::asks(main, answers) = SendAll::calls(answers, text) ++ [Linux::Request::exit(bv(0, 64))] { map_eq(λ(asked: List<Linux::Request>) => asked ++ [Linux::Request::exit(bv(0, 64))], _, _, SendAll::asks(answers, text, Nil)) }
-
-    // While something is left, `main` writes it next.
-    theorem says_write(h: History, r: List<Byte>, unsent: SendAll::Unsent(Program::answers(h), text, r), some: ¬(r = Nil), s: Sight, is: Linux::Sight::request(s) = Linux::Request::write(bv(1, 64), r)): Program::Says(main, h, s) {
-        have next: List::get_opt(SendAll::calls(Program::answers(h), text) ++ [Linux::Request::exit(bv(0, 64))], List::length(Program::answers(h))) = Some(Linux::Request::write(bv(1, 64), r)) := match r generalizing (unsent, some) {
-            Nil => false_elim(some(Refl())),
-            Cons(b, r) => SendAll::then_writes(Program::answers(h), text, b, r, _, unsent)
-        };
-        rw(Program::Says, source, is);
-        rw(Program::as_many(h)) in next;
-        next
-    }
-
-    theorem says_exit(h: History, unsent: SendAll::Unsent(Program::answers(h), text, Nil), s: Sight, is: Linux::Sight::request(s) = Linux::Request::exit(bv(0, 64))): Program::Says(main, h, s) {
-        have next := SendAll::then_ends(Program::answers(h), text, Linux::Request::exit(bv(0, 64)), unsent);
-        rw(Program::Says, source, is);
-        rw(Program::as_many(h)) in next;
-        next
     }
 
     // Both SYSCALLs are where the thread is then.
@@ -213,45 +186,60 @@ namespace WriteAll {
         }
     }
 
-    // It is about to write what is left. This holds again after each round.
-    record Head(own: Rights, base: Linear, h: History, w: View) {
-        rest: List<Byte>,
-        rip: w.rip = base + bv(17, 64),
-        left: LeftAt(own, h, rest)(w),
+    // What the program asks for in all is what it asked for so far, and then what `send_all` asks for to write
+    // `r`, with the answers that are left.
+    fn So(answers: Nat → List<Linux::Reply>, o: World, left: List<Linux::Reply>, r: List<Byte>) → Sort { Program::asks(main, answers(0)) = (o(0)).asked ++ still(left, r) }
+
+    // If something is left, writing it is the next call.
+    theorem writes_next(answers: Nat → List<Linux::Reply>, o: World, r: List<Byte>, so: So(answers, o, Nil, r), some: ¬(r = Nil)): Program::Asked(main, answers, World::ask(o, 0, Linux::Request::write(bv(1, 64), r))) {
+        match r generalizing (so, some) {
+            Nil => false_elim(some(Refl())),
+            Cons(b, t) => {
+                let write := Linux::Request::write(bv(1, 64), Cons(b, t));
+                let exit := Linux::Request::exit(bv(0, 64));
+                ⟨[exit], chain(so, chain(flip(append_assoc((o(0)).asked, [write], [exit])), map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, flip(World::asks_one(o(0), write)))))⟩
+            }
+        }
     }
 
-    // Linux answers. It may only change RAX, RCX, R11 and the flags.
-    theorem answered({ own: Rights }, { base: Linear }, h: History, r: List<Byte>, w, w': View, a: Asking(own, base, h, r, w), back: Linux::Returned(Linux::Service(number = 1, fills = Linux::Fills::nothing, returns = true), w, w'), s, s': Sight, sees: Sight::Of(Rights::using(own, features), w', s')): Back(own, base, Cons(Answered(asked = s, answer = s'), h), r, w') {
-        let l := a.left;
-        have rip: w'.rip = base + bv(24, 64) := chain(back.rip, chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip), Linear::plus_plus(base, 22, 2)));
-        have rdi: w'.gpr.rdi = w.gpr.rdi := Linux::keeps(back, Gpr::rdi, Refl());
-        have rsi: w'.gpr.rsi = w.gpr.rsi := Linux::keeps(back, Gpr::rsi, Refl());
-        have rdx: w'.gpr.rdx = w.gpr.rdx := Linux::keeps(back, Gpr::rdx, Refl());
-        have rax: Table::get(s'.gpr, Gpr::rax) = w'.gpr.rax := sees.gpr(Gpr::rax, _, Refl(), Refl());
-        have still: Linux::Text(own, w'.mem, w.gpr.rsi, r) := Linux::text_stays(λ la => back.mem(la, Refl()), _, r, l.there);
-        have more := SendAll::one_more(Program::answers(h), text, r, s', l.unsent, l.some);
-        Back(rip = rip, output = chain(rdi, l.output), sized = chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, rdx), l.sized), there = eq_subst_l(λ(a: Linear) => Linux::Text(own, w'.mem, a, r), rsi, still), some = l.some, small = l.small, unsent = eq_subst_l(λ(answers: List<Sight>) => SendAll::Unsent(answers, text, SendAll::left(w'.gpr.rax, r)), Program::one_answer(h, Answered(asked = s, answer = s')), eq_subst_r(λ(x: Bits(64)) => SendAll::Unsent(Program::answers(h) ++ [s'], text, SendAll::left(x, r)), rax, more)))
+    // And with an answer to it, the rest is as before.
+    theorem goes_on(answers: Nat → List<Linux::Reply>, o: World, a: Linux::Reply, left: List<Linux::Reply>, r: List<Byte>, so: So(answers, o, Cons(a, left), r), some: ¬(r = Nil)): So(answers, World::ask(o, 0, Linux::Request::write(bv(1, 64), r)), left, SendAll::left(a.word, r)) {
+        match r generalizing (so, some) {
+            Nil => false_elim(some(Refl())),
+            Cons(b, t) => {
+                let write := Linux::Request::write(bv(1, 64), Cons(b, t));
+                let later := still(left, SendAll::left(a.word, Cons(b, t)));
+                chain(so, chain(flip(append_assoc((o(0)).asked, [write], later)), map_eq(λ(asked: List<Linux::Request>) => asked ++ later, _, _, flip(World::asks_one(o(0), write)))))
+            }
+        }
     }
 
-    // The last call.
-    theorem leaves({ own: Rights }, { base: Linear }, { Q: History → Views }, p: Program(Rights::using(own, features), base, code), h: History, w: View, e: Ending(base, h, w)): Talks(Rights::using(own, features), Linux::kernel(Rights::using(own, features)), Program::Says(main), Q, h, w) {
-        let exit := Linux::Service(number = 231, fills = Linux::Fills::nothing, returns = false);
-        have listed: Linux::service(w.gpr.rax) = Some(exit) := eq_subst_l(λ(x: Bits(64)) => Linux::service(x) = Some(exit), e.rax, Refl());
-        Talks::asks(h, w, call_at(p, w, Inr(e.rip)), Linux::Known(call = exit, listed = listed, room = λ _ none => impossible_ft(none)), λ s sees => says_exit(h, e.unsent, s, chain(Linux::exits(sees, e.rax), map_eq(Linux::Request::exit, _, _, e.rdi))), λ _ _ _ answers _ _ => false_elim(impossible_ft((answers(exit, listed)).returns)))
+    // If nothing is left, the program ends.
+    theorem exits_next(answers: Nat → List<Linux::Reply>, o: World, left: List<Linux::Reply>, so: So(answers, o, left, Nil)): Program::Asked(main, answers, World::ask(o, 0, Linux::Request::exit(bv(0, 64)))) {
+        let exit := Linux::Request::exit(bv(0, 64));
+        have last: still(left, Nil) = [exit] := map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, SendAll::no_calls(left));
+        ⟨Nil, chain(so, chain(map_eq(λ(later: List<Linux::Request>) => (o(0)).asked ++ later, _, _, last), chain(flip(World::asks_one(o(0), exit)), flip(append_nil(_)))))⟩
     }
 
-    // One round, from one call to the next one.
-    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), h: History, r: List<Byte>, w: View, a: Asking(own, base, h, r, w)): Talks(Rights::using(own, features), Linux::kernel(Rights::using(own, features)), Program::Says(main), λ h' w => Pair<Head(own, base, h', w), List::length(h) < List::length(h')>, h, w) {
-        let write := Linux::Service(number = 1, fills = Linux::Fills::nothing, returns = true);
-        let l := a.left;
-        have listed: Linux::service(w.gpr.rax) = Some(write) := eq_subst_l(λ(x: Bits(64)) => Linux::service(x) = Some(write), a.rax, Refl());
-        Talks::asks(h, w, call_at(p, w, Inl(a.rip)), Linux::Known(call = write, listed = listed, room = λ _ none => impossible_ft(none)), λ s sees => says_write(h, r, l.unsent, l.some, s, chain(Linux::writes(sees, r, a.rax, chain(l.sized, SendAll::len_is(r)), l.there), map_eq(λ(x: Bits(64)) => Linux::Request::write(x, r), _, _, l.output))), λ w' s s' answers _ sees => {
-            let h' := Cons(Answered(asked = s, answer = s'), h);
-            Talks::runs(h', w', Next(own, base, h'), on(p, h', r, w', answered(h, r, w, w', a, answers(write, listed), s, s', sees)), λ w next => match next {
-                again(r, at, left) => Talks::done(h', w, (Head(rest = r, rip = at, left = left), le_refl(_))),
-                ends(e) => leaves(p, h', w, e)
+    // From a SYSCALL on, whatever the answers are.
+    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: Nat → List<Linux::Reply>, left: List<Linux::Reply>, o: World, is: (o(0)).answers = left, r: List<Byte>, so: So(answers, o, left, r), w: View, a: Asking(own, base, r, w)): Proceeds(Rights::using(own, features), Program::whose, λ _ _ => Empty, Program::Asked(main, answers), o, w) {
+        have writing: (r: List<Byte>, w: View) → Asking(own, base, r, w) → Linux::Writing(Rights::using(own, features), w, bv(1, 64), r) := λ r w a => Linux::Writing(here = call_at(p, w, Inl(a.rip)), number = a.rax, file = a.left.output, size = chain(a.left.sized, SendAll::len_is(r)), text = a.left.there);
+        match left generalizing (o, is, r, so, w, a) {
+            Nil => Proceeds::writes(writing(r, w, a), λ _ => writes_next(answers, o, r, so, a.left.some), λ _ _ some _ => false_elim(nil_cons(chain(flip(is), some)))),
+            Cons(answer, left) with (later) => Proceeds::writes(writing(r, w, a), λ none => false_elim(nil_cons(chain(flip(none), is))), λ x _ got u => {
+                let write := Linux::Request::write(bv(1, 64), r);
+                let after := World::ask(o, 0, write);
+                let w' := Linux::behind(w, Linux::Service::write, x, u);
+                let r' := SendAll::left(x.word, r);
+                have same: answer = x := (cons_inj(_, _, _, _, chain(flip(is), got))).fst;
+                have so: So(answers, after, left, r') := goes_on(answers, o, x, left, r, eq_subst_r(λ(x: Linux::Reply) => So(answers, o, Cons(x, left), r), same, so), a.left.some);
+                have rip: w'.rip = base + bv(24, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip), Linear::plus_plus(base, 22, 2));
+                Proceeds::runs(after, w', Next(own, base, r'), on(p, r, w', rip, a.left), λ w next => match next {
+                    again(at, l) => Proceeds::runs(after, w, Asking(own, base, r'), to_ask(p, r', w, at, l), later(after, World::takes_one(o(0), write, answer, left, is), r', so)),
+                    ends(e, none) => Proceeds::exits(Linux::Exiting(here = call_at(p, w, Inr(e.rip)), number = e.rax, status = e.rdi), λ _ => exits_next(answers, after, left, eq_subst_r(λ(r: List<Byte>) => So(answers, after, left, r), none, so)))
+                })
             })
-        })
+        }
     }
 
     // On the full machine, in every run where the thread is undisturbed and Linux does as assumed: whatever the
@@ -270,11 +258,11 @@ namespace WriteAll {
         { calls: History }, { u: Nat },
         made: Made(n, cfg, Rights::using(own, features), run, calm, t, calls, u),
     ):
-        Pair<AsSaid(Program::Says(main), calls), AsksNext(n, cfg, Rights::using(own, features), run, calm, Program::Says(main), calls, u)>
+        AsksNext(n, cfg, Rights::using(own, features), run, calm, Program::Says(main), calls, u)
     {
-        let mine := Rights::using(own, features);
-        let base := v.rip;
-        have start: Talks(mine, Linux::kernel(mine), Program::Says(main), Head(own, base), Nil, v) := Talks::runs(Nil, v, Asking(own, base, Nil, text), first(p, v, Refl(), there), λ w a => Talks::mono(λ _ _ h => h.fst, round(p, Nil, text, w, a)));
-        calls_of_a_run(cfg, mine, run, calm, Linux::kernel(mine), linux, Refl(), Program::Says(main), Head(own, base), λ h v head => Talks::runs(h, v, Asking(own, base, h, head.rest), to_ask(p, h, head.rest, v, head.rip, head.left), λ w a => round(p, h, head.rest, w, a)), t, v, at, start, calls, u, made)
+        calls_of_main(linux, Refl(), main, at, λ answers => {
+            let start := World::start(answers);
+            Proceeds::runs(start, v, Asking(own, v.rip, text), first(p, v, Refl(), there), round(p, answers, answers(0), start, Refl(), text, source(answers(0))))
+        }, made)
     }
 }

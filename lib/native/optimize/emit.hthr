@@ -24,15 +24,6 @@ import self::grow;
 namespace Native {
     namespace Optimize {
         // ## Writing a value out
-        // A table isn't one of these: its place is computed, and stays in a register.
-        fn is_constant(o: Op) → Bool {
-            match o {
-                word(_, _) => true,
-                flag(_) => true,
-                _ => false
-            }
-        }
-
         namespace Graph {
             fn held_at(p: Property, m: Nat, c: Class(p)) → Class(p) { c with { held = Some(m), cost = 0 } }
 
@@ -42,16 +33,6 @@ namespace Native {
             // A constant is written out again at each use, right before it, where it can become
             // a part of the instruction.
             fn hold_result(p: Property, G: Graph(p), o: Op, n, m: Nat) → Graph(p) { one_of(is_constant(o), G, hold(p, G, n, m)) }
-
-            fn constant_class(p: Property, c: Option<Class(p)>) → Bool {
-                match c {
-                    None => false,
-                    Some(c) => match c.cheap {
-                        None => false,
-                        Some(f) => is_constant(f.op)
-                    }
-                }
-            }
 
             fn constant_first(p: Property, G: Graph(p), ns: List<Nat>) → Bool {
                 match ns {

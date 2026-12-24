@@ -110,20 +110,18 @@ theorem gcd_mul(c, a, b: ℕ): gcd(c * a, c * b) = c * gcd(a, b) {
 }
 
 // The least number that both divide.
-fn lcm(a, b: ℕ) → ℕ { mul(a, b) / gcd(a, b) }
+fn lcm(a, b: ℕ) → ℕ { (a * b) / gcd(a, b) }
 
 theorem lcm_computes: lcm(12, 18) = 36 { Refl() }
 
 theorem gcd_mul_lcm(a, b: ℕ): gcd(a, b) * lcm(a, b) = a * b {
     have divides: Divides(gcd(a, b), a * b) := Divides::mul_right((gcd_divides(a, b)).left, b);
-    rw(Nat::mul_eq(a, b)) in divides;
-    rw(Nat::mul_eq(a, b));
     Divides::mul_div(divides)
 }
 
 theorem lcm_comm(a, b: ℕ): lcm(a, b) = lcm(b, a) {
-    have same: mul(a, b) = mul(b, a) := mul_comm(a, b);
-    have step: mul(a, b) / gcd(a, b) = mul(b, a) / gcd(b, a) := by rw(same, gcd_comm(a, b));
+    have same: a * b = b * a := mul_comm(a, b);
+    have step: (a * b) / gcd(a, b) = (b * a) / gcd(b, a) := by rw(same, gcd_comm(a, b));
     step
 }
 
@@ -132,7 +130,7 @@ theorem divides_lcm(a, b: ℕ): Divides(a, lcm(a, b)) {
         Inl(none) => ?none,
         Inr(some) => {
             have both: Divides(gcd(a, b) * a, b * a) := Divides::mul((gcd_divides(a, b)).right, Divides::refl(a));
-            rw(Nat::times_comm(b, a), -gcd_mul_lcm(a, b)) in both;
+            rw(mul_comm(b, a), -gcd_mul_lcm(a, b)) in both;
             Divides::cancel(by omega, both)
         },
     };
@@ -152,7 +150,7 @@ theorem lcm_divides({ a, b, m: ℕ }, h: Divides(a, m), g: Divides(b, m)): Divid
             have left: Divides(a * b, m * a) := ?left;
             have right: Divides(a * b, m * b) := Divides::mul(h, Divides::refl(b));
             have both: Divides(a * b, gcd(m * a, m * b)) := divides_gcd(left, right);
-            rw(gcd_mul(m, a, b), -gcd_mul_lcm(a, b), Nat::times_comm(m, gcd(a, b))) in both;
+            rw(gcd_mul(m, a, b), -gcd_mul_lcm(a, b), mul_comm(m, gcd(a, b))) in both;
             Divides::cancel(by omega, both)
         },
     };
@@ -165,7 +163,7 @@ theorem lcm_divides({ a, b, m: ℕ }, h: Divides(a, m), g: Divides(b, m)): Divid
         Divides::zero(lcm(a, b))
     };
     ?left := {
-        rw(Nat::times_comm(a, b));
+        rw(mul_comm(a, b));
         Divides::mul(g, Divides::refl(a))
     };
 }

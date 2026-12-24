@@ -54,9 +54,9 @@ namespace Elf {
         Program::mk(text_at(data), [Segment::mk(data_at, May::write, data), Segment::mk(text_at(data), May::run, append(Native::bytes_of_lines(lines_for(start, g, vs)), code))])
     }
 
-    // Everything goes through registers, the processor can read the code, the buffers don't
+    // Everything is data and goes through registers, the processor can read the code, the buffers don't
     // overlap, and the function doesn't write to the tables of constants.
-    fn can_call(start: Nat, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) → Bool { leb(Native::args_count(g), 6) && leb(Native::results_count(g), 9) && Native::well_encoded(Native::Target::usual, lines_for(start, g, vs)) && Native::pairs_apart(Native::word_at(words_for(g, vs)), Native::mixable(o, g)) && (! Native::within(0, (o.sums(g)).wrote)) }
+    fn can_call(start: Nat, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) → Bool { only_data(g.params) && leb(Native::args_count(g), 6) && leb(Native::results_count(g), 9) && Native::well_encoded(Native::Target::usual, lines_for(start, g, vs)) && Native::pairs_apart(Native::word_at(words_for(g, vs)), Native::mixable(o, g)) && (! Native::within(0, (o.sums(g)).wrote)) }
 
     fn call_file(code: List<u8>, start: Nat, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) → Option<List<u8>> { if can_call(start, o, g, vs) { program_file(call_of(code, start, g, vs)) } else { None } }
 }
