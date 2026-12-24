@@ -61,3 +61,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/generators
 - [[generate-group-internal-references]]: It came up five times in the old library: a lemma and its corollary, `is_hex` built from `is_hex::term`, the parts of a record's layout, a recursive `T::same` with laws about it. If an earlier member is refused, the error is about that one and not about the one that uses it.
 - [[generate-in-sections]]: `generate` inside a `section<A: …>` should give declarations that take the section's parameters like written ones. Decide whether the generator sees the parameters or they are added afterwards.
 - [[generator-ctors-open-types]]: Types with parameters work in the two built-in generators: `generate decidable_eq(L2);` for an `inductive L2<A>` checks. A field whose type depends on an earlier field is the hard case: give it as a function of the earlier fields, or refuse it by name.
+
+## From the audit of 2026-12-24
+
+- The audit counts `generate` 309 times in 61 files. A type with parameters works with the two built-in ones (`generate decidable_eq(L2);` for `inductive L2<A>`), which the audit says is refused. `congruences(Color)` and `decidable(P)` give "unknown generator".

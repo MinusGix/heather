@@ -40,6 +40,7 @@ CLAUDE.md says when each one applies.
 - `library/program-and-proof-style.md`: how definitions, data and proofs about programs should read.
 - `testing-generated-terms.md`: the axes a test of generated terms varies.
 - `test-value-audit.md`: when a claim is a Rust test and when a theorem.
+- [Review of the issues, December 2026](infrastructure/issue-review-2026-12.md): what the change of kernels lost, what to bring back first, and questions for Minus.
 - [Working side by side](infrastructure/parallel-work.md): which thread works where now, and in what order branches are merged.
 - `agent-policy.md`: how agents work here: what to do alone, what to ask, and what to review.
 
