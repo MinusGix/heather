@@ -12,7 +12,7 @@ fn lake() -> Option<PathBuf> {
 }
 
 /// `eprintln!` in a test that passes isn't shown. This is.
-fn say(line: &str) { writeln!(io::stderr(), "== {line} ==").unwrap() }
+fn say(line: &str) { io::stderr().write_all(format!("== {line} ==\n").as_bytes()).unwrap() }
 
 /// What the checker prints about these declarations, and whether it accepted them all.
 fn check(checker: &Path, name: &str, decls: &[Decl]) -> (String, bool) {
