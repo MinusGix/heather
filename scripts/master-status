@@ -87,7 +87,7 @@ def report(records, by_hand, failed_here, commits_since, now):
             lines.append(f"All {passed} tests passed on master at {where(full, now)}.")
         if count := commits_since(full["commit"]):
             lines.append(f"Not checked yet: {count} newer commits of master.")
-    if latest and latest is not full and latest["date"] > (full or {}).get("date", ""):
+    if latest is not full:
         if latest.get("state") == "running":
             lines.append(f"⚠ A check of {where(latest, now)} began and has no result yet.")
         else:
@@ -115,7 +115,7 @@ def main():
     args = parser.parse_args()
     fetch(args.cached)
     print("\n".join(report(records(), json.loads(BY_HAND.read_text()), args.tests,
-                           lambda commit: int(git("rev-list", "--count", f"{commit}..origin/master") or 0),
+                           lambda commit: int(git("rev-list", "--count", "--first-parent", f"{commit}..origin/master") or 0),
                            dt.datetime.now(dt.timezone.utc))))
 
 
