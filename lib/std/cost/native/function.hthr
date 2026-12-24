@@ -75,8 +75,8 @@ namespace Native {
         bound: dearest_way(p, f.ways, Table::of_list(f.params), c)(says) <= most
     }
 
-    theorem each_from.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)):
-        ∀ most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(u), ∀ L: Vals(ps) → ℕ → Sort(1), (∀ v: Vals(ps), ∀ n: ℕ, K(v, n) → L(v, n)) → Each(how)(most, K) → Each(how)(most, L)
+    theorem each_from.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)):
+        ∀ most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(u), ∀ L: Vals(ps) → ℕ → Sort(w), (∀ v: Vals(ps), ∀ n: ℕ, K(v, n) → L(v, n)) → Each(how)(most, K) → Each(how)(most, L)
     {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ most K L f h x small => {

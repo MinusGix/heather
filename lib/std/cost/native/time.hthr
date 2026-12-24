@@ -28,13 +28,15 @@ import native::op;
 import native::code;
 
 namespace Native {
-    // `test` is what it costs to go one way or another.
+    // `test` is what it costs to go one way or another, and `call` what a call costs besides what
+    // the function does (calls.hthr).
     struct Prices {
         op: Op → ℕ,
-        test: ℕ
+        test: ℕ,
+        call: ℕ
     }
 
-    // Each operation is 1. A constant is part of the instruction that uses it, and there is no
+    // Each operation is 1, and so is a call. A constant is part of the instruction that uses it, and there is no
     // code for `known` and `random`.
     fn operations → Prices {
         Prices {
@@ -46,7 +48,8 @@ namespace Native {
                 random => 0,
                 _ => 1,
             },
-            test: 0
+            test: 0,
+            call: 1
         }
     }
 

@@ -86,7 +86,8 @@ namespace Native {
                 store(_) => 200,
                 _ => 0,
             },
-            test: 0
+            test: 0,
+            call: 0
         }
     }
 
