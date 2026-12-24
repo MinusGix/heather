@@ -127,6 +127,11 @@ pub(super) struct Family {
     pub(super) called: Vec<(usize, Vec<Argument>)>,
 }
 
+impl Family {
+    /// Whether a constructor of this type takes a value of it, or of one declared with it.
+    pub(super) fn recursive(&self) -> bool { self.members > 1 || self.ctors.iter().any(|c| !c.children.is_empty()) }
+}
+
 /// The fields that hide arguments, when `parents` come before them.
 pub(super) fn hidden_fields(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>], parents: usize) -> Vec<(usize, Vec<bool>)> {
     fields.iter().enumerate().map(|(i, f)| (parents + i, hidden_arguments(ast, f.kind.value))).filter(|h| !h.1.is_empty()).collect()

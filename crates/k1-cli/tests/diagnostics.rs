@@ -463,6 +463,14 @@ fn loops_compute_and_have_equations() {
 }
 
 #[test]
+fn a_let_is_computed_once() {
+    let dir = Dir::new("lets");
+    dir.write("main.hthr", include_str!("lets.hthr"));
+    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    assert!(ok, "{text}");
+}
+
+#[test]
 fn a_loop_says_why_it_was_refused() {
     let dir = Dir::new("loop");
     let library = [&format!("{ROOT}/lib"), &format!("{ROOT}/target/k1-cache")];
