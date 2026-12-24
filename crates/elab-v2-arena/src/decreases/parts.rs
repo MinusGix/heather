@@ -760,12 +760,12 @@ impl Elab<'_, '_> {
         let key = (x, self.ctx.len());
         if let Some(&y) = r.memo.get(&key) { return Ok(y) }
         self.a.tick(0)?;
-        let y = self.read_new(x, r)?;
+        let y = self.read_open(x, r)?;
         r.memo.insert(key, y);
         Ok(y)
     }
 
-    fn read_new(&mut self, x: E, r: &mut Reading<'_>) -> Result<E> {
+    fn read_open(&mut self, x: E, r: &mut Reading<'_>) -> Result<E> {
         let (head, mut args) = self.a.head_args(x);
         // What a `match` on a constructor comes to, without the arguments after it.
         let mut next = None;
