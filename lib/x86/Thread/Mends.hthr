@@ -428,6 +428,7 @@ namespace Mends {
             flag(x) => described(FlagInstr::recipe(x), fits, tears),
             stack(_) => impossible_ft(tears),
             branch(_) => impossible_ft(tears),
+            string(_) => impossible_ft(tears),
             _ => dispatched(Instr::unit(i), Instr::recipe(i), fits, tears)
         }
     }

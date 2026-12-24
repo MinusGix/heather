@@ -211,7 +211,7 @@ namespace Prog {
                         }
                     }
                 };
-                (put, (((Refl(), bytes), mine), runs_pieces(old, n, la, v, may, small, r, then, rest, |q, i| each(q, Member::tail(p, rest, i)), Stored::after(put, m), still)))
+                (put, ((bytes, mine), runs_pieces(old, n, la, v, may, small, r, then, rest, |q, i| each(q, Member::tail(p, rest, i)), Stored::after(put, m), still)))
             }
         }
     }

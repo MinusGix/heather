@@ -232,6 +232,8 @@ record Touched {
     vecs: List<Nat> := Nil
 }
 
+fn Touched::string → Touched { Touched(regs = [Gpr::rcx, Gpr::rsi, Gpr::rdi], flags = false, mem = true) }
+
 // `w` is `v`, except where `t` allows a change.
 record Held(t: Touched, v, w: View) {
     gpr: (r: Gpr) → Gprs::among(t.regs, Gpr::position(r)) == false → Gprs::value(w.gpr, r) == Gprs::value(v.gpr, r),
@@ -478,6 +480,7 @@ namespace Instr {
             },
             exchange(i) => Touched::described(Exchange::recipe(i)),
             flag(i) => Touched::described(FlagInstr::recipe(i)),
+            string(_) => Touched::string,
             _ => Touched::described(Instr::recipe(i))
         }
     }
@@ -1151,6 +1154,40 @@ namespace Instr {
 }
 
 namespace Keeps {
+    theorem copyString(sz: Size, t: Times): Keeps(Touched::string, Act::copyString(sz, t)) {
+        |v| Held(gpr = |r, h| match r generalizing (h) {
+            rcx => impossible_tf(h),
+            rsi => impossible_tf(h),
+            rdi => impossible_tf(h),
+            _ => Refl()
+        }, flags = |_| Refl(), rip = Refl(), mem = |h| impossible_tf(h), vec = |_, _| Refl(), kept = Refl())
+    }
+
+    theorem fillString(sz: Size, t: Times): Keeps(Touched::string, Act::fillString(sz, t)) {
+        |v| Held(gpr = |r, h| match r generalizing (h) {
+            rcx => impossible_tf(h),
+            rsi => impossible_tf(h),
+            rdi => impossible_tf(h),
+            _ => Refl()
+        }, flags = |_| Refl(), rip = Refl(), mem = |h| impossible_tf(h), vec = |_, _| Refl(), kept = Refl())
+    }
+
+    theorem string(s: StringInstr): Keeps(Touched::string, Act::string(s)) {
+        match s {
+            StringInstr::mk(op, sz, width) => match width {
+                b64 => match op {
+                    movs(seg, t) => match Bool::decide(Act::flat(seg)) {
+                        Inl(e) => eq_subst_r(|b: Bool| Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), flip(e), copyString(sz, t)),
+                        Inr(e) => eq_subst_r(|b: Bool| Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), flip(e), never(()))
+                    },
+                    stos(t) => fillString(sz, t),
+                    _ => never(())
+                },
+                _ => never(())
+            }
+        }
+    }
+
     theorem instr(u: Undefined, i: Instr, h: Instr::branches(i) == false): Keeps(Instr::touches(i), Act::run(u, i)) {
         match i generalizing (h) {
             move(i) => move(u, i),
@@ -1161,6 +1198,7 @@ namespace Keeps {
             branch(_) => impossible_tf(h),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
+            string(i) => string(i),
             _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }
     }

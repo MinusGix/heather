@@ -23,6 +23,8 @@ record Range {
     size: Nat
 }
 
+theorem some_below(a, n: Nat, h: a < n): 0 < n { by omega }
+
 theorem at_most_below(a, b, c: Nat, h: a <= b, g: b < c): a < c { by omega }
 
 // A place `d` before `y` can't be close after both starts.
@@ -127,4 +129,19 @@ namespace Bytewise {
             either(blt(Bits::toNat(a - la), n), Refl())
         }
     }
+}
+
+namespace Range {
+    theorem begins(la: Linear, n: Nat, h: Lt(0, n)): Has(Range::mk(la, n), la) { eq_subst_r(|x: Linear| Has(Range::mk(la, n), x), Linear::plus_zero(la), at(la, n, 0, h)) }
+
+    // The start of one of two ranges that are apart isn't in the other.
+    theorem far(x, y: Linear, n: Nat, h: Apart(Range::mk(x, n), Range::mk(y, n))): ble(n, Bits::toNat(y - x)) == true {
+        match lt_or_ge(Bits::toNat(y - x), n) {
+            Inl(near) => false_elim(h(y, near, begins(y, n, some_below(_, n, near)))),
+            Inr(past) => leb_true(_, _, past)
+        }
+    }
+
+    // What an instruction that copies `n` bytes asks for.
+    theorem both_far(src, dst: Linear, n: Nat, h: Apart(Range::mk(src, n), Range::mk(dst, n))): (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) == true { eq_subst_r(|b: Bool| (b && ble(n, Bits::toNat(src - dst))) == true, flip(far(src, dst, n, h)), far(dst, src, n, swap(Range::mk(src, n), Range::mk(dst, n), h))) }
 }

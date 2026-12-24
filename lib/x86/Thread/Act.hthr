@@ -109,6 +109,11 @@ namespace Gprs {
     }
 }
 
+namespace Bytewise {
+    // `m`, but the `n` bytes from `to` on are those of `f`, which gives the byte at a distance from `to`.
+    fn spread(m: Bytewise, to: Linear, n: Nat, f: Linear → Byte) → Bytewise { |a| if blt(Bits::toNat(a - to), n) { f(a - to) } else { m(a) } }
+}
+
 namespace Act {
     fn pure<α>(a: α) → Act(α) { |v| Outcome(value = a, view = v, needs = Nil) }
 
@@ -671,6 +676,68 @@ namespace Act {
         }
     }
 
+    // ## String instructions
+    // How many elements the instruction handles, and what it leaves in RCX.
+    fn times(t: Times, rcx: Bits(64)) → Nat {
+        match t {
+            once => 1,
+            counted => Bits::toNat(rcx)
+        }
+    }
+
+    fn timesLeft(t: Times, rcx: Bits(64)) → Bits(64) {
+        match t {
+            once => rcx,
+            counted => bv(0, 64)
+        }
+    }
+
+    // The bytes of `count` elements, in their shortest form.
+    fn span(sz: Size, count: Nat) → Nat {
+        match sz {
+            b8 => count,
+            _ => count * Size::bytes(sz)
+        }
+    }
+
+    // The byte at distance `d`, where `x` is stored again and again.
+    fn tiled(sz: Size, x: Bits(Size::bits(sz)), d: Linear) → Byte {
+        match sz generalizing (x) {
+            b8 => x,
+            _ => Bits::lane(x, 8, Bits::toNat(d) % Size::bytes(sz))
+        }
+    }
+
+    // MOVS copies from RSI to RDI, once or RCX times. The two operands have no byte in common, as each
+    // starts at least their size after the other. The direction flag is clear.
+    fn copyString(sz: Size, t: Times) → Act(Unit) {
+        |v| {
+            let g = v.gpr;
+            let n = span(sz, times(t, g.rcx));
+            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rsi = g.rsi + bv(n, 64), rdi = g.rdi + bv(n, 64) }, mem = Bytewise::spread(v.mem, g.rdi, n, |d| v.mem(g.rsi + d)) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n), Need::reads(g.rsi, n), Need::holds(ble(n, Bits::toNat(g.rdi - g.rsi)) && ble(n, Bits::toNat(g.rsi - g.rdi)))])
+        }
+    }
+
+    // STOS stores the low part of RAX at RDI, once or RCX times.
+    fn fillString(sz: Size, t: Times) → Act(Unit) {
+        |v| {
+            let g = v.gpr;
+            let n = span(sz, times(t, g.rcx));
+            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rdi = g.rdi + bv(n, 64) }, mem = Bytewise::spread(v.mem, g.rdi, n, tiled(sz, low(sz, g.rax))) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n)])
+        }
+    }
+
+    fn string(s: StringInstr) → Act(Unit) {
+        match s.addressSize {
+            b64 => match s.op {
+                movs(seg, t) => if flat(seg) { copyString(s.size, t) } else { never(()) },
+                stos(t) => fillString(s.size, t),
+                _ => never(())
+            },
+            _ => never(())
+        }
+    }
+
     // What the instruction does once the instruction pointer has moved past it.
     fn run(u: Undefined, i: Instr) → Act(Unit) {
         match i {
@@ -682,6 +749,7 @@ namespace Act {
             branch(i) => branch(i),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
+            string(i) => string(i),
             // Families that are described by recipes only. One without a recipe is never done.
             _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }

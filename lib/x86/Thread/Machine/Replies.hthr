@@ -153,10 +153,10 @@ namespace Replied {
             store(kind, bytes) => {
                 let s = runs.fst;
                 let at = runs.snd.fst;
-                Replied(mem = Stored::after(s, mem), holding = served(s, at.fst.fst, at.fst.snd, at.snd), cached = b.cached, early = EarlyRight::bound(c.readAhead, |x| ReadAhead::after(x, r, false, Req::store(kind, bytes)), b.early, |x, h| eq_subst_l(|bytes: Bytes| EarlyRight::All(own, f, Stored::after(s, mem), ReadAhead::after(x, r, false, Req::store(kind, bytes))), at.fst.snd, EarlyRight::some(EarlyRight::forwarded(b.placed, h, s, at.snd)))), switches = Refl(), runs = runs.snd.snd)
+                Replied(mem = Stored::after(s, mem), holding = served(s, at.fst, at.snd), cached = b.cached, early = EarlyRight::bound(c.readAhead, |x| ReadAhead::after(x, r, false, Req::store(kind, bytes)), b.early, |x, h| eq_subst_l(|bytes: Bytes| EarlyRight::All(own, f, Stored::after(s, mem), ReadAhead::after(x, r, false, Req::store(kind, bytes))), at.fst, EarlyRight::some(EarlyRight::forwarded(b.placed, h, s, at.snd)))), switches = Refl(), runs = runs.snd.snd)
             },
             rmw(_, _, _, _) => false_elim(runs),
-            fence(x) => Replied(mem = mem, holding = served(runs.fst), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fence(x), Refl()), switches = Refl(), runs = runs.snd),
+            fence(x) => Replied(mem = mem, holding = served, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fence(x), Refl()), switches = Refl(), runs = runs),
             persist(g) => make(cpu, own, f, t, j, done, fault, c, c with { regs = g(c.regs) }, m', k(()), Req::persist(g), false, mem, Holding::still(b.holding, served), b.cached, EarlyRight::replied(c.readAhead, b.early, r, false, Req::persist(g), Refl()), runs.fst, runs.snd),
             changeTlb(_) => false_elim(runs),
             readApic => false_elim(runs),

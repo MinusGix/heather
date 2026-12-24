@@ -27,11 +27,6 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 import std::num;
 
-namespace Rights {
-    // The byte belongs to the thread.
-    fn Owned(own: Rights, la: Linear) → Sort { Or::<Readable(own, la), Sigma(|b: Byte| own.code(la) == Some(b))> }
-}
-
 // The thread's addresses are in the lower half, below 2^47, and it can't write its own code.
 record Rights::Sound(own: Rights) {
     low: (la: Linear) → Rights::Owned(own, la) → Lt(Bits::toNat(la), pow(2, 47)),
@@ -102,7 +97,7 @@ record EarlyRight(own: Rights, f: Frames, mem: Bytewise, x: ReadAhead) {
 // Where the thread's bytes are. Different bytes are in different places, and none is in a page table.
 record Placed(own: Rights, f: Frames, t: Tables) {
     sound: Rights::Sound(own),
-    apart: (la, lb: Linear) → Rights::Owned(own, la) → Rights::Owned(own, lb) → Frames::place(f, la) == Frames::place(f, lb) → la == lb,
+    apart: Frames::Apart(own, f),
     outside: (la: Linear, b: PAddr) → Rights::Owned(own, la) → Tables::Holds(t, b) → Le(b, Frames::place(f, la)) → Lt(Frames::place(f, la), b + 8) → Empty,
     aligned: (a: PAddr) → Tables::Holds(t, a) → a % 8 == 0
 }

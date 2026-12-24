@@ -61,6 +61,11 @@ namespace Asm {
 
     fn call(by': Bits(64)) → Instr { Instr::branch(Branch::call(Size16Up::b64, by')) }
 
+    // Copy RCX elements from RSI to RDI, and fill RCX elements at RDI from RAX.
+    fn repMovs(sz: Size) → Instr { Instr::string(StringInstr(op = StringOp::movs(Seg::ds, Times::counted), size = sz, addressSize = Size16Up::b64)) }
+
+    fn repStos(sz: Size) → Instr { Instr::string(StringInstr(op = StringOp::stos(Times::counted), size = sz, addressSize = Size16Up::b64)) }
+
     fn ret → Instr { Instr::branch(Branch::ret(Size16Up::b64, bv(0, 16))) }
 
     fn aluImm(op: AluOp, sz: Size, dst: Gpr, x: Nat) → Instr { Instr::arithmetic(Arithmetic::alu(op, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(sz, dst), RegMemImm::imm(bv(x, Size::bits(sz))))), FlagEffect::set)) }

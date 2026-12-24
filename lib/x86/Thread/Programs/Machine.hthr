@@ -24,6 +24,8 @@ import x86::Thread::Programs::MulAdd;
 import x86::Thread::Programs::MulRow;
 import x86::Thread::Programs::Popcount;
 import x86::Thread::Programs::Sha256Rounds;
+import x86::Thread::Programs::RepMovs;
+import x86::Thread::Programs::RepStos;
 import x86::Thread::Programs::Call;
 import x86::Thread::Programs::Sum;
 import x86::Thread::Shows;
@@ -50,6 +52,12 @@ namespace Eventually {
 theorem Memchr::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Memchr::code), given: Memchr::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Memchr::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Memchr::Done(v), t := t, v := v, at, Memchr::works(own := own, base := v.rip, p, v, given, Refl())) }
 
 theorem Memcpy::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Memcpy::code), given: Memcpy::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Memcpy::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Memcpy::Done(v), t := t, v := v, at, Memcpy::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+// However often the processor interrupts the copy, and in whatever order the other processors would see
+// its stores.
+theorem RepMovs::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, RepMovs::code), given: RepMovs::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, RepMovs::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := RepMovs::Done(v), t := t, v := v, at, RepMovs::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+theorem RepStos::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, RepStos::code), given: RepStos::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, RepStos::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := RepStos::Done(v), t := t, v := v, at, RepStos::works(own := own, base := v.rip, p, v, given, Refl())) }
 
 theorem Sum::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Sum::code), given: Sum::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Sum::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Sum::Done(v), t := t, v := v, at, Sum::works(own := own, base := v.rip, p, v, given, Refl())) }
 
