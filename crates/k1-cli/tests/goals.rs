@@ -56,7 +56,10 @@ const REFUSED: &[(&str, &[&str])] = &[
         theorem t(n: Nat, P: Nat → Sort, h: P(n + n)): P(twice(n)) { rw(twice); h }",
         &["rw found no `twice(…)` in the goal that can take a step\n", "\n  P(twice(n))\n"]),
     // The class and the type that has no instance.
-    ("fn plus_itself<K: Ring>(x: K) → K { x + x }\nfn f(b: Bool) → Bool { plus_itself(b) }", &["error: no instance of `", "<Bool>`"]),
+    ("fn plus_itself<K: Ring>(x: K) → K { x + x }\nfn f(b: Bool) → Bool { plus_itself(b) }", &["error: there is no instance of `Ring<Bool>`\n"]),
+    // `xs[i] := v` uses what is in scope, so the goal shows a name and no long proof.
+    ("import std::memory::marked;
+        theorem t({ n: Nat }, s: Marked<Nat>(n), i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, h), i) == Some(3)\n"]),
     // A chain of an order has no sums, so the message doesn't mention them.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x < z { by linarith }",
         &["linarith failed: no chain of these gives x < z\n", "\n  x <= y\n  y <= z\n"]),

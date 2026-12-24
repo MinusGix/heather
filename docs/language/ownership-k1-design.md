@@ -71,8 +71,13 @@ So there are two questions about names:
 - **Lending goes back by itself.** `f(a); f(a);` works without a word, and so does walking down with `r := &mut r.rest`. Whoever a reference was taken from can be used again, and that ends the reference.
 - `let b := a;` lends too, and so does putting `a` in a list. Using `a` again ends `b`, or the one in the list. Rust says instead that `a` is gone, so this accepts a little more. *Checked:* `gives_back`, and `used_in_between` is refused.
 
-So: **two references that may be used are always apart,** wherever they come from, unless one was taken from the other. *Proved:* `references_apart`, at the end of every piece of code that passes. The same holds for two references in one list (`two_stored`), so nobody has to prove it there, and `clear_all` in §6 needs no condition.
-"Taken from" is what the check has written down. *Proved:* a single operation writes it only for the reference that it makes from another one, or for an owner in which it stores one (`only_taken`). For calls that isn't proved. There one has to read the check.
+So the sentence to rely on is: **two references are apart, or using one of them ends the other.** *Proved:* `one_at_a_time`, for any two variables that hold references, at every point of code that passes, and wherever the two come from: an operation, a loop, a call or a list.
+It asks nothing about which one was "taken from" the other. The check does write that down, but only to decide *which* of the two goes on. If it wrote nonsense there, the sentence would still be true.
+(Before, the sentence had an exception for "taken from", and what that means after a call one had to read in the check.)
+
+For two references that may *both* be used there are also `references_apart` and, for two in one list, `two_stored`. So nobody has to prove it for a list, and `clear_all` in §6 needs no condition.
+
+*The new proof found a hole.* After `if c { a := &mut *b } else { b := &mut *a }` each of the two counted as taken from the other, so both could be used in turns. Nothing went wrong in memory, but the sentence was false. Now neither outlives the other (`both_from_each_other` is refused).
 
 The rule is stricter than it has to be, as (1) shows: nothing would go wrong if both names stayed. Minus would allow (1), on a condition, and is content with Rust's rule until then (question 91). **The condition for relaxing it later:** the check that allows it is covered by the same theorem, and what it allows can be said in one sentence. No guessing that works for some programs and fails for their neighbours.
 This stays easy to do. The rule is a layer of its own on top of the check for addresses, and the proof about addresses doesn't use it. Without the layer, (1) passes already. What would be missing is the sentence that replaces the bold one. Relaxing never breaks a program.
@@ -523,20 +528,68 @@ address of its place*. So names have nothing to do with each other, until someth
 **What the prototype taught**
 
 - **Returning and storing cost nothing extra.** They are the same case as a local reference: a place in what was lent. I had expected that to be the hard part.
-- **The hard part is calls,** about 1,600 of the 5,570 lines. After a call, memory consists of what the routine left and what it never saw, and one has to show that the two fit together. A routine sees only its own trees, so this is proved once.
+- **The hard part is calls,** about 1,600 of the 5,800 lines without the short table. After a call, memory consists of what the routine left and what it never saw, and one has to show that the two fit together. A routine sees only its own trees, so this is proved once.
 - **Loops were easy** (about 40 lines), because the table only shrinks.
 - **I expected fewer than 2,000 lines.** The reason isn't a rule that grew cases. No construct needs another one's proof. Memory as trees of blocks has eleven conditions, and the calls and the two built-in routines each show all of them. The formatter's wide layout does the rest.
 - **A first version refused `longest`.** The routine wasn't told that its unused registers hold no reference. That was one line in the check, and the proof took the change.
-- **Every test is needed.** I weakened the check in 23 ways, one at a time, and in 14 more after the last change. Each time a proof failed.
+- **Every test is needed.** I weakened the check in 23 ways, one at a time, and in 22 more after later changes. Each time a proof failed. For the short table it was 21 ways: 17 stopped a proof, and the four in `store_ref` stopped an example.
 - **Two names for one field cost little.** `swap(it.next(), it.next())` and the rule of §2 were the last two gaps. The first took about 700 lines, nearly all for calls, and the second about 240, since it is a layer on top. That is 22% more in all, and no older proof had to be thought out again.
-- **The table is too slow as it is.** It is a full square: what is known for each pair of names. Every operation builds it anew. With 11 names that is about 400,000 steps of the kernel for one operation, and it grows with the square of the names. One proof may take 100 million steps when a program is compiled. A function with 50 names would be out of steps after ten operations or so. So **step 2 needs another table:** a list of the names, and of the few pairs that are *not* known to be apart. Most pairs are apart, and an operation changes only the entries of one name. The proofs read the table through one function (`read`), so they should stay. I haven't tried it.
+- **The full table is too slow, and a short one is fast enough.** That is the next section.
+
+### A function with 100 names
+
+The first table is a full square: an entry for every two names, and every operation makes all of them again.
+
+**A number here was wrong.** I had written that one operation takes about 400,000 steps of the kernel with 11 names. That was measured on a variant that is gone. In straight code an operation takes some thousands (about 3,000 for a load and 14,000 for a call), because the kernel only works out the entries that somebody asks for. The trouble comes with a loop, which
+compares two whole tables and so asks for every entry, back through all operations before it. With 10 names that takes 5 million steps, and with 50 it isn't done after 2,000 million.
+
+**The short table** has a row for each name, with only the names that it *may have to do with*. What isn't in the row is apart:
+
+```text
+let r := &mut xs;                     r:  xs
+let a := &mut r[0];                   a:  r, xs
+let b := &mut r[1];                   b:  r, xs        (0 ≠ 1, so not a)
+let n := 5;                           n:  –
+```
+
+A new name writes its own row, and one entry in the row of each name that it has to do with. Using a name looks at its own row and at those names. Two rows that meet are merged. What two older names have to do with each other never changes, unless one is an owner. So a loop compares the owners' rows, and for the others only looks if they are still there.
+
+Measured with everything in the table worked out, in millions of kernel steps. 100 million are allowed for a function, and the machine here does 30 to 45 million in a second:
+
+| Names | 10 | 50 | 100 | 100, and then a loop |
+| --- | --- | --- | --- | --- |
+| numbers, one reference | 0.02 | 0.09 | 0.18 | 0.3 (5 ms) |
+| places in one array, all apart | 0.07 | 1.0 | 3.2 | 3.2 (73 ms) |
+| places in one array, nothing known, so each ends the one before | 0.08 | 1.7 | 6.9 | 7.0 (202 ms) |
+| each inside the one before | 0.12 | 3.6 | 16.1 | 13.9 (416 ms) |
+| places in one array, each stored in another owner | 0.6 | 5.6 | 16.6 | |
+
+So the goal of step 2, 100 names in a second, is reached with some room. One more operation on a finished table takes between 2,000 and 300,000 steps.
+
+**What still touches many entries,** and why:
+
+- *A name that has to do with many others.* It has as many entries as such names, and making, using or storing it goes through them. In the fourth line all 100 names have to do with each other, so there the short table is a square too. I see no way around that which keeps the facts.
+- *Storing into an owner* goes through the names that have to do with the owner, and those that have to do with what is stored.
+- *`far`, your own proofs that places are apart.* For 100 places in one array the list itself has 5,000 entries. A real program should say `i ≠ j` once for a range (step 6).
+
+**What is proved** about the short table, in `references.hthr`, namespace `Short`:
+
+- `short_right`: after every operation except storing a reference, it says no more than the rules of §5. So all that is proved for the rules holds for it.
+- `still_weaker`: the test at a loop is enough.
+- `one_or_apart`: the bold sentence of §2, for two names of the table.
+
+**What isn't:** *storing a reference* is only compared with the rules. Six examples are in the file, and 500 random programs agreed as well. Of seven mistakes that I put in on purpose, the random programs found six. The seventh only shows after a call or where two ways meet.
+*Calls and the meeting of two ways* aren't in the short table yet. A call is made of the same parts: uses, new names, and stores into owners. All of this belongs to step 2.
+
+It took about 1,700 lines of proof for 380 lines of table. The rules and their proofs didn't change, except for one more refusal that the comparison showed to be missing: `*r = x` where using `r` ends `x`, as in
+`let b := &mut a[i]; *a := b` (`stored_into_itself`). Memory stayed right there, but `b` was used after it had ended.
 
 **What is left out, or weaker than it sounds**
 
 - *Not there at all:* `&T`, ranges, `enum`s, owners that are local to a function, traits, threads, freeing, and running out of memory.
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
   Rust this is a lifetime bound. One won't have to write anything: what a lent thing points to goes along by itself. `it.next()` lends the list too.
-- *"Taken from" after a call.* The sentence "apart, unless one was taken from the other" trusts what the check writes down for the results of a call (§2).
+- *The short table* has no calls and no `if` yet, and storing a reference in it isn't proved (see above).
 - *`swap` of trees that hold references* is refused. The rule "what is stored in it points elsewhere and goes along unchanged" is missing.
 - *The run on the machine exists,* but I didn't prove that it is the only one. The machine does one thing at each step, except for which free block it takes.
 - Memory is blocks of words, not bytes.
@@ -552,6 +605,27 @@ The table goes along as facts. A load may move over a store if the two are known
 see the same values*, and nothing about ownership. Two stores of the same value aren't merged, because stores are in order. `claude/optimizer` marks such operations already (`in_order`).
 
 So the optimizer works *after* the check, and has to. "Through the pointer at `p`" names the same place before and after a `swap`, but not the same address. A rule that is right for places could therefore make a program that the check refuses.
+
+**What ownership looks like after the check.** The optimizer asked, since it needs a theorem that "code that uses each buffer once still does after me". No owner or place is left by then, only `memory`, and the question becomes whether an old one is ever read. That is a test on the code, with one number `m` for the present memory:
+
+```text
+newest(m, load(m', p))        m' is m
+newest(m, m2 := store(m', …)) m' is m, and from here on the present one is m2
+newest(m, a call)             it gets m, and gives back the present one
+newest(m, if … else …)        both sides start with m, and each hands on its own
+newest(m, a loop)             memory is one of its parameters, in the body too
+```
+
+Three theorems then fit together, each with its own thread:
+
+1. *The check:* what it hands on passes `newest`. In particular nothing of `take_back` is left except the new memory, as machine code asks.
+2. *The optimizer:* if code passes `newest`, so does the optimized code. It writes loads and stores only where the program has them, and may drop one. If it drops a store, the present memory is the one from before it.
+3. *Machine code:* for code that passes `newest`, one area that is written in place is enough.
+
+Buffers need the same sentence, with one number for each buffer. `newest` isn't built.
+
+**What a load or a store brings along.** Machine code also needs that the bytes are ours and outside the routine's own frame. "Ours" is point 2 of the theorem: a good name holds the address of a cell of what was lent, and memory of what was lent was there before the frame. So with each load and
+store the check hands on that its address is the one of a cell of the present memory. That a cell is a range of bytes which doesn't wrap around belongs to what memory *is* (§9). The prototype has words instead of bytes, so there it still has to be shown.
 
 This part is a design. The prototype proves only the two laws about places that it rests on: a load after a store to the same place (`get_put`), and over a store to another one (`get_over_put`).
 
@@ -719,7 +793,7 @@ Each step is useful if the next one never comes.
 | | Step | Strong when | Touches | Needs |
 | --- | --- | --- | --- | --- |
 | 1 | **The reader makes one loop** for all values | `sort` compiles, and no loop, call or `if` appears twice | reader's files | `claude/reader`. [Settled](../../issues/native-reader-one-loop-for-all-values.md) |
-| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorem and `never_stuck` for it. Five nested loops check quickly. All of the prototype's theorems, for a table that isn't a full square (§7), so that a function with 100 names checks in a second. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [twelve operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader, optimizer and machine code |
+| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorem and `never_stuck` for it. Five nested loops check quickly. All of the prototype's theorems, for the short table (§7), which checks 100 names in half a second. Three parts of it are still to do: calls, two ways that meet, and the proof for storing a reference. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [twelve operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader, optimizer and machine code |
 | 3 | **`&T`, types with several shapes, `move`** | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
 | 4 | **Down to addresses:** the code after the check, and the table as facts | a load moves over a store only with `apart`. Then no second check, by a theorem | `lib/native/owning/`, then `optimize/` and `machine/` by their threads | steps 2 and 3, calls in machine code |
 | 5 | **The surface:** references in results and fields, `move`, messages with source lines, the `T → T` reading | the messages of §5 from the command line. `iter_mut` in a proof is a `map` | elaborator, `lend.rs` | the notation thread |

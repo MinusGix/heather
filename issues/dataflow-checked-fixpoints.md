@@ -48,3 +48,8 @@ is gone from the machine code of an example in `lib/native/examples`, and the
 second kind of knowledge needed only its local proofs.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/dataflow-checked-fixpoints.md`.
+
+## Log
+
+- 2026-12-24: The mathematics is in `lib/std/graph/flow.hthr`, for any graph and any values with a join. `Flow::solution_of_step`: a guessed table is a solution if one step doesn't raise it.
+  `Flow::along_le`: a solution covers every path. Which values are still needed is `lib/std/graph/live.hthr`, with `Code::has_live`. The walk through the code in `lib/native` isn't connected to it.

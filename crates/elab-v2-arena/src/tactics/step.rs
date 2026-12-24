@@ -154,7 +154,7 @@ impl crate::Arena {
         self.tick(depth as usize)?;
         // Equal terms need not be one node.
         let own = self.shift(part, depth)?;
-        let y = if self.bound(x) == self.bound(own) && self.alike(x, own)? { self.put(S::Var(depth))? } else {
+        let y = if self.bound(x) == self.bound(own) && self.alike_with_universes(x, own)? { self.put(S::Var(depth))? } else {
             let node = match self.get(x) {
                 S::Var(i) if i >= depth => S::Var(i + 1),
                 node => node.map(|y, binds| self.replaced(y, part, depth + binds, memo))?,
@@ -435,48 +435,54 @@ impl Elab<'_, '_> {
     fn about_old(&mut self, ty: Local, from: Local, goal: Local) -> Result<Option<String>> {
         let ctx = self.ctx.len();
         let mut seen = heather_k1::hash::HashSet::default();
-        let found = self.stays_old(ty, from, goal, &mut seen);
+        // The goal for any value in place of `from`. What a binder in it is about
+        // changes too, as in `∀ h: P(from), Q(from, h)`.
+        let (goal, from) = (self.a.abstracted(goal, from)?, self.a.shift(from, 1)?);
+        let any = self.a.put(S::Var(0))?;
+        self.ctx.push((None, ty));
+        let found = self.stays_old(any, from, goal, &mut seen);
         self.ctx.truncate(ctx);
         found
     }
 
-    fn stays_old(&mut self, ty: Local, from: Local, x: Local, seen: &mut heather_k1::hash::HashSet<(Local, usize)>) -> Result<Option<String>> {
+    fn stays_old(&mut self, any: Local, from: Local, x: Local, seen: &mut heather_k1::hash::HashSet<(Local, usize)>) -> Result<Option<String>> {
         self.a.tick(self.ctx.len())?;
-        if !seen.insert((x, self.ctx.len())) || !self.a.has_part(from, x)? { return Ok(None) }
+        if !seen.insert((x, self.ctx.len())) || !self.a.has_part(any, x)? { return Ok(None) }
         let node = self.a.get(x);
         if let S::Lam(dom, body) | S::Pi(dom, body) | S::Sigma(dom, body) = node {
-            if let Some(found) = self.stays_old(ty, from, dom, seen)? { return Ok(Some(found)) }
+            if let Some(found) = self.stays_old(any, from, dom, seen)? { return Ok(Some(found)) }
             self.ctx.push((None, dom));
-            let [ty, from] = [ty, from].map(|t| self.a.shift(t, 1));
-            let found = self.stays_old(ty?, from?, body, seen);
+            let [any, from] = [any, from].map(|t| self.a.shift(t, 1));
+            let found = self.stays_old(any?, from?, body, seen);
             self.ctx.pop();
             return found
         }
         let S::App(..) = node else {
             let mut parts = vec![];
             node.map(|y, binds| { if binds == 0 { parts.push(y); } Ok(y) })?;
-            for y in parts { if let Some(found) = self.stays_old(ty, from, y, seen)? { return Ok(Some(found)) } }
+            for y in parts { if let Some(found) = self.stays_old(any, from, y, seen)? { return Ok(Some(found)) } }
             return Ok(None)
         };
         let (_, args) = self.a.head_args(x);
-        for &y in args.iter() { if let Some(found) = self.stays_old(ty, from, y, seen)? { return Ok(Some(found)) } }
+        for &y in args.iter() { if let Some(found) = self.stays_old(any, from, y, seen)? { return Ok(Some(found)) } }
         let mut f = x;
         while let S::App(g, _) = self.a.get(f) { f = g; }
         let Ok(mut own) = self.neutral_type(f, 0) else { return Ok(None) };
         for &y in args.iter() {
             own = self.a.whnf(self.module, own, 0)?;
             let S::Pi(dom, rest) = self.a.get(own) else { return Ok(None) };
-            if self.a.has_part(from, dom)? {
-                let (wanted, new) = (self.a.abstracted(dom, from)?, self.a.abstracted(y, from)?);
-                self.ctx.push((None, ty));
-                let stays = match self.neutral_type(new, 0) {
-                    Ok(t) => !self.same(t, wanted)?,
-                    Err(e) if e.is_resource_error() => { self.ctx.pop(); return Err(e) }
+            if self.a.has_part(any, dom)? {
+                let stays = match self.neutral_type(y, 0) {
+                    Ok(t) => !self.same(t, dom)?,
+                    Err(e) if e.is_resource_error() => return Err(e),
                     // The kernel will say.
                     Err(_) => false,
                 };
-                self.ctx.pop();
-                if stays { return Ok(Some(self.format_local(y, self.ctx.len()))) }
+                if stays {
+                    let part = self.a.abstracted(y, any)?;
+                    let part = self.a.sub(part, from)?;
+                    return Ok(Some(self.format_local(part, self.ctx.len())))
+                }
             }
             own = self.a.sub(rest, y)?;
         }
@@ -726,7 +732,7 @@ impl Elab<'_, '_> {
         let x = self.a.zonk(x)?;
         let x = self.a.beta(x)?;
         let from = self.a.shift(walk.rule.from, (self.ctx.len() - walk.base) as u32)?;
-        if self.a.alike(x, from)? {
+        if self.a.alike_with_universes(x, from)? {
             let by = (self.ctx.len() - walk.base) as u32;
             return Ok(Some((self.a.shift(walk.rule.to, by)?, self.a.shift(walk.rule.proof, by)?)))
         }
@@ -756,7 +762,7 @@ impl Elab<'_, '_> {
         let lasts = x.index() < walk.old_terms;
         if lasts && let Some(&found) = walk.parts.get(&(x, by)) { return Ok(found) }
         let from = self.a.shift(walk.rule.from, by as u32)?;
-        let mut found = self.a.alike(x, from)?;
+        let mut found = self.a.alike_with_universes(x, from)?;
         if !found {
             let mut parts = vec![];
             self.a.get(x).map(|y, binds| { parts.push((y, binds as usize)); Ok(y) })?;

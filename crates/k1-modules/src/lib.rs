@@ -505,13 +505,13 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
             }
         }
         if usize::from(univ_params) != arity { return }
-        // Theorems of `namespace Fold<K: Order, I>` share these parameters, so
-        // this one gets its own.
+        // Declarations of one `namespace` or `section` share the syntax of its
+        // parameters, so this one gets a type of its own.
         for i in small {
+            let own = s::ExprId(ast.exprs.len() as u32);
             let (Item::Theorem(h, ..) | Item::Fn(h, ..)) = &mut ast.decls[id.0 as usize].kind.item else { unreachable!() };
-            let ty = &mut h.params[i].kind.ty;
-            let span = ast.exprs[ty.0 as usize].span;
-            *ty = s::ExprId(ast.exprs.len() as u32);
+            let span = h.params[i].span;
+            h.params[i].kind.ty = own;
             ast.exprs.push(s::Node { span, kind: s::Expr::Sort(None) });
         }
     }
@@ -913,7 +913,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules18/world-8";
+const KEY: &[u8] = b"K1DB/modules19/world-9";
 
 /// The folders of a cache.
 const SEGMENTS: &str = "segments";

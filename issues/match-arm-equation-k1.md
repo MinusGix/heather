@@ -85,4 +85,12 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
 - 2026-12-24: Of the five programs, the third and the fifth check now, each with one more word (tried on `claude/outside-world`). `rw(half);` or `rw(mx);` at the start of the proof shows the tested value, and the
   arms then see the goal with it replaced. `match n generalizing (ih)` moves the hypothesis along, and `by ground(ih, walk)` closes the arm. Left: `match h: e` and `if let h: p = e`, which still say "unknown name `h`" and don't
   parse, and that one has to write `rw(mx)` at all. Files that would be shorter with it: `lib/std/world/linux.hthr` and `examples/world/copy.hthr` write `generalizing` in 23 places.
+- 2026-12-24: The same with `if` in a proof. The branch knows the test, and the goal doesn't:
+
+      import std::core;
+      theorem t(m, n: Nat, h: m <= n): (if m <= n { 1 } else { 2 }) = 1 { if k: m <= n { Refl() } else { by omega } }
+
+  In the first branch the goal is still `(if m <= n { 1 } else { 2 }) == 1`. `rw(Condition::taken(k));` takes the step, if the `if` is written
+  in the goal. If it is inside a function such as `xs.insert(x)`, one needs a theorem for each branch first
+  (`insert_le` and `insert_gt` in `lib/std/finite/sorted.hthr`).
 - 2026-12-24: `match h: c as M { … }` was accepted, and `h` was dropped. It is an error now ([[unread-syntax-to-restore]]). Without `as M`, the message is still that `h` is unknown.

@@ -108,16 +108,6 @@ impl Levels {
         for i in 0..n { self.unify(self.args(a)[i], self.args(b)[i])?; }
         Ok(())
     }
-    /// Whether two lists say the same, without solving anything.
-    pub fn alike(&mut self, a: u32, b: u32) -> Result<bool> {
-        let n = self.args(a).len();
-        if n != self.args(b).len() { return Ok(false) }
-        for i in 0..n {
-            let (a, b) = (self.args(a)[i], self.args(b)[i]);
-            if a != b && self.resolve(a)? != self.resolve(b)? { return Ok(false) }
-        }
-        Ok(true)
-    }
     /// Like `unify_args`, but without filling any hole.
     pub fn agree(&mut self, a: u32, b: u32) -> Result<()> {
         let n = self.args(a).len();
