@@ -7,7 +7,7 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-In `lib/std/analysis/functions/approx/log.hthr`, the theorem `log_of_scaled` stands before
+In `lib/std/analysis/functions/approx/log.hthr` at 44443d7d9, the theorem `log_of_scaled` stands before
 `le_of_square_inverse`. Put it after that theorem, and the check takes 4.7 seconds in
 place of 0.6. `heather check --profile` then shows the phase `load imports all`: the file
 starts over with all imports, and everything is elaborated again.
@@ -23,3 +23,6 @@ such an argument, so it will be met more often.
 
 Wish: a declaration with a default argument is loaded with the first declaration of the
 file, if a token names it, or loading it late keeps what was elaborated before.
+
+The file gives these proofs by name now, so it is elaborated once. [[loading-on-demand-misses-facts]]
+is about the same second pass for other reasons.
