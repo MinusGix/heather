@@ -7,7 +7,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 410. Two lines for ownership in a file of the optimizer
+### 99. Two lines for ownership in a file of the optimizer
 
 The ownership session may only change the files that you allowed. Its next step gives the compiler's language the operations on places, such as "write through this reference". The file
 [straight.hthr](../lib/native/optimize/straight.hthr) lists which operations may be done early, before anybody knows that they are needed, and it ends in "everything else: yes". A write through a reference that isn't there may not be. So it needs two lines more there, which say no.
