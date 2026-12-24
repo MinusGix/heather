@@ -4,7 +4,6 @@ namespace K1.CheckSound
 
 /- Search returns data paired with proofs erased by the compiler. In particular
 synthesis keeps the Direct rule available for a final HasType.change. -/
-deriving instance DecidableEq for Expr
 
 variable {D : Signature}
 

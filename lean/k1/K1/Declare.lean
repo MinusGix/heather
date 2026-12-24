@@ -9,8 +9,6 @@ itself already has them in place of its parameters. -/
 
 namespace K1
 
-deriving instance DecidableEq for Expr
-
 /-- The head and its arguments, outermost first. -/
 def Expr.spine : Expr → Expr × List Expr
   | .App f a => (f.spine.1, f.spine.2 ++ [a])

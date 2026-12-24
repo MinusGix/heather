@@ -5,7 +5,7 @@ namespace K1
 structure Level where
   floor : Nat
   params : List (Nat × Nat)
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Hashable, Repr
 
 namespace Level
 
