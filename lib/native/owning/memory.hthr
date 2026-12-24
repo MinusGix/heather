@@ -39,7 +39,9 @@ namespace Native {
                 // The step said that the heap doesn't change on the way to a label, and it did. This is a mistake of the step, and no
                 // program can cause it.
                 other_heap,
-                // Blocks of something else than words of 64 bits aren't built yet, and neither is reading a part as a buffer.
+                // The value `at` uses a block of something else than words of 64 bits. Smaller ones come packed, as a step of its own.
+                other_items(at: Nat),
+                // Reading a part of a block as a buffer isn't built yet, and neither is a routine without a plan that has a block.
                 not_yet
             }
 
@@ -474,7 +476,7 @@ namespace Native {
             // `mine` are the things that this routine is lent. A block among the arguments is two numbers: `x(0)` is where it
             // begins, and `x(1)` how many places it has.
             fn on_block(C: Heap_code, o: Op, n: Nat, xs: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out) → Out {
-                let args = |w: Width, go: (Nat → Nat) → Out| on_side(is_w64(w), with_found(find_all(now, xs), |ns| go(|i| Places::at_or(ns, 0)(i))), Out::no(Refused::not_yet));
+                let args = |w: Width, go: (Nat → Nat) → Out| on_side(is_w64(w), with_found(find_all(now, xs), |ns| go(|i| Places::at_or(ns, 0)(i))), Out::no(Refused::other_items(now.at)));
                 match o {
                     take_block(w) => args(w, |x| {
                         // The size, the answer, where it begins, and then the heap.

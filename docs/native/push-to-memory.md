@@ -194,7 +194,7 @@ So three of the conditions couldn't be met by any program. `blocks_met.hthr` can
 
 ### What isn't in it
 
-- **Only words of 64 bits** in a block. The type has blocks of blocks and rows, and the step refuses them.
+- **Only words of 64 bits** in a block. The type has blocks of blocks and rows too, and the step refuses all of these and says so (`other_items`). A byte for each word would be simple, but it takes eight times the room and is thrown away again. So bytes come packed, as a step of their own after `Step_right`: a block of elements of a width, with `u8`, `u32` and `u64` as its cases. The first program that needs it is [grep](../../issues/grep-in-heather.md).
 - **On "ran out" nothing is given back.** The program ends there. For `attempt` that has to change, and the statement gets a third sentence in case 2.
 - **The step gives a block back where control leaves its scope,** and not yet [right after its last use](#1-the-block), which is the rule. The statement is the same for both. The step will get the moment as a proposal: it may give back any block of ours anywhere, and a later use is refused as `gone`. So nobody has to prove how the last use was found.
 - **A block that a routine only reads can't go around a loop.** It is refused as `only_lent`.

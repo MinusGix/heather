@@ -140,8 +140,10 @@ namespace Native {
             theorem dropped_and_done: taken(drops_is, drop_output(Nil)) { Refl() }
 
             // # Not built yet
-            // A block of words of 32 bits.
-            theorem other_words: refused(one_word, steps([let_(1), (Native::Op::owning(Op::take_block(Width::w32)), [0, 0])], Raw::jump(0, [0])), InHeap::Refused::not_yet) { Refl() }
+            // Blocks of something smaller than words of 64 bits. One day they come packed.
+            theorem bytes: refused(one_word, steps([let_(1), (Native::Op::owning(Op::take_block(Width::w8)), [0, 0])], Raw::jump(0, [0])), InHeap::Refused::other_items(1)) { Refl() }
+
+            theorem other_words: refused(one_word, steps([let_(1), (Native::Op::owning(Op::take_block(Width::w32)), [0, 0])], Raw::jump(0, [0])), InHeap::Refused::other_items(1)) { Refl() }
 
             // Reading a part of a block as a buffer.
             theorem no_parts: refused(peek_is, steps([(Native::Op::owning(Op::part_of_block(Width::w64)), [0, 1, 1])], Raw::jump(0, [1])), InHeap::Refused::not_yet) { Refl() }
