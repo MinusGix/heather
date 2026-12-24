@@ -36,6 +36,85 @@ impl Kept {
 struct Asked<'x> { at: &'x [(usize, Ty)], dest: &'x Dest, labels: &'x [usize] }
 
 impl Reader<'_, '_, '_> {
+    /// Whether a field of these constructors is a choice that nothing can hold, since it has a thing in it
+    /// such as the output of a program.
+    fn has_no_place(&mut self, ctors: &[Way]) -> Result<bool> {
+        for (_, domains, _) in ctors {
+            let mut lost = false;
+            for &a in domains {
+                if let Some((id, ..)) = self.choices(a)? && id != self.t.known("Or")? { lost |= self.kept(a)?.is_none(); }
+                self.t.ctx.push(a);
+            }
+            for _ in domains { self.t.ctx.pop(); }
+            if lost { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    /// `match (match x { p => a, q => b }) { … }` as `match x { p => match a { … }, q => match b { … } }`. So a choice in a
+    /// choice is known where it is made, and nothing has to hold it. A `return` in a loop makes one, if the function
+    /// is lent a thing.
+    pub(super) fn inward(&mut self, cases: &Cases, ty: Local, line: &mut Line, dest: &Dest) -> Result<Option<Read>> {
+        let View::Run(_, Run::Cases(on)) = &cases.on else { return Ok(None) };
+        if !cases.extra.is_empty() || !on.extra.is_empty() { return Ok(None) }
+        let motive = self.t.whnf(cases.motive)?;
+        let N::Lam(whole, result) = self.t.el.a.get(motive) else { return Ok(None) };
+        if self.t.el.a.depends_on(result, 0, 0)? { return Ok(None) }
+        let Some((_, ctors)) = self.choice(whole)? else { return Ok(None) };
+        if !self.has_no_place(&ctors)? { return Ok(None) }
+        let from = self.scrutinee(on.motive)?;
+        let (from, ways) = if on.family == self.boolean {
+            let made = [self.bit(false)?, self.bit(true)?];
+            (from, made.map(|b| (b, vec![], vec![])).to_vec())
+        } else if let Some(choice) = self.choice(from)? { choice } else { return Ok(None) };
+        let outer = cases.arms.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+        let inner = on.arms.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+        let x = self.view_term(&on.on)?;
+        let outer = self.t.apply(cases.head, &outer)?;
+        let before = self.t.apply(on.head, &inner)?;
+
+        // The new arms, and that each is what the two matches gave.
+        let (mut arms, mut same) = (vec![], vec![]);
+        for ((_, domains, _), &arm) in ways.iter().zip(&inner) {
+            for &a in domains { self.t.ctx.push(a); }
+            let n = domains.len();
+            let fields = (0..n).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
+            let (outer, arm, ty) = (self.t.shift(outer, n)?, self.t.shift(arm, n)?, self.t.shift(ty, n)?);
+            let arm = self.t.apply(arm, &fields)?;
+            let mut arm = self.t.apply(outer, &[arm])?;
+            let mut is = self.t.refl(ty, arm)?;
+            for &a in domains.iter().rev() { (arm, is) = (self.t.lam(a, arm)?, self.t.leave(is)?); }
+            arms.push(arm);
+            same.push(is);
+        }
+        let constant = self.t.shift(ty, 1)?;
+        let constant = self.t.lam(from, constant)?;
+        let after = self.recursor_of(from, constant)?;
+        let after = self.t.apply(after, &arms)?;
+        self.t.ctx.push(from);
+        let (y, ty1) = (self.t.var(0)?, self.t.shift(ty, 1)?);
+        let (outer1, before1, after1) = (self.t.shift(outer, 1)?, self.t.shift(before, 1)?, self.t.shift(after, 1)?);
+        let left = self.t.apply(before1, &[y])?;
+        let left = self.t.apply(outer1, &[left])?;
+        let right = self.t.apply(after1, &[y])?;
+        let claim = self.t.put(N::Id(ty1, left, right))?;
+        let claim = self.t.leave(claim)?;
+        let is = self.recursor_of(from, claim)?;
+        let is = self.t.apply(is, &same)?;
+        let is = self.t.apply(is, &[x])?;
+        let left = self.t.apply(before, &[x])?;
+        let left = self.t.apply(outer, &[left])?;
+        let right = self.t.apply(after, &[x])?;
+
+        let env = self.t.at(line.scope.env)?;
+        let small = self.t.call("Small", &[line.scope.ts, env])?;
+        self.t.ctx.push(small);
+        let equation = [self.t.shift(ty, 1)?, self.t.shift(left, 1)?, self.t.shift(right, 1)?, self.t.shift(is, 1)?];
+        let e = self.t.exp(equation[2]);
+        let rest = self.tail(e, equation[0], line.scope.clone(), dest)?;
+        self.by_equation(equation, rest, &line.scope, dest).map(Some)
+    }
+
     /// How a choice is held, if `ty` is one. A disjunction is a proof, and a pass
     /// of a loop says where the code goes next. Neither is a value to hold.
     pub(super) fn kept(&mut self, ty: Local) -> Result<Option<Rc<Kept>>> {
@@ -50,6 +129,7 @@ impl Reader<'_, '_, '_> {
         let Some((id, _, _, ctors)) = self.choices(ty)? else { return Ok(None) };
         if ctors.is_empty() || ctors.len() > 256 || id == self.t.known("Or")? || id == self.t.id("Pass") { return Ok(None) }
         let (ty, ctors) = self.choice(ty)?.unwrap();
+        if self.has_no_place(&ctors)? { return Ok(None) }
         let tagged = ctors.len() > 1;
         let mut slots = match ctors.len() { 1 => vec![], 2 => vec![Ty::Bit], _ => vec![Ty::Word(Width::W8)] };
         let mut of = vec![];

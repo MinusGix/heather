@@ -912,7 +912,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn end(&mut self, view: View, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
         match (view, &dest.to) {
             (View::Run(_, Run::Cases(cases)), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
-            (View::Run(_, Run::Cases(cases)), _) => self.split(*cases, ty, line, dest),
+            (View::Run(_, Run::Cases(cases)), _) => match self.inward(&cases, ty, line, dest)? {
+                Some(read) => Ok(read),
+                None => self.split(*cases, ty, line, dest),
+            },
             (View::Run(_, Run::Loop { s, r, l, start }), To::Label(_) | To::Each(_)) => self.repeat(s, r, l, start, line, dest),
             (View::Never(h, value), _) => {
                 let (p, env) = (self.program()?, self.t.at(line.scope.env)?);
