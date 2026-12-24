@@ -39,7 +39,7 @@ If it has run out, the program writes `out of memory` to its errors and ends wit
 ## A program that reads a file of any size
 
 - **It looks at the file piece by piece,** for example to count its lines. Then it needs one page for reading, however large the file is. This runs today: 3 GB went through 4096 bytes, and the count was right.
-- **It keeps what it reads,** for example to sort the lines. Then it needs about as much as the file has, and nobody has to say so. The memory grows with the list, as above, and it stops only if Linux refuses. This runs today too, with an input and the memory in its hands: [backwards.hthr](../../lib/native/examples/backwards.hthr) reads numbers and prints them with the last one first. Two million of them took 12 requests to Linux, and nothing in the source says how many there may be. Its theorem, `main_says`: all numbers are printed backwards, or none, and then Linux had refused.
+- **It keeps what it reads,** for example to sort the lines. Then it needs about as much as the file has, and nobody has to say so. The memory grows with the list, as above, and it stops only if Linux refuses. This runs today too, with an input and the memory in its hands: [backwards.hthr](../../lib/native/examples/backwards.hthr) reads numbers and prints them with the last one first. Two million of them took 12 requests to Linux, and nothing in the source says how many there may be. Its theorem, `main_says`: all numbers are printed backwards, or it stops with `out of memory`, and Linux had refused. It can have arguments beside that, and [a test](../../crates/k1-cli/tests/objects.rs) has a program with all of it.
 
 **Are there really no limits?** Two that you never see. There are addresses for 32 TiB, and that can be made more. And the memory can come in 255 pieces, each as large as all before it, so a program only gets there if Linux keeps refusing the large ones. I want to get rid of that one.
 
@@ -49,8 +49,8 @@ If it has run out, the program writes `out of memory` to its errors and ends wit
 
 | | In the source, with proof | Compiled |
 | --- | --- | --- |
-| It asks Linux | yes | yes, with `heather build`. The file has 8,805 bytes and no memory of its own |
-| A fixed room | yes | yes. 6,756 bytes, and 64 KiB of memory |
+| It asks Linux | yes | yes, with `heather build`. The file has 9,226 bytes and no memory of its own |
+| A fixed room | yes | yes. Less than 7,000 bytes, and 64 KiB of memory |
 | An arena | yes | nobody has tried |
 
 This is all that the first one asks for, to print the 95 primes below 500:
@@ -74,16 +74,13 @@ With a limit of 200,000 there are 6 requests, each for as much as all before. If
 
 ```heather
 fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
-    if print_primes_on(&mut memory, &mut out, 500) { 0 } else {
-        let _ := errors.write(b"out of memory\n");
-        71
-    }
+    if print_primes_on(&mut memory, &mut out, 500) { 0 } else { errors.out_of_memory() }
 }
 ```
 
 And `print_primes_on` is written from `print_primes`, [30 lines](../../lib/std/memory/examples/primes/on_memory.hthr).
 
-**Without a memory in its hands it runs too, but not from the source yet.** The compiler's language has [blocks of one's own](push-to-memory.md), and there `print_primes` and `push` know of no address and no memory. A step of the compiler puts one in. With the memory that asks Linux that gives a [program](../../lib/native/owning/examples/primes_on_linux.hthr) of 8,363 bytes, which prints the same 95 primes and makes the same two requests. And [the step is proved](push-to-memory.md#the-proof-in-pieces): the program with a memory does what the one with blocks does, or it runs out, and then what it has printed is a beginning. Two pieces are left until `heather build` does all of it:
+**Without a memory in its hands it runs too, but not from the source yet.** The compiler's language has [blocks of one's own](push-to-memory.md), and there `print_primes` and `push` know of no address and no memory. A step of the compiler puts one in. With the memory that asks Linux that gives a [program](../../lib/native/owning/examples/primes_on_linux.hthr) of 8,363 bytes, which prints the same 95 primes and makes the same two requests. And [the step is proved](push-to-memory.md#the-proof-in-pieces): the program with a memory does what the one with blocks does, or it runs out, and then what it has printed is a beginning. What is left until `heather build` does all of it stands in [a list](push-to-memory.md#it-runs-and-what-is-missing-for-a-vec-in-the-source), with a name at each piece. In short:
 
 | | Piece | Whose |
 | --- | --- | --- |
@@ -127,6 +124,31 @@ About the one that asks Linux, for any `limit`, and whatever Linux answers:
 
 > All primes below `limit` are printed. Or the beginning of them is, there was no room for `n` more words, and Linux refused what would have been enough for them.
 
-That is [`all_or_refused`](../../lib/std/memory/examples/primes/from_linux.hthr), and for the `main` above, with its status and its message, [`main_says`](../../lib/native/examples/primes/on_linux.hthr). `heather build` proves that the file does what this `main` says, whatever Linux answers. For the fixed room it is [`always_enough`](../../lib/std/memory/examples/primes/in_room.hthr): all primes below 500 are printed, whatever was in the room before. Both come from one proof, [`print_primes_right`](../../lib/std/memory/examples/primes/right.hthr), which holds for any memory that keeps the promises in [`Remembers`](../../lib/std/memory/memory.hthr).
+That is [`all_or_refused`](../../lib/std/memory/examples/primes/from_linux.hthr). For the `main` above, with its status and its message, it is [`main_says`](../../lib/native/examples/primes/on_linux.hthr), and that is the sentence for every program with a heap: `AllOrOutOfMemory(main, ran, why)` ([tell.hthr](../../lib/std/world/tell.hthr)). The program does what `main` says, or it stops after a beginning of it with `out of memory` and the status 71, and there was a reason. `heather build` proves that the file does what this `main` says, whatever Linux answers. For the fixed room it is [`always_enough`](../../lib/std/memory/examples/primes/in_room.hthr): all primes below 500 are printed, whatever was in the room before. Both come from one proof, [`print_primes_right`](../../lib/std/memory/examples/primes/right.hthr), which holds for any memory that keeps the promises in [`Remembers`](../../lib/std/memory/memory.hthr).
 
 The other reasons to say no, 32 TiB and 255 pieces, stand in the theorem as well.
+
+## Beside the arguments
+
+A `main` can also ask for the arguments of the command line: `fn main(args: List<Text>, out: &mut Output)` ([how](compiler-design.md)). Memory of a fixed size and the arguments are there when the program starts, so both stand in `Room`: `Room { width, count, args }` has `count` words of memory, and `args` says whether the program wants its arguments.
+
+**The memory comes first in the call, and the arguments after it.**
+
+| Register | With memory | Without |
+| --- | --- | --- |
+| `rdi`, `rsi` | the memory, and how many words it has | the address of the stack, and the stack as a list of bytes |
+| `rdx` | the address of the stack | how many bytes that list has |
+| `rcx`, `r8` | the stack as a list of bytes, and how many it has | |
+
+The address is there as a number of its own, since the arguments are found by the addresses that Linux has written on the stack.
+
+**Nothing overlaps,** and the proof about the start says so for each pair:
+
+| | Why it is apart from the others |
+| --- | --- |
+| The constants of the program | nobody may write there |
+| Memory of a fixed size | it is a part of the file, and Linux puts no stack where a part of the file is |
+| The arguments | they are above the stack pointer, and calls use what is below it |
+| Memory from Linux, which comes later | it is asked for between 64 GiB and 32 TiB more. The file ends before that, and the stack is above 2⁴⁶ |
+
+**The heap that asks Linux doesn't change the start.** It is something that `main` is lent, as `out` is, and takes no register. So `args` and a growing heap have nothing to settle between them but the last line of the table.

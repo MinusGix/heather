@@ -231,6 +231,9 @@ struct Questions {
     rules: String,
 }
 
+/// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
+fn importable(name: &str) -> bool { name.split("::").all(valid) && parse_file(&format!("import {name};")).errors.is_empty() }
+
 impl Questions {
     fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>) -> Result<Self, String> {
         let library = || LIBRARY.iter().chain(more);
@@ -249,10 +252,10 @@ impl Questions {
         for entry in &entries[..own] {
             let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
             let at = files.iter().position(|f| f.path == path).ok_or("expected entry file")?;
-            if !files[at].name.split("::").all(valid) {
+            if !importable(&files[at].name) {
                 let name = format!("file{at}");
                 if files.iter().any(|f| f.name == name) { return Err(format!("{}: rename this file, so that a module can import it", entry.display())) }
-                if keep_proof { return Err(format!("{}: --proof needs a file inside the import root, so that the proof can import it", entry.display())) }
+                if keep_proof { return Err(format!("{}: with --proof, the proof has to import this file, so it needs a name that `import` takes, inside the import root", entry.display())) }
                 unnamed.push((name.clone(), path.file_stem().unwrap_or_default().to_string_lossy().into_owned()));
                 files[at].name = name;
             }
@@ -267,7 +270,7 @@ impl Questions {
         for (_, name) in own_names { if !imports.contains(&name) { imports.push(name) } }
         // A file with `register native` can have code that these functions call, and
         // the optimizer uses each `rule theorem`.
-        for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && f.name.split("::").all(valid) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
+        for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
         let guards = more.contains(&OBJECT[0]);
         let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));

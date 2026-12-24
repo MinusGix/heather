@@ -136,10 +136,12 @@ In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build
   Also `memory: &mut Growing` from `std::memory::memory::growing`: the memory that asks Linux when it has no room left. [An example](../../lib/native/examples/primes/on_linux.hthr).
 - `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. If that is all `main` does with it, any `R: Read` will do: `fn main<R: Read>(input: &mut R, …)`. Otherwise `input.trouble` says afterwards whether reading failed.
 - If it returns a `u8`, that is the exit status. Otherwise the status is 0.
+- It can return a `Result<Unit, Error>`, or a `Result<u8, Error>` with a status. An `Err` is written to the errors as one line, such as `no space left`, and the status is 1. *Example:* `fn main(out: &mut Output) → Result<Unit, Error> { ok_unless(File::send_all(&mut out, b"Hello!\n")) }`. `Error` and `ok_unless` are in `std::world::error`.
 - It decides what happens if Linux can't write. The program above ends with 1 if its disk is full.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
-- Not there yet: the arguments of the command line, and files. A function that calls itself is refused, since no number says how much stack it needs.
+- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) { for a in args { let _ := File::send_all(&mut out, a); } }`.
+- Not there yet: files. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object
 

@@ -14,10 +14,11 @@ import std::memory::memory::inside;
 import std::memory::vec::at;
 import std::memory::examples::primes;
 import std::memory::examples::primes::on_memory;
-import std::memory::examples::primes::right::{ Began };
 import std::memory::examples::primes::from_linux;
+import std::memory::examples::primes::ends;
 import std::world::thing;
 import std::world::output;
+import std::world::tell;
 import native::table;
 import native::value;
 import native::scope;
@@ -31,6 +32,7 @@ import native::native::{ Native };
 import native::native;
 import native::forms;
 import native::lent;
+import native::sending;
 import native::heap;
 import native::growing;
 
@@ -87,47 +89,14 @@ fn print_on_linux::native → Native(print_on_linux) { by read }
 
 register native print_on_linux::native;
 
+theorem calls_print(h: Growing, out: Output, limit: u64): print_primes_on(h, out, limit) = print_on_linux(h, out, limit) { Refl() }
+
+register native calls_print;
+
 // # The program
-fn main_until(memory: &mut Growing, out: &mut Output, errors: &mut Errors, limit: u64) → u8 {
-    if print_on_linux(&mut memory, &mut out, limit) { 0 } else {
-        let _ := errors.write(b"out of memory\n");
-        71
-    }
-}
-
 // What Linux starts. `heather build` lends it the memory, with nothing in it yet.
-fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 { main_until(&mut memory, &mut out, &mut errors, 500) }
+fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 { if print_primes_on(&mut memory, &mut out, 500) { 0 } else { errors.out_of_memory() } }
 
-// # What it does
-// How it ends: with all primes, or with the beginning of them.
-fn ended(r: Pair<Bool, Pair<Growing, Output>>, errors: Errors) → Pair<u8, Pair<Growing, Pair<Output, Errors>>> {
-    if r.fst { (0, (r.snd.fst, (r.snd.snd, errors))) } else { (71, (r.snd.fst, (r.snd.snd, (Errors::write(errors, b"out of memory\n")).snd))) }
-}
-
-theorem main_until_is(memory: Growing, out: Output, errors: Errors, limit: u64): main_until(memory, out, errors, limit) = ended(print_primes_on(memory, out, limit), errors) { Refl() }
-
-// **The status is 0, and all primes are printed. Or it is 71, the primes stop somewhere, the errors say "out of
-// memory", and Linux had refused to give more.**
-fn Ends(linux: Thing, all: Output, errors0: Errors, r: Pair<u8, Pair<Growing, Pair<Output, Errors>>>) → Sort { (r.fst = 0 ∧ r.snd.snd.fst = all ∧ r.snd.snd.snd = errors0) ∨ (r.fst = 71 ∧ Began(r.snd.snd.fst, all) ∧ r.snd.snd.snd = (Errors::write(errors0, b"out of memory\n")).snd ∧ ∃ n: u64, Linux_refused(linux, n)) }
-
-theorem main_says(linux: Thing, out: Output, errors: Errors): Ends(linux, std::memory::examples::primes::main(out), errors, main(Growing::new(linux), out, errors)) {
-    let r := print_primes_on(Growing::new(linux), out, 500);
-    have both: ∀ r: Pair<Bool, Pair<Growing, Output>>, ∀ all: Output, (r.fst = true ∧ r.snd.snd = all) ∨ (r.fst = false ∧ Began(r.snd.snd, all) ∧ ∃ n: u64, Linux_refused(linux, n)) → Ends(linux, all, errors, ended(r, errors)) := λ r all h => match r generalizing (h) {
-        (fine, rest) => match h {
-            Inl(yes) => {
-                have ⟨is, same⟩ := yes;
-                have is: fine = true := is;
-                rw(is);
-                Inl(⟨Refl(), same, Refl()⟩)
-            },
-            Inr(no) => {
-                have ⟨is, began, refused⟩ := no;
-                have is: fine = false := is;
-                rw(is);
-                Inr(⟨Refl(), began, Refl(), refused⟩)
-            }
-        }
-    };
-    have is := main_until_is(Growing::new(linux), out, errors, 500);
-    eq_subst_l(Ends(linux, std::memory::examples::primes::main(out), errors), is, both(_, std::memory::examples::primes::main(out), all_or_refused(linux, 500, out)))
-}
+// **All primes below 500 are printed, and the status is 0. Or the beginning of them, then `out of memory`, and the status is
+// 71, since Linux gave no more.**
+theorem main_says(linux: Thing, out: Output, errors: Errors): let ran := main(Growing::new(linux), out, errors); AllOrOutOfMemory((0, (print_primes(out, 500), errors)), (ran.fst, ran.snd.snd), ∃ n: u64, Linux_refused(linux, n)) { primes_or_out_of_memory(linux, 500, out, errors) }

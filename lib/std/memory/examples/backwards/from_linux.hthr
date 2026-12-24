@@ -4,11 +4,13 @@ import std::word;
 import std::num;
 import std::world::read;
 import std::world::output;
+import std::world::tell;
 import std::world::thing;
 import std::memory::memory;
 import std::memory::memory::growing;
 import std::memory::memory::growing::right;
 import std::memory::examples::primes::from_linux::{ Linux_refused };
+import std::memory::examples::primes::right::{ Began, Began::none, Began::then, number_began };
 import super::backwards;
 import self::right;
 
@@ -26,3 +28,28 @@ theorem either(linux: Thing, before, all: Output, fine: Bool, out: Output, says:
 
 // **All numbers of the input are printed, the last one first. Or nothing is, and Linux refused.**
 theorem backwards_or_refused<R: Read>(linux: Thing, from: R, out: Output): let ran := backwards_on(from, Growing::new(linux), out); (ran.fst = true ∧ ran.snd.snd.snd = backwards(from, out)) ∨ (ran.fst = false ∧ ran.snd.snd.snd = out ∧ ∃ n: u64, Linux_refused(linux, n)) { either(linux, out, backwards(from, out), _, _, backwards_right(Growing::begins(linux), from, out)) }
+
+theorem begins_so({ out, printed, all: Output }, same: printed = out, begins: Thing::Begins(out.thing, all.thing)): Thing::Begins(printed.thing, all.thing) { eq_subst_l(λ(printed: Output) => Thing::Begins(printed.thing, all.thing), same, begins) }
+
+// Whatever is printed, what was there before is a beginning of it.
+theorem print_begins(out: Output, ns: List<u64>): Thing::Begins(out.thing, (print_all(out, ns)).thing) { Loop::each_keeps(λ _ now => Began(out, now), ns, out, Began::none(out), λ _ n now so_far => Began::then(so_far, number_began(now, n))) }
+
+fn main_on<M: Memory, R: Read>(from: &mut R, h: &mut M, out: &mut Output, errors: &mut Errors) → u8 {
+    if backwards_on(&mut from, &mut h, &mut out) { 0 } else { errors.out_of_memory() }
+}
+
+// **The same with the exit status, and the line that says so.**
+theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, errors: Errors): let ran := main_on(from, Growing::new(linux), out, errors); AllOrOutOfMemory((0, (backwards(from, out), errors)), (ran.fst, ran.snd.snd.snd), ∃ n: u64, Linux_refused(linux, n)) {
+    have h := backwards_or_refused(linux, from, out);
+    rw(main_on);
+    match backwards_on(from, Growing::new(linux), out) generalizing (h) {
+        (true, (_, (_, printed))) => ends_so(true, _, printed, errors, match h {
+            Inl(all) => Inl(all),
+            Inr(no) => impossible_tf(no.left),
+        }),
+        (false, (_, (_, printed))) => ends_so(false, _, printed, errors, match h {
+            Inl(no) => impossible_tf(no.left.symm),
+            Inr(some) => Inr(⟨Refl(), begins_so(some.right.left, print_begins(out, _)), some.right.right⟩),
+        }),
+    }
+}
