@@ -148,7 +148,7 @@ namespace Elf {
     theorem keep_mem({ own: Rights }, f: Native::Frame(own), at_: Linear, n: Nat, can: Native::CanWrite(f, Range::mk(at_, n)), ps: List<Nat>): (k: Nat) → k + 8 * len(ps) <= n → (s: Native::Mach) → s.at(9) = at_ → Native::AllMem(f, keep_words(ps)(k))(s) {
         match ps {
             Nil => λ _ _ _ _ => (),
-            Cons(p, ps) with (ih) => λ k fits s base => (eq_subst_l(λ(a: Linear) => Native::CanWrite(f, Range::mk(a, 8)), kept_at(s, at_, base, k), Native::write_part(f, _, _, Range::part(at_, n, k, 8, first_fits(k, _, n, fits)), can)), ih(8 + k, later_fits(k, _, n, fits), Native::ins_after(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), p), s), base))
+            Cons(p, ps) with (ih) => λ k fits s base => (eq_subst_l(λ(a: Linear) => Native::CanWrite(f, Range::mk(a, 8)), kept_at(s, at_, base, k), Native::write_part(f, _, _, Range::part(at_, n, k, 8, first_fits(k, _, n, fits)), can)), ih(8 + k, later_fits(k, _, n, fits), Native::ins_after(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), s), base))
         }
     }
 

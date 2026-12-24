@@ -87,7 +87,8 @@ namespace Native {
         // `lea`: the address itself, and nothing is read there.
         address(d: Nat, r: Ref),
         load(size: Size, d: Nat, r: Ref),
-        store(size: Size, r: Ref, l: Nat),
+        // From a register, or a constant.
+        store(size: Size, r: Ref, a: Arg),
         // Register 0 with the word at `l`. The first result goes to register 0, and the
         // second one to register 2.
         pair(k: Paired, l: Nat)
@@ -153,7 +154,7 @@ namespace Native {
             extend(sign, from, d, l) => Mach::set(s, d, Sign::extend(64, Act::low(Size32Down::size(from), s.at(l)), sign)),
             address(d, r) => Mach::set(s, d, ref_address(s, r)),
             load(size, d, r) => Mach::set(s, d, Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), ref_address(s, r)))),
-            store(size, r, l) => Mach::mk(s.at, Memory::write(s.mem, Size::bytes(size), ref_address(s, r), Act::low(size, s.at(l)))),
+            store(size, r, a) => Mach::mk(s.at, Memory::write(s.mem, Size::bytes(size), ref_address(s, r), Act::low(size, arg_value(s, a)))),
             pair(k, l) => paired(k, Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l)), readied(k, s))
         }
     }
@@ -197,6 +198,14 @@ namespace Native {
 
     fn and_then(a, b: Bool) → Bool { way(a, b, false) }
 
+    // No slot, since only one operand of an instruction can be in memory.
+    fn in_ins(a: Arg) → Bool {
+        match a {
+            at_(l) => is_reg(l),
+            imm(_) => true
+        }
+    }
+
     fn ref_ok(r: Ref) → Bool { and_then(is_reg(r.base), index_ok(r.index)) }
 
     fn test_ok(n: Nat, t: Test) → Bool { and_then(is_reg(t.left), arg_ok(n, t.right)) }
@@ -216,7 +225,7 @@ namespace Native {
             extend(_, _, d, l) => and_then(is_reg(d), in_frame(n, l)),
             address(d, r) => and_then(is_reg(d), ref_ok(r)),
             load(_, d, r) => and_then(is_reg(d), ref_ok(r)),
-            store(_, r, l) => and_then(is_reg(l), ref_ok(r)),
+            store(_, r, a) => and_then(in_ins(a), ref_ok(r)),
             pair(_, l) => and_then(in_frame(n, l), Bool::not(same(l, 2)))
         }
     }
@@ -336,6 +345,13 @@ namespace Native {
         }
     }
 
+    fn stored_source(size: Size, a: Arg) → RegImm(size) {
+        match a {
+            at_(l) => RegImm::reg(at_reg(size, l)),
+            imm(c) => RegImm::imm(Act::low(size, c))
+        }
+    }
+
     // Widening without signs. The 32-bit form clears the upper half, so it is enough.
     fn extend_code(sign: Sign, from: Size32Down, d, l: Nat) → Instr {
         match sign {
@@ -399,7 +415,7 @@ namespace Native {
             extend(sign, from, d, l) => [extend_code(sign, from, d, l)],
             address(d, r) => [Instr::move(Move::lea(Size16Up::b64, reg(d), ref_of(r)))],
             load(size, d, r) => [load_code(size, d, ref_of(r))],
-            store(size, r, l) => [Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), RegImm::reg(at_reg(size, l)))))],
+            store(size, r, a) => [Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), stored_source(size, a))))],
             pair(k, l) => pair_code(k, l)
         }
     }
@@ -562,7 +578,14 @@ namespace Native {
         }
     }
 
-    theorem store_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, l: Nat, below_: l < 15, in_: RefIn(r), can: CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size)))): InsDoes(f, v, Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), RegImm::reg(at_reg(size, l))))), ins_after(Ins::store(size, r, l), s)) { λ u => Does::bind(_, _, v, _, read_reg(h, size, l, below_, _, Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::store(size, ref_address(s, r), _, v, _, can.fst, holds_store(h, Size::bytes(size), _, _, can.snd)))))) }
+    theorem read_stored({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, a: Arg, in_: in_ins(a) = true, Q: Bits(Size::bits(sz)) → View → Sort, then: Q(Act::low(sz, arg_value(s, a)), v)): Does(own, Act::readRegImm(stored_source(sz, a)), v, Q) {
+        match a generalizing (in_, then) {
+            at_(l) => read_reg(h, sz, l, reg_ok(l, in_), Q, then),
+            imm(_) => ((), then)
+        }
+    }
+
+    theorem store_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, a: Arg, from: in_ins(a) = true, in_: RefIn(r), can: CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size)))): InsDoes(f, v, Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), stored_source(size, a)))), ins_after(Ins::store(size, r, a), s)) { λ u => Does::bind(_, _, v, _, read_stored(h, size, a, from, _, Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::store(size, ref_address(s, r), _, v, _, can.fst, holds_store(h, Size::bytes(size), _, _, can.snd)))))) }
 
     theorem extend_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sign: Sign, from: Size32Down, d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, extend_code(sign, from, d, l), ins_after(Ins::extend(sign, from, d, l), s)) {
         match sign {

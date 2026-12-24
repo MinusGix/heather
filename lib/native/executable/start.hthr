@@ -57,7 +57,7 @@ namespace Elf {
     fn keep_words(ps: List<Nat>) → Nat → List<Native::Ins> {
         match ps {
             Nil => λ _ => Nil,
-            Cons(p, _) with (rest) => λ k => Cons(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), p), rest(8 + k))
+            Cons(p, _) with (rest) => λ k => Cons(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), rest(8 + k))
         }
     }
 
