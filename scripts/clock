@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""A model of a processor, tested with the programs of the race.
+
+    scripts/clock                  replay each program of the race in the model, and compare with the processor
+    scripts/clock sum quicksort    only these
+    scripts/clock --why sum        the instructions of its Heather version, and what the model says of each
+    scripts/clock --size 1         with the second size of data, and not the first
+
+Run `scripts/race` before, on the same machine: the programs and the measured cycles are taken from there.
+bench/clock/README.md says what the model knows, and what it leaves out.
+"""
+import argparse, concurrent.futures as futures, json, math, os, re, subprocess, sys, tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CLOCK, OUT = ROOT / "bench/clock", ROOT / "target/clock"
+RACE = ROOT / "target/race/bin"
+# So many instructions of each program are replayed, and at least two runs.
+ENOUGH = 1_000_000
+
+# ## What an instruction reads, writes and needs
+
+NAMES = "rax rcx rdx rbx rsp rbp rsi rdi".split()
+REGISTERS = {}
+for i, r in enumerate(NAMES):
+    REGISTERS[r] = (i, 8); REGISTERS["e" + r[1:]] = (i, 4); REGISTERS[r[1:]] = (i, 2)
+    REGISTERS[r[1] + "l" if r[2] == "x" else r[1:] + "l"] = (i, 1)
+for i, r in enumerate("ah ch dh bh".split()): REGISTERS[r] = (i, 1)
+for i in range(8, 16):
+    for end, size in ("", 8), ("d", 4), ("w", 2), ("b", 1): REGISTERS[f"r{i}{end}"] = (i, size)
+NOTHING, CARRY, FLAGS, VECTORS, SPARE = 16, 17, 18, 20, 56
+SIZES = {"BYTE": 1, "WORD": 2, "DWORD": 4, "QWORD": 8, "XMMWORD": 16, "YMMWORD": 32, "ZMMWORD": 64}
+
+# Which flags a condition looks at.
+def looks_at(cc):
+    if cc in ("b", "ae", "c", "nc", "nb", "nae"): return [CARRY]
+    if cc in ("a", "be", "na", "nbe"): return [CARRY, FLAGS]
+    return [FLAGS]
+
+
+class Unknown(Exception): pass
+
+
+class Reader:
+    """Makes the pieces of each instruction. `costs` is a table of bench/clock."""
+    def __init__(self, costs):
+        self.units = {k: sum(1 << u for u in us) for k, us in costs["units"].items()}
+        self.do = costs["instructions"]
+
+    def operand(self, o):
+        """A register as (number, bytes), a constant as an int, a place as a dict."""
+        if o in REGISTERS: return REGISTERS[o]
+        if m := re.fullmatch(r"([xyz])mm(\d+)", o): return VECTORS + int(m[2]), {"x": 16, "y": 32, "z": 64}[m[1]]
+        if ("[" in o or ":" in o) and (m := re.fullmatch(r"(?:(\w+) PTR )?(?:\w\w:)?(?:\[(.*)\]|(0x[0-9a-f]+))", o)):
+            place = {"base": NOTHING, "index": NOTHING, "scale": 0, "far": int(m[3], 16) if m[3] else 0, "size": SIZES.get(m[1], 8)}
+            for sign, part in re.findall(r"([+-]?)([^+-]+)", m[2] or ""):
+                if "*" in part: r, k = part.split("*"); place["index"], place["scale"] = REGISTERS[r][0] if r not in ("riz", "eiz") else NOTHING, int(k)
+                elif part in REGISTERS and place["base"] == NOTHING: place["base"] = REGISTERS[part][0]
+                elif part in REGISTERS: place["index"], place["scale"] = REGISTERS[part][0], 1
+                else: place["far"] += int(sign + part, 16)
+            return place
+        if re.fullmatch(r"-?(0x[0-9a-f]+|[0-9a-f]+)", o): return int(o, 16)
+        raise Unknown(o)
+
+    def read(self, text):
+        """{slots, flags, pieces, place} for one instruction. A piece is (kind, units, takes, busy, needs, gives)."""
+        # objdump says beside it which address `[rip+…]` is.
+        if m := re.search(r"# ([0-9a-f]+)", text): text = re.sub(r"\[rip[^\]]*\]", f"ds:0x{m[1]}", text)
+        text = re.sub(r"\s+", " ", re.sub(r"\s*[<#].*", "", text)).strip()
+        while (first := text.split(" ", 1)[0]) in ("cs", "data16", "bnd", "notrack", "lock", "ds"): text = text.split(" ", 1)[1]
+        name, _, rest = text.partition(" ")
+        if name.startswith(("vmovdq", "vmovup", "vmovap")): name = "movdqu"
+        if name in ("rep", "repz") and rest.startswith("movs"): return {"slots": 6, "flags": "c", "pieces": [self.piece("plain", "alu", [1, 6, 7], [SPARE])], "place": None}
+        if name in ("nop", "nopw", "nopl", "endbr64", "cld", "vzeroupper", "pushf", "popf") or name == "xchg" and rest == "ax,ax": return {"slots": 1, "flags": "", "pieces": [], "place": None}
+        if name[0] == "j":
+            asks = name != "jmp"
+            return {"slots": 1, "flags": "ja" if asks else "j", "pieces": [self.piece("plain", "jump_maybe" if asks else "jump", looks_at(name[1:]) if asks else [], [])], "place": None, "cc": name[1:] if asks else None}
+        ops = [self.operand(o.strip()) for o in re.findall(r"(?:\w+ PTR )?(?:\w\w:)?\[[^\]]*\]|[^,]+", rest)] if name not in ("call", "ret") else []
+        pieces, place = [], next((o for o in ops if isinstance(o, dict)), None)
+        around = [r for r in (place["base"], place["index"]) if r != NOTHING] if place else []
+        stack = {"base": 4, "index": NOTHING, "scale": 0, "far": 0, "size": 8}
+        if name == "push": return {"slots": 1, "flags": "", "pieces": [self.piece("address", "store_address", [], []), self.piece("store", "store_data", self.regs(ops[0]), [])], "place": {**stack, "far": -8}}
+        if name == "pop": return {"slots": 1, "flags": "", "pieces": [self.piece("load", "load", [], self.regs(ops[0]))], "place": stack}
+        if name == "call": return {"slots": 2, "flags": "j", "pieces": [self.piece("plain", "jump", [], []), self.piece("address", "store_address", [], []), self.piece("store", "store_data", [], [])], "place": {**stack, "far": -8}}
+        if name == "ret": return {"slots": 2, "flags": "j", "pieces": [self.piece("load", "load", [], [SPARE]), self.piece("plain", "jump", [SPARE], [])], "place": stack}
+
+        if name in ("cdqe", "cwde", "cdq", "cqo"): return {"slots": 1, "flags": "", "pieces": [self.piece("plain", *self.do[name][:1], [0], [0] if name in ("cdqe", "cwde") else [2])], "place": None}
+
+        # Which operands are read and written, beside the flags.
+        base = re.sub(r"^(set|cmov)\w+$", r"\1", name)
+        cc = name[len(base):]
+        to, more = ops[0], ops[1:]
+        reads_first = base not in ("mov", "movabs", "movzx", "movsx", "movsxd", "lea", "movd", "movq", "movdqa", "movdqu", "movups", "movaps", "pshufd", "popcnt", "rorx", "pmovmskb", "lzcnt", "tzcnt") and not (base == "imul" and len(ops) == 3)
+        writes_first = base not in ("cmp", "test", "bt")
+        needs, gives = [], []
+        same = len(ops) == 2 and ops[0] == ops[1] and not place
+        if place is not to and (reads_first or to[1] < 4): needs += self.regs(to)
+        for o in more: needs += self.regs(o)
+        if place is not to and writes_first: gives += self.regs(to)
+        if base in ("set", "cmov"): needs += looks_at(cc)
+        if base in ("adc", "sbb"): needs.append(CARRY)
+        if base in ("add", "sub", "and", "or", "xor", "cmp", "test", "adc", "sbb", "neg", "shl", "shr", "sar", "imul", "mul", "bt", "popcnt"): gives += [CARRY, FLAGS]
+        if base in ("inc", "dec"): gives.append(FLAGS)
+        if base in ("ror", "rol"): gives.append(CARRY)
+        if base == "mul" or base == "imul" and len(ops) == 1: needs, gives = self.regs(to) + [0], [0, 2, CARRY, FLAGS]
+        if base in ("div", "idiv"): needs, gives = self.regs(to) + [0, 2], [0, 2]
+
+        if base in ("xor", "sub", "pxor", "xorps", "psubb") and same: return {"slots": 1, "flags": "", "pieces": [self.piece("plain", "none", [], gives, 0)], "place": None}
+        if base == "mov" and not place and isinstance(ops[1], tuple) and ops[1][1] >= 4 or base in ("movdqa", "movaps", "movdqu", "movups") and not place: return {"slots": 1, "flags": "", "pieces": [self.piece("plain", "none", needs, gives, 0)], "place": None, "moved": (to[0], ops[1][0], 0) if to[1] == 8 else None, "copies": to[0] if base == "mov" else None}
+        small = base in ("inc", "dec") or base in ("add", "sub") and isinstance(ops[1], int) and abs(ops[1]) < 1024
+        if small and not place and to[1] == 8:
+            # Done while it is let in, but not for the flags.
+            return {"slots": 1, "flags": "", "pieces": [self.piece("plain", "none", needs, [g for g in gives if g < 16], 0), self.piece("plain", "alu", needs, [g for g in gives if g >= 16])], "place": None, "fuses": base, "plain": (needs, gives), "changes": to[0], "constant": True, "moved": (to[0], to[0], {"add": 1, "sub": -1}.get(base, 0) * (ops[1] if len(ops) > 1 else 0) + {"inc": 1, "dec": -1}.get(base, 0))}
+        if base == "lea":
+            p = ops[1]
+            kind = "lea_scaled" if p["scale"] > 1 else "alu" if p["index"] != NOTHING or to[1] < 8 or abs(p["far"]) >= 1024 else "none"
+            return {"slots": 1, "flags": "", "pieces": [self.piece("plain", self.do[kind][0] if kind in self.do else kind, around, gives, self.do[kind][1] if kind in self.do else int(kind != "none"))], "place": None, "moved": (to[0], p["base"], p["far"]) if to[1] == 8 and p["index"] == NOTHING and p["base"] != NOTHING else None}
+
+        key = base if base not in ("set", "cmov") or cc not in ("a", "be", "na", "nbe") else base + "_two"
+        if base in ("div", "idiv", "mul", "bswap"): key = f"{base}{8 * to[1]}"
+        if base in ("shl", "shr", "sar", "ror", "rol") and len(more) and more[0] == REGISTERS["cl"]: key = "shift_cl"
+        if base in ("mov", "movabs", "movd", "movq", "movdqa", "movdqu", "movups", "movaps") and place: key = None
+        elif base in ("movzx", "movsx", "movsxd") and place: key = None
+        elif base in ("movd", "movq"): key = "from_vector" if to[0] < 16 else "to_vector"
+        elif key not in self.do: raise Unknown(text)
+        slots = 0
+        if place and not (place is to and base in ("mov", "movd", "movq", "movdqa", "movdqu", "movups", "movaps", "movabs") or base.startswith("set") and place is to):
+            into = gives if key is None and place is not to else [SPARE]
+            takes = self.do["load_vector"][1] if place["size"] >= 16 or into and into[0] >= VECTORS and into[0] < SPARE else None
+            pieces.append(self.piece("load", "load", around, into, takes))
+            needs = needs + [SPARE]
+            slots = 1
+        if key:
+            units, takes, busy, count = (self.do[key] + [1, 1])[:4]
+            out = gives if place is not to or not writes_first else [SPARE + 1] + [g for g in gives if g >= 16]
+            if key.endswith("_two"):
+                # First the two flags are put together, with the register that may stay. The other one is only needed after that.
+                other = self.regs(more[0]) if more and not place else [SPARE] if place and place is not to else []
+                pieces += [self.piece("plain", units, [r for r in needs if r not in other or r == to[0]], [SPARE + 2]), self.piece("plain", units, [SPARE + 2, *other], out)]
+            else:
+                for k in range(count): pieces.append(self.piece("plain", units, needs, out if k == count - 1 else [], takes, busy))
+            # The carry comes a cycle later than the sum if the sum goes to memory.
+            if base in ("adc", "sbb") and place is to: pieces.append(self.piece("plain", "alu", [CARRY], [CARRY, FLAGS]))
+            slots = max(slots, count) if not place else max(1, count)
+        if place is to and writes_first:
+            pieces += [self.piece("address", "store_address", around, []), self.piece("store", "store_data", [SPARE + 1] if key else self.regs(ops[1]), [])]
+            slots += 1
+        return {"slots": slots, "flags": "", "pieces": pieces, "place": place, "fuses": base if base in ("cmp", "test", "add", "sub", "and") and not (place and isinstance(ops[1], int)) and not (place and place is to and writes_first) else None, "plain": (needs, gives),
+            "loads": to[0] if base == "mov" and place and place is not to else None, "constant": len(ops) == 1 or isinstance(ops[1], int),
+            "changes": to[0] if base in ("add", "sub", "and", "or", "xor", "inc", "dec", "not") and not place else None}
+
+    def regs(self, o): return [o[0]] if isinstance(o, tuple) else [r for r in (o["base"], o["index"]) if r != NOTHING] if isinstance(o, dict) and False else []
+
+    def piece(self, kind, units, needs, gives, takes=None, busy=1):
+        if takes is None: takes = self.do["load"][1] if kind == "load" else 1
+        return kind, 0 if units == "none" else self.units[units], takes, busy, needs, gives
+
+    def steps(self, code):
+        """All instructions. Some neighbours are one for the processor."""
+        out = [(at, after, self.known(text)) for at, text, after in code]
+        for (_, after, a), (at, _, b) in zip(out, out[1:]):
+            # A copy, and an operation that changes the copy.
+            if after == at and a.get("copies") is not None and a["copies"] == b.get("changes"): b["slots"] = 0
+            # A load, and an operation with another register that changes what was loaded.
+            if after == at and a.get("loads") is not None and a["loads"] == b.get("changes") and not b.get("constant"): a["flags"] += "o"
+            # A comparison, and the jump that asks for its result.
+            if after == at and b.get("cc") and a.get("fuses") and (a["fuses"] in ("test", "and") or b["cc"] not in ("s", "ns", "o", "no", "p", "np") and (a["fuses"] not in ("inc", "dec") or CARRY not in looks_at(b["cc"]))):
+                needs, gives = a["plain"]
+                a["pieces"] = [p for p in a["pieces"] if p[0] == "load"]
+                b["pieces"] = [self.piece("plain", "jump_maybe", needs, gives)]
+                b["slots"] = 0
+        return out
+
+    def known(self, text):
+        try: return self.read(text)
+        except (Unknown, KeyError, IndexError, TypeError) as e: return {"unknown": f"{text}: {e!r}"}
+
+
+def disassembled(exe, *where):
+    """{place: (instruction, the place after it)}"""
+    code, at = {}, 0
+    for line in subprocess.run(["objdump", "-d", "-M", "intel", "--insn-width=16", *where, exe], capture_output=True, text=True, check=True).stdout.splitlines():
+        if m := re.match(r"\s*([0-9a-f]+):\t((?:[0-9a-f]{2} )+)\s*\t(.*)$", line): at = int(m[1], 16); code[at] = m[3], at + len(m[2].split())
+    return code
+
+
+def write_steps(reader, exe, ran, path):
+    """The steps for the places that ran, and what is written at each."""
+    code = disassembled(exe)
+    # A table among the code can make objdump start in the middle of an instruction.
+    while missing := sorted(ran - code.keys()):
+        for at, what in disassembled(exe, f"--start-address={missing[0]}", f"--stop-address={missing[0] + 4096}").items():
+            if at in ran and at in code: break
+            code[at] = what
+    lines = []
+    for at, after, s in reader.steps([(at, *code[at]) for at in sorted(ran)]):
+        if "unknown" in s:
+            print(f"{exe.parent.name} {exe.name}: the model doesn't know `{s['unknown']}`", file=sys.stderr)
+            s = {"slots": 1, "flags": "", "pieces": [], "place": None}
+        p = s["place"]
+        lines.append(f"step {at:x} {s['slots']} {s['flags'] or '-'} {after:x}")
+        if p: lines.append(f"place {p['base']} {p['index']} {p['scale']} {p['far'] % 2 ** 64} {p['size']}")
+        if s.get("moved"): lines.append("moved {} {} {}".format(*s["moved"]))
+        for kind, units, takes, busy, needs, gives in s["pieces"]: lines.append(f"piece {kind} {units} {takes} {busy} {','.join(map(str, needs)) or '-'} {','.join(map(str, gives)) or '-'}")
+    path.write_text("\n".join(lines) + "\n")
+    return code
+
+
+def replay(tool, costs, exe, size):
+    """What the model says for one version of a program: (cycles, wrong guesses, [(place, instruction, times, waited, wrong)])."""
+    place = OUT / f"{exe.parent.name}-{exe.name}-{size}"
+    trace = place.with_suffix(".trace")
+    if not trace.exists() or trace.stat().st_mtime < exe.stat().st_mtime:
+        with open(trace, "wb") as out: subprocess.run([exe, "trace", str(size), str(ENOUGH)], stdout=out, check=True)
+    def ask(*args):
+        with open(trace, "rb") as told: done = subprocess.run([tool, *args], stdin=told, capture_output=True, text=True)
+        if done.returncode: raise SystemExit(f"{exe}: {done.stderr}")
+        return done.stdout.splitlines()
+    texts = write_steps(Reader(costs), exe, {int(a, 16) for a in ask("places")}, place.with_suffix(".steps"))
+    first, *rest = ask(OUT / "costs", place.with_suffix(".steps"))
+    w = first.split()
+    return int(w[3]), int(w[5]), [(int(a, 16), texts[int(a, 16)][0], int(n), int(t), int(x)) for a, n, t, x in map(str.split, rest)]
+
+
+def main():
+    args = argparse.ArgumentParser(usage=__doc__)
+    args.add_argument("programs", nargs="*")
+    args.add_argument("--why", action="store_true")
+    args.add_argument("--size", type=int, default=0)
+    args.add_argument("--versions", default="heather,gcc,rust")
+    args.add_argument("--processor", default="golden_cove")
+    args = args.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    costs = tomllib.loads((CLOCK / f"{args.processor}.toml").read_text())
+    (OUT / "costs").write_text("".join(f"{k} {v}\n" for k, v in costs["processor"].items()))
+    tool = OUT / "clock"
+    if not tool.exists() or tool.stat().st_mtime < (CLOCK / "clock.rs").stat().st_mtime: subprocess.run(["rustc", "--edition=2024", "-O", CLOCK / "clock.rs", "-o", tool], check=True)
+    race = json.loads((ROOT / "target/race/last.json").read_text())["programs"]
+    chosen = [p for p in race if not args.programs or p in args.programs]
+    jobs = [(p, v) for p in chosen for v in args.versions.split(",") if v in race[p]["versions"] and len(race[p]["versions"][v]["sizes"]) > args.size]
+    def work(j):
+        p, v = j
+        size = race[p]["versions"][v]["sizes"][args.size]
+        cycles, wrong, where = replay(tool, costs, RACE / p / v, size["size"])
+        return cycles / size["items"], wrong / size["items"], size["cycles"], where, size["items"]
+    with futures.ThreadPoolExecutor(os.cpu_count()) as pool: found = dict(zip(jobs, pool.map(work, jobs)))
+    print(f"{'':16}{'':9}{'model':>9}{'processor':>11}{'':>8}  wrong guesses for an item")
+    for (p, v), (model, wrong, real, where, items) in found.items():
+        print(f"{p if v == args.versions.split(',')[0] else '':16}{v:9}{model:9.2f}{real:11.2f}{model / real:7.2f}x  {wrong:.3f}")
+        if args.why:
+            for at, text, n, waited, x in where: print(f"    {n / items:8.2f} {waited / n:7.1f} {x / n:6.2f}  {at:x}  {text}")
+    logs = [math.log(m / r) for m, _, r, _, _ in found.values()]
+    print(f"{len(logs)} versions, off by a factor of {math.exp(sum(map(abs, logs)) / len(logs)):.2f} in the middle")
+
+
+if __name__ == "__main__": main()
