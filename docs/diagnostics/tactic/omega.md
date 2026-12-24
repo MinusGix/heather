@@ -11,6 +11,9 @@ where it got stuck, or a counterexample when the claim is false.
   cannot open. Name the call's value with a lemma about it.
 - Non-linear arithmetic (`a * b` with both open): use `ring` or `nlinarith`.
 - A counterexample: the goal is false as stated; check the bounds.
+- "It can't work out `i * j` from the other numbers": `omega` doesn't multiply
+  unknown numbers. It takes the product for one more number. Prove what you need
+  about it first.
 
 ## What to do
 

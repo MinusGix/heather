@@ -95,7 +95,7 @@ impl Work<'_> {
                 out.coeff = Map::one(*i, 1);
             }
             Zero => {}
-            NatLit(k) => out.constant = (*k).into(),
+            NatLit(_) | NatBig(_) => out.constant = number(e).ok_or(Overflow)?,
             Succ(t) => {
                 out = self.extract(t, vars, depth + 1)?;
                 out.constant = plus(out.constant, 1)?;

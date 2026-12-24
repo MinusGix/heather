@@ -49,11 +49,21 @@ const COUNTED: u64 = 1_000_000;
 
 fn literal(k: i128) -> Result<Expr> { literal_to(k, COUNTED) }
 fn literal_to(k: i128, most: u64) -> Result<Expr> {
-    let k = u64::try_from(k).map_err(|_| Overflow)?;
-    if k > most {
-        return Err(Fuel);
+    let k = u128::try_from(k).map_err(|_| Overflow)?;
+    Ok(match u64::try_from(k) {
+        Ok(k) if k <= most => NatLit(k),
+        Err(_) if most == u64::MAX => NatBig(vec![k as u64, (k >> 64) as u64]),
+        _ => return Err(Fuel),
+    }.expr())
+}
+/// The value of a literal.
+fn number(t: &Expr) -> Option<i128> {
+    match &**t {
+        NatLit(k) => Some((*k).into()),
+        NatBig(k) if let [low, high] = k[..] => i128::try_from(u128::from(high) << 64 | u128::from(low)).ok(),
+        Zero => Some(0),
+        _ => None,
     }
-    Ok(NatLit(k).expr())
 }
 fn n() -> Expr {
     Nat.expr()

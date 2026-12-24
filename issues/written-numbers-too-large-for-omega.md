@@ -1,6 +1,6 @@
 ---
 title: "`omega` and `ground` can't compare two large written numbers"
-status: open
+status: closed
 labels: [tactics]
 area: tactics
 created: 2026-12-24
@@ -21,3 +21,7 @@ it takes the number for an unknown and gives it the value 0. Two written numbers
 does that with `leb`.
 
 It came up in `lib/x86/Thread/Programs/Pass.hthr`, for a buffer of 4096 bytes. See also [[omega-closed-field-value-atomised]].
+
+## Log
+
+- 2026-12-24: Numbers above 100000 still go in by their order first, since the small kernel counts up to a number. If that proof fails, `omega` tries once more with their values, also from 2^64 on, and what it proves or shows then is right. A counterexample whose product, quotient or remainder is not the one of its other numbers is no longer shown. The message says what `omega` could not work out. Tests: `crates/k1-cli/tests/products.rs`.

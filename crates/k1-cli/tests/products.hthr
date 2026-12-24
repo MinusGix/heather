@@ -107,3 +107,17 @@ theorem room_in_an_arm(s: Shelf, x: ℕ): x < s.room() → 0 < s.room() {
         Boxes(n) => λ h => by omega
     }
 }
+
+// ## Large numbers
+// `omega` first knows only how they compare, and computes with them if that isn't enough.
+theorem written: 4096 < 18446744073709551616 { by omega }
+
+theorem three_times(n: ℕ, h: n < 2 ^ 32): 3 * n < 15000000000 { by omega }
+
+theorem beyond_a_word(n: ℕ, h: n < 18446744073709551616): 4 * n < 73786976294838206464 { by omega }
+
+theorem one_more(n: ℕ): 1000000 * n + n = 1000001 * n { by omega }
+
+theorem byte_offset(i: u64, h: i < 32): (i * 32).toNat() = i.toNat() * 32 { by omega }
+
+theorem far_offset(i: u64, h: i < 100000000): (i * 32).toNat() = i.toNat() * 32 { by omega }

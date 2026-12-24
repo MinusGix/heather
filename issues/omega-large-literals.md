@@ -1,6 +1,6 @@
 ---
 title: `omega` gives up, or finds a wrong counterexample, with large literals
-status: open
+status: closed
 labels: [tactics,omega]
 area: tactics
 milestone: [none]
@@ -32,3 +32,4 @@ The three check, and a counterexample is only printed when it is one.
 ## Log
 
 - 2026-12-24: With [[nat-times-sealed-in-refl]] done, the second and third check with `std::num::facts` in scope. A factor above 100000 counts with its value: `1000000 * f(n) = f(n) * 1000000` checks, and `1000000 * n + n = 1000001 * n` says "exhausted fuel", where both gave false counterexamples. The first still does.
+- 2026-12-24: Numbers above 100000 still go in by their order first, since the small kernel counts up to a number. If that proof fails, `omega` tries once more with their values, also from 2^64 on, and what it proves or shows then is right. A counterexample whose product, quotient or remainder is not the one of its other numbers is no longer shown. The message says what `omega` could not work out. Tests: `crates/k1-cli/tests/products.rs`.
