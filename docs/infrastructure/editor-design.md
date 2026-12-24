@@ -293,7 +293,8 @@ places, on a machine with 4 cores and nothing else to do (2026-12-24).
 - **130. Where does the server keep the checked modules of files in no project,
   such as those of `lib/`?** Today in a folder that goes away with the server,
   unless `--cache` names one. The first file of `lib/native` that is opened then
-  waits until everything behind it is checked. *Recommended:* the same place as
+  waits until everything behind it is checked, and an editor that kills the
+  server leaves the folder in the temporary directory. *Recommended:* the same place as
   in question 25, one for the library for all projects.
 - **131. May `heather check` go on after an error the way the editor does?** Then
   it reports every error, and there is one way to go on

@@ -6,7 +6,7 @@ reviewed: 2026-12-24
 You open a file of the library in Zed or VS Code and see the errors while you type, the goal at the cursor, and what a name means. The colours are right in every file.
 
 ## Evidence
-`heather lsp` shows errors, goals, types, definitions, references, the outline, completion and unused imports, and formats a file. Its errors were compared with those of `heather check` for the same text, after hundreds of random breakages and thousands of keys in files of `lib/std`, `lib/x86` and `lib/native`. They were the same each time.
+`heather lsp` shows errors, goals, types, definitions, references, the outline, completion and unused imports, and formats a file. Its errors were compared with those of `heather check` for the same text, after hundreds of random breakages and thousands of keys in files of `lib/std`, `lib/x86` and `lib/native`. They were the same each time. The full suite passes with master 2206d3980 (1,205 tests).
 
 ## Remaining
 The grammar for Zed is from before December and doesn't know most of the library's syntax. VS Code only has colours and doesn't start the server.
