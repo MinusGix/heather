@@ -20,7 +20,9 @@ impl Home {
     fn bare(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-projects-{}-{name}", std::process::id()));
         fs::create_dir_all(dir.join("opt/bin")).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_heather"), dir.join("opt/bin/heather")).unwrap();
+        // Not `fs::copy`: a process that another test starts meanwhile has our open
+        // file for a moment, and then the copy can't run, because it is "busy".
+        assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_heather")).arg(dir.join("opt/bin/heather")).status().unwrap().success());
         // The system can put its temporary folder behind a link.
         Self(dir.canonicalize().unwrap())
     }
@@ -118,7 +120,8 @@ fn a_new_project_checks_runs_and_builds() {
     assert!(home.ok("hello/src", &["build"]).contains("Proved: "));
     assert_eq!(home.names("hello/target"), ["cache", "hello.h", "hello.o"]);
     // The project keeps its own modules, and all projects share the library's.
-    let receipts = home.names("hello/target/cache/receipts").len();
+    let receipts = heather_k1_modules::folder(&home.0.join("hello/target/cache")).join("receipts");
+    let receipts = fs::read_dir(receipts).unwrap().count();
     assert!(receipts <= 3, "{receipts}");
     // Everything went into `target`.
     assert_eq!(home.names("hello"), [".gitignore", "heather.toml", "src", "target"]);

@@ -660,11 +660,14 @@ impl Elab<'_, '_> {
         };
         let goal = self.kernel_term(expected)?;
         if name=="omega" {
-            // Numbers alone first. Then with what is known about other terms.
-            if !self.module.has_facts() { return self.omega(&goal, &[]) }
+            // Numbers alone first. Then with what is known about other terms,
+            // and with the parts of a hypothesis.
             let domains = self.domains()?;
-            if let Ok(proof) = self.omega_in(&domains, &goal, &[], true) { return Ok(proof) }
-            return self.omega_facts(&goal)
+            let more = self.module.has_facts() || self.takes_apart(&domains);
+            return match self.omega_once(&domains, &goal, &[], more, false) {
+                Err(_) if more => self.omega_facts(&goal),
+                done => done,
+            }
         }
         // Match branches can leave the motive applied to a constructor.
         // Keep predicate applications intact for occurrence selection.
@@ -1031,7 +1034,7 @@ impl Elab<'_, '_> {
 
     fn omega(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
         let domains = self.domains()?;
-        self.omega_in(&domains, goal, cuts, false)
+        self.omega_once(&domains, goal, cuts, false, false)
     }
 
     /// The proof without a check of its own, for a tactic that needs many. The
@@ -1042,62 +1045,16 @@ impl Elab<'_, '_> {
         self.omega_once(&domains, goal, &[], true, true)
     }
 
-    /// Prove the goal in this context: the current one, and then what the
-    /// cases of a hypothesis add. If `plain`, give up on other terms.
-    fn omega_in(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut], plain: bool) -> Result<E> {
-        let failed = match self.omega_once(domains_in, goal, cuts, plain, false) {
-            Err(e) if cuts.is_empty() && !e.is_resource_error() && domains_in.len() < self.ctx.len() + 8 => e,
-            done => return done,
-        };
-        // One case at a time, if a hypothesis has two. Two facts also split.
-        let [or, and] = ["Or", "And"].map(|name| self.module.library("std::core::logic", name));
-        let env = &self.state().env;
-        for (level, t) in domains_in.iter().enumerate().rev() {
-            let (head, args) = t.spine();
-            let (Const(id, ls), [p, q]) = (&**head, args.as_slice()) else { continue };
-            // A case that is assumed already was split before.
-            let known = |c: &E| -> Result<bool> {
-                for (i, t) in domains_in.iter().enumerate().skip(level + 1) {
-                    if *t == k::Fuel::new(GAS).shift(c, i - level, 0)? { return Ok(true) }
-                }
-                Ok(false)
-            };
-            if Some(*id) != or && Some(*id) != and || known(p)? || known(q)? { continue }
-            let up = |t: &E, by| k::Fuel::new(GAS).shift(t, by, 0);
-            let by = domains_in.len() - level;
-            if Some(*id) == and {
-                let mut domains = domains_in.to_vec();
-                domains.extend([up(p, by)?, up(q, by + 1)?]);
-                let proof = self.omega_in(&domains, &up(goal, 2)?, cuts, plain)?;
-                let part = |i| -> Result<E> {
-                    let field = (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
-                        .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i));
-                    let (field, _) = field.ok_or_else(||err("omega: facts"))?;
-                    Ok(Const(field, ls.clone()).expr().apps([up(p, by)?, up(q, by)?, var(by - 1)]))
-                };
-                return Ok(k::Fuel::new(GAS).replace(&proof, &[part(0)?, part(1)?], 0, 0)?);
-            }
-            let mut cases = vec![];
-            for case in [p, q] {
-                let mut domains = domains_in.to_vec();
-                domains.push(up(case, by)?);
-                let proof = self.omega_in(&domains, &up(goal, 1)?, cuts, plain)?;
-                cases.push(Lam(domains.pop().unwrap(), proof).expr());
-            }
-            let k::Kind::Ctor { rec, .. } = env.decl(id + 1)?.kind else { return Err(failed) };
-            let mut ls = ls.clone();
-            ls.push(L::zero());
-            let motive = Lam(up(t, by)?, up(goal, 1)?).expr();
-            return Ok(Const(rec, ls).expr().apps([up(p, by)?, up(q, by)?, motive]).apps(cases).app(var(by - 1)));
-        }
-        Err(failed)
+    /// Whether an assumption is an `And` or an `Or`.
+    fn takes_apart(&self, domains: &[E]) -> bool {
+        let parts = ["Or", "And"].map(|name| self.module.library("std::core::logic", name));
+        domains.iter().any(|t| matches!(**t.spine().0, Const(id, _) if parts.contains(&Some(id))))
     }
 
+    /// If `plain`, give up on terms that aren't numbers.
     /// If `large`, constants can be of any size, and the proof isn't checked.
     fn omega_once(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut], plain: bool, large: bool) -> Result<E> {
-        // The cases of a hypothesis have no name in the source.
-        let extra = domains_in.len() - self.ctx.len();
-        let shown = |t: &E| self.tactic_term(&k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); extra], 0, 0).unwrap_or_else(|_| t.clone()));
+        let shown = |t: &E| self.tactic_term(t);
         let laws = self.state().omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
         // Expose applied match motives and aliases without unfolding the
         // arithmetic constants that the producer recognizes syntactically.

@@ -59,7 +59,7 @@ fn only_what_changed_is_opened() {
     assert_eq!((leaf.modules.len(), names(&leaf.checked)), (4, vec!["top"]));
 
     // A damaged receipt is as good as none.
-    for file in fs::read_dir(p.0.join("cache/receipts")).unwrap() {
+    for file in fs::read_dir(heather_k1_modules::folder(&p.0.join("cache")).join("receipts")).unwrap() {
         let path = file.unwrap().path();
         let mut bytes = fs::read(&path).unwrap();
         bytes[40] ^= 1;

@@ -10,6 +10,7 @@ import std::data::bitvec::core;
 import std::data::bitvec::div;
 import std::data::bitvec::div_resize;
 import std::data::bitvec::resize;
+import std::data::bitvec::sresize;
 import std::tactic::bv_decide;
 import x86::Arith::Scalar;
 import x86::Base::Bits;
@@ -78,37 +79,35 @@ namespace Native {
         }
     }
 
-    theorem sized8(x: Bits(8)): BitVec::magnitude(BitVec::sresize(x, 32)) = BitVec::resize(BitVec::magnitude(x), 32) { by bv_decide }
-
-    theorem sized16(x: Bits(16)): BitVec::magnitude(BitVec::sresize(x, 32)) = BitVec::resize(BitVec::magnitude(x), 32) { by bv_decide }
-
-    theorem sign8(x: Bits(8)): BitVec::sign_bit(BitVec::sresize(x, 32)) = BitVec::sign_bit(x) { by bv_decide }
-
-    theorem sign16(x: Bits(16)): BitVec::sign_bit(BitVec::sresize(x, 32)) = BitVec::sign_bit(x) { by bv_decide }
-
-    theorem cut8(c: Bool, q: Bits(32)): BitVec::resize(Bool::select(c, BitVec::neg(q), q), 8) = Bool::select(c, BitVec::neg(BitVec::resize(q, 8)), BitVec::resize(q, 8)) { by bv_decide }
-
-    theorem cut16(c: Bool, q: Bits(32)): BitVec::resize(Bool::select(c, BitVec::neg(q), q), 16) = Bool::select(c, BitVec::neg(BitVec::resize(q, 16)), BitVec::resize(q, 16)) { by bv_decide }
-
     fn signed_by({ n: Nat }, c: Bool, q: BitVec(n)) → BitVec(n) { Bool::select(c, BitVec::neg(q), q) }
 
-    // For any width with those facts.
-    theorem shorter(n: Nat, le: n <= 32, sized: (x: Bits(n)) → (BitVec::magnitude(BitVec::sresize(x, 32)) = BitVec::resize(BitVec::magnitude(x), 32)), signs: (x: Bits(n)) → (BitVec::sign_bit(BitVec::sresize(x, 32)) = BitVec::sign_bit(x)), cuts: (c: Bool) → (q: Bits(32)) → (BitVec::resize(signed_by(c, q), n) = signed_by(c, BitVec::resize(q, n))), sign: Sign, rest: Bool, x, y: Bits(n)): BitVec::resize(part_of(rest, sign, longer(sign, x), longer(sign, y)), n) = part_of(rest, sign, x, y) {
+    theorem signed_by_resized(c: Bool, n, m: Nat, le: n <= m, q: BitVec(m)): BitVec::resize(signed_by(c, q), n) = signed_by(c, BitVec::resize(q, n)) {
+        match c {
+            true => BitVec::resize_neg(n, m, le, q),
+            false => Refl()
+        }
+    }
+
+    theorem shorter(n: Nat, le: n <= 32, sign: Sign, rest: Bool, x, y: Bits(n)): BitVec::resize(part_of(rest, sign, longer(sign, x), longer(sign, y)), n) = part_of(rest, sign, x, y) {
         match sign {
             unsigned => match rest {
                 true => BitVec::resize_urem(n, 32, le, x, y),
                 false => BitVec::resize_udiv(n, 32, le, x, y)
             },
-            signed => match rest {
-                true => chain(cuts(_, _), cong_args(λ(c: Bool)(r: Bits(n)) => signed_by(c, r), signs(x), chain(cong_args(λ(a: Bits(32))(b: Bits(32)) => BitVec::resize(BitVec::urem(a, b), n), sized(x), sized(y)), BitVec::resize_urem(n, 32, le, _, _)))),
-                false => chain(cuts(_, _), cong_args(λ(c: Bool)(r: Bits(n)) => signed_by(c, r), cong_args(Bool::xor, signs(x), signs(y)), chain(cong_args(λ(a: Bits(32))(b: Bits(32)) => BitVec::resize(BitVec::udiv(a, b), n), sized(x), sized(y)), BitVec::resize_udiv(n, 32, le, _, _))))
+            signed => {
+                let size := λ(z: Bits(n)) => BitVec::magnitude_sresize(z, 32, le);
+                let signs := λ(z: Bits(n)) => BitVec::sign_bit_sresize(z, 32, le);
+                match rest {
+                    true => chain(signed_by_resized(_, n, 32, le, _), cong_args(λ(c: Bool)(r: Bits(n)) => signed_by(c, r), signs(x), chain(cong_args(λ(a: Bits(32))(b: Bits(32)) => BitVec::resize(BitVec::urem(a, b), n), size(x), size(y)), BitVec::resize_urem(n, 32, le, _, _)))),
+                    false => chain(signed_by_resized(_, n, 32, le, _), cong_args(λ(c: Bool)(r: Bits(n)) => signed_by(c, r), cong_args(Bool::xor, signs(x), signs(y)), chain(cong_args(λ(a: Bits(32))(b: Bits(32)) => BitVec::resize(BitVec::udiv(a, b), n), size(x), size(y)), BitVec::resize_udiv(n, 32, le, _, _))))
+                }
             }
         }
     }
 
-    theorem shorter8(sign: Sign, rest: Bool, x, y: Bits(8)): BitVec::resize(part_of(rest, sign, longer(sign, x), longer(sign, y)), 8) = part_of(rest, sign, x, y) { shorter(8, le_of_leb(8, 32, Refl()), sized8, sign8, cut8, sign, rest, x, y) }
+    theorem shorter8(sign: Sign, rest: Bool, x, y: Bits(8)): BitVec::resize(part_of(rest, sign, longer(sign, x), longer(sign, y)), 8) = part_of(rest, sign, x, y) { shorter(8, le_of_leb(8, 32, Refl()), sign, rest, x, y) }
 
-    theorem shorter16(sign: Sign, rest: Bool, x, y: Bits(16)): BitVec::resize(part_of(rest, sign, longer(sign, x), longer(sign, y)), 16) = part_of(rest, sign, x, y) { shorter(16, le_of_leb(16, 32, Refl()), sized16, sign16, cut16, sign, rest, x, y) }
+    theorem shorter16(sign: Sign, rest: Bool, x, y: Bits(16)): BitVec::resize(part_of(rest, sign, longer(sign, x), longer(sign, y)), 16) = part_of(rest, sign, x, y) { shorter(16, le_of_leb(16, 32, Refl()), sign, rest, x, y) }
 
     // Longer words never have the division whose result doesn't fit.
     theorem longer_fine8(sign: Sign, x, y: Bits(8), h: BitVec::eq_bit(y, BitVec::zero()) = false): CanDivide(sign, longer(sign, x), longer(sign, y)) {
