@@ -98,3 +98,22 @@ What follows from it:
   equation is expected, both types are known and the straight way fails, the elaborator tries `h.symm` and writes it into the proof. `rw(h)` keeps its direction, and the kernel stays as it is. First count how many of the
   1,610 lines in `lib/std` with `flip`, `sym` or `symm` get shorter. Question 408 in `docs/questions.md`.
 - 2026-12-24: Decided. Minus said yes to the narrow rule (question 408): only where both sides are known, only after the straight way fails, written into the proof by the elaborator, and nothing in the kernel. `rw(h)` keeps its direction.
+
+## What is there (2026-12-24)
+
+Minus agreed to the narrow rule. Where a whole equation is expected, both of its sides are known and the straight way fails, the elaborator writes the turn into the proof,
+the same one that `h.symm` and `calc` use. The kernel knows nothing of it. If the two texts are the same crosswise, the straight way isn't compared at length first.
+Where neither fits, the error is the one of the straight way. `crates/k1-cli/tests/turned.rs` says what isn't turned: an equation with an open side, one inside an
+implication, other relations, and what `rw` takes.
+
+**What it costs**, measured on `440496b74`. Nothing for `lib/std` as it is: the elaborator and the kernel take the same number of steps as before. Then a script took out turns in a copy of `lib/std`,
+of the forms `sym(_, _, h)` and `flip(h)`, and kept what still checked. 370 of 908 can go, so 41 %. That copy takes about 3 % more CPU time, 6 % more in its declarations.
+Twenty declarations take 84 % of the difference, most of them in `std::memory::heap`: `hidden_more` goes from 0.5 to 370 ms. There the turn stood in `trans(_, _, _, sym(_, _, h), g)`.
+One side is still open when `h` is looked at, and it takes long to find that `after.away(q)` isn't `s.away(q)`, because both unfold to the bits of a word. So:
+
+- Whoever takes out turns measures too (`scripts/perf diff`), and leaves `h.symm` or writes a `calc` where checking gets slower.
+- The other way would be to compare less when one side fits crosswise and the other is open. That changes what the straight way finds, so it isn't done.
+
+## What is left
+
+Taking the turns out of `lib/std`, which waits for the freeze, and the one name each for `sym`, `flip` and their copies.
