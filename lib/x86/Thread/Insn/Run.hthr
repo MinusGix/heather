@@ -65,6 +65,8 @@ import x86::Thread::Insn::Moves;
 import x86::Thread::Insn::Products;
 import x86::Thread::Insn::Shifts;
 import x86::Thread::Insn::Stacks;
+import x86::Thread::Recipe;
+import x86::Thread::Insn::Recipes;
 
 namespace Follows {
     theorem arithmetic(cx: Running, i: Arithmetic, v: View, keeps: Instr::savesFlags(Instr::arithmetic(i)) == true → (u: Undefined) → Persists(cx, (Act::arithmetic(u, i)(v)).view.flags)): From(cx, false, true, v, Arithmetic::run(i), |u| Act::arithmetic(u, i)) {
@@ -96,18 +98,20 @@ namespace Follows {
             },
             imulImm(size, dst, src, k, e) => loads(Arithmetic::imulImm(size, dst, src, k, e), imul_imm(cx, size, dst, src, k, e)),
             div(sign, sz, src, e) => loads(Arithmetic::div(sign, sz, src, e), div(cx, sign, sz, src, e)),
-            _ => other(i)
+            _ => described(cx, Arithmetic::run(i), Arithmetic::recipe(i), Arithmetic::recipe_runs(i), Instr::recipe_fits(Instr::arithmetic(i)), v, keeps)
         }
     }
 
     theorem run(cx: Running, i: Instr, v: View, keeps: Instr::savesFlags(i) == true → (u: Undefined) → Persists(cx, (Act::run(u, i)(v)).view.flags)): From(cx, false, true, v, Instr::exec(i), |u| Act::run(u, i)) {
         match i generalizing (keeps) {
-            move(i) => move(cx, i)(v),
+            move(i) => move(cx, i, v, keeps),
             stack(i) => stack(cx, i)(v),
             arithmetic(i) => arithmetic(cx, i, v, keeps),
             shift(i) => shift(cx, i, v, keeps),
-            bitOps(i) => bit_ops(cx, i)(v),
+            bitOps(i) => bit_ops(cx, i, v, keeps),
             branch(i) => branch(cx, i)(v),
+            exchange(i) => described(cx, Exchange::run(i), Exchange::recipe(i), Exchange::recipe_runs(i), Instr::recipe_fits(Instr::exchange(i)), v, keeps),
+            flag(i) => described(cx, FlagInstr::run(i), FlagInstr::recipe(i), FlagInstr::recipe_runs(i), Instr::recipe_fits(Instr::flag(i)), v, keeps),
             _ => never(cx := cx, a := false, b := true, Instr::exec(i), ())(v)
         }
     }

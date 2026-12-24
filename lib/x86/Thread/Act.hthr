@@ -26,6 +26,7 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
+import x86::Thread::Recipe;
 import x86::Thread::Tree;
 import x86::Thread::View;
 
@@ -264,6 +265,13 @@ namespace Act {
         }
     }
 
+    fn count(c: ShiftCount) → Act(Bits(8)) {
+        match c {
+            cl => readGpr(Size::b8, Gpr::rcx),
+            imm(k) => pure(k)
+        }
+    }
+
     // ## Flags
     fn undefined(own: Flags, xs: List<Flag>, f: Flags) → Flags { List::foldl(|f, x| Flags::set(f, Flags::get(own, x), x), f, xs) }
 
@@ -284,8 +292,56 @@ namespace Act {
 
     fn effect(own: Flags, c: FlagChange, e: FlagEffect) → Act(Unit) { setFlags(effected(own, c, e)) }
 
+    // ## Recipes
+    // The flags after a bit test: CF is the bit. The others are undefined, ZF too, though it stays as it
+    // was on most processors.
+    fn bitTested(own: Flags, bit: Bool, f: Flags) → Flags { own with { cf = bit, df = f.df } }
+
+    fn asked(a: Ask, x: Ask::In(a)) → Act(Ask::Out(a)) {
+        match a generalizing (x) {
+            flags => flags,
+            gpr(g) => gpr(g),
+            reg(_, r) => readReg(r),
+            regImm(_, x) => readRegImm(x),
+            regMem(_, x) => readRegMem(x),
+            count(c) => count(c),
+            update(_, t) => update(t, x),
+            bitAt(sz, a) => bind(readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x))))
+        }
+    }
+
+    fn told(u: Undefined, t: Tell, x: Tell::In(t)) → Act(Unit) {
+        match t generalizing (x) {
+            reg(_, r) => writeReg(r, x),
+            mem(sz, a) => writeMem(sz, a, x),
+            flags => effect(u.flags, x.fst, x.snd),
+            setFlags => setFlags(x),
+            bitTest => setFlags(bitTested(u.flags, x)),
+            bitChange(op, sz, a) => bind(update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), |w| BtOp::apply(w, BitString::place(sz, x), op)), |w| setFlags(bitTested(u.flags, Bits::bit(w, BitString::place(sz, x))))),
+            // A count of zero keeps the flags. One above the width, which only 16-bit operands allow,
+            // leaves everything undefined, and is not covered.
+            shiftIn(direction, size, d, _, e) => bind(need(Need::holds(ble(x.fst, Size16Up::bits(size)))), |_| bind(update(d, |a| Direction::shiftIn(a, x.snd, x.fst, direction)), |a| if beq(x.fst, 0) { pure(()) } else { effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) }))
+        }
+    }
+
+    fn recipe({ steps: List<Step> }, u: Undefined, r: Recipe(steps)) → Act(Unit) {
+        match r {
+            done => pure(()),
+            ask(a, _, x, _) with (rest) => bind(asked(a, x), rest),
+            tell(t, _, x, _, _) with (rest) => bind(told(u, t, x), |_| rest),
+            last(t, x) => told(u, t, x)
+        }
+    }
+
+    fn described(u: Undefined, d: Option<Described>) → Act(Unit) {
+        match d {
+            Some(d) => recipe(u, d.recipe),
+            None => never(())
+        }
+    }
+
     // ## Instructions
-    fn move(i: Move) → Act(Unit) {
+    fn move(u: Undefined, i: Move) → Act(Unit) {
         match i {
             mov(_, p) => bind(readRight(p), writeRegMem(TwoOperands::left(p))),
             extend(sign, size, dst, _, src) => bind(readRegMem(src), |x| writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign))),
@@ -294,7 +350,7 @@ namespace Act {
             // The source is read even if the condition fails.
             cmovcc(cond, size, inPlace(dst), src) => bind(flags, |f| bind(readGpr(Size16Up::size(size), dst), |old| bind(readRegMem(src), |new| writeGpr(Size16Up::size(size), dst, if Cond::holds(f, cond) { new } else { old })))),
             nop => pure(()),
-            _ => never(())
+            _ => described(u, Move::recipe(i))
         }
     }
 
@@ -350,14 +406,7 @@ namespace Act {
                 let remainder = Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
                 bind(need(Need::holds(! (beq(Bits::toNat(b), 0) || Sign::overflows(sign, Size::bits(size), quotient)))), |_| bind(writeGpr(size, Gpr::rax, Bits::zext(Size::bits(size), quotient)), |_| bind(writeReg(Arithmetic::upperHalf(size), Bits::zext(Size::bits(size), remainder)), |_| effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(size) + Size::bits(size), b)]), e))))
             }))),
-            _ => never(())
-        }
-    }
-
-    fn count(c: ShiftCount) → Act(Bits(8)) {
-        match c {
-            cl => readGpr(Size::b8, Gpr::rcx),
-            imm(k) => pure(k)
+            _ => described(u, Arithmetic::recipe(i))
         }
     }
 
@@ -381,7 +430,7 @@ namespace Act {
             }),
             shiftx(plain, size, dst, src, c) => bind(gpr(c), |c| bind(readRegMem(src), |x| writeGpr(Size32Up::size(size), dst, ShiftOp::apply(x, Bits::field(c, 0, Scalar::countBits(Size32Up::size(size))), PlainShift::op(plain))))),
             rorx(size, dst, src, c) => bind(readRegMem(src), |x| writeGpr(Size32Up::size(size), dst, ShiftOp::apply(x, Bits::toNat(c), ShiftOp::ror))),
-            _ => never(())
+            _ => described(u, Shift::recipe(i))
         }
     }
 
@@ -396,7 +445,7 @@ namespace Act {
             countZeros(start, size, dst, src, e) => bind(readRegMem(src), |x| bind(writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), Half::zeros(x, start))), |_| effect(u.flags, FlagChange::leaving(|f: Flags| f with { cf = beq(Bits::toNat(x), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
             popcnt(size, dst, src, e) => bind(readRegMem(src), |x| bind(writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), List::length(Bits::onePositions(x)))), |_| effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(Bits::toNat(x), 0))), e))),
             setcc(cond, dst) => bind(flags, |f| writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)))),
-            _ => never(())
+            _ => described(u, BitOps::recipe(i))
         }
     }
 
@@ -436,12 +485,14 @@ namespace Act {
     // What the instruction does once the instruction pointer has moved past it.
     fn run(u: Undefined, i: Instr) → Act(Unit) {
         match i {
-            move(i) => move(i),
+            move(i) => move(u, i),
             stack(i) => stack(i),
             arithmetic(i) => arithmetic(u, i),
             shift(i) => shift(u, i),
             bitOps(i) => bitOps(u, i),
             branch(i) => branch(i),
+            exchange(i) => described(u, Exchange::recipe(i)),
+            flag(i) => described(u, FlagInstr::recipe(i)),
             _ => never(())
         }
     }

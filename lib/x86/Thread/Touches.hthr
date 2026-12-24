@@ -1,6 +1,6 @@
 // What each instruction may change: the registers it writes, and whether it sets flags or stores.
 // Everything else stays as it was. This file is ours.
-import std::core::bool::{ impossible_tf };
+import std::core::bool::{ impossible_tf, Bool };
 import std::core::loop::{ chain, flip };
 import x86::Insn::General::Shift;
 import std::num;
@@ -29,6 +29,7 @@ import x86::Thread::Pieces;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::Act;
+import x86::Thread::Recipe;
 import x86::Thread::Arith;
 import x86::Thread::Machine::Lists::{ self_nat };
 import x86::Insn::General::Arithmetic;
@@ -227,6 +228,91 @@ namespace Touched {
     }
 }
 
+namespace Gprs {
+    theorem among_left(xs, ys: List<Gpr>, k: Nat, h: among(append(xs, ys), k) == false): among(xs, k) == false {
+        match xs generalizing (h) {
+            Nil => Refl(),
+            Cons(x, rest) => {
+                have either: (b: Bool) → (if b { true } else { among(append(rest, ys), k) }) == false → (if b { true } else { among(rest, k) }) == false = |b| match b {
+                    true => |h| h,
+                    false => |h| among_left(rest, ys, k, h)
+                };
+                either(beq(Gpr::position(x), k), h)
+            }
+        }
+    }
+
+    theorem among_right(xs, ys: List<Gpr>, k: Nat, h: among(append(xs, ys), k) == false): among(ys, k) == false {
+        match xs generalizing (h) {
+            Nil => h,
+            Cons(x, rest) => {
+                have either: (b: Bool) → (if b { true } else { among(append(rest, ys), k) }) == false → among(ys, k) == false = |b| match b {
+                    true => |h| impossible_tf(h),
+                    false => |h| among_right(rest, ys, k, h)
+                };
+                either(beq(Gpr::position(x), k), h)
+            }
+        }
+    }
+}
+
+namespace Touched {
+    // What either of two may change.
+    fn and(a, b: Touched) → Touched { Touched(regs = append(a.regs, b.regs), flags = a.flags || b.flags, mem = a.mem || b.mem) }
+}
+
+namespace Held {
+    theorem left({ a, b: Touched }, { v, w: View }, h: Held(a, v, w)): Held(Touched::and(a, b), v, w) { Held(gpr = |r, k| h.gpr(r, Gprs::among_left(a.regs, b.regs, _, k)), flags = |k| h.flags((Bool::or_false_split(a.flags, b.flags, k)).left), rip = h.rip, mem = |k| h.mem((Bool::or_false_split(a.mem, b.mem, k)).left), kept = h.kept) }
+
+    theorem right({ a, b: Touched }, { v, w: View }, h: Held(b, v, w)): Held(Touched::and(a, b), v, w) { Held(gpr = |r, k| h.gpr(r, Gprs::among_right(a.regs, b.regs, _, k)), flags = |k| h.flags((Bool::or_false_split(a.flags, b.flags, k)).right), rip = h.rip, mem = |k| h.mem((Bool::or_false_split(a.mem, b.mem, k)).right), kept = h.kept) }
+}
+
+namespace Ask {
+    fn touches(a: Ask) → Touched {
+        match a {
+            update(_, x) => Touched::dest(x, false),
+            _ => Touched::none
+        }
+    }
+}
+
+namespace Tell {
+    fn touches(t: Tell) → Touched {
+        match t {
+            reg(_, r) => Touched::one(Touched::reg(r), false),
+            mem(_, _) => Touched(regs = Nil, flags = false, mem = true),
+            bitChange(_, _, _) => Touched(regs = Nil, flags = true, mem = true),
+            shiftIn(_, _, d, _, _) => Touched::dest(d, true),
+            _ => Touched(regs = Nil, flags = true, mem = false)
+        }
+    }
+}
+
+namespace Step {
+    fn touches(s: Step) → Touched {
+        match s {
+            ask(a) => Ask::touches(a),
+            tell(t) => Tell::touches(t)
+        }
+    }
+}
+
+namespace Touched {
+    fn steps(xs: List<Step>) → Touched {
+        match xs {
+            Nil => none,
+            Cons(s, rest) => and(Step::touches(s), steps(rest))
+        }
+    }
+
+    fn described(d: Option<Described>) → Touched {
+        match d {
+            Some(d) => steps(d.steps),
+            None => none
+        }
+    }
+}
+
 namespace Instr {
     // What each instruction touches. An instruction that isn't covered touches nothing, and needs what
     // can't be had.
@@ -241,7 +327,7 @@ namespace Instr {
                     inPlace(dst) => Touched::one(dst, false),
                     _ => Touched::none
                 },
-                _ => Touched::none
+                _ => Touched::described(Move::recipe(i))
             },
             stack(i) => match i {
                 push(_, _) => Touched(regs = [Gpr::rsp], flags = false, mem = true),
@@ -277,7 +363,7 @@ namespace Instr {
                 },
                 imulImm(_, dst, _, _, _) => Touched::one(dst, true),
                 div(_, sz, _, _) => Touched(regs = [Gpr::rax, Touched::reg(Arithmetic::upperHalf(sz))], flags = true, mem = false),
-                _ => Touched::none
+                _ => Touched::described(Arithmetic::recipe(i))
             },
             shift(i) => match i {
                 shift(_, _, d, _, _) => match d {
@@ -286,15 +372,17 @@ namespace Instr {
                 },
                 shiftx(_, _, dst, _, _) => Touched::one(dst, false),
                 rorx(_, dst, _, _) => Touched::one(dst, false),
-                _ => Touched::none
+                _ => Touched::described(Shift::recipe(i))
             },
             bitOps(i) => match i {
                 scan(_, _, dst, _) => Touched::one(dst, true),
                 countZeros(_, _, dst, _, _) => Touched::one(dst, true),
                 popcnt(_, dst, _, _) => Touched::one(dst, true),
                 setcc(_, dst) => Touched::dest(dst, false),
-                _ => Touched::none
+                _ => Touched::described(BitOps::recipe(i))
             },
+            exchange(i) => Touched::described(Exchange::recipe(i)),
+            flag(i) => Touched::described(FlagInstr::recipe(i)),
             _ => Touched::none
         }
     }
@@ -483,7 +571,67 @@ namespace Keeps {
         }
     }
 
-    theorem move(i: Move): Keeps(Instr::touches(Instr::move(i)), Act::move(i)) {
+    // Two parts, and what either may change.
+    theorem and({ α, β: Sort }, { a, b: Touched }, x: Act(α), y: α → Act(β), h: Keeps(a, x), g: (r: α) → Keeps(b, y(r))): Keeps(Touched::and(a, b), Act::bind(x, y)) { |v| Held::then(Held::left(h(v)), Held::right(g((x(v)).value)((x(v)).view))) }
+
+    theorem asked(a: Ask, x: Ask::In(a)): Keeps(Ask::touches(a), Act::asked(a, x)) {
+        match a generalizing (x) {
+            flags => flags,
+            gpr(g) => gpr(g),
+            reg(_, r) => readReg(r),
+            regImm(_, x) => readRegImm(x),
+            regMem(_, x) => readRegMem(x),
+            count(c) => count(c),
+            update(_, t) => update(t, x, Touched::dest_reaches(t, false)),
+            bitAt(sz, a) => bind(Act::readMem(sz, BitString::word(sz, x, a)), |w| Act::pure(Bits::bit(w, BitString::place(sz, x))), readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x))))
+        }
+    }
+
+    theorem told(u: Undefined, t: Tell, x: Tell::In(t)): Keeps(Tell::touches(t), Act::told(u, t, x)) {
+        match t generalizing (x) {
+            reg(_, r) => writeReg(r, x, Gprs::first(Touched::reg(r), Nil)),
+            mem(sz, a) => writeMem(sz, a, x, Refl()),
+            flags => effect(u.flags, x.fst, x.snd, Refl()),
+            setFlags => setFlags(x, Refl()),
+            bitTest => setFlags(Act::bitTested(u.flags, x), Refl()),
+            bitChange(op, sz, a) => {
+                let at: RegMem(sz) = RegMem::mem(BitString::word(sz, x, a));
+                let f = |w: Bits(Size::bits(sz))| BtOp::apply(w, BitString::place(sz, x), op);
+                let last = |w: Bits(Size::bits(sz))| Act::setFlags(Act::bitTested(u.flags, Bits::bit(w, BitString::place(sz, x))));
+                bind(Act::update(at, f), last, update(at, f, Refl()), |w| setFlags(Act::bitTested(u.flags, Bits::bit(w, BitString::place(sz, x))), Refl()))
+            },
+            shiftIn(direction, size, d, _, e) => {
+                let sz = Size16Up::size(size);
+                let f = |a: Bits(Size::bits(sz))| Direction::shiftIn(a, x.snd, x.fst, direction);
+                let last = |a: Bits(Size::bits(sz)), none: Bool| if none { Act::pure(()) } else { Act::effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) };
+                let t = Touched::dest(d, true);
+                have ends: (a: Bits(Size::bits(sz)), none: Bool) → Keeps(t, last(a, none)) = |a, none| match none {
+                    true => pure(()),
+                    false => effect(u.flags, _, e, Touched::dest_flags(d, true))
+                };
+                let rest = Act::bind(Act::update(d, f), |a| last(a, beq(x.fst, 0)));
+                bind(Act::need(Need::holds(ble(x.fst, Size16Up::bits(size)))), |_| rest, need(Need::holds(ble(x.fst, Size16Up::bits(size)))), |_| bind(Act::update(d, f), |a| last(a, beq(x.fst, 0)), update(d, f, Touched::dest_reaches(d, true)), |a| ends(a, beq(x.fst, 0))))
+            }
+        }
+    }
+
+    theorem recipe({ steps: List<Step> }, u: Undefined, r: Recipe(steps)): Keeps(Touched::steps(steps), Act::recipe(u, r)) {
+        match r {
+            done => pure(()),
+            ask(a, rest, x, next) with (rec) => and(Act::asked(a, x), |y| Act::recipe(u, next(y)), asked(a, x), rec),
+            tell(t, rest, x, next, _) with (rec) => and(Act::told(u, t, x), |_| Act::recipe(u, next), told(u, t, x), |_| rec),
+            last(t, x) => |v| Held::left(told(u, t, x)(v))
+        }
+    }
+
+    theorem described(u: Undefined, d: Option<Described>): Keeps(Touched::described(d), Act::described(u, d)) {
+        match d {
+            Some(d) => recipe(u, d.recipe),
+            None => never(())
+        }
+    }
+
+    theorem move(u: Undefined, i: Move): Keeps(Instr::touches(Instr::move(i)), Act::move(u, i)) {
         match i {
             mov(_, p) => bind(Act::readRight(p), Act::writeRegMem(TwoOperands::left(p)), readRight(p), |k| writeRegMem(TwoOperands::left(p), k, Touched::dest_reaches(TwoOperands::left(p), false))),
             extend(sign, size, dst, from, src) => bind(Act::readRegMem(src), |x| Act::writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign)), readRegMem(src), |x| writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign), Gprs::first(dst, Nil))),
@@ -498,7 +646,7 @@ namespace Keeps {
                 _ => never(())
             },
             nop => pure(()),
-            _ => never(())
+            _ => described(u, Move::recipe(i))
         }
     }
 
@@ -611,7 +759,7 @@ namespace Keeps {
             },
             imulImm(size, dst, src, k, e) => bind(Act::readRegMem(src), |a| Act::lowProduct(u, Size16Up::size(size), dst, a, k, e), readRegMem(src), |a| lowProduct(u, Size16Up::size(size), dst, a, k, e, Gprs::first(dst, Nil), Refl())),
             div(sign, sz, src, e) => div(u, sign, sz, src, e, Refl(), Gprs::later(Gpr::rax, Touched::reg(Arithmetic::upperHalf(sz)), [Touched::reg(Arithmetic::upperHalf(sz))], Gprs::first(Touched::reg(Arithmetic::upperHalf(sz)), Nil)), Refl()),
-            _ => never(())
+            _ => described(u, Arithmetic::recipe(i))
         }
     }
 
@@ -645,7 +793,7 @@ namespace Keeps {
                 let value = |x: Bits(Size::bits(sz))| ShiftOp::apply(x, Bits::toNat(c), ShiftOp::ror);
                 bind(Act::readRegMem(src), |x| Act::writeGpr(sz, dst, value(x)), readRegMem(src), |x| writeGpr(sz, dst, value(x), Gprs::first(dst, Nil)))
             },
-            _ => never(())
+            _ => described(u, Shift::recipe(i))
         }
     }
 
@@ -686,7 +834,7 @@ namespace Keeps {
                 bind(Act::readRegMem(src), |x| Act::bind(Act::writeGpr(sz, dst, value(x)), |_| last(x)), readRegMem(src), |x| bind(Act::writeGpr(sz, dst, value(x)), |_| last(x), writeGpr(sz, dst, value(x), Gprs::first(dst, Nil)), |_| effect(u.flags, change(x), e, Refl())))
             },
             setcc(cond, dst) => bind(Act::flags, |f| Act::writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond))), flags, |f| writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)), Touched::dest_reaches(dst, false))),
-            _ => never(())
+            _ => described(u, BitOps::recipe(i))
         }
     }
 
@@ -725,12 +873,14 @@ namespace Instr {
 namespace Keeps {
     theorem instr(u: Undefined, i: Instr, h: Instr::branches(i) == false): Keeps(Instr::touches(i), Act::run(u, i)) {
         match i generalizing (h) {
-            move(i) => move(i),
+            move(i) => move(u, i),
             stack(i) => stack(i),
             arithmetic(i) => arithmetic(u, i),
             shift(i) => shift(u, i),
             bitOps(i) => bitOps(u, i),
             branch(_) => impossible_tf(h),
+            exchange(i) => described(u, Exchange::recipe(i)),
+            flag(i) => described(u, FlagInstr::recipe(i)),
             _ => never(())
         }
     }
