@@ -304,6 +304,9 @@ pub struct Module {
     families: HashMap<u32, Family>,
     has_parents: bool,
     recursors: HashMap<u32, u32>,
+    /// The recursor of `Acc`, on which `decreases` rests. It is no family here,
+    /// so only the kernel computes it.
+    along_measures: Option<u32>,
     observations: HashMap<u32, (u32, bool)>,
     instances: Trie,
     delta: RegistryDelta,
@@ -387,6 +390,7 @@ impl Module {
             families: HashMap::default(),
             has_parents: false,
             recursors: HashMap::default(),
+            along_measures: None,
             observations: HashMap::default(),
             instances: Trie::default(),
             derivations: Default::default(),

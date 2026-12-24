@@ -408,6 +408,7 @@ impl Module {
         };
 
         let pending = std::mem::take(&mut state.pending);
+        self.along_measures = state.decreases.map(|d| d.rec);
         // Commit pending prelude (including Acc IndBlock) into self.db.get_mut().
         for d in &pending {
             match d {

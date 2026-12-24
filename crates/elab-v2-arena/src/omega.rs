@@ -91,6 +91,7 @@ impl Module {
             families: self.families.clone(),
             has_parents: self.has_parents,
             recursors: self.recursors.clone(),
+            along_measures: self.along_measures,
             observations: self.observations.clone(),
             instances: self.instances.clone(),
             delta: self.delta.clone(),
@@ -202,6 +203,7 @@ impl Module {
             }
         }
         self.derivations.append(first, &mut batch.clone());
+        self.along_measures = state.decreases.map(|d| d.rec);
         self.tactics = Some(state);
         Ok(batch)
     }
