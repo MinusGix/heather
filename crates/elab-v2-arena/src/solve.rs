@@ -1508,6 +1508,8 @@ impl Arena {
                 Err(e) if e.is_resource_error() => return Err(e),
                 Err(_) => return Ok(false),
             }
+            // Any two proofs in bars are the same. A hole in one still has to be filled.
+            if let (MkSquash(p, x), MkSquash(q, y)) = (l, r) && self.unsolved(x)? + self.unsolved(y)? == 0 { todo.push((p, q)); continue }
             // The last child is usually what differs, so look there first.
             todo.extend(l.children().zip(r.children()));
         }
