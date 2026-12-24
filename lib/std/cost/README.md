@@ -39,7 +39,7 @@ fn increment::flips(bits: List<Bool>) → ℕ {
 }
 ```
 
-No theorem can say that the second counts what the first does ([why](../../../docs/library/cost-design.md#1-the-problem)). So keep the two next to each other, with the same branches in the same order. [Heather should write it](../../../issues/count-a-program-from-its-text.md) one day.
+No theorem can say that the second counts what the first does ([why](../../../docs/library/cost-design.md#1-the-problem)). So keep the two next to each other, with the same branches in the same order. [Heather should write it](../../../docs/library/counting-design.md) one day.
 
 **A few calls that are expensive,** among many that aren't: say what the cheap ones save for them. [amortized.hthr](amortized.hthr) has the idea and the theorems.
 

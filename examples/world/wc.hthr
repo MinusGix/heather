@@ -48,7 +48,7 @@ fn starts_word(t: Text) → Bool {
 fn words(t: Text) → List<Text> {
     match t {
         Nil => [],
-        Cons(c, rest) => if is_space(c) { words(rest) } else if starts_word(rest) { onto(c, words(rest)) } else { Cons([c], words(rest)) },
+        Cons(c, rest) => if is_space(c) { words(rest) } else if starts_word(rest) { Text::onto(c, words(rest)) } else { Cons([c], words(rest)) },
     }
 }
 
@@ -62,7 +62,7 @@ fn begun(t: Text, inside: Bool) → Nat {
     }
 }
 
-theorem len_onto(c: u8, ws: List<Text>, some: 0 < len(ws)): len(onto(c, ws)) = len(ws) {
+theorem len_onto(c: u8, ws: List<Text>, some: 0 < len(ws)): len(Text::onto(c, ws)) = len(ws) {
     match ws {
         Nil => by omega,
         Cons(_, _) => Refl(),

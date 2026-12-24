@@ -1,0 +1,162 @@
+// Where a routine starts, both codes are in step: its arguments are there, and some blocks are only lent to it.
+import self::any_call;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # Which blocks get a name
+            // Only those that the routine gets for good.
+            fn masked(zs: List<Value>) → List<Bool> → List<Option<Nat>> → List<Option<Nat>> {
+                match zs {
+                    Nil => |_, _| Nil,
+                    Cons(z, _) with (ih) => |takes, blocks| on_side(is_block(z.ty), match blocks {
+                        Nil => Nil,
+                        Cons(b, blocks) => Cons(on_side(Places::at_or(takes, false)(0), b, None), ih(Places::Short::tail(takes), blocks))
+                    }, ih(Places::Short::tail(takes), blocks))
+                }
+            }
+
+            theorem masked_plain(z: Value, zs: List<Value>, takes: List<Bool>, blocks: List<Option<Nat>>, plain: is_block(z.ty) == false): masked(Cons(z, zs))(takes, blocks) == masked(zs)(Places::Short::tail(takes), blocks) { mapped(|b: Bool| on_side(b, masked(Cons(Value::mk(block_ty(Width::w64), Nil), zs))(takes, blocks), masked(zs)(Places::Short::tail(takes), blocks)), plain) }
+
+            theorem masked_sent({ bs: Contents() }, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Kept(bs, zs, new, blocks)): (takes: List<Bool>) → there_are(masked(zs)(takes, blocks)) == sent_blocks(true, types(zs))(takes, blocks) {
+                match k {
+                    none => |_| Refl(),
+                    same_value(z, old, _, blocks, plain, _) with (ih) => |takes| (mapped(there_are, masked_plain(z, old, takes, blocks, plain))).trans((ih(Places::Short::tail(takes))).trans((sent_plain(true, z.ty, types(old), takes, blocks, plain)).symm)),
+                    block(_, at_, _, old, _, blocks, _, _, _, _) with (ih) => |takes| {
+                        let more = ih(Places::Short::tail(takes));
+                        have by_side: (k: Bool) → there_are(Cons(on_side(k, Some(BitVec::toNat(at_)), None), masked(old)(Places::Short::tail(takes), blocks))) == on_side(same_bit(true, k), Cons(BitVec::toNat(at_), sent_blocks(true, types(old))(Places::Short::tail(takes), blocks)), sent_blocks(true, types(old))(Places::Short::tail(takes), blocks)) = |k| match k {
+                            true => mapped(|cs: List<Nat>| Cons(BitVec::toNat(at_), cs), more),
+                            false => more
+                        };
+                        by_side(Places::at_or(takes, false)(0))
+                    },
+                    no_places(_, old, _, blocks, _) with (ih) => |takes| {
+                        let more = ih(Places::Short::tail(takes));
+                        have by_side: (k: Bool) → there_are(Cons(on_side(k, None, None), masked(old)(Places::Short::tail(takes), blocks))) == sent_blocks(true, types(old))(Places::Short::tail(takes), blocks) = |k| match k {
+                            true => more,
+                            false => more
+                        };
+                        by_side(Places::at_or(takes, false)(0))
+                    }
+                }
+            }
+
+            theorem masked_named({ bs: Contents() }, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Kept(bs, zs, new, blocks)): (takes: List<Bool>) → (n, c: Nat) → Places::has(there_are(masked(zs)(takes, blocks)), c) == true → There(new_names(zs)(masked(zs)(takes, blocks), n)(c)) {
+                match k {
+                    none => |_, _, _, no| impossible_tf(no.symm),
+                    same_value(z, old, _, blocks, plain, _) with (ih) => |takes, n, c| {
+                        let takes2 = Places::Short::tail(takes);
+                        carry(|bl: List<Option<Nat>>| Places::has(there_are(bl), c) == true → There(new_names(Cons(z, old))(bl, n)(c)), _, _, (masked_plain(z, old, takes, blocks, plain)).symm, |in_| carry(There::<Nat>, _, _, (names_plain(z, old, masked(old)(takes2, blocks), n, c, plain)).symm, ih(takes2, Succ(n), c, in_)))
+                    },
+                    block(slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => |takes, n, c| {
+                        let more = ih(Places::Short::tail(takes), Succ(n), c);
+                        let bl = masked(old)(Places::Short::tail(takes), blocks);
+                        have by_side: (k: Bool) → Places::has(there_are(Cons(on_side(k, Some(BitVec::toNat(at_)), None), bl)), c) == true → There(new_names(Cons(Value::mk(block_ty(Width::w64), slots), old))(Cons(on_side(k, Some(BitVec::toNat(at_)), None), bl), n)(c)) = |k| match k {
+                            true => |in_| match is_or_not(c, BitVec::toNat(at_)) {
+                                Inl(here) => some_there((mapped(put_in(_, BitVec::toNat(at_), Some(n)), here)).trans(put_here(_, _, _))),
+                                Inr(other) => carry(There::<Nat>, _, _, (put_else(_, _, _, c, other)).symm, more((has_cons_else(_, _, c, other)).symm.trans(in_)))
+                            },
+                            false => more
+                        };
+                        by_side(Places::at_or(takes, false)(0))
+                    },
+                    no_places(_, old, _, blocks, _) with (ih) => |takes, n, c| {
+                        let more = ih(Places::Short::tail(takes), Succ(n), c);
+                        let bl = masked(old)(Places::Short::tail(takes), blocks);
+                        have by_side: (k: Bool) → Places::has(there_are(Cons(on_side(k, None, None), bl)), c) == true → There(new_names(Cons(Value::mk(block_ty(Width::w64), Nil), old))(Cons(on_side(k, None, None), bl), n)(c)) = |k| match k {
+                            true => more,
+                            false => more
+                        };
+                        by_side(Places::at_or(takes, false)(0))
+                    }
+                }
+            }
+
+            // # A block that is lent
+            // At the start the heap is as it was, so `was` is also what is there now.
+            theorem next_lent<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, { who: Names() }, at_, k: u64, slots: List<Option<u64>>, lies: Lies(was, at_, k, slots), not_given: 0 < len(slots) → Places::has(given, BitVec::toNat(at_)) == false, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, s: Coming(C, H, was, given, now, vals, t, m, who, was, Cons(Value::mk(block_ty(Width::w64), slots), zs), Cons(word_value(at_), Cons(word_value(k), new)), Cons(None, blocks))): Coming(C, H, was, given, come_lent(vals.size, now), Table::push(vals, Value::mk(block_ty(Width::w64), slots)), t, m, who, was, zs, new, blocks) {
+                let z = Value::mk(block_ty(Width::w64), slots);
+                let n = vals.size;
+                let w = Where::block(now.size, now.size + 1);
+                let next = come_lent(n, now);
+                let here = place_new(now.places, n, w);
+                let first = vals_split(s.there);
+                let eq = cons_inj(_, _, _, _, first.is_);
+                let second = vals_split(first.more.trans(mapped(|xs: List<Value>| Some(xs), eq.snd)));
+                let eq2 = cons_inj(_, _, _, _, second.is_);
+                have begins: Table::get(t, now.size) == Some(word_value(at_)) = first.one.trans(mapped(|x: Value| Some(x), eq.fst));
+                have places: Table::get(t, now.size + 1) == Some(word_value(k)) = (mapped(Table::get(t), next_is(now.size))).trans(second.one.trans(mapped(|x: Value| Some(x), eq2.fst)));
+                have same_: (v: Nat) → (v == n → Empty) → Same_for(now, next, v) = |v, other| Same_for::mk(place_else(now.places, n, w, v, other), |free| free, Refl(), has_cons_else(n, now.lent, v, other));
+                have not_ours: Places::has(now.ours, n) == false = not_so(_, |yes| lt_irrefl(n, s.ours_old(n, yes)));
+                Coming::mk(s.holds, s.tidy, s.size.trans((two_further(now.size, len(new))).symm), s.steady, s.heap, s.heap_long, (mapped(|i: Nat| vals_at(t, Outline::from_on(i, len(new))), two_next(now.size))).trans(second.more.trans(mapped(|xs: List<Value>| Some(xs), eq2.snd))),
+                    |v, y, is| match newest_or_old(vals, z, v, y, is) {
+                        Inl(new_) => new_stands(here, ⟨slots, (Refl(), |_| Block_here::mk(at_, k, begins, places, lies, Inr((not_ours, Lent_block::mk(|some| (not_given(some), lies.there(some)))))))⟩, new_),
+                        Inr(before) => {
+                            let same2 = same_(v, |is| lt_irrefl(n, carry(|v: Nat| v < n, _, _, is, before.fst)));
+                            carry(|w: Where| Stands_at(next, t, was, given, who, was, v, y, w), _, _, same2.place.symm, stands_on(|_, _, is| is, same2, |c, has_| (has_, Refl()), s.tidy, now.places(v))(s.values(v, y, before.snd)))
+                        }
+                    },
+                    |c, v, has_| match s.owned(c, v, has_) {
+                        Inl(o) => Inl(own_same(z, same_(v, older_one(vals, v, some_there(o.value))), o)),
+                        Inr(comes) => Inr((mapped(|n: Nat| new_names(zs)(blocks, n)(c), next_is(n))).trans(comes))
+                    },
+                    |c, v, is| s.named(c, v, (mapped(|n: Nat| new_names(zs)(blocks, n)(c), next_is(n))).symm.trans(is)), s.apart, things_same(now, next, vals, z, Refl(), |_| Refl(), s.things),
+                    |v, in_| match in_cons(n, now.lent, v, in_) {
+                        Inl(is) => ((mapped(Places::has(now.ours), is)).trans(not_ours), carry(|v: Nat| v < n + 1, _, _, is.symm, new_lt(n))),
+                        Inr(old) => {
+                            let l = s.lent(v, old);
+                            (l.fst, never_newer(vals, v, l.snd))
+                        }
+                    },
+                    |v, mine| never_newer(vals, v, s.ours_old(v, mine)))
+            }
+
+            // # All arguments
+            theorem reads_later(z: Value, zs: List<Value>, takes: List<Bool>, b: Option<Nat>, blocks: List<Option<Nat>>, given: List<Nat>, yes: is_block(z.ty) == true, ok_: (c: Nat) → Places::has(sent_blocks(false, types(Cons(z, zs)))(takes, Cons(b, blocks)), c) == true → Places::has(given, c) == false, c: Nat, in_: Places::has(sent_blocks(false, types(zs))(Places::Short::tail(takes), blocks), c) == true): Places::has(given, c) == false {
+                let cs = sent_blocks(false, types(zs))(Places::Short::tail(takes), blocks);
+                have more: (k: Bool) → (b: Option<Nat>) → Places::has(also_at(false, k, b, cs), c) == true = |k, b| match b {
+                    None => in_,
+                    Some(at_) => also_in(same_bit(false, k), at_, cs, c, in_)
+                };
+                ok_(c, (mapped(|xs: List<Nat>| Places::has(xs, c), sent_block(false, z.ty, types(zs), takes, b, blocks, yes))).trans(more(Places::at_or(takes, false)(0), b)))
+            }
+
+            // The first is a block, given or lent.
+            theorem come_block<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, { who: Names() }, at_, n: u64, slots: List<Option<u64>>, lies: Lies(was, at_, n, slots), { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Bool, not_given: k == false → 0 < len(slots) → Places::has(given, BitVec::toNat(at_)) == false, s: Coming(C, H, was, given, now, vals, t, m, who, was, Cons(Value::mk(block_ty(Width::w64), slots), zs), Cons(word_value(at_), Cons(word_value(n), new)), Cons(on_side(k, spot(at_, slots), None), blocks))): Coming(C, H, was, given, on_side(Bool::and(true, Bool::not(k)), come_lent(vals.size, now), come_one(block_ty(Width::w64), vals.size, now)), Table::push(vals, Value::mk(block_ty(Width::w64), slots)), t, m, who, was, zs, new, blocks) {
+                match k {
+                    true => next_block(at_, n, slots, lies, s),
+                    false => next_lent(at_, n, slots, lies, not_given(Refl()), s)
+                }
+            }
+
+            theorem come_in_right<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { t: Table<Value> }, { m: X }, { who: Names() }, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Kept(was, zs, new, blocks)): (takes: List<Bool>) → (now: Now) → (vals: Table<Value>) → Coming(C, H, was, given, now, vals, t, m, who, was, zs, new, masked(zs)(takes, blocks)) → ((c: Nat) → Places::has(sent_blocks(false, types(zs))(takes, blocks), c) == true → Places::has(given, c) == false) → In_step_with(C, H, was, given, come_in(types(zs))(takes, vals.size, now), Table::push_all(zs)(vals), t, m, who, was) {
+                match k {
+                    none => |takes, now, vals, s, _| come_right(Kept::none)(now, vals, s),
+                    same_value(z, old, new, blocks, plain, _) with (ih) => |takes, now, vals, s, reads| {
+                        let takes2 = Places::Short::tail(takes);
+                        let s2 = carry(|bl: List<Option<Nat>>| Coming(C, H, was, given, now, vals, t, m, who, was, Cons(z, old), Cons(z, new), bl), _, _, masked_plain(z, old, takes, blocks, plain), s);
+                        let r = ih(takes2, come_one(z.ty, vals.size, now), Table::push(vals, z), next_plain(z, s2, plain), |c, in_| reads(c, (mapped(|xs: List<Nat>| Places::has(xs, c), sent_plain(false, z.ty, types(old), takes, blocks, plain))).trans(in_)));
+                        let r2 = carry(|n: Nat| In_step_with(C, H, was, given, come_in(types(old))(takes2, n, come_one(z.ty, vals.size, now)), Table::push_all(old)(Table::push(vals, z)), t, m, who, was), _, _, next_is(vals.size), r);
+                        carry(|next: Now| In_step_with(C, H, was, given, come_in(types(old))(takes2, Succ(vals.size), next), Table::push_all(old)(Table::push(vals, z)), t, m, who, was), _, _, (mapped(|b: Bool| on_side(Bool::and(b, Bool::not(Places::at_or(takes, false)(0))), come_lent(vals.size, now), come_one(z.ty, vals.size, now)), plain)).symm, r2)
+                    },
+                    block(slots, at_, n, old, new, blocks, size, some, lies, _) with (ih) => |takes, now, vals, s, reads| {
+                        let takes2 = Places::Short::tail(takes);
+                        let z = Value::mk(block_ty(Width::w64), slots);
+                        let k = Places::at_or(takes, false)(0);
+                        let s2 = carry(|b: Option<Nat>| Coming(C, H, was, given, now, vals, t, m, who, was, Cons(z, old), Cons(word_value(at_), Cons(word_value(n), new)), Cons(on_side(k, b, None), masked(old)(takes2, blocks))), _, _, (spot_some(at_, slots, some)).symm, s);
+                        have not_given: k == false → 0 < len(slots) → Places::has(given, BitVec::toNat(at_)) == false = |lent, _| reads(BitVec::toNat(at_), (mapped(|k: Bool| Places::has(also(same_bit(false, k), BitVec::toNat(at_), sent_blocks(false, types(old))(takes2, blocks)), BitVec::toNat(at_)), lent)).trans(has_cons_here(_, _)));
+                        let r = ih(takes2, on_side(Bool::and(true, Bool::not(k)), come_lent(vals.size, now), come_one(block_ty(Width::w64), vals.size, now)), Table::push(vals, z), come_block(at_, n, slots, Lies::mk(size, |_| lies), k, not_given, s2), reads_later(z, old, takes, Some(BitVec::toNat(at_)), blocks, given, Refl(), reads));
+                        carry(|i: Nat| In_step_with(C, H, was, given, come_in(types(old))(takes2, i, on_side(Bool::and(true, Bool::not(k)), come_lent(vals.size, now), come_one(block_ty(Width::w64), vals.size, now))), Table::push_all(old)(Table::push(vals, z)), t, m, who, was), _, _, next_is(vals.size), r)
+                    },
+                    no_places(at_, old, new, blocks, _) with (ih) => |takes, now, vals, s, reads| {
+                        let takes2 = Places::Short::tail(takes);
+                        let z = Value::mk(block_ty(Width::w64), Nil);
+                        let k = Places::at_or(takes, false)(0);
+                        let r = ih(takes2, on_side(Bool::and(true, Bool::not(k)), come_lent(vals.size, now), come_one(block_ty(Width::w64), vals.size, now)), Table::push(vals, z), come_block(at_, BitVec::ofNat(0), Nil, Lies::mk(Refl(), |no| false_elim(lt_irrefl(0, no))), k, |_, no| false_elim(lt_irrefl(0, no)), s), reads_later(z, old, takes, None, blocks, given, Refl(), reads));
+                        carry(|i: Nat| In_step_with(C, H, was, given, come_in(types(old))(takes2, i, on_side(Bool::and(true, Bool::not(k)), come_lent(vals.size, now), come_one(block_ty(Width::w64), vals.size, now))), Table::push_all(old)(Table::push(vals, z)), t, m, who, was), _, _, next_is(vals.size), r)
+                    }
+                }
+            }
+        }
+    }
+}

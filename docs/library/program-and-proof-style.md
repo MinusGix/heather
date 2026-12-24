@@ -258,3 +258,6 @@ theorem Mem::filter<A>({ xs: List<A> }, { x: A }, { p: A → Bool }): x ∈ xs.f
 used by `rw`, or as `h.left` for a step that is frequent. A proof that has to write `_` for a parameter shows that it should be implicit.
 
 **A function lives where its type does.** `lines` takes a `Text`, so it is `Text::lines` in the file of `Text`, and not a function of its own in a file for input.
+
+**Much taking apart is a sign.** A `λ` may take a pattern, `λ ⟨u, v, joined, left, right⟩ => …`. But Minus, 2026-12-24: "sometimes that much tearing apart is a sign of weirdness / lack of compositionality / inelegance". So where a proof takes five
+parts out of one fact and puts them together again as another, ask first whether a theorem is missing that goes from the one to the other in a step. It is often an `↔` for `rw`. In the regex files, that a word `u ++ v` begins with `c` is such a fact (`List::append_starts`).

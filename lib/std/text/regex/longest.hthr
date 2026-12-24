@@ -1,192 +1,73 @@
-import std::data::list::list;
-import self::dfa;
+// How far an automaton gets: the longest beginning of a word that it accepts, as a
+// tokenizer wants it.
 import self::table;
 
-// Longest-match tokenising. Zero means no prefix was accepted. Succ(k)
-// names an accepted prefix of length k, including the empty prefix.
-fn Dfa::next_best<S>(d: Dfa<S>, s: S, c, n, best: Nat) → Nat { choose(d.accept(d.step(s, c)), Succ(Succ(n)), best) }
-
-// After reading n letters, best is the last accepting position, encoded
-// as above. Update that position and the run state in a single pass.
-fn Dfa::longest_from<S>(d: Dfa<S>, s: S, w: List<Nat>, n, best: Nat) → Nat {
-    match w generalizing (s, n, best) {
-        Nil => best,
-        Cons(c, t) with (ih) => ih(d.step(s, c), Succ(n), Dfa::next_best(d, s, c, n, best)),
+// `o` is the length of the longest beginning of `w` with `P`, or there is none.
+fn IsLongest(P: List<ℕ> → Sort, w: List<ℕ>, o: Option<ℕ>) → Sort {
+    match o {
+        None => ∀ n: ℕ, ¬P(take(w, n)),
+        Some(n) => n <= len(w) ∧ P(take(w, n)) ∧ ∀ k: ℕ, k <= len(w) → P(take(w, k)) → k <= n,
     }
 }
 
-fn Dfa::longest_init<S>(d: Dfa<S>) → Nat { choose(d.accept(d.start), 1, 0) }
-
-fn Dfa::longest<S>(d: Dfa<S>, w: List<Nat>) → Nat { Dfa::longest_from(d, d.start, w, 0, Dfa::longest_init(d)) }
-
-theorem Dfa::longest_cons<S>(d: Dfa<S>, s: S, c: Nat, t: List<Nat>, n, best: Nat): Dfa::longest_from(d, s, Cons(c, t), n, best) == Dfa::longest_from(d, d.step(s, c), t, Succ(n), Dfa::next_best(d, s, c, n, best)) { Refl() }
-
-theorem Dfa::accept_cases(b: Bool): Or::<b == true, b == false> {
-    match b {
-        true => Inl::<true == true, true == false>(Refl()),
-        false => Inr::<false == true, false == false>(Refl())
-    }
-}
-
-theorem Dfa::next_best_acc<S>(d: Dfa<S>, s: S, c, n, best: Nat, ha: d.accept(d.step(s, c)) == true): Dfa::next_best(d, s, c, n, best) == Succ(Succ(n)) { cong(|b: Bool| choose(b, Succ(Succ(n)), best), d.accept(d.step(s, c)), true, ha) }
-
-theorem Dfa::next_best_rej<S>(d: Dfa<S>, s: S, c, n, best: Nat, ha: d.accept(d.step(s, c)) == false): Dfa::next_best(d, s, c, n, best) == best { cong(|b: Bool| choose(b, Succ(Succ(n)), best), d.accept(d.step(s, c)), false, ha) }
-
-theorem Dfa::update_bound(b: Bool, n, best: Nat, le: best <= Succ(n)): And::<best <= choose(b, Succ(Succ(n)), best), choose(b, Succ(Succ(n)), best) <= Succ(Succ(n))> {
-    match b {
-        true => ⟨le_succ_r(best, Succ(n), le), le_refl(Succ(Succ(n)))⟩,
-        false => ⟨le_refl(best), le_succ_r(best, Succ(n), le)⟩,
-    }
-}
-
-theorem Dfa::next_best_le<S>(d: Dfa<S>, s: S, c, n, best: Nat, le: best <= Succ(n)): And::<best <= Dfa::next_best(d, s, c, n, best), Dfa::next_best(d, s, c, n, best) <= Succ(Succ(n))> { Dfa::update_bound(d.accept(d.step(s, c)), n, best, le) }
-
-theorem Dfa::init_acc<S>(d: Dfa<S>, ha: d.accept(d.start) == true): Dfa::longest_init(d) == 1 { cong(|b: Bool| choose(b, 1, 0), d.accept(d.start), true, ha) }
-
-theorem Dfa::init_rej<S>(d: Dfa<S>, ha: d.accept(d.start) == false): Dfa::longest_init(d) == 0 { cong(|b: Bool| choose(b, 1, 0), d.accept(d.start), false, ha) }
-
-theorem Dfa::initial_bound(b: Bool): choose(b, 1, 0) <= 1 {
-    match b {
-        true => le_refl(1),
-        false => nonneg(1)
-    }
-}
-
-theorem Dfa::init_le<S>(d: Dfa<S>): Dfa::longest_init(d) <= 1 { Dfa::initial_bound(d.accept(d.start)) }
-
-// Scanning the rest of the input preserves every lower bound on best.
-theorem Dfa::longest_grows<S>(d: Dfa<S>, w: List<Nat>, s: S, n, best: Nat): best <= Succ(n) → best <= Dfa::longest_from(d, s, w, n, best) {
-    match w generalizing (s, n, best) {
-        Nil => |le: best <= Succ(n)| le_refl(best),
-        Cons(c, t) with (ih) => |le: best <= Succ(n)| {
-            let b = Dfa::next_best(d, s, c, n, best);
-            let p = Dfa::next_best_le(d, s, c, n, best, le);
-            le_trans(best, b, Dfa::longest_from(d, d.step(s, c), t, Succ(n), b), p.left, ih(d.step(s, c), Succ(n), b, p.right))
+theorem IsLongest::of_iff({ P, Q: List<ℕ> → Sort }, same: ∀ w: List<ℕ>, P(w) ↔ Q(w), { w: List<ℕ> }, { o: Option<ℕ> }, h: IsLongest(P, w, o)): IsLongest(Q, w, o) {
+    match o {
+        None => λ n q => h(n, same(_).mpr(q)),
+        Some(_) => {
+            let ⟨fits, is, most⟩ := h;
+            ⟨fits, same(_).mp(is), λ k short q => most(k, short, same(_).mpr(q))⟩
         },
     }
 }
 
-theorem Dfa::empty_prefix<S>(d: Dfa<S>, s: S, w: List<Nat>): Dfa::run_from(d, s, take(w, 0)) == d.accept(s) { cong(|x: List<Nat>| Dfa::run_from(d, s, x), take(w, 0), Nil, take_zero(w)) }
-
-theorem Dfa::bound_at(x, n, ans: Nat, e: x == n, g: x <= ans): n <= ans { by omega }
-
-theorem Dfa::bound_step(n, i, ans: Nat, e: Succ(Succ(n) + Succ(i)) <= ans): Succ(n + Succ(Succ(i))) <= ans { by omega }
-
-theorem Dfa::bound_one(n, x, ans: Nat, e: x == Succ(Succ(n)), g: x <= ans): Succ(n + 1) <= ans { by omega }
-
-// A nonempty accepted prefix has a last letter. At that step the scanner
-// records its length, and the remaining steps cannot lower the result.
-theorem Dfa::reaches_succ<S>(d: Dfa<S>, w: List<Nat>, s: S, n, best, j: Nat): best <= Succ(n) → Succ(j) <= len(w) → Dfa::run_from(d, s, take(w, Succ(j))) == true → Succ(n + Succ(j)) <= Dfa::longest_from(d, s, w, n, best) {
-    match w generalizing (s, n, best, j) {
-        Nil => λ le bound acc => false_elim(nat_succ_not_le_zero(j, bound)),
-        Cons(c, t) with (ih) => match j {
-            Zero => λ le bound acc => {
-                let u = d.step(s, c);
-                let b = Dfa::next_best(d, s, c, n, best);
-                let p = Dfa::next_best_le(d, s, c, n, best, le);
-                let h = Dfa::empty_prefix(d, u, t).symm.trans(acc);
-                Dfa::bound_one(n, b, Dfa::longest_from(d, u, t, Succ(n), b), Dfa::next_best_acc(d, s, c, n, best, h), Dfa::longest_grows(d, t, u, Succ(n), b, p.right))
+namespace Dfa {
+    // In one pass: what comes later is longer.
+    fn longest_from<S>(d: Dfa<S>, w: List<ℕ>) → S → Option<ℕ> {
+        match w {
+            [] => λ s => if d.accept(s) { Some(0) } else { None },
+            [c, ..rest] => λ s => match d.longest_from(rest)(d.step(s, c)) {
+                Some(n) => Some(Succ(n)),
+                None => if d.accept(s) { Some(0) } else { None },
             },
-            Succ(i) => λ le bound acc => {
-                let u = d.step(s, c);
-                let b = Dfa::next_best(d, s, c, n, best);
-                let p = Dfa::next_best_le(d, s, c, n, best, le);
-                Dfa::bound_step(n, i, Dfa::longest_from(d, u, t, Succ(n), b), ih(u, Succ(n), b, i, p.right, nat_lower_le(Succ(i), len(t), bound), acc))
-            },
-        },
+        }
     }
-}
 
-theorem Dfa::longest_reaches<S>(d: Dfa<S>, w: List<Nat>, s: S, n, best: Nat, le: best <= Succ(n), k: Nat): 1 <= k → k <= len(w) → Dfa::run_from(d, s, take(w, k)) == true → Succ(n + k) <= Dfa::longest_from(d, s, w, n, best) {
-    match k {
-        Zero => λ one bound acc => false_elim(nat_succ_not_le_zero(0, one)),
-        Succ(j) => λ one bound acc => Dfa::reaches_succ(d, w, s, n, best, j, le, bound, acc),
-    }
-}
+    fn longest<S>(d: Dfa<S>, w: List<ℕ>) → Option<ℕ> { d.longest_from(w)(d.start) }
 
-// The answer is unchanged or identifies an accepted nonempty prefix.
-fn Dfa::prefix<S>(d: Dfa<S>, s: S, w: List<Nat>, n, ans, k: Nat) → Sort { And::<1 <= k, And::<k <= len(w), And::<ans == Succ(n + k), Dfa::run_from(d, s, take(w, k)) == true>>> }
-
-fn Dfa::named<S>(d: Dfa<S>, s: S, w: List<Nat>, n, best, ans: Nat) → Sort { Or::<ans == best, ∃ k: Nat, Dfa::prefix(d, s, w, n, ans, k)> }
-
-theorem Dfa::name_one(ans, x, n: Nat, e: ans == x, a: x == Succ(Succ(n))): ans == Succ(n + 1) { by omega }
-
-theorem Dfa::name_step(ans, n, i: Nat, e: ans == Succ(Succ(n) + i)): ans == Succ(n + Succ(i)) { by omega }
-
-theorem Dfa::longest_names<S>(d: Dfa<S>, w: List<Nat>, s: S, n, best: Nat): Dfa::named(d, s, w, n, best, Dfa::longest_from(d, s, w, n, best)) {
-    match w generalizing (s, n, best) {
-        Nil => Inl::<best == best, ∃ k: Nat, Dfa::prefix(d, s, Nil, n, best, k)>(Refl()),
-        Cons(c, t) with (ih) => {
-            let u = d.step(s, c);
-            let b = Dfa::next_best(d, s, c, n, best);
-            let ans = Dfa::longest_from(d, u, t, Succ(n), b);
-            match ih(u, Succ(n), b) {
-                Inr(ex) => {
-                    let j = ex.witness;
-                    let p = ex.proof;
-                    Inr(⟨Succ(j), nat_lift_le(0, j, nonneg(j)), nat_lift_le(j, len(t), p.right.left), Dfa::name_step(ans, n, j, p.right.right.left), p.right.right.right⟩)
-                },
-                Inl(e) => match Dfa::accept_cases(d.accept(u)) {
-                    Inl(ha) => {
-                        let a = Dfa::next_best_acc(d, s, c, n, best, ha);
-                        let h = Dfa::empty_prefix(d, u, t).trans(ha);
-                        Inr(⟨1, le_refl(1), nat_lift_le(0, len(t), nonneg(len(t))), Dfa::name_one(ans, b, n, e, a), h⟩)
+    theorem longest_from_is<S>(d: Dfa<S>, w: List<ℕ>): ∀ s: S, IsLongest(λ u => d.run_from(s, u), w, d.longest_from(w)(s)) {
+        match w {
+            [] => λ s => if ends: d.accept(s) { ⟨le_refl(0), ends, λ _ short _ => short⟩ } else { λ _ h => by ground(h, ends) },
+            [c, ..rest] with (ih) => λ s => {
+                have later := ih(d.step(s, c));
+                rw(longest_from);
+                match d.longest_from(rest)(d.step(s, c)) {
+                    Some(n) => {
+                        let ⟨fits, is, most⟩ := later;
+                        ⟨by omega, is, λ k short h => match k {
+                            0 => by omega,
+                            Succ(k) => {
+                                have before := most(k, by omega, h);
+                                by omega
+                            },
+                        }⟩
                     },
-                    Inr(hr) => Inl(e.trans(Dfa::next_best_rej(d, s, c, n, best, hr))),
-                },
-            }
-        },
-    }
-}
-
-theorem Dfa::decode(ans, j, k: Nat, a: ans == Succ(j), b: ans == Succ(k)): j == k { by omega }
-
-theorem Dfa::not_none(ans, k: Nat, a: ans == 0, b: ans == Succ(k)): Empty { by omega }
-
-// Soundness, including the length bound needed because take truncates.
-theorem Dfa::longest_sound<S>(d: Dfa<S>, w: List<Nat>, k: Nat, e: Dfa::longest(d, w) == Succ(k)): And::<k <= len(w), Dfa::run(d, take(w, k)) == true> {
-    let ans = Dfa::longest(d, w);
-    let init = Dfa::longest_init(d);
-    match Dfa::longest_names(d, w, d.start, 0, init) {
-        Inr(ex) => {
-            let p = ex.proof.right;
-            let eq = Dfa::decode(ans, ex.witness, k, p.right.left, e);
-            J(|i: Nat, h: ex.witness == i| And::<i <= len(w), Dfa::run(d, take(w, i)) == true>, ⟨p.left, p.right.right⟩, eq)
-        },
-        Inl(same) => match Dfa::accept_cases(d.accept(d.start)) {
-            Inl(ha) => {
-                let eq = Dfa::decode(ans, 0, k, same.trans(Dfa::init_acc(d, ha)), e);
-                let a = Dfa::empty_prefix(d, d.start, w).trans(ha);
-                J(|i: Nat, h: 0 == i| And::<i <= len(w), Dfa::run(d, take(w, i)) == true>, ⟨nonneg(len(w)), a⟩, eq)
+                    None => if ends: d.accept(s) {
+                        ⟨by omega, ends, λ k _ h => match k {
+                            0 => le_refl(0),
+                            Succ(k) => match later(k, h) {},
+                        }⟩
+                    } else {
+                        λ n h => match n {
+                            0 => by ground(h, ends),
+                            Succ(n) => later(n, h),
+                        }
+                    },
+                }
             },
-            Inr(hr) => false_elim(Dfa::not_none(ans, k, same.trans(Dfa::init_rej(d, hr)), e)),
-        },
+        }
     }
+
+    theorem longest_is<S>(d: Dfa<S>, w: List<ℕ>): IsLongest(λ u => d.run(u), w, d.longest(w)) { d.longest_from_is(w, d.start) }
 }
 
-theorem Dfa::longest_accepts<S>(d: Dfa<S>, w: List<Nat>, k: Nat, e: Dfa::longest(d, w) == Succ(k)): Dfa::run(d, take(w, k)) == true { Dfa::longest_sound(d, w, k, e).right }
-
-// Conversely every accepted prefix gives a lower bound.
-theorem Dfa::longest_maximal<S>(d: Dfa<S>, w: List<Nat>, k: Nat): k <= len(w) → Dfa::run(d, take(w, k)) == true → Succ(k) <= Dfa::longest(d, w) {
-    match k {
-        Zero => λ bound acc => {
-            let a = Dfa::empty_prefix(d, d.start, w).symm.trans(acc);
-            Dfa::bound_at(Dfa::longest_init(d), 1, Dfa::longest(d, w), Dfa::init_acc(d, a), Dfa::longest_grows(d, w, d.start, 0, Dfa::longest_init(d), Dfa::init_le(d)))
-        },
-        Succ(j) => λ bound acc => Dfa::reaches_succ(d, w, d.start, 0, Dfa::longest_init(d), j, Dfa::init_le(d), bound, acc),
-    }
-}
-
-theorem Dfa::none_absurd(ans, k: Nat, e: ans == 0, b: Succ(k) <= ans): Empty { by omega }
-
-theorem Dfa::longest_none<S>(d: Dfa<S>, w: List<Nat>, e: Dfa::longest(d, w) == 0, k: Nat, bound: k <= len(w)): Dfa::run(d, take(w, k)) == false {
-    match Dfa::accept_cases(Dfa::run(d, take(w, k))) {
-        Inl(a) => false_elim(Dfa::none_absurd(Dfa::longest(d, w), k, e, Dfa::longest_maximal(d, w, k, bound, a))),
-        Inr(r) => r,
-    }
-}
-
-// A checked table transfers both directions to the expression's language.
-theorem RegexTable::longest_denotes(T: RegexTable, r: Regex, ok: RegexTable::check(T, r) == true, w: List<Nat>, k: Nat, e: Dfa::longest(RegexTable::dfa(T), w) == Succ(k)): Regex::Denotes(r, take(w, k)) { RegexTable::check_accepts(T, r, ok, take(w, k)).mp(Dfa::longest_accepts(RegexTable::dfa(T), w, k, e)) }
-
-theorem RegexTable::longest_bounds(T: RegexTable, r: Regex, ok: RegexTable::check(T, r) == true, w: List<Nat>, k: Nat, bound: k <= len(w), den: Regex::Denotes(r, take(w, k))): Succ(k) <= Dfa::longest(RegexTable::dfa(T), w) { Dfa::longest_maximal(RegexTable::dfa(T), w, k, bound, RegexTable::check_accepts(T, r, ok, take(w, k)).mpr(den)) }
+theorem RegexTable::longest_is({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): IsLongest(r.Denotes, w, T.dfa.longest(w)) { IsLongest::of_iff(RegexTable::check_accepts(ok), T.dfa.longest_is(w)) }

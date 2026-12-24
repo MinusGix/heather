@@ -111,6 +111,16 @@ namespace Native {
                 }
             }
 
+            theorem types_long(vs: List<Value>): len(types(vs)) == len(vs) {
+                match vs {
+                    Nil => Refl(),
+                    Cons(_, _) with (ih) => mapped(|n: Nat| Succ(n), ih)
+                }
+            }
+
+            // As many values of the heap as the code has registers for.
+            theorem moving_long<X>({ C: Heap_code }, H: Heap_is::<X>(C), m: X): len(H.moving(m)) == len(C.moving) { (types_long(H.moving(m))).symm.trans(mapped(|us: List<Ty>| len(us), H.moving_types(m))) }
+
             // # The values
             // The block of the old value `v` in the new code: the number of where it begins, and of its size. It is ours, or it was
             // lent to us, and then it is one of those that were there at the beginning.

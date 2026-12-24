@@ -16,7 +16,7 @@ register native length::native;
 ```
 
 One has to write them when a program gets larger, since the kernel runs the compiler for the proof, and that may take 100 million steps. This is the message for [json_scan](../bench/programs/json_scan/json_scan.hthr)
-without them:
+without them. Since 54044eeb5 it's the message with them too ([[optimizer-looks-ahead-into-every-loop]]):
 
 > cannot compile json_scan: the kernel has to run the compiler for the proof, and this one takes more than the 100 million steps that one proof may take. … Split the function into shorter ones
 

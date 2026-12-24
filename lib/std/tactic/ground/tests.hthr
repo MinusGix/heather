@@ -257,3 +257,22 @@ fn up(n: ℕ) → ℕ {
 theorem given_numbers_first(x: ℕ, around: up(1000000) = x, h: 0 < 0): x = 7 { by ground(h) }
 
 theorem given_values_first(x: ℕ, around: up(1000000) = x, b: Bool, h: b = true, k: b = false): x = 7 { by ground(h, k) }
+
+// A function can give a function. Its recursive calls got the last argument twice.
+inductive Tree {
+    never,
+    both(a, b: Tree),
+    three
+}
+
+fn Holds(t: Tree) → ℕ → Sort {
+    match t {
+        never => λ n => Empty,
+        both(a, b) => λ n => Holds(a)(n) ∨ Holds(b)(n),
+        three => λ n => n = 3,
+    }
+}
+
+theorem left_never(t: Tree, n: ℕ, h: Holds(both(never, t))(n)): Holds(t)(n) { by ground(h) }
+
+theorem both_three(n: ℕ, h: Holds(both(three, both(three, never)))(n)): n = 3 { by ground(h) }

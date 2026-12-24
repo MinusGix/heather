@@ -118,6 +118,9 @@ axiom text(s: String): s != "a\tb\"\\é" -> s == "";
 axiom with_fact(a, b: Nat): (if h: a < b { a } else { b }) == 0;
 axiom conditions(a, b: Nat, c: Bool): (if a != b && !(c || a <= b) { 1 } else if c { 2 } else { 3 }) == 0;
 axiom changed(c: Counter): c with { log = Cons(1, c.log) } == c;
+fn Path → Sort { List<Nat> }
+axiom type_of_the_constructor(n: Nat, x, y: Path()): Cons(n, x) == y;
+axiom type_of_the_rest(n: Nat, x, y: Path()): [n, ..x] == y;
 axiom changed_type(p: Pair<Nat, Nat>): Pair::mk(p.fst, true) == Pair::mk(p.fst, false);
 axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(|x| f(g, x), 3) == f(f(g), 2);
 axiom functions: (|x: Nat, y: Nat| x - y - (x - 1)) == |x: Nat, y: Nat| x * (y + 1) * 2;
@@ -175,6 +178,9 @@ fn other_forms_read_back() {
     shows("bytes", r#"(x: List<BitVec(8)>): b"ab\n\"" ++ x == b"\\x""#);
     shows("conditions", "(n: Nat, m: Nat, x: Bool): (if n != m && !(x || n <= m) { 1 } else if x { 2 } else { 3 }) == 0");
     shows("changed", "(x: Counter): x with { log = [1, ..x.log] } == x");
+    // Both are equations of `List<Nat>`, or what is shown wouldn't read back as the first one.
+    shows("type_of_the_constructor", "(n: Nat, x: Path, y: Path): [n, ..x] == y");
+    shows("type_of_the_rest", "(n: Nat, x: Path, y: Path): [n, ..x] == y");
     shows("changed_type", "(x: Nat × Nat): (x.fst, true) == (x.fst, false)");
     shows("functions", ": (|n: Nat, m: Nat| n - m - (n - 1)) == (|n, m| n * (m + 1) * 2)");
     shows("words", "(x: u64, y: u64, n: Nat): x + y * 3 - x / y % 7 == (x & y | x ⊕ 12) << n >> y");

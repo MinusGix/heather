@@ -7,7 +7,7 @@ Status: counting questions and rounds is built, in [lib/std/cost](../../lib/std/
 - **What a function returns says nothing about its work.** So its cost can't be a function of the function. This is a theorem, see §1.
 - **A program isn't written for being counted.** It says `if xs[m] < key`. What is counted stands beside it.
 - **A loop is counted from outside.** A `while` in `f` is a value, `f::loop`. How many rounds it makes and what they cost are functions of that value.
-- **A function that calls itself has a second one beside it.** `merge_sort::comparisons` has the branches of `merge_sort`, and gives a number in place of the list. Today a person writes it. [Heather could](#4-a-function-beside-the-program).
+- **A function that calls itself has a second one beside it.** `merge_sort::comparisons` has the branches of `merge_sort`, and gives a number in place of the list. Today a person writes it. [Heather should](counting-design.md).
 - **No effects, no second kind of function, and no change to the language.**
 - **What this can't see:** work that nobody counts. So it isn't the running time. That comes from the compiler's own language ([below](#is-that-the-real-complexity)), for ordinary functions too.
 
@@ -575,21 +575,10 @@ The length, the same elements, the order and the equal keys are proved in the sa
 
 ### What ties the number to the program
 
-**No theorem can.** §1 says why: there is none between a function and its work. If somebody forgets a comparison in `merge::comparisons`, all proofs go on working. This was the reason for lending: a lent counter sees each call that the program makes, so there nobody can forget one. That is what we give up for programs that read plainly.
+**No theorem can.** §1 says why: there is none between a function and its work. If somebody forgets a comparison in `merge::comparisons`, or changes `merge`, all proofs go on working. This was the reason for lending: a lent counter sees each call that the program makes, so there nobody can forget one. That is what we gave up for programs that read plainly.
 
-What ties the two here is that they have the same text. A person can see that for ten lines. For more, Heather should write the second function.
-
-**What Heather could write,** from the text of `merge_sort` and "count the comparisons of `K`". [counted.hthr](../../examples/loops-sketch/counted.hthr) has it by hand, and it checks:
-
-1. `merge_sort::comparisons`, as above.
-2. `merge_sort::counted`, the text of the program once more with a number that goes along and grows by 1 at each comparison.
-3. The theorem `merge_sort::counted(key, xs) = (merge_sort(key, xs), merge_sort::comparisons(key, xs))`. So the version that counts gives the same list, and counts what `comparisons` says. The proof is mechanical too: open the three functions, take the step of each `if` and use the theorem for each call.
-
-A person then writes the bound, and nothing else. One has to believe that Heather puts the `+ 1` in the right places, or read `counted`, which is the program with a counter in it. Isabelle's `time_fun` does the first of the three, for each call of a function.
-
-**What it could count:** calls of a function or of an operation of a class, such as `<=` of `K`, `%`, or the function itself. For a loop it would be `Loop::work` with a price for a round, and a call of another function has the number of that function.
-
-This needs the elaborator, so [an issue](../../issues/count-a-program-from-its-text.md) says what to build (question 204).
+What ties the two here is that they have the same text, and a person has to see to it. **Heather should write the second function** from the first, each time the file is checked. [Counting in a function that calls itself](counting-design.md) compares four ways, with everything written out, and recommends that one ([question 204](../questions.md),
+[issue](../../issues/count-a-program-from-its-text.md)).
 
 ## 5. A type of steps
 
@@ -617,7 +606,7 @@ It is the cleanest of the four on paper. The cost is part of the program, and th
 
 **What it does better:** a function that is handed another function has the cost of its argument in the type. In §4 the second function would need a second argument, for the cost of the first.
 
-**Its two views exist here without a new kernel rule.** `merge_sort` is the view without cost and `merge_sort::counted` the one with it. That behaviour doesn't depend on cost is a theorem for each function ([§4](#what-ties-the-number-to-the-program)), and not one rule for all.
+**Its two views exist here without a new kernel rule.** `merge_sort` is the view without cost and [`merge_sort::counted`](../../examples/loops-sketch/counting/written.hthr) the one with it. That behaviour doesn't depend on cost is a theorem for each function ([§4](#what-ties-the-number-to-the-program)), and not one rule for all.
 I see no reason here to change the decision against effects.
 
 That answers the three points of [cost-aware-semantics](../../issues/cost-aware-semantics.md): the two views need no new rule, a cost theorem speaks of every input and every order, and merge sort is the worked example.
@@ -706,7 +695,7 @@ All of it is in `lib/std/cost` and doesn't depend on how one counts. It holds in
 
 **203** is answered: a program is written [for every kind of number](#one-program-for-every-kind-of-number) where it helps, and not everywhere.
 
-**204** is new: should Heather write [the function that counts](#4-a-function-beside-the-program)?
+**204** is new: should Heather write [the function that counts](counting-design.md)?
 
 191 is gone: a plain `sort(xs)` needs nothing handed in.
 

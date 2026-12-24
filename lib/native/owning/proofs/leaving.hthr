@@ -227,26 +227,30 @@ namespace Native {
                 }
             }
 
-            // **Leaving to a label.** `h` is what the step knows after the values were handed on.
-            theorem leave_ends<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, now, h: Now, vals, t: Table<Value>, m: X, s: In_step(C, K.is_, was, given, now, vals, t, m), vs, ns: List<Nat>, zs: List<Value>, on: Handed_on(now, h, vs), g: Going(s.bs, t, s.who, ns, zs, vs), ls: List<Label>, up, l: Nat, fits: Label_fits(label_at(ls, l), vals, t), c: Raw, is: leave_to(C, ls, up, l, ns, h) == Out::ok(c), Q: End(), lands: (ys: List<Value>) → Handed(C, K.is_, was, given, now, t, s.who, s.bs, label_at(ls, l), zs, ys) → Q(up + l, ys)): Ends(D, c, t, Q) {
+            // What is still ours and what the label doesn't keep goes back, and then it jumps. `h` is what the step knows, and in `now`
+            // more may be ours, such as what is on its way to the label. `new` are the values that go there.
+            theorem leave_core<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, now, h: Now, vals, t: Table<Value>, m: X, s: In_step(C, K.is_, was, given, now, vals, t, m), ns: List<Nat>, new: List<Value>, there: vals_at(t, ns) == Some(new), ls: List<Label>, up, l: Nat, fits: Label_fits(label_at(ls, l), vals, t), like: Like(h, now, without(h.ours, (label_at(ls, l)).keeps)), c: Raw, is: leave_to(C, ls, up, l, ns, h) == Out::ok(c), Q: End(),
+                lands: ((v: Nat) → Places::has((label_at(ls, l)).keeps, v) == true → Places::has(h.ours, v) == true) → (all: Now) → (u: Table<Value>) → (m2: X) → (s2: In_step(C, K.is_, was, given, all, vals, u, m2)) → Gave(now, all, without(h.ours, (label_at(ls, l)).keeps)) → Stayed(now, all, s.who, s2.who, s.bs, s2.bs, vals.size) → (ys: List<Value>) → Heap_comes(C, K.is_, t, (label_at(ls, l)).heap, m2, new, ys) → Q(up + l, ys)): Ends(D, c, t, Q)
+            {
                 let to = label_at(ls, l);
                 have by_side: (o: Option<Nat>) → first_gone(to.keeps, h.ours) == o → (match o {
                     Some(v) => Out::no(gone_(h, v)),
                     None => give_back(C, without(h.ours, to.keeps))(h, jump_with(to.heap, up + l, ns))
                 }) == Out::ok(c) → Ends(D, c, t, Q) = |o| match o {
                     Some(v) => |_, no| out_no(no, _),
-                    None => |all_, is| {
-                        let like = Like::mk(on.size, on.heap, on.places, |v, in_| {
-                            let i = without_in(h.ours, to.keeps, v, in_);
-                            on.others(v, not_so(_, |goes| impossible_tf(i.fst.symm.trans((on.gone(v, goes)).fst))))
-                        });
-                        give_back_ends(C, D, K, was, given, vals, Q, without(h.ours, to.keeps))(h, now, like, jump_with(to.heap, up + l, ns), c, is, t, m, s, |after, all, g1, g2, like2, c2, is2, u, m2, grows, s2, stayed| {
-                            let b = Before_jump::mk(on, g, |v, in_| all_kept(to.keeps, h.ours, v, all_, in_), g2, stayed);
-                            jump_ends(D, s2, to.heap, fits.heap, grows, like2.heap, up + l, ns, g.new, g.there, c2, |ys, heap| lands(ys, handed_right(to, b, ys, heap)), is2)
-                        })
-                    }
+                    None => |all_, is| give_back_ends(C, D, K, was, given, vals, Q, without(h.ours, to.keeps))(h, now, like, jump_with(to.heap, up + l, ns), c, is, t, m, s, |after, all, g1, g2, like2, c2, is2, u, m2, grows, s2, stayed, _| jump_ends(D, s2, to.heap, fits.heap, grows, like2.heap, up + l, ns, new, there, c2, |ys, heap| lands(|v, in_| all_kept(to.keeps, h.ours, v, all_, in_), all, u, m2, s2, g2, stayed, ys, heap), is2))
                 };
                 by_side(first_gone(to.keeps, h.ours), Refl(), is)
+            }
+
+            // **Leaving to a label.** `h` is what the step knows after the values were handed on.
+            theorem leave_ends<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, now, h: Now, vals, t: Table<Value>, m: X, s: In_step(C, K.is_, was, given, now, vals, t, m), vs, ns: List<Nat>, zs: List<Value>, on: Handed_on(now, h, vs), g: Going(s.bs, t, s.who, ns, zs, vs), ls: List<Label>, up, l: Nat, fits: Label_fits(label_at(ls, l), vals, t), c: Raw, is: leave_to(C, ls, up, l, ns, h) == Out::ok(c), Q: End(), lands: (ys: List<Value>) → Handed(C, K.is_, was, given, now, t, s.who, s.bs, label_at(ls, l), zs, ys) → Q(up + l, ys)): Ends(D, c, t, Q) {
+                let to = label_at(ls, l);
+                let like = Like::mk(on.size, on.heap, on.places, |v, in_| {
+                    let i = without_in(h.ours, to.keeps, v, in_);
+                    on.others(v, not_so(_, |goes| impossible_tf(i.fst.symm.trans((on.gone(v, goes)).fst))))
+                });
+                leave_core(C, D, K, was, given, now, h, vals, t, m, s, ns, g.new, g.there, ls, up, l, fits, like, c, is, Q, |kept, all, u, m2, s2, gave, stayed, ys, heap| lands(ys, handed_right(to, Before_jump::mk(on, g, kept, gave, stayed), ys, heap)))
             }
         }
     }

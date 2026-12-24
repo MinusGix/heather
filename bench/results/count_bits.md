@@ -1,6 +1,6 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 20:02 UTC, commit fdc6c4a4b  
+2026-12-24 20:32 UTC, commit 72f2826f6  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 4.02 (4.00–4.05) | 4.69 (4.57–4.70) | 0.31 (0.31–0.31) | 2.21 (2.15–2.27) |
-| 65,536 | 3.96 (3.86–3.98) | 4.66 (4.63–4.67) | 0.28 (0.28–0.29) | 2.20 (2.20–2.23) |
-| 2,097,152 | 8.66 (7.21–17.61) | 10.08 (6.46–15.82) | 0.99 (0.95–1.02) | 3.35 (3.18–3.67) |
+| 2,048 | 4.04 (3.89–4.06) | 4.66 (4.48–4.68) | 0.31 (0.30–0.31) | 2.23 (2.14–2.26) |
+| 65,536 | 3.98 (3.84–3.98) | 4.60 (4.59–4.66) | 0.29 (0.29–0.29) | 2.19 (2.17–2.23) |
+| 2,097,152 | 16.56 (12.57–18.50) | 13.65 (7.02–16.32) | 1.06 (0.95–1.08) | 3.31 (3.19–3.56) |
 | instructions | 24.02 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 132 | 74 | 193 | 386 |
 
@@ -33,7 +33,7 @@ fn count_bits(xs: List<u64>) → u64 {
 }
 
 // The answer is how many bits are set in all the words, if that fits in a word.
-theorem count_bits_adds(xs: List<u64>, fits: xs.sum(BitVec::count_ones) < 2 ^ 64): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
+theorem count_bits_adds(xs: List<u64>, fits: Fits<u64>(xs.sum(BitVec::count_ones))): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
     apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() == xs.sum(BitVec::count_ones), start = by omega);
     ?keeps := λ x rest total before => {
         have here: x.popcount().toNat() == x.count_ones() := BitVec::popcount_toNat(x);
