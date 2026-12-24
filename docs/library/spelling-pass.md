@@ -47,8 +47,8 @@ the rest is work for the script.
 
 **A tenth row takes `generalizing` out.** An arm changes every fact about the value by
 itself now, so `match n generalizing (h) { … }` is `match n { … }`. The word stays where it names something that
-doesn't mention the value, for a hypothesis named with `with (ih)`. On a copy of `lib/` it was taken out of all 1964
-places, and put back where a file no longer checked. PLACES
+doesn't mention the value, for a hypothesis named with `with (ih)`. `lib/` has it in 1,964 places. Taking it
+out of a copy everywhere, and putting it back where a file no longer checked, showed that nearly all of them can go.
 
 8 and 9 are to be added to the script. `Or<A, B>` with data in it stays as it is, since
 `∨` is for propositions. `∀` is written for propositions. A function type stays
