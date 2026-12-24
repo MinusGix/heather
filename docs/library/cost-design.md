@@ -124,11 +124,11 @@ One push can copy everything. Together they don't, and the proof is a potential:
 ### What it can't do
 
 - **Only what is lent is counted.** `merge_sort` also takes lists apart with `take` and `drop`. That is `n` steps on each level, and the theorem doesn't mention them. The same is true of reading `xs[middle]` in a list. So a theorem says
-  "at most so many comparisons", and never "so much work". Whoever reads the program has to see that nothing else in it is dear.
+  "at most so many comparisons", and never "so much work". Whoever reads the program has to see that nothing else in it is expensive.
 - **Operations of the language aren't lent.** `a % b` in Euclid's algorithm is no call of anything. There one counts rounds (§3).
 - **Today a program can hide a call.** `let mut spare = f; spare.call(x)` calls a copy, and the caller's counter stays at 0. With Rust's rule, which the
   [ownership design](../language/ownership-k1-design.md) has now, `spare` is the same place as `f`, so the call counts. Until that is checked, it's something to look for.
-- **The parameter shows.** A sort that is lent its comparison is what Rust's `sort_by` is. For a sum that is lent its addition, it's a high price for a theorem. I'd do it for what is dear in the program at hand: comparisons, copies, reads of a disk.
+- **The parameter shows.** A sort that is lent its comparison is what Rust's `sort_by` is. For a sum that is lent its addition, it's a high price for a theorem. I'd do it for what is expensive in the program at hand: comparisons, copies, reads of a disk.
 
 ## 3. Loops, counted from outside
 
@@ -163,7 +163,7 @@ and an invariant. What stands behind `decreases` is always a bound already (`Loo
 
 **Lending and loops belong together.** The first counts what a program calls, wherever it does so. The second counts rounds, whatever they do. Four of the six programs above are lent an operation, and Euclid's is a loop.
 
-**The sixth, union-find, was there before,** and shows a third way for functions with a budget. `uf_walk(n, parents, i)` climbs until it is at the root, or until its budget of `n` steps is used up. The file writes the number of steps as a function next to it. That alone would be §4 by hand.
+**The sixth, union-find, was in the library already,** and shows a third way for functions with a budget. `uf_walk(n, parents, i)` climbs until it is at the root, or until its budget of `n` steps is used up. The file writes the number of steps as a function next to it. That alone would be §4 by hand.
 But `walk_enough` connects the two: a walk with a budget of only `log₂ n` finds the same root. That is a theorem about `uf_walk` itself.
 
 ## 4. A second function for the cost
@@ -204,10 +204,16 @@ fn merge(before, xs, ys) → Steps<List<A>> {
 }
 ```
 
+| | |
+| --- | --- |
+| Merge sort, binary search | One `step(1)` before each question. The bound is the same recurrence as in §2 |
+| The vector | `step(1)` for each element in `larger`. Then `push` and everything that pushes have the type `Steps<…>` too. The potential is the same |
+| What it counts | What the author marks |
+
 It is the cleanest of the four on paper. The cost is part of the program, and the theory has two views of it: one in which steps count, and one in which they are gone, so that behaviour can't depend on cost.
 
 *Against it:* every function that calls a function with steps has steps itself. `map` needs a second version, and so does everything in the library that one wants to use. That is the second kind of function that Minus decided against, and that the
-[memory design](../native/memory-design.md#why-still-not) found too dear. And `step(1)` stands where the author put it. Forget one, and the theorem is about fewer steps than there are.
+[memory design](../native/memory-design.md#why-still-not) found too expensive. And `step(1)` stands where the author put it. Forget one, and the theorem is about fewer steps than there are.
 
 **What it does better:** a function that is handed another function has the cost of its argument in the type. In §2 one lends the argument, which says the same in more words.
 
@@ -247,17 +253,20 @@ Three designs look at the same programs. This is how the growing vector looks in
 | What is counted | copies | words asked for and given back | cycles |
 | Where it is | in the source: `copy` is lent | in the code before it is optimized | in the code after it |
 | The theorem | `calls < 2 * n` | `needs(fill(n)) <= 3 * n + 1`, in the sketch of the [memory design](../native/memory-design.md#6-how-much-is-enough) | later |
-| The proof | a potential | a potential: the room is at most `2 * i + 2` after `i` pushes | one price for each call and each round |
+| The proof | a potential | an invariant: after `i` pushes the vector has at most `2 * i + 2` places, and at most `3 * i + 1` were held at one time | one price for each call and each round |
 
 They fit, for three reasons:
 
 - **The heap is lent too,** as `h: &mut H`, and theorems there hold for every heap as they do here for every operation. A program that asks its heap by hand can be measured with a `Meter`, where `spent(h)` is the number of words that it gave.
 - **Prices are numbers in any ordered ring.** A price can be a number of cycles that the third design has proved for the routine behind `call`.
-- **The mathematics is shared:** potentials, sums, recurrences and growth don't know what is counted. `fill_needs` took about 60 lines by hand, and `Loop::count_amortized` is made for such an invariant. I haven't tried it there.
+- **The mathematics is shared:** sums, recurrences and growth don't know what is counted. Potentials fit whatever adds up, such as all that an arena gives.
+
+**What is held at one time doesn't add up.** It is a maximum, so potentials don't help there, and one needs an invariant. I tried it with a vector that has only its numbers (places, need), where a full one of `p` places moves to `2 * p + 4`, as in the memory design. For six elements that needs 16, as there.
+`need <= 3 * n + 1` then takes 14 lines with `either_case` and `Loop::count_rule`. The sketch in the memory design took about 60, but it also has the list of requests, which my model leaves out.
 
 ## 8. The mathematics
 
-All of it is in `lib/std/cost`, for any ordered ring, and doesn't depend on §2.
+All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordered ring, and harmonic sums need a field.
 
 | File | |
 | --- | --- |

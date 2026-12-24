@@ -66,7 +66,7 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 | --- | --- |
 | [operation](operation.hthr) | `Operation`, `Plain`, `Counting`, and `Meter`, which says what a call costs |
 | [rounds](rounds.hthr) | the rounds of a loop, and what they cost |
-| [amortized](amortized.hthr) | costs that are saved for: single steps may be dear if all together are cheap |
+| [amortized](amortized.hthr) | costs that are saved for: one step may be expensive if all of them together are cheap |
 | [recurrence](recurrence.hthr) | `T(n) <= a * T(n / b) + f(n)`, solved for all three cases, and seven common ones ready to use |
 | [growth](growth.hthr) | `BigO`, `LittleO` and `Theta`, with the factor and the start as numbers that one can compute |
 | [sums](sums.hthr) | arithmetic, geometric and harmonic sums, and sums of logarithms |

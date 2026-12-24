@@ -1,4 +1,4 @@
-// What many calls cost together, when a few of them are dear.
+// What many calls cost together, when a few of them are expensive.
 //
 // A binary counter goes from 0 to 8. This is how many bits each step flips:
 //
