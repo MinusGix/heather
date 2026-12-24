@@ -1,20 +1,31 @@
 // References that can be returned and stored: what programs mean, on values and on a machine
-// with addresses, and the rules by which a check finds which references may still be used.
+// with addresses, and the rules that say which references may still be used.
 // docs/language/ownership-k1-design.md explains it. Nothing in `lib` imports these files.
 //
 // A reference means a place: a path in the value of its owner. On the machine it is an address.
 //
-// In order: places, the meaning and the machine, what the check knows, one operation, calls,
-// whose turn it is, loops and joins, and the check of a whole program, `check_code`. The table
-// here has an entry for every two names. That is the simplest way to say the rules.
+// In order: places, what a program means, the machine, what is known of the names (`Facts`), how each
+// operation changes that (`after`), calls, whose turn it is, and code with blocks and loops.
 //
-// The other files:
-// - `rules_right`: what passes is right (`references_right`), the check always has an answer
-//   (`never_stuck`), and two references are apart, or using one ends the other (`one_at_a_time`).
-// - `programs`: programs that pass, and some that are refused.
-// - `table`: the same rules with a short table, that is fast with many names.
-// - `table_right`, `calls_right`: it says no more than the rules allow.
-// - `compare`: the two tables side by side on examples, and how long the short one takes.
+// To read:
+// - `rules`: this file.
+// - `table`: the same rules as data. Each name has a row, with the names it may have to do with.
+// - `check`: the check of a whole program with that table. This is the program that a compiler runs.
+// - `programs`: programs that pass, and some that are refused, with the reason.
+// - `append_in_place`: one of them all the way, from a list to memory.
+//
+// What is proved, without axioms:
+// - `check_right`: what passes the check is right (`references_right`).
+// - `one_at_a_time`: two references are apart, or using one of them ends the other.
+//
+// On the way there:
+// - `rules_right`, `built_in_right`: the rules are right, and so are the two built-in routines.
+// - `table_right`, `calls_right`: the table says no more than the rules, after an operation, a call,
+//   and where two ways meet.
+// - `turns_right`, `call_turns_right`: it ends every name that the rules end.
+// - `named_right`, `flow_right`: the same in the names of a program, for any code.
+// - `compare`: the rules and the table side by side on examples, to see that nothing is refused
+//   without a reason.
 //
 // Left out: shared references, types with several shapes, ranges of an array, owners that are
 // local to a function, generics with traits, threads, freeing memory and running out of it.
@@ -1270,7 +1281,6 @@ namespace Places {
     }
 
     // # What is known at the start
-    // The signatures of the two that are built in.
     // Owners in which no places are stored.
     fn plain_facts() → Facts {
         Facts::mk(|x| match x {

@@ -234,6 +234,28 @@ namespace Places {
         // f(a); f(a);
         theorem lends_twice(): passes(1, [lend(1, 0), insert(1), insert(1)]) == Answer::fine { Refl() }
 
+        fn repeated(n: Nat, c: Code) → List<Code> {
+            match n {
+                Zero => Nil,
+                Succ(_) with (ih) => Cons(c, ih)
+            }
+        }
+
+        // Twenty calls and then a loop. Where a place may come from is a set. As a list it doubled with
+        // every call, and this took too long.
+        theorem twenty_calls(): passes(1, append([lend(1, 0)], append(repeated(20, insert(1)), [loop_(Code::branch(0, insert(1), Code::leave(0)))]))) == Answer::fine { Refl() }
+
+        // Sixty places in one array and then a loop that makes another one. The check has all of them in
+        // its table.
+        fn places(n: Nat) → List<Code> {
+            match n {
+                Zero => [let_(2, 0), lend(1, 0)],
+                Succ(m) with (ih) => append(ih, [step(m + 10, 1, 2)])
+            }
+        }
+
+        theorem sixty_places(): passes(1, append(places(60), [loop_(Code::branch(0, step(3, 1, 2), Code::leave(0)))])) == Answer::fine { Refl() }
+
         // let b = a; *b = 5; *a = 5;    Here `b` was lent `a`, and goes when `a` is used again.
         theorem gives_back(): passes(1, [let_(4, 5), lend(1, 0), same_(2, 1), store(2, 4), store(1, 4)]) == Answer::fine { Refl() }
 

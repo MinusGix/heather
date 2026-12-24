@@ -1,5 +1,6 @@
-// Why the rules in `rules` are right. The sections are in the same order as there, and the
-// theorems to look at are `never_stuck`, `references_right` and `one_at_a_time`, near the end.
+// Why the rules in `rules` are right. If what they say is true before an operation or a call, it is
+// true behind it, on values and on the machine. The sections are in the same order as there. The
+// theorems to look at are `op_right`, `enter_right`, `back_right` and `one_ends`.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
@@ -160,13 +161,6 @@ namespace Places {
     fn num_of(c: Cell) → Nat {
         match c {
             num(n) => n,
-            _ => 0
-        }
-    }
-
-    fn last_of(c: Cell) → Nat {
-        match c {
-            node(n) => n,
             _ => 0
         }
     }
@@ -652,8 +646,6 @@ namespace Places {
         }
     }
 
-    theorem word_of(m: Machine, r: Nat, a, b: Adr, h: m.regs(r) == Word::adr(a), e: a == b): m.regs(r) == Word::adr(b) { chain(h, mapped(|a: Adr| Word::adr(a), e)) }
-
     theorem full_right({ k: Nat }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(k, t, at_, m), p: Path(), b: Nat, c: Cell, e: t(p) == c): Fullness(c)(b) → WordFull(m.at(at_(p)))(b) {
         match c generalizing (e) {
             none => |h| false_elim(h),
@@ -855,28 +847,6 @@ namespace Places {
     theorem source_name(k, i: Nat, x: Name, h: number(k, x) == Some(i)): source(k, up(k, i)) == Source::name(x) { chain(side_false(_, _, _, leb_false(Succ(up(k, i)), k, last_over(i, k))), mapped(|x: Name| Source::name(x), chain(mapped(name(k), down_up(i, k)), name_number(k, x, i, h)))) }
 
     theorem source_own(k, j: Nat, h: j < k): source(k, j) == Source::own(j) { side_true(_, _, _, leb_true(Succ(j), k, h)) }
-
-    theorem source_is(k: Nat, z: Source, i: Nat): source_number(k, z) == Some(i) → source(k, i) == z {
-        match z {
-            own(j) => {
-                let go: (b: Bool) → leb(Succ(j), k) == b → on_side(b, Some(j), None) == Some(i) → source(k, i) == Source::own(j) = |b| match b {
-                    true => |t, h| along(|i: Nat| source(k, i) == Source::own(j), Option::some_inj(_, _, h), side_true(_, _, _, t)),
-                    false => |_, h| Option::none_ne_some(i, h, _)
-                };
-                go(_, Refl())
-            },
-            name(x) => {
-                let go: (o: Option<Nat>) → number(k, x) == o → match o {
-                    None => None,
-                    Some(i) => Some(up(k, i))
-                } == Some(i) → source(k, i) == Source::name(x) = |o| match o {
-                    None => |_, h| Option::none_ne_some(i, h, _),
-                    Some(n) => |e, h| along(|i: Nat| source(k, i) == Source::name(x), Option::some_inj(_, _, h), source_name(k, n, x, e))
-                };
-                go(_, Refl())
-            }
-        }
-    }
 
     // # Calls
     // A routine sees only the places that it was lent, as owners of its own: number `j` is
@@ -2298,9 +2268,6 @@ namespace Places {
         }
     }
 
-    // Names by number: the `k` owners, and then the registers.
-    // `flags` are the yes and no of `Facts` and `Turn`: 0 is `use_`, `mine` and `open`, a row for
-    // each, 1 is `split`, 2 `not_from` and 3 `free`.
     // `f` says no more than `g`.
     struct Weaker(f, g: Facts) {
         use_: (x: Name) → f.use_(x) == true → g.use_(x) == true,

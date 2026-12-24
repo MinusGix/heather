@@ -1,7 +1,8 @@
 // Rust's sentence, for the check: what two references mean is apart, or using one of them ends the
 // other. The theorem is `one_at_a_time`, at the end.
 //
-// In order: whose turn it is, read from the rows, then an operation, and a call.
+// In order: whose turn it is, read from the rows, an operation, a call, and what a routine may count
+// on at its start (`start_turn`) and promise at its end (`finish_turn`).
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
