@@ -52,6 +52,7 @@ back is more Rust.
 
 [Tactics written in Heather](../docs/metaprogramming/tactics-in-heather-design.md) compares six ways on the same problems and proposes one (2026-12-24, question 280 in `docs/questions.md`): a tactic is a function
 whose type says that its answer is right, and requests like the ones here, with typed answers, are for the goals that no small language covers. Nothing should be added to `Tac<Expr>` before that is decided.
+Design 6 was chosen, and the way without requests is there: `by name` for any theorem, instances that read a term, `by compute`, and `OrSay` for the message (`crates/k1-cli/tests/by_name.hthr` has two solvers).
 Two more things found on the way: a tactic that calls `fail` gives "expected natural number", whatever the reason (`fn never → Tac<Expr> { fail<Expr>(NotRecord) }`). And a small tactic for `and` proves `(p ∧ q) ∧ r`, but
 ends with "live tactic: Fuel" on `r ∧ (r ∧ r)` (`examples/tactics-sketch/today.hthr`).
 Smaller ones, both repaired: [[instances-for-function-types]] and [[ambiguous-name-changes-an-import]].

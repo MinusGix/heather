@@ -2,7 +2,7 @@
 //
 // The question was where memory belongs: into a step of the compiler that knows `push`, or into the library. Here it is in the
 // library. `room` is a field, so a theorem can speak of it, and the compiler would have to know only blocks: take one, read, write,
-// give it back. docs/native/push-to-memory.md is the other proposal.
+// give it back. docs/native/push-to-memory.md says what is missing for that.
 //
 // Not here: `grow` copies by `++` and not in a loop, and the link to the list of the items.
 import std::word;

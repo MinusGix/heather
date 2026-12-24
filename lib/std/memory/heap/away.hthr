@@ -15,6 +15,7 @@ import self::needs;
 import self::counting;
 import self::room;
 import self::runs;
+import self::runs::{ Fits };
 import self::steps;
 
 theorem away_word_is(p: u64, r: Nat, is: (p >> 6).toNat() = p.toNat() / 64, { n: Nat }, at: n = r + (p >> 6).toNat()): n = r + p.toNat() / 64 { by omega }

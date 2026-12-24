@@ -151,7 +151,7 @@ enum Unit {
 
 pub(super) struct Walk<'a> {
     pub env: &'a k::Env,
-    pub lt: u32,
+    pub order: &'a Order,
     pub universes: u16,
     /// The number of arguments, before the proof that they are smaller.
     pub n: usize,
@@ -409,7 +409,7 @@ impl Walk<'_> {
             let Pi(_, b) = &**ty else { return false };
             ty = b;
         }
-        matches!(&**ty, Pi(a, _) if matches!(**a.spine().0, Const(i, _) if i == self.lt) && a.spine().1.len() == 2)
+        matches!(&**ty, Pi(a, _) if self.order.is_less(a))
     }
 
     /// For any callback with a proof that it is the function, `body` equals

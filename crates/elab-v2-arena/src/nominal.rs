@@ -1090,6 +1090,9 @@ impl Arena {
         self.given_fields(module, ty, &mut HashMap::default(), 0)
     }
 
+    /// `r.x` as what `x` was given, for each record in a term that shows its fields.
+    pub(super) fn fields_shown(&mut self, module: &Module, x: E) -> Result<E> { self.given_fields(module, x, &mut HashMap::default(), 0) }
+
     fn given_fields(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.tick(d)?;
@@ -1183,7 +1186,7 @@ impl Arena {
         stack.truncate(extra);
         Ok(Some(value))
     }
-    fn index_domains(
+    pub(super) fn index_domains(
         &mut self,
         module: &Module,
         id: u32,
@@ -1224,7 +1227,7 @@ impl Arena {
         self.parts.retain(|p| p.0 < start);
         Ok(body)
     }
-    fn bind_pi(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
+    pub(super) fn bind_pi(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
         for &(name, t) in ds.iter().rev() { body = self.binder(Pi(t, body), name)? }
         Ok(body)
     }
@@ -2414,7 +2417,7 @@ impl Elab<'_, '_> {
     }
 
     // The induction hypotheses of a constructor with its fields at `start`.
-    fn push_children(
+    pub(super) fn push_children(
         &mut self, children: &[(usize, u16, usize)], start: usize, motives: &[E], params: usize,
     ) -> Result<()> {
         for &(pos, child, arity) in children {

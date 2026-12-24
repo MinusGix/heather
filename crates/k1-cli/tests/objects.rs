@@ -1017,6 +1017,50 @@ int main(void) {
 }
 "#;
 
+/// The object file for `f` of this program. The names in it are the same for each `text`.
+fn object_of(test: &str, text: &str) -> Vec<u8> {
+    let at = Place::new(test);
+    at.write("one.hthr", text);
+    at.ok(&["build", "one.hthr", "--export", "f", "--obj", "one.o"]);
+    fs::read(at.0.join("one.o")).unwrap()
+}
+
+/// `lower_bound` of std::cost is written for any kind of number, any elements and any comparison
+/// that it is lent. On words that must not cost anything: the object files are equal, byte for byte.
+#[test]
+fn a_program_for_any_kind_of_number_is_as_good_as_one_for_words() {
+    let any = r#"
+import std::word;
+import std::cost::lower_bound;
+import std::cost::operation;
+struct Less { }
+instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (BitVec::unsigned_lt_bit(p.fst, p.snd), less) }
+fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+"#;
+    let words = r#"
+import std::word;
+fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if xs[m] < key { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+"#;
+    assert!(object_of("any-number", any) == object_of("words", words), "`lower_bound` at u64 has other code than the search written for u64");
+}
+
+/// The compiler has rules about `n < 2 ^ 64`, and has to see that `Fits<u64>(n)` is that.
+#[test]
+fn a_limit_is_tested_the_same_with_and_without_its_name() {
+    let program = |list: &str, byte: &str| format!("import std::word;\nfn f(xs: List<u32>, x: u64, a: {list}, b: {byte}) → u64 {{ BitVec::ofNat(len(xs)) + x }}\n");
+    let named = program("Fits<u64>(len(xs))", "Fits<u8>(x.toNat())");
+    let written = program("len(xs) < 2 ^ 64", "x.toNat() < 2 ^ 8");
+    assert!(object_of("named-limit", &named) == object_of("written-limit", &written), "`Fits` has another test than the limit written out");
+}
+
 #[test]
 fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     let at = Place::new("chosen");

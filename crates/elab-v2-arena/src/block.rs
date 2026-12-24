@@ -227,11 +227,11 @@ impl Arena {
     }
 
     /// `x` one binder further in, with that variable in the place of `v`.
-    fn in_place_of(&mut self, v: E, x: E) -> Result<E> {
+    pub(super) fn in_place_of(&mut self, v: E, x: E) -> Result<E> {
         fn go(a: &mut Arena, v: E, x: E, depth: u32, memo: &mut HashMap<(E, u32), E>) -> Result<E> {
             a.tick(depth as usize)?;
             if a.loose(x) <= depth { return Ok(x) }
-            if a.loose(x) == a.loose(v) + depth && matches!(a.get(x), App(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
+            if a.loose(x) == a.loose(v) + depth && matches!(a.get(x), App(..) | Pair(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
             if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
             let y = match a.get(x) {
                 Var(i) => a.put(Var(i + 1))?,
@@ -298,7 +298,7 @@ impl Elab<'_, '_> {
         } else { self.statements(ss, &mut slots, tail.zip(goal), d)?; }
         let (x, ty) = match (tail, goal) {
             (Some(i), Some(t)) if !self.assigned(vec![i], &slots)?.is_empty() => {
-                let end = Ending { slots, count: 0, answers: true, inside: true };
+                let end = Ending { slots, count: 0, answers: true, inside: true, stays: None };
                 (self.ending(i, t, &end, d)?, t)
             }
             (Some(i), Some(t)) => (self.check(i, t, d)?, t),
@@ -423,7 +423,7 @@ impl Elab<'_, '_> {
             self.a.tick(d)?;
             let stmt = &self.ast[id];
             match stmt.kind {
-                Stmt::Bind { binding, name, ty, value } => {
+                Stmt::Bind { name, ty, value, .. } => {
                     let guessed = if ty.is_none() { self.guessed_type(id, d)? } else { None };
                     let expected = if let Some(i) = ty { Some(self.ty(i, d)?.0) }
                         else if guessed.is_some() { guessed }
@@ -433,13 +433,7 @@ impl Elab<'_, '_> {
                     // Each use would fill in the solved holes of the value again,
                     // and of the values before it.
                     let (v, t) = (self.a.zonk(v)?, self.a.zonk(t)?);
-                    self.note_guess(id, name.kind, expected.is_some(), value);
-                    let id = self.define(name.kind, v, t);
-                    if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }
-                    if self.module.record_info {
-                        self.note_inferred(name.span, t);
-                        self.note_scope(stmt.span.end, self.block_end);
-                    }
+                    self.bound(id, (v, t), expected.is_some(), value, slots);
                 }
                 Stmt::Assign(lhs, rhs) => {
                     let op = self.ast.syntax.iter().find_map(|x| match x { s::Surface::CompoundAssign(at, op) if *at == id => Some(self.ast[op.kind]), _ => None });
@@ -449,15 +443,12 @@ impl Elab<'_, '_> {
                     }, slots, d)?;
                     if self.module.record_info { self.note_scope(stmt.span.end, self.block_end); }
                 }
-                Stmt::Return(_) => return Err(Box::<Error>::from("use a block tail expression instead of return").at(stmt.span)),
+                Stmt::Return(_) => return Err(self.cannot_leave("return").at(stmt.span)),
                 Stmt::While(cond, body) => {
                     let measure = decreases::loop_measure(self.ast, id);
-                    if let Some(&x) = self.assigned(vec![cond], slots)?.first() {
-                        return Err(tactics::err(format!("the condition of a loop can't change `{}`. Change it in the body",
-                            self.ast[self.lets[x].0.unwrap()])).at(self.ast[cond].span))
-                    }
+                    self.unchanging(cond, slots)?;
                     self.update(slots, vec![body], None, |el, inner, _| el
-                        .library_loop(id, loops::Head::While(cond, measure), body, inner, d + 1)
+                        .library_loop(id, loops::Head::While(cond, measure), body, inner, None, d + 1)
                         .map_err(|e| e.at(stmt.span)))?;
                 }
                 Stmt::For { iter, capture, body } if let Some(from) = self.marked(iter) => {
@@ -466,13 +457,32 @@ impl Elab<'_, '_> {
                 Stmt::For { iter, capture, body } => {
                     self.lending(iter, slots, d, |el, slots| el.update(slots, vec![body], Some(capture.kind),
                         |el, inner, _| el.counted(iter, capture.kind, d + 1)
-                            .and_then(|head| el.library_loop(id, head, body, inner, d + 1))
+                            .and_then(|head| el.library_loop(id, head, body, inner, None, d + 1))
                             .map_err(|e| e.at(stmt.span))))?;
                 }
                 Stmt::Eval(i) => self.effect(i, slots, false, d)?,
             }
         }
         Ok(())
+    }
+
+    /// The name that a `let` gives to its value.
+    pub(super) fn bound(&mut self, id: s::StmtId, (v, t): (E, E), typed: bool, value: Index, slots: &mut Vec<usize>) {
+        let stmt = &self.ast[id];
+        let Stmt::Bind { binding, name, .. } = stmt.kind else { unreachable!() };
+        self.note_guess(id, name.kind, typed, value);
+        let id = self.define(name.kind, v, t);
+        if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }
+        if self.module.record_info {
+            self.note_inferred(name.span, t);
+            self.note_scope(stmt.span.end, self.block_end);
+        }
+    }
+
+    /// The condition of a loop only looks.
+    pub(super) fn unchanging(&mut self, cond: Index, slots: &[usize]) -> Result<()> {
+        let Some(&x) = self.assigned(vec![cond], slots)?.first() else { return Ok(()) };
+        Err(tactics::err(format!("the condition of a loop can't change `{}`. Change it in the body", self.ast[self.lets[x].0.unwrap()])).at(self.ast[cond].span))
     }
 
     /// Give a place its new value: a variable, a field of one, or an element of
@@ -499,7 +509,7 @@ impl Elab<'_, '_> {
     }
 
     /// The value of a variable, after the calls in it that lend.
-    fn right_side(&mut self, i: Index, expected: Option<E>, slots: &mut [usize], d: usize) -> Result<(E, E)> {
+    pub(super) fn right_side(&mut self, i: Index, expected: Option<E>, slots: &mut [usize], d: usize) -> Result<(E, E)> {
         if let Some(found) = self.joined_value(i, expected, slots, d)? { return Ok(found) }
         // What a `let` binds has to make sense by itself, unless it has a type
         // with something unknown in it.
@@ -554,7 +564,9 @@ impl Elab<'_, '_> {
             let last = remaining.peek().is_none();
             let ty = self.read_slot(*slot)?.1;
             let value = if last { state } else { self.a.put(Fst(state))? };
-            *slot = self.define(self.lets[*slot].0.unwrap(), value, ty);
+            let new = self.define(self.lets[*slot].0.unwrap(), value, ty);
+            self.now(*slot, new);
+            *slot = new;
             if last { break }
             state = self.a.put(Snd(state))?;
         }

@@ -228,6 +228,23 @@ impl Arena {
         Ok(matches!(self.head_of(on), Global(id, _) if module.along_measures == Some(id)))
     }
 
+    /// The next form of a call: what its definition says, or the arm that a
+    /// `match` takes. [Self::whnf] goes on until nothing is left to open.
+    pub(super) fn next_form(&mut self, module: &Module, x: E, d: usize) -> Result<Option<E>> {
+        let next = match self.head_args(x) {
+            (Global(id, _), _) if matches!(module.definitions.get(id as usize), Some(Some(_))) => self.unfold(module, x)?,
+            (Rec(id, level), mut args) => {
+                args.reverse();
+                let Some(value) = self.iota(module, id, level, &mut args, d)? else { return Ok(None) };
+                args.reverse();
+                let x = self.apply(value, &args)?;
+                self.beta(x)?
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(next))
+    }
+
     fn reduce_head(&mut self, module: &Module, original: E, d: usize) -> Result<E> {
         let mut head = original;
         let mut args = Vec::new();

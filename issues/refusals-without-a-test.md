@@ -24,7 +24,6 @@ one file each, but no test holds it to that. A change that lets one through woul
 | `match` on a `coinductive` value | "expected inductive" |
 | `match f(n) { … }` inside `f(n)`, with `decreases n` | "decreases proof failed" |
 | a self-call whose own result is the evidence that it is smaller | "decreases proof failed" |
-| `decreases (m, n)` | "decreases measure must have type Nat" |
 | an instance for `C<A>` that needs `C<List<A>>`, or two that need each other | "no instance" |
 | `f(x: Nat, x: Nat)` | "bad parameter", at the whole declaration |
 | a file with bytes that aren't UTF-8 | "stream did not contain valid UTF-8", without a place |
