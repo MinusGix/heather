@@ -41,6 +41,7 @@ namespace Native {
                 things: after.things == now.things,
                 at_: after.at == now.at,
                 spent: (v: Nat) → Places::has(vs, v) == false → is_spent(after, v) == is_spent(now, v),
+                used: (v: Nat) → Places::has(vs, v) == true → is_spent(after, v) == true,
                 others: (v: Nat) → Places::has(vs, v) == false → Places::has(after.ours, v) == Places::has(now.ours, v),
                 gone: (v: Nat) → Places::has(vs, v) == true → Pair<Places::has(after.ours, v) == false, Places::has(now.ours, v) == true>,
                 distinct: Distinct(vs)
@@ -56,7 +57,7 @@ namespace Native {
 
             theorem hand_on_ok(vs: List<Nat>): (now: Now) → (more: Now → Out) → (c: Raw) → hand_on(vs)(now, more) == Out::ok(c) → Hand_on(vs, now, more, c) {
                 match vs {
-                    Nil => |now, more, c, is| Hand_on::mk(now, Handed_on::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), |_, _| Refl(), |_, _| Refl(), |_, no| impossible_tf(no.symm), ()), is),
+                    Nil => |now, more, c, is| Hand_on::mk(now, Handed_on::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), |_, _| Refl(), |_, no| impossible_tf(no.symm), |_, _| Refl(), |_, no| impossible_tf(no.symm), ()), is),
                     Cons(v, vs) with (ih) => |now, more, c| match e: Places::has(now.ours, v) {
                         false => |is| out_no(is, _),
                         true => |is| {
@@ -66,6 +67,9 @@ namespace Native {
                             Hand_on::mk(h.after, Handed_on::mk(on.size, on.heap, on.places, on.lent, on.things, on.at_, |u, no| {
                                 let n = not_in_cons(v, vs, u, no);
                                 (on.spent(u, n.snd)).trans(has_cons_else(v, map(now.spent, |x: Pair<Nat, Nat>| x.fst), u, n.fst))
+                            }, |u, in_| match is_or_not(u, v) {
+                                Inl(here) => (mapped(is_spent(h.after), here)).trans((on.spent(v, once)).trans(has_cons_here(v, map(now.spent, |x: Pair<Nat, Nat>| x.fst)))),
+                                Inr(other) => on.used(u, (has_cons_else(v, vs, u, other)).symm.trans(in_))
                             }, |u, no| {
                                 let n = not_in_cons(v, vs, u, no);
                                 (on.others(u, n.snd)).trans(without_else(now.ours, v, u, n.fst))
@@ -78,6 +82,13 @@ namespace Native {
                             }, (once, on.distinct)), h.went)
                         }
                     }
+                }
+            }
+
+            theorem still_free({ now, after: Now }, { vs: List<Nat> }, on: Handed_on(now, after, vs), v: Nat, free: is_spent(after, v) == false): is_spent(now, v) == false {
+                match e: Places::has(vs, v) {
+                    true => impossible_tf((on.used(v, e)).symm.trans(free)),
+                    false => (on.spent(v, e)).symm.trans(free)
                 }
             }
 

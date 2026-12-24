@@ -25,6 +25,7 @@ import self::giving_back;
 import self::labels;
 import self::handing_on;
 import self::leaving;
+import self::asks_right;
 
 namespace Native {
     namespace Owning {
@@ -52,6 +53,8 @@ namespace Native {
                 // The old program, for calls that go so deep: what its routines do, and where they ask for memory.
                 does_: Does(),
                 asks: Comes(),
+                one: OneWay(does_),
+                few: Few(does_, asks),
                 plans: Plans(),
                 // The things that this routine is lent.
                 mine: List<Lent>
