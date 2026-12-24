@@ -521,6 +521,14 @@ impl Reader<'_, '_, '_> {
                 // The fields of a held value are found by what they are. Their
                 // spelling as fields has its type in it, in one of many forms.
                 if let View::Held(held) = &view && let Some(made) = self.written_out(held.term, of_struct)? { view = made; }
+                if e.args.is_empty() && matches!(&view, View::Run(_, Run::Cases(on)) if on.extra.is_empty()) {
+                    let inputs = args.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+                    if let Some((head, motive)) = self.taken_apart(of_struct, ls, &inputs[..params], id)? {
+                        let field = self.t.apply(head, &inputs[params..])?;
+                        let key = self.key(field)?;
+                        return Ok(Some(View::Run(key, Run::Cases(Box::new(Cases { family: of_struct, head, motive, arms: vec![], on: view, extra: vec![] })))))
+                    }
+                }
                 match view {
                     View::Make { mut fields, .. } => e.head = fields.swap_remove((id - of_struct - 2) as usize),
                     view => {

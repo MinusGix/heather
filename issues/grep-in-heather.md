@@ -37,6 +37,30 @@ The first larger program. It needs nearly everything that is being built: argume
 
 What had to be written otherwise than one wanted, goes on a list as in [what-would-help.md](../bench/what-would-help.md), and the compiler gets better instead of the program worse.
 
+## Step 1, the program around the search
+
+*From "files, terminal and clock", 2026-12-24, before it is begun.* What [examples/world/grep.hthr](../examples/world/grep.hthr) proves is about any input and any output: `grep_tells` says that `out` was given the lines with the word, and what each answer means. So the compiled program needs no new claims, only things to read from and write to that code can have, and a proof for each that it is what the plain one is.
+
+| | Plain | For code | |
+| --- | --- | --- | --- |
+| **output** | `Buffered` | `Paged`, a page and a count | `Paged::same` is proved |
+| **file** | `Folder` | `StandardDisk` | compiles, one file at a time |
+| **lines** | `Lines`, which joins the end of one piece with the beginning of the next | a page for the line. Bytes go into it until the newline | to do, with a theorem as `Paged::same` |
+| **search** | `has(word, line)`, a `Bool` | passed in, with the proof that it gives the same `Bool` | the session for x86 instructions |
+
+- **A line that doesn't fit into its page is an error,** `line too long`, with status 2. The theorem says so: `Ok` means that every line was looked at.
+- **The search is a value and not a class.** A class is found by its type, and here one program has several searches for one kind of text (one byte, a word, later an automaton):
+
+  ```heather
+  struct Search {
+      in_line: Text → Bool,
+      is: ∀ line: Text, in_line(line) = has(word, line),
+  }
+  ```
+
+- **It needs three pages,** for the file, the line and the output, and a program has one today (`Native::Room`). They could be blocks of the class `Memory` instead, once a program can lend that.
+- **0, 1 or 2** is one `match` in `main`: something was printed, nothing was, or an `Err`.
+
 ## Done when
 
 `hgrep` searches Heather's own repository with the patterns that people use, prints what `rg` prints, takes at most twice as long, and the theorem about the lines is for the bytes of the program.

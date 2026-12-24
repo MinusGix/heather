@@ -115,7 +115,7 @@ struct Reader<'e, 'a, 'b> {
     lanes: u32,
     to_nat: u32,
     /// The types of what a program is lent, where they are in scope.
-    lent: [(Option<u32>, Lent); 4],
+    lent: [(Option<u32>, Lent); 5],
     /// The type inside of them.
     thing: Option<u32>,
     /// `false_elim`, which is a theorem and so has no definition to open.
@@ -168,7 +168,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mut t = Terms::new(el, d)?;
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
-        let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input)]
+        let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input),
+            ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
@@ -921,7 +922,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn end(&mut self, view: View, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
         match (view, &dest.to) {
             (View::Run(_, Run::Cases(cases)), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
-            (View::Run(_, Run::Cases(cases)), _) => self.split(*cases, ty, line, dest),
+            (View::Run(_, Run::Cases(cases)), _) => match self.inward(&cases, ty, line, dest)? {
+                Some(read) => Ok(read),
+                None => self.split(*cases, ty, line, dest),
+            },
             (View::Run(_, Run::Loop { s, r, l, start }), To::Label(_) | To::Each(_)) => self.repeat(s, r, l, start, line, dest),
             (View::Never(h, value), _) => {
                 let (p, env) = (self.program()?, self.t.at(line.scope.env)?);

@@ -1210,14 +1210,14 @@ import std::world::output;
 
 fn main(out: &mut Output, errors: &mut Errors) → u8 {
     let t := b"Hello\n";
-    let n := errors.write(t);
-    let _ := errors.write(drop(t, (n - 3).toNat()));
-    let _ := errors.write(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
-    let _ := errors.write(drop(t, (n + 1).toNat()));
-    let _ := errors.write(take(t, (n + 1).toNat()));
+    let n := errors.call(t);
+    let _ := errors.call(drop(t, (n - 3).toNat()));
+    let _ := errors.call(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
+    let _ := errors.call(drop(t, (n + 1).toNat()));
+    let _ := errors.call(take(t, (n + 1).toNat()));
     match File::send_all(&mut out, b"TEXT") {
-        None => 0,
-        Some(why) => BitVec::resize(why.number, 8),
+        Ok(_) => 0,
+        Err(why) => BitVec::resize(why.number, 8),
     }
 }
 "#;
@@ -1244,18 +1244,18 @@ import std::world::linux;
 import std::world::output;
 import std::world::read;
 
-fn pass<R: Read>(input: &mut R, out: &mut Output) {
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
     for piece in &mut input {
-        let _ := File::send_all(&mut out, piece);
+        out.write(piece?)?;
     }
+    Ok(())
 }
 
 fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
-    pass(&mut input, &mut out);
-    match input.trouble {
-        None => 0,
-        Some(why) => {
-            let _ := errors.write(b"can't read\n");
+    match pass(&mut input, &mut out) {
+        Ok(_) => 0,
+        Err(why) => {
+            let _ := errors.write(b"it stopped\n");
             BitVec::resize(why.number, 8)
         },
     }
@@ -1278,30 +1278,106 @@ fn a_program_reads_its_input_to_the_end() {
     }
     // Linux can't read a directory like a file. That is the error 21.
     let out = start("passes", fs::File::open(&at.0).unwrap().into());
-    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"can't read\n"[..]));
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"it stopped\n"[..]));
+    // Nor is there room on this device. That is the error 28, and the loop is left.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("passes")).stdin(fs::File::open(at.0.join("text")).unwrap()).stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stderr), (Some(28), &b"it stopped\n"[..]));
     // Pieces come as they are written, and not when there is a whole page.
     let slow = Command::new("sh").current_dir(&at.0).args(["-c", "(printf one; sleep 0.2; printf two) | ./passes"]).output().unwrap();
     assert_eq!((slow.status.code(), &*slow.stdout), (Some(0), &b"onetwo"[..]));
     // Any `R: Read` will do, and nothing else is needed.
-    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input { for b in piece { if b = 10 { n := n + 1; } } }\n    BitVec::resize(n, 8)\n}\n");
+    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input {\n        match piece {\n            Ok(t) => { for b in t { if b = 10 { n := n + 1; } } },\n            Err(_) => {},\n        }\n    }\n    BitVec::resize(n, 8)\n}\n");
     at.beside(&["build", "lines.hthr"]);
     fs::write(at.0.join("text"), "a line\n".repeat(1234)).unwrap();
     assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
 }
 
+/// Three files by their names, of which one isn't there. The disk has one page, so one of them is open at a time.
+const SHOWS: &str = r#"import std::std;
+import std::world::disk;
+import std::world::files;
+import std::world::output;
+import std::world::read;
+
+fn print_file<R: Read, D: Files<R>>(disk: &mut D, name: Text, out: &mut Output) → Result<Unit, CopyError> {
+    let mut file := disk.open(name).map_err(CopyError::reading)?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    copied
+}
+
+fn main(out: &mut Output, disk: &mut StandardDisk, errors: &mut Errors) → u8 {
+    let mut status: u8 := 0;
+    for i in (3: u64) {
+        let name := if i = 0 { b"roses" } else { if i = 1 { b"lilies" } else { b"violets" } };
+        match print_file(&mut disk, name, &mut out) {
+            Ok(_) => {},
+            Err(CopyError::reading(why)) => {
+                let _ := errors.write(b"no ");
+                let _ := errors.write(name);
+                let _ := errors.write(b"\n");
+                status := BitVec::resize(why.number, 8);
+            },
+            Err(CopyError::writing(_)) => {
+                return 1;
+            },
+        }
+    }
+    status
+}
+"#;
+
 /// Prints each argument on a line of its own.
 const SAYS: &str = r#"import std::std;
-import std::world::linux;
 import std::world::output;
 import std::world::text;
 
 fn main(args: List<Text>, out: &mut Output) {
     for a in args {
-        let _ := File::send_all(&mut out, a);
-        let _ := File::send_all(&mut out, b"\n");
+        let _ := out.write(a);
+        let _ := out.write(b"\n");
     }
 }
 "#;
+
+#[test]
+fn a_program_shows_files_by_their_names() {
+    let at = Place::new("shows");
+    at.write("shows.hthr", SHOWS);
+    at.beside(&["build", "shows.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
+    at.write("roses", &roses);
+    at.write("violets", "Violets are blue.\n");
+    let start = |to: Stdio| Command::new(at.0.join("shows")).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
+    let out = start(Stdio::piped());
+    assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout), &*out.stderr), (Some(2), format!("{roses}Violets are blue.\n").into(), &b"no lilies\n"[..]));
+    // A directory can be opened, and not read.
+    fs::create_dir(at.0.join("lilies")).unwrap();
+    assert_eq!(start(Stdio::piped()).status.code(), Some(21));
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(start(full.into()).status.code(), Some(1));
+
+    // One that isn't closed, and two at once.
+    let start = &SHOWS[..SHOWS.find("fn print_file").unwrap()];
+    for (second, closes) in [("0", ""), ("match disk.open(b\"roses\") { Ok(_) => 0, Err(_) => 7 }", "disk.close(file);")] {
+        at.write("open.hthr", &format!("{start}fn main(out: &mut Output, disk: &mut StandardDisk) → u8 {{
+    match disk.open(b\"violets\") {{
+        Ok(opened) => {{
+            let mut file := opened;
+            let second: u8 := {second};
+            let _ := copy(&mut file, &mut out);
+            {closes}
+            second
+        }},
+        Err(_) => 1,
+    }}
+}}\n"));
+        let (good, said) = at.heather(&["build", "open.hthr"]);
+        assert!(!good && said.contains("Are two files open at once, or is one not closed?"), "{said}");
+    }
+}
 
 #[test]
 fn a_program_gets_its_arguments() {
@@ -1324,12 +1400,13 @@ fn a_program_gets_its_arguments() {
     // With all else that a program can get, in another order. Its own memory comes first in the call then.
     let imports = SAYS.split("fn main").next().unwrap().trim_end();
     at.write("all.hthr", &format!("{imports}
+import std::world::error;
 import std::world::read;
 
-fn main<R: Read>(errors: &mut Errors, input: &mut R, args: List<Text>, out: &mut Output) → u8 {{
-    for a in args {{ let _ := errors.write(a); }}
-    for piece in &mut input {{ let _ := File::send_all(&mut out, piece); }}
-    BitVec::ofNat(len(args))
+fn main<R: Read>(errors: &mut Errors, input: &mut R, args: List<Text>, out: &mut Output) → Result<u8, Error> {{
+    for a in args {{ errors.write(a)?; }}
+    for piece in &mut input {{ out.write(piece?)?; }}
+    Ok(BitVec::ofNat(len(args)))
 }}
 "));
     at.beside(&["build", "all.hthr"]);
@@ -1342,8 +1419,8 @@ fn main<R: Read>(errors: &mut Errors, input: &mut R, args: List<Text>, out: &mut
 #[test]
 fn a_program_says_what_went_wrong() {
     let at = Place::new("fails");
-    let imports = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::linux;\nimport std::world::output;\nimport std::world::text;\n\n";
-    at.write("says.hthr", &format!("{imports}fn main(out: &mut Output) → Result<Unit, Error> {{ ok_unless(File::send_all(&mut out, b\"Hello!\\n\")) }}\n"));
+    let imports = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::output;\nimport std::world::text;\n\n";
+    at.write("says.hthr", &format!("{imports}fn main(out: &mut Output) → Result<Unit, Error> {{ out.write(b\"Hello!\\n\") }}\n"));
     at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
     let says = |out: Stdio| Command::new(at.0.join("says")).stdout(out).output().unwrap();
@@ -1370,16 +1447,13 @@ fn a_program_leaves_a_loop_with_its_error() {
     let at = Place::new("echo");
     at.write("echo.hthr", r#"import std::std;
 import std::world::error;
-import std::world::linux;
 import std::world::output;
 import std::world::text;
 
-fn Output::print(self: &mut Output, t: Text) → Result<Unit, Error> { ok_unless(File::send_all(&mut self, t)) }
-
 fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
     for a in args {
-        out.print(a)?;
-        out.print(b"\n")?;
+        out.write(a)?;
+        out.write(b"\n")?;
     }
     Ok(())
 }
@@ -1412,7 +1486,7 @@ fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output` and `errors: &mut Errors`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
         ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),

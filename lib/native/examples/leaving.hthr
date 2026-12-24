@@ -1,7 +1,9 @@
 // Functions that `return`, `e?` and `break` leave early.
 import std::word;
+import std::world::output;
 import native::native;
 import native::forms;
+import native::lent;
 
 fn next(o: Option<u64>) → Option<u64> {
     let x := o?;
@@ -66,3 +68,34 @@ fn steps(n, limit: u64) → Option<u64> {
 }
 
 fn steps::native → Native(steps) { by read }
+
+// Also out of a loop in a function that is lent a thing. What comes back then has the thing in it, so nothing can hold it as
+// a choice, and each way out goes where it leads at once.
+fn dots(out: &mut Output, xs: List<u8>, n: u64, stop: u8, fits: n.toNat() = len(xs)) → Option<u64> {
+    let mut i: u64 := 0;
+    for x in xs {
+        if x == stop {
+            return Some(i);
+        }
+        let _ := out.call(b".");
+        i + = 1;
+    }
+    None
+}
+
+fn dots::native → Native(dots) { by read }
+
+// The loop doesn't use the thing here.
+fn place_of(out: &mut Output, xs: List<u8>, stop: u8) → u8 {
+    let mut i: u8 := 0;
+    for x in xs {
+        if x == stop {
+            return i;
+        }
+        i + = 1;
+    }
+    let _ := out.call(b"none\n");
+    255
+}
+
+fn place_of::native → Native(place_of) { by read }

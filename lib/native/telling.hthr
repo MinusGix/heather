@@ -9,9 +9,9 @@ import self::lent;
 import self::forms;
 import self::sending;
 
-fn Errors::send_number(self: &mut Errors, n: u64) → Option<Error> { File::send_number(&mut self, n) }
+fn Errors::send_number(self: &mut Errors, n: u64) → Result<Unit, Error> { File::send_number(&mut self, n) }
 
-fn Errors::send_error(self: &mut Errors, why: Error) → Option<Error> { File::send_error(&mut self, why) }
+fn Errors::send_error(self: &mut Errors, why: Error) → Result<Unit, Error> { File::send_error(&mut self, why) }
 
 theorem Errors::sends_number(out: Errors, n: u64): File::send_number(out, n) = Errors::send_number(out, n) { Refl() }
 

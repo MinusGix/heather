@@ -1,13 +1,18 @@
 // A small `cat`, from Heather to the machine that runs it: the input goes to the output, a piece
 // at a time. `heather build` writes all but the first function by itself, for any `main`.
 import std::core;
+import std::core::result::{ Result };
+import std::core::source;
 import std::num::nat;
+import std::world::error;
 import std::world::input;
 import std::world::linux;
 import std::world::output;
 import std::world::read;
+import std::world::read::{ Input::new, Read };
 import std::world::text;
 import std::world::thing;
+import std::world::write;
 import x86::Config::Config;
 import x86::Thread::Proceeds;
 import x86::Thread::Start;
@@ -35,26 +40,30 @@ import native::machine::room;
 import native::machine::names;
 import native::machine::parts;
 
-fn pass<R: Read>(input: &mut R, out: &mut Output) {
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
     for piece in &mut input {
-        let _ := File::send_all(&mut out, piece);
+        out.write(piece?)?;
     }
+    Ok(())
 }
 
-// The same with a page for what comes in.
-fn pass_with(page: Text, input: Native::Unread, out: Output) → Pair<Native::Unread, Output> {
+// The same with a page for what comes in, and the status of the program.
+fn pass_with(page: Text, input: Native::Unread, out: Output) → Pair<u8, Pair<Native::Unread, Output>> {
     let mut from := Input::new(File { raw: StandardInput { thing: input.thing, page: page } });
     let mut out := out;
-    pass(&mut from, &mut out);
-    (Native::Unread { thing: from.inner.raw.thing }, out)
+    let status: u8 := match pass(&mut from, &mut out) {
+        Ok(_) => 0,
+        Err(_) => 1,
+    };
+    (status, (Native::Unread { thing: from.inner.raw.thing }, out))
 }
 
 fn pass::native → Native(pass_with) { by read }
 
 namespace Native {
-    fn pass_parts → List<Part> { [part(fill::native), part(write::native), part(Output::send_all::native), part(pass::native)] }
+    fn pass_parts → List<Part> { [part(fill::native), part(write::native), part(Output::write::native), part(pass::native)] }
 
-    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096, false), [Lent::input, Lent::output], false) }
+    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096, false), [Lent::input, Lent::output], true) }
 
     // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first,
     // and it may take a tenth of the steps.
@@ -64,9 +73,9 @@ namespace Native {
 
     fn output_of(o: World) → Output { Output { thing: o.thing(About::output) } }
 
-    fn pass_after(page: Text, o: World) → Vals(back_types(false, [Lent::input, Lent::output])) {
-        let after := pass_with(page, input_of(o), output_of(o));
-        (after.fst.thing, (after.snd.thing, ()))
+    fn pass_after(page: Text, o: World) → Vals(back_types(true, [Lent::input, Lent::output])) {
+        let (status, (input, out)) := pass_with(page, input_of(o), output_of(o));
+        (status, (input.thing, (out.thing, ())))
     }
 
     // How the things are after `pass`.
@@ -77,7 +86,7 @@ namespace Native {
         let program := program_of(pass_program.parts);
         have fills: LinkedCode(_, _, fill::native, program) := link(fill::native, program, Refl(), Refl());
         have writes: LinkedCode(_, _, write::native, program) := link(write::native, program, Refl(), Refl());
-        have sends: LinkedCode(_, _, Output::send_all::native, program) := link(Output::send_all::native, program, Refl(), (writes, ()));
+        have sends: LinkedCode(_, _, Output::write::native, program) := link(Output::write::native, program, Refl(), (writes, ()));
         have linked: LinkedCode(_, _, pass::native, program) := link(pass::native, program, Refl(), (fills, (sends, ())));
         Standalone::Does::mk(⟨_, Refl()⟩, λ o _ m => along(λ(page: Text) => Returns(program)(pass_program.routine, main_given(pass_program.room, pass_program.lent, m, o), Inl(pass_after(page, o))), m.zeros, runs(pass::native, program, linked)(m.xs, (page_small(m.xs, m.long), ()), input_of(o), ((), ()), output_of(o), ((), ()))))
     }

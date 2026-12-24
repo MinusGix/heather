@@ -36,7 +36,7 @@ reviewed: 2026-12-24
 Numbers in ℕ kept in words [wait](../docs/native/numbers-in-words.md) until a real program asks for them. Questions 25, 26 and 29 to 31 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
-`echo` with `out.print(a)?` compiles. When `write` itself returns a `Result`, it takes that name: [who does what](../docs/language/outside-world-design.md#what-a-compiled-program-needs).
+`echo` with `out.write(a)?` compiles: [who does what](../docs/language/outside-world-design.md#what-a-compiled-program-needs).
 `examples/world/cat.hthr` as a program of its own: [[executables-without-a-linker]] lists what is missing, in order. The first is `Buffered`.
 After that, tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 

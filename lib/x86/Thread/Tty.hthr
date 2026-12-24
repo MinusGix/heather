@@ -2,6 +2,7 @@
 // thing, so its calls are in one list, and one sees there that a question was asked before the program waited.
 // This file is ours.
 import std::core::loop::{ chain };
+import std::core::result::{ Result };
 import std::data::list::list;
 import std::num;
 import std::world;
@@ -181,13 +182,14 @@ instance Talk<Counted<Tty>> {
 namespace Tty {
     fn opened(number: Bits(64), answers: List<Linux::Reply>) → File<Counted<Tty>> { File { raw: Counted { raw: Tty { number: number, thing: Thing { answers: answers, asked: Nil } }, sent: Nil } } }
 
-    fn greet<T: Terminal, X>(terminal: &mut T, others: &mut X) → u8 {
-        match ask(&mut terminal, b"Who is there? ") {
-            None => 1,
+    fn greet<T: Terminal, E, X>(terminal: &mut T, errors: &mut E, others: &mut X) → Result<u8, Error> {
+        let name := ask(&mut terminal, b"Who is there? ")?;
+        match name {
+            None => Ok(1),
             Some(name) => {
-                terminal.write(b"Hello, ");
-                terminal.write(name);
-                0
+                terminal.write(b"Hello, ")?;
+                terminal.write(name)?;
+                Ok(0)
             }
         }
     }
@@ -202,7 +204,8 @@ namespace Tty {
     theorem in_turn: {
         let mut tty := opened(3, answers);
         let mut others := ();
-        let status := talk(Conversation { main: greet }, &mut tty, &mut others);
+        let mut errors := b"";
+        let status := talk(Conversation { main: greet }, b"greet", &mut tty, &mut errors, &mut others);
         status = 0 ∧ tty.raw.raw.thing.asked = [Linux::Request::write(3, b"Who is there? "), Linux::Request::write(3, b"there? "), Linux::Request::read(3, 4096), Linux::Request::read(3, 4096), Linux::Request::write(3, b"Hello, Ada\n")]
     } { ⟨Refl(), Refl()⟩ }
 }

@@ -1157,8 +1157,6 @@ struct Elab<'a, 'b> {
     // What this place can leave: the function, and the loops in it that can
     // end early. Nothing in a function without `return` or `?`.
     targets: Vec<leave::Target>,
-    /// For the next loop: what it takes from.
-    taken: Option<leave::Taken>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
@@ -1230,7 +1228,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ran: vec![],
             open: vec![],
             ends: vec![],
-            targets: vec![], taken: None,
+            targets: vec![],
             moved: vec![],
             equations: vec![],
             arms: vec![],
