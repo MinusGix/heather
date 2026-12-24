@@ -111,6 +111,7 @@ And what it is made of:
 | [native/counting](native/counting.hthr) | finds the loops that count up, with [facts](native/facts.hthr), [notes](native/notes.hthr), [steps](native/steps.hthr) and [labels](native/labels.hthr) |
 | [native/calls](native/calls.hthr) | the time of a call |
 | [native/model](native/model.hthr) | models with a state |
+| [processor](processor.hthr) | about how many cycles a loop takes on a processor that does several instructions at once. [Choices](processor/choices.hthr) uses it: is a jump faster here, or a choice without one? |
 
 ## The tools
 

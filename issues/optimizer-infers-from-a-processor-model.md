@@ -18,9 +18,44 @@ if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }
 Minus agreed to this mark on 24 December 2026, and added that it must not replace a compiler that finds this out by itself. The previous toolchain had
 a model of the processor, and used it to choose and to fetch memory early. That should come back.
 
+## The model is there
+
+[`lib/std/cost/processor.hthr`](../lib/std/cost/processor.hthr) computes about how many cycles a loop takes, and [its design](../docs/native/processor-model-design.md) goes through the search and the merge from start to end.
+A round is a list of steps: which part of the processor, how long, what it reads and gives, and how often it is guessed wrong.
+
+```heather
+golden_cove.for_100(round)                        // about how many cycles 100 rounds take
+golden_cove.pays_from(by_jump, by_choice)         // from how many wrong guesses in 100 on the choice is faster
+```
+
+The second one is what to ask, since it needs no knowledge of the data. [choices.hthr](../lib/std/cost/processor/choices.hthr) has three loops written out:
+
+| | with a jump | without | faster without from | measured |
+| --- | --: | --: | --: | --- |
+| a search, cycles for a round, half of the guesses wrong | 16 | 10 | 30 of 100 | a whole search: 214 and 52 |
+| a merge that is easy to guess | 1.5 | 9 | 40 | 2.7 and 11.1 |
+| `a \|\| b` with a jump for each, a third wrong | 7.8 | 4 | 20 | 8.3 and 3.6 |
+
+**What to do in the optimizer:**
+
+1. A function from `Op` to a `Step`, beside `usual_price`. The design has [the table](../docs/native/processor-model-design.md#the-two-sizes).
+2. For a test whose arms are straight: the steps of the round with a jump, and those with a choice. Then `pays_from`, against a guess of how often the test goes wrong: 50 if the loop halves what is left, 10 otherwise, and 50 with the mark. That gives a choice for `lower_bound` and a jump for `merge`.
+3. The same for the second part of `a || b`, in place of `apart_enough`.
+4. The report: both numbers with "about", and the last column as advice.
+
+It takes 2 to 3 ms in the checker for a loop of 10 steps, and up to 20 ms for one of 70. So ask it for loops, and not for every test.
+
+**Don't ask it** about differences below a fifth. It is off by 18% on average. And it is wrong about two things: a merge that nobody can guess (it says that a choice wins, and there is no difference), and the next point.
+
+## Two findings from the race for the optimizer
+
+- **A test that never fails isn't free.** `partition` in [quicksort](../bench/programs/quicksort/quicksort.hthr) asks `lo <= i && i <= j` in each round, for `omega`. Without `i <= j` ([by hand](../bench/what-if/never_false/quicksort.s)), a word takes 163 to 166 cycles in place of 179, and 161 without both. gcc needs 145. So half of the distance is there. In `lower_bound`, the optimizer finds that such a test holds, and leaves it out.
+  Here it would have to see that `i` and `j` start equal, that `j` grows in each round, and `i` by at most as much.
+- **A way through a loop with fewer jumps that are taken.** In `parse_decimal` each digit takes two, over code for the largest numbers that hardly ever runs, and gcc's takes one. With up to 300 numbers both take 31 to 34 cycles for a number. With 1,200, ours takes 60 and gcc's 40. The likely reason: the processor remembers a limited number of jumps, and ours fill that memory twice as fast. The replay shows the same slowdown. The arm that seldom runs should be out of the way, behind the loop. Not tried by hand yet.
+
 ## Where the simple picture is wrong
 
-These are measured, and a model that is worth having gets them right:
+These were measured before the model was there:
 
 - **The same merge** of 131,072 words, which the processor can't learn, takes 11.2 cycles with a jump and 11.0 without. So "nobody can guess this test" isn't enough for a choice. In both, the chosen place says what is loaded next, so with a choice each round waits for the load of the one before. In a search the choice wins in spite of that, and in a merge it doesn't. Saying why, in numbers, is the first task of the model.
 - **A search in 4 million words** takes 1007 cycles with a jump and 953 without. A jump that is guessed right has already asked for the next word, and that is worth nearly as much as the wrong guesses cost.

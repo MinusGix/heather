@@ -4,6 +4,8 @@
     scripts/clock                  replay each program of the race in the model, and compare with the processor
     scripts/clock sum quicksort    only these
     scripts/clock --why sum        the instructions of its Heather version, and what the model says of each
+    scripts/clock --versions heather --without 40251f,402522 quicksort
+                                   what if these two instructions did nothing? --why shows their places
     scripts/clock --size 1         with the second size of data, and not the first
     scripts/clock --small          the small model in lib/std/cost/processor.hthr, for the loop with the most rounds
     scripts/clock --measure        the short loops of bench/clock/snippets.txt, on this processor and in the model
@@ -189,14 +191,15 @@ def disassembled(exe, *where):
     return code
 
 
-def write_steps(reader, exe, ran, path):
-    """The steps for the places that ran, and what is written at each."""
+def write_steps(reader, exe, ran, path, without=()):
+    """The steps for the places that ran, and what is written at each. Nothing is done at the places `without`."""
     code = disassembled(exe)
     # A table among the code can make objdump start in the middle of an instruction.
     while missing := sorted(ran - code.keys()):
         for at, what in disassembled(exe, f"--start-address={missing[0]}", f"--stop-address={missing[0] + 4096}").items():
             if at in ran and at in code: break
             code[at] = what
+    code.update((at, ("nop", *code[at][1:])) for at in without if at in ran)
     lines, steps = [], {}
     for at, after, s in reader.steps([(at, *code[at]) for at in sorted(ran)]):
         if "unknown" in s:
@@ -328,7 +331,7 @@ def measure(tool, costs):
     return "\n".join(lines) + f"\n\n{len(logs)} loops, off by a factor of {math.exp(sum(logs) / len(logs)):.2f} in the middle, and {sum(l < math.log(1.1) for l in logs)} by less than a tenth."
 
 
-def replay(tool, costs, exe, size, small=False, enough=ENOUGH):
+def replay(tool, costs, exe, size, small=False, enough=ENOUGH, without=()):
     """What the model says for one version of a program: (cycles, wrong guesses, [(place, instruction, times, waited, wrong)])."""
     place = OUT / f"{exe.parent.name}-{exe.name}-{size}"
     trace = place.with_suffix(".trace")
@@ -338,7 +341,7 @@ def replay(tool, costs, exe, size, small=False, enough=ENOUGH):
         with open(trace, "rb") as told: done = subprocess.run([tool, *args], stdin=told, capture_output=True, text=True)
         if done.returncode: raise SystemExit(f"{exe}: {done.stderr}")
         return done.stdout.splitlines()
-    texts, steps = write_steps(Reader(costs), exe, {int(a, 16) for a in ask("places")}, place.with_suffix(".steps"))
+    texts, steps = write_steps(Reader(costs), exe, {int(a, 16) for a in ask("places")}, place.with_suffix(".steps"), without)
     first, *rest = ask(OUT / "costs", place.with_suffix(".steps"))
     w = first.split()
     if small:
@@ -365,10 +368,10 @@ Two that differ by more than a tenth are in the right order:
 - two programs of ours: {order(itertools.combinations(ours, 2))}"""
 
 
-def clock(jobs, sizes, tool, costs):
+def clock(jobs, sizes, tool, costs, without=()):
     """{(program, version): (cycles in the model, wrong guesses, where)}, each for one item."""
     def work(j):
-        cycles, wrong, where = replay(tool, costs, RACE / j[0] / j[1], sizes[j]["size"])
+        cycles, wrong, where = replay(tool, costs, RACE / j[0] / j[1], sizes[j]["size"], without=without)
         return cycles / sizes[j]["items"], wrong / sizes[j]["items"], where
     with futures.ThreadPoolExecutor(os.cpu_count()) as pool: return dict(zip(jobs, pool.map(work, jobs)))
 
@@ -424,6 +427,7 @@ def main():
     args.add_argument("--measure", action="store_true")
     args.add_argument("--write", action="store_true")
     args.add_argument("--size", type=int, default=0)
+    args.add_argument("--without", default="")
     args.add_argument("--versions", default="heather,gcc,rust")
     args.add_argument("--processor", default="golden_cove")
     args = args.parse_args()
@@ -440,7 +444,7 @@ def main():
     jobs = list(sizes)
     if args.write: return page(jobs, sizes, tool, costs)
     print(f"{'':25}{'model':>9}{'processor':>11}{'':>8}  " + ("how much of what runs is in this loop" if args.small else "wrong guesses for an item"))
-    found = small(jobs, sizes, tool, costs) if args.small else clock(jobs, sizes, tool, costs)
+    found = small(jobs, sizes, tool, costs) if args.small else clock(jobs, sizes, tool, costs, [int(a, 16) for a in args.without.split(",") if a])
     for (p, v), f in found.items():
         real = sizes[p, v]["cycles"]
         print(f"{p if v == versions[0] else '':16}{v:9}{f[0]:9.2f}{real:11.2f}{f[0] / real:7.2f}x  " + (f"{f[1]:.0%}" if args.small else f"{f[1]:.3f}"))

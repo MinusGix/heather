@@ -14,8 +14,8 @@
 // So an optimizer that takes 50 for a loop that halves what is left, and 10 for everything else, gets a
 // choice in the search and a jump in the merge, and nobody has to mark anything.
 //
-// Measured, on data like that: a merge takes 2.7 with a jump and 10.4 with a choice, and `a || b` takes 8.3
-// with two jumps and 3.6 with one. A whole search takes 212 and 51. There the choice wins by more than this says,
+// Measured, on data like that: a merge takes 2.7 with a jump and 11 with a choice, and `a || b` takes 8.3
+// with two jumps and 3.6 with one. A whole search takes 214 and 52. There the choice wins by more than this says,
 // since one search doesn't wait for the one before, and the model only sees one.
 import std::cost::processor;
 import std::num;

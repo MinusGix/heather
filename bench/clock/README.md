@@ -21,6 +21,7 @@ The race makes the programs and measures them, and `scripts/clock` runs each one
 | --- | --- |
 | `scripts/clock` | each program in the model, next to the processor |
 | `scripts/clock --why sum` | for each instruction of our version: how often it runs, how long it waits, and how often it is a wrong guess |
+| `scripts/clock --versions heather --without 40251f,402522 quicksort` | what if the instructions at these two places did nothing? `--why` shows the places |
 | `scripts/clock --small` | only the loop with the most rounds, in the [small model](../../lib/std/cost/processor.hthr) that Heather computes with |
 | `scripts/clock --size 1` | with data for the second cache |
 | `scripts/clock --measure` | the [short loops](snippets.txt), on this processor and in the model |
@@ -55,6 +56,11 @@ A table is a start and no more. LLVM's says that an address with a scale, `[b + 
 
 Copy `golden_cove.toml`, run `scripts/race` and `scripts/clock --measure --processor NAME` on that machine, and correct a number wherever the last column says something. The short loops come first, since each is about one number.
 Never correct a number for one program of the race.
+
+## Where it is wrong
+
+- **A jump that is never taken** costs nothing in the model. In quicksort, where the other jumps are hard to guess, it costs 0.9 cycles each time. [How that was found](../../docs/native/processor-model-design.md#a-second-example-why-quicksort-is-slower-than-gccs)
+- `merge` is 1.2 to 1.5 times too slow in the model, for all three languages, and `utf8_valid` of ours 1.3 times. The jumps of both are nearly all learned by heart, and the model learns them less well than the processor.
 
 ## What it leaves out
 
