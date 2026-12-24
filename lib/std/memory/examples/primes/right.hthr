@@ -42,14 +42,14 @@ theorem or_none(b: Bool): (b || false) = b {
 
 theorem divided_same(ps: List<u64>, n: u64): divided_in(ps, n) = divided(Vec::mk(ps), n) {
     let f: u64 → Bool := λ(p: u64) => n % p == 0;
-    trans(_, _, _, sym(_, _, or_none(_)), Loop::each_same(divided_in::loop(n), Refl(), λ rest found => found || list_any_bit(rest, f), λ p rest found => trans(_, _, _, found_one(f(p), found, list_any_bit(rest, f)), cong(λ(b: Bool) => found || b, _, _, sym(_, _, any_next(p, rest, f)))), ps, false))
+    or_none(_).symm.trans(Loop::each_same(divided_in::loop(n), Refl(), λ rest found => found || list_any_bit(rest, f), λ p rest found => Eq::trans(found_one(f(p), found, list_any_bit(rest, f)), cong(λ(b: Bool) => found || b, _, _, any_next(p, rest, f))), ps, false))
 }
 
 // # What is printed
 // `after` was asked for everything that `out` was asked for, and perhaps for more.
 fn Began(out, after: Output) → Sort { ∃ rest: List<Linux::Request>, after.thing.asked = append(out.thing.asked, rest) }
 
-theorem Began::none(out: Output): Began(out, out) { ⟨Nil, sym(_, _, append_nil(_))⟩ }
+theorem Began::none(out: Output): Began(out, out) { ⟨Nil, append_nil(_).symm⟩ }
 
 theorem Began::then({ a, b, c: Output }, first: Began(a, b), next: Began(b, c)): Began(a, c) {
     have ⟨xs, one⟩ := first;
@@ -162,7 +162,7 @@ theorem Along::start<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, 
     Going::mk(Nil, Lies::new(now), le_refl(0), λ i none => {
         have is: i = 0 := BitVec::toNat_inj(_, _, none);
         rw(is);
-        sym(_, _, print_primes_is(limit, out))
+        print_primes_is(limit, out)
     })
 }
 

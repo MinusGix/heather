@@ -34,7 +34,7 @@ namespace Native {
                             None => Refl(),
                             Some(q) => {
                                 let ⟨c, e⟩ = h;
-                                chain(Places::mapped(|o: Option<Places::Path()>| Places::outward(S, Places::inner_ref(o)), e), Places::mapped(Places::Cell::ref, (Places::inner_some(q, c, e)).snd))
+                                Places::mapped(|o: Option<Places::Path()>| Places::outward(S, Places::inner_ref(o)), e).trans(Places::mapped(Places::Cell::ref, (Places::inner_some(q, c, e)).snd))
                             }
                         },
                         node(cells) => match count(cells) {
@@ -59,9 +59,9 @@ namespace Native {
             // One place of the two, in the tree before.
             theorem swapped_at(S: Nat → Places::Cell, t: Places::Tree(), o, x: Thing, tree: Same_tree(t, o), j: Nat, low: j < 2, c, rest: Places::Path(), some: Some(c) == Some(Nil) → Empty, spot: S(j) == Places::Cell::ref(c), at_: find(c)(o) == Some(x), stored: (q: Places::Path()) → Places::Ours(2, S, q) → Places::Covered(2, S, t(Places::outer(S)(q)))): Places::outward(S, Places::inside(2, S, t)(append(rest, [j]))) == cell_if(find(rest)(x)) {
                 let ours = Places::Ours::mk(j, rest, low, Refl(), last_ref(S, j, c, spot, rest));
-                have out: Places::outer(S)(append(rest, [j])) == append(rest, c) := chain(Places::outer_in(S, rest, j), Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot));
-                have cell: t(Places::outer(S)(append(rest, [j]))) == cell_if(find(rest)(x)) := chain(Places::mapped(t, out), chain(tree(_), chain(tree_is(o, _, |e| over_some(rest, c, some, e)), Places::mapped(cell_if, find_further(rest, c, o, x, at_)))));
-                chain(Places::mapped(Places::outward(S), chain(Places::inside_in(S, t, ours), Places::mapped(Places::into(2, S), cell))), back_covered(2, S, find(rest)(x), Places::along(Places::Covered(2, S), cell, stored(_, ours))))
+                have out: Places::outer(S)(append(rest, [j])) == append(rest, c) := Places::outer_in(S, rest, j).trans(Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot));
+                have cell: t(Places::outer(S)(append(rest, [j]))) == cell_if(find(rest)(x)) := Places::mapped(t, out).trans(tree(_).trans(tree_is(o, _, |e| over_some(rest, c, some, e)).trans(Places::mapped(cell_if, find_further(rest, c, o, x, at_)))));
+                Places::mapped(Places::outward(S), Places::inside_in(S, t, ours).trans(Places::mapped(Places::into(2, S), cell))).trans(back_covered(2, S, find(rest)(x), Places::along(Places::Covered(2, S), cell, stored(_, ours))))
             }
 
             theorem not_under_two(m: Nat, h: Succ(Succ(m)) < 2): Empty { by omega }
@@ -71,11 +71,11 @@ namespace Native {
                 |z| {
                     let one = put(c)(y, o);
                     let new = put(d)(x, one);
-                    have still_d: find(d)(one) == Some(y) := chain(read_apart(c, d)(y, o, apart), at_d);
+                    have still_d: find(d)(one) == Some(y) := read_apart(c, d)(y, o, apart).trans(at_d);
                     let on: (m: Option<Places::Path()>) → Places::Inner(2, S, z, m) → Places::from_path(m, t(z), |q| Places::outward(S, Places::inside(2, S, t)(Places::crossed(q)))) == tree_of(new)(z) = |_, i| match i {
                         elsewhere(no) => {
-                            let out = |j: Nat, low: j < 2, e: Places::Path(), spot: S(j) == Places::Cell::ref(e), u: Places::Under(z, e)| no(append(u.witness, [j]), Places::Ours::mk(j, u.witness, low, Refl(), last_ref(S, j, e, spot, u.witness)), chain(Places::outer_in(S, u.witness, j), chain(Places::mapped(|v: Places::Cell| append(u.witness, Places::place_of(v)), spot), u.proof)));
-                            chain(tree(z), same_at(o, new, z, flip(chain(cell_unwritten(one, y, x, d, z, still_d, |u| out(1, by omega, d, spot_d, u)), cell_unwritten(o, x, y, c, z, at_c, |u| out(0, by omega, c, spot_c, u))))))
+                            let out = |j: Nat, low: j < 2, e: Places::Path(), spot: S(j) == Places::Cell::ref(e), u: Places::Under(z, e)| no(append(u.witness, [j]), Places::Ours::mk(j, u.witness, low, Refl(), last_ref(S, j, e, spot, u.witness)), Places::outer_in(S, u.witness, j).trans(Places::mapped(|v: Places::Cell| append(u.witness, Places::place_of(v)), spot).trans(u.proof)));
+                            tree(z).trans(same_at(o, new, z, cell_unwritten(one, y, x, d, z, still_d, |u| out(1, by omega, d, spot_d, u)).trans(cell_unwritten(o, x, y, c, z, at_c, |u| out(0, by omega, c, spot_c, u)))))
                         },
                         lent(q, ours, is_) => {
                             let rest = ours.rest;
@@ -83,17 +83,17 @@ namespace Native {
                             have low := ours.low;
                             match j_: ours.j {
                                 Zero => {
-                                    have z_: append(rest, c) == z := chain(flip(chain(Places::outer_in(S, rest, 0), Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot_c))), chain(Places::mapped(Places::outer(S), q_), is_));
-                                    have small: Places::outward(S, Places::inside(2, S, t)(Places::crossed(q))) == cell_if(find(rest)(y)) := chain(Places::mapped(|q: Places::Path()| Places::outward(S, Places::inside(2, S, t)(q)), chain(Places::mapped(Places::crossed, flip(q_)), crossed_first(rest))), swapped_at(S, t, o, y, tree, 1, by omega, d, rest, some_d, spot_d, at_d, stored));
-                                    have typed: tree_of(new)(append(rest, c)) == cell_if(find(rest)(y)) := chain(tree_is(new, _, |e| over_some(rest, c, some_c, e)), chain(cell_unwritten(one, y, x, d, append(rest, c), still_d, |u| not_two(rest, c, d, u, apart)), cell_written(o, x, y, c, rest, at_c)));
-                                    chain(small, chain(flip(typed), Places::mapped(tree_of(new), z_)))
+                                    have z_: append(rest, c) == z := Eq::trans(Places::outer_in(S, rest, 0).trans(Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot_c)), Places::mapped(Places::outer(S), q_).trans(is_));
+                                    have small: Places::outward(S, Places::inside(2, S, t)(Places::crossed(q))) == cell_if(find(rest)(y)) := Eq::trans(Places::mapped(|q: Places::Path()| Places::outward(S, Places::inside(2, S, t)(q)), Eq::trans(Places::mapped(Places::crossed, q_), crossed_first(rest))), swapped_at(S, t, o, y, tree, 1, by omega, d, rest, some_d, spot_d, at_d, stored));
+                                    have typed: tree_of(new)(append(rest, c)) == cell_if(find(rest)(y)) := tree_is(new, _, |e| over_some(rest, c, some_c, e)).trans(cell_unwritten(one, y, x, d, append(rest, c), still_d, |u| not_two(rest, c, d, u, apart)).trans(cell_written(o, x, y, c, rest, at_c)));
+                                    small.trans(Eq::trans(typed, Places::mapped(tree_of(new), z_)))
                                 },
                                 Succ(k) => match k_: k {
                                     Zero => {
-                                        have z_: append(rest, d) == z := chain(flip(chain(Places::outer_in(S, rest, 1), Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot_d))), chain(Places::mapped(Places::outer(S), q_), is_));
-                                        have small: Places::outward(S, Places::inside(2, S, t)(Places::crossed(q))) == cell_if(find(rest)(x)) := chain(Places::mapped(|q: Places::Path()| Places::outward(S, Places::inside(2, S, t)(q)), chain(Places::mapped(Places::crossed, flip(q_)), crossed_second(rest))), swapped_at(S, t, o, x, tree, 0, by omega, c, rest, some_c, spot_c, at_c, stored));
-                                        have typed: tree_of(new)(append(rest, d)) == cell_if(find(rest)(x)) := chain(tree_is(new, _, |e| over_some(rest, d, some_d, e)), cell_written(one, y, x, d, rest, still_d));
-                                        chain(small, chain(flip(typed), Places::mapped(tree_of(new), z_)))
+                                        have z_: append(rest, d) == z := Eq::trans(Places::outer_in(S, rest, 1).trans(Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot_d)), Places::mapped(Places::outer(S), q_).trans(is_));
+                                        have small: Places::outward(S, Places::inside(2, S, t)(Places::crossed(q))) == cell_if(find(rest)(x)) := Eq::trans(Places::mapped(|q: Places::Path()| Places::outward(S, Places::inside(2, S, t)(q)), Eq::trans(Places::mapped(Places::crossed, q_), crossed_second(rest))), swapped_at(S, t, o, x, tree, 0, by omega, c, rest, some_c, spot_c, at_c, stored));
+                                        have typed: tree_of(new)(append(rest, d)) == cell_if(find(rest)(x)) := tree_is(new, _, |e| over_some(rest, d, some_d, e)).trans(cell_written(one, y, x, d, rest, still_d));
+                                        small.trans(Eq::trans(typed, Places::mapped(tree_of(new), z_)))
                                     },
                                     Succ(m) => {
                                         false_elim(not_under_two(m, low))
@@ -128,18 +128,18 @@ namespace Native {
                 let swaps = Z.swaps(c, s, Refl(), lends, known);
                 let there_: (j: Nat) → (low: j < 2) → (d: Places::Path()) → (t: Thing) → S(j) == Places::Cell::ref(d) → s.tree(d) == cell_of(t) → Pointer(t) → Places::There((Places::enter(c, s)).tree, [j]) = |j, low, d, t, spot, cell, holds, no| {
                     let ours = Places::Ours::mk(j, Nil, low, Refl(), last_ref(S, j, d, spot, Nil));
-                    have at_: s.tree(Places::outer(S)([j])) == cell_of(t) := chain(Places::mapped(s.tree, chain(Places::outer_in(S, Nil, j), Places::mapped(Places::place_of, spot))), cell);
-                    pointer_there(2, S, t, holds, chain(flip(chain(Places::inside_in(S, s.tree, ours), Places::mapped(Places::into(2, S), at_))), no))
+                    have at_: s.tree(Places::outer(S)([j])) == cell_of(t) := Places::mapped(s.tree, Places::outer_in(S, Nil, j).trans(Places::mapped(Places::place_of, spot))).trans(cell);
+                    pointer_there(2, S, t, holds, Eq::trans(Places::inside_in(S, s.tree, ours).trans(Places::mapped(Places::into(2, S), at_)), no))
                 };
                 let run = swaps.snd((there_(0, by omega, one.c, one.thing, one.reg, one.cell, one.holds), there_(1, by omega, two.c, two.thing, two.reg, two.cell, two.holds)));
                 let t = Places::leave(c, s, Places::State::mk((Places::enter(c, s)).regs, |z| (Places::enter(c, s)).tree(Places::crossed(z))));
                 have value: compute(Op::swap)(vs) == put(two.c)(one.thing, put(one.c)(two.thing, o)) := {
-                    have at_p: there(o, vs.fst) == one.thing := chain(Places::mapped(there(o), one.is_), Places::mapped(or_gap, one.there));
-                    have at_q: there(o, vs.snd.fst) == two.thing := chain(Places::mapped(there(o), two.is_), Places::mapped(or_gap, two.there));
+                    have at_p: there(o, vs.fst) == one.thing := Places::mapped(there(o), one.is_).trans(Places::mapped(or_gap, one.there));
+                    have at_q: there(o, vs.snd.fst) == two.thing := Places::mapped(there(o), two.is_).trans(Places::mapped(or_gap, two.there));
                     swap_value(o, vs.fst, vs.snd.fst, one.c, two.c, one.thing, two.thing, one.is_, two.is_, at_p, at_q)
                 };
-                let same_: Same_tree(t.tree, compute(Op::swap)(vs)) = Places::along(Same_tree(t.tree), flip(value), swapped_tree(S, s.tree, o, one.thing, two.thing, tree, one.c, two.c, one.some, two.some, one.reg, two.reg, one.there, two.there, swaps.fst.apart(one.c, two.c, one.reg, two.reg), swaps.fst.fit.stored));
-                Follows::mk(t, ⟨t, ((Refl(), run), Refl())⟩, shown_next(sh, _, x, Now::these([size]), Is::good, t, |_, _| Refl(), (), |m, in_| ⟨_, (chain(Places::mapped(h, flip(only_one(size, m, in_))), x.newest), same_)⟩), |_, _| Refl())
+                let same_: Same_tree(t.tree, compute(Op::swap)(vs)) = Places::along(Same_tree(t.tree), value, swapped_tree(S, s.tree, o, one.thing, two.thing, tree, one.c, two.c, one.some, two.some, one.reg, two.reg, one.there, two.there, swaps.fst.apart(one.c, two.c, one.reg, two.reg), swaps.fst.fit.stored));
+                Follows::mk(t, ⟨t, ((Refl(), run), Refl())⟩, shown_next(sh, _, x, Now::these([size]), Is::good, t, |_, _| Refl(), (), |m, in_| ⟨_, (Eq::trans(Places::mapped(h, only_one(size, m, in_)), x.newest), same_)⟩), |_, _| Refl())
             }
 
             // # Any operation
@@ -168,7 +168,7 @@ namespace Native {
                             rw(is_) in e;
                             let E = went_on(_, _, _, e);
                             let ok = both_none(_, _, E.none);
-                            let known = Places::along(|t: Step| Allowed(Z.language, Z.at_calls, one_after(append(t.code, [then])))(s), flip(E.same_), allowed);
+                            let known = Places::along(|t: Step| Allowed(Z.language, Z.at_calls, one_after(append(t.code, [then])))(s), E.same_.symm, allowed);
                             Places::along(|t: Step| Follows(Z.language, a, size, h, s, t), E.same_, swap_right(Z, sh, p, q, n, vs, args, fine, ok.fst, ok.snd, x, known.fst))
                         },
                         into(_, _) => false_elim(covers),

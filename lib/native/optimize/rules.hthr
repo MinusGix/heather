@@ -167,7 +167,7 @@ namespace Native {
                     None => |_, q| false_elim(Option::none_ne_some(_, q)(_)),
                     Some(rest) => {
                         let is = are(n, w, at_);
-                        let same_: Value::mk(w.t, source_worth(vars, w.t, w.from, v)) == Value::mk(u, x) = Option::some_inj(_, _, chain(flip(is.fst), held));
+                        let same_: Value::mk(w.t, source_worth(vars, w.t, w.from, v)) == Value::mk(u, x) = Option::some_inj(_, _, Eq::trans(is.fst, held));
                         let whole = before_comes(vars, v, w.t, w.from, us, rest, xs, is.snd, ih(rest, Refl()));
                         let go: (p: Option<w.t == u>) → (c: Terms(vars, Cons(u, us))) → (match p {
                             None => None,
@@ -265,13 +265,13 @@ namespace Native {
         theorem written_push(vars: List<Ty>, v: Vals(vars), g: Table<Written(vars)>, vals: Table<Value>, size: g.size == vals.size, w: Written(vars), are: WrittenAre(vars, v, g, vals), ok: source_allowed(vars, w.t, w.from, v)): WrittenAre(vars, v, Table::push(g, w), Table::push(vals, Value::mk(w.t, source_worth(vars, w.t, w.from, v)))) {
             |n, u, q| match split(n, g.size, Table::get_below(Table::push(g, w), n, u, q)) {
                 before(low) => {
-                    let is = are(n, u, chain(flip(Table::get_older(g, w, n, low)), q));
-                    (chain(Table::get_older(vals, _, n, carry(|k: Nat| n < k, _, _, size, low)), is.fst), is.snd)
+                    let is = are(n, u, Table::get_older(g, w, n, low).symm.trans(q));
+                    (Table::get_older(vals, _, n, carry(|k: Nat| n < k, _, _, size, low)).trans(is.fst), is.snd)
                 },
                 last(e) => {
-                    let same_: w == u = Option::some_inj(w, u, chain(flip(Table::get_newest(g, w)), chain(mapped(Table::get(Table::push(g, w)), flip(e)), q)));
+                    let same_: w == u = Option::some_inj(w, u, Eq::trans(Table::get_newest(g, w), mapped(Table::get(Table::push(g, w)), e.symm).trans(q)));
                     let w_ = Value::mk(w.t, source_worth(vars, w.t, w.from, v));
-                    carry(|u: Written(vars)| Pair<Table::get(Table::push(vals, w_), n) == Some(Value::mk(u.t, source_worth(vars, u.t, u.from, v))), source_allowed(vars, u.t, u.from, v)>, w, u, same_, (chain(mapped(Table::get(Table::push(vals, w_)), chain(e, size)), Table::get_newest(vals, w_)), ok))
+                    carry(|u: Written(vars)| Pair<Table::get(Table::push(vals, w_), n) == Some(Value::mk(u.t, source_worth(vars, u.t, u.from, v))), source_allowed(vars, u.t, u.from, v)>, w, u, same_, (mapped(Table::get(Table::push(vals, w_)), e.trans(size)).trans(Table::get_newest(vals, w_)), ok))
                 }
             }
         }
@@ -300,8 +300,8 @@ namespace Native {
                             None => |_, q| false_elim(no_code(_, _, q)),
                             Some(c) => |p, q, r, h| {
                                 let is = terms_come(vars, v, g, e.vals, are, takes(o))(ns, vs, numbers_are(takes(o), ts, e)(xs), c, p);
-                                let same_size: g.size == e.vals.size = chain(size, flip(env_size(e)));
-                                let more = written_push(vars, v, g, e.vals, same_size, Written::mk(gives(o), Source::made(o, c)), are, (is.snd, carry(Fine(o), _, _, flip(is.fst), h.fst)));
+                                let same_size: g.size == e.vals.size = size.trans(env_size(e).symm);
+                                let more = written_push(vars, v, g, e.vals, same_size, Written::mk(gives(o), Source::made(o, c)), are, (is.snd, carry(Fine(o), _, _, is.fst, h.fst)));
                                 ih(_, push(e, w), mapped(|n: Nat| n + 1, size), carry(|x: Val(gives(o))| WrittenAre(vars, v, Table::push(g, Written::mk(gives(o), Source::made(o, c))), Table::push(e.vals, Value::mk(gives(o), x))), _, w, mapped(compute(o), is.fst), more), x, q, r, h.snd)
                             }
                         }
@@ -335,7 +335,7 @@ namespace Native {
                 Nil => |_, _, _, _, _, _, _, are| are,
                 Cons(u, us) with (ih) => |put, g, ts, e, w, size, same_, are| {
                     let first = In::here(us, u);
-                    let more = written_push(vars, v, g, e.vals, chain(size, flip(env_size(e))), Written::mk(u, Source::given(u, put(u, first))), are, ());
+                    let more = written_push(vars, v, g, e.vals, size.trans(env_size(e).symm), Written::mk(u, Source::given(u, put(u, first))), are, ());
                     ih(_, _, Table::push(ts, u), push(e, w.fst), w.snd, mapped(|n: Nat| n + 1, size), |t, x| same_(t, In::there(us, t, u, x)), carry(|x: Val(u)| WrittenAre(vars, v, Table::push(g, Written::mk(u, Source::given(u, put(u, first)))), Table::push(e.vals, Value::mk(u, x))), _, w.fst, same_(u, first), more))
                 }
             }
@@ -406,7 +406,7 @@ namespace Native {
                 let h = carry(AllTrue(n), _, _, asked.fst, h);
                 let old = read_terms_come(vars, [t], s.does, left, a, p, v, _, s.old_goes(v, h));
                 let new = read_terms_come(vars, [t], s.does, right, b, q, v, _, s.new_goes(v, h));
-                (new.snd, chain(new.fst, chain(mapped(|x: Val(t)| (x, ()), flip(s.same(v, h))), flip(old.fst))))
+                (new.snd, new.fst.trans(Eq::trans(mapped(|x: Val(t)| (x, ()), s.same(v, h)), old.fst.symm)))
             }
         }
 

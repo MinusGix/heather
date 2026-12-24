@@ -195,7 +195,7 @@ theorem Linux::Text::found({ few, own: Rights }, { mem, mem': Bytewise }, finds:
         Nil => (),
         Cons(_, t) with (ih) => {
             let ⟨may, same⟩ := finds(start, h.fst.fst);
-            ((may, chain(same, h.fst.snd)), ih(start + bv(1, 64), h.snd))
+            ((may, same.trans(h.fst.snd)), ih(start + bv(1, 64), h.snd))
         }
     }
 }
@@ -208,14 +208,14 @@ theorem bytes_found({ few, own: Rights }, { mem, mem': Bytewise }, finds: Rights
         Succ(n) with (ih) => {
             let ⟨_, first⟩ := finds(start, may(start, Range::begins(start, Succ(n), zero_below(n))));
             have later := ih(start + bv(1, 64), λ a at => may(a, Range::part(start, Succ(n), 1, n, le_refl(_), a, at)));
-            chain(map_eq(λ(b: Byte) => Cons(b, List::map(mem', Linear::span(start + bv(1, 64), n))), _, _, first), map_eq(λ(rest: List<Byte>) => Cons(mem(start), rest), _, _, later))
+            map_eq(λ(b: Byte) => Cons(b, List::map(mem', Linear::span(start + bv(1, 64), n))), _, _, first).trans(map_eq(λ(rest: List<Byte>) => Cons(mem(start), rest), _, _, later))
         }
     }
 }
 
 theorem Linux::Word::found({ few, own: Rights }, { mem, mem': Bytewise }, finds: Rights::Finds(few, own, mem, mem'), { start: Linear }, { x: Bits(64) }, h: Linux::Word(few, mem, start, x)): Linux::Word(own, mem', start, x) {
     have same: Bytewise::word(mem', 64, 8, start) = Bytewise::word(mem, 64, 8, start) := map_eq(λ(bytes: List<Byte>) => Bits::ofBytes(64, bytes), _, _, bytes_found(finds, start, 8, h.may));
-    Linux::Word(may = λ a at => (finds(a, h.may(a, at))).left, is = chain(same, h.is))
+    Linux::Word(may = λ a at => (finds(a, h.may(a, at))).left, is = same.trans(h.is))
 }
 
 theorem Linux::Addresses::found({ few, own: Rights }, { mem, mem': Bytewise }, finds: Rights::Finds(few, own, mem, mem'), start: Linear, texts: List<List<Byte>>, h: Linux::Addresses(few, mem, start, texts)): Linux::Addresses(own, mem', start, texts) {
@@ -248,7 +248,7 @@ theorem Range::place({ end: Nat }, ends: end <= pow(2, 47), first, n: Nat, to: f
     let i := Bits::toNat(la - bv(first, 64));
     have inside: i < n := inside;
     have before: first + i < end := before_top(inside, to);
-    have here: Bits::toNat(la) = first + i := chain(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, chain(flip(Linear::reach(bv(first, 64), la)), flip(BitVec::ofNat_add(64, first, i)))), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
+    have here: Bits::toNat(la) = first + i := Eq::trans(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
     ⟨eq_subst_l(λ(a: Nat) => first <= a, here, from_start(first, i)), eq_subst_l(λ(a: Nat) => a < end, here, before)⟩
 }
 
@@ -273,7 +273,7 @@ theorem Stack::writes(program: Executable, stack: Stack, ends: stack.end <= pow(
 theorem Linux::Begins::below({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room, la: Linear, inside: Range::Has(Range(start = v.gpr.rsp + Asm::back(n), size = n), la)): stack.low <= Bits::toNat(la) ∧ Bits::toNat(la) < stack.top {
     let first := stack.low + (stack.below - n);
     have top: first + n = stack.top := below_top(stack.low, stack.below, n, le_trans(_, _, _, few, begins.enough));
-    have start: v.gpr.rsp + Asm::back(n) = bv(first, 64) := chain(map_eq(λ(a: Linear) => a + Asm::back(n), _, _, chain(begins.top, chain(map_eq(λ(a: Nat) => bv(a, 64), _, _, flip(top)), BitVec::ofNat_add(64, first, n)))), BitVec::add_add_neg(bv(first, 64), bv(n, 64)));
+    have start: v.gpr.rsp + Asm::back(n) = bv(first, 64) := map_eq(λ(a: Linear) => a + Asm::back(n), _, _, begins.top.trans(Eq::trans(map_eq(λ(a: Nat) => bv(a, 64), _, _, top), BitVec::ofNat_add(64, first, n)))).trans(BitVec::add_add_neg(bv(first, 64), bv(n, 64)));
     have ends: stack.top <= pow(2, 47) := le_trans(_, _, _, from_start(stack.top, stack.above), begins.ends);
     let ⟨after, before⟩ := Range::place(ends, first, n, up_to(top, le_refl(_)), la, eq_subst_r(λ(start: Linear) => Range::Has(Range(start = start, size = n), la), start, inside));
     ⟨le_trans(_, _, _, from_start(stack.low, _), after), before⟩
@@ -295,7 +295,7 @@ theorem Rights::without_reads({ own: Rights }, { r: Range }, { la: Linear }, may
     have far: (! Linux::Fills::within(r.start, r.size, la)) = true := map_eq(λ(b: Bool) => ! b, _, _, far);
     match may {
         Inl(reads) => Inl(both_true(by rw(reads), far)),
-        Inr(writes) => Inl(both_true(chain(map_eq(λ(b: Bool) => own.reads(la) || b, _, _, writes), or_true(_)), far))
+        Inr(writes) => Inl(both_true(map_eq(λ(b: Bool) => own.reads(la) || b, _, _, writes).trans(or_true(_)), far))
     }
 }
 
@@ -343,7 +343,7 @@ theorem Linux::Begins::args({ program: Executable }, { command: Command }, { sta
 theorem Linux::Begins::part_stays({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room, ordered: program.image.ordered = true, p: Part, one: Mem(p, program.image.parts)): Linux::Text((program.rights(stack)).without(v.below(n)), v.mem, bv(p.start, 64), p.bytes) {
     Linux::Text::made(_, _, _, _, λ i b is => {
         have here := program.image.byte_at(ordered, p, one, i, b, is);
-        have apart: ¬(stack.covers(bv(p.start, 64) + bv(i, 64)) = true) := λ on => none_some(chain(flip(begins.apart(_, on)), here));
+        have apart: ¬(stack.covers(bv(p.start, 64) + bv(i, 64)) = true) := λ on => none_some(Eq::trans(begins.apart(_, on), here));
         have far := begins.far(n, few, bv(p.start, 64) + bv(i, 64), λ low => apart(stack.under(_, low)));
         ⟨Rights::without_reads(program.image.reads(stack, program.features, _, _, here), far), begins.parts(_, _, _, here)⟩
     })

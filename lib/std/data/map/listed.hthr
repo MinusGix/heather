@@ -79,7 +79,7 @@ namespace Trie<K: Compare, V: Type> {
                     left(r.onto(rest), λ k => way(k).step(false), leads_left(h)), right(rest, λ k => way(k).step(true), leads_right(h))
                 );
                 match o generalizing (h) {
-                    None => trans(_, _, _, below, along_node(None, l, r, way(a), _, λ _ => Refl())),
+                    None => below.trans(along_node(None, l, r, way(a), _, λ _ => Refl())),
                     Some(e) => {
                         have here: way(e.fst) = Some(Nil) := h.there(Nil, e, Refl());
                         if same: a = e.fst {
@@ -87,7 +87,7 @@ namespace Trie<K: Compare, V: Type> {
                             by ground(along, here)
                         } else {
                             have away: (way(a) = Some(Nil) → Some(e) = None) := λ g => match same(h.apart(a, e.fst, Nil, g, here)) {};
-                            trans(_, _, _, below, along_node(Some(e), l, r, way(a), _, away))
+                            below.trans(along_node(Some(e), l, r, way(a), _, away))
                         }
                     },
                 }
@@ -129,7 +129,7 @@ namespace Trie<K: Compare, V: Type> {
                             by ground(here, along, Option::step)
                         };
                         have more: len((Cons(e, l.onto(r.onto(rest)))).by_key()) = len((l.onto(r.onto(rest))).by_key()) + 1 := List::len_put_new(
-                            _, e.fst, e.snd, trans(_, _, _, List::lookup_by_key(_, e.fst), new)
+                            _, e.fst, e.snd, List::lookup_by_key(_, e.fst).trans(new)
                         );
                         by ground(parts, more, size)
                     },

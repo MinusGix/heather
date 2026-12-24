@@ -117,9 +117,9 @@ namespace Elf {
         match us {
             Nil => λ _ _ _ _ n => at_start(n),
             Cons(u, us) with (ih) => match u {
-                word(_) => λ plain vs at_ k n => chain(ih(plain, vs.snd, at_, k, n + 1), next_word(n, _)),
-                bit => λ plain vs at_ k n => chain(ih(plain, vs.snd, at_, k, n + 1), next_word(n, _)),
-                buffer(_) => λ plain vs at_ k n => chain(ih(plain, vs.snd, at_, _, n + 2), word_after(n, _)),
+                word(_) => λ plain vs at_ k n => ih(plain, vs.snd, at_, k, n + 1).trans(next_word(n, _)),
+                bit => λ plain vs at_ k n => ih(plain, vs.snd, at_, k, n + 1).trans(next_word(n, _)),
+                buffer(_) => λ plain vs at_ k n => ih(plain, vs.snd, at_, _, n + 2).trans(word_after(n, _)),
                 thing(_) => λ no => impossible_ft(no),
                 owning(_) => λ no => impossible_ft(no),
                 lanes(_, _) => λ no => impossible_ft(no)
@@ -220,12 +220,12 @@ namespace Elf {
 
     fn seen(x: View) → Native::Mach { Native::Mach::mk(Native::with_row(Native::word_at(Native::all_regs(x.gpr)), x), Native::bare(x.mem)) }
 
-    theorem seen_holds({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::Holds(own, h.outer, seen(x), x) { Native::Holds::mk(λ l small => chain(nth_word(Native::all_regs(x.gpr))(l, small), map_eq(λ(w: Bits(64)) => Some(w), _, _, flip(Native::below_row(_, x, l, small)))), Refl(), λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), Refl(), Native::row_there(_, x), λ was => was) }
+    theorem seen_holds({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::Holds(own, h.outer, seen(x), x) { Native::Holds::mk(λ l small => Eq::trans(nth_word(Native::all_regs(x.gpr))(l, small), map_eq(λ(w: Bits(64)) => Some(w), _, _, Native::below_row(_, x, l, small))), Refl(), λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), Refl(), Native::row_there(_, x), λ was => was) }
 
     theorem buffers_place(buffers: List<u8>): Range::Inside(Range::mk(buffers_at, len(buffers)), Range::mk(home, kept_size + len(buffers))) { Range::part(home, kept_size + len(buffers), kept_size, len(buffers), le_refl(_)) }
 
     // The buffers aren't where memory from Linux would start, and nobody asks for some.
-    theorem no_memory_there(h: buffers_at = Native::later_start): Empty { impossible_ft(chain(flip((Refl(): beq(buffers_at, Native::later_start) = false)), chain(map_eq(λ(a: Linear) => beq(a, Native::later_start), _, _, h), std::num::nat::same_self(_)))) }
+    theorem no_memory_there(h: buffers_at = Native::later_start): Empty { impossible_ft((Refl(): beq(buffers_at, Native::later_start) = false).trans(map_eq(λ(a: Linear) => beq(a, Native::later_start), _, _, h).trans(std::num::nat::same_self(_)))) }
 
     // The function may look at the tables and at the bytes of all buffers.
     fn Ready::areas({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Areas(own, h.inner, λ _ => false) {
@@ -251,8 +251,8 @@ namespace Elf {
     // The return address goes right above the function's own slots.
     theorem down_there({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under: Nat }, g: Native::Routine, few: Native::args_count(g) <= 6, fits: Native::results_count(g) <= 9, { x: View }, h: Ready(own, tables, base, buffers, under, call_slots(facts, tables, g), x), w: View, sp: w.gpr.rsp = x.gpr.rsp): View::down(w) = Native::slot_at(h.inner, facts.slots) {
         let n := facts.slots;
-        have top: w.gpr.rsp = BitVec::add(h.low, BitVec::ofNat(8 * (under + n))) + BitVec::ofNat(8) := chain(sp, chain(h.top, chain(map_eq(λ(k: Nat) => BitVec::add(h.low, BitVec::ofNat(k)), _, _, call_top(under, n, _, nothing_on_stack(g, few, fits))), flip(Linear::plus_plus(h.low, 8 * (under + n), 8)))));
-        chain(map_eq(λ(a: Bits(64)) => a + BitVec::neg(BitVec::ofNat(8)), _, _, top), chain(off_again(_), chain(map_eq(λ(k: Nat) => BitVec::add(h.low, BitVec::ofNat(k)), _, _, both_eights(under, n)), flip(Linear::plus_plus(h.low, 8 * under, 8 * n)))))
+        have top: w.gpr.rsp = BitVec::add(h.low, BitVec::ofNat(8 * (under + n))) + BitVec::ofNat(8) := sp.trans(h.top.trans(map_eq(λ(k: Nat) => BitVec::add(h.low, BitVec::ofNat(k)), _, _, call_top(under, n, _, nothing_on_stack(g, few, fits))).trans(Linear::plus_plus(h.low, 8 * (under + n), 8).symm)));
+        map_eq(λ(a: Bits(64)) => a + BitVec::neg(BitVec::ofNat(8)), _, _, top).trans(off_again(_).trans(map_eq(λ(k: Nat) => BitVec::add(h.low, BitVec::ofNat(k)), _, _, both_eights(under, n)).trans(Linear::plus_plus(h.low, 8 * under, 8 * n).symm)))
     }
 
     theorem word_found(ws: List<Bits(64)>, at_: Nat → Bits(64), gives: Native::ForEach(6, λ i => at_(Native::nth_place([4, 3, 2, 1, 5, 6])(i)) = Native::word_at(ws, i)), { own: Rights }, f: Native::Frame(own), n, k: Nat, m: Bytewise): (i: Nat) → i < 6 → (Native::entered(f, at_, Native::bare(m))).at(Native::seen_inside(n, Native::nth_place(append([4, 3, 2, 1, 5, 6], Native::places_from(k)(15)))(i))) = Native::word_at(ws, i) { Native::for_each(6, λ i => (Native::entered(f, at_, Native::bare(m))).at(Native::seen_inside(n, Native::nth_place(append([4, 3, 2, 1, 5, 6], Native::places_from(k)(15)))(i))) = Native::word_at(ws, i), gives) }
@@ -267,15 +267,15 @@ namespace Elf {
         have none_over: (o.conv(g)).over = 0 := nothing_on_stack(g, few, fits);
         have as_before: ((a: Linear) → (Range::Has(Native::frame_range(f), a) → Empty) → c.mem(a) = x.mem(a)) := λ a out => {
             have not_pushed: Range::Has(Range::mk(View::down(w), 8), a) → Empty := λ bad => out(Native::slot_inside(f, n, Native::return_slot(n, (o.conv(g)).over), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_, bad)));
-            chain(Bytewise::write_out(w.mem, 8, View::down(w), back, a, leb_false(_, _, Native::not_has(_, 8, not_pushed))), chain(now.mem(a, λ bad => out(eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad))), map_eq(λ(m: Bytewise) => m(a), _, _, mem)))
+            Bytewise::write_out(w.mem, 8, View::down(w), back, a, leb_false(_, _, Native::not_has(_, 8, not_pushed))).trans(now.mem(a, λ bad => out(eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad))).trans(map_eq(λ(m: Bytewise) => m(a), _, _, mem)))
         };
-        have tables_there: ((i: Nat) → i < len(tables) → c.mem(Native::constant_at(base, i)) = Native::word_at(tables, i)) := λ i small => chain(as_before(_, λ bad => h.tables_out(_, bad, Range::at(base, len(tables), i, small))), h.tables_there(i, small));
-        have buffers_there: ((i: Nat) → i < len(buffers) → c.mem(Native::constant_at(buffers_at, i)) = Native::word_at(buffers, i)) := λ i small => chain(as_before(_, λ bad => h.data_out(_, bad, buffers_place(buffers, _, Range::at(buffers_at, len(buffers), i, small)))), h.buffers_there(i, small));
-        have words: WordsAt(Native::found_words(f, o, g, s.at, c.mem), Succ(len((o.conv(g)).kept)), words_for(g, vs)) := λ i small => chain(Native::handed_words(f, o, g, s.at, c.mem, i), word_found(words_for(g, vs), s.at, gives, f, n, _, c.mem, i, lt_of_lt_of_le(_, _, _, eq_subst_l(λ(k: Nat) => i < k, chain(words_count(g.params)(plain, vs, buffers_at, 0, 0), Native::zero_first(_)), small), few)));
+        have tables_there: ((i: Nat) → i < len(tables) → c.mem(Native::constant_at(base, i)) = Native::word_at(tables, i)) := λ i small => as_before(_, λ bad => h.tables_out(_, bad, Range::at(base, len(tables), i, small))).trans(h.tables_there(i, small));
+        have buffers_there: ((i: Nat) → i < len(buffers) → c.mem(Native::constant_at(buffers_at, i)) = Native::word_at(buffers, i)) := λ i small => as_before(_, λ bad => h.data_out(_, bad, buffers_place(buffers, _, Range::at(buffers_at, len(buffers), i, small)))).trans(h.buffers_there(i, small));
+        have words: WordsAt(Native::found_words(f, o, g, s.at, c.mem), Succ(len((o.conv(g)).kept)), words_for(g, vs)) := λ i small => Native::handed_words(f, o, g, s.at, c.mem, i).trans(word_found(words_for(g, vs), s.at, gives, f, n, _, c.mem, i, lt_of_lt_of_le(_, _, _, eq_subst_l(λ(k: Nat) => i < k, words_count(g.params)(plain, vs, buffers_at, 0, 0).trans(Native::zero_first(_)), small), few)));
         Native::HandedOver::mk(h.areas, no_memory_there, Native::HasConstants::mk(Refl(), Refl()), λ i => match i {
-            Zero => λ on => impossible_ft(chain(flip(kept), on)),
+            Zero => λ on => impossible_ft(Eq::trans(kept, on)),
             Succ(_) => λ _ => Native::write_part(f, _, _, buffers_place(buffers), (h.data_writes, h.data_out))
-        }, Native::Arrived::mk(Refl(), flip(down_), Native::row_seen(now.row, Refl()), now.regs, now.kept, low, Native::called_view(w, _, back, to, down_), tables_there, now.up), arguments_there(h.areas.at_, buffers_at, Native::found_words(f, o, g, s.at, c.mem), g.params)(plain, vs, Nil, buffers, Refl(), at_most_below(_, _, _, most_of(kept_size, _), h.few_buffers), buffers_there, λ _ => Refl(), _, 0, words))
+        }, Native::Arrived::mk(Refl(), down_, Native::row_seen(now.row, Refl()), now.regs, now.kept, low, Native::called_view(w, _, back, to, down_), tables_there, now.up), arguments_there(h.areas.at_, buffers_at, Native::found_words(f, o, g, s.at, c.mem), g.params)(plain, vs, Nil, buffers, Refl(), at_most_below(_, _, _, most_of(kept_size, _), h.few_buffers), buffers_there, λ _ => Refl(), _, 0, words))
     }
 
     // ## After the call
@@ -308,40 +308,40 @@ namespace Elf {
         let ws := map(answer_places, t.at);
         let m := Bytewise::store(w.mem, home, 0, ws);
         let last := Native::after_all(write_request(home, size))(Native::Mach::mk(s'.at, Native::Memory::mk(m, t.mem.world)));
-        have top: w.gpr.rsp = x.gpr.rsp := chain(came.home.sp, chain(Linear::plus_plus(h.low, 8 * under, 8 * Succ(facts.slots)), chain(map_eq(λ(k: Nat) => BitVec::add(h.low, BitVec::ofNat(k)), _, _, back_up(under, facts.slots, _, nothing_on_stack(g, few, fits))), flip(h.top))));
+        have top: w.gpr.rsp = x.gpr.rsp := came.home.sp.trans(Linear::plus_plus(h.low, 8 * under, 8 * Succ(facts.slots)).trans(map_eq(λ(k: Nat) => BitVec::add(h.low, BitVec::ofNat(k)), _, _, back_up(under, facts.slots, _, nothing_on_stack(g, few, fits))).trans(h.top.symm)));
         have now: Native::Holds(own, f, s, w) := Native::Holds::mk(came.home.regs, top, λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), came.home.kept, came.home.row, came.home.up);
         have in_data: Range::Inside(Range::mk(home, kept_size), Range::mk(home, kept_size + len(buffers))) := λ a in_ => lt_of_lt_of_le(_, _, _, in_, first_of(kept_size, len(buffers)));
         have can: Native::CanWrite(f, Range::mk(home, kept_size)) := (λ a in_ => h.data_writes(a, in_data(a, in_)), λ a bad in_ => h.data_out(a, eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad), in_data(a, in_)));
-        have ends: Native::after_all(is_)(s) = last := chain(Native::after_append(keep_words(answer_places)(0), write_request(home, size))(s'), map_eq(Native::after_all(write_request(home, size)), _, _, words_kept(home, answer_places)(0, le_of_leb(kept_size, 2147483648, Refl()), s', Refl())));
+        have ends: Native::after_all(is_)(s) = last := Native::after_append(keep_words(answer_places)(0), write_request(home, size))(s').trans(map_eq(Native::after_all(write_request(home, size)), _, _, words_kept(home, answer_places)(0, le_of_leb(kept_size, 2147483648, Refl()), s', Refl())));
         have runs: Native::Runs_(own, f, is_, s) := Native::Runs_::mk(Refl(), ((), Native::mem_append(f, keep_words(answer_places)(0), write_request(home, size))(s', keep_mem(f, home, kept_size, can, answer_places)(0, le_refl(kept_size), le_of_leb(kept_size, 2147483648, Refl()), s', Refl()), ((), ((), ((), ((), ())))))));
         let parts := Native::lines_append(own, back, ins_lines(is_), append(ask_linux, append(ins_lines(end_request), ask_linux)), there);
         Eventually::then(ins_run(f, is_)(back, s, w, runs, now, came.home.rip, parts.fst), λ y g_ => {
             let ask := Native::lines_append(own, _, ask_linux, append(ins_lines(end_request), ask_linux), parts.snd);
-            have regs: ((l: Nat) → l < 15 → nth(Native::all_regs(y.gpr), l) = Some(last.at(l))) := λ l small => chain(g_.fst.regs(l, small), map_eq(λ(s: Native::Mach) => Some(s.at(l)), _, _, ends));
-            have mem: ((a: Linear) → (Range::Has(Native::frame_range(h.inner), a) → Empty) → y.mem(a) = m(a)) := λ a out => chain(g_.fst.mem(a, λ bad => out(eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad))), map_eq(λ(s: Native::Mach) => s.mem.bytes(a), _, _, ends));
-            have words: Bytewise::words(y.mem, home, 0, 9) = ws := chain(words_agree(m, y.mem, home, kept_size, λ a in_ => mem(a, λ bad => h.data_out(a, bad, in_data(a, in_))), 9)(0, le_refl(kept_size)), Bytewise::words_stored(w.mem, home, 0, ws, le_of_leb(kept_size, pow(2, 64), Refl())));
+            have regs: ((l: Nat) → l < 15 → nth(Native::all_regs(y.gpr), l) = Some(last.at(l))) := λ l small => g_.fst.regs(l, small).trans(map_eq(λ(s: Native::Mach) => Some(s.at(l)), _, _, ends));
+            have mem: ((a: Linear) → (Range::Has(Native::frame_range(h.inner), a) → Empty) → y.mem(a) = m(a)) := λ a out => g_.fst.mem(a, λ bad => out(eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad))).trans(map_eq(λ(s: Native::Mach) => s.mem.bytes(a), _, _, ends));
+            have words: Bytewise::words(y.mem, home, 0, 9) = ws := words_agree(m, y.mem, home, kept_size, λ a in_ => mem(a, λ bad => h.data_out(a, bad, in_data(a, in_))), 9)(0, le_refl(kept_size)).trans(Bytewise::words_stored(w.mem, home, 0, ws, le_of_leb(kept_size, pow(2, 64), Refl())));
             have apart: ((q: Nat) → Range::Apart(Range::mk(home, kept_size), B.at_(q))) := λ q => match q {
                 Zero => λ a in_ bad => h.tables_fixed(a, first(a, bad), h.data_writes(a, in_data(a, in_))),
                 Succ(i) => λ a in_ bad => buffers_later(buffers, h.few_buffers, a, in_, later(i, a, bad))
             };
             have as_left: ((q: Nat) → Bytewise::Agree(y.mem, t.mem.bytes, B.at_(q))) := λ q a in_ => {
                 have out: Range::Has(Native::frame_range(h.inner), a) → Empty := λ bad => (B.reads(q)).snd(a, bad, in_);
-                chain(mem(a, out), chain(Bytewise::store_elsewhere(w.mem, home, 0, ws, B.at_(q), eq_subst_l(λ(p: Linear) => Range::Apart(Range::mk(p, kept_size), B.at_(q)), Linear::plus_zero(home), apart(q)), a, in_), came.home.mem(a, out)))
+                mem(a, out).trans(Bytewise::store_elsewhere(w.mem, home, 0, ws, B.at_(q), eq_subst_l(λ(p: Linear) => Range::Apart(Range::mk(p, kept_size), B.at_(q)), Linear::plus_zero(home), apart(q)), a, in_).trans(came.home.mem(a, out)))
             };
             let area := λ(j: Nat) => B.at_(came.who_(Native::few_of(g.params) + j));
-            have never: Native::Grows(Native::under(B, came.who_)) → Empty := λ grows => no_more(chain(map_eq(λ(i: Nat) => (B.at_(i)).start, _, _, flip(came.told_.means.own_(6, came.told_.means.all))), grows));
+            have never: Native::Grows(Native::under(B, came.who_)) → Empty := λ grows => no_more(Eq::trans(map_eq(λ(i: Nat) => (B.at_(i)).start, _, _, came.told_.means.own_(6, came.told_.means.all)), grows));
             let from_ := Native::results_from(g.ways);
             have same_: Native::SameFrom(0, from_, Native::after_params(Native::nth_way(g.ways)(l))(0), Native::first_words(u.results, t), answer_state(y.mem, t.mem.world)) := λ j small => {
                 have below: from_ + j < 9 := in_nine(from_, j, _, _, eq_subst_r(λ(k: Nat) => k < Native::after_params(Native::nth_way(g.ways)(l))(0), Native::zero_first(j), small), Native::way_words(g.ways)(l), fits);
-                have place: Native::nth_place(answer_places)(from_ + j) = Native::nth_place(u.results)(0 + j) := chain(map_eq(λ(ps: List<Nat>) => Native::nth_place(ps)(from_ + j), _, _, places_same(facts.slots, Native::args_count(g), g.ways, r, fits)), chain(Native::places_shifted(Native::many_ways(g.ways), u.results, j), map_eq(Native::nth_place(u.results), _, _, flip(Native::zero_first(j)))));
-                chain(map_eq(λ(xs: List<Bits(64)>) => Native::word_at(xs, from_ + j), _, _, words), chain(word_of_place(t.at, answer_places)(from_ + j, below), map_eq(t.at, _, _, place)))
+                have place: Native::nth_place(answer_places)(from_ + j) = Native::nth_place(u.results)(0 + j) := map_eq(λ(ps: List<Nat>) => Native::nth_place(ps)(from_ + j), _, _, places_same(facts.slots, Native::args_count(g), g.ways, r, fits)).trans(Native::places_shifted(Native::many_ways(g.ways), u.results, j).trans(map_eq(Native::nth_place(u.results), _, _, Native::zero_first(j))));
+                map_eq(λ(xs: List<Bits(64)>) => Native::word_at(xs, from_ + j), _, _, words).trans(word_of_place(t.at, answer_places)(from_ + j, below).trans(map_eq(t.at, _, _, place)))
             };
-            have carried: Native::AllCarried(λ i j => Native::Carried(Native::under(B, came.who_)(i), t.mem.bytes, area(j), y.mem), Native::nth_way(g.ways)(l))(Native::own_areas(Native::nth_way(g.ways)(l))(Native::few_of(g.params)), Native::own_areas(Native::nth_way(g.ways)(l))(0)) := Native::back_carried(Native::under(B, came.who_), area, t.mem.bytes, y.mem, Native::nth_way(g.ways)(l))(Native::few_of(g.params), 0, λ j _ => (map_eq(area, _, _, flip(Native::zero_first(j))), as_left(came.who_(Native::few_of(g.params) + (0 + j)))));
+            have carried: Native::AllCarried(λ i j => Native::Carried(Native::under(B, came.who_)(i), t.mem.bytes, area(j), y.mem), Native::nth_way(g.ways)(l))(Native::own_areas(Native::nth_way(g.ways)(l))(Native::few_of(g.params)), Native::own_areas(Native::nth_way(g.ways)(l))(0)) := Native::back_carried(Native::under(B, came.who_), area, t.mem.bytes, y.mem, Native::nth_way(g.ways)(l))(Native::few_of(g.params), 0, λ j _ => (map_eq(area, _, _, Native::zero_first(j)), as_left(came.who_(Native::few_of(g.params) + (0 + j)))));
             have inside: ((q: Nat) → Or<Range::Inside(B.at_(q), Range::mk(home, size)), Range::Inside(B.at_(q), Range::mk(base, len(tables)))>) := λ q => match q {
                 Zero => Inr(first),
                 Succ(i) => Inl(λ a in_ => eq_subst_r(λ(n: Nat) => Range::Has(Range::mk(home, n), a), all, buffers_place(buffers, a, later(i, a, in_))))
             };
-            Eventually::now(y, Writes::mk(eq_subst_l(λ(a: Linear) => Native::Lines(own, a, ask_linux), g_.snd, ask.fst), Option::some_inj(_, _, regs(0, le_of_leb(1, 15, Refl()))), Option::some_inj(_, _, regs(4, le_of_leb(5, 15, Refl()))), Option::some_inj(_, _, regs(3, le_of_leb(4, 15, Refl()))), Option::some_inj(_, _, regs(2, le_of_leb(3, 15, Refl()))), Answer::mk(l, t.mem.world, area, λ i => inside(came.who_(Native::few_of(g.params) + i)), λ many => chain(map_eq(λ(xs: List<Bits(64)>) => Native::word_at(xs, 0), _, _, words), came.way_(many)), Native::label_carried(Native::under(B, came.who_), area, Native::first_words(u.results, t), answer_state(y.mem, t.mem.world), λ k v h => Native::Lent::lies_outside(_, area, never, k, v, _, _, Refl(), h), 0, from_, g.ways)(r, Native::few_of(g.params), 0, l, same_, carried, came.results))))
+            Eventually::now(y, Writes::mk(eq_subst_l(λ(a: Linear) => Native::Lines(own, a, ask_linux), g_.snd, ask.fst), Option::some_inj(_, _, regs(0, le_of_leb(1, 15, Refl()))), Option::some_inj(_, _, regs(4, le_of_leb(5, 15, Refl()))), Option::some_inj(_, _, regs(3, le_of_leb(4, 15, Refl()))), Option::some_inj(_, _, regs(2, le_of_leb(3, 15, Refl()))), Answer::mk(l, t.mem.world, area, λ i => inside(came.who_(Native::few_of(g.params) + i)), λ many => map_eq(λ(xs: List<Bits(64)>) => Native::word_at(xs, 0), _, _, words).trans(came.way_(many)), Native::label_carried(Native::under(B, came.who_), area, Native::first_words(u.results, t), answer_state(y.mem, t.mem.world), λ k v h => Native::Lent::lies_outside(_, area, never, k, v, _, _, Refl(), h), 0, from_, g.ways)(r, Native::few_of(g.params), 0, l, same_, carried, came.results))))
         })
     }
 }

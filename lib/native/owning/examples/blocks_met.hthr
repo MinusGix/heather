@@ -47,8 +47,8 @@ namespace Native {
             theorem fixed_long({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)): len((Fixed::new(words, room, region, small)).room.pages.words) = len(words) { Pages::new_long(words, room, region) }
 
             theorem fixed_fits(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000): FixedFits(fixed_of(count, low, high)) {
-                have long := trans(_, _, _, fixed_long(replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega), len_replicate(_, _));
-                eq_subst_r(λ(n: ℕ) => n < pow(2, 64), sym(_, _, long), by omega)
+                have long := fixed_long(replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega).trans(len_replicate(_, _));
+                eq_subst_r(λ(n: ℕ) => n < pow(2, 64), long.symm, by omega)
             }
 
             theorem heap_fits: FixedFits(heap_) { fixed_fits(4, by omega, by omega) }

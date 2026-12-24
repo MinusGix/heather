@@ -51,7 +51,7 @@ fn Own(count: u64) → Type { State<Alone(count), count> }
 theorem Pages::same({ count: u64 }, s, t: Pages(count), words: s.words = t.words, region: s.region = t.region): s = t {
     match s generalizing (words, region) {
         Pages::mk(xs, p, r) => match t generalizing (words, region) {
-            Pages::mk(ys, q, r2) => trans(_, _, _, eq_subst_r(λ(ys: List<u64>) => ∀ q: 512 * count.toNat() <= len(ys), Pages::mk(xs, p, r) = Pages::mk(ys, q, r), words, λ q => cong(λ p => Pages::mk(xs, p, r), _, _, le_unique(_, _, p, q)))(q), cong(Pages::mk(ys, q), _, _, region))
+            Pages::mk(ys, q, r2) => eq_subst_r(λ(ys: List<u64>) => ∀ q: 512 * count.toNat() <= len(ys), Pages::mk(xs, p, r) = Pages::mk(ys, q, r), words, λ q => cong(λ p => Pages::mk(xs, p, r), _, _, le_unique(_, _, p, q)))(q).trans(cong(Pages::mk(ys, q), _, _, region))
         }
     }
 }
@@ -99,10 +99,10 @@ namespace State({ count: u64 }) {
         have ⟨m, there, long⟩ := s.size_of_block(b, ws, had);
         have none := s.none_far(b);
         have here: s.mine(b) = Some(m) := match s.size_has(b, m, there) {
-            Inl(far) => false_elim(none_or_some(trans(_, _, _, sym(_, _, none), far))),
+            Inl(far) => false_elim(none_or_some(Eq::trans(none, far))),
             Inr(here) => here.right
         };
-        Lying::mk(m, here, long, Option::some_inj(_, _, trans(_, _, _, sym(_, _, had), s.block_near(b, Some(m), none, here))), (s.near_inside(b, m, here)).right)
+        Lying::mk(m, here, long, Option::some_inj(_, _, Eq::trans(had, s.block_near(b, Some(m), none, here))), (s.near_inside(b, m, here)).right)
     }
 
     // What a block holds is changed in the memory around it.
@@ -110,14 +110,14 @@ namespace State({ count: u64 }) {
 
     theorem written_near(s: Own(count), b, m: u64, has: Has(s.mine, s.far, b.toNat(), m), xs: List<u64>, long: len(xs) = m.toNat()): (s.written(b.toNat(), xs, m, has, long)).room.pages.words = put_window(s.room.pages.words, b.toNat(), xs) ∧ (s.written(b.toNat(), xs, m, has, long)).room.pages.region = s.room.pages.region {
         match has {
-            Inl(far) => false_elim(none_or_some(trans(_, _, _, sym(_, _, s.none_far(b.toNat())), far))),
+            Inl(far) => false_elim(none_or_some(Eq::trans(s.none_far(b.toNat()), far))),
             Inr(here) => s.write_words(b, m, here.right, xs, long)
         }
     }
 
     theorem store_words(s: Own(count), b: u64, ws: List<u64>, had: s.block(b.toNat()) = Some(ws), xs: List<u64>, long: len(xs) = len(ws)): (s.store(b.toNat(), xs)).room.pages.words = put_window(s.room.pages.words, b.toNat(), xs) ∧ (s.store(b.toNat(), xs)).room.pages.region = s.room.pages.region {
         have ⟨m, there, size⟩ := s.size_of_block(b.toNat(), ws, had);
-        s.storing_is(b.toNat(), xs, m, trans(_, _, _, long, size), λ after => after.room.pages.words = put_window(s.room.pages.words, b.toNat(), xs) ∧ after.room.pages.region = s.room.pages.region, λ has long => s.written_near(b, m, has, xs, long), s.size_at(b.toNat()), Refl(), there)
+        s.storing_is(b.toNat(), xs, m, long.trans(size), λ after => after.room.pages.words = put_window(s.room.pages.words, b.toNat(), xs) ∧ after.room.pages.region = s.room.pages.region, λ has long => s.written_near(b, m, has, xs, long), s.size_at(b.toNat()), Refl(), there)
     }
 
     // Writing one word in the memory is writing it in the block.
@@ -129,7 +129,7 @@ namespace State({ count: u64 }) {
         have there: (b + i).toNat() < len(s.room.pages.words) := by omega;
         have ⟨words, region⟩ := s.store_words(b, ws, had, put_at(ws, i.toNat(), x, low), length_replace(_, _, _));
         have set := s.room.pages.word_set(b, i, x, in_heap);
-        Pages::same(_, _, trans(_, _, _, words, trans(_, _, _, List::put_there(s.room.pages.words, ws, b.toNat(), l.m.toNat(), i.toNat(), _, x, l.is, room, low, sum, there), sym(_, _, set.words))), trans(_, _, _, region, sym(_, _, set.region)))
+        Pages::same(_, _, words.trans(List::put_there(s.room.pages.words, ws, b.toNat(), l.m.toNat(), i.toNat(), _, x, l.is, room, low, sum, there).trans(set.words.symm)), region.trans(set.region.symm))
     }
 }
 
@@ -138,7 +138,7 @@ theorem State::word_is({ count: u64 }, s: Own(count), b, i: u64, ws: List<u64>, 
     let l := s.lying(b.toNat(), ws, had);
     have less: i.toNat() < l.m.toNat() := eq_subst_r(λ(n: Nat) => i.toNat() < n, l.long, low);
     have ⟨sum, in_heap⟩ := word_sum(b, i, l.m, l.inside, less, s.room.pages.region.fits);
-    have here: nth(ws, i.toNat()) = nth(s.room.pages.words, (b + i).toNat()) := trans(_, _, _, cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, l.is), trans(_, _, _, List::nth_start(_, _, _, less), trans(_, _, _, List::nth_from(_, _, _), cong(λ(k: Nat) => nth(s.room.pages.words, k), _, _, sym(_, _, sum)))));
+    have here: nth(ws, i.toNat()) = nth(s.room.pages.words, (b + i).toNat()) := cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, l.is).trans(List::nth_start(_, _, _, less).trans(List::nth_from(_, _, _).trans(cong(λ(k: Nat) => nth(s.room.pages.words, k), _, _, sum.symm))));
     rw(here, Pages::word);
     if on: b + i < 512 * count { at_nth(s.room.pages.words, (b + i).toNat(), _) } else { false_elim(on(in_heap)) }
 }
@@ -169,7 +169,7 @@ theorem State::large_none({ count: u64 }, s: Own(count), n: u64, large: 512 < n.
             rw(Condition::taken(low)) in no;
             have none: s.room.pages.run(whole_pages(n)) = None := match run: s.room.pages.run(whole_pages(n)) {
                 None => Refl(),
-                Some(p) => none_or_some(sym(_, _, no))
+                Some(p) => none_or_some(no.symm)
             };
             λ p run => s.room.pages.run_none(whole_pages(n), {
                 have some := whole_some(n.toNat(), large);
@@ -213,9 +213,9 @@ theorem State::take_says({ count: u64 }, s: Own(count), n: u64): TakeSays(count,
 // Giving a block back in the memory is giving it back.
 theorem State::give_says({ count: u64 }, s: Own(count), b, n: u64, ws: List<u64>, had: s.block(b.toNat()) = Some(ws), long: len(ws) = n.toNat()): (s.give(b.toNat(), len(ws))).room = Room::give(s.room, b, n) {
     have ⟨m, there, size⟩ := s.size_of_block(b.toNat(), ws, had);
-    have is: m = n := BitVec::toNat_inj(_, _, trans(_, _, _, sym(_, _, size), long));
+    have is: m = n := BitVec::toNat_inj(_, _, Eq::trans(size, long));
     rw(size);
-    s.give_is(b.toNat(), m, there, λ after => after.room = Room::give(s.room, b, n), λ has => trans(_, _, _, cong(λ(b: u64) => Room::give(s.room, b, m), _, _, BitVec::ofNat_toNat(b)), cong(Room::give(s.room, b), _, _, is)))
+    s.give_is(b.toNat(), m, there, λ after => after.room = Room::give(s.room, b, n), λ has => cong(λ(b: u64) => Room::give(s.room, b, m), _, _, BitVec::ofNat_toNat(b)).trans(cong(Room::give(s.room, b), _, _, is)))
 }
 
 // Nobody is the same as nobody.

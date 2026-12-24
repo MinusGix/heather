@@ -73,8 +73,8 @@ namespace Lanes {
     theorem change_gives<A>(n, m: Nat, value: (i: Nat) → i < m → A → A): GivesNew(n, m, value, change(n, m, value)) {
         λ b i j there h less => {
             let now := present(n, b, i, there);
-            have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) := at_of_nth(_, _, _, _, chain(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less), at_nth(b.items, i + j, _)));
-            chain(nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less), binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
+            have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) := at_of_nth(_, _, _, _, nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
+            nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less).trans(binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
         }
     }
 }
@@ -84,7 +84,7 @@ namespace Loop {
     theorem change_in_lanes<A>(n, m: Nat, some: 0 < n, out: Buffer(A, m), value: (i: Nat) → i < m → A → A, { here, there: ∀ i: Nat, i < m → i < m }, fits: m < pow(2, 64)):
         Loop::run(Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, here(i, h))), there(i, h))), (0, out)) = Lanes::write_by(n, m, some, fits, value, Lanes::change(n, m, value), out)
     {
-        chain(count_same(_, _, Refl(), Refl(), λ i out h => binary(λ g h' => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, g)), h'), _, _, _, _, le_unique(_, _, _, h), le_unique(_, _, _, h)), out), count_widened(some, fits, Widened::change(value, Lanes::change_gives(n, m, value), out)))
+        count_same(_, _, Refl(), Refl(), λ i out h => binary(λ g h' => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, g)), h'), _, _, _, _, le_unique(_, _, _, h), le_unique(_, _, _, h)), out).trans(count_widened(some, fits, Widened::change(value, Lanes::change_gives(n, m, value), out)))
     }
 
     // `out[i] := value(i)`

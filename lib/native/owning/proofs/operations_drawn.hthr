@@ -69,7 +69,7 @@ namespace Native {
             // The value `n` is a reference to `p`.
             theorem one_ref(g: Values(), n: Nat, p: Place(), h: Ref_at(g, n, p), r: Bool, v: Val(ref_ty(r)), is_: g(n) == Some(Value::mk(ref_ty(r), v))): at_ref(r)(v) == p {
                 let ⟨r2, ⟨w, two⟩⟩ = h;
-                chain(flip(place_in_ref(r, v)), chain(Places::mapped(place_in, one_value(g, n, is_, two.fst)), chain(place_in_ref(r2, w), two.snd)))
+                Eq::trans(place_in_ref(r, v), Places::mapped(place_in, one_value(g, n, is_, two.fst)).trans(place_in_ref(r2, w).trans(two.snd)))
             }
 
             theorem just_in(n, y: Nat, h: y < n): y < n + 1 { by omega }
@@ -83,7 +83,7 @@ namespace Native {
                             let ⟨x, ⟨y, is_⟩⟩ = two_numbers(h, _, _, ns, vs, args);
                             rw(is_) in args;
                             rw(is_);
-                            let old: (k: Bool) → (w: Val(ref_ty(k))) → (y: Nat) → h(y) == Some(Value::mk(ref_ty(k), w)) → Apart_if_any(p, at_ref(k)(w)) → y < n → Exists<Place()>(|q| Pair<Ref_at(g, y, q), Apart_if_any(p, q)>) = |k, w, y, at_, apart, low| ⟨at_ref(k)(w), (⟨k, ⟨w, (chain(flip(same_(y, low)), at_), Refl())⟩⟩, apart)⟩;
+                            let old: (k: Bool) → (w: Val(ref_ty(k))) → (y: Nat) → h(y) == Some(Value::mk(ref_ty(k), w)) → Apart_if_any(p, at_ref(k)(w)) → y < n → Exists<Place()>(|q| Pair<Ref_at(g, y, q), Apart_if_any(p, q)>) = |k, w, y, at_, apart, low| ⟨at_ref(k)(w), (⟨k, ⟨w, (Eq::trans(same_(y, low), at_), Refl())⟩⟩, apart)⟩;
                             let on: (i: Bool) → same(x, n) == i → (j: Bool) → same(y, n) == j → Far_all(n, g, p, match Places::on_side(i, Some(y), Places::on_side(j, Some(x), None)) {
                                 None => rest,
                                 Some(y) => Cons(y, rest)
@@ -115,9 +115,9 @@ namespace Native {
                     set(outs, ts, o, xs, next) with (rest) => |low, e, r, same_, here, goes| {
                         let vs = Native::read(Native::takes(o), e)(xs);
                         let x = pushed_next(e, Native::compute(o)(vs));
-                        let later = rest(up_low(low), push(e, Native::compute(o)(vs)), r, |y, l| chain(x.older(y, lt_trans(_, _, _, l, low)), same_(y, l)), {
+                        let later = rest(up_low(low), push(e, Native::compute(o)(vs)), r, |y, l| x.older(y, lt_trans(_, _, _, l, low)).trans(same_(y, l)), {
                             let ⟨k, ⟨w, two⟩⟩ = here;
-                            ⟨k, ⟨w, (chain(x.older(n, low), two.fst), two.snd)⟩⟩
+                            ⟨k, ⟨w, (x.older(n, low).trans(two.fst), two.snd)⟩⟩
                         }, goes.snd);
                         far_here(n, p, g, held(e), same_, here, o, numbers(Native::takes(o))(xs), vs, read_args(e, Native::takes(o))(xs), goes.fst, _, later)
                     },
@@ -177,7 +177,7 @@ namespace Native {
                         let all_ = Places::and_parts_(_, _, is_yes(_, _, E.none));
                         let one = Places::and_parts_(_, _, all_.fst);
                         let two = Places::and_parts_(_, _, all_.snd);
-                        have now2: a.now == Now::away(refs, ways, was, l) := chain(now_, away_as(_, _, _, _, was, _, _, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(left, l, two.snd)));
+                        have now2: a.now == Now::away(refs, ways, was, l) := now_.trans(away_as(_, _, _, _, was, _, _, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(left, l, two.snd)));
                         Places::along(to, E.same_, take_back_right(sh, ways, w, l, refs, was, now2, two.fst, vs, args, fine, x))
                     }
                 };
@@ -196,7 +196,7 @@ namespace Native {
                     back(refs2) => |is_, e| {
                         let E = went_on(_, _, _, e);
                         have same_ := same_all_so(refs2)(refs, is_yes(_, _, E.none));
-                        Places::along(to, E.same_, out_of_right(S, sh, r, ways, p, refs, chain(is_, Places::mapped(Is::back, same_)), vs, args, fine, x))
+                        Places::along(to, E.same_, out_of_right(S, sh, r, ways, p, refs, is_.trans(Places::mapped(Is::back, same_)), vs, args, fine, x))
                     },
                     _ => |_, e| Option::none_ne_some(step_, Places::mapped(step_in, e), _)
                 };

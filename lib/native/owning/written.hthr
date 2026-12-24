@@ -22,7 +22,7 @@ namespace Native {
             call(f: Native::Routine, xs, to: List<Nat>)
         }
 
-        fn place_is(ts: Scope(), t, u: Ty, n: Nat, e: Table::get(ts, n) == Some(u), p: u == t) → Native::Place(ts, t) { Native::Place::mk(n, Squash::mk(chain(e, mapped(Some::<Ty>, p)))) }
+        fn place_is(ts: Scope(), t, u: Ty, n: Nat, e: Table::get(ts, n) == Some(u), p: u == t) → Native::Place(ts, t) { Native::Place::mk(n, Squash::mk(e.trans(mapped(Some::<Ty>, p)))) }
 
         fn typed_place(ts: Scope(), t: Ty, n: Nat) → Option<Native::Place(ts, t)> {
             match e: Table::get(ts, n) {

@@ -91,7 +91,7 @@ fn fixed_do(count: u64, q: Native::Program(), take_: Linked(fixed_block_take::na
             fits
         }, ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_block_give::native, q, give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())))⟩⟩⟩,
         λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_word::native, q, word_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())))⟩⟩,
-        λ h b i x fits => ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), sym(_, _, set_long(h, b, i, x)), fits), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_set_word::native, q, set_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩
+        λ h b i x fits => ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), set_long(h, b, i, x).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_set_word::native, q, set_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩
     )
 }
 

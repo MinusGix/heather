@@ -233,9 +233,9 @@ namespace Linux {
         match t generalizing (start, h) {
             Nil => Refl(),
             Cons(b, t) with (rest) => {
-                have first: seen(start) = b := chain(same(start, h.fst.fst), h.fst.snd);
+                have first: seen(start) = b := same(start, h.fst.fst).trans(h.fst.snd);
                 have more: bytes(seen, start + bv(1, 64), List::length(t)) = t := rest(start + bv(1, 64), h.snd);
-                chain(map_eq(λ(x: Byte) => Cons(x, bytes(seen, start + bv(1, 64), List::length(t))), _, _, first), map_eq(Cons(b), _, _, more))
+                map_eq(λ(x: Byte) => Cons(x, bytes(seen, start + bv(1, 64), List::length(t))), _, _, first).trans(map_eq(Cons(b), _, _, more))
             }
         }
     }

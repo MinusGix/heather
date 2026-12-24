@@ -14,7 +14,7 @@ namespace Native {
 
             theorem off_by(n, i: Nat): n + i - n == i { by omega }
 
-            theorem entered_at(g: Values(), base: Nat, us: List<Ty>, vs: Vals(us), i: Nat): entered(g, base, us, vs)(base + i) == value_nth(us)(vs)(i) { chain(Places::side_false(leb(Succ(base + i), base), _, _, leb_false(_, _, just_past(base, i))), Places::mapped(value_nth(us)(vs), off_by(base, i))) }
+            theorem entered_at(g: Values(), base: Nat, us: List<Ty>, vs: Vals(us), i: Nat): entered(g, base, us, vs)(base + i) == value_nth(us)(vs)(i) { Places::side_false(leb(Succ(base + i), base), _, _, leb_false(_, _, just_past(base, i))).trans(Places::mapped(value_nth(us)(vs), off_by(base, i))) }
 
             // The registers before `base` are as they were, and the new values are right.
             struct Entered(base: Nat, us: List<Ty>, vs: Vals(us), m: Met, g: Values(), s, t: Places::State) {
@@ -93,8 +93,8 @@ namespace Native {
 
             theorem fits_at(ls: Nat → Label, size: Nat, outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): (k: Nat) → Fit_labels(ls, size, outs)(k) → Fits_label(ls(k + label_number(outs, us, l)), size, k + label_number(outs, us, l), us) {
                 match l {
-                    here(_, us) => |k, h| Places::along(|n: Nat| Fits_label(ls(n), size, n, us), flip(at_first(k)), h.fst),
-                    there(_, us, _, x) with (ih) => |k, h| Places::along(|n: Nat| Fits_label(ls(n), size, n, us), flip(one_on(k, label_number(_, us, x))), ih(Succ(k), h.snd))
+                    here(_, us) => |k, h| Places::along(|n: Nat| Fits_label(ls(n), size, n, us), at_first(k), h.fst),
+                    there(_, us, _, x) with (ih) => |k, h| Places::along(|n: Nat| Fits_label(ls(n), size, n, us), one_on(k, label_number(_, us, x)), ih(Succ(k), h.snd))
                 }
             }
 
@@ -122,7 +122,7 @@ namespace Native {
 
             theorem low_safe(us: List<Ty>, regs: Nat → Places::Cell, to: Nat): (xs: List<Nat>) → (vs: Vals(us)) → (k: Nat) → (g: Values()) → Args(g, us)(xs, vs) → ((n: Nat) → (v: Value) → g(n) == Some(v) → n < to) → Safe(to, k, xs) {
                 match us {
-                    Nil => |xs, _, k, _, e, _| Places::along(Safe(to, k), flip(e), ()),
+                    Nil => |xs, _, k, _, e, _| Places::along(Safe(to, k), Eq::symm(e), ()),
                     Cons(_, _) with (ih) => |xs, vs, k, g, args, low| match xs {
                         Nil => (),
                         Cons(x, xs) => (Inl(low(x, _, args.fst)), ih(xs, vs.snd, Succ(k), g, args.snd, low))
@@ -182,7 +182,7 @@ namespace Native {
                 let one = copies_right(S, us)(free, xs, vs, s, safe, kept);
                 let t = Places::State::mk(one.regs, s.tree);
                 let two = copies_right(S, us)(base, from_on(free, len(us)), vs, t, from_on_safe(us)(free, base, 0, by omega), from_on_kept(one.regs, us)(free, vs, one.kept));
-                Handed::mk(two.regs, through_both(L, copies(us)(free, xs), copies(us)(base, from_on(free, len(us))))(s, t, _, one.runs, two.runs), two.kept, |n, low| chain(two.low(n, low), one.low(n, not_past(base, base, free, n, le_refl(_), le, low))))
+                Handed::mk(two.regs, through_both(L, copies(us)(free, xs), copies(us)(base, from_on(free, len(us))))(s, t, _, one.runs, two.runs), two.kept, |n, low| two.low(n, low).trans(one.low(n, not_past(base, base, free, n, le_refl(_), le, low))))
             }
 
             // # The owners at the label
@@ -247,12 +247,12 @@ namespace Native {
                         Cons(x, xs) => {
                             let later: Places::has(sent_new(now, us)(Succ(to), xs), n) == true → Sent_one(now, Cons(u, us), g, vs, to, n) = |h| {
                                 let ⟨i, ⟨y, ⟨v, k⟩⟩⟩ = ih(Succ(to), xs, vs.snd, args.snd, n, h);
-                                ⟨Succ(i), ⟨y, ⟨v, (chain(k.fst, flip(one_on(to, i))), k.snd)⟩⟩⟩
+                                ⟨Succ(i), ⟨y, ⟨v, (Eq::trans(k.fst, one_on(to, i)), k.snd)⟩⟩⟩
                             };
                             let on: (b: Bool) → Bool::and(is_owners(u), is_new(now, x)) == b → Places::has(Places::on_side(b, Cons(to, sent_new(now, us)(Succ(to), xs)), sent_new(now, us)(Succ(to), xs)), n) == true → Sent_one(now, Cons(u, us), g, vs, to, n) = |b| match b {
                                 true => |e| {
                                     let go: (c: Bool) → same(to, n) == c → Bool::or(c, Places::has(sent_new(now, us)(Succ(to), xs), n)) == true → Sent_one(now, Cons(u, us), g, vs, to, n) = |c| match c {
-                                        true => |q, _| ⟨0, ⟨x, ⟨Value::mk(u, vs.fst), (chain(flip(same_sound(to, n, q)), flip(at_first(to))), (Refl(), (args.fst, (Places::and_parts_(_, _, e)).snd)))⟩⟩⟩,
+                                        true => |q, _| ⟨0, ⟨x, ⟨Value::mk(u, vs.fst), (Eq::trans(same_sound(to, n, q), at_first(to).symm), (Refl(), (args.fst, (Places::and_parts_(_, _, e)).snd)))⟩⟩⟩,
                                         false => |_, h| later(h)
                                     };
                                     go(_, Refl())
@@ -291,12 +291,12 @@ namespace Native {
                     Inl(h) => {
                         let ⟨i, ⟨x, ⟨v, k⟩⟩⟩ = sent_new_right(a.now, us, g)(base, xs, vs, args, n, h);
                         let ⟨o, there_⟩ = new_there(sh, x, k.snd.snd.snd);
-                        ⟨o, (chain(Places::mapped(entered(g, base, us, vs), k.fst), chain(entered_at(g, base, us, vs, i), chain(k.snd.fst, chain(flip(k.snd.snd.fst), there_.fst)))), there_.snd)⟩
+                        ⟨o, (Places::mapped(entered(g, base, us, vs), k.fst).trans(entered_at(g, base, us, vs, i).trans(k.snd.fst.trans(Eq::trans(k.snd.snd.fst, there_.fst)))), there_.snd)⟩
                     },
                     Inr(h) => {
                         let low = in_below(base, _, n, h);
                         let ⟨o, there_⟩ = new_there(sh, n, newest_new(a.now, n, low.fst));
-                        ⟨o, (chain(entered_low(g, base, us, vs, n, low.snd), there_.fst), there_.snd)⟩
+                        ⟨o, (entered_low(g, base, us, vs, n, low.snd).trans(there_.fst), there_.snd)⟩
                     }
                 }
             }
