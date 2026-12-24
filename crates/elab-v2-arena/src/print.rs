@@ -845,8 +845,13 @@ impl<'a> Printer<'a> {
             }
             two_types::TIMES => {
                 let (own, l, r) = powers(symbol);
-                // The matrix in `2 * A` tells what type the 2 has.
-                let [p, q] = [x, y].map(|x| self.is_number(x));
+                // The matrix in `2 * A` tells what type the 2 has. For `1 * x` with a
+                // vector `x`, it doesn't tell how many rows the 1 has.
+                let n = args.len();
+                let told = |own: usize, other: usize| (0..n - 2).all(|i| !self.mentions(signature.domains[own], (own - 1 - i) as u32)
+                    || self.determines(signature.domains[other], (other - 1 - i) as u32));
+                let (first, second) = (told(n - 2, n - 1), told(n - 1, n - 2));
+                let (p, q) = (first && self.is_number(x), second && self.is_number(y));
                 let (x, y) = (self.term(x, l, p), self.term(y, r, q));
                 (own, format!("{x} {symbol} {y}"))
             }
@@ -1028,7 +1033,7 @@ impl<'a> Printer<'a> {
     /// Whether this is a call of something without a name, as the lemmas of
     /// `omega` are.
     fn is_nameless(&mut self, mut t: E) -> bool {
-        while let Lam(_, body) = self.a.get(t) { t = body; }
+        while let Lam(_, body) | MkSquash(_, body) = self.a.get(t) { t = body; }
         match self.a.head_of(t) {
             Global(id, _) => self.name(id).is_none() && self.m.arith_op(id).is_none() && self.m.projection(id).is_none(),
             Meta(_) => true,

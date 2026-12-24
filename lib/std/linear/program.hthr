@@ -58,9 +58,13 @@ theorem Matrix::word_inside({ w, m, n: ℕ }, { i, j: BitVec(w) }, inside: i.toN
     Matrix::place(inside.left, inside.right.left)
 }
 
+fn Matrix::word_entry<K>({ w, m, n: ℕ }, A: Matrix<K, m, n>, i, j: BitVec(w), inside: ∥i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w∥) → K {
+    A.items.at((i * BitVec::ofNat(n) + j).toNat(), Matrix::word_inside(inside))
+}
+
 instance<K, m: ℕ, n: ℕ, w: ℕ> Operator::Index<Matrix<K, m, n>, Pair<BitVec(w), BitVec(w)>, K> {
     within := λ A at => at.fst.toNat() < m ∧ at.snd.toNat() < n ∧ m * n < 2 ^ w,
-    get := λ A at inside => A.items.at((at.fst * BitVec::ofNat(n) + at.snd).toNat(), Matrix::word_inside(inside))
+    get := λ A at inside => A.word_entry(at.fst, at.snd, inside)
 }
 
 instance<K, m: ℕ, n: ℕ, w: ℕ> Operator::Store<Matrix<K, m, n>, Pair<BitVec(w), BitVec(w)>, K> {
@@ -75,7 +79,7 @@ namespace Matrix<K>({ w, m, n: ℕ }) {
         Refl()
     }
 
-    theorem word_set(A: Matrix<K, m, n>, i, j: BitVec(w), x: K, { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }): Matrix { items: A.items.set((i * BitVec::ofNat(n) + j).toNat(), x, word_inside(inside)) } = A.set(i.toNat(), j.toNat(), x) {
+    theorem word_set(A: Matrix<K, m, n>, i, j: BitVec(w), x: K, { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }): Matrix { items: A.items.set((i * BitVec::ofNat(n) + j).toNat(), x, word_inside(inside)) } = A.set(i.toNat(), j.toNat(), x, inside.left, inside.right.left) {
         rw(Matrix::set, word_place(inside));
         Refl()
     }
