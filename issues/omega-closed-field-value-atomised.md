@@ -60,3 +60,5 @@ as at a variable. Design: `docs/tactics/omega-measure-reduction-design.md` §14.
 Probes `at_lit`, `at_lit_goal` and the control `closed_match_opaque` (a field
 put as a `match` on the computation stays an atom) are in
 `lib/_tests/std/tactic/omega_tests.hthr`.
+
+Written numbers that are too large are taken for unknowns too: [[written-numbers-too-large-for-omega]].
