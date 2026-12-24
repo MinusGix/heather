@@ -42,7 +42,7 @@ namespace Native {
                 },
                 Cons(u, _) with (ih) => |xs| match xs {
                     Nil => None,
-                    Cons(x, xs) => Option::and_then(typed_place(ts, u, x), |p| Option::map(ih(xs), |ps| (p, ps)))
+                    Cons(x, xs) => Option::bind(typed_place(ts, u, x), |p| Option::map(ih(xs), |ps| (p, ps)))
                 }
             }
         }
@@ -73,7 +73,7 @@ namespace Native {
                 },
                 Cons(u, us) with (ih) => match vs {
                     Nil => None,
-                    Cons(v, vs) => Option::and_then(same_ty(u, v), |p| Option::map(ih(vs), |q| same_cons(u, v, us, vs, p, q)))
+                    Cons(v, vs) => Option::bind(same_ty(u, v), |p| Option::map(ih(vs), |q| same_cons(u, v, us, vs, p, q)))
                 }
             }
         }
@@ -83,19 +83,19 @@ namespace Native {
                 Nil => |_| Some(()),
                 Cons(o, _) with (ih) => |to| match to {
                     Nil => None,
-                    Cons(l, to) => Option::and_then(label_of(outs)(l), |f| Option::and_then(same_tys(f.us, o), |p| Option::map(ih(to), |more| (carry(|us: List<Ty>| In<List<Ty>>(outs, us), f.us, o, p, f.at), more))))
+                    Cons(l, to) => Option::bind(label_of(outs)(l), |f| Option::bind(same_tys(f.us, o), |p| Option::map(ih(to), |more| (carry(|us: List<Ty>| In<List<Ty>>(outs, us), f.us, o, p, f.at), more))))
                 }
             }
         }
 
         fn typed(c: Raw) → (outs: Ways()) → (ts: Scope()) → Option<Code(outs, ts)> {
             match c {
-                jump(l, xs) => |outs, ts| Option::and_then(label_of(outs)(l), |f| Option::map(typed_places(ts, f.us)(xs), |ps| Code::jump(outs, ts, f.us, f.at, ps))),
-                set(o, xs, _) with (rest) => |outs, ts| Option::and_then(typed_places(ts, Native::takes(o))(xs), |ps| Option::map(rest(outs, Table::push(ts, Native::gives(o))), |c| Code::set(outs, ts, o, ps, c))),
-                branch(c, _, _) with (yes, no) => |outs, ts| Option::and_then(typed_place(ts, Ty::bit, c), |p| Option::and_then(yes(outs, ts), |a| Option::map(no(outs, ts), |b| Code::branch(outs, ts, p, a, b)))),
-                block(us, _, _) with (first, then) => |outs, ts| Option::and_then(first(Cons(us, outs), ts), |a| Option::map(then(outs, Table::push_all(us)(ts)), |b| Code::block(outs, ts, us, a, b))),
-                repeat(us, start_, _) with (body) => |outs, ts| Option::and_then(typed_places(ts, us)(start_), |ps| Option::map(body(Cons(us, outs), Table::push_all(us)(ts)), |b| Code::repeat(outs, ts, us, ps, b))),
-                call(f, xs, to) => |outs, ts| Option::and_then(typed_places(ts, f.params)(xs), |ps| Option::map(typed_routes(outs, f.ways)(to), |ls| Code::call(outs, ts, f, ps, ls)))
+                jump(l, xs) => |outs, ts| Option::bind(label_of(outs)(l), |f| Option::map(typed_places(ts, f.us)(xs), |ps| Code::jump(outs, ts, f.us, f.at, ps))),
+                set(o, xs, _) with (rest) => |outs, ts| Option::bind(typed_places(ts, Native::takes(o))(xs), |ps| Option::map(rest(outs, Table::push(ts, Native::gives(o))), |c| Code::set(outs, ts, o, ps, c))),
+                branch(c, _, _) with (yes, no) => |outs, ts| Option::bind(typed_place(ts, Ty::bit, c), |p| Option::bind(yes(outs, ts), |a| Option::map(no(outs, ts), |b| Code::branch(outs, ts, p, a, b)))),
+                block(us, _, _) with (first, then) => |outs, ts| Option::bind(first(Cons(us, outs), ts), |a| Option::map(then(outs, Table::push_all(us)(ts)), |b| Code::block(outs, ts, us, a, b))),
+                repeat(us, start_, _) with (body) => |outs, ts| Option::bind(typed_places(ts, us)(start_), |ps| Option::map(body(Cons(us, outs), Table::push_all(us)(ts)), |b| Code::repeat(outs, ts, us, ps, b))),
+                call(f, xs, to) => |outs, ts| Option::bind(typed_places(ts, f.params)(xs), |ps| Option::map(typed_routes(outs, f.ways)(to), |ls| Code::call(outs, ts, f, ps, ls)))
             }
         }
 

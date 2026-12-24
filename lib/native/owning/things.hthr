@@ -200,7 +200,7 @@ namespace Native {
         fn find(c: Places::Path()) → Thing → Option<Thing> {
             match c {
                 Nil => |o| Some(o),
-                Cons(i, _) with (up) => |o| Option::and_then(up(o), |t| go(t, i))
+                Cons(i, _) with (up) => |o| Option::bind(up(o), |t| go(t, i))
             }
         }
 
@@ -226,7 +226,7 @@ namespace Native {
             }
         }
 
-        fn thing_at(o: Thing, p: Place()) → Option<Thing> { Option::and_then(p, |c| find(c)(o)) }
+        fn thing_at(o: Thing, p: Place()) → Option<Thing> { Option::bind(p, |c| find(c)(o)) }
 
         fn there(o: Thing, p: Place()) → Thing { or_gap(thing_at(o, p)) }
 
@@ -289,13 +289,13 @@ namespace Native {
         fn inward_from(ps: List<Loan>) → Nat → Places::Path() → Place() {
             match ps {
                 Nil => |_, _| None,
-                Cons(p, _) with (rest) => |j, c| or_place(rest(Succ(j), c), Option::and_then(p.at, |at| Option::map(Places::strip(at, c), |further| append(further, [j]))))
+                Cons(p, _) with (rest) => |j, c| or_place(rest(Succ(j), c), Option::bind(p.at, |at| Option::map(Places::strip(at, c), |further| append(further, [j]))))
             }
         }
 
         fn inward(ps: List<Loan>, c: Places::Path()) → Place() { inward_from(ps)(0, c) }
 
-        fn at_lent(p: Option<Loan>) → Place() { Option::and_then(p, |p| p.at) }
+        fn at_lent(p: Option<Loan>) → Place() { Option::bind(p, |p| p.at) }
 
         // The routine's place, in the caller's names.
         fn outward(ps: List<Loan>) → Places::Path() → Place() {
@@ -311,7 +311,7 @@ namespace Native {
         fn renamed(f: Places::Path() → Place(), t: Thing) → Thing {
             match t {
                 word(n, v) => Thing::word(n, v),
-                ref(reads, to) => Thing::ref(reads, Option::and_then(to, f)),
+                ref(reads, to) => Thing::ref(reads, Option::bind(to, f)),
                 gap(n) => Thing::gap(n),
                 empty => Thing::empty,
                 node(_) with (cells) => Thing::node(cells),

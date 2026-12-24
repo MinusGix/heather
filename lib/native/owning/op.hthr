@@ -231,7 +231,7 @@ namespace Native {
         // ## Blocks
         fn unwritten<A>(n: Nat) → List<Option<A>> { replicate(n, None) }
 
-        fn place_at<A>(xs: List<Option<A>>, i: Nat) → Option<A> { Option::and_then(nth(xs, i), |x| x) }
+        fn place_at<A>(xs: List<Option<A>>, i: Nat) → Option<A> { Option::bind(nth(xs, i), |x| x) }
 
         fn or_zero({ n: Nat }, x: Option<BitVec(n)>) → BitVec(n) {
             match x {
@@ -312,9 +312,9 @@ namespace Native {
                 surely_apart(_, _) => |_| true,
                 lend(ways) => |v| lent(loans(ways)(v.snd), v.fst),
                 named(r, j) => |v| as_ref(r)(Option::map(at_ref(r)(v.fst), |_| [j])),
-                into(r, ways) => |v| as_ref(r)(Option::and_then(at_ref(r)(v.fst), inward(loans(ways)(v.snd)))),
+                into(r, ways) => |v| as_ref(r)(Option::bind(at_ref(r)(v.fst), inward(loans(ways)(v.snd)))),
                 take_back(ways) => |v| given_back(loans(ways)(v.snd.snd), v.fst, v.snd.fst),
-                out_of(r, ways) => |v| as_ref(r)(Option::and_then(at_ref(r)(v.fst), outward(loans(ways)(v.snd)))),
+                out_of(r, ways) => |v| as_ref(r)(Option::bind(at_ref(r)(v.fst), outward(loans(ways)(v.snd)))),
                 take_block(_) => |v| unwritten(BitVec::toNat(v.fst) + BitVec::toNat(v.snd.fst)),
                 write_block(_) => |v| replace(v.fst, BitVec::toNat(v.snd.fst), Some(v.snd.snd.fst)),
                 read_block(_) => |v| or_zero(place_at(v.fst, BitVec::toNat(v.snd.fst))),

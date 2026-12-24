@@ -103,7 +103,7 @@ namespace Native {
                 Nil => |some| false_elim(some(Refl())),
                 Cons(i, rest) with (ih) => |_| match rest generalizing (ih) {
                     Nil => h(i),
-                    Cons(_, _) => Places::mapped(|o: Option<Thing>| Option::and_then(o, |t| go(t, i)), ih(|e| Places::along(Goes_on, e, ())))
+                    Cons(_, _) => Places::mapped(|o: Option<Thing>| Option::bind(o, |t| go(t, i)), ih(|e| Places::along(Goes_on, e, ())))
                 }
             }
         }
@@ -114,7 +114,7 @@ namespace Native {
             match c {
                 Nil => |_, _, _, _, rest, d, e, some| false_elim(some((append_nil_parts(rest, d, e)).fst)),
                 Cons(i, c) with (ih) => |v, o, x, h, rest, d, e, some| {
-                    let on: (m: Option<Thing>) → find(c)(o) == m → Option::and_then(m, |t| go(t, i)) == Some(x) → cell_if(find(d)(changed(o, i, v, m, put(c)))) == cell_if(find(d)(o)) = |m| match m {
+                    let on: (m: Option<Thing>) → find(c)(o) == m → Option::bind(m, |t| go(t, i)) == Some(x) → cell_if(find(d)(changed(o, i, v, m, put(c)))) == cell_if(find(d)(o)) = |m| match m {
                         None => |_, h| Option::none_ne_some(x, h, _),
                         Some(t) => |at_, _| match rest generalizing (e, some) {
                             Nil => false_elim(some(Refl())),

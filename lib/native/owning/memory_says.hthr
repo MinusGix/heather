@@ -44,7 +44,7 @@ namespace Native {
             fn newest_in(vals: Table<Value>, k: Lent, n: Nat) → Option<std::world::thing::Thing> {
                 match n {
                     Zero => None,
-                    Succ(n) with (older) => match Option::and_then(Table::get(vals, n), |v| thing_in(v, k)) {
+                    Succ(n) with (older) => match Option::bind(Table::get(vals, n), |v| thing_in(v, k)) {
                         None => older,
                         Some(t) => Some(t)
                     }
@@ -248,7 +248,7 @@ namespace Native {
             fn things_then(ks: List<Lent>, w: Outside()) → Option<List<Value>> {
                 match ks {
                     Nil => Some(Nil),
-                    Cons(k, _) with (ih) => Option::and_then(w(k), |t| Option::map(ih, |rest| Cons(Value::mk(Ty::thing(k), t), rest)))
+                    Cons(k, _) with (ih) => Option::bind(w(k), |t| Option::map(ih, |rest| Cons(Value::mk(Ty::thing(k), t), rest)))
                 }
             }
 

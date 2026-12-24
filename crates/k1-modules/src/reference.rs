@@ -18,16 +18,23 @@ pub struct Report {
     pub unfinished: Vec<u32>,
     /// Finished declarations that use an unfinished one, directly or not.
     pub dependent: Vec<u32>,
+    /// How many proofs `reference_where` left out.
+    pub left_out: usize,
 }
 
 /// `fuel` applies to each declaration separately. An error comes with the
 /// place of the first declaration that is wrong.
-pub fn reference(decls: &[Decl], fuel: u64) -> Result<Report, (usize, Error)> {
+pub fn reference(decls: &[Decl], fuel: u64) -> Result<Report, (usize, Error)> { reference_where(decls, fuel, |_| true) }
+
+/// The same with only some of the proofs, by the first slot of the declaration.
+/// Every statement and definition is still checked. Another run has to check the
+/// proofs that this one leaves out, and until then they are assumed.
+pub fn reference_where(decls: &[Decl], fuel: u64, wanted: impl Fn(u32) -> bool) -> Result<Report, (usize, Error)> {
     let mut env = Env::default();
     // Where each declaration starts, and what came of checking it.
     let mut starts = vec![];
     let mut results: Vec<OnceLock<Result<(), Error>>> = vec![];
-    let mut proofs = vec![];
+    let (mut proofs, mut left_out) = (vec![], 0);
     // What rests on a definition that never finished, and so no longer unfolds.
     // A mismatch there may only reflect that, so it isn't reported as wrong.
     let mut stuck = HashSet::default();
@@ -46,7 +53,11 @@ pub fn reference(decls: &[Decl], fuel: u64) -> Result<Report, (usize, Error)> {
             // The statement is checked even where the rest never finished.
             let statement = Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
             match env.add(&statement, fuel) {
-                Ok(_) if proof => proofs.push(i),
+                Ok(_) if proof && wanted(start) => proofs.push(i),
+                Ok(_) if proof => {
+                    left_out += 1;
+                    let _ = results[i].set(Ok(()));
+                }
                 Ok(_) => {}
                 // It can't be assumed, so whatever mentions it fails too.
                 Err(e) if excused(&e) => {
@@ -71,7 +82,7 @@ pub fn reference(decls: &[Decl], fuel: u64) -> Result<Report, (usize, Error)> {
     }
     let checked = check_proofs(&env, proofs.iter().map(|&i| (starts[i], &decls[i])).collect(), fuel);
     for (i, result) in proofs.into_iter().zip(checked) { let _ = results[i].set(result); }
-    let mut r = Report { entries: env.len(), ..Report::default() };
+    let mut r = Report { entries: env.len(), left_out, ..Report::default() };
     let mut tainted = HashSet::default();
     for (i, (d, result)) in decls.iter().zip(results).enumerate() {
         let slots = starts[i]..starts.get(i + 1).copied().unwrap_or(env.len() as u32);
@@ -197,6 +208,20 @@ mod tests {
         let sort = Sort(LevelExpr::zero()).expr();
         let bad = def(Id(sort, lit(0), slow(100_000)).expr(), lit(0), false);
         assert!(reference(&[bad], 10_000).is_err());
+    }
+
+    #[test]
+    fn only_proofs_can_be_left_out() {
+        let (ty, _) = zero_is(lit(0));
+        let (wrong, refl) = zero_is(lit(1));
+        let ds = [def(wrong, refl, false), def(ty.clone(), lit(0), false)];
+        assert_eq!(reference_where(&ds, 10_000, |slot| slot == 0).err(), Some((0, Error::Mismatch)));
+        assert_eq!(reference_where(&ds, 10_000, |slot| slot == 1).err().unwrap().0, 1);
+        assert_eq!(reference_where(&ds, 10_000, |_| false).unwrap().left_out, 2);
+        // A definition and a statement can't.
+        for bad in [def(ty.clone(), lit(0), true), def(lit(0), lit(0), false)] {
+            assert_eq!(reference_where(&[bad], 10_000, |_| false).err().unwrap().0, 0);
+        }
     }
 
     #[test]

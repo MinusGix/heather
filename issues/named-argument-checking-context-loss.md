@@ -14,7 +14,7 @@ fn window(xs: List<Nat>, start, width: Nat) → Nat { … }
 window(xs, width = 3, start = 0)
 ```
 
-    unknown named argument
+    there is no parameter `width` here. If this argument is an equation, write it in parentheses: `(width = …)`
 
 Names work only for `{implicit}` parameters and those with a default. So the reader of `window(xs, 0, 3)` has to look up which number is which, and a theorem with nine hypotheses can't be called with the two that need explaining named. The old checker took any parameter by name, in any order, with the rest by position: `f(xs, i, lt := h)`.
 

@@ -192,7 +192,7 @@ namespace Native {
                 }
             }
 
-            theorem back_name(S: Nat → Places::Cell, ps: List<Place()>, ways: List<How>, spots: Spots(S, loans_of(ps)(ways))(0), p: Place(), some: Goes(outward(loans_of(ps)(Nil)), p)): as_cell(Option::map(p, Places::outer(S))) == as_cell(Option::and_then(p, outward(loans_of(ps)(Nil)))) {
+            theorem back_name(S: Nat → Places::Cell, ps: List<Place()>, ways: List<How>, spots: Spots(S, loans_of(ps)(ways))(0), p: Place(), some: Goes(outward(loans_of(ps)(Nil)), p)): as_cell(Option::map(p, Places::outer(S))) == as_cell(Option::bind(p, outward(loans_of(ps)(Nil)))) {
                 match p generalizing (some) {
                     None => Refl(),
                     Some(c) => {

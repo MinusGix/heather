@@ -312,7 +312,7 @@ namespace Native {
                 let ⟨ps, two⟩ = it;
                 have ps_: ps == places_of(ways)(vs.snd) := same_places(refs)(_, _, two.fst, places_there(g, ways)(refs, vs.snd, args.snd));
                 let here = at_ref(r)(vs.fst);
-                let new = Option::and_then(here, outward(loans(ways)(vs.snd)));
+                let new = Option::bind(here, outward(loans(ways)(vs.snd)));
                 have names: (c: Places::Path()) → outward(loans(ways)(vs.snd))(c) == outward(loans_of(ps)(Nil))(c) := |c| {
                     rw(ps_);
                     chain(Places::mapped(|l: List<Loan>| outward(l)(c), loans_are(ways)(vs.snd)), same_outward(_, ways, c))

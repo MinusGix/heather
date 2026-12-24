@@ -1,20 +1,21 @@
 //! The whole library, checked by the small kernel too, one that shares no code
 //! with the fast one (docs/trust-base.md).
 use heather_k1::{Decl, wire};
-use heather_k1_modules::{Build, Symbol, build_files, files};
+use heather_k1_modules::{Build, Symbol, build_files, files, reference_where};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::Write, path::{Path, PathBuf}, process::Command};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 fn binary() -> PathBuf { env!("CARGO_BIN_EXE_heather").into() }
 
+fn collect(path: PathBuf, found: &mut Vec<PathBuf>) {
+    if path.is_dir() {
+        for entry in fs::read_dir(path).unwrap() { collect(entry.unwrap().path(), found) }
+    } else if path.extension().is_some_and(|x| x == "hthr") { found.push(path) }
+}
+
 /// Every module under these paths, with what it imports.
 fn build(paths: &[&str], skip: &[&str]) -> Build {
-    fn collect(path: PathBuf, found: &mut Vec<PathBuf>) {
-        if path.is_dir() {
-            for entry in fs::read_dir(path).unwrap() { collect(entry.unwrap().path(), found) }
-        } else if path.extension().is_some_and(|x| x == "hthr") { found.push(path) }
-    }
     let lib = Path::new(ROOT).join("lib");
     let mut entries = vec![];
     // `std/num` is the folder and `std/num.hthr`.
@@ -58,9 +59,15 @@ impl List {
     }
 }
 
+/// Whether a module such as `std::num::nat` is one of these, or below it.
+fn below(module: &str, paths: &[&str]) -> bool {
+    paths.iter().any(|path| module.strip_prefix(&path.replace('/', "::")).is_some_and(|rest| rest.is_empty() || rest.starts_with("::")))
+}
+
 /// Replay these modules. Each declaration has this many steps. What needs more,
 /// or too deep a term, has to be on the list, if there is one. The modules that
-/// were left out can still be here as imports, and have a test of their own.
+/// were left out can still be here as imports. Their statements are checked
+/// again, and their proofs in the group that they belong to.
 fn replay(name: &str, build: &Build, skip: &[&str], steps: u64) {
     let linked = build.link(build.batches.iter().flatten().map(String::as_str)).unwrap();
     assert!(!linked.decls.iter().any(|d| matches!(d, Decl::Axiom { .. })), "{name} has an axiom");
@@ -69,28 +76,23 @@ fn replay(name: &str, build: &Build, skip: &[&str], steps: u64) {
     // today and off it tomorrow, when it takes a few steps more or less.
     let write = std::env::var_os("UNFINISHED").is_some() && list.path.exists();
     let steps = if write { steps / 5 * 4 } else { steps };
-    let path = std::env::temp_dir().join(format!("heather-library-{}-{name}.k1", std::process::id()));
-    fs::write(&path, wire::encode(&linked.decls).unwrap()).unwrap();
-    let out = Command::new(binary()).arg("replay").arg(&path)
-        .args(["--json", "--partial", "--fuel", &steps.to_string()]).output().unwrap();
-    fs::remove_file(&path).unwrap();
-    let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
-    assert!(out.status.success(), "{name}: {text}");
-    assert!(text.contains(&format!("\"entries\":{},\"axioms\":0,", linked.symbols.len())), "{text}");
-    let ids = text.split("\"unfinished\":[").nth(1).unwrap().split(']').next().unwrap();
-    let skip: Vec<_> = skip.iter().map(|path| path.replace('/', "::")).collect();
-    let skipped = |module: &str| skip.iter().any(|s| module.strip_prefix(s.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with("::")));
+    // The limits are for files from elsewhere, and all of std is larger.
+    let all = wire::Limits { nodes: u32::MAX, elements: u32::MAX, offsets: u32::MAX, declarations: u32::MAX, fuel: u64::MAX };
+    let decls = wire::decode_within(&wire::encode(&linked.decls).unwrap(), all).unwrap();
+    let report = reference_where(&decls, steps, |slot| !below(&linked.symbols[slot as usize].module, skip))
+        .unwrap_or_else(|(i, e)| panic!("{name}: the small kernel refuses declaration {}: {e:?}", i + 1));
+    assert_eq!((report.entries, report.axioms), (linked.symbols.len(), 0));
     // An instance without a name has a number, which changes with each declaration
     // that is written above it. So all of a module stand on one line.
     let named = |s: &Symbol| format!("{}::{}", s.module, if s.name.starts_with("$instance") { "$instance" } else { s.name.as_str() });
     let all: BTreeSet<_> = linked.symbols.iter().map(named).collect();
-    let unfinished: BTreeSet<_> = ids.split(", ").filter(|id| !id.is_empty()).map(|id| &linked.symbols[id.parse::<usize>().unwrap()])
-        .filter(|s| !skipped(&s.module)).map(named).collect();
+    let unfinished: BTreeSet<_> = report.unfinished.iter().map(|&id| &linked.symbols[id as usize])
+        .filter(|s| !below(&s.module, skip)).map(named).collect();
     let new: Vec<_> = unfinished.difference(&list.names).cloned().collect();
     let (absent, there): (Vec<_>, Vec<_>) = list.names.iter().partition(|name| !all.contains(*name));
     let done = there.iter().filter(|name| !unfinished.contains(**name)).count();
     let counts = format!("{name}: {} declarations, {} unfinished of {} on the list, {} new, {} that don't exist any more",
-        linked.decls.len(), unfinished.len(), list.names.len(), new.len(), absent.len());
+        linked.decls.len() - report.left_out, unfinished.len(), list.names.len(), new.len(), absent.len());
     eprintln!("{counts}");
     let how = format!("UNFINISHED=write scripts/test -p heather-k1-cli --test library {name}");
     if write {
@@ -121,7 +123,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
         op_fma_projects op_div_projects"),
     ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort stable_merge_sort \
-        merge_sort_is_sort search_questions search_finds search_needs search_is_halves push_all_copies count_to_flips \
+        merge_sort_is_sort search_questions search_finds search_needs search_is_halves lower_bound_finds lower_bound_questions push_all_copies count_to_flips \
         euclid_rounds UnionFind::find_in_log2_steps Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result"),
     ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
@@ -149,50 +151,82 @@ const RESULTS: &[(&str, &str, &str)] = &[
         List::distance_way List::distance_least List::distance_symm List::distance_triangle List::distance_end EditRow::distance_is"),
 ];
 
-fn check(name: &str, paths: &[&str], skip: &[&str], steps: u64) {
+/// One run of the small kernel. It checks the proofs in `modules`, but for those
+/// in `others`, which are another group's. So no proof is checked twice.
+struct Group { name: &'static str, modules: &'static [&'static str], others: &'static [&'static str], steps: u64 }
+
+const ALL_STEPS: u64 = 100_000_000;
+
+const GROUPS: &[Group] = &[
+    // The loops of `std/core` know words, whose proofs are with the rest of `std`.
+    Group { name: "mathematics", modules: &["std/algebra", "std/analysis", "std/codata", "std/core", "std/float", "std/num", "std/order", "std/topology",
+        "std/sys/os/linux/base"], others: &["std/data"], steps: ALL_STEPS },
+    // Its records carry the proofs of their laws, which the small kernel checks
+    // one record after another. So this runs beside the rest.
+    Group { name: "category", modules: &["std/category"], others: &[MATHEMATICS], steps: ALL_STEPS },
+    Group { name: "cost", modules: &["std/cost"], others: &[MATHEMATICS, "std/cost/native", "std/data", "std/finite", "std/graph"], steps: 20_000_000 },
+    Group { name: "k1", modules: &["k1"], others: &[MATHEMATICS], steps: ALL_STEPS },
+    // Proofs about words rely on the arithmetic of the fast kernel, and the small
+    // one counts in unary. A few steps are enough to tell which they are.
+    Group { name: "std", modules: &["std"], others: &[MATHEMATICS, "std/category", "std/cost"], steps: 5_000_000 },
+];
+const MATHEMATICS: &str = "mathematics";
+
+/// About the code that the compiler makes. The small kernel doesn't check
+/// `lib/native` either.
+const NOWHERE: &[&str] = &["std/cost/native"];
+
+impl Group {
+    /// `others`, with the modules of a group in place of its name.
+    fn others(&self) -> Vec<&'static str> {
+        self.others.iter().flat_map(|other| match GROUPS.iter().find(|group| group.name == *other) {
+            Some(group) => group.modules.to_vec(),
+            None => vec![*other],
+        }).collect()
+    }
+}
+
+fn check(name: &str) {
+    let group = GROUPS.iter().find(|group| group.name == name).unwrap();
+    let others = group.others();
     heather_k1::nesting::deep(|| {
-        let build = build(paths, skip);
+        let build = build(group.modules, &others);
         for (_, area, names) in RESULTS.iter().filter(|(group, ..)| *group == name) {
             let proved: BTreeSet<_> = build.modules.iter().filter(|(module, _)| module.starts_with(area))
                 .flat_map(|(_, module)| module.declarations()).filter(|d| d.proof.is_some()).map(|d| d.name.as_str()).collect();
             let missing: Vec<_> = names.split_whitespace().filter(|name| !proved.contains(name)).collect();
             assert!(missing.is_empty(), "{area} no longer proves {missing:?}");
         }
-        replay(name, &build, skip, steps);
+        replay(name, &build, &others, group.steps);
     })
 }
 
-const MATHEMATICS: [&str; 9] = ["std/algebra", "std/analysis", "std/codata", "std/core", "std/float",
-    "std/num", "std/order", "std/topology", "std/sys/os/linux/base"];
-const ALL_STEPS: u64 = 100_000_000;
-
-// The loops of `std/core` know words, whose proofs are with the rest of `std`.
 #[test]
-fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &["std/data"], ALL_STEPS) }
-
-/// Its records carry the proofs of their laws, which the small kernel checks
-/// one record after another. So this runs beside the rest.
-#[test]
-fn category_theory_in_the_small_kernel() { check("category", &["std/category"], &[], ALL_STEPS) }
-
-/// `std/cost/native` is about the code that the compiler makes, and
-/// `lib/native` isn't checked here either. The last three are imports, which the
-/// rest of `std` checks.
-#[test]
-fn costs_in_the_small_kernel() {
-    let others: Vec<_> = MATHEMATICS.into_iter().chain(["std/cost/native", "std/data", "std/finite", "std/graph"]).collect();
-    check("cost", &["std/cost"], &others, 20_000_000)
-}
+fn mathematics_in_the_small_kernel() { check("mathematics") }
 
 #[test]
-fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS) }
+fn category_theory_in_the_small_kernel() { check("category") }
 
-/// Proofs about words rely on the arithmetic of the fast kernel, and the small
-/// one counts in unary. A few steps are enough to tell which they are.
 #[test]
-fn the_rest_of_std_in_the_small_kernel() {
-    let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000)
+fn costs_in_the_small_kernel() { check("cost") }
+
+#[test]
+fn heather_in_heather_in_the_small_kernel() { check("k1") }
+
+#[test]
+fn the_rest_of_std_in_the_small_kernel() { check("std") }
+
+#[test]
+fn each_module_belongs_to_one_group() {
+    let lib = Path::new(ROOT).join("lib");
+    let mut files = vec![];
+    for area in ["std", "k1"] { collect(lib.join(area), &mut files) }
+    assert!(!files.is_empty());
+    for file in files {
+        let module = file.strip_prefix(&lib).unwrap().with_extension("").to_str().unwrap().replace('/', "::");
+        let groups: Vec<_> = GROUPS.iter().filter(|group| below(&module, group.modules) && !below(&module, &group.others())).map(|group| group.name).collect();
+        assert_eq!(groups.len(), usize::from(!below(&module, NOWHERE)), "{module} is checked in {groups:?}");
+    }
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it

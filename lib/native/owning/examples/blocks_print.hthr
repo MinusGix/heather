@@ -60,7 +60,7 @@ namespace Native {
 
             fn before2 → Program() { printing(with_code(before(parts), primes_is, code2)) }
 
-            fn after2 → Program() { printing(with_code(after(parts), Memory::routine_with(primes_is), Option::and_then(code2, |c| Memory::in_memory(plans2, primes_is, Nil, c)))) }
+            fn after2 → Program() { printing(with_code(after(parts), Memory::routine_with(primes_is), Option::bind(code2, |c| Memory::in_memory(plans2, primes_is, Nil, c)))) }
 
             theorem it_has_code: (has(before2, primes_is), has(after2, Memory::routine_with(primes_is))) == (true, true) { Refl() }
 

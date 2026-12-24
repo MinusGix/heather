@@ -563,7 +563,7 @@ namespace Native {
             }
 
             // The new code of the routine, for `routine_with(f)`.
-            fn in_memory(G: Plans(), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params))) → Option<Code((routine_with(f)).ways, Table::of_list((routine_with(f)).params))> { Option::and_then(code_in(routine(G, f, takes, c)), |c| typed(c)(_, _)) }
+            fn in_memory(G: Plans(), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params))) → Option<Code((routine_with(f)).ways, Table::of_list((routine_with(f)).params))> { Option::bind(code_in(routine(G, f, takes, c)), |c| typed(c)(_, _)) }
         }
     }
 }

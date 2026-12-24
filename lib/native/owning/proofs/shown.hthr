@@ -83,7 +83,7 @@ namespace Native {
                     own(j) => Pair<Kept(v.ty)(v.val)(c), place_in(v) == Some([j])>,
                     named(j, x) => Exists<Place()>(|p| Pair<Place_at(g, x, p), place_in(v) == Option::map(p, |_| [j])>),
                     seen(refs, ways, o) => Exists<List<Place()>>(|ps| Exists<Thing>(|was| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, o, was), Pair<v == Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was)), Lendable(loans_of(ps)(ways), was)>>>)),
-                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), Goes(outward(loans_of(ps)(Nil)), place_in(v)) → c == as_cell(Option::and_then(place_in(v), outward(loans_of(ps)(Nil))))>),
+                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), Goes(outward(loans_of(ps)(Nil)), place_in(v)) → c == as_cell(Option::bind(place_in(v), outward(loans_of(ps)(Nil))))>),
                     other => Unit
                 }
             }

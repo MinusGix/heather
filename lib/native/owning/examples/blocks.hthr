@@ -385,7 +385,7 @@ namespace Native {
             fn after(ps: List<Part>) → Program() {
                 match ps {
                     Nil => heap_program,
-                    Cons(q, _) with (rest) => with_code(rest, Memory::routine_with(q.self_), Option::and_then(typed(q.code)(q.self_.ways, Table::of_list(q.self_.params)), |c| Memory::in_memory(plans, q.self_, q.takes, c)))
+                    Cons(q, _) with (rest) => with_code(rest, Memory::routine_with(q.self_), Option::bind(typed(q.code)(q.self_.ways, Table::of_list(q.self_.params)), |c| Memory::in_memory(plans, q.self_, q.takes, c)))
                 }
             }
 
@@ -530,7 +530,7 @@ namespace Native {
                 }
             }
 
-            fn refused(f: Native::Routine, takes: List<Bool>, c: Raw) → Option<Memory::Refused> { Option::and_then(typed(c)(f.ways, Table::of_list(f.params)), |c| why(Memory::routine(plans, f, takes, c))) }
+            fn refused(f: Native::Routine, takes: List<Bool>, c: Raw) → Option<Memory::Refused> { Option::bind(typed(c)(f.ways, Table::of_list(f.params)), |c| why(Memory::routine(plans, f, takes, c))) }
 
             fn one_word → Native::Routine { Native::Routine::mk(105, [], [[W]]) }
 
@@ -552,7 +552,7 @@ namespace Native {
 
             theorem both_ways: Option::is_some(typed(steps([let_(0), let_(1), new_(0, 1), let_(7), write(2, 0, 3)], Raw::block([W], Raw::call(change_is, [4, 4, 0], [0]), Raw::jump(0, [5]))))(one_word.ways, Table::of_list(one_word.params))) == true { Refl() }
 
-            theorem same_twice: Option::and_then(typed(steps([let_(0), let_(1), new_(0, 1), let_(7), write(2, 0, 3)], Raw::block([W], Raw::call(change_is, [4, 4, 0], [0]), Raw::jump(0, [5]))))(one_word.ways, Table::of_list(one_word.params)), |c| why(Memory::routine(|n| on_side(same(n, 106), Some([true, false, false]), plans(n)), one_word, Nil, c))) == Some(Memory::Refused::gone(4, 5, 5)) { Refl() }
+            theorem same_twice: Option::bind(typed(steps([let_(0), let_(1), new_(0, 1), let_(7), write(2, 0, 3)], Raw::block([W], Raw::call(change_is, [4, 4, 0], [0]), Raw::jump(0, [5]))))(one_word.ways, Table::of_list(one_word.params)), |c| why(Memory::routine(|n| on_side(same(n, 106), Some([true, false, false]), plans(n)), one_word, Nil, c))) == Some(Memory::Refused::gone(4, 5, 5)) { Refl() }
         }
     }
 }

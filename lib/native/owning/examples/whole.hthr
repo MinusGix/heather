@@ -179,7 +179,7 @@ namespace Native {
                                     Succ(i) => Which::gone(Places::mapped(|c: Places::Path()| find(Cons(Succ(Succ(i)), c))(lists()), e))
                                 }
                             },
-                            gone(e) => Which::gone(Places::mapped(|m: Option<Thing>| Option::and_then(m, |t| go(t, i)), e)),
+                            gone(e) => Which::gone(Places::mapped(|m: Option<Thing>| Option::bind(m, |t| go(t, i)), e)),
                             first(e) => further([0], e, Refl()),
                             second(e) => match i {
                                 Zero => Which::element(Places::mapped(|c: Places::Path()| Cons(0, c), e)),
