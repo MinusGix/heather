@@ -25,6 +25,8 @@ Input is there: `for piece in &mut input { … }`, with a page of the program fo
 4. `main` for any types that it asks for (`O: Write`, `D: Files<R>`), started by `run` of `std::world::main`. `run` also makes the status 1 if reading failed or if the end of the output couldn't be written. Fields that only proofs look at, such as `Careful.text`, take no place then.
 5. Texts that are computed, such as `why.text` for an error without a name (`error 21`), and constants that are joined.
 
+Three other pieces of work touch this. `write` is going to return a `Result` (Minus, 2026-12-24), so the place where a failed write is remembered changes, and 1 and 4 should wait for that design or keep that place small. The session for files makes what the compiler calls for 2, and they agree through [the design](../docs/language/outside-world-design.md). And `return`, `break` and `e?` (`claude/early-return`) are new forms that the reader has to learn before a `main` can use them.
+
 And apart from `cat`:
 
 6. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
