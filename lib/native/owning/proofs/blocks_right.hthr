@@ -96,7 +96,7 @@ namespace Native {
                 }
             }
 
-            theorem read_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64), index()]), rest: Code(outs, Table::push(ts, w64_)), b: Right_for(A, outs, Table::push(ts, w64_), rest)): Right_for(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::read_block(Width::w64)), xs, rest)) {
+            theorem read_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64), index()]), rest: Code(outs, Table::push(ts, w64_)), b: Right_for(A, outs, Table::push(ts, w64_), rest)): Right_at(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::read_block(Width::w64)), xs, rest), set_step(A, outs, ts, Native::Op::owning(Op::read_block(Width::w64)), xs, rest)) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
                     let o = Native::Op::owning(Op::read_block(Width::w64));
                     let now1 = at_value(ts.size, now);
@@ -123,7 +123,7 @@ namespace Native {
             }
 
             // # Its size
-            theorem size_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64)]), rest: Code(outs, Table::push(ts, w64_)), b: Right_for(A, outs, Table::push(ts, w64_), rest)): Right_for(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::size_of_block(Width::w64)), xs, rest)) {
+            theorem size_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64)]), rest: Code(outs, Table::push(ts, w64_)), b: Right_for(A, outs, Table::push(ts, w64_), rest)): Right_at(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::size_of_block(Width::w64)), xs, rest), set_step(A, outs, ts, Native::Op::owning(Op::size_of_block(Width::w64)), xs, rest)) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
                     let o = Native::Op::owning(Op::size_of_block(Width::w64));
                     let now1 = at_value(ts.size, now);
@@ -144,7 +144,7 @@ namespace Native {
             }
 
             // # Writing
-            theorem write_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64), index(), w64_]), rest: Code(outs, Table::push(ts, block_ty(Width::w64))), b: Right_for(A, outs, Table::push(ts, block_ty(Width::w64)), rest)): Right_for(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::write_block(Width::w64)), xs, rest)) {
+            theorem write_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64), index(), w64_]), rest: Code(outs, Table::push(ts, block_ty(Width::w64))), b: Right_for(A, outs, Table::push(ts, block_ty(Width::w64)), rest)): Right_at(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::write_block(Width::w64)), xs, rest), set_step(A, outs, ts, Native::Op::owning(Op::write_block(Width::w64)), xs, rest)) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
                     let o = Native::Op::owning(Op::write_block(Width::w64));
                     let now1 = at_value(ts.size, now);

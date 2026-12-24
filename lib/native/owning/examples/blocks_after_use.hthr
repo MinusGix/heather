@@ -1,0 +1,39 @@
+// **A block goes back right after its last use.** The room has two pages, and one of them is the heap's own. So there is one block of
+// 512 words at a time.
+import self::blocks;
+
+namespace Native {
+    namespace Owning {
+        namespace Blocks {
+            fn sum_is → Native::Routine { Native::Routine::mk(130, [W, W], [[W]]) }
+
+            // 0 and 1: two numbers, 2: 0, 3: 512, 4 and 5: a block with the first one, and what is read from it is 6.
+            fn first_block(rest: Raw) → Raw { steps([let_(0), let_(512), new_(3, 2), write(4, 2, 0), read_(5, 2)], rest) }
+
+            // 7 and 8: the second block, 9: what is read from it. Nobody needs the first one any more.
+            fn one_by_one → Part { Part::mk(sum_is, Nil, first_block(steps([new_(3, 2), write(7, 2, 1), read_(8, 2), plus(6, 9)], Raw::jump(0, [10])))) }
+
+            // The same, but the first block is read once more at the end.
+            fn both_at_once → Part { Part::mk(sum_is, Nil, first_block(steps([new_(3, 2), write(7, 2, 1), read_(8, 2), read_(5, 2), plus(10, 9)], Raw::jump(0, [11])))) }
+
+            fn on_two_pages(q: Part, a, b: u64) → Answer { answer((InHeap::routine_with(H_, sum_is)).ways, runs(false, after([q]), 100, 6)(InHeap::routine_with(H_, sum_is), (2, (heap2, (a, (b, ())))))) }
+
+            fn without_memory(q: Part, a, b: u64) → Answer { answer(sum_is.ways, runs(true, before([q]), 100, 5)(sum_is, (a, (b, ())))) }
+
+            theorem same_sum: (without_memory(one_by_one, 3, 4), without_memory(both_at_once, 3, 4)) == (Answer::words([7]), Answer::words([7])) { Refl() }
+
+            theorem room_for_one: on_two_pages(one_by_one, 3, 4) == Answer::words([7]) { Refl() }
+
+            theorem no_room_for_two: on_two_pages(both_at_once, 3, 4) == Answer::ran_out { Refl() }
+
+            // A loop reads a block in each round. It goes back where the loop ends, and then there is room for the next one.
+            // 7: 3 rounds. In the loop 8: the sum, 9: i.
+            fn after_a_loop → Part {
+                let round = steps([read_(5, 2), plus(8, 11), let_(1), plus(9, 13)], Raw::jump(0, [12, 14]));
+                Part::mk(sum_is, Nil, first_block(steps([let_(3)], Raw::block([W], Raw::repeat([W, W], [2, 2], steps([below(9, 7)], Raw::branch(10, round, Raw::jump(1, [8])))), steps([new_(3, 2), write(9, 2, 1), read_(10, 2), plus(8, 11)], Raw::jump(0, [12]))))))
+            }
+
+            theorem room_after_the_loop: (without_memory(after_a_loop, 3, 4), on_two_pages(after_a_loop, 3, 4)) == (Answer::words([13]), Answer::words([13])) { Refl() }
+        }
+    }
+}

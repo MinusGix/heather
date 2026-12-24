@@ -126,7 +126,7 @@ namespace Native {
             }
 
             // # Taking
-            theorem take_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [index(), index()]), rest: Code(outs, Table::push(ts, block_ty(Width::w64))), b: Right_for(A, outs, Table::push(ts, block_ty(Width::w64)), rest)): Right_for(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::take_block(Width::w64)), xs, rest)) {
+            theorem take_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [index(), index()]), rest: Code(outs, Table::push(ts, block_ty(Width::w64))), b: Right_for(A, outs, Table::push(ts, block_ty(Width::w64)), rest)): Right_at(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::take_block(Width::w64)), xs, rest), set_step(A, outs, ts, Native::Op::owning(Op::take_block(Width::w64)), xs, rest)) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
                     let o = Native::Op::owning(Op::take_block(Width::w64));
                     let now1 = at_value(ts.size, now);
@@ -161,7 +161,7 @@ namespace Native {
 
             // # Any operation
             // The step has refused it, so there is nothing to show.
-            theorem refused_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts), why: (ls: List<Label>) → (now: Now) → Exists<Refused>(|w| place(C, A.plans, A.mine, outs, ts, c)(ls, now) == Out::no(w))): Right_for(A, outs, ts, c) {
+            theorem refused_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts), step: Coded(), why: (ls: List<Label>) → (now: Now) → Exists<Refused>(|w| step(ls, now) == Out::no(w))): Right_at(A, outs, ts, c, step) {
                 |ls, _, now, d, is, _, _, _, _, _, _| {
                     let w = why(ls, now);
                     out_no(w.proof.symm.trans(is), _)
@@ -169,42 +169,57 @@ namespace Native {
             }
 
             // **The step is right for every operation, if it is right for what comes after it.**
-            theorem set_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op): (xs: Native::Places(ts, native::op::Native::takes(o))) → (rest: Code(outs, Table::push(ts, native::op::Native::gives(o)))) → Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest) → Right_for(A, outs, ts, Code::set(outs, ts, o, xs, rest)) {
+            theorem set_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op): (xs: Native::Places(ts, native::op::Native::takes(o))) → (rest: Code(outs, Table::push(ts, native::op::Native::gives(o)))) → Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest) → Right_at(A, outs, ts, Code::set(outs, ts, o, xs, rest), set_step(A, outs, ts, o, xs, rest)) {
                 match o {
                     owning(o) => match o {
                         take_block(w) => match w {
                             w64 => |xs, rest, b| take_right(A, outs, ts, xs, rest, b),
-                            _ => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩)
+                            _ => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩)
                         },
                         write_block(w) => match w {
                             w64 => |xs, rest, b| write_right(A, outs, ts, xs, rest, b),
-                            _ => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩)
+                            _ => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩)
                         },
                         read_block(w) => match w {
                             w64 => |xs, rest, b| read_right(A, outs, ts, xs, rest, b),
-                            _ => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩)
+                            _ => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩)
                         },
                         size_of_block(w) => match w {
                             w64 => |xs, rest, b| size_right(A, outs, ts, xs, rest, b),
-                            _ => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩)
+                            _ => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩)
                         },
-                        part_of_block(_) => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩),
+                        part_of_block(_) => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩),
                         _ => |xs, rest, b| ordinary_right(A, outs, ts, _, xs, rest, b, Refl())
                     },
                     _ => |xs, rest, b| ordinary_right(A, outs, ts, _, xs, rest, b, Refl())
                 }
             }
 
+            // # Blocks that are done go back first
+            // **If a step is right, it is right to give any blocks back before it.** `used` is only a proposal of which ones.
+            theorem first_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts), used: Nat → Bool, step: Coded(), h: Right_at(A, outs, ts, c, step)): Right_at(A, outs, ts, c, first_give(C, used, ts.size, step)) {
+                |ls, long, now, d, is, e, t, m, s, fits, gets| {
+                    let now1 = at_value(ts.size, now);
+                    let s1 = at_step(s, ts.size);
+                    let Q = Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e));
+                    have run: Ends(D, d, t, Q) = give_back_ends(C, D, A.K, A.was, A.given, e.vals, Q, done(ls, used, now1, now1.ours))(now1, now1, Like::mk(Refl(), Refl(), Refl(), |_, _| Refl()), step(ls), d, is, t, m, s1, |after, all, _, _, _, d2, is2, u, m2, grows, s2, stayed, same_| {
+                        let is3 = (mapped(|now: Now| step(ls, now), same_(Refl()))).symm.trans(is2);
+                        ends_as(h(ls, long, all, d2, is3, e, u, m2, s2, labels_later(fits, le_refl(e.vals.size), grows), gets), |k, ys, good| good_back(grows, fits, stayed, k, ys, good))
+                    });
+                    ends_as(run, loop_from_value(ts.size, fits))
+                }
+            }
+
             // # Any code
             // **The step is right for all code, if it is right for calls.**
-            theorem code_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), calls: (outs: Ways()) → (ts: Scope()) → (f: Native::Routine) → (xs: Native::Places(ts, f.params)) → (to: Routes(outs, f.ways)) → Right_for(A, outs, ts, Code::call(outs, ts, f, xs, to)), outs: Ways(), ts: Scope(), c: Code(outs, ts)): Right_for(A, outs, ts, c) {
+            theorem code_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), calls: (outs: Ways()) → (ts: Scope()) → (f: Native::Routine) → (xs: Native::Places(ts, f.params)) → (to: Routes(outs, f.ways)) → Right_at(A, outs, ts, Code::call(outs, ts, f, xs, to), call_steps(A, outs, ts, f, xs, to)), outs: Ways(), ts: Scope(), c: Code(outs, ts)): Right_for(A, outs, ts, c) {
                 match c {
                     jump(outs, ts, us, l, xs) => jump_right(A, outs, ts, us, l, xs),
-                    set(outs, ts, o, xs, rest_) with (rest) => set_right(A, outs, ts, o)(xs, rest_, rest),
-                    branch(outs, ts, c, a, b) with (yes, no) => branch_right(A, outs, ts, c, a, b, yes, no),
-                    block(outs, ts, us, a, b) with (first, then) => block_right(A, outs, ts, us, a, b, first, then),
-                    repeat(outs, ts, us, start_, b) with (body) => repeat_right(A, outs, ts, us, start_, b, body),
-                    call(outs, ts, f, xs, to) => calls(outs, ts, f, xs, to)
+                    set(outs, ts, o, xs, rest_) with (rest) => first_right(A, outs, ts, _, _, _, set_right(A, outs, ts, o)(xs, rest_, rest)),
+                    branch(outs, ts, c, a, b) with (yes, no) => first_right(A, outs, ts, _, _, _, branch_at(A, outs, ts, c, a, b, yes, no)),
+                    block(outs, ts, us, a, b) with (first, then) => first_right(A, outs, ts, _, _, _, block_at(A, outs, ts, us, a, b, first, then)),
+                    repeat(outs, ts, us, start_, b) with (body) => first_right(A, outs, ts, _, _, _, repeat_at(A, outs, ts, us, start_, b, body)),
+                    call(outs, ts, f, xs, to) => first_right(A, outs, ts, _, _, _, calls(outs, ts, f, xs, to))
                 }
             }
         }
