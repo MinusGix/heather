@@ -2,7 +2,7 @@
 title: "`Native::place_of_item` reads back about `Linear`, where it was about `BitVec(64)`"
 status: open
 labels: [printing,tests]
-area: diagnostics
+area: language
 created: 2026-12-24
 updated: 2026-12-24
 ---
