@@ -102,6 +102,8 @@ theorem Matrix::by_test<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<m, n, K> }, ins
 
 fn Vector<n: ℕ, K> → Sort { Matrix<n, 1, K> }
 
+fn Vector::of<K: Semiring>(numbers: List<K>) → Vector<len(numbers), K> { Matrix { entry: λ i _ => or_pad(nth(numbers, i), 0) } }
+
 instance<n: ℕ, K> Operator::Index<Vector<n, K>, ℕ, K> {
     within := λ x i => i < n,
     get := λ x i h => x.entry(i, 0)

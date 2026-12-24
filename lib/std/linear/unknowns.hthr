@@ -37,7 +37,7 @@ theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Ma
                 let others: Vector<k, K> := 0;
                 have nothing: A.others.mul(others) ≈ 0 := Matrix::mul_zero(_);
                 ⟨Vector::on_top(1, others), Vector::ext(λ i row => calc {
-                    (A.mul(Vector::on_top(1, others)))[i] ≈ A.at(i, 0) * 1 + (A.others.mul(others))[i] := A.mul_on_top(1, others, i, row),
+                    (A.mul(Vector::on_top(1, others)))[i] ≈ A.entry(i, 0) * 1 + (A.others.mul(others))[i] := A.mul_on_top(1, others, i, row),
                     ≈ 0 := by ring(zero(i, row), nothing(i, 0, row, by omega)),
                 }), 0, by omega, K.refl(1)⟩
             },
@@ -53,7 +53,7 @@ theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Ma
                     } else { K.trans(K.symm(A.others.mul_take_row(p, c, x, i, 0, row, by omega)), less.other_rows(p, x, inside, right, i, row, same)) };
                     let first := -((A.others.mul(x))[p] * d);
                     ⟨Vector::on_top(first, x), Vector::ext(λ i row => calc {
-                        (A.mul(Vector::on_top(first, x)))[i] ≈ A.at(i, 0) * first + (A.others.mul(x))[i] := A.mul_on_top(first, x, i, row),
+                        (A.mul(Vector::on_top(first, x)))[i] ≈ A.entry(i, 0) * first + (A.others.mul(x))[i] := A.mul_on_top(first, x, i, row),
                         ≈ 0 := by ring(zero(i, row)),
                     }), Succ(j), by omega, one⟩
                 },

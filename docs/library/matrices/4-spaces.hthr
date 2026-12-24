@@ -322,7 +322,7 @@ fn Quadratic::basis → Basis<Rat, Quadratic>(Quadratic::powers) {
     Basis {
         spans: λ p => {
             let ⟨a, b, c, h⟩ := p.form;
-            let v: Vector<3, Rat> := Matrix::of([[a], [b], [c]]);
+            let v: Vector<3, Rat> := Vector::of([a, b, c]);
             ⟨v, λ x => by ring(Quadratic::combine_at(v, x), h(x))⟩
         },
         independent: Quadratic::only_zero,
