@@ -150,7 +150,7 @@ theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + DecideLe + Di
                 within(b)
             };
             have each: (∀ b: V, Mem(b, s.elems) → room(y.at(b)) <= room(x.at(b))) := λ b m => if back: y.at(b) <= x.at(b) {
-                rw(L.eq_of_le(back, h(b)));
+                rw(L.eq_of_same(L.le_antisymm(back, h(b))));
                 by omega
             } else {
                 have next: room(y.at(b)) < room(x.at(b)) := less(_, _, low(b, (List::has_iff_mem(_, b)).mpr(m)), h(b), back);
@@ -258,7 +258,7 @@ namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + DecideLe + Discret
         let high := both.right(a);
         rw(flow.step_in(_, here)) in low;
         rw(flow.step_in(_, here)) in high;
-        L.eq_of_le(low, high)
+        L.eq_of_same(L.le_antisymm(low, high))
     }
 
     // A table that comes from elsewhere, from a guess or a faster algorithm, is a

@@ -134,6 +134,12 @@ instance Order<Nat> {
     },
     le_of_not_lt := λ m n h => by omega,
     not_lt_of_le := λ m n h => by omega,
+    le_refl := λ m => by omega,
+    le_trans := λ m n k h g => by omega,
+    le_of_same := λ m n h => {
+        have same: m = n := h;
+        by omega
+    },
     le_antisymm := le_antisym,
 }
 

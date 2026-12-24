@@ -137,7 +137,7 @@ theorem join<K: OrderedField>({ f, g: K → K }, { e, a, b, z: K }, left: Patch(
     }
 }
 
-theorem last<K: Order>(x, y, z: K, h: x <= y, k: y <= z): x <= z { Order::le_trans(g := k) }
+theorem last<K: Order>(x, y, z: K, h: x < y, k: y <= z): x < z { Order::lt_of_lt_of_le(g := k) }
 
 inductive Color {
     Red,

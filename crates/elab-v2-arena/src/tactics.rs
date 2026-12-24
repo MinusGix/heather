@@ -5,7 +5,6 @@ use k::{Expr as E, Node::*, Kind, LevelExpr as L};
 use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 use heather_k1_omega::{NatArithLemmas, OmegaError};
-mod algebra;
 mod bv;
 mod calc;
 pub(super) mod facts;
@@ -626,21 +625,15 @@ impl Elab<'_, '_> {
         if name == "linarith" && let Some(proof) = self.ordered_linarith(expected, args, d)? {
             return Ok(proof);
         }
-        if name == "linarith" && args.is_empty() && let Some(proof) = self.generic_linarith(expected)? {
+        if name == "linarith" && args.is_empty() && let Some(proof) = self.rat_linarith(expected)? {
             return Ok(proof);
         }
         if name == "ring" && (!args.is_empty() || !matches!(self.a.get(self.a.solved(expected)), super::Id(..)))
             && let Some(proof) = self.relation_ring(expected, args, d)? {
             return Ok(proof);
         }
-        // Preserve the existing constructor and setoid views before
-        // attempting normalization with an identity-based dictionary.
         if matches!(name, "abel" | "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
             && let Some(proof) = self.carrier_proof(name, expected, args, d)? {
-            return Ok(proof);
-        }
-        if args.is_empty() && matches!(name, "abel" | "ring")
-            && let Some(proof) = self.generic_algebra(name, expected)? {
             return Ok(proof);
         }
         if name == "ring" && args.is_empty() && let Some(proof) = self.relation_ring(expected, args, d)? {

@@ -1376,7 +1376,7 @@ impl<'a> Printer<'a> {
         }
         // Addition, in a file that has no other.
         if to_nat && let Some(Succ(ih)) = inner && self.a.get(ih) == Var(0)
-            && self.m.operations().is_none() && !self.m.is_taken("Algebra::AddSemigroup") && !self.m.is_taken("AddSemigroup") && self.m.designated(&Binary::Add).is_none()
+            && self.m.operations().is_none() && self.m.designated(&Binary::Add).is_none()
         {
             return (10, format!("{} + {}", self.term(base, 10, true), self.term(x, 11, true)));
         }
