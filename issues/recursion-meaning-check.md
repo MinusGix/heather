@@ -1,10 +1,10 @@
 ---
 title: Check each structural recursion's unfolding equation, so a miscompile is a refusal
-status: open
+status: closed
 labels: [recursion,elaboration,soundness-of-meaning]
 area: language
 created: 2026-11-02
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 Structural recursion is compiled at a surface `match`, and when the planner
@@ -116,3 +116,4 @@ conversion.
   **Library in refusal mode:** `heather check --meaning-check --expectations
   lib` passes (every expected refusal matched, no definition refused), so
   step 2's acceptance holds; the open part is the default.
+- 2026-12-24: Closed: done. The equation of every recursion is checked by the kernel, and the three wrong programs come out right. Programs checked 2026-12-24: `u(1, 1) = 11`, `v2(1, [3, 0, 4]) = 2` by `Refl()`; `f_eq` for `decreases`. The remaining way to mean another function is in fn-recursion-means-the-function

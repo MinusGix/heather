@@ -1,10 +1,10 @@
 ---
 title: Matching on a proof call's result costs as if the proof were evaluated
-status: open
+status: closed
 labels: [elaborator, kernel, performance]
 area: language
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 A `match` whose scrutinee is a call to a theorem (`match F.f2s_pos(..) as
@@ -46,3 +46,4 @@ their step counts should match the restructured ones.
 
 - 2026-11-01: Projections reach it too: `DerivOn::chain` and `DerivOn::mul` (real_fn.hthr) built their result over `ad.witness` for `ad = below_both(au.witness, ..)`, `au = below_both(..)`, and the kernel normalised the nested witnesses with their proofs (8.3M and 8.9M steps). Handing the `let`-bound results to a `*_close` theorem as parameters cut them to 0.92M and 1.07M ([[library-gate-module-cold-rail]]). Next candidates, by step count and not yet checked for this shape: `real_exp`'s `CReal::exp_sub_lin_near` (19M steps) and `elementary_real`'s `CReal::trig_add_at` (11.5M).
 - 2026-11-05: gardener: cites a file it shares with [[float-veltkamp-subnormal]] (`lib/std/num/float/eft.hthr`); [[floating-point-formalization]] (`lib/std/num/float/eft.hthr`).
+- 2026-12-24: Closed: done. A `match` on a call of a theorem does not unfold the proof. Measured 2026-12-24: 5, 10 and 20 matches on calls of existence theorems take the same time; theorems are opaque (crates/elab-v2-arena/README.md)

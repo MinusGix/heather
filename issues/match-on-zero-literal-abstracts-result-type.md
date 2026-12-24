@@ -1,10 +1,10 @@
 ---
 title: match on the literal 0 abstracts the 0s inside the result type's lowering
-status: open
+status: closed
 labels: [frontend,elaboration,matching]
 area: language
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 A `match` on the literal `0` whose arms return a value of a list type is
@@ -39,3 +39,7 @@ and a refusal here is the elaborator's, at the `match`, not the gate's.
 
 Found by the kernel bug hunt's program fuzzer (2026-11-16); it is not a
 soundness problem.
+
+## Log
+
+- 2026-12-24: Closed: done. The program checks. Program checked 2026-12-24: `match n { 0 => …, Succ(k) => … }` at a result type that mentions `n`; also number patterns in crates/elab-v2-arena/README.md

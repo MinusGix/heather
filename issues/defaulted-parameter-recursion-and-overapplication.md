@@ -1,10 +1,10 @@
 ---
 title: A defaulted parameter cannot be handed to a recursive call, and blocks applying the result in the same list
-status: open
+status: closed
 labels: [frontend,syntax,ergonomics]
 area: language
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 A function whose last parameter has a default (`buffers: Buffers() := Nil`)
@@ -42,3 +42,7 @@ Found 2026-11-11 giving FunctionIR's meaning and evaluator their buffers
 `f(rest, k := k)` and be called as `f(xs, 3)` meaning `f(xs)(3)`, or each
 refusal names the spelling that works, with a probe of each under
 `lib/_tests`.
+
+## Log
+
+- 2026-12-24: Closed: done. A recursive call can name or leave out the defaulted argument. Program checked 2026-12-24: `f(rest, k := k)`, `f(rest)`, `f(xs)(3)`. `f(xs, 3)` is refused with a type error at the 3

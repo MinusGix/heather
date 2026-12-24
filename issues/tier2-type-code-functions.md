@@ -1,10 +1,10 @@
 ---
 title: Register type code functions for tier-2 declarations (Tac as an η-short constructor)
-status: open
+status: closed
 labels: [elaboration,inductives,performance]
 area: language
 created: 2026-10-31
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 Tier-2 declarations (lowered on `W` with a leaf predicate, such as `Tac`)
@@ -59,3 +59,4 @@ comparison are recorded here.
   function with a few such matches crosses the default conversion budget
   (`mono_prove` holds at 16× the budget). Landing the code function should
   let those seven settle.
+- 2026-12-24: Closed: this can't come up any more. Types have names in the kernel, so none has to be registered. docs/kernel/k1-spec.md: inductive types are constants
