@@ -20,9 +20,9 @@ struct Point { x: u64, y: u64 }
 generate decidable_eq(Point);
 fn color(x: u64) → Color { if x == 0 { Red } else { Green } }
 fn colors(x, y: u64) → u64 { if color(x) = color(y) { 1 } else { 2 } }
-fn colors_native → Native(colors) { by read }
+fn colors::native → Native(colors) { by read }
 fn turned(x, y: u64) → Bool { Point::mk(x, y) == Point::mk(y, x) }
-fn turned_native → Native(turned) { by read }
+fn turned::native → Native(turned) { by read }
 ".to_owned()]).remove(0);
     assert!(ok, "{text}");
 }

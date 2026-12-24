@@ -10,63 +10,63 @@ import native::examples::once;
 
 fn has_two(xs: List<u32>, i: u64) → Bool { i.toNat() + 2 < len(xs) }
 
-fn has_two_native → Native(has_two) { by read }
+fn has_two::native → Native(has_two) { by read }
 
 fn up_to_end(xs: List<u32>, i: u64) → Bool { i.toNat() < len(xs) + 1 }
 
-fn up_to_end_native → Native(up_to_end) { by read }
+fn up_to_end::native → Native(up_to_end) { by read }
 
 fn all_together(xs, ys: List<u32>, i: u64, j: u32) → Bool { i.toNat() + j.toNat() + 5 <= len(xs) + 1 + len(ys) }
 
-fn all_together_native → Native(all_together) { by read }
+fn all_together::native → Native(all_together) { by read }
 
 fn is_last(xs: List<u32>, i: u64) → Bool { i.toNat() + 1 = len(xs) }
 
-fn is_last_native → Native(is_last) { by read }
+fn is_last::native → Native(is_last) { by read }
 
 fn before_last(xs: List<u32>, i: u64) → Bool { i.toNat() < len(xs) - 1 }
 
-fn before_last_native → Native(before_last) { by read }
+fn before_last::native → Native(before_last) { by read }
 
 // The places below `i` in a heap.
 fn has_child(xs: List<u32>, i: u64) → Bool { 2 * i.toNat() + 1 < len(xs) }
 
-fn has_child_native → Native(has_child) { by read }
+fn has_child::native → Native(has_child) { by read }
 
 fn in_rows(xs: List<u32>, n, row, column: u64) → Bool { row.toNat() * 8 + column.toNat() < n.toNat() }
 
-fn in_rows_native → Native(in_rows) { by read }
+fn in_rows::native → Native(in_rows) { by read }
 
 fn below_bytes(xs: List<u32>, i: u64) → Bool { i.toNat() < 4 * len(xs) }
 
-fn below_bytes_native → Native(below_bytes) { by read }
+fn below_bytes::native → Native(below_bytes) { by read }
 
 fn in_bytes(xs: List<u32>, i: u64) → Bool { i.toNat() + 3 < 4 * len(xs) }
 
-fn in_bytes_native → Native(in_bytes) { by read }
+fn in_bytes::native → Native(in_bytes) { by read }
 
 // Factors on both sides, and more than one word on each. Then no order of the tests keeps
 // all sums small, and the code compares the upper halves first, and then the lower ones.
 fn in_either(xs, ys: List<u32>, i, j: u64) → Bool { 3 * i.toNat() + 5 * j.toNat() + 1 < 2 * (len(xs) + 7) + len(ys) }
 
-fn in_either_native → Native(in_either) { by read }
+fn in_either::native → Native(in_either) { by read }
 
-theorem has_two_once: Native::counts(has_two_native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem has_two_once: Native::counts(has_two::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem up_to_end_once: Native::counts(up_to_end_native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem up_to_end_once: Native::counts(up_to_end::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem all_together_once: Native::counts(all_together_native()) = Native::Counts::mk(0, 0, 3, 0) { Refl() }
+theorem all_together_once: Native::counts(all_together::native()) = Native::Counts::mk(0, 0, 3, 0) { Refl() }
 
-theorem is_last_once: Native::counts(is_last_native()) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+theorem is_last_once: Native::counts(is_last::native()) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
 
-theorem before_last_once: Native::counts(before_last_native()) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+theorem before_last_once: Native::counts(before_last::native()) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
 
-theorem has_child_once: Native::counts(has_child_native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem has_child_once: Native::counts(has_child::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem in_rows_once: Native::counts(in_rows_native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem in_rows_once: Native::counts(in_rows::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem below_bytes_once: Native::counts(below_bytes_native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem below_bytes_once: Native::counts(below_bytes::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem in_bytes_once: Native::counts(in_bytes_native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+theorem in_bytes_once: Native::counts(in_bytes::native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
 
-theorem in_either_once: Native::counts(in_either_native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+theorem in_either_once: Native::counts(in_either::native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
