@@ -1,3 +1,18 @@
+// References that can be returned and stored: a check that finds which of them may still be
+// used, and a proof that a program that passes does on a machine, with addresses and stores,
+// what it means. docs/language/ownership-k1-design.md explains it. Nothing imports this.
+//
+// A reference means a place: a path in the value of its owner. On the machine it is an address.
+//
+// In order: places, the meaning and the machine, the check of one operation, calls, loops and
+// joins, the whole check, and programs, some of them refused. The theorems to look at are
+// `never_stuck` (the check has an answer for every program), `references_right` (what passes is
+// right), and `append_in_place` (one program, down to memory).
+//
+// Left out: shared references, types with several shapes, ranges of an array, owners that are
+// local to a function, generics with traits, threads, freeing memory and running out of it.
+// That what goes along with a call lies in what is lent (`Fit`) is a part of the meaning here.
+// The check doesn't look at it: that is for the types.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
@@ -1481,13 +1496,21 @@ namespace Places {
         }
     }
 
+    // A register that gets nothing holds no place.
+    fn unset(y: Name) → Know {
+        match y {
+            reg(_) => Know::apart,
+            root(_) => Know::nothing
+        }
+    }
+
     // What the caller knows, in the routine's names.
     fn lifted(k: Nat, f: Facts, c: Call) → Facts {
         Facts::mk(|x| match x {
             reg(r) => from_arg(arg(c.passed, r), true, |a| f.use_(Name::reg(a))),
             root(j) => from_arg(arg(c.lent, j), true, |a| use_around(k, f, a))
-        }, |x, y| from_arg(who(c, y), Know::nothing, |b| match x {
-            reg(r) => from_arg(arg(c.passed, r), Know::nothing, |a| f.know(Name::reg(a), Name::reg(b))),
+        }, |x, y| from_arg(who(c, y), unset(y), |b| match x {
+            reg(r) => from_arg(arg(c.passed, r), Know::apart, |a| f.know(Name::reg(a), Name::reg(b))),
             root(j) => from_arg(arg(c.lent, j), Know::nothing, |a| row_around(k, f, a, Name::reg(b)))
         }))
     }
@@ -1607,6 +1630,15 @@ namespace Places {
         }
     }
 
+    theorem unset_holds(c: Call, s: State, r: Nat, p: Path(), no: arg(c.passed, r) == None, h: (enter(c, s)).regs(r) == Cell::ref(p)): Empty { along(IsSome, chain(flip(h), mapped(|o: Option<Nat>| from_arg(o, Cell::none, |a| into(count(c), spots(s, c), s.regs(a))), no)), ()) }
+
+    theorem unset_right(c: Call, s: State, y: Name, p, q: Path(), h: Spot(enter(c, s), y, q)): who(c, y) == None → Fact(unset(y), p, q) {
+        match y generalizing (h) {
+            reg(r) => |no| false_elim(unset_holds(c, s, r, q, no, h)),
+            root(_) => |_| ()
+        }
+    }
+
     theorem enter_right({ k: Nat }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, f, s, m, at_), c: Call, ok: Lendable(f, c), fit: Fit(c, s)): World(count(c), lifted(k, f, c), enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q))) {
         let ps = spots(s, c);
         let n = count(c);
@@ -1636,10 +1668,10 @@ namespace Places {
             let low = along(|i: Nat| i < n, root_of(z, see.in_.j, j, under_in(see.in_), u), see.in_.low);
             let at = place_at(w, c, ok, fit, j, low);
             live(_, q, _, fit.stored(z, see.in_), chain(flip(see.is_), h), |p, e| around(w, at.a, ps(j), outer(ps)(z), p, at.holds, at.live.fst, under_outer(ps, z, [j], one_some(j), u), e).fst(chain(flip(from_some(_, true, |a| use_around(k, f, a), at.a, at.is_)), may)))
-        }, |x, y, p, q, h, g| by_arg(who(c, y), |z: Know| Fact(z, p, q), Know::nothing, _, |_| (), |b, is_| {
+        }, |x, y, p, q, h, g| by_arg(who(c, y), |z: Know| Fact(z, p, q), unset(y), _, unset_right(c, s, y, p, q, g), |b, is_| {
             let spot = lift_spot(w, c, ok, fit, y, q, b, is_, g);
             match x generalizing (h) {
-                reg(r) => by_arg(arg(c.passed, r), |z: Know| Fact(z, p, q), Know::nothing, |a| f.know(Name::reg(a), Name::reg(b)), |_| (), |a, i| {
+                reg(r) => by_arg(arg(c.passed, r), |z: Know| Fact(z, p, q), Know::apart, |a| f.know(Name::reg(a), Name::reg(b)), |no| false_elim(unset_holds(c, s, r, p, no, h)), |a, i| {
                     let held = lift_spot(w, c, ok, fit, Name::reg(r), p, a, i, h);
                     fact_in(ps, _, p, q, held.fst, spot.fst, w.known(Name::reg(a), Name::reg(b), _, _, held.snd, spot.snd))
                 }),
@@ -3877,4 +3909,429 @@ namespace Places {
     // Each run of the meaning is a run of the machine. After it, memory holds what the meaning
     // says, and the rest of memory is as it was.
     theorem references_right(G: Nat → Routine, pass: (i: Nat) → Passes(G, G(i)), d, i: Nat): Good((G(i)).sig, Routine_does(G, Meaning(G, d))((G(i)).body), Routine_acts(G, Machinery(G, d))((G(i)).body)) { body_right(G, d, (G(i)).sig, (G(i)).body, pass(i), |c, g, t| all_right(G, pass, d, g.count, g.width, firm_of(g), c, t)) }
+
+    // # Programs
+    // A list is a cell that holds 0, or a node with an element and the rest.
+    fn same_name(x, y: Name) → Bool {
+        match x {
+            reg(r) => is_reg(r, y),
+            root(i) => match y {
+                root(j) => same(i, j),
+                reg(_) => false
+            }
+        }
+    }
+
+    fn know_at(xs: List<Pair<Pair<Name, Name>, Know>>, x, y: Name) → Know {
+        match xs {
+            Nil => Know::nothing,
+            Cons(e, _) with (ih) => on_side(Bool::and(same_name(e.fst.fst, x), same_name(e.fst.snd, y)), e.snd, ih)
+        }
+    }
+
+    fn one_after(xs: List<Code>) → Code {
+        match xs {
+            Nil => Code::skip,
+            Cons(c, _) with (ih) => Code::seq(c, ih)
+        }
+    }
+
+    fn let_(d, n: Nat) → Code { Code::op(Op::word(d, |_| n, Nil)) }
+
+    fn plus_one(d, x: Nat) → Code {
+        Code::op(Op::word(d, |xs| match xs {
+            Cons(n, _) => Succ(n),
+            Nil => 0
+        }, [x]))
+    }
+
+    fn lend(d, j: Nat) → Code { Code::op(Op::lend(d, j)) }
+
+    fn step(d, r, i: Nat) → Code { Code::op(Op::step(d, r, i)) }
+
+    fn full(d, r: Nat) → Code { Code::op(Op::full(d, r)) }
+
+    fn load(d, r: Nat) → Code { Code::op(Op::load_word(d, r)) }
+
+    fn load_ref(d, r: Nat) → Code { Code::op(Op::load_ref(d, r)) }
+
+    fn store(r, x: Nat) → Code { Code::op(Op::store_word(r, x)) }
+
+    fn store_ref(r, x: Nat) → Code { Code::op(Op::store_ref(r, x)) }
+
+    fn known(a, b: Nat) → Code { Code::op(Op::known(a, b)) }
+
+    // `loop { … }`, where `leave(0)` is `break`.
+    fn loop_(body: Code) → Code { Code::block(Code::repeat(body)) }
+
+    fn call(i: Nat, lent, passed: List<Nat>, back: List<Pair<Nat, Nat>>) → Code { Code::call(Call::mk(i, lent, passed, back)) }
+
+    fn table_of(rs: List<Routine>) → Nat → Routine { at_or(rs, Routine::mk(swap_sig(), Body::swap)) }
+
+    fn found_table(r: Found) → Table {
+        match r {
+            ok(n, _) => match n {
+                Some(t) => t,
+                None => Table::mk(Nil, Nil)
+            },
+            _ => Table::mk(Nil, Nil)
+        }
+    }
+
+    // `finish` needn't be written: it is what the check finds.
+    fn routine(rs: List<Routine>, count, width: Nat, steady: List<Bool>, start: Facts, c: Code) → Routine { Routine::mk(Signature::mk(count, width, steady, make(count, width, start), found_table(flow(sigs(table_of(rs)), count, width, at_or(steady, false), c)(make(count, width, start)))), Body::code(c)) }
+
+    inductive Answer {
+        fine,
+        no(why: Why)
+    }
+
+    fn answer(r: Found) → Answer {
+        match r {
+            refused(w) => Answer::no(w),
+            _ => Answer::fine
+        }
+    }
+
+    fn check(rs: List<Routine>, count, width: Nat, start: Facts, c: Code) → Answer { answer(flow(sigs(table_of(rs)), count, width, |_| false, c)(make(count, width, start))) }
+
+    fn library0() → List<Routine> { [Routine::mk(fresh_sig(), Body::fresh(1)), Routine::mk(swap_sig(), Body::swap)] }
+
+    // fn append(xs: &mut List, x: u64) {
+    //     let mut r = &mut *xs;
+    //     while let Cons(_, rest) = r { r = rest; }
+    //     *r = Cons(x, Nil);
+    // }
+    fn walk() → Code { loop_(one_after([full(2, 1), Code::branch(2, one_after([let_(3, 1), step(1, 1, 3)]), Code::leave(0))])) }
+
+    fn append_code() → Code { one_after([lend(1, 0), walk(), call(0, [1], Nil, Nil), let_(4, 0), step(5, 1, 4), store(5, 0)]) }
+
+    fn append_() → Routine { routine(library0(), 1, 6, Nil, plain_facts(), append_code()) }
+
+    // fn longest(a: &mut List, b: &mut List, which: bool) → &mut List { if which { a } else { b } }
+    fn longest() → Routine { routine(library0(), 2, 2, [true, true], plain_facts(), Code::branch(0, lend(1, 0), lend(1, 1))) }
+
+    // struct Iter { at: &mut List }
+    // fn next(it: &mut Iter) → Option<&mut u64>
+    // The owners are the cell of `it`, and the list that it points into.
+    fn iter_facts() → Facts {
+        Facts::mk(|x| match x {
+            root(_) => true,
+            reg(_) => false
+        }, know_at([((Name::root(0), Name::root(0)), Know::apart), ((Name::root(1), Name::root(0)), Know::apart), ((Name::root(1), Name::root(1)), Know::apart)]))
+    }
+
+    fn next() → Routine { routine(library0(), 2, 7, [true, true], iter_facts(), one_after([let_(4, 0), lend(0, 0), load_ref(1, 0), full(2, 1), Code::branch(2, one_after([let_(3, 0), step(4, 1, 3), let_(5, 1), step(6, 1, 5), store_ref(0, 6)]), Code::skip)])) }
+
+    fn library() → List<Routine> { [Routine::mk(fresh_sig(), Body::fresh(1)), Routine::mk(swap_sig(), Body::swap), append_(), longest(), next()] }
+
+    fn iter_start() → List<Code> { [lend(0, 0), lend(1, 1), store_ref(0, 1)] }
+
+    fn next_call(flag, d: Nat) → Code { call(4, [0, 1], Nil, [(flag, 2), (d, 4)]) }
+
+    // for x in xs.iter_mut() { *x += 1; }
+    fn add_one() → Code { one_after(append(iter_start(), [loop_(one_after([next_call(2, 3), Code::branch(2, one_after([load(4, 3), plus_one(4, 4), store(3, 4)]), Code::leave(0))]))])) }
+
+    // ## Accepted
+    fn tries(count, width: Nat, c: List<Code>) → Answer { check(library(), count, width, plain_facts(), one_after(c)) }
+
+    fn swap_(a, b: Nat) → Code { call(1, [a, b], Nil, Nil) }
+
+    fn insert(at_: Nat) → Code { call(0, [at_], Nil, Nil) }
+
+    // let a = it.next(); let b = it.next(); (*a, *b) = (*b, *a);
+    // `a` is still good after `it` was lent again.
+    theorem two_from_iter(): tries(2, 9, append(iter_start(), [next_call(2, 3), next_call(4, 5), load(6, 3), load(7, 5), store(3, 7), store(5, 6)])) == Answer::fine { Refl() }
+
+    theorem adds_one(): check(library(), 2, 5, plain_facts(), add_one()) == Answer::fine { Refl() }
+
+    // fn get_or_insert(xs: &mut List, key: u64) → &mut u64
+    // It returns from inside the loop with a place, or else inserts at the end.
+    fn get_or_insert() → List<Code> {
+        [lend(1, 0), let_(7, 0), let_(8, 1), Code::block(one_after([loop_(one_after([full(2, 1), Code::branch(2, one_after([step(3, 1, 7), load(4, 3), Code::op(Op::word(5, |xs| match xs {
+            Cons(a, xs) => on_side(same(a, at_or(xs, 0)(0)), 1, 0),
+            Nil => 0
+        }, [4, 0])), Code::branch(5, Code::leave(1), Code::skip), step(1, 1, 8)]), Code::leave(0))])), insert(1), step(3, 1, 7), store(3, 0)])), load(4, 3), plus_one(4, 4), store(3, 4)]
+    }
+
+    theorem gets_or_inserts(): tries(1, 9, get_or_insert()) == Answer::fine { Refl() }
+
+    // let mut out: List<&mut u64> = Nil; for x in xs.iter_mut() { out.push(x); }
+    // for x in out { *x += 1; }
+    fn collect() → List<Code> { [let_(7, 0), let_(8, 1), lend(1, 0), lend(2, 1), loop_(one_after([full(3, 1), Code::branch(3, one_after([insert(2), step(4, 2, 7), step(5, 1, 7), store_ref(4, 5), step(2, 2, 8), step(1, 1, 8)]), Code::leave(0))]))] }
+
+    fn through_all() → List<Code> { [lend(2, 1), loop_(one_after([full(3, 2), Code::branch(3, one_after([step(4, 2, 7), load_ref(5, 4), load(6, 5), plus_one(6, 6), store(5, 6), step(2, 2, 8)]), Code::leave(0))]))] }
+
+    theorem collects(): tries(2, 9, append(collect(), through_all())) == Answer::fine { Refl() }
+
+    // A new element in the middle, at a cursor. Owner 1 is an empty cell to build it in.
+    theorem inserts_at_cursor(): tries(2, 9, [let_(7, 0), let_(8, 1), lend(1, 0), step(1, 1, 8), lend(2, 1), insert(2), step(3, 2, 7), store(3, 0), step(4, 2, 8), swap_(1, 4), swap_(1, 2), step(5, 1, 7), load(6, 5)]) == Answer::fine { Refl() }
+
+    // let r = if c { &mut xs[i] } else { &mut ys[j] }; *r = 5;
+    theorem either_array(): tries(2, 9, [lend(1, 0), lend(2, 1), Code::branch(0, step(3, 1, 7), step(3, 2, 8)), let_(4, 5), store(3, 4)]) == Answer::fine { Refl() }
+
+    // let r = longest(a, b, c); let n = *a; *r = 5;    (Rust refuses to read `*a` here.)
+    theorem reads_behind_longest(): tries(2, 9, [lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), full(4, 1), full(5, 3)]) == Answer::fine { Refl() }
+
+    // ## Refused
+    // let x = &mut a[0]; swap(a, b); *x = 5;
+    theorem stale_after_swap(): tries(2, 9, [let_(7, 0), lend(1, 0), lend(2, 1), step(3, 1, 7), swap_(1, 2), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
+
+    // The place that `longest` returned lies in `a` or in `b`.
+    theorem stale_after_longest(): tries(3, 9, [lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), step(3, 3, 7), lend(4, 2), swap_(1, 4), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
+
+    // for x in xs.iter_mut() { swap(xs, ys); }
+    // The place is stored in `it`, and the call to `next` counts on it.
+    fn next_after_swap() → List<Code> { append(iter_start(), [lend(5, 2), loop_(one_after([next_call(2, 3), swap_(1, 5)]))]) }
+
+    theorem stale_in_iter(): tries(3, 9, next_after_swap()) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(2, 2), (3, 4)]))) { Refl() }
+
+    // let x = &mut a[0]; loop { *x = 5; swap(a, b); }
+    // It is right the first time round, and wrong the second.
+    theorem stale_next_time(): tries(2, 9, [let_(7, 0), lend(1, 0), lend(2, 1), step(3, 1, 7), loop_(one_after([store(3, 7), swap_(1, 2)]))]) == Answer::no(Why::stale(3)) { Refl() }
+
+    // swap(&mut a[i], &mut a[j]);
+    theorem maybe_the_same(): tries(1, 9, [lend(1, 0), step(2, 1, 7), step(3, 1, 8), swap_(2, 3)]) == Answer::no(Why::overlap(2, 3)) { Refl() }
+
+    // ... with a proof that `i` and `j` differ.
+    theorem surely_apart(): tries(1, 9, [lend(1, 0), step(2, 1, 7), step(3, 1, 8), known(2, 3), swap_(2, 3)]) == Answer::fine { Refl() }
+
+    // swap(xs, &mut xs.rest); A list and its own tail.
+    theorem not_into_itself(): tries(1, 9, [lend(1, 0), lend(2, 0), let_(8, 1), step(2, 2, 8), swap_(1, 2)]) == Answer::no(Why::overlap(1, 2)) { Refl() }
+
+    // `next` promises to leave the nodes where they are.
+    theorem breaks_its_word(): answer(flow(sigs(table_of(library())), 1, 6, |_| true, append_code())(make(1, 6, plain_facts()))) == Answer::no(Why::unsteady(Call::mk(0, [1], Nil, Nil))) { Refl() }
+
+    // ## The whole library passes
+    theorem library_passes(i: Nat): Passes(table_of(library()), table_of(library())(i)) {
+        match i {
+            Zero => Refl(),
+            Succ(i) => match i {
+                Zero => Refl(),
+                Succ(i) => match i {
+                    Zero => ⟨_, _, Refl()⟩,
+                    Succ(i) => match i {
+                        Zero => ⟨_, _, Refl()⟩,
+                        Succ(i) => match i {
+                            Zero => ⟨_, _, Refl()⟩,
+                            Succ(_) => Refl()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // # One program, from the list to memory
+    fn IsList(t: Tree(), xs: List<Nat>) → Path() → Sort {
+        match xs {
+            Nil => |p| t(p) == Cell::num(0),
+            Cons(x, _) with (rest) => |p| Pair<t(p) == Cell::node(1), Pair<t(Cons(0, p)) == Cell::num(x), rest(Cons(1, p))>>
+        }
+    }
+
+    // The same in memory, with addresses.
+    fn Chain(m: Memory, xs: List<Nat>) → Adr → Sort {
+        match xs {
+            Nil => |a| m.at(a) == Word::num(0),
+            Cons(x, _) with (rest) => |a| Exists<Nat>(|b| Pair<m.at(a) == Word::adr(Adr::mk(b, 0)), Pair<m.at(Adr::mk(b, 0)) == Word::num(x), rest(Adr::mk(b, 1))>>)
+        }
+    }
+
+    theorem list_lies({ k: Nat }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(k, t, at_, m), xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → Chain(m, xs)(at_(p)) {
+        match xs {
+            Nil => |p, h| l.number(p, 0, h),
+            Cons(x, xs) with (ih) => |p, h| {
+                let ⟨node, first, rest⟩ = h;
+                let row = l.row(p, 1, node);
+                ⟨(at_(Cons(0, p))).block, (chain(l.points(p, 1, node), mapped(|a: Adr| Word::adr(a), row(0))), (along(|a: Adr| m.at(a) == Word::num(x), row(0), l.number(_, x, first)), along(Chain(m, xs), row(1), ih(_, rest))))⟩
+            }
+        }
+    }
+
+    fn end_of(xs: List<Nat>) → Path() → Path() {
+        match xs {
+            Nil => |p| p,
+            Cons(_, _) with (ih) => |p| ih(Cons(1, p))
+        }
+    }
+
+    theorem end_under(xs: List<Nat>): (p: Path()) → Under(end_of(xs)(p), p) {
+        match xs {
+            Nil => |p| under_self(p),
+            Cons(_, xs) with (ih) => |p| under_trans(_, Cons(1, p), p, ih(Cons(1, p)), under_child(p, p, 1, under_self(p)))
+        }
+    }
+
+    theorem too_deep(a, b: Nat, h: a + Succ(b) == b): Empty { by omega }
+
+    theorem not_under_child(p: Path(), h: Under(p, Cons(1, p))): Empty { too_deep(len(h.witness), len(p), chain(flip(len_append(h.witness, Cons(1, p))), mapped(|p: Path()| len(p), h.proof))) }
+
+    // What the insertion does to a tree: a new node at `q`, and the rest as it was.
+    struct Grew(t, u: Tree(), q: Path(), x: Nat) {
+        node: u(q) == Cell::node(1),
+        first: u(Cons(0, q)) == Cell::num(x),
+        rest: u(Cons(1, q)) == Cell::num(0),
+        others: (c: Path()) → (Under(c, q) → Empty) → u(c) == t(c)
+    }
+
+    theorem list_grew(t, u: Tree(), x: Nat, xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → Grew(t, u, end_of(xs)(p), x) → IsList(u, append(xs, [x]))(p) {
+        match xs {
+            Nil => |p, _, g| (g.node, (g.first, g.rest)),
+            Cons(y, xs) with (ih) => |p, h, g| {
+                let ⟨node, first, rest⟩ = h;
+                let up: (c: Path()) → Under(c, end_of(xs)(Cons(1, p))) → Under(c, Cons(1, p)) = |c, h| under_trans(c, _, _, h, end_under(xs, Cons(1, p)));
+                (chain(g.others(p, |h| not_under_child(p, up(p, h))), node), (chain(g.others(Cons(0, p), |h| match under_cases(0, p, Cons(1, p), up(_, h)) {
+                    Inl(e) => absurd_roots(same_head(e)),
+                    Inr(u) => not_under_child(p, u)
+                }), first), ih(Cons(1, p), rest, g)))
+            }
+        }
+    }
+
+    fn G() → Nat → Routine { table_of(library()) }
+
+    // The walk ends at the last cell.
+    struct Walked(s: State, x: Nat, q: Path()) {
+        end: State,
+        run: Runs(Meaning(G(), 1), walk())(s)(None)(end),
+        at_: end.regs(1) == Cell::ref(q),
+        x_: end.regs(0) == Cell::num(x),
+        tree: end.tree == s.tree
+    }
+
+    fn walk_body() → Code { one_after([full(2, 1), Code::branch(2, one_after([let_(3, 1), step(1, 1, 3)]), Code::leave(0))]) }
+
+    fn after_full(s: State, b: Nat) → State { State::mk(set(s.regs, 2, Cell::num(b)), s.tree) }
+
+    fn after_step(s: State, p: Path()) → State { State::mk(set(set((after_full(s, 1)).regs, 3, Cell::num(1)), 1, Cell::ref(Cons(1, p))), s.tree) }
+
+    theorem walk_stops(s: State, p: Path(), at_: s.regs(1) == Cell::ref(p), empty: s.tree(p) == Cell::num(0)): Runs(Meaning(G(), 1), walk_body())(s)(Some(0))(after_full(s, 0)) { Inl(⟨after_full(s, 0), ((Refl(), Does::full(2, 1, 0, p, s, at_, along(|c: Cell| Fullness(c)(0), flip(empty), (Refl(), Refl())))), Inr(⟨0, (Refl(), ⟨0, (Refl(), (|h| impossible_tf(h), |_| (Refl(), Refl())))⟩)⟩))⟩) }
+
+    theorem walk_steps(s: State, p: Path(), at_: s.regs(1) == Cell::ref(p), node: s.tree(p) == Cell::node(1)): Runs(Meaning(G(), 1), walk_body())(s)(None)(after_step(s, p)) {
+        let one = after_full(s, 1);
+        let two = State::mk(set(one.regs, 3, Cell::num(1)), s.tree);
+        let step_ = Does::step(1, 1, 3, 1, 1, p, two, at_, node, Refl(), le_self(1));
+        Inl(⟨one, ((Refl(), Does::full(2, 1, 1, p, s, at_, along(|c: Cell| Fullness(c)(1), flip(node), Refl()))), Inl(⟨after_step(s, p), (⟨1, (Refl(), (|_| Inl(⟨two, ((Refl(), Does::word(3, |_| 1, Nil, Nil, one, Refl())), Inl(⟨after_step(s, p), ((Refl(), step_), (Refl(), Refl()))⟩))⟩), |h| impossible_ft(h)))⟩, (Refl(), Refl()))⟩))⟩)
+    }
+
+    struct Turned(s: State, x: Nat, q: Path()) {
+        end: State,
+        run: Turns::<State>(Runs(Meaning(G(), 1), walk_body()), s, Some(0), end),
+        at_: end.regs(1) == Cell::ref(q),
+        x_: end.regs(0) == Cell::num(x),
+        tree: end.tree == s.tree
+    }
+
+    theorem turns(x: Nat, xs: List<Nat>): (s: State) → (p: Path()) → s.regs(1) == Cell::ref(p) → s.regs(0) == Cell::num(x) → IsList(s.tree, xs)(p) → Turned(s, x, end_of(xs)(p)) {
+        match xs {
+            Nil => |s, p, at_, x_, h| Turned::mk(after_full(s, 0), Turns::out(s, after_full(s, 0), 0, walk_stops(s, p, at_, h)), at_, x_, Refl()),
+            Cons(y, xs) with (ih) => |s, p, at_, x_, h| {
+                let next_ = ih(after_step(s, p), Cons(1, p), Refl(), x_, h.snd.snd);
+                Turned::mk(next_.end, Turns::again(s, after_step(s, p), next_.end, Some(0), walk_steps(s, p, at_, h.fst), next_.run), next_.at_, next_.x_, next_.tree)
+            }
+        }
+    }
+
+    theorem walks(x: Nat, xs: List<Nat>, s: State, p: Path(), at_: s.regs(1) == Cell::ref(p), x_: s.regs(0) == Cell::num(x), h: IsList(s.tree, xs)(p)): Walked(s, x, end_of(xs)(p)) {
+        let t = turns(x, xs, s, p, at_, x_, h);
+        Walked::mk(t.end, Inl((Refl(), Inr(t.run))), t.at_, t.x_, t.tree)
+    }
+
+    fn grow_() → Call { Call::mk(0, [1], Nil, Nil) }
+
+    fn grown(w: State) → State { leave(grow_(), w, State::mk((enter(grow_(), w)).regs, built(1))) }
+
+    theorem bare_covered(n: Nat, ps: Nat → Path(), v: Cell): ((p: Path()) → v == Cell::ref(p) → Empty) → Covered(n, ps, v) {
+        match v {
+            ref(p) => |no| false_elim(no(p, Refl())),
+            none => |_| (),
+            num(_) => |_| (),
+            node(_) => |_| ()
+        }
+    }
+
+    theorem one_lent(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q)): spots(w, grow_())(0) == q { mapped(place_of, at_) }
+
+    theorem lent_one(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0)): Lent(1, spots(w, grow_()), w.tree) { Lent::mk(|j, low| along(|j: Nat| There(w.tree, spots(w, grow_())(j)), flip(only_zero(j, low)), along(There(w.tree), flip(one_lent(w, q, at_)), there_(w.tree, q, _, empty, ()))), |i, j, a, b, no| false_elim(no(chain(only_zero(i, a), flip(only_zero(j, b)))))) }
+
+    theorem grows(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0), bare: Bare(w.tree)): Runs(Meaning(G(), 1), Code::call(grow_()))(w)(None)(grown(w)) {
+        let ps = spots(w, grow_());
+        let fit: Fit(grow_(), w) = Fit::mk(|j, a| match j {
+            Zero => |h| ⟨q, along(|a: Nat| w.regs(a) == Cell::ref(q), Option::some_inj(_, _, h), at_)⟩,
+            Succ(_) => |h| Option::none_ne_some(a, h, _)
+        }, |_, a, h| Option::none_ne_some(a, h, _), |c, _| bare_covered(1, ps, _, bare(outer(ps)(c))));
+        let plain: Plain((enter(grow_(), w)).tree([0])) = along(|v: Cell| Plain(into(1, ps, v)), flip(chain(mapped(w.tree, one_lent(w, q, at_)), empty)), ());
+        (Refl(), (fit, ⟨State::mk((enter(grow_(), w)).regs, built(1)), ((plain, Refl()), Refl())⟩))
+    }
+
+    theorem grown_tree(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0)): Grew(w.tree, (grown(w)).tree, q, 0) {
+        let ps = spots(w, grow_());
+        let a = lent_one(w, q, at_, empty);
+        let is_q = one_lent(w, q, at_);
+        let low = first_low(0);
+        let in_ = in_one(1, 0, low);
+        let at_child: (i: Nat) → built(1)([i, 0]) == Cell::num(0) → (grown(w)).tree(Cons(i, q)) == Cell::num(0) = |i, h| chain(mapped(|q: Path()| (grown(w)).tree(Cons(i, q)), flip(is_q)), chain(graft_in(a, built(1), [i, 0], in_child([0], i, in_)), mapped(outward(ps), h)));
+        Grew::mk(chain(mapped((grown(w)).tree, flip(is_q)), graft_in(a, built(1), [0], in_)), at_child(0, Refl()), at_child(1, Refl()), |c, no| match view(1, ps, w.tree, built(1), |_| Adr::mk(0, 0), |_| Adr::mk(0, 0), c) {
+            mine(z, i, is_, _, _) => false_elim(no(along(|c: Path()| Under(c, q), is_, along(Under(outer(ps)(z)), chain(mapped(ps, only_zero(i.j, i.low)), is_q), outer_under(ps, i))))),
+            theirs(_, tree, _) => tree
+        })
+    }
+
+    theorem put_here(t: Tree(), p: Path(), v: Cell): put(t, p, v)(p) == v { side_true(_, v, t(p), eq_path_self(p)) }
+
+    theorem put_else(t: Tree(), p: Path(), v: Cell, c: Path(), no: c == p → Empty): put(t, p, v)(c) == t(c) { side_false(_, v, t(c), not_true(_, |h| no(eq_path_sound(c, p, h)))) }
+
+    theorem filled({ t, u: Tree() }, { q: Path() }, x: Nat, g: Grew(t, u, q, 0)): Grew(t, put(u, Cons(0, q), Cell::num(x)), q, x) { Grew::mk(chain(put_else(u, _, _, q, |e| longer(0, Nil, q, flip(e))), g.node), put_here(u, _, _), chain(put_else(u, _, _, Cons(1, q), |e| absurd_roots(flip(same_head(e)))), g.rest), |c, no| chain(put_else(u, _, _, c, |e| no(along(|c: Path()| Under(c, q), flip(e), under_child(q, q, 0, under_self(q))))), g.others(c, no))) }
+
+    struct Appended(s: State, x: Nat, xs: List<Nat>) {
+        end: State,
+        run: Runs(Meaning(G(), 1), append_code())(s)(None)(end),
+        list: IsList(end.tree, append(xs, [x]))([0])
+    }
+
+    theorem end_empty(t: Tree(), xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → t(end_of(xs)(p)) == Cell::num(0) {
+        match xs {
+            Nil => |_, h| h,
+            Cons(_, _) with (ih) => |p, h| ih(Cons(1, p), h.snd.snd)
+        }
+    }
+
+    theorem list_there(t: Tree(), xs: List<Nat>, p: Path()): IsList(t, xs)(p) → There(t, p) {
+        match xs {
+            Nil => |h| there_(t, p, _, h, ()),
+            Cons(_, _) => |h| there_(t, p, _, h.fst, ())
+        }
+    }
+
+    // What `append` means.
+    theorem appends(s: State, x: Nat, xs: List<Nat>, x_: s.regs(0) == Cell::num(x), h: IsList(s.tree, xs)([0]), bare: Bare(s.tree)): Appended(s, x, xs) {
+        let q = end_of(xs)([0]);
+        let one = State::mk(set(s.regs, 1, Cell::ref([0])), s.tree);
+        let ⟨w, run, at_, x_, tree⟩ = walks(x, xs, one, [0], Refl(), x_, h);
+        let empty = chain(mapped(|t: Tree()| t(q), tree), end_empty(s.tree, xs, [0], h));
+        let v = grown(w);
+        let g = grown_tree(w, q, at_, empty);
+        let two = State::mk(set(v.regs, 4, Cell::num(0)), v.tree);
+        let three = State::mk(set(two.regs, 5, Cell::ref(Cons(0, q))), v.tree);
+        let last = State::mk(three.regs, put(v.tree, Cons(0, q), Cell::num(x)));
+        let D = Meaning(G(), 1);
+        Appended::mk(last, Inl(⟨one, ((Refl(), Does::lend(1, 0, s, list_there(s.tree, xs, [0], h))), Inl(⟨w, (run, Inl(⟨v, (grows(w, q, at_, empty, |c, p, e| bare(c, p, chain(mapped(|t: Tree()| t(c), flip(tree)), e))), Inl(⟨two, ((Refl(), Does::word(4, |_| 0, Nil, Nil, v, Refl())), Inl(⟨three, ((Refl(), Does::step(5, 1, 4, 0, 1, q, two, at_, g.node, Refl(), none_heavy(1))), Inl(⟨last, ((Refl(), Does::store_word(5, 0, x, Cons(0, q), three, Refl(), x_, along(Plain, flip(g.first), ()))), (Refl(), Refl()))⟩))⟩))⟩))⟩))⟩))⟩), list_grew(s.tree, last.tree, x, xs, [0], h, along(|t: Tree()| Grew(t, last.tree, q, x), tree, filled(x, g))))
+    }
+
+    // `append` on the machine: it runs to its end, memory then holds the longer list, and what
+    // isn't this list's memory is as it was. Nothing here is copied.
+    struct Machine_appends(s: State, m: Machine, at_: Path() → Adr, x: Nat, xs: List<Nat>) {
+        end: Machine,
+        run: Runs(Machinery(G(), 1), append_code())(m)(None)(end),
+        list: Chain(end.mem, append(xs, [x]))(m.roots(0)),
+        others: (a: Adr) → m.mem.used(a.block) == true → Foreign(s.tree, at_, a) → end.mem.at(a) == m.mem.at(a)
+    }
+
+    theorem append_in_place(s: State, m: Machine, at_: Path() → Adr, w: World(1, read(1, make(1, 6, plain_facts())), s, m, at_), x: Nat, xs: List<Nat>, x_: s.regs(0) == Cell::num(x), h: IsList(s.tree, xs)([0]), bare: Bare(s.tree)): Machine_appends(s, m, at_, x, xs) {
+        let a = appends(s, x, xs, x_, h, bare);
+        let r = references_right(G(), library_passes, 1, 2)(s, m, at_, w, a.end, a.run);
+        let there = list_there(s.tree, xs, [0], h);
+        Machine_appends::mk(r.machine, r.acts, along(|a: Adr| Chain(r.machine.mem, append(xs, [x]))(a), chain(r.kept.cells(0, there), flip(w.roots(0, first_low(0)))), list_lies(r.world.lies, append(xs, [x]), [0], a.list)), |a, was, foreign| (r.kept.others(a, was, foreign)).fst.snd)
+    }
 }
