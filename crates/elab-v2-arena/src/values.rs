@@ -100,7 +100,6 @@ impl Arena {
             return self.apply(f, &now)
         }
         let node = self.get(x).map(|y, binds| {
-            let binds = binds as u32;
             let does = self.shift(does, binds)?;
             let args = args.iter().map(|&y| self.shift(y, binds)).collect::<Result<Vec<_>>>()?;
             self.called_again(y, does, f, &args, moving, d + 1)
