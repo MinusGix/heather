@@ -292,6 +292,13 @@ struct About {
     holes: bool,
 }
 
+impl About {
+    /// Whether none of `n` variables occurs, from `cut` on. No if that isn't known.
+    fn lacks(self, cut: u32, n: usize) -> bool {
+        cut as usize + n <= 63 && self.free >> cut & ((1 << n) - 1) == 0
+    }
+}
+
 /// What [Arena::aside] keeps.
 pub(super) struct Aside {
     mark: Mark,
@@ -832,7 +839,8 @@ impl Arena {
         if if matches!(op, Op::Zonk) { !about.holes } else { about.loose <= cut } { return Ok(x) }
         // If the variable isn't here, it doesn't matter what it stands for.
         let op = match op {
-            Op::Sub(_) if cut < 63 && about.free >> cut & 1 == 0 => Op::Drop,
+            Op::Sub(_) if about.lacks(cut, 1) => Op::Drop(1),
+            Op::Apply(args) if about.lacks(cut, args.len()) => Op::Drop(args.len() as u32),
             op => op,
         };
         self.tick(d)?;
@@ -851,7 +859,7 @@ impl Arena {
         let key = match op {
             Op::Shift(n) if sharing => at(0, n),
             Op::Sub(a) if sharing => at(1, a.0),
-            Op::Drop if sharing => at(2, 0),
+            Op::Drop(n) if sharing => at(2, n),
             _ => None,
         };
         let once = sharing && matches!(op, Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) | Op::Move(..));
@@ -862,7 +870,8 @@ impl Arena {
                 Op::Shift(n) => Var(i.checked_add(n).ok_or("index overflow")?),
                 Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
-                Op::Sub(_) | Op::Drop => Var(i - 1),
+                Op::Sub(_) => Var(i - 1),
+                Op::Drop(n) => Var(i - n),
                 Op::Prefix(args) => {
                     let value = *args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
                     return if cut == 0 { Ok(value) } else { self.walk(value, 0, d + 1, Op::Shift(cut)) };
@@ -1895,8 +1904,8 @@ impl Inverse {
 enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
-    /// Lower the variables past one that doesn't occur.
-    Drop,
+    /// Lower the variables past so many that don't occur.
+    Drop(u32),
     Prefix(&'a [ExprId]),
     /// Several arguments at once, the last one for the innermost variable.
     Apply(&'a [ExprId]),
@@ -1934,6 +1943,39 @@ mod tests {
         assert_eq!(a.zonk(f)?, f);
         assert_eq!(a.zonk(ty)?, domain);
         assert_eq!(a.zonk(fx)?, fx);
+        Ok(())
+    }
+
+    // Each step of a long computation applies a function whose body has the
+    // result so far. Renumbering that result again each time is quadratic.
+    #[test]
+    fn arguments_go_past_a_big_term_once() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let zero = a.put(Zero)?;
+        let mut big = |v: u32| {
+            let f = a.put(Var(v))?;
+            (0..90).try_fold(zero, |x, _| a.put(App(f, x)))
+        };
+        let (high, by_one, by_two) = (big(70)?, big(69)?, big(68)?);
+        let x = a.put(Var(0))?;
+        let y = a.put(Var(1))?;
+        for (args, lowered) in [(vec![zero], by_one), (vec![zero, zero], by_two)] {
+            let mut spent = vec![];
+            for head in [x, y] {
+                let body = a.put(App(head, high))?;
+                let before = a.levels.steps();
+                let out = a.instantiate(body, &args)?;
+                spent.push(a.levels.steps() - before);
+                assert!(matches!(a.get(out), App(_, x) if x == lowered));
+                // A body that hasn't been seen.
+                let again = a.put(Succ(body))?;
+                let before = a.levels.steps();
+                a.instantiate(again, &args)?;
+                spent.push(a.levels.steps() - before);
+            }
+            assert!(spent[0] > 90 && spent[1..].iter().all(|&n| n < 10), "{spent:?}");
+        }
         Ok(())
     }
 
