@@ -1,6 +1,6 @@
 // What Linux's calls answer, and how reading and writing come out of it.
 //
-//   Answer                  what one call says: it did it, a signal interrupted it, or it failed
+//   Answer                  what one call says (`answer`): it did it, a signal interrupted it, or it failed
 //   Send, Receive, Open,    the calls that a program is made of. A target says what they are
 //   Rename, Tell            in instructions
 //   File, Folder, Ticking   what a program gets: a call that a signal interrupted is made
@@ -15,6 +15,7 @@
 // All else holds for any answers. A number that can't be true is noticed, a clock that goes
 // back is held (`Forward`), and what a file will give is never assumed.
 import self::text;
+export import self::answer;
 import self::error;
 import self::write;
 import self::read;
@@ -30,23 +31,6 @@ import std::word;
 import std::tactic::ground;
 
 // # One call
-// It did something, or a signal came before it could, or it says why it can't.
-inductive Answer<A> {
-    did(a: A),
-    interrupted,
-    failed(why: Error),
-}
-
-// How it says that in a register: the numbers from -4095 to -1 are errors, and 4 is a signal.
-fn Answer::of(rax: u64) → Answer<Nat> {
-    let number := (-rax).toNat();
-    if 1 <= number && number <= 4095 {
-        if number = 4 { Answer::interrupted } else { Answer::failed(Error { number: number }) }
-    } else { Answer::did(rax.toNat()) }
-}
-
-theorem reads_registers: map([12, 0, -4, -28], λ(rax: u64) => Answer::of(rax)) = [Answer::did(12), Answer::did(0), Answer::interrupted, Answer::failed(Error::full)] { Refl() }
-
 // `left` is how often a signal will still come in this run. Only proofs look at it.
 fn Answer::Less<F, A>(left: F → Nat, from: F, got: Pair<Answer<A>, F>) → Sort {
     match got {
