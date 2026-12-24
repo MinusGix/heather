@@ -174,3 +174,8 @@ theorem finds_a_value(c: Color, h: c == Color::red): Some(Color::green) == after
     let found := comes_after(c, _, by ground(h, after));
     by ground(found)
 }
+
+// Two claims about a call contradict each other, whatever the function says.
+fn count(a, b, c, d: Bool) → Nat { (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 3 } else { 0 }) + (if d { 4 } else { 0 }) }
+
+theorem no_need_to_count(a, b, c, d, e: Bool, h: count(a, b, c, d) < 5, k: 5 <= count(a, b, c, d)): e == true { by ground(h, k, count) }

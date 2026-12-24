@@ -694,8 +694,6 @@ namespace Fits {
 
     theorem rex_or(b: Bool, h: b == false → b == true): b == true { by ground(h) }
 
-    theorem at_least(n, l: Nat, b: Bool, y: n < l, q: l <= n): b == true { by ground(y, q) }
-
     theorem rex_rex2({ w: Seen }, { E: Slots }, { f: Form }, { n: Nat }, k: Complete::Fits(w, E, f, n), e: Form::head(w.d, f).rex2 == true): w.h.rex2 == true {
         let p = rex_two(beq(f.variant.encoding, Encoding::legacy), _, _, e);
         let en: w.h.encoding == Encoding::legacy = Path::then(Path::back(k.encoding), Basics::eq_of_beq(f.variant.encoding, Encoding::legacy, p.fst));
@@ -710,15 +708,15 @@ namespace Fits {
                 match rex_max(16, _, _, _, t) {
                     inl(q) => {
                         let y = rex_small16(_, _, reg(k).snd, s.fst);
-                        at_least(_, _, _, y, q)
+                        by ground(y, q)
                     },
                     inr(inl(q)) => {
                         let y = rex_small16(_, _, rm(k).snd.fst, s.snd.fst);
-                        at_least(_, _, _, y, q)
+                        by ground(y, q)
                     },
                     inr(inr(q)) => {
                         let y = rex_small16(_, _, rm(k).snd.snd.fst, x);
-                        at_least(_, _, _, y, q)
+                        by ground(y, q)
                     }
                 }
             }),
@@ -751,15 +749,15 @@ namespace Fits {
                         inr(inl(t)) => match rex_max(8, _, _, _, t) {
                             inl(q) => {
                                 let y = rex_small(_, _, reg(k).snd, s.snd.fst);
-                                at_least(_, _, _, y, q)
+                                by ground(y, q)
                             },
                             inr(inl(q)) => {
                                 let y = rex_small(_, _, rm(k).snd.fst, s.snd.snd.snd);
-                                at_least(_, _, _, y, q)
+                                by ground(y, q)
                             },
                             inr(inr(q)) => {
                                 let y = rex_small(_, _, rm(k).snd.snd.fst, x);
-                                at_least(_, _, _, y, q)
+                                by ground(y, q)
                             }
                         },
                         inr(inr(inl(a))) => rex_needs(w.d, w.h, _, reg(k).fst, a),

@@ -78,6 +78,12 @@ pub const CASES: &[Case] = &[
     // Only the first of them matters.
     Case { import: "std/core.hthr", ..case("omega, cases", 4, |n| format!("theorem t({}: Nat, {}): x0 != 1 {{ by omega }}",
         join(n, ", ", |i| format!("x{i}")), join(n, ", ", |i| format!("h{i}: x{i} == 0 ∨ x{i} == 2")))) },
+    // The two facts contradict each other, whatever `f` says.
+    Case { import: "std/tactic/ground.hthr", ..case("ground, calls", 2, |n| format!("fn f({}: Bool) → Nat {{ {} }}\ntheorem t({0}: Bool, h: f({0}) < 5, k: 5 <= f({0})): Empty {{ by ground(h, k, f) }}",
+        join(n, ", ", |i| format!("b{i}")), join(n, " + ", |i| format!("(if b{i} {{ {} }} else {{ 0 }})", i + 1)))) },
+    // The type of `s` is only known once the whole call is read.
+    Case { import: "std/tactic/ground.hthr", ..case("ground, a hole around it", 4, |n| format!("record Has(m: Nat) {{ {} }}\ntheorem t(m: Nat, a: Has(m)): Has(m) {{ Has({}) }}",
+        join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = |s| a.f{i}(by ground(s))")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
     Case { import: "std/order.hthr", ..case("calc", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ calc {{ {} }} }}",

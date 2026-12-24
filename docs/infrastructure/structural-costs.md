@@ -16,7 +16,7 @@ cache, and vary by about 10%. What was sped up before is in
 |---|---|---|---|
 | 1 | Don't check imports again, and load definitions only when they are opened | x86 −17% CPU time, std −12%, native −12% | a small change in the fast kernel, one in the loader |
 | 2 | Replace a few dozen proofs by general lemmas | native −35% kernel steps, −25% CPU time; x86 −14% elaborator steps, −14% CPU time | **built** |
-| 3 | `ground`: try without unfolding first, and don't multiply independent cases | not built. `ground` is 26% of x86 | a change to the tactic |
+| 3 | `ground`: try without unfolding first | x86: 7% of the elaborator's steps, most of them from a mistake found on the way | **built**, but not the part about independent cases |
 | 4 | Let `omega` know signs, sizes and extension of words | no time. Shorter lemmas, and no proofs per bit | **built** |
 | 5 | Compute the cache key from the sources | no time. Rules out a kind of mistake | **built** |
 
@@ -218,7 +218,7 @@ theorem at_least(n, l: Nat, b: Bool, y: n < l, q: l <= n): b == true { by ground
 
 `rex_rex2` went from 20.7 to 0.14 million elaborator steps, `regFits_rex` from 18.0 to
 0.01 and `Fits::below` from 14.9 to 0.6. `PutsOperand::in_opcode`,
-`Reads::maskField` and `Sound::carries` look alike. Proposal 3 should find these without a lemma.
+`Reads::maskField` and `Sound::carries` look alike. Proposal 3 finds the first without a lemma, and `at_least` is gone again.
 
 **One proof for all operand sizes.** Leaving the size a variable makes the
 arithmetic theorems 3.7 times cheaper and half as long. This reaches less far
@@ -230,20 +230,32 @@ are in the folder `by-hand` of `scripts/rattle-import`, so the next import keeps
 
 ## 3. `ground`: look before unfolding
 
-`ground` is 26% of x86. Proposal 2 works around two of its habits, one proof at a time.
-Better if the tactic didn't have them:
+**Built**, in part. x86 takes 620.6M elaborator steps instead of 668.3M. The kernel's steps are the same.
 
-- **First try with calls as unknowns**, using only logic and linear arithmetic, and
-  unfold and split only if that fails. That should make `at_least` above needless.
-- **Don't multiply independent cases.** In `if b0 {1} else {0} + if b1 {2} else {0} + …`,
-  it tries all combinations. Each `if` could become a number that is at most 1. For
-  eight of them the same claim then takes 54,000 elaborator steps instead of
-  460,000, and grows nearly linearly.
+| | x86, elaborator steps |
+|---|---:|
+| Before | 668.3M |
+| Try the claims with every call as an unknown first | 667.9M |
+| A hole from around the call isn't one that stands for anything | 631.0M |
+| `all_bytes` without writing out 256 cases, and `rex_rex2` without the lemma `at_least` | 620.6M |
 
-**Costs.** Neither was built. The first adds a failed attempt to each call that does need
-unfolding, so it has to be cheap. Any change in the order of the search alters
-proofs all over x86. Some would break, and would need a hand. Limits on the
-search are no replacement: on the check-speed branch other limits were just luck.
+**Calls as unknowns.** The attempt costs next to nothing: 688 failures in x86 took 14,000 steps together. It
+gains little in x86 today, since proposal 2 had worked around the worst places. But those lemmas aren't needed any more:
+`rex_rex2` without `at_least` took 20.7M steps, and takes 0.26M. With `f` a sum of eight `if`s, `f(x) < 5` and `5 <= f(x)`
+took 666,000 steps, and take 1,800.
+
+**The hole.** This was a mistake, and the largest gain. In `Allows(length = |s| a.length(by ground(f, s)), …)` the type of `s`
+mentions an argument of `Allows` that isn't known yet. `ground` took this hole for one that stands for anything, proved
+its goal, and filled the hole with `()`. The kernel would never accept that. But everything after it in this
+pass was lost, and other calls of `ground` searched in vain: 7.1 of the 7.4M steps of `Allows::left`, and 10.3 of 10.9M of
+`Row_tdcall`. Then the declaration was elaborated again, starting with its type, which worked.
+
+**Independent cases: not built.** The proposal was to turn each `if` in a sum of several into a number that is
+at most 1. In all of x86, claims about numbers that `ground` splits more than three times take 6.4M steps, 1%.
+Some part of that is all there is to gain.
+
+**What is left.** `ground` takes about 130M steps in x86. 17M of them are searches that fail, most of them
+near the goal, before the whole context is tried. 45M are calls without any split, which only evaluate.
 
 ## 4. Words as numbers
 
@@ -323,6 +335,6 @@ have no good proposal for it.
     again, but as a stopgap. It isn't needed: checking each import once in a process costs nearly
     as little, see proposal 1. It waits for the kernel.
 81. **General lemmas.** Done, see proposal 2.
-82. **`ground`.** Its search may change. It is measured on what is left after 81.
+82. **`ground`.** Done, see proposal 3.
 83. **Words.** Done, see proposal 4.
 84. **Cache key.** Done: any change to the checker's sources empties the cache.
