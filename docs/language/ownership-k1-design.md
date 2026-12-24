@@ -270,8 +270,9 @@ A name is a variable, or an owner. An owner's entry speaks of all places that ar
 
 | | spoils |
 | --- | --- |
-| reading; writing a number or a reference into a cell | nothing |
-| changing the structure at `y`: growing, moving out, freeing, another variant of an `enum` | every `x` that isn't at least `beside` `y` |
+| reading | nothing |
+| writing a number or a reference into a cell | no `&mut`. A `&T` is spoiled, unless it is `apart` |
+| changing the structure at `y`: growing, moving out (an empty cell stays), freeing a block, another variant of an `enum` | every `x` that isn't at least `beside` `y` |
 | lending `y` to a function that doesn't say it is `steady` | the same |
 | leaving the scope of an owner | everything in it |
 
