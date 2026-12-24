@@ -379,7 +379,7 @@ impl Checker<'_> {
             self.f.charge(d.sort.offsets().len())?;
             let sort = self.universe(d.sort.clone())?;
             let ty = self.signature_ty(&b.params, &d.indices, sort)?;
-            self.signature(ty, eta_fields.map_or(Kind::Ind, |fields| Kind::Struct { params: p, fields }))?;
+            self.signature(ty, Kind::Ind)?;
         }
         let first = id(self.next()?, count)?;
         self.ctx = params;
@@ -427,7 +427,9 @@ impl Checker<'_> {
         for (ty, kind) in checked { self.push(ty, kind)? }
         self.ctx.clear();
 
-        if b.eta {
+        if let Some(fields) = eta_fields {
+            // η starts here, when the constructor is there.
+            self.db.kinds.insert(base, Kind::Struct { params: p, fields });
             // Replace the preceding fields simultaneously. Parameters now
             // sit under one extra binder for the projection target.
             let ctor = id(base, 1)?;

@@ -238,7 +238,7 @@ impl Checker<'_> {
         for d in &b.members {
             self.signature(
                 pi(&b.params, pi(&d.indices, Sort(d.sort.clone()).expr())),
-                eta_fields.map_or(Kind::Ind, |fields| Kind::Struct { params: p, fields }),
+                Kind::Ind,
             )?;
         }
         let first = id(self.next()?, count)?;
@@ -286,7 +286,9 @@ impl Checker<'_> {
         for (ty, kind) in checked { self.push(ty, kind)? }
         self.ctx.clear();
 
-        if b.eta {
+        if let Some(fields) = eta_fields {
+            // η starts here, when the constructor is there.
+            self.pending[base as usize - self.env.len()].kind = Kind::Struct { params: p, fields };
             // Replace the preceding fields simultaneously. Parameters now
             // sit under one extra binder for the projection target.
             let ctor = id(base, 1)?;
