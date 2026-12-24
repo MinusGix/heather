@@ -80,7 +80,8 @@ const RESULTS: &[(&str, &str, &str)] = &[
         PriorityQueue::get_first SummaryMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         Equalities::add_joins Equalities::given_equal ClassValues::get_equal ClassValues::get_join Constraints::stays_apart \
-        Constraints::keep_apart_conflict Constraints::join_conflict kruskal_way kruskal_way_iff store_retain_some store_remove_other store_alloc_other \
+        Constraints::keep_apart_conflict Constraints::join_conflict IncrementalCC::close_iff IncrementalCC::indexed Follows::values CCRun::undone \
+        kruskal_way kruskal_way_iff store_retain_some store_remove_other store_alloc_other \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
     ("std", "std::graph", "Weighted::get_distances Weighted::no_distance"),
     ("std", "std::sys", "Store::key_laws Store::keys_apart Store::parts_apart verify_reg_iff regalloc_apart regalloc_ranges no_spill spills_only_if_needed"),

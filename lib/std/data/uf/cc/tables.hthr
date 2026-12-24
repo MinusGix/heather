@@ -1,0 +1,460 @@
+// What the tables of a congruence closure have to know, and what keeps it true.
+//
+// `uses` has a list for every root: the applications with a part in its class. `signatures`
+// has an application for a pair of roots. When two classes become one, only the
+// applications in the list of the root that goes have new roots. They go to `pending`, and
+// the entry of every other one is still right (`moved_settles`). That is all there is to
+// it: whoever doesn't wait has an entry in its own class (`Tabled::settled`).
+import self::index;
+import std::data::uf::classes;
+import std::tactic::ground;
+
+// The application that is known for a pair of roots.
+fn CCTables::lookup(t: CCTables, l, r: ℕ) → Option<ℕ> { nat_map_get(cc_sig_row(t, l), r) }
+
+fn CCTables::app(t: CCTables, i: ℕ) → Option<CCApp> { nat_map_get(t.apps, i) }
+
+fn CCTables::users(t: CCTables, i: ℕ) → List<ℕ> { cc_row(t.uses, i) }
+
+namespace CCTables {
+    theorem lookup_other(t: CCTables, l, r, id, k, q: ℕ, other: ¬(k = l ∧ q = r)): (cc_index(t, l, r, id)).lookup(k, q) = t.lookup(k, q) {
+        let row := nat_map_set(cc_sig_row(t, l), r, id);
+        let read := λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(Option::unwrap_or(o, MEmpty), q);
+        if one: k = l {
+            rw(one);
+            trans(_, _, _, cong(read, _, _, nat_map_get_set_same(t.signatures, l, row)), nat_map_get_set_other(cc_sig_row(t, l), r, id, q, λ e => other(⟨one, sym(_, _, e)⟩)))
+        } else { cong(read, _, _, nat_map_get_set_other(t.signatures, l, row, k, λ e => one(sym(_, _, e)))) }
+    }
+
+    theorem row_moved_other(m: DataNatMap<List<ℕ>>, { loser, winner, i: ℕ }, not_l: ¬(i = loser), not_w: ¬(i = winner)): cc_row(cc_move_rows(m, loser, winner), i) = cc_row(m, i) {
+        cong(λ(o: Option<List<ℕ>>) => Option::unwrap_or(o, Nil), _, _, trans(_, _, _, nat_map_get_set_other(nat_map_set(m, loser, Nil), winner, _, i, λ e => not_w(sym(_, _, e))), nat_map_get_set_other(m, loser, Nil, i, λ e => not_l(sym(_, _, e)))))
+    }
+}
+
+// The roots of the first `n` elements.
+fn Roots(n: ℕ, find: ℕ → ℕ) → Sort { ∀ i: ℕ, i < n → find(i) < n ∧ find(find(i)) = find(i) }
+
+// The class of the root `loser` went to the root `winner`.
+struct Moved(n: ℕ, old, new: ℕ → ℕ, loser, winner: ℕ) {
+    apart: ¬(loser = winner),
+    lost: loser < n ∧ old(loser) = loser,
+    won: winner < n ∧ old(winner) = winner,
+    now: ∀ i: ℕ, i < n → new(i) = if old(i) = loser { winner } else { old(i) },
+}
+
+namespace Moved {
+    theorem other({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i: ℕ }, in_i: i < n, not: ¬(old(i) = loser)): new(i) = old(i) { trans(_, _, _, m.now(i, in_i), Condition::skipped(not)) }
+
+    theorem gone({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i: ℕ }, in_i: i < n, lost: old(i) = loser): new(i) = winner { trans(_, _, _, m.now(i, in_i), Condition::taken(lost)) }
+
+    // What was together stays together.
+    theorem keeps({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i, j: ℕ }, in_i: i < n, in_j: j < n, one: old(i) = old(j)): new(i) = new(j) {
+        rw(m.now(i, in_i), m.now(j, in_j), one);
+        Refl()
+    }
+
+    // A root of now was one before, and isn't the loser.
+    theorem stays({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i: ℕ }, in_i: i < n, top: new(i) = i): old(i) = i ∧ ¬(i = loser) { by ground(m.now(i, in_i), m.apart, m.lost.right, m.won.right, top) }
+}
+
+// An application is settled if the one that is known for its two roots is in its class.
+fn Settled(find: ℕ → ℕ, t: CCTables, i: ℕ, x: CCApp) → Sort { ∃ j: ℕ, t.lookup(find(x.fn_id), find(x.arg)) = Some(j) ∧ find(j) = find(i) }
+
+// What the tables have to know. The applications in `todo` and `t.pending` needn't be
+// settled yet.
+struct Tabled(n: ℕ, find: ℕ → ℕ, t: CCTables, todo: List<ℕ>) {
+    // An application and its parts are elements.
+    inside: ∀ i: ℕ, ∀ x: CCApp, t.app(i) = Some(x) → i < n ∧ x.fn_id < n ∧ x.arg < n,
+    // Each root knows the applications that have a part in its class.
+    used: ∀ i: ℕ, ∀ x: CCApp, t.app(i) = Some(x) → Mem(i, t.users(find(x.fn_id))) ∧ Mem(i, t.users(find(x.arg))),
+    // The entry of two roots is an application of these. (An entry for an element that is
+    // no root any more stays, and nobody asks for it.)
+    known: ∀ l, r, j: ℕ, t.lookup(l, r) = Some(j) → l < n ∧ r < n ∧ (find(l) = l → find(r) = r → ∃ y: CCApp, t.app(j) = Some(y) ∧ find(y.fn_id) = l ∧ find(y.arg) = r),
+    settled: ∀ i: ℕ, ∀ x: CCApp, t.app(i) = Some(x) → Mem(i, t.pending) ∨ Mem(i, todo) ∨ Settled(find, t, i, x),
+}
+
+namespace Tabled {
+    // The known application of a settled one is an element.
+    theorem known_inside({ n: ℕ }, { find: ℕ → ℕ }, { t: CCTables }, { todo: List<ℕ> }, h: Tabled(n, find, t, todo), roots: Roots(n, find), { i, j: ℕ }, { x: CCApp }, is_x: t.app(i) = Some(x), hit: t.lookup(find(x.fn_id), find(x.arg)) = Some(j)):
+        ∃ y: CCApp, t.app(j) = Some(y) ∧ find(y.fn_id) = find(x.fn_id) ∧ find(y.arg) = find(x.arg)
+    {
+        let ⟨_, in_l, in_r⟩ := h.inside(i, x, is_x);
+        (h.known(_, _, j, hit)).right.right((roots(_, in_l)).right, (roots(_, in_r)).right)
+    }
+
+    // An application with a part in the class of the loser has new roots, and waits. For the
+    // others the entry is still the right one.
+    theorem moved_settles({ n: ℕ }, { old, new: ℕ → ℕ }, { t: CCTables }, { todo: List<ℕ> }, h: Tabled(n, old, t, todo), { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i, j: ℕ }, { x: CCApp }, is_x: t.app(i) = Some(x), hit: t.lookup(old(x.fn_id), old(x.arg)) = Some(j), one: new(j) = new(i)): {
+        let after := cc_moved(t, loser, winner);
+        Mem(i, after.pending) ∨ Settled(new, after, i, x)
+    } {
+        let ⟨_, in_l, in_r⟩ := h.inside(i, x, is_x);
+        let ⟨at_l, at_r⟩ := h.used(i, x, is_x);
+        if lost_l: old(x.fn_id) = loser {
+            rw(lost_l) in at_l;
+            Inl(mem_append_l(_, _, _, at_l))
+        } else if lost_r: old(x.arg) = loser {
+            rw(lost_r) in at_r;
+            Inl(mem_append_l(_, _, _, at_r))
+        } else {
+            Inr(⟨j, {
+                rw(m.other(in_l, lost_l), m.other(in_r, lost_r));
+                hit
+            }, one⟩)
+        }
+    }
+
+    theorem moved({ n: ℕ }, { old, new: ℕ → ℕ }, { t: CCTables }, { todo: List<ℕ> }, h: Tabled(n, old, t, todo), roots: Roots(n, old), { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner)): Tabled(n, new, cc_moved(t, loser, winner), todo) {
+        let after := cc_moved(t, loser, winner);
+        have users: ∀ i, k: ℕ, k < n → Mem(i, t.users(old(k))) → Mem(i, after.users(new(k))) := λ i k in_k here => {
+            if lost: old(k) = loser {
+                rw(lost) in here;
+                rw(m.gone(in_k, lost), cc_moved_winner(t.uses, loser, winner));
+                mem_append_l(_, _, _, here)
+            } else {
+                rw(m.other(in_k, lost));
+                if won: old(k) = winner {
+                    rw(won) in here;
+                    rw(won, cc_moved_winner(t.uses, loser, winner));
+                    mem_append_r(_, _, _, here)
+                } else {
+                    rw(CCTables::row_moved_other(t.uses, lost, won));
+                    here
+                }
+            }
+        };
+        Tabled::mk(h.inside, λ i x is_x => {
+            let ⟨_, in_l, in_r⟩ := h.inside(i, x, is_x);
+            let ⟨at_l, at_r⟩ := h.used(i, x, is_x);
+            ⟨users(i, _, in_l, at_l), users(i, _, in_r, at_r)⟩
+        }, λ l r j hit => {
+            let ⟨in_l, in_r, back⟩ := h.known(l, r, j, hit);
+            ⟨in_l, in_r, λ top_l top_r => {
+                let ⟨old_l, not_l⟩ := m.stays(in_l, top_l);
+                let ⟨old_r, not_r⟩ := m.stays(in_r, top_r);
+                let ⟨y, is_y, at_l, at_r⟩ := back(old_l, old_r);
+                let ⟨_, in_f, in_a⟩ := h.inside(j, y, is_y);
+                ⟨y, is_y, {
+                    rw(m.other(in_f, λ e => not_l(trans(_, _, _, sym(_, _, at_l), e))));
+                    at_l
+                }, {
+                    rw(m.other(in_a, λ e => not_r(trans(_, _, _, sym(_, _, at_r), e))));
+                    at_r
+                }⟩
+            }⟩
+        }, λ i x is_x => {
+            match h.settled(i, x, is_x) {
+                Inl(waits) => Inl(mem_append_r(_, _, _, waits)),
+                Inr(Inl(waits)) => Inr(Inl(waits)),
+                Inr(Inr(⟨j, hit, one⟩)) => {
+                    let ⟨y, is_y, _, _⟩ := h.known_inside(roots, is_x, hit);
+                    let ⟨in_i, _, _⟩ := h.inside(i, x, is_x);
+                    let ⟨in_j, _, _⟩ := h.inside(j, y, is_y);
+                    match h.moved_settles(m, is_x, hit, m.keeps(in_j, in_i, one)) {
+                        Inl(waits) => Inl(waits),
+                        Inr(yes) => Inr(Inr(yes)),
+                    }
+                },
+            }
+        })
+    }
+
+    // The first one of the list is done, if it is settled or waits.
+    theorem done({ n: ℕ }, { find: ℕ → ℕ }, { t: CCTables }, { i: ℕ }, { todo: List<ℕ> }, h: Tabled(n, find, t, [i, ..todo]), now: ∀ x: CCApp, t.app(i) = Some(x) → Mem(i, t.pending) ∨ Settled(find, t, i, x)): Tabled(n, find, t, todo) {
+        Tabled::mk(h.inside, h.used, h.known, λ k x is_x => {
+            match h.settled(k, x, is_x) {
+                Inl(waits) => Inl(waits),
+                Inr(Inl(Inl(first))) => {
+                    rw(first) in is_x;
+                    rw(first);
+                    match now(x, is_x) {
+                        Inl(waits) => Inl(waits),
+                        Inr(yes) => Inr(Inr(yes)),
+                    }
+                },
+                Inr(Inl(Inr(later))) => Inr(Inl(later)),
+                Inr(Inr(yes)) => Inr(Inr(yes)),
+            }
+        })
+    }
+
+    // Nothing is known for the two roots of `i`, and so `i` becomes the entry.
+    theorem indexed({ n: ℕ }, { find: ℕ → ℕ }, { t: CCTables }, { i: ℕ }, { x: CCApp }, { todo: List<ℕ> }, h: Tabled(n, find, t, [i, ..todo]), roots: Roots(n, find), is_x: t.app(i) = Some(x), free: t.lookup(find(x.fn_id), find(x.arg)) = None): Tabled(n, find, cc_index(t, find(x.fn_id), find(x.arg), i), todo) {
+        let l := find(x.fn_id);
+        let r := find(x.arg);
+        let after := cc_index(t, l, r, i);
+        let ⟨in_i, in_l, in_r⟩ := h.inside(i, x, is_x);
+        have here: after.lookup(l, r) = Some(i) := cc_index_hit(t, l, r, i);
+        have more: Tabled(n, find, after, [i, ..todo]) := Tabled::mk(h.inside, h.used, λ k q j hit => {
+            if one: k = l ∧ q = r {
+                rw(one.left, one.right) in hit;
+                rw(here) in hit;
+                rw(one.left, one.right, -(Option::some_inj(_, _, hit)));
+                ⟨(roots(_, in_l)).left, (roots(_, in_r)).left, λ _ _ => ⟨x, is_x, Refl(), Refl()⟩⟩
+            } else {
+                rw(CCTables::lookup_other(t, l, r, i, k, q, one)) in hit;
+                h.known(k, q, j, hit)
+            }
+        }, λ k y is_y => {
+            match h.settled(k, y, is_y) {
+                Inl(waits) => Inl(waits),
+                Inr(Inl(waits)) => Inr(Inl(waits)),
+                Inr(Inr(⟨j, hit, same⟩)) => Inr(Inr(⟨j, {
+                    rw(CCTables::lookup_other(t, l, r, i, find(y.fn_id), find(y.arg), λ one => {
+                        rw(one.left, one.right, free) in hit;
+                        Option::none_ne_some(j, hit, Empty)
+                    }));
+                    hit
+                }, same⟩)),
+            }
+        });
+        more.done(λ y is_y => {
+            have same: x = y := Option::some_inj(_, _, trans(_, _, _, sym(_, _, is_x), is_y));
+            rw(-same);
+            Inr(⟨i, here, Refl()⟩)
+        })
+    }
+}
+
+namespace UnionFind {
+    theorem roots({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): Roots(n, uf_find(s)) {
+        λ i inside => {
+            let ⟨size, ⟨_, forest⟩⟩ := made_forest(made);
+            ⟨find_inside(made, inside), uf_walk_fixed(s.n, s.parent, uf_find(s, i), (uf_find_is_root(s, i, forest.ranked, {
+                rw(size);
+                inside
+            })).snd)⟩
+        }
+    }
+
+    // One of the two roots stays, and the class of the other one goes there.
+    theorem union_moves({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { a, b: ℕ }, in_a: a < n, in_b: b < n, apart: ¬(uf_find(s, a) = uf_find(s, b))): {
+        let winner := uf_find(uf_union(s, a, b), a);
+        Moved(n, uf_find(s), uf_find(uf_union(s, a, b)), choose(same(winner, uf_find(s, a)), uf_find(s, b), uf_find(s, a)), winner)
+    } {
+        let after := uf_union(s, a, b);
+        let w := uf_find(after, a);
+        let old := roots(made);
+        let new := roots(Union(n, s, made, a, b));
+        let ⟨in_w, top_w⟩ := new(a, in_a);
+        let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
+        let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
+        have was: uf_find(s, w) = w := {
+            have top: UFRoot(after, w) := uf_find_is_root(after, a, forest_t.ranked, {
+                rw(size_t);
+                in_a
+            });
+            uf_walk_fixed(s.n, s.parent, w, (union_top(forest, a, b, _, top)).snd)
+        };
+        have with_a: Together(uf_find(s), a, b, w, a) := (union_joins(made, in_a, in_b, in_w, in_a)).mp(top_w);
+        have one_of: (w = uf_find(s, a) ∨ w = uf_find(s, b)) := by ground(Together, with_a, was);
+        have rest: (∀ i: ℕ, i < n → (uf_find(after, i) = w ∧ (uf_find(s, i) = uf_find(s, a) ∨ uf_find(s, i) = uf_find(s, b))) ∨ (uf_find(after, i) = uf_find(s, i) ∧ ¬(uf_find(s, i) = uf_find(s, a)) ∧ ¬(uf_find(s, i) = uf_find(s, b)))) := λ i in_i => {
+            let joins := union_joins(made, in_a, in_b, in_i, in_a);
+            if at_a: uf_find(s, i) = uf_find(s, a) {
+                Inl(⟨joins.mpr(Inl(at_a)), Inl(at_a)⟩)
+            } else if at_b: uf_find(s, i) = uf_find(s, b) {
+                Inl(⟨joins.mpr(Inr(Inr(⟨at_b, Refl()⟩))), Inr(at_b)⟩)
+            } else { Inr(⟨union_elsewhere(made, in_a, in_b, in_i, at_a, at_b), at_a, at_b⟩) }
+        };
+        let root_a := old(a, in_a);
+        let root_b := old(b, in_b);
+        if stays: w = uf_find(s, a) {
+            Moved::mk(λ e => apart(trans(_, _, _, sym(_, _, stays), sym(_, _, e))), root_b, ⟨in_w, was⟩, λ i in_i => by ground(rest(i, in_i), stays, apart))
+        } else {
+            Moved::mk(λ e => stays(sym(_, _, e)), root_a, ⟨in_w, was⟩, λ i in_i => by ground(rest(i, in_i), one_of, stays, apart))
+        }
+    }
+}
+
+// How many of the elements below `n` are roots.
+fn tops(find: ℕ → ℕ, n: ℕ) → ℕ {
+    match n {
+        0 => 0,
+        i + 1 with (ih) => if find(i) = i { Succ(ih) } else { ih },
+    }
+}
+
+theorem tops_top(find: ℕ → ℕ, { i: ℕ }, top: find(i) = i): tops(find, Succ(i)) = Succ(tops(find, i)) { Condition::taken(top) }
+
+theorem tops_not(find: ℕ → ℕ, { i: ℕ }, no: ¬(find(i) = i)): tops(find, Succ(i)) = tops(find, i) { Condition::skipped(no) }
+
+theorem tops_grow(find: ℕ → ℕ, i: ℕ): tops(find, i) <= tops(find, Succ(i)) {
+    if top: find(i) = i { by omega } else { by omega }
+}
+
+theorem tops_le(find: ℕ → ℕ, n: ℕ): tops(find, n) <= n {
+    match n {
+        0 => by omega,
+        i + 1 with (ih) => if top: find(i) = i { by omega } else { by omega },
+    }
+}
+
+namespace Moved {
+    // There is one root less, since the loser was one.
+    theorem fewer_below({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), k: ℕ, below: k <= n): tops(new, k) <= tops(old, k) ∧ (loser < k → tops(new, k) < tops(old, k)) {
+        match k generalizing (below) {
+            0 => ⟨by omega, λ no => by omega⟩,
+            i + 1 with (ih) => {
+                let ⟨le, lt⟩ := ih(by omega);
+                have in_i: i < n := by omega;
+                if lost: i = loser {
+                    have was: old(i) = i := {
+                        rw(lost);
+                        m.lost.right
+                    };
+                    have now: ¬(new(i) = i) := λ top => (m.stays(in_i, top)).right(lost);
+                    rw(tops_top(old, was), tops_not(new, now));
+                    ⟨by omega, λ _ => by omega⟩
+                } else if top: new(i) = i {
+                    let ⟨was, _⟩ := m.stays(in_i, top);
+                    rw(tops_top(old, was), tops_top(new, top));
+                    ⟨by omega, λ before => {
+                        let less := lt(by omega);
+                        by omega
+                    }⟩
+                } else {
+                    have grows: tops(old, i) <= tops(old, Succ(i)) := tops_grow(old, i);
+                    rw(tops_not(new, top));
+                    ⟨by omega, λ before => {
+                        let less := lt(by omega);
+                        by omega
+                    }⟩
+                }
+            },
+        }
+    }
+
+    theorem fewer({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner)): tops(new, n) < tops(old, n) { (m.fewer_below(n, le_refl(n))).right(m.lost.left) }
+}
+
+namespace CCTables {
+    theorem row_added(m: DataNatMap<List<ℕ>>, i, id: ℕ): Mem(id, cc_row(cc_add(m, i, id), i)) {
+        have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] := cong(λ(o: Option<List<ℕ>>) => Option::unwrap_or(o, Nil), _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
+        rw(here);
+        Inl(Refl())
+    }
+
+    theorem row_grows(m: DataNatMap<List<ℕ>>, i, id, k: ℕ, { x: ℕ }, h: Mem(x, cc_row(m, k))): Mem(x, cc_row(cc_add(m, i, id), k)) {
+        let read := λ(o: Option<List<ℕ>>) => Option::unwrap_or(o, Nil);
+        if one: i = k {
+            have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] := cong(read, _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
+            rw(-one) in h;
+            rw(-one, here);
+            Inr(h)
+        } else {
+            have here: cc_row(cc_add(m, i, id), k) = cc_row(m, k) := cong(read, _, _, nat_map_get_set_other(m, i, [id, ..cc_row(m, i)], k, one));
+            rw(here);
+            h
+        }
+    }
+
+    theorem watched(m: DataNatMap<List<ℕ>>, l, r, id: ℕ): Mem(id, cc_row(cc_watch(m, l, r, id), l)) ∧ Mem(id, cc_row(cc_watch(m, l, r, id), r)) {
+        if one: l = r {
+            rw(-one);
+            ⟨row_added(m, l, id), row_added(m, l, id)⟩
+        } else { ⟨row_grows(cc_add(m, l, id), r, id, l, row_added(m, l, id)), row_added(cc_add(m, l, id), r, id)⟩ }
+    }
+
+    theorem watch_grows(m: DataNatMap<List<ℕ>>, l, r, id, k: ℕ, { x: ℕ }, h: Mem(x, cc_row(m, k))): Mem(x, cc_row(cc_watch(m, l, r, id), k)) {
+        if one: l = r { row_grows(m, l, id, k, h) } else { row_grows(cc_add(m, l, id), r, id, k, row_grows(m, l, id, k, h)) }
+    }
+}
+
+namespace Tabled {
+    // One more element, which is alone.
+    theorem pushed({ n: ℕ }, { old, new: ℕ → ℕ }, { t: CCTables }, { todo: List<ℕ> }, h: Tabled(n, old, t, todo), roots: Roots(n, old), kept: ∀ i: ℕ, i < n → new(i) = old(i)): Tabled(Succ(n), new, t, todo) {
+        Tabled::mk(λ i x is_x => {
+            let ⟨in_i, in_l, in_r⟩ := h.inside(i, x, is_x);
+            ⟨by omega, by omega, by omega⟩
+        }, λ i x is_x => {
+            let ⟨_, in_l, in_r⟩ := h.inside(i, x, is_x);
+            rw(kept(_, in_l), kept(_, in_r));
+            h.used(i, x, is_x)
+        }, λ l r j hit => {
+            let ⟨in_l, in_r, back⟩ := h.known(l, r, j, hit);
+            ⟨by omega, by omega, {
+                rw(kept(l, in_l), kept(r, in_r));
+                λ top_l top_r => {
+                    let ⟨y, is_y, at_l, at_r⟩ := back(top_l, top_r);
+                    let ⟨_, in_f, in_a⟩ := h.inside(j, y, is_y);
+                    ⟨y, is_y, {
+                        rw(kept(_, in_f));
+                        at_l
+                    }, {
+                        rw(kept(_, in_a));
+                        at_r
+                    }⟩
+                }
+            }⟩
+        }, λ i x is_x => {
+            match h.settled(i, x, is_x) {
+                Inl(waits) => Inl(waits),
+                Inr(Inl(waits)) => Inr(Inl(waits)),
+                Inr(Inr(⟨j, hit, one⟩)) => {
+                    let ⟨y, is_y, _, _⟩ := h.known_inside(roots, is_x, hit);
+                    let ⟨in_i, in_l, in_r⟩ := h.inside(i, x, is_x);
+                    let ⟨in_j, _, _⟩ := h.inside(j, y, is_y);
+                    Inr(Inr(⟨j, {
+                        rw(kept(_, in_l), kept(_, in_r));
+                        hit
+                    }, {
+                        rw(kept(_, in_i), kept(_, in_j));
+                        one
+                    }⟩))
+                },
+            }
+        })
+    }
+
+    // The element `i` wasn't an application, and becomes one.
+    theorem registered({ n: ℕ }, { find: ℕ → ℕ }, { t: CCTables }, { todo: List<ℕ> }, h: Tabled(n, find, t, todo), i: ℕ, x: CCApp, in_i: i < n, in_f: x.fn_id < n, in_a: x.arg < n, new: t.app(i) = None): Tabled(n, find, cc_register(t, i, x, find(x.fn_id), find(x.arg)), todo) {
+        let after := cc_register(t, i, x, find(x.fn_id), find(x.arg));
+        have is_x: after.app(i) = Some(x) := nat_map_get_set_same(t.apps, i, x);
+        have others: (∀ k: ℕ, ¬(i = k) → after.app(k) = t.app(k)) := λ k ne => nat_map_get_set_other(t.apps, i, x, k, ne);
+        have still: (∀ k: ℕ, ∀ y: CCApp, t.app(k) = Some(y) → after.app(k) = Some(y)) := λ k y is_y => trans(_, _, _, others(k, λ e => {
+            rw(-e, new) in is_y;
+            Option::none_ne_some(y, is_y, Empty)
+        }), is_y);
+        // Each application of now is the new one, or one from before.
+        have which: (∀ k: ℕ, ∀ y: CCApp, after.app(k) = Some(y) → (i = k ∧ x = y) ∨ t.app(k) = Some(y)) := λ k y is_y => {
+            if one: i = k {
+                rw(-one) in is_y;
+                Inl(⟨one, Option::some_inj(_, _, trans(_, _, _, sym(_, _, is_x), is_y))⟩)
+            } else { Inr(trans(_, _, _, sym(_, _, others(k, one)), is_y)) }
+        };
+        Tabled::mk(λ k y is_y => {
+            match which(k, y, is_y) {
+                Inl(⟨one, same⟩) => {
+                    rw(-one, -same);
+                    ⟨in_i, in_f, in_a⟩
+                },
+                Inr(was) => h.inside(k, y, was),
+            }
+        }, λ k y is_y => {
+            match which(k, y, is_y) {
+                Inl(⟨one, same⟩) => {
+                    rw(-one, -same);
+                    CCTables::watched(t.uses, find(x.fn_id), find(x.arg), i)
+                },
+                Inr(was) => {
+                    let ⟨at_f, at_a⟩ := h.used(k, y, was);
+                    ⟨CCTables::watch_grows(t.uses, _, _, i, _, at_f), CCTables::watch_grows(t.uses, _, _, i, _, at_a)⟩
+                },
+            }
+        }, λ l r j hit => {
+            let ⟨in_l, in_r, back⟩ := h.known(l, r, j, hit);
+            ⟨in_l, in_r, λ top_l top_r => {
+                let ⟨y, is_y, at⟩ := back(top_l, top_r);
+                ⟨y, still(j, y, is_y), at⟩
+            }⟩
+        }, λ k y is_y => {
+            match which(k, y, is_y) {
+                Inl(⟨one, _⟩) => Inl(Inl(sym(_, _, one))),
+                Inr(was) => match h.settled(k, y, was) {
+                    Inl(waits) => Inl(Inr(waits)),
+                    Inr(more) => Inr(more),
+                },
+            }
+        })
+    }
+}
