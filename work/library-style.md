@@ -25,8 +25,8 @@ the same, so a script can change them anywhere: the terms stay the same (`script
 - `Iff::refl`, `Iff::symm`, `Iff::trans` in `lib/std/core/logic.hthr`.
 - [mem.hthr](../lib/std/data/list/mem.hthr): `Mem::append`, `Mem::filter`, `Mem::map` and `Mem::reverse`, each one `↔` with implicit parameters. `h.left` and `h.right` for `x ∈ xs ++ ys`.
   `if x ∈ xs` works. `List::all` and `List::any` with `List::all_iff` and `List::any_iff`.
-- [flatten.hthr](../lib/std/data/list/flatten.hthr): where `xs ++ ys` and `xss.flatten` begin, and what `map(xs, f) = ys ++ zs` says of `xs`.
-- `t.lines`, `t.cut` and their theorems in `namespace Text`, in `std/world/text.hthr`.
+- [flatten.hthr](../lib/std/data/list/flatten.hthr): where `xs ++ ys` and `xss.flatten()` begin, and what `map(xs, f) = ys ++ zs` says of `xs`.
+- `t.lines()`, `t.cut()` and their theorems in `namespace Text`, in `std/world/text.hthr`.
 
 `mem_filter_of` has five users in files of other sessions (`graph`, `number`, `data/tree`), so it stays until those are read through. The proofs of the old `mem_…` lemmas can become one line each then, or go.
 
@@ -47,7 +47,7 @@ and branches run the same script, by the recipe in `scripts/native-names`.
 912 lines. It was 1,830, and 1,067 after the first round. What helped, and may help in the next folder:
 
 - **Much taking apart was a sign.** In the first round, 43 times a `λ h =>` began by taking `h` apart. Nearly all of these were about two *sets of words* in general, and not about expressions: what follows after `c` in a word of `P` and then `Q`, or what a translation makes of it.
-  That is [language.hthr](../lib/std/data/list/language.hthr) now, with `P.then(Q)`, `P.many`, `P.after(c)` and `≈` for the same words. `Denotes` is said with it, and each case of an induction over expressions is one `by rw(…)`.
+  That is [language.hthr](../lib/std/data/list/language.hthr) now, with `P.then(Q)`, `P.many()`, `P.after(c)` and `≈` for the same words. `Denotes` is said with it, and each case of an induction over expressions is one `by rw(…)`.
 - 18 of the 43 are left in the regex files and `grep.hthr`. They have in common that they say what one thing *means* that isn't a set of words yet: which bytes a character has, or that a pattern is somewhere in a line. `language.hthr` has 27 patterns in a `λ`, about two for each operation, and nobody has to write them again.
 - **Two facts about lists** came up again and again: what holds for all of `[x, ..xs]`, and for all of `map(xs, f)`. They are `List::each_cons` and `List::each_map`, each one `↔`.
 - **Definitions first.** With `Denotes` by `∃` and `∀` the five structs were gone, and with them `congr`, `move` and `mono` lemmas for each.
